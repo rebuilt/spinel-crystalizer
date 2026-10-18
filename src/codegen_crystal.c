@@ -138,6 +138,13 @@ typedef struct {
      next cr_emit_block, without consulting ty_block_yield -- whose scan row
      is shape-gapped (IRF_GAP_FWD) and knows no yield protocol for the name. */
   int blk_splat_hint;
+  /* The paired optional-block emission: 0 outside a pair, 1 in the `&`
+     (blockful) copy of a def and 2 in its blockless sister. The pair exists
+     when the body reads `block_given?` -- a name Crystal does not have -- so
+     the &-copy answers it `true`, the blockless copy answers it `false`, and
+     the blockless copy's `yield` becomes a raise (Ruby answers LocalJumpError
+     there; stdout is empty from that line either way). */
+  int blockcopy;
   int tmp_seq;          /* counter for synthetic emitter-local names, so two
                            desugarings in one method never collide */
   int uses_last_error;  /* set by a whole-program pre-pass when any `$!` read or
@@ -3346,6 +3353,15 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
          the body contains one (see cr_emit_method). Arguments are emitted as a
          comma list; a splat is refused (Crystal's yield takes the same argument
          forms but a Ruby splat's static type is unknown here). */
+      if (g->blockcopy == 2) {
+        /* In the paired blockless copy of a def, a reached `yield` is the
+           no-block case: Ruby raises LocalJumpError("no block given (yield)").
+           Crystal has no LocalJumpError constant and this path prints nothing,
+           so the raise's class byte-irrelevant on stdout. Not marked
+           unsupported: the raise IS the Ruby answer for this copy. */
+        buf_puts(b, "raise ArgumentError.new(\"no block given (yield)\")");
+        return;
+      }
       int argc = 0; const int *argv = call_args(g->nt, id, &argc);
       buf_puts(b, "yield");
       for (int i = 0; i < argc; i++) {
@@ -3971,8 +3987,8 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
        formatter raises ArgumentError on a String there ("Expected a char or
        integer"). A single statically-String argument to a format whose first
        directive is %c is rewritten to that first character, which is the
-       character Ruby uses; an empty String raises in both ( ArgumentError
-       in Ruby, Index out of bounds in Crystal -- stdout-empty either way).
+       character Ruby uses; an empty String raises in both (an ArgumentError
+       in Ruby, an index error in Crystal, and stdout empty either way).
        Multi-argument forms keep their measured shapes. */
     if (sp_streq(name, "%") && nt_kind(g->nt, recv) == NK_StringNode &&
         argc == 1 && comp_ntype(g->c, argv[0]) == TY_STRING &&
@@ -4320,6 +4336,24 @@ static int cr_subtree_calls_next(CrGen *g, int id) {
     int n = 0; const int *a = nt_arr_at(g->nt, id, i, &n);
     for (int j = 0; j < n; j++)
       if (cr_subtree_calls_next(g, a[j])) return 1;
+  }
+  return 0;
+}
+
+/* A subtree that READS block_given? -- the marker that the def branches on a
+   block the caller may or may not have passed. */
+static int cr_subtree_reads_block_given(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 400) return 0;
+  if (nt_kind(g->nt, id) == NK_CallNode) {
+    const char *nm = nt_str(g->nt, id, "name");
+    if (nm && sp_streq(nm, "block_given?")) return 1;
+  }
+  for (int i = 0; i < nt_num_refs(g->nt, id); i++)
+    if (cr_subtree_reads_block_given(g, nt_ref_at(g->nt, id, i), depth + 1)) return 1;
+  for (int i = 0; i < nt_num_arrs(g->nt, id); i++) {
+    int n = 0; const int *a = nt_arr_at(g->nt, id, i, &n);
+    for (int j = 0; j < n; j++)
+      if (cr_subtree_reads_block_given(g, a[j], depth + 1)) return 1;
   }
   return 0;
 }
@@ -5039,6 +5073,15 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ".step(");
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ")");
+    return 1;
+  }
+  /* Inside a paired optional-block method (cr_emit_method's def pair for a
+     body that reads block_given?), the answer is static: the `&` copy was
+     called with a block, the blockless copy was not. Outside a pair the name
+     is not allowlisted and stays refused by the generic gate. */
+  if (recv < 0 && argc == 0 && block < 0 && sp_streq(name, "block_given?") &&
+      g->blockcopy) {
+    buf_puts(b, g->blockcopy == 1 ? "true" : "false");
     return 1;
   }
   /* Ruby's `x.match?(p[, pos])`: a Bool probe that leaves $~ untouched.
@@ -5907,109 +5950,135 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
       cr_mark_unsupported(g, s->def_node, "an optional parameter before a required one");
   }
 
-  buf_printf(b, "def %s%s(", s->is_cmethod ? "self." : "", s->name);
-  int first = 1;
-  for (int i = 0; i < reqn; i++) {
-    const char *pn = nt_str(g->nt, reqs[i], "name");
-    LocalVar *lv = scope_local(s, pn);
-    TyKind pt = lv ? lv->type : TY_UNKNOWN;
-    if (!first) buf_puts(b, ", "); first = 0;
-    buf_printf(b, "%s", cr_local(pn));
-    cr_emit_type_ann(g, pt, b);
+  /* E10: a body that READS `block_given?` branches on a block the caller may
+     or may not have passed. Crystal has no `block_given?`; its optional-block
+     idiom is an overload pair on block presence (`def f(&)` + `def f`, the
+     File.open precedent). For such a def the emitter writes both copies of
+     the body: the `&` copy answers block_given? `true`, the blockless copy
+     answers `false`, and the blockless copy's `yield` becomes a raise -- the
+     LocalJumpError path Ruby answers there, with stdout empty from
+     that line in both languages. Pairing is off when the shape already
+     refuses (a named block parameter, keyword/rest params, non-uniform yield
+     arity, an unverified poly call): the refusal stays the honest answer. */
+  int bgreads = cr_subtree_reads_block_given(g, s->body, 0);
+  int blkparam0 = params >= 0 ? nt_ref(g->nt, params, "block") : -1;
+  int uniform_yrd = !s->yields || cr_scope_yield_arity_uniform(g, s);
+  int poly_ok = !s->yields || !cr_has_unverified_poly_call(g);
+  int pair = bgreads && blkparam0 < 0 && uniform_yrd && poly_ok;
+  /* The optional-nil-default check marks once; the loop below only reads. */
+  int opt_nil_omit = -1;
+  {
+    for (int i = 0; i < opn && opt_nil_omit < 0; i++) {
+      int dflt = nt_ref(g->nt, opts[i], "value");
+      if (dflt >= 0 && nt_kind(g->nt, dflt) == NK_NilNode &&
+          cr_param_omitted_anywhere(g, s, reqn + i)) {
+        LocalVar *lv = scope_local(s, nt_str(g->nt, opts[i], "name"));
+        TyKind pt = lv ? lv->type : TY_UNKNOWN;
+        Buf probe; memset(&probe, 0, sizeof probe);
+        int concrete = cr_map_type(g, pt, &probe);
+        free(probe.p);
+        if (concrete) opt_nil_omit = reqn + i;
+      }
+    }
   }
-  for (int i = 0; i < opn; i++) {
-    const char *pn = nt_str(g->nt, opts[i], "name");
-    int dflt = nt_ref(g->nt, opts[i], "value");
-    LocalVar *lv = scope_local(s, pn);
-    TyKind pt = lv ? lv->type : TY_UNKNOWN;
-    /* A `nil` default with a concrete inferred type emits `h : String = nil`.
-       Crystal only rejects that when the default is INSTANTIATED -- a call
-       that omits the argument -- so check for one: every program whose call
-       sites all supply the parameter keeps building (folded_ternary_arm_
-       takes_result_type), while a visible omitting call makes the build
-       error predictable, so refuse at the def. */
-    if (dflt >= 0 && nt_kind(g->nt, dflt) == NK_NilNode &&
-        cr_param_omitted_anywhere(g, s, reqn + i)) {
-      Buf probe; memset(&probe, 0, sizeof probe);
-      int concrete = cr_map_type(g, pt, &probe);
-      free(probe.p);
-      if (concrete) {
+
+  int bcopies = pair ? 2 : 1;
+  for (int bc = 0; bc < bcopies; bc++) {
+    g->blockcopy = pair ? (bc == 0 ? 1 : 2) : 0;
+    buf_printf(b, "def %s%s(", s->is_cmethod ? "self." : "", s->name);
+    int first = 1;
+    for (int i = 0; i < reqn; i++) {
+      const char *pn = nt_str(g->nt, reqs[i], "name");
+      LocalVar *lv = scope_local(s, pn);
+      TyKind pt = lv ? lv->type : TY_UNKNOWN;
+      if (!first) buf_puts(b, ", "); first = 0;
+      buf_printf(b, "%s", cr_local(pn));
+      cr_emit_type_ann(g, pt, b);
+    }
+    for (int i = 0; i < opn; i++) {
+      const char *pn = nt_str(g->nt, opts[i], "name");
+      int dflt = nt_ref(g->nt, opts[i], "value");
+      LocalVar *lv = scope_local(s, pn);
+      TyKind pt = lv ? lv->type : TY_UNKNOWN;
+      if (reqn + i == opt_nil_omit) {
         cr_mark_unsupported(g, s->def_node, "an optional parameter with a nil "
                            "default that a call site omits, whose type is "
                            "inferred non-nilable (Crystal cannot restrict the "
                            "default to that type)");
       }
+      if (!first) buf_puts(b, ", "); first = 0;
+      buf_printf(b, "%s", cr_local(pn));
+      cr_emit_type_ann(g, pt, b);
+      buf_puts(b, " = ");
+      cr_emit_expr(g, dflt, b);
     }
-    if (!first) buf_puts(b, ", "); first = 0;
-    buf_printf(b, "%s", cr_local(pn));
-    cr_emit_type_ann(g, pt, b);
-    buf_puts(b, " = ");
-    cr_emit_expr(g, dflt, b);
-  }
-  /* Block parameter: Ruby treats a captured block as fully dynamic, and Crystal
-     cannot. Declaring `&b` untyped looks plausible but is a trap -- Crystal
-     infers the proc type from the *declaration*, so `block.call` on a block
-     passed at the call site silently evaluates to nil instead of invoking it.
-     Spelling it properly needs the block's arity and parameter types, which is
-     the receiver-type-aware work that has not landed yet. Refuse it, so a block
-     parameter is never shipped as a silently wrong answer. */
-  int blkparam = params >= 0 ? nt_ref(g->nt, params, "block") : -1;
-  if (blkparam >= 0) {
-    const char *bn = nt_str(g->nt, blkparam, "name");
-    char why[96];
-    if (!bn || !bn[0]) snprintf(why, sizeof why, "an anonymous block parameter (&)");
-    else snprintf(why, sizeof why, "a block parameter (&%s)", bn);
-    cr_mark_unsupported(g, blkparam, why);
-  } else if (s->yields) {
-    /* The body contains a `yield`, so the method must accept a block. Crystal
-       requires it named in the signature (`def f(&)`), and the anonymous form
-       is enough because the body reaches it via `yield`, never a name. A method
-       with an explicit `&b` parameter is refused above (Crystal infers the proc
-       type from the declaration, which would silently answer nil), so the
-       anonymous block is the only shape handled. A body whose `yield` calls
-       disagree on arity is refused too: Ruby nil-fills the missing block
-       parameters, Crystal rejects the second arity outright. */
-    if (!cr_scope_yield_arity_uniform(g, s)) {
-      cr_mark_unsupported(g, s->def_node,
-                          "a method whose `yield` calls take different numbers of "
-                          "arguments (Ruby nil-fills; Crystal infers one block arity)");
-    } else if (cr_has_unverified_poly_call(g)) {
-      cr_mark_unsupported(g, s->def_node,
-                          "a yielding method in a program with a call on a poly "
-                          "(union) receiver that has no Crystal form");
-    } else {
-      if (!first) buf_puts(b, ", ");
-      first = 0;
-      buf_puts(b, "&");
+    /* Block parameter: Ruby treats a captured block as fully dynamic, and Crystal
+       cannot. Declaring `&b` untyped looks plausible but is a trap -- Crystal
+       infers the proc type from the *declaration*, so `block.call` on a block
+       passed at the call site silently evaluates to nil instead of invoking it.
+       Spelling it properly needs the block's arity and parameter types, which is
+       the receiver-type-aware work that has not landed yet. Refuse it, so a block
+       parameter is never shipped as a silently wrong answer. */
+    int blkparam = params >= 0 ? nt_ref(g->nt, params, "block") : -1;
+    if (blkparam >= 0) {
+      const char *bn = nt_str(g->nt, blkparam, "name");
+      char why[96];
+      if (!bn || !bn[0]) snprintf(why, sizeof why, "an anonymous block parameter (&)");
+      else snprintf(why, sizeof why, "a block parameter (&%s)", bn);
+      cr_mark_unsupported(g, blkparam, why);
+    } else if (s->yields || pair) {
+      /* The body contains a `yield` (or the def is a block_given? pair whose
+         &-copy must accept the block). Crystal requires it named in the
+         signature (`def f(&)`), and the anonymous form is enough because the
+         body reaches it via `yield`, never a name. A method with an explicit
+         `&b` parameter is refused above (Crystal infers the proc type from the
+         declaration, which would silently answer nil), so the anonymous block
+         is the only shape handled. A body whose `yield` calls disagree on
+         arity is refused too: Ruby nil-fills the missing block parameters,
+         Crystal rejects the second arity outright. */
+      if (!uniform_yrd) {
+        cr_mark_unsupported(g, s->def_node,
+                            "a method whose `yield` calls take different numbers of "
+                            "arguments (Ruby nil-fills; Crystal infers one block arity)");
+      } else if (!poly_ok) {
+        cr_mark_unsupported(g, s->def_node,
+                            "a yielding method in a program with a call on a poly "
+                            "(union) receiver that has no Crystal form");
+      } else if (pair ? bc == 0 : 1) {
+        if (!first) buf_puts(b, ", ");
+        first = 0;
+        buf_puts(b, "&");
+      }
     }
+    buf_puts(b, ")\n");
+
+    ScopeMark saved = cr_push_scope(g);
+    for (int i = 0; i < reqn; i++) nameset_add(&g->locals, nt_str(g->nt, reqs[i], "name"));
+    for (int i = 0; i < opn; i++) nameset_add(&g->locals, nt_str(g->nt, opts[i], "name"));
+    int saved_class = g->cur_class;
+    Scope *saved_meth = g->cur_meth;
+    g->cur_class = s->class_id;   /* receiverless calls resolve against this class */
+    g->cur_meth = s;              /* `super` checks itself against this method */
+    int saved_uses = g->nil_uses.n;   /* pre-pass: which locals are only read nil-safely */
+    cr_scan_nil_uses(g, s->body, &g->nil_uses, 0);
+    int saved_tail = g->tail_value;
+    g->tail_value = cr_tail_stmt(g, s->body);
+    cr_emit_stmts(g, s->body, b, 1);
+    g->tail_value = saved_tail;
+    g->cur_meth = saved_meth;
+    g->cur_class = saved_class;
+    g->nil_uses.n = saved_uses;
+    cr_pop_scope(g, saved);
+
+    buf_puts(b, "end\n");
   }
-  buf_puts(b, ")\n");
-
-  ScopeMark saved = cr_push_scope(g);
-  for (int i = 0; i < reqn; i++) nameset_add(&g->locals, nt_str(g->nt, reqs[i], "name"));
-  for (int i = 0; i < opn; i++) nameset_add(&g->locals, nt_str(g->nt, opts[i], "name"));
-  int saved_class = g->cur_class;
-  Scope *saved_meth = g->cur_meth;
-  g->cur_class = s->class_id;   /* receiverless calls resolve against this class */
-  g->cur_meth = s;              /* `super` checks itself against this method */
-  int saved_uses = g->nil_uses.n;   /* pre-pass: which locals are only read nil-safely */
-  cr_scan_nil_uses(g, s->body, &g->nil_uses, 0);
-  int saved_tail = g->tail_value;
-  g->tail_value = cr_tail_stmt(g, s->body);
-  cr_emit_stmts(g, s->body, b, 1);
-  g->tail_value = saved_tail;
-  g->cur_meth = saved_meth;
-  g->cur_class = saved_class;
-  g->nil_uses.n = saved_uses;
-  cr_pop_scope(g, saved);
-
-  buf_puts(b, "end\n");
+  g->blockcopy = 0;
   /* Crystal renders an object through `to_s(io : IO)` / `inspect(io : IO)`; a
      no-arg override (every Ruby `to_s`/`inspect` is no-arg) is what Ruby's
      interpolation and `puts` call, but Crystal's own formatters never reach it,
      so `puts obj` / `"#{obj}"` / `p obj` would use the default. Emit a delegating
      IO form so the program's method is the one they actually use. */
-  if (!s->is_cmethod && reqn == 0 && opn == 0 && blkparam < 0 &&
+  if (!s->is_cmethod && reqn == 0 && opn == 0 && blkparam0 < 0 &&
       (sp_streq(s->name, "to_s") || sp_streq(s->name, "inspect")))
     buf_printf(b, "def %s(io : IO) : Nil\n  io << %s\nend\n", s->name, s->name);
 }

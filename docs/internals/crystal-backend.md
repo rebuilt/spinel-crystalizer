@@ -1248,9 +1248,10 @@ subset* row — the ones a build-and-run comparison hand-verified on both sides 
 and carried each to one of three ends: **allowed** (the name joins
 `cr_builtin_ok`), **remapped** (an emitter rewrite in `cr_emit_call_special`
 with the Ruby semantics spelled out), or **kept refused with a sharper reason**
-(the shapes a Crystal overload cannot take). Eleven names moved:
+(the shapes a Crystal overload cannot take). Twelve names moved:
 `inject`, `format`/`sprintf`, `rand`, `scan`, `match?`, `each_line`, `chr`,
-`downto` — plus `upto`/`tap` semantics that already rode existing machinery.
+`downto`, `block_given?` — plus `upto`/`tap` semantics that already rode
+existing machinery.
 The per-name decisions, each against a dual CRuby-4.0.6 / Crystal-1.21.1 probe:
 
 - **`inject`.** The `inject` → `reduce` translation, the literal-symbol fold
@@ -1313,6 +1314,18 @@ The per-name decisions, each against a dual CRuby-4.0.6 / Crystal-1.21.1 probe:
   ledger tracks.
 - **`downto`** (with `upto`): allowlisted; the self-returning tape's receiver
   guard was extended to the Integer iterators, and to String for `each_line`.
+- **`block_given?`.** Absent from Crystal, whose optional-block idiom is an
+  overload pair on block presence (`def f(&)` + `def f`, the `File.open`
+  precedent — verified in a probe: `f` resolves to the blockless copy, `f { }`
+  to the `&` copy). A def whose body *reads* `block_given?` is emitted as that
+  pair: the `&` copy answers it `true`, the blockless copy answers it `false`,
+  and the blockless copy's `yield` becomes a raise — Ruby answers
+  `LocalJumpError` there and Crystal prints nothing, so stdout is empty from
+  that line either way. Pairing stays off when the shape already refuses
+  (a `&b` parameter, keyword/rest params, non-uniform yield arity, an
+  unverified poly call) — the refusal remains the answer there. The name
+  itself is still *not* allowlisted: a `block_given?` outside one of these
+  bodies was a static lie and stays refused.
 
 ### What the rung measured
 
@@ -1326,13 +1339,14 @@ sole-obstacle lists from `scripts/crystal_obstacle_survey.sh`), after the rung:
 | each_line | 1 | 0 | 3 | 4 |
 | inject | 2 | 1 | 3 | 2 |
 | match? | 2 | 0 | 4 | 3 |
-| chr | 3 | 1 | 2 | 0 |
+| chr | 4 | 0 | 2 | 0 |
 | rand | 3 | 1 | 1 | 2 |
 | downto | 3 | 3 | 1 | 0 |
-| **total (127)** | **21** | **7** | **23** | **76** |
+| block_given? | 9 | 0 | 4 | 0 |
+| **total (140)** | **31** | **6** | **27** | **63** |
 
 The row is the honest shape of the obstacle survey's warning: an allowance is
-not a PASS. Twenty-eight of the 127 now *build and run* (21 agree byte for byte),
+not a PASS. Thirty-seven of the 140 now *build and run* (31 agree byte for byte),
 the rest surface the next obstacle — a pre-existing one the earlier refusal was
 masking, or a shape the rung itself refuses.
 
@@ -1360,6 +1374,10 @@ The BUILDFAIL/DIFF tail is a mix of four classes:
    `nt_str_len`, so a NUL escapes as `\x00` exactly as any other control byte.
    The analyzer-side readers of string content still truncate at a NUL; the
    literal emission is the part that was shipping a wrong value verbatim.
+   Alongside it, `String#chr` (the first character, `s[0, 1]`) unmasked
+   issue_3083's `%c`-with-String-argument crash in Crystal's formatter — the
+   `%` and `sprintf` arms now rewrite such an argument to the character Ruby
+   uses, and that program went REFUSED → PASS.
 3. **A Crystal stdlib limitation, now refused honestly.** `Range#cover?` with
    a Range argument: Ruby walks the other Range's endpoints; Crystal's
    `covers?` fails to typecheck against another Range
@@ -1375,16 +1393,10 @@ The heavier names of the row stay future rungs, each with its shape known from
 probes: `catch`/`throw` (an exception-tag shim, measured doable), `[]=` array
 splice (a runtime splice helper, roughly an R2-sized change), `chomp`
 (net-negative on nilable receivers — `gets.chomp` — measured), `to_sym`,
-`setbyte`, `replace`, the `class` pass-through (Crystal's `x.class` is not an
+`setbyte`, `replace`, and the `class` pass-through (Crystal's `x.class` is not an
 Object; the `p x.class` scalar shim does not descend into composite literals or
-method bodies, so `p [1].class` would print `Array(Int32)`), and
-`block_given?` — absent from Crystal, whose optional-block idiom is an
-overload pair on block arity (the `File.open` precedent; verified in a probe:
-`def f(&)` + `def f` resolve by block presence, `f` → 0-blockless copy and
-`f { }` → the `&` copy); the plan is a
-paired-overload emission where the blockless copy folds `block_given?` into
-`false` and `yield` into a `LocalJumpError` raise. `srand` cannot be: the name
-is absent from Crystal entirely.
+method bodies, so `p [1].class` would print `Array(Int32)`). `srand` cannot be:
+the name is absent from Crystal entirely.
 
 ## Ruby → Crystal divergences handled
 
@@ -1428,20 +1440,39 @@ and blocks (`each`/`map`/`select`/`sum`/`times`, `next`, nested blocks).
 ## Results
 
 Measured 2026-10-17 on Crystal 1.21.1 / LLVM 20.1.8, CRuby as the oracle, after
-the third upstream merge (498 commits, bcba2dbd7 → 8a51e2822) and re-baseline.
-The merge is behaviourally transparent to the emitter — the corpus gate ran
-against the previous baseline with zero regressions on every one of the 528
-baselined PASSes, and the only transitions on the 127 new upstream programs are
-6 PASS, 1 DIFF, 11 BUILDFAIL, 109 REFUSED. Two ledger divergences (`each_returns_nil`,
-`param_type_name`) were measured agreeing pre-merge and post-merge and are promoted
-to `expect_agree` (the pins predate the P22u self-returning-iterator rewrite and
-the P22-era Ruby-like `.class` name shim):
+the cheap per-name method rung lands (above; `inject`, `format`/`sprintf`,
+`rand`, `scan`, `match?`, `each_line`, `chr`, `rand` shapes, `downto`/`upto`,
+and the `block_given?` def pair), with the NUL-literal escape fix and the
+`%c`-argument rewrite:
+
+```
+programs: 7474   PASS 612   DIFF 107   BUILDFAIL 499   REFUSED 6256
+gate: PASS (579 PASS baselined, 0 regressions)
+difference-test: PASS (agree=50 refuse=19 diverge=7)
+```
+
+Net against the re-baseline below: +33 PASS, +8 DIFF, +28 BUILDFAIL, −69
+REFUSED — 119 programs stopped being refused; the ones that remain refused in
+this rung's names are the named shapes (poly patterns, separator forms,
+Ruby-only directives), and the BUILDFAIL/DIFF growth is the corpus machinery
+making the *second* obstacle of the unmasked programs visible. The re-baseline
+is the merge-transparent state measured earlier the same day:
 
 ```
 programs: 7474   PASS 579   DIFF 99   BUILDFAIL 471   REFUSED 6325
 gate: PASS (528 PASS baselined, 0 regressions)
 difference-test: PASS (agree=50 refuse=19 diverge=7)
 ```
+
+The re-baseline itself was the third upstream merge (498 commits,
+bcba2dbd7 → 8a51e2822) measured the same day — behaviourally transparent to the
+emitter: the corpus gate ran against the previous baseline with zero
+regressions on every one of the 528 baselined PASSes, and the only transitions
+on the 127 new upstream programs are 6 PASS, 1 DIFF, 11 BUILDFAIL, 109 REFUSED.
+Two ledger divergences (`each_returns_nil`, `param_type_name`) were measured
+agreeing pre-merge and post-merge and are promoted to `expect_agree` (the pins
+predate the P22u self-returning-iterator rewrite and the P22-era Ruby-like
+`.class` name shim).
 
 Measured 2026-10-16 on Crystal 1.21.1 / LLVM 20.1.8, CRuby as the oracle, after
 the R2 container rung landed (below):
