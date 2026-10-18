@@ -133,6 +133,11 @@ typedef struct {
      `class_render` is 1 inside an argument of p/puts/print/pp, where a `.class`
      result is rendered rather than dispatched on. */
   struct { int value; int class_render; } ctx, cur_ctx;
+  /* One-shot: a remap that itself yields the block one Ruby-ENTRY value per
+     iteration (sp_scan_ruby) forces the 2+-param auto-splat desugar in the
+     next cr_emit_block, without consulting ty_block_yield -- whose scan row
+     is shape-gapped (IRF_GAP_FWD) and knows no yield protocol for the name. */
+  int blk_splat_hint;
   int tmp_seq;          /* counter for synthetic emitter-local names, so two
                            desugarings in one method never collide */
   int uses_last_error;  /* set by a whole-program pre-pass when any `$!` read or
@@ -1332,8 +1337,14 @@ static int cr_mentions_last_error(CrGen *g, int id) {
 }
 
 /* ---- string escaping (Crystal double-quoted literal body) ---- */
-static void cr_emit_escaped(Buf *b, const char *s) {
-  for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+static void cr_emit_escaped(Buf *b, const char *s, size_t len) {
+  /* The node table stores string values length-preservingly (nt_put_str takes
+     pm_string_length, so a literal like "a\0b" carries a NUL inside val with
+     val_len > strlen). Walk the explicit length, never strlen: a literal stopped
+     at its embedded NUL silently translated "a\0b" into "a". NUL then falls to
+     the control-char branch below and reads \x00 in Crystal, same as Ruby's \0. */
+  for (const unsigned char *p = (const unsigned char *)s, *end = p + len;
+       p < end; p++) {
     /* Crystal interpolates `#{...}` inside a double-quoted string; a Ruby
        string that holds a literal `#{` (from `'\#{x}'` or an escaped
        interpolation) must have the `#` escaped or the Crystal literal is
@@ -1363,18 +1374,18 @@ static void cr_emit_charset_literal(Buf *b, const char *s, int expand) {
   for (const char *p = s ? s : ""; *p; ) {
     if (*p == '\\' && p[1]) {
       char esc[3] = { '\\', p[1], 0 };
-      cr_emit_escaped(b, esc);
+      cr_emit_escaped(b, esc, 2);
       p += 2; continue;
     }
     if (expand && p[1] == '-' && p[2] != 0) {
       unsigned char a = (unsigned char)p[0], z = (unsigned char)p[2];
       if (a >= 32 && a <= 126 && z >= 32 && z <= 126 && a <= z) {
-        for (int c = a; c <= z; c++) { char ch[2] = { (char)c, 0 }; cr_emit_escaped(b, ch); }
+        for (int c = a; c <= z; c++) { char ch[2] = { (char)c, 0 }; cr_emit_escaped(b, ch, 1); }
         p += 3; continue;
       }
     }
     char ch[2] = { *p, 0 };
-    cr_emit_escaped(b, ch);
+    cr_emit_escaped(b, ch, 1);
     p++;
   }
   buf_puts(b, "\"");
@@ -1481,6 +1492,25 @@ static int cr_str_has_named_format(const char *s) {
     if (*p != '%') continue;
     if (p[1] == '%') { p++; continue; }
     if (p[1] == '<' || p[1] == '{') return 1;
+  }
+  return 0;
+}
+
+/* The 1-based directive index of the FIRST %c directive in a literal format
+   (0 when there is none). `%%` is the escaped-percent skip as above; the Ruby
+   -only directives are screened to refusals elsewhere, so a surviving literal
+   holds only plain conversions. Ruby maps directives to arguments in order,
+   so a %c at index i consumes the i-th argument. */
+static int cr_fmt_c_index(const char *s) {
+  if (!s) return 0;
+  int n = 0;
+  for (const char *p = s; *p; p++) {
+    if (*p != '%') continue;
+    p++;
+    if (!*p) break;
+    if (*p == '%') continue;
+    n++;
+    if (*p == 'c') return n;
   }
   return 0;
 }
@@ -1968,7 +1998,26 @@ static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) 
   if (sp_streq(n, "start_with?"))   return "starts_with?";
   if (sp_streq(n, "end_with?"))     return "ends_with?";
   if (sp_streq(n, "exclude_end?"))  return "excludes_end?";
-  if (sp_streq(n, "cover?"))        return "covers?";
+  /* Ruby's Range#cover?(other_range) walks the other Range's endpoints;
+     Crystal's covers? with a Range argument fails to typecheck (its
+     implementation compares the Range itself against the endpoints --
+     "undefined method '>=' for Range(Int64, Int64)" inside its stdlib), so
+     the Range-argument shape is refused at the Ruby line. A scalar argument
+     is Crystal's ordinary covers? and rides below. */
+  if (sp_streq(n, "cover?")) {
+    int cargc = 0;
+    const int *cargs = call_args(g->nt, id, &cargc);
+    if (cargc == 1) {
+      TyKind at = comp_ntype(g->c, cargs[0]);
+      if (at == TY_RANGE || at == TY_STR_RANGE) {
+        cr_mark_unsupported(g, id, "a Range#cover? with a Range argument "
+                                  "(Crystal's covers? cannot type a Range "
+                                  "against the endpoints of another Range)");
+        return "covers?";
+      }
+    }
+    return "covers?";
+  }
   /* Class-level predicates: Crystal spells these in the plural. */
   if (sp_streq(n, "exist?"))        return "exists?";
   if (sp_streq(n, "chdir"))         return "cd";
@@ -1977,8 +2026,23 @@ static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) 
   if (sp_streq(n, "to_i") && recv >= 0 && comp_ntype(g->c, recv) == TY_TIME)
     return "to_unix";
   /* Enumerable#inject is Enumerable#reduce; the shared desugarer rewrites the
-     symbol/block forms in place but keeps the `inject` name. */
-  if (sp_streq(n, "inject")) return "reduce";
+     symbol/block forms in place but keeps the `inject` name. The operator
+     form given BY A VARIABLE (`a.inject(op)` for an op local, which the
+     desugarer leaves) has no Crystal spelling: reduce takes only a block, so
+     refuse it here rather than ship the build error. */
+  if (sp_streq(n, "inject")) {
+    int iargc = 0;
+    const int *iargs = call_args(g->nt, id, &iargc);
+    for (int i = 0; i < iargc; i++)
+      if (comp_ntype(g->c, iargs[i]) == TY_SYMBOL) {
+        cr_mark_unsupported(g, id, "the operator fold of inject given by a "
+                                  "variable (Crystal's reduce takes only a "
+                                  "block, and the literal symbol form is "
+                                  "already rewritten at cr_emit_call_special)");
+        return "reduce";
+      }
+    return "reduce";
+  }
   /* Ruby's Enumerable#entries is an alias of to_a (a fresh Array); Crystal
      spells it to_a on Range/Array/Hash/Set. A user method is emitted verbatim
      (def names are not translated), so it must be kept as-is. A Dir is the
@@ -2410,6 +2474,24 @@ static int cr_builtin_ok(const char *n) {
        on mixed Int/Float operands, where Crystal's `%` requires matching types. */
     "abs", "ceil", "floor", "round", "truncate", "div", "gcd", "lcm", "clamp",
     "odd?", "even?", "succ",
+    /* Ruby's Kernel#rand exists in Crystal with the same shapes (bare, Int,
+       Range) and the same exclusive upper bound; a Float argument is remapped
+       (see cr_emit_call_special) because Ruby's rand(3.5) answers an Integer
+       while Crystal's answers a Float. downto is Crystal-identical except
+       that the block form answers nil where Ruby answers the receiver
+       (cr_iter_returns_self's tape restores that). inject translates to
+       reduce (cr_translate_name, allowing the block and seed forms); its
+       operator-symbol fold is rewritten at cr_emit_call_special, which also
+       refuses the Hash-receiver shape whose pair shape differs. */
+    "rand", "downto", "inject",
+    /* Ruby's Kernel#rand exists in Crystal with the same shapes (bare, Int,
+       Range) and the same exclusive upper bound; a Float argument is remapped
+       (see cr_emit_call_special) because Ruby's rand(3.5) answes an Integer
+       while Crystal's answers a Float. Random#rand and Range#rand are Ruby
+       spellings Crystal carries plainly. downto is Crystal-identical except
+       that the block form answers nil where Ruby answers the receiver
+       (cr_iter_returns_self's tape restores that). */
+    "rand", "downto",
     /* Math (called as Math.x) */
     "sqrt", "sin", "cos", "tan", "log", "exp",
     /* Object / constructors */
@@ -2745,7 +2827,7 @@ static void cr_emit_interp_parts(CrGen *g, int id, Buf *b) {
     NodeKind pk = nt_kind(g->nt, parts[i]);
     if (pk == NK_StringNode) {
       const char *s = nt_str(g->nt, parts[i], "content");
-      cr_emit_escaped(b, s ? s : "");
+      cr_emit_escaped(b, s ? s : "", nt_str_len(g->nt, parts[i], "content"));
     } else if (pk == NK_InterpolatedStringNode) {
       cr_emit_interp_parts(g, parts[i], b);
     } else if (pk == NK_EmbeddedStatementsNode) {
@@ -2901,7 +2983,9 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
     }
     case NK_StringNode: {
       const char *s = nt_str(g->nt, id, "content");
-      buf_puts(b, "\""); cr_emit_escaped(b, s ? s : ""); buf_puts(b, "\"");
+      buf_puts(b, "\"");
+      cr_emit_escaped(b, s ? s : "", nt_str_len(g->nt, id, "content"));
+      buf_puts(b, "\"");
       return;
     }
     case NK_SymbolNode: {
@@ -2911,7 +2995,7 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
          so every symbol that already emits stays byte-identical. */
       if (s && cr_sym_is_bare(s)) { buf_printf(b, ":%s", s); return; }
       buf_puts(b, ":\"");
-      cr_emit_escaped(b, s ? s : "");
+      cr_emit_escaped(b, s ? s : "", nt_str_len(g->nt, id, "value"));
       buf_puts(b, "\"");
       return;
     }
@@ -3531,10 +3615,12 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
     if (cs) user_yarity = cr_scope_yield_arity(g, cs);
   }
   TyKind yields[4];
-  int splat = 0;
-  if (pn >= 2 && user_yarity < 2 && recv >= 0 && meth &&
-      ty_block_yield(recv_ty, meth, yields, 4) == 1)
-    splat = 1;
+  /* A remap that feeds the block one Ruby-entry value per iteration
+     (sp_scan_ruby's scan rewrite) forces the same desugar a ty_block_yield
+     row of 1 would: the hint substitutes for its shape-gapped row. */
+  int splat = pn >= 2 && user_yarity < 2 &&
+      ((recv >= 0 && meth && ty_block_yield(recv_ty, meth, yields, 4) == 1) ||
+       g->blk_splat_hint);
   char elem[48] = "";
   if (splat) snprintf(elem, sizeof elem, "__cr_elem%d", g->tmp_seq++);
   buf_puts(b, (splat || pn > 0) ? " do |" : " do");
@@ -3878,6 +3964,23 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, " % (");
       cr_emit_expr(g, argv[0], b);
       buf_puts(b, ".transform_keys(&.to_s))");
+      return 1;
+    }
+    /* Ruby's %c directive takes a codepoint (an Integer) or a String whose
+       first character is used ("あ" stays あ, "hello" gives "h"); Crystal's
+       formatter raises ArgumentError on a String there ("Expected a char or
+       integer"). A single statically-String argument to a format whose first
+       directive is %c is rewritten to that first character, which is the
+       character Ruby uses; an empty String raises in both ( ArgumentError
+       in Ruby, Index out of bounds in Crystal -- stdout-empty either way).
+       Multi-argument forms keep their measured shapes. */
+    if (sp_streq(name, "%") && nt_kind(g->nt, recv) == NK_StringNode &&
+        argc == 1 && comp_ntype(g->c, argv[0]) == TY_STRING &&
+        cr_fmt_c_index(nt_str(g->nt, recv, "content")) == 1) {
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, " % ((");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")[0])");
       return 1;
     }
     /* `x == nil` / `x != nil` is the other spelling of "does this read have a
@@ -4251,7 +4354,11 @@ static int cr_emit_self_return_wrap(CrGen *g, const CrCall *c, Buf *b) {
      would answer the Array rather than Ruby's receiver. `step` on a Range is
      the exception -- the emitter keeps the Range, so `tap` answers it. */
   int range_step = (rt == TY_RANGE || rt == TY_STR_RANGE) && sp_streq(name, "step");
-  if (!ty_is_array(rt) && !ty_is_hash(rt) && !range_step) return 0;
+  int int_iter = (rt == TY_INT || rt == TY_BIGINT) &&
+                 (sp_streq(name, "downto") || sp_streq(name, "upto"));
+  int str_line = rt == TY_STRING && sp_streq(name, "each_line");
+  if (!ty_is_array(rt) && !ty_is_hash(rt) && !range_step && !int_iter && !str_line)
+    return 0;
   if (cr_is_poly(rt)) return 0;
   if (cr_user_method_ok(g, name, rt, 0)) return 0;
   const char *cop = nt_str(g->nt, id, "call_operator");
@@ -4934,6 +5041,222 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
+  /* Ruby's `x.match?(p[, pos])`: a Bool probe that leaves $~ untouched.
+     Crystal has no match?, so the sp_match_p helpers answer it without any
+     MatchData side effect. String and Regex receivers swap argument order, so
+     each shape is its own overload; a String pattern is converted verbatim,
+     Ruby-style (its metachars stay active). The two-argument form carries the
+     byte offset Ruby matches from, which Crystal's Regex#match takes the same
+     way. A pattern or receiver of any other static kind has no overload to
+     land on and stays refused by the name allowlist. */
+  if (sp_streq(name, "match?") && (argc == 1 || argc == 2)) {
+    TyKind rt2 = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+    TyKind pt = comp_ntype(g->c, argv[0]);
+    int sok = (rt2 == TY_STRING || rt2 == TY_REGEX) &&
+              (pt == TY_STRING || pt == TY_REGEX);
+    int posok = argc == 1 || comp_ntype(g->c, argv[1]) == TY_INT;
+    if (sok && posok) {
+      buf_puts(b, "sp_match_p(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      if (argc == 2) { buf_puts(b, ", "); cr_emit_expr(g, argv[1], b); }
+      buf_puts(b, ")");
+      return 1;
+    }
+    if (!(pt == TY_STRING || pt == TY_REGEX)) {
+      char why[160];
+      snprintf(why, sizeof why, "a match? pattern that is not statically a "
+                                "String or a Regex (only String and Regex "
+                                "patterns have a Crystal overload)");
+      cr_mark_unsupported(g, id, why);
+      buf_puts(b, "nil");
+      return 1;
+    }
+    if (argc == 2 && comp_ntype(g->c, argv[1]) != TY_INT) {
+      cr_mark_unsupported(g, id, "a match? offset argument that is not an Integer");
+      buf_puts(b, "nil");
+      return 1;
+    }
+    /* The receiver is of an unknown/poly kind: no Crystal overload can be
+       picked and the name is refused honestly by the generic gates. */
+  }
+  /* Ruby's Kernel#format is Kernel#sprintf -- identical argument semantics.
+     Crystal has only sprintf, and its Ruby-compat overload EATS an Array-typed
+     argument as the argument list itself (sprintf("%s", arr) answers "1"), so
+     an Array-typed argument is wrapped in a one-element tuple, which restores
+     the verbatim to_s/inspect rendering Ruby's %s does. A literal format
+     carrying a Ruby-only directive -- the named %<name>s / %{name} forms, or
+     the positional %1$s numbering -- has no Crystal spelling and stays refused
+     at the Ruby line rather than in an overload error; a non-literal format
+     cannot be screened for those, so it is refused the same way. */
+  if (recv < 0 && argc >= 1 &&
+      (sp_streq(name, "format") || sp_streq(name, "sprintf"))) {
+    if (nt_kind(g->nt, argv[0]) != NK_StringNode) {
+      cr_mark_unsupported(g, id, "a format string that is not a literal (the "
+                                 "Ruby-only named/positional directives cannot "
+                                 "be screened)");
+      buf_puts(b, "nil");
+      return 1;
+    }
+    const char *fmt = nt_str(g->nt, argv[0], "content");
+    const char *bad = NULL;
+    for (const char *p = fmt; *p && !bad; p++) {
+      if (*p != '%') continue;
+      p++;
+      if (!*p) break;
+      if (*p == '<' || *p == '{') { bad = "a Ruby-only named format directive (%<name> / %{name})"; break; }
+      const char *d = p;
+      while (*d >= '0' && *d <= '9') d++;
+      if (d != p && *d == '$') { bad = "a Ruby-only positional format directive (%1$s)"; break; }
+      /* Skip the rest of this directive: flags, width, precision. */
+      if (*d == '+' || *d == '-' || *d == ' ' || *d == '#' || *d == '0') d++;
+      while ((*d >= '0' && *d <= '9') || *d == '*') d++;
+      if (*d == '.') d += (*d && *(d + 1) == '*') ? 2 : 1;
+    }
+    if (bad) {
+      cr_mark_unsupportedf(g, id, "%s (Crystal's sprintf has no equivalent)", bad);
+      buf_puts(b, "nil");
+      return 1;
+    }
+    buf_puts(b, "sprintf(\"");
+    cr_emit_escaped(b, fmt ? fmt : "", fmt ? nt_str_len(g->nt, argv[0], "content") : 0);
+    buf_puts(b, "\"");
+    int carg = cr_fmt_c_index(fmt);
+    for (int i = 1; i < argc; i++) {
+      buf_puts(b, ", ");
+      if (ty_is_array(comp_ntype(g->c, argv[i])))
+        buf_puts(b, "{("), cr_emit_expr(g, argv[i], b), buf_puts(b, ")}");
+      else if (i == carg && comp_ntype(g->c, argv[i]) == TY_STRING)
+        /* %c's Ruby semantics take the first character of a String argument;
+           the argument-list rewrite happens here, one arm above the sugar. */
+        buf_puts(b, "(("), cr_emit_expr(g, argv[i], b), buf_puts(b, ")[0])");
+      else
+        cr_emit_expr(g, argv[i], b);
+    }
+    buf_puts(b, ")");
+    return 1;
+  }
+  /* Ruby's Integer#chr answers a String; Crystal's Int#chr answers a Char, so
+     `.to_s` restores Ruby's value shape. Ruby's bare form admits 0..255 and
+     raises RangeError for anything larger; Crystal's accepts the whole
+     codepoint range, so a >255 codepoint is a named divergence (Ruby raises,
+     this prints the UTF-8 char). A Float receiver is NoMethodError-free in
+     Ruby terms (Float has no chr) and has no Crystal form either, so it stays
+     with the allowlist refusal. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "chr") &&
+      (comp_ntype(g->c, recv) == TY_INT || comp_ntype(g->c, recv) == TY_BIGINT)) {
+    buf_puts(b, "sp_int_chr(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
+  /* Ruby's String#chr is a different construct: the first CHARACTER of the
+     string ("あいう".chr is "あ", "".chr is ""). Crystal has no String#chr, but
+     the spelling s[0, 1] is exact -- String#[] counts characters in both
+     languages, so a multibyte first char and the empty receiver are
+     reproduced byte for byte and no divergence is pinned beyond it. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "chr") &&
+      comp_ntype(g->c, recv) == TY_STRING) {
+    buf_puts(b, "(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")[0, 1]");
+    return 1;
+  }
+  /* Ruby's rand(3.5) answers an Integer in 0...floor(n) (rand(3.5) is
+     rand(3)); Crystal's rand carries the Float through and answers a Float.
+     A receiverless call with a statically-Float argument is rewritten through
+     to_i (Ruby floors). Bare, Int, and Range arguments are Crystal-identical
+     and ride the allowlist entry; any other static argument kind (a poly or
+     symbol-typed box) has no Crystal overload and is refused here. */
+  if (recv < 0 && argc == 1 && sp_streq(name, "rand")) {
+    TyKind at = comp_ntype(g->c, argv[0]);
+    if (at == TY_FLOAT) {
+      buf_puts(b, "rand(");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ".to_i)");
+      return 1;
+    }
+    if (at != TY_INT && at != TY_RANGE && at != TY_STR_RANGE) {
+      cr_mark_unsupported(g, id, "a rand argument whose type is not statically "
+                                "an Integer, a Float, or a Range (Crystal's "
+                                "rand has no overload for the union)");
+      buf_puts(b, "nil");
+      return 1;
+    }
+  }
+  /* Ruby's String#scan answers one entry per match: the whole-match String
+     when the pattern has no captures, otherwise the Array of captures
+     (non-participating groups stay nil). Crystal's scan yields MatchData, so
+     the entry shape is rebuilt by the runtime helper, whose block form also
+     answers the receiver -- Ruby's scan with a block does. The pattern must
+     be statically a String (Ruby converts it to a regex verbatim, metachars
+     and all) or a Regex; anything else has no overload to land on. A
+     two-value Ruby block (`|a, b|`) auto-splats the entry, which needs the
+     same desugar ty_block_yield would give -- its scan row is shape-gapped,
+     so the remap sets blk_splat_hint around it. */
+  if (recv >= 0 && argc == 1 && comp_ntype(g->c, recv) == TY_STRING &&
+      sp_streq(name, "scan")) {
+    TyKind pt = comp_ntype(g->c, argv[0]);
+    if (pt != TY_STRING && pt != TY_REGEX) {
+      cr_mark_unsupported(g, id, "a String#scan pattern whose type is not "
+                                 "statically a String or a Regex (only String "
+                                 "and Regex patterns have a Crystal overload)");
+      buf_puts(b, "nil");
+      return 1;
+    }
+    buf_puts(b, "sp_scan_ruby(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    if (block >= 0) {
+      g->blk_splat_hint = 1;
+      cr_emit_block(b, g, block, 0, recv, name);
+      g->blk_splat_hint = 0;
+    }
+    return 1;
+  }
+  /* Ruby's String#each_line yields each line WITH its trailing terminator;
+     Crystal's chomps by default (lines(["a","b"]-style both ways exist),
+     chomp: false restores CRuby's exact answer, and the block form answers
+     the receiver. Ruby's separator-argument form shown as
+     `each_line(sep)` splits and KEEPS the separator; Crystal's each_line
+     takes no separator, so that shape stays refused. */
+  if (recv >= 0 && comp_ntype(g->c, recv) == TY_STRING && sp_streq(name, "each_line")) {
+    if (argc > 0) {
+      cr_mark_unsupported(g, id, "a String#each_line with a separator argument "
+                                 "(Crystal's each_line has no separator form)");
+      buf_puts(b, "nil");
+      return 1;
+    }
+    /* Block + used value: Ruby's each_line answers the receiver; Crystal's
+       answers nil. The tape (cr_emit_self_return_wrap) handles exactly this
+       shape but is keyed on the plain iterator emission, which would answer
+       with Crystal's chomped lines. Wrap here with the same tap spelling,
+       chomp: false inside. A `break` in the block would not survive the tap
+       (Ruby answers the break value), so such a call is refused at the Ruby
+       line instead. */
+    if (block >= 0 && g->cur_ctx.value) {
+      if (cr_subtree_has_kind(g, block, NK_BreakNode)) {
+        cr_mark_unsupported(g, block, "a break in a used String#each_line (the tap wrap would lose the break value)");
+        buf_puts(b, "nil");
+        return 1;
+      }
+      char tmp[48];
+      snprintf(tmp, sizeof tmp, "__cr_ret%d", g->tmp_seq++);
+      cr_emit_recv(g, recv, b);
+      buf_printf(b, ".tap { |%s| %s.each_line(chomp: false) ", tmp, tmp);
+      cr_emit_block(b, g, block, 0, recv, name);
+      buf_puts(b, " }");
+      return 1;
+    }
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".each_line(chomp: false)");
+    if (block >= 0) cr_emit_block(b, g, block, 0, recv, name);
+    return 1;
+  }
+
   /* Ruby's Enumerable#minmax answers a 2-element Array (nil-padded when empty);
      Crystal's minmax raises on an empty collection and answers a Tuple.
      `minmax?` answers a nil-padded Tuple for the same value, and `.to_a`
@@ -6663,6 +6986,87 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  def self.last=(v : Exception?)\n"
     "    @@last = v\n"
     "  end\n"
+    "end\n\n");
+  /* ---- Ruby-semantics helpers for the per-name method rung ----
+     Each helper spells what Ruby answers where Crystal's own method has a
+     different static shape. They are emitted once per program; a program that
+     uses none of the remapped names still compiles them (dead but harmless),
+     and the overload forms resolve by argument type at compile time. */
+  /* String#scan: Ruby answers one entry per match -- the whole-match String
+     when the pattern has no capture groups, otherwise the Array of captures
+     with non-participating groups left nil; MatchData#to_a is [whole, c1, ..],
+     so to_a.size == 1 identifies the capture-less shape for EVERY match of
+     that pattern at runtime, with no static group counting. A String pattern
+     is Ruby-converted verbatim (its metachars stay active), so Regex.new
+     without escaping is exact. The block form answers the receiver, per
+     CRuby's scan-with-block. */
+  buf_puts(&b,
+    "alias SpScanEnt = String | Array(String | Nil)\n"
+    "def sp_scan_ruby(s : String, re : Regex) : Array(SpScanEnt)\n"
+    "  entries = [] of SpScanEnt\n"
+    "  s.scan(re) { |m| a = m.to_a\n"
+    "    entries << (a.size == 1 ? a[0].not_nil! : a[1..]) }\n"
+    "  entries\n"
+    "end\n"
+    "def sp_scan_ruby(s : String, re : Regex, &)\n"
+    "  s.scan(re) { |m| a = m.to_a\n"
+    "    yield(a.size == 1 ? a[0].not_nil! : a[1..]) }\n"
+    "  s\n"
+    "end\n"
+    "def sp_scan_ruby(s : String, pat : String) : Array(SpScanEnt)\n"
+    "  sp_scan_ruby_scanstr(s, pat)\n"
+    "end\n"
+    "def sp_scan_ruby(s : String, pat : String, &)\n"
+    "  sp_scan_ruby_scanstr(s, pat) { |e| yield e }\n"
+    "  s\n"
+    "end\n"
+    "def sp_scan_ruby_scanstr(s : String, pat : String) : Array(SpScanEnt)\n"
+    "  entries = [] of SpScanEnt\n"
+    "  s.scan(Regex.new(pat)) { |m| a = m.to_a\n"
+    "    entries << (a.size == 1 ? a[0].not_nil! : a[1..]) }\n"
+    "  entries\n"
+    "end\n"
+    "def sp_scan_ruby_scanstr(s : String, pat : String, &)\n"
+    "  ents = [] of SpScanEnt\n"
+    "  s.scan(Regex.new(pat)) { |m| a = m.to_a\n"
+    "    ents << (a.size == 1 ? a[0].not_nil! : a[1..]) }\n"
+    "  ents\n"
+    "end\n\n");
+  /* match?: Ruby answers a Bool and leaves $~ untouched. The four overloads
+     cover the String/Regex receiver swap and the pos offset (a byte offset,
+     which Regex#match's pos parameter means the same way). A String pattern
+     is Ruby-converted verbatim to a regex source. Calling re.match leaves no
+     MatchData global in Silver (Crystal has none), so the $~ discipline holds. */
+  buf_puts(&b,
+    "def sp_match_p(s : String, p : Regex) : Bool\n"
+    "  !p.match(s).nil?\n"
+    "end\n"
+    "def sp_match_p(s : String, p : String) : Bool\n"
+    "  !Regex.new(p).match(s).nil?\n"
+    "end\n"
+    "def sp_match_p(s : String, p : Regex, pos : Int) : Bool\n"
+    "  pos = s.bytesize + pos if pos < 0\n"
+    "  !p.match(s, pos.to_i32).nil?\n"
+    "end\n"
+    "def sp_match_p(s : String, p : String, pos : Int) : Bool\n"
+    "  pos = s.bytesize + pos if pos < 0\n"
+    "  !Regex.new(p).match(s, pos.to_i32).nil?\n"
+    "end\n"
+    "def sp_match_p(re : Regex, s : String) : Bool\n"
+    "  !re.match(s).nil?\n"
+    "end\n"
+    "def sp_match_p(re : Regex, s : String, pos : Int) : Bool\n"
+    "  pos = s.bytesize + pos if pos < 0\n"
+    "  !re.match(s, pos.to_i32).nil?\n"
+    "end\n\n");
+  /* Integer#chr: Ruby answers a one-character String; Crystal's Int#chr
+     answers a Char. Ruby's bare form admits 0..255 and raises RangeError
+     beyond; Crystal's takes the whole codepoint range, so values >255 keep
+     their known divergence (Ruby raises, this prints the UTF-8 character),
+     pinned by the difference ledger when a program reaches it. */
+  buf_puts(&b,
+    "def sp_int_chr(n : Int) : String\n"
+    "  n.chr.to_s\n"
     "end\n\n");
   /* CRuby's Hash#inspect / #to_s spelling. Crystal prints symbol keys as
      `{:a => 1}`; CRuby (4.0) prints `{a: 1}` for a plain-label key and

@@ -1241,6 +1241,151 @@ there, but is sole once names collapse), so each named count is exact and the
 family total is the normalized one — 1,820 programs are sole under the
 stricter view against 2,089 under the normalized one.
 
+## E10 rung #1: the cheap per-name method batch
+
+The ladder's first rung took the cheap names of the *method not in the Crystal
+subset* row — the ones a build-and-run comparison hand-verified on both sides —
+and carried each to one of three ends: **allowed** (the name joins
+`cr_builtin_ok`), **remapped** (an emitter rewrite in `cr_emit_call_special`
+with the Ruby semantics spelled out), or **kept refused with a sharper reason**
+(the shapes a Crystal overload cannot take). Eleven names moved:
+`inject`, `format`/`sprintf`, `rand`, `scan`, `match?`, `each_line`, `chr`,
+`downto` — plus `upto`/`tap` semantics that already rode existing machinery.
+The per-name decisions, each against a dual CRuby-4.0.6 / Crystal-1.21.1 probe:
+
+- **`inject`.** The `inject` → `reduce` translation, the literal-symbol fold
+  (`inject(:+)`) and the block form already existed; only the allowlist entry
+  blocked them. Newly refused: the operator fold given *by a variable*
+  (`a.inject(op)`) — the desugarer only folds literal symbols, and Crystal's
+  `reduce` takes only a block — and the `Symbol` seed divergence stays pinned
+  (Ruby's `["a","b"].inject(:+)` raises `NoMethodError`; the fold produces
+  `"ab"`).
+- **`format` / `sprintf`.** Crystal's `sprintf` remap, with three guards: a
+  literal format carrying a Ruby-only named directive (`%<name>s`, `%{name}`)
+  or positional numbering (`%1$s`) is refused at the Ruby line (4 corpus
+  programs, named); a non-literal format is refused because it cannot be
+  screened; and an Array-typed argument is wrapped `[(...)]` because Crystal's
+  Ruby-compat overload *eats* an Array-typed argument as the argument list
+  itself (`sprintf("%s", arr)` answers `"1"`). The `%c` directive carries
+  Ruby's dual argument through both `%`-sugar and `sprintf`: a
+  statically-String argument is rewritten to its first character, which Ruby
+  uses ("hello" gives "h", "あ" stays あ) and Crystal's formatter otherwise
+  raises on ("Expected a char or integer"); Integer args are codepoints in
+  both and ride verbatim.
+- **`rand`.** Bare, Int and Range shapes are Crystal-identical (allowlist);
+  the Float argument is remapped (`rand(3.5)` is `rand(3)` in Ruby, Crystal
+  answers a Float) through `.to_i`; an argument that is not statically
+  Integer/Float/Range (a poly or symbol box) is refused — Crystal's `rand` has
+  no overload for the union. `srand` stays refused (absent from Crystal).
+- **`scan`.** A runtime shim, `sp_scan_ruby`: Ruby answers the whole-match
+  String per entry when the pattern has no capture group and the Array of
+  captures (nils for non-participating groups, whole match *not* included)
+  otherwise; Crystal's scan yields `MatchData`. `MatchData#to_a.size == 1`
+  discriminates the two shapes *per match at runtime*, with no static group
+  counting. A String pattern is Ruby-converted verbatim (`Regex.new(pat)`,
+  metachars stay active — matching Ruby's `String#scan(String)`); the empty
+  pattern matches n+1 sites in both; the block form answers the receiver. The
+  multi-param splat decision gained `blk_splat_hint` so a scan block's params
+  destructure captures like Ruby's.
+- **`match?`.** Overload helpers, `sp_match_p`, covering String/Regex
+  receiver-and-pattern swaps and the offset form. The offset is a byte offset
+  (Crystal's `Regex#match(str, pos)` means the same byte offset), narrowed to
+  `Int32`; Ruby's *negative* offset counts from the end, so the helpers rewrite
+  `pos < 0` as `bytesize + pos` first. `match?` answers a Bool and leaves `$~`
+  untouched (Crystal has no global to touch). A pattern that is not statically
+  String/Regex is refused (3 corpus programs).
+- **`each_line`.** Remapped to `.each_line(chomp: false)` — Ruby keeps the
+  newline, Crystal strips it by default. A separator argument is refused
+  (Crystal's has no separator form). The block form that uses its value gets
+  the tape's tap-replica spelling inline (the tape runs *after* the special
+  branches, which would answer Crystal's `nil`), and a `break` inside such a
+  block is refused — Ruby answers the break value, the wrap would lose it.
+  Blockless chains ride the existing Enumerator→Iterator machinery; a stored
+  Enumerator's `.next` and Iterator-missing `.take` remain measured gaps.
+- **`chr`.** Two constructs under one name. `Integer#chr` is `sp_int_chr`
+  (`n.chr.to_s`): values 0..255 are byte-identical, and beyond 255 Ruby raises
+  `RangeError` where Crystal prints the UTF-8 character — annotated, not
+  guarded (Crystal has no `RangeError` to raise; it is in the refused-constants
+  table). `String#chr` — the first *character* — is exactly `s[0, 1]`
+  (`String#[]` counts characters in both languages, so a multibyte first char
+  and the empty receiver are byte-identical). The NUL byte renders `\x00` in
+  CRuby's inspect and `\u0000` in Crystal's — one of the render divergences the
+  ledger tracks.
+- **`downto`** (with `upto`): allowlisted; the self-returning tape's receiver
+  guard was extended to the Integer iterators, and to String for `each_line`.
+
+### What the rung measured
+
+On the 127 programs whose *only* obstacle was one of these names (the
+sole-obstacle lists from `scripts/crystal_obstacle_survey.sh`), after the rung:
+
+| name | PASS | DIFF | BUILDFAIL | REFUSED |
+|---|---|---|---|---|
+| scan | 5 | 1 | 8 | 1 |
+| format | 2 | 0 | 1 | 4 |
+| each_line | 1 | 0 | 3 | 4 |
+| inject | 2 | 1 | 3 | 2 |
+| match? | 2 | 0 | 4 | 3 |
+| chr | 3 | 1 | 2 | 0 |
+| rand | 3 | 1 | 1 | 2 |
+| downto | 3 | 3 | 1 | 0 |
+| **total (127)** | **21** | **7** | **23** | **76** |
+
+The row is the honest shape of the obstacle survey's warning: an allowance is
+not a PASS. Twenty-eight of the 127 now *build and run* (21 agree byte for byte),
+the rest surface the next obstacle — a pre-existing one the earlier refusal was
+masking, or a shape the rung itself refuses.
+
+### What the unmasking surfaced
+
+The BUILDFAIL/DIFF tail is a mix of four classes:
+
+1. **Pre-existing fallout, newly materialized.** The corpus had refused these
+   programs at the batch's names, so their *second* obstacle never got a build
+   attempt: `MatchData | Nil` indexing after `match` (6 scan/regex programs),
+   invalid-in-Crystal regex backrefs (`(?<1>…)` numeric group names —
+   "subpattern name must start with a non-digit"), the undefined
+   `RUBY_REVISION` constant, `Symbol#succ`, a module function shadowing
+   `Integer()` (a constant-name parse error in Crystal), `Time#-` with a
+   String, and the R2 empty-container pin meeting a runtime-union (`scan`
+   entries) instead of the analyzer's String. None is a regression; all are
+   now visible and measurable instead of hidden behind a name.
+2. **A pre-existing *silent* wrong answer, found and fixed.** Allowing `chr`
+   exposed that the corpus's embedded-NUL programs had never actually been
+   built past their first obstacle — and that the string-literal escape read
+   `nt_str` with strlen semantics, silently truncating the emitted literal at
+   an embedded NUL (`s = "a\0b"` emitted as `s = "a"`). The parse side stores
+   length-preservingly (`nt_put_str(..., pm_string_length)`); `cr_emit_escaped`
+   now walks the explicit length, and the node-table call sites pass
+   `nt_str_len`, so a NUL escapes as `\x00` exactly as any other control byte.
+   The analyzer-side readers of string content still truncate at a NUL; the
+   literal emission is the part that was shipping a wrong value verbatim.
+3. **A Crystal stdlib limitation, now refused honestly.** `Range#cover?` with
+   a Range argument: Ruby walks the other Range's endpoints; Crystal's
+   `covers?` fails to typecheck against another Range
+   (its own `value >= begin_value` sees a Range). Refused at the Ruby line
+   rather than landing in range.cr.
+4. **The rung's own refusals** — the named shapes above: poly `match?`
+   patterns, scan blocks whose tail value is used, separator `each_line`,
+   variable-held symbol folds, non-numeric `rand` arguments.
+
+### What stayed refused, and why
+
+The heavier names of the row stay future rungs, each with its shape known from
+probes: `catch`/`throw` (an exception-tag shim, measured doable), `[]=` array
+splice (a runtime splice helper, roughly an R2-sized change), `chomp`
+(net-negative on nilable receivers — `gets.chomp` — measured), `to_sym`,
+`setbyte`, `replace`, the `class` pass-through (Crystal's `x.class` is not an
+Object; the `p x.class` scalar shim does not descend into composite literals or
+method bodies, so `p [1].class` would print `Array(Int32)`), and
+`block_given?` — absent from Crystal, whose optional-block idiom is an
+overload pair on block arity (the `File.open` precedent; verified in a probe:
+`def f(&)` + `def f` resolve by block presence, `f` → 0-blockless copy and
+`f { }` → the `&` copy); the plan is a
+paired-overload emission where the blockless copy folds `block_given?` into
+`false` and `yield` into a `LocalJumpError` raise. `srand` cannot be: the name
+is absent from Crystal entirely.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
