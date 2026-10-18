@@ -727,6 +727,22 @@ expect_agree "struct_to_h_print" 'P = Struct.new(:a); p P.new(1).to_h'
 expect_diverge "struct_member_name_error" "no NameError in Crystal, so IndexError" 'P = Struct.new(:a)
 p(begin; P.new(1)[:zz]; rescue => e; e.class; end)'
 
+# Statement-position GC.start rewrites to GC.collect: "collect now" in both,
+# and neither language prints anything (a USED GC.start stays refused -- see
+# the refusal ledger).
+expect_agree "gc_start_statement" 'GC.start
+p :alive'
+
+# A MatchData's INSPECT: Ruby renders `#<MatchData "b">`, Crystal renders
+# `Regex::MatchData("b")` (to_s agrees -- it is the bare match). Surfaced when
+# rung #2 let a GC-stress program build past its GC.start refusal and inspect
+# match results held in containers.
+expect_diverge "matchdata_inspect_format" \
+  "MatchData inspect is Regex::MatchData(...) in Crystal" \
+  'm = "ab".match(/b/)
+p [m]
+p m.inspect'
+
 if [ "$ok" = 1 ]; then
   echo "crystal-difference-test: PASS (agree=$n_agree refuse=$n_refuse diverge=$n_diverge)"
 else

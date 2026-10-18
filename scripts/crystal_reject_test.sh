@@ -48,7 +48,7 @@ expect_refuse "the exception class 'TypeError' has no Crystal equivalent" 'begin
 expect_refuse "the constant 'TypeError' (Crystal has no TypeError exception class)" 'p TypeError'
 
 # ---- methods that do not exist on this receiver ------------------------------
-expect_refuse "method 'start' is not available on this receiver" 'GC.start'
+expect_refuse "method 'start' is not available on this receiver" 'x = GC.start; p x'
 expect_refuse "method 'stat' is not available on this receiver"  'p GC.stat'
 expect_refuse "method 'value' is not available on this receiver" 'Thread.new { 1 }.value'
 expect_refuse "method 'locked?' is not available on this receiver" 'm = Mutex.new; p m.locked?'

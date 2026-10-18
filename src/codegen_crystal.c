@@ -2440,11 +2440,13 @@ static int cr_builtin_ok(const char *n) {
          take_while, find, each_with_index, ... -- are refused at that helper and
          never reach this table, so they are not listed here.)
         Deliberately NOT added from the same sweep, because Crystal's version is
-       not Ruby's: product/union/divmod/rpartition/partition/minmax return a
-       Tuple where Ruby returns an Array (so `p` and `.class` differ), bsearch
+       not Ruby's: union/divmod/rpartition/partition/minmax return a
+       Tuple where Ruby returns an Array (so `p` and `.class` differ; product
+       is handled by a cartesian_product rewrite in rung #2), bsearch
        disagrees on a no-match, and union/difference/take/except/default/
        delete_if/pow/ord/casecmp/swapcase/chop/to_sym/intern/delete_suffix/
-       reverse_each/ljust/center/then/yield_self do not exist in Crystal at all. */
+       ljust/center/then/yield_self do not exist in Crystal at all
+       (reverse_each does exist on Array and is gated in rung #2). */
     "fill", "each_index", "max", "min", "map!", "slice_when", "upto",
     "itself", "dig", "tr",
     "compact", "flatten", "chunk_while",
@@ -2503,6 +2505,36 @@ static int cr_builtin_ok(const char *n) {
     "sqrt", "sin", "cos", "tan", "log", "exp",
     /* Object / constructors */
     "new", "nil?", "inspect", "dup",
+    /* E10 ladder rung #2 (2026-10-18). Each of these is receiver-GATED at
+       cr_emit_call_special, which lets through only the shapes probed
+       byte-identical by a Crystal build-and-run against CRuby and names the
+       refusal for every other shape, so the allowlist entry alone never
+       decides a call:
+         Array   -> sort!, sort_by!, replace, product (rewritten to
+                    cartesian_product, whose Tuple answer the rewrite maps
+                    back to Ruby's Arrays); uniq! passes only at statement
+                    position (Ruby answers nil when nothing was removed)
+         String  -> lines (chomp: false rewrite) and each_char (blockless
+                    form maps Chars back to one-character Strings, the same
+                    spelling as chars above)
+         numeric -> zero?
+         Array   -> reverse_each, block form or not (the blockless form
+                    answers an Enumerator in both languages; refused are the
+                    shapes Crystal cannot compile -- beginless, Float- or
+                    String-bounded, or a Range held in a value -- and the
+                    blockless each_with_index/each_pair chains, whose
+                    Enumerator elements are Tuples there, not Arrays)
+         any     -> === (Crystal's Object#=== is ==, like Ruby's; class
+                    objects ride the constant remap, so `Integer === 5`
+                    arrives as `Int64 === 5` -- Ruby's instance test in
+                    both; only foreign operands against a Range or Regexp
+                    are refused, as compile errors there)
+       Deliberately NOT added from the same survey, each verified against
+       Crystal 1.21: to_sym, between?, oct, ord, collect, collect!, printf
+       (%b formats a Bool there), pp, same_object? -- absent or wrong -- and
+       to_h/chomp, kept out for the net-negative reasons above. */
+    "sort!", "uniq!", "sort_by!", "replace", "product", "reverse_each",
+    "lines", "each_char", "zero?", "===",
   };
   for (size_t i = 0; i < sizeof ok / sizeof ok[0]; i++)
     if (sp_streq(n, ok[i])) return 1;
@@ -5311,6 +5343,250 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ".minmax?.to_a");
     return 1;
   }
+
+  /* ---- rung #2 (2026-10-18): the second cheap per-name batch. Every name
+     below was probed by building and running Crystal 1.21 against CRuby; the
+     gates let through exactly the probed shapes and name every other. ---- */
+  /* Bare calls: Ruby defines all of these on a receiver, never on Kernel, so
+     a receiverless spelling would emit a call Crystal cannot resolve. */
+  if (recv < 0 && !cr_user_method_ok(g, name, TY_UNKNOWN, 1)) {
+    static const char *const need_recv[] = {
+      "zero?", "sort!", "uniq!", "sort_by!", "reverse_each", "replace",
+      "lines", "each_char", "product", NULL };
+    for (int i = 0; need_recv[i]; i++)
+      if (sp_streq(name, need_recv[i])) {
+        cr_mark_unsupported(g, id, "a bare call to a method Ruby defines on a receiver");
+        buf_puts(b, "nil");
+        return 1;
+      }
+  }
+  /* GC.start: Crystal has no GC.start, but GC.collect is the same "run a
+     collection now" request and neither is observable on stdout, so the
+     statement form is rewritten. A used value still falls into the named
+     refusal below (Ruby answers the GC module), as does every call when the
+     program defines its own GC. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "start") &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      sp_streq(nt_str(g->nt, recv, "name"), "GC")) {
+    int user_gc = 0;
+    for (int i = 0; i < g->c->nclasses; i++)
+      if (g->c->classes[i].name && sp_streq(g->c->classes[i].name, "GC")) user_gc = 1;
+    if (!user_gc && g->cur_ctx.value == 0) { buf_puts(b, "GC.collect"); return 1; }
+  }
+  /* String#lines: Crystal's lines chomps by default, Ruby's keeps the
+     terminators; chomp: false restores Ruby's exact answer (probed). Crystal
+     1.21 knows only the chomp form, so the separator forms (lines(sep), the
+     paragraph-mode lines("")) and the block form (Crystal rejects a block on
+     lines at compile time) are named. */
+  if (recv >= 0 && comp_ntype(g->c, recv) == TY_STRING && sp_streq(name, "lines") &&
+      !cr_user_method_ok(g, name, TY_STRING, 0)) {
+    if (argc > 0 || block >= 0) {
+      cr_mark_unsupported(g, id, "a String#lines with a separator or block (Crystal's "
+                                 "lines has only a chomp option)");
+      buf_puts(b, "nil");
+      return 1;
+    }
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".lines(chomp: false)");
+    return 1;
+  }
+  /* String#each_char mirrors chars above: the blockless chained form maps each
+     Char back to a one-character String; a block form is refused rather than
+     silently Char-typing the block parameter. */
+  if (recv >= 0 && argc == 0 && comp_ntype(g->c, recv) == TY_STRING &&
+      sp_streq(name, "each_char") && !cr_user_method_ok(g, name, TY_STRING, 0)) {
+    if (block >= 0) {
+      cr_mark_unsupported(g, id, "String#each_char with a block (Crystal's each_char "
+                                 "yields Char; Ruby's yields one-character Strings)");
+      buf_puts(b, "nil");
+      return 1;
+    }
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".chars.map(&.to_s)");
+    return 1;
+  }
+  /* zero? is numeric in Ruby and Number-side in Crystal, so the concrete
+     numeric receivers pass through to Crystal's own zero?. Widened receivers
+     keep the dynamic-dispatch model's answer; everything else is named. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "zero?") &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    TyKind zt = comp_ntype(g->c, recv);
+    if (zt != TY_INT && zt != TY_BIGINT && zt != TY_FLOAT &&
+        zt != TY_POLY && zt != TY_UNKNOWN) {
+      cr_mark_unsupported(g, id, "Ruby's zero? is numeric; this receiver has no zero?");
+      buf_puts(b, "nil");
+      return 1;
+    }
+  }
+  /* sort!/sort_by!/replace: Crystal's Array spells them identically, and all
+     three answer the receiver in both languages (probed, with the block
+     comparator). Only Array receivers; sort_by! needs its block in both
+     languages. uniq! is NOT rewritten here: Ruby answers nil when nothing was
+     removed while Crystal answers the receiver, so its used value diverges --
+     it passes at statement position and is named otherwise. */
+  if (recv >= 0 && (sp_streq(name, "sort!") || sp_streq(name, "uniq!") ||
+                    sp_streq(name, "sort_by!") || sp_streq(name, "replace")) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    TyKind bt = comp_ntype(g->c, recv);
+    if (!ty_is_array(bt)) {
+      /* leave other receivers to the receiver-typed tables (Hash#replace is
+         named there); name the shapes no table covers. */
+      if (bt == TY_STRING || bt == TY_STRBUF) {
+        if (sp_streq(name, "replace"))
+          cr_mark_unsupported(g, id, "Ruby's String mutators have no Crystal form "
+                                     "(Crystal's String is immutable)");
+        else
+          cr_mark_unsupportedf(g, id, "Ruby's %s is an Array mutator; this receiver "
+                                      "has no Crystal form", name);
+        buf_puts(b, "nil");
+        return 1;
+      }
+      if (bt != TY_UNKNOWN && bt != TY_POLY &&
+          !(ty_is_hash(bt) && sp_streq(name, "replace"))) {
+        cr_mark_unsupportedf(g, id, "Ruby's %s is an Array mutator; this receiver "
+                                    "has no Crystal form", name);
+        buf_puts(b, "nil");
+        return 1;
+      }
+    } else if (sp_streq(name, "sort_by!") && block < 0) {
+      cr_mark_unsupported(g, id, "sort_by! without a block");
+      buf_puts(b, "nil");
+      return 1;
+    } else if (sp_streq(name, "uniq!") && g->cur_ctx.value) {
+      cr_mark_unsupported(g, id, "the value of a uniq! (Ruby answers nil when "
+                                 "nothing was removed; Crystal answers the receiver)");
+      buf_puts(b, "nil");
+      return 1;
+    } else if (sp_streq(name, "replace")) {
+      if (argc != 1) {
+        cr_mark_unsupported(g, id, "Array#replace with another arity than one argument");
+        buf_puts(b, "nil");
+        return 1;
+      }
+      TyKind at = comp_ntype(g->c, argv[0]);
+      if (at != bt) {
+        cr_mark_unsupported(g, id, "Array#replace with a widened or foreign-typed "
+                                   "operand (Crystal's replace requires the same "
+                                   "element type)");
+        buf_puts(b, "nil");
+        return 1;
+      }
+    }
+  }
+  /* reverse_each: Crystal answers it on Array and on a Range, block form or
+     not (a blockless one answers an Enumerator in both languages, and the
+     block form's self-answer is already wrapped by cr_iter_returns_self's
+     tape). Only Range shapes that cannot compile there are refused: a
+     beginless Range (its expansion reads the nil endpoint -- probed), a
+     Float- or String-bounded Range (the same succ/step gap as every other
+     iteration on those), and a Range that arrives as a value, where the type
+     model cannot see whether it has a begin at all. */
+  if (recv >= 0 && sp_streq(name, "reverse_each") &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    TyKind rt2 = comp_ntype(g->c, recv);
+    /* Blockless Enumerable chains arrive here as `...each_with_index().to_a`;
+       Crystal's each_with_index/each_pair Enumerators carry their elements as
+       Tuples, so the chain materializes [{20, 1}] where Ruby answers [[20, 1]]. */
+    if (block < 0 && nt_kind(g->nt, recv) == NK_CallNode) {
+      int inner = recv;
+      const char *inn = nt_str(g->nt, inner, "name");
+      if (inn && sp_streq(inn, "to_a")) {
+        inner = nt_ref(g->nt, inner, "receiver");
+        inn = inner >= 0 ? nt_str(g->nt, inner, "name") : NULL;
+      }
+      if (inn && (sp_streq(inn, "each_with_index") || sp_streq(inn, "each_pair")) &&
+          inner >= 0 && nt_ref(g->nt, inner, "block") < 0) {
+        cr_mark_unsupported(g, id, "reverse_each after a blockless each_with_index/"
+                                   "each_pair (Crystal's Enumerator carries those "
+                                   "elements as Tuples)");
+        buf_puts(b, "nil");
+        return 1;
+      }
+    }
+    if (rt2 == TY_STR_RANGE || rt2 == TY_FLOAT_RANGE ||
+        (rt2 == TY_RANGE && nt_kind(g->nt, recv) != NK_RangeNode) ||
+        (nt_kind(g->nt, recv) == NK_RangeNode && nt_ref(g->nt, recv, "left") < 0)) {
+      cr_mark_unsupported(g, id, "reverse_each on this Range (Crystal's expansion "
+                                 "needs a begin and steppable endpoints)");
+      buf_puts(b, "nil");
+      return 1;
+    }
+  }
+  /* Array#product: Ruby answers an Array of 2-element Arrays; Crystal's own
+     product is deprecated and answers Tuples, but cartesian_product answers
+     those same pairs in Ruby's order, and `.map(&.to_a)` restores Array
+     elements -- probed byte-identical. The rewrite calls a Crystal method on
+     BOTH sides, so both must carry a static Crystal array type (the gate's
+     own test): a receiver the emitter keeps as a raw SpValue handle has no
+     cartesian_product to call. Every other product shape (block, several
+     operands, non-Array or widened operand) is named. */
+  if (recv >= 0 && sp_streq(name, "product") &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    TyKind pt = argc == 1 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+    TyKind at = argc == 1 ? comp_ntype(g->c, argv[0]) : TY_UNKNOWN;
+    int conc = 0;
+    if (argc == 1 && block < 0 && ty_is_array(pt) && ty_is_array(at)) {
+      /* A side may keep the analyzer's widened kind if the NODE is a literal
+         array: those emit as a real Crystal `Array(SpValue)` value. Only a
+         widened local or call result stays a raw SpValue handle. */
+      int pok = nt_kind(g->nt, recv) == NK_ArrayNode, aok = nt_kind(g->nt, argv[0]) == NK_ArrayNode;
+      Buf pr;
+      conc = 1;
+      memset(&pr, 0, sizeof pr);
+      if (!pok && !cr_map_type(g, pt, &pr)) conc = 0;
+      free(pr.p);
+      memset(&pr, 0, sizeof pr);
+      if (!aok && !cr_map_type(g, at, &pr)) conc = 0;
+      free(pr.p);
+    }
+    if (conc) {
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ".cartesian_product(");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ").map(&.to_a)");
+      return 1;
+    }
+    cr_mark_unsupported(g, id, "a product other than `a.product(b)` on Crystal-typed "
+                               "arrays (Crystal spells it cartesian_product, whose "
+                               "answer is Tuples)");
+    buf_puts(b, "nil");
+    return 1;
+  }
+  /* case equality: Crystal's Object#=== is ==, exactly Ruby's (probed on Bool,
+     Array, Hash, String and user-class receivers, cross-type included), so the
+     name rides the generic emitter like `==` does. Class-object receivers need
+     nothing extra here: a constant emits through cr_const_remap/cr_core_class_name
+     first, so `Integer === 5` arrives at Crystal as `Int64 === 5` -- Module#===,
+     Ruby's instance test, in both languages. Two operand shapes are refused
+     because Crystal cannot compile them, not because they mean something
+     different: Range#=== expands into endpoint comparisons (a foreign-typed
+     operand is a build error inside range.cr, while Ruby answers false), and
+     Regex#=== takes a String. */
+  if (recv >= 0 && argc == 1 && sp_streq(name, "===") &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    TyKind et = comp_ntype(g->c, recv);
+    if (et == TY_REGEX) {
+      TyKind aty = comp_ntype(g->c, argv[0]);
+      if (aty != TY_STRING && aty != TY_STRBUF) {
+        cr_mark_unsupported(g, id, "=== against a Regexp with a non-String operand "
+                                   "(Crystal's Regex#=== takes a String)");
+        buf_puts(b, "nil");
+        return 1;
+      }
+    }
+    if (et == TY_RANGE || et == TY_STR_RANGE) {
+      TyKind aty = comp_ntype(g->c, argv[0]);
+      int ok = et == TY_RANGE ? (aty == TY_INT || aty == TY_FLOAT || aty == TY_BIGINT)
+                              : (aty == TY_STRING || aty == TY_STRBUF);
+      if (!ok) {
+        cr_mark_unsupported(g, id, "=== against a Range with a foreign-typed operand "
+                                   "(Crystal compares it to the endpoints)");
+        buf_puts(b, "nil");
+        return 1;
+      }
+    }
+  }
+
   if (cr_emit_binop_call(g, c, b)) return 1;
 
   if (cr_emit_index_call(g, c, b)) return 1;

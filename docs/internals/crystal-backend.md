@@ -1213,7 +1213,9 @@ usual suspect has a second obstacle behind it. That is what hid the
 scans the whole program regardless), and `scripts/crystal_obstacle_survey.sh`
 reports, per reason, how many programs have it as their **only** obstacle — the
 real ceiling on a single fix. Re-measured 2026-10-18 at HEAD (after E10 rung
-#1; the previous table was computed before it landed and every row shifted) on
+#1; the previous table was computed before it landed and every row shifted; E10
+rung #2 has since consumed the `zero?`, `===`, `each_char`, `reverse_each`,
+`replace`, `product`, `sort!`/`uniq!`/`sort_by!` and `GC.start` entries) on
 the 7,474-program corpus:
 
 ```
@@ -1423,6 +1425,167 @@ splice (a runtime splice helper, roughly an R2-sized change), `chomp`
 Object; the `p x.class` scalar shim does not descend into composite literals or
 method bodies, so `p [1].class` would print `Array(Int32)`). `srand` cannot be:
 the name is absent from Crystal entirely.
+
+## E10 rung #2: the second cheap per-name batch
+
+The same shape as rung #1: the remaining cheap names of the two method rows —
+each carried to **allowed**, **remapped**, or **kept refused with a sharper
+reason**, against a dual CRuby-4.0.6 / Crystal-1.21.1 build-and-run probe. Ten
+names moved — `lines`, `each_char`, `zero?`, `sort!`, `sort_by!`, `uniq!`,
+`replace`, `reverse_each`, `product`, `===` — plus a statement-position
+`GC.start` → `GC.collect` rewrite. Each joins `cr_builtin_ok` only alongside a
+receiver gate in `cr_emit_call_special`: the allowlist entry alone never
+decides a call, and every shape the gate does not cover is refused with a
+line-anchored reason. A receiverless call to any of the receiver-defined names
+is refused unless the program defines the name itself (the same bare-receiver
+guard the earlier rungs learned to need).
+
+- **`lines`.** A String rewrite: `lines` is `lines(chomp: false)` — Crystal
+  chomps the terminator by default, Ruby keeps it (probed byte-identical,
+  terminators and trailing empty line included). Crystal 1.21 knows only that
+  one signature, so the separator forms — `lines(sep)` and paragraph-mode
+  `lines("")` — and the block form (a compile error on Crystal's `lines`) are
+  refused at the Ruby line.
+- **`each_char`.** The blockless chained form rewrites like `chars`,
+  `.chars.map(&.to_s)`, mapping each `Char` back to a one-character String —
+  what the corpus's chained uses want (`s.each_char.map { … }`, issue_2901).
+  The block form is refused: Crystal's block parameter is a `Char` where Ruby
+  yields a one-character String.
+- **`zero?`.** Concrete `Int`/`BigInt`/`Float` receivers pass to Crystal's own
+  `zero?`; a widened receiver keeps the dynamic-dispatch model's answer;
+  anything else is named (Ruby's `zero?` is numeric).
+- **`sort!`, `sort_by!`, `replace`, `uniq!`.** Array mutators Crystal spells
+  identically, and all four answer the receiver in both languages (probed,
+  comparator block and aliasing included); `sort_by!` needs its block in both.
+  `replace` additionally requires one argument whose element type matches the
+  receiver's — Crystal's `replace` will not take `Array(SpValue)` for an
+  `Array(Int64)` — so widened or foreign operands are named. `uniq!` is the
+  one the probe caught: **Ruby answers nil when nothing was removed**, Crystal
+  answers the receiver — so `uniq!` passes at statement position only, and its
+  used value is refused by name. On widened arrays the blockless forms are
+  fine: the runtime's boxed value carries `<=>`, `==` and `hash`, so those
+  comparisons run with Ruby's semantics at runtime.
+- **`reverse_each`.** Answers an `Enumerator` without a block in both
+  languages, and the block form's self-answer rides `cr_iter_returns_self`'s
+  tape. The refusals are the shapes that cannot compile or cannot agree: a
+  beginless Range (its expansion reads the nil endpoint — probed inside
+  `range.cr`), a Float- or String-bounded Range (the same succ/step gap as
+  every other iteration on those), a Range that arrives as a value, where the
+  type model cannot see whether it has a begin at all, and blockless
+  `each_with_index`/`each_pair` chains — Crystal's Enumerators carry those
+  elements as Tuples, printing `[{20, 1}]` where Ruby answers `[[20, 1]]`.
+- **`product`.** The one-arm form rewrites: `a.product(b)` is
+  `a.cartesian_product(b).map(&.to_a)` — Ruby's order and its Array-of-2-Arrays
+  shape (probed byte-identical, empty operand included). Both sides must carry
+  a static Crystal array type (the gate's own test) or be literal arrays,
+  because the rewrite calls a Crystal method on each: a widened local emits as
+  a raw `SpValue` handle, which has no `cartesian_product`. The block form,
+  several operands, and non-Array operands are named — Crystal's own `product`
+  answers Tuples.
+- **`===`.** Rides the generic emitter exactly like `==`: Crystal's
+  `Object#===` *is* `==`, probed cross-type (`true === 1` answers false in
+  both) and through a user-defined `==` (Crystal delegates). Class-object
+  receivers need nothing: a class constant emits through the constant remap
+  first, so `Integer === 5` arrives at Crystal as `Int64 === 5` — `Module#===`,
+  Ruby's instance test, in both languages, and user classes resolve directly.
+  Two operand shapes are refused because Crystal cannot compile them: against
+  a Range (its expansion compares the endpoints — a foreign-typed operand is
+  a build error while Ruby answers false) and against a Regexp (takes a
+  String).
+- **`GC.start`.** At statement position, rewritten to `GC.collect` — the same
+  "collect now" request, observable in neither language's output, and skipped
+  when the program defines its own `GC`. A used value still falls into the
+  existing named refusal (Ruby answers the `GC` module itself); the refusal
+  and agree ledgers pin both positions.
+
+The first full run of this rung **failed** the zero-regression gate on three
+previously-PASSing programs, and both failures were the same mistake: a
+blanket class-object refusal on `===` had shadowed the constant remap that
+already made `Animal === d` and `Integer === 5` correct (class_case_eq,
+issue_2889), and a needs-a-block refusal on `reverse_each` had shadowed the
+blockless enumerator chains that already compile and agree
+(nested_array_element_narrows). Both guards were narrowed to the probed-failure
+shapes. The point generalizes: an allowlisted name runs *before* machinery that
+may already handle some of its shapes, so a rung's gate has to be the corpus,
+not a reading of the code.
+
+### What the rung measured
+
+On the 29 programs whose *only* obstacle was one of these names (sole-obstacle
+lists from the WHYS logs), after the rung:
+
+| name | PASS | DIFF | BUILDFAIL | REFUSED |
+|---|---|---|---|---|
+| GC.start | 5 | 0 | 3 | 0 |
+| zero? | 1 | 0 | 4 | 0 |
+| sort! | 1 | 0 | 1 | 0 |
+| uniq! | 1 | 0 | 0 | 0 |
+| each_char | 0 | 0 | 1 | 2 |
+| replace | 0 | 0 | 1 | 2 |
+| sort_by! | 0 | 0 | 1 | 1 |
+| === | 0 | 0 | 1 | 0 |
+| product | 0 | 0 | 1 | 0 |
+| reverse_each | 0 | 0 | 0 | 3 |
+| **total (29)** | **8** | **0** | **13** | **8** |
+
+Rung #1's warning holds one-for-one: an allowance is not a PASS — but programs
+whose obstacle lists were *longer* converted too, and there the rung's real
+harvest is: the full corpus moved **612 → 636 PASS (+24)**, 107 → 108 DIFF,
+499 → 516 BUILDFAIL, 6,256 → 6,214 REFUSED. The 24 newly-passing programs are
+the GC-root family (8), the array mutators (`sort!`/`uniq!`/`sort_by!` used
+via `dup`, via `to_h`, statement-position: 6), `===` on bools, arrays, hashes
+and a poly-scalar arg (3), and `issue_2901` (the `each_char.map` chain),
+`issue_3018`, `loop_return_frame_pop`, `array_product`, `uniq_block`,
+`poly_map_receiver_rooted`. The DIFF count moved by one — the latent
+MatchData-inspect divergence the GC rewrite let build
+(`inspect_result_survives_gc`), now pinned in the difference ledger as
+`matchdata_inspect_format`. One previously-BUILDFAIL program moved the good
+way: `range_case_eq_type_mismatch` now names its failure (`=== against a Range
+with a foreign-typed operand`) instead of failing inside `range.cr`. The gate:
+**PASS — 612 baselined, 0 regressions** — with the corpus re-baselined to
+636/108/516/6,214.
+
+### What the unmasking surfaced
+
+Thirteen sole-obstacle programs — all thirteen BUILDFAILs, and five more of
+the 18 newly-materialized ones — fail to build on emits that predate this
+rung: the earlier refusal was masking them, exactly as in rung #1. By family:
+
+1. **The GC-stress programs' own emits.** Seven of the 18 are `GC.start`
+   programs whose *other* lines carry older gaps: `String.new` given a non-
+   pointer argument, a unary `+@` on a String emitting as `+()` with no
+   operand, a heap-poly `<<`, indexing or `+` across an `Array | Nil` union,
+   and one malformed `end`. One more, `issue_3223`, fails on `Array(SpValue)`
+   `transpose` — Crystal's `element_type` probe walks the empty array's
+   *element* (`Enumerable.element_type(SpValue)`), a stdlib dead end for boxed
+   elements, not the `product` lines, which compile and answer correctly.
+2. **Non-comparable sort keys.** `sort_by`/`sort` with `Bool` or `nil` keys:
+   Crystal's stdlib implements `sort_by` as `sort! { |x, y| x[1] <=> y[1] }`,
+   and `Bool` has no `<=>`. Ruby's singleton-key fast path has no Crystal
+   counterpart; the pre-existing `sort_by` lines fail the same way as the new
+   `sort_by!` ones.
+3. **Tuple/boxed-chain and `Hash[]=` emits.** `Hash(SpValue, SpValue)[]= `
+   taking a raw String (issue_2879), `with_index` on a Hash enumerator, a
+   recursive block whose value types disagree, and boxed-value chains
+   (`bundle_int_a`, `dup_untyped`, `ewi_map`, poly splice) — each a pre-existing
+   emit that now reaches the compiler.
+4. **The rung's own refusals** — the named shapes above: separator/block
+   `lines`, block `each_char`, `uniq!`'s used value, `replace` across element
+   types, the uncompilable Range `reverse_each` shapes and Tuple-element
+   enumerator chains, foreign `===` operands against Range/Regexp, `zero?` on
+   non-numerics, `product` across widened handles.
+
+### What stayed refused, and why
+
+Verified absent from Crystal 1.21 against `/usr/share/crystal/src` and a
+build probe, so no remap exists: `to_sym`, `between?`, `collect`, `oct`,
+`ord`, `equal?`, `eql?`, `respond_to?`, `frozen?`, `then`, `freeze`,
+`same_object?`, `yield_self`, `String#ord`, `GC.start` as a value, `GC.stat`,
+and `Hash#replace` (Array's exists; the Hash one kept its named refusal).
+`printf` stays refused for a measured reason — Crystal's `%b` formats
+booleans, Ruby's prints strings — and `pp`/`to_h` keep their net-negative
+precedents from rung #1. Each remains a line-anchored refusal, not a silent
+one.
 
 ## Ruby → Crystal divergences handled
 
