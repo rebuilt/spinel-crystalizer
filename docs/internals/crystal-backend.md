@@ -12,7 +12,7 @@ questions, not to replace the C backend:
 
 **Verdict: yes to both, for a concrete subset.** The parser and analyzer are
 reused verbatim; only the emitter is new. A 7,474-program corpus now runs through
-the Crystal path: 579 compile and match CRuby byte-for-byte on stdout, and the
+the Crystal path: 612 compile and match CRuby byte-for-byte on stdout, and the
 rest are refused with a line-anchored reason naming the construct (see
 [Results](#results)).
 
@@ -1043,10 +1043,17 @@ discipline forbids. They stay refused, now naming the class. A
 `StandardError < Exception` shim was rejected too: it would narrow the existing
 broad rescue (which maps to `Exception`) and regress PASS.
 
-> **Reopened by the P25.0 measurement.** The obstacle survey below puts the
-> exception-class family at **117 sole-obstacle programs**, more than double the
-> 55 P24 acted on, and three names carry most of it (`NoMethodError` 35,
-> `TypeError` 27, `NameError` 13). See [the ladder the obstacle survey
+> **Closed by the branch experiment (2026-10-17).** The survey had put this
+> family at **117 sole-obstacle programs** then (119 now — `NoMethodError` 43,
+> `TypeError` 31, `NameError` 13 carry most of it), so the question was re-run
+> as an experiment rather than a re-assertion: branch `cr-e2-exception-shim`
+> emits the missing classes as Crystal shims and measures on the 7,347-program
+> corpus of the time — **+3 PASS, +12 DIFF, +102 BUILDFAIL**. The predicted
+> trade (unmasked BUILDFAIL, no PASS) came true almost exactly, and the branch
+> also classified what fixing it further would take: per-class constructor
+> arities, per-class members (`SystemExit#status`), and raise-site dispatch
+> under poly receivers. The family stays refused, naming the class. See
+> [the ladder the obstacle survey
 > implies](#the-ladder-the-obstacle-survey-implies).
 
 ## P25.0: valued control flow, and expression forms for the value position
@@ -1205,41 +1212,60 @@ usual suspect has a second obstacle behind it. That is what hid the
 `SPINEL_CRYSTAL_WHYS=1` makes the emitter print **every** unsupported reason (it
 scans the whole program regardless), and `scripts/crystal_obstacle_survey.sh`
 reports, per reason, how many programs have it as their **only** obstacle — the
-real ceiling on a single fix. On the 7,474-program corpus:
+real ceiling on a single fix. Re-measured 2026-10-18 at HEAD (after E10 rung
+#1; the previous table was computed before it landed and every row shifted) on
+the 7,474-program corpus:
 
 ```
-refused 6,325   sole-obstacle 2,089  (33%)
+refused 6,256   sole-obstacle 2,043  (33%)
 ```
 
 | sole-obstacle family | programs | what it would take |
 |---|---|---|
-| method not in the Crystal subset | **651** | a per-name ladder; the cheap names are `scan` 22, `class` 22, `block_given?` 15, `format` 14, `each_line` 11, `inject` 10, `match?` 8, `chr` 8, `rand` 7, `downto` 7, `chomp` 7, `catch` 7, `[]=` 7, `to_sym` 6, `setbyte` 6, `replace` 6 …, and the heavy ones need a Crystal type or emulation: `proc` 36, `method` reflection 34, `Rational` 33, `Complex` 21, `Integer` 18, `instance_exec` 12, `encoding` 9, `lambda` 10 |
-| method not available on this receiver | **346** | per-receiver; `Object`-no-such-method 85 (`equal?` 18, `eql?` 16, `respond_to?` 14, `frozen?` 12, `then` 10, `freeze` 9 …), `String#<<` 45 (a mutable buffer), class-object reflection 33, `GC.start` 21, a Struct factory `new` ~11, `Time#to_s(format)` 11, `Thread#join` timeout 10, `Range#lazy` 9, `Hash#key?` 7, `Hash#slice` 7, `Object.new` 5, a ~100 tail |
-| an instance variable with a poly/unknown type | 138 | a declared type or a boxed member |
-| a side-effecting statement in a class/module body | 130 | reject the statement, or run class bodies at load in declaration order |
-| the exception class has no Crystal equivalent | 119 | the P24-measured shim still rejected (they *test* a runtime class, none raise one — a shim unmasks BUILDFAIL, no PASS); re-check per name at the rung (`NoMethodError` 44 sole alone on the name-preserving view) |
-| a lambda/proc (`-> {}` / proc) | 63 | Crystal procs cannot close over a mutated local the way Ruby's do |
+| method not in the Crystal subset | **559** | a per-name ladder; the cheap tail is `to_sym` 6, `zero?` 5, `each_char` 5, `chomp` 5, `===` 5, `between?` 4, `reverse_each` 4, `to_h` 4, `replace` 4, `product` 4, `[]=` 4, `ord` 3, `sort!`/`uniq!`/`sort_by!`/`collect`/`collect!` ~3 each — and the heavy ones need a Crystal type or emulation: `method` reflection 33, `Rational` 27, `proc` 20, `class` 20 (the deliberate pass-through refusal), `Integer()` 14, `Complex` 14, `instance_exec` 10, `pack` 9, `catch` 6, `slice!` 5, `lazy` 5, `lambda` 5, `encoding` 5 |
+| method not available on this receiver | **394** | grew as rung #1 unmasked it; per-receiver; `Object`-no-such-method 84 (`equal?` 17, `respond_to?` 13, `eql?` 11, `then` 8, `frozen?` 8, `freeze` 5, `send` 4 …), `String#<<` 46 (a mutable buffer), class-object reflection 33, `GC.start` 21, `Fiber.yield` with a value 11, `Time#to_s(format)` 11, `Thread#join` timeout 10, `Time.at` fractional 9, `Range#lazy` 9, `Hash#key?` 7, `Array#slice` 7, a ~150 tail |
+| an instance variable with a poly/unknown type | 139 | a declared type or a boxed member |
+| a side-effecting statement in a class/module body | 132 | reject the statement, or run class bodies at load in declaration order |
+| the exception class has no Crystal equivalent | 119 | **measured and refused**: branch `cr-e2-exception-shim` shipped the shim and scored +3 PASS / +12 DIFF / +102 BUILDFAIL (see the P24 note); `NoMethodError` 43, `TypeError` 31, `NameError` 13 |
+| a lambda/proc (`-> {}` / proc) | 64 | Crystal procs cannot close over a mutated local the way Ruby's do |
 | pattern matching (`case ... in`) | 57 | `case`/`in` has no Crystal form |
-| an integer that overflows 64 bits | 49 | needs a BigInt shard this emitter does not pull in |
+| an integer that overflows 64 bits | 52 | needs a BigInt shard this emitter does not pull in |
 | a keyword-argument hash in a positional position | 37 | a `{k: v}` argument, not a positional Hash |
-| a class named 'X' (a generic stdlib type cannot be reopened) | 30 | reject the reopen, or alias the emitted name |
-| a yielding method called on a poly receiver | 25 | the poly-receiver dispatch seam |
+| a class named 'X' (a generic stdlib type cannot be reopened) | 31 | reject the reopen, or alias the emitted name |
+| a yielding method called on a poly receiver | 26 | the poly-receiver dispatch seam |
 | keyword/rest parameters | 21 | forward as a typed array |
-| everything else | ~423 | the long tail (`SplatNode` 20, the `Regexp` spelling 17, `super` with no superclass 16, globals 25, `Enumerator` 12, `defined?` 12, `Hash.new(default)` in value position 10 — R2's named refusal, `IndexOperatorWriteNode` 11, multi-assign 11, `Time.at` 9 …) |
+| everything else | 412 | Enumerable helpers on a poly receiver — the synthesized `__enum_*` calls — **122**, the tail's largest family and the same poly seam as the row above; globals 42 (both read and write), the `Regexp` spelling 26, splat shapes 24, `super` with no superclass 16, `Enumerator` 12, `defined?` 12, compound write nodes (`op-assign`/`&&=`/`||=`) 20, `Hash.new(default)` in value position 10 — R2's named refusal … |
 
-The order is the ladder: **the per-name method allowlist is the single cheapest
-large gain** (651 sole-obstacle, of which ~180 are the cheap names above), then
-the `Object`-receiver rung — and the boxed empty-container spelling has landed
-below as R2, whose named refusal (`Hash.new(default)` in value position) is
-itself a small rung. The exception-class family stays refused: 119 is the third
-confirmation (55 at P24, 117 at P25.0) that the shim's yield is unmasking
-BUILDFAIL rather than PASS.
+The order is still the ladder — but "the ladder" is now read as **cumulative
+ceilings**, which is what `scripts/crystal_ceiling_survey.sh` measures: for a
+SET of fixes, how many programs have *all* their obstacles inside the set.
+
+### Ceilings (2026-10-18, same corpus state as the table above)
+
+| cumulative set | programs cleared | adds |
+|---|---|---|
+| S1: the second cheap-name batch + `GC.start`/`GC.stat` elision | 95 | 95 |
+| S2: + `Object`-receiver names (`equal?`/`eql?`/`then`/`freeze`/`frozen?`/`respond_to?`) | **175** | +80 |
+| S3: + `String#<<` rebinding, the `Regexp` constant spelling, `Hash.new(default)` | **270** | +95 |
+| S4: + the exception-class shim — *measured no-go*, reference line | 426 | +156 |
+| S5: + the two structural buckets (poly ivars, lambda/proc) | 682 | +256 |
+| S6: + the chokepoints (class-body order, kwrest, kw-hash-to-positional, globals, class rename) | 1,237 | +555 |
+
+Two rules the numbers enforce. **Clearance is not PASS:** rung #1 converted its
+140 cleared programs into 31 PASS (the rest landed DIFF/BUILDFAIL), so S2's
+175 is a candidate rung worth probing, not 175 PASS in hand. And **compound
+ceilings over-estimate where a family's fix is semantic, not syntactic:** S4
+adds +156 on paper, and the E2 branch's shim actually delivering +3 PASS is the
+measured correction — refusal families hide compile-time rejections that a
+name-level fix unmasks as BUILDFAIL, never as PASS. The `__enum_*`/`yield_poly`
+poly-receiver seam (122 + 26 sole, 248 first-obstacle) is the same structural
+door S5 knocks on, from the tail side.
 
 One caveat on the two "method" rows: the per-name counts come from the
 name-preserving view (a program naming two different globals is *not* sole
 there, but is sole once names collapse), so each named count is exact and the
-family total is the normalized one — 1,820 programs are sole under the
-stricter view against 2,089 under the normalized one.
+family total is the normalized one — 1,802 programs are sole under the
+stricter view against 2,043 under the normalized one.
 
 ## E10 rung #1: the cheap per-name method batch
 
