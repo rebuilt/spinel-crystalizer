@@ -1,6 +1,5 @@
 BUILDFAIL test_and_arm_returns_nil
 BUILDFAIL test_and_nullable_container_poly
-BUILDFAIL test_and_or_empty_literal
 BUILDFAIL test_anon_superclass_user_reflection_method
 BUILDFAIL test_argf_class_no_args
 BUILDFAIL test_argf_reads_whole_lines
@@ -90,7 +89,6 @@ BUILDFAIL test_comparator_block_arity
 BUILDFAIL test_concat_boxed_source
 BUILDFAIL test_concat_print_poly_unbox
 BUILDFAIL test_concat_self_alias_snapshot
-BUILDFAIL test_conditional_empty_hash_or_array
 BUILDFAIL test_const_alias_class_case_when
 BUILDFAIL test_const_alias_method_call
 BUILDFAIL test_const_alias_path_receiver
@@ -320,7 +318,6 @@ BUILDFAIL test_poly_class_writer_value
 BUILDFAIL test_poly_delete_dispatch
 BUILDFAIL test_poly_dispatch_arity_mismatch_collision
 BUILDFAIL test_poly_dispatch_hash_param_variant
-BUILDFAIL test_poly_dispatch_value_type_to_s
 BUILDFAIL test_poly_dispatch_yield_method
 BUILDFAIL test_poly_each_byte
 BUILDFAIL test_poly_enumerator_iterate
@@ -395,7 +392,6 @@ BUILDFAIL test_return_in_begin_value_poly_method
 BUILDFAIL test_return_nil_call_scalar_return
 BUILDFAIL test_return_unify_int_vs_pointer
 BUILDFAIL test_rindex_regexp_polypoly_merge
-BUILDFAIL test_root_constant_shadowed_by_module
 BUILDFAIL test_ruby_revision
 BUILDFAIL test_ruby_version_value
 BUILDFAIL test_safe_nav_array_returning
@@ -567,6 +563,7 @@ DIFF     test_range_each_slice_returns_receiver
 DIFF     test_range_unbounded_bounds
 DIFF     test_regexp_split_compat
 DIFF     test_require_engine_branch
+DIFF     test_root_constant_shadowed_by_module
 DIFF     test_ruby_engine_dead_branch
 DIFF     test_safe_nav_arg_iterators
 DIFF     test_safe_nav_blockless_enumerator
@@ -589,6 +586,7 @@ DIFF     test_zip_range_stops_at_receiver
 DIFF     test_zip_range_word_ends
 PASS     test_abstract_raise_override_return
 PASS     test_amp_sym_in_string_literals
+PASS     test_and_or_empty_literal
 PASS     test_arg_assigned_in_sequence
 PASS     test_argv_gc
 PASS     test_array_at_out_of_bounds
@@ -712,6 +710,7 @@ PASS     test_codegen_class_in_module_with_explicit_parent
 PASS     test_codegen_const_lookup_in_toplevel_method
 PASS     test_compare_by_identity_user_method
 PASS     test_concat_chain_operand_gc_root
+PASS     test_conditional_empty_hash_or_array
 PASS     test_constants
 PASS     test_const_init_block_param_scan
 PASS     test_const_nil_and_poly_scan
@@ -1045,6 +1044,7 @@ PASS     test_poly_dispatch_inherited_method
 PASS     test_poly_dispatch_long_class_name
 PASS     test_poly_dispatch_multilevel_inheritance
 PASS     test_poly_dispatch_uninstantiated_arm
+PASS     test_poly_dispatch_value_type_to_s
 PASS     test_poly_each_mutating_block
 PASS     test_poly_element_methods
 PASS     test_poly_empty_with_user_method

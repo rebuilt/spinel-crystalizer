@@ -844,6 +844,46 @@ p h[:z]
 p(h[:z] == nil)
 p h[:a]'
 
+# A conditional whose LEFT is a known-truthy/falsy LITERAL folds at emission
+# (`true && x` is x, `nil || x` is x). Crystal keeps the left's type in the
+# `&&`/`||` union (`true && []` is `Bool | Array(SpValue)`), so an unfolded
+# conditional empty literal could not be pushed onto or indexed. The local
+# binding is also pinned to the boxed container, so its later stores box, and a
+# value-position `each` on the naked container wraps in `tap` to answer the
+# receiver as Ruby does.
+expect_agree "cond_empty_literal" 'r = true && []
+r << 1
+h = true && {}
+h["k"] = 1
+p r, h
+p((true && []).size)
+p((true && []).each { |x| x })
+p((nil || []).size)
+p(1 && [2])
+p(false || [3])'
+
+# A bare `Hash.new` / `Array.new` in value position (a conditional arm, an
+# argument, a return) has no store for the decl wedge to read the element type
+# from, so it emits the boxed empty container -- the same spelling a bare `{}` /
+# `[]` emits. Assigned to a first-binding local the wedge pins it concretely, so
+# this pin exercises only the value positions the wedge never sees.
+expect_agree "empty_new_value_position" 'c = true
+z = c ? Hash.new : Array.new
+p z
+x = [1, 2].empty? ? {} : []
+p x
+def pick(f) = f ? Hash.new : Array.new
+p pick(true), pick(false)'
+
+# A parameter some call site hands nil (LocalVar.nullable_int) annotates as
+# Crystal's `Int64?`; a plain `Int64` was a hard call-site build error. The body
+# keeps the analyzer's Int/Float slot, and nilability reaches the uses.
+expect_agree "nullable_int_param" 'def g(f)
+  f || {}
+end
+p g(nil)
+p g(1)'
+
 # E8 BUILDFAIL long-tail arms (2026-10-18): each is a shape whose emitted
 # Crystal was a parse/build error, so the pin asserts the translation now both
 # builds and agrees.

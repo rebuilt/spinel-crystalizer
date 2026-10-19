@@ -284,6 +284,7 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b);
 static TyKind cr_ivar_type(CrGen *g, const char *name);
 static int cr_user_method_ok(CrGen *g, const char *name, TyKind rt, int bare);
 static int cr_empty_literal_kind(CrGen *g, int id);
+static int cr_cond_empty_literal_kind(CrGen *g, int id);
 static int cr_node_is_spvalue(CrGen *g, int id);
 static int cr_pin_has(CrGen *g, NameSet *s, int node, const char *name);
 static void cr_pin_add_scope(CrGen *g, NameSet *s, Scope *sc, const char *name);
@@ -674,6 +675,21 @@ static void cr_emit_type_ann(CrGen *g, TyKind t, Buf *b) {
   free(tmp.p);
 }
 
+/* A parameter's type annotation. Like cr_emit_type_ann, but a parameter some
+   call site hands nil (LocalVar.nullable_int) is written with Crystal's `?`:
+   the analyzer kept its Int/Float slot (the nil is not a separate element type)
+   and merely marked the slot nilable, and `Int64?` is exactly Ruby's
+   Integer-or-nil. The param reaches here only when a call passes nil, so it was
+   already a hard build error as a plain `Int64`. */
+static void cr_emit_param_ann(CrGen *g, LocalVar *lv, TyKind t, Buf *b) {
+  Buf tmp; memset(&tmp, 0, sizeof tmp);
+  if (cr_map_type(g, t, &tmp)) {
+    buf_printf(b, " : %s", tmp.p);
+    if (lv && lv->nullable_int) buf_puts(b, "?");
+  }
+  free(tmp.p);
+}
+
 /* The inferred type of local `name` in the scope that owns node `id`, or
    TY_UNKNOWN. A local's widened type lives on its LocalVar, not on the read or
    write node, so a poly binding is only visible through the analyzer's scope. */
@@ -925,6 +941,7 @@ static int cr_ivar_empty_pin(CrGen *g, ClassInfo *ci, const char *name) {
     Scope *sc = comp_scope_of(g->c, id);
     if (!sc || sc->class_id != cidx) continue;
     int k = cr_empty_literal_kind(g, nt_ref(g->nt, id, "value"));
+    if (!k) k = cr_cond_empty_literal_kind(g, nt_ref(g->nt, id, "value"));
     if (k) return k;
   }
   return 0;
@@ -1017,6 +1034,57 @@ static int cr_empty_literal_kind(CrGen *g, int id) {
     return c ? 0 : 2;
   }
   return 0;
+}
+
+/* The boxed-container kind a conditional VALUE carries: `r = flag && []` (or
+   `||`, or a parenthesized chain of them) emits its literal arm in the boxed
+   spelling, so a local bound to it must carry the boxed container for its later
+   pushes to box. Only a `&&`/`||` chain is looked through, and only when the
+   OTHER arm is not itself a container value -- a conditional over two real
+   containers keeps its own union and is left alone. */
+static int cr_cond_empty_literal_kind(CrGen *g, int id) {
+  if (id < 0) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode)
+    return cr_cond_empty_literal_kind(g, nt_ref(g->nt, id, "body"));
+  if (k != NK_AndNode && k != NK_OrNode) return 0;
+  int l = nt_ref(g->nt, id, "left"), r = nt_ref(g->nt, id, "right");
+  int kl = cr_empty_literal_kind(g, l);
+  int kr = cr_empty_literal_kind(g, r);
+  if (kl && kr) return kl == kr ? kl : 0;
+  if (kl) {
+    TyKind rt = comp_ntype(g->c, r);
+    return (ty_is_array(rt) || ty_is_hash(rt)) ? 0 : kl;
+  }
+  if (kr) {
+    TyKind lt = comp_ntype(g->c, l);
+    return (ty_is_array(lt) || ty_is_hash(lt)) ? 0 : kr;
+  }
+  int cl = cr_cond_empty_literal_kind(g, l);
+  int cr = cr_cond_empty_literal_kind(g, r);
+  if (cl && cr) return cl == cr ? cl : 0;
+  return cl ? cl : cr;
+}
+
+/* The truthiness of a LITERAL operand: 1 truthy, 0 falsy, -1 unknown. Only
+   side-effect-free scalar literals fold -- `0`, `0.5`, `""` and `"s"` are all
+   truthy in Ruby, unlike C. An array/hash literal is excluded even though it is
+   truthy, because its elements can carry side effects the fold would drop.
+   Crystal does not narrow a literal left in `&&`/`||` (`true && x` is
+   `Bool | typeof(x)`, `nil && x` is `Nil | typeof(x)`), so a statically-known
+   arm must be folded for the result to keep the container type -- only
+   `nil || x` narrows on its own. */
+static int cr_lit_truthiness(CrGen *g, int id) {
+  if (id < 0) return -1;
+  switch (nt_kind(g->nt, id)) {
+    case NK_TrueNode: case NK_IntegerNode: case NK_FloatNode:
+    case NK_StringNode: case NK_SymbolNode:
+      return 1;
+    case NK_FalseNode: case NK_NilNode:
+      return 0;
+    default:
+      return -1;
+  }
 }
 
 /* What a pinned-container flow binds its target slot to: a bare empty literal
@@ -3361,6 +3429,15 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
     }
     case NK_AndNode: {
       int l = nt_ref(g->nt, id, "left"), r = nt_ref(g->nt, id, "right");
+      /* A statically-known left folds (`truthy && x` is x, `falsy && x` is the
+         falsy left): Crystal keeps the left's type in the union otherwise. */
+      int lt = cr_lit_truthiness(g, l);
+      if (lt != -1) {
+        buf_puts(b, "(");
+        cr_emit_expr(g, lt ? r : l, b);
+        buf_puts(b, ")");
+        return;
+      }
       if (cr_or_needs_truthy(g, l)) {
         buf_puts(b, "(sp_and(");
         cr_emit_expr(g, l, b);
@@ -3378,6 +3455,13 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
     }
     case NK_OrNode: {
       int l = nt_ref(g->nt, id, "left"), r = nt_ref(g->nt, id, "right");
+      int lt = cr_lit_truthiness(g, l);
+      if (lt != -1) {
+        buf_puts(b, "(");
+        cr_emit_expr(g, lt ? l : r, b);
+        buf_puts(b, ")");
+        return;
+      }
       if (cr_or_needs_truthy(g, l)) {
         buf_puts(b, "(sp_or(");
         cr_emit_expr(g, l, b);
@@ -4586,9 +4670,22 @@ static int cr_emit_self_return_wrap(CrGen *g, const CrCall *c, Buf *b) {
   int int_iter = (rt == TY_INT || rt == TY_BIGINT) &&
                  (sp_streq(name, "downto") || sp_streq(name, "upto"));
   int str_line = rt == TY_STRING && sp_streq(name, "each_line");
-  if (!ty_is_array(rt) && !ty_is_hash(rt) && !range_step && !int_iter && !str_line)
+  /* A receiver this pass pinned to a boxed container, or a bare/conditional
+     empty literal, spells a NAKED Array(SpValue)/Hash(...) even when its
+     analyzer type is not a concrete array (`true && []` types as a poly
+     union): `tap` is the container's, so the wrap still applies. */
+  int naked_cont = cr_receiver_is_pinned(g, recv) ||
+                   cr_empty_literal_kind(g, recv) != 0 ||
+                   cr_cond_empty_literal_kind(g, recv) != 0;
+  if (!ty_is_array(rt) && !ty_is_hash(rt) && !naked_cont &&
+      !range_step && !int_iter && !str_line)
     return 0;
-  if (cr_is_poly(rt)) return 0;
+  /* A poly receiver is normally skipped: its spelling may be a BOXED SpValue,
+     on which `tap` is not the container's. A pinned container or a bare empty
+     literal, though, spells a NAKED Array(SpValue)/Hash(...) -- `r = []; r.each
+     { }` used as a value -- and there `tap` answers the container exactly as
+     Ruby's `each` does. */
+  if (cr_is_poly(rt) && !naked_cont) return 0;
   if (cr_user_method_ok(g, name, rt, 0)) return 0;
   const char *cop = nt_str(g->nt, id, "call_operator");
   if (cop && sp_streq(cop, "&.")) return 0;   /* safe-nav has its own path */
@@ -4889,6 +4986,29 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
                                 "value or a module (Crystal takes a type)");
       buf_puts(b, "nil");
       return 1;
+    }
+  }
+
+  /* Ruby's bare `Hash.new` / `Array.new` answer an empty container. A
+     first-binding local is pinned from its first store by the decl wedge; in
+     any other position (a conditional arm, an argument, a return) there is no
+     store to read the element type from, so emit the boxed empty container --
+     the same spelling a bare `{}` / `[]` emits, whose reads and stores carry
+     SpValues. A node whose type the analyzer DID resolve concretely keeps its
+     own spelling (Crystal infers it from the surrounding annotation). */
+  if (recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      sp_streq(name, "new") && argc == 0 && block < 0) {
+    const char *cn = nt_str(g->nt, recv, "name");
+    int is_h = cn && sp_streq(cn, "Hash");
+    int is_a = cn && sp_streq(cn, "Array");
+    if (is_h || is_a) {
+      Buf probe; memset(&probe, 0, sizeof probe);
+      int concrete = cr_map_type(g, comp_ntype(g->c, id), &probe);
+      free(probe.p);
+      if (!concrete) {
+        buf_puts(b, is_h ? "Hash(SpValue, SpValue).new" : "Array(SpValue).new");
+        return 1;
+      }
     }
   }
 
@@ -6227,6 +6347,7 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
          returned above, never reaching this. */
       if (name && !nameset_has(&g->locals, name)) {
         int klit = cr_empty_literal_kind(g, val);
+        if (!klit) klit = cr_cond_empty_literal_kind(g, val);
         if (klit == 1) nameset_add(&g->poly_arrays, name);
         else if (klit == 2) nameset_add(&g->poly_hashes, name);
       }
@@ -6293,6 +6414,7 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
          ivar name so reads, stores and index writes box. The decl emitter asks
          the same question (cr_ivar_empty_pin) so the two spellings agree. */
       int klit = cr_empty_literal_kind(g, val);
+      if (!klit) klit = cr_cond_empty_literal_kind(g, val);
       if (klit == 1) cr_pin_add_ivar(g, &g->poly_arrays, name);
       else if (klit == 2) cr_pin_add_ivar(g, &g->poly_hashes, name);
       cr_indent(b, indent);
@@ -6530,7 +6652,7 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
       TyKind pt = lv ? lv->type : TY_UNKNOWN;
       if (!first) buf_puts(b, ", "); first = 0;
       buf_printf(b, "%s", cr_local(pn));
-      cr_emit_type_ann(g, pt, b);
+      cr_emit_param_ann(g, lv, pt, b);
     }
     for (int i = 0; i < opn; i++) {
       const char *pn = nt_str(g->nt, opts[i], "name");
@@ -6545,7 +6667,7 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
       }
       if (!first) buf_puts(b, ", "); first = 0;
       buf_printf(b, "%s", cr_local(pn));
-      cr_emit_type_ann(g, pt, b);
+      cr_emit_param_ann(g, lv, pt, b);
       buf_puts(b, " = ");
       cr_emit_expr(g, dflt, b);
     }

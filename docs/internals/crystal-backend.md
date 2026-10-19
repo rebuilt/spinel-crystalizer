@@ -1841,16 +1841,15 @@ now handled:
   (element first) but its FIRST for `reduce` (memo first). Four more
   programs reached PASS.
 
-The two remaining forms are still open: a *conditional* empty literal
-(`r = flag && []`, where the value node is an `&&`/`||`/`if`, not the
-literal itself) and a container *element* (`a[0] << 1`, an index read
-rather than a name). The `Hash.new { |h, k| h[k] = … }` default block is
-the same missing receiver arm as the conditional literal: its `h` parameter
-is never pinned, which is also why those six `Hash.new`s cannot infer K —
-the wedge never gets its type arguments because the store beside it fails.
-`ivar_hash_literal_shared_string_values` (unmasked above) now boxes its
-store; its remaining failure is the `String#<<` on the boxed value, an E1
-shape rather than a store-boxing one.
+The *conditional* empty literal (`r = flag && []`, where the value node is
+an `&&`/`||`/`if`, not the literal itself) landed in round 3 (below). The
+container *element* (`a[0] << 1`, an index read rather than a name) is still
+open. The `Hash.new { |h, k| h[k] = … }` default block is the same missing
+receiver arm: its `h` parameter is never pinned, which is also why those six
+`Hash.new`s cannot infer K — the wedge never gets its type arguments because the
+store beside it fails. `ivar_hash_literal_shared_string_values` (unmasked above)
+now boxes its store; its remaining failure is the `String#<<` on the boxed
+value, an E1 shape rather than a store-boxing one.
 
 ### The round-2 parse-error arms (2026-10-19)
 
@@ -1889,6 +1888,54 @@ baselined), zero regressions:
    This cleared `test_index_or_write_user_recv`.
 3. **Ledger pins.** `block_call_as_argument`, `or_write_user_receiver` and
    `widened_hash_miss_is_nil` pin the three shapes as byte-identical to CRuby.
+
+### The store-boxing seam closes the conditional literal (2026-10-19)
+
+The store-boxing round 3 finished the **conditional empty literal**
+(`r = flag && []`, where the local's value node is an `&&`/`||`, not the
+literal). Three changes were needed, measured at **+3 PASS, +1 DIFF,
+−4 BUILDFAIL**, gate PASS (674 baselined), zero regressions:
+
+1. **The binding is pinned to the boxed container.** `cr_cond_empty_literal_kind`
+   looks through `&&`/`||` (and a wrapping parenthesis) for a bare empty-literal
+   arm whose sibling operand is not itself a container value, and the local/ivar
+   write pins register the name exactly as a bare `[]`/`{}` would. Its later
+   pushes and index writes then box. The sibling test matters: a conditional
+   over two real containers (`a || b` with both arrays) keeps its own union and
+   is left alone.
+2. **A statically-known left arm folds.** Crystal does not narrow a literal
+   left in `&&`/`||` — `true && []` types as `Bool | Array(SpValue)`,
+   `nil && []` as `Nil | Array(SpValue)` — so an unfolded conditional literal
+   could not be pushed onto or indexed even once its literal arm was boxed.
+   `cr_lit_truthiness` folds a pure scalar literal left (`true && x` is x,
+   `nil || x` is x). Only side-effect-free scalar literals fold: `0`, `0.5`,
+   `""` and `"s"` are all truthy in Ruby, unlike C, and an array/hash literal
+   is excluded because its elements can carry side effects the fold would drop.
+   `nil || x` already narrows in Crystal; the fold is what `true &&`/`false ||`
+   need.
+3. **A value-position `each` on the naked container answers the receiver.** The
+   self-return wrap (`recv.tap { |r| r.m { blk } }`) skipped every poly receiver
+   (`cr_is_poly`). A pinned container or a bare/conditional empty literal spells
+   a *naked* `Array(SpValue)`, though — `(true && []).each { |x| x }` — on which
+   `tap` is available and answers the container exactly as Ruby's `each` does,
+   so those receivers are now let through.
+
+Two more value-position shapes landed beside it:
+
+- **A bare `Hash.new` / `Array.new` in value position** (a conditional arm, an
+  argument, a return) has no store for the decl wedge to read the element type
+  from, so it emits the boxed empty container — the same spelling a bare `{}` /
+  `[]` emits. This cleared `test_conditional_empty_hash_or_array`; it also built
+  `test_root_constant_shadowed_by_module`, whose remaining divergence is the
+  pre-existing `::Integer` rendering (a BUILDFAIL → DIFF).
+- **A scalar parameter some call site hands nil** (`LocalVar.nullable_int`) now
+  annotates as Crystal's `Int64?`; a plain `Int64` was a hard call-site build
+  error. This cleared `test_poly_dispatch_value_type_to_s`.
+
+The +3 PASS are `test_and_or_empty_literal`, `test_conditional_empty_hash_or_array`
+and `test_poly_dispatch_value_type_to_s`, all now byte-identical to CRuby; the
+one DIFF is `test_root_constant_shadowed_by_module`. New ledger pins:
+`cond_empty_literal`, `empty_new_value_position`, `nullable_int_param`.
 
 ### Honest refusals this pass would paper over — held
 
@@ -1940,6 +1987,24 @@ operations, string interpolation, ranges (inclusive/exclusive), boolean logic,
 and blocks (`each`/`map`/`select`/`sum`/`times`, `next`, nested blocks).
 
 ## Results
+
+Measured 2026-10-19 on Crystal 1.21.1 / LLVM 20.1.8, CRuby as the oracle, after
+the store-boxing round 3 (the conditional empty literal fold and pin, the
+value-position `Hash.new`/`Array.new` constructors, and the nilable scalar
+parameter — described under E8 below):
+
+```
+programs: 7474   PASS 674   DIFF 101   BUILDFAIL 485   REFUSED 6214
+gate: PASS (674 PASS baselined, 0 regressions)
+difference-test: PASS (agree=72 refuse=19 diverge=3)
+```
+
+Net against the previous baseline: **+3 PASS, +1 DIFF, −4 BUILDFAIL**, REFUSED
+unchanged, and no baselined PASS regressed. The three BUILDFAIL → PASS are
+`test_and_or_empty_literal`, `test_conditional_empty_hash_or_array` and
+`test_poly_dispatch_value_type_to_s`, all now byte-identical to CRuby; the one
+BUILDFAIL → DIFF is `test_root_constant_shadowed_by_module`, whose remaining
+divergence is the pre-existing `::Integer` rendering.
 
 Measured 2026-10-19 on Crystal 1.21.1 / LLVM 20.1.8, CRuby as the oracle, after
 the E8 round-2 parse-error arms land (the block-call argument parenthesization
