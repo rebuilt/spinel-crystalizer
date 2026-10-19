@@ -80,6 +80,13 @@ typedef struct {
                          resolved callee scope. A call whose callee is here is
                          itself an SpValue, so a call on IT dispatches through
                          the seam (`p c.bank(2).n`). */
+  NameSet returns_cont; /* user methods whose every return path answers the same
+                         pinned BOXED CONTAINER (`def items; []; end`, a getter
+                         returning a pinned ivar), keyed "scope@name#kind" with
+                         1 = Array(SpValue), 2 = Hash(SpValue, SpValue). The
+                         emitted call IS the naked carrier, so a push or index
+                         write onto it boxes exactly as onto the local or ivar
+                         the getter hands back (`mix() << v`). */
   NameSet boxed_locals;/* locals declared `x : SpValue` by the P22b boxing path.
                          A read of one is unboxed where the analyzer narrowed it
                          to a concrete type. A poly PARAMETER is not here: it is
@@ -152,6 +159,11 @@ typedef struct {
                            around every rescue clause are emitted only then, so a
                            program that never spells `$!` keeps its exact
                            previous output. */
+  int pin_depth;        /* re-entrancy guard shared by the two pin scans that
+                           follow a value (a constant's initializer, an ivar's
+                           write): `A = B` / `B = A` and `@x = @y` / `@y = @x` are
+                           programs the parser accepts, so the scan answers "not
+                           pinned" past a few levels rather than recursing. */
 } CrGen;
 
 /* A CallNode's shape, bundled so the call handlers take (g, c, b) instead of
@@ -284,7 +296,9 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b);
 static TyKind cr_ivar_type(CrGen *g, const char *name);
 static int cr_user_method_ok(CrGen *g, const char *name, TyKind rt, int bare);
 static int cr_empty_literal_kind(CrGen *g, int id);
+static int cr_bare_empty_value(CrGen *g, int id);
 static int cr_cond_empty_literal_kind(CrGen *g, int id);
+static int cr_recv_pin_kind(CrGen *g, int recv);
 static int cr_node_is_spvalue(CrGen *g, int id);
 static int cr_pin_has(CrGen *g, NameSet *s, int node, const char *name);
 static void cr_pin_add_scope(CrGen *g, NameSet *s, Scope *sc, const char *name);
@@ -292,6 +306,7 @@ static int cr_pin_has_ivar(CrGen *g, NameSet *s, int node);
 static void cr_pin_add_ivar(CrGen *g, NameSet *s, const char *name);
 static int cr_ivar_empty_pin(CrGen *g, ClassInfo *ci, const char *name);
 static Scope *cr_callee_scope(CrGen *g, const char *name, TyKind rt, int bare);
+static int cr_emitted_parent(CrGen *g, ClassInfo *ci);
 static void cr_pin_scope_key(char *out, size_t n, Scope *sc, const char *name);
 static int cr_map_type(CrGen *g, TyKind t, Buf *b);
 /* True when some visible call site of a scope omits positional param `pi`
@@ -728,19 +743,21 @@ static int argc_1_index_read(CrGen *g, int id) {
    like a poly local does. */
 static int cr_recv_boxed(CrGen *g, int recv) {
   if (recv < 0) return 0;
-  /* A pinned ivar container is a boxed carrier: its own is the declared
-     Array(SpValue)/Hash(...), agreed between the decl annotation and the init
-     literal by the empty-pin scans on both sides. */
-  if (nt_kind(g->nt, recv) == NK_InstanceVariableReadNode) {
-    return cr_pin_has_ivar(g, &g->poly_arrays, recv) ||
-           cr_pin_has_ivar(g, &g->poly_hashes, recv);
+  /* A pinned container -- a registered local or ivar, or a constant whose own
+     initializer is a bare empty container -- is a boxed carrier: for an ivar it
+     is the declared Array(SpValue)/Hash(...), agreed between the decl annotation
+     and the init literal by the empty-pin scans on both sides. A BARE LITERAL
+     receiver is deliberately not claimed here (it is not a slot any declaration
+     pins, and claiming it would wrap a container VALUE in a boundary box); the
+     store gates ask cr_recv_pin_kind, which does include it. */
+  NodeKind rk = nt_kind(g->nt, recv);
+  if (rk == NK_LocalVariableReadNode || rk == NK_InstanceVariableReadNode ||
+      rk == NK_ConstantReadNode) {
+    if (cr_recv_pin_kind(g, recv)) return 1;
   }
-  if (nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
+  if (rk == NK_LocalVariableReadNode) {
     const char *rn = nt_str(g->nt, recv, "name");
     if (rn && cr_pin_has(g, &g->poly_elems, recv, rn))
-      return 1;
-    if (rn && (cr_pin_has(g, &g->poly_arrays, recv, rn) ||
-               cr_pin_has(g, &g->poly_hashes, recv, rn)))
       return 1;
     return CR_POLY_LOCALS && rn && cr_is_poly(cr_local_type(g, recv, rn));
   }
@@ -765,16 +782,7 @@ static int cr_recv_boxed(CrGen *g, int recv) {
   if (CR_POLY_CONTAINERS && nt_kind(g->nt, recv) == NK_CallNode &&
       sp_streq(nt_str(g->nt, recv, "name"), "[]") && argc_1_index_read(g, recv)) {
     int arecv = nt_ref(g->nt, recv, "receiver");
-    if (nt_kind(g->nt, arecv) == NK_LocalVariableReadNode) {
-      const char *rn = nt_str(g->nt, arecv, "name");
-      return rn && (cr_pin_has(g, &g->poly_arrays, arecv, rn) ||
-                    cr_pin_has(g, &g->poly_hashes, arecv, rn));
-    }
-    if (nt_kind(g->nt, arecv) == NK_InstanceVariableReadNode) {
-      return cr_pin_has_ivar(g, &g->poly_arrays, arecv) ||
-             cr_pin_has_ivar(g, &g->poly_hashes, arecv);
-    }
-    return cr_empty_literal_kind(g, arecv) != 0;
+    return cr_recv_pin_kind(g, arecv) != 0;
   }
   return 0;
 }
@@ -789,16 +797,7 @@ static int cr_recv_boxed(CrGen *g, int recv) {
    already answers the truthiness. */
 static int cr_or_needs_truthy(CrGen *g, int id) {
   if (id < 0 || !cr_node_is_spvalue(g, id)) return 0;
-  if (nt_kind(g->nt, id) == NK_InstanceVariableReadNode)
-    return !(cr_pin_has_ivar(g, &g->poly_arrays, id) ||
-             cr_pin_has_ivar(g, &g->poly_hashes, id));
-  if (nt_kind(g->nt, id) == NK_LocalVariableReadNode) {
-    const char *rn = nt_str(g->nt, id, "name");
-    if (rn && (cr_pin_has(g, &g->poly_arrays, id, rn) ||
-               cr_pin_has(g, &g->poly_hashes, id, rn)))
-      return 0;
-    return 1;
-  }
+  if (cr_recv_pin_kind(g, id)) return 0;   /* a naked container: truthy, native */
   if (nt_kind(g->nt, id) == NK_CallNode && argc_1_index_read(g, id)) {
     int r = nt_ref(g->nt, id, "receiver");
     TyKind rt = r >= 0 ? comp_ntype(g->c, r) : TY_UNKNOWN;
@@ -894,6 +893,31 @@ static Scope *cr_callee_scope(CrGen *g, const char *name, TyKind rt, int bare) {
   return NULL;
 }
 
+/* The callee of a call NODE, including the class-method call cr_callee_scope
+   does not claim: `A.defaults` has a class VALUE as its receiver, which is not
+   an object type, and its scope is the one marked is_cmethod on the named class.
+   The return-shape pin (returns_cont) has to follow the value through that
+   spelling too, or `h = A.defaults` binds a Hash(SpValue, SpValue) no store gate
+   knows about and `h["k"] = 1` emits an unboxed key. */
+static Scope *cr_callee_scope_of_node(CrGen *g, const char *name, int call) {
+  int rrecv = nt_ref(g->nt, call, "receiver");
+  Scope *cs = cr_callee_scope(g, name,
+                              rrecv >= 0 ? comp_ntype(g->c, rrecv) : TY_UNKNOWN,
+                              rrecv < 0);
+  if (cs || rrecv < 0 || nt_kind(g->nt, rrecv) != NK_ConstantReadNode) return cs;
+  const char *rnm = nt_str(g->nt, rrecv, "name");
+  if (!rnm) return NULL;
+  for (int i = 0; i < g->c->nclasses; i++) {
+    if (!g->c->classes[i].name || !sp_streq(g->c->classes[i].name, rnm)) continue;
+    for (int s = 1; s < g->c->nscopes; s++) {
+      Scope *sc = &g->c->scopes[s];
+      if (sc->class_id == i && sc->is_cmethod && sc->name && sp_streq(sc->name, name))
+        return sc;
+    }
+  }
+  return NULL;
+}
+
 /* True when the callee's parameter `idx` has a widened (poly) type, so a
    concrete argument at that position must be boxed. */
 static int cr_param_poly(Scope *callee, int idx) {
@@ -934,16 +958,24 @@ static int cr_ivar_empty_pin(CrGen *g, ClassInfo *ci, const char *name) {
   if (!ci || !name) return 0;
   int cidx = (int)(ci - g->c->classes);
   if (cidx < 0 || cidx >= g->c->nclasses) return 0;
+  if (g->pin_depth >= 3) return 0;
+  g->pin_depth++;
   for (int id = 0; id < g->nt->count; id++) {
     if (nt_kind(g->nt, id) != NK_InstanceVariableWriteNode) continue;
     const char *wn = nt_str(g->nt, id, "name");
     if (!wn || !sp_streq(wn, name)) continue;
     Scope *sc = comp_scope_of(g->c, id);
     if (!sc || sc->class_id != cidx) continue;
-    int k = cr_empty_literal_kind(g, nt_ref(g->nt, id, "value"));
-    if (!k) k = cr_cond_empty_literal_kind(g, nt_ref(g->nt, id, "value"));
-    if (k) return k;
+    int v = nt_ref(g->nt, id, "value");
+    int k = cr_empty_literal_kind(g, v);
+    if (!k) k = cr_cond_empty_literal_kind(g, v);
+    /* The pin follows the value: `@y = @x` and `@items = items()` carry the
+       boxed container the right-hand side already emits, exactly as a literal
+       does, so the decl and the writer agree about the spelling. */
+    if (!k) k = cr_recv_pin_kind(g, v);
+    if (k) { g->pin_depth--; return k; }
   }
+  g->pin_depth--;
   return 0;
 }
 
@@ -977,6 +1009,20 @@ static int cr_pin_has_ivar(CrGen *g, NameSet *s, int node) {
   int want = (s == &g->poly_hashes) ? 2 : 1;
   return cr_ivar_empty_pin(g, &g->c->classes[cid], rn) == want;
 }
+
+/* The pinned-carrier kind of an ivar of an EXPLICIT class: the registration the
+   write path made under its own emit-time class (the key spells that class) plus
+   the class's write scan for a consult that runs before the body is emitted.
+   Needed when the value crosses classes: an attr getter's `@arr` is what the
+   CALLER's store writes into, while `cur_class` at the consult is the caller's. */
+static int cr_ivar_pin_kind_in(CrGen *g, int class_id, const char *ivar) {
+  if (class_id < 0 || class_id >= g->c->nclasses || !ivar) return 0;
+  char k[176];
+  snprintf(k, sizeof k, "c%d@%s", class_id, ivar);
+  if (nameset_has(&g->poly_arrays, k)) return 1;
+  if (nameset_has(&g->poly_hashes, k)) return 2;
+  return cr_ivar_empty_pin(g, &g->c->classes[class_id], ivar);
+}
 /* Gate-side check: the decl wedges' bare name, or a flow-pre-pass's scoped
    key for the node's own scope. */
 static int cr_pin_has(CrGen *g, NameSet *s, int node, const char *name) {
@@ -989,19 +1035,10 @@ static int cr_pin_has(CrGen *g, NameSet *s, int node, const char *name) {
   return nameset_has(s, k);
 }
 
-/* True when the receiver node is pinned to the boxed container spelling: a
-   registered wide container (the wedge or a flow pre-pass pin) or a bare empty
-   literal (which emits Array(SpValue)/Hash(SpValue, SpValue) directly). */
+/* True when the receiver node is pinned to the boxed container spelling: the one
+   question, in the one place that asks it (cr_recv_pin_kind). */
 static int cr_receiver_is_pinned(CrGen *g, int recv) {
-  if (nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
-    const char *rn = nt_str(g->nt, recv, "name");
-    return rn && (cr_pin_has(g, &g->poly_arrays, recv, rn) ||
-                  cr_pin_has(g, &g->poly_hashes, recv, rn));
-  }
-  if (nt_kind(g->nt, recv) == NK_InstanceVariableReadNode)
-    return cr_pin_has_ivar(g, &g->poly_arrays, recv) ||
-           cr_pin_has_ivar(g, &g->poly_hashes, recv);
-  return cr_empty_literal_kind(g, recv) != 0;
+  return cr_recv_pin_kind(g, recv) != 0;
 }
 
 /* What a bare container literal creates, and therefore what a slot receiving it
@@ -1010,12 +1047,56 @@ static int cr_receiver_is_pinned(CrGen *g, int recv) {
    consults the analyzer the same way the empty-literal emit site does: an empty
    `[]` whose element kind resolved to a concrete Crystal type emits
    `Array(T).new`, not the boxed form, so it never pins a flow to SpValues.
-   Checking the same predicate keeps registration and emission consistent. */
+   Checking the same predicate keeps registration and emission consistent.
+   The same question, reached through PARENS and through `&&`/`||`, is what a
+   CONSTANT read must answer too (see cr_bare_empty_value): a constant initialized
+   from an empty container carries that container, so a store onto the read boxes. */
+/* The same question one level further: a read of a constant whose OWN
+   initializer is a bare empty container carries the boxed spelling -- `LOG = []`
+   inside a module emits `LOG = Array(SpValue).new`, so `LOG << x` is a store onto
+   a boxed Array(SpValue) and boxes what it appends, exactly as a pinned local or
+   ivar does. The init node is asked through cr_empty_literal_kind, so a constant
+   holding a REAL container (`W = [1]`, whose element kind is concrete) answers 0
+   and its stores stay native. A constant whose initializer is not resolvable
+   (`ENV["X"] || []`) is left unpinned: the pin has to mean the emitted spelling,
+   and here nothing pins the analyzer type that chooses it. */
+static int cr_bare_empty_value(CrGen *g, int id) {
+  if (id < 0 || g->pin_depth >= 3) return 0;
+  if (nt_kind(g->nt, id) != NK_ConstantReadNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm) return 0;
+  g->pin_depth++;
+  int found = 0;
+  for (int w = 0; w < g->nt->count; w++) {
+    if (nt_kind(g->nt, w) != NK_ConstantWriteNode) continue;
+    const char *wn = nt_str(g->nt, w, "name");
+    if (!wn || !sp_streq(wn, nm)) continue;
+    found = cr_empty_literal_kind(g, nt_ref(g->nt, w, "value"));
+    if (found) break;
+  }
+  g->pin_depth--;
+  return found;
+}
+
 static int cr_empty_literal_kind(CrGen *g, int id) {
   if (id < 0) return 0;
   NodeKind k = nt_kind(g->nt, id);
   if (k == NK_ParenthesesNode)
     return cr_empty_literal_kind(g, nt_ref(g->nt, id, "body"));
+  /* A read of a constant whose OWN initializer is a bare empty container creates
+     the same boxed spelling: `LOG = []` emits `LOG = Array(SpValue).new` (the
+     constant write runs through this same predicate), so a read of `LOG` IS the
+     boxed carrier and every store onto it boxes -- the identical rule the pinned
+     local and the pinned ivar already follow, and the reason the constant is
+     asked here rather than at each gate. Scan the registered constant rather
+     than trust the read's inferred type: a constant that is only ever READ has
+     nothing to widen its analyzer type, which is exactly the program this rung
+     builds (an accumulator constant whose appends were emitted naked into
+     Array(SpValue)). A constant holding a real container is concrete --
+     `C = [1]` reads back Array(Int64) -- and answers 0, and the kind is taken
+     from the initializer rather than the read, so the answer cannot depend on
+     which use asks the question. */
+  if (k == NK_ConstantReadNode) return cr_bare_empty_value(g, id);
   int n = 0;
   if (k == NK_ArrayNode) {
     nt_arr(g->nt, id, "elements", &n);
@@ -1064,6 +1145,105 @@ static int cr_cond_empty_literal_kind(CrGen *g, int id) {
   int cr = cr_cond_empty_literal_kind(g, r);
   if (cl && cr) return cl == cr ? cl : 0;
   return cl ? cl : cr;
+}
+
+/* The pinned boxed-container kind of a receiver EXPRESSION: 1 = the emitted form
+   is `Array(SpValue)`, 2 = `Hash(SpValue, SpValue)`, 0 = neither. This is THE
+   question every store/read gate asks -- a push boxes its value, a `[]=` boxes
+   its value (and its key, for a hash), a read boxes its key, an index read out
+   of it hands back an SpValue, an iterator over it yields SpValues -- so it is
+   asked in one place, and a receiver FORM is honored everywhere or nowhere. The
+   forms: a read of a pinned local (a declaration wedge or the flow pre-pass), a
+   read of a pinned ivar (cr_ivar_empty_pin's write scan answers the same
+   question the class's decl emitter asks the init writer asked), and whatever
+   cr_empty_literal_kind calls a bare empty container -- a literal or a read of a
+   constant whose own initializer is one (see cr_bare_empty_value).
+
+   Note what this is NOT: cr_recv_boxed asks whether a receiver emits an
+   SpValue. A pinned container is the opposite -- a NAKED Array(SpValue) whose
+   own methods are Crystal's real ones -- which is exactly why the dispatch seam
+   has to subtract it back out (cr_emit_poly_call's container_holder). */
+static int cr_recv_pin_kind(CrGen *g, int recv) {
+  if (recv < 0) return 0;
+  NodeKind k = nt_kind(g->nt, recv);
+  if (k == NK_LocalVariableReadNode) {
+    const char *rn = nt_str(g->nt, recv, "name");
+    if (!rn) return 0;
+    if (cr_pin_has(g, &g->poly_arrays, recv, rn)) return 1;
+    if (cr_pin_has(g, &g->poly_hashes, recv, rn)) return 2;
+    return 0;
+  }
+  if (k == NK_InstanceVariableReadNode) {
+    if (cr_pin_has_ivar(g, &g->poly_arrays, recv)) return 1;
+    if (cr_pin_has_ivar(g, &g->poly_hashes, recv)) return 2;
+    return 0;
+  }
+  if (CR_POLY_CONTAINERS && k == NK_CallNode) {
+    const char *cn = nt_str(g->nt, recv, "name");
+    if (!cn) return 0;
+    int rrecv = nt_ref(g->nt, recv, "receiver");
+    int na = 0;
+    call_args(g->nt, recv, &na);
+    int blk = nt_ref(g->nt, recv, "block");
+    /* A bare `Array.new` / `Hash.new` with nothing to infer from: the value-position
+       fallback in cr_emit_call_special emits the boxed empty container for exactly
+       this shape, so the emitted receiver IS the naked carrier. A node the analyzer
+       resolved concretely keeps its own spelling, and is not one. */
+    if (na == 0 && blk < 0 && sp_streq(cn, "new") && rrecv >= 0 &&
+        nt_kind(g->nt, rrecv) == NK_ConstantReadNode) {
+      const char *rn = nt_str(g->nt, rrecv, "name");
+      int is_h = rn && sp_streq(rn, "Hash"), is_a = rn && sp_streq(rn, "Array");
+      if (!is_h && !is_a) return 0;
+      Buf probe;
+      memset(&probe, 0, sizeof probe);
+      int concrete = cr_map_type(g, comp_ntype(g->c, recv), &probe);
+      free(probe.p);
+      return concrete ? 0 : (is_h ? 2 : 1);
+    }
+    /* A call whose callee ANSWERS the container (`def mix; @mix; end`) is the same
+       naked carrier the getter's body reads -- see cr_scan_returns_container. The
+       kind rides in the key, so the store gates still know which carrier it is. */
+    Scope *cs = cr_callee_scope_of_node(g, cn, recv);
+    if (cs) {
+      char base[160], ck[176];
+      cr_pin_scope_key(base, sizeof base, cs, cn);
+      for (int kind = 1; kind <= 2; kind++) {
+        snprintf(ck, sizeof ck, "%s#%d", base, kind);
+        if (nameset_has(&g->returns_cont, ck)) return kind;
+      }
+    }
+    /* An attr getter (`attr_reader :arr`, `attr_accessor :mix`) is emitted as
+       `def arr; @arr; end`, so the call answers exactly what the ivar holds --
+       boxed carrier and all (`arr << "a"` in the initializer stores into the
+       Array(SpValue) the ivar's pin chose). readers[] is the analyzer's record
+       of those names; the chain walks as Crystal inherits, and the ivar is asked
+       of the class that OWNS it, since the write lives there. */
+    if (na == 0 && blk < 0 && g->pin_depth < 3) {
+      int tci = -1;
+      if (rrecv < 0) tci = g->cur_class;
+      else {
+        TyKind rt = comp_ntype(g->c, rrecv);
+        if (ty_is_object(rt)) tci = ty_object_class(rt);
+      }
+      if (tci >= 0) {
+        char iv[136];
+        snprintf(iv, sizeof iv, "@%s", cn);
+        g->pin_depth++;
+        for (int c = tci; c >= 0 && c < g->c->nclasses;
+             c = cr_emitted_parent(g, &g->c->classes[c])) {
+          ClassInfo *cl = &g->c->classes[c];
+          for (int i = 0; i < cl->nreaders; i++) {
+            if (!cl->readers[i] || !sp_streq(cl->readers[i], cn)) continue;
+            int pk = cr_ivar_pin_kind_in(g, c, iv);
+            if (pk) { g->pin_depth--; return pk; }
+          }
+        }
+        g->pin_depth--;
+      }
+    }
+    return 0;
+  }
+  return cr_empty_literal_kind(g, recv);
 }
 
 /* The truthiness of a LITERAL operand: 1 truthy, 0 falsy, -1 unknown. Only
@@ -1205,6 +1385,60 @@ static void cr_scan_returns_boxed(CrGen *g) {
   }
 }
 
+/* The same pre-pass for a method that answers the BOXED CONTAINER itself instead
+   of one of its elements: `def items; []; end` and `def mix; @mix; end` emit a
+   naked `Array(SpValue)` / `Hash(SpValue, SpValue)`, so the CALL is a pinned
+   receiver and every store onto it boxes (`mix() << v`, `A.defaults()["k"] = 1`).
+   Registered as "scope@name#kind" because the write gates need the kind, and a
+   method whose paths disagree on it is not registered at all: the honest answer
+   to "which carrier?" is then "not one carrier". Fixpoint like the element scan,
+   so a getter may answer through a getter. */
+static void cr_scan_returns_container(CrGen *g) {
+  int changed = 1;
+  while (changed) {
+    changed = 0;
+    for (int si = 1; si < g->c->nscopes; si++) {
+      Scope *s = &g->c->scopes[si];
+      if (s->def_node < 0 || !s->name || s->name[0] == '_') continue;
+      if (s->is_proc_form) continue;
+      int kind = 0, conflict = 0, npaths = 0;
+      char base[160], k[176];
+      cr_pin_scope_key(base, sizeof base, s, s->name);
+      for (int id = 0; id < g->nt->count; id++) {
+        if (nt_kind(g->nt, id) != NK_ReturnNode) continue;
+        if (comp_scope_of(g->c, id) != s) continue;
+        int args = nt_ref(g->nt, id, "arguments");
+        int aval = -1;
+        if (args >= 0 && sp_streq(nt_type(g->nt, args), "ArgumentsNode")) {
+          int an = 0;
+          const int *av = nt_arr(g->nt, args, "arguments", &an);
+          if (an == 1) aval = av[0];
+        }
+        int pk = cr_recv_pin_kind(g, aval);
+        if (!pk || (npaths && pk != kind)) { conflict = 1; break; }
+        kind = pk;
+        npaths++;
+      }
+      /* the implicit tail: the method body's last statement */
+      if (!conflict && s->body >= 0) {
+        int bn = 0;
+        const int *ba = nt_arr(g->nt, s->body, "body", &bn);
+        if (bn > 0) {
+          int pk = cr_recv_pin_kind(g, ba[bn - 1]);
+          if (!pk || (npaths && pk != kind)) conflict = 1;
+          else { kind = pk; npaths++; }
+        }
+      }
+      if (conflict || !npaths) continue;
+      snprintf(k, sizeof k, "%s#%d", base, kind);
+      if (!nameset_has(&g->returns_cont, k)) {
+        nameset_add_copy(&g->returns_cont, k);
+        changed = 1;
+      }
+    }
+  }
+}
+
 static void cr_scan_pin_flow(CrGen *g) {
   for (int id = 0; id < g->nt->count; id++) {
     if (nt_kind(g->nt, id) != NK_CallNode) continue;
@@ -1308,6 +1542,7 @@ static void cr_scan_pin_flow(CrGen *g) {
   /* After the container flows so chained `return f()` boundaries resolve in the
      fixpoint rounds (cr_scan_returns_boxed). */
   cr_scan_returns_boxed(g);
+  cr_scan_returns_container(g);
 }
 
 /* True when `id` emits as a value that a Crystal operator will try to resolve
@@ -4349,17 +4584,8 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
      below. The SpValue dispatch seam must not claim calls on it -- emitting
      `m.sp_send("<<", ...)` on a raw container is a build error, not a dispatch. */
   int container_holder = 0;
-  if (CR_POLY_CONTAINERS && recv >= 0 &&
-      (nt_kind(g->nt, recv) == NK_LocalVariableReadNode ||
-       nt_kind(g->nt, recv) == NK_InstanceVariableReadNode)) {
-    const char *rn = nt_str(g->nt, recv, "name");
-    container_holder = rn && ((nt_kind(g->nt, recv) == NK_LocalVariableReadNode &&
-                               (cr_pin_has(g, &g->poly_arrays, recv, rn) ||
-                                cr_pin_has(g, &g->poly_hashes, recv, rn))) ||
-                              (nt_kind(g->nt, recv) == NK_InstanceVariableReadNode &&
-                               (cr_pin_has_ivar(g, &g->poly_arrays, recv) ||
-                                cr_pin_has_ivar(g, &g->poly_hashes, recv))));
-  }
+  if (CR_POLY_CONTAINERS && recv >= 0)
+    container_holder = cr_recv_pin_kind(g, recv) != 0;
   /* Crystal's `nil?` is a pseudo-method that cannot be redefined, so a widened
      value answers through the runtime's sp_nil? instead. */
   if ((CR_POLY_DISPATCH || (cr_recv_boxed(g, recv) && !container_holder)) && recv >= 0 && argc == 0 &&
@@ -4420,21 +4646,12 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
      the read/write coupling that P22 (read-side unboxing) resolves. */
   if (CR_POLY_CONTAINERS && recv >= 0 &&
       (sp_streq(name, "<<") || sp_streq(name, "push") || sp_streq(name, "unshift"))) {
-    /* Box only when the receiver is a local that was declared Array(SpValue) --
-       the widened empty `[]` of P21. A concrete array (including one the
-       analyzer calls TY_POLY_ARRAY before object-array narrowing) keeps its own
-       element type and must not receive a boxed value. */
-    int box_push = 0;
-    if (nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
-      const char *rn = nt_str(g->nt, recv, "name");
-      box_push = rn && cr_pin_has(g, &g->poly_arrays, recv, rn);
-    } else if (nt_kind(g->nt, recv) == NK_InstanceVariableReadNode) {
-      /* A pinned ivar container (`@records = []` then `@records << r`) is the
-         same boxed carrier as a pinned local: the ivar's empty-literal pin is
-         registered by the write path (cr_pin_add_ivar) and, before that, by the
-         same write-scan cr_pin_has_ivar falls back to. */
-      box_push = cr_pin_has_ivar(g, &g->poly_arrays, recv);
-    }
+    /* Box only when the receiver IS the boxed carrier -- a registered local or
+       ivar pin, or a constant whose initializer emitted Array(SpValue) (see
+       cr_recv_pin_kind). A concrete array (including one the analyzer calls
+       TY_POLY_ARRAY before object-array narrowing) keeps its own element type
+       and must not receive a boxed value. */
+    int box_push = cr_recv_pin_kind(g, recv) == 1;
     if (box_push) {
       cr_emit_recv(g, recv, b);
       buf_printf(b, ".%s(", name);
@@ -4793,15 +5010,9 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
        inner `t[k]` nilable would change the type of the outer receiver. */
     int savr = g->nil_ok; g->nil_ok = 0;
     /* A widened hash's keys are SpValue, so a read on it boxes the key. The
-       array case reads with a concrete index and needs none. A pinned ivar
-       hash consults its class-scoped key the same way. */
-    int box_key = 0;
-    if (nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
-      const char *rn = nt_str(g->nt, recv, "name");
-      box_key = rn && cr_pin_has(g, &g->poly_hashes, recv, rn);
-    } else if (nt_kind(g->nt, recv) == NK_InstanceVariableReadNode) {
-      box_key = cr_pin_has_ivar(g, &g->poly_hashes, recv);
-    }
+       array case reads with a concrete index and needs none. A pinned ivar or
+       constant hash consults the same pin cr_recv_pin_kind answers. */
+    int box_key = cr_recv_pin_kind(g, recv) == 2;
     /* Ruby's Hash#[] answers nil for a missing key. A widened hash holds
        SpValue, so a nil-intolerant read -- one whose surrounding context would
        not take a nilable answer -- still has to answer Ruby's nil rather than
@@ -4836,18 +5047,13 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       return 1;
     }
     /* A widened container holds SpValues: a store onto one boxes what it stores,
-       and a hash additionally boxes its key. Keyed off the pinned namesets, so a
-       concrete container keeps its own element type (an unboxed store stays
-       valid there). */
+       and a hash additionally boxes its key. Keyed off the one receiver-pin
+       question (cr_recv_pin_kind), so a concrete container keeps its own element
+       type (an unboxed store stays valid there). */
     int box_val = 0, box_key = 0;
-    if (nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
-      const char *rn = nt_str(g->nt, recv, "name");
-      if (rn && cr_pin_has(g, &g->poly_arrays, recv, rn)) box_val = 1;
-      else if (rn && cr_pin_has(g, &g->poly_hashes, recv, rn)) { box_val = 1; box_key = 1; }
-    } else if (nt_kind(g->nt, recv) == NK_InstanceVariableReadNode) {
-      if (cr_pin_has_ivar(g, &g->poly_arrays, recv)) box_val = 1;
-      else if (cr_pin_has_ivar(g, &g->poly_hashes, recv)) { box_val = 1; box_key = 1; }
-    }
+    int pin = cr_recv_pin_kind(g, recv);
+    if (pin == 1) box_val = 1;
+    else if (pin == 2) { box_val = 1; box_key = 1; }
     /* A Ruby index store on a pinned array grows the array with nils and
        counts a negative index from the end, and raises IndexError below -len;
        Crystal's own []= raises on every out-of-bounds index and can hold no nil
@@ -6344,10 +6550,14 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
          only when no wedge pinned it, so the literal emits the boxed spelling
          and the variable carries the boxed container: register it so its later
          pushes and index writes box. A wedge-backed concrete/widened pin already
-         returned above, never reaching this. */
+         returned above, never reaching this. The pin also follows a VALUE that
+         already emits the boxed carrier -- an alias of a pinned local, a read of
+         a pinned constant, a getter that answers one -- since the binding the
+         emitted line creates holds exactly that type. */
       if (name && !nameset_has(&g->locals, name)) {
         int klit = cr_empty_literal_kind(g, val);
         if (!klit) klit = cr_cond_empty_literal_kind(g, val);
+        if (!klit) klit = cr_recv_pin_kind(g, val);
         if (klit == 1) nameset_add(&g->poly_arrays, name);
         else if (klit == 2) nameset_add(&g->poly_hashes, name);
       }
@@ -6412,9 +6622,11 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
       /* A bare empty literal pins the ivar to the boxed container, the same
          first-binding policy the local wedges follow: register the class-keyed
          ivar name so reads, stores and index writes box. The decl emitter asks
-         the same question (cr_ivar_empty_pin) so the two spellings agree. */
+         the same question (cr_ivar_empty_pin) so the two spellings agree -- and
+         both follow the value, so `@y = @x` and `@items = items()` pin too. */
       int klit = cr_empty_literal_kind(g, val);
       if (!klit) klit = cr_cond_empty_literal_kind(g, val);
+      if (!klit) klit = cr_recv_pin_kind(g, val);
       if (klit == 1) cr_pin_add_ivar(g, &g->poly_arrays, name);
       else if (klit == 2) cr_pin_add_ivar(g, &g->poly_hashes, name);
       cr_indent(b, indent);

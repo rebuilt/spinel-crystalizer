@@ -97,7 +97,6 @@ BUILDFAIL test_container_alias_mixed_string_element
 BUILDFAIL test_container_read_blockless_enumerator
 BUILDFAIL test_container_string_index_write
 BUILDFAIL test_cvar_in_reopened_module
-BUILDFAIL test_def_tail_empty_literal
 BUILDFAIL test_destructure_splat_underflow
 BUILDFAIL test_dir_entries_children
 BUILDFAIL test_dir_full_surface
@@ -155,7 +154,6 @@ BUILDFAIL test_hash_dig
 BUILDFAIL test_hash_dig_into_array
 BUILDFAIL test_hash_each_next
 BUILDFAIL test_hash_each_value_with_index_types
-BUILDFAIL test_hash_empty_literal_alias_mixed_keys
 BUILDFAIL test_hash_enum_boxed_cmethod_namesake
 BUILDFAIL test_hash_eq_empty_literal
 BUILDFAIL test_hash_eq_nullable_value
@@ -174,7 +172,6 @@ BUILDFAIL test_hash_sum_array_init
 BUILDFAIL test_hash_sum_no_block
 BUILDFAIL test_hash_to_h_block_one_param
 BUILDFAIL test_hash_value_array_element_bang
-BUILDFAIL test_hash_write_through_getter_alias
 BUILDFAIL test_i1035
 BUILDFAIL test_i1041
 BUILDFAIL test_i912
@@ -233,7 +230,6 @@ BUILDFAIL test_issue_3099
 BUILDFAIL test_issue_3100
 BUILDFAIL test_issue_3104
 BUILDFAIL test_issue_3131
-BUILDFAIL test_issue_3139
 BUILDFAIL test_issue_3187
 BUILDFAIL test_issue_3211
 BUILDFAIL test_issue_3213
@@ -271,7 +267,6 @@ BUILDFAIL test_method_param_destructure
 BUILDFAIL test_missing_positional_arg_warns
 BUILDFAIL test_module_case_eq_mixin
 BUILDFAIL test_module_class_reflection
-BUILDFAIL test_module_const_array_widen
 BUILDFAIL test_module_def_self_ivar
 BUILDFAIL test_module_function_shadows_kernel
 BUILDFAIL test_module_nested_reopen_yield
@@ -730,6 +725,7 @@ PASS     test_default_arg_ivar_module_subclass
 PASS     test_default_arg_ivar_value_receiver
 PASS     test_default_cycle_inline
 PASS     test_define_method_other_module_unbound
+PASS     test_def_tail_empty_literal
 PASS     test_destructure_typed_ptr_array_return
 PASS     test_dir_exist
 PASS     test_dir_glob_recursive
@@ -812,6 +808,7 @@ PASS     test_hash_double_splat_update_kinds
 PASS     test_hash_each_key_value
 PASS     test_hash_each_value_key_enumerator
 PASS     test_hash_empty_block_methods
+PASS     test_hash_empty_literal_alias_mixed_keys
 PASS     test_hash_enum_with_index_chain
 PASS     test_hash_eq_boxed
 PASS     test_hash_fetch_block
@@ -838,6 +835,7 @@ PASS     test_hash_transform_values_boxed_next
 PASS     test_hash_values_inject_sym
 PASS     test_hash_value_split_widen
 PASS     test_hash_variant_call_boundary_sym
+PASS     test_hash_write_through_getter_alias
 PASS     test_i1009
 PASS     test_i1015
 PASS     test_i1020
@@ -934,6 +932,7 @@ PASS     test_issue_3125
 PASS     test_issue_3130
 PASS     test_issue_3132
 PASS     test_issue_3138
+PASS     test_issue_3139
 PASS     test_issue_3151
 PASS     test_issue_3160
 PASS     test_issue_3164
@@ -979,6 +978,7 @@ PASS     test_modifier_rescue_valueless_fallback
 PASS     test_module_body_string_const_interp
 PASS     test_module_class_new
 PASS     test_module_cls_method_string_return
+PASS     test_module_const_array_widen
 PASS     test_module_function_include
 PASS     test_module_function_str_method_param
 PASS     test_module_method_via_class_value

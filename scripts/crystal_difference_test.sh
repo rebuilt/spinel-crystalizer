@@ -969,6 +969,104 @@ expect_agree "matchdata_inspect_format" \
 p [m]
 p m.inspect'
 
+# E8 round 4 (2026-10-19): the receiver-pin question is asked in ONE place, so a
+# value that EMITS the boxed carrier is treated as one everywhere -- including
+# the forms no decl wedge could see: a module constant whose own initializer is
+# an empty container, a getter (written or attr-generated) that answers one, and
+# a second name bound to an already-boxed container.
+
+# `LOG = []` inside a module emits `LOG = Array(SpValue).new`, so a read of LOG
+# IS that boxed Array(SpValue): appends box, and the container prints unboxed
+# like Ruby's. The same rule as a pinned local or ivar, reached through the
+# constant's initializer rather than a declaration.
+expect_agree "module_const_boxed_push" 'module Log
+  ITEMS = []
+  def self.add(x)
+    ITEMS << x
+    ITEMS.size
+  end
+end
+p Log.add("a")
+p Log.add(2)
+p Log::ITEMS'
+
+# The hash form of the same rule: a constant accumulator tally reads back through
+# `[]?` (Ruby's nil-on-miss) and stores box both key and value.
+expect_agree "module_const_boxed_tally" 'module Tally
+  COUNTS = {}
+  def self.bump(k)
+    COUNTS[k] = (COUNTS[k] || 0) + 1
+    COUNTS.size
+  end
+end
+p Tally.bump(:a)
+p Tally.bump(:a)
+p Tally.bump(:b)
+p Tally::COUNTS'
+
+# An attr getter is emitted as `def arr; @arr; end`, so `arr << "a"` in the
+# initializer stores into the boxed container the ivar's pin chose. readers[] is
+# what makes the call answer the ivar's nature (a def'd getter is caught by the
+# return-path scan instead).
+expect_agree "attr_reader_boxed_push" 'class C
+  attr_reader :arr
+  attr_accessor :mix
+  def initialize
+    @arr = []
+    @mix = []
+    arr << "a"
+    arr << "b"
+    mix << 1
+    mix << "s"
+  end
+end
+c = C.new
+p c.arr
+p c.mix'
+
+# A method whose every return path answers the container (`def items; []; end`)
+# hands the caller the naked carrier, so a push or index write onto the RESULT
+# boxes exactly as onto the literal the method returns.
+expect_agree "getter_answers_boxed_container" 'class A
+  def items
+    []
+  end
+  def self.defaults
+    {}
+  end
+end
+a = A.new.items
+a << 5
+p a
+h = A.defaults
+h["k"] = 1
+p h
+p A.new.items.size'
+
+# A second name bound to a boxed container carries it: `y = x` gives y the
+# Array(SpValue)/Hash(SpValue, SpValue) the emitted line creates, so stores
+# through either name box, and an ivar alias is pinned the same way.
+expect_agree "boxed_container_alias_binding" 'x = {}
+y = x
+y[:a] = 1
+x["b"] = 2
+p x
+
+class T
+  attr_reader :rows
+  def initialize
+    @rows = []
+    @view = @rows
+  end
+  def add(v)
+    @view << v
+  end
+end
+t = T.new
+t.add(1)
+t.add("z")
+p t.rows'
+
 if [ "$ok" = 1 ]; then
   echo "crystal-difference-test: PASS (agree=$n_agree refuse=$n_refuse diverge=$n_diverge)"
 else

@@ -1851,6 +1851,13 @@ store beside it fails. `ivar_hash_literal_shared_string_values` (unmasked above)
 now boxes its store; its remaining failure is the `String#<<` on the boxed
 value, an E1 shape rather than a store-boxing one.
 
+Rounds 3 and 4 (below) closed the third and fourth screened forms — a value
+carried by a *conditional* or a *constant/getter/alias* rather than bound
+directly from a literal — and reorganized the whole seam so the receiver question
+is asked once. What is left of that ~35 is now mostly the element receiver, the
+`Hash.new` default block, and a local re-bound from a concrete container to an
+empty one.
+
 ### The round-2 parse-error arms (2026-10-19)
 
 The plan's last E8 item — the two residual parse errors — closed with three
@@ -1937,6 +1944,74 @@ and `test_poly_dispatch_value_type_to_s`, all now byte-identical to CRuby; the
 one DIFF is `test_root_constant_shadowed_by_module`. New ledger pins:
 `cond_empty_literal`, `empty_new_value_position`, `nullable_int_param`.
 
+### One receiver-pin question, and the pin follows the value (2026-10-19)
+
+The store-boxing seam asked "is this receiver a pinned boxed container?" as an
+if-chain over the receiver's *node kind* — a registered local, then a registered
+ivar — repeated at five sites (the dispatch seam's `container_holder`, the push
+gate, the index read's key, the index store's value and key, and `||`/`&&`
+truthiness). A receiver FORM could therefore be honored at one site and ignored
+at another. It is now one question, `cr_recv_pin_kind`, which answers *which*
+carrier the emitted expression is (1 = `Array(SpValue)`, 2 =
+`Hash(SpValue, SpValue)`, 0 = neither), and every gate routes through it. The
+forms it answers for:
+
+- a registered pinned **local** or **ivar** (as before),
+- **a read of a constant whose own initializer is a bare empty container** —
+  `LOG = []` emits `LOG = Array(SpValue).new`, so a read of `LOG` *is* the boxed
+  carrier and `LOG << x` boxes what it appends. The initializer is asked through
+  the same predicate, so a constant holding a real container (`W = [1]`, whose
+  analyzer type is concrete) stays native, and `pin_depth` bounds the scan
+  against a program that spells `A = B` beside `B = A`;
+- **a bare `Array.new` / `Hash.new`** with no arguments and no block — exactly
+  the shape the value-position fallback emits boxed, so the receiver and the
+  fallback cannot disagree;
+- **a call whose every return path answers a container** (`def items; []; end`,
+  `def mix; @mix; end`): `cr_scan_returns_container` runs to a fixpoint beside
+  `cr_scan_returns_boxed` and registers `scope@name#kind`, refusing to register a
+  method whose paths disagree on the kind. A class-level getter (`def self
+  defaults; {}; end`) needed one more arm: its receiver is a class *value*, which
+  is not an object type, so `cr_callee_scope` never claims it and
+  `h = A.defaults` bound a `Hash(SpValue, SpValue)` no store gate knew about —
+  `cr_callee_scope_of_node` also tries the class's `is_cmethod` scope of that
+  name. The corpus's five flips did not contain this spelling; the ledger pin
+  `getter_answers_boxed_container` failed to build on its first run, which is
+  what the ledger is for.
+- **an attr getter**: the emitter writes `def arr; @arr; end` from the
+  analyzer's `readers[]`, so the call answers what the ivar holds — asked of the
+  class that *owns* the ivar, because the pin key spells the owner's class while
+  the consult runs in the caller's.
+
+The pin also follows the value wherever a *name* is created: a first-binding
+local or ivar whose initializer already emits the boxed carrier — an alias of a
+pinned name, a constant read, a getter call — registers the pin just as an empty
+literal did, and `cr_ivar_empty_pin` (the class-level scan the declaration
+emitter asks) now asks the same extended question, so a declaration annotation
+and its writer cannot pick different spellings.
+
+Measured: **+5 PASS / −5 BUILDFAIL** on the full corpus (674 → 679), gate PASS,
+zero regressions across all 7,474 programs — a 799-program probe over every
+baselined PASS and DIFF plus the 24 build errors this seam targets moved exactly
+those five and nothing else. The flips:
+
+| program | the receiver form that now boxes |
+| --- | --- |
+| `test_module_const_array_widen` | `LOG = []` in a module, `LOG << x` |
+| `test_issue_3139` | `arr << "a"` where `arr` is an `attr_reader` |
+| `test_hash_write_through_getter_alias` | `x = c.cache` then `x[k] = v` (the getter answers a pinned ivar) |
+| `test_def_tail_empty_literal` | `a = A.new.items` then `a << 5` (`def items; []; end`, the return-path scan) |
+| `test_hash_empty_literal_alias_mixed_keys` | `y = x` over a boxed hash |
+
+New ledger pins: `module_const_boxed_push`, `module_const_boxed_tally`,
+`attr_reader_boxed_push`, `getter_answers_boxed_container`,
+`boxed_container_alias_binding`.
+
+What did *not* move: a local **re-bound** from a concrete container to an empty
+literal (`words = t.split` … later `words = []` … `words << w`) still fails to
+build. Crystal types such a variable as the union of both bindings, and no store
+spelling satisfies both, so this needs an SSA-style rename of the second binding,
+not a pin; it is recorded rather than papered over.
+
 ### Honest refusals this pass would paper over — held
 
 Per the rejection discipline, four shapes are *named refusals*, not
@@ -1987,6 +2062,31 @@ operations, string interpolation, ranges (inclusive/exclusive), boolean logic,
 and blocks (`each`/`map`/`select`/`sum`/`times`, `next`, nested blocks).
 
 ## Results
+
+Measured 2026-10-19 on Crystal 1.21.1 / LLVM 20.1.8, CRuby as the oracle, after
+the receiver-pin consolidation (the store gates ask ONE question,
+`cr_recv_pin_kind`, which now also honors a constant read of an empty container,
+a getter that answers one and a second name bound to a boxed container —
+described under E8 below):
+
+```
+programs: 7474   PASS 679   DIFF 101   BUILDFAIL 480   REFUSED 6214
+gate: PASS (679 PASS baselined, 0 regressions)
+difference-test: PASS (agree=77 refuse=19 diverge=3)
+```
+
+Net against the previous baseline: **+5 PASS, −5 BUILDFAIL**, DIFF and REFUSED
+unchanged, gate PASS, and no baselined PASS regressed. All five are programs that
+could not build at all, each now byte-identical to CRuby:
+`test_module_const_array_widen` (a module constant initialized from `[]`),
+`test_issue_3139` (a push through an `attr_reader`),
+`test_hash_write_through_getter_alias` (a store through a getter that answers the
+container), `test_def_tail_empty_literal` (a method whose every return path is a
+bare empty literal) and `test_hash_empty_literal_alias_mixed_keys` (a second name
+bound to a boxed hash). Re-measured after the ledger-driven class-getter arm
+described below: identical totals and identical per-program statuses, so the
+committed baseline is that second run and the arm is corpus-neutral — it exists
+because the ledger pins the spelling, not because a corpus program needed it.
 
 Measured 2026-10-19 on Crystal 1.21.1 / LLVM 20.1.8, CRuby as the oracle, after
 the store-boxing round 3 (the conditional empty literal fold and pin, the
