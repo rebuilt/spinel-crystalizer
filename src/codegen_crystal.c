@@ -4477,6 +4477,31 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
        to delete), so this is always the nil-returning read, not a guess. */
     if (nt_kind(g->nt, recv) == NK_ConstantReadNode &&
         sp_streq(nt_str(g->nt, recv, "name"), "ENV")) nilable = 1;
+    /* Ruby's String#[] with an Integer index answers a one-character String;
+       Crystal answers a Char (`"abcdef"[0]` is 'a' and prints like one).
+       sp_str_at carries the String answer -- `s[i, 1]`, whose out-of-bounds
+       nil is Ruby's -- and dispatches at run time over the index forms a
+       call site with an unpinned (poly) index can take, the same way a
+       pinned array routes its store through a helper. A statically-Range,
+       String or Regex index is already exact in the plain form and keeps
+       it. A nil-intolerant read answers `.not_nil!`: the same out-of-bounds
+       answer it has today (Crystal's Char read raises) and a String result
+       type, so downstream chains compile as they did with the Char. */
+    if (rt == TY_STRING && argc == 1) {
+      TyKind ik = comp_ntype(g->c, argv[0]);
+      if (ik == TY_INT || ik == TY_BIGINT || cr_is_poly(ik) || ik == TY_UNKNOWN) {
+        int sn = g->nil_ok && nt_kind(g->nt, argv[0]) != NK_RangeNode;
+        int sv = g->nil_ok; g->nil_ok = 0;
+        buf_puts(b, "sp_str_at(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ")");
+        if (!sn) buf_puts(b, ".not_nil!");
+        g->nil_ok = sv;
+        return 1;
+      }
+    }
     /* The flag is about THIS read only. Clear it for the receiver and the index
        so a nested read is not silently made nilable: in `t[k][j]`, making the
        inner `t[k]` nilable would change the type of the outer receiver. */
@@ -4683,18 +4708,33 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      lookup, `==` against a literal, string concatenation -- would take the Char
      path and raise at runtime (issue 2903). Map each Char back to a String for
      the blockless form. The block form cannot be rewritten without changing what
-     the block parameter is, so it is refused rather than silently Char-typed. */
+     the block parameter is, so it is refused rather than silently Char-typed.
+     A receiver the analyzer could not pin (a union of Strings and user objects
+     that both answer `chars`) follows the model through `sp_chars_str`, which
+     converts the Chars the String arm answers and leaves a user class's own
+     elements as they came -- keyed on each arm's array type, because a union
+     map compiles one block whose return type must unify across every arm.
+     A block form on such a receiver is emitted as it has always been, refusal
+     being no more honest than the model's own answer. */
   if (recv >= 0 && sp_streq(name, "chars") && argc == 0 &&
-      comp_ntype(g->c, recv) == TY_STRING &&
+      (comp_ntype(g->c, recv) == TY_STRING || cr_is_poly(comp_ntype(g->c, recv)) ||
+       comp_ntype(g->c, recv) == TY_UNKNOWN) &&
       !cr_user_method_ok(g, name, TY_STRING, 0)) {
-    if (block >= 0) {
+    if (block >= 0 && comp_ntype(g->c, recv) == TY_STRING) {
       cr_mark_unsupported(g, id, "String#chars with a block (Crystal's chars "
                                 "yields Char; Ruby's yields one-character Strings)");
       buf_puts(b, "nil");
       return 1;
     }
-    cr_emit_recv(g, recv, b);
-    buf_puts(b, ".chars.map(&.to_s)");
+    if (block >= 0) return 0;  /* poly receiver, block form: as emitted before */
+    if (comp_ntype(g->c, recv) == TY_STRING) {
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ".chars.map(&.to_s)");
+    } else {
+      buf_puts(b, "sp_chars_str(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ".chars)");
+    }
     return 1;
   }
 

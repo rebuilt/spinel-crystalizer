@@ -493,11 +493,11 @@ p Integer === 5
 p Integer === b'
 
 # Ruby's String#[] with an Integer index answers a one-character String; Crystal's
-# answers a Char. A boxed index that is sometimes a Range and sometimes an
-# Integer reaches the read as an Int, so the Char form is what gets emitted.
-expect_diverge "p25_diverge_string_index_char" \
-  "String#[] answers a Char in Crystal, a one-character String in Ruby" \
-  'def pick(i) = i.odd? ? (0..1) : 0
+# answers a Char — pinned as a diverge before rung #3. The emitter's String arm
+# now routes index reads through sp_str_at (`s[i, 1]`, same out-of-bounds nil),
+# so even a boxed index that is sometimes a Range and sometimes an Integer
+# answers Ruby's String. Measured agreeing 2026-10-18; promoted.
+expect_agree "string_index_char_closed" 'def pick(i) = i.odd? ? (0..1) : 0
 p "abcdef"[pick(1)]
 p "abcdef"[pick(2)]'
 
@@ -683,27 +683,57 @@ expect_refuse "an assignment to \$! (it is read-only in Ruby)" '$! = nil'
 
 # ---- DIVERGE: emitted, but differs from CRuby on a known edge ---------------
 
-# P23: `$!` holds the exception object, but Crystal's Exception#inspect spells
-# `#<ArgumentError:x>` where CRuby spells `#<ArgumentError: x>` (no space).
-expect_diverge "p23_dollar_bang_inspect" "Crystal's Exception#inspect omits the space CRuby uses" 'begin
+# P23: `$!` held the exception object while Crystal's Exception#inspect spelled
+# `#<ArgumentError:x>` where CRuby spells `#<ArgumentError: x>`. Rung #3's
+# prelude reopen of Exception#inspect reproduces Ruby's shape (space after the
+# colon, bare class name on an empty message, quoted-inspect form on a
+# multi-line one). Measured agreeing 2026-10-18; promoted.
+expect_agree "dollar_bang_inspect" 'begin
   raise ArgumentError, "x"
 rescue
   p $!
 end'
 
-# P24: a user exception class now inherits Crystal's Exception, whose #message is
-# nil when unset; Ruby's defaults to the class name. The inspect space above and
-# the non-String to_s family (test_exception_nonstring_message,
-# test_exception_own_to_s) are the same residual message-text divergence.
-expect_diverge "p24_default_message_is_class_name" "Ruby's Exception#message defaults to the class name; Crystal's is nil" 'class MyErr < StandardError; end
+# P24 pinned Crystal's nil default message as a diverge; the reopened
+# Exception#message answers the class name Ruby-wise (`message` reads the same
+# fallback Crystal's own to_s uses). The non-String to_s family
+# (test_exception_nonstring_message) is a DIFFERENT residual -- Crystal pins
+# message : String?. Measured agreeing 2026-10-18; promoted.
+expect_agree "default_message_is_class_name" 'class MyErr < StandardError; end
 p MyErr.new.message'
 
-# A string INDEX read is a Char in Crystal and a 1-character String in Ruby
-# (`"abc"[0]` is "a" in Ruby, 'a' here). General, but it is what makes a
-# `File.binread` result diverge on byte access: Ruby reads ASCII-8BIT bytes,
-# Crystal's `File.read` reads a UTF-8 String. The encoding itself is not
-# observable (`.encoding` / `.valid_encoding?` are refused), so `bytes` agrees.
-expect_diverge "string_index_read" "Crystal String#[] yields a Char; Ruby a 1-char String" 'p "abc"[0]'
+# The rest of the reopened renderings, pinned at landing (rung #3): empty
+# message prints the bare class name, and a multi-line message switches to the
+# quoted form.
+expect_agree "exception_inspect_shapes" 'class E1 < StandardError; end
+p E1.new("")
+p E1.new("l1\nl2")'
+
+# NotImplementedError gives back exactly what was raised; Crystal bakes a
+# `Not Implemented: ` prefix into the message at construction. Rescued as
+# Exception: Ruby files the class under ScriptError, outside a bare rescue.
+expect_agree "not_implemented_message" 'begin
+  raise NotImplementedError, "bare"
+rescue Exception => e
+  p e.message
+  p e.to_s
+end'
+
+# And an open Range renders its present bound with to_s -- quoted only inside
+# inspect, including through interpolation.
+expect_agree "open_range_rendering" 'r = ("a"..)
+p r.to_s
+p r.inspect
+p "#{r}"
+s = (..5)
+p s.to_s
+p s.inspect'
+
+# A string INDEX read was a Char in Crystal and a 1-character String in Ruby
+# until rung #3 routed the emitter's String arm through sp_str_at; the encoding
+# note that used to ride this diverge (File.binread bytes) is moot since
+# `.encoding` stays refused. Measured agreeing 2026-10-18; promoted.
+expect_agree "string_index_read" 'p "abc"[0]'
 
 # .each answers the receiver again (P22u rewrites a self-returning iterator to
 # `recv.tap { |r| r.each { ... } }`, so the call is chainable); pinned as a

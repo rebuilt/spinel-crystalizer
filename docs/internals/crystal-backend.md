@@ -1587,6 +1587,114 @@ booleans, Ruby's prints strings — and `pp`/`to_h` keep their net-negative
 precedents from rung #1. Each remains a line-anchored refusal, not a silent
 one.
 
+## The DIFF re-inventory: the 108 corpus divergences re-clustered (2026-10-18)
+
+P22s clustered 55 DIFFs; the corpus has since grown and two rungs re-partitioned
+them. All 108 current DIFFs were captured again — CRuby and Crystal stdout/
+stderr, exit codes, first differing line pair — and re-clustered by root cause
+under the same taxonomy. The point was triage: which clusters are one seam away,
+which are structural, which are inventory.
+
+| family | n | representatives | what it is, and where it goes |
+| --- | --- | --- | --- |
+| `crash:oob` | 15 | `array_gap_is_nil`, `multi_assign_array_underfill`, `zip_block_nil_elem` | Ruby's `[]` answers `nil` out of bounds and `[]=` grows with nil padding; Crystal raises `IndexError` on typed containers. One structural lead: a nilable element boundary on `[]`/`[]=`/`zip` (the same shape P22s called "the array nil-extension cluster"). |
+| `core-semantics` | 13 | `inject_symbol_op`, `send_setter_returns_method_value`, `count_uses_equality` | the P22s long tail: `reduce(:+)`, setter-call value, `==` vs `eql?`/`===` predicates, comparator blocks returning truthy non-bools, `integer.times` as expression. Documented; each needs its own value-model seam, none share one. |
+| `inspect:tuple-as-pair` | 7 | `hash_to_a_entries`, `enum_with_object`, `each_with_index_reduce_seed` | the emitter lowers a Ruby two-element pair (`to_a` rows, `each_with_index` yields, `each_entry` values) to a Crystal `Tuple` once the value is typed; `inspect` prints braces — `{:a, 1}` where Ruby prints `[:a, 1]`. The lead is boxing pairs as arrays wherever they flow into containers; one boxed arm printing right beside one tuple arm shows the split. |
+| `error-message-text` | 7 | `array_mul_negative_raises`, `string_clamp_ranges`, `issue_2978` | right error class, different sentence. Rescue-matched text only; documented. |
+| `exception-render` | 6 | `exception_inspect_empty_message`, `exception_own_to_s`, `array_concat_raising_arg` | `message`/`inspect`/`to_s` rendering. **Closed by the rung below** (4 of 6; two stay for reasons given there). |
+| `float-math` | 5 | `array_sum_kahan`, `float_pow_negative_fractional` | libm/rounding differences (Kahan summation order, `**` at fractional exponents, `Float::MIN..` edge sums). Not addressable in the emitter. |
+| `string-faces` | 5 | `poly_recv_class_*`, `poly_index_range_forms`, `string_inspect_nonprint_unicode` | String-method results where the analyzer pins a union receiver, plus Crystal's `\u{…}` inspect escapes. The union-receiver ones are **closed by the rung below**; the Unicode escape stays. |
+| `blockless-enumerator-value` | 4 | `enumerator_block_returns_self`, `safe_nav_blockless_enumerator` | blockless iterators answer a Crystal Iterator, not an `Enumerator` (`nil`/iterator in value position). The `__enum_*` shim lead. |
+| `enumerator-values` | 4 | `enum_with_index_value`, `poly_enumerator_size` | `Enumerator#size`/`#each`/`#with_index` chaining. Same `__enum_*` lead. |
+| `exception-control-flow` | 4 | `raise_reraise_in_def`, `basicobject_dup_rescued` | bare `raise` re-raise across `def` boundaries (`$!` vs Crystal's frame-local current), rescue of non-StandardError classes. P24's `$!` seam; deeper than rendering. |
+| `class-display-name` | 3 | `class_in_collection`, `poly_is_a` | `p klass` and `#<Class:...>` inside containers bypass the Ruby-name shim (`Hash(String, Int32)` where Ruby prints `Hash`). The shim is a scalar `p`-position fast path; a general one is structural. |
+| `crash:overflow` | 3 | `range_unbounded_bounds`, `float_round_truncate_ndigits` | Crystal `Int64` overflow/`Float::INFINITY.to_i` abort where Ruby grows or wraps to a Float. |
+| `fs-engine` | 3 | `dir_glob_patterns`, `require_engine_branch` | glob order, `$"`, `RUBY_ENGINE` branches — engine identity. |
+| `inspect:range` | 3 | `range_to_s_inspect`, `str_range_boxed_inspect` | `Range#to_s`/`#inspect` with nil bounds (open ranges). **Closed by the rung below** (all 3). |
+| `puts-inspect-containers` | 3 | `puts_nested_inspect_container`, `array_fill_range` | `puts`/`inspect` not flattening or rendering nested containers Ruby-wise (shares the tuple-pair rendering). |
+| `crash:hash-key` | 2 | `boxed_container_read_at`, `empty_hash_int_key_narrowing` | `Hash#[]` on a missing key raises in the boxed typed container where Ruby answers the default/`nil`. The boundary lead again. |
+| `error-class-diverge` | 2 | `issue_2983`, `struct_index_dynamic` | different error class entirely (no `NameError`/`StopIteration` in Crystal). |
+| `float-format` | 2 | `float_to_s_fixed_1e15`, `interp_single_buffer` | `Float#to_s` threshold/precision in interpolation. Documented (P22s row). |
+| `inspect:iterator-name` | 2 | `enumerator_with_index_gc`, `map_untyped_block_result` | Iterator class names inside inspect (`Enumerable::Map`). `__enum_*` lead. |
+| `printf-unsupported` | 2 | `format_binary`, `format_interp_binary` | `%b` renders booleans in Crystal's printf. Refuse-or-diverge call (rung #2 kept divergence). |
+| `regexp` | 2 | `string_scan_literal`, `regexp_split_compat` | Onigmo-vs-Oniguruma behavior at split/scan edges. |
+| `timeout` | 2 | `i1007`, `times_chain_boxed_receiver` | runaway loop: a Ruby-side stop condition Crystal never hits (e.g. `times` chain value). |
+| singletons | 7 | `e3-default-message`→closed; `backtrace_format`, `hash_inspect`, `inspect_matchdata`, `issue_3221` (rand crash), `random_inspect`, `misc` | `e3-default-message` (namespaced `StandardError.new.message`) is **closed by the rung below**; the rest are one-off text/format leads. |
+
+Three leads cover the closable slice: the nil-boundary container lead (17
+crashes — `crash:oob` + `crash:hash-key`), the `__enum_*` Enumerator shim (10:
+the enumerator value/size families plus the Iterator names), and the
+exception/Range rendering seam (13: the render, range-inspect, and
+pinned-receiver String faces, plus the namespaced default message), which this
+commit ships. The pair-boxing 7 and the `class-display-name` 3 ride their own
+slower leads.
+
+## E10 rung #3: the Ruby rendering seam
+
+The re-inventory's closable slice: the rendering differences that are one
+prelude override deep, not a value-model change. Every rule below was read off
+CRuby 4.0.6 probes (`/tmp` batteries diffed against the override output
+byte-for-byte before landing).
+
+- **`Exception#message` fallback.** Ruby's `message` answers `to_s`, whose
+  default answers the raised message or the class name — so `MyErr.new.message`
+  is `"MyErr"`, never `nil`. Crystal's `@message` defaults to `nil`. The prelude
+  reopens `Exception` with `message` → `@message || self.class.to_s`; Crystal's
+  own `to_s` reads `message`, so it inherits the fallback. A non-String user
+  `to_s` override still cannot ride this seam (Crystal pins
+  `message : String?`), which is why `exception_nonstring_message` stays a DIFF.
+- **Ruby-style `Exception#inspect`.** Ruby prints `#<Class: message>` — with a
+  space; empty message prints bare `#<Class>`; a multi-line message switches to
+  the inspected form `#<Class:"m\n...">`. Crystal prints `#<Class:message>`
+  always. The override reproduces all three Ruby shapes.
+- **`NotImplementedError#message` prefix.** Crystal bakes `"Not Implemented: "`
+  into `@message` at construction; Ruby's `message` is the bare raised message.
+  The override strips the prefix it can recognize.
+- **Open-`Range` rendering.** Crystal renders a Range's bounds with `inspect`
+  even from `to_s` — `("a"..).to_s` answers `"a"..` where Ruby answers `a..` —
+  and interpolation takes the `to_s` path. The reopened `to_s(io)` writes each
+  present bound with `to_s` and omits an open side; the reopened `inspect(io)`
+  keeps the inspect spelling and spells the both-nil form `nil..nil`. The boxed
+  and interpolated paths were probed alongside (`range_boxed_open_inspect`).
+- **`String#[]` with an index.** The emitter's String arm of `[]` leaked
+  Crystal's `Char` for the Int-indexed form; it now routes through `sp_str_at`,
+  which answers a one-character String (and keeps Range/String/Regex arms).
+  Fixed the Char leak on widened receivers in `poly_index_range_forms`.
+- **Poly-receiver `chars`.** A receiver the analyzer cannot pin (String unioned
+  with a user class answering `chars`) now wraps in `sp_chars_str`, which maps
+  only the `Array(Char)` arm back to Strings and hands every other arm's
+  elements through untouched — keyed on each arm's array type, because a union
+  `map` must unify one block's return type across arms (a blanket
+  `map(&.to_s)` corrupted `poly_recv_class_value_array_face_meet`'s symbol
+  arm). Block forms keep plain emission: refusing them would regress PASSes
+  whose runtime receiver is never a String.
+
+Measured **+12 PASS, −10 DIFF (net), −2 BUILDFAIL, +0 REFUSED** on the corpus
+(636→648 PASS; the zero-regression gate ran clean). Twelve DIFF→PASS:
+`array_concat_raising_arg`,
+`exception_inspect_empty_message`, `exception_namespaced_default_message`,
+`exception_own_to_s`, `next_through_rescue_ensure`, `poly_index_range_forms`,
+`poly_recv_class_method_string_face`, `poly_recv_class_value_array_face_meet`,
+`range_boxed_open_inspect`, `range_to_s_inspect`,
+`rescue_widens_nil_local_to_exception`, `str_range_boxed_inspect` — DIFF→PASS.
+
+Five targets stayed DIFF honestly, each for a reason the gate confirms:
+`exception_nonstring_message` (non-String `to_s` override cannot pass Crystal's
+`String?`-typed `message`), `raise_reraise_in_def` (cause/`$!` re-raise
+plumbing, not rendering), `error_protocol_edges` (class *display* name
+`DivisionByZeroError` vs `ZeroDivisionError` — the name shim, a different
+family), `basicobject_dup_rescued` (rescue of a non-`StandardError`), and
+`range_unbounded_bounds` (the `(..)` bound computation overflows before it
+renders).
+
+Two BUILDFAILs unmasked to DIFF: the rung's emits were their last build
+obstacle. `array_negative_index_too_small` now runs and differs only on
+Crystal's IndexError sentence ("Index out of bounds" for MRI's "index -999
+too small for array; minimum: -3") and `string_multiply_overflow` on
+Crystal's ArgumentError capitalization ("Negative argument" vs "negative
+argument") — both join the `error-message-text` inventory; a Ruby-mesage
+guard for built-in raises is call-site work for the container-boundary rung.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
@@ -2566,12 +2674,13 @@ program compiles but can differ on edge inputs.
   break out of the enclosing method, so these would need emulation (exceptions /
   CPS). This is the sharpest *semantic* gap for a full port and was deliberately
   left out of the corpus.
- - **A string index read is a `Char`, not a one-character `String`.** `s[0]` is
-  `"a"` in Ruby and `'a'` in Crystal, a general divergence pinned in the ledger
-  (`string_index_read`). It is what makes a `File.binread` result diverge on byte
-  access — Ruby reads ASCII-8BIT bytes, Crystal's `File.read` reads a UTF-8
-  `String` — although the encoding itself is not observable (`.encoding` and
-  `.valid_encoding?` are refused) and `bytes` agrees.
+ - **String index reads answer `Char` natively in Crystal — translated.**
+  `s[0]` is `"a"` in Ruby and `'a'` natively in Crystal; rung #3 routes the
+  emitter's String arm of `[]` through `sp_str_at` (the `s[i, 1]` shape, same
+  out-of-bounds `nil`), so pinned and widened index reads agree; the ledger pin
+  (`string_index_read`) was promoted to agree. Encoding itself remains
+  unobservable (`.encoding` and `.valid_encoding?` are refused) and `bytes`
+  agrees either way.
 - **Out of subset entirely:** class inheritance (`< Parent`) and `super`, FFI,
   Thread/Fiber (the concurrency model is not replicated — `Thread#value`,
   `Fiber#transfer`, `Thread#join(timeout)` and the like are refused, Phase 13),
