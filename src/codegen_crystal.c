@@ -284,6 +284,7 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b);
 static TyKind cr_ivar_type(CrGen *g, const char *name);
 static int cr_user_method_ok(CrGen *g, const char *name, TyKind rt, int bare);
 static int cr_empty_literal_kind(CrGen *g, int id);
+static int cr_node_is_spvalue(CrGen *g, int id);
 static int cr_pin_has(CrGen *g, NameSet *s, int node, const char *name);
 static void cr_pin_add_scope(CrGen *g, NameSet *s, Scope *sc, const char *name);
 static int cr_pin_has_ivar(CrGen *g, NameSet *s, int node);
@@ -762,6 +763,33 @@ static int cr_recv_boxed(CrGen *g, int recv) {
   return 0;
 }
 
+/* True when `id` is a BOXED, non-nilable SpValue whose Ruby truthiness the
+   language's own `||`/`&&` cannot see: a boxed nil is truthy in Crystal, so
+   `a || b` would answer the box instead of b. These operands go through the
+   runtime's sp_or/sp_and, which ask the box (the same truthiness `if x` uses).
+   Excluded: a naked pinned container (Array(SpValue)/Hash(..), always truthy
+   and not an SpValue), and an index read of a pinned container -- that read is
+   emitted `[]?` under the nil_ok this lowering sets, so Crystal's own nil
+   already answers the truthiness. */
+static int cr_or_needs_truthy(CrGen *g, int id) {
+  if (id < 0 || !cr_node_is_spvalue(g, id)) return 0;
+  if (nt_kind(g->nt, id) == NK_InstanceVariableReadNode)
+    return !(cr_pin_has_ivar(g, &g->poly_arrays, id) ||
+             cr_pin_has_ivar(g, &g->poly_hashes, id));
+  if (nt_kind(g->nt, id) == NK_LocalVariableReadNode) {
+    const char *rn = nt_str(g->nt, id, "name");
+    if (rn && (cr_pin_has(g, &g->poly_arrays, id, rn) ||
+               cr_pin_has(g, &g->poly_hashes, id, rn)))
+      return 0;
+    return 1;
+  }
+  if (nt_kind(g->nt, id) == NK_CallNode && argc_1_index_read(g, id)) {
+    int r = nt_ref(g->nt, id, "receiver");
+    TyKind rt = r >= 0 ? comp_ntype(g->c, r) : TY_UNKNOWN;
+    if (ty_is_hash(rt) || ty_is_array(rt)) return 0;
+  }
+  return 1;
+}
 
 /* True when `id` emits an SpValue already, so a boundary box must NOT wrap it
    again. That is a boxed local read (CR_POLY_LOCALS) or a boxed ivar read whose
@@ -1505,6 +1533,33 @@ static int cr_needs_parens(CrGen *g, int id) {
   const char *n = nt_str(g->nt, id, "name");
   if (!n) return 0;
   return cr_is_binop(n) || sp_streq(n, "-@") || sp_streq(n, "+@") || sp_streq(n, "!");
+}
+
+/* True for an expression that spells an assignment (`x = v`, `h[k] = v`,
+   `recv.attr = v`). Crystal parses `a || b = v` as `(a || b) = v` and rejects
+   it, so an assignment on the right of `||`/`&&` needs its own parentheses
+   (`a || (b = v)`) -- the shape `recv[k] ||= v` desugars to. */
+static int cr_is_assign_expr(CrGen *g, int id) {
+  if (id < 0) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_CallNode) {
+    const char *n = nt_str(g->nt, id, "name");
+    if (!n) return 0;
+    size_t len = strlen(n);
+    if (len < 2 || n[len - 1] != '=') return 0;
+    return !(sp_streq(n, "==") || sp_streq(n, "!=") || sp_streq(n, "<=") ||
+             sp_streq(n, ">=") || sp_streq(n, "===") || sp_streq(n, "<=>") ||
+             sp_streq(n, "=~") || sp_streq(n, "!~"));
+  }
+  switch (k) {
+    case NK_LocalVariableWriteNode: case NK_InstanceVariableWriteNode:
+    case NK_ClassVariableWriteNode: case NK_GlobalVariableWriteNode:
+    case NK_ConstantWriteNode: case NK_ConstantPathWriteNode:
+    case NK_MultiWriteNode:
+      return 1;
+    default:
+      return 0;
+  }
 }
 
 /* A call that carries a `do ... end` block ends with `end`; where such a call
@@ -3306,17 +3361,41 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
     }
     case NK_AndNode: {
       int l = nt_ref(g->nt, id, "left"), r = nt_ref(g->nt, id, "right");
-      buf_puts(b, "("); cr_emit_expr(g, l, b); buf_puts(b, " && "); cr_emit_expr(g, r, b); buf_puts(b, ")");
+      if (cr_or_needs_truthy(g, l)) {
+        buf_puts(b, "(sp_and(");
+        cr_emit_expr(g, l, b);
+        buf_puts(b, ") do\n");
+        cr_emit_expr(g, r, b);
+        buf_puts(b, "\nend)");
+        return;
+      }
+      buf_puts(b, "("); cr_emit_expr(g, l, b); buf_puts(b, " && ");
+      int wrap = cr_is_assign_expr(g, r); if (wrap) buf_puts(b, "(");
+      cr_emit_expr(g, r, b);
+      if (wrap) buf_puts(b, ")");
+      buf_puts(b, ")");
       return;
     }
     case NK_OrNode: {
       int l = nt_ref(g->nt, id, "left"), r = nt_ref(g->nt, id, "right");
+      if (cr_or_needs_truthy(g, l)) {
+        buf_puts(b, "(sp_or(");
+        cr_emit_expr(g, l, b);
+        buf_puts(b, ") do\n");
+        cr_emit_expr(g, r, b);
+        buf_puts(b, "\nend)");
+        return;
+      }
       buf_puts(b, "(");
       /* `x || y` is exactly the shape that reads a possibly-missing value. */
       int sav = g->nil_ok; g->nil_ok = 1;
       cr_emit_expr(g, l, b);
       g->nil_ok = sav;
-      buf_puts(b, " || "); cr_emit_expr(g, r, b); buf_puts(b, ")");
+      buf_puts(b, " || ");
+      int wrap = cr_is_assign_expr(g, r); if (wrap) buf_puts(b, "(");
+      cr_emit_expr(g, r, b);
+      if (wrap) buf_puts(b, ")");
+      buf_puts(b, ")");
       return;
     }
     case NK_RescueModifierNode: {
@@ -4027,7 +4106,7 @@ static void cr_emit_arg1(CrGen *g, int a, Scope *callee, int idx, Buf *b) {
     cr_emit_boxed(g, a, b);
     return;
   }
-  if (cr_is_multiline_ctl(nt_kind(g->nt, a))) {
+  if (cr_is_multiline_ctl(nt_kind(g->nt, a)) || cr_node_is_blockcall(g, a)) {
     buf_puts(b, "(");
     cr_emit_expr(g, a, b);
     buf_puts(b, ")");
@@ -4626,6 +4705,13 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
     } else if (nt_kind(g->nt, recv) == NK_InstanceVariableReadNode) {
       box_key = cr_pin_has_ivar(g, &g->poly_hashes, recv);
     }
+    /* Ruby's Hash#[] answers nil for a missing key. A widened hash holds
+       SpValue, so a nil-intolerant read -- one whose surrounding context would
+       not take a nilable answer -- still has to answer Ruby's nil rather than
+       Crystal's raising `[]`: coalesce the miss to the BOXED nil. The result
+       stays SpValue, so no downstream type widens. */
+    int nilmiss = box_key && !nilable;
+    if (nilmiss) buf_puts(b, "(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, "[");
     if (box_key) {
@@ -4636,7 +4722,8 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       cr_emit_args(g, argv, argc, b);
     }
     g->nil_ok = savr;
-    buf_puts(b, nilable ? "]?" : "]");
+    buf_puts(b, (nilable || nilmiss) ? "]?" : "]");
+    if (nilmiss) buf_puts(b, " || SpValue.new(nil))");
     return 1;
   }
 

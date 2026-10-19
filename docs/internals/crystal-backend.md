@@ -1852,6 +1852,44 @@ the wedge never gets its type arguments because the store beside it fails.
 store; its remaining failure is the `String#<<` on the boxed value, an E1
 shape rather than a store-boxing one.
 
+### The round-2 parse-error arms (2026-10-19)
+
+The plan's last E8 item — the two residual parse errors — closed with three
+changes, measured at **+2 PASS, +0 DIFF, −2 BUILDFAIL**, gate PASS (669
+baselined), zero regressions:
+
+1. **A block-call ARGUMENT is parenthesized.** Crystal binds a `do … end`
+   block to the *outermost* call still open, so `p(h.delete("z") do … end,
+   …)` attached the block to `p` and then rejected the comma ("expecting
+   token ')', not ','" — and, where no comma followed, silently bound the
+   block to the wrong call). The emitter already wrapped a block-bearing call
+   in operand/collection-element position (`cr_emit_operand`); `cr_emit_arg1`
+   went through `cr_emit_expr` instead, so a call argument now takes the same
+   wrap. This cleared `test_hash_delete_block_value`. The deliberate
+   exclusion stands: a block call used as the *receiver* of an index
+   (`arr.map do … end[0]`) is left alone, because parenthesizing it is the one
+   shape that would newly BUILD a program whose answer then diverges.
+2. **`recv[k] ||= v` on a user class defining `[]`/`[]=`.** Three gaps, all
+   unmasked once the shape reached emission:
+   - *Assignment operand needs its own parens.* Crystal parses `a || b = v`
+     as `(a || b) = v` and rejects it, so the desugared
+     `recv[k] || (recv[k] = v)` is emitted with the assignment wrapped
+     (`cr_is_assign_expr`).
+   - *A boxed left operand needs boxed truthiness.* The user's `[]` hands back
+     a boxed `SpValue`, and a boxed nil is truthy in Crystal, so the
+     language's own `||`/`&&` would answer the box and never assign or fall
+     through. The new runtime `sp_or`/`sp_and` helpers ask the box (the same
+     `truthy?` an `if x` uses), selected by `cr_or_needs_truthy`; a naked
+     pinned container (always truthy, not an `SpValue`) and an index read that
+     the lowering already makes nilable are excluded.
+   - *A widened hash miss is Ruby's nil.* A `Hash(SpValue, SpValue)` read in a
+     nil-intolerant position was Crystal's raising `[]`; it now coalesces the
+     miss to the boxed nil (`(h[k]? || SpValue.new(nil))`), leaving the result
+     `SpValue` so no downstream type widens.
+   This cleared `test_index_or_write_user_recv`.
+3. **Ledger pins.** `block_call_as_argument`, `or_write_user_receiver` and
+   `widened_hash_miss_is_nil` pin the three shapes as byte-identical to CRuby.
+
 ### Honest refusals this pass would paper over — held
 
 Per the rejection discipline, four shapes are *named refusals*, not
@@ -1902,6 +1940,22 @@ operations, string interpolation, ranges (inclusive/exclusive), boolean logic,
 and blocks (`each`/`map`/`select`/`sum`/`times`, `next`, nested blocks).
 
 ## Results
+
+Measured 2026-10-19 on Crystal 1.21.1 / LLVM 20.1.8, CRuby as the oracle, after
+the E8 round-2 parse-error arms land (the block-call argument parenthesization
+and the `recv[k] ||=` lowerings — the assignment-operand parens, the boxed
+`sp_or`/`sp_and` truthiness and the boxed-nil miss — described under E8 below):
+
+```
+programs: 7474   PASS 671   DIFF 100   BUILDFAIL 489   REFUSED 6214
+gate: PASS (669 PASS baselined, 0 regressions)
+difference-test: PASS (agree=69 refuse=19 diverge=3)
+```
+
+Net against the previous baseline: **+2 PASS, +0 DIFF, −2 BUILDFAIL**, REFUSED
+unchanged, and no baselined PASS regressed. The only two transitions are
+`test_hash_delete_block_value` and `test_index_or_write_user_recv`, both
+BUILDFAIL → PASS and both now byte-identical to CRuby.
 
 Measured 2026-10-18 on Crystal 1.21.1 / LLVM 20.1.8, CRuby as the oracle, after
 the E8 arms land (the E8 section below: the unary `+x` identity and the

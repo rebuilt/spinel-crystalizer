@@ -153,7 +153,6 @@ BUILDFAIL test_hash_boxed_with_nullable_user_hash
 BUILDFAIL test_hash_chunk_pair_params
 BUILDFAIL test_hash_default_block_valued_next
 BUILDFAIL test_hash_default_proc
-BUILDFAIL test_hash_delete_block_value
 BUILDFAIL test_hash_dig
 BUILDFAIL test_hash_dig_into_array
 BUILDFAIL test_hash_each_next
@@ -184,7 +183,6 @@ BUILDFAIL test_i912
 BUILDFAIL test_implicit_alloc_site_cache_helper_specialization
 BUILDFAIL test_implicit_alloc_site_escape_layout
 BUILDFAIL test_implicit_alloc_site_store_specialization
-BUILDFAIL test_index_or_write_user_recv
 BUILDFAIL test_inference_method_set
 BUILDFAIL test_inherited_cmethod_self_call_override
 BUILDFAIL test_inherited_factory_poly_param_narrow_attr
@@ -808,6 +806,7 @@ PASS     test_hash_block_methods_variants
 PASS     test_hash_brackets_mixed_pairs
 PASS     test_hash_clear
 PASS     test_hash_const_into_defaulted_param
+PASS     test_hash_delete_block_value
 PASS     test_hash_delete_returns_value
 PASS     test_hash_double_splat
 PASS     test_hash_double_splat_update_kinds
@@ -854,6 +853,7 @@ PASS     test_implicit_self_send
 PASS     test_include_chain_module_nested_const
 PASS     test_include_method_body_locals
 PASS     test_include_nested_module
+PASS     test_index_or_write_user_recv
 PASS     test_inherited_factory_cmethod_site
 PASS     test_inherited_method_kwarg_block_self
 PASS     test_inherited_setter_two_paths_alias

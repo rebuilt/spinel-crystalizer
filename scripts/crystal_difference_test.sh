@@ -791,6 +791,59 @@ r = [2, 3].each_with_object([1]) { |e, acc| acc << e * 10 }
 p r
 p [1, 2].inject([]) { |acc, x| acc << x }'
 
+# A call carrying a `do ... end` block as an ARGUMENT to another call: Crystal
+# binds a `do` block to the OUTERMOST open call, so `p(h.delete("z") do ... end,
+# ...)` attached the block to `p` and then rejected the comma. The emitter
+# parenthesizes the block-call argument (the same shape it already wraps in
+# operand position), which binds the block to `delete` and parses.
+expect_agree "block_call_as_argument" 'h = { "a" => 1, "b" => 2 }
+p h.delete("a") { |k| "no #{k}" }
+p h.delete("z") { |k| "no #{k}" }
+p h.delete("z") { |k| k.size }, h.delete("b") { 9 } + 1
+s = { "a" => 1.5 }
+p s.delete("z") { nil }, s.delete("a") { nil }'
+
+# `recv[k] ||= v` on a USER class defining [] and [=] desugars to
+# `recv[k] || (recv[k] = v)`. Crystal parses `a || b = v` as `(a || b) = v` and
+# rejects it, so the assignment operand is parenthesized. The left read comes
+# back as a BOXED SpValue from the user's `[]`; a boxed nil is truthy in Crystal,
+# so the lowering asks the runtime's sp_or/sp_and rather than the language's
+# `||`/`&&`. A widened hash's miss is the boxed nil, not Crystal's KeyError.
+expect_agree "or_write_user_receiver" 'class Registry
+  def initialize = @h = {}
+  def [](k) = @h[k]
+  def []=(k, v)
+    @h[k] = v
+  end
+end
+r = Registry.new
+r[:a] ||= 1
+p r[:a]
+p(r[:b] ||= "first")
+r[:a] += 10
+p r[:a]
+r[:b] &&= "and"
+p r[:b]
+r[:none] &&= "never"
+p r[:none]
+class Counter
+  def initialize = @reg = Registry.new
+  def hit(k) = @reg[k] ||= 0
+  def bump(k) = (@reg[k] += 1)
+end
+c = Counter.new
+c.hit(:x)
+p c.bump(:x), c.bump(:x)'
+
+# Ruby's Hash#[] answers nil for a missing key; a widened hash holds SpValue, so
+# a nil-intolerant read coalesces Crystal's `[]?` miss to the BOXED nil, keeping
+# the result SpValue (no downstream type widens).
+expect_agree "widened_hash_miss_is_nil" 'h = {}
+h[:a] = 1
+p h[:z]
+p(h[:z] == nil)
+p h[:a]'
+
 # E8 BUILDFAIL long-tail arms (2026-10-18): each is a shape whose emitted
 # Crystal was a parse/build error, so the pin asserts the translation now both
 # builds and agrees.
