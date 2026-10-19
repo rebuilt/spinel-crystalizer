@@ -47,6 +47,7 @@ spinel --target crystal app.rb        # crystal build --release -> ./app, then r
  scripts/crystal_corpus.sh            # run the whole corpus vs CRuby -> results.txt
  scripts/crystal_corpus_gate.sh        # fail if a baseline-PASS stopped passing
  scripts/crystal_obstacle_survey.sh    # per-reason first- and sole-obstacle histograms
+ scripts/crystal_buildfail_survey.sh   # cluster the FIRST error of each BUILDFAIL (the frontier refusals cannot see)
 ```
 
 CI runs the first three on every push and pull request that touches the backend
@@ -1691,9 +1692,175 @@ Two BUILDFAILs unmasked to DIFF: the rung's emits were their last build
 obstacle. `array_negative_index_too_small` now runs and differs only on
 Crystal's IndexError sentence ("Index out of bounds" for MRI's "index -999
 too small for array; minimum: -3") and `string_multiply_overflow` on
-Crystal's ArgumentError capitalization ("Negative argument" vs "negative
-argument") — both join the `error-message-text` inventory; a Ruby-mesage
-guard for built-in raises is call-site work for the container-boundary rung.
+Crystal's ArgumentError capitalization ("Negative argument" for Ruby's
+"negative argument") — both join the `error-message-text` inventory; a
+Ruby-message guard for built-in raises is call-site work for the
+container-boundary rung.
+
+## E8: the BUILDFAIL long tail — screening and first arms (2026-10-18)
+
+The plan's E8 experiment, run over the 514 BUILDFAILs of the rung-#3
+baseline: every program's Crystal build log captured, first `Error:` line
+and quoted source line extracted, clusters formed by normalized message.
+The shape of the tail: **68 clusters of ≥2 programs cover 215, and 299 are
+singletons** — one-off faces behind faces. The decision rule (rejection
+discipline): fix genuine missing translations, refuse what has no
+translation, and never let an emit that cannot build pass as "handled".
+
+### The arms, landed
+
+1. **Unary `+x` is the receiver — unless the program defines `+@`.**
+   Crystal defines *no* unary plus at all — `+("x")` parses as a `+` call
+   with zero arguments, so every `+str` in a program died with "wrong
+   number of arguments for 'String#+' (given 0, expected 1)". Ruby's `+@`
+   is Object identity (`String#+@` returns self, frozen or not), so `+x`
+   now emits as plain `x` — which also keeps the value's own type instead
+   of a numeric answer. A program that *defines* `+@` cannot keep the
+   name (Crystal's lexer rejects both the def and the bare symbol), so
+   the def is emitted under `sp_pos`, `:+@`/`:-@` symbols fall to their
+   quoted spelling, `sp_send` dispatch routes to the renamed def, and a
+   `+x` read appends `.sp_pos` when the receiver's class — or, for a
+   widened receiver, the program — owns one. Program-defined `-@` takes
+   the same rename onto Crystal's `-`, which already exists as binary
+   minus. Seventeen programs carried a unary-plus build error first.
+2. **MatchData reads consume their nil.** `m = s.match(re)` types as
+   `MatchData | Nil` in Crystal, so *every* method on `m` fails to build,
+   while Ruby errors only when the match actually failed. `m[...]` now
+   emits `m.not_nil![...]` — the model already believes the match, and
+   Ruby's failure would raise here too (a `NilAssertionError` where Ruby
+   answers `NoMethodError`). On a *nil-tolerant* consumption site an Int
+   or group-name index further takes the `[]?` form, which is *exactly*
+   Ruby's `[]`: a matched group answers the String, a group that did not
+   participate answers nil, out of range answers nil — where Crystal's
+   `[]` raises `IndexError` for the non-participating group. A
+   nil-intolerant read (a chain hanging off it, e.g. `m[1].to_i`) keeps
+   `[]`, because `[]` is typed `String` and `[]?` would poison the chain
+   with `String?`; the raise there is the honest crash of a program Ruby
+   would nil-crash on elsewhere. Range indices keep the plain form
+   (Crystal defines no `[]?` for them, and Ruby's
+   negative-index-captures-only rule is its own seam). Twelve programs
+   carried the index shape; matches arriving through containers stay out
+   of reach (the model pins container elements as unknown, not
+   MatchData), and the same wrapper for the non-index faces (`m.begin`,
+   `m.size`) is logged as follow-up.
+3. **Two prelude reopens for the Ruby rendering seam.** A MatchData
+   prints as `Regex::MatchData("aa")` where Ruby prints
+   `#<MatchData "aa" 1:"g" x:"named">`; Crystal's own inspect already
+   walks the group tags with `self[i]?` (so an unmatched group is `nil`),
+   and the override reproduces Ruby's delimiters and its name-or-index
+   tags via `name_table.fetch(i, i)`. And Crystal's `Symbol#inspect`
+   *quotes* names that Ruby prints bare — `:"+@"` where Ruby prints
+   `:+@`, `:"foo?"` where Ruby prints `:foo?` — so the reopen implements
+   Ruby's bare-vs-quoted rule: the operator table, an optional trailing
+   `?`/`!`/`=`, variable sigils, constants, everything else quoted through
+   String#inspect. Both are the rung-#3 prelude-reopen shape, pinned by
+   `symbol_and_match_inspect` and `symbol_inspect_bare_and_quoted`.
+4. **Pinned `@ivar` containers box on store.** The P21 widened-container
+   boxing fired only for locals pinned from empty literals; an ivar
+   initialized to `[]`/`{}` in `initialize` and stored into from methods
+   (`@records << r`) is the same carrier, and the pin table already knew
+   those names via the write-scan fallback. The store arm now accepts the
+   ivar receiver, so heterogeneous ivar accumulators build and print
+   unboxed (pinned by `ivar_boxed_push`).
+
+### What the arms unmasked
+
+Twenty-one programs netted PASS (twenty from BUILDFAIL, plus
+`inspect_result_survives_gc` promoted from DIFF); three more netted DIFF.
+The attribution:
+
+- **Unary plus.** The identity emit cleared `block_alias_rebind_then_write`
+  and `builtin_singleton_valued_break`; the `+@`/`-@` rename cleared
+  `unary_operator_methods`.
+- **MatchData reads.** The nil-consuming index cleared
+  `regexp_brace_zero_lower`, `regexp_lookbehind_characters` and
+  `regexp_repeated_group_capture`.
+- **Prelude reopens.** `Regex::MatchData#inspect` took `regex_atomic_group`
+  and `regex_gpos_subexp` from DIFF to PASS; `Symbol#inspect` cleared
+  `symbol_inspect_quoting`.
+- **Store-boxing, ivar receiver.** Seven reached PASS
+  (`hash_param_each_kv_weak_default`, `implicit_alloc_site_escape_param`,
+  `implicit_alloc_site_escape_scoped_locals`,
+  `implicit_alloc_site_ivar_helper_return_specialization`,
+  `inlined_yield_block_param_type`, `inlined_yield_self_locals`,
+  `method_named_like_runtime_helper`), and one (`poly_user_each_index`)
+  reached DIFF.
+- **Store-boxing, builtin accumulator.** Four reached PASS
+  (`each_with_object_empty_seed`, `each_with_object_hash_seed`,
+  `enum_chain_with_index_object`, `issue_3164`).
+
+The three BUILDFAIL → DIFF are *classified* residuals, not regressions:
+`matchdata_index_bounds` builds but differs on Ruby's negative-index rule
+(negative indices reach capture groups only, so the one landing on the
+whole match answers nil where Crystal wraps); `poly_user_each_index` builds
+but renders the `with_index` pair as a Tuple (`{1, 0}`) where Ruby prints
+an Array (`[1, 0]`); `ivar_hash_literal_shared_string_values` boxes its
+store and then crashes on `String#<<` of the boxed value — an E1 shape,
+not store-boxing. Everything else the pass unmasked hit a *deeper* first
+error — recorded per shape below.
+
+### The triage, by cluster (≥2 programs)
+
+| shape | n | disposition |
+| --- | --- | --- |
+| `String#+` given 0 arguments (unary plus) | 17 | **landed** |
+| `[]` on `MatchData \| Nil` | 12 | **landed** (containers + other faces logged) |
+| store into `Array/Hash(SpValue)` given a raw scalar | ~35 | **partly landed** (ivar + `each_with_object`/`reduce` accumulator); conditional literal, container element and `Hash.new` block still open, below |
+| `each_cons`/`each_slice` block `do \|a, b\|` | 7 | fix candidate — Crystal yields one row; needs a destructure wrapper (`a, b = row`) |
+| `@ivar` in `def self.` (metaclass) | 6 | structural class storage — ladder names it; refuse-candidate meanwhile |
+| `Hash.new { \|h, k\| … }` K/V uninferrable | 6 | joins store-boxing: the block's `h[k] = …` store is the failing receiver |
+| `Array(Int64)#<<` given `Array(Int64)` (nested push) | 6 | element-type widening — structural (R2 lineage) |
+| top-level `@ivar` | 4 | structural (`main`'s object) — same ladder row |
+| `f.read(n)` → `File#read(Slice)` | 4 | probe candidate — Crystal's byte-read shape needs measuring (`gets(n)` is line-limit, not the same) |
+| `Pointer#copy_from` GC-stress internals | 4 | deep tail (programs poking pointers) |
+| `ENV.delete` with a block | 2 | refuse-candidate (Crystal marks it block-forbidden) |
+| malformed emits: `end` + `["x"]?` chain after a brace block, `class _Foo__Mutex`, truncated `end` | ~5 | emitter bugs (chain parens around `do…end` receivers, renamed-class identifier); logged |
+| `e.message.sub`-style chains (`message` is `String?`) | 3 | post-rung-#3 the fallback makes `.not_nil!` safe; small win, logged |
+| regexp-engine faces (`peek`, `=~` edges, engine semantics) and the remaining singletons | ~299 | deep tail; several are `#<MatchData>` inspect and engine text |
+
+### The store-boxing seam (~35, the biggest single lead) — partly landed
+
+A widened container (`Array(SpValue)`, `Hash(SpValue, SpValue)`) boxes on
+store only when the receiver is a *local pinned from an empty literal* —
+the P21 shape. The E8 screening named four other receiver forms; two are
+now handled:
+
+- **An `@ivar` initialized to `[]`/`{}` and stored into from methods**
+  (`@records << r`, `@key_counts[k] += 1`). The pin table already knew
+  those names through the write-scan fallback (`cr_ivar_empty_pin`), so the
+  store and block-yield arms now accept an ivar receiver exactly as they
+  accept a local (`cr_receiver_is_pinned`, the push gate). This cleared
+  seven store-family BUILDFAILs on its own.
+- **The accumulator of `each_with_object` / seeded `reduce`/`inject`.**
+  These have no user callee body for `cr_scan_pin_flow` to reach, so the
+  pre-pass now pins the block's accumulator parameter directly from the
+  seed argument. The catcher: the analyzer rewrites a builtin Enumerable
+  call into a synthesized `__enum_<name>__<id>(recv, args)` helper that
+  moves the receiver to argument 0, so the seed is argument *1* there, and
+  the accumulator is the block's LAST parameter for `each_with_object`
+  (element first) but its FIRST for `reduce` (memo first). Four more
+  programs reached PASS.
+
+The two remaining forms are still open: a *conditional* empty literal
+(`r = flag && []`, where the value node is an `&&`/`||`/`if`, not the
+literal itself) and a container *element* (`a[0] << 1`, an index read
+rather than a name). The `Hash.new { |h, k| h[k] = … }` default block is
+the same missing receiver arm as the conditional literal: its `h` parameter
+is never pinned, which is also why those six `Hash.new`s cannot infer K —
+the wedge never gets its type arguments because the store beside it fails.
+`ivar_hash_literal_shared_string_values` (unmasked above) now boxes its
+store; its remaining failure is the `String#<<` on the boxed value, an E1
+shape rather than a store-boxing one.
+
+### Honest refusals this pass would paper over — held
+
+Per the rejection discipline, four shapes are *named refusals*, not
+emits: metaclass ivars and top-level ivars (no class-level storage shim
+yet), `ENV.delete` with a block (Crystal forbids it outright), and the
+pointer-poking GC-stress internals. They currently BUILDFAIL on a Crystal
+error; converting them to line-anchored refusals is ledger work for the
+hygiene step rather than a translation.
+
 
 ## Ruby → Crystal divergences handled
 
@@ -1725,16 +1892,35 @@ translates for the supported surface:
 Two corpora, deliberately. `examples/crystal_poc/` is the 18-program
 feasibility probe — each program compared against CRuby, proving the analysis
 contract is backend-agnostic. The measurement is the C backend's own corpus:
-7,347 top-level `test/*.rb` programs, run against the committed baseline
+7,474 top-level `test/*.rb` programs, run against the committed baseline
 (`test/crystal_corpus_baseline.txt`). The PoC probe is small enough to read; the
-measurement corpus is where a regression or a gain actually shows.
-
+measurement corpus is where a regression or a gain actually shows. It covers
 literals, arithmetic (incl. `**`, int vs float division), `while`/`until`,
 `if`/`elsif`/`else`/`unless`/ternary, recursion, top-level and class methods,
 classes with ivars + `attr_accessor` + `initialize`, Array/Hash/String
 operations, string interpolation, ranges (inclusive/exclusive), boolean logic,
 and blocks (`each`/`map`/`select`/`sum`/`times`, `next`, nested blocks).
+
 ## Results
+
+Measured 2026-10-18 on Crystal 1.21.1 / LLVM 20.1.8, CRuby as the oracle, after
+the E8 arms land (the E8 section below: the unary `+x` identity and the
+program-defined `+@`/`-@` renames, the MatchData read wrapper and the two prelude
+reopens, and the ivar-receiver and builtin-accumulator store-boxing arms):
+
+```
+programs: 7474   PASS 669   DIFF 100   BUILDFAIL 491   REFUSED 6214
+gate: PASS (648 PASS baselined, 0 regressions)
+difference-test: PASS (agree=66 refuse=19 diverge=3)
+```
+
+Net against the committed baseline: **+21 PASS, +2 DIFF, −23 BUILDFAIL**,
+REFUSED unchanged, and no baselined PASS regressed. Every gain is a BUILDFAIL
+that now builds (twenty run byte-identically, one DIFF is promoted to PASS), and
+the three new DIFFs are the classified residuals named under the E8 arms. The
+gains break down as unary plus 3, MatchData reads 3, the two prelude reopens 4
+(one of them, `inspect_result_survives_gc`, a DIFF promoted to PASS), the ivar
+store-boxing receiver 7 (plus one DIFF), and the builtin accumulator 4.
 
 Measured 2026-10-17 on Crystal 1.21.1 / LLVM 20.1.8, CRuby as the oracle, after
 the cheap per-name method rung lands (above; `inject`, `format`/`sprintf`,
@@ -1788,7 +1974,7 @@ gate: PASS (484 PASS baselined, 0 regressions)
 ```
 
 The 18-program PoC corpus (`examples/crystal_poc/`) remains the feasibility
-probe; the 7,347-program corpus above is the measurement.
+probe; the 7,474-program corpus above is the measurement.
 
 Every program's stdout is byte-identical to CRuby. `poly_sites` counts expression
 nodes the inference left as `TY_POLY`/`TY_UNKNOWN`; `unsupported` counts

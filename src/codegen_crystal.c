@@ -953,6 +953,9 @@ static int cr_receiver_is_pinned(CrGen *g, int recv) {
     return rn && (cr_pin_has(g, &g->poly_arrays, recv, rn) ||
                   cr_pin_has(g, &g->poly_hashes, recv, rn));
   }
+  if (nt_kind(g->nt, recv) == NK_InstanceVariableReadNode)
+    return cr_pin_has_ivar(g, &g->poly_arrays, recv) ||
+           cr_pin_has_ivar(g, &g->poly_hashes, recv);
   return cr_empty_literal_kind(g, recv) != 0;
 }
 
@@ -1113,6 +1116,62 @@ static void cr_scan_pin_flow(CrGen *g) {
     if (!nm) continue;
     int recv = nt_ref(g->nt, id, "receiver");
     int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+    /* The call's block parameters (if any). Extracted up front because the
+       builtin accumulator arm below runs BEFORE the callee lookup, and a
+       synthesized `__enum_...` callee is skipped there. */
+    int blk = nt_ref(g->nt, id, "block");
+    int bpn = 0; const int *bpreqs = NULL;
+    if (blk >= 0) {
+      int params = nt_ref(g->nt, blk, "parameters");
+      if (params >= 0 && sp_streq(nt_type(g->nt, params), "BlockParametersNode")) {
+        int inner = nt_ref(g->nt, params, "parameters");
+        if (inner >= 0) bpreqs = nt_arr(g->nt, inner, "requireds", &bpn);
+      } else if (params >= 0 && sp_streq(nt_type(g->nt, params), "ParametersNode")) {
+        bpreqs = nt_arr(g->nt, params, "requireds", &bpn);
+      }
+    }
+    /* Builtin ACCUMULATOR flow: `each_with_object(memo)` and a seeded
+       `reduce`/`inject` bind the block's accumulator parameter to the seed's
+       container spelling. The seed is emitted boxed when it is a bare empty
+       literal, so a push or index write onto the accumulator inside the block
+       must box too -- these builtins have no user callee body for the scope
+       lookup below to reach, so the pin is registered here. Crystal's
+       each_with_object yields `(elem, memo)` (accumulator LAST) and its
+       reduce/inject yields `(memo, elem)` (accumulator FIRST).
+
+       The analyzer rewrites a builtin Enumerable call into a synthesized
+       helper `__enum_<name>__<id>(recv, args) { blk }` (see
+       cr_enum_passthrough), which MOVES the receiver to argument 0 -- so for
+       the synthesized form the seed is argument 1, not 0. The Ruby name is
+       recovered exactly (bare name, or the wrapper's embedded name). */
+    char rname[48]; rname[0] = 0;
+    if (strncmp(nm, "__enum_", 7) == 0) {
+      const char *p = nm + 7;
+      const char *sep = strrchr(p, '_');       /* the second '_' of "__<id>" */
+      if (sep && sep > p && sep[-1] == '_') {
+        size_t ln = (size_t)(sep - 1 - p);
+        if (ln > 0 && ln < sizeof rname) { memcpy(rname, p, ln); rname[ln] = 0; }
+      }
+    } else if (strlen(nm) < sizeof rname) {
+      strcpy(rname, nm);
+    }
+    const char *accm = sp_streq(rname, "each_with_object") ? "each_with_object"
+                     : (sp_streq(rname, "reduce") ? "reduce"
+                     : (sp_streq(rname, "inject") ? "inject" : NULL));
+    if (accm && bpreqs && bpn >= 2) {
+      int seedi = strncmp(nm, "__enum_", 7) == 0 ? 1 : 0;
+      int kind = seedi < argc ? cr_pin_flow_kind(g, argv[seedi]) : 0;
+      int acci = kind ? (sp_streq(accm, "each_with_object") ? bpn - 1 : 0) : -1;
+      if (acci >= 0) {
+        const char *bn = nt_str(g->nt, bpreqs[acci], "name");
+        if (bn) {
+          Scope *bs = comp_scope_of(g->c, bpreqs[acci]);
+          Scope *bs2 = comp_scope_of(g->c, nt_ref(g->nt, blk, "body"));
+          if (bs != bs2) bs = bs2;
+          cr_pin_add_scope(g, kind == 1 ? &g->poly_arrays : &g->poly_hashes, bs, bn);
+        }
+      }
+    }
     Scope *callee = cr_callee_scope(g, nm,
                                     recv < 0 ? TY_UNKNOWN : comp_ntype(g->c, recv),
                                     recv < 0);
@@ -1130,17 +1189,7 @@ static void cr_scan_pin_flow(CrGen *g) {
        so a pinned container flowing out binds the block parameter to the boxed
        form and pushes onto it box too (`f([]) { |m| m << 3 }`). Non-block call
        sites need nothing: only a block binds parameter names. */
-    int blk = nt_ref(g->nt, id, "block");
-    if (blk < 0) continue;
-    int params = nt_ref(g->nt, blk, "parameters");
-    int bpn = 0; const int *bpreqs = NULL;
-    if (params >= 0 && sp_streq(nt_type(g->nt, params), "BlockParametersNode")) {
-      int inner = nt_ref(g->nt, params, "parameters");
-      if (inner >= 0) bpreqs = nt_arr(g->nt, inner, "requireds", &bpn);
-    } else if (params >= 0 && sp_streq(nt_type(g->nt, params), "ParametersNode")) {
-      bpreqs = nt_arr(g->nt, params, "requireds", &bpn);
-    }
-    if (!bpreqs) continue;
+    if (blk < 0 || !bpreqs) continue;
     for (int y = 0; y < g->nt->count; y++) {
       if (nt_kind(g->nt, y) != NK_YieldNode) continue;
       if (comp_scope_of(g->c, y) != callee) continue;
@@ -2835,9 +2884,13 @@ static int cr_sym_is_bare(const char *s) {
   if (!s || !s[0]) return 0;
   size_t n = strlen(s);
   /* An operator symbol is always bare in Crystal. */
+  /* `+@`/`-@` are Ruby's unary operator symbols, but Crystal has no bare
+     symbol spelling for them (`:+@` and `:-@` are lexer errors), so they are
+     deliberately NOT in this list -- they fall through to the quoted form
+     `:"+@"` / `:"-@"`, which is what makes the symbol literal parse. */
   static const char *ops[] = { "+", "-", "*", "/", "%", "**", "==", "===", "!=",
     "<", ">", "<=", ">=", "<=>", "<<", ">>", "&", "|", "^", "~", "!", "=~",
-    "!~", "[]", "[]=", "+@", "-@" };
+    "!~", "[]", "[]=" };
   for (size_t i = 0; i < sizeof ops / sizeof ops[0]; i++)
     if (sp_streq(s, ops[i])) return 1;
   size_t end = n;
@@ -2852,6 +2905,31 @@ static int cr_sym_is_bare(const char *s) {
                (c >= '0' && c <= '9'))) return 0;
   }
   return 1;
+}
+
+/* The Crystal spelling of a Ruby method name at a DEF site. Ruby's unary
+   operators are `-@` / `+@`; Crystal spells unary minus `-` and defines no
+   unary plus at all, so a program-defined `+@` is renamed to a distinct
+   identifier (`sp_pos`) that the call sites route to explicitly. Every other
+   name passes through unchanged. */
+static const char *cr_def_name(const char *name) {
+  if (!name) return name;
+  if (sp_streq(name, "-@")) return "-";
+  if (sp_streq(name, "+@")) return "sp_pos";
+  return name;
+}
+
+/* True when the program defines an instance method named `name` anywhere.
+   The PoC's name resolution is program-flat, so this is what a call on a
+   receiver whose class the analyzer could not pin (the unary `+@` operand,
+   mostly a widened value) uses to decide whether the program's own `+@`
+   exists and the call must route to `sp_pos`. */
+static int cr_program_defines_method(CrGen *g, const char *name) {
+  for (int s = 1; s < g->c->nscopes; s++) {
+    Scope *sc = &g->c->scopes[s];
+    if (sc->name && sp_streq(sc->name, name) && !sc->is_cmethod) return 1;
+  }
+  return 0;
 }
 
 /* ---- expressions ---- */
@@ -4187,6 +4265,12 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
     if (nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
       const char *rn = nt_str(g->nt, recv, "name");
       box_push = rn && cr_pin_has(g, &g->poly_arrays, recv, rn);
+    } else if (nt_kind(g->nt, recv) == NK_InstanceVariableReadNode) {
+      /* A pinned ivar container (`@records = []` then `@records << r`) is the
+         same boxed carrier as a pinned local: the ivar's empty-literal pin is
+         registered by the write path (cr_pin_add_ivar) and, before that, by the
+         same write-scan cr_pin_has_ivar falls back to. */
+      box_push = cr_pin_has_ivar(g, &g->poly_arrays, recv);
     }
     if (box_push) {
       cr_emit_recv(g, recv, b);
@@ -4502,6 +4586,32 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
         return 1;
       }
     }
+    /* A MatchData read: Crystal's `match` answers `MatchData | Nil`, and the
+       model already believes the match succeeded (in Ruby too, `[]` on a nil
+       match is an error -- a NoMethodError where this answers a
+       NilAssertionError), so the nil is consumed at the read. On a
+       NIL-TOLERANT consumption site an Int or group-name index further
+       takes the `[]?` form -- a group that did not participate answers nil
+       and out of range answers nil, exactly Ruby's `[]`, where Crystal's
+       `[]` RAISES IndexError for the non-participating group. `[]?` is
+       typed String?, so a nil-intolerant read (a chain hanging off it)
+       keeps `[]`, which is typed String; the raise there is the honest
+       crash of a program Ruby would nil-crash on elsewhere. A Range index
+       keeps the plain form -- Crystal defines no `[]?` for it, and Ruby's
+       slice semantics there are their own tail. */
+    if (rt == TY_MATCHDATA && argc >= 1) {
+      TyKind at = comp_ntype(g->c, argv[0]);
+      int svm = g->nil_ok;
+      int qform = svm && argc == 1 && (at == TY_INT || at == TY_BIGINT ||
+                                       at == TY_STRING || at == TY_SYMBOL);
+      g->nil_ok = 0;
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ".not_nil![");
+      cr_emit_args(g, argv, argc, b);
+      buf_puts(b, qform ? "]?" : "]");
+      g->nil_ok = svm;
+      return 1;
+    }
     /* The flag is about THIS read only. Clear it for the receiver and the index
        so a nested read is not silently made nilable: in `t[k][j]`, making the
        inner `t[k]` nilable would change the type of the outer receiver. */
@@ -4618,8 +4728,32 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
   /* unary -x / +x on a value: Prism names these "-@" / "+@" with the operand as
-     the receiver. Crystal has the same unary operators. */
+     the receiver. Crystal has unary minus on numerics; it defines NO unary
+     plus at all (`+("x")` parses as a `+` call with zero arguments). Ruby's
+     `+@` is Object identity — returns self, frozen or not, String or user
+     object — so `+x` translates to plain `x`, which also keeps the value's
+     own type rather than Crystal's numeric answer. */
   if (recv >= 0 && argc == 0 && (sp_streq(name, "-@") || sp_streq(name, "+@"))) {
+    if (name[0] == '+') {
+      /* Crystal defines no unary plus at all (`+("x")` parses as a `+` call
+         with zero arguments). Ruby's `+@` is Object identity unless the
+         program defines it; a program-defined `+@` is emitted under the name
+         `sp_pos` (see cr_def_name), so the call routes there when the
+         receiver's class owns one, and every other receiver is the operand
+         itself -- Ruby's default identity, which also keeps the value's own
+         type rather than Crystal's numeric answer. */
+      TyKind urt = comp_ntype(g->c, recv);
+      int route = cr_user_method_ok(g, "+@", urt, 0) ||
+                  ((urt == TY_UNKNOWN || cr_is_poly(urt)) &&
+                   cr_program_defines_method(g, "+@"));
+      /* Parenthesize only when a suffix is appended: `+(a || b)` must not
+         emit `a || b.sp_pos`, where the postfix would bind to the right
+         operand. The identity case emits the operand bare. */
+      if (route) buf_puts(b, "(");
+      cr_emit_expr(g, recv, b);
+      if (route) buf_puts(b, ").sp_pos");
+      return 1;
+    }
     buf_printf(b, "%c(", name[0]); cr_emit_expr(g, recv, b); buf_puts(b, ")");
     return 1;
   }
@@ -6301,7 +6435,7 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
   int bcopies = pair ? 2 : 1;
   for (int bc = 0; bc < bcopies; bc++) {
     g->blockcopy = pair ? (bc == 0 ? 1 : 2) : 0;
-    buf_printf(b, "def %s%s(", s->is_cmethod ? "self." : "", s->name);
+    buf_printf(b, "def %s%s(", s->is_cmethod ? "self." : "", cr_def_name(s->name));
     int first = 1;
     for (int i = 0; i < reqn; i++) {
       const char *pn = nt_str(g->nt, reqs[i], "name");
@@ -7189,7 +7323,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module) {
       if (sp_streq(s->name, "to_s") || sp_streq(s->name, "inspect")) continue;
       /* `self.` is required for an operator method: a bare `==(args[0])` is
          parsed as the start of a call and rejected as "unterminated call". */
-      buf_printf(b, "    when \"%s\"\n      sp_box(self.%s(", s->name, s->name);
+      buf_printf(b, "    when \"%s\"\n      sp_box(self.%s(", s->name, cr_def_name(s->name));
       for (int a = 0; a < reqn; a++) {
         const char *pn = nt_str(g->nt, reqs[a], "name");
         LocalVar *lv = pn ? scope_local(s, pn) : NULL;
@@ -7318,7 +7452,7 @@ static void cr_emit_sp_box_send_overload(Compiler *c, ClassInfo *ci, Buf *b,
 
   Buf body; memset(&body, 0, sizeof body);
   for (int k = 0; k < narms; k++)
-    buf_printf(&body, "    when \"%s\" then sp_box(v.val.%s())\n", arms[k], arms[k]);
+    buf_printf(&body, "    when \"%s\" then sp_box(v.val.%s())\n", arms[k], cr_def_name(arms[k]));
 
   buf_printf(b, "def sp_box_send(v : SpBox(%s), name : String, args : Array(SpValue)) : SpValue\n",
              ci->name);
@@ -7505,6 +7639,49 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "  def to_s(io : IO) : Nil\n"
     "    inspect(io)\n"
+    "  end\n"
+    "end\n\n"
+    /* Ruby's Symbol#inspect prints a bare `:name` for an identifier, a
+       variable-sigil name (`@x`, `@@x`, `$x`), a constant, a name with an
+       optional trailing `?`/`!`/`=`, and every operator method name -- incl.
+       the unary `+@`/`-@` and the backtick, which Crystal's own inspect quotes.
+       Everything else (`:"a b"`, `:"1x"`, `:""`) is quoted-and-escaped exactly
+       like a String, which is what `n.inspect` produces, so the shim only has
+       to decide bare vs quoted and reuse String#inspect for the quotes. */
+    "def sp_sym_bare?(s : String) : Bool\n"
+    "  return false if s.empty?\n"
+    "  ops = [\"+\", \"-\", \"*\", \"/\", \"%\", \"**\", \"==\", \"===\", \"!=\", \"=~\",\n"
+    "         \"!~\", \"<\", \"<=\", \">\", \">=\", \"<=>\", \"<<\", \">>\", \"&\", \"|\", \"^\",\n"
+    "         \"~\", \"!\", \"+@\", \"-@\", \"[]\", \"[]=\", \"`\"]\n"
+    "  return true if ops.includes?(s)\n"
+    "  body = s\n"
+    "  if body.ends_with?('?') || body.ends_with?('!') || body.ends_with?('=')\n"
+    "    body = body[0...-1]\n"
+    "  end\n"
+    "  return false if body.empty?\n"
+    "  cs = body.chars\n"
+    "  i = 0\n"
+    "  if cs[0] == '@'\n"
+    "    i = (cs.size > 1 && cs[1] == '@') ? 2 : 1\n"
+    "  elsif cs[0] == '$'\n"
+    "    i = 1\n"
+    "  end\n"
+    "  return false if i >= cs.size\n"
+    "  c0 = cs[i]\n"
+    "  return false unless c0.ascii_letter? || c0 == '_' || c0.ord > 127\n"
+    "  cs[(i + 1)..].each do |c|\n"
+    "    return false unless c.ascii_letter? || c.ascii_number? || c == '_' || c.ord > 127\n"
+    "  end\n"
+    "  true\n"
+    "end\n"
+    "struct Symbol\n"
+    "  def inspect(io : IO) : Nil\n"
+    "    n = to_s\n"
+    "    if sp_sym_bare?(n)\n"
+    "      io << ':' << n\n"
+    "    else\n"
+    "      io << ':' << n.inspect\n"
+    "    end\n"
     "  end\n"
     "end\n\n");
   /* CRuby renders a Regexp as `(?<on>[-]<off>:source)` from #to_s (and

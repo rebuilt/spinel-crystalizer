@@ -729,6 +729,109 @@ s = (..5)
 p s.to_s
 p s.inspect'
 
+# ---- E8 first arms, pinned at landing (2026-10-18) ---------------------------
+
+# Ruby's +@ is Object identity (String#+@ returns self, even frozen); Crystal
+# defines no unary plus at all, so `+x` emits as plain x.
+expect_agree "unary_plus_is_identity" 's = "y"
+p +s
+p +"lit"
+p (+s).upcase
+p 5 + 2'
+
+# `[]` on a String#match result: Crystal types the match MatchData | Nil and
+# raises on any read; Ruby only errors when the match actually failed, so the
+# emitter consumes the nil at the read (m[0] builds, and an unmatched group
+# still answers nil). Other faces (begin/size) still want the same wrapper --
+# that extension is logged with the E8 screening.
+expect_agree "matchdata_index_reads" 'm = "aaab".match(/(a+)(z)?/)
+p m[0]
+p m[1]
+p m[2]
+p "aaab".match(/x/) || :no'
+
+# The rendering half of the same family: Ruby prints a MatchData as
+# `#<MatchData "whole" x:"named" 2:"tagged">` (unmatched groups print nil) and
+# quotes only non-identifier Symbols -- operator names like :+@ print bare.
+expect_agree "symbol_and_match_inspect" 'p :+@
+p :-@
+p :foo?
+p :"a b"
+p :@x
+m = "foobar".match(/(?<x>o+)b(?<y>[a-z]+)/)
+p m
+n = "ab".match(/(c)?(b)/)
+p n'
+
+# A pinned ivar container (empty literal in initialize, stores in methods)
+# boxes on store exactly like a pinned local, and prints back unboxed.
+expect_agree "ivar_boxed_push" 'class Rec
+  def initialize
+    @a = []
+    @h = {}
+  end
+  def run
+    @a << 1
+    @a << "x"
+    @h["k"] = :sym
+    p @a
+    p @h["k"]
+  end
+end
+Rec.new.run'
+
+# The two builtin ACCUMULATOR shapes: the memo an each_with_object or a seeded
+# reduce carries is the seed's boxed container, so a push or index write onto it
+# inside the block boxes. The analyzer rewrites these builtins into synthesized
+# `__enum_...` helpers that move the receiver to argument 0, so the seed is
+# argument 1 there -- the pin pre-pass accounts for both spellings.
+expect_agree "each_with_object_accumulator" 'p({a: 1}.each_with_object([]) { |x, a| a << x })
+p({a: 1, b: 2}.each_with_object({}) { |x, a| a[x[0]] = x[1] })
+r = [2, 3].each_with_object([1]) { |e, acc| acc << e * 10 }
+p r
+p [1, 2].inject([]) { |acc, x| acc << x }'
+
+# E8 BUILDFAIL long-tail arms (2026-10-18): each is a shape whose emitted
+# Crystal was a parse/build error, so the pin asserts the translation now both
+# builds and agrees.
+
+# Crystal defines no unary plus and no bare `:+@`/`:-@` symbol spelling, and it
+# spells a unary-minus method `-` (not `-@`). A program-defined `+@`/`-@` is
+# emitted under those names and dispatched by the same rename at every call
+# site, including the boxed dynamic-dispatch arm.
+expect_agree "unary_operator_method_defs" 'class M
+  attr_reader :c
+  def initialize(c) = @c = c
+  def -@ = M.new(-@c)
+  def +@ = M.new(@c)
+end
+p ((-M.new(5)).c)
+p ((+M.new(7)).c)
+p ((-(-M.new(9))).c)'
+
+# Ruby prints a symbol bare for an identifier, a variable sigil, a constant, a
+# name with a ?/!/= suffix, and every operator name -- incl. the unary +@/-@
+# and the backtick. Crystal's own Symbol#inspect quotes the names it cannot
+# spell bare (`:"+@"`, and `:"foo?"` for the suffixed forms), so the runtime
+# reopen reproduces Ruby's bare-vs-quoted rule; a non-bare name stays quoted.
+expect_agree "symbol_inspect_bare_and_quoted" 'p :abc
+p :Foo
+p :@iv
+p :@@cv
+p :$g
+p :foo?
+p :bar!
+p :baz=
+p :+
+p :+@
+p :-@
+p :[]
+p :`
+p :"a b"
+p :"1x"
+p :""
+p [:"a b", :ok, :+, :"with space"]'
+
 # A string INDEX read was a Char in Crystal and a 1-character String in Ruby
 # until rung #3 routed the emitter's String arm through sp_str_at; the encoding
 # note that used to ride this diverge (File.binread bytes) is moot since
@@ -766,9 +869,9 @@ p :alive'
 # A MatchData's INSPECT: Ruby renders `#<MatchData "b">`, Crystal renders
 # `Regex::MatchData("b")` (to_s agrees -- it is the bare match). Surfaced when
 # rung #2 let a GC-stress program build past its GC.start refusal and inspect
-# match results held in containers.
-expect_diverge "matchdata_inspect_format" \
-  "MatchData inspect is Regex::MatchData(...) in Crystal" \
+# match results held in containers. The runtime's MatchData#inspect reopen now
+# reproduces CRuby's `#<MatchData "b">` spelling, so this agrees.
+expect_agree "matchdata_inspect_format" \
   'm = "ab".match(/b/)
 p [m]
 p m.inspect'
