@@ -1887,6 +1887,95 @@ static void cr_emit_operand(CrGen *g, int id, Buf *b) {
   cr_emit_expr(g, id, b);
   if (paren) buf_puts(b, ")");
 }
+/* `coll.each_cons(n)` / `coll.each_slice(n)` written WITHOUT a block: in Ruby that
+   is an Enumerable source whose every step is ONE Array -- the window or the
+   slice -- and Crystal spells the same call as its own lazy Iterator over those
+   same Arrays. The blockless call is the whole difference between the languages
+   here: Ruby runs its steps eagerly, Crystal does not, and ty_block_yield knows
+   nothing about the Enumerator kind the analyzer gives the call. */
+static int cr_node_blockless_window(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  if (nt_ref(g->nt, id, "block") >= 0) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm || !(sp_streq(nm, "each_cons") || sp_streq(nm, "each_slice"))) return 0;
+  int argc = 0;
+  const int *argv = call_args(g->nt, id, &argc);
+  return argc == 1 && argv && argv[0] >= 0;
+}
+
+/* A blockless window call whose source is an in-memory collection, seen in
+   RECEIVER position. Ruby's answer behaves like an eager Array of windows; the
+   same chain on Crystal's Iterator answers an Iterator (`map`/`select`/`flat_map`
+   stay lazy, so `p` shows the iterator's struct where Ruby shows an Array), and
+   a lazy source also cannot drive the Array-shaped rewrites that follow. A plain
+   `.to_a` restores Ruby's shape -- these yield Arrays, not Tuples, so a block's
+   `|w, x|` still destructures it. A Range or user-enumerable source is left
+   lazy: materializing an unbounded one would hang where Ruby's `first(3)` does
+   not, and `(1..6).each_slice(2).to_a` is already the eager answer the program
+   asked for. */
+static int cr_recv_lazy_window(CrGen *g, int recv) {
+  if (!cr_node_blockless_window(g, recv)) return 0;
+  int src = nt_ref(g->nt, recv, "receiver");
+  if (src < 0) return 0;
+  TyKind rt = comp_ntype(g->c, src);
+  if (!ty_is_array(rt) && !ty_is_hash(rt)) return 0;
+  /* A boxed receiver's window call is a shim expression, not a chainable
+     collection, so only a receiver this pass spells NAKED can carry the `.to_a`. */
+  if (cr_recv_boxed(g, src) && !cr_recv_pin_kind(g, src)) return 0;
+  return 1;
+}
+
+/* An Enumerable consumer whose Ruby answer is an Array. The list is exactly the
+   names verified against Crystal 1.21 to exist on BOTH shapes a window chain
+   carries here -- the materialized Array and the lazy Iterator. Crystal has no
+   Array#collect/#filter/#drop_while/#filter_map/#take/#drop and no
+   Iterator#collect/#filter/#compact-with-a-block/#drop_while, so a name outside
+   the intersection would trade Ruby's wrong value for a build error; take/drop
+   in particular are Iterator-only in Crystal, which is how a chain that used to
+   build lazily can fail once its source is an Array. */
+static int cr_eager_enum_consumer(const char *n) {
+  return sp_streq(n, "map") || sp_streq(n, "select") || sp_streq(n, "reject") ||
+         sp_streq(n, "flat_map") || sp_streq(n, "take_while") ||
+         sp_streq(n, "chunk_while") || sp_streq(n, "slice_when");
+}
+
+/* A link a window chain carries between the window and its consumer: the pairing
+   calls, whose blockless Crystal form is a lazy Iterator of {value, index}
+   Tuples whatever the source, and Ruby's `lazy`, which keeps the window's single
+   Array per step. (`with_object` answers its memo, not an Enumerable, so it is
+   not a link.) */
+static int cr_node_window_link(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  if (nt_ref(g->nt, id, "block") >= 0) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  return nm && (sp_streq(nm, "with_index") || sp_streq(nm, "each_with_index") ||
+                sp_streq(nm, "lazy"));
+}
+
+/* Does this chain bottom out in a blockless window call, through links that do
+   not change what one step hands the block? */
+static int cr_chain_over_window(CrGen *g, int id, int depth) {
+  if (depth > 4) return 0;
+  if (cr_node_blockless_window(g, id)) return 1;
+  if (!cr_node_window_link(g, id)) return 0;
+  return cr_chain_over_window(g, nt_ref(g->nt, id, "receiver"), depth + 1);
+}
+
+/* A chain Ruby runs eagerly but Crystal spells lazily: a blockless window over a
+   source this pass left lazy (a Range: materializing an unbounded one would hang
+   where Ruby's `first(3)` does not), or a pairing, whose Crystal form is an
+   Iterator form on any source. `lazy` is deliberately NOT here -- Ruby's answer
+   to `.lazy.map { }` is a Lazy enumerator, not an Array, so materializing it
+   would answer a different value rather than Ruby's. */
+static int cr_recv_lazy_window_chain(CrGen *g, int recv, int depth) {
+  if (depth > 4 || recv < 0 || nt_kind(g->nt, recv) != NK_CallNode) return 0;
+  if (nt_ref(g->nt, recv, "block") >= 0) return 0;
+  const char *nm = nt_str(g->nt, recv, "name");
+  if (nm && (sp_streq(nm, "with_index") || sp_streq(nm, "each_with_index")))
+    return cr_chain_over_window(g, nt_ref(g->nt, recv, "receiver"), depth + 1);
+  return cr_node_blockless_window(g, recv) && !cr_recv_lazy_window(g, recv);
+}
+
 /* Emit a subexpression that sits in receiver or operand position, adding the
    parentheses the operator form needs there. */
 static void cr_emit_recv(CrGen *g, int recv, Buf *b) {
@@ -1894,6 +1983,7 @@ static void cr_emit_recv(CrGen *g, int recv, Buf *b) {
   if (paren) buf_puts(b, "(");
   cr_emit_expr(g, recv, b);
   if (paren) buf_puts(b, ")");
+  if (cr_recv_lazy_window(g, recv)) buf_puts(b, ".to_a");
 }
 
 /* Does a Ruby format string use a named reference ("%<name>spec" or "%{name}")?
@@ -4139,12 +4229,28 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
     if (cs) user_yarity = cr_scope_yield_arity(g, cs);
   }
   TyKind yields[4];
+  /* A block sitting on a blockless window call (`w.each_cons(2).map { |a, b| }`)
+     is fed that ONE window Array, exactly as Ruby's Enumerator feeds it, so
+     `|a, b|` destructures it; ty_block_yield only knows the blockless call's
+     Enumerable kind, which carries no yield row. Excluded are the consumers whose
+     block is handed more than one step: the pairing iterators (the index or the
+     memo), the fold (accumulator and element), the two-argument chunkers and the
+     comparators -- Crystal's `sort`/`min`/`max` block takes a key where Ruby's
+     takes a pair. `zip` has a wrapper of its own. */
+  int window_yield = meth && recv >= 0 && cr_chain_over_window(g, recv, 0) &&
+      !(sp_streq(meth, "each_with_index") || sp_streq(meth, "with_index") ||
+        sp_streq(meth, "each_with_object") || sp_streq(meth, "with_object") ||
+        sp_streq(meth, "each_pair") || sp_streq(meth, "step") ||
+        sp_streq(meth, "reduce") || sp_streq(meth, "inject") ||
+        sp_streq(meth, "chunk_while") || sp_streq(meth, "slice_when") ||
+        sp_streq(meth, "sort") || sp_streq(meth, "min") || sp_streq(meth, "max") ||
+        sp_streq(meth, "zip"));
   /* A remap that feeds the block one Ruby-entry value per iteration
      (sp_scan_ruby's scan rewrite) forces the same desugar a ty_block_yield
      row of 1 would: the hint substitutes for its shape-gapped row. */
   int splat = pn >= 2 && user_yarity < 2 &&
       ((recv >= 0 && meth && ty_block_yield(recv_ty, meth, yields, 4) == 1) ||
-       g->blk_splat_hint);
+       window_yield || g->blk_splat_hint);
   char elem[48] = "";
   if (splat) snprintf(elem, sizeof elem, "__cr_elem%d", g->tmp_seq++);
   buf_puts(b, (splat || pn > 0) ? " do |" : " do");
@@ -4264,6 +4370,24 @@ static int cr_emit_with_index(CrGen *g, int id, Buf *b) {
   int is_each = sp_streq(inner, "each");
   int is_sel = sp_streq(inner, "select") || sp_streq(inner, "filter");
   int is_rej = sp_streq(inner, "reject");
+  /* `w.each_cons(n).with_index(off)`: pairing a window Enumerator. With the
+     window materialized (cr_emit_recv) the source is an Array, whose pairing
+     Enumerable Crystal spells each_with_index: eager, answering {window, index}
+     Tuples that a `{ |pair, i| }` block destructures exactly as Ruby's
+     [window, index] pairs (and `.to_a` converts the pairs at the terminal, like
+     the stage chain below). Over a source left lazy the pairing is Iterator's
+     own `with_index`: Crystal's Iterator#each_with_index insists on a block. */
+  if (cr_node_blockless_window(g, recv)) {
+    Buf wb; memset(&wb, 0, sizeof wb);
+    cr_emit_recv(g, recv, &wb);
+    buf_printf(b, "%s.%s(", wb.p ? wb.p : "",
+               cr_recv_lazy_window(g, recv) ? "each_with_index" : "with_index");
+    cr_emit_wi_offset(g, argc, argv, b);
+    buf_puts(b, ")");
+    if (block >= 0) cr_emit_block(b, g, block, 0, recv, "each_with_index");
+    free(wb.p);
+    return 1;
+  }
   if (!is_map && !is_each && !is_sel && !is_rej) return 0;
   int arr = nt_ref(g->nt, recv, "receiver");
   if (arr < 0) return 0;
@@ -4322,7 +4446,8 @@ static int cr_is_blockless_wi(CrGen *g, int id) {
   const char *inner = nt_str(g->nt, recv, "name");
   if (!inner || !(sp_streq(inner, "map") || sp_streq(inner, "collect") ||
                   sp_streq(inner, "each") || sp_streq(inner, "select") ||
-                  sp_streq(inner, "filter") || sp_streq(inner, "reject"))) return 0;
+                  sp_streq(inner, "filter") || sp_streq(inner, "reject") ||
+                  cr_node_blockless_window(g, recv))) return 0;
   int arr = nt_ref(g->nt, recv, "receiver");
   if (arr < 0) return 0;
   TyKind at = comp_ntype(g->c, arr);
@@ -5157,6 +5282,27 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   if (recv >= 0 && block < 0 && sp_streq(name, "to_a") && cr_is_blockless_wi(g, recv)) {
     cr_emit_recv(g, recv, b);
     buf_puts(b, ".map(&.to_a).to_a");
+    return 1;
+  }
+  /* `<window chain>.<eager Enumerable method> { }`: Ruby's Enumerator runs its
+     steps eagerly, so `map`/`select`/`flat_map` answer an Array. Driven by
+     Crystal's lazy Iterator the same call answers an Iterator, and `p` shows the
+     iterator's struct -- so materialize the CONSUMER's answer rather than the
+     source, which is what keeps a Range source's `first(3)` from being asked to
+     finish. An endless source hangs here exactly as Ruby's own eager Enumerable
+     method does. */
+  if (recv >= 0 && block >= 0 && cr_recv_lazy_window_chain(g, recv, 0) &&
+      cr_eager_enum_consumer(name) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, ".%s(", name);
+    for (int i = 0; i < argc; i++) {
+      if (i) buf_puts(b, ", ");
+      cr_emit_expr(g, argv[i], b);
+    }
+    buf_puts(b, ")");
+    cr_emit_block(b, g, block, 0, recv, name);
+    buf_puts(b, ".to_a");
     return 1;
   }
   /* A blockless each_with_index is a pair Enumerator in Ruby. Crystal's is a

@@ -1067,6 +1067,38 @@ t.add(1)
 t.add("z")
 p t.rows'
 
+# A blockless `coll.each_cons(n)` / `coll.each_slice(n)` is an Enumerable whose
+# every step is ONE window Array. Crystal's own each_cons/each_slice hand the
+# block that same single Array, so a `|a, b|` block needs the splat desugar
+# rather than two parameters, and Ruby runs its steps EAGERLY where Crystal's
+# Iterator chain stays lazy: the source is materialized when it is already an
+# in-memory collection, the consumer's answer when it is not (an unbounded
+# source has to stay lazy -- `first(3)` on an endless Range answers, it must not
+# hang on a slice of everything).
+expect_agree "window_each_cons_arity" 'p [1, 2, 3, 4].each_cons(2).map { |a, b| a + b }'
+
+expect_agree "window_each_slice_lazy_source" 'p (1..6).each_slice(2).map { |s| s.sum }'
+
+expect_agree "window_each_slice_endless_first" 'p (1..).each_slice(2).first(3)'
+
+# Pairing a window Enumerator: Crystal spells the pairing of a materialized
+# window `each_with_index` and of a lazy one `with_index`, and either way the
+# {window, index} Tuples become Ruby's pair Arrays at the terminal.
+expect_agree "window_with_index_pairing" 'p [10, 20, 30].each_cons(2).with_index(1).map { |pair, i| [pair, i] }
+p [10, 20, 30].each_cons(2).with_index.map { |pair, i| pair[1] }'
+
+# Two residuals of the same family, pinned so a future pass hears when one
+# closes: a Hash window's elements are pair ARRAYS in Ruby and pair TUPLES in
+# Crystal, and a short last slice leaves Ruby's spare block params nil where
+# Crystal's multi-assign over the short Array raises.
+expect_diverge "window_hash_pair_elements" \
+  "Crystal's window over a Hash yields Tuples, Ruby's yields Arrays" \
+  'p({ :a => 1, :b => 2 }.each_slice(2).to_a)'
+
+expect_diverge "window_short_last_slice" \
+  "no nil for a slice element that is not there; Crystal raises IndexError" \
+  'p [1, 2, 3, 4, 5].each_slice(2).map { |a, b| a }'
+
 if [ "$ok" = 1 ]; then
   echo "crystal-difference-test: PASS (agree=$n_agree refuse=$n_refuse diverge=$n_diverge)"
 else

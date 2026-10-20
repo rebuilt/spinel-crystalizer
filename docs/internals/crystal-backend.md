@@ -2012,6 +2012,105 @@ build. Crystal types such a variable as the union of both bindings, and no store
 spelling satisfies both, so this needs an SSA-style rename of the second binding,
 not a pin; it is recorded rather than papered over.
 
+### Blockless `each_cons` / `each_slice`: one window Array, run eagerly (2026-10-19)
+
+Fourteen corpus programs reach the Crystal emitter with a window call written
+WITHOUT a block — `w.each_cons(2).map { … }`, `a.each_slice(3).to_a` — and all
+fourteen were a BUILDFAIL or a divergence. Two independent gaps sat on that one
+call:
+
+- **Arity.** Ruby's blockless window is an Enumerable whose every step is ONE
+  Array, the window or the slice, so `w.each_cons(2).map { |a, b| a + b }`
+  destructures that Array into `a` and `b`. Crystal's own `each_cons` hands the
+  block that same single Array, and `ty_block_yield` — which reads yield arity off
+  the receiver's *type*, and the Enumerable kind a blockless call answers carries
+  no yield row — left the block its two parameters, so Crystal answered
+  `wrong number of block parameters (given 2, expected 1)`. `cr_emit_block`'s
+  existing splat desugar (one parameter plus a multi-assign) is now forced
+  whenever the block's receiver chain bottoms out in a blockless window
+  (`cr_chain_over_window`, looking through links that do not change what one step
+  hands over: `lazy` and the pairings). Excluded are the consumers whose block is
+  handed more than one step — the pairing iterators (the index or the memo), the
+  fold (accumulator and element), the two-argument chunkers, and the comparators,
+  since Crystal's `sort`/`min`/`max` block takes a key where Ruby's takes a pair.
+- **Eagerness.** Ruby builds its Enumerator as it goes; Crystal spells the same
+  call as a lazy `Iterator::SliceIterator` / `Iterator::EachCons`, so
+  `p (1..6).each_slice(2).map { |s| s.sum }` printed `[3, 7, 11]` in Ruby and
+  `Iterator::Map(...)` here.
+
+Which side to materialize is decided by what the source costs. A window over a
+collection the program already holds — an Array or Hash literal, or anything the
+analyzer reads as an array — is materialized at the **source** (`.to_a`), decided
+inside `cr_emit_recv` so every consumer of that receiver sees one eager value.
+Anything else is materialized at the **consumer**: `.to_a` after a `map`-like call
+whose receiver is a window chain Crystal left lazy. The reason not to always
+materialize the source is `(1..).each_slice(2).first(3)`, which answers
+`[[1, 2], [3, 4], [5, 6]]` in Ruby and would never finish if the pass materialized
+the endless Range to hang a `.first` off it; laziness that only bites at a truly
+eager consumer is Ruby-faithful, laziness that hangs is not. Crystal's blockless
+pairing is an Iterator form on *any* source, so `with_index` /
+`each_with_index` over a window always counts as lazy and gets the consumer-side
+`.to_a`.
+
+Two consequences came out of measurement, not design:
+
+- The consumer list is exactly `map`/`select`/`reject`/`flat_map`/`take_while`/
+  `chunk_while`/`slice_when`, each verified against Crystal 1.21 to exist on BOTH
+  shapes a window chain can now carry — the materialized Array and the lazy
+  Iterator. Crystal has no `Array#collect`/`#filter`/`#filter_map`/`#drop_while`,
+  and it has **no `Array#take` or `Array#drop` at all**: those are `Iterator`
+  methods there. A `drop`/`take` tail that used to compile against a lazy receiver
+  therefore lands on an Array once its source is materialized — that is exactly
+  where `test_bundle_misc_c_23` now stops, on the `drop` of its fused
+  `each_cons(2).with_index(1).map { }.drop(a - 1).take(…).max[1]`; spelling that
+  tail through `each` is its own arm, so the program stays a BUILDFAIL with the
+  tail named.
+- `w.each_cons(n).with_index(off)` is rewritten to the source's own pairing
+  Enumerable: `each_with_index(off)` when the window is materialized (Crystal's
+  `Iterator#each_with_index` insists on a block, so over a lazy source the pairing
+  stays `with_index(off)`). Either way Ruby's `[window, index]` pairs land on the
+  `{window, index}` Tuples whose terminal the pass already converts to Arrays.
+
+Measured: **PASS 679 → 686, BUILDFAIL 480 → 473, DIFF unchanged at 101** (the
+headline totals are in Results below). Emission changed in exactly 14 of the 7,474
+programs — all of them in this family, verified by diffing the emitted Crystal of
+the whole corpus before and after — and within those 14 the corpus statuses moved
+as follows, with nothing else touched:
+
+| program | the shape that now runs |
+| --- | --- |
+| `test_each_cons_map_types` | `each_cons(2).map { |a, b| a + b }`, `… { |a, b, c| }` (the splat desugar) |
+| `test_issue_2915` | `codes.each_cons(2).map { |a, b| a + b }` over a local, and a Float window |
+| `test_each_slice_map` | `a.each_slice(2).map { |x, y| y - x }` and the nested `map { |(lo, hi)| … }` |
+| `test_map_each_cons_typed` | `each_cons(2).with_index.map { |pair, i| … }` (pairing + pair Arrays) |
+| `test_each_slice_cons_to_a` | the `.to_a` terminals of both windows, incl. a variable receiver |
+| `test_range_each_slice_cons` | a Range source: left lazy, materialized at the consumer |
+| `test_map_untyped_block_result` | DIFF → PASS: `arr.each_cons(2).map { |pair| @sink }` |
+| `test_next_value_each_slice` | BUILDFAIL → DIFF: `each_slice(2).map { |a, b| next 0 if … }` |
+
+What still does not move in this family, and why:
+
+- A short last slice: `[1, 2, 3, 4, 5].each_slice(2).map { |a, b| a }` binds `b`
+  to nil in Ruby, and Crystal's multi-assign over the 1-element slice raises
+  `IndexError`. Binding the parameters through `w[i]?` would answer Ruby's value
+  here, but it types every destructured parameter nilable, which breaks the
+  majority spelling `map { |a, b| a + b }` — nilable arithmetic. The direct-block
+  form, `each_slice(2) { |a, b| … }`, has had the same crash all along, so the
+  multi-assign stays consistent with it and the gap is pinned
+  (`window_short_last_slice`) rather than traded for a regression.
+- A window over a Hash: Ruby's elements are pair Arrays, Crystal's are pair
+  Tuples, and converting them needs a deep pair-to-array helper (a `map(&.to_a)`
+  on the slices converts the slice, not the pairs inside it). Pinned as
+  `window_hash_pair_elements`.
+- A stored window Enumerator that is driven by its state methods — `peek`,
+  `next`, `size`, or a `each.each_with_index` chain — needs Enumerable
+  emulation, not a materialization; `test_each_slice_cons_enumerator` and
+  `test_enumerator_blockless_regroup` stay BUILDFAIL with those errors.
+
+New ledger pins: `window_each_cons_arity`, `window_each_slice_lazy_source`,
+`window_each_slice_endless_first`, `window_with_index_pairing`,
+`window_hash_pair_elements`, `window_short_last_slice`.
+
 ### Honest refusals this pass would paper over — held
 
 Per the rejection discipline, four shapes are *named refusals*, not
@@ -2062,6 +2161,30 @@ operations, string interpolation, ranges (inclusive/exclusive), boolean logic,
 and blocks (`each`/`map`/`select`/`sum`/`times`, `next`, nested blocks).
 
 ## Results
+
+Measured 2026-10-19 on Crystal 1.21.1 / LLVM 20.1.8, CRuby as the oracle, after
+the blockless-window round (a block on `coll.each_cons(n)` / `coll.each_slice(n)`
+is fed the ONE window Array Ruby feeds it, and Ruby's eager Enumerator is restored
+at the source when the source is already in memory and at the consumer when it is
+not — described under E8 below):
+
+```
+programs: 7474   PASS 686   DIFF 101   BUILDFAIL 473   REFUSED 6214
+gate: PASS (686 PASS baselined, 0 regressions)
+difference-test: PASS (agree=81 refuse=19 diverge=5)
+```
+
+Net against the previous baseline: **+7 PASS, −7 BUILDFAIL**, DIFF unchanged at
+101, REFUSED unchanged, gate PASS and no baselined PASS regressed. DIFF held
+because one divergence closed (`test_map_untyped_block_result`) as one BUILDFAIL
+became a divergence (`test_next_value_each_slice`, whose short last slice raises
+where Ruby binds nil). Emission changed in exactly 14 of the 7,474 programs,
+established by diffing the emitted Crystal of the whole corpus before and after:
+every one of them drives `each_cons` / `each_slice` / a blockless enumerator, so
+no status outside that set could move, and within it six went BUILDFAIL → PASS
+(`test_each_cons_map_types`, `test_issue_2915`, `test_each_slice_map`,
+`test_map_each_cons_typed`, `test_each_slice_cons_to_a`,
+`test_range_each_slice_cons`), one DIFF → PASS and one BUILDFAIL → DIFF.
 
 Measured 2026-10-19 on Crystal 1.21.1 / LLVM 20.1.8, CRuby as the oracle, after
 the receiver-pin consolidation (the store gates ask ONE question,

@@ -104,10 +104,7 @@ BUILDFAIL test_dir_handle_objects
 BUILDFAIL test_dup_untyped_index_write_shape
 BUILDFAIL test_dynamic_new_toplevel_ivar
 BUILDFAIL test_each_codepoint_with_index_boxed
-BUILDFAIL test_each_cons_map_types
 BUILDFAIL test_each_slice_cons_enumerator
-BUILDFAIL test_each_slice_cons_to_a
-BUILDFAIL test_each_slice_map
 BUILDFAIL test_each_with_object_seed_widens
 BUILDFAIL test_empty_array_const
 BUILDFAIL test_empty_array_param
@@ -208,7 +205,6 @@ BUILDFAIL test_issue_2879
 BUILDFAIL test_issue_2894
 BUILDFAIL test_issue_2909
 BUILDFAIL test_issue_2912
-BUILDFAIL test_issue_2915
 BUILDFAIL test_issue_2916
 BUILDFAIL test_issue_2919
 BUILDFAIL test_issue_2924
@@ -253,7 +249,6 @@ BUILDFAIL test_lowered_yield_block_value_types
 BUILDFAIL test_lv_widen_from_callee_arg_slot
 BUILDFAIL test_map_bang_empty_receiver
 BUILDFAIL test_map_bang_widens_element_type
-BUILDFAIL test_map_each_cons_typed
 BUILDFAIL test_massign_nil_underflow
 BUILDFAIL test_massign_underfill_nil
 BUILDFAIL test_matchdata_deconstruct_keys_type
@@ -277,7 +272,6 @@ BUILDFAIL test_multi_write_scalar_rhs
 BUILDFAIL test_nested_hash_param_store_other_key
 BUILDFAIL test_nested_index_write_poly_index
 BUILDFAIL test_nested_module_singleton_name
-BUILDFAIL test_next_value_each_slice
 BUILDFAIL test_nilable_int_slot_boxed_nil
 BUILDFAIL test_nilclass_bool_ops_conversions
 BUILDFAIL test_nil_hash_param_boxed_as_nil
@@ -361,7 +355,6 @@ BUILDFAIL test_range_bsearch_beginless_endless
 BUILDFAIL test_range_bsearch_beginless_endless_int32
 BUILDFAIL test_range_cover_boxed_other_class
 BUILDFAIL test_range_each_slice_answers_receiver
-BUILDFAIL test_range_each_slice_cons
 BUILDFAIL test_range_last_endless
 BUILDFAIL test_range_min_max_count_bounds
 BUILDFAIL test_range_negative_count_arg
@@ -538,11 +531,11 @@ DIFF     test_issue_3221
 DIFF     test_issue_3225
 DIFF     test_ivar_hash_literal_shared_string_values
 DIFF     test_loop_bounded_index_read
-DIFF     test_map_untyped_block_result
 DIFF     test_matchdata_index_bounds
 DIFF     test_modifier_rescue_standard_error
 DIFF     test_multi_assign_array_underfill
 DIFF     test_nested_while_shared_header
+DIFF     test_next_value_each_slice
 DIFF     test_or_default_never_nil
 DIFF     test_poly_array_readers
 DIFF     test_poly_builtin_arm_container_read
@@ -734,7 +727,10 @@ PASS     test_dispatch_unused_param_nil
 PASS     test_dynamic_class_new
 PASS     test_dynamic_class_new_defaults
 PASS     test_each_cons_block_destructure
+PASS     test_each_cons_map_types
 PASS     test_each_entry_reverse_each
+PASS     test_each_slice_cons_to_a
+PASS     test_each_slice_map
 PASS     test_each_with_index_inject
 PASS     test_each_with_index_to_h
 PASS     test_each_with_object_empty_seed
@@ -903,6 +899,7 @@ PASS     test_issue_2901
 PASS     test_issue_2903
 PASS     test_issue_2905
 PASS     test_issue_2913
+PASS     test_issue_2915
 PASS     test_issue_2921
 PASS     test_issue_2923
 PASS     test_issue_2928
@@ -962,9 +959,11 @@ PASS     test_loop_header_cache_return
 PASS     test_loop_return_frame_pop
 PASS     test_loop_yield_root
 PASS     test_main_singleton_def
+PASS     test_map_each_cons_typed
 PASS     test_map_shadowed_param_poly_arg
 PASS     test_map_to_heap_objects
 PASS     test_map_to_value_type_objects
+PASS     test_map_untyped_block_result
 PASS     test_mega
 PASS     test_method_chain_long
 PASS     test_method_chain_two_types_long
@@ -1100,6 +1099,7 @@ PASS     test_range_conformance_batch2
 PASS     test_range_container_equality
 PASS     test_range_each_fusion
 PASS     test_range_each_no_block
+PASS     test_range_each_slice_cons
 PASS     test_range_eq_across_numeric
 PASS     test_range_exclude_end_size
 PASS     test_range_exclusive_nonliteral
