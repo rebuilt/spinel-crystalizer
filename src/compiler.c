@@ -4,6 +4,7 @@
 #include "analyze.h"
 #include "builtin_names.h"
 #include "codegen_poly.h"
+#include "value_pos.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -342,6 +343,8 @@ void comp_free(Compiler *c) {
     free(c->classes[i].rbs_pin_ivars);
     for (int j = 0; j < c->classes[i].nreaders; j++) free(c->classes[i].readers[j]);
     free(c->classes[i].readers);
+    for (int j = 0; j < c->classes[i].nown_readers; j++) free(c->classes[i].own_readers[j]);
+    free(c->classes[i].own_readers);
     for (int j = 0; j < c->classes[i].nwriters; j++) free(c->classes[i].writers[j]);
     free(c->classes[i].writers);
     for (int j = 0; j < c->classes[i].nundefs; j++) free(c->classes[i].undefs[j]);
@@ -548,7 +551,7 @@ Scope *comp_scope_new(Compiler *c, const char *name, int def_node) {
   *(TyKind *)&s->ret = TY_UNKNOWN;
   comp_ty_edits++;    /* a new scope is a change of the tables */
   scope_set_ret_noblock(s, TY_UNKNOWN);
-  scope_set_ret_withblock(s, TY_UNKNOWN);
+  scope_set_ret_pin_guard(s, -1);
   why_reset(&s->ret_why);
   s->dm_subst_node = -1;
   return s;
@@ -612,42 +615,41 @@ int local_range_held(Compiler *c, int node) {
   return lv && lv->range_held;
 }
 
+/* One value position of a value that may be a Range: a Range-typed value, a
+   read of a slot one was written into, a Range literal, or a call of a method
+   whose value can be one (Scope.ret_range). A walk that gave up, which a tree
+   cannot cause, may be one. */
+static int range_value_arm(const VpLeaf *leaf, void *ud) {
+  Compiler *c = ud;
+  const NodeTable *nt = c->nt;
+  if (leaf->kind == VPK_GAVE_UP) return 1;
+  if (leaf->kind != VPK_EXPR) return 0;
+  int node = leaf->node;
+  if (comp_ntype(c, node) == TY_RANGE) return 1;
+  switch (nt_kind(nt, node)) {
+  case NK_LocalVariableReadNode: return local_range_held(c, node);
+  case NK_RangeNode: return 1;
+  case NK_CallNode: {
+    const char *nm = nt_str(nt, node, "name");
+    int recv = nt_ref(nt, node, "receiver"), mi = -1;
+    if (recv < 0 || nt_kind(nt, recv) == NK_SelfNode) mi = comp_self_call_mi(c, node, nm);
+    else if (ty_is_object(comp_ntype(c, recv))) mi = comp_method_in_chain(c, ty_object_class(comp_ntype(c, recv)), nm, NULL);
+    return mi >= 0 && mi < c->nscopes && c->scopes[mi].ret_range;
+  }
+  default: return 0;
+  }
+}
+
 /* Can node's value be a Range, by its form: a Range-typed value, a read of
    a slot one was written into, an arm of a conditional, or a call of a
-   method whose value can be one (Scope.ret_range)? */
+   method whose value can be one (Scope.ret_range)? Read through the
+   iterator with every shape (if, unless, case, case/in, begin, the rescue
+   modifier and `||`/`&&`, both sides), which has no limit on the length of an
+   `elsif` ladder or of a chain of `||`. */
 int value_may_be_range(Compiler *c, int node) {
-  const NodeTable *nt = c->nt;
-  for (int d = 0; node >= 0 && d < 32; d++) {
-    if (comp_ntype(c, node) == TY_RANGE) return 1;
-    switch (nt_kind(nt, node)) {
-    case NK_LocalVariableReadNode: return local_range_held(c, node);
-    case NK_RangeNode: return 1;
-    case NK_ParenthesesNode: node = nt_ref(nt, node, "body"); break;
-    case NK_ElseNode: node = nt_ref(nt, node, "statements"); break;
-    case NK_StatementsNode: {
-      int n = 0; const int *b = nt_arr(nt, node, "body", &n);
-      node = n > 0 ? b[n - 1] : -1;
-      break;
-    }
-    case NK_IfNode: case NK_UnlessNode:
-      if (value_may_be_range(c, nt_ref(nt, node, "statements"))) return 1;
-      node = nt_ref(nt, node, nt_kind(nt, node) == NK_IfNode ? "subsequent" : "else_clause");
-      break;
-    case NK_OrNode: case NK_AndNode:
-      if (value_may_be_range(c, nt_ref(nt, node, "left"))) return 1;
-      node = nt_ref(nt, node, "right");
-      break;
-    case NK_CallNode: {
-      const char *nm = nt_str(nt, node, "name");
-      int recv = nt_ref(nt, node, "receiver"), mi = -1;
-      if (recv < 0 || nt_kind(nt, recv) == NK_SelfNode) mi = comp_self_call_mi(c, node, nm);
-      else if (ty_is_object(comp_ntype(c, recv))) mi = comp_method_in_chain(c, ty_object_class(comp_ntype(c, recv)), nm, NULL);
-      return mi >= 0 && mi < c->nscopes && c->scopes[mi].ret_range;
-    }
-    default: return 0;
-    }
-  }
-  return 0;
+  if (node < 0) return 0;
+  if (comp_ntype(c, node) == TY_RANGE) return 1;
+  return for_each_value_position(c->nt, node, VP_AND_LEFT | VPS_ALL, range_value_arm, c);
 }
 
 /* Runtime typedefs `sp_<X>` a user class name could redefine. A user class whose
@@ -1236,15 +1238,10 @@ int comp_arysub_name_is_array(Compiler *c, int cid, const char *n) {
   if (comp_ary_root(c, cid) < 0 || !n) return 0;
   /* a method of the builtin's reopen is the builtin's */
   int dc = -1, ro = comp_arysub_reopen(c, cid);
-  if ((comp_method_in_chain(c, cid, n, &dc) >= 0 && (ro < 0 || dc != ro)) ||
-      comp_reader_in_chain(c, cid, n, NULL)) return 0;
-  size_t l = strlen(n);
-  if (l > 1 && n[l - 1] == '=' && n[l - 2] != '=' && n[l - 2] != '!' && n[l - 2] != '<' &&
-      n[l - 2] != '>' && n[l - 2] != '[') {
-    char base[256];
-    snprintf(base, sizeof base, "%.*s", (int)(l - 1), n);
-    if (comp_writer_in_chain(c, cid, base, NULL)) return 0;
-  }
+  if (((comp_method_in_chain(c, cid, n, &dc) >= 0 && (ro < 0 || dc != ro)) ||
+       comp_reader_in_chain(c, cid, n, NULL)) && !comp_enum_answers_first(c, cid, n)) return 0;
+  char base[256];
+  if (setter_base_name(n, base, sizeof base) && comp_writer_in_chain(c, cid, base, NULL)) return 0;
   return !is_arysub_object_name(n) && comp_arysub_builtin_name(c, cid, n);
 }
 /* Whether call `id` on a receiver of type rt, an Array subclass instance, is
@@ -1534,8 +1531,7 @@ int comp_sg_const_candidates(Compiler *c, int class_id, const char *base, int *o
         if (!ty || !sp_streq(ty, "CallNode")) continue;
         const char *nm = nt_str(nt, id, "name");
         if (!nm) continue;
-        size_t nl = strlen(nm);
-        if (nl == 0 || nm[nl - 1] != '=') continue;
+        if (!name_is_plain_setter(nm)) continue;
         int recv = nt_ref(nt, id, "receiver");
         if (recv < 0) continue;
         const char *rty = nt_type(nt, recv);
@@ -1588,8 +1584,7 @@ int comp_sg_reader_const(Compiler *c, int call_id) {
   if (nt_ref(nt, call_id, "arguments") >= 0) return -1;
   const char *nm = nt_str(nt, call_id, "name");
   if (!nm) return -1;
-  size_t nl = strlen(nm);
-  if (nl > 0 && nm[nl - 1] == '=') return -1;
+  if (name_is_plain_setter(nm)) return -1;
   int recv = nt_ref(nt, call_id, "receiver");
   if (recv < 0) return -1;
   const char *rty = nt_type(nt, recv);
@@ -1611,8 +1606,7 @@ int comp_sg_reader_candidates(Compiler *c, int call_id, int *out, int max) {
   if (nt_ref(nt, call_id, "arguments") >= 0) return 0;
   const char *nm = nt_str(nt, call_id, "name");
   if (!nm) return 0;
-  size_t nl = strlen(nm);
-  if (nl > 0 && nm[nl - 1] == '=') return 0;
+  if (name_is_plain_setter(nm)) return 0;
   int recv = nt_ref(nt, call_id, "receiver");
   if (recv < 0) return 0;
   const char *rty = nt_type(nt, recv);
@@ -1855,6 +1849,11 @@ void comp_add_writer(ClassInfo *ci, const char *name) {
   name_add(&ci->writers, &ci->nwriters, &ci->cwriters, name);
 }
 int comp_is_reader(ClassInfo *ci, const char *name) { return name_list_has(ci->readers, ci->nreaders, name); }
+void comp_add_own_reader(ClassInfo *ci, const char *name) {
+  comp_add_reader(ci, name);
+  name_add(&ci->own_readers, &ci->nown_readers, &ci->cown_readers, name);
+}
+int comp_is_own_reader(ClassInfo *ci, const char *name) { return name_list_has(ci->own_readers, ci->nown_readers, name); }
 int comp_is_writer(ClassInfo *ci, const char *name) { return name_list_has(ci->writers, ci->nwriters, name); }
 
 /* A plain setter name: `x=`, but not the operators that also end in `=`
@@ -1865,15 +1864,32 @@ int name_is_plain_setter(const char *name) {
   char p = name[ln - 2];
   return p != '=' && p != '!' && p != '<' && p != '>' && p != ']';
 }
+/* A copy of name, and of "attr=" (the setter name an attribute's writer is
+   called by), each made as long as the name needs; the caller frees it. */
+char *name_dup(const char *name) {
+  size_t n = strlen(name);
+  char *s = malloc(n + 1);
+  if (!s) { fprintf(stderr, "spinel: out of memory\n"); exit(1); }
+  memcpy(s, name, n + 1);
+  return s;
+}
+char *setter_name_of(const char *attr) {
+  size_t n = strlen(attr);
+  char *s = malloc(n + 2);
+  if (!s) { fprintf(stderr, "spinel: out of memory\n"); exit(1); }
+  memcpy(s, attr, n);
+  s[n] = '=';
+  s[n + 1] = '\0';
+  return s;
+}
 /* Is CallNode `id` a setter written as an assignment (`obj.x = v`), whose
-   value is the argument whatever the writer returns? A call the send desugar
-   retargeted (`obj.send(:x=, v)`, marked send_blind / vis_enforce) is a plain
-   method call: its value is what the method returns (#4921). */
+   value is the argument whatever the writer returns? Prism flags it
+   (nt_attr_write), and a desugar that writes one sets the flag. A call the
+   send desugar retargeted (`obj.send(:x=, v)`) is a plain method call, not
+   flagged: its value is what the method returns (#4921). `[]=` has its own
+   value form, so it is no plain setter. */
 int call_is_setter_assign(const NodeTable *nt, int id) {
-  if (id < 0 || !name_is_plain_setter(nt_str(nt, id, "name"))) return 0;
-  const char *sb = nt_str(nt, id, "send_blind");
-  const char *ve = nt_str(nt, id, "vis_enforce");
-  return !(sb && sb[0] == '1') && !(ve && ve[0] == '1');
+  return id >= 0 && nt_attr_write(nt, id) && name_is_plain_setter(nt_str(nt, id, "name"));
 }
 /* The view a `parameters(lambda: v)` call asks for when v is the literal
    true (1), false (0) or nil (-1, the receiver's own): -2 for any other
@@ -1919,11 +1935,15 @@ void comp_add_sg_reader(ClassInfo *ci, const char *name) {
 void comp_add_sg_writer(ClassInfo *ci, const char *name) {
   name_add(&ci->sg_writers, &ci->nsg_writers, &ci->csg_writers, name);
 }
+void comp_add_sg_decl(ClassInfo *ci, const char *base, int writer) {
+  char nm[260];
+  if (snprintf(nm, sizeof nm, "%s%s", base, writer ? "=" : "") >= (int)sizeof nm) return;
+  name_add(&ci->sg_decl, &ci->nsg_decl, &ci->csg_decl, nm);
+}
 void comp_add_sg_civ(ClassInfo *ci, const char *name) {
   if (name) name_add(&ci->sg_civ, &ci->nsg_civ, &ci->csg_civ, name);
 }
 int comp_is_sg_civ(ClassInfo *ci, const char *name) { return name_list_has(ci->sg_civ, ci->nsg_civ, name); }
-int comp_is_sg_inh(ClassInfo *ci, const char *name) { return name_list_has(ci->sg_inh, ci->nsg_inh, name); }
 void comp_add_sg_inh(ClassInfo *ci, const char *name) {
   if (name_list_has(ci->sg_inh, ci->nsg_inh, name)) return;
   if (ci->nsg_inh >= ci->csg_inh) {
@@ -2015,11 +2035,25 @@ const char *comp_resolve_alias_ex(Compiler *c, int class_id, const char *name, i
 const char *comp_resolve_cm_alias_at(Compiler *c, int class_id, const char *name, int *start_cls) {
   return resolve_alias_side(c, class_id, name, start_cls, NULL, 1);
 }
+/* Does class `k` have the `class << self` writer that setter `name` (`x=`,
+   or an alias of one) reaches? Its attribute name (`x`) goes to `base`. */
+int comp_sg_writer_reached(Compiler *c, int k, const char *name, char *base, size_t cap) {
+  const char *rn = comp_resolve_cm_alias_at(c, k, name, NULL);
+  return setter_base_name(rn ? rn : name, base, cap) && comp_is_sg_writer(&c->classes[k], base);
+}
 /* ... and, for the builtin an alias captured (2: a builtin singleton method),
    the name of it, as comp_resolve_alias_ex answers for the instance side */
 const char *comp_resolve_cm_alias_ex(Compiler *c, int class_id, const char *name, int *builtin) {
   return resolve_alias_side(c, class_id, name, NULL, builtin, 1);
 }
+/* Does class `d` declare the `class << self` accessor `name` (`x`, or `x=`)
+   itself? A subclass's lists hold its ancestors' accessors as well, so the
+   declarations are kept apart (a redeclared one is in both). */
+static int sg_accessor_own(Compiler *c, int d, const char *name) {
+  ClassInfo *ci = &c->classes[d];
+  return name_list_has(ci->sg_decl, ci->nsg_decl, name);
+}
+int comp_sg_accessor_own(Compiler *c, int d, const char *name) { return sg_accessor_own(c, d, name); }
 static const char *resolve_alias_side(Compiler *c, int class_id, const char *name, int *start_cls, int *builtin, int sg) {
   if (builtin) *builtin = 0;
   if (!name) return name;
@@ -2052,7 +2086,7 @@ static const char *resolve_alias_side(Compiler *c, int class_id, const char *nam
              location`). Asked only once an alias is found, which most
              lookups never do. */
           for (int d = from; d >= 0 && d != cid; d = c->classes[d].parent)
-            if (sg == 1 ? comp_cmethod_in_class(c, d, name) >= 0
+            if (sg == 1 ? comp_cmethod_in_class(c, d, name) >= 0 || sg_accessor_own(c, d, name)
                         : comp_method_in_class(c, d, name) >= 0 || comp_is_reader(&c->classes[d], name)) return name;
           next = ci->alias_old[i];
           /* An alias of an INHERITED method names the body that was in effect
@@ -2100,8 +2134,7 @@ int comp_name_is_sg_alias_only(Compiler *c, int class_id, const char *name) {
   int sg = 0;
   /* a writer is listed by the name it assigns (`x` for `x=`) */
   char wbase[256] = "";
-  size_t nl = strlen(name);
-  if (nl > 1 && nl < sizeof wbase && name[nl - 1] == '=') { memcpy(wbase, name, nl - 1); wbase[nl - 1] = '\0'; }
+  setter_base_name(name, wbase, sizeof wbase);
   for (int cid = class_id; cid >= 0 && cid < c->nclasses; cid = c->classes[cid].parent) {
     ClassInfo *ci = &c->classes[cid];
     for (int i = 0; i < ci->naliases; i++) {
@@ -2204,6 +2237,9 @@ int comp_native_answer_class(Compiler *c, int cid, const char *name) {
   int r = c->classes[cid].nsub_root - 1;
   if (r < 0 || !name) return -1;
   if (comp_method_in_chain(c, cid, name, NULL) >= 0 || comp_reader_in_chain(c, cid, name, NULL)) return -1;
+  /* (nor an attribute writer of the program's) */
+  char base[256];
+  if (setter_base_name(name, base, sizeof base) && comp_writer_in_chain(c, cid, base, NULL)) return -1;
   return r;
 }
 
@@ -2319,6 +2355,83 @@ int comp_writer_in_chain(Compiler *c, int class_id, const char *name, int *def_c
   for (int cid = class_id; cid >= 0; cid = c->classes[cid].parent)
     if (comp_is_writer(&c->classes[cid], name)) { if (def_class) *def_class = cid; return 1; }
   return 0;
+}
+
+/* Whether the program answers `name` at one level of the lookup, class or
+   module k itself: a def of its own (not a copy an include made), a reader
+   its own body declared, or an alias. */
+static int enum_level_answers(Compiler *c, int k, const char *name) {
+  ClassInfo *ci = &c->classes[k];
+  int mi = comp_method_in_class(c, k, name);
+  if (mi >= 0 && (!c->scopes[mi].is_include_copy || c->scopes[mi].is_prepend_copy)) return 1;
+  if (comp_is_own_reader(ci, name)) return 1;
+  for (int a = 0; a < ci->naliases; a++)
+    if ((!ci->alias_sg || !ci->alias_sg[a]) && sp_streq(ci->alias_new[a], name)) return 1;
+  return 0;
+}
+/* Ruby's lookup from level k: 1 when the program answers first, 2 when
+   Enumerable does, 0 when neither does at k or below the modules it
+   includes (the last included first, Enumerable at its place among them).
+   `own_enum` is whether the Enumerable k brings, its own include or that of
+   a module it includes, counts: it does not where a superclass has it among
+   its ancestors already (the include is then a no-op). */
+/* Whether Enumerable is among the ancestors class or module k brings: it
+   includes (or prepends) it, or includes a module that does. */
+static int enum_reaches(Compiler *c, int k, int depth) {
+  ClassInfo *ci = &c->classes[k];
+  if (ci->enum_inc_at || ci->enum_prepended) return 1;
+  for (int j = 0; j < ci->nincluded_mods && depth < 16; j++) {
+    int m = ci->included_mods[j];
+    if (m >= 0 && m < c->nclasses && m != k && enum_reaches(c, m, depth + 1)) return 1;
+  }
+  return 0;
+}
+static int enum_level_walk(Compiler *c, int k, const char *name, int own_enum, int depth) {
+  ClassInfo *ci = &c->classes[k];
+  if (ci->enum_prepended) return 2;   /* in front of the class's own */
+  if (enum_level_answers(c, k, name)) return 1;
+  int at = own_enum && ci->enum_inc_at ? ci->enum_inc_at - 1 : -1;
+  for (int j = ci->nincluded_mods - 1; ; j--) {
+    if (at >= 0 && j == at - 1) return 2;
+    if (j < 0) return 0;
+    int m = ci->included_mods[j];
+    if (m < 0 || m >= c->nclasses || m == k || depth >= 16) continue;
+    int r = enum_level_walk(c, m, name, own_enum, depth + 1);
+    if (r) return r;
+  }
+}
+int comp_enum_answers_first(Compiler *c, int cid, const char *name) {
+  /* what master answers: the program's method or reader anywhere in the chain */
+  int master = comp_method_in_chain(c, cid, name, NULL) < 0 && !comp_reader_in_chain(c, cid, name, NULL);
+  if (cid < 0 || cid >= c->nclasses || !name) return master;
+  /* a name Enumerable does not have (each, join, index ...): the program's alone */
+  if (core_method_vis("Enumerable", name, 0) <= 0) return master;
+  /* the topmost class that has Enumerable among its ancestors, by an include
+     of its own or of a module: below it the include is a no-op. A Struct, an Array or a native class has Enumerable of its
+     own, at a place the includes do not show: master's answer there. */
+  int top = -1, n = 0;
+  for (int k = cid; k >= 0 && k < c->nclasses && n < 256; k = c->classes[k].parent, n++) {
+    ClassInfo *ci = &c->classes[k];
+    if (ci->is_struct || ci->is_native_class || ci->nsub_root > 0 || comp_ary_root(c, k) >= 0) {
+      /* only a prepended Enumerable is placed: in front of the class it is
+         prepended to, behind the ones below it */
+      for (int j = cid, g = 0; g < 256; j = c->classes[j].parent, g++) {
+        if (c->classes[j].enum_prepended) return 1;
+        if (enum_level_answers(c, j, name)) return 0;
+        if (j == k || c->classes[j].parent < 0) break;
+      }
+      return master;
+    }
+    if (enum_reaches(c, k, 0)) top = k;
+    if (k == ci->parent) break;
+  }
+  n = 0;
+  for (int k = cid; k >= 0 && k < c->nclasses && n < 256; k = c->classes[k].parent, n++) {
+    int r = enum_level_walk(c, k, name, k == top, 0);
+    if (r) return r == 2;
+    if (k == c->classes[k].parent) break;
+  }
+  return master;
 }
 
 /* ---- Poly-dispatch candidates by method name ----
@@ -2697,6 +2810,12 @@ static void cv_build(Compiler *c) {
 }
 int comp_class_may_be_value(Compiler *c, int k) {
   if (k < 0 || k >= c->nclasses || !c->nt) return 1;
+  /* A writer's value temporary (emit_setter_assign_value) appends a local
+     variable read at each site it emits, and rebuilding over the whole
+     table for each of them made this most of a large program's codegen. */
+  if (c->cls_value && c->cls_value_n == c->nclasses && c->cls_value_nodes < c->nt->count &&
+      nt_appended_only_local_reads(c->nt, c->cls_value_nodes))
+    c->cls_value_nodes = c->nt->count;
   if (!c->cls_value || c->cls_value_n != c->nclasses || c->cls_value_nodes != c->nt->count) cv_build(c);
   return c->cls_value[k];
 }
@@ -2909,9 +3028,17 @@ static void lvw_build(Compiler *c) {
     c->lvw_head[b] = w;
   }
   c->lvw_version = c->nt->version;
+  c->lvw_stamp = nt_stamp(c->nt);
   c->lvw_built = 1;
 }
 int comp_lvw_first(Compiler *c, const char *name) {
+  /* a local variable read appended, or a call renamed, moves no write: the
+     emitters do both for each of thousands of sites (a writer's value
+     temporary, a re-entry under another name), and each rebuilt the index */
+  if (c->lvw_built && c->lvw_version != c->nt->version && nt_stamp_holds(c->nt, c->lvw_stamp, 1)) {
+    c->lvw_version = c->nt->version;
+    c->lvw_stamp = nt_stamp(c->nt);
+  }
   if (!c->lvw_built || c->lvw_version != c->nt->version) lvw_build(c);
   if (!c->lvw_built) return -1;
   return c->lvw_head[sp_strhash(name) & (unsigned)(c->lvw_nbuckets - 1)];
@@ -2946,9 +3073,15 @@ static void lvws_build(Compiler *c) {
     c->lvws_head[b] = w;
   }
   c->lvws_version = c->nt->version;
+  c->lvws_stamp = nt_stamp(c->nt);
   c->lvws_built = 1;
 }
 int comp_lvw_first_sc(Compiler *c, int scope_idx, const char *name) {
+  /* (as comp_lvw_first) */
+  if (c->lvws_built && c->lvws_version != c->nt->version && nt_stamp_holds(c->nt, c->lvws_stamp, 1)) {
+    c->lvws_version = c->nt->version;
+    c->lvws_stamp = nt_stamp(c->nt);
+  }
   if (!c->lvws_built || c->lvws_version != c->nt->version) lvws_build(c);
   if (!c->lvws_built) return -1;
   unsigned b = (sp_strhash(name) ^ ((unsigned)scope_idx * 2654435761u)) & (unsigned)(c->lvws_nbuckets - 1);

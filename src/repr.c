@@ -93,20 +93,38 @@ int repr_hash_is(Repr r, TyKind key, TyKind val) {
   return r.key != TY_UNKNOWN && r.key == key && r.val == val;
 }
 
-/* an object whose class some other class inherits from: its static type is
-   only the base, so its box reads the class from the object */
-int repr_dyn_cls(const Compiler *c, TyKind t) {
+/* Two facts of a stored type that depend on its class, found together so the
+   class's parent walk (class_is_exc_subclass) runs once. *exc: the type is
+   the builtin Exception or a user object of a class below an exception, an
+   object laid out as sp_Exception (Repr.exc). The return value: an object
+   whose class some other class inherits from, so its static type is only the
+   base and its box reads the class from the object (Repr.dyn_cls). */
+static int repr_class_facts(const Compiler *c, TyKind t, int *exc) {
+  *exc = t == TY_EXCEPTION;
   if (!ty_is_object(t)) return 0;
   int cid = ty_object_class(t);
   if (cid < 0 || cid >= c->nclasses) return 0;
+  *exc = class_is_exc_subclass((Compiler *)c, cid);
   /* an exception's object starts with its class name, not a class id, so
      it is boxed with the static id (emit_boxed) */
-  if (c->classes[cid].is_value_type || class_is_exc_subclass((Compiler *)c, cid)) return 0;
+  if (c->classes[cid].is_value_type || *exc) return 0;
   /* an Array subclass instance is boxed as its Array (arysub_box_id) */
   if (c->classes[cid].ary_root > 0) return 0;
   for (int k = 0; k < c->nclasses; k++)
     if (k != cid && c->classes[k].parent == cid) return 1;
   return 0;
+}
+
+int repr_dyn_cls(const Compiler *c, TyKind t) {
+  int exc;
+  return repr_class_facts(c, t, &exc);
+}
+
+/* sets Repr.dyn_cls and Repr.exc for a value stored as type t */
+static void repr_set_class_facts(const Compiler *c, Repr *r, TyKind t) {
+  int exc;
+  r->dyn_cls = repr_class_facts(c, t, &exc);
+  r->exc = exc;
 }
 
 /* An Integer or Float node whose box has to test for nil, as emit_boxed
@@ -148,10 +166,12 @@ int repr_write_share(const Compiler *c, int node) {
       k == NK_ClassVariableWriteNode || k == NK_ClassVariableOrWriteNode || k == NK_ClassVariableAndWriteNode)
     return repr_static_share(c, node);
   /* an attribute assignment (`obj.x = v`): its value is v, the handle an
-     attr writer stored in its field or an explicit writer was handed */
+     attr writer stored in its field, an explicit writer was handed or a
+     native binding keeps */
   if (k == NK_CallNode) {
     int cid, iv;
-    return attr_assign_slot(mc, node, &cid, &iv) ? repr_of_ivar(c, cid, iv).share : user_assign_handle(mc, node);
+    return attr_assign_slot(mc, node, &cid, &iv) ? repr_of_ivar(c, cid, iv).share
+                                                 : user_assign_handle(mc, node) || native_assign_keeps(mc, node) != NULL;
   }
   return 0;
 }
@@ -204,14 +224,38 @@ static int repr_boxed_native_handle(Compiler *c, int v) {
    String's handle (Scope.ret_handle): the value is that handle, which the
    callee's tail read publishes. (A call marked to be stored as the handle
    is read with its mark lifted, as a String, and picked up here.) */
+/* --share-strings: `super(v)` in a method of a subclass of a native class
+   whose object keeps a String, reaching the class's binding of the name
+   that keeps the String it is handed (`native_share "string=" ...
+   "keeps"`), where the instance's own String is shared (#9258): the
+   binding's handle form answers the handle it kept. The binding, or NULL. */
+const NativeMethod *repr_super_native_keeps(Compiler *c, int n) {
+  const NodeTable *nt = c->nt;
+  if (!repr_share_rule(c) || !c->share || n < 0 || nt_kind(nt, n) != NK_SuperNode) return NULL;
+  Scope *ms = comp_scope_of(c, n);
+  if (!ms || ms->is_cmethod || ms->class_id < 0 || ms->class_id >= c->nclasses || ms->def_node < 0 ||
+      !ms->name || is_initialize_family(ms->name) || c->classes[ms->class_id].nsub_root <= 0)
+    return NULL;
+  int root = c->classes[ms->class_id].nsub_root - 1;
+  if (root >= c->nclasses || !c->classes[root].native_share_keeps) return NULL;
+  int argc = 0; const int *argv = call_args(nt, n, &argc);
+  if (argc != 1 || nt_ref(nt, n, "block") >= 0) return NULL;
+  TyKind at = comp_ntype(c, argv[0]);
+  int nm = comp_native_method_find_typed(c, root, ms->name, 1, 0, &at);
+  const NativeMethod *m = nm >= 0 ? &c->native_methods[nm] : NULL;
+  if (!m || m->kind != 0 || !(m->share & NSH_KEEPS) || !m->share_csym || m->rest || m->nargs != 1) return NULL;
+  return repr_str_elems_share(c, share_self_holder(c, (int)(ms - c->scopes))) ? m : NULL;
+}
+
 int repr_call_returns_handle(Compiler *c, int v) {
   const NodeTable *nt = c->nt;
   v = unwrap_parens(c, v);
+  if (repr_super_native_keeps(c, v)) return 1;
   if (repr_share_rule(c) && v >= 0 && (nt_kind(nt, v) == NK_SuperNode || nt_kind(nt, v) == NK_ForwardingSuperNode)) {
     const CallPlan *p = cplan_user(c, v);
     return p->dispatch == CP_DIRECT && repr_self_handle(c, p->mi) && scope_ret_handle(c, p->mi);
   }
-  if ((!repr_share_rule(c) && !c->n_cext_extensions) || v < 0 || nt_kind(nt, v) != NK_CallNode) return 0;
+  if (v < 0 || nt_kind(nt, v) != NK_CallNode) return 0;
   /* an attribute assignment answers its right-hand side, not what the
      writer returns: where the facts keep its value apart from the
      right-hand side's String (share_assign_unjoined), that value is the
@@ -317,7 +361,10 @@ int repr_boxed_reader_handle(Compiler *c, int v) {
    shared buffer, under --share-strings. Every user method the call can
    dispatch to must return the handle or a new String; a target answering
    anything else, or one the call cannot resolve, declines. Builtin arms
-   are not among those targets. */
+   are not among those targets, nor is the method the call is in (`def
+   to_s = @v.to_s`, whose box may hold another of its objects): that arm
+   answers what the method's other tails answer, which its own return
+   decides. */
 int repr_boxed_to_s_operand(Compiler *c, int v) {
   const NodeTable *nt = c->nt;
   if (!repr_share_rule(c) || v < 0 || nt_kind(nt, v) != NK_CallNode) return -1;
@@ -329,14 +376,25 @@ int repr_boxed_to_s_operand(Compiler *c, int v) {
   int targets[CPT_MAX], n = cplan_targets(c, v, targets, CPT_MAX);
   if (n < 0) return -1;
   for (int i = 0; i < n; i++) {
+    if (c->scopes + targets[i] == comp_scope_of(c, v)) continue;
     if (c->scopes[targets[i]].ret != TY_STRING ||
         (!scope_ret_handle(c, targets[i]) && !scope_ret_fresh(c, targets[i]))) return -1;
   }
   return recv;
 }
 
+/* The self holder of a String reopening's method stands for the String
+   self is; a method of a subclass of a native class has one too, for the
+   String its instance keeps (#9258), and self there is the object, never a
+   String slot. */
+static int scope_self_is_string(const Compiler *c, int scope) {
+  if (scope < 0) return 0;
+  const Scope *s = &c->scopes[scope];
+  return !s->is_cmethod && s->class_id >= 0 && s->class_id == comp_class_index((Compiler *)c, "String");
+}
+
 int repr_self_handle(const Compiler *c, int scope) {
-  if (!c->share_strings) return 0;
+  if (!c->share_strings || !scope_self_is_string(c, scope)) return 0;
   int h = share_self_holder(c, scope);
   return share_self_used(c, h) && repr_str_shares(c, h);
 }
@@ -360,7 +418,7 @@ static int repr_user_answers_self(Compiler *c, int v) {
     if (body >= 0 && nt_kind(nt, body) == NK_StatementsNode) nt_arr(nt, body, "body", &nb);
     int last = scope_body_last(c, tg[i]);
     if (m->def_node < 0 || m->nparams != 0 || nb != 1 || last < 0 || nt_kind(nt, last) != NK_SelfNode ||
-        share_self_holder(c, tg[i]) < 0)
+        !scope_self_is_string(c, tg[i]) || share_self_holder(c, tg[i]) < 0)
       return 0;
   }
   return 1;
@@ -618,7 +676,7 @@ Repr repr_of(const Compiler *c, int node) {
      read where the value is used, not where it is boxed */
   TyKind kt = r.as_ty;
   r.kind = (unsigned char)repr_kind_of_type(c, kt);
-  r.dyn_cls = repr_dyn_cls(c, kt);
+  repr_set_class_facts(c, &r, kt);
   if (repr_nil_scalar(c, node, kt)) {
     r.kind = RK_OPT;
     r.may_nil = r.nil_scalar = 1;
@@ -1043,7 +1101,7 @@ Repr repr_of_slot(const Compiler *c, const LocalVar *lv) {
   r.elem_nil_marked = (unsigned)repr_elem_nil(r.elem, lv->nullable_int_elem, lv->obj_elem_may_nil);
   repr_slot_storage(&r, lv);
   r.kind = (unsigned char)k;
-  r.dyn_cls = repr_dyn_cls(c, lv->type);
+  repr_set_class_facts(c, &r, lv->type);
   return r;
 }
 
@@ -1086,7 +1144,7 @@ int repr_static_read_kind(NodeKind k) {
    class variable: its slot's (only the rule makes one the handle) */
 int repr_static_share(const Compiler *c, int node) {
   HolderRef h;
-  if (node < 0 || (!c->share_strings && !c->n_cext_extensions) || !holder_static_node(nt_kind(c->nt, node))) return 0;
+  if (node < 0 || !holder_static_node(nt_kind(c->nt, node))) return 0;
   return holder_of_node(c, node, &h) && (h.r.share || (c->n_cext_extensions && h.r.handle));
 }
 
@@ -1119,7 +1177,7 @@ static Repr repr_of_share_holder(Compiler *c, const ShareHolder *h) {
   r.ty = r.as_ty = TY_UNKNOWN;
   switch (h->kind) {
   case SHK_SELF:
-    if (!share_self_used(c, share_self_holder(c, h->scope))) break;
+    if (!scope_self_is_string(c, h->scope) || !share_self_used(c, share_self_holder(c, h->scope))) break;
     r.ty = r.as_ty = TY_STRING;
     r.share = repr_self_handle(c, h->scope);
     break;
@@ -1324,9 +1382,9 @@ static void repr_flow_refuse(Compiler *c, int u, int kind) {
   char rn[160];
   repr_flow_route_name(c, u, rn, sizeof rn);
   char msg[512];
-  snprintf(msg, sizeof msg, "under --share-strings, the String %s hands on as %s is shared with another "
+  snprintf(msg, sizeof msg, "the String %s hands on as %s is shared with another "
            "name and changed in place, and that route cannot carry the shared handle yet: it would hand "
-           "on a copy (#6765)", rn, repr_flow_kind_name(kind));
+           "on a copy (#9258)", rn, repr_flow_kind_name(kind));
   unsupported_feature_collect(c, u, msg);
 }
 /* The values the n flows lend to a parameter that is no byref slot
@@ -1372,9 +1430,16 @@ static void repr_share_flows_check(Compiler *c, const char *stats) {
       char rn[160];
       repr_flow_route_name(c, u, rn, sizeof rn);
       const char *fp = nt_file_path(c->nt, (int)nt_int(c->nt, u, "node_file", -1));
-      fprintf(stderr, "share-flow: %s:%d node %d %s (%s) into %s carried=%d flags=%u\n", fp ? fp : "?",
-              (int)nt_int(c->nt, u, "node_line", 0), u, rn, ty_name(c->ntype[u]), repr_flow_kind_name(kind), ok,
-              share_node_flags(c, u));
+      /* (the plan the route asks for, as strbuf_flow_carries asks it) */
+      SharePlan sp = share_plan_of(c, v, kind == SHFL_WRITE || kind == SHFL_MEMBER || kind == SHFL_MULTI ? SPR_STORE
+                                         : kind == SHFL_ELEM || kind == SHFL_BLOCK ? SPR_BOX : SPR_TAKE, NULL);
+      int rcv = nt_kind(c->nt, u) == NK_CallNode ? nt_ref(c->nt, u, "receiver") : -1;
+      const char *sfp = site >= 0 ? nt_file_path(c->nt, (int)nt_int(c->nt, site, "node_file", -1)) : NULL;
+      fprintf(stderr, "share-flow: %s:%d node %d %s (%s) into %s carried=%d flags=%u plan form=%d kind=%s need=%d recv=%s site=%s:%d (%s)\n",
+              fp ? fp : "?", (int)nt_int(c->nt, u, "node_line", 0), u, rn, ty_name(c->ntype[u]),
+              repr_flow_kind_name(kind), ok, share_node_flags(c, u), sp.form, share_plan_kind_name(sp.kind), sp.need,
+              rcv >= 0 ? ty_name(c->ntype[rcv]) : "-", sfp ? sfp : "?", site >= 0 ? (int)nt_int(c->nt, site, "node_line", 0) : -1,
+              site >= 0 ? ty_name(c->ntype[site]) : "-");
     }
     /* the first refused flow, or under SP_COLLECT_ERRORS each one */
     if (!ok && collect_emit_anyway()) repr_flow_refuse(c, u, kind);
@@ -1395,19 +1460,19 @@ static void repr_share_holder_refuse(Compiler *c, int h, int elems) {
                      ? "block parameter" : repr_share_kind_name(sh->kind);
   char msg[512];
   if (elems)
-    snprintf(msg, sizeof msg, "under --share-strings, the Strings %s %s holds are shared with another "
+    snprintf(msg, sizeof msg, "the Strings %s %s holds are shared with another "
              "name and changed in place, and a typed String container cannot hold the shared handle "
-             "yet (#6765)", kind, nm);
+             "yet (#9258)", kind, nm);
   else
-    snprintf(msg, sizeof msg, "under --share-strings, the String %s %s holds is shared with another "
-             "name and changed in place, and a %s cannot hold the shared handle yet (#6765)",
+    snprintf(msg, sizeof msg, "the String %s %s holds is shared with another "
+             "name and changed in place, and a %s cannot hold the shared handle yet (#9258)",
              kind, nm, kind);
   unsupported_feature_collect(c, sh->node, msg);
 }
 static void repr_share_literal_refuse(Compiler *c, int n) {
-  unsupported_feature_collect(c, n, "under --share-strings, the Strings this literal holds are shared with "
+  unsupported_feature_collect(c, n, "the Strings this literal holds are shared with "
                               "another name and changed in place, and a typed String container cannot hold "
-                              "the shared handle yet (#6765)");
+                              "the shared handle yet (#9258)");
 }
 
 /* The analysis is final: every holder the rule shares has to hold the
@@ -1564,7 +1629,7 @@ Repr repr_of_ivar(const Compiler *c, int cid, int iv) {
   r.elem_nil_marked = (unsigned)repr_elem_nil(r.elem, c->classes[ec].ivar_nullable_int_elem[ek],
                                                iv < ci->n_ivar_obj_may_nil && ci->ivar_elem_may_nil &&
                                                ci->ivar_elem_may_nil[iv]);
-  r.dyn_cls = repr_dyn_cls(c, r.ty);
+  repr_set_class_facts(c, &r, r.ty);
   return r;
 }
 
@@ -1593,7 +1658,7 @@ Repr repr_of_cvar(const Compiler *c, int cid, int idx) {
   if (r.ty == TY_STRBUF && ci->cvar_str_shared[idx]) r.handle = 1;
   r.share = r.handle && c->share_strings;
   r.elems_handle = (ci->cvar_elems_shared[idx] & ELEMS_POLY) && r.ty == TY_POLY_ARRAY;
-  r.dyn_cls = repr_dyn_cls(c, r.ty);
+  repr_set_class_facts(c, &r, r.ty);
   return r;
 }
 
@@ -1611,7 +1676,7 @@ Repr repr_of_ret(const Compiler *c, const Scope *sc) {
     r.may_nil = r.nil_scalar = 1;
   }
   if (repr_may_nil(r.ty, sc->ret_obj_may_nil)) r.may_nil = 1;
-  r.dyn_cls = repr_dyn_cls(c, r.ty);
+  repr_set_class_facts(c, &r, r.ty);
   return r;
 }
 

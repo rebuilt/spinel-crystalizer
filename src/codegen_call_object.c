@@ -820,7 +820,7 @@ int emit_call_instance_eval_arms(Compiler *c, int id, Buf *b, const NodeTable *n
        answer different kinds, on a receiver not dispatched by class: the
        call is boxed (infer_call's instance_exec arm), so is this site's value */
     int ie_fwd_boxed = 0;
-    if (blk >= 0 && nt_kind(nt, blk) == NK_BlockArgumentNode && call_forwards_own_block(c, id) &&
+    if (nt_call_has_block_arg(nt, id) && call_forwards_own_block(c, id) &&
         g_ie_poly_node != id && (recv < 0 || comp_ntype(c, recv) != TY_POLY)) {
       Scope *fsc = comp_scope_of(c, id);
       int fmi = fsc ? (int)(fsc - c->scopes) : -1;
@@ -829,7 +829,7 @@ int emit_call_instance_eval_arms(Compiler *c, int id, Buf *b, const NodeTable *n
     /* `instance_exec(args, &b)` forwarding the enclosing (now-inlined) method's
        block param: the real block is the literal active at the inline splice,
        so resolve the BlockArgumentNode to it (as `inner(&block)` does). */
-    if (blk >= 0 && nt_type(nt, blk) && sp_streq(nt_type(nt, blk), "BlockArgumentNode")) {
+    if (nt_call_has_block_arg(nt, id)) {
       if (emit_ie_proc(c, id, recv, ie_self_cls, blk, ie_direct ? 0 : ie_tramp, b)) return 1;
       if (ie_direct && recv >= 0 && nt_int(nt, id, "ie_usite", 0) && emit_ie_untraced(c, id, recv, blk, b)) return 1;
       int is_exec = sp_streq(name, "instance_exec");
@@ -1271,7 +1271,9 @@ int emit_call_freeze_dup_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, 
       buf_puts(b, "sp_str_is_frozen_val("); emit_expr(c, recv, b); buf_puts(b, ")");
       return 1;
     }
-    if (frr.kind == RK_BOXED) {
+    /* a class of the program's own `frozen?` answers for its objects: the
+       boxed dispatch reaches it, and the builtin's for the rest */
+    if (frr.kind == RK_BOXED && !an_user_defines_method(c, "frozen?")) {
       buf_puts(b, "sp_poly_frozen("); emit_expr(c, recv, b); buf_puts(b, ")");
       return 1;
     }
@@ -1351,10 +1353,8 @@ int emit_call_freeze_dup_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, 
         if (fzcall) view_unbind(mk);
       }
       buf_printf(b, " sp_String_freeze(%s); sp_str_freeze_val(", thr);
-      /* (the default build answers the String's own bytes, as the chain's
-         read was; a reader call typed as the handle reads as the handle) */
-      if (!repr_share_rule(c)) buf_printf(b, "sp_String_cstr(%s)", thr);
-      else if (repr_of(c, fzb).as_ty == TY_STRBUF) buf_printf(b, "sp_strbuf_read_pub(%s)", thr);
+      /* (a reader call typed as the handle reads as the handle) */
+      if (repr_of(c, fzb).as_ty == TY_STRBUF) buf_printf(b, "sp_strbuf_read_pub(%s)", thr);
       else emit_strbuf_node_read(c, fzb, thr, b);
       buf_puts(b, "); })");
       return 1;
@@ -1811,9 +1811,16 @@ static int emit_safe_nav_self_handle(Compiler *c, int id, int recv, Buf *b) {
   if (!emit_bang_self_handle(c, id, &hb)) { free(hb.p); return 0; }
   int t = ++g_tmp;
   if (hres) buf_puts(b, hb.p);
-  else if (repr_of(c, id).kind == RK_BOXED)
-    buf_printf(b, "({ sp_String *_t%d = %s; sp_box_nullable_obj(_t%d, SP_BUILTIN_STRBUF); })", t, hb.p, t);
-  else buf_printf(b, "({ sp_String *_t%d = %s; _t%d ? sp_strbuf_read_pub(_t%d) : (const char *)NULL; })", t, hb.p, t, t);
+  else if (repr_of(c, id).kind == RK_BOXED) {
+    buf_printf(b, "({ sp_String *_t%d = %s; ", t, hb.p);
+    str_box_handle_tmp(b, t);
+    buf_puts(b, "; })");
+  }
+  else {
+    buf_printf(b, "({ sp_String *_t%d = %s; _t%d ? ", t, hb.p, t);
+    str_read_handle_tmp(b, t, 1);
+    buf_puts(b, " : (const char *)NULL; })");
+  }
   free(hb.p);
   return 1;
 }
@@ -2007,8 +2014,7 @@ static int sn_args_run_late(Compiler *c, int id, int recv) {
 int emit_call_safe_nav_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, const char *name, int recv) {
   /* Safe navigation &. : nil receiver -> return nil/0; non-nil -> emit conditional */
   {
-    const char *safe_op = nt_str(nt, id, "call_operator");
-    if (recv >= 0 && safe_op && sp_streq(safe_op, "&.")) {
+    if (recv >= 0 && nt_safe_nav(nt, id)) {
       /* --share-strings: a safe-navigation route over an attribute
          assignment's handle (emit_strbuf_assign_safe_nav) runs once, as
          that handle or NULL; its value is the handle, or that handle's
@@ -2071,6 +2077,11 @@ int emit_call_safe_nav_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, co
                accumulator from it) then renders the unboxed answer the box
                below expects, instead of an sp_RbVal the arms assign bools to. */
             int vw = view_push(c, id, nat);
+            /* the receiver is read through `_sn_`, its box: seen boxed, so
+               the call's emitter unboxes it (a String-or-nil one kept its
+               String node type, and `x&.pre_match&.match?(re)` handed the box
+               to sp_re_match_p as the String's bytes) */
+            int vr = comp_ntype(c, recv) != TY_POLY ? view_push(c, recv, TY_POLY) : -1;
             Buf vb; memset(&vb, 0, sizeof vb);
             /* A value arm that hoists statements names `_sn_` ahead of the
                expression declaring it: the statement guard below serves it. */
@@ -2079,6 +2090,7 @@ int emit_call_safe_nav_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, co
             g_pre = sv_pre3;
             hoisted = pb.len > 0;
             free(pb.p);
+            if (vr >= 0) view_pop(c, vr);
             view_pop(c, vw);
             g_sn_skip = sv_skip3;
             view_unbind(g_n_argov - 1);
@@ -2179,6 +2191,9 @@ int emit_call_safe_nav_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, co
                       natg != TY_UNKNOWN && natg != TY_VOID);
           /* an Integer / Float answer: the call's own oint, or its plain
              value wrapped (the re-entry sees the inner call's form) */
+          /* the receiver is read through `_sn`, its box: seen boxed, as the
+             arm above sees it (a program defining the method comes here) */
+          int vr = comp_ntype(c, recv) != TY_POLY ? view_push(c, recv, TY_POLY) : -1;
           if (oint_kind(ret2)) emit_oint_expr(c, id, ret2, b);
           else if (sn_ptr) emit_expr(c, id, b);
           else if (gbox) {
@@ -2190,6 +2205,7 @@ int emit_call_safe_nav_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, co
             free(gvb.p);
           }
           else emit_boxed(c, id, b);
+          if (vr >= 0) view_pop(c, vr);
           g_sn_skip = sv_skip;
           view_unbind(g_n_argov - 1);
         }
@@ -3028,10 +3044,6 @@ int emit_op_ivar_reflection(Compiler *c, const BopCtx *x, Buf *b) {
   int is_set = x->op->arg[0] == 's';
   int frozen_kind = rt == TY_INT || rt == TY_FLOAT || rt == TY_BOOL || rt == TY_NIL || rt == TY_SYMBOL ||
                     rt == TY_BIGINT || rt == TY_RANGE;
-  if (is_set && !frozen_kind && (rt == TY_STRING || rt == TY_STRBUF))
-    unsupported_feature(c, id, "an instance variable set on a String (`@x = v` in a String method, or "
-                               "instance_variable_set): a String is copied, not shared, so it keeps no identity "
-                               "for the variable yet (waits on #6765); see docs/limitations.md");
   if (is_set && !frozen_kind)
     unsupported_feature(c, id, "instance_variable_set on a String, an Array or a Hash: Spinel lays out no "
                                "instance variables for a builtin value, so the variable has no slot to live in");
@@ -3589,9 +3601,11 @@ int emit_object_ivar_call(Compiler *c, int id, const char *name, int recv, TyKin
         else buf_puts(b, ")");
         free(lhs.p);
       }
-      else if ((mt == TY_STRBUF || (repr_share_rule(c) && mt == TY_STRING)) && repr_of(c, id).demand) {
-        /* the caller asked for the HANDLE, not a reading of it. The
-           out-of-line reader answers the same way for the same demand;
+      else if ((mt == TY_STRBUF || (repr_share_rule(c) && mt == TY_STRING)) &&
+               (repr_of(c, id).demand || repr_of(c, id).handle)) {
+        /* the caller asked for the HANDLE (a demand, or the read marked as
+           the handle itself), not a reading of it. The out-of-line reader
+           answers the same way for the same demand;
            inlined, it copied regardless, so `obj.reader.equal?(x)` compared
            two fresh copies and answered false for one object (#4363). */
         if (mt == TY_STRING) buf_puts(b, "sp_String_new_shared(");

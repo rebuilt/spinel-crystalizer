@@ -222,9 +222,12 @@ int emit_op_array_cycle_n(Compiler *c, const BopCtx *x, Buf *b) {
 int emit_op_array_last(Compiler *c, const BopCtx *x, Buf *b) {
   int t = ++g_tmp;
   Buf rb = expr_buf(c, x->recv);
+  /* a receiver that can be nil raises under last, not under the [] its read names */
+  int nil_ok = recv_never_nil(c, x->recv);
+  const char *pre = nil_ok ? "" : "sp_nil_recv_named(", *post = nil_ok ? "" : ", \"last\")";
   if (x->rt == TY_POLY_ARRAY)
-    buf_printf(b, "({ sp_PolyArray *_t%d = %s; sp_PolyArray_get(_t%d, sp_PolyArray_length(_t%d) - 1); })",
-               t, rb.p ? rb.p : "", t, t);
+    buf_printf(b, "({ sp_PolyArray *_t%d = %s%s%s; sp_PolyArray_get(_t%d, sp_PolyArray_length(_t%d) - 1); })",
+               t, pre, rb.p ? rb.p : "", post, t, t);
   else if (oint_kind(ty_array_elem(x->rt))) {
     /* an Integer or Float element is read with its nil (an empty array,
        a nil element), unwrapped where the consumer wants it plain */
@@ -236,8 +239,8 @@ int emit_op_array_last(Compiler *c, const BopCtx *x, Buf *b) {
   }
   else {
     const char *k = array_kind(x->rt);
-    buf_printf(b, "({ %s _t%d = %s; sp_%sArray_get(_t%d, sp_%sArray_length(_t%d) - 1); })",
-               c_type_name(x->rt), t, rb.p ? rb.p : "", k, t, k, t);
+    buf_printf(b, "({ %s _t%d = %s%s%s; sp_%sArray_get(_t%d, sp_%sArray_length(_t%d) - 1); })",
+               c_type_name(x->rt), t, pre, rb.p ? rb.p : "", post, k, t, k, t);
   }
   free(rb.p);
   return 1;
@@ -342,7 +345,8 @@ static int emit_array_operand_type_error(Compiler *c, const BopCtx *x, Buf *b) {
   /* and a String slot's nil is NULL */
   int str_rt = at == TY_STRING;
   int tb = ++g_tmp;
-  buf_puts(b, "({ (void)("); emit_expr(c, x->recv, b); buf_puts(b, "); ");
+  buf_puts(b, "({ ");
+  int tr = emit_fold_recv_hold(c, x->id, x->recv, b);
   if (nil_rt) {
     buf_printf(b, "%s _t%d = (", oint_ctype(at), tb);
     emit_oint_expr(c, argv[0], at, b); buf_puts(b, "); ");
@@ -352,6 +356,7 @@ static int emit_array_operand_type_error(Compiler *c, const BopCtx *x, Buf *b) {
     emit_expr(c, argv[0], b); buf_puts(b, "); ");
   }
   else { buf_puts(b, "(void)("); emit_expr(c, argv[0], b); buf_puts(b, "); "); }
+  emit_fold_recv_test(c, x->id, tr, b);
   if (at == TY_NIL)
     buf_puts(b, "sp_raise_cls(\"TypeError\", \"no implicit conversion of nil into Array\");");
   else if (at == TY_BOOL)
@@ -600,6 +605,43 @@ int emit_op_array_setop(Compiler *c, const BopCtx *x, Buf *b) {
   (void)name; (void)a0; (void)k; (void)block; (void)argv;
   if (emit_setop_splat(c, id, recv, rt, name, b)) return 1;
   if (emit_array_operand_type_error(c, x, b)) return 1;
+  /* difference on a receiver that can be nil raises under difference, not
+     under the - the functions name (#9347), once every operand has run: the
+     receiver and the operands are evaluated into temps, the receiver is
+     tested (and seen as tested, nil_tested), and the set op is emitted over
+     the temps, so an operand of another element kind is boxed after the test
+     and not turned into an empty Array from a NULL receiver */
+  if (is_difference_spelling(name) && argc >= 1 && rt != TY_POLY_ARRAY && k &&
+      !recv_never_nil(c, recv) && !repr_of(c, recv).nil_tested) {
+    int tr = ++g_tmp;
+    Buf rx = expr_buf(c, recv);
+    Buf pre; memset(&pre, 0, sizeof pre);
+    buf_printf(&pre, "({ sp_%sArray *_t%d = %s; SP_GC_ROOT(_t%d); ", k, tr, rx.p ? rx.p : "", tr);
+    free(rx.p);
+    int sv = g_n_argov;
+    view_bind(recv, "_t%d", tr);
+    for (int j = 0; j < argc; j++) {
+      Repr ar = repr_of(c, argv[j]);
+      if (ar.untyped) continue;
+      int ta = ++g_tmp;
+      emit_ctype(c, ar.as_ty, &pre);
+      buf_printf(&pre, " _t%d = ", ta);
+      emit_expr(c, argv[j], &pre);
+      buf_puts(&pre, "; ");
+      emit_gc_root_tmp(c, ar.as_ty, ta, &pre);
+      buf_puts(&pre, " ");
+      view_bind(argv[j], "_t%d", ta);
+    }
+    nil_recv_check(name, tr, &pre);
+    int tok = view_push_repr(c, recv, VR_NIL_TESTED, 1);
+    Buf inner; memset(&inner, 0, sizeof inner);
+    int ok = emit_op_array_setop(c, x, &inner);
+    view_pop(c, tok);
+    view_unbind(sv);
+    if (ok) buf_printf(b, "%s %s; })", pre.p ? pre.p : "", inner.p ? inner.p : "");
+    free(pre.p); free(inner.p);
+    return ok;
+  }
   if (rt == TY_POLY_ARRAY) {
     if (is_set_op(name) && argc == 1 && (a0r.elem == TY_POLY || a0r.untyped)) {
       const char *fn = (is_intersection_alias(name)) ? "intersect" : (is_union_alias(name) ? "union" : "difference");
@@ -1173,7 +1215,18 @@ int emit_op_array_push(Compiler *c, const BopCtx *x, Buf *b) {
   (void)name; (void)k; (void)block; (void)argv;
   if (rt != TY_POLY_ARRAY) return 0;
   if (is_push_alias(name) && argc == 1) {
-    buf_puts(b, "sp_PolyArray_push("); emit_expr(c, recv, b); buf_puts(b, ", "); emit_boxed(c, argv[0], b); buf_puts(b, ")");
+    /* a receiver that can be nil raises under the name as written (push, << or
+       append), once the argument has run */
+    if (recv_never_nil(c, recv)) {
+      buf_puts(b, "sp_PolyArray_push("); emit_expr(c, recv, b);
+      buf_puts(b, ", "); emit_boxed(c, argv[0], b); buf_puts(b, ")");
+      return 1;
+    }
+    Buf rx = expr_buf(c, recv);
+    int t = nil_recv_open(c, recv, rx.p ? rx.p : "", "sp_PolyArray *", NULL, subtree_may_allocate(c->nt, argv[0]), b);
+    free(rx.p);
+    buf_printf(b, "sp_PolyArray_push(_t%d, ", t); emit_boxed(c, argv[0], b); buf_puts(b, ")");
+    nil_recv_close(name, t, 0, b);
     return 1;
   }
   return 0;
@@ -1221,6 +1274,108 @@ int emit_op_array_insert_n(Compiler *c, const BopCtx *x, Buf *b) {
     return 1;
   }
   return 0;
+}
+
+/* Is receiver node recv an Array (or Hash) that is never nil: the nil fact
+   (analyze_nil.c, #7444) says it cannot be. */
+int recv_never_nil(Compiler *c, int recv) {
+  /* ARGV is the program's own Array of Strings (a call to the runtime) */
+  if (nt_kind(c->nt, recv) == NK_ConstantReadNode) {
+    if (is_argv_const(nt_str(c->nt, recv, "name"))) return 1;
+  }
+  return !repr_of(c, recv).may_nil;
+}
+
+/* A call on a container that can be nil whose Ruby name its function does not
+   carry: the compiler's own reads take a NULL container for an empty one, and
+   the spellings that share a function (size and count with length; at, first,
+   last and dig with []; << and append with push) are not one method to CRuby,
+   which says `undefined method 'size' for nil` (#9347). A call with no
+   argument passes its receiver through sp_nil_recv_named, which raises under
+   the name as written. A call with arguments holds the receiver in a temp, runs
+   the tolerant function on it, and tests the temp once the arguments have run,
+   as CRuby tests a receiver after evaluating them: nil_recv_open begins the
+   statement expression, with `<vt> _vN = ` ahead of the call when it answers a
+   value of C type vt (NULL for a call that answers none), and roots the temp
+   when root is set, as it must be while an argument can allocate; the caller
+   writes the call on `_tN`, and nil_recv_close ends it. A function that does
+   not take a NULL (a Hash's has_value, difference) is tested first, with
+   nil_recv_check alone, once the arguments have been evaluated into temps. */
+int nil_recv_open(Compiler *c, int recv, const char *rtext, const char *ctype, const char *vt, int root, Buf *b) {
+  /* the argument-order rewrite may hold the receiver in a rooted temp
+     already (`_tN`): that one is the test's, and is not copied and rooted again */
+  int t = -1, held = 0, n = 0;
+  for (int i = 0; i < g_n_argov; i++)
+    if (g_argov_node[i] == recv) held = 1;
+  if (held && (sscanf(rtext, "_t%d%n", &t, &n) != 1 || rtext[n])) t = -1;
+  buf_puts(b, "({ ");
+  if (t < 0) {
+    t = ++g_tmp;
+    buf_printf(b, "%s _t%d = %s; ", ctype, t, rtext);
+    if (root) buf_printf(b, "SP_GC_ROOT(_t%d); ", t);
+  }
+  if (vt) buf_printf(b, "%s _v%d = ", vt, t);
+  return t;
+}
+
+void nil_recv_check(const char *name, int t, Buf *b) {
+  buf_printf(b, "if (SP_UNLIKELY(!_t%d)) sp_nil_recv(\"%s\");", t, name);
+}
+
+void nil_recv_close(const char *name, int t, int has_value, Buf *b) {
+  buf_puts(b, "; ");
+  nil_recv_check(name, t, b);
+  if (has_value) buf_printf(b, " _v%d;", t);
+  buf_puts(b, " })");
+}
+
+/* Array#length, size, count, empty?, to_a and entries (#9347). nil has no
+   length, size, count or empty?, nil.to_a is [], and nil has no entries, so a
+   receiver that can be nil is read through what says so (sp_*Array_length_m,
+   or sp_nil_recv_named under the name as written, _to_a, _entries); one that
+   cannot keeps the plain read
+   the compiler's own loops use (sp_*Array_length, tolerant of NULL as it
+   always was, and to_a's receiver itself), so a program over an Array known
+   not to be nil keeps its C and the folding gcc does on it. entries copies,
+   whatever the receiver. */
+int emit_op_array_nil_recv(Compiler *c, const BopCtx *x, Buf *b) {
+  TyKind rt = x->rt;
+  const char *k = rt == TY_POLY_ARRAY ? "Poly" : rt == TY_STRH_ARRAY ? "Strh" : ty_is_ptr_array(rt) ? "Ptr" : array_kind(rt);
+  if (!k) return 0;
+  /* the Array of shared String handles is an sp_PtrArray for its length */
+  const char *lk = rt == TY_STRH_ARRAY ? "Ptr" : k;
+  int entries = sp_streq(x->name, "entries"), to_a = sp_streq(x->name, "to_a");
+  /* a safe navigation has tested the receiver already */
+  int plain = recv_never_nil(c, x->recv) || nt_safe_nav(c->nt, x->id);
+  /* Integer and Float Arrays have no tolerant length to tell apart from */
+  int len_m = !plain && (rt == TY_POLY_ARRAY || rt == TY_STR_ARRAY || ty_is_ptr_array(rt));
+  /* the raising length names length: size, count and empty? raise under their own name */
+  int named = len_m && is_length_spelling(x->name);
+  /* an object Array's raiser already names the call */
+  if (!plain && sp_streq(x->name, "empty?") && ty_is_ptr_array(rt)) {
+    buf_puts(b, "sp_PtrArray_empty(");
+    if (x->rtext) buf_puts(b, x->rtext);
+    else emit_expr(c, x->recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
+  /* a length where the call's slot holds its nil is lifted, as the template did */
+  int lift = !to_a && !entries && !sp_streq(x->name, "empty?") && node_is_oint(c, x->id);
+  if (lift) buf_printf(b, "%s(", oint_of(TY_INT));
+  if (to_a && plain) { /* the receiver itself */ }
+  else if (to_a || entries) buf_printf(b, "sp_%sArray_%s(", k, entries ? "entries" : "to_a");
+  else {
+    if (sp_streq(x->name, "empty?")) buf_puts(b, "(");
+    buf_printf(b, "sp_%sArray_length%s(", lk, len_m && !named ? "_m" : "");
+    if (named) buf_puts(b, "sp_nil_recv_named(");
+  }
+  if (x->rtext) buf_puts(b, x->rtext);
+  else emit_expr(c, x->recv, b);
+  if (named) buf_printf(b, ", \"%s\")", x->name);
+  if (!(to_a && plain)) buf_puts(b, ")");
+  if (sp_streq(x->name, "empty?")) buf_puts(b, " == 0)");
+  if (lift) buf_puts(b, ")");
+  return 1;
 }
 
 /* Array#transpose of a poly array */
@@ -1902,8 +2057,7 @@ int emit_call_append_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, cons
      another kind's - or | is no set operation, and it has no such method */
   if (recv >= 0 && argc >= 1 && is_named_set_operator(name) &&
       repr_of(c, recv).kind == RK_BOXED && !user_defines_or_reads(c, name)) {
-    int splat = 0;
-    for (int a = 0; a < argc; a++) if (nt_kind(nt, argv[a]) == NK_SplatNode) splat = 1;
+    int splat = nt_argv_has_splat(nt, argv, argc);
     if (splat && setop_splat_args(c, argv, argc)) {
       int t = ++g_tmp, tr = ++g_tmp;
       buf_printf(b, "({ sp_RbVal _t%d = ", t); emit_boxed(c, recv, b);
@@ -1983,6 +2137,19 @@ int emit_call_append_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, cons
         }
       }
     }
+    /* ...and so is one a builtin call just built, which no variable holds
+       to widen (an_push_widens_fresh): its elements, boxed, then the push */
+    if (!needs_lift && an_push_widens_fresh(c, id)) {
+      int t = ++g_tmp;
+      buf_printf(b, "({ sp_PolyArray *_t%d = sp_poly_to_poly_array(", t);
+      emit_boxed(c, recv, b);
+      buf_printf(b, "); SP_GC_ROOT(_t%d); ", t);
+      for (int a = 0; a < argc; a++) {
+        buf_printf(b, "sp_PolyArray_push(_t%d, ", t); emit_boxed(c, argv[a], b); buf_puts(b, "); ");
+      }
+      buf_printf(b, "_t%d; })", t);
+      return 1;
+    }
     if (needs_lift) {
       int en = 0;
       const int *els = nt_arr(nt, recv, "elements", &en);
@@ -2059,6 +2226,10 @@ int emit_call_append_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, cons
       else emit_coerce(c, argv[a], elem, CO_HOLD, "an Array push", b);
       buf_puts(b, "); ");
     }
+    /* a nil mixed Array took none of the pushes: it raises, under the name
+       as written, once every argument has run */
+    if (art == TY_POLY_ARRAY && !recv_never_nil(c, recv))
+      buf_printf(b, "if (SP_UNLIKELY(!_t%d)) sp_nil_recv(\"%s\"); ", t, name);
     buf_printf(b, "_t%d; })", t);
     return 1;
   }
@@ -2122,6 +2293,10 @@ int emit_call_store_value_arms(Compiler *c, int id, Buf *b, const NodeTable *nt,
         /* ...and a boxed one, which may hold nil at run time: unboxed with its
            nil, and the expression answers it boxed again */
         int vboxo = unbox_poly_val && hvt == TY_INT;
+        /* ...and one that can be nil into a Hash of boxed values: held as
+           its oint, boxed with its nil (a Float parameter that holds one) */
+        TyKind vpt = vt == TY_FLOAT || vt == TY_INT ? vt : TY_UNKNOWN;
+        int vpolyo = is_poly_hash && vpt != TY_UNKNOWN && node_has_oint_form(c, argv[1]);
         buf_puts(b, "({ ");
         /* A receiver or a key that can allocate goes into a temp ahead of the
            value, in Ruby's order; the receiver is rooted when the key or the
@@ -2148,11 +2323,13 @@ int emit_call_store_value_arms(Compiler *c, int id, Buf *b, const NodeTable *nt,
            default block, whose value is what the read answers): boxed once,
            so the store and the expression's value are the one handle */
         if (is_poly_hash && repr_of(c, argv[1]).handle) decl_type = TY_POLY;
-        if (voset || vboxo) buf_puts(b, "sp_oint"); else emit_ctype(c, decl_type, b);
+        if (vpolyo) buf_puts(b, oint_ctype(vpt));
+        else if (voset || vboxo) buf_puts(b, "sp_oint"); else emit_ctype(c, decl_type, b);
         buf_printf(b, " _t%d = ", tv);
         /* When the slot is poly but the rhs has no type yet (e.g. `{}`),
            emit a boxed value so the sp_RbVal temp initialises correctly. */
-        if (voset) emit_oint_expr(c, argv[1], TY_INT, b);
+        if (vpolyo) emit_oint_expr(c, argv[1], vpt, b);
+        else if (voset) emit_oint_expr(c, argv[1], TY_INT, b);
         else if (vboxo) { buf_puts(b, "sp_poly_hval_oi("); emit_expr(c, argv[1], b); buf_puts(b, ")"); }
         else if (unbox_poly_val) {
           const char *fn = hvt == TY_STRING ? "sp_poly_hval_s" : hvt == TY_INT ? "sp_poly_hval_i" : "sp_poly_hval_f";
@@ -2178,6 +2355,10 @@ int emit_call_store_value_arms(Compiler *c, int id, Buf *b, const NodeTable *nt,
           if (vboxo) buf_printf(b, "sp_box_oint(_t%d); })", tv);
           else if (node_is_oint(c, id)) buf_printf(b, "_t%d; })", tv);
           else buf_printf(b, "sp_oint_arg(_t%d); })", tv);
+          return 1;
+        }
+        if (vpolyo) {
+          buf_printf(b, "%s(_t%d)); %s(_t%d); })", oint_box(vpt), tv, oint_box(vpt), tv);
           return 1;
         }
         if (is_poly_hash && decl_type != TY_POLY) {
@@ -2372,6 +2553,46 @@ void emit_aset_range_held(Compiler *c, int id, int recv, TyKind rt, const int *a
   buf_puts(b, "; })");
 }
 
+/* `arr.slice!(i)` whose boxed index may be a Range (value_may_be_range),
+   typed boxed (infer_array_call): a Range removes the subarray, anything
+   else the element. Read as an Integer, a Range raised TypeError. */
+static int slice_bang_range_held(Compiler *c, int id, TyKind rt, int argc, const int *argv) {
+  if (argc != 1 || repr_of(c, argv[0]).as_ty != TY_POLY || repr_of(c, id).as_ty != TY_POLY) return 0;
+  TyKind et = ty_array_elem(rt);
+  if (rt != TY_POLY_ARRAY && et != TY_INT && et != TY_FLOAT && et != TY_STRING) return 0;
+  return value_may_be_range(c, argv[0]);
+}
+static void emit_slice_bang_range_held(Compiler *c, int id, int recv, TyKind rt, const int *argv, Buf *b) {
+  buf_puts(b, "({ ");
+  int tr = hold_operand(c, recv, rt, 0, ++g_tmp, 1, " ", b);
+  int rbind = view_bind(recv, "_t%d", tr);
+  int ti = ++g_tmp;
+  buf_printf(b, "sp_RbVal _t%d = ", ti); emit_expr(c, argv[0], b);
+  buf_printf(b, "; SP_GC_ROOT_RBVAL(_t%d); (_t%d.tag == SP_TAG_OBJ && _t%d.cls_id == SP_BUILTIN_RANGE) ? ", ti, ti, ti);
+  Buf ab; memset(&ab, 0, sizeof ab);
+  int bind = view_bind(argv[0], "(*(sp_Range *)_t%d.v.p)", ti);
+  int v = view_push(c, argv[0], TY_RANGE);
+  emit_call_array_arms(c, id, &ab, c->nt, "slice!", recv, 1, argv, rt);
+  view_pop(c, v);
+  view_unbind(bind);
+  emit_boxed_text(c, rt, ab.p ? ab.p : "NULL", b);
+  free(ab.p); memset(&ab, 0, sizeof ab);
+  buf_puts(b, " : ");
+  bind = view_bind(argv[0], "sp_poly_arg_int_chk(_t%d)", ti);
+  v = view_push(c, argv[0], TY_INT);
+  emit_call_array_arms(c, id, &ab, c->nt, "slice!", recv, 1, argv, rt);
+  view_pop(c, v);
+  view_unbind(bind);
+  view_unbind(rbind);
+  TyKind et = ty_array_elem(rt);
+  const char *e = ab.p ? ab.p : "";
+  if (rt == TY_POLY_ARRAY) buf_puts(b, e);
+  else if (et == TY_STRING) buf_printf(b, "sp_box_nullable_str(%s)", e);
+  else buf_printf(b, "%s(%s)", oint_box(et), e);
+  free(ab.p);
+  buf_puts(b, "; })");
+}
+
 /* an Array receiver: a store in expression position (a[i] = v, a[i, n] = src, a[range] = src),
    sum and the other methods of an empty literal, then the Array emitters (emit_array_call) */
 int emit_call_array_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, const char *name, int recv, int argc, const int *argv, TyKind rt) {
@@ -2387,6 +2608,10 @@ int emit_call_array_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, const
   }
   if (recv >= 0 && ty_is_array(rt) && sp_streq(name, "[]=") && argc == 2 && aset_range_held(c, rt, argv)) {
     emit_aset_range_held(c, id, recv, rt, argv, b);
+    return 1;
+  }
+  if (recv >= 0 && ty_is_array(rt) && sp_streq(name, "slice!") && slice_bang_range_held(c, id, rt, argc, argv)) {
+    emit_slice_bang_range_held(c, id, recv, rt, argv, b);
     return 1;
   }
   if (recv >= 0 && ty_is_array(rt) && sp_streq(name, "[]=") && argc == 2) {
@@ -2743,7 +2968,7 @@ void emit_strh_elem(Compiler *c, int v, Buf *b) {
    as an instance variable the plan leaves untested, is read through
    sp_StrhArray_rnn. */
 static int strh_recv_nilable(Compiler *c, int id, int recv) {
-  return !call_is_safe_nav(c->nt, id) && repr_of(c, recv).may_nil && !repr_of(c, recv).nil_tested;
+  return !nt_safe_nav(c->nt, id) && repr_of(c, recv).may_nil && !repr_of(c, recv).nil_tested;
 }
 void strh_emit_recv(Compiler *c, int id, int recv, Buf *b) {
   const char *nm = nt_str(c->nt, id, "name");

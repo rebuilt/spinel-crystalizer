@@ -4,6 +4,7 @@
 #ifndef SPINEL_ANALYZE_INTERNAL_H
 #define SPINEL_ANALYZE_INTERNAL_H
 #include "analyze.h"
+#include "value_pos.h"
 #include "ffi_spec.h"
 
 #include <stdio.h>
@@ -104,6 +105,10 @@ typedef struct { int *pos; char *done; } DUPos;
 int *du_parent_map(const NodeTable *nt);
 int du_read_maybe_unset(const NodeTable *nt, const int *par, DUPos *dp, int rd, const char *nm);
 void du_memo_free(void);
+/* The edges an_value_dropped (and cow_user_block_value, which asks of the
+   block it ends at) climbs: where a value is passed on to the statement or
+   the block that holds it. */
+enum { AN_DROP_CLIMB = VPS_ALL };
 int an_value_dropped(const NodeTable *nt, const int *parent, int node);
 int cow_user_block_value(Compiler *c, const int *parent, int id);
 /* The methods the default build may lend a String parameter's slot by
@@ -147,6 +152,7 @@ const char *superclass_builtin_exc_name(const NodeTable *nt, int sc);   /* analy
 int is_syserr_family_name(const char *n);           /* analyze_util.c */
 int builtin_method_known(const char *cls, const char *m);
 int core_method_vis(const char *cls, const char *m, int inherit);   /* codegen_call_class.c */
+const char *core_class_ancestors(const char *cls);   /* codegen_call_class.c */
 int builtin_method_arity(const char *cls, const char *m, int *out);
 int builtin_cmethod_known(const char *cls, const char *name);
 int builtin_super_cmethod_known(const char *cls, const char *name);
@@ -253,11 +259,19 @@ int scope_body_value(Compiler *c, int mi);
    `return`'s; see analyze_pass.c). Answers the count, or -1. */
 int method_value_leaves(Compiler *c, int mi, int *out, int cap);
 int method_value_leaves_or_nil(Compiler *c, int mi, int *out, int cap);
+int method_value_leaves_or_nil_narrow(Compiler *c, int mi, int *out, int cap);
 int block_given_tail_then_last(Compiler *c, int last);
 int super_forwards_caller_block(Compiler *c, int id);
 /* 1 if `node` is `<&block-param>.call(...)` / .() / [] for method mi -- the
    explicit-call equivalent of `yield`, inlined the same way. */
 int is_blk_param_call(Compiler *c, int node, int mi);
+/* 1 if `node` is an instance_eval / instance_exec handing the method's own block on
+   as the value the method ends with: inlined, it answers each site's block value. */
+int ie_forwards_block_tail(Compiler *c, int node);
+/* 1 if the `return` is written in a lambda, which it leaves instead of the method. */
+int return_in_lambda(Compiler *c, int rid);
+/* 1 if scope `si` returns, other than at `guard_ret`, before it. */
+int return_before(Compiler *c, int si, int guard_ret);
 /* Scan a subtree for BreakNode values and return their unified type.
    Stops at DefNode/BlockNode boundaries (inner blocks have their own break scope). */
 TyKind scan_break_type(Compiler *c, int id, int depth);
@@ -465,6 +479,15 @@ int infer_hash_call(Compiler *c, int id, TyKind rt, TyKind *out);
 struct BuiltinOp;
 const struct BuiltinOp *an_bop_find(Compiler *c, int id, TyKind rt, const char *name,
                                     int argc, int has_block);
+/* an_bop_find for the BOPF_BOXED row of kind rt (bop_find_boxed) */
+const struct BuiltinOp *an_bop_find_boxed(Compiler *c, int id, TyKind rt, const char *name,
+                                          int argc, int has_block);
+/* an_bop_find with the call's arguments' kinds (inferred), so the rows that
+   guard an argument are read too */
+const struct BuiltinOp *an_bop_find_arg(Compiler *c, int id, TyKind rt, const char *name,
+                                        int argc, const int *argv, int has_block);
+/* bop_result_args with the call's arguments' kinds (inferred) */
+TyKind an_bop_result(Compiler *c, const struct BuiltinOp *op, TyKind rt, int argc, const int *argv);
 /* method_call_ret(c, mi, id) for a call an arm of infer_call bound to the
    user method mi, recording the binding (via UC_*, the class owner_ci whose
    chain was searched) under --plan-check */
@@ -472,11 +495,17 @@ TyKind an_user_call(Compiler *c, int id, int mi, int via, int owner_ci);
 /* the record alone, for an arm that answers the bound call another way */
 void an_user_call_record(Compiler *c, int id, int mi, int via, int owner_ci);
 int infer_numeric_call(Compiler *c, int id, TyKind rt, TyKind *out);
+/* arg1's kind (TY_UNKNOWN when there is no second argument) and whether a
+   one-argument Range literal's own left/right bound is Float-typed (0
+   otherwise) -- the two extra pieces ty_recv_builtin_result's clamp arms
+   need beyond arg0, computed the same comp_ntype-based way both of its
+   callers already compute arg0. const-safe (comp_ntype only reads an
+   already-settled cache), so codegen's const Compiler* can call it too. */
+void ty_recv_call_extra_args(const Compiler *c, const int *av, int argc,
+                              TyKind *arg1, int *range_has_float_bound);
 /* The array a map-shaped call answers from its block's tail (analyze_infer_recv.c). */
 TyKind infer_sum_block_ty(Compiler *c, int block);
 TyKind infer_map_block_ty(Compiler *c, int id, int block);
-/* A call written `recv&.name` (analyze_infer_recv.c). */
-int call_is_safe_nav(const NodeTable *nt, int id);
 void step_kw_positional(Compiler *c, NodeTable *nt, int id, int args, int to_v, int by_v, int by_first);
 /* A range endpoint that is the infinite Float constant (analyze_infer.c). */
 int infer_end_is_float_inf(Compiler *c, int right);
@@ -591,6 +620,7 @@ int desugar_safe_nav_attr_write(Compiler *c);
 int desugar_body_self_call(Compiler *c);
 int desugar_body_module_eval(Compiler *c);
 int desugar_extend_self(Compiler *c);
+int block_body_breaks(const NodeTable *nt, int node);   /* a break that leaves this block */
 int desugar_kernel_reopen(Compiler *c);
 int desugar_singleton_class_mixin(Compiler *c);
 int desugar_explicit_receiver_mixin(Compiler *c);
@@ -601,6 +631,8 @@ int desugar_constant_path_self_alias(Compiler *c);
 int desugar_dynamic_const_get_arms(Compiler *c);
 int desugar_reopen_implicit_self(Compiler *c);
 int desugar_handle_attr_accessor(Compiler *c);
+int desugar_handle_ivars(Compiler *c);
+int desugar_fiber_prepended_init(Compiler *c);
 int desugar_handle_reopen_self_recv(Compiler *c);
 int desugar_call_or_write_reopen(Compiler *c);
 int desugar_static_class_eval(Compiler *c);
@@ -678,6 +710,7 @@ int desugar_alias_method_values(Compiler *c);
 int desugar_inherited_aliases(Compiler *c);
 int desugar_builtin_alias_calls(Compiler *c);
 int desugar_reader_aliases_before_redef(Compiler *c);
+int desugar_readers_over_inherited_defs(Compiler *c);
 int desugar_reassigned_block_params(Compiler *c);
 int desugar_inline_struct_blocks(Compiler *c);
 int desugar_singleton_class_meta(Compiler *c);

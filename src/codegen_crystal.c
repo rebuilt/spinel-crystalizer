@@ -5029,8 +5029,7 @@ static int cr_emit_self_return_wrap(CrGen *g, const CrCall *c, Buf *b) {
      Ruby's `each` does. */
   if (cr_is_poly(rt) && !naked_cont) return 0;
   if (cr_user_method_ok(g, name, rt, 0)) return 0;
-  const char *cop = nt_str(g->nt, id, "call_operator");
-  if (cop && sp_streq(cop, "&.")) return 0;   /* safe-nav has its own path */
+  if (nt_safe_nav(g->nt, id)) return 0;       /* safe-nav has its own path */
   if (cr_subtree_has_kind(g, block, NK_BreakNode)) return 0;
   const char *mname = cr_translate_name(g, id, recv, name);
   char tmp[48];
@@ -6348,6 +6347,35 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
        (Crystal's stdlib answers them). We never emit those bodies, so a call to
        one would dangle -- refuse it rather than ship a reference to nothing. */
     if (name[0] == '_' && name[1] == '_') {
+      /* The counting-iterator desugar splices `str.each_char.with_index(off)
+         { blk }` into `__enumw_str_chars_with_index(str, off) { blk }` (see
+         the string-iterator rewrite in analyze.c): it fires when the block
+         breaks or the source is no variable to read again. Rebuild the walk
+         over `tap`, the one spelling that answers the String the Ruby call
+         answers without re-evaluating the source. Ruby yields String pieces
+         where Crystal's iterator spells them Char, so the walk is the Array
+         of Strings -- `chars.map(&.to_s)` / `lines(chomp: false)`, the same
+         remap the block form of each_char already uses, lines asked not to
+         chomp because Ruby's each_line keeps the newline. A block that
+         BREAKS stays refused: the helper answers the break's value through
+         the call's break wrapper, which `tap` cannot answer. */
+      const char *witer =
+          sp_streq(name, "__enumw_str_chars_with_index") ? "chars.map(&.to_s)" :
+          sp_streq(name, "__enumw_str_lines_with_index") ? "lines(chomp: false)" : NULL;
+      if (witer && recv < 0 && block >= 0 && argc >= 1 && argc <= 2 &&
+          nt_kind(g->nt, block) == NK_BlockNode &&
+          !cr_subtree_has_kind(g, block, NK_BreakNode)) {
+        char tp[48];
+        snprintf(tp, sizeof tp, "__cr_ew%d", g->tmp_seq++);
+        buf_puts(b, "(");
+        cr_emit_expr(g, argv[0], b);
+        buf_printf(b, ").tap { |%s| %s.%s.each_with_index(", tp, tp, witer);
+        cr_emit_wi_offset(g, argc - 1, argv + 1, b);
+        buf_puts(b, ")");
+        cr_emit_block(b, g, block, 0, argv[0], "each_with_index");
+        buf_puts(b, " }");
+        return;
+      }
       /* P22r: a desugared Enumerable call whose Crystal stdlib form is
          identical. The helper is `__enum_m(recv, args)`, the receiver first;
          reconstruct `recv.m(args) { blk }`. A `reduce`/`inject` op-symbol
@@ -6436,14 +6464,13 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
       g->nil_ok = 1;
     int safe_nav = 0;
     {
-      /* `&.` is in the node's own `call_operator` and the emitter ignored it, so
-         every safe navigation became a plain `.`. That is right only when the
-         receiver cannot be nil; on a nilable one it is `undefined method 'm' for
-         Nil`. Rewrite it below as `try`, which is Ruby's `&.` on a nilable AND a
-         plain call on a non-nilable, so no nilability knowledge is needed --
-         Spinel's TyKind carries none. */
-      const char *cop = nt_str(g->nt, id, "call_operator");
-      if (cop && sp_streq(cop, "&.")) safe_nav = 1;
+      /* Safe navigation is a node FLAG (`nt_safe_nav`), not the call operator
+         string it used to be: an emitter that read `call_operator` saw `.` and
+         turned every `&.` into a plain call, which is right only when the
+         receiver cannot be nil. Rewrite it below as `try`, which is Ruby's `&.`
+         on a nilable AND a plain call on a non-nilable, so no nilability
+         knowledge is needed -- Spinel's TyKind carries none. */
+      safe_nav = nt_safe_nav(g->nt, id);
     }
     if (safe_nav) {
       /* `x&.m` as a parenthesised ARGUMENT cannot use `&.` -- `p(x&.m())` is

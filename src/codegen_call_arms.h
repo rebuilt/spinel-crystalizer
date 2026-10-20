@@ -145,11 +145,12 @@ void emit_ffi_callback_arg(Compiler *c, int cbidx, int argnode, Buf *out);
 void emit_ffi_num_arg(Compiler *c, int arg, TyKind at, const char *spec, int dbl, Buf *b);
 int emit_or_take_back(Compiler *c, int id, Buf *b, int (*fn)(Compiler *, int, Buf *));
 int emit_sg_accessor(Compiler *c, int id, int ci, const char *cn, const char *name, int argc, const int *argv, Buf *b);
+int cls_value_sg_accessor_named(Compiler *c, const char *name, int argc);
+int emit_cls_value_sg_accessor_of(Compiler *c, int id, int recv, const char *ktext, const char *name, int argc,
+                                  const int *argv, Buf *b);
 void ffi_check_buffer_bounds(Compiler *c, int id, int arg, const char *kind, int off, const char *dir);
 extern int g_setter_value_inner;
 int emit_cmethod_setter_assign(Compiler *c, int id, Buf *b);
-int call_has_keyword_args(const NodeTable *nt, const int *argv, int argc);
-int call_has_splat_arg(const NodeTable *nt, const int *argv, int argc);
 int ctor_alloc_decl(Compiler *c, int cid, Buf *b);
 void ctor_arity_add(CtorArityArms *g, int ci, const char *msg);
 void ctor_arity_emit(CtorArityArms *g, Buf *b);
@@ -176,7 +177,8 @@ extern int g_ctor_blk_tmp;
 int hoist_ctor_block(Compiler *c, int id, Buf *b);
 int struct_nil_fills(const ClassInfo *k);
 int cls_arm_takes_argc(Scope *s, int argc, int splat);
-int collect_class_constants(Compiler *c, int ci, int inherit, const char **out, int max, int n, int depth);
+int collect_class_constants(Compiler *c, int ci, int inherit, const char **out, const char **shown,
+                            int max, int n, int depth);
 void emit_class_id_is(Compiler *c, const char *cname, const char *expr, Buf *b);
 int emit_reopen_arm_test(Compiler *c, int kmi, const char *name, const char *cls, const char *raise, Buf *b);
 extern int g_cls_value_recv;
@@ -285,6 +287,11 @@ int builtin_method_arity(const char *cls, const char *m, int *out);
 int builtin_method_known(const char *cls, const char *m);
 int core_method_vis(const char *cls, const char *m, int inherit);   /* codegen_call_class.c */
 int refl_builtin_vis(Compiler *c, int ci, const char *m, int inherit);   /* codegen_call_class.c */
+const char *core_class_ancestors(const char *cls);   /* codegen_call_class.c */
+void core_own_methods_each(const char *cls, size_t cl, void (*f)(void *, const char *, int), void *ud);
+int emit_value_methods_reflection(Compiler *c, int id, Buf *b);   /* codegen_call.c */
+void emit_value_methods_helpers(Compiler *c, const char *const *texts, int ntexts, Buf *protos,
+                                Buf *defs);   /* codegen_call.c */
 int builtin_comparable_owns(const char *cls, const char *m);
 int builtin_comparable_arity(const char *m);
 int builtin_numeric_owns(const char *cls, const char *m);

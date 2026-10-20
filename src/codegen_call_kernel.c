@@ -316,10 +316,11 @@ int emit_call_kernel_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, cons
       /* with a base only a String converts, so a number is nil here */
       /* (an Integer that can be nil hands its nil on: Integer(nil, exception: false) is nil) */
       if (at0 == TY_INT && ac == 1) { oint_open(c, id, TY_INT, b); emit_oint_expr(c, av[0], TY_INT, b); oint_close(c, id, b); return 1; }
-      /* a user object, a boxed value that may hold one, or a Float (NaN and
-         Infinity are nil, CRuby's FloatDomainError swallowed) converts
-         through the runtime's Kernel#Integer path, nil for every failure */
-      if (ty_is_object(at0) || at0 == TY_POLY || (at0 == TY_FLOAT && ac == 1)) {
+      /* a user object, a boxed value that may hold one, a Float (NaN and
+         Infinity are nil, CRuby's FloatDomainError swallowed) or a Rational
+         converts through the runtime's Kernel#Integer path, nil for every
+         failure */
+      if (ty_is_object(at0) || at0 == TY_POLY || ((at0 == TY_FLOAT || at0 == TY_RATIONAL) && ac == 1)) {
         /* the runtime answers an sp_oint for an Integer-typed call */
         int ko = repr_of(c, id).as_ty == TY_INT;
         if (ko) oint_open(c, id, TY_INT, b);
@@ -337,7 +338,7 @@ int emit_call_kernel_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, cons
       if (at0 == TY_STRING) { buf_puts(b, "sp_str_to_f_lenient("); emit_expr(c, av[0], b); buf_puts(b, ")"); }
       else if (at0 == TY_INT) { buf_puts(b, "sp_ofloat_of((sp_float)("); emit_expr(c, av[0], b); buf_puts(b, "))"); }
       else if (at0 == TY_FLOAT) { buf_puts(b, "sp_ofloat_of("); emit_expr(c, av[0], b); buf_puts(b, ")"); }
-      else if (ty_is_object(at0) || at0 == TY_POLY) {
+      else if (ty_is_object(at0) || at0 == TY_POLY || at0 == TY_RATIONAL) {
         buf_puts(b, "sp_poly_Float_ex("); emit_boxed(c, av[0], b); buf_puts(b, ", 0)");
       }
       else { buf_puts(b, "((void)("); emit_expr(c, av[0], b); buf_puts(b, "), sp_ofloat_nil())"); }
@@ -694,7 +695,7 @@ int emit_call_kernel_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, cons
             nt_type(nt, hi) && sp_streq(nt_type(nt, hi), "IntegerNode")) {
           long long lov = nt_int(nt, lo, "value", 0);
           long long hiv = nt_int(nt, hi, "value", 0);
-          int excl = (nt_int(nt, av[0], "flags", 0) & 4) ? 1 : 0;
+          int excl = nt_range_excl(nt, av[0]);
           if ((excl ? hiv - 1 : hiv) < lov) { buf_puts(b, "sp_box_nil()"); return 1; }
         }
         int tr = ++g_tmp;
@@ -890,7 +891,7 @@ int emit_call_kernel_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, cons
      value is boxed once, printed through the poly inspect (which consults
      the user-object hook), and unboxed back to the static type. */
   if (recv < 0 && !bare_call_class_owned(c, id) && (is_inspect_print(name)) && nt_ref(nt, id, "block") < 0 &&
-      call_has_splat_arg(nt, argv, argc)) return emit_p_splat_value(c, argc, argv, b);
+      nt_argv_has_splat(nt, argv, argc)) return emit_p_splat_value(c, argc, argv, b);
   /* p(a, b, ...) as a value: prints each argument's inspect, returns the
      argument array. */
   if (recv < 0 && !bare_call_class_owned(c, id) && (is_inspect_print(name)) && argc >= 2 && nt_ref(nt, id, "block") < 0) {
@@ -1004,7 +1005,7 @@ int emit_call_kernel_flow_arms(Compiler *c, int id, Buf *b, const NodeTable *nt,
       int rid = argv[0];
       int left = nt_ref(c->nt, rid, "left");
       int right = nt_ref(c->nt, rid, "right");
-      int excl = (int)(nt_int(c->nt, rid, "flags", 0) & 4) ? 1 : 0;
+      int excl = nt_range_excl(c->nt, rid);
       TyKind lty = left >= 0 ? repr_of(c, left).as_ty : TY_UNKNOWN;
       TyKind rty = right >= 0 ? repr_of(c, right).as_ty : TY_UNKNOWN;
       /* A boxed endpoint (a value out of a poly slot; under
@@ -1431,7 +1432,7 @@ int emit_call_kernel_flow_arms(Compiler *c, int id, Buf *b, const NodeTable *nt,
         /* a block passed as a proc (`&pr`, `&proc { }`) is that proc; a
            literal one is built here. Built as a literal, `&pr` gave a proc
            with no body and every conflict read nil. */
-        int bt = nt_kind(nt, nt_ref(nt, id, "block")) == NK_BlockArgumentNode ? poly_call_blk_proc(c, id, -1) : -1;
+        int bt = nt_call_has_block_arg(nt, id) ? poly_call_blk_proc(c, id, -1) : -1;
         /* a hash of any other variant (a shared String value, nil, an
            Integer, `{}`), or something a hash may be, goes boxed, as the
            blockless arm below takes it; rooted, as building the proc after

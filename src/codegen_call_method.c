@@ -844,7 +844,7 @@ int emit_call_callable_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, co
         bop_min = 1; bop_max = 2;
       }
     }
-    int bop_flat = tm && bam_binop_wrapper(tm) && call_has_splat_arg(nt, argv, argc);
+    int bop_flat = tm && bam_binop_wrapper(tm) && nt_argv_has_splat(nt, argv, argc);
     if (tm && bam_binop_wrapper(tm) && argc > bop_ops && !bop_flat) {
       char exp[16];
       arity_expected(exp, sizeof exp, bop_min, bop_max);
@@ -1314,27 +1314,26 @@ int emit_call_callable_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, co
        receiver goes into a temp the call below reads (through the argument
        override), so it is evaluated once. Without this the nil receiver
        reached sp_proc_recv, which raises -- as `pr.call` should (#4844). */
-    { const char *cop = nt_str(nt, id, "call_operator");
-      if (cop && sp_streq(cop, "&.") && g_sn_proc_node != id && g_n_argov < MAX_ARG_OVERRIDE) {
-        int tq = ++g_tmp;
-        Buf rq; memset(&rq, 0, sizeof rq); emit_expr(c, recv, &rq);
-        emit_indent(g_pre, g_indent);
-        buf_printf(g_pre, "sp_Proc *_t%d = %s; SP_GC_ROOT(_t%d);\n", tq, rq.p ? rq.p : "NULL", tq);
-        free(rq.p);
-        int slot = view_bind(recv, "_t%d", tq);
-        int sv = g_sn_proc_node; g_sn_proc_node = id;
-        Buf cb; memset(&cb, 0, sizeof cb);
-        /* an Integer / Float answer is an sp_oint: nil for the skipped call,
-           the call's own oint otherwise (`&.` makes this node an oint) */
-        if (oint_kind(rty)) emit_oint_expr(c, id, rty, &cb); else emit_expr(c, id, &cb);
-        g_sn_proc_node = sv;
-        view_unbind(g_n_argov - 1);
-        const char *nilv = rty == TY_POLY || rty == TY_UNKNOWN ? "sp_box_nil()"
-                         : oint_kind(rty) ? oint_nil(rty) : default_value_from_compiler(c, rty);
-        buf_printf(b, "(_t%d ? %s : %s)", tq, cb.p ? cb.p : nilv, nilv);
-        free(cb.p);
-        return 1;
-      } }
+    if (nt_safe_nav(nt, id) && g_sn_proc_node != id && g_n_argov < MAX_ARG_OVERRIDE) {
+      int tq = ++g_tmp;
+      Buf rq; memset(&rq, 0, sizeof rq); emit_expr(c, recv, &rq);
+      emit_indent(g_pre, g_indent);
+      buf_printf(g_pre, "sp_Proc *_t%d = %s; SP_GC_ROOT(_t%d);\n", tq, rq.p ? rq.p : "NULL", tq);
+      free(rq.p);
+      int slot = view_bind(recv, "_t%d", tq);
+      int sv = g_sn_proc_node; g_sn_proc_node = id;
+      Buf cb; memset(&cb, 0, sizeof cb);
+      /* an Integer / Float answer is an sp_oint: nil for the skipped call,
+         the call's own oint otherwise (`&.` makes this node an oint) */
+      if (oint_kind(rty)) emit_oint_expr(c, id, rty, &cb); else emit_expr(c, id, &cb);
+      g_sn_proc_node = sv;
+      view_unbind(g_n_argov - 1);
+      const char *nilv = rty == TY_POLY || rty == TY_UNKNOWN ? "sp_box_nil()"
+                       : oint_kind(rty) ? oint_nil(rty) : default_value_from_compiler(c, rty);
+      buf_printf(b, "(_t%d ? %s : %s)", tq, cb.p ? cb.p : nilv, nilv);
+      free(cb.p);
+      return 1;
+    }
     /* a nil receiver raises NoMethodError, except for `===`, which nil
        answers itself (false) */
     int proc_nil_raises = !sp_streq(name, "===");
@@ -1916,6 +1915,29 @@ int emit_call_method_obj_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, 
 }
 
 /* a Method or a Proc read out of a container widened to poly: name / owner / receiver, arity, and call / () / yield answered from the boxed value */
+/* `slot.call(args) { ... }` (or `&b`) on a boxed callable: a bound Method
+   enters its thunk with the block, and a Proc takes it on the block channel,
+   both through sp_poly_callable_call_blk. The arguments were hoisted into
+   the temps aptmp and published (pubs). The direct casts a Method takes
+   without a block cannot hand one over. */
+static void emit_poly_callable_blk_call(Compiler *c, int t, int argc, const int *argv, const int *aptmp,
+                                        const char *pubs, int kwpos, int tblk, Buf *b) {
+  if (pubs) { buf_puts(b, "("); buf_puts(b, pubs); }
+  buf_printf(b, "sp_poly_callable_call_blk(_t%d, %d, (sp_int[%d]){", t, argc, argc > 16 ? argc : 16);
+  for (int k = 0; k < argc; k++) {
+    TyKind at = repr_of(c, argv[k]).as_ty;
+    if (k) buf_puts(b, ", ");
+    if (!aptmp) emit_expr(c, argv[k], b);
+    else if (at == TY_POLY) buf_printf(b, "sp_poly_slot_arg(_t%d)", aptmp[k]);
+    else if (proc_slot_is_ptr(at) || at == TY_PROC) buf_printf(b, "(sp_int)(uintptr_t)_t%d", aptmp[k]);
+    else if (at == TY_FLOAT || proc_slot_via_poly(c, at)) buf_puts(b, "0");
+    else buf_printf(b, "_t%d", aptmp[k]);
+  }
+  if (argc == 0) buf_puts(b, "0");
+  buf_printf(b, "}, %d, _t%d)", kwpos, tblk);
+  if (pubs) buf_puts(b, ")");
+}
+
 int emit_call_poly_callable_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, const char *name, int recv, int argc, const int *argv) {
   /* A Method read out of a container widened to poly: answer from the
      sp_BoundMethod itself, which carries everything the compile-time arms
@@ -2158,6 +2180,14 @@ int emit_call_poly_callable_arms(Compiler *c, int id, Buf *b, const NodeTable *n
          is created with a NULL self. Branch at run time so a top-level Method
          read out of a container is not invoked with a spurious leading self
          arg -- which would shift every real argument by one (#3231). */
+      int tblk = nt_ref(nt, id, "block") >= 0 ? poly_call_blk_proc(c, id, -1) : -1;
+      if (tblk >= 0) {
+        emit_poly_callable_blk_call(c, t, argc, argv, aptmp, pubs.p, argc == 0 ? 0 :
+                                    nt_kind(nt, argv[argc - 1]) == NK_KeywordHashNode ? 2 : 1, tblk, b);
+        buf_puts(b, yield_else);
+        free(pubs.p); free(aptmp);
+        return 1;
+      }
       if (pubs.p) { buf_puts(b, "("); buf_puts(b, pubs.p); }
       /* A Method whose target cannot read the argument class, or whose
          stamped per-position class differs, cannot be invoked through the
@@ -2245,7 +2275,7 @@ int emit_call_poly_callable_arms(Compiler *c, int id, Buf *b, const NodeTable *n
         EMIT_POLY_CALL_SLOT(k);
       }
       if (argc == 0) buf_puts(b, "0");  /* C99: no empty initializer list */
-      buf_printf(b, "}, %d))", argc == 0 ? 0 : nt_kind(nt, argv[argc - 1]) == NK_KeywordHashNode ? 2 : 1);
+      buf_printf(b, "}, %d))", argc == 0 ? 0 : nt_argv_kwh(nt, argv, argc) >= 0 ? 2 : 1);
       if (pubs.p) buf_puts(b, ")");
       buf_puts(b, yield_else);
       free(pubs.p);
@@ -2280,9 +2310,8 @@ int emit_call_proc_literal_arms(Compiler *c, int id, Buf *b, const NodeTable *nt
          Ruby returns that proc as-is (preserving its lambda? flag), so emit the
          forwarded expression directly rather than wrapping it in a fresh
          non-lambda proc. */
-      int _blk = nt_ref(nt, id, "block");
-      const char *_bty = nt_type(nt, _blk);
-      if (_bty && sp_streq(_bty, "BlockArgumentNode")) {
+      int _blk = nt_call_block_arg(nt, id);
+      if (_blk >= 0) {
         int _fwd = nt_ref(nt, _blk, "expression");
         /* forwarding the enclosing (inlined) method's block param
            (`Proc.new(&b)` inside `def make(&b)`): the real block is the

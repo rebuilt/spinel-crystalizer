@@ -154,6 +154,9 @@ void analyze_program(Compiler *c);
    (0 or 1) defs of that name: read ahead of the desugars, by absence. */
 int an_prog_never_gives(const char *nm, int defs);
 int an_prog_names_method(const char *nm);
+/* a push onto a typed Array a builtin call just built, given an element of
+   another kind: it answers the general Array (analyze_infer.c) */
+int an_push_widens_fresh(Compiler *c, int id);
 /* True if a regex source contains a capturing group: an unescaped '(' that
    isn't the start of a non-capturing/extension group '(?...'. scan returns
    nested arrays for capturing patterns, which the str_array path can't model. */
@@ -216,6 +219,10 @@ void dyn_blk_params(Compiler *c, int mi, int k, DynParams *out);
 int dyn_open_site(Compiler *c, int n, int *shift);
 void dyn_open_reach(Compiler *c, int n, int k, DynReach *r);
 int dyn_method_appends(Compiler *c, int mi, int j);
+/* The code under node may append to local vn in place, or hand it to a
+   parameter that is lent (a byref slot or the handle): 1 also for a
+   subtree too deep to be walked to the bottom */
+int an_subtree_may_lend_local(Compiler *c, int node, const char *vn);
 int an_local_array_changed_x(Compiler *c, const char *xn, Scope *xs);
 int an_local_array_stores_unshared(Compiler *c, const char *xn, Scope *xs);
 /* 1 appends, 0 does not, -1 cannot tell (refused as appending) */
@@ -255,6 +262,7 @@ TyKind infer_type(Compiler *c, int id);
    one of these names, which the one-shot rewrites that actually type
    them never reach (K-026 cause A). */
 int enum_builtin_responds(Compiler *c, const char *name, TyKind rt);
+int enum_unrename(NodeTable *nt, int id);
 /* empty infer_type's memo of earlier queries' answers: the start or end of
    a pass whose writes are not all counted (#8852) */
 void infer_memo_boundary(void);
@@ -446,6 +454,9 @@ int an_object_methods_listable(Compiler *c, int cid, const char *name);
 int an_module_methods_listable(Compiler *c, int m, const char *name);
 int an_module_defines(Compiler *c, int m, const char *nm, int *vis);
 int an_object_methods_all_arg(Compiler *c, int cid, int argc, const int *argv);
+/* obj.methods / public_methods on a builtin value: the core class it lists as */
+const char *an_value_methods_class(Compiler *c, int recv, TyKind rt, const char *name, int argc,
+                                   const int *argv);
 int an_class_singleton_methods_listable(Compiler *c, int cid);
 int ewo_memo_passed_to_callable_at(Compiler *c, int callid, int pidx);
 

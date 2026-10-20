@@ -310,6 +310,18 @@ int is_len_alias(const char *n) {
   return sp_streq(n, "length") || sp_streq(n, "size");
 }
 
+/* The named spelling of Array#-: its functions raise under - (#9347). */
+int is_difference_spelling(const char *n) {
+  return sp_streq(n, "difference");
+}
+
+/* The spellings of an Array's or Hash's length whose function names length
+   (sp_*Array_length_m): a nil receiver raises under the name as written, which
+   is length's own only for length itself (#9347). */
+int is_length_spelling(const char *n) {
+  return sp_streq(n, "size") || sp_streq(n, "count") || sp_streq(n, "empty?");
+}
+
 int is_add_sub_mul(const char *n) {
   return sp_streq(n, "+") || sp_streq(n, "-") || sp_streq(n, "*");
 }
@@ -405,6 +417,10 @@ int is_mul_or_pow(const char *n) {
 
 int is_proc_constructor(const char *n) {
   return sp_streq(n, "proc") || sp_streq(n, "lambda");
+}
+
+int is_lambda_constructor(const char *n) {
+  return sp_streq(n, "lambda");
 }
 
 int is_lazy_force(const char *n) {
@@ -667,7 +683,9 @@ int is_ivar_presence_read(const char *n) {
    (desugar_builtin_ivars), and one whose values are all frozen: an ivar
    of theirs reads nil and a write raises FrozenError */
 int is_bivar_keyed_class(const char *n) {
-  return sp_streq(n, "Array") || sp_streq(n, "Hash") || sp_streq(n, "Random");
+  /* (a String's table is keyed by its shared handle: the share walk gives
+     a String an instance variable is kept on that identity) */
+  return sp_streq(n, "Array") || sp_streq(n, "Hash") || sp_streq(n, "Random") || sp_streq(n, "String");
 }
 int is_string_class_name(const char *n) {
   return sp_streq(n, "String");
@@ -681,6 +699,12 @@ int is_frozen_value_class(const char *n) {
 /* desugar_builtin_ivars' access to an ivar of a builtin class's self */
 int is_bivar_access(const char *n) {
   return sp_streq(n, "__bivar_get") || sp_streq(n, "__bivar_set") || sp_streq(n, "__bivar_defined");
+}
+/* the reflection that reads or writes an object's instance variables by name */
+int is_ivar_reflection_name(const char *n) {
+  return sp_streq(n, "instance_variable_get") || sp_streq(n, "instance_variable_set") ||
+         sp_streq(n, "instance_variable_defined?") || sp_streq(n, "instance_variables") ||
+         sp_streq(n, "remove_instance_variable");
 }
 
 int is_attr_reader_family(const char *n) {
@@ -1227,7 +1251,7 @@ int builtin_module_owns(const char *cls, const char *m) {
 int is_gated_exception_accessor(const char *n) {
   static const char *const names[] = {
     "key", "receiver", "args", "private_call?", "reason", "exit_value", "tag",
-    "value", "status", "success?", "signo", "signm", "name", "errno", "result", NULL };
+    "value", "status", "success?", "signo", "signm", "name", "errno", "error_code", "result", NULL };
   if (!n) return 0;
   for (int i = 0; names[i]; i++) if (sp_streq(n, names[i])) return 1;
   return 0;
@@ -1364,6 +1388,11 @@ int is_engine_string_const(const char *n) {
   return n && (sp_streq(n, "RUBY_DESCRIPTION") || sp_streq(n, "RUBY_VERSION") || sp_streq(n, "RUBY_PLATFORM") ||
                sp_streq(n, "RUBY_ENGINE") || sp_streq(n, "RUBY_ENGINE_VERSION") ||
                sp_streq(n, "RUBY_RELEASE_DATE") || sp_streq(n, "RUBY_REVISION") || sp_streq(n, "RUBY_COPYRIGHT"));
+}
+/* File's String constants, which codegen emits as static literals (the
+   File arm of the constant path emitter): frozen, one String each */
+int is_file_string_const(const char *n) {
+  return n && (sp_streq(n, "SEPARATOR") || sp_streq(n, "PATH_SEPARATOR") || sp_streq(n, "NULL"));
 }
 /* ARGV, whose Strings CRuby freezes */
 int is_argv_const(const char *n) { return n && sp_streq(n, "ARGV"); }

@@ -268,13 +268,12 @@ static void interp_plan(Compiler *c, int id, InterpPlan *pl) {
   int *flat = NULL, fcap = 0, *own = NULL;
   interp_flatten_own(nt, id, &flat, &own, &n, &fcap);
   const int *parts = flat;
-  /* (under --share-strings each adjacent literal is built on its own: a part
-     is held only until the end of its segment, sn[k] parts in; without it,
-     to the end of the string, as before) */
+  /* (each adjacent literal is built on its own: a part is held only until
+     the end of its segment, sn[k] parts in) */
   int *sn = malloc(sizeof(int) * (size_t)(n > 0 ? n : 1));
   if (!sn) { fprintf(stderr, "spinel: out of memory\n"); exit(1); }
   for (int k = n - 1; k >= 0; k--)
-    sn[k] = !c->share_strings ? n : k + 1 < n && own[k + 1] == own[k] ? sn[k + 1] : k + 1;
+    sn[k] = k + 1 < n && own[k + 1] == own[k] ? sn[k + 1] : k + 1;
   WPart *wp = malloc(sizeof(WPart) * (size_t)(n > 0 ? n : 1));
   if (!wp) { fprintf(stderr, "spinel: out of memory\n"); exit(1); }
   int nwp = 0, ndyn_or_scalar = 0;
@@ -599,6 +598,14 @@ static void interp_plan(Compiler *c, int id, InterpPlan *pl) {
           EMIT_IV(); buf_printf(&conv, ", %d))", cid2);
         }
       }
+      else if (t == TY_UNKNOWN && nt_kind(nt, expr) == NK_CallNode && call_names_only_void_methods(c, expr)) {
+        /* a call on a method that answers nothing, a C void function (one
+           whose value is a call on a constant defined nowhere, which raises
+           NameError when it runs): evaluated for its effect, and read as
+           nil is, the empty string */
+        buf_puts(&conv, "((void)(");
+        EMIT_IV(); buf_puts(&conv, "), sp_str_empty)");
+      }
       else if (t == TY_UNKNOWN) {
         /* An untyped value (e.g. a method resolved only through an included
            module) is already emitted as a boxed sp_RbVal, so stringify it the
@@ -717,7 +724,7 @@ static void interp_refuse_assign_order(Compiler *c, int id) {
   }
   free(flat);
   if (hit)
-    unsupported_feature(c, id, "under --share-strings, an interpolation that changes an attribute assignment's String "
+    unsupported_feature(c, id, "an interpolation that changes an attribute assignment's String "
                         "in one part and a String in another reads each part as it runs, where CRuby reads them all "
                         "after the last (a String is not yet shared by reference through an interpolation). Make the "
                         "changes statements of their own.");
@@ -1038,6 +1045,17 @@ static void emit_ternary_arm_o(Compiler *c, int nd, TyKind res, int res_o, Buf *
   const char *bty = nt_type(nt, nd);
   if (res_o && oint_kind(res)) { emit_oint_expr(c, nd, res, b); return; }
   if (res == TY_POLY && repr_of(c, nd).kind != RK_BOXED) { emit_boxed(c, nd, b); return; }
+  /* A String result beside an arm that picks up a handle (`v.is_a?(String)
+     ? v.dup : String.new`, whose narrowed dup is a String): the handle's
+     bytes. Put in as it stands, an sp_String * shared one C conditional
+     with a const char *, and the slot read the handle as bytes. */
+  if (res == TY_STRING && repr_of(c, nd).as_ty == TY_STRBUF && nt_kind(nt, unwrap_parens(c, nd)) == NK_CallNode &&
+      strbuf_call_picks_up(c, unwrap_parens(c, nd))) {
+    buf_puts(b, "sp_strbuf_read(");
+    emit_expr(c, nd, b);
+    buf_puts(b, ")");
+    return;
+  }
   /* An arm with no C VALUE cannot sit in a C conditional beside a typed
      sibling: a method whose body is `nil` compiles to a void function, and
      `a && a.analyze` put that call straight into one arm of `? :` whose other
@@ -3652,10 +3670,8 @@ static int defined_super_reaches(Compiler *c, int sup) {
                         (ri->def_node < 0 || nt_ref(c->nt, ri->def_node, "superclass") < 0));
     return plain ? 0 : -1;
   }
-  size_t ln = strlen(u);
   char base[256];
-  int setter = ln > 1 && ln - 1 < sizeof base && u[ln - 1] == '=';
-  if (setter) { memcpy(base, u, ln - 1); base[ln - 1] = '\0'; }
+  int setter = setter_base_name(u, base, sizeof base);
   /* an ancestor that undefs the name ahead of any definition: the super
      reaches nothing (`undef :test` in the superclass) */
   if (p >= 0 && comp_is_undeffed_in_chain(c, p, u)) return 0;
@@ -4005,7 +4021,8 @@ static int emit_array_hash_literal_expr(Compiler *c, int id, Buf *b, const NodeT
             int rn = nt_type(nt, inner) && sp_streq(nt_type(nt, inner), "RangeNode") ? inner : -1;
             int rlo = rn >= 0 ? nt_ref(nt, rn, "left") : -1;
             int rhi = rn >= 0 ? nt_ref(nt, rn, "right") : -1;
-            int rexcl = rn >= 0 ? (int)(nt_int(nt, rn, "flags", 0) & 4) : 0;
+            /* the runtime tests the argument for truth; it has always been given Prism's bit */
+            int rexcl = nt_range_excl(nt, rn) ? NT_RANGE_EXCLUDE_END : 0;
             if (rlo >= 0 && comp_ntype(c, rlo) == TY_STRING) {
               Buf lo_b; memset(&lo_b, 0, sizeof lo_b); emit_expr(c, rlo, &lo_b);
               Buf hi_b; memset(&hi_b, 0, sizeof hi_b); emit_expr(c, rhi, &hi_b);
@@ -4100,7 +4117,8 @@ else {
         if (ir.range == TY_INT || ir.range == TY_STRING) {
           int rn2 = nt_type(nt, inner) && sp_streq(nt_type(nt, inner), "RangeNode") ? inner : -1;
           int rlo2 = rn2 >= 0 ? nt_ref(nt, rn2, "left") : -1;
-          int rexcl2 = rn2 >= 0 ? (int)(nt_int(nt, rn2, "flags", 0) & 4) : 0;
+          /* the argument is Prism's bit, as above */
+          int rexcl2 = nt_range_excl(nt, rn2) ? NT_RANGE_EXCLUDE_END : 0;
           if (rlo2 >= 0 && comp_ntype(c, rlo2) == TY_STRING) {
             int rhi2 = nt_ref(nt, rn2, "right");
             Buf lo2; memset(&lo2, 0, sizeof lo2); emit_expr(c, rlo2, &lo2);
@@ -4803,7 +4821,8 @@ static int emit_and_or_begin_expr(Compiler *c, int id, Buf *b, const NodeTable *
     /* An empty container's type reads UNKNOWN for want of an element type; it
        still produces a value, so it must be assigned rather than emitted for
        effect and discarded (#3495). */
-    int e_diverges = (er.untyped || et == TY_VOID) && !node_is_empty_container(nt, e);
+    int e_diverges = (er.untyped || et == TY_VOID || (et == TY_NIL && rt != TY_POLY && nt_kind(nt, an_unparen(nt, e)) == NK_YieldNode)) &&
+                     !node_is_empty_container(nt, e);
     /* --share-strings: under a handle demand (strbuf_route_begin) the
        result slot is the handle, and each value is taken as one */
     int hdem = rt == TY_STRBUF && repr_share_rule(c) && repr_of(c, id).demand;
@@ -5028,7 +5047,7 @@ static int emit_range_expr(Compiler *c, int id, Buf *b, const NodeTable *nt, con
   if (!(sp_streq(ty, "RangeNode"))) return 0;
   int left = nt_ref(nt, id, "left");
   int right = nt_ref(nt, id, "right");
-  int excl = (int)(nt_int(nt, id, "flags", 0) & 4) ? 1 : 0;
+  int excl = nt_range_excl(nt, id);
   /* (:a..:e): a poly array of boxed symbols, walked by name succession
      (interning through the generated TU's own table) */
   if (left >= 0 && right >= 0 &&
@@ -5870,7 +5889,7 @@ static void emit_expr_node(Compiler *c, int id, Buf *b) {
                              _ynt != TY_UNKNOWN
                                ? _ynt : g_yield_slot_ty,
                              b, 0, 1); }
-    else if (nt_str(nt, id, "call_operator") && sp_streq(nt_str(nt, id, "call_operator"), "&.")) {
+    else if (nt_safe_nav(nt, id)) {
       /* `blk&.call`: the nil parameter answers nil instead of raising (an
          Integer / Float answer is the node's oint, as `&.` always is) */
       TyKind at = repr_of(c, id).as_ty;

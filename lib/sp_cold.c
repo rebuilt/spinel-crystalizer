@@ -2156,7 +2156,16 @@ sp_StrArray *sp_bt_format(void **buf, int n) {
   sp_StrArray *a = sp_StrArray_new();
   SP_GC_ROOT(a);
   if (!sp_bt_enabled || n <= 0) return a;
-  char **syms = backtrace_symbols(buf, n);
+  /* Each frame is named at its return address less one, the call itself, as
+     sp_bt_lines asks its line: a method whose last statement raises calls a
+     function that does not return, and gcc ends the method on that call, so
+     its return address is the first byte past the method and named no
+     method (the raising method's frame was dropped). */
+  void **at = (void **)malloc(sizeof *at * (size_t)n);
+  if (!at) return a;
+  for (int i = 0; i < n; i++) at[i] = i > 0 ? (void *)((char *)buf[i] - 1) : buf[i];
+  char **syms = backtrace_symbols(at, n);
+  free(at);
   if (!syms) return a;
   const char *src = (sp_bt_srcfile && sp_bt_srcfile[0]) ? sp_bt_srcfile : "(spinel)";
   int *lines = (int *)calloc((size_t)n, sizeof *lines);
@@ -5294,11 +5303,14 @@ static double sp_io_now(void) {
 #endif
 sp_File *sp_io_wait_events(sp_File *f, double timeout, sp_int kind) {SP_GC_ROOT(f);
   SP_IO_OPEN(f);
-  int fd = fileno(f->fp);
+  int fd = sp_io_readiness_fd(f, NULL);
 #ifdef SP_THREADS
   if (sp_io_park_events(kind) && timeout != 0.0) {
-    extern int sp_sched_wait_io_timeout(int fd, short events, double timeout_s);
-    return sp_sched_wait_io_timeout(fd, sp_io_park_events(kind), timeout) ? f : NULL;
+    extern int sp_sched_wait_io_timeout_unless(int, short, double, const unsigned char *);
+    int ready = sp_sched_wait_io_timeout_unless(fd, sp_io_park_events(kind), timeout, &f->closed);
+    if (SP_ATOMIC_LOAD(&f->closed, __ATOMIC_RELAXED))
+      sp_raise_cls("IOError", "stream closed in another thread");
+    return ready ? f : NULL;
   }
 #endif
   /* Readiness on ONE descriptor is a poll, not a select. select(2) cannot name
@@ -6254,7 +6266,7 @@ const char *sp_str_encode_into(const char *s, const char *t) {
   if (n != sp_str_byte_len(t) || memcmp(s, t, n))
     sp_raise_cls("NotImplementedError",
                  "String#encode! that replaces characters is not supported on this String "
-                 "(--share-strings supports it on a variable); write `s = s.encode(...)`");
+                 "(one held in a variable supports it); write `s = s.encode(...)`");
   if (sp_str_is_binary(t)) sp_str_as_binary(s); else sp_str_as_text(s);
   return s;
 }

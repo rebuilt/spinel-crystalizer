@@ -25,8 +25,7 @@ int emit_op_rational_round(Compiler *c, const BopCtx *x, Buf *b) {
      alongside the keyword had no arm at all (#3047). One reader, shared
      with the Float, Integer and boxed arms, settles what the call said;
      the mode reaches the runtime as the value it was written as. */
-  if ((argc == 1 || argc == 2) && nt_type(nt, argv[argc - 1]) &&
-      sp_streq(nt_type(nt, argv[argc - 1]), "KeywordHashNode") &&
+  if ((argc == 1 || argc == 2) && nt_argv_kwh(nt, argv, argc) >= 0 &&
       is_round_family(name)) {
     RoundKw kw; round_kw_read(c, argv[argc - 1], &kw);
     /* the class the call answers, chosen exactly as infer_type's Rational
@@ -549,7 +548,7 @@ int emit_call_range_literal_arms(Compiler *c, Buf *b, const NodeTable *nt, const
     int rnode = unwrap_parens(c, recv);
     int lo = nt_ref(nt, rnode, "left"), hi = nt_ref(nt, rnode, "right");
     if (lo >= 0 && hi >= 0 && repr_of(c, lo).as_ty == TY_STRING && repr_of(c, hi).as_ty == TY_STRING) {
-      int excl = (int)(nt_int(nt, rnode, "flags", 0) & 4) ? 1 : 0;
+      int excl = nt_range_excl(nt, rnode);
       if (is_range_membership(name) && argc == 1) {
         if (a0 != TY_STRING) {
           /* a non-string can't be in a string range: false (eval arg) */
@@ -709,7 +708,14 @@ int emit_op_float_rationalize(Compiler *c, const BopCtx *x, Buf *b) {
   int argc;
   const int *argv = call_args(c->nt, x->id, &argc);
   int arg = argv[0];
-  const char *r = x->rtext;
+  /* the receiver as a float: a Float, or a Rational's value (the Rational
+     row of the same name ends here too) */
+  Buf rf; memset(&rf, 0, sizeof rf);
+  if (x->rt == TY_RATIONAL) buf_puts(&rf, "sp_rational_to_f(");
+  if (x->rtext) buf_puts(&rf, x->rtext);
+  else emit_expr(c, x->recv, &rf);
+  if (x->rt == TY_RATIONAL) buf_puts(&rf, ")");
+  const char *r = rf.p ? rf.p : "";
   /* The epsilon must reach sp_float_rationalize as a float. emit_float_expr
      casts a Rational arg with (sp_float)(<struct>), which the C compiler
      rejects; convert it through sp_rational_to_f instead (#3224). */
@@ -734,6 +740,7 @@ int emit_op_float_rationalize(Compiler *c, const BopCtx *x, Buf *b) {
     else emit_float_expr(c, arg, b);
     buf_puts(b, ")");
   }
+  free(rf.p);
   return 1;
 }
 

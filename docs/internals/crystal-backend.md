@@ -2163,6 +2163,47 @@ and blocks (`each`/`map`/`select`/`sum`/`times`, `next`, nested blocks).
 ## Results
 
 Measured 2026-10-19 on Crystal 1.21.1 / LLVM 20.1.8, CRuby as the oracle, after
+the fourth upstream sync (merging `upstream/master` at `78f436e06`, 839 commits;
+`Makefile` was the only conflict, and upstream's analyzer churn cost the emitter
+no compile errors):
+
+```
+programs: 7939   PASS 715   DIFF 104   BUILDFAIL 521   REFUSED 6599
+gate: PASS (686 PASS baselined, 0 regressions; the gate ran against the pre-merge baseline)
+difference-test: PASS (agree=82 refuse=20 diverge=5)
+```
+
+The corpus grew by 465 programs upstream reorganized into `test/` (29 PASS,
+3 DIFF, 49 BUILDFAIL, 384 REFUSED among them). Across the 7,474 programs that
+existed before, the merge was behaviorally transparent except for two shapes
+where upstream deliberately changed the analysis and the emitter followed:
+
+- Safe navigation is now the node FLAG `nt_safe_nav`, and the call-operator
+  string it used to carry is gone; an emitter still reading `call_operator`
+  sees `.` and silently turns every `&.` into a plain call — the ledger's
+  `safe_nav_nilable_ivar` pin caught the wrong value as a build error, and both
+  read sites moved to the predicate.
+- A block on `str.each_char/each_line.with_index { }` whose source is no
+  variable to read again is now spliced into the synthesized call
+  `__enumw_str_chars_with_index(str, off)`, which the C backend answers with a
+  loop. The emitter rebuilds the walk over a `tap` — the one spelling that
+  answers the String the Ruby call answers while evaluating the source once —
+  as the ARRAY of Strings, `chars.map(&.to_s)` / `lines(chomp: false)`, because
+  Crystal's own `chars` yields `Char` and Ruby's `each_line` keeps the newline.
+  A block that BREAKS stays refused: that splice answers the break's value
+  through the call's own break wrapper, which `tap` cannot answer. The ledger
+  pins the shape agreeing (`str_walk_splice_with_index`) and its break form
+  refusing. `test_enum_chain_with_index_object` returned from refusal to PASS,
+  and `test_issue_2879` un-refused to its own pre-merge status, BUILDFAIL — the
+  splice had masked its `SpValue` + `Int64` gap. The remaining old-program
+  shifts were `reader_shadows_inherited_def` and `strbuf_object_return_element`
+  moving BUILDFAIL → REFUSED and `test_block_param_rebound_string_mutation`
+  REFUSED → BUILDFAIL, all upstream-driven. The blast radius was proven by
+  whole-corpus emission diffs, twice: the splice fix changed the emitted
+  Crystal of exactly the two splice-touching programs, and all 1,338 other
+  emitted programs were byte-identical to the pre-fix run.
+
+Measured 2026-10-19 on Crystal 1.21.1 / LLVM 20.1.8, CRuby as the oracle, after
 the blockless-window round (a block on `coll.each_cons(n)` / `coll.each_slice(n)`
 is fed the ONE window Array Ruby feeds it, and Ruby's eager Enumerator is restored
 at the source when the source is already in memory and at the consumer when it is

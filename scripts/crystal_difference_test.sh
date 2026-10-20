@@ -1099,6 +1099,26 @@ expect_diverge "window_short_last_slice" \
   "no nil for a slice element that is not there; Crystal raises IndexError" \
   'p [1, 2, 3, 4, 5].each_slice(2).map { |a, b| a }'
 
+# Upstream's counting-iterator desugar splices a block-on-with_index over a
+# string-iterator call (`"ab".each_char.with_index { }`, the source no variable
+# to read again) into the synthesized call `__enumw_str_chars_with_index(str,
+# off)`. The emitter rebuilds the walk over `tap` -- the only spelling that
+# answers the String the Ruby call answers while evaluating the source once --
+# as the ARRAY of Strings (`chars.map(&.to_s)`, Crystal's own chars yields
+# Char), with `lines(chomp: false)` because Ruby's each_line keeps the newline.
+# Pinned for the pair block, the offset and the unchomped lines.
+expect_agree "str_walk_splice_with_index" '"abc".each_char.with_index { |c, i| print "#{i}#{c}" }
+puts
+p("xy".each_char.with_index(10) { |c, i| })
+"1\n2\n".each_line.with_index { |l, i| print "#{i}:#{l}|" }
+puts'
+
+# The same splice for a block that BREAKS answers the break's value through the
+# call's own break wrapper -- which `tap` cannot answer -- so it stays a named
+# refusal rather than shipping a build error or, worse, a silent wrong value.
+expect_refuse 'a compiler-synthesized helper call (`__enumw_str_chars_with_index`)' \
+  'p "ab".each_char.with_index { |c, i| break c }'
+
 if [ "$ok" = 1 ]; then
   echo "crystal-difference-test: PASS (agree=$n_agree refuse=$n_refuse diverge=$n_diverge)"
 else

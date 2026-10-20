@@ -29,8 +29,8 @@ static const char *fold_seed_op_sym(Compiler *c, int id, int argc, const int *ar
   const NodeTable *nt = c->nt;
   if (argc >= 2 && argv) return sym_static_value(c, argv[argc - 1]);
   if (argc != 1) return NULL;
-  { int blk = nt_ref(nt, id, "block");
-    if (blk < 0 || !nt_type(nt, blk) || !sp_streq(nt_type(nt, blk), "BlockArgumentNode")) return NULL;
+  { int blk = nt_call_block_arg(nt, id);
+    if (blk < 0) return NULL;
     { int ex = nt_ref(nt, blk, "expression");
       if (ex >= 0 && nt_type(nt, ex) && sp_streq(nt_type(nt, ex), "SymbolNode"))
         return nt_str(nt, ex, "value"); } }
@@ -56,6 +56,16 @@ static int call_is_chain_receiver_with_block(Compiler *c, int id) {
     return 1;
   }
   return 0;
+}
+
+/* The Array row a call finds, but for a blockless row that is not the call's
+   to state: the receiver of a block chain (arr.select.with_index { }) is
+   answered by the rules after the lookup (BOPF_NOT_CHAIN_RECV). */
+static const BuiltinOp *array_call_row(Compiler *c, int id, const char *name, int argc,
+                                       const int *argv, int has_block) {
+  const BuiltinOp *op = bop_find(BOP_ANY_ARRAY, name, argc, has_block);
+  if (op && (op->flags & BOPF_NOT_CHAIN_RECV) && call_is_chain_receiver_with_block(c, id)) return NULL;
+  return an_bop_find_arg(c, id, BOP_ANY_ARRAY, name, argc, argv, has_block);
 }
 
 /* Object's face of a Float or String range (tap / then, instance_variables,
@@ -132,7 +142,12 @@ int infer_range_call(Compiler *c, int id, TyKind rt, TyKind *out) {
           if (side >= 0 && infer_type(c, side) == TY_INT) { *out = TY_INT; return 1; }
         }
       }
-      { *out = argc == 0 ? TY_FLOAT : TY_POLY; return 1; }   /* first(n)/last(n) raise anyway */
+      if (argc == 0) { *out = TY_FLOAT; return 1; }
+      /* min(n)/max(n) and first(n)/last(n) enumerate (and raise): their
+         rows state the boxed answer; any other name or count, and a block
+         form of min and max, has no row and answers boxed as well */
+      { const BuiltinOp *op = an_bop_find(c, id, rt, name, argc, nt_ref(nt, id, "block") >= 0);
+        *out = op ? bop_result(op, rt) : TY_POLY; return 1; }
     }
     {
       const BuiltinOp *op = an_bop_find(c, id, rt, name, argc, nt_ref(nt, id, "block") >= 0);
@@ -254,10 +269,16 @@ int infer_numeric_call(Compiler *c, int id, TyKind rt, TyKind *out) {
     if (is_eq_or_ne(name)) { *out = TY_BOOL; return 1; }
   }
   if (rt == TY_RATIONAL && argc == 1 && comp_ntype(c, argv[0]) == TY_COMPLEX &&
-      is_basic_arith(name)) { *out = TY_COMPLEX; return 1; }
+      is_basic_arith(name)) {
+    /* record the row of a Complex operand; the answer stays by name, as this
+       gate reads the operand's type the node table holds and the row's guard
+       the one inference makes of it now */
+    (void)an_bop_find_arg(c, id, rt, name, argc, argv, nt_ref(nt, id, "block") >= 0);
+    *out = TY_COMPLEX; return 1;
+  }
   /* Complex: builtin-op rows (builtin_ops.c) */
   if (rt == TY_COMPLEX) {
-    const BuiltinOp *op = an_bop_find(c, id, rt, name, argc, nt_ref(nt, id, "block") >= 0);
+    const BuiltinOp *op = an_bop_find_arg(c, id, rt, name, argc, argv, nt_ref(nt, id, "block") >= 0);
     if (op && op->result != TY_UNKNOWN) { *out = op->result; return 1; }
   }
   /* Proc#curry and curry application via []. A curried call stays TY_CURRY until
@@ -310,9 +331,7 @@ int infer_numeric_call(Compiler *c, int id, TyKind rt, TyKind *out) {
      is boxed (Float, or Int for an in-range Int receiver) -> poly. */
   if ((rt == TY_FLOAT || rt == TY_INT) && sp_streq(name, "clamp") && argc == 1 &&
       comp_ntype(c, argv[0]) == TY_FLOAT_RANGE) { *out = TY_POLY; return 1; }
-  if (rt == TY_INT && sp_streq(name, "round") && argc >= 1 &&
-      nt_type(nt, argv[argc - 1]) &&
-      sp_streq(nt_type(nt, argv[argc - 1]), "KeywordHashNode")) { *out = TY_INT; return 1; }
+  if (rt == TY_INT && sp_streq(name, "round") && nt_argv_kwh(nt, argv, argc) >= 0) { *out = TY_INT; return 1; }
   if (rt == TY_INT && sp_streq(name, "quo") && argc == 1 && comp_ntype(c, argv[0]) == TY_FLOAT) { *out = TY_FLOAT; return 1; }
   /* by anything but an Integer (a Rational, a Bignum, a value known only at
      run time) quo is the boxed one, which may answer a Float or a big
@@ -351,9 +370,10 @@ int infer_numeric_call(Compiler *c, int id, TyKind rt, TyKind *out) {
       if (nt_ref(nt, id, "block") >= 0) { *out = rt; return 1; }
       { *out = TY_POLY_ARRAY; return 1; }
     }
-    /* the kinds that do not depend on the arguments: builtin-op rows */
+    /* builtin-op rows: the operators and the digitless forms by the
+       arguments' kinds (the rows' argument guards) */
     {
-      const BuiltinOp *op = an_bop_find(c, id, rt, name, argc, nt_ref(nt, id, "block") >= 0);
+      const BuiltinOp *op = an_bop_find_arg(c, id, rt, name, argc, argv, nt_ref(nt, id, "block") >= 0);
       if (op && op->result != TY_UNKNOWN) { *out = op->result; return 1; }
     }
     /* round/truncate: no digits (or a literal <= 0) is an Integer, a literal
@@ -366,8 +386,7 @@ int infer_numeric_call(Compiler *c, int id, TyKind rt, TyKind *out) {
          Integer, and with no arm answering that shape the call fell through
          to a NoMethodError. */
       int rr_argc = argc;
-      if (rr_argc >= 1 && nt_type(nt, argv[rr_argc - 1]) &&
-          sp_streq(nt_type(nt, argv[rr_argc - 1]), "KeywordHashNode")) rr_argc--;
+      if (nt_argv_kwh(nt, argv, rr_argc) >= 0) rr_argc--;
       if (rr_argc == 1) {
         if (nt_type(nt, argv[0]) && sp_streq(nt_type(nt, argv[0]), "IntegerNode"))
           { *out = nt_int(nt, argv[0], "value", 0) > 0 ? TY_RATIONAL : TY_INT; return 1; }
@@ -385,32 +404,14 @@ int infer_numeric_call(Compiler *c, int id, TyKind rt, TyKind *out) {
       int op_mi_r = comp_method_in_chain(c, ty_object_class(a0r), name, NULL);
       if (op_mi_r >= 0) { *out = (TyKind)c->scopes[op_mi_r].ret; return 1; }
     }
+    /* a user object (or an Array of them) as the operand has no bit in a
+       row's guard, so the rows after the guarded ones cannot hold it: the
+       arithmetic types the Rational, the exponent the Float. A coercing
+       one is answered above. */
     if (argc == 1 && (sp_streq(name, "+") || sp_streq(name, "-") || sp_streq(name, "*") ||
-                      sp_streq(name, "/") || sp_streq(name, "quo")))
-      /* a boxed operand folds through sp_poly_<op>, whose value is boxed: the
-         operand's runtime class picks the result class, so it stays poly
-         (typing it Rational handed an sp_RbVal to sp_rational_inspect) */
-      { *out = a0r == TY_FLOAT ? TY_FLOAT : a0r == TY_POLY ? TY_POLY : TY_RATIONAL; return 1; }
-    /* a boxed exponent folds through sp_poly_pow, as the operators above
-       do: the exponent's runtime class picks the result's (a Rational for
-       an Integer or an integer-valued Rational, else a Float), so it stays
-       poly. Typed Float, the boxed answer went into sp_box_float. */
-    if (argc == 1 && sp_streq(name, "**"))
-      { *out = a0r == TY_INT ? TY_RATIONAL : a0r == TY_POLY ? TY_POLY : TY_FLOAT; return 1; }
-    if (argc == 1 && (sp_streq(name, "<") || sp_streq(name, ">") || sp_streq(name, "<=") ||
-                      sp_streq(name, ">=") || sp_streq(name, "==") || sp_streq(name, "!=") ||
-                      sp_streq(name, "==="))) { *out = TY_BOOL; return 1; }
-    if (argc == 1 && sp_streq(name, "<=>")) { *out = TY_INT; return 1; }
-    if (argc == 2 && sp_streq(name, "between?")) { *out = TY_BOOL; return 1; }
-    if (argc == 2 && sp_streq(name, "clamp") &&
-        infer_type(c, argv[0]) == TY_RATIONAL && infer_type(c, argv[1]) == TY_RATIONAL) { *out = TY_RATIONAL; return 1; }
-    /* clamp with a non-Rational (Integer/Float) bound: the applied bound keeps
-       its own class, so the result is boxed (#3233). */
-    if (argc == 2 && sp_streq(name, "clamp")) { *out = TY_POLY; return 1; }
-    if (argc == 1 && (is_remainder_family(name)))
-      { TyKind _a0 = infer_type(c, argv[0]);
-        *out = _a0 == TY_FLOAT ? TY_FLOAT : _a0 == TY_POLY ? TY_POLY : TY_RATIONAL; return 1; }
-    if (argc == 1 && sp_streq(name, "divmod")) { *out = TY_POLY_ARRAY; return 1; }
+                      sp_streq(name, "/") || sp_streq(name, "quo") || is_remainder_family(name)))
+      { *out = TY_RATIONAL; return 1; }
+    if (argc == 1 && sp_streq(name, "**")) { *out = TY_FLOAT; return 1; }
   }
   return 0;
 }
@@ -481,15 +482,18 @@ int infer_hash_call(Compiler *c, int id, TyKind rt, TyKind *out) {
   (void)argv; (void)recv; (void)nt;
   if (!name) return 0;
   if (recv >= 0 && ty_is_hash(rt)) {
-    /* builtin-op rows (builtin_ops.c) */
+    /* builtin-op rows (builtin_ops.c); default=, replace, []= and store
+       state their result by the arguments' kinds */
     {
       const BuiltinOp *op = an_bop_find(c, id, BOP_ANY_HASH, name, argc, nt_ref(nt, id, "block") >= 0);
-      if (op && op->result != TY_UNKNOWN) { *out = bop_result(op, rt); return 1; }
+      if (op && op->result != TY_UNKNOWN) { *out = an_bop_result(c, op, rt, argc, argv); return 1; }
     }
     if (sp_streq(name, "key") && argc == 1 && rt == TY_SYM_POLY_HASH) { *out = TY_SYMBOL; return 1; }
     if (sp_streq(name, "key") && argc == 1) { *out = TY_POLY; return 1; }  /* the key (boxed) or nil (#2352) */
+    /* the row states the two-argument form (BOPR_HASH_STORE); another count raises
+       at run time and keeps the answer it had */
     if (is_store_alias(name))
-      { *out = argc >= 2 ? ty_unify(infer_type(c, argv[1]), ty_hash_val(rt)) : ty_hash_val(rt); return 1; }
+      { *out = argc >= 3 ? ty_unify(infer_type(c, argv[1]), ty_hash_val(rt)) : ty_hash_val(rt); return 1; }
     if (sp_streq(name, "fetch")) {
       TyKind vt = ty_hash_val(rt);
       if (argc == 2) {
@@ -598,19 +602,6 @@ int infer_hash_call(Compiler *c, int id, TyKind rt, TyKind *out) {
       /* a BOXED argument holds whichever variant the value really is, which the
          receiver's layout cannot be assumed to match: the same fold (#3975) */
       if (at == TY_POLY) { *out = TY_POLY_POLY_HASH; return 1; }
-      { *out = rt; return 1; }
-    }
-    /* replace(other) returns self, but self's SLOT widens to the universal
-       PolyPoly hash when other is a different variant (the receiver-mutation
-       evidence in infer_write_types does the same to the local) -- mirror it
-       here so a `r = h.replace(o)` capture agrees from the first fixpoint
-       iteration instead of lagging one phase behind (#2374 hang: a SymPoly-
-       declared r holding a PolyPoly pointer made inspect walk garbage). */
-    if (sp_streq(name, "replace") && argc == 1) {
-      TyKind ot = infer_type(c, argv[0]);
-      /* a boxed other holds whichever variant the value really is (#3975's
-         rule for merge) */
-      if ((ty_is_hash(ot) || ot == TY_POLY) && ot != rt) { *out = TY_POLY_POLY_HASH; return 1; }
       { *out = rt; return 1; }
     }
     if (sp_streq(name, "merge")) { *out = rt; return 1; }
@@ -723,31 +714,19 @@ int infer_array_call(Compiler *c, int id, TyKind rt, TyKind *out) {
         (argc == 1 || (argc == 0 && sp_streq(name, "permutation"))) &&
         !an_blockless_tuples_kept(c, id))
       { *out = TY_ENUMERATOR; return 1; }
-    /* builtin-op rows (builtin_ops.c) */
+    /* dig(*keys) walks a runtime key list: the depth, and so the value's
+       type, is not known here. A sole splat has the kind of its elements, so
+       the dig row's one-key result cannot tell it from a key: answered ahead
+       of the lookup. */
+    if (sp_streq(name, "dig") && argc == 1 && nt_kind(nt, argv[0]) == NK_SplatNode)
+      { *out = TY_POLY; return 1; }
+    /* builtin-op rows (builtin_ops.c): + & | - and the named set operations
+       state their result by the operands' kinds, and so do the rows that
+       guard an argument's kind (an index, a count, slice!'s Range) */
     {
-      const BuiltinOp *op = an_bop_find(c, id, BOP_ANY_ARRAY, name, argc, block >= 0);
-      if (op && (*out = bop_result(op, rt)) != TY_UNKNOWN) return 1;
+      const BuiltinOp *op = array_call_row(c, id, name, argc, argv, block >= 0);
+      if (op && (*out = an_bop_result(c, op, rt, argc, argv)) != TY_UNKNOWN) return 1;
     }
-    /* a blockless map/collect is a usable Enumerator too (size/class/next);
-       chained block forms (map.with_index { }) are typed by their own arms
-       before this one. */
-    if (block < 0 && argc <= sp_streq(name, "find") && nt_ref(nt, id, "block") < 0 &&
-        (sp_streq(name, "map") || sp_streq(name, "collect") ||
-         sp_streq(name, "select") || sp_streq(name, "filter") ||
-         sp_streq(name, "find_all") || sp_streq(name, "reject") ||
-         /* the rest of the block-taking Enumerables answer one too (#3757) */
-         sp_streq(name, "sort_by") || sp_streq(name, "group_by") ||
-         sp_streq(name, "min_by") || sp_streq(name, "max_by") ||
-         sp_streq(name, "find") || sp_streq(name, "detect") ||
-         sp_streq(name, "flat_map") || sp_streq(name, "collect_concat") ||
-         sp_streq(name, "filter_map") || sp_streq(name, "partition") ||
-         sp_streq(name, "take_while") || sp_streq(name, "drop_while") ||
-         sp_streq(name, "find_index") || sp_streq(name, "chunk_while") ||
-         sp_streq(name, "minmax_by") ||
-         /* Array#index / #rindex with no argument either: find_index's
-            walk, from the front or the back */
-         is_string_index(name)) &&
-        !call_is_chain_receiver_with_block(c, id)) { *out = TY_ENUMERATOR; return 1; }
     if (block >= 0) {
       if (ty_iter_shape(name) == TY_ITER_MAP)
         { *out = infer_map_block_ty(c, id, block); return 1; }
@@ -788,12 +767,11 @@ int infer_array_call(Compiler *c, int id, TyKind rt, TyKind *out) {
            : gbt == TY_STRING ? TY_STR_ARRAY : TY_POLY_ARRAY; return 1; }
     }
     if (sp_streq(name, "[]")) {
-      /* arr[range] / arr[start, len] -> a subarray; arr[i] -> an element. The
-         range index may be a literal RangeNode or a variable/param typed
-         TY_RANGE. */
-      if (argc == 2) { *out = rt; return 1; }
-      if (argc == 1 && ((nt_type(nt, argv[0]) && sp_streq(nt_type(nt, argv[0]), "RangeNode")) ||
-                        a0 == TY_RANGE)) { *out = rt; return 1; }
+      /* arr[start, len] and arr[i] / arr[range] by an Integer or Range index
+         are the rows'; a literal RangeNode of another kind of range (a
+         Float or String one) is a subarray too. */
+      if (argc == 1 && nt_type(nt, argv[0]) && sp_streq(nt_type(nt, argv[0]), "RangeNode"))
+        { *out = rt; return 1; }
       /* a boxed index that may be a Range: an element or a subarray, boxed */
       if (argc == 1 && a0 == TY_POLY && value_may_be_range(c, argv[0])) { *out = TY_POLY; return 1; }
       { *out = ty_array_elem(rt); return 1; }
@@ -812,11 +790,6 @@ int infer_array_call(Compiler *c, int id, TyKind rt, TyKind *out) {
         { *out = (bt == TY_UNKNOWN || bt == et) ? et : TY_POLY; return 1; }
       }
       { *out = et; return 1; }
-    }
-    if (sp_streq(name, "dig") && argc >= 1) {
-      /* dig(*keys) walks a runtime key list: the depth is unknown here */
-      if (argc == 1 && nt_kind(nt, argv[0]) != NK_SplatNode) { *out = ty_array_elem(rt); return 1; }
-      { *out = TY_POLY; return 1; }
     }
     /* index returns nil on a miss -> poly (int-or-nil) */
     if (is_index_query(name) &&
@@ -899,9 +872,9 @@ int infer_array_call(Compiler *c, int id, TyKind rt, TyKind *out) {
       /* inject(&:&|:||:-) over a literal array of int arrays: set operation
          folding the inner arrays -> an int array. */
       if (rt == TY_POLY_ARRAY && comp_is_nested_int_array_literal(c, recv)) {
-        int blk = nt_ref(nt, id, "block");
+        int blk = nt_call_block_arg(nt, id);
         const char *sop = NULL;
-        if (blk >= 0 && nt_type(nt, blk) && sp_streq(nt_type(nt, blk), "BlockArgumentNode")) {
+        if (blk >= 0) {
           int ex = nt_ref(nt, blk, "expression");
           if (ex >= 0 && nt_type(nt, ex) && sp_streq(nt_type(nt, ex), "SymbolNode")) sop = nt_str(nt, ex, "value");
         }
@@ -1091,29 +1064,17 @@ int infer_array_call(Compiler *c, int id, TyKind rt, TyKind *out) {
       }
       { *out = ty_array_elem(rt); return 1; }
     }
-    /* `arr.take(n)`/`drop(n)` is a subarray, but `arr.lazy.take(n)` stays a lazy
-       stage -- let the lazy pipeline (below) type the forced chain, not this
-       eager subarray arm. */
-    {
-      int rcv_is_lazy = recv >= 0 && nt_type(nt, recv) &&
-                        sp_streq(nt_type(nt, recv), "CallNode") &&
-                        nt_str(nt, recv, "name") && sp_streq(nt_str(nt, recv, "name"), "lazy");
-      if ((is_take_drop(name)) && argc == 1 && !rcv_is_lazy)
-        { *out = rt; return 1; }  /* subarray */
-    }
-    /* sample(n) takes n elements -> a subarray.
+    /* sample(n) takes n elements -> a subarray, an Integer n being the row's.
        sample(random: rng) is the single-element form, not a count -- a sole
-       keyword-hash arg selects one element (falls to the element arm) (#2970) */
+       keyword-hash arg selects one element (falls to the element arm) (#2970).
+       A positional Hash has the kind of a keyword one and is a TypeError, so
+       the syntax decides, not the kind. */
     int sample_kw = sp_streq(name, "sample") && argc == 1 && argv &&
                     nt_type(nt, argv[0]) && sp_streq(nt_type(nt, argv[0]), "KeywordHashNode");
     if (sp_streq(name, "sample") && argc == 1 && !sample_kw)
       { *out = rt; return 1; }  /* n-arg form -> subarray */
     if (sp_streq(name, "sample") && argc == 2)
       { *out = rt; return 1; }  /* sample(n, random: g) -> subarray */
-    /* a countless blockless cycle is an Enumerator too (#3758) */
-    if (sp_streq(name, "cycle") && argc == 0 && nt_ref(nt, id, "block") < 0 &&
-        !call_is_chain_receiver_with_block(c, id))
-      { *out = TY_ENUMERATOR; return 1; }
     if (sp_streq(name, "sample")) { *out = ty_array_elem(rt); return 1; }
     if ((is_map_bang_alias(name)) && block >= 0) {
       /* map! answers its receiver, rewritten in place: the receiver's own
@@ -1157,12 +1118,17 @@ int infer_array_call(Compiler *c, int id, TyKind rt, TyKind *out) {
       if (sp_streq(name, "permutation") && (argc == 1 || argc == 0) && block < 0) { *out = cmb; return 1; }
       if (sp_streq(name, "repeated_permutation") && argc == 1 && block < 0) { *out = cmb; return 1; }
       if (sp_streq(name, "repeated_combination") && argc == 1 && block < 0) { *out = cmb; return 1; } }
-    if (sp_streq(name, "slice") && argc == 1 && (nt_ref(nt, id, "block") < 0 || call_unused_block(c, id) >= 0))
-      /* slice(range) is a subarray; slice(i) one element (mirrors #[]) */
+    /* slice(range) is a subarray, slice(i) one element (mirrors #[]);
+       slice!(range) removes a subarray, slice!(i) one element. A boxed
+       index that may be a Range answers either, boxed. The rows state an
+       Integer or a Range index (slice's for the blockless call, slice!'s
+       Range row); this is the other kinds of index, and the block the
+       builtin leaves unused. */
+    if ((sp_streq(name, "slice") && argc == 1 && (nt_ref(nt, id, "block") < 0 || call_unused_block(c, id) >= 0)) ||
+        (sp_streq(name, "slice!") && argc == 1)) {
+      if (a0 == TY_POLY && value_may_be_range(c, argv[0])) { *out = TY_POLY; return 1; }
       { *out = infer_type(c, argv[0]) == TY_RANGE ? rt : ty_array_elem(rt); return 1; }
-    if (sp_streq(name, "slice!") && argc == 1)
-      /* slice!(range) removes a subarray; slice!(i) removes one element */
-      { *out = infer_type(c, argv[0]) == TY_RANGE ? rt : ty_array_elem(rt); return 1; }
+    }
     /* a[i] = v -> v's type (== element type); a[range] = v / a[s,l] = v is a
        splice and returns the RHS as written. The poly-array splice emitter
        yields the RHS BOXED (its `_t` temp is an sp_RbVal), so a poly receiver
@@ -1174,15 +1140,10 @@ int infer_array_call(Compiler *c, int id, TyKind rt, TyKind *out) {
     }
     if (sp_streq(name, "[]=") && argc == 3)
       { *out = rt == TY_POLY_ARRAY ? TY_POLY : infer_type(c, argv[2]); return 1; }
-    if ((sp_streq(name, "assoc") || sp_streq(name, "rassoc")) && rt == TY_POLY_ARRAY)
-      { *out = TY_POLY_ARRAY; return 1; }  /* the matching sub-array, or nil (NULL ptr) */
-    /* an array of numbers, Strings, Symbols or booleans holds no Array to
-       match: the boxed nil emit_op_array_assoc answers */
-    if ((sp_streq(name, "assoc") || sp_streq(name, "rassoc")) && argc == 1) {
-      TyKind et = ty_array_elem(rt);
-      if (et == TY_INT || et == TY_FLOAT || et == TY_STRING || et == TY_SYMBOL || et == TY_BOOL)
-        { *out = TY_POLY; return 1; }
-    }
+    /* assoc / rassoc given a number of arguments but one (an ArgumentError)
+       on a poly array: the row states the call with one */
+    if ((sp_streq(name, "assoc") || sp_streq(name, "rassoc")) && argc != 1 && rt == TY_POLY_ARRAY)
+      { *out = TY_POLY_ARRAY; return 1; }
     if (sp_streq(name, "to_h") && argc == 0 && block < 0) {
       /* Infer the hash type from the pairs of an array literal: every pair,
          not the first alone -- `[["a", "b"], ["c", 1]].to_h` (and Hash[...],
@@ -1455,47 +1416,43 @@ int infer_object_call(Compiler *c, int id, TyKind rt, TyKind *out) {
       return 1;
     }
     /* attr writer: obj.x= returns the assigned value */
-    size_t ln = strlen(name);
-    if (ln >= 2 && name[ln - 1] == '=') {
-      char base[256];
-      if (ln - 1 < sizeof base) {
-        memcpy(base, name, ln - 1); base[ln - 1] = '\0';
-        int wdefc = -1;
-        /* only while the attribute's writer is the one the call reaches: an
-           explicit `def x=` at an equal-or-more-derived class wins, as the
-           emitter decides (comp_resolve_member), and its value is the
-           argument as written (the rule below). Typed from the attribute's
-           boxed slot instead, the expression read as poly while the emitter
-           handed back the raw argument (`def x=(v) = super` under
-           --int-overflow=promote). */
-        if (comp_writer_in_chain(c, cid, base, &wdefc) && argc >= 1 &&
-            comp_resolve_member(c, cid, base, 1, NULL, NULL) == SP_MEMBER_ATTR) {
-          TyKind rhsk = infer_type(c, argv[0]);
-          /* (a handle local's value is its String face, as an ivar write's is) */
-          if (rhsk == TY_STRBUF && c->share_strings) rhsk = TY_STRING;
-          /* codegen boxes a scalar rhs into a poly ivar slot, so the assignment
-             expression's C value is that boxed poly -- report poly to match. */
-          char wivn[258]; snprintf(wivn, sizeof wivn, "@%s", base);
-          int wcid = wdefc < 0 ? cid : wdefc;
-          int wivx = comp_ivar_index(&c->classes[wcid], wivn);
-          TyKind wivt = wivx >= 0 ? c->classes[wcid].ivar_types[wivx] : TY_UNKNOWN;
-          if (wivt == TY_POLY && rhsk != TY_POLY) { *out = TY_POLY; return 1; }
-          { *out = rhsk; return 1; }
-        }
-        /* A hand-written `def x=(v)` is an assignment expression as well: its
-           value is the argument as written, whatever the body returns (codegen
-           passes the argument through a temp that is the expression's value).
-           An argument not yet typed leaves the call to the method rule below,
-           which the next round revisits. */
-        int smi = argc == 1 && call_is_setter_assign(c->nt, id)
-                  ? comp_method_in_chain(c, cid, name, NULL) : -1;
-        if (smi >= 0) {
-          TyKind rhsk = infer_type(c, argv[0]);
-          if (rhsk == TY_STRBUF && c->share_strings) rhsk = TY_STRING;
-          if (rhsk != TY_UNKNOWN) {
-            an_user_call_record(c, id, smi, UC_INST, cid);
-            *out = rhsk; return 1;
-          }
+    char base[256];
+    if (setter_base_name(name, base, sizeof base)) {
+      int wdefc = -1;
+      /* only while the attribute's writer is the one the call reaches: an
+         explicit `def x=` at an equal-or-more-derived class wins, as the
+         emitter decides (comp_resolve_member), and its value is the
+         argument as written (the rule below). Typed from the attribute's
+         boxed slot instead, the expression read as poly while the emitter
+         handed back the raw argument (`def x=(v) = super` under
+         --int-overflow=promote). */
+      if (comp_writer_in_chain(c, cid, base, &wdefc) && argc >= 1 &&
+          comp_resolve_member(c, cid, base, 1, NULL, NULL) == SP_MEMBER_ATTR) {
+        TyKind rhsk = infer_type(c, argv[0]);
+        /* (a handle local's value is its String face, as an ivar write's is) */
+        if (rhsk == TY_STRBUF && c->share_strings) rhsk = TY_STRING;
+        /* codegen boxes a scalar rhs into a poly ivar slot, so the assignment
+           expression's C value is that boxed poly -- report poly to match. */
+        char wivn[258]; snprintf(wivn, sizeof wivn, "@%s", base);
+        int wcid = wdefc < 0 ? cid : wdefc;
+        int wivx = comp_ivar_index(&c->classes[wcid], wivn);
+        TyKind wivt = wivx >= 0 ? c->classes[wcid].ivar_types[wivx] : TY_UNKNOWN;
+        if (wivt == TY_POLY && rhsk != TY_POLY) { *out = TY_POLY; return 1; }
+        { *out = rhsk; return 1; }
+      }
+      /* A hand-written `def x=(v)` is an assignment expression as well: its
+         value is the argument as written, whatever the body returns (codegen
+         passes the argument through a temp that is the expression's value).
+         An argument not yet typed leaves the call to the method rule below,
+         which the next round revisits. */
+      int smi = argc == 1 && call_is_setter_assign(c->nt, id)
+                ? comp_method_in_chain(c, cid, name, NULL) : -1;
+      if (smi >= 0) {
+        TyKind rhsk = infer_type(c, argv[0]);
+        if (rhsk == TY_STRBUF && c->share_strings) rhsk = TY_STRING;
+        if (rhsk != TY_UNKNOWN) {
+          an_user_call_record(c, id, smi, UC_INST, cid);
+          *out = rhsk; return 1;
         }
       }
     }
@@ -1522,12 +1479,6 @@ int poly_blockless_enum_name(const char *name) {
          sp_streq(name, "filter") || sp_streq(name, "find_all") || sp_streq(name, "reject");
 }
 
-/* A call written `recv&.name`. */
-int call_is_safe_nav(const NodeTable *nt, int id) {
-  const char *op = nt_str(nt, id, "call_operator");
-  return op && sp_streq(op, "&.");
-}
-
 /* Boxed (poly) receivers: the run of poly-face arms of infer_call */
 static int block_yields_int_too(const NodeTable *nt, int blk) {
   int n = 0;
@@ -1538,8 +1489,7 @@ static int block_yields_int_too(const NodeTable *nt, int blk) {
 }
 int poly_lines_args(Compiler *c, int argc, const int *argv) {
   const NodeTable *nt = c->nt;
-  int kw = argc >= 1 && nt_type(nt, argv[argc - 1]) &&
-           sp_streq(nt_type(nt, argv[argc - 1]), "KeywordHashNode");
+  int kw = nt_argv_kwh(nt, argv, argc) >= 0;
   if (argc == 1) return kw || lines_sep_ty(c, argv[0]);
   if (argc == 2) return kw && lines_sep_ty(c, argv[0]);
   return 0;
@@ -1562,10 +1512,13 @@ int infer_poly_call(Compiler *c, int id, TyKind rt, TyKind *out) {
   if (args >= 0) argv = nt_arr(nt, args, "arguments", &argc);
   (void)argv; (void)recv; (void)nt;
   if (!name) return 0;
-  if (recv >= 0 && rt == TY_POLY && argc == 0 &&
-      (is_text_conversion(name)) &&
-      !an_user_recv_defines_method(c, name))
-    { *out = TY_STRING; return 1; }
+  /* to_s and inspect answer a String whatever the box holds (the String
+     rows that stand for a boxed receiver), unless a class of the program
+     owns the name */
+  if (recv >= 0 && rt == TY_POLY && argc == 0 && !an_user_recv_defines_method(c, name)) {
+    const BuiltinOp *op = an_bop_find_boxed(c, id, TY_STRING, name, argc, nt_ref(nt, id, "block") >= 0);
+    if (op) { *out = op->result; return 1; }
+  }
   /* #hash on a boxed receiver is always the Integer sp_rbval_hash_key
      answers -- a user #hash in the program is reached through
      sp_obj_hash_hook inside it and its answer is folded to the key -- so the
@@ -1663,7 +1616,7 @@ int infer_poly_call(Compiler *c, int id, TyKind rt, TyKind *out) {
      leaves it to the user dispatch (#4319). */
   /* A block handed on to it (`to_a.pack(f, &blk)`) goes unused, as in CRuby. */
   if (recv >= 0 && rt == TY_POLY && argc == 1 &&
-      (nt_ref(nt, id, "block") < 0 || nt_kind(nt, nt_ref(nt, id, "block")) == NK_BlockArgumentNode) &&
+      (nt_ref(nt, id, "block") < 0 || nt_call_has_block_arg(nt, id)) &&
       sp_streq(name, "pack") && !an_user_defines_or_reads(c, name)) {
     TyKind fmt_t = infer_type(c, argv[0]);
     if (fmt_t == TY_STRING || fmt_t == TY_POLY || fmt_t == TY_UNKNOWN)
@@ -1760,9 +1713,10 @@ int infer_poly_call(Compiler *c, int id, TyKind rt, TyKind *out) {
     if (sp_streq(name, "names")) { *out = TY_STR_ARRAY; return 1; }
     if (sp_streq(name, "named_captures")) { *out = TY_STR_POLY_HASH; return 1; }
   }
-  /* the match forms with a boxed operand answer what the typed ones do */
-  if (recv >= 0 && argc == 1 && nt_ref(nt, id, "block") < 0 &&
-      !an_user_defines_or_reads(c, name) &&
+  /* the match forms with a boxed operand answer what the typed ones do, a
+     match or match? from a position too */
+  if (recv >= 0 && (argc == 1 || (argc == 2 && (sp_streq(name, "match") || sp_streq(name, "match?")))) &&
+      nt_ref(nt, id, "block") < 0 && !an_user_defines_or_reads(c, name) &&
       (rt == TY_POLY || ((rt == TY_STRING || rt == TY_STRBUF) &&
                          infer_type(c, argv[0]) == TY_POLY))) {
     if (sp_streq(name, "match?")) { *out = TY_BOOL; return 1; }
@@ -1864,8 +1818,12 @@ int infer_poly_call(Compiler *c, int id, TyKind rt, TyKind *out) {
      an array of single-char strings (#2909). */
   if (recv >= 0 && rt == TY_POLY && argc == 0 &&
       (sp_streq(name, "chars") || sp_streq(name, "lines")) &&
-      nt_ref(nt, id, "block") < 0)
-    { *out = an_user_defines_or_reads(c, name) ? TY_POLY : TY_STR_ARRAY; return 1; }
+      nt_ref(nt, id, "block") < 0) {
+    if (an_user_defines_or_reads(c, name)) { *out = TY_POLY; return 1; }
+    /* the String row of the name states this Array of Strings: record it */
+    (void)an_bop_find(c, id, TY_STRING, name, 0, 0);
+    *out = TY_STR_ARRAY; return 1;
+  }
   /* lines(sep), lines(chomp: ...) and lines(sep, chomp: ...) on a poly
      value: the same Array of Strings the typed String answers */
   if (recv >= 0 && rt == TY_POLY && sp_streq(name, "lines") && nt_ref(nt, id, "block") < 0 &&
@@ -1894,7 +1852,7 @@ int infer_poly_call(Compiler *c, int id, TyKind rt, TyKind *out) {
       (is_each_walk(name) ||
        /* `v&.select` keeps the boxed answer, which holds the nil a nil
           receiver gives: an Enumerator slot reads it back as one */
-       (poly_blockless_enum_name(name) && !call_is_safe_nav(nt, id))) &&
+       (poly_blockless_enum_name(name) && !nt_safe_nav(nt, id))) &&
       !an_user_defines_or_reads(c, name))
     { *out = TY_ENUMERATOR; return 1; }
   /* A blockless each_char / each_line / each_byte / each_codepoint on the same
@@ -1996,7 +1954,7 @@ int infer_poly_call(Compiler *c, int id, TyKind rt, TyKind *out) {
   if (recv >= 0 && rt == TY_POLY && argc == 0 && nt_ref(nt, id, "block") < 0 &&
       !an_user_recv_defines_method(c, name) &&
       (sp_streq(name, "message") || sp_streq(name, "result") ||
-       sp_streq(name, "errno") ||
+       sp_streq(name, "errno") || sp_streq(name, "error_code") ||
        sp_streq(name, "key") || sp_streq(name, "receiver") ||
        sp_streq(name, "backtrace") || sp_streq(name, "cause") ||
        sp_streq(name, "full_message") || sp_streq(name, "detailed_message")))

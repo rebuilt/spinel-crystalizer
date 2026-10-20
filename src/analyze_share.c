@@ -34,7 +34,11 @@
 /* element-own flags (not merged by a union). SHE_COMPARED: the value is
    compared by identity, or handed to a consumer that keeps or mutates it
    (sh_finalize reads it for a String reopening's receiver) */
-enum { SHE_WRITTEN = 1, SHE_IDENTITY = 2, SHE_COMPARED = 4 };
+enum { SHE_WRITTEN = 1, SHE_IDENTITY = 2, SHE_COMPARED = 4,
+       SHE_IVARS = 8 /* the value keeps instance variables: the runtime's
+                        table is keyed by its handle, so its class is the
+                        shared object whatever holds it (SHF_IDENTITY) */,
+       SHE_ENVDEF = 16 };
 /* a class flag beside share.h's SHF_*: a value of the class leaves a call
    to be read after it (`p(lit.each { |x| x << y })`, `lit.map { }.first`),
    so a container of the class can be reached again (sh_finalize) */
@@ -177,10 +181,15 @@ typedef struct ShareFacts {
   int nbucket;
   /* each node's value: -2 not yet computed, -1 none */
   int *nval, nnodes;
+  /* per node: the base sh_self_chain_base found last from it, -1 none yet
+     (a link it passed stays passable: classes only merge) */
+  int *scb;
   /* per node: a blockless builtin call answering a new String Array of
      new Strings (`s.scan(re)`, `s.split`), whose value is a class of its
      own (sh_builtin) */
   unsigned char *fresh_cont;
+  /* per node: inside a method the program never names (sh_dead_nodes) */
+  unsigned char *dead;
   /* mixed boxed-String calls whose selected builtin row actually answered
      with no carried identity (`sh_builtin` returned -1), alongside the
      selected row and input signature used to revalidate the proof */
@@ -208,7 +217,11 @@ typedef struct ShareFacts {
   int nlend, clend;
   /* the method names a Method, `send` or define_method can reach */
   const char **dyn;
-  int ndyn, cdyn, dyn_all, dyn_ivars;
+  int ndyn, cdyn, dyn_all, dyn_ivars, dyn_args;
+  /* the receivers `env.m(...)` of a parameter defaulting to ENV stand in
+     as a class of their own (env_st), merged into the parameter's after
+     the walk unless nothing but its default reaches it (sh_settle_env) */
+  int *env_st, *env_p, nenv, cenv;
   const char **mconst;
   int nmconst, cmconst;
   int unknown;
@@ -540,8 +553,13 @@ static int sh_holder(ShareFacts *F, int kind, int a, int b, const char *name, in
    Strings sit in its ivars, which are holders of their own. */
 static int sh_may_hold(const Compiler *c, TyKind t) {
   /* an object holds its Strings in ivars, which are holders of their own;
-     a native class's object keeps the String its binding declares */
-  if (ty_is_object(t)) return ty_object_class(t) < c->nclasses && c->classes[ty_object_class(t)].native_share_keeps;
+     a native class's object keeps the String its binding declares, and so
+     does a subclass's, which is built by the class's constructor */
+  if (ty_is_object(t)) {
+    int k = ty_object_class(t);
+    if (k < c->nclasses && c->classes[k].nsub_root > 0) k = c->classes[k].nsub_root - 1;
+    return k < c->nclasses && c->classes[k].native_share_keeps;
+  }
   if (ty_is_obj_array(t)) return 0;
   switch (t) {
   case TY_VOID: case TY_NIL: case TY_INT: case TY_BIGINT: case TY_FLOAT: case TY_SYMBOL:
@@ -666,10 +684,20 @@ static int sh_method_index(Compiler *c, int node) {
 
 /* A reopening's receiver is a binding, just as an explicit parameter is.
    Its byte-only uses do not require a handle ABI. */
+/* A subclass of a native class whose object keeps a String (StringIO):
+   the instance a method of the subclass runs on keeps it, so self holds
+   the String a super into the class's binding keeps or answers (#9258). */
+static int sh_native_keeps_self(const Compiler *c, int cid) {
+  if (cid < 0 || cid >= c->nclasses || c->classes[cid].nsub_root <= 0) return 0;
+  int root = c->classes[cid].nsub_root - 1;
+  return root < c->nclasses && c->classes[root].native_share_keeps;
+}
+
 static int sh_self(ShareFacts *F, Compiler *c, int mi) {
   if (!c->share_strings || mi < 0) return -1;
   Scope *s = &c->scopes[mi];
-  return !s->is_cmethod && s->class_id >= 0 && s->class_id == comp_class_index(c, "String")
+  if (s->is_cmethod || s->class_id < 0) return -1;
+  return s->class_id == comp_class_index(c, "String") || sh_native_keeps_self(c, s->class_id)
        ? sh_scope_holder(F, SHK_SELF, mi) : -1;
 }
 
@@ -725,6 +753,55 @@ static void sh_dyn_name(ShareFacts *F, const char *name) {
     F->dyn = realloc(F->dyn, sizeof(char *) * (size_t)F->cdyn);
   }
   F->dyn[F->ndyn++] = name;
+}
+
+static const char *sh_lit_name(const NodeTable *nt, int n);
+/* The methods a method reference with a computed name can reach (#9627):
+   `method(x)`, `public_method(x)`, `instance_method(x)` and
+   `singleton_method(x)` reach the receiver's class's methods alone, so
+   their names go to F->dyn when that class is known (a constant, self in a
+   method, a value of one class), as a literal name does; a module's
+   instance methods are its own and its included modules', a class's its
+   chain's and the top level's (Object's). `define_method(x)` and
+   `define_singleton_method(x)` with a literal block make a new method of
+   the block, whose parameters and value already meet UNKNOWN, and with a
+   body expression (a Proc, an instance_method) that expression's own call
+   decides what it reaches: neither makes a method the program defines
+   reachable by name. Anything else (a receiver of unknown class, a name no
+   argument gives) keeps every method reachable (dyn_all), as before. */
+static void sh_method_ref_names(ShareFacts *F, Compiler *c, int n, const char *name, int argc, const int *argv,
+                                int lit_blk) {
+  const NodeTable *nt = c->nt;
+  const char *lit = argc >= 1 ? sh_lit_name(nt, argv[0]) : NULL;
+  if (lit) { sh_dyn_name(F, lit); return; }
+  if (is_define_method_name(name)) {
+    if (argc >= 1 && (lit_blk || argc >= 2)) return;
+    F->dyn_all = 1;
+    return;
+  }
+  int recv = nt_ref(nt, n, "receiver");
+  int cid = -1, singleton = sp_streq(name, "singleton_method"), instance = sp_streq(name, "instance_method");
+  if (recv < 0) {
+    const Scope *sc = comp_scope_of(c, n);
+    /* self in a method: the instance, or the class in a class method */
+    if (sc && sc->def_node >= 0 && sc->class_id >= 0) { cid = sc->class_id; if (sc->is_cmethod && !instance) singleton = 1; }
+  }
+  else if (nt_kind(nt, recv) == NK_ConstantReadNode || nt_kind(nt, recv) == NK_ConstantPathNode) {
+    cid = nt_str(nt, recv, "name") ? comp_class_index(c, nt_str(nt, recv, "name")) : -1;
+    if (!instance) singleton = 1;   /* K.method(x) names a class method */
+  }
+  else if (ty_is_object(c->ntype[recv])) cid = ty_object_class(c->ntype[recv]);
+  if (cid < 0 || cid >= c->nclasses || argc < 1) { F->dyn_all = 1; return; }
+  int module = comp_class_is_module(c, &c->classes[cid]);
+  for (int mi = 0; mi < c->nscopes; mi++) {
+    const Scope *m = &c->scopes[mi];
+    if (m->def_node < 0 || !m->name) continue;
+    if (!!m->is_cmethod != !!singleton) continue;
+    int reached = m->class_id == cid ||
+                  (m->class_id >= 0 && (is_descendant(c, cid, m->class_id) || comp_module_includes(c, cid, m->class_id, 0))) ||
+                  (!module && !singleton && m->class_id < 0);   /* a top-level def: Object's, which a class inherits */
+    if (reached) sh_dyn_name(F, m->name);
+  }
 }
 
 static void sh_lend(ShareFacts *F, int arg, int par, int node, int direct) {
@@ -1327,20 +1404,87 @@ static void sh_block_to_method(ShareFacts *F, Compiler *c, int blk, int mi) {
 
 static void sh_named_build(ShareFacts *F, Compiler *c);
 static int sh_named_first(const struct ShNamed *a, int n, const char *name);
+static int sh_copied_self_targets(Compiler *c, int call, int *out, int cap);
 /* the user methods a call reaches (cplan_targets: the plan's method and, for
    a switch, every member); -1 when they are more than cap or not knowable
    yet (the caller then treats the call as one the walk does not follow,
    never as fewer methods). The answers are held for one build of the facts,
    dropped at its start. */
+/* Is user method mi, a target cplan_targets lists for boxed call `call`,
+   one the dispatch arms: a class the receiver's fact does not rule out
+   reaches it (comp_poly_candidates_at, which the arms are counted from,
+   #8530)? Every target is for a direct call, a class method (which
+   share_target_reachable bounds), or a receiver the fact bounds nothing of.
+   Listing every class's method joined the new String `[:a].map(&:inspect)`
+   answers with the ivar a class's own inspect publishes, which no Symbol
+   reaches (#9258). */
+static int sh_target_armed(Compiler *c, int call, int mi) {
+  const CallPlan *p = cplan_user_fresh(c, call);
+  if (p->via != UC_POLY || p->send_fallback == mi || mi < 0 || mi >= c->nscopes || c->scopes[mi].is_cmethod) return 1;
+  int recv = nt_ref(c->nt, call, "receiver");
+  /* (a receiver of no type the walk follows the user methods of: with
+     them gone its builtin arm is an unknown call, which joins UNKNOWN) */
+  if (recv < 0 || c->ntype[recv] != TY_POLY) return 1;
+  const ClsSet *cs = cls_fact_node(c, recv);
+  if (!cs || cs->all) return 1;
+  const char *nm = nt_str(c->nt, call, "name");
+  if (!nm) return 1;
+  int np = 0;
+  const PolyCand *pc = comp_poly_candidates_at(c, call, nm, &np);
+  for (int i = 0; i < np; i++)
+    if (pc[i].mi == mi || (pc[i].mi < 0 && comp_method_in_chain(c, pc[i].cls, nm, NULL) == mi)) return 1;
+  { const char *stats = getenv("SPINEL_SHARE_STATS");
+    if (stats && stats[0] == '2')
+      fprintf(stderr, "share-target: call %d `%s` line %d on %s drops %s#%s (set n=%d bv=%d, %d candidates at the call)\n", call, nm,
+              (int)nt_int(c->nt, call, "node_line", 0), ty_name(c->ntype[recv]),
+              c->scopes[mi].class_id >= 0 ? c->classes[c->scopes[mi].class_id].name : "?", nm, cs->n, cs->bv, np); }
+  return 0;
+}
 static int sh_targets_in(ShareFacts *F, Compiler *c, int call, int *out, int cap) {
   (void)F;
   int n = cplan_targets(c, call, out, cap), m = 0;
   if (n == CPT_UNKNOWN) return -1;
+  if (n == 0) return sh_copied_self_targets(c, call, out, cap);
   for (int i = 0; i < n; i++)
-    if (share_target_reachable(c, call, out[i])) out[m++] = out[i];
+    if (share_target_reachable(c, call, out[i]) && sh_target_armed(c, call, out[i])) out[m++] = out[i];
   return m;
 }
 static int sh_targets(Compiler *c, int call, int *out, int cap) { return sh_targets_in(NULL, c, call, out, cap); }
+/* A module's method an include copied into its includers runs as those
+   copies (is_transplanted_source), where self is an includer, so a
+   receiverless call in it reaches what each includer's chain answers to
+   the name. Asked in the module's own method, the plan finds nothing for a
+   name only the includers define (openssl's Buffering#do_write calls the
+   includer's syswrite), and the walk took it as a call it does not follow,
+   with the write buffer it was handed. The methods the copies' classes
+   reach; 0 when one reaches none (a builtin, or NoMethodError), -1 past
+   cap. */
+static int sh_copied_self_targets(Compiler *c, int call, int *out, int cap) {
+  const NodeTable *nt = c->nt;
+  const char *name = nt_kind(nt, call) == NK_CallNode ? nt_str(nt, call, "name") : NULL;
+  Scope *s = comp_scope_of(c, call);
+  int si = (int)(s - c->scopes);
+  if (!name || nt_ref(nt, call, "receiver") >= 0 || nt_int(nt, call, "builtin_only", 0) || !s->is_transplanted_source ||
+      s->is_cmethod || s->def_node < 0 || scope_toplevel_included(c, si))
+    return 0;
+  /* (a name no class answers, a builtin's, reaches none) */
+  int n = 0;
+  comp_poly_candidates(c, name, &n);
+  if (n == 0) return 0;
+  n = 0;
+  for (int k = 0; k < c->nscopes; k++) {
+    const Scope *cp = &c->scopes[k];
+    if (k == si || cp->def_node != s->def_node || cp->class_id < 0 || cp->is_cmethod) continue;
+    int mi = comp_method_in_chain(c, cp->class_id, name, NULL);
+    if (mi < 0) return 0;
+    int seen = 0;
+    for (int j = 0; j < n && !seen; j++) seen = out[j] == mi;
+    if (seen) continue;
+    if (n == cap) return -1;
+    out[n++] = mi;
+  }
+  return n;
+}
 int share_target_reachable(Compiler *c, int call, int mi) {
   if (mi < 0 || mi >= c->nscopes || !c->scopes[mi].is_cmethod || cplan_user_fresh(c, call)->via != UC_POLY)
     return 1;
@@ -1358,10 +1502,17 @@ int share_target_reachable(Compiler *c, int call, int mi) {
 /* does a call reach a user method (sh_targets != 0), without listing them */
 static int sh_has_targets(Compiler *c, int call) {
   const CallPlan *p = cplan_user_fresh(c, call);
-  if (p->mi < 0 || p->dispatch == CP_REFUSE) return 0;
-  /* (a boxed receiver's plan led by a class method lists only those no box
-     may reach, share_target_reachable, when none is left) */
-  if (p->via != UC_POLY || !c->scopes[p->mi].is_cmethod) return 1;
+  if (p->dispatch == CP_REFUSE) return 0;
+  /* (a module's self call that names no method of the module reaches the
+     includers' methods its copies call, sh_copied_self_targets: a `puts`
+     they define is no Kernel#puts) */
+  if (p->mi < 0) {
+    int tg[CPT_MAX];
+    return sh_copied_self_targets(c, call, tg, CPT_MAX) != 0;
+  }
+  /* (a boxed receiver's plan lists only the methods its arms reach:
+     share_target_reachable, sh_target_armed; none may be left) */
+  if (p->via != UC_POLY) return 1;
   int tg[CPT_MAX];
   return sh_targets(c, call, tg, CPT_MAX) != 0;
 }
@@ -1413,8 +1564,7 @@ static int sh_named_first(const struct ShNamed *a, int n, const char *name) {
    class read or write, joined; -1 when no class has one. */
 static int sh_attr_ivars(ShareFacts *F, Compiler *c, const char *name, int node, int *writer) {
   size_t ln = strlen(name);
-  *writer = ln > 1 && name[ln - 1] == '=' && name[0] != '=' && name[0] != '!' &&
-            name[0] != '<' && name[0] != '>' && name[0] != '[';
+  *writer = name_is_plain_setter(name);
   char base[256];
   if (ln >= sizeof base - 2) return -1;
   base[0] = '@';
@@ -1650,7 +1800,7 @@ static int sh_builtin(ShareFacts *F, Compiler *c, int n, int share, int rv, int 
       sh_flow(F, SHFL_ELEM, nt_ref(nt, n, "receiver"), argv[0], sh_elem_peek(F, rv));
     }
     if (nv > 0) sh_union(F, sh_elem(F, rv), vals[nv - 1]);
-    if (nv > 0 && argc > 0 && nt_kind(nt, argv[argc - 1]) != NK_KeywordHashNode)
+    if (nv > 0 && argc > 0 && nt_argv_kwh(nt, argv, argc) < 0)
       sh_flow(F, SHFL_ELEM, nt_ref(nt, n, "receiver"), argv[argc - 1], sh_elem_peek(F, rv));
     /* A used setter result names the stored element, even when the
        argument was fresh and therefore had no holder of its own. */
@@ -1821,7 +1971,8 @@ static int sh_builtin(ShareFacts *F, Compiler *c, int n, int share, int rv, int 
         sh_flow(F, SHFL_ARG, n, nt_ref(nt, n, "receiver"), pd);
       }
     }
-    sh_dyn_name(F, argc >= 1 ? sh_lit_name(nt, argv[0]) : NULL);
+    sh_method_ref_names(F, c, n, nt_str(nt, n, "name"), argc, argv, lit_blk);
+    F->dyn_args = 1;
     if (lit_blk) {
       sh_block_params(F, c, blk, F->unknown, 1);
       sh_union(F, bv, F->unknown);
@@ -1945,7 +2096,6 @@ static TyKind sh_bop_arg_type(const void *ud, int i) {
   return i >= 0 && i < a->argc ? a->c->ntype[a->argv[i]] : TY_UNKNOWN;
 }
 
-static int sh_method_missing_reaches(Compiler *c, int call, const char *name);
 
 /* A boxed String row can replace the container default only when the
    selected typed row describes this call shape and the dispatch plan and
@@ -1992,13 +2142,11 @@ static int sh_boxed_string_row_composable(ShareFacts *F, Compiler *c, int n,
   }
   if (has_other_builtin || bop_share_named(BOP_ANY_RECV, name)) return 0;
 
-  /* Match the existing boxed-freshness exclusions for Object and dynamic
-     lookup. These routes can answer without being an ordinary user target. */
-  if (object_public_method_name(name) || comp_method_index(c, "method_missing") >= 0) return 0;
-  if (sh_method_missing_reaches(c, n, name)) return 0;
-  int missing = 0;
-  comp_cmethod_candidates(c, "method_missing", &missing);
-  if (missing) return 0;
+  /* Match the existing boxed-freshness exclusion for Object's methods,
+     which can answer without being an ordinary user target. (A
+     method_missing hook answers nothing here: Spinel never routes a call
+     to it.) */
+  if (object_public_method_name(name)) return 0;
 
   const PolyPlan *p = cplan_poly_fresh(c, n);
   if (!p || (p->ret != TY_STRING && p->ret != TY_POLY)) return 0;
@@ -2032,15 +2180,15 @@ static int sh_boxed_string_row_composable(ShareFacts *F, Compiler *c, int n,
 
 static int sh_native_placeholder(Compiler *c, const PolyCand *p, const char *name);
 /* Is call n, on a boxed receiver, of a name no program method answers
-   (no target here, no method_missing, no reader, native binding or
-   OpenStruct field of the name, no singleton accessor) and that every
+   (no target here, no reader, native binding or OpenStruct field of the
+   name, no singleton accessor) and that every
    builtin kind having it answers with a new String or no String
    (bop_share_pure_anywhere): `x.tr("-", "_")`, `x.squeeze`? The box holds
    one of those kinds, or the call raises NoMethodError. */
 static int sh_boxed_pure_name(ShareFacts *F, Compiler *c, int n) {
   const NodeTable *nt = c->nt;
   const char *name = nt_str(nt, n, "name");
-  int argc = call_plain_argc(c, n), np = 0, missing = 0;
+  int argc = call_plain_argc(c, n), np = 0;
   /* (an answer typed poly is boxed by the dispatch's String arm as its
      bytes, a box whose copies stop naming one String once one of them is
      appended to: such a call stays in its receiver's class) */
@@ -2048,15 +2196,13 @@ static int sh_boxed_pure_name(ShareFacts *F, Compiler *c, int n) {
       object_public_method_name(name) || bop_name_has_reader(name, BOP_READ_NUMERIC | BOP_READ_CONTAINER) ||
       (ty_poly_face_owners(name, argc, 0, 1, 1) & PF_OWNERS & ~(PF_STRING | PF_INT | PF_FLOAT | PF_RANGE |
                                                                  PF_FRANGE | PF_RANDOM)) ||
-      !bop_share_pure_anywhere(name, argc, 0) || comp_method_index(c, "method_missing") >= 0)
+      !bop_share_pure_anywhere(name, argc, 0))
     return 0;
-  comp_cmethod_candidates(c, "method_missing", &missing);
-  if (missing) return 0;
   /* (a native class's empty placeholder row answers nothing) */
   const PolyCand *pc = comp_poly_candidates(c, name, &np);
   for (int i = 0; i < np; i++)
     if (!sh_native_placeholder(c, &pc[i], name)) return 0;
-  return !sh_singleton_accessor(F, c, name) && !sh_method_missing_reaches(c, n, name);
+  return !sh_singleton_accessor(F, c, name);
 }
 
 static void sh_record_boxed_fresh(ShareFacts *F, Compiler *c, int n,
@@ -2141,6 +2287,13 @@ static int sh_boxed_fresh_recorded(Compiler *c, int n) {
 static int sh_unknown_call(ShareFacts *F, Compiler *c, int n, int blk) {
   int vals[64];
   int nv = sh_args_vals(F, c, n, vals, 64);
+  { const char *stats = getenv("SPINEL_SHARE_STATS");
+    if (stats && stats[0] == '2') {
+      const char *fp = nt_file_path(c->nt, (int)nt_int(c->nt, n, "node_file", -1));
+      const char *nm = nt_kind(c->nt, n) == NK_CallNode ? nt_str(c->nt, n, "name") : nt_type(c->nt, n);
+      fprintf(stderr, "share-unknown: %s:%d node %d `%s` joins UNKNOWN (%d values)\n", fp ? fp : "?",
+              (int)nt_int(c->nt, n, "node_line", 0), n, nm ? nm : "?", nv);
+    } }
   for (int i = 0; i < nv; i++) {
     /* A proc handed self can keep or mutate that receiver. */
     if (vals[i] >= 0 && F->kind[vals[i]] == SHK_SELF) F->own[vals[i]] |= SHE_IDENTITY | SHE_COMPARED;
@@ -2296,14 +2449,16 @@ static int sh_native_call(ShareFacts *F, Compiler *c, int n, int cid, const char
   unsigned sh = nm >= 0 ? c->native_methods[nm].share : 0;
   if (!sh || (on_self && !(sh & NSH_FRESH))) return -2;
   /* one that keeps its argument (`io.string = s`) keeps it as the object's
-     String from then on, as a constructor does; its value is that String */
+     String from then on, as a constructor does; its value is that String,
+     which a new String argument is the object's too, no longer one no name
+     holds */
   if ((sh & NSH_KEEPS) && argc == 1) {
     const int *argv = call_args(c->nt, n, &argc);
     int av = sh_arg_val(F, c, argv[0]), e = sh_elem(F, rv);
     sh_union(F, e, av);
     /* (stored as a member is: the seal checks the route carries the handle) */
     sh_flow(F, SHFL_MEMBER, n, argv[0], e);
-    return av;
+    return av >= 0 ? av : e;
   }
   int u = sh_unknown_call(F, c, n, blk);
   if (sh & NSH_FRESH) return -1;
@@ -2411,13 +2566,7 @@ static int sh_new_call(ShareFacts *F, Compiler *c, int n, int recv, int blk) {
   if (cid < 0) return sh_builtin_new(F, c, n, recv, blk);
   ClassInfo *ci = &c->classes[cid];
   /* an exception keeps its message, which #message hands back */
-  if (class_is_exc_subclass(c, cid) && (!c->share_strings || cplan_initialize(c, n) < 0)) {
-    int vals[64];
-    int nv = sh_args_vals(F, c, n, vals, 64);
-    if (!c->share_strings)
-      for (int k = 0; k < nv; k++) sh_union(F, vals[k], F->unknown);
-    sh_exc_args(F, c, n);
-  }
+  if (class_is_exc_subclass(c, cid) && cplan_initialize(c, n) < 0) sh_exc_args(F, c, n);
   if (ci->is_struct) {
     int vals[64];
     int nv = sh_args_vals(F, c, n, vals, 64);
@@ -2432,7 +2581,9 @@ static int sh_new_call(ShareFacts *F, Compiler *c, int n, int recv, int blk) {
     }
     return -1;
   }
-  if (ci->is_native_class) {
+  /* (a subclass of a native class with no initialize of its own is built by the class's
+     constructor, as emit_native_ctor builds it: #9269) */
+  if (ci->is_native_class || (ci->nsub_root > 0 && comp_method_in_chain(c, cid, "initialize", NULL) < 0)) {
     int r = sh_native_new(F, c, n, cid);
     if (r != -2) return r;
   }
@@ -2440,6 +2591,14 @@ static int sh_new_call(ShareFacts *F, Compiler *c, int n, int recv, int blk) {
   if (mi < 0) return ci->def_node >= 0 ? -1 : -2;
   sh_bind(F, c, n, mi);
   if (blk >= 0 && nt_kind(nt, blk) == NK_BlockNode) sh_block_to_method(F, c, blk, mi);
+  /* a subclass of a native class whose object keeps a String, with an
+     initialize of its own: the value is the instance that initialize ran
+     on, which keeps what its super handed the class's constructor (#9258) */
+  if (sh_native_keeps_self(c, cid)) {
+    int r = sh_new(F, SHK_VALUE);
+    sh_union(F, r, sh_scope_holder(F, SHK_SELF, mi));
+    return r;
+  }
   return -1;
 }
 
@@ -2447,10 +2606,9 @@ static int sh_new_call(ShareFacts *F, Compiler *c, int n, int recv, int blk) {
    `[]=`, `to_h`), Object's, then a field's reader (`os.name`) or writer
    (`os.name = s`). */
 static int sh_ostruct_call(ShareFacts *F, Compiler *c, int n, const char *name, int rv, int blk) {
-  size_t ln = strlen(name);
   int s = bop_share_named(TY_OPENSTRUCT, name);
   if (!s) s = bop_share_named(BOP_ANY_RECV, name);
-  if (!s && ln > 1 && name[ln - 1] == '=' && strchr("=!<>[", name[0]) == NULL) s = BSH_STORE_LAST;
+  if (!s && name_is_plain_setter(name)) s = BSH_STORE_LAST;
   int args = nt_ref(c->nt, n, "arguments");
   int argc = 0;
   if (args >= 0) nt_arr(c->nt, args, "arguments", &argc);
@@ -2465,9 +2623,15 @@ static int sh_ostruct_call(ShareFacts *F, Compiler *c, int n, const char *name, 
    a mutation of it is one of that receiver's, direct when it is a holder's
    read; the walk gave each link its receiver's class (BSH_RECV), which the
    class test confirms. */
+/* Each link a walk passes stays passable (its row and types are fixed, and
+   two classes once joined stay joined), so a later walk from a node above
+   resumes where the last one from this node stopped (F->scb): a chain of n
+   links walked from each of them was n^2/2 steps. */
 static int sh_self_chain_base(ShareFacts *F, Compiler *c, int n) {
   const NodeTable *nt = c->nt;
-  for (n = an_unparen(nt, n); n >= 0 && nt_kind(nt, n) == NK_CallNode; ) {
+  int start = an_unparen(nt, n);
+  for (n = start; n >= 0 && nt_kind(nt, n) == NK_CallNode; ) {
+    if (n < F->nnodes && F->scb[n] >= 0 && F->scb[n] != n) { n = F->scb[n]; continue; }
     int r = an_unparen(nt, nt_ref(nt, n, "receiver"));
     TyKind rt = r >= 0 ? c->ntype[r] : TY_VOID;
     const char *nm = nt_str(nt, n, "name");
@@ -2479,6 +2643,7 @@ static int sh_self_chain_base(ShareFacts *F, Compiler *c, int n) {
       break;
     n = r;
   }
+  if (start >= 0 && start < F->nnodes) F->scb[start] = n;
   return n;
 }
 
@@ -2565,13 +2730,6 @@ static int sh_blk_bound(void *ctx, Compiler *c, int scope, const char *name) {
   return got;
 }
 
-/* A name a call can write an attribute by: any name ending in `=` but the
-   operators (`==`, `!=`, `===`, `<=`, `>=`, `[]=`). No identifier test, so a
-   name one would not recognize (`ítems=`) still counts as a write. */
-static int sh_writer_name(const char *nm) {
-  size_t n = nm ? strlen(nm) : 0;
-  return n >= 2 && nm[n - 1] == '=' && !strchr("=!<>]", nm[n - 2]);
-}
 static void sh_ivw_add(ShareFacts *F, const char *key, int node) {
   if (F->nivw >= F->civw) {
     F->civw = F->civw ? F->civw * 2 : 64;
@@ -2587,7 +2745,7 @@ static void sh_ivar_writes_build(ShareFacts *F, Compiler *c) {
   NT_FOREACH_KIND(nt, NK_CallNode, u) {
     const char *nm = nt_str(nt, u, "name");
     if (!nm) continue;
-    if (sh_writer_name(nm)) { sh_ivw_add(F, nm, u); continue; }
+    if (name_is_plain_setter(nm)) { sh_ivw_add(F, nm, u); continue; }
     int args = nt_ref(nt, u, "arguments");
     int argc = 0; const int *argv = args >= 0 ? nt_arr(nt, args, "arguments", &argc) : NULL;
     const char *lit = argc >= 1 ? sh_lit_name(nt, argv[0]) : NULL;
@@ -2598,18 +2756,18 @@ static void sh_ivar_writes_build(ShareFacts *F, Compiler *c) {
     }
     else if (is_send_family(nm) || is_method_object_name(nm)) {
       if (!lit || is_send_family(lit) || is_ivar_set(lit) || is_method_object_name(lit)) F->ivw_all = 1;
-      else if (sh_writer_name(lit)) sh_ivw_add(F, lit, u);
+      else if (name_is_plain_setter(lit)) sh_ivw_add(F, lit, u);
     }
     else if (is_alias_method_name(nm)) {
       const char *old = argc >= 2 ? sh_lit_name(nt, argv[1]) : NULL;
-      if (!old || sh_writer_name(old)) F->ivw_all = 1;
+      if (!old || name_is_plain_setter(old)) F->ivw_all = 1;
     }
     else if (r >= 0 && nt_kind(nt, r) == NK_ConstantReadNode && is_marshal_const(nt_str(nt, r, "name")))
       F->ivw_all = 1;
   }
   NT_FOREACH_KIND(nt, NK_AliasMethodNode, u) {
     const char *old = sh_lit_name(nt, nt_ref(nt, u, "old_name"));
-    if (!old || sh_writer_name(old)) F->ivw_all = 1;
+    if (!old || name_is_plain_setter(old)) F->ivw_all = 1;
   }
   /* an attribute's `||=` and `&&=` carry the writer's name, or only the
      reader's (`x`, asked for as such) */
@@ -2640,7 +2798,7 @@ static int sh_ivw_value(Compiler *c, int u) {
   const char *nm = nt_str(nt, u, "name");
   int args = nt_ref(nt, u, "arguments");
   int argc = 0; const int *argv = args >= 0 ? nt_arr(nt, args, "arguments", &argc) : NULL;
-  int want = sh_writer_name(nm) ? 1 : is_ivar_set(nm) || is_send_family(nm) ? 2 : 0;
+  int want = name_is_plain_setter(nm) ? 1 : is_ivar_set(nm) || is_send_family(nm) ? 2 : 0;
   if (!want || argc != want) return -1;
   NodeKind vk = nt_kind(nt, argv[want - 1]);
   return vk == NK_SplatNode || vk == NK_KeywordHashNode || vk == NK_BlockArgumentNode ? -1 : argv[want - 1];
@@ -2714,10 +2872,7 @@ static int sh_args_refuse_string(Compiler *c, int n, const char *name) {
   const NodeTable *nt = c->nt;
   int args = nt_ref(nt, n, "arguments");
   int argc = 0; const int *argv = args >= 0 ? nt_arr(nt, args, "arguments", &argc) : NULL;
-  for (int i = 0; i < argc; i++) {
-    NodeKind k = nt_kind(nt, argv[i]);
-    if (k == NK_SplatNode || k == NK_BlockArgumentNode || k == NK_KeywordHashNode) return 0;
-  }
+  if (nt_argv_has(nt, argv, argc, NT_ARG_SPLAT | NT_ARG_BLOCK | NT_ARG_KEYWORDS)) return 0;
   /* the arguments taken as Strings, from first to last */
   int int_ok;
   int from = str_mutator_str_args(name, argc, &int_ok);
@@ -2925,6 +3080,80 @@ static int sh_freeze_recv_assign(const Compiler *c, int n, int depth) {
 }
 
 static int sh_uplus_copies(Compiler *c, int n);
+
+/* A parameter's default of the builtin ENV: the compiler made it the
+   receiverless call `__env_to_h`, a snapshot of new Strings (BSH_PURE). */
+static int sh_env_default(const NodeTable *nt, int d) {
+  if (d < 0 || nt_kind(nt, d) != NK_CallNode || nt_ref(nt, d, "receiver") >= 0) return 0;
+  const char *dn = nt_str(nt, d, "name");
+  return dn && sp_streq(dn, "__env_to_h");
+}
+
+/* Is node r a read of a parameter whose default is the builtin ENV? Its
+   holder, or -1. */
+static int sh_env_param(ShareFacts *F, Compiler *c, int r) {
+  const NodeTable *nt = c->nt;
+  if (nt_kind(nt, r) != NK_LocalVariableReadNode) return -1;
+  Scope *sc = comp_scope_of(c, r);
+  const char *nm = nt_str(nt, r, "name");
+  if (!sc || !nm || sc->def_node < 0 || !sc->pdefault) return -1;
+  for (int j = 0; j < sc->nparams; j++) {
+    if (!sc->pnames[j] || !sp_streq(sc->pnames[j], nm)) continue;
+    int d = sc->pdefault[j];
+    if (!sh_env_default(nt, d)) return -1;
+    return sh_local_of(F, c, sc, nm, r);
+  }
+  return -1;
+}
+
+/* Is a call of the Hash method name on an ENV default a read of it? A read
+   answers or hands its block the snapshot's own Strings, new each call, so
+   it can take a stand-in of its own (sh_call). A call that stores into it
+   ([]=, store, default=, merge!, update, replace, transform_values!) puts a
+   value there a later read answers, and one the rows do not know may, so
+   every other call makes the parameter written, which joins the stand-ins
+   back (sh_settle_env). Removing (delete, shift, select!) stores nothing. */
+static int sh_env_read(const char *name) {
+  int hs = bop_share_named(BOP_ANY_HASH, name);
+  if (hs >= BSH_ITER && hs <= BSH_ITER_THEN) return hs != BSH_ITER_MAP_BANG;
+  return hs == BSH_PURE || hs == BSH_FROZEN || hs == BSH_RECV || hs == BSH_ELEM ||
+         hs == BSH_SUB || hs == BSH_FETCH || hs == BSH_ELEM_N;
+}
+
+/* Is a call's argument lent to parameter p, or to an element of it? A lent
+   argument is joined to its parameter only when the lends settle, after
+   this, so the class of p alone does not show it. */
+static int sh_env_lent(ShareFacts *F, int p) {
+  int cur = sh_find(F, p);
+  for (int depth = 0; depth < 8 && cur >= 0; depth++) {
+    for (int i = 0; i < F->nlend; i++)
+      if (F->lend_par[i] >= 0 && sh_find(F, F->lend_par[i]) == cur) return 1;
+    int e = F->elem[cur];
+    cur = e >= 0 ? sh_find(F, e) : -1;
+  }
+  return 0;
+}
+
+/* After the walk: a parameter whose default is ENV and that nothing else
+   reaches (no write, no argument, no unknown caller, no call that stores
+   into it) holds only ENV, whose elements are new Strings each read; what
+   the program does through it shares none, so its stand-ins stay apart.
+   Any other parameter is its stand-ins. (This runs before the lends
+   settle, so the stand-ins join the classes they settle over; a stand-in
+   kept apart has no fact recorded against it that a merge would need to
+   carry, as it is never merged. Each read has a stand-in of its own: the
+   reads of one ENV are unrelated classes, which is sound while nothing
+   stores into it, as CRuby's ENV values are frozen Strings, no one of which
+   can be changed in place.) */
+static void sh_settle_env(ShareFacts *F) {
+  for (int i = 0; i < F->nenv; i++) {
+    int p = F->env_p[i], r = sh_find(F, p);
+    int pure = (F->own[p] & SHE_ENVDEF) && !(F->own[p] & SHE_WRITTEN) && F->nmem[r] == 1 &&
+               !(F->flags[r] & SHF_UNKNOWN) && !sh_env_lent(F, p);
+    if (!pure) sh_union(F, F->env_st[i], p);
+  }
+}
+
 static int sh_call(ShareFacts *F, Compiler *c, int n) {
   const NodeTable *nt = c->nt;
   const char *name = nt_str(nt, n, "name");
@@ -2934,6 +3163,21 @@ static int sh_call(ShareFacts *F, Compiler *c, int n) {
   int args = nt_ref(nt, n, "arguments");
   int argc = 0; const int *argv = args >= 0 ? nt_arr(nt, args, "arguments", &argc) : NULL;
   int rv = recv >= 0 ? sh_val(F, c, recv) : -1;
+  if (recv >= 0 && rv >= 0) {
+    int ep = sh_env_param(F, c, recv);
+    if (ep >= 0 && !sh_env_read(name)) F->own[ep] |= SHE_WRITTEN;
+    else if (ep >= 0 && sh_find(F, ep) == sh_find(F, rv)) {
+      if (F->nenv >= F->cenv) {
+        F->cenv = F->cenv ? F->cenv * 2 : 16;
+        F->env_st = realloc(F->env_st, sizeof(int) * (size_t)F->cenv);
+        F->env_p = realloc(F->env_p, sizeof(int) * (size_t)F->cenv);
+        if (!F->env_st || !F->env_p) { fprintf(stderr, "spinel: out of memory\n"); exit(1); }
+      }
+      rv = sh_new(F, SHK_VALUE);
+      F->env_st[F->nenv] = rv;
+      F->env_p[F->nenv++] = ep;
+    }
+  }
   TyKind rt = recv >= 0 ? c->ntype[recv] : TY_VOID;
   int maybe_str = recv >= 0 && (rt == TY_STRING || rt == TY_STRBUF || rt == TY_POLY || rt == TY_UNKNOWN);
   /* (a String receiver whose class the program gives the name runs that
@@ -2947,6 +3191,14 @@ static int sh_call(ShareFacts *F, Compiler *c, int n) {
       if (other >= 0) F->own[other] |= SHE_IDENTITY | SHE_COMPARED;
     }
   }
+  /* an instance variable kept on a String (`@x` in a String method, the
+     reflection on one): the runtime's table is keyed by the String's
+     handle, so the receiver's identity is used, as a comparison by
+     identity uses it */
+  if (c->share_strings && (is_bivar_access(name) || is_ivar_reflection_name(name)) && (recv < 0 || maybe_str)) {
+    int identity = recv < 0 || nt_kind(nt, recv) == NK_SelfNode ? sh_self(F, c, sh_method_index(c, n)) : rv;
+    if (identity >= 0) F->own[identity] |= SHE_IDENTITY | SHE_COMPARED | SHE_IVARS;
+  }
 
   /* an in-place String mutation of the receiver: through a boxed or an
      untyped receiver, only one a String can make, on a receiver that can
@@ -2954,8 +3206,8 @@ static int sh_call(ShareFacts *F, Compiler *c, int n) {
      call can be one only if a write of the ivar stores one:
      sh_ivar_string) */
   /* Encoding and frozen-state changes are visible through every alias. */
-  const PolyLits recv_lits = { sh_blk_bound, F, c->share_strings ? sh_ivar_string : NULL };
-  if (maybe_str && bop_name_mutates(name, c->share_strings ? 0 : BOP_MUT_LOCAL) &&
+  const PolyLits recv_lits = { sh_blk_bound, F, sh_ivar_string };
+  if (maybe_str && bop_name_mutates(name, 0) &&
       (rt == TY_STRING || rt == TY_STRBUF ||
        (!sh_args_refuse_string(c, n, name) && an_recv_may_be_string(c, recv, &recv_lits)))) {
     int base = sh_self_chain_base(F, c, recv);
@@ -2973,9 +3225,10 @@ static int sh_call(ShareFacts *F, Compiler *c, int n) {
     const char *sym = sh_lit_name(nt, bx);
     if (sym && bx >= 0 && nt_kind(nt, bx) == NK_SymbolNode) {
       /* `&:upcase!` runs the name on each element */
-      if (bop_name_mutates(sym, c->share_strings ? 0 : BOP_MUT_LOCAL))
+      if (bop_name_mutates(sym, 0))
         sh_mark_at(F, sh_elem(F, rv), SHF_MUT | SHF_INDIRECT, n);
       sh_dyn_name(F, sym);
+      F->dyn_args = 1;
     }
     else sh_union(F, sh_elem(F, rv), F->unknown);
   }
@@ -3001,7 +3254,17 @@ static int sh_call(ShareFacts *F, Compiler *c, int n) {
     Scope *sc = comp_scope_of(c, n);
     if (c->share_strings && sc && !sc->reachable) return -1;
     const char *lit = argc >= 1 ? sh_lit_name(nt, argv[0]) : NULL;
-    sh_dyn_name(F, lit);
+    /* a runtime name whose arms are complete (desugar_dynamic_send,
+       dyn_send_complete): every method the send can reach has an arm the
+       walk follows as a call of its own, and any other name raises
+       NoMethodError, so no method is reached by name beside them (#9627) */
+    if (lit || !nt_int(nt, n, "dyn_send_complete", 0)) {
+      sh_dyn_name(F, lit);
+      /* the arguments of a send are values at the site, joined to UNKNOWN
+         there (sh_unknown_call); only a send handing some on reaches
+         parameters with what the walk does not see */
+      if (argc != 1 || nt_kind(nt, argv[0]) == NK_SplatNode) F->dyn_args = 1;
+    }
     /* what an arm answers (desugar_dynamic_send's `recv.m(args)` for each
        name the receiver can take) is what the send answers: the receiver's
        String for `to_s`, `itself` or a bang, a field's for a reader, a
@@ -3050,7 +3313,9 @@ static int sh_call(ShareFacts *F, Compiler *c, int n) {
   /* a native class's method (its binding's `native_share`), on an object
      or, in the package's own Ruby methods, on self */
   /* (or on a box holding one: sh_boxed_native_class) */
-  int ncid = ty_is_object(rt) ? ty_object_class(rt) : recv < 0 ? sh_ivar_owner(c, n)
+  /* (a subclass of a native class, where no method of the program's answers
+     the name first, takes the class's binding: comp_native_answer_class) */
+  int ncid = ty_is_object(rt) ? comp_native_answer_class(c, ty_object_class(rt), name) : recv < 0 ? sh_ivar_owner(c, n)
              : c->share_strings && rt == TY_POLY ? sh_boxed_native_class(c, n, name, argc) : -1;
   if (ncid >= 0 && ncid < c->nclasses && c->classes[ncid].is_native_class) {
     int r = sh_native_call(F, c, n, ncid, name, argc, rv, blk, recv < 0);
@@ -3380,6 +3645,14 @@ static int sh_call(ShareFacts *F, Compiler *c, int n) {
       sh_uplus_copies(c, nt_ref(nt, n, "receiver")))
     return -1;
   TyKind fam = sh_family(rt);
+  /* a class that embeds a builtin (an Array, Hash or String subclass,
+     ary_root): a name its chain does not define, and the builtin_only call
+     a super is rewritten into (arysub_super_into), is the builtin's method
+     on the embedded value, which is the instance itself */
+  if (ty_is_object(rt) && comp_ary_root(c, ty_object_class(rt)) >= 0) {
+    int ecid = ty_object_class(rt);
+    fam = comp_ary_is_str(c, ecid) ? TY_STRING : comp_ary_is_hash(c, ecid) ? BOP_ANY_HASH : BOP_ANY_ARRAY;
+  }
   /* an iterator that keeps none of its block's values drops the block's
      own: a call there hands its method's value to no caller. (An
      Enumerator's each runs the iterator it was made by, map's included.) */
@@ -3446,8 +3719,32 @@ static int sh_super(ShareFacts *F, Compiler *c, int n) {
     r = sh_join(F, r, sh_scope_holder(F, SHK_RET, tg[i]));
   }
   if (ntg == 0) {
-    /* Exception#initialize keeps its message */
     Scope *cs = cur >= 0 ? &c->scopes[cur] : NULL;
+    /* super into the native class a subclass's method reaches (#9258):
+       initialize reaches the class's constructor, which keeps its first
+       String argument as the object's String, the way `StringIO.new(s)`
+       does (sh_native_new); another name reaches its binding, on the
+       instance the method runs on (sh_self). The explicit form only, as
+       the codegen takes it (emit_native_ctor on self, emit_native_super_call). */
+    if (cs && nt_kind(nt, n) == NK_SuperNode && sh_native_keeps_self(c, cs->class_id)) {
+      int root = c->classes[cs->class_id].nsub_root - 1, self = sh_self(F, c, cur);
+      int argc = 0; const int *argv = call_args(nt, n, &argc);
+      if (self >= 0 && is_initialize_family(cs->name)) {
+        int nm = comp_native_method_find(c, root, "new", argc, 1);
+        if (nm >= 0 && (c->native_methods[nm].share & NSH_KEEPS)) {
+          int e = sh_elem(F, self);
+          for (int i = 0; i < argc; i++) sh_union(F, i == 0 ? e : F->unknown, sh_arg_val(F, c, argv[i]));
+          if (argc > 0) sh_flow(F, SHFL_MEMBER, n, argv[0], e);
+          if (c->native_methods[nm].share & NSH_CHANGES) sh_mark_at(F, e, SHF_MUT | SHF_INDIRECT, n);
+          return self;
+        }
+      }
+      else if (self >= 0) {
+        int r = sh_native_call(F, c, n, root, cs->name, argc, self, blk, 0);
+        if (r != -2) return r;
+      }
+    }
+    /* Exception#initialize keeps its message */
     if (cs && cs->class_id >= 0 && class_is_exc_subclass(c, cs->class_id)) {
       if (nt_kind(nt, n) == NK_ForwardingSuperNode)
         for (int j = 0; j < cs->nparams; j++)
@@ -3925,8 +4222,7 @@ static int sh_str_cmp(const void *a, const void *b) {
    protocols: an operator, an index or a setter (sum's `+`, case's `===`). */
 static int sh_operator_name(const char *nm) {
   if (!(nm[0] == '_' || (nm[0] >= 'a' && nm[0] <= 'z') || (nm[0] >= 'A' && nm[0] <= 'Z'))) return 1;
-  size_t ln = strlen(nm);
-  return nm[ln - 1] == '=';
+  return name_is_plain_setter(nm);
 }
 
 /* A block given to user methods none of whose yields is read drops its
@@ -4123,6 +4419,9 @@ static void sh_finalize(ShareFacts *F) {
   for (int e = 0; e < n; e++) {
     if (F->kind[e] == SHK_SELF && compared[sh_root(F, e)])
       F->flags[sh_root(F, e)] |= SHF_IDENTITY;
+    /* a String that keeps instance variables is the object its table is
+       keyed by, in every name that holds it */
+    if (F->own[e] & SHE_IVARS) F->flags[sh_root(F, e)] |= SHF_IDENTITY;
     if (F->parent[e] == e) F->hcount[e] = F->nhold[e] - F->nelem[e];
   }
   free(compared);
@@ -4241,17 +4540,17 @@ static void sh_free(ShareFacts *F) {
   free(F->mut_n); free(F->mut_v);
   free(F->aj_v); free(F->aj_s); free(F->aj_done);
   free(F->fl_site); free(F->fl_val); free(F->fl_kind); free(F->fl_dest); free(F->into); free(F->pk); free(F->lam);
-  free(F->lsc); free(F->ret_m); free(F->ret_v); free(F->ret_done); free(F->unused); free(F->fresh_cont);
+  free(F->lsc); free(F->ret_m); free(F->ret_v); free(F->ret_done); free(F->unused); free(F->fresh_cont); free(F->dead);
   if (F->own_elig) free(F->byref_elig);
   free(F->byval); free(F->byval_done);
   free(F->rsite); free(F->mread); free(F->ret_joined);
   free(F->mb_m); free(F->mb_b); free(F->mb_start); free(F->mb_blk); free(F->blk_dyn);
   free(F->fw_from); free(F->fw_to); free(F->blk_unk); free(F->fresh_blk); free(F->fresh_call);
   free(F->kind); free(F->flags); free(F->own);
-  free(F->h); free(F->helem); free(F->bucket); free(F->hnext); free(F->nval);
+  free(F->h); free(F->helem); free(F->bucket); free(F->hnext); free(F->nval); free(F->scb);
   free(F->lend_arg); free(F->lend_par); free(F->lend_node); free(F->lend_direct); free(F->lend_done);
   free(F->dyn); free(F->union_stack);
-  free(F->any_new_blk); free(F->attr_r); free(F->attr_w); free(F->blkp); free(F->ivw);
+  free(F->any_new_blk); free(F->env_st); free(F->env_p); free(F->attr_r); free(F->attr_w); free(F->blkp); free(F->ivw);
   for (int i = 0; i < F->nivs; i++) free((char *)F->ivs[i].name);
   free(F->ivs);
   free(F->jump); free(F->jseen); free(F->fgen);
@@ -4682,6 +4981,70 @@ static void sh_mark_local_lambdas(ShareFacts *F, Compiler *c) {
   free(off); free(cand); free(cnt); free(outer);
 }
 
+/* The nodes of the methods the program never names. Such a method runs
+   nothing, so its body's reads and writes are no facts about the Strings the
+   program holds, and the walk leaves it out: `def run1(f, x) = q { f.call(x) }`
+   beside `def run(f) = q { f.call }` joined q's value (one holder per method,
+   not per call site) with what any proc may answer, and
+   `w = run(proc { +"new" }); w << "!"` was refused (#9258, cluster 9).
+   Scope.reachable is the census an earlier phase took, before the rewrites the
+   fixpoint adds calls through, so the walk takes its own census of the table
+   as it stands (compute_reachable), keyed by the table's version, and puts the
+   scopes' flags back as they were. A method the census reaches by name alone
+   (a send, a Symbol, an alias) counts as named. */
+static void sh_mark_subtree(const NodeTable *nt, int id, unsigned char *dead) {
+  if (id < 0 || id >= nt->count || dead[id]) return;
+  dead[id] = 1;
+  int nr = nt_num_refs(nt, id);
+  for (int i = 0; i < nr; i++) sh_mark_subtree(nt, nt_ref_at(nt, id, i), dead);
+  int na = nt_num_arrs(nt, id);
+  for (int i = 0; i < na; i++) {
+    int n = 0;
+    const int *ids = nt_arr_at(nt, id, i, &n);
+    for (int j = 0; j < n; j++) sh_mark_subtree(nt, ids[j], dead);
+  }
+}
+static const NodeTable *g_dead_nt;
+static unsigned g_dead_version;
+static int g_dead_count, g_dead_nscopes;
+static unsigned char *g_dead;
+static unsigned char *sh_dead_nodes(Compiler *c) {
+  const NodeTable *nt = c->nt;
+  size_t n = (size_t)(nt->count > 0 ? nt->count : 1);
+  if (!g_dead || g_dead_nt != nt || g_dead_version != nt->version || g_dead_count != nt->count ||
+      g_dead_nscopes != c->nscopes) {
+    unsigned char *was = malloc((size_t)(c->nscopes > 0 ? c->nscopes : 1));
+    free(g_dead);
+    g_dead = calloc(n, 1);
+    if (!was || !g_dead) { fprintf(stderr, "spinel: out of memory\n"); exit(1); }
+    /* a node two scopes own (a clone of a method the dispatch splices keeps
+       its source's def) is dead only when no scope that owns it is reached */
+    unsigned char *live = calloc(n, 1);
+    if (!live) { fprintf(stderr, "spinel: out of memory\n"); exit(1); }
+    for (int s = 0; s < c->nscopes; s++) was[s] = (unsigned char)c->scopes[s].reachable;
+    compute_reachable(c, 1);
+    for (int s = 0; s < c->nscopes; s++) {
+      Scope *m = &c->scopes[s];
+      if ((m->reachable || was[s]) && m->def_node >= 0) { sh_mark_subtree(nt, m->def_node, live); sh_mark_subtree(nt, m->body, live); }
+    }
+    for (int s = 0; s < c->nscopes; s++) {
+      Scope *m = &c->scopes[s];
+      /* (dead only where the earlier census agrees: a scope a rewrite made
+         is reached by a mark of its own, not by a name, as the proc form of
+         a reopening's method is) */
+      if (!m->reachable && !was[s] && m->def_node >= 0) { sh_mark_subtree(nt, m->def_node, g_dead); sh_mark_subtree(nt, m->body, g_dead);
+        if (getenv("SPINEL_SHARE_DEAD")) fprintf(stderr, "share dead: %s%s%s (scope %d, was %d)\n", m->class_id >= 0 ? c->classes[m->class_id].name : "", m->class_id >= 0 ? (m->is_cmethod ? "." : "#") : "", m->name ? m->name : "?", s, was[s]); }
+      m->reachable = was[s];
+    }
+    for (size_t i = 0; i < n; i++) if (live[i]) g_dead[i] = 0;
+    free(live); free(was);
+    g_dead_nt = nt; g_dead_version = nt->version; g_dead_count = nt->count; g_dead_nscopes = c->nscopes;
+  }
+  unsigned char *d = malloc(n);
+  if (!d) { fprintf(stderr, "spinel: out of memory\n"); exit(1); }
+  memcpy(d, g_dead, n);
+  return d;
+}
 static ShareFacts *sh_build(Compiler *c, int closed) {
   const NodeTable *nt = c->nt;
   cplan_targets_drop();
@@ -4708,10 +5071,13 @@ static ShareFacts *sh_build(Compiler *c, int closed) {
   F->any_callable = -1;
   F->nnodes = nt->count;
   F->nval = malloc(sizeof(int) * (size_t)(F->nnodes > 0 ? F->nnodes : 1));
-  for (int i = 0; i < F->nnodes; i++) F->nval[i] = -2;
+  F->scb = malloc(sizeof(int) * (size_t)(F->nnodes > 0 ? F->nnodes : 1));
+  if (!F->nval || !F->scb) { fprintf(stderr, "spinel: out of memory\n"); exit(1); }
+  for (int i = 0; i < F->nnodes; i++) F->nval[i] = -2, F->scb[i] = -1;
   sh_mutable_consts(F, c);
   F->unused = calloc((size_t)(F->nnodes > 0 ? F->nnodes : 1), 1);
   F->fresh_cont = calloc((size_t)(F->nnodes > 0 ? F->nnodes : 1), 1);
+  F->dead = sh_dead_nodes(c);
   size_t ns = (size_t)(c->nscopes > 0 ? c->nscopes : 1);
   /* the default build's answer once compute_byref_out_params has given it,
      else this build's own: the types still move until then */
@@ -4755,18 +5121,23 @@ static ShareFacts *sh_build(Compiler *c, int closed) {
   static const NodeKind loops[] = { NK_WhileNode, NK_UntilNode, NK_ForNode };
   for (int k = 0; k < 3; k++)
     NT_FOREACH_KIND(nt, loops[k], ln) sh_mark_last_unused(F, nt, nt_ref(nt, ln, "statements"), SHU_TAIL);
-  for (int n = 0; n < F->nnodes; n++) sh_val(F, c, n);
+  for (int n = 0; n < F->nnodes; n++) if (!F->dead[n]) sh_val(F, c, n);
   sh_settle_any_new(F, c);
   /* each method's value is its body's last, and its defaults bind its
-     parameters */
+     parameters (a method the program never names binds nothing: sh_dead_nodes) */
   for (int mi = 0; mi < c->nscopes; mi++) {
     Scope *m = &c->scopes[mi];
-    if (m->def_node < 0) continue;
+    if (m->def_node < 0 || F->dead[m->def_node]) continue;
     if (m->body >= 0) sh_ret(F, mi, sh_stmts_val(F, c, m->body));
     for (int j = 0; j < m->nparams; j++) {
       if (!m->pdefault || m->pdefault[j] < 0 || !m->pnames[j]) continue;
       int p = sh_local_of(F, c, m, m->pnames[j], m->def_node);
-      if (p >= 0) F->own[p] |= SHE_WRITTEN;
+      int dn = m->pdefault[j];
+      int env_def = sh_env_default(nt, dn);
+      /* (an ENV default sets SHE_ENVDEF in place of SHE_WRITTEN, so a write
+         of the parameter stays told apart; sh_lendable, SHE_WRITTEN's other
+         reader, asks a String-typed parameter, which an ENV hash is not) */
+      if (p >= 0) F->own[p] |= env_def ? SHE_ENVDEF : SHE_WRITTEN;
       sh_union(F, p, sh_val(F, c, m->pdefault[j]));
       sh_flow(F, SHFL_WRITE, m->def_node, m->pdefault[j], p);
     }
@@ -4781,8 +5152,15 @@ static ShareFacts *sh_build(Compiler *c, int closed) {
     if (!reach) continue;
     sh_union(F, sh_self(F, c, mi), F->unknown);
     F->mread[mi] = 1;
-    for (int j = 0; j < m->nparams; j++)
-      sh_union(F, m->pnames[j] ? sh_local_of(F, c, m, m->pnames[j], m->def_node) : -1, F->unknown);
+    /* (the parameters meet UNKNOWN when the call can hand them something
+       the walk does not see: a method_missing, a Method or a define_method
+       body, a send with arguments. A send of a computed name with none
+       binds each parameter its default only, and what the program binds
+       by calls the walk sees, as a direct call does; a call the walk does
+       not see, such as a case/when's ===, is as unseen without a send) */
+    if (F->dyn_args || sp_streq(m->name, "method_missing"))
+      for (int j = 0; j < m->nparams; j++)
+        sh_union(F, m->pnames[j] ? sh_local_of(F, c, m, m->pnames[j], m->def_node) : -1, F->unknown);
     sh_union(F, sh_scope_holder(F, SHK_RET, mi), F->unknown);
     F->ret_joined[mi] = 1;
     F->blk_unk[mi] = 1;
@@ -4800,6 +5178,7 @@ static ShareFacts *sh_build(Compiler *c, int closed) {
     if (!ci->is_struct && !F->dyn_ivars) continue;
     for (int i = 0; i < ci->nivars; i++) sh_union(F, sh_ivar(F, c, k, ci->ivars[i], -1), F->unknown);
   }
+  sh_settle_env(F);
   sh_settle_reads(F, c);
   sh_settle_lends(F, c);
   sh_settle_peeks(F, c);
@@ -5127,114 +5506,6 @@ static int sh_native_placeholder(Compiler *c, const PolyCand *p, const char *nam
   if (comp_reader_in_chain(c, p->cls, name, NULL)) return 0;
   return !comp_poly_arm_defines(c, p->cls, name);
 }
-/* Does class k answer `name` itself: a method or a reader in its chain,
-   or a native binding? */
-static int sh_class_answers(Compiler *c, int k, const char *name) {
-  return comp_method_in_chain(c, k, name, NULL) >= 0 || comp_reader_in_chain(c, k, name, NULL) ||
-         comp_poly_arm_defines(c, k, name);
-}
-/* Does class j's chain hold class or module k: j itself, a superclass, or
-   a module one of them includes or prepends (directly or through another
-   module)? Every chain holds Object, BasicObject and Kernel, and k < 0
-   stands for them. */
-static int sh_chain_holds(Compiler *c, int j, int k) {
-  if (k < 0 || (c->classes[k].name && is_object_root(c->classes[k].name))) return 1;
-  for (int a = j, d = 0; a >= 0 && a < c->nclasses && d <= c->nclasses; a = c->classes[a].parent, d++) {
-    if (a == k) return 1;
-    for (int m = 0; m < c->classes[a].nincluded_mods; m++)
-      if (comp_module_includes(c, c->classes[a].included_mods[m], k, 0)) return 1;
-  }
-  return 0;
-}
-/* Can a hook in class or module k whose instances the boxed-receiver walk
-   does not list as a class of its own (Object, a reopened builtin, a
-   builtin module; k < 0 for every object) answer call `call` of `name`?
-   Where the receiver can be a builtin value (nil, a literal, a builtin
-   class's instance: poly_recv_builtin) or the walk cannot bound it, it
-   can; otherwise only through a class the walk lists (*ks, *nk, asked once
-   for the call) whose chain holds k and lacks the name. */
-static int sh_unlisted_hook_reaches(Compiler *c, int call, const char *name, int k,
-                                    const int **ks, int *nk) {
-  if (*nk < 0) *ks = poly_recv_classes(c, call, nk);
-  if (!*ks || poly_recv_builtin(c, call)) return 1;
-  for (int x = 0; x < *nk; x++)
-    if (sh_chain_holds(c, (*ks)[x], k) && !sh_class_answers(c, (*ks)[x], name)) return 1;
-  return 0;
-}
-/* Can module mod's method_missing hook answer call `call` of `name`? The
-   hook is in the chain of each class that includes or prepends the module
-   (an object's extend makes such a class), and of its subclasses: one that
-   lacks the name reaches the hook where the receiver can be of it, by the
-   boxed-receiver walk, a singleton's always. A module included at the top
-   level, by a builtin module (Kernel, Comparable) or by a class the walk
-   does not bound (a builtin's) is in the chain of values the walk does not
-   list (sh_unlisted_hook_reaches), and one a class extends answers on the
-   class itself, which always counts. */
-static int sh_module_hook_reaches(Compiler *c, int call, const char *name, int mod,
-                                  const int **ks, int *nk) {
-  for (int t = 0; t < c->ntoplevel_includes; t++)
-    if (comp_module_includes(c, c->toplevel_includes[t], mod, 0))
-      return sh_unlisted_hook_reaches(c, call, name, -1, ks, nk);
-  for (int j = 0; j < c->nclasses; j++) {
-    ClassInfo *cj = &c->classes[j];
-    for (int e = 0; e < cj->nextended_mods; e++)
-      if (comp_module_includes(c, cj->extended_mods[e], mod, 0)) return 1;
-    if (comp_class_is_module(c, cj)) {
-      if (cj->name && is_builtin_module_name(cj->name) && comp_module_includes(c, j, mod, 0) &&
-          sh_unlisted_hook_reaches(c, call, name, j, ks, nk)) return 1;
-      continue;
-    }
-    if (!sh_chain_holds(c, j, mod) || sh_class_answers(c, j, name)) continue;
-    if (cj->is_singleton_of) return 1;
-    if ((cj->name && is_builtin_class_name(cj->name)) || !cls_fact_bounded(c, j)) {
-      if (sh_unlisted_hook_reaches(c, call, name, j, ks, nk)) return 1;
-      continue;
-    }
-    if (*nk < 0) *ks = poly_recv_classes(c, call, nk);
-    if (!*ks) return 1;
-    for (int x = 0; x < *nk; x++)
-      if ((*ks)[x] == j) return 1;
-  }
-  return 0;
-}
-/* Can a method_missing hook answer call `call` of `name`, as CRuby routes
-   a call no method of the receiver's class answers: a class whose chain
-   holds a hook (a Ruby method, a reader, a native binding) and not the
-   name, that the receiver can be? The boxed-receiver walk lists the
-   program's classes and the native classes the receiver can be
-   (poly_recv_classes, asked only once such a class turns up); a hook in
-   an object's singleton class, or for a receiver the walk cannot bound,
-   counts. A hook in a class the walk does not bound (Object, a reopened
-   builtin, an exception's) counts where the receiver can be a builtin
-   value, nil included (an element read past the end, a missing else), or
-   of a listed class below it that lacks the name
-   (sh_unlisted_hook_reaches). A module's hook counts through the classes
-   that include it (sh_module_hook_reaches). A hook that only classes
-   answering the name themselves reach, or only classes the receiver never
-   is, answers nothing here. (Spinel never routes a call to the hook; this
-   keeps CRuby's answer in view.) */
-static int sh_method_missing_reaches(Compiler *c, int call, const char *name) {
-  int n = 0, nk = -1;
-  const int *ks = NULL;
-  const PolyCand *p = comp_poly_candidates(c, "method_missing", &n);
-  for (int i = 0; i < n; i++) {
-    int k = p[i].cls;
-    if (sh_native_placeholder(c, &p[i], "method_missing") || sh_class_answers(c, k, name)) continue;
-    if (c->classes[k].is_singleton_of) return 1;
-    if (!p[i].native && !cls_fact_bounded(c, k)) {
-      if (comp_class_is_module(c, &c->classes[k]) ? sh_module_hook_reaches(c, call, name, k, &ks, &nk)
-                                                   : sh_unlisted_hook_reaches(c, call, name, k, &ks, &nk))
-        return 1;
-      continue;
-    }
-    if (nk < 0) ks = poly_recv_classes(c, call, &nk);
-    if (!ks) return 1;
-    for (int j = 0; j < nk; j++)
-      if (ks[j] == k) return 1;
-  }
-  return 0;
-}
-
 /* A boxed call's builtin arms answer a value of their own when the
    any-receiver row says so. String's receiver conversions are the
    exception to Object's row: to_s can hand its String back unchanged. */
@@ -5247,15 +5518,10 @@ static int sh_builtin_fresh(Compiler *c, int call, int ostruct) {
      other receiver raises. The arity tables already record that ownership.
      The dispatch plan must also exclude readers, native bindings and
      catch-all arms such as OpenStruct's member read. Object's public
-     method table covers the names the arity tables omit. A user-defined
-     method_missing can answer a name with no ordinary target too: a
-     top-level one for any receiver, a class's where the receiver can be of
-     a class that has the hook and not the name. */
+     method table covers the names the arity tables omit. (A method_missing
+     hook answers no name: Spinel never routes a call to it, and warns
+     where one is defined.) */
   if (object_public_method_name(name)) return 0;
-  if (comp_method_index(c, "method_missing") >= 0) return 0;
-  int missing = 0;
-  comp_cmethod_candidates(c, "method_missing", &missing);
-  if (missing) return 0;
   /* With no builtin face or dynamic fields, only the user methods can
      answer. Their freshness is checked by the caller. */
   if (!ostruct && !bop_name_has_reader(name, BOP_READ_NUMERIC | BOP_READ_CONTAINER | BOP_READ_STRING) &&
@@ -5277,9 +5543,7 @@ static int sh_builtin_fresh(Compiler *c, int call, int ostruct) {
       for (int j = 0; j < ntg; j++) if (tg[j] == p[i].mi) { found = 1; break; }
       if (!found) return 0;
     }
-    /* a class's hook is asked last: whether the receiver can be of its
-       class walks the receiver's values, and only an answer of 1 needs it */
-    if (user_methods > 0) return !sh_method_missing_reaches(c, call, name);
+    if (user_methods > 0) return 1;
   }
   return 0;
 }
@@ -5673,6 +5937,13 @@ int share_frozen_string(Compiler *c, int n) {
   if (u >= 0 && nt_kind(nt, u) == NK_ConstantReadNode) {
     const char *nm = nt_str(nt, u, "name");
     return is_engine_string_const(nm) && !comp_const(c, nm);
+  }
+  /* (File::NULL and the separators, static literals while the program
+     has no File of its own) */
+  if (u >= 0 && nt_kind(nt, u) == NK_ConstantPathNode) {
+    int par = nt_ref(nt, u, "parent");
+    const char *pn = par >= 0 && nt_kind(nt, par) == NK_ConstantReadNode ? nt_str(nt, par, "name") : NULL;
+    return pn && sp_streq(pn, "File") && comp_class_index(c, "File") < 0 && is_file_string_const(nt_str(nt, u, "name"));
   }
   return share_frozen_literal(c, n);
 }
@@ -6279,8 +6550,17 @@ static void sh_route_rt_mark(Compiler *c, const ShareRoute *q) {
     nt_node_set_int((NodeTable *)c->nt, q->rt_site, "scan_rtcheck", 1);
 }
 
+/* Is node n inside a method the program never names (sh_dead_nodes)? Such a
+   node runs nothing: the walk leaves it out, and a route recorded there, or
+   one that ends there (its value never reaches the end), is not refused. */
+int share_node_dead(const Compiler *c, int n) {
+  const ShareFacts *F = c->share;
+  return F && F->dead && n >= 0 && n < F->nnodes && F->dead[n];
+}
+
 int share_route_defer(Compiler *c, const ShareRoute *q, const char *msg) {
   if (!c->share_strings) return 0;
+  if (share_node_dead(c, q->site) || share_node_dead(c, q->to)) return 1;
   if (repr_sealed()) {
     if (!sh_route_ok(c, q)) return 0;
     sh_route_rt_mark(c, q);
@@ -6307,6 +6587,8 @@ int share_route_defer(Compiler *c, const ShareRoute *q, const char *msg) {
 void share_routes_check(Compiler *c) {
   for (int i = 0; i < c->nshare_route; i++) {
     const ShareRoute *r = &c->share_route[i];
+    /* (a method the program never names runs nothing) */
+    if (share_node_dead(c, r->site) || share_node_dead(c, r->to)) continue;
     const char *stats = getenv("SPINEL_SHARE_STATS");
     if (stats && stats[0] == '2')
       fprintf(stderr, "share-route: site %d value %d%s to %d%s%s%s carry %d ok=%d\n", r->site, r->value,
@@ -6319,9 +6601,9 @@ void share_routes_check(Compiler *c) {
     }
     /* the refusal says which half the rule could not answer */
     const char *lead = why == SH_ROUTE_UNSEEN
-      ? "under --share-strings, the share analysis does not follow this route, so it cannot prove "
+      ? "the share analysis does not follow this route, so it cannot prove "
         "that no other name sees the copy: "
-      : "under --share-strings, this String is shared with another name, and the route does not "
+      : "this String is shared with another name, and the route does not "
         "carry the shared handle yet: ";
     size_t n = strlen(lead) + strlen(r->msg) + 1;
     char *m = malloc(n);

@@ -224,7 +224,7 @@ static void emit_io_line_args_spread(Compiler *c, const int *argv, int argc, int
   const NodeTable *nt = c->nt;
   int tpa = ++g_tmp, kwh = -1;
   buf_printf(b, "sp_PolyArray *_t%d = sp_PolyArray_new(); SP_GC_ROOT(_t%d); ", tpa, tpa);
-  if (argc > 0 && nt_kind(nt, argv[argc - 1]) == NK_KeywordHashNode) kwh = argv[argc - 1];
+  if (nt_argv_kwh(nt, argv, argc) >= 0) kwh = argv[argc - 1];
   emit_push_arg_list(c, argv, kwh >= 0 ? argc - 1 : argc, tpa, b);
   /* every argument is evaluated before any of them is checked */
   int th = ++g_tmp, any = kwh >= 0 ? poly_kw_any_key(c, kwh) : 0;
@@ -262,15 +262,8 @@ static int emit_io_read_outbuf(Compiler *c, int id, const char *name, const char
                                int nint, int ob, int rest, Buf *b) {
   TyKind bt = comp_ntype(c, ob);
   int boxed = repr_of(c, ob).kind == RK_BOXED;
-  Buf ref; memset(&ref, 0, sizeof ref);
-  /* The default build already has handle slots, including unshared
-     accumulators. Fill that slot, and answer its handle under a demand.
-     Its rooted box keeps the old bytes alive across the read. */
-  int handle = !repr_share_rule(c) && strbuf_slot_text(c, ob, &ref);
-  if (!boxed && !handle && (bt == TY_STRING || bt == TY_STRBUF)) return 0;
-  emit_io_read_buffer(c, name, fn, r, argv, nint, ob, rest, boxed || handle,
-                      handle && repr_of(c, id).demand, handle ? ref.p : NULL, b);
-  free(ref.p);
+  if (!boxed && (bt == TY_STRING || bt == TY_STRBUF)) return 0;
+  emit_io_read_buffer(c, name, fn, r, argv, nint, ob, rest, boxed, 0, NULL, b);
   return 1;
 }
 
@@ -290,7 +283,7 @@ static int io_read_nonblock_outbuf(Compiler *c, int id) {
     if (nk != 1 || kwh_lookup(nt, argv[2], "exception") < 0) return 0;
   }
   else if (argc != 2) return 0;
-  if (recv < 0 || nt_ref(nt, id, "block") >= 0 || call_has_splat_arg(nt, argv, argc)) return 0;
+  if (recv < 0 || nt_ref(nt, id, "block") >= 0 || nt_argv_has_splat(nt, argv, argc)) return 0;
   Repr rr = repr_of(c, recv);
   if (rr.as_ty != TY_IO && rr.kind != RK_BOXED) return 0;
   int targets[CPT_MAX];
@@ -474,7 +467,7 @@ int strbuf_io_outbuf(Compiler *c, int id) {
   int recv = nt_ref(nt, id, "receiver"), argc = 0;
   const int *argv = call_args(nt, id, &argc);
   int ob = sh == BSH_FILL2 ? 2 : 1;
-  if (recv < 0 || argc != ob + 1 || nt_ref(nt, id, "block") >= 0 || call_has_splat_arg(nt, argv, argc)) return -1;
+  if (recv < 0 || argc != ob + 1 || nt_ref(nt, id, "block") >= 0 || nt_argv_has_splat(nt, argv, argc)) return -1;
   Repr rr = repr_of(c, recv);
   if (rr.as_ty != TY_IO && rr.kind != RK_BOXED) return -1;
   int targets[CPT_MAX];
@@ -545,8 +538,7 @@ static int boxed_socket_opt(const char *name, int argc) {
 static int emit_io_socket_opt_call(Compiler *c, const NodeTable *nt, const char *name, const char *r,
                                    int argc, const int *argv, Buf *b) {
   if (sp_streq(name, "connect_nonblock")) {
-    const char *lty9 = argc > 0 ? nt_type(nt, argv[argc - 1]) : NULL;
-    int kwh9 = (lty9 && sp_streq(lty9, "KeywordHashNode")) ? argv[argc - 1] : -1;
+    int kwh9 = nt_argv_kwh(nt, argv, argc);
     int exc9 = kwh9 >= 0 ? kwh_lookup(nt, kwh9, "exception") : -1;
     int no_exc = exc9 >= 0 && nt_type(nt, exc9) && sp_streq(nt_type(nt, exc9), "FalseNode");
     int pos9 = kwh9 >= 0 ? argc - 1 : argc;
@@ -615,6 +607,37 @@ static int emit_io_socket_opt_call(Compiler *c, const NodeTable *nt, const char 
   return 0;
 }
 
+/* The socket reads emit_io_socket_recv_call answers, at the arity it does */
+static int socket_recv_call(const char *name, int argc) {
+  return (sp_streq(name, "recv") || sp_streq(name, "recvfrom")) && argc == 1;
+}
+
+/* recv and recvfrom of the socket in C expression r, up to the length node
+   len: the typed arm's, and a socket a block or a thread takes as its
+   parameter (a boxed handle) answers the same way. */
+static void emit_io_socket_recv_call(Compiler *c, const char *name, const char *r, int len, Buf *b) {
+  if (sp_streq(name, "recv")) {
+    buf_printf(b, "sp_sock_recv(%s, ", r); emit_int_expr(c, len, b); buf_puts(b, ")");
+    return;
+  }
+  /* recvfrom -> [payload, ["AF_INET", port, ip, ip]]; the payload and
+     the peer's address are new Strings, held while the Arrays are made */
+  int tp = ++g_tmp, ti = ++g_tmp, to = ++g_tmp, ta = ++g_tmp, tw = ++g_tmp;
+  buf_printf(b, "({ const char *_t%d = NULL; sp_int _t%d = 0;"
+                " const char *_t%d = sp_sock_recvfrom(%s, ", ti, tp, to, r);
+  emit_int_expr(c, len, b);
+  buf_printf(b, ", &_t%d, &_t%d); SP_GC_ROOT(_t%d); SP_GC_ROOT(_t%d);"
+                " sp_PolyArray *_t%d = sp_PolyArray_new(); SP_GC_ROOT(_t%d);"
+                " sp_PolyArray_push(_t%d, sp_box_str(strchr(_t%d, ':') ? SPL(\"AF_INET6\") : SPL(\"AF_INET\")));"
+                " sp_PolyArray_push(_t%d, sp_box_int(_t%d));"
+                " sp_PolyArray_push(_t%d, sp_box_str(_t%d));"
+                " sp_PolyArray_push(_t%d, sp_box_str(_t%d));"
+                " sp_PolyArray *_t%d = sp_PolyArray_new(); SP_GC_ROOT(_t%d);"
+                " sp_PolyArray_push(_t%d, sp_box_str(_t%d));"
+                " sp_PolyArray_push(_t%d, sp_box_poly_array(_t%d)); _t%d; })",
+             ti, tp, ti, to, ta, ta, ta, ti, ta, tp, ta, ti, ta, ti, tw, tw, tw, to, tw, ta, tw);
+}
+
 /* accept_nonblock as the boxed arm takes it: bare, or with a literal
    `exception: false` alone; any other keyword stays with the general
    dispatch, which words it */
@@ -630,6 +653,29 @@ static int boxed_accept_nb_ok(const NodeTable *nt, const char *name, int argc, c
 static int boxed_winsize_set(Compiler *c, const char *name, int argc, const int *argv) {
   return sp_streq(name, "winsize=") && argc == 1 && sp_feature_enabled("io/console") &&
          repr_of(c, argv[0]).elem == TY_INT;
+}
+
+static int emit_io_timeout_set(Compiler *c, int id, int recv, int value, Buf *b) {
+  int tv = ++g_tmp, ta = ++g_tmp, tf = ++g_tmp;
+  buf_puts(b, "({ ");
+  tv = hold_operand(c, recv, TY_POLY, 1, tv, 1, " ", b);
+  ta = hold_operand(c, value, TY_POLY, 1, ta, 1, " ", b);
+  buf_printf(b, "sp_File *_t%d = sp_poly_as_io(_t%d, \"timeout=\"); ", tf, tv);
+  emit_stat_handle_nomethod(tf, tv, "timeout=", b);
+  buf_printf(b, "sp_File_set_timeout(_t%d, _t%d); ", tf, ta);
+  Repr result = repr_of(c, id);
+  if (call_is_setter_assign(c->nt, id)) {
+    char arg[32]; snprintf(arg, sizeof arg, "_t%d", ta);
+    if (result.kind == RK_BOXED || result.as_ty == TY_POLY) buf_puts(b, arg);
+    else if (node_is_oint(c, id)) emit_unbox_nilable_text(c, result.as_ty, arg, b);
+    else emit_unbox_text(c, result.as_ty, arg, b);
+  }
+  else if (result.kind == RK_BOXED || result.as_ty == TY_POLY)
+    buf_printf(b, "_t%d", tv);
+  else
+    buf_printf(b, "_t%d", tf);
+  buf_puts(b, "; })");
+  return 1;
 }
 
 /* the IO methods on a poly receiver that may hold a stream (write, read, gets, puts, print, ...) */
@@ -662,7 +708,7 @@ int emit_call_poly_io_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, con
        (boxed_socket_opt(name, argc) && sp_feature_required("socket")) ||
        /* a socket's addresses: a connection passed into a Thread arrives
           boxed, and a server reads REMOTE_ADDR from it */
-       ((is_socket_address(name)) && argc <= 1 && !call_has_splat_arg(nt, argv, argc) &&
+       ((is_socket_address(name)) && argc <= 1 && !nt_argv_has_splat(nt, argv, argc) &&
         sp_feature_required("socket")) ||
        /* and its reverse-lookup flag, set on every connection WEBrick accepts */
        (sp_feature_required("socket") &&
@@ -676,7 +722,7 @@ int emit_call_poly_io_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, con
        /* the descriptor controls, at CRuby's arities, unless a splat carries
           the arguments, the advice is not a Symbol, or a class method or an
           attribute writer of that name may be the receiver's */
-       (boxed_desc_control_arity(name, argc) && !call_has_splat_arg(nt, argv, argc) &&
+       (boxed_desc_control_arity(name, argc) && !nt_argv_has_splat(nt, argv, argc) &&
         !(sp_streq(name, "advise") && comp_ntype(c, argv[0]) != TY_SYMBOL) &&
         !class_method_named(c, name) && !attr_writer_named(c, -1, name)) ||
        /* the descriptor surface a boxed handle needs as much as a typed one:
@@ -691,6 +737,8 @@ int emit_call_poly_io_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, con
        sp_streq(name, "pos") || sp_streq(name, "pread") || sp_streq(name, "pwrite") ||
        sp_streq(name, "fsync") || sp_streq(name, "fdatasync") ||
        sp_streq(name, "sync") || sp_streq(name, "sync=") ||
+       (sp_streq(name, "timeout") && argc == 0) ||
+       (sp_streq(name, "timeout=") && argc == 1) ||
        /* the non-blocking pair: a Socket destructured out of Socket.pair, or
           read back out of a container, is a poly value like any other, and
           without an arm here `w.read_nonblock(n, exception: false)` had no
@@ -702,13 +750,17 @@ int emit_call_poly_io_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, con
        (sp_streq(name, "to_io") && argc == 0) ||
        /* and reopen, on $stdout once a StringIO was put there too: the
           IO's own arm, after its argument is boxed (sp_File_reopen_poly) */
-       (argc == 1 && sp_streq(name, "reopen") && !call_has_splat_arg(nt, argv, argc)) ||
+       (argc == 1 && sp_streq(name, "reopen") && !nt_argv_has_splat(nt, argv, argc)) ||
        (sp_feature_required("socket") &&
         ((sp_streq(name, "accept") && argc == 0) || boxed_accept_nb_ok(nt, name, argc, argv))) ||
        /* and its shutdown, which WEBrick calls on each listener it kept in
           an Array when a signal stops the server */
        (sp_feature_required("socket") && sp_streq(name, "shutdown") && argc <= 1 &&
-        !call_has_splat_arg(nt, argv, argc)) ||
+        !nt_argv_has_splat(nt, argv, argc)) ||
+       /* and its reads: a socket a block or Thread.new takes as its parameter
+          is a boxed handle, as an Array element is */
+       (sp_feature_required("socket") && socket_recv_call(name, argc) &&
+        !nt_argv_has_splat(nt, argv, argc)) ||
        /* the readiness family: a lambda's parameter is boxed, so a handle
           passed through one reached `wait_readable` with no emitter, and in
           a condition it was refused as non-bool. IO#wait stays off the list,
@@ -740,11 +792,8 @@ int emit_call_poly_io_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, con
           comp_reader_in_chain(c, k, name, NULL))
         iocand = 1;
       /* an attr writer answers `x.sync = v` as a reader answers `x.sync` */
-      size_t nl = strlen(name);
-      if (nl > 1 && nl < 256 && name[nl - 1] == '=') {
-        char base[256]; memcpy(base, name, nl - 1); base[nl - 1] = 0;
-        if (comp_writer_in_chain(c, k, base, NULL)) iocand = 1;
-      }
+      char base[256];
+      if (setter_base_name(name, base, sizeof base) && comp_writer_in_chain(c, k, base, NULL)) iocand = 1;
     }
     /* printf: the receiver and every argument, the format included, are
        evaluated and rooted before the handle is unboxed, so a receiver that
@@ -773,10 +822,8 @@ int emit_call_poly_io_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, con
        have run. The stream arms below dropped the arguments and ran the
        method (`o.close(1)` closed the file). A `*` or `**` splat's count
        is the run time's, and stays with those arms. */
-    int kwsplat = 0;
-    for (int k = 0; k < argc; k++)
-      if (nt_kind(nt, argv[k]) == NK_KeywordHashNode && kwh_has_splat(nt, argv[k])) kwsplat = 1;
-    if (!iocand && argc > 0 && !kwsplat && !call_has_splat_arg(nt, argv, argc) &&
+    int kwsplat = nt_argv_has_kwsplat(nt, argv, argc);
+    if (!iocand && argc > 0 && !kwsplat && !nt_argv_has_splat(nt, argv, argc) &&
         builtin_arity_admits("File", name, 0) && !builtin_arity_admits("File", name, 1)) {
       static const struct { const char *cls, *id; } owners[] = {
         { "Dir", "SP_BUILTIN_DIR" }, { "Queue", "SP_BUILTIN_QUEUE" },
@@ -807,6 +854,9 @@ int emit_call_poly_io_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, con
       return 1;
     }
     if (!iocand) {
+      if (sp_streq(name, "timeout=") && argc == 1) {
+        return emit_io_timeout_set(c, id, recv, argv[0], b);
+      }
       /* write with an argument list (boxed_write_takes_list): the receiver
          and then the arguments are evaluated (a splat contributes its
          elements), the receiver and the list rooted, then the handle is
@@ -963,12 +1013,24 @@ int emit_call_poly_io_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, con
       if (tdr) buf_printf(b, "_t%d", tdr);
       else emit_boxed(c, recv, b);
       buf_printf(b, ", \"%s\"); ", name);
-      if (sp_streq(name, "write") && argc >= 1) {
-        /* Same String/non-String split as the TY_IO arm: a String knows its own
-           byte count, a stringified value may be an unmarked static name. */
-        int sk2 = repr_of(c, argv[0]).as_ty == TY_STRING;
-        buf_printf(b, "%s(_t%d, ", sk2 ? "sp_File_write_bin" : "sp_File_write", tio2);
-        emit_to_s_expr(c, argv[0], b);
+      if (sp_streq(name, "timeout") && argc == 0) {
+        buf_printf(b, "sp_File_timeout(_t%d); })", tio2);
+      }
+      else if (sp_streq(name, "write") && argc >= 1) {
+        /* Same split as the TY_IO arm: a String knows its own byte count, a
+           stringified value may be an unmarked static name, and an operand
+           whose class is only known at run time picks the entry by its tag.
+           Chosen statically, a poly String took the plain entry and stopped
+           at its first NUL. */
+        TyKind wk2 = repr_of(c, argv[0]).as_ty;
+        if (wk2 == TY_POLY) {
+          buf_printf(b, "sp_File_write_poly(_t%d, ", tio2);
+          emit_boxed(c, argv[0], b);
+        }
+        else {
+          buf_printf(b, "%s(_t%d, ", wk2 == TY_STRING ? "sp_File_write_bin" : "sp_File_write", tio2);
+          emit_to_s_expr(c, argv[0], b);
+        }
         buf_puts(b, "); })");
       }
       else if (is_text_print(name)) {
@@ -1030,6 +1092,11 @@ int emit_call_poly_io_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, con
         buf_printf(b, "sp_sock_shutdown(_t%d, ", tio2);
         if (argc == 1) emit_int_expr(c, argv[0], b); else buf_puts(b, "2");
         buf_puts(b, "); })");
+      }
+      else if (socket_recv_call(name, argc)) {
+        buf_printf(b, "SP_GC_ROOT(_t%d); ", tio2);
+        emit_io_socket_recv_call(c, name, tio, argv[0], b);
+        buf_puts(b, "; })");
       }
       /* the same answers the typed arm gives: `exception: false` swaps
          IO::EAGAINWaitReadable for the :wait_readable marker */
@@ -1138,8 +1205,7 @@ int emit_call_poly_io_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, con
          (write) instead of raising, so those shapes are poly (#4236/#4237). */
       else if ((is_nonblock_io(name)) &&
                argc >= 1) {
-        const char *lty9 = nt_type(nt, argv[argc - 1]);
-        int kwh9 = (lty9 && sp_streq(lty9, "KeywordHashNode")) ? argv[argc - 1] : -1;
+        int kwh9 = nt_argv_kwh(nt, argv, argc);
         int exc9 = kwh9 >= 0 ? kwh_lookup(nt, kwh9, "exception") : -1;
         int no_exc9 = exc9 >= 0 && nt_type(nt, exc9) &&
                       sp_streq(nt_type(nt, exc9), "FalseNode");
@@ -1300,8 +1366,7 @@ int emit_call_poly_io_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, con
    as a boxed operand is (it was read as one String operand, and the C did
    not build). */
 static int emit_io_syswrite_count(Compiler *c, const char *r, const int *argv, int argc, Buf *b) {
-  int splat = 0;
-  for (int k = 0; k < argc; k++) if (nt_kind(c->nt, argv[k]) == NK_SplatNode) splat = 1;
+  int splat = nt_argv_has_splat(c->nt, argv, argc);
   if (splat) {
     int tf = ++g_tmp, tp = ++g_tmp, tv = ++g_tmp;
     /* the receiver is rooted before the gathered arguments allocate and run */
@@ -1373,7 +1438,7 @@ static int emit_boxed_positional_io(Compiler *c, int recv, const char *name, int
                                     const int *argv, int tio, Buf *b) {
   int is_w = name[1] == 'w';   /* pwrite, beside pread */
   if (!is_positional_io(name) || argc < 1 || argc > (is_w ? 2 : 3) ||
-      call_has_splat_arg(c->nt, argv, argc)) return 0;
+      nt_argv_has_splat(c->nt, argv, argc)) return 0;
   int trv = ++g_tmp, th[3] = {0, 0, 0}, toff = ++g_tmp, tfirst = ++g_tmp;
   buf_puts(b, "({ ");
   trv = hold_operand(c, recv, TY_POLY, 1, trv, 1, " ", b);
@@ -1426,6 +1491,8 @@ int emit_call_io_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, const ch
     return 1;
   }
   if (recv >= 0 && comp_ntype(c, recv) == TY_IO) {
+    if (sp_streq(name, "timeout=") && argc == 1)
+      return emit_io_timeout_set(c, id, recv, argv[0], b);
     const char *r = NULL;
     Buf rb = {0};
     emit_expr(c, recv, &rb);
@@ -1478,7 +1545,7 @@ int emit_call_io_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, const ch
     /* addr(flag) / peeraddr(flag): true or :hostname looks the host name
        up, false or :numeric does not, nil follows the socket's flag */
     if (sp_feature_required("socket") && argc == 1 && is_socket_address(name) &&
-        !call_has_splat_arg(nt, argv, argc)) {
+        !nt_argv_has_splat(nt, argv, argc)) {
       int tf = ++g_tmp;
       buf_printf(b, "({ sp_File *_t%d = %s; SP_GC_ROOT(_t%d); sp_sock_addr_rl(_t%d, %d, sp_sock_rl_flag(",
                  tf, r, tf, tf, sp_streq(name, "peeraddr") ? 1 : 0);
@@ -1507,8 +1574,7 @@ int emit_call_io_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, const ch
     if (sp_feature_required("socket") &&
         (sp_streq(name, "accept_nonblock") || sp_streq(name, "connect_nonblock") ||
          sp_streq(name, "recv_nonblock"))) {
-      const char *lty9 = argc > 0 ? nt_type(nt, argv[argc - 1]) : NULL;
-      int kwh9 = (lty9 && sp_streq(lty9, "KeywordHashNode")) ? argv[argc - 1] : -1;
+      int kwh9 = nt_argv_kwh(nt, argv, argc);
       int exc9 = kwh9 >= 0 ? kwh_lookup(nt, kwh9, "exception") : -1;
       int no_exc = exc9 >= 0 && nt_type(nt, exc9) && sp_streq(nt_type(nt, exc9), "FalseNode");
       int pos9 = kwh9 >= 0 ? argc - 1 : argc;
@@ -1573,27 +1639,8 @@ int emit_call_io_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, const ch
         buf_puts(b, "); })");
         free(rb.p); return 1;
       }
-      if (sp_streq(name, "recv") && argc == 1) {
-        buf_printf(b, "sp_sock_recv(%s, ", r); emit_int_expr(c, argv[0], b); buf_puts(b, ")");
-        free(rb.p); return 1;
-      }
-      /* recvfrom -> [payload, ["AF_INET", port, ip, ip]]; the payload and
-         the peer's address are new Strings, held while the Arrays are made */
-      if (sp_streq(name, "recvfrom") && argc == 1) {
-        int tp = ++g_tmp, ti = ++g_tmp, to = ++g_tmp, ta = ++g_tmp, tw = ++g_tmp;
-        buf_printf(b, "({ const char *_t%d = NULL; sp_int _t%d = 0;"
-                      " const char *_t%d = sp_sock_recvfrom(%s, ", ti, tp, to, r);
-        emit_int_expr(c, argv[0], b);
-        buf_printf(b, ", &_t%d, &_t%d); SP_GC_ROOT(_t%d); SP_GC_ROOT(_t%d);"
-                      " sp_PolyArray *_t%d = sp_PolyArray_new(); SP_GC_ROOT(_t%d);"
-                      " sp_PolyArray_push(_t%d, sp_box_str(strchr(_t%d, ':') ? SPL(\"AF_INET6\") : SPL(\"AF_INET\")));"
-                      " sp_PolyArray_push(_t%d, sp_box_int(_t%d));"
-                      " sp_PolyArray_push(_t%d, sp_box_str(_t%d));"
-                      " sp_PolyArray_push(_t%d, sp_box_str(_t%d));"
-                      " sp_PolyArray *_t%d = sp_PolyArray_new(); SP_GC_ROOT(_t%d);"
-                      " sp_PolyArray_push(_t%d, sp_box_str(_t%d));"
-                      " sp_PolyArray_push(_t%d, sp_box_poly_array(_t%d)); _t%d; })",
-                   ti, tp, ti, to, ta, ta, ta, ti, ta, tp, ta, ti, ta, ti, tw, tw, tw, to, tw, ta, tw);
+      if (socket_recv_call(name, argc)) {
+        emit_io_socket_recv_call(c, name, r, argv[0], b);
         free(rb.p); return 1;
       }
       if (sp_streq(name, "shutdown") && argc <= 1) {
@@ -1611,7 +1658,7 @@ int emit_call_io_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, const ch
         free(rb.p); return 1;
       }
     }
-    if (sp_streq(name, "read") && call_has_splat_arg(nt, argv, argc)) {
+    if (sp_streq(name, "read") && nt_argv_has_splat(nt, argv, argc)) {
       /* read(*args), a wrapper handing its own arguments on: counted and
          read at run time, where the arms below took the list as the length */
       int tf = ++g_tmp, tpa = ++g_tmp;
@@ -1719,8 +1766,7 @@ int emit_call_io_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, const ch
     /* read_nonblock / write_nonblock: a real non-blocking try. `exception:
        false` answers nil instead of raising IO::*Wait* / EOFError. */
     if ((is_nonblock_io(name)) && argc >= 1) {
-      const char *lty8 = nt_type(nt, argv[argc - 1]);
-      int kwh8 = (lty8 && sp_streq(lty8, "KeywordHashNode")) ? argv[argc - 1] : -1;
+      int kwh8 = nt_argv_kwh(nt, argv, argc);
       int exc8 = kwh8 >= 0 ? kwh_lookup(nt, kwh8, "exception") : -1;
       int no_exc8 = exc8 >= 0 && nt_type(nt, exc8) && sp_streq(nt_type(nt, exc8), "FalseNode");
       if (sp_streq(name, "read_nonblock")) {
@@ -1927,8 +1973,7 @@ int emit_call_io_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, const ch
          written in turn, as the boxed receiver's arm does. The arms below
          read a splat as one operand and wrote the Array's inspect (#7313). */
       { int has_splat = 0, listable = !is_sw;
-        const char *wop = nt_str(nt, id, "call_operator");
-        if (wop && sp_streq(wop, "&.")) listable = 0;
+        if (nt_safe_nav(nt, id)) listable = 0;
         for (int k = 0; k < argc && listable; k++) {
           if (nt_kind(nt, argv[k]) == NK_KeywordHashNode) listable = 0;
           else if (nt_kind(nt, argv[k]) == NK_SplatNode) {

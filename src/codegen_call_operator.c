@@ -927,7 +927,7 @@ int emit_call_compare_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, con
        may allocate. */
     if (obj_cmp_by_identity(lrt) && !latr.untyped && !object_defines_cmp(c) &&
         !(lrt == TY_EXCEPTION && exc_subclass_defines_cmp(c))) {
-      int exc_inst = lrt == TY_EXCEPTION && ty_is_object(lat) && class_is_exc_subclass(c, ty_object_class(lat));
+      int exc_inst = lrt == TY_EXCEPTION && latr.exc && lat != TY_EXCEPTION;
       if (lat != lrt && !exc_inst) {
         oint_open(c, id, TY_INT, b);
         buf_puts(b, "((void)("); emit_expr(c, recv, b);
@@ -1303,11 +1303,10 @@ int emit_call_compare_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, con
       }
       return 1;
     }
-    /* nil.inspect is a new String each call; the static text is enough
-       until --share-strings keeps it as the String a later `<<` changes */
+    /* nil.inspect is a new String each call, which a later `<<` changes */
     if (argc == 0 && sp_streq(name, "inspect")) {
       buf_puts(b, "((void)("); emit_expr(c, recv, b);
-      buf_puts(b, c->share_strings ? "), sp_str_dup(SPL(\"nil\")))" : "), SPL(\"nil\"))");
+      buf_puts(b, "), sp_str_dup(SPL(\"nil\")))");
       return 1;
     }
     if (argc == 0 && sp_streq(name, "to_s"))    { buf_puts(b, "((void)("); emit_expr(c, recv, b); buf_puts(b, "), sp_str_frozen_empty)"); return 1; }
@@ -1940,7 +1939,11 @@ int emit_call_operator_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, co
       return 1;
     }
     if (cfn) {
-      buf_printf(b, "%s(", cfn); emit_boxed(c, recv, b); buf_puts(b, ", "); emit_boxed(c, argv[0], b); buf_puts(b, ")");
+      /* typed boxed for a program's operator that answers more than a bool,
+         but in a dispatch's builtin arm the builtin comparison answers: its
+         bool is boxed for the readers of the call's boxed type */
+      int bx = comp_ntype(c, id) == TY_POLY;
+      buf_printf(b, "%s%s(", bx ? "sp_box_bool(" : "", cfn); emit_boxed(c, recv, b); buf_puts(b, ", "); emit_boxed(c, argv[0], b); buf_puts(b, bx ? "))" : ")");
       c->args_in_call = recv;
       return 1;
     }
