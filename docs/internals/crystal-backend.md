@@ -12,7 +12,7 @@ questions, not to replace the C backend:
 
 **Verdict: yes to both, for a concrete subset.** The parser and analyzer are
 reused verbatim; only the emitter is new. A 7,939-program corpus now runs through
-the Crystal path: 850 pass the strict oracle (byte-identical stdout and a matching
+the Crystal path: 857 pass the strict oracle (byte-identical stdout and a matching
 exit status), and the rest are refused at a named construct, fail to build, or
 diverge visibly (see [Results](#results)).
 
@@ -2524,6 +2524,33 @@ shape). `test_int_step_blockless_enumerator` stays BUILDFAIL; the iteration-4
 zip programs are unchanged. The manifest changed for exactly those three
 programs. A manual probe (endless ascending/descending, short, empty, endless
 and multiple Range arguments) is byte-identical to CRuby.
+
+### M2 re-baseline: the first full loop-owned corpus run (2026-10-25)
+
+The driver's run after iteration 5 (`.agent-loop/corpus/20261025-031447`) was
+adopted into `test/crystal_corpus_baseline.txt`; the global gate on that run is
+`PASS (850 PASS baselined, 0 regressions)`. The committed metrics are now:
+
+```
+PASS 857   DIFF 94   BUILDFAIL 393   HANG 0   EXITDIFF 2   REFUSED 6593
+emission manifest: 1,346 emitted / 6,593 refused
+DIFF inventory: 94 rows (27 fixable / 51 structural / 16 environmental)
+difference ledger: PASS (agree=103 refuse=20 diverge=4)
+```
+
+The nine transitions are exactly the five iterations' verified gains
+(`inject_symbol_op`, `inject_symbol_to_proc`, `integer_times_as_expr`,
+`class_ordering_unrelated_nil`, `zip_block_unrelated_method`,
+`zip_range_stops_at_receiver`, `zip_range_word_ends`) plus the expected
+`inject_symbol_root` BUILDFAIL→DIFF and one surprise,
+`test_poly_recv_hash_dup` BUILDFAIL→DIFF. The latter is not a loop regression:
+re-emitting it with an emitter rebuilt at the loop base `aa0174961` produces
+byte-identical Crystal, so its baseline BUILDFAIL was stale (it builds under
+this Crystal). The now-visible DIFF is a pre-existing emitter false positive —
+a poly Hash index is routed through `sp_matchdata_get` — and is filed
+`poly-container / fixable`. The baseline file keeps its original line order, so
+its diff is exactly those nine keys. Experiment:
+`experiments/2026-10-25-corpus-rebaseline-857.md`.
 
 ## Ruby → Crystal divergences handled
 

@@ -1,11 +1,11 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 5 landed)
-Base commit: `863a774d4` (iteration 4: zip block nil padding)
-Current milestone: **M2 — zero `fixable` DIFF rows** (30 committed rows; 25 real after iterations 1–5)
-Status: **iteration 5 landed, gate green.** Five frontier items fixed (plus one
-structural zip DIFF), no baselined PASS regressed. The driver's next corpus run
-is the first re-baseline opportunity.
+Last updated: 2026-10-25 (iteration 6: full-corpus re-baseline)
+Base commit: `6f77b50d3` (iteration 5: lazy zip over Range)
+Current milestone: **M2 — zero `fixable` DIFF rows** (27 fixable after the re-baseline)
+Status: **iteration 6 landed, gate green.** The first full loop-owned corpus run
+is adopted: **PASS 857 / DIFF 94 / BUILDFAIL 393 / EXITDIFF 2 / REFUSED 6593**,
+zero baseline-PASS regressions, inventory clean.
 
 ## Before iteration 1
 
@@ -38,12 +38,16 @@ LOOP_MAX_ITERS=40 bash scripts/agent_loop.sh
 ```
 
 
-## Baseline (committed state at bootstrap)
+## Baseline (committed state; re-baselined 2026-10-25)
 
 ```
-PASS 850   DIFF 98 (30 fixable, 52 structural, 16 environmental)
-BUILDFAIL 396   EXITDIFF 2   REFUSED 6593   (7,939 programs)
+PASS 857   DIFF 94 (27 fixable, 51 structural, 16 environmental)
+BUILDFAIL 393   EXITDIFF 2   REFUSED 6593   (7,939 programs)
 ```
+
+Adopted from `.agent-loop/corpus/20261025-031447` (driver run after iteration 5;
+`corpus-gate: PASS, 0 regressions`). The previous checkpoint baseline was
+`PASS 850 / DIFF 98 / BUILDFAIL 396`.
 
 Full corpus results from the driver land in
 `.agent-loop/corpus/<timestamp>/results.txt`; the gate verdict is in
@@ -60,19 +64,14 @@ awk -F'\t' '$3=="fixable"' test/crystal_diff_inventory.tsv | sort -k2
 
 **Iteration 1 result: the 13 `core-semantics` rows do NOT share causes.** Each
 was emitted/built/diffed against CRuby (`.agent-loop/experiments/2026-10-24-core-semantics-clustering.md`)
-and each has its own seam. `test_inject_symbol_op` is now PASS
-(`inject(&:op)` block-argument fold); its inventory row stays until the next
-full-corpus re-baseline, because the inventory is checked against the committed
-baseline. **Iteration 2** closed `test_integer_times_as_expr` (value-position
-`times`; `experiments/2026-10-25-times-value-position.md`). **Iteration 3**
-closed `test_class_ordering_unrelated_nil` (constant-folded three-valued class
-ordering; `experiments/2026-10-25-class-ordering-unrelated-nil.md`). **Iteration
-4** closed `test_zip_block_unrelated_method` (zip block nil padding and pair
-Array; `experiments/2026-10-25-zip-block-nil-padding.md`). **Iteration 5**
-closed `test_zip_range_stops_at_receiver` and, in the same emission,
-`test_zip_range_word_ends` (lazy infinite bounds + stdlib `zip?` padding;
-`experiments/2026-10-25-zip-range-lazy-pad.md`). Real remaining `core-semantics`
-fixables, cheapest first:
+and each has its own seam. **Iterations 1–5** closed `test_inject_symbol_op`
+(block-argument operator fold), `test_integer_times_as_expr` (value-position
+`times`), `test_class_ordering_unrelated_nil` (constant-folded three-valued
+class ordering), `test_zip_block_unrelated_method` (zip block nil padding and
+pair Array), and `test_zip_range_stops_at_receiver` + `test_zip_range_word_ends`
+(lazy infinite bounds + stdlib `zip?`). Experiment notes for each are in
+`.agent-loop/experiments/`. Real remaining `core-semantics` fixables, cheapest
+first:
 
 1. `test_masgn_const_array_unless_index` — out-of-range/negative constant-array
    reads emit Crystal `[]` (raises / nil for `-1`) instead of Ruby's nil / from-end.
@@ -90,6 +89,11 @@ fixables, cheapest first:
 7. `test_loop_bounded_index_read` — growing `Array(Int64)` write raises; Ruby
    nil-fills, a representation change.
 
+New from the re-baseline: `test_poly_recv_hash_dup` (`poly-container`, fixable) —
+a poly Hash index is routed through `sp_matchdata_get`; `cr_expr_may_matchdata`
+returns true for a Hash-returning method call. Cheap emitter triage, second
+after the constant-array reads.
+
 Then the other families: **error-message-text (4 rows)** (likely one shared
 formatter), **string-range (3)**, **string-faces (2), printf-unsupported (2)**,
 and the singletons (`exception-render`, `float-math`, `fs-engine`,
@@ -98,21 +102,12 @@ and the singletons (`exception-render`, `float-math`, `fs-engine`,
 A row that is genuinely structural is reclassified only with a written reason in
 `BLOCKERS.md`; it then leaves the M2 count.
 
-## Corpus re-baseline debt (next full run)
+## Corpus re-baseline debt
 
-`test/crystal_corpus_baseline.txt` is still the checkpoint baseline. The next
-full loop-owned corpus run must, in the same commit that adopts its results:
-
-- delete the `test_inject_symbol_op` row (DIFF→PASS);
-- delete the `test_integer_times_as_expr` row (DIFF→PASS);
-- delete the `test_class_ordering_unrelated_nil` row (DIFF→PASS);
-- delete the `test_zip_block_unrelated_method` row (DIFF→PASS);
-- delete the `test_zip_range_stops_at_receiver` row (DIFF→PASS);
-- delete the `test_zip_range_word_ends` row (DIFF→PASS; it was dispositioned
-  `structural`/`crash:overflow`, so this is a bonus beyond M2);
-- add a row for `test_inject_symbol_root` (BUILDFAIL→DIFF; positional seedless
-  symbol fold over an empty receiver, Crystal `reduce` raises where Ruby is nil);
-- expect `test_inject_symbol_to_proc` BUILDFAIL→PASS (no row existed).
+**Cleared at iteration 6.** `test/crystal_corpus_baseline.txt` is the
+2026-10-25 run; the six fixed rows are gone and the two new DIFFs
+(`test_inject_symbol_root`, `test_poly_recv_hash_dup`) are classified. The next
+driver corpus run (after iteration 10) is the next re-baseline opportunity.
 
 ## Open questions
 
@@ -129,13 +124,11 @@ full loop-owned corpus run must, in the same commit that adopts its results:
 
 ## Next item
 
-Iteration 6: **re-baseline from the driver's full corpus run first** (it runs
-after iteration 5): adopt `results.txt`, apply the re-baseline debt above,
-regenerate nothing else, and record the true PASS count. Then continue with
-`test_masgn_const_array_unless_index`: experiment on out-of-range and negative
-constant-array reads (`LUT[5]`, `LUT[-1]`) — the analysis knows the literal
-length, so an in-range read can stay `[]`, an out-of-range one is `nil`, and a
-negative one counts from the end.
+Iteration 7: `test_masgn_const_array_unless_index`. Experiment on out-of-range
+and negative constant-array reads (`LUT[5]`, `LUT[-1]`): the analysis knows the
+literal length, so an in-range read can stay `[]`, an out-of-range one is
+`nil`, and a negative one counts from the end. Re-run `test_masgn*`/
+`test_array_*index*`/`constant*` baseline PASSes.
 
 ## Recent iterations
 
@@ -149,3 +142,4 @@ negative one counts from the end.
 | 8 | 2026-10-25 | iteration 3: three-valued `Class#<` fold | 1 PASS gained, 0 regressions; gate green | 854* | `class_ordering_unrelated_nil` DIFF→PASS; 291-file `class_*`/`module_*` subset showed exactly that transition; manifest changed only that program. *Subset count, not a re-baseline. |
 | 9 | 2026-10-25 | iteration 4: zip block nil padding + pair Array | 1 PASS gained, 0 regressions; gate green | 855* | `zip_block_unrelated_method` DIFF→PASS; manifest changed exactly 3 programs, all re-run (`zip_block_tuples` PASS stays PASS, `zip_block_nil_elem` DIFF stays DIFF). *Subset count, not a re-baseline. |
 | 10 | 2026-10-25 | iteration 5: lazy infinite bounds + `zip?` padding | 2 PASS gained, 0 regressions; gate green | 857* | `zip_range_stops_at_receiver` DIFF→PASS and `zip_range_word_ends` DIFF→PASS (bonus, structural row); manifest changed exactly 3 programs, all re-run. *Subset count, not a re-baseline. |
+| 11 | 2026-10-25 | iteration 6: full-corpus re-baseline | adopted run `20261025-031447`; 0 PASS regressions; gate green | **857** | 7 verified gains + 2 BUILDFAIL→DIFF (`inject_symbol_root` expected; `poly_recv_hash_dup` stale-baseline build + pre-existing matchdata misdispatch, now filed fixable). Inventory 94 (27 fixable/51 structural/16 environmental). |

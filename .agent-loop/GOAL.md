@@ -38,6 +38,8 @@ completed by M2 work; do not force it out of order.
 - [ ] **M1 — 1,000 PASS, zero regressions.**
       Requires a loop-owned full corpus run and a deliberate re-baseline of
       `test/crystal_corpus_baseline.txt`. Record the new count here.
+      Progress: **857 PASS** — first re-baseline adopted 2026-10-25 from run
+      `20261025-031447` (850 checkpoint + 7 loop gains; 0 regressions).
 
 - [ ] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv` (30 today).**
       Top families at start: core-semantics (13), error-message-text (4),

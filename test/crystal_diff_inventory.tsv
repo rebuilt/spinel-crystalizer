@@ -15,7 +15,6 @@ test_builtins_integer_digits_reopen	core-semantics	fixable
 test_byref_param_name_group	string-faces	structural
 test_class_in_collection	class-display-name	structural
 test_class_named_like_builtin_module_path	class-display-name	structural
-test_class_ordering_unrelated_nil	core-semantics	fixable
 test_cmethod_yield_method_object_block	core-semantics	structural
 test_count_uses_equality	core-semantics	structural
 test_dir_glob_patterns	fs-engine	environmental
@@ -42,11 +41,10 @@ test_hash_all_pattern	core-semantics	fixable
 test_hash_each_entry_literal	inspect:tuple-as-pair	structural
 test_hoisted_arg_keeps_nil	analysis-hoisting	structural
 test_hoisted_store_clears_nil_bit	analysis-hoisting	structural
-test_inject_symbol_op	core-semantics	fixable
+test_inject_symbol_root	core-semantics	fixable
 test_inspect	inspect:generic	fixable
 test_int_elem_operand_order	operand-order	fixable
 test_int_min_range_begin	crash:overflow	structural
-test_integer_times_as_expr	core-semantics	fixable
 test_interp_single_buffer	float-format	environmental
 test_issue_2873	inspect:tuple-as-pair	structural
 test_issue_2884	core-semantics	structural
@@ -68,6 +66,7 @@ test_poly_array_readers	poly-container	structural
 test_poly_enumerator_size	enumerator-values	structural
 test_poly_filter_bang_stmt_block	poly-container	structural
 test_poly_is_a	class-display-name	structural
+test_poly_recv_hash_dup	poly-container	fixable
 test_puts_nested_inspect_container	puts-inspect-containers	structural
 test_raise_reraise_in_def	exception-control-flow	structural
 test_random_float_seed	random	environmental
@@ -97,6 +96,3 @@ test_struct_index_dynamic	error-class-diverge	environmental
 test_tail_ivar_write_nullable_number	nil-flow	structural
 test_times_chain_boxed_receiver	enumerator-values	structural
 test_zip_block_nil_elem	crash:oob	structural
-test_zip_block_unrelated_method	core-semantics	fixable
-test_zip_range_stops_at_receiver	core-semantics	fixable
-test_zip_range_word_ends	crash:overflow	structural

@@ -1314,7 +1314,7 @@ REFUSED test_class_object_dispatch_fallback_arg
 REFUSED test_class_object_dispatch_order
 REFUSED test_class_of_known_receiver_escapes_narrowly
 PASS test_class_of_primitive
-DIFF test_class_ordering_unrelated_nil
+PASS test_class_ordering_unrelated_nil
 REFUSED test_class_ordering_vs_data
 REFUSED test_class_paren_superclass
 REFUSED test_class_pattern_user_object
@@ -3136,9 +3136,9 @@ BUILDFAIL test_inject_runtime_operator
 REFUSED test_inject_seed_keeps_its_class
 REFUSED test_inject_splat_args
 REFUSED test_inject_splat_reopened_core
-DIFF test_inject_symbol_op
-BUILDFAIL test_inject_symbol_root
-BUILDFAIL test_inject_symbol_to_proc
+PASS test_inject_symbol_op
+DIFF test_inject_symbol_root
+PASS test_inject_symbol_to_proc
 PASS test_inject_symbol_variable
 REFUSED test_inline_call_receiver_root
 PASS test_inline_call_value_receiver
@@ -3314,7 +3314,7 @@ REFUSED test_integer_rational_complex_ops
 REFUSED test_integer_round_large_precision
 BUILDFAIL test_integer_shift_float_and_coerce
 PASS test_integer_step_no_limit
-DIFF test_integer_times_as_expr
+PASS test_integer_times_as_expr
 REFUSED test_int_element_alias_not_string
 REFUSED test_int_element_op_assign_floors
 DIFF test_int_elem_operand_order
@@ -5373,7 +5373,7 @@ REFUSED test_poly_recv_dispatch_narrow_module
 REFUSED test_poly_recv_fetch_arm_incompat
 PASS test_poly_recv_fetch_hash_arms
 REFUSED test_poly_recv_find_chunk
-BUILDFAIL test_poly_recv_hash_dup
+DIFF test_poly_recv_hash_dup
 PASS test_poly_recv_hash_each_dispatch
 REFUSED test_poly_recv_int_iterators
 PASS test_poly_recv_map_join
@@ -7920,13 +7920,13 @@ REFUSED test_zip_argument_each
 REFUSED test_zip_block_many_operands
 DIFF test_zip_block_nil_elem
 PASS test_zip_block_tuples
-DIFF test_zip_block_unrelated_method
+PASS test_zip_block_unrelated_method
 REFUSED test_zip_boxed_receiver_argument_order
 BUILDFAIL test_zip_many_operands
 REFUSED test_zip_poly_operands
 REFUSED test_zip_product_splat
-DIFF test_zip_range_stops_at_receiver
-DIFF test_zip_range_word_ends
+PASS test_zip_range_stops_at_receiver
+PASS test_zip_range_word_ends
 REFUSED test_zip_typed_recv_poly_arg
 REFUSED test_zsuper_default_reads_parent_param
 REFUSED test_zsuper_fills_parent_params
