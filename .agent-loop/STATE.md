@@ -1,11 +1,11 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 26: fifth full-corpus re-baseline)
-Base commit: `27bea8d33` (iteration 25: exception_backtrace reclassified)
-Current milestone: **M2 — zero `fixable` DIFF rows** (10 fixable / 54 structural / 18 environmental)
-Status: **iteration 26 landed, gate green.** Fifth full loop corpus run adopted:
-**PASS 869 / DIFF 82 / BUILDFAIL 393 / EXITDIFF 2 / REFUSED 6593**, zero
-baseline-PASS regressions, inventory clean. M1 at 869/1,000.
+Last updated: 2026-10-25 (iteration 27 landed)
+Base commit: `0305a1b0e` (iteration 26: fifth re-baseline, 869 PASS)
+Current milestone: **M2 — zero `fixable` DIFF rows** (10 committed; 9 real after iteration 27)
+Status: **iteration 27 landed, gate green.** Eighteen frontier items fixed; no
+baselined PASS regressed. Bonus: `test_puts_nested_inspect_container` (a
+structural DIFF) also now PASSes. PASS expected 871 at the next full run.
 
 ## Before iteration 1
 
@@ -87,8 +87,10 @@ numeric digit ranges); **iteration 18** closed `test_string_to_i_signed_minimum`
 **iteration 22** closed `test_float_step_to_a` (below-start step); **iteration
 23** closed `test_file_reopen_closed` (reopen IOError); **iteration 24**
 reclassified `test_int_elem_operand_order` structural (nil-extension); **iteration
-25** reclassified `test_exception_backtrace_empty` environmental (oracle frames).
-Iterations 6, 11, 16 and 21 were full re-baselines; iteration 8 reclassified
+25** reclassified `test_exception_backtrace_empty` environmental (oracle frames);
+**iteration 27** closed `test_inspect` (puts flattening) and, as a bonus,
+`test_puts_nested_inspect_container`. Iterations 6, 11, 16 and 21 were full
+re-baselines; iteration 8 reclassified
 `test_poly_recv_hash_dup` as structural (poly boundary boxing, measured
 regressions — see `BLOCKERS.md`). Experiment notes for each are in
 `.agent-loop/experiments/`. Remaining fixables, cheapest first:
@@ -115,9 +117,10 @@ A row that is genuinely structural is reclassified only with a written reason in
 
 ## Corpus re-baseline debt
 
-**Cleared at iteration 26.** The baseline is run `20261025-142447` (PASS 869);
-the two resolved rows are gone. Next re-baseline opportunity: the driver's run
-after iteration 30.
+The baseline is run `20261025-142447` (PASS 869). The driver's post-iteration-30
+run is the next re-baseline; it must delete the `test_inspect` row (27) **and**
+the `test_puts_nested_inspect_container` row (a structural DIFF that now
+passes), and expect PASS 871.
 
 ## Open questions
 
@@ -139,11 +142,10 @@ after iteration 30.
 
 ## Next item
 
-Iteration 27: `test_inspect` (inspect:generic). Experiment: emit/build/diff the
-target; find which object's inspect rendering diverges (custom `inspect` vs the
-default `#<Class:0x...>` form) and whether one runtime helper can match CRuby.
-Check the `inspect*` baseline PASSes and the manifest blast radius before
-landing.
+Iteration 28: `test_matchdata_index_bounds` (regexp). Experiment: emit/build/diff
+the target; compare Ruby's MatchData index bounds (out-of-range group, negative
+index, named group miss) with the emitter's `sp_matchdata_get` arms. Check the
+`matchdata*`/`regexp*` baseline PASSes and the manifest blast radius first.
 
 ## Recent iterations
 
@@ -178,3 +180,4 @@ landing.
 | 29 | 2026-10-25 | iteration 24: `int_elem_operand_order` triage | reclassified structural (nil-extension); no source change; gate green | 869 (expected) | The setup `a[3] = 2` needs a nil-gap array store; Crystal Array(Int64) cannot hold nil. Same representation gap as array_gap_is_nil/underfill/zip_block_nil_elem/loop_bounded (BLOCKERS.md). |
 | 30 | 2026-10-25 | iteration 25: `exception_backtrace_empty` triage | reclassified environmental (oracle frames); no source change; gate green | 869 (expected) | Live CRuby returns real frame strings (`test/...:6:in <main>`); the C backend documents `[]`; Crystal prints its own `.cr` frames. Matching needs frame tracking (BLOCKERS.md). |
 | 31 | 2026-10-25 | iteration 26: fifth full-corpus re-baseline | adopted run `20261025-142447`; 0 PASS regressions; gate green | **869** | 2 transitions since the fourth re-baseline (float_step, file_reopen); inventory 82 (10 fixable/54 structural/18 environmental). |
+| 32 | 2026-10-25 | iteration 27: `puts` flattens arrays | 1 PASS + 1 bonus PASS, 0 regressions; gate green | 871* | `inspect` DIFF→PASS and `puts_nested_inspect_container` (structural DIFF) also PASS via sp_puts; manifest changed for exactly those 2 programs. *Subset count, not a re-baseline. |

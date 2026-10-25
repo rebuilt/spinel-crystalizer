@@ -199,6 +199,8 @@ typedef struct {
   int uses_file_reopen; /* a File#reopen(File) was emitted; the IOError wrapper
                            (Ruby's class display and "closed stream" text) is
                            appended only then. */
+  int uses_puts_array;  /* Kernel#puts on an Array was emitted; the flattening
+                           sp_puts helper is appended only then. */
   int pin_depth;        /* re-entrancy guard shared by the two pin scans that
                            follow a value (a constant's initializer, an ivar's
                            write): `A = B` / `B = A` and `@x = @y` / `@y = @x` are
@@ -6742,6 +6744,21 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   const char *rconst = (recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode)
                            ? nt_str(g->nt, recv, "name") : NULL;
 
+  /* Ruby's Kernel#puts FLATTENS an Array argument and prints each element on
+     its own line (recursively); Crystal's puts prints the Array's inspect on
+     one line. A statically-Array argument goes through the flattening helper
+     (a nil element prints an empty line, as Ruby does). */
+  if (recv < 0 && block < 0 && argc == 1 && sp_streq(name, "puts") &&
+      (ty_is_array(comp_ntype(g->c, argv[0])) ||
+       nt_kind(g->nt, argv[0]) == NK_ArrayNode) &&
+      !cr_user_method_ok(g, name, TY_UNKNOWN, 1)) {
+    buf_puts(b, "sp_puts(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    g->uses_puts_array = 1;
+    return 1;
+  }
+
   /* A String Range whose BOTH endpoints are literal digit strings walks
      numerically in Ruby ("9".."11" is 9,10,11); Crystal compares
      lexicographically and answers nothing. The literal all-digit shape is
@@ -11231,6 +11248,21 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_arr_idx_check(a : Array(T), i : Int) : Nil forall T\n"
     "  if i < 0 && i < -a.size\n"
     "    raise IndexError.new(\"index #{i} too small for array; minimum: #{a.size > 0 ? -a.size : 0}\")\n"
+    "  end\n"
+    "end\n\n");
+
+  /* Kernel#puts on an Array flattens (see cr_emit_call_special). Appended only
+     when used. */
+  if (g.uses_puts_array) buf_puts(&b,
+    "def sp_puts(a : Array) : Nil\n"
+    "  a.each do |e|\n"
+    "    if e.is_a?(Array)\n"
+    "      sp_puts(e)\n"
+    "    elsif e.nil?\n"
+    "      puts\n"
+    "    else\n"
+    "      puts e\n"
+    "    end\n"
     "  end\n"
     "end\n\n");
 

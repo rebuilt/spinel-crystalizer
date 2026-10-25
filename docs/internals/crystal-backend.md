@@ -2921,6 +2921,22 @@ inventory rows are removed; the baseline keeps its line order, so its diff is
 those two keys. No emission changed in this iteration. M1 stands at
 **869 / 1,000**; M2 at 10 fixable rows.
 
+### M2 iteration 27: `Kernel#puts` flattens arrays (2026-10-25)
+
+`test_inspect` matched everywhere except the trailing `puts` calls on arrays:
+Ruby's `puts` **flattens** an Array argument recursively and prints one element
+per line (`nil` prints an empty line), while Crystal's prints the array's
+inspect on one line. A single statically-Array (or array-literal) argument to
+`puts` now emits `sp_puts(arg)`, a helper appended only when used that recurses
+through nested arrays. An empty literal (`puts []`, analyzer type `TY_UNKNOWN`)
+is caught by node kind. A user-defined `puts` keeps its call.
+
+Measured **+1 PASS, 0 regressions** (`test_inspect` DIFF→PASS) and one **bonus**:
+`test_puts_nested_inspect_container` — a baselined DIFF in the
+`puts-inspect-containers / structural` family — now PASSes too. The manifest
+changed for exactly those two programs. `puts` on a poly array holding a boxed
+nested array is not flattened (documented follow-up).
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
