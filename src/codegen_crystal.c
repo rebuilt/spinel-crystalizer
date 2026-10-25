@@ -201,6 +201,9 @@ typedef struct {
                            appended only then. */
   int uses_puts_array;  /* Kernel#puts on an Array was emitted; the flattening
                            sp_puts helper is appended only then. */
+  int uses_md_neg;      /* a negative integer MatchData index was emitted; the
+                           sp_matchdata_neg helper (groups-only negative
+                           indexing) is appended only then. */
   int pin_depth;        /* re-entrancy guard shared by the two pin scans that
                            follow a value (a constant's initializer, an ivar's
                            write): `A = B` / `B = A` and `@x = @y` / `@y = @x` are
@@ -6491,6 +6494,22 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       int qform = svm && argc == 1 && (at == TY_INT || at == TY_BIGINT ||
                                        at == TY_STRING || at == TY_SYMBOL);
       g->nil_ok = 0;
+      /* Ruby's NEGATIVE MatchData index reaches the CAPTURE GROUPS only: with
+         n groups, -1..-n are valid and -n-1 (the whole-match slot) is nil.
+         Crystal's []? counts from the whole array and answers the whole match
+         at -(n+1), so a negative literal index takes the group-aware helper. */
+      if (qform && argc == 1 && at == TY_INT &&
+          nt_kind(g->nt, argv[0]) == NK_IntegerNode &&
+          nt_int(g->nt, argv[0], "value", 0) < 0) {
+        buf_puts(b, "sp_matchdata_neg(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ".not_nil!, ");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ")");
+        g->nil_ok = svm;
+        g->uses_md_neg = 1;
+        return 1;
+      }
       cr_emit_recv(g, recv, b);
       buf_puts(b, ".not_nil![");
       cr_emit_args(g, argv, argc, b);
@@ -11249,6 +11268,14 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  if i < 0 && i < -a.size\n"
     "    raise IndexError.new(\"index #{i} too small for array; minimum: #{a.size > 0 ? -a.size : 0}\")\n"
     "  end\n"
+    "end\n\n");
+
+  /* A negative MatchData index reaches capture groups only (see the index
+     arm). Appended only when used. */
+  if (g.uses_md_neg) buf_puts(&b,
+    "def sp_matchdata_neg(m : Regex::MatchData, i : Int64) : String?\n"
+    "  return nil if i < -(m.size - 1)\n"
+    "  m[i]?\n"
     "end\n\n");
 
   /* Kernel#puts on an Array flattens (see cr_emit_call_special). Appended only

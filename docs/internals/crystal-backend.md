@@ -2937,6 +2937,21 @@ Measured **+1 PASS, 0 regressions** (`test_inspect` DIFF→PASS) and one **bonus
 changed for exactly those two programs. `puts` on a poly array holding a boxed
 nested array is not flattened (documented follow-up).
 
+### M2 iteration 28: negative MatchData index reaches groups only (2026-10-25)
+
+Ruby's negative `MatchData` index reaches the **capture groups only**: with `n`
+groups, `-1..-n` are valid and `-n-1` (the whole-match slot) is nil. Crystal's
+`[]?` counts from the whole array, so `m[-3]` on a two-group match answered the
+whole match `"lo"` where Ruby answers nil (and the no-group case `m[-1]` is nil
+too). A negative integer **literal** index in the nil-tolerant read form now
+emits `sp_matchdata_neg(m, i)` (appended only when used):
+`return nil if i < -(m.size - 1)`, else `m[i]?`. Positive, named and range
+indices keep the existing emission.
+
+Measured **+1 PASS, 0 regressions** (`test_matchdata_index_bounds` DIFF→PASS);
+the manifest changed for exactly that one program. A negative index supplied by
+a variable still takes the plain `[]?` (documented follow-up).
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

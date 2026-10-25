@@ -1,11 +1,10 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 27 landed)
-Base commit: `0305a1b0e` (iteration 26: fifth re-baseline, 869 PASS)
-Current milestone: **M2 — zero `fixable` DIFF rows** (10 committed; 9 real after iteration 27)
-Status: **iteration 27 landed, gate green.** Eighteen frontier items fixed; no
-baselined PASS regressed. Bonus: `test_puts_nested_inspect_container` (a
-structural DIFF) also now PASSes. PASS expected 871 at the next full run.
+Last updated: 2026-10-25 (iteration 28 landed)
+Base commit: `25bce123b` (iteration 27: puts flattening)
+Current milestone: **M2 — zero `fixable` DIFF rows** (10 committed; 8 real after iteration 28)
+Status: **iteration 28 landed, gate green.** Nineteen frontier items fixed; no
+baselined PASS regressed. PASS expected 872 at the next full run.
 
 ## Before iteration 1
 
@@ -89,8 +88,9 @@ numeric digit ranges); **iteration 18** closed `test_string_to_i_signed_minimum`
 reclassified `test_int_elem_operand_order` structural (nil-extension); **iteration
 25** reclassified `test_exception_backtrace_empty` environmental (oracle frames);
 **iteration 27** closed `test_inspect` (puts flattening) and, as a bonus,
-`test_puts_nested_inspect_container`. Iterations 6, 11, 16 and 21 were full
-re-baselines; iteration 8 reclassified
+`test_puts_nested_inspect_container`; **iteration 28** closed
+`test_matchdata_index_bounds` (negative group-only indexing). Iterations 6, 11,
+16 and 21 were full re-baselines; iteration 8 reclassified
 `test_poly_recv_hash_dup` as structural (poly boundary boxing, measured
 regressions — see `BLOCKERS.md`). Experiment notes for each are in
 `.agent-loop/experiments/`. Remaining fixables, cheapest first:
@@ -118,9 +118,9 @@ A row that is genuinely structural is reclassified only with a written reason in
 ## Corpus re-baseline debt
 
 The baseline is run `20261025-142447` (PASS 869). The driver's post-iteration-30
-run is the next re-baseline; it must delete the `test_inspect` row (27) **and**
-the `test_puts_nested_inspect_container` row (a structural DIFF that now
-passes), and expect PASS 871.
+run is the next re-baseline; it must delete the `test_inspect` (27),
+`test_puts_nested_inspect_container` (27 bonus) and
+`test_matchdata_index_bounds` (28) rows, and expect PASS 872.
 
 ## Open questions
 
@@ -142,10 +142,10 @@ passes), and expect PASS 871.
 
 ## Next item
 
-Iteration 28: `test_matchdata_index_bounds` (regexp). Experiment: emit/build/diff
-the target; compare Ruby's MatchData index bounds (out-of-range group, negative
-index, named group miss) with the emitter's `sp_matchdata_get` arms. Check the
-`matchdata*`/`regexp*` baseline PASSes and the manifest blast radius first.
+Iteration 29: `test_issue_2926` (poly numeric `.round(ndigits)`). Experiment:
+emit/build/diff the target; the divergence is `10.0` vs `10` for an Integral
+value's `.round(2)`, so a poly runtime dispatch on the value's tag is needed.
+Check the `round*`/`issue_2926*` baseline PASSes and the manifest blast radius.
 
 ## Recent iterations
 
@@ -181,3 +181,4 @@ index, named group miss) with the emitter's `sp_matchdata_get` arms. Check the
 | 30 | 2026-10-25 | iteration 25: `exception_backtrace_empty` triage | reclassified environmental (oracle frames); no source change; gate green | 869 (expected) | Live CRuby returns real frame strings (`test/...:6:in <main>`); the C backend documents `[]`; Crystal prints its own `.cr` frames. Matching needs frame tracking (BLOCKERS.md). |
 | 31 | 2026-10-25 | iteration 26: fifth full-corpus re-baseline | adopted run `20261025-142447`; 0 PASS regressions; gate green | **869** | 2 transitions since the fourth re-baseline (float_step, file_reopen); inventory 82 (10 fixable/54 structural/18 environmental). |
 | 32 | 2026-10-25 | iteration 27: `puts` flattens arrays | 1 PASS + 1 bonus PASS, 0 regressions; gate green | 871* | `inspect` DIFF→PASS and `puts_nested_inspect_container` (structural DIFF) also PASS via sp_puts; manifest changed for exactly those 2 programs. *Subset count, not a re-baseline. |
+| 33 | 2026-10-25 | iteration 28: negative MatchData index | 1 PASS gained, 0 regressions; gate green | 872* | `matchdata_index_bounds` DIFF→PASS via sp_matchdata_neg (groups-only negative range); manifest changed only that program. *Subset count, not a re-baseline. |

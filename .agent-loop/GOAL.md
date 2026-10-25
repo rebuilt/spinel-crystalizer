@@ -74,7 +74,8 @@ completed by M2 work; do not force it out of order.
       24 reclassified `test_int_elem_operand_order` structural (nil-extension),
       iteration 25 reclassified `test_exception_backtrace_empty` environmental.
       The fifth re-baseline (iteration 26) left 10 fixable rows; iteration 27
-      closed `test_inspect` (and a structural puts row as a bonus). 9 remain. Iteration 10 closed `test_string_clamp_ranges` and
+      closed `test_inspect` (and a structural puts row as a bonus), iteration
+      28 `test_matchdata_index_bounds`. 8 remain. Iteration 10 closed `test_string_clamp_ranges` and
       reclassified `test_string_multiply_overflow` environmental (CRuby 4.0.6
       oracle drift). `test_poly_recv_hash_dup` was reclassified structural at iteration 8
       (poly boundary boxing; see BLOCKERS.md). All baseline rows are removed on
