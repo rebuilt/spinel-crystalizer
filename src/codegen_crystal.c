@@ -6208,6 +6208,72 @@ static int cr_emit_self_return_wrap(CrGen *g, const CrCall *c, Buf *b) {
 
 /* Index read (`a[i]` / `h[k]`, answered nil for a miss) and index write
    (`a[i] = v`). Returns 1 when it emitted the call. */
+/* The element count of a top-level `NAME = [ ... ]` constant, or -1 when the
+   constant is not a simple array literal, is written more than once, or is
+   mutated anywhere in the program (a push/store/fill changes the length, so the
+   literal's count would be a lie). */
+static int cr_const_array_len(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_ConstantReadNode) return -1;
+  const char *nm = nt_str(g->nt, recv, "name");
+  if (!nm) return -1;
+  int len = -1, writes = 0;
+  for (int id = 0; id < g->nt->count; id++) {
+    NodeKind k = nt_kind(g->nt, id);
+    if (k == NK_ConstantWriteNode) {
+      const char *wn = nt_str(g->nt, id, "name");
+      if (!wn || !sp_streq(wn, nm)) continue;
+      writes++;
+      int val = nt_ref(g->nt, id, "value");
+      int n = 0;
+      if (val >= 0 && nt_kind(g->nt, val) == NK_ArrayNode) {
+        nt_arr(g->nt, val, "elements", &n);
+        len = n;
+      }
+      continue;
+    }
+    if (k != NK_CallNode) continue;
+    int r = nt_ref(g->nt, id, "receiver");
+    if (r < 0 || nt_kind(g->nt, r) != NK_ConstantReadNode) continue;
+    const char *rn = nt_str(g->nt, r, "name");
+    if (!rn || !sp_streq(rn, nm)) continue;
+    const char *cn = nt_str(g->nt, id, "name");
+    if (!cn) continue;
+    /* Any bang method and the container mutators that change length or
+       contents. A read (`LUT[i]`, `LUT.sum`, `LUT.each`) is not one. */
+    size_t cl = strlen(cn);
+    if ((cl > 0 && cn[cl - 1] == '!') || sp_streq(cn, "<<") ||
+        sp_streq(cn, "push") || sp_streq(cn, "append") || sp_streq(cn, "concat") ||
+        sp_streq(cn, "unshift") || sp_streq(cn, "prepend") || sp_streq(cn, "insert") ||
+        sp_streq(cn, "[]=") || sp_streq(cn, "fill") || sp_streq(cn, "clear") ||
+        sp_streq(cn, "replace") || sp_streq(cn, "pop") || sp_streq(cn, "shift") ||
+        sp_streq(cn, "delete") || sp_streq(cn, "delete_at"))
+      return -1;
+  }
+  return (writes == 1) ? len : -1;
+}
+
+/* The inclusive upper bound of a non-negative index expression, or -1 when the
+   shape proves nothing. A literal is its own value; `x & k` with a non-negative
+   literal mask k is at most k (two's complement: any bit above k is cleared, and
+   Ruby/Crystal agree on negative operands). Other shapes are unbounded for this
+   purpose. */
+static long long cr_index_upper_bound(CrGen *g, int idx) {
+  if (idx < 0) return -1;
+  if (nt_kind(g->nt, idx) == NK_IntegerNode)
+    return nt_int(g->nt, idx, "value", -1);
+  if (nt_kind(g->nt, idx) == NK_CallNode && sp_streq(nt_str(g->nt, idx, "name"), "&") &&
+      nt_ref(g->nt, idx, "receiver") >= 0) {
+    int args = nt_ref(g->nt, idx, "arguments");
+    int n = 0;
+    const int *av = args >= 0 ? nt_arr(g->nt, args, "arguments", &n) : NULL;
+    if (n == 1 && av && nt_kind(g->nt, av[0]) == NK_IntegerNode) {
+      long long m = nt_int(g->nt, av[0], "value", -1);
+      if (m >= 0) return m;
+    }
+  }
+  return -1;
+}
+
 static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -6270,6 +6336,34 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       cr_mark_unsupported(g, id, "Ruby's Integer#[] bit read has no Crystal form");
       buf_puts(b, "nil");
       return 1;
+    }
+    /* A read at a statically out-of-range index of a constant Array literal:
+       Ruby answers nil, Crystal's `[]` raises. `[]?` is exactly Ruby here (it
+       also counts a negative index from the end). An index expression that is
+       only BOUNDED, not literal (`i & 3`), may be out of range too, so a helper
+       that returns the table entry can answer nil as Ruby does. An unbounded
+       dynamic index keeps the concrete read: widening every table lookup would
+       break arithmetic on in-range reads. */
+    if (sp_streq(name, "[]") && argc == 1 && ty_is_array(rt)) {
+      int clen = cr_const_array_len(g, recv);
+      if (clen >= 0) {
+        int out;
+        if (nt_kind(g->nt, argv[0]) == NK_IntegerNode) {
+          long long v = nt_int(g->nt, argv[0], "value", 0);
+          out = (v < -clen || v >= clen);
+        } else {
+          out = cr_index_upper_bound(g, argv[0]) >= clen;
+        }
+        if (out) {
+          int sv = g->nil_ok; g->nil_ok = 0;
+          cr_emit_recv(g, recv, b);
+          buf_puts(b, "[");
+          cr_emit_expr(g, argv[0], b);
+          buf_puts(b, "]?");
+          g->nil_ok = sv;
+          return 1;
+        }
+      }
     }
     int nilable = g->nil_ok && argc == 1 &&
                   nt_kind(g->nt, argv[0]) != NK_RangeNode &&

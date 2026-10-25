@@ -1,11 +1,10 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 6: full-corpus re-baseline)
-Base commit: `6f77b50d3` (iteration 5: lazy zip over Range)
-Current milestone: **M2 — zero `fixable` DIFF rows** (27 fixable after the re-baseline)
-Status: **iteration 6 landed, gate green.** The first full loop-owned corpus run
-is adopted: **PASS 857 / DIFF 94 / BUILDFAIL 393 / EXITDIFF 2 / REFUSED 6593**,
-zero baseline-PASS regressions, inventory clean.
+Last updated: 2026-10-25 (iteration 7 landed)
+Base commit: `545110c91` (iteration 6: full-corpus re-baseline 857 PASS)
+Current milestone: **M2 — zero `fixable` DIFF rows** (26 fixable)
+Status: **iteration 7 landed, gate green.** Six frontier items fixed, no
+baselined PASS regressed; PASS expected 858 at the next full run.
 
 ## Before iteration 1
 
@@ -64,18 +63,19 @@ awk -F'\t' '$3=="fixable"' test/crystal_diff_inventory.tsv | sort -k2
 
 **Iteration 1 result: the 13 `core-semantics` rows do NOT share causes.** Each
 was emitted/built/diffed against CRuby (`.agent-loop/experiments/2026-10-24-core-semantics-clustering.md`)
-and each has its own seam. **Iterations 1–5** closed `test_inject_symbol_op`
+and each has its own seam. **Iterations 1–7** closed `test_inject_symbol_op`
 (block-argument operator fold), `test_integer_times_as_expr` (value-position
 `times`), `test_class_ordering_unrelated_nil` (constant-folded three-valued
 class ordering), `test_zip_block_unrelated_method` (zip block nil padding and
-pair Array), and `test_zip_range_stops_at_receiver` + `test_zip_range_word_ends`
-(lazy infinite bounds + stdlib `zip?`). Experiment notes for each are in
-`.agent-loop/experiments/`. Real remaining `core-semantics` fixables, cheapest
-first:
+pair Array), `test_zip_range_stops_at_receiver` + `test_zip_range_word_ends`
+(lazy infinite bounds + stdlib `zip?`), and `test_masgn_const_array_unless_index`
+(out-of-range constant-array reads). Iteration 6 was the full re-baseline.
+Experiment notes for each are in `.agent-loop/experiments/`. Remaining fixables,
+cheapest first:
 
-1. `test_masgn_const_array_unless_index` — out-of-range/negative constant-array
-   reads emit Crystal `[]` (raises / nil for `-1`) instead of Ruby's nil / from-end.
-   **Next item.**
+1. `test_poly_recv_hash_dup` (`poly-container`, fixable) — a poly Hash index
+   is routed through `sp_matchdata_get`; `cr_expr_may_matchdata` returns true
+   for a Hash-returning method call. Cheap emitter triage. **Next item.**
 2. `test_hash_all_pattern` — `Hash#all?(pattern)` compares against a Tuple;
    runtime helper.
 3. `test_at_exit_returns_proc` — Proc is not a first-class `SpValue`; returning
@@ -88,11 +88,6 @@ first:
    value without breaking the `send` forms (documented P22u decision).
 7. `test_loop_bounded_index_read` — growing `Array(Int64)` write raises; Ruby
    nil-fills, a representation change.
-
-New from the re-baseline: `test_poly_recv_hash_dup` (`poly-container`, fixable) —
-a poly Hash index is routed through `sp_matchdata_get`; `cr_expr_may_matchdata`
-returns true for a Hash-returning method call. Cheap emitter triage, second
-after the constant-array reads.
 
 Then the other families: **error-message-text (4 rows)** (likely one shared
 formatter), **string-range (3)**, **string-faces (2), printf-unsupported (2)**,
@@ -111,6 +106,11 @@ driver corpus run (after iteration 10) is the next re-baseline opportunity.
 
 ## Open questions
 
+- An **unbounded** dynamic index into a known-length constant array
+  (`TABLE[i]` with i out of range) still raises instead of answering nil, since
+  making every such read nilable (`T?`) would break in-range arithmetic. A
+  typed `at`-style helper or an explicit nil bit is the value-model question;
+  iteration 7 deliberately stopped at literal / `&`-bounded indices.
 - A class held in a variable (`k = Dog; k < Cat`) still emits Crystal's native
   false for unrelated classes. A nilable helper is possible now that conditions
   accept `Bool?`, but the operand types are `TY_CLASS` and the class id may be
@@ -124,11 +124,11 @@ driver corpus run (after iteration 10) is the next re-baseline opportunity.
 
 ## Next item
 
-Iteration 7: `test_masgn_const_array_unless_index`. Experiment on out-of-range
-and negative constant-array reads (`LUT[5]`, `LUT[-1]`): the analysis knows the
-literal length, so an in-range read can stay `[]`, an out-of-range one is
-`nil`, and a negative one counts from the end. Re-run `test_masgn*`/
-`test_array_*index*`/`constant*` baseline PASSes.
+Iteration 8: `test_poly_recv_hash_dup`. Experiment: emit/build/diff the target;
+find why `cr_expr_may_matchdata` claims the `Router.match(true)` result (a Hash)
+and how the index arm should tell a poly Hash from a MatchData. Fix the arm
+narrowly; a broad poly-index rewrite is a separate item. Re-run the
+`poly_*`/`hash_*` baseline PASSes.
 
 ## Recent iterations
 
@@ -143,3 +143,4 @@ literal length, so an in-range read can stay `[]`, an out-of-range one is
 | 9 | 2026-10-25 | iteration 4: zip block nil padding + pair Array | 1 PASS gained, 0 regressions; gate green | 855* | `zip_block_unrelated_method` DIFF→PASS; manifest changed exactly 3 programs, all re-run (`zip_block_tuples` PASS stays PASS, `zip_block_nil_elem` DIFF stays DIFF). *Subset count, not a re-baseline. |
 | 10 | 2026-10-25 | iteration 5: lazy infinite bounds + `zip?` padding | 2 PASS gained, 0 regressions; gate green | 857* | `zip_range_stops_at_receiver` DIFF→PASS and `zip_range_word_ends` DIFF→PASS (bonus, structural row); manifest changed exactly 3 programs, all re-run. *Subset count, not a re-baseline. |
 | 11 | 2026-10-25 | iteration 6: full-corpus re-baseline | adopted run `20261025-031447`; 0 PASS regressions; gate green | **857** | 7 verified gains + 2 BUILDFAIL→DIFF (`inject_symbol_root` expected; `poly_recv_hash_dup` stale-baseline build + pre-existing matchdata misdispatch, now filed fixable). Inventory 94 (27 fixable/51 structural/16 environmental). |
+| 12 | 2026-10-25 | iteration 7: out-of-range constant-array reads | 1 PASS gained, 0 regressions; gate green | 858* | `masgn_const_array_unless_index` DIFF→PASS (literal and `i & k`-bounded indices take Crystal `[]?`); 38-file masgn/const-array subset shows only that transition; manifest changed only that program. *Subset count, not a re-baseline. |

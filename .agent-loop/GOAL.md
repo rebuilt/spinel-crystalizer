@@ -54,8 +54,9 @@ completed by M2 work; do not force it out of order.
       compile time). Iteration 4 closed `test_zip_block_unrelated_method` (zip
       block nil padding and pair Array). Iteration 5 closed
       `test_zip_range_stops_at_receiver` and `test_zip_range_word_ends` (lazy
-      infinite bounds + `zip?`). All baseline rows are removed on the next
-      full-corpus re-baseline.
+      infinite bounds + `zip?`). Iteration 7 closed
+      `test_masgn_const_array_unless_index` (out-of-range constant-array reads).
+      All baseline rows are removed on the next full-corpus re-baseline.
 
 - [ ] **M3 — zero BUILDFAIL rows (396 today).**
       Each one is translated correctly, or refused by name at the Ruby line.

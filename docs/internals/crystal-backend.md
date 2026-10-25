@@ -2552,6 +2552,26 @@ a poly Hash index is routed through `sp_matchdata_get` — and is filed
 its diff is exactly those nine keys. Experiment:
 `experiments/2026-10-25-corpus-rebaseline-857.md`.
 
+### M2 iteration 7: constant-Array reads outside their length (2026-10-25)
+
+A constant initialised with an array literal (`LUT = [4, 8, 16]`) read at an
+index outside its length printed nothing and died in Crystal's raising `[]`,
+where Ruby answers nil; `def at(i) = LUT[i & 3]` hit the same wall at `at(3)`.
+Crystal's `[]?` is exactly Ruby here — nil out of range, and a negative index
+still counts from the end — so the index arm now takes it when the index can be
+out of range. Two conservative proofs gate that: `cr_const_array_len` accepts a
+top-level constant only when it has one array-literal write and no mutating
+call anywhere in the program, and `cr_index_upper_bound` proves an index
+non-negative and bounded only for a literal or `x & k` with a non-negative
+literal mask. An unbounded dynamic index keeps the concrete read: making every
+lookup table nilable would break in-range arithmetic.
+
+Measured **+1 PASS, 0 regressions** (`test_masgn_const_array_unless_index`
+DIFF→PASS; its `at(3)` now answers nil). A 38-file `masgn*` / `*const*array*`
+subset shows the target as the only transition, and the emission manifest
+changed for **exactly that one program** — no other emitted program has an
+out-of-range literal or `&`-bounded constant-array read.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
