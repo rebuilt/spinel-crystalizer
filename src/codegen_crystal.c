@@ -204,6 +204,8 @@ typedef struct {
   int uses_md_neg;      /* a negative integer MatchData index was emitted; the
                            sp_matchdata_neg helper (groups-only negative
                            indexing) is appended only then. */
+  int uses_round_neg;   /* a poly `.round(<=0)` was emitted; the tag-dispatching
+                           sp_round_neg helper is appended only then. */
   int pin_depth;        /* re-entrancy guard shared by the two pin scans that
                            follow a value (a constant's initializer, an ivar's
                            write): `A = B` / `B = A` and `@x = @y` / `@y = @x` are
@@ -7607,6 +7609,26 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's Float#round(ndigits <= 0) answers an INTEGER; the statically-Float
+     arm below appends `.to_i`, but a POLY receiver (a sum over floats divided
+     by a Float) falls to the generic call and keeps Crystal's Float answer.
+     Route the non-positive literal ndigits on a poly receiver through a
+     tag-dispatching helper. Ruby rounds ties away from zero, while Crystal's
+     `round(n)` defaults to ties-EVEN, so the helper passes `mode: :ties_away`. */
+  if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "round") &&
+      (comp_ntype(g->c, recv) == TY_POLY || comp_ntype(g->c, recv) == TY_UNKNOWN) &&
+      nt_kind(g->nt, argv[0]) == NK_IntegerNode &&
+      nt_int(g->nt, argv[0], "value", 1) <= 0 &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    buf_puts(b, "sp_round_neg(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    g->uses_round_neg = 1;
+    return 1;
+  }
+
   /* Float#round/ceil/floor/truncate(ndigits): Crystal has Float#round(n) but no
      digit-taking ceil/floor/truncate, so the scaling helpers. CRuby returns an
      Integer for a literal ndigits <= 0, so append .to_i there. */
@@ -11267,6 +11289,25 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_arr_idx_check(a : Array(T), i : Int) : Nil forall T\n"
     "  if i < 0 && i < -a.size\n"
     "    raise IndexError.new(\"index #{i} too small for array; minimum: #{a.size > 0 ? -a.size : 0}\")\n"
+    "  end\n"
+    "end\n\n");
+
+  /* A poly `.round(<=0)` dispatches on the runtime tag (see
+     cr_emit_call_special). Appended only when used. */
+  if (g.uses_round_neg) buf_puts(&b,
+    "def sp_round_neg(x : Int64, n : Int64) : Int64\n"
+    "  sp_int_round(x, n)\n"
+    "end\n"
+    "\n"
+    "def sp_round_neg(x : Float64, n : Int64) : Int64\n"
+    "  x.round(n, mode: :ties_away).to_i64\n"
+    "end\n"
+    "\n"
+    "def sp_round_neg(x : SpValue, n : Int64) : Int64\n"
+    "  case v = x.raw\n"
+    "  when Int64   then sp_int_round(v, n)\n"
+    "  when Float64 then v.round(n, mode: :ties_away).to_i64\n"
+    "  else raise ArgumentError.new(\"undefined method 'round'\")\n"
     "  end\n"
     "end\n\n");
 

@@ -2952,6 +2952,21 @@ Measured **+1 PASS, 0 regressions** (`test_matchdata_index_bounds` DIFF→PASS);
 the manifest changed for exactly that one program. A negative index supplied by
 a variable still takes the plain `[]?` (documented follow-up).
 
+### M2 iteration 29: poly `.round(ndigits <= 0)` (2026-10-25)
+
+Ruby's `Float#round(ndigits <= 0)` answers an Integer; the emitter's statically
+Float arm appends `.to_i`, but a `TY_POLY` receiver (a float array sum) fell to
+the generic call and kept Crystal's Float answer (`10.0` vs `10`). A `round`
+with one literal non-positive ndigits on a poly receiver now emits
+`sp_round_neg(x, n)` (appended only when used), dispatching on the runtime tag
+and returning `Int64`. The probe also showed Crystal's `round(n)` defaults to
+ties-EVEN (`25.0.round(-1)` is 20.0) where Ruby rounds ties away from zero, so
+the helper passes `mode: :ties_away` (`25.round(-1)` is 30).
+
+Measured **+1 PASS, 0 regressions** (`test_issue_2926` DIFF→PASS); the manifest
+changed for exactly that one program. The statically-Float arm's ties-EVEN
+`.round(n)` is a separate, documented follow-up.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
