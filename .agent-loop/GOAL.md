@@ -60,6 +60,10 @@ completed by M2 work; do not force it out of order.
       Iteration 9 closed `test_hash_all_pattern` (Hash quantifier pattern
       semantics). Iteration 10 closed `test_string_clamp_ranges` and
       reclassified `test_string_multiply_overflow` environmental (CRuby 4.0.6
+      oracle drift). Iteration 11 adopted the second full-corpus run (860).
+      Iteration 12 closed `test_array_mul_negative_raises`; 21 fixable rows
+      remain. Iteration 10 closed `test_string_clamp_ranges` and
+      reclassified `test_string_multiply_overflow` environmental (CRuby 4.0.6
       oracle drift). `test_poly_recv_hash_dup` was reclassified structural at iteration 8
       (poly boundary boxing; see BLOCKERS.md). All baseline rows are removed on
       the next full-corpus re-baseline.
