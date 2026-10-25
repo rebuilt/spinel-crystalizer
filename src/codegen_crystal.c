@@ -188,6 +188,9 @@ typedef struct {
   int uses_idx_check;   /* a negative-literal array store was emitted; the
                            sp_arr_idx_check helper (Ruby's IndexError text)
                            is appended only then. */
+  int uses_clamp_str_range; /* a String#clamp(Range) was emitted; the
+                           sp_clamp_str_range helper (Ruby's exclusive-range
+                           message) is appended only then. */
   int pin_depth;        /* re-entrancy guard shared by the two pin scans that
                            follow a value (a constant's initializer, an ivar's
                            write): `A = B` / `B = A` and `@x = @y` / `@y = @x` are
@@ -7410,6 +7413,25 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby raises "cannot clamp with an exclusive range" for an exclusive Range
+     WITH an end; Crystal raises the same class with "Can't clamp an exclusive
+     range". The message is printed by the test, so the String range form goes
+     through a helper that names Ruby's text and otherwise delegates to
+     Crystal's clamp (which already agrees for inclusive, beginless and endless
+     ranges). */
+  if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "clamp") &&
+      comp_ntype(g->c, recv) == TY_STRING &&
+      comp_ntype(g->c, argv[0]) == TY_STR_RANGE &&
+      !cr_user_method_ok(g, name, TY_STRING, 0)) {
+    buf_puts(b, "sp_clamp_str_range(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    g->uses_clamp_str_range = 1;
+    return 1;
+  }
+
   /* Ruby's String#to_i auto-detects the base's prefix for base 0, treats a
      leading zero as octal only there, accepts `_` digit separators, and never
      raises (it answers 0 when no digits parse); Crystal's to_i defaults to
@@ -11062,6 +11084,16 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  if i < 0 && i < -a.size\n"
     "    raise IndexError.new(\"index #{i} too small for array; minimum: #{a.size > 0 ? -a.size : 0}\")\n"
     "  end\n"
+    "end\n\n");
+
+  /* A String#clamp(Range) names Ruby's exclusive-range error (see
+     cr_emit_call_special). Appended only when used. */
+  if (g.uses_clamp_str_range) buf_puts(&b,
+    "def sp_clamp_str_range(s : String, r : Range) : String\n"
+    "  if r.exclusive? && !r.end.nil?\n"
+    "    raise ArgumentError.new(\"cannot clamp with an exclusive range\")\n"
+    "  end\n"
+    "  s.clamp(r)\n"
     "end\n\n");
 
   /* A two-bound String#clamp checks its bounds; Crystal's does not (see

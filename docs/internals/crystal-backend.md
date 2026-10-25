@@ -2690,6 +2690,27 @@ DIFF→PASS). The manifest changed for exactly two programs; the other,
 semantics are a separate gap). A dynamic negative index still gets Crystal's
 message, the operator-wide helper being the documented alternative.
 
+### M2 iteration 14: String#clamp(Range) exclusive message (2026-10-25)
+
+The three `string-range` rows were clustered first and share no lowering:
+`str_clamp_range_var` differed only in the rescued message, while
+`string_range_step_block` needs CRuby 4.0's step-zero rule and
+`string_upto_and_range` needs the succ-based `String#upto`/range walk. Only the
+first was a message-text seam.
+
+Crystal's `Comparable#clamp(Range)` raises the right class for an exclusive
+range with an end, with the text `Can't clamp an exclusive range`; Ruby says
+`cannot clamp with an exclusive range`, and the test prints it. A String
+receiver with one String-Range argument now emits `sp_clamp_str_range`, a
+helper appended only when used that raises Ruby's message and otherwise
+delegates to Crystal's clamp (inclusive, beginless and endless forms already
+agree). An exclusive range with no end does not raise.
+
+Measured **+1 PASS, 0 regressions** (`test_str_clamp_range_var` DIFF→PASS). The
+manifest changed for exactly three programs; the two already-PASS clamp
+programs were re-run and stay PASS. The other two family rows remain DIFF with
+their seams recorded in the experiment note.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
