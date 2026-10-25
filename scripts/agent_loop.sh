@@ -8,6 +8,7 @@
 #
 # Usage:
 #   LOOP_MAX_ITERS=40 bash scripts/agent_loop.sh
+#   bash scripts/agent_loop.sh --dry-run   # print resolved agent/model/session
 #
 # Every knob is LOOP_-prefixed because names like AGENT and SESSION are already
 # used by some harness environments; an inherited AGENT=1 would otherwise pick
@@ -24,7 +25,9 @@
 #   LOOP_STALL_LIMIT    corpus cycles without gains before stopping (default: 3)
 #   LOOP_FAIL_LIMIT     consecutive failed turns before stopping (default: 3)
 #   LOOP_MAX_SECONDS    wall-clock cap, 0 = off   (default: 0)
-#   LOOP_MODEL          optional provider/model[#variant] override
+#   LOOP_MODEL          provider/model[#variant]; overrides the agent file's pin
+#                       (the driver passes --model every turn, because a session
+#                       keeps its own model and would otherwise ignore the pin)
 #
 # Stop: `touch .agent-loop/STOP` (checked between turns, and by the agent each
 # turn). The driver never deletes that file.
@@ -34,10 +37,12 @@
 #             1 setup error.
 set -uo pipefail
 
+DRY_RUN=0
 case "${1:-}" in
-  -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,32p' "$0"; exit 0 ;;
+  --dry-run|--check) DRY_RUN=1 ;;
   "") ;;
-  *) echo "usage: agent_loop.sh [--help]" >&2; exit 2 ;;
+  *) echo "usage: agent_loop.sh [--dry-run|--help]" >&2; exit 2 ;;
 esac
 
 cd "$(git rev-parse --show-toplevel)" || exit 1
@@ -69,6 +74,15 @@ command -v crystal >/dev/null 2>&1 || die "crystal is not on PATH (the corpus ne
 command -v git >/dev/null 2>&1 || die "git is not on PATH"
 [ -f ".opencode/agents/$AGENT.md" ] || say "warning: no .opencode/agents/$AGENT.md"
 
+# A session stores its own selected model, and selecting an agent does not
+# change it. Reusing a loop session created earlier therefore keeps the old
+# model even when the agent file pins a new one -- which is exactly how a
+# session created with a free model kept failing after the agent was pinned.
+# Resolve the pin here and pass --model on every turn; LOOP_MODEL still wins.
+if [ -z "$MODEL" ] && [ -f ".opencode/agents/$AGENT.md" ]; then
+  MODEL=$(sed -n 's/^model:[[:space:]]*//p' ".opencode/agents/$AGENT.md" | head -1)
+fi
+
 mkdir -p "$LOGDIR" "$ARCHIVE"
 [ -f "$HISTORY" ] || printf 'timestamp\tpass\tdiff\texitdiff\tbuildfail\tbuildtimeout\trefused\tfixable\tcorpus_gate_rc\tinventory_rc\n' > "$HISTORY"
 
@@ -97,8 +111,14 @@ if [ -f .agent-loop/DONE ]; then
   rm -f .agent-loop/DONE
 fi
 
-say "agent=$AGENT session=$SESSION max_iters=$MAX_ITERS corpus_every=$CORPUS_EVERY jobs=$CORPUS_JOBS"
+say "agent=$AGENT model=${MODEL:-<session default>} session=$SESSION max_iters=$MAX_ITERS corpus_every=$CORPUS_EVERY jobs=$CORPUS_JOBS"
 say "base commit: $(git rev-parse --short HEAD) $(git log -1 --format=%s)"
+
+if [ "$DRY_RUN" = 1 ]; then
+  say "dry run: resolved config is valid; no turns executed"
+  say "session '$SESSION' will be created on the first turn if it does not exist"
+  exit 0
+fi
 
 # --- helpers ------------------------------------------------------------------
 

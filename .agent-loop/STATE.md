@@ -1,6 +1,6 @@
 # Loop state
 
-Last updated: 2026-10-24 (loop bootstrap; model pinned after provider rejection)
+Last updated: 2026-10-24 (loop bootstrap; model/session issue diagnosed and fixed)
 Base commit: `521b711f8` (checkpoint: crystal backend WIP + autonomous loop)
 Current milestone: **M2 — zero `fixable` DIFF rows** (30 today)
 Status: **ready** — checkpoint gate is green; iteration 1 has not run yet.
@@ -9,19 +9,29 @@ Status: **ready** — checkpoint gate is green; iteration 1 has not run yet.
 
 The checkpoint commit was gated green (`GATE: green`): build, refusal gate,
 emission manifest (7,939 programs / 1,346 emitted), and DIFF inventory (98 DIFFs
-classified). Two bootstrap turns failed before doing any work: the new session
-inherited the workspace default `iceman-contributor-free`, a free model that
-trains on request data, which the workspace privacy policy rejects. Fixed by
-pinning `model: opencode-go/deepseek-v4.1-flash#high` in
-`.opencode/agents/crystalizer.md`; override per run with
-`LOOP_MODEL=provider/model[#variant]`.
+classified).
 
-Commit the model pin and the driver's consecutive-failure limit before starting;
-the driver refuses a dirty tree:
+Five bootstrap turns failed before doing any work. Two were the agent model pin
+being absent; the next three exposed a second problem: **a session stores its
+own selected model**, and `ses_crystalizerloop` had been created with the
+workspace default `iceman-contributor-free` (free, trains on request data, which
+the workspace privacy policy rejects). Selecting the pinned agent does not
+change a session's model, so the pin was ignored. Fixes:
+
+- `.opencode/agents/crystalizer.md` pins
+  `model: opencode-go/deepseek-v4.1-flash#high` (paid, non-training; probed OK);
+- the driver resolves that pin from the agent file and passes `--model` on
+  **every** turn (`LOOP_MODEL` still wins);
+- the poisoned `ses_crystalizerloop` session was deleted, so the next turn
+  creates a fresh session;
+- `scripts/agent_loop.sh --dry-run` prints the resolved agent/model/session
+  before any turn is spent;
+- the driver exits 5 after 3 consecutive failed turns.
+
+The tree must be clean before starting:
 
 ```sh
-git add -A
-git commit -m "crystal: pin loop model and stop after repeated turn failures"
+bash scripts/agent_loop.sh --dry-run
 LOOP_MAX_ITERS=40 bash scripts/agent_loop.sh
 ```
 
@@ -87,3 +97,4 @@ with the largest shared cause.
 |---|------|------|--------|------|-------|
 | 1 | 2026-10-24 | bootstrap | provider error, no work | 850 | `iceman-contributor-free` blocked by workspace privacy policy |
 | 2 | 2026-10-24 | bootstrap | provider error, no work | 850 | same; model pinned to `opencode-go/deepseek-v4.1-flash#high` |
+| 3–5 | 2026-10-24 | bootstrap | provider error, no work | 850 | pinned agent still used the session's stored model; driver now passes `--model` every turn, stale session deleted |
