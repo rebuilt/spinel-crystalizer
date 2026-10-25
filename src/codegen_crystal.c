@@ -6121,10 +6121,13 @@ static int cr_emit_self_return_wrap(CrGen *g, const CrCall *c, Buf *b) {
   /* Only a receiver emitted verbatim (an Array or Hash): a Range or String
      receiver is rewritten to a materialized Array by the emitter, so `tap`
      would answer the Array rather than Ruby's receiver. `step` on a Range is
-     the exception -- the emitter keeps the Range, so `tap` answers it. */
+     the exception -- the emitter keeps the Range, so `tap` answers it. The
+     Integer iterators (`times`/`upto`/`downto`) are emitted on the receiver
+     verbatim too, so `tap` answers the same Integer Ruby does. */
   int range_step = (rt == TY_RANGE || rt == TY_STR_RANGE) && sp_streq(name, "step");
   int int_iter = (rt == TY_INT || rt == TY_BIGINT) &&
-                 (sp_streq(name, "downto") || sp_streq(name, "upto"));
+                 (sp_streq(name, "downto") || sp_streq(name, "upto") ||
+                  sp_streq(name, "times"));
   int str_line = rt == TY_STRING && sp_streq(name, "each_line");
   /* A receiver this pass pinned to a boxed container, or a bare/conditional
      empty literal, spells a NAKED Array(SpValue)/Hash(...) even when its

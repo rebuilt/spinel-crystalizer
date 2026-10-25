@@ -2440,6 +2440,25 @@ needs a nil answer without widening every non-empty result) and is recorded as a
 new DIFF for the next corpus re-baseline. The emission manifest changed for
 exactly the three `test_inject_symbol_*` programs.
 
+### M2 iteration 2: `Integer#times` as a value (2026-10-25)
+
+`cr_emit_self_return_wrap` (P22u) already answers Ruby's receiver for a
+self-returning iterator used in value position by wrapping it in
+`recv.tap { |r| r.m { blk } }`, but its Integer receiver arm listed only
+`upto` and `downto`. `x = 5.times { }` therefore emitted Crystal's plain
+`5.times { }`, which answers nil, where Ruby answers 5. `times` joins the arm;
+the receiver is emitted verbatim, so `tap` answers the same Integer.
+
+Measured on a 32-file `integer*` / `times*` / `upto*` / `downto*` /
+`issue_2877` subset: **+1 PASS, 0 regressions**
+(`test_integer_times_as_expr` DIFF→PASS). The emission manifest changed for
+exactly four programs, all genuine value-position `times` sites; the two
+already-PASSing ones (`test_inline_call_value_receiver`,
+`test_inline_yield_value_type_result`) were re-run and stay PASS, and
+`test_gc_alloc_front_sizes` stays BUILDFAIL for its unrelated causes.
+`test_times_chain_boxed_receiver` is a different seam (boxed receiver chain
+value) and stays DIFF.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

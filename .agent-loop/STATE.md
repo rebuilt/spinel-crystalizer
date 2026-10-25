@@ -1,10 +1,10 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 1 landed)
-Base commit: `aa0174961` (loop model pin; checkpoint `521b711f8` is the backend base)
-Current milestone: **M2 — zero `fixable` DIFF rows** (30 committed rows; 29 real after iteration 1)
-Status: **iteration 1 landed, gate green.** One frontier item fixed, one more
-program promoted out of BUILDFAIL, no baselined PASS regressed.
+Last updated: 2026-10-25 (iteration 2 landed)
+Base commit: `73bad257c` (iteration 1: inject(&:op) fold)
+Current milestone: **M2 — zero `fixable` DIFF rows** (30 committed rows; 28 real after iterations 1–2)
+Status: **iteration 2 landed, gate green.** Two frontier items fixed across two
+iterations, no baselined PASS regressed.
 
 ## Before iteration 1
 
@@ -62,32 +62,30 @@ was emitted/built/diffed against CRuby (`.agent-loop/experiments/2026-10-24-core
 and each has its own seam. `test_inject_symbol_op` is now PASS
 (`inject(&:op)` block-argument fold); its inventory row stays until the next
 full-corpus re-baseline, because the inventory is checked against the committed
-baseline. Real remaining `core-semantics` fixables, cheapest first:
+baseline. **Iteration 2** closed `test_integer_times_as_expr` (value-position
+`times`; `experiments/2026-10-25-times-value-position.md`). Real remaining
+`core-semantics` fixables, cheapest first:
 
-1. `test_integer_times_as_expr` — add `times` to the Integer arm of
-   `cr_emit_self_return_wrap`'s receiver gate (the `upto`/`downto` arm exists;
-   `5.times {}` in value position still emits Crystal's nil). One condition,
-   near-zero risk. **Next item.**
-2. `test_class_ordering_unrelated_nil` — `Class#<`/`>` must answer nil, not
-   false, for unrelated classes: one small runtime/emitter helper.
-3. `test_zip_block_unrelated_method` — Crystal's `Enumerable#zip` raises when an
+1. `test_class_ordering_unrelated_nil` — `Class#<`/`>` must answer nil, not
+   false, for unrelated classes: one small runtime/emitter helper. **Next item.**
+2. `test_zip_block_unrelated_method` — Crystal's `Enumerable#zip` raises when an
    argument Array is shorter; Ruby pads nil (standalone repro in the experiment
    note). Needs a runtime zip or per-argument padding.
-4. `test_zip_range_stops_at_receiver` — the emitter materializes the Range
+3. `test_zip_range_stops_at_receiver` — the emitter materializes the Range
    argument before zip (`10.upto(Infinity).floor.to_i`); needs a lazy zip.
-5. `test_masgn_const_array_unless_index` — out-of-range/negative constant-array
+4. `test_masgn_const_array_unless_index` — out-of-range/negative constant-array
    reads emit Crystal `[]` (raises / nil for `-1`) instead of Ruby's nil / from-end.
-6. `test_hash_all_pattern` — `Hash#all?(pattern)` compares against a Tuple;
+5. `test_hash_all_pattern` — `Hash#all?(pattern)` compares against a Tuple;
    runtime helper.
-7. `test_at_exit_returns_proc` — Proc is not a first-class `SpValue`; returning
+6. `test_at_exit_returns_proc` — Proc is not a first-class `SpValue`; returning
    the registered Proc is a value-model change.
-8. `test_builtins_integer_digits_reopen` — poly-Integer reopen dispatch.
-9. `test_issue_2926` / `test_issue_3067` — poly `.round(ndigits)` / Float
+7. `test_builtins_integer_digits_reopen` — poly-Integer reopen dispatch.
+8. `test_issue_2926` / `test_issue_3067` — poly `.round(ndigits)` / Float
    `Range#bsearch` protocol.
-10. `test_send_setter_returns_method_value` — analyzer folds `send(:x=, v)` and
-    `x = v` into one node, so the emitter cannot give assignment-syntax its RHS
-    value without breaking the `send` forms (documented P22u decision).
-11. `test_loop_bounded_index_read` — growing `Array(Int64)` write raises; Ruby
+9. `test_send_setter_returns_method_value` — analyzer folds `send(:x=, v)` and
+   `x = v` into one node, so the emitter cannot give assignment-syntax its RHS
+   value without breaking the `send` forms (documented P22u decision).
+10. `test_loop_bounded_index_read` — growing `Array(Int64)` write raises; Ruby
     nil-fills, a representation change.
 
 Then the other families: **error-message-text (4 rows)** (likely one shared
@@ -104,6 +102,7 @@ A row that is genuinely structural is reclassified only with a written reason in
 full loop-owned corpus run must, in the same commit that adopts its results:
 
 - delete the `test_inject_symbol_op` row (DIFF→PASS);
+- delete the `test_integer_times_as_expr` row (DIFF→PASS);
 - add a row for `test_inject_symbol_root` (BUILDFAIL→DIFF; positional seedless
   symbol fold over an empty receiver, Crystal `reduce` raises where Ruby is nil);
 - expect `test_inject_symbol_to_proc` BUILDFAIL→PASS (no row existed).
@@ -119,9 +118,11 @@ full loop-owned corpus run must, in the same commit that adopts its results:
 
 ## Next item
 
-Iteration 2: `test_integer_times_as_expr`. Experiment: add `times` to the
-`int_iter` gate in `cr_emit_self_return_wrap`, emit/build/compare, then the
-targeted subset (`test/integer_*`, `test/times_*`, `test/issue_877*`).
+Iteration 3: `test_class_ordering_unrelated_nil`. Experiment: emit/build/diff
+`test/class_ordering_unrelated_nil.rb`, find how `Class#<` is emitted today, then
+try the smallest runtime/emitter helper that makes unrelated classes answer nil
+while subclass/superclass answers stay true/false. Check every `class_ready*`,
+`class_inherit*`, `class_ordering*`, `*compare*` baseline PASS before landing.
 
 ## Recent iterations
 
@@ -131,3 +132,4 @@ targeted subset (`test/integer_*`, `test/times_*`, `test/issue_877*`).
 | 2 | 2026-10-24 | bootstrap | provider error, no work | 850 | same; model pinned to `opencode-go/deepseek-v4.1-flash#high` |
 | 3–5 | 2026-10-24 | bootstrap | provider error, no work | 850 | pinned agent still used the session's stored model; driver now passes `--model` every turn, stale session deleted |
 | 6 | 2026-10-25 | iteration 1: `core-semantics` clustering + `inject(&:op)` fold | 2 PASS gained, 0 regressions; gate green | 852* | `inject_symbol_op` DIFF→PASS, `inject_symbol_to_proc` BUILDFAIL→PASS, `inject_symbol_root` BUILDFAIL→DIFF (empty positional fold). *Subset count, not a re-baseline; full corpus count still 850 until the driver's run. |
+| 7 | 2026-10-25 | iteration 2: value-position `Integer#times` | 1 PASS gained, 0 regressions; gate green | 853* | `integer_times_as_expr` DIFF→PASS; manifest changed only the four value-position `times` sites, all re-run (2 PASS, 1 unchanged BUILDFAIL). *Subset count, not a re-baseline. |
