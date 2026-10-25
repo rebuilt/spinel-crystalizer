@@ -179,6 +179,9 @@ typedef struct {
                            around every rescue clause are emitted only then, so a
                            program that never spells `$!` keeps its exact
                            previous output. */
+  int uses_zip_pad;     /* a `zip` block over Array arguments was emitted; the
+                           sp_zip_pad helper is appended only then, so every
+                           other program's output is byte-identical. */
   int pin_depth;        /* re-entrancy guard shared by the two pin scans that
                            follow a value (a constant's initializer, an ivar's
                            write): `A = B` / `B = A` and `@x = @y` / `@y = @x` are
@@ -6487,6 +6490,31 @@ static int cr_block_is_plain_pair(CrGen *g, int block) {
   return reqn == 2 && optn == 0 && postn == 0 && rest < 0;
 }
 
+/* True when a block takes exactly one required parameter and no optional,
+   rest or keyword parameters: the shape that wants Ruby's whole zip pair (a
+   block with two or more parameters asks Crystal's auto-splat instead, and a
+   default/rest parameter has no direct Crystal form here). */
+static int cr_block_single_required_param(CrGen *g, int block) {
+  int params = nt_ref(g->nt, block, "parameters");
+  if (params < 0) return 0;
+  const char *pty = nt_type(g->nt, params);
+  int pn = 0; const int *preqs = NULL;
+  if (pty && sp_streq(pty, "BlockParametersNode")) {
+    int inner = nt_ref(g->nt, params, "parameters");
+    if (inner < 0) return 0;
+    int on = 0, posts = 0;
+    nt_arr(g->nt, inner, "optionals", &on);
+    nt_arr(g->nt, inner, "posts", &posts);
+    if (on > 0 || posts > 0 || nt_ref(g->nt, inner, "rest") >= 0) return 0;
+    preqs = nt_arr(g->nt, inner, "requireds", &pn);
+  } else if (pty && sp_streq(pty, "ParametersNode")) {
+    preqs = nt_arr(g->nt, params, "requireds", &pn);
+  } else {
+    return 0;
+  }
+  return pn == 1 && preqs && nt_str(g->nt, preqs[0], "name") != NULL;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -7353,6 +7381,42 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     if (block >= 0) { buf_puts(b, ".each"); cr_emit_block(b, g, block, 0, recv, "each"); }
     return 1;
+  }
+
+  /* Ruby's zip pads every argument with nil to the RECEIVER's length, and its
+     block sees the whole pair as an ARRAY; Crystal's zip raises when an Array
+     argument is shorter than the receiver and its block sees a Tuple. With a
+     single block parameter (Ruby's whole pair), pad each Array argument to the
+     receiver's length and convert each yielded Tuple to an Array. Crystal's
+     `each` answers nil, which is Ruby's zip-with-block value, and a `break`
+     still escapes with its value in both. A two-parameter block keeps the
+     native auto-splat, and a Range argument keeps its own arm (the lazy-zip
+     item); the receiver is hoisted so it is evaluated once, as in Ruby. */
+  if (recv >= 0 && block >= 0 && argc >= 1 && sp_streq(name, "zip") &&
+      ty_is_array(comp_ntype(g->c, recv)) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0) &&
+      cr_block_single_required_param(g, block)) {
+    int all_arr = 1;
+    for (int i = 0; i < argc; i++)
+      if (!ty_is_array(comp_ntype(g->c, argv[i]))) all_arr = 0;
+    if (all_arr) {
+      char rtmp[48];
+      snprintf(rtmp, sizeof rtmp, "__sp_zip_r%d", g->tmp_seq++);
+      buf_printf(b, "(%s = ", rtmp);
+      cr_emit_recv(g, recv, b);
+      buf_printf(b, "\n%s.zip(", rtmp);
+      for (int i = 0; i < argc; i++) {
+        if (i) buf_puts(b, ", ");
+        buf_puts(b, "sp_zip_pad(");
+        cr_emit_expr(g, argv[i], b);
+        buf_printf(b, ", %s.size)", rtmp);
+      }
+      buf_puts(b, ").map(&.to_a).each");
+      cr_emit_block(b, g, block, 0, -1, NULL);
+      buf_puts(b, ")");
+      g->uses_zip_pad = 1;
+      return 1;
+    }
   }
 
   /* Crystal's values_at answers a Tuple, and zip an Array of Tuples, where Ruby
@@ -10728,6 +10792,21 @@ char *codegen_program_crystal(const NodeTable *nt) {
     }
   }
   cr_pop_scope(&g, saved);
+
+  /* The nil-padding helper a zip-with-block emission needs (see
+     cr_emit_call_special). Emitted only when such a call exists, so every other
+     program's output stays byte-identical. Crystal resolves a top-level method
+     regardless of its position, so appending it after the body is safe. */
+  if (g.uses_zip_pad) buf_puts(&b,
+    "def sp_zip_pad(a : Array(T), n : Int) : Array(T?) forall T\n"
+    "  out = Array(T?).new(n, nil)\n"
+    "  i = 0\n"
+    "  while i < n && i < a.size\n"
+    "    out[i] = a[i]\n"
+    "    i += 1\n"
+    "  end\n"
+    "  out\n"
+    "end\n\n");
 
   fprintf(stderr, "[spinel-crystal] classes=%d methods=%d poly_sites=%d unsupported=%d\n",
           g.nclasses, g.nmethods, g.poly_sites, g.unsupported);

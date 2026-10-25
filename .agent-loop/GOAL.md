@@ -49,8 +49,9 @@ completed by M2 work; do not force it out of order.
       BUILDFAIL→PASS on `test_inject_symbol_to_proc`. Iteration 2 closed
       `test_integer_times_as_expr` (value-position `times`). Iteration 3 closed
       `test_class_ordering_unrelated_nil` (three-valued class ordering folded at
-      compile time). All three baseline rows are removed on the next full-corpus
-      re-baseline.
+      compile time). Iteration 4 closed `test_zip_block_unrelated_method` (zip
+      block nil padding and pair Array). All four baseline rows are removed on
+      the next full-corpus re-baseline.
 
 - [ ] **M3 — zero BUILDFAIL rows (396 today).**
       Each one is translated correctly, or refused by name at the Ruby line.

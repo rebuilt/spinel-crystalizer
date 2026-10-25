@@ -1,9 +1,9 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 3 landed)
-Base commit: `08059b26b` (iteration 2: value-position `times`)
-Current milestone: **M2 — zero `fixable` DIFF rows** (30 committed rows; 27 real after iterations 1–3)
-Status: **iteration 3 landed, gate green.** Three frontier items fixed, no
+Last updated: 2026-10-25 (iteration 4 landed)
+Base commit: `3cef4c6e1` (iteration 3: three-valued `Class#<`)
+Current milestone: **M2 — zero `fixable` DIFF rows** (30 committed rows; 26 real after iterations 1–4)
+Status: **iteration 4 landed, gate green.** Four frontier items fixed, no
 baselined PASS regressed.
 
 ## Before iteration 1
@@ -65,27 +65,27 @@ full-corpus re-baseline, because the inventory is checked against the committed
 baseline. **Iteration 2** closed `test_integer_times_as_expr` (value-position
 `times`; `experiments/2026-10-25-times-value-position.md`). **Iteration 3**
 closed `test_class_ordering_unrelated_nil` (constant-folded three-valued class
-ordering; `experiments/2026-10-25-class-ordering-unrelated-nil.md`). Real
-remaining `core-semantics` fixables, cheapest first:
+ordering; `experiments/2026-10-25-class-ordering-unrelated-nil.md`). **Iteration
+4** closed `test_zip_block_unrelated_method` (zip block nil padding and pair
+Array; `experiments/2026-10-25-zip-block-nil-padding.md`). Real remaining
+`core-semantics` fixables, cheapest first:
 
-1. `test_zip_block_unrelated_method` — Crystal's `Enumerable#zip` raises when an
-   argument Array is shorter; Ruby pads nil (standalone repro in the iteration-1
-   experiment note). Needs a runtime zip or per-argument padding. **Next item.**
-2. `test_zip_range_stops_at_receiver` — the emitter materializes the Range
+1. `test_zip_range_stops_at_receiver` — the emitter materializes the Range
    argument before zip (`10.upto(Infinity).floor.to_i`); needs a lazy zip.
-3. `test_masgn_const_array_unless_index` — out-of-range/negative constant-array
+   **Next item.**
+2. `test_masgn_const_array_unless_index` — out-of-range/negative constant-array
    reads emit Crystal `[]` (raises / nil for `-1`) instead of Ruby's nil / from-end.
-4. `test_hash_all_pattern` — `Hash#all?(pattern)` compares against a Tuple;
+3. `test_hash_all_pattern` — `Hash#all?(pattern)` compares against a Tuple;
    runtime helper.
-5. `test_at_exit_returns_proc` — Proc is not a first-class `SpValue`; returning
+4. `test_at_exit_returns_proc` — Proc is not a first-class `SpValue`; returning
    the registered Proc is a value-model change.
-6. `test_builtins_integer_digits_reopen` — poly-Integer reopen dispatch.
-7. `test_issue_2926` / `test_issue_3067` — poly `.round(ndigits)` / Float
+5. `test_builtins_integer_digits_reopen` — poly-Integer reopen dispatch.
+6. `test_issue_2926` / `test_issue_3067` — poly `.round(ndigits)` / Float
    `Range#bsearch` protocol.
-8. `test_send_setter_returns_method_value` — analyzer folds `send(:x=, v)` and
+7. `test_send_setter_returns_method_value` — analyzer folds `send(:x=, v)` and
    `x = v` into one node, so the emitter cannot give assignment-syntax its RHS
    value without breaking the `send` forms (documented P22u decision).
-9. `test_loop_bounded_index_read` — growing `Array(Int64)` write raises; Ruby
+8. `test_loop_bounded_index_read` — growing `Array(Int64)` write raises; Ruby
    nil-fills, a representation change.
 
 Then the other families: **error-message-text (4 rows)** (likely one shared
@@ -104,6 +104,7 @@ full loop-owned corpus run must, in the same commit that adopts its results:
 - delete the `test_inject_symbol_op` row (DIFF→PASS);
 - delete the `test_integer_times_as_expr` row (DIFF→PASS);
 - delete the `test_class_ordering_unrelated_nil` row (DIFF→PASS);
+- delete the `test_zip_block_unrelated_method` row (DIFF→PASS);
 - add a row for `test_inject_symbol_root` (BUILDFAIL→DIFF; positional seedless
   symbol fold over an empty receiver, Crystal `reduce` raises where Ruby is nil);
 - expect `test_inject_symbol_to_proc` BUILDFAIL→PASS (no row existed).
@@ -123,12 +124,11 @@ full loop-owned corpus run must, in the same commit that adopts its results:
 
 ## Next item
 
-Iteration 4: `test_zip_block_unrelated_method`. Experiment: reproduce Crystal's
-`Enumerable#zip` raise on a shorter argument array standalone; decide between
-(a) emitting a `sp_zip` runtime helper that pads missing positions with nil and
-(b) padding each equal-length-typed argument before the native call. Check the
-`zip*` / `enumerator*` / `each_with_index*` baseline PASSes and the two other
-zip DIFFs (`zip_range_stops_at_receiver`, `zip_block_nil_elem`) before landing.
+Iteration 5: `test_zip_range_stops_at_receiver`. Experiment: see what the emitter
+does with a Range argument to `zip` today (`10.upto(Float::INFINITY)` became
+`10_i64.upto((1.0/0.0).floor.to_i)`); try a lazy emission that walks the range
+only as far as the receiver (`take(recv.size)`) and pads the tail, then check
+`zip_range_word_ends` (REFUSED/DIFF?) and the zip subset before landing.
 
 ## Recent iterations
 
@@ -140,3 +140,4 @@ zip DIFFs (`zip_range_stops_at_receiver`, `zip_block_nil_elem`) before landing.
 | 6 | 2026-10-25 | iteration 1: `core-semantics` clustering + `inject(&:op)` fold | 2 PASS gained, 0 regressions; gate green | 852* | `inject_symbol_op` DIFF→PASS, `inject_symbol_to_proc` BUILDFAIL→PASS, `inject_symbol_root` BUILDFAIL→DIFF (empty positional fold). *Subset count, not a re-baseline; full corpus count still 850 until the driver's run. |
 | 7 | 2026-10-25 | iteration 2: value-position `Integer#times` | 1 PASS gained, 0 regressions; gate green | 853* | `integer_times_as_expr` DIFF→PASS; manifest changed only the four value-position `times` sites, all re-run (2 PASS, 1 unchanged BUILDFAIL). *Subset count, not a re-baseline. |
 | 8 | 2026-10-25 | iteration 3: three-valued `Class#<` fold | 1 PASS gained, 0 regressions; gate green | 854* | `class_ordering_unrelated_nil` DIFF→PASS; 291-file `class_*`/`module_*` subset showed exactly that transition; manifest changed only that program. *Subset count, not a re-baseline. |
+| 9 | 2026-10-25 | iteration 4: zip block nil padding + pair Array | 1 PASS gained, 0 regressions; gate green | 855* | `zip_block_unrelated_method` DIFF→PASS; manifest changed exactly 3 programs, all re-run (`zip_block_tuples` PASS stays PASS, `zip_block_nil_elem` DIFF stays DIFF). *Subset count, not a re-baseline. |

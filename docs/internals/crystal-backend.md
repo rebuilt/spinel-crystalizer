@@ -2480,6 +2480,30 @@ the target. A class held in a variable still takes the native (false) path;
 those programs are REFUSED for other reasons first
 (`class_ancestor_tests_dynamic`, `class_value_ordering_user_operator`).
 
+### M2 iteration 4: `zip` with a block — nil padding and the pair Array (2026-10-25)
+
+`[1, 2].zip([], []) { |tuple| p tuple }` disagreed twice over: Crystal's
+`Enumerable#zip` **raises `IndexError`** when an argument Array is shorter than
+the receiver (Ruby pads nil), and its block sees a `Tuple` where Ruby yields the
+pair `Array`, so even a crash-free run would print `{1, nil, nil}`. For a
+**single required block parameter** over an Array receiver with only Array
+arguments, `cr_emit_call_special` now hoists the receiver, pads every argument
+to its length through `sp_zip_pad`, and iterates
+`.zip(...).map(&.to_a).each do |pair| ... end`. Crystal's `each` answers nil,
+which is Ruby's zip-with-block value, and `break` still escapes with its value.
+A two-parameter block keeps Crystal's auto-splat, a Range argument keeps its
+own arm, and a user-defined `zip` on the receiver is left alone. `sp_zip_pad` is
+emitted only when such a call exists, so no other program's output changes.
+
+Measured **+1 PASS, 0 regressions** (`test_zip_block_unrelated_method`
+DIFF→PASS). The manifest changed for exactly three emitted programs; the other
+two were re-run: `test_zip_block_tuples` (PASS) stays PASS and
+`test_zip_block_nil_elem` (DIFF) stays DIFF — the latter's nil element
+representation is the unrelated structural gap. A manual probe (longer
+arguments, several arguments, empty receiver, `break`, value position) is
+byte-identical to CRuby. `test_zip_range_stops_at_receiver` still needs the lazy
+Range arm.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
