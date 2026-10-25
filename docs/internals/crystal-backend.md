@@ -2748,6 +2748,27 @@ The four transitions are exactly the iterations since the second re-baseline:
 baseline keeps its line order, so its diff is those four keys. No emission
 changed in this iteration. M1 stands at **864 / 1,000**; M2 at 18 fixable rows.
 
+### M2 iteration 17: `String#upto` block value and numeric digit ranges (2026-10-25)
+
+Two independent divergences closed the last string-range row. The analyzer
+already rewrites `"a".upto("c") { }` to `("a".."c").each { }` and records the
+original receiver in `enum_self_result` (the C backend honours it); the Crystal
+emitter did not, so the block form answered nil. `cr_emit_call` now evaluates
+the rewritten walk and answers the receiver, gated to a side-effect-free
+receiver (the receiver is also the walk's first endpoint, so a call expression
+would be evaluated twice). Crystal's String Range also compares
+lexicographically, so a digit range (`"9".."11"`) was empty; when both
+endpoints are literal digit strings, `to_a` and `each` emit
+`sp_str_upto_digits(lo, hi, excl)`, a helper appended only when used that walks
+by Ruby's digit `succ` with the numeric limit (reproducing `"09" -> "10"`,
+`"99" -> "100"`, exclusive and reversed cases).
+
+Measured **+1 PASS, 0 regressions** (`test_string_upto_and_range` DIFF→PASS).
+The manifest changed for exactly four string-upto/range programs; the two
+baselined PASSes (`test_string_upto`, `test_string_range_to_a`) were re-run and
+stay PASS, `test_string_range_walk_upto` stays BUILDFAIL. Non-literal digit
+ranges still walk lexicographically (documented follow-up).
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

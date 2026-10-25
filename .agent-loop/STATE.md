@@ -1,11 +1,10 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 16: third full-corpus re-baseline)
-Base commit: `20e682087` (iteration 15: String-range step)
-Current milestone: **M2 — zero `fixable` DIFF rows** (18 fixable / 52 structural / 17 environmental)
-Status: **iteration 16 landed, gate green.** Third full loop corpus run adopted:
-**PASS 864 / DIFF 87 / BUILDFAIL 393 / EXITDIFF 2 / REFUSED 6593**, zero
-baseline-PASS regressions, inventory clean. M1 at 864/1,000.
+Last updated: 2026-10-25 (iteration 17 landed)
+Base commit: `5eddbb801` (iteration 16: third full-corpus re-baseline, 864 PASS)
+Current milestone: **M2 — zero `fixable` DIFF rows** (18 committed; 17 real after iteration 17)
+Status: **iteration 17 landed, gate green.** Thirteen frontier items fixed; no
+baselined PASS regressed. PASS expected 865 at the next full run.
 
 ## Before iteration 1
 
@@ -78,7 +77,8 @@ closed `test_array_mul_negative_raises` (literal negative count); **iteration
 13** closed `test_array_negative_index_too_small` (store-index message);
 **iteration 14** closed `test_str_clamp_range_var` (clamp exclusive-range
 message); **iteration 15** closed `test_string_range_step_block` (non-positive
-step). Iteration 6 and iteration 11 were full re-baselines; iteration 8 reclassified
+step); **iteration 17** closed `test_string_upto_and_range` (upto value +
+numeric digit ranges). Iterations 6, 11 and 16 were full re-baselines; iteration 8 reclassified
 `test_poly_recv_hash_dup` as structural (poly boundary boxing, measured
 regressions — see `BLOCKERS.md`). Experiment notes for each are in
 `.agent-loop/experiments/`. Remaining fixables, cheapest first:
@@ -105,9 +105,9 @@ A row that is genuinely structural is reclassified only with a written reason in
 
 ## Corpus re-baseline debt
 
-**Cleared at iteration 16.** The baseline is run `20261025-090550` (PASS 864);
-the four resolved rows are gone. Next re-baseline opportunity: the driver's run
-after iteration 20.
+The baseline is run `20261025-090550` (PASS 864). The driver's post-iteration-20
+run is the next re-baseline; it must delete the `test_string_upto_and_range`
+row (iteration 17) and expect PASS 865.
 
 ## Open questions
 
@@ -129,12 +129,10 @@ after iteration 20.
 
 ## Next item
 
-Iteration 17: finish the string-range family with
-`test_string_upto_and_range` (the family's last row). Experiment: the block form
-of `String#upto` must answer the receiver (it currently answers nil), and the
-walk needs Ruby's succ semantics for all-digit endpoints (`"9".."11"` is
-["9","10","11"], not empty). Check the `upto*`/`range_*`/`string*` baseline
-PASSes and measure the manifest blast radius before landing.
+Iteration 18: the **string-faces (2 rows)** family
+(`test_string_inspect_nonprint_unicode`, `test_string_to_i_signed_minimum`).
+Experiment: emit/build/diff each; they may share the renderer/parser seam.
+Check the `string_inspect*` / `to_i*` baseline PASSes before landing.
 
 ## Recent iterations
 
@@ -159,3 +157,4 @@ PASSes and measure the manifest blast radius before landing.
 | 19 | 2026-10-25 | iteration 14: String#clamp(Range) exclusive message | 1 PASS gained, 0 regressions; gate green | 863* | `str_clamp_range_var` DIFF→PASS; manifest changed for 3 programs, the 2 already-PASS clamp programs re-ran PASS; the other 2 string-range rows stay DIFF (separate seams). *Subset count, not a re-baseline. |
 | 20 | 2026-10-25 | iteration 15: String-range step non-positive count | 1 PASS gained, 0 regressions; gate green | 864* | `string_range_step_block` DIFF→PASS via sp_str_range_step0 for literal non-positive counts; manifest changed only that program. *Subset count, not a re-baseline. |
 | 21 | 2026-10-25 | iteration 16: third full-corpus re-baseline | adopted run `20261025-090550`; 0 PASS regressions; gate green | **864** | 4 transitions since the second re-baseline (array_mul, array_index, str_clamp, string_range_step); inventory 87 (18 fixable/52 structural/17 environmental). |
+| 22 | 2026-10-25 | iteration 17: String#upto value + numeric digit ranges | 1 PASS gained, 0 regressions; gate green | 865* | `string_upto_and_range` DIFF→PASS; manifest changed for 4 programs, the 2 baselined PASSes re-ran PASS, 1 stayed BUILDFAIL. *Subset count, not a re-baseline. |

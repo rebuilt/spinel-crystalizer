@@ -64,7 +64,8 @@ completed by M2 work; do not force it out of order.
       Iteration 12 closed `test_array_mul_negative_raises`, iteration 13
       `test_array_negative_index_too_small`, iteration 14
       `test_str_clamp_range_var`, iteration 15 `test_string_range_step_block`.
-      The third re-baseline (iteration 16) leaves 18 fixable rows. Iteration 10 closed `test_string_clamp_ranges` and
+      Iteration 17 closed `test_string_upto_and_range`. The third re-baseline
+      (iteration 16) left 18 fixable rows; 17 remain. Iteration 10 closed `test_string_clamp_ranges` and
       reclassified `test_string_multiply_overflow` environmental (CRuby 4.0.6
       oracle drift). `test_poly_recv_hash_dup` was reclassified structural at iteration 8
       (poly boundary boxing; see BLOCKERS.md). All baseline rows are removed on

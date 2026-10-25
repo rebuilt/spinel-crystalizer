@@ -194,6 +194,8 @@ typedef struct {
   int uses_str_step0;   /* a String-range step with a literal non-positive
                            count was emitted; sp_str_range_step0 (CRuby's
                            zero/negative rule) is appended only then. */
+  int uses_str_digits;  /* an all-digit String Range was walked; the numeric
+                           sp_str_upto_digits helpers are appended only then. */
   int pin_depth;        /* re-entrancy guard shared by the two pin scans that
                            follow a value (a constant's initializer, an ivar's
                            write): `A = B` / `B = A` and `@x = @y` / `@y = @x` are
@@ -359,6 +361,9 @@ static int cr_param_omitted_anywhere(CrGen *g, Scope *s, int pi);
 static void cr_emit_stmts(CrGen *g, int body_id, Buf *b, int indent);
 static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent);
 static void cr_emit_call(CrGen *g, int id, Buf *b);
+/* Recursion guard for the `enum_self_result` wrapper: it re-emits the same call
+   node once, and must not wrap again. */
+static int cr_selfres_active = -1;
 static void cr_emit_unless(CrGen *g, int id, Buf *b, int indent);
 static void cr_emit_while(CrGen *g, int id, Buf *b, int indent);
 static void cr_emit_until(CrGen *g, int id, Buf *b, int indent);
@@ -5534,6 +5539,18 @@ static int cr_node_is_literal(CrGen *g, int id) {
   }
 }
 
+/* A node whose evaluation has no observable side effect: safe to emit twice
+   (the `enum_self_result` wrapper answers the original receiver after the
+   rewritten walk, and the receiver is also the walk's first endpoint). */
+static int cr_node_is_pure_read(CrGen *g, int id) {
+  if (cr_node_is_literal(g, id)) return 1;
+  switch (nt_kind(g->nt, id)) {
+    case NK_LocalVariableReadNode: case NK_ConstantReadNode:
+    case NK_InstanceVariableReadNode: case NK_SelfNode: return 1;
+    default: return 0;
+  }
+}
+
 static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -6697,12 +6714,53 @@ static int cr_float_inf_sign(CrGen *g, int id) {
   return (pn && sp_streq(pn, "Float")) ? 1 : 0;
 }
 
+/* A String literal made only of ASCII digits: Ruby's String#upto and String
+   Range walk two such endpoints NUMERICALLY ("9".."11" holds 9,10,11), while
+   Crystal compares them lexicographically. */
+static int cr_digits_string_node(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_StringNode) return 0;
+  const char *c = nt_str(g->nt, id, "content");
+  if (!c || !*c) return 0;
+  for (const char *p = c; *p; p++)
+    if (*p < '0' || *p > '9') return 0;
+  return 1;
+}
+
+static int cr_numeric_str_range(CrGen *g, int rng) {
+  if (rng < 0 || nt_kind(g->nt, rng) != NK_RangeNode) return 0;
+  return cr_digits_string_node(g, nt_ref(g->nt, rng, "left")) &&
+         cr_digits_string_node(g, nt_ref(g->nt, rng, "right"));
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
   TyKind srt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
   const char *rconst = (recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode)
                            ? nt_str(g->nt, recv, "name") : NULL;
+
+  /* A String Range whose BOTH endpoints are literal digit strings walks
+     numerically in Ruby ("9".."11" is 9,10,11); Crystal compares
+     lexicographically and answers nothing. The literal all-digit shape is
+     decidable here, so `to_a` and `each` (block or blockless -- the latter is
+     the desugared `String#upto`) take the numeric helper. */
+  if (recv >= 0 && cr_numeric_str_range(g, recv) &&
+      ((block < 0 && argc == 0 && sp_streq(name, "to_a")) ||
+       sp_streq(name, "each"))) {
+    buf_puts(b, "sp_str_upto_digits(");
+    cr_emit_expr(g, nt_ref(g->nt, recv, "left"), b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, nt_ref(g->nt, recv, "right"), b);
+    buf_puts(b, ", ");
+    buf_puts(b, nt_range_excl(g->nt, recv) ? "true" : "false");
+    buf_puts(b, ")");
+    g->uses_str_digits = 1;
+    if (sp_streq(name, "each")) {
+      if (block >= 0) { buf_puts(b, ".each"); cr_emit_block(b, g, block, 0, recv, "each"); }
+      else buf_puts(b, ".each()");
+    }
+    return 1;
+  }
 
   /* Shapes the target deliberately does not model. Refusing them at the Ruby
      line is the honest state; emitting them produced a Crystal build error with
@@ -8595,6 +8653,23 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
   int argc  = 0; const int *argv = call_args(g->nt, id, &argc);
   int block = nt_ref(g->nt, id, "block");
   if (!name) { g->unsupported++; buf_puts(b, "nil"); return; }
+  /* A desugared iterator whose RUBY call answers its receiver
+     (`enum_self_result`): `recv.upto(limit) { }` became `range.each { }`, but
+     Ruby's value is recv. Evaluate the walk, then answer the receiver. Only a
+     side-effect-free receiver is re-emitted; anything else would be evaluated
+     twice, so it keeps the native (nil) value instead. */
+  int selfres = nt_int(g->nt, id, "enum_self_result", -1);
+  if (selfres >= 0 && cr_selfres_active != id && cr_node_is_pure_read(g, selfres)) {
+    int prev = cr_selfres_active;
+    cr_selfres_active = id;
+    buf_puts(b, "(");
+    cr_emit_call(g, id, b);
+    buf_puts(b, "\n");
+    cr_emit_expr(g, selfres, b);
+    buf_puts(b, ")");
+    cr_selfres_active = prev;
+    return;
+  }
   CrCall c = { id, name, recv, argc, argv, block };
   if (cr_emit_call_special(g, &c, b)) return;
   /* Ruby's self-returning element iterators (each, times, upto, ...) answer the
@@ -11105,6 +11180,41 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  if i < 0 && i < -a.size\n"
     "    raise IndexError.new(\"index #{i} too small for array; minimum: #{a.size > 0 ? -a.size : 0}\")\n"
     "  end\n"
+    "end\n\n");
+
+  /* The numeric walk for an all-digit String Range (see
+     cr_emit_call_special). Appended only when used. */
+  if (g.uses_str_digits) buf_puts(&b,
+    "def sp_str_succ_digits(s : String) : String\n"
+    "  chars = s.chars\n"
+    "  i = chars.size - 1\n"
+    "  while i >= 0\n"
+    "    c = chars[i]\n"
+    "    if c >= '0' && c < '9'\n"
+    "      chars[i] = (c.ord + 1).chr\n"
+    "      return chars.join\n"
+    "    elsif c == '9'\n"
+    "      chars[i] = '0'\n"
+    "      i -= 1\n"
+    "    else\n"
+    "      return s\n"
+    "    end\n"
+    "  end\n"
+    "  \"1\" + chars.join\n"
+    "end\n"
+    "\n"
+    "def sp_str_upto_digits(lo : String, hi : String, excl : Bool) : Array(String)\n"
+    "  out = [] of String\n"
+    "  lim = hi.to_i64\n"
+    "  s = lo\n"
+    "  loop do\n"
+    "    v = s.to_i64\n"
+    "    break if excl ? v >= lim : v > lim\n"
+    "    out << s\n"
+    "    break if v == lim\n"
+    "    s = sp_str_succ_digits(s)\n"
+    "  end\n"
+    "  out\n"
     "end\n\n");
 
   /* A String-range step with a literal non-positive count uses CRuby's rule
