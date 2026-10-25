@@ -2599,6 +2599,22 @@ cheapest unblock (box one poly parameter and its call site, then measure the
 same 18-program subset). Experiment:
 `experiments/2026-10-25-poly-hash-dup-reclassify.md`.
 
+### M2 iteration 9: Hash quantifiers with a pattern argument (2026-10-25)
+
+Ruby's `Hash#all?` / `any?` / `none?` / `one?` with a pattern compare it with
+each `[key, value]` **pair Array** (`pattern === [k, v]`). Crystal's Hash yields
+a `{k, v}` Tuple, so the emitted native form compared an Array pattern with a
+Tuple and answered false wherever Ruby answers true (`p({a: 1}.all?([:a, 1]))`
+printed false). The emitter now hoists the pattern once and emits the block
+form `<recv>.all? { |kv| pattern === kv.to_a }` for a Hash receiver; `===`
+keeps Regexp/Range/Class patterns working, and one block parameter is correct
+because Crystal yields the pair as a single Tuple.
+
+Measured **+1 PASS, 0 regressions** (`test_hash_all_pattern` DIFF→PASS). The
+manifest changed for exactly two programs; the other, `test_count_uses_equality`
+(a baselined DIFF), was re-run and stays DIFF — its `count(item)` lines are a
+separate `==`-versus-`===` item.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

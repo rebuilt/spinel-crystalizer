@@ -56,7 +56,8 @@ completed by M2 work; do not force it out of order.
       `test_zip_range_stops_at_receiver` and `test_zip_range_word_ends` (lazy
       infinite bounds + `zip?`). Iteration 7 closed
       `test_masgn_const_array_unless_index` (out-of-range constant-array reads).
-      `test_poly_recv_hash_dup` was reclassified structural at iteration 8
+      Iteration 9 closed `test_hash_all_pattern` (Hash quantifier pattern
+      semantics). `test_poly_recv_hash_dup` was reclassified structural at iteration 8
       (poly boundary boxing; see BLOCKERS.md). All baseline rows are removed on
       the next full-corpus re-baseline.
 

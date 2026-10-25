@@ -7555,6 +7555,30 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     }
   }
 
+  /* Ruby's Hash quantifiers with a pattern (`all?(pattern)` and its siblings)
+     compare the pattern with each [key, value] PAIR: `pattern === [k, v]`.
+     Crystal's Hash yields a `{k, v}` Tuple, so its native `all?(pattern)`
+     compares against the Tuple and answers false wherever Ruby answers true.
+     Emit the block form with the pair converted to an Array; the pattern is
+     hoisted so it is evaluated once, as in Ruby (and `===`, not `==`, keeps
+     Regexp/Range/Class patterns working). */
+  if (recv >= 0 && block < 0 && argc == 1 &&
+      ty_is_hash(comp_ntype(g->c, recv)) &&
+      (sp_streq(name, "all?") || sp_streq(name, "any?") ||
+       sp_streq(name, "none?") || sp_streq(name, "one?")) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    char pv[48], kv[48];
+    snprintf(pv, sizeof pv, "__sp_hq%d_p", g->tmp_seq);
+    snprintf(kv, sizeof kv, "__sp_hq%d_kv", g->tmp_seq);
+    g->tmp_seq++;
+    buf_printf(b, "(%s = ", pv);
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, "\n");
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, ".%s { |%s| %s === %s.to_a })", name, kv, pv, kv);
+    return 1;
+  }
+
   /* Crystal's values_at answers a Tuple, and zip an Array of Tuples, where Ruby
      answers a plain Array (of Arrays for zip). `.to_a` / `.map(&.to_a)`
      restores Ruby's shape; a later `|a, b|` destructuring still works on an
