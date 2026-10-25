@@ -7497,25 +7497,28 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      leading zero as octal only there, accepts `_` digit separators, and never
      raises (it answers 0 when no digits parse); Crystal's to_i defaults to
      strict:true (raising ArgumentError) with no prefix/underscore handling
-     (string.cr `to_i`). Set the flags that make Crystal answer as Ruby does. */
+     (string.cr `to_i`). Set the flags that make Crystal answer as Ruby does.
+     `to_i64`, not `to_i`: Crystal's to_i answers an Int32, so Ruby's Integer
+     values past 2**31 (including Int64::MIN, `"-9223372036854775808"`) fell
+     into the no-digits fallback and answered 0. */
   if (recv >= 0 && sp_streq(name, "to_i") && argc <= 1 &&
       comp_ntype(g->c, recv) == TY_STRING &&
       !cr_user_method_ok(g, name, TY_STRING, 0)) {
     /* Crystal rejects base 0 outright, so Ruby's autodetect is spelled by
        leaving the (valid) default base in place and letting prefix/octal
        detection override it per string. A bare `s.to_i` keeps Crystal's default
-       base 10 and only needs strict/underscore. The `{ 0 }` block is Ruby's "no
-       digits parsed means 0": Crystal's to_i otherwise raises on "0", "08" or
+       base 10 and only needs strict/underscore. The `{ 0_i64 }` block is Ruby's
+       "no digits parsed means 0": Crystal's parser otherwise raises on "08" or
        "", where Ruby answers 0. */
     int base0 = argc == 1 && nt_kind(g->nt, argv[0]) == NK_IntegerNode &&
                 nt_int(g->nt, argv[0], "value", -1) == 0;
     cr_emit_recv(g, recv, b);
-    buf_puts(b, ".to_i(");
+    buf_puts(b, ".to_i64(");
     if (base0)          buf_puts(b, "10, ");
     else if (argc == 1) { cr_emit_expr(g, argv[0], b); buf_puts(b, ", "); }
     buf_puts(b, "strict: false, underscore: true");
     if (base0) buf_puts(b, ", prefix: true, leading_zero_is_octal: true");
-    buf_puts(b, ") { 0 }");
+    buf_puts(b, ") { 0_i64 }");
     return 1;
   }
 

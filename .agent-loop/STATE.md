@@ -1,10 +1,10 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 17 landed)
-Base commit: `5eddbb801` (iteration 16: third full-corpus re-baseline, 864 PASS)
-Current milestone: **M2 — zero `fixable` DIFF rows** (18 committed; 17 real after iteration 17)
-Status: **iteration 17 landed, gate green.** Thirteen frontier items fixed; no
-baselined PASS regressed. PASS expected 865 at the next full run.
+Last updated: 2026-10-25 (iteration 18 landed)
+Base commit: `1f3fd9d83` (iteration 17: String#upto + numeric ranges)
+Current milestone: **M2 — zero `fixable` DIFF rows** (18 committed; 16 real after iteration 18)
+Status: **iteration 18 landed, gate green.** Fourteen frontier items fixed; no
+baselined PASS regressed. PASS expected 866 at the next full run.
 
 ## Before iteration 1
 
@@ -78,7 +78,8 @@ closed `test_array_mul_negative_raises` (literal negative count); **iteration
 **iteration 14** closed `test_str_clamp_range_var` (clamp exclusive-range
 message); **iteration 15** closed `test_string_range_step_block` (non-positive
 step); **iteration 17** closed `test_string_upto_and_range` (upto value +
-numeric digit ranges). Iterations 6, 11 and 16 were full re-baselines; iteration 8 reclassified
+numeric digit ranges); **iteration 18** closed `test_string_to_i_signed_minimum`
+(to_i width). Iterations 6, 11 and 16 were full re-baselines; iteration 8 reclassified
 `test_poly_recv_hash_dup` as structural (poly boundary boxing, measured
 regressions — see `BLOCKERS.md`). Experiment notes for each are in
 `.agent-loop/experiments/`. Remaining fixables, cheapest first:
@@ -107,7 +108,8 @@ A row that is genuinely structural is reclassified only with a written reason in
 
 The baseline is run `20261025-090550` (PASS 864). The driver's post-iteration-20
 run is the next re-baseline; it must delete the `test_string_upto_and_range`
-row (iteration 17) and expect PASS 865.
+(iteration 17) and `test_string_to_i_signed_minimum` (18) rows and expect
+PASS 866.
 
 ## Open questions
 
@@ -129,10 +131,13 @@ row (iteration 17) and expect PASS 865.
 
 ## Next item
 
-Iteration 18: the **string-faces (2 rows)** family
-(`test_string_inspect_nonprint_unicode`, `test_string_to_i_signed_minimum`).
-Experiment: emit/build/diff each; they may share the renderer/parser seam.
-Check the `string_inspect*` / `to_i*` baseline PASSes before landing.
+Iteration 19: `test_string_inspect_nonprint_unicode` — a CRuby-compatible
+`String#inspect` renderer. Experiment: compare Ruby's escape table against
+Crystal's on the program's characters (C1 controls and separators already
+agree; U+200B/U+FEFF/U+00AD/U+3000 must print raw, U+0378 and U+E0080 must
+escape as `\u{...}`). Add an `sp_str_inspect` helper where the emitter prints a
+String (p/inspect), appended only when used; measure the manifest blast radius
+first.
 
 ## Recent iterations
 
@@ -158,3 +163,4 @@ Check the `string_inspect*` / `to_i*` baseline PASSes before landing.
 | 20 | 2026-10-25 | iteration 15: String-range step non-positive count | 1 PASS gained, 0 regressions; gate green | 864* | `string_range_step_block` DIFF→PASS via sp_str_range_step0 for literal non-positive counts; manifest changed only that program. *Subset count, not a re-baseline. |
 | 21 | 2026-10-25 | iteration 16: third full-corpus re-baseline | adopted run `20261025-090550`; 0 PASS regressions; gate green | **864** | 4 transitions since the second re-baseline (array_mul, array_index, str_clamp, string_range_step); inventory 87 (18 fixable/52 structural/17 environmental). |
 | 22 | 2026-10-25 | iteration 17: String#upto value + numeric digit ranges | 1 PASS gained, 0 regressions; gate green | 865* | `string_upto_and_range` DIFF→PASS; manifest changed for 4 programs, the 2 baselined PASSes re-ran PASS, 1 stayed BUILDFAIL. *Subset count, not a re-baseline. |
+| 23 | 2026-10-25 | iteration 18: String#to_i width (Int64) | 1 PASS gained, 0 regressions; gate green | 866* | `string_to_i_signed_minimum` DIFF→PASS; to_i emission moved to to_i64. Manifest changed for 10 programs, all re-run (8 PASS stay PASS, 1 BUILDFAIL unchanged). *Subset count, not a re-baseline. |

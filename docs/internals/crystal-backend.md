@@ -2769,6 +2769,22 @@ baselined PASSes (`test_string_upto`, `test_string_range_to_a`) were re-run and
 stay PASS, `test_string_range_walk_upto` stays BUILDFAIL. Non-literal digit
 ranges still walk lexicographically (documented follow-up).
 
+### M2 iteration 18: `String#to_i` width (2026-10-25)
+
+The two string-faces rows were clustered first and share no seam: the inspect
+row needs a CRuby rendering table, while `test_string_to_i_signed_minimum` was
+a width bug. The emitter's to_i rewrite emitted Crystal's `String#to_i`, which
+returns **Int32**; any value past 2**31 — including `"-9223372036854775808"`
+— overflowed into the no-digits `{ 0 }` fallback and answered 0. The rewrite
+now emits `.to_i64(...) { 0_i64 }`, the width-correct mapping for Ruby's
+Integer (and the flags for whitespace/underscore/prefix/octal are unchanged).
+
+Measured **+1 PASS, 0 regressions** (`test_string_to_i_signed_minimum`
+DIFF→PASS). The manifest changed for 10 programs; every one was re-run — the
+eight baselined PASSes stay PASS, `test_string_match_block` stays BUILDFAIL.
+The inspect row remains DIFF (needs `sp_str_inspect` with Ruby's
+printable/escape table, the next item).
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
