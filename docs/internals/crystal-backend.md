@@ -2656,6 +2656,23 @@ The three transitions are exactly the iterations since the first re-baseline:
 original line order, so its diff is those three keys. No emission changed in
 this iteration. M1 stands at **860 / 1,000**; M2 at 22 fixable rows.
 
+### M2 iteration 12: `Array#*` with a negative literal count (2026-10-25)
+
+Ruby's `[...] * -n` raises `ArgumentError("negative argument")`; Crystal raises
+the same class with `"Negative array size: -3"`, and the test prints the
+message. A runtime helper for every `Array * Int` call would change every
+array-repetition emission, so the fix folds the guaranteed raise instead: when
+the receiver is an array literal whose elements are all scalar literals and the
+count is a negative integer literal, emit
+`raise ArgumentError.new("negative argument")`. The fold is exact (the only
+work Ruby does before raising is build a side-effect-free literal); a
+non-literal receiver keeps the native call, since evaluating it is observable.
+
+Measured **+1 PASS, 0 regressions** (`test_array_mul_negative_raises`
+DIFF→PASS); the emission manifest changed for exactly that one program, so the
+blast radius is measured, not assumed. A dynamic negative count still carries
+Crystal's message and is documented follow-up.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

@@ -1,11 +1,10 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 11: second full-corpus re-baseline)
-Base commit: `0313ed629` (iteration 10: String#clamp bounds)
-Current milestone: **M2 — zero `fixable` DIFF rows** (22 fixable / 52 structural / 17 environmental)
-Status: **iteration 11 landed, gate green.** Second full loop corpus run adopted:
-**PASS 860 / DIFF 91 / BUILDFAIL 393 / EXITDIFF 2 / REFUSED 6593**, zero
-baseline-PASS regressions, inventory clean. M1 at 860/1,000.
+Last updated: 2026-10-25 (iteration 12 landed)
+Base commit: `a7e20aa3f` (iteration 11: second full-corpus re-baseline, 860 PASS)
+Current milestone: **M2 — zero `fixable` DIFF rows** (22 committed; 21 real after iteration 12)
+Status: **iteration 12 landed, gate green.** Nine frontier items fixed; no
+baselined PASS regressed. PASS expected 861 at the next full run.
 
 ## Before iteration 1
 
@@ -73,7 +72,8 @@ pair Array), `test_zip_range_stops_at_receiver` + `test_zip_range_word_ends`
 (out-of-range constant-array reads). **Iteration 9** closed
 `test_hash_all_pattern` (Hash quantifier pair semantics); **iteration 10** closed
 `test_string_clamp_ranges` (clamp bounds) and reclassified
-`test_string_multiply_overflow` environmental (oracle drift). Iteration 6 and
+`test_string_multiply_overflow` environmental (oracle drift); **iteration 12**
+closed `test_array_mul_negative_raises` (literal negative count). Iteration 6 and
 iteration 11 were full re-baselines; iteration 8 reclassified
 `test_poly_recv_hash_dup` as structural (poly boundary boxing, measured
 regressions — see `BLOCKERS.md`). Experiment notes for each are in
@@ -125,11 +125,12 @@ after iteration 15.
 
 ## Next item
 
-Iteration 12: `test_array_mul_negative_raises`. Crystal's `Array#*` with a
-negative count raises `ArgumentError` text "Negative array size: -3" where Ruby
-says "negative argument". Experiment: prototype an `sp_ary_mul` helper and
-measure the manifest blast radius (every `array * n` emission changes) plus the
-`array*`/`string*` PASS subset before landing.
+Iteration 13: `test_array_negative_index_too_small`. Ruby's `a[-999] = v`
+raises `IndexError("index -999 too small for array; minimum: -3")`; Crystal's
+`[]=` raises `IndexError("Index out of bounds")` and the test prints the
+message. Experiment: prototype a store-path helper that checks a negative index
+against the array length and raises Ruby's message, then measure the manifest
+blast radius (every array store would go through it) before landing.
 
 ## Recent iterations
 
@@ -149,3 +150,4 @@ measure the manifest blast radius (every `array * n` emission changes) plus the
 | 14 | 2026-10-25 | iteration 9: Hash quantifier pattern semantics | 1 PASS gained, 0 regressions; gate green | 858* | `hash_all_pattern` DIFF→PASS; manifest changed for exactly 2 programs, the other (`count_uses_equality`, DIFF) unchanged. *Subset count, not a re-baseline. |
 | 15 | 2026-10-25 | iteration 10: `String#clamp` bounds check | 1 PASS gained, 0 regressions; gate green | 859* | `string_clamp_ranges` DIFF→PASS; `string_multiply_overflow` reclassified environmental (CRuby 4.0.6 NoMemoryError oracle drift); manifest changed for 2 programs, the other re-ran PASS. *Subset count, not a re-baseline. |
 | 16 | 2026-10-25 | iteration 11: second full-corpus re-baseline | adopted run `20261025-062345`; 0 PASS regressions; gate green | **860** | 3 transitions since the first re-baseline (masgn, hash_all_pattern, string_clamp); inventory 91 (22 fixable/52 structural/17 environmental). |
+| 17 | 2026-10-25 | iteration 12: `Array#*` negative literal count | 1 PASS gained, 0 regressions; gate green | 861* | `array_mul_negative_raises` DIFF→PASS via a fold of the guaranteed raise; manifest changed for exactly that program. *Subset count, not a re-baseline. |

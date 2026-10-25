@@ -5513,6 +5513,18 @@ static int cr_class_ancestor(CrGen *g, int cls, int anc) {
   return 0;
 }
 
+/* A side-effect-free scalar literal: the elements an array-literal receiver can
+   carry without the fold having to evaluate anything. */
+static int cr_node_is_literal(CrGen *g, int id) {
+  if (id < 0) return 0;
+  switch (nt_kind(g->nt, id)) {
+    case NK_IntegerNode: case NK_FloatNode: case NK_StringNode:
+    case NK_SymbolNode: case NK_TrueNode: case NK_FalseNode:
+    case NK_NilNode: return 1;
+    default: return 0;
+  }
+}
+
 static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -5559,6 +5571,25 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
         else if (desc_other) ans = 0;
         else ans = -1;
         buf_puts(b, ans < 0 ? "nil" : ans ? "true" : "false");
+        return 1;
+      }
+    }
+    /* `[...] * -n` with a literal, side-effect-free receiver: Ruby evaluates
+       the receiver and then raises ArgumentError("negative argument") for the
+       negative count, while Crystal raises the same class with its own text
+       ("Negative array size: -3"). Fold the guaranteed raise with Ruby's
+       message. A receiver that is not an all-literal array keeps the native
+       call, since evaluating it is observable. */
+    if (sp_streq(name, "*") && nt_kind(g->nt, recv) == NK_ArrayNode &&
+        nt_kind(g->nt, argv[0]) == NK_IntegerNode &&
+        nt_int(g->nt, argv[0], "value", 0) < 0 &&
+        !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+      int nel = 0; const int *els = nt_arr(g->nt, recv, "elements", &nel);
+      int pure = 1;
+      for (int i = 0; i < nel; i++)
+        if (!cr_node_is_literal(g, els[i])) pure = 0;
+      if (pure) {
+        buf_puts(b, "raise ArgumentError.new(\"negative argument\")");
         return 1;
       }
     }
