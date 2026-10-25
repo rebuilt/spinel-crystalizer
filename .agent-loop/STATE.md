@@ -1,12 +1,11 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 19: one row reclassified)
-Base commit: `15d16dbc6` (iteration 18: String#to_i width)
-Current milestone: **M2 — zero `fixable` DIFF rows** (17 fixable / 53 structural / 17 environmental)
-Status: **iteration 19 landed, gate green.** `test_string_inspect_nonprint_unicode`
-was measured to need the Unicode general-category table plus an inspect emission
-seam; reclassified structural with a written reason and an unblock experiment.
-No source changed and no baseline PASS moved. PASS expected 866 at the next run.
+Last updated: 2026-10-25 (iteration 20 landed)
+Base commit: `1c3615e16` (iteration 19: inspect reclassified)
+Current milestone: **M2 — zero `fixable` DIFF rows** (17 committed; 16 real after iteration 20)
+Status: **iteration 20 landed, gate green.** Fifteen frontier items fixed; no
+baselined PASS regressed. The driver's post-iteration-20 corpus run is the next
+re-baseline opportunity (three resolved rows; expected PASS 867).
 
 ## Before iteration 1
 
@@ -82,7 +81,8 @@ message); **iteration 15** closed `test_string_range_step_block` (non-positive
 step); **iteration 17** closed `test_string_upto_and_range` (upto value +
 numeric digit ranges); **iteration 18** closed `test_string_to_i_signed_minimum`
 (to_i width); **iteration 19** reclassified
-`test_string_inspect_nonprint_unicode` structural (Unicode category table).
+`test_string_inspect_nonprint_unicode` structural (Unicode category table);
+**iteration 20** closed `test_format_interp_binary` (`format("%p", x)`).
 Iterations 6, 11 and 16 were full re-baselines; iteration 8 reclassified
 `test_poly_recv_hash_dup` as structural (poly boundary boxing, measured
 regressions — see `BLOCKERS.md`). Experiment notes for each are in
@@ -112,8 +112,8 @@ A row that is genuinely structural is reclassified only with a written reason in
 
 The baseline is run `20261025-090550` (PASS 864). The driver's post-iteration-20
 run is the next re-baseline; it must delete the `test_string_upto_and_range`
-(iteration 17) and `test_string_to_i_signed_minimum` (18) rows and expect
-PASS 866.
+(iteration 17), `test_string_to_i_signed_minimum` (18) and
+`test_format_interp_binary` (20) rows, and expect PASS 867.
 
 ## Open questions
 
@@ -135,12 +135,12 @@ PASS 866.
 
 ## Next item
 
-Iteration 20: the **printf-unsupported (2 rows)** family
-(`test_format_binary`, `test_format_interp_binary`) — `%b` binary formatting,
-likely one shared format directive lowering. Experiment: emit/build/diff both;
-check the `format*`/`sprintf*` baseline PASSes and measure the manifest blast
-radius before landing. The driver's post-iteration-20 corpus run follows this
-iteration.
+Iteration 21: **re-baseline from the driver's post-iteration-20 run first**
+(adopt `results.txt`; delete the rows resolved since iteration 16:
+`test_string_upto_and_range`, `test_string_to_i_signed_minimum`,
+`test_format_interp_binary`; expect PASS 867). Then continue with the two
+singletons `test_float_step_to_a` (float-math) and `test_file_reopen_closed`
+(fs-engine), clustering first.
 
 ## Recent iterations
 
@@ -168,3 +168,4 @@ iteration.
 | 22 | 2026-10-25 | iteration 17: String#upto value + numeric digit ranges | 1 PASS gained, 0 regressions; gate green | 865* | `string_upto_and_range` DIFF→PASS; manifest changed for 4 programs, the 2 baselined PASSes re-ran PASS, 1 stayed BUILDFAIL. *Subset count, not a re-baseline. |
 | 23 | 2026-10-25 | iteration 18: String#to_i width (Int64) | 1 PASS gained, 0 regressions; gate green | 866* | `string_to_i_signed_minimum` DIFF→PASS; to_i emission moved to to_i64. Manifest changed for 10 programs, all re-run (8 PASS stay PASS, 1 BUILDFAIL unchanged). *Subset count, not a re-baseline. |
 | 24 | 2026-10-25 | iteration 19: `String#inspect` triage | reclassified structural; no source change; gate green | 866 (expected) | CRuby escapes Cc/Zl/Zp/Cs/Cn and prints Cf/Zs raw; Crystal's printable? set differs both ways and has no category API. Fix needs the 738-interval table from lib/regexp/re_prop.h + an inspect emission seam (BLOCKERS.md). |
+| 25 | 2026-10-25 | iteration 20: `format("%p", x)` | 1 PASS gained, 0 regressions; gate green | 867* | `format_interp_binary` DIFF→PASS; manifest changed only that program; `format_binary` stays DIFF (needs a full `%b`/`%B` formatter). *Subset count, not a re-baseline. |

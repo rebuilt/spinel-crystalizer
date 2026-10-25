@@ -2804,6 +2804,25 @@ data port with a wide emission seam, so the row is reclassified
 `string-faces / structural` with the unblock experiment in `BLOCKERS.md`.
 No source changed this iteration.
 
+### M2 iteration 20: `format("%p", x)` (2026-10-25)
+
+The two printf-unsupported rows share no directive. `test_format_binary` needs
+Ruby's full `%b`/`%B` conversion (Crystal's sprintf has only lowercase `%b` and
+raises on `%B`), including width, flags, precision, the `0b` prefix and the
+negative two's-complement `..` notation — a formatter, not a tweak.
+`test_format_interp_binary` aborted at `format("%p", s)`: Crystal's sprintf has
+no `%p` and raises `Malformed format string - %'p'`; the binary-safe `%s`,
+precision, width and NUL lines before it already agreed.
+
+The format/sprintf arm (which already screens Ruby-only named/positional
+directives) now rewrites the exact one-directive literal `"%p"` with one
+argument to `(<arg>).inspect`, which is Ruby's `%p`. Width or flags around `%p`
+keep the raising path.
+
+Measured **+1 PASS, 0 regressions** (`test_format_interp_binary` DIFF→PASS); the
+manifest changed for exactly that one program. `test_format_binary` remains DIFF
+(a `%b`/`%B` runtime formatter is its own item).
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

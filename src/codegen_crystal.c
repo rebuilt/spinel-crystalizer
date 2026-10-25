@@ -8251,6 +8251,16 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, "nil");
       return 1;
     }
+    /* Ruby's %p is "inspect the argument"; Crystal's sprintf has no %p
+       directive (it raises "Malformed format string"). The exact one-directive
+       form is the common `format("%p", x)`, whose value is x.inspect; a width
+       or flag around %p is not modeled and keeps the raising path. */
+    if (argc == 2 && fmt && sp_streq(fmt, "%p")) {
+      buf_puts(b, "(");
+      cr_emit_expr(g, argv[1], b);
+      buf_puts(b, ").inspect");
+      return 1;
+    }
     buf_puts(b, "sprintf(\"");
     cr_emit_escaped(b, fmt ? fmt : "", fmt ? nt_str_len(g->nt, argv[0], "content") : 0);
     buf_puts(b, "\"");

@@ -67,7 +67,8 @@ completed by M2 work; do not force it out of order.
       Iteration 17 closed `test_string_upto_and_range`, iteration 18
       `test_string_to_i_signed_minimum`; iteration 19 reclassified
       `test_string_inspect_nonprint_unicode` structural (Unicode category
-      table). 17 fixable rows remain. Iteration 10 closed `test_string_clamp_ranges` and
+      table); iteration 20 closed `test_format_interp_binary`. 16 fixable rows
+      remain. Iteration 10 closed `test_string_clamp_ranges` and
       reclassified `test_string_multiply_overflow` environmental (CRuby 4.0.6
       oracle drift). `test_poly_recv_hash_dup` was reclassified structural at iteration 8
       (poly boundary boxing; see BLOCKERS.md). All baseline rows are removed on
