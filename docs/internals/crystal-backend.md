@@ -2409,6 +2409,37 @@ The first SpStr implementation's quadratic append (`@s += other`) showed up as
 `IO::Memory`, so append is amortized and the benchmark is back under CRuby.
 
 
+### M2 iteration 1: the block-argument spelling of the operator fold (2026-10-25)
+
+The 13 `fixable` `core-semantics` rows were clustered first (emit, build,
+diff each against CRuby; see `.agent-loop/experiments/2026-10-24-core-semantics-clustering.md`).
+The docs' earlier judgement held: **13 programs, 13 distinct seams** — a
+Proc-returning `at_exit`, poly-Integer reopen dispatch, `Class#<` on unrelated
+classes, `Hash#all?(pattern)`, the value of `5.times { }`, poly `.round`,
+Float-range `bsearch`, growing/out-of-range Array indexing, assignment-syntax
+value versus a custom writer's return, and both `zip` shapes. None share one
+emitter change.
+
+The one landed here is the operator-symbol fold in its block-argument spelling:
+`inject(&:+)` / `reduce(seed, &:+)` reaches the emitter as a
+`BlockArgumentNode` wrapping a `SymbolNode` (spinel's textual `&:sym` lowering
+deliberately leaves operator symbols for the arithmetic fold path), but the
+Crystal emitter's fold only accepted the positional `:op` argument. The block
+form fell through to `cr_emit_block`, which emitted an **empty block** — Crystal
+answered `nil`, or the build failed on the empty `reduce`. The two spellings
+now share the literal fold; the seeded-argument count is `argc` for the block
+spelling and `argc - 1` for the positional one.
+
+Measured on the 30 `inject*` / `reduce*` / `fold*` test files: **+2 PASS, 0
+regressions** (`test_inject_symbol_op` DIFF→PASS,
+`test_inject_symbol_to_proc` BUILDFAIL→PASS). `test_inject_symbol_root` goes
+BUILDFAIL→DIFF: it now builds and reaches `[].map { }.inject(:+)`, the
+*positional* seedless fold over an empty receiver, where Crystal's `reduce`
+raises and Ruby answers nil. That is a separate pre-existing gap (the typed fold
+needs a nil answer without widening every non-empty result) and is recorded as a
+new DIFF for the next corpus re-baseline. The emission manifest changed for
+exactly the three `test_inject_symbol_*` programs.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

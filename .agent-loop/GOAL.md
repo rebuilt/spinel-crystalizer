@@ -44,6 +44,10 @@ completed by M2 work; do not force it out of order.
       string-range (3), string-faces (2), printf-unsupported (2), plus six
       singletons. A row becomes PASS, or is reclassified with a written reason
       in `BLOCKERS.md`; reclassification is not a way to dodge a fix.
+      Progress: iteration 1 clustered the 13 core-semantics rows (13 distinct
+      causes) and closed `test_inject_symbol_op` (`inject(&:op)` fold), plus a
+      BUILDFAIL→PASS on `test_inject_symbol_to_proc`. The baseline row is
+      removed on the next full-corpus re-baseline.
 
 - [ ] **M3 — zero BUILDFAIL rows (396 today).**
       Each one is translated correctly, or refused by name at the Ruby line.

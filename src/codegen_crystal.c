@@ -7531,10 +7531,25 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      The shared desugarer rewrites only identifier-named symbols to a block
      (desugar_reduce_method_symbol); operator symbols ride the C backend's typed
      fold emitters, which the Crystal emitter does not have -- so it emitted
-     `reduce(:+)`, which Crystal rejects. Spell the fold as a block here. */
-  if (recv >= 0 && block < 0 && argc >= 1 &&
+     `reduce(:+)`, which Crystal rejects. Spell the fold as a block here.
+
+     The block-argument spelling `inject(&:op)` / `reduce(seed, &:op)` is the
+     same fold: the parser keeps an OPERATOR symbol-to-proc as a raw
+     BlockArgumentNode (its `&:sym` -> block lowering deliberately leaves
+     operators for this path), so the block IS the operator argument. A real
+     block, or a non-operator symbol (already lowered to a real block), is not
+     this shape and keeps the existing emission. */
+  int sym_block = -1;
+  if (recv >= 0 && block >= 0 && argc <= 1 &&
+      (sp_streq(name, "reduce") || sp_streq(name, "inject")) &&
+      nt_kind(g->nt, block) == NK_BlockArgumentNode) {
+    int bex = nt_ref(g->nt, block, "expression");
+    if (bex >= 0 && nt_kind(g->nt, bex) == NK_SymbolNode) sym_block = bex;
+  }
+  if (recv >= 0 && (block < 0 || sym_block >= 0) &&
+      (argc >= 1 || sym_block >= 0) &&
       (sp_streq(name, "reduce") || sp_streq(name, "inject"))) {
-    int last = argv[argc - 1];
+    int last = sym_block >= 0 ? sym_block : argv[argc - 1];
     const char *sym = nt_kind(g->nt, last) == NK_SymbolNode
                       ? nt_str(g->nt, last, "value") : NULL;
     if (sym && cr_is_binop(sym)) {
@@ -7552,7 +7567,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       snprintf(rb, sizeof rb, "__sp_rd%d_b", t);
       cr_emit_recv(g, recv, b);
       buf_puts(b, ".reduce(");
-      for (int i = 0; i < argc - 1; i++) { if (i) buf_puts(b, ", "); cr_emit_expr(g, argv[i], b); }
+      int nseed = sym_block >= 0 ? argc : argc - 1;
+      for (int i = 0; i < nseed; i++) { if (i) buf_puts(b, ", "); cr_emit_expr(g, argv[i], b); }
       buf_printf(b, ") do |%s, %s|\n  %s %s %s\nend", ra, rb, ra, sym, rb);
       return 1;
     }

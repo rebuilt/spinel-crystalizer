@@ -1,9 +1,10 @@
 # Loop state
 
-Last updated: 2026-10-24 (loop bootstrap; model/session issue diagnosed and fixed)
-Base commit: `521b711f8` (checkpoint: crystal backend WIP + autonomous loop)
-Current milestone: **M2 — zero `fixable` DIFF rows** (30 today)
-Status: **ready** — checkpoint gate is green; iteration 1 has not run yet.
+Last updated: 2026-10-25 (iteration 1 landed)
+Base commit: `aa0174961` (loop model pin; checkpoint `521b711f8` is the backend base)
+Current milestone: **M2 — zero `fixable` DIFF rows** (30 committed rows; 29 real after iteration 1)
+Status: **iteration 1 landed, gate green.** One frontier item fixed, one more
+program promoted out of BUILDFAIL, no baselined PASS regressed.
 
 ## Before iteration 1
 
@@ -56,40 +57,71 @@ Rebuild the list with:
 awk -F'\t' '$3=="fixable"' test/crystal_diff_inventory.tsv | sort -k2
 ```
 
-1. **core-semantics (13 rows).** The largest cluster and the best PASS-per-risk
-   bet. Group by root cause before coding; likely two or three causes:
-   `test_zip_range_stops_at_receiver`, `test_zip_block_unrelated_method`,
-   `test_send_setter_returns_method_value`, `test_inject_symbol_op`,
-   `test_integer_times_as_expr`, `test_loop_bounded_index_read`,
-   `test_at_exit_returns_proc`, `test_hash_all_pattern`, `test_issue_2926`,
-   `test_issue_3067`, `test_masgn_const_array_unless_index`,
-   `test_builtins_integer_digits_reopen`, `test_class_ordering_unrelated_nil`.
-2. **error-message-text (4 rows).** Almost certainly one shared message
-   formatter; cheap if so: `test_array_mul_negative_raises`,
-   `test_array_negative_index_too_small`, `test_string_clamp_ranges`,
-   `test_string_multiply_overflow`.
-3. **string-range (3 rows).** One family: `test_str_clamp_range_var`,
-   `test_string_range_step_block`, `test_string_upto_and_range`.
-4. **string-faces (2), printf-unsupported (2).**
-5. **Singletons:** `test_exception_backtrace_empty` (exception-render),
-   `test_float_step_to_a` (float-math), `test_file_reopen_closed` (fs-engine),
-   `test_inspect` (inspect:generic), `test_int_elem_operand_order`
-   (operand-order), `test_matchdata_index_bounds` (regexp).
+**Iteration 1 result: the 13 `core-semantics` rows do NOT share causes.** Each
+was emitted/built/diffed against CRuby (`.agent-loop/experiments/2026-10-24-core-semantics-clustering.md`)
+and each has its own seam. `test_inject_symbol_op` is now PASS
+(`inject(&:op)` block-argument fold); its inventory row stays until the next
+full-corpus re-baseline, because the inventory is checked against the committed
+baseline. Real remaining `core-semantics` fixables, cheapest first:
+
+1. `test_integer_times_as_expr` — add `times` to the Integer arm of
+   `cr_emit_self_return_wrap`'s receiver gate (the `upto`/`downto` arm exists;
+   `5.times {}` in value position still emits Crystal's nil). One condition,
+   near-zero risk. **Next item.**
+2. `test_class_ordering_unrelated_nil` — `Class#<`/`>` must answer nil, not
+   false, for unrelated classes: one small runtime/emitter helper.
+3. `test_zip_block_unrelated_method` — Crystal's `Enumerable#zip` raises when an
+   argument Array is shorter; Ruby pads nil (standalone repro in the experiment
+   note). Needs a runtime zip or per-argument padding.
+4. `test_zip_range_stops_at_receiver` — the emitter materializes the Range
+   argument before zip (`10.upto(Infinity).floor.to_i`); needs a lazy zip.
+5. `test_masgn_const_array_unless_index` — out-of-range/negative constant-array
+   reads emit Crystal `[]` (raises / nil for `-1`) instead of Ruby's nil / from-end.
+6. `test_hash_all_pattern` — `Hash#all?(pattern)` compares against a Tuple;
+   runtime helper.
+7. `test_at_exit_returns_proc` — Proc is not a first-class `SpValue`; returning
+   the registered Proc is a value-model change.
+8. `test_builtins_integer_digits_reopen` — poly-Integer reopen dispatch.
+9. `test_issue_2926` / `test_issue_3067` — poly `.round(ndigits)` / Float
+   `Range#bsearch` protocol.
+10. `test_send_setter_returns_method_value` — analyzer folds `send(:x=, v)` and
+    `x = v` into one node, so the emitter cannot give assignment-syntax its RHS
+    value without breaking the `send` forms (documented P22u decision).
+11. `test_loop_bounded_index_read` — growing `Array(Int64)` write raises; Ruby
+    nil-fills, a representation change.
+
+Then the other families: **error-message-text (4 rows)** (likely one shared
+formatter), **string-range (3)**, **string-faces (2), printf-unsupported (2)**,
+and the singletons (`exception-render`, `float-math`, `fs-engine`,
+`inspect:generic`, `operand-order`, `regexp`).
 
 A row that is genuinely structural is reclassified only with a written reason in
 `BLOCKERS.md`; it then leaves the M2 count.
 
+## Corpus re-baseline debt (next full run)
+
+`test/crystal_corpus_baseline.txt` is still the checkpoint baseline. The next
+full loop-owned corpus run must, in the same commit that adopts its results:
+
+- delete the `test_inject_symbol_op` row (DIFF→PASS);
+- add a row for `test_inject_symbol_root` (BUILDFAIL→DIFF; positional seedless
+  symbol fold over an empty receiver, Crystal `reduce` raises where Ruby is nil);
+- expect `test_inject_symbol_to_proc` BUILDFAIL→PASS (no row existed).
+
 ## Open questions
 
-None yet. Add every design question here (with the experiment that would settle
-it) so it survives compaction.
+- Does a seedless symbol fold (`arr.inject(:+)`) over a possibly-empty receiver
+  have to answer nil? Ruby does; Crystal's `reduce` raises, and `reduce?` widens
+  the result. Cheap experiment: emit `reduce?` for the seedless fold on an
+  unknown receiver and build `inject_symbol_root` + `inject_symbol_to_proc`
+  (`inter.length` must still compile). If the widening breaks the latter, the
+  fix needs a typed fold, not a one-line change.
 
 ## Next item
 
-Iteration 1: cluster the 13 `core-semantics` DIFFs by root cause. Run each
-program through emit/build/compare, record the actual divergence, and write the
-clustering to `experiments/` before touching the emitter. Then fix the group
-with the largest shared cause.
+Iteration 2: `test_integer_times_as_expr`. Experiment: add `times` to the
+`int_iter` gate in `cr_emit_self_return_wrap`, emit/build/compare, then the
+targeted subset (`test/integer_*`, `test/times_*`, `test/issue_877*`).
 
 ## Recent iterations
 
@@ -98,3 +130,4 @@ with the largest shared cause.
 | 1 | 2026-10-24 | bootstrap | provider error, no work | 850 | `iceman-contributor-free` blocked by workspace privacy policy |
 | 2 | 2026-10-24 | bootstrap | provider error, no work | 850 | same; model pinned to `opencode-go/deepseek-v4.1-flash#high` |
 | 3–5 | 2026-10-24 | bootstrap | provider error, no work | 850 | pinned agent still used the session's stored model; driver now passes `--model` every turn, stale session deleted |
+| 6 | 2026-10-25 | iteration 1: `core-semantics` clustering + `inject(&:op)` fold | 2 PASS gained, 0 regressions; gate green | 852* | `inject_symbol_op` DIFF→PASS, `inject_symbol_to_proc` BUILDFAIL→PASS, `inject_symbol_root` BUILDFAIL→DIFF (empty positional fold). *Subset count, not a re-baseline; full corpus count still 850 until the driver's run. |
