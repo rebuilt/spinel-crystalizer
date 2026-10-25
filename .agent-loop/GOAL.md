@@ -47,8 +47,10 @@ completed by M2 work; do not force it out of order.
       Progress: iteration 1 clustered the 13 core-semantics rows (13 distinct
       causes) and closed `test_inject_symbol_op` (`inject(&:op)` fold), plus a
       BUILDFAIL→PASS on `test_inject_symbol_to_proc`. Iteration 2 closed
-      `test_integer_times_as_expr` (value-position `times`). Both baseline rows
-      are removed on the next full-corpus re-baseline.
+      `test_integer_times_as_expr` (value-position `times`). Iteration 3 closed
+      `test_class_ordering_unrelated_nil` (three-valued class ordering folded at
+      compile time). All three baseline rows are removed on the next full-corpus
+      re-baseline.
 
 - [ ] **M3 — zero BUILDFAIL rows (396 today).**
       Each one is translated correctly, or refused by name at the Ruby line.

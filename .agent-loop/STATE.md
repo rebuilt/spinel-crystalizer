@@ -1,10 +1,10 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 2 landed)
-Base commit: `73bad257c` (iteration 1: inject(&:op) fold)
-Current milestone: **M2 — zero `fixable` DIFF rows** (30 committed rows; 28 real after iterations 1–2)
-Status: **iteration 2 landed, gate green.** Two frontier items fixed across two
-iterations, no baselined PASS regressed.
+Last updated: 2026-10-25 (iteration 3 landed)
+Base commit: `08059b26b` (iteration 2: value-position `times`)
+Current milestone: **M2 — zero `fixable` DIFF rows** (30 committed rows; 27 real after iterations 1–3)
+Status: **iteration 3 landed, gate green.** Three frontier items fixed, no
+baselined PASS regressed.
 
 ## Before iteration 1
 
@@ -63,30 +63,30 @@ and each has its own seam. `test_inject_symbol_op` is now PASS
 (`inject(&:op)` block-argument fold); its inventory row stays until the next
 full-corpus re-baseline, because the inventory is checked against the committed
 baseline. **Iteration 2** closed `test_integer_times_as_expr` (value-position
-`times`; `experiments/2026-10-25-times-value-position.md`). Real remaining
-`core-semantics` fixables, cheapest first:
+`times`; `experiments/2026-10-25-times-value-position.md`). **Iteration 3**
+closed `test_class_ordering_unrelated_nil` (constant-folded three-valued class
+ordering; `experiments/2026-10-25-class-ordering-unrelated-nil.md`). Real
+remaining `core-semantics` fixables, cheapest first:
 
-1. `test_class_ordering_unrelated_nil` — `Class#<`/`>` must answer nil, not
-   false, for unrelated classes: one small runtime/emitter helper. **Next item.**
-2. `test_zip_block_unrelated_method` — Crystal's `Enumerable#zip` raises when an
-   argument Array is shorter; Ruby pads nil (standalone repro in the experiment
-   note). Needs a runtime zip or per-argument padding.
-3. `test_zip_range_stops_at_receiver` — the emitter materializes the Range
+1. `test_zip_block_unrelated_method` — Crystal's `Enumerable#zip` raises when an
+   argument Array is shorter; Ruby pads nil (standalone repro in the iteration-1
+   experiment note). Needs a runtime zip or per-argument padding. **Next item.**
+2. `test_zip_range_stops_at_receiver` — the emitter materializes the Range
    argument before zip (`10.upto(Infinity).floor.to_i`); needs a lazy zip.
-4. `test_masgn_const_array_unless_index` — out-of-range/negative constant-array
+3. `test_masgn_const_array_unless_index` — out-of-range/negative constant-array
    reads emit Crystal `[]` (raises / nil for `-1`) instead of Ruby's nil / from-end.
-5. `test_hash_all_pattern` — `Hash#all?(pattern)` compares against a Tuple;
+4. `test_hash_all_pattern` — `Hash#all?(pattern)` compares against a Tuple;
    runtime helper.
-6. `test_at_exit_returns_proc` — Proc is not a first-class `SpValue`; returning
+5. `test_at_exit_returns_proc` — Proc is not a first-class `SpValue`; returning
    the registered Proc is a value-model change.
-7. `test_builtins_integer_digits_reopen` — poly-Integer reopen dispatch.
-8. `test_issue_2926` / `test_issue_3067` — poly `.round(ndigits)` / Float
+6. `test_builtins_integer_digits_reopen` — poly-Integer reopen dispatch.
+7. `test_issue_2926` / `test_issue_3067` — poly `.round(ndigits)` / Float
    `Range#bsearch` protocol.
-9. `test_send_setter_returns_method_value` — analyzer folds `send(:x=, v)` and
+8. `test_send_setter_returns_method_value` — analyzer folds `send(:x=, v)` and
    `x = v` into one node, so the emitter cannot give assignment-syntax its RHS
    value without breaking the `send` forms (documented P22u decision).
-10. `test_loop_bounded_index_read` — growing `Array(Int64)` write raises; Ruby
-    nil-fills, a representation change.
+9. `test_loop_bounded_index_read` — growing `Array(Int64)` write raises; Ruby
+   nil-fills, a representation change.
 
 Then the other families: **error-message-text (4 rows)** (likely one shared
 formatter), **string-range (3)**, **string-faces (2), printf-unsupported (2)**,
@@ -103,12 +103,17 @@ full loop-owned corpus run must, in the same commit that adopts its results:
 
 - delete the `test_inject_symbol_op` row (DIFF→PASS);
 - delete the `test_integer_times_as_expr` row (DIFF→PASS);
+- delete the `test_class_ordering_unrelated_nil` row (DIFF→PASS);
 - add a row for `test_inject_symbol_root` (BUILDFAIL→DIFF; positional seedless
   symbol fold over an empty receiver, Crystal `reduce` raises where Ruby is nil);
 - expect `test_inject_symbol_to_proc` BUILDFAIL→PASS (no row existed).
 
 ## Open questions
 
+- A class held in a variable (`k = Dog; k < Cat`) still emits Crystal's native
+  false for unrelated classes. A nilable helper is possible now that conditions
+  accept `Bool?`, but the operand types are `TY_CLASS` and the class id may be
+  dynamic; check `class_ancestor_tests_dynamic` emission before designing.
 - Does a seedless symbol fold (`arr.inject(:+)`) over a possibly-empty receiver
   have to answer nil? Ruby does; Crystal's `reduce` raises, and `reduce?` widens
   the result. Cheap experiment: emit `reduce?` for the seedless fold on an
@@ -118,11 +123,12 @@ full loop-owned corpus run must, in the same commit that adopts its results:
 
 ## Next item
 
-Iteration 3: `test_class_ordering_unrelated_nil`. Experiment: emit/build/diff
-`test/class_ordering_unrelated_nil.rb`, find how `Class#<` is emitted today, then
-try the smallest runtime/emitter helper that makes unrelated classes answer nil
-while subclass/superclass answers stay true/false. Check every `class_ready*`,
-`class_inherit*`, `class_ordering*`, `*compare*` baseline PASS before landing.
+Iteration 4: `test_zip_block_unrelated_method`. Experiment: reproduce Crystal's
+`Enumerable#zip` raise on a shorter argument array standalone; decide between
+(a) emitting a `sp_zip` runtime helper that pads missing positions with nil and
+(b) padding each equal-length-typed argument before the native call. Check the
+`zip*` / `enumerator*` / `each_with_index*` baseline PASSes and the two other
+zip DIFFs (`zip_range_stops_at_receiver`, `zip_block_nil_elem`) before landing.
 
 ## Recent iterations
 
@@ -133,3 +139,4 @@ while subclass/superclass answers stay true/false. Check every `class_ready*`,
 | 3–5 | 2026-10-24 | bootstrap | provider error, no work | 850 | pinned agent still used the session's stored model; driver now passes `--model` every turn, stale session deleted |
 | 6 | 2026-10-25 | iteration 1: `core-semantics` clustering + `inject(&:op)` fold | 2 PASS gained, 0 regressions; gate green | 852* | `inject_symbol_op` DIFF→PASS, `inject_symbol_to_proc` BUILDFAIL→PASS, `inject_symbol_root` BUILDFAIL→DIFF (empty positional fold). *Subset count, not a re-baseline; full corpus count still 850 until the driver's run. |
 | 7 | 2026-10-25 | iteration 2: value-position `Integer#times` | 1 PASS gained, 0 regressions; gate green | 853* | `integer_times_as_expr` DIFF→PASS; manifest changed only the four value-position `times` sites, all re-run (2 PASS, 1 unchanged BUILDFAIL). *Subset count, not a re-baseline. |
+| 8 | 2026-10-25 | iteration 3: three-valued `Class#<` fold | 1 PASS gained, 0 regressions; gate green | 854* | `class_ordering_unrelated_nil` DIFF→PASS; 291-file `class_*`/`module_*` subset showed exactly that transition; manifest changed only that program. *Subset count, not a re-baseline. |

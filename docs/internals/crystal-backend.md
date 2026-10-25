@@ -2459,6 +2459,27 @@ already-PASSing ones (`test_inline_call_value_receiver`,
 `test_times_chain_boxed_receiver` is a different seam (boxed receiver chain
 value) and stays DIFF.
 
+### M2 iteration 3: `Class#<` on unrelated classes (2026-10-25)
+
+Ruby's class ordering is three-valued (`nil` when neither class is an ancestor
+of the other); Crystal's `Class#<` family is two-valued and answers `false`, so
+`p Dog < Cat` printed `false` four times where CRuby prints `nil`. When both
+operands are class constants the program itself defines, the relation is static
+in the analyzer's class graph, so `cr_emit_binop_call` now folds `<`, `<=`, `>`
+and `>=` to the literal Ruby answer (`true`/`false`/`nil`). The fold requires a
+`ClassNode` definition on both sides (modules and builtin classes are left
+alone) and no singleton definition of the operator on the receiver (Ruby
+dispatches to that method). A literal is safe in any context — Crystal accepts
+`nil` in a condition, where it is falsy just as in Ruby — so nothing widens.
+
+Measured on the 291-file `class_*` / `module_*` subset: **+1 PASS, 0
+regressions** (`test_class_ordering_unrelated_nil` DIFF→PASS); hand-written
+probes for proper ancestor / reverse / same-class / unrelated / local class
+value are byte-identical to CRuby, and the emission manifest changed only for
+the target. A class held in a variable still takes the native (false) path;
+those programs are REFUSED for other reasons first
+(`class_ancestor_tests_dynamic`, `class_value_ordering_user_operator`).
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

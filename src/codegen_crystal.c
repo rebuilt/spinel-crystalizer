@@ -5496,6 +5496,17 @@ static void cr_emit_boxed_args(CrGen *g, const int *argv, int argc, Buf *b) {
   }
 }
 
+/* True when `anc` is `cls` or one of its ancestors in the ANALYZER's class
+   graph. Used only to fold a comparison of two program-defined class
+   constants, whose Ruby ancestry is fully known here. */
+static int cr_class_ancestor(CrGen *g, int cls, int anc) {
+  int guard = 0;
+  for (int c = cls; c >= 0 && c < g->c->nclasses && guard < 1024;
+       c = g->c->classes[c].parent, guard++)
+    if (c == anc) return 1;
+  return 0;
+}
+
 static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -5513,6 +5524,38 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
   /* binary operator */
   if (recv >= 0 && argc == 1 && cr_is_binop(name)) {
     const char *op = name;
+    /* Ruby's Class#< / #<= / #> / #>= is three-valued: it answers nil when
+       neither class is an ancestor of the other, where Crystal's two-valued
+       answer is false. For two classes the PROGRAM defines, the relation is
+       static, so fold it to the literal Ruby gives. A literal is always
+       type-correct, and Crystal accepts all three in a condition (nil is
+       falsy), so no nilable value widens a later use. A class that defines its
+       own singleton `<` is left on the call path: Ruby dispatches to it. */
+    if ((sp_streq(name, "<") || sp_streq(name, "<=") ||
+         sp_streq(name, ">") || sp_streq(name, ">=")) &&
+        nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+        nt_kind(g->nt, argv[0]) == NK_ConstantReadNode) {
+      int ai = comp_class_index(g->c, nt_str(g->nt, recv, "name"));
+      int bi = comp_class_index(g->c, nt_str(g->nt, argv[0], "name"));
+      if (ai >= 0 && bi >= 0 &&
+          ai < g->c->nclasses && bi < g->c->nclasses &&
+          g->c->classes[ai].def_node >= 0 && g->c->classes[bi].def_node >= 0 &&
+          nt_kind(g->nt, g->c->classes[ai].def_node) == NK_ClassNode &&
+          nt_kind(g->nt, g->c->classes[bi].def_node) == NK_ClassNode &&
+          comp_cmethod_in_chain(g->c, ai, name, NULL) < 0) {
+        int lt = sp_streq(name, "<") || sp_streq(name, "<=");
+        int strict = sp_streq(name, "<") || sp_streq(name, ">");
+        int self_c = lt ? ai : bi, other_c = lt ? bi : ai;
+        int desc_self = cr_class_ancestor(g, self_c, other_c);
+        int desc_other = cr_class_ancestor(g, other_c, self_c);
+        int ans;
+        if (desc_self && (!strict || self_c != other_c)) ans = 1;
+        else if (desc_other) ans = 0;
+        else ans = -1;
+        buf_puts(b, ans < 0 ? "nil" : ans ? "true" : "false");
+        return 1;
+      }
+    }
     /* Ruby's `/` on two integers is truncating integer division; Crystal's `/`
        always yields a Float, so the integer case must use `//`. */
     if (sp_streq(name, "/")) {
