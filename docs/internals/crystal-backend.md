@@ -2504,6 +2504,27 @@ arguments, several arguments, empty receiver, `break`, value position) is
 byte-identical to CRuby. `test_zip_range_stops_at_receiver` still needs the lazy
 Range arm.
 
+### M2 iteration 5: zip over a Range — lazy infinite bounds and `zip?` (2026-10-25)
+
+`[1, 2].zip(10.upto(Float::INFINITY))` crashed twice over: the blockless
+`Int#upto(Float)` rewrite emitted `.floor.to_i`, which raises `OverflowError`
+on infinity before the iterator exists, and Crystal's `zip` raises `IndexError`
+on a Range argument shorter than the receiver where Ruby pads nil. Two narrow
+changes: a literal `Float::INFINITY` endpoint on blockless `upto`/`downto` now
+emits Crystal's endless Range `(n..nil)` (and `n.downto(Int64::MIN)` for the
+descending infinity), and a blockless `zip` whose argument is a Range or an
+Enumerator emits the stdlib **`zip?`** variant, which pads an Indexable with
+`[i]?` and an iterator with `Stop`→nil. All-Array `zip` keeps the concrete form
+(`zip?` would widen every element to nilable), and an unknown/user argument
+keeps its existing path.
+
+Measured **+2 PASS, 0 regressions**: `test_zip_range_stops_at_receiver` DIFF→PASS
+and `test_zip_range_word_ends` DIFF→PASS (huge/endless endpoints share the lazy
+shape). `test_int_step_blockless_enumerator` stays BUILDFAIL; the iteration-4
+zip programs are unchanged. The manifest changed for exactly those three
+programs. A manual probe (endless ascending/descending, short, empty, endless
+and multiple Range arguments) is byte-identical to CRuby.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

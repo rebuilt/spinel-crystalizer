@@ -6515,6 +6515,28 @@ static int cr_block_single_required_param(CrGen *g, int block) {
   return pn == 1 && preqs && nt_str(g->nt, preqs[0], "name") != NULL;
 }
 
+/* The sign of a literal `Float::INFINITY` node: +1, -1, or 0 when the node is
+   something else. The emitter spells the constant `(1.0 / 0.0)`; a Float
+   endpoint conversion through floor/ceil/to_i raises OverflowError on it, so
+   the callers that can stay lazy ask this first. */
+static int cr_float_inf_sign(CrGen *g, int id) {
+  if (id < 0) return 0;
+  if (nt_kind(g->nt, id) == NK_CallNode) {
+    const char *nm = nt_str(g->nt, id, "name");
+    if (nm && sp_streq(nm, "-@"))
+      return -cr_float_inf_sign(g, nt_ref(g->nt, id, "receiver"));
+    return 0;
+  }
+  if (nt_kind(g->nt, id) != NK_ConstantPathNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm || !sp_streq(nm, "INFINITY")) return 0;
+  int par = nt_ref(g->nt, id, "parent");
+  const char *pn = (par >= 0 && nt_kind(g->nt, par) == NK_ConstantReadNode)
+                       ? nt_str(g->nt, par, "name")
+                       : NULL;
+  return (pn && sp_streq(pn, "Float")) ? 1 : 0;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -6705,10 +6727,30 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      `current == to`; with a Float endpoint that equality never holds, so the
      iterator runs until overflow (the test hangs). Ruby floors an upto Float
      limit and ceils a downto limit, which is exactly the integer endpoint the
-     iterator wants. The block forms compare with < / > and already terminate. */
+     iterator wants. The block forms compare with < / > and already terminate.
+
+     `Float::INFINITY` is the exception: floor/ceil/to_i raises OverflowError
+     before the iterator is even built. Ruby's `n.upto(Float::INFINITY)` is an
+     endless ascending enumerator and `n.downto(-Float::INFINITY)` an endless
+     descending one; emit a lazy form (Crystal's endless Range, or a downto to
+     Int64::MIN) that zip?/first consume only as far as needed. The opposite
+     infinities are empty in Ruby and keep the existing path (they raise here,
+     as before). */
   if (recv >= 0 && block < 0 && argc == 1 &&
       (sp_streq(name, "upto") || sp_streq(name, "downto")) &&
       srt == TY_INT && comp_ntype(g->c, argv[0]) == TY_FLOAT) {
+    int isign = cr_float_inf_sign(g, argv[0]);
+    if (isign > 0 && sp_streq(name, "upto")) {
+      buf_puts(b, "(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, "..nil)");
+      return 1;
+    }
+    if (isign < 0 && sp_streq(name, "downto")) {
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ".downto(Int64::MIN)");
+      return 1;
+    }
     cr_emit_recv(g, recv, b);
     buf_printf(b, ".%s((", name);
     cr_emit_expr(g, argv[0], b);
@@ -7422,7 +7464,14 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   /* Crystal's values_at answers a Tuple, and zip an Array of Tuples, where Ruby
      answers a plain Array (of Arrays for zip). `.to_a` / `.map(&.to_a)`
      restores Ruby's shape; a later `|a, b|` destructuring still works on an
-     Array, so this is safe when the result is consumed either way. */
+     Array, so this is safe when the result is consumed either way.
+
+     `zip` PADS a short argument with nil in Ruby; Crystal's `zip` raises
+     IndexError instead, while its `zip?` pads (and reads a Range/iterator with
+     `[i]?` / `Iterator#next`, stopping at the receiver). Use `zip?` when an
+     argument is not an Array (a Range or an upto/downto iterator -- the shapes
+     whose length Ruby may exceed the receiver's); an all-Array call keeps the
+     concrete `zip`, since `zip?` would widen every element to nilable. */
   if (recv >= 0 && block < 0 &&
       (sp_streq(name, "values_at") || sp_streq(name, "zip")) &&
       ty_is_array(comp_ntype(g->c, recv))) {
@@ -7433,8 +7482,23 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, ".first(0)");
       return 1;
     }
+    const char *m = name;
+    if (sp_streq(name, "zip")) {
+      /* Only an argument whose Crystal spelling is a Range or an iterator
+         (a shapes whose length Ruby may exceed the receiver's) asks for the
+         padding form; an Array keeps concrete `zip`, and an unknown/user
+         argument keeps its existing path (Ruby's to_ary conversion is a
+         separate gap). */
+      for (int i = 0; i < argc; i++) {
+        TyKind at = comp_ntype(g->c, argv[i]);
+        if (at == TY_RANGE || at == TY_STR_RANGE || at == TY_ENUMERATOR) {
+          m = "zip?";
+          break;
+        }
+      }
+    }
     cr_emit_recv(g, recv, b);
-    buf_printf(b, ".%s(", name);
+    buf_printf(b, ".%s(", m);
     cr_emit_args(g, argv, argc, b);
     buf_puts(b, sp_streq(name, "zip") ? ").map(&.to_a)" : ").to_a");
     return 1;

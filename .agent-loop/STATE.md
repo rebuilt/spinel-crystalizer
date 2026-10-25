@@ -1,10 +1,11 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 4 landed)
-Base commit: `3cef4c6e1` (iteration 3: three-valued `Class#<`)
-Current milestone: **M2 — zero `fixable` DIFF rows** (30 committed rows; 26 real after iterations 1–4)
-Status: **iteration 4 landed, gate green.** Four frontier items fixed, no
-baselined PASS regressed.
+Last updated: 2026-10-25 (iteration 5 landed)
+Base commit: `863a774d4` (iteration 4: zip block nil padding)
+Current milestone: **M2 — zero `fixable` DIFF rows** (30 committed rows; 25 real after iterations 1–5)
+Status: **iteration 5 landed, gate green.** Five frontier items fixed (plus one
+structural zip DIFF), no baselined PASS regressed. The driver's next corpus run
+is the first re-baseline opportunity.
 
 ## Before iteration 1
 
@@ -67,25 +68,26 @@ baseline. **Iteration 2** closed `test_integer_times_as_expr` (value-position
 closed `test_class_ordering_unrelated_nil` (constant-folded three-valued class
 ordering; `experiments/2026-10-25-class-ordering-unrelated-nil.md`). **Iteration
 4** closed `test_zip_block_unrelated_method` (zip block nil padding and pair
-Array; `experiments/2026-10-25-zip-block-nil-padding.md`). Real remaining
-`core-semantics` fixables, cheapest first:
+Array; `experiments/2026-10-25-zip-block-nil-padding.md`). **Iteration 5**
+closed `test_zip_range_stops_at_receiver` and, in the same emission,
+`test_zip_range_word_ends` (lazy infinite bounds + stdlib `zip?` padding;
+`experiments/2026-10-25-zip-range-lazy-pad.md`). Real remaining `core-semantics`
+fixables, cheapest first:
 
-1. `test_zip_range_stops_at_receiver` — the emitter materializes the Range
-   argument before zip (`10.upto(Infinity).floor.to_i`); needs a lazy zip.
-   **Next item.**
-2. `test_masgn_const_array_unless_index` — out-of-range/negative constant-array
+1. `test_masgn_const_array_unless_index` — out-of-range/negative constant-array
    reads emit Crystal `[]` (raises / nil for `-1`) instead of Ruby's nil / from-end.
-3. `test_hash_all_pattern` — `Hash#all?(pattern)` compares against a Tuple;
+   **Next item.**
+2. `test_hash_all_pattern` — `Hash#all?(pattern)` compares against a Tuple;
    runtime helper.
-4. `test_at_exit_returns_proc` — Proc is not a first-class `SpValue`; returning
+3. `test_at_exit_returns_proc` — Proc is not a first-class `SpValue`; returning
    the registered Proc is a value-model change.
-5. `test_builtins_integer_digits_reopen` — poly-Integer reopen dispatch.
-6. `test_issue_2926` / `test_issue_3067` — poly `.round(ndigits)` / Float
+4. `test_builtins_integer_digits_reopen` — poly-Integer reopen dispatch.
+5. `test_issue_2926` / `test_issue_3067` — poly `.round(ndigits)` / Float
    `Range#bsearch` protocol.
-7. `test_send_setter_returns_method_value` — analyzer folds `send(:x=, v)` and
+6. `test_send_setter_returns_method_value` — analyzer folds `send(:x=, v)` and
    `x = v` into one node, so the emitter cannot give assignment-syntax its RHS
    value without breaking the `send` forms (documented P22u decision).
-8. `test_loop_bounded_index_read` — growing `Array(Int64)` write raises; Ruby
+7. `test_loop_bounded_index_read` — growing `Array(Int64)` write raises; Ruby
    nil-fills, a representation change.
 
 Then the other families: **error-message-text (4 rows)** (likely one shared
@@ -105,6 +107,9 @@ full loop-owned corpus run must, in the same commit that adopts its results:
 - delete the `test_integer_times_as_expr` row (DIFF→PASS);
 - delete the `test_class_ordering_unrelated_nil` row (DIFF→PASS);
 - delete the `test_zip_block_unrelated_method` row (DIFF→PASS);
+- delete the `test_zip_range_stops_at_receiver` row (DIFF→PASS);
+- delete the `test_zip_range_word_ends` row (DIFF→PASS; it was dispositioned
+  `structural`/`crash:overflow`, so this is a bonus beyond M2);
 - add a row for `test_inject_symbol_root` (BUILDFAIL→DIFF; positional seedless
   symbol fold over an empty receiver, Crystal `reduce` raises where Ruby is nil);
 - expect `test_inject_symbol_to_proc` BUILDFAIL→PASS (no row existed).
@@ -124,11 +129,13 @@ full loop-owned corpus run must, in the same commit that adopts its results:
 
 ## Next item
 
-Iteration 5: `test_zip_range_stops_at_receiver`. Experiment: see what the emitter
-does with a Range argument to `zip` today (`10.upto(Float::INFINITY)` became
-`10_i64.upto((1.0/0.0).floor.to_i)`); try a lazy emission that walks the range
-only as far as the receiver (`take(recv.size)`) and pads the tail, then check
-`zip_range_word_ends` (REFUSED/DIFF?) and the zip subset before landing.
+Iteration 6: **re-baseline from the driver's full corpus run first** (it runs
+after iteration 5): adopt `results.txt`, apply the re-baseline debt above,
+regenerate nothing else, and record the true PASS count. Then continue with
+`test_masgn_const_array_unless_index`: experiment on out-of-range and negative
+constant-array reads (`LUT[5]`, `LUT[-1]`) — the analysis knows the literal
+length, so an in-range read can stay `[]`, an out-of-range one is `nil`, and a
+negative one counts from the end.
 
 ## Recent iterations
 
@@ -141,3 +148,4 @@ only as far as the receiver (`take(recv.size)`) and pads the tail, then check
 | 7 | 2026-10-25 | iteration 2: value-position `Integer#times` | 1 PASS gained, 0 regressions; gate green | 853* | `integer_times_as_expr` DIFF→PASS; manifest changed only the four value-position `times` sites, all re-run (2 PASS, 1 unchanged BUILDFAIL). *Subset count, not a re-baseline. |
 | 8 | 2026-10-25 | iteration 3: three-valued `Class#<` fold | 1 PASS gained, 0 regressions; gate green | 854* | `class_ordering_unrelated_nil` DIFF→PASS; 291-file `class_*`/`module_*` subset showed exactly that transition; manifest changed only that program. *Subset count, not a re-baseline. |
 | 9 | 2026-10-25 | iteration 4: zip block nil padding + pair Array | 1 PASS gained, 0 regressions; gate green | 855* | `zip_block_unrelated_method` DIFF→PASS; manifest changed exactly 3 programs, all re-run (`zip_block_tuples` PASS stays PASS, `zip_block_nil_elem` DIFF stays DIFF). *Subset count, not a re-baseline. |
+| 10 | 2026-10-25 | iteration 5: lazy infinite bounds + `zip?` padding | 2 PASS gained, 0 regressions; gate green | 857* | `zip_range_stops_at_receiver` DIFF→PASS and `zip_range_word_ends` DIFF→PASS (bonus, structural row); manifest changed exactly 3 programs, all re-run. *Subset count, not a re-baseline. |
