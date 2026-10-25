@@ -1,11 +1,11 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 20 landed)
-Base commit: `1c3615e16` (iteration 19: inspect reclassified)
-Current milestone: **M2 — zero `fixable` DIFF rows** (17 committed; 16 real after iteration 20)
-Status: **iteration 20 landed, gate green.** Fifteen frontier items fixed; no
-baselined PASS regressed. The driver's post-iteration-20 corpus run is the next
-re-baseline opportunity (three resolved rows; expected PASS 867).
+Last updated: 2026-10-25 (iteration 21: fourth full-corpus re-baseline)
+Base commit: `e6f088ffb` (iteration 20: format %p)
+Current milestone: **M2 — zero `fixable` DIFF rows** (14 fixable / 53 structural / 17 environmental)
+Status: **iteration 21 landed, gate green.** Fourth full loop corpus run adopted:
+**PASS 867 / DIFF 84 / BUILDFAIL 393 / EXITDIFF 2 / REFUSED 6593**, zero
+baseline-PASS regressions, inventory clean. M1 at 867/1,000.
 
 ## Before iteration 1
 
@@ -38,16 +38,17 @@ LOOP_MAX_ITERS=40 bash scripts/agent_loop.sh
 ```
 
 
-## Baseline (committed state; re-baselined 2026-10-25, iteration 16)
+## Baseline (committed state; re-baselined 2026-10-25, iteration 21)
 
 ```
-PASS 864   DIFF 87 (18 fixable, 52 structural, 17 environmental)
+PASS 867   DIFF 84 (14 fixable, 53 structural, 17 environmental)
 BUILDFAIL 393   EXITDIFF 2   REFUSED 6593   (7,939 programs)
 ```
 
-Adopted from `.agent-loop/corpus/20261025-090550` (driver run after iteration 15;
+Adopted from `.agent-loop/corpus/20261025-113742` (driver run after iteration 20;
 `corpus-gate: PASS, 0 regressions`). Previous baselines: `PASS 857` (iteration 6),
-`PASS 860` (iteration 11) and the checkpoint's `PASS 850 / DIFF 98 / BUILDFAIL 396`.
+`PASS 860` (11), `PASS 864` (16) and the checkpoint's
+`PASS 850 / DIFF 98 / BUILDFAIL 396`.
 
 Full corpus results from the driver land in
 `.agent-loop/corpus/<timestamp>/results.txt`; the gate verdict is in
@@ -110,10 +111,9 @@ A row that is genuinely structural is reclassified only with a written reason in
 
 ## Corpus re-baseline debt
 
-The baseline is run `20261025-090550` (PASS 864). The driver's post-iteration-20
-run is the next re-baseline; it must delete the `test_string_upto_and_range`
-(iteration 17), `test_string_to_i_signed_minimum` (18) and
-`test_format_interp_binary` (20) rows, and expect PASS 867.
+**Cleared at iteration 21.** The baseline is run `20261025-113742` (PASS 867);
+the three resolved rows are gone. Next re-baseline opportunity: the driver's run
+after iteration 25.
 
 ## Open questions
 
@@ -135,12 +135,10 @@ run is the next re-baseline; it must delete the `test_string_upto_and_range`
 
 ## Next item
 
-Iteration 21: **re-baseline from the driver's post-iteration-20 run first**
-(adopt `results.txt`; delete the rows resolved since iteration 16:
-`test_string_upto_and_range`, `test_string_to_i_signed_minimum`,
-`test_format_interp_binary`; expect PASS 867). Then continue with the two
-singletons `test_float_step_to_a` (float-math) and `test_file_reopen_closed`
-(fs-engine), clustering first.
+Iteration 22: `test_float_step_to_a` (float-math singleton). Experiment:
+emit/build/diff the target; compare Ruby's `Float#step(...).to_a` values with
+Crystal's `step` (rounding and the endpoint rule). Check the `float_step*` /
+`step*` baseline PASSes and measure the manifest blast radius before landing.
 
 ## Recent iterations
 
@@ -169,3 +167,4 @@ singletons `test_float_step_to_a` (float-math) and `test_file_reopen_closed`
 | 23 | 2026-10-25 | iteration 18: String#to_i width (Int64) | 1 PASS gained, 0 regressions; gate green | 866* | `string_to_i_signed_minimum` DIFF→PASS; to_i emission moved to to_i64. Manifest changed for 10 programs, all re-run (8 PASS stay PASS, 1 BUILDFAIL unchanged). *Subset count, not a re-baseline. |
 | 24 | 2026-10-25 | iteration 19: `String#inspect` triage | reclassified structural; no source change; gate green | 866 (expected) | CRuby escapes Cc/Zl/Zp/Cs/Cn and prints Cf/Zs raw; Crystal's printable? set differs both ways and has no category API. Fix needs the 738-interval table from lib/regexp/re_prop.h + an inspect emission seam (BLOCKERS.md). |
 | 25 | 2026-10-25 | iteration 20: `format("%p", x)` | 1 PASS gained, 0 regressions; gate green | 867* | `format_interp_binary` DIFF→PASS; manifest changed only that program; `format_binary` stays DIFF (needs a full `%b`/`%B` formatter). *Subset count, not a re-baseline. |
+| 26 | 2026-10-25 | iteration 21: fourth full-corpus re-baseline | adopted run `20261025-113742`; 0 PASS regressions; gate green | **867** | 3 transitions since the third re-baseline (string_upto, string_to_i, format_interp); inventory 84 (14 fixable/53 structural/17 environmental). |

@@ -2557,7 +2557,7 @@ PASS test_format_held_long_chain
 PASS test_format_held_rescue_mod
 PASS test_format_held_unless
 PASS test_format_hex_float
-DIFF test_format_interp_binary
+PASS test_format_interp_binary
 REFUSED test_format_made_in_place_held
 REFUSED test_format_malformed_specs
 REFUSED test_format_missing_key_and_bad_int
@@ -7130,7 +7130,7 @@ REFUSED test_string_to_c_lenient
 PASS test_string_to_i_base
 PASS test_string_to_i_base_zero
 REFUSED test_string_to_i_overflow_raises
-DIFF test_string_to_i_signed_minimum
+PASS test_string_to_i_signed_minimum
 REFUSED test_string_to_r_forms
 REFUSED test_string_to_s_receiver_rebind
 BUILDFAIL test_string_to_s_store_boxed_local
@@ -7144,7 +7144,7 @@ REFUSED test_string_undump
 REFUSED test_string_unpack_block
 REFUSED test_string_unpack_directives
 PASS test_string_upto
-DIFF test_string_upto_and_range
+PASS test_string_upto_and_range
 REFUSED test_string_with_embedded_nul
 REFUSED test_string_yield_block_param_captured
 REFUSED test_string_yield_captured_param

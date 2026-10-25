@@ -2823,6 +2823,25 @@ Measured **+1 PASS, 0 regressions** (`test_format_interp_binary` DIFF→PASS); t
 manifest changed for exactly that one program. `test_format_binary` remains DIFF
 (a `%b`/`%B` runtime formatter is its own item).
 
+### M2 re-baseline: the fourth full loop-owned corpus run (2026-10-25)
+
+The driver's run after iteration 20 (`.agent-loop/corpus/20261025-113742`) is
+adopted. Gate: `PASS (864 PASS baselined, 0 regressions)`. Committed metrics:
+
+```
+PASS 867   DIFF 84   BUILDFAIL 393   HANG 0   EXITDIFF 2   REFUSED 6593
+emission manifest: 1,346 emitted / 6,593 refused
+DIFF inventory: 84 rows (14 fixable / 53 structural / 17 environmental)
+difference ledger: PASS (agree=103 refuse=20 diverge=4)
+```
+
+The three transitions are exactly the iterations since the third re-baseline:
+`test_string_upto_and_range` (iteration 17),
+`test_string_to_i_signed_minimum` (18) and `test_format_interp_binary` (20).
+Their inventory rows are removed; the baseline keeps its line order, so its diff
+is those three keys. No emission changed in this iteration. M1 stands at
+**867 / 1,000**; M2 at 14 fixable rows.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
