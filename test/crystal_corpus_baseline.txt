@@ -185,10 +185,10 @@ REFUSED test_array_local_append_prepend_widen
 REFUSED test_array_map_bang
 BUILDFAIL test_array_member_empty_var
 REFUSED test_array_minmax_block
-DIFF test_array_mul_negative_raises
+PASS test_array_mul_negative_raises
 BUILDFAIL test_array_mutator_capture_widens
 REFUSED test_array_mutator_rest_splat
-DIFF test_array_negative_index_too_small
+PASS test_array_negative_index_too_small
 REFUSED test_array_negative_size_validation
 REFUSED test_array_new_bare_receiver
 REFUSED test_array_new_block_argument
@@ -6691,7 +6691,7 @@ REFUSED test_strbuf_shovel_chain_value
 REFUSED test_strbuf_unbox_string_slot
 REFUSED test_strbuf_write_as_arg
 REFUSED test_str_chomp_paragraph_mode
-DIFF test_str_clamp_range_var
+PASS test_str_clamp_range_var
 REFUSED test_str_concat_raise_operand
 PASS test_str_count_multi_arg
 PASS test_str_delete_count_negation
@@ -7043,7 +7043,7 @@ REFUSED test_string_range_min_max_block
 REFUSED test_string_range_overlap_bsearch
 REFUSED test_string_range_slice_start_before_nil
 PASS test_string_range_step
-DIFF test_string_range_step_block
+PASS test_string_range_step_block
 PASS test_string_range_to_a
 REFUSED test_string_range_walk_answer
 BUILDFAIL test_string_range_walk_upto

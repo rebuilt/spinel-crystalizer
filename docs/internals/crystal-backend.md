@@ -2729,6 +2729,25 @@ zero still reaches the native step (documented follow-up, needs the wider
 route-every-string-step change). `test_string_upto_and_range` remains DIFF
 (succ-based walk and numeric endpoints).
 
+### M2 re-baseline: the third full loop-owned corpus run (2026-10-25)
+
+The driver's run after iteration 15 (`.agent-loop/corpus/20261025-090550`) is
+adopted. Gate: `PASS (860 PASS baselined, 0 regressions)`. Committed metrics:
+
+```
+PASS 864   DIFF 87   BUILDFAIL 393   HANG 0   EXITDIFF 2   REFUSED 6593
+emission manifest: 1,346 emitted / 6,593 refused
+DIFF inventory: 87 rows (18 fixable / 52 structural / 17 environmental)
+difference ledger: PASS (agree=103 refuse=20 diverge=4)
+```
+
+The four transitions are exactly the iterations since the second re-baseline:
+`test_array_mul_negative_raises` (iteration 12),
+`test_array_negative_index_too_small` (13), `test_str_clamp_range_var` (14) and
+`test_string_range_step_block` (15). Their inventory rows are removed; the
+baseline keeps its line order, so its diff is those four keys. No emission
+changed in this iteration. M1 stands at **864 / 1,000**; M2 at 18 fixable rows.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

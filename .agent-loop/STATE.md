@@ -1,11 +1,11 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 15 landed)
-Base commit: `3ab7bff5c` (iteration 14: String#clamp range message)
-Current milestone: **M2 — zero `fixable` DIFF rows** (22 committed; 18 real after iteration 15)
-Status: **iteration 15 landed, gate green.** Twelve frontier items fixed; no
-baselined PASS regressed. The driver's post-iteration-15 corpus run is the next
-re-baseline opportunity (four resolved rows to remove; expected PASS 864).
+Last updated: 2026-10-25 (iteration 16: third full-corpus re-baseline)
+Base commit: `20e682087` (iteration 15: String-range step)
+Current milestone: **M2 — zero `fixable` DIFF rows** (18 fixable / 52 structural / 17 environmental)
+Status: **iteration 16 landed, gate green.** Third full loop corpus run adopted:
+**PASS 864 / DIFF 87 / BUILDFAIL 393 / EXITDIFF 2 / REFUSED 6593**, zero
+baseline-PASS regressions, inventory clean. M1 at 864/1,000.
 
 ## Before iteration 1
 
@@ -38,16 +38,16 @@ LOOP_MAX_ITERS=40 bash scripts/agent_loop.sh
 ```
 
 
-## Baseline (committed state; re-baselined 2026-10-25, iteration 11)
+## Baseline (committed state; re-baselined 2026-10-25, iteration 16)
 
 ```
-PASS 860   DIFF 91 (22 fixable, 52 structural, 17 environmental)
+PASS 864   DIFF 87 (18 fixable, 52 structural, 17 environmental)
 BUILDFAIL 393   EXITDIFF 2   REFUSED 6593   (7,939 programs)
 ```
 
-Adopted from `.agent-loop/corpus/20261025-062345` (driver run after iteration 10;
-`corpus-gate: PASS, 0 regressions`). Previous baselines: `PASS 857` (iteration 6)
-and the checkpoint's `PASS 850 / DIFF 98 / BUILDFAIL 396`.
+Adopted from `.agent-loop/corpus/20261025-090550` (driver run after iteration 15;
+`corpus-gate: PASS, 0 regressions`). Previous baselines: `PASS 857` (iteration 6),
+`PASS 860` (iteration 11) and the checkpoint's `PASS 850 / DIFF 98 / BUILDFAIL 396`.
 
 Full corpus results from the driver land in
 `.agent-loop/corpus/<timestamp>/results.txt`; the gate verdict is in
@@ -105,10 +105,9 @@ A row that is genuinely structural is reclassified only with a written reason in
 
 ## Corpus re-baseline debt
 
-The baseline is run `20261025-062345` (PASS 860). The driver's post-iteration-15
-run is the next re-baseline; adopt it and delete the rows for
-`test_array_mul_negative_raises`, `test_array_negative_index_too_small`,
-`test_str_clamp_range_var` and `test_string_range_step_block`.
+**Cleared at iteration 16.** The baseline is run `20261025-090550` (PASS 864);
+the four resolved rows are gone. Next re-baseline opportunity: the driver's run
+after iteration 20.
 
 ## Open questions
 
@@ -130,12 +129,12 @@ run is the next re-baseline; adopt it and delete the rows for
 
 ## Next item
 
-Iteration 16: **re-baseline from the driver's post-iteration-15 run first**
-(adopt `results.txt`, remove the rows resolved since iteration 11:
-`array_mul_negative_raises`, `array_negative_index_too_small`,
-`str_clamp_range_var`, `string_range_step_block`; expected PASS 864). Then
-continue with `test_string_upto_and_range` (succ-based `String#upto`, all-digit
-numeric endpoints, exclusive flag).
+Iteration 17: finish the string-range family with
+`test_string_upto_and_range` (the family's last row). Experiment: the block form
+of `String#upto` must answer the receiver (it currently answers nil), and the
+walk needs Ruby's succ semantics for all-digit endpoints (`"9".."11"` is
+["9","10","11"], not empty). Check the `upto*`/`range_*`/`string*` baseline
+PASSes and measure the manifest blast radius before landing.
 
 ## Recent iterations
 
@@ -159,3 +158,4 @@ numeric endpoints, exclusive flag).
 | 18 | 2026-10-25 | iteration 13: array store too-negative index message | 1 PASS gained, 0 regressions; gate green | 862* | `array_negative_index_too_small` DIFF→PASS via a hoisted pre-check + native store; manifest changed for 2 programs, the other (`array_index_gap`, BUILDFAIL) unchanged. *Subset count, not a re-baseline. |
 | 19 | 2026-10-25 | iteration 14: String#clamp(Range) exclusive message | 1 PASS gained, 0 regressions; gate green | 863* | `str_clamp_range_var` DIFF→PASS; manifest changed for 3 programs, the 2 already-PASS clamp programs re-ran PASS; the other 2 string-range rows stay DIFF (separate seams). *Subset count, not a re-baseline. |
 | 20 | 2026-10-25 | iteration 15: String-range step non-positive count | 1 PASS gained, 0 regressions; gate green | 864* | `string_range_step_block` DIFF→PASS via sp_str_range_step0 for literal non-positive counts; manifest changed only that program. *Subset count, not a re-baseline. |
+| 21 | 2026-10-25 | iteration 16: third full-corpus re-baseline | adopted run `20261025-090550`; 0 PASS regressions; gate green | **864** | 4 transitions since the second re-baseline (array_mul, array_index, str_clamp, string_range_step); inventory 87 (18 fixable/52 structural/17 environmental). |
