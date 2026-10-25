@@ -2572,6 +2572,33 @@ subset shows the target as the only transition, and the emission manifest
 changed for **exactly that one program** — no other emitted program has an
 out-of-range literal or `&`-bounded constant-array read.
 
+### M2 iteration 8: `test_poly_recv_hash_dup` reclassified structural (2026-10-25)
+
+The re-baseline filed this row `poly-container / fixable` on the theory that
+`sp_matchdata_get` was a dispatch typo: `cr_expr_may_matchdata` claimed any call
+named `match`, including the program's own `Router.match`, for Regexp#match.
+That part is real — narrowing it to a call on a program class/module (or one the
+program defines) is correct — but it is not sufficient. With the misroute gone
+the program fails to build because `first_value(h)` takes a `TY_POLY`
+parameter, the backend has no poly boundary boxing (`CR_POLY_BOXED` is 0), and
+Crystal therefore infers the parameter from the argument's heterogeneous
+literal type `Hash(String,String) | Symbol`.
+
+A prototype that routed every poly Symbol/String-key read through
+`sp_poly_hash_index` (plus `SpValue`/`SpBox` overloads) made the target build
+and print `7`, but regressed **four baselined PASSes** on the 18-program
+poly-read subset (`test_issue_2903`, `test_poly_recv_aref_box_arm`,
+`test_poly_recv_aref_str_key`, `test_struct_member_in_block`): the helper
+answers boxed `SpValue`, which widens concrete accumulator and arithmetic
+flows (in `issue_2903` a `Symbol` reduce accumulator became `Symbol | SpValue`
+and the next `T[s]` missed its key). The prototype was reverted rather than
+landed.
+
+The row is now `poly-container / structural`; `BLOCKERS.md` carries the
+cheapest unblock (box one poly parameter and its call site, then measure the
+same 18-program subset). Experiment:
+`experiments/2026-10-25-poly-hash-dup-reclassify.md`.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

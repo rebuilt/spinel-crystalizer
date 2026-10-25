@@ -56,7 +56,9 @@ completed by M2 work; do not force it out of order.
       `test_zip_range_stops_at_receiver` and `test_zip_range_word_ends` (lazy
       infinite bounds + `zip?`). Iteration 7 closed
       `test_masgn_const_array_unless_index` (out-of-range constant-array reads).
-      All baseline rows are removed on the next full-corpus re-baseline.
+      `test_poly_recv_hash_dup` was reclassified structural at iteration 8
+      (poly boundary boxing; see BLOCKERS.md). All baseline rows are removed on
+      the next full-corpus re-baseline.
 
 - [ ] **M3 — zero BUILDFAIL rows (396 today).**
       Each one is translated correctly, or refused by name at the Ruby line.

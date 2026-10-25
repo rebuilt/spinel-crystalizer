@@ -1,10 +1,12 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 7 landed)
-Base commit: `545110c91` (iteration 6: full-corpus re-baseline 857 PASS)
-Current milestone: **M2 — zero `fixable` DIFF rows** (26 fixable)
-Status: **iteration 7 landed, gate green.** Six frontier items fixed, no
-baselined PASS regressed; PASS expected 858 at the next full run.
+Last updated: 2026-10-25 (iteration 8: one row reclassified)
+Base commit: `7a5266794` (iteration 7: out-of-range constant-array reads)
+Current milestone: **M2 — zero `fixable` DIFF rows** (26 fixable, 52 structural)
+Status: **iteration 8 landed, gate green.** `test_poly_recv_hash_dup` was
+measured to need poly boundary boxing, not a dispatch fix; it is reclassified
+structural with a written reason and an unblock experiment in `BLOCKERS.md`.
+No source changed and no baseline PASS moved.
 
 ## Before iteration 1
 
@@ -69,24 +71,22 @@ and each has its own seam. **Iterations 1–7** closed `test_inject_symbol_op`
 class ordering), `test_zip_block_unrelated_method` (zip block nil padding and
 pair Array), `test_zip_range_stops_at_receiver` + `test_zip_range_word_ends`
 (lazy infinite bounds + stdlib `zip?`), and `test_masgn_const_array_unless_index`
-(out-of-range constant-array reads). Iteration 6 was the full re-baseline.
-Experiment notes for each are in `.agent-loop/experiments/`. Remaining fixables,
-cheapest first:
+(out-of-range constant-array reads). Iteration 6 was the full re-baseline;
+iteration 8 reclassified `test_poly_recv_hash_dup` as structural (poly boundary
+boxing, measured regressions — see `BLOCKERS.md`). Experiment notes for each are
+in `.agent-loop/experiments/`. Remaining fixables, cheapest first:
 
-1. `test_poly_recv_hash_dup` (`poly-container`, fixable) — a poly Hash index
-   is routed through `sp_matchdata_get`; `cr_expr_may_matchdata` returns true
-   for a Hash-returning method call. Cheap emitter triage. **Next item.**
-2. `test_hash_all_pattern` — `Hash#all?(pattern)` compares against a Tuple;
-   runtime helper.
-3. `test_at_exit_returns_proc` — Proc is not a first-class `SpValue`; returning
+1. `test_hash_all_pattern` — `Hash#all?(pattern)` compares against a Tuple;
+   runtime helper. **Next item.**
+2. `test_at_exit_returns_proc` — Proc is not a first-class `SpValue`; returning
    the registered Proc is a value-model change.
-4. `test_builtins_integer_digits_reopen` — poly-Integer reopen dispatch.
-5. `test_issue_2926` / `test_issue_3067` — poly `.round(ndigits)` / Float
+3. `test_builtins_integer_digits_reopen` — poly-Integer reopen dispatch.
+4. `test_issue_2926` / `test_issue_3067` — poly `.round(ndigits)` / Float
    `Range#bsearch` protocol.
-6. `test_send_setter_returns_method_value` — analyzer folds `send(:x=, v)` and
+5. `test_send_setter_returns_method_value` — analyzer folds `send(:x=, v)` and
    `x = v` into one node, so the emitter cannot give assignment-syntax its RHS
    value without breaking the `send` forms (documented P22u decision).
-7. `test_loop_bounded_index_read` — growing `Array(Int64)` write raises; Ruby
+6. `test_loop_bounded_index_read` — growing `Array(Int64)` write raises; Ruby
    nil-fills, a representation change.
 
 Then the other families: **error-message-text (4 rows)** (likely one shared
@@ -124,11 +124,10 @@ driver corpus run (after iteration 10) is the next re-baseline opportunity.
 
 ## Next item
 
-Iteration 8: `test_poly_recv_hash_dup`. Experiment: emit/build/diff the target;
-find why `cr_expr_may_matchdata` claims the `Router.match(true)` result (a Hash)
-and how the index arm should tell a poly Hash from a MatchData. Fix the arm
-narrowly; a broad poly-index rewrite is a separate item. Re-run the
-`poly_*`/`hash_*` baseline PASSes.
+Iteration 9: `test_hash_all_pattern`. Experiment: emit/build/diff the target;
+decide between a runtime helper (compare the yielded `{k, v}` Tuple with the
+pattern Array element-wise) and lowering `all?(pattern)` / `any?` / `none?` /
+`one?` to a block. Check every `hash_*` / `*_pattern*` baseline PASS first.
 
 ## Recent iterations
 
@@ -144,3 +143,4 @@ narrowly; a broad poly-index rewrite is a separate item. Re-run the
 | 10 | 2026-10-25 | iteration 5: lazy infinite bounds + `zip?` padding | 2 PASS gained, 0 regressions; gate green | 857* | `zip_range_stops_at_receiver` DIFF→PASS and `zip_range_word_ends` DIFF→PASS (bonus, structural row); manifest changed exactly 3 programs, all re-run. *Subset count, not a re-baseline. |
 | 11 | 2026-10-25 | iteration 6: full-corpus re-baseline | adopted run `20261025-031447`; 0 PASS regressions; gate green | **857** | 7 verified gains + 2 BUILDFAIL→DIFF (`inject_symbol_root` expected; `poly_recv_hash_dup` stale-baseline build + pre-existing matchdata misdispatch, now filed fixable). Inventory 94 (27 fixable/51 structural/16 environmental). |
 | 12 | 2026-10-25 | iteration 7: out-of-range constant-array reads | 1 PASS gained, 0 regressions; gate green | 858* | `masgn_const_array_unless_index` DIFF→PASS (literal and `i & k`-bounded indices take Crystal `[]?`); 38-file masgn/const-array subset shows only that transition; manifest changed only that program. *Subset count, not a re-baseline. |
+| 13 | 2026-10-25 | iteration 8: `poly_recv_hash_dup` triage | reclassified structural; no source change; gate green | 857 | MatchData false positive on a user `match` confirmed, but the program then needs poly boundary boxing (`CR_POLY_BOXED` 0). A boxed poly-index prototype fixed it and regressed 4 PASSes (issue_2903, poly_recv_aref_box_arm, poly_recv_aref_str_key, struct_member_in_block), so it was reverted. |

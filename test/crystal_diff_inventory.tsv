@@ -66,7 +66,7 @@ test_poly_array_readers	poly-container	structural
 test_poly_enumerator_size	enumerator-values	structural
 test_poly_filter_bang_stmt_block	poly-container	structural
 test_poly_is_a	class-display-name	structural
-test_poly_recv_hash_dup	poly-container	fixable
+test_poly_recv_hash_dup	poly-container	structural
 test_puts_nested_inspect_container	puts-inspect-containers	structural
 test_raise_reraise_in_def	exception-control-flow	structural
 test_random_float_seed	random	environmental
