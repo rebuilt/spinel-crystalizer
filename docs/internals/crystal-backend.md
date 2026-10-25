@@ -2872,6 +2872,23 @@ Measured **+1 PASS, 0 regressions** (`test_file_reopen_closed` DIFF→PASS). The
 manifest changed for exactly two programs; `test_issue_3131` (baselined
 BUILDFAIL) was re-run and stays BUILDFAIL.
 
+### M2 iteration 24: `int_elem_operand_order` reclassified structural (2026-10-25)
+
+The row is named for operand evaluation order, but its **setup** is the blocker:
+`a = [1]; a[3] = 2` must grow a typed array with nil gaps, and the later
+`a[i] OP x` lines then read nil elements and must raise `NoMethodError` after
+the right operand runs. Crystal's `Array(Int64)` cannot hold nil, so the emitted
+`a[3_i64] = 2_i64` raises `IndexError` before the first block. The analyzer
+already marks nil-element slots (`nullable_int_elem` / `obj_elem_may_nil`), but
+the Crystal emitter reads neither. This is the same representation gap as
+`array_gap_is_nil`, `multi_assign_array_underfill`, `zip_block_nil_elem` and
+`test_loop_bounded_index_read` — not an operand-order bug.
+
+The row is reclassified `nil-extension / structural`, with the unblock
+experiment in `BLOCKERS.md` (emit `Array(T?)` for the marked slots, nil-aware
+grow stores, a boxed operator path for nil reads; measure against the
+gap/underfill/zip subset). No source changed.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

@@ -39,7 +39,7 @@ test_hoisted_arg_keeps_nil	analysis-hoisting	structural
 test_hoisted_store_clears_nil_bit	analysis-hoisting	structural
 test_inject_symbol_root	core-semantics	fixable
 test_inspect	inspect:generic	fixable
-test_int_elem_operand_order	operand-order	fixable
+test_int_elem_operand_order	nil-extension	structural
 test_int_min_range_begin	crash:overflow	structural
 test_interp_single_buffer	float-format	environmental
 test_issue_2873	inspect:tuple-as-pair	structural

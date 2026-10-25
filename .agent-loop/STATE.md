@@ -1,10 +1,12 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 23 landed)
-Base commit: `680ca517d` (iteration 22: below-start step)
-Current milestone: **M2 — zero `fixable` DIFF rows** (14 committed; 12 real after iteration 23)
-Status: **iteration 23 landed, gate green.** Seventeen frontier items fixed; no
-baselined PASS regressed. PASS expected 869 at the next full run.
+Last updated: 2026-10-25 (iteration 24: one row reclassified)
+Base commit: `ec4999277` (iteration 23: File#reopen)
+Current milestone: **M2 — zero `fixable` DIFF rows** (13 fixable / 54 structural / 17 environmental)
+Status: **iteration 24 landed, gate green.** `test_int_elem_operand_order` was
+measured to be the nil-extension array representation (its `a[3] = 2` gap store
+dies before any operand-order line); reclassified structural. No source change,
+no PASS moved. PASS expected 869 at the next full run.
 
 ## Before iteration 1
 
@@ -84,8 +86,9 @@ numeric digit ranges); **iteration 18** closed `test_string_to_i_signed_minimum`
 `test_string_inspect_nonprint_unicode` structural (Unicode category table);
 **iteration 20** closed `test_format_interp_binary` (`format("%p", x)`);
 **iteration 22** closed `test_float_step_to_a` (below-start step); **iteration
-23** closed `test_file_reopen_closed` (reopen IOError). Iterations 6, 11, 16 and
-21 were full re-baselines; iteration 8 reclassified
+23** closed `test_file_reopen_closed` (reopen IOError); **iteration 24**
+reclassified `test_int_elem_operand_order` structural (nil-extension).
+Iterations 6, 11, 16 and 21 were full re-baselines; iteration 8 reclassified
 `test_poly_recv_hash_dup` as structural (poly boundary boxing, measured
 regressions — see `BLOCKERS.md`). Experiment notes for each are in
 `.agent-loop/experiments/`. Remaining fixables, cheapest first:
@@ -136,11 +139,10 @@ run is the next re-baseline; it will need the `test_float_step_to_a` (22) and
 
 ## Next item
 
-Iteration 24: `test_int_elem_operand_order` (operand-order singleton).
-Experiment: emit/build/diff the target; an operand-order divergence in element
-arithmetic usually means the emitter canonicalized a non-commutative operation.
-Check the `operand*`/`int_elem*` baseline PASSes and the manifest blast radius
-before landing.
+Iteration 25: the driver's post-iteration-25 corpus run is due first (re-baseline
+it). Then `test_exception_backtrace_empty` (exception-render): experiment on how
+`e.backtrace` renders with Crystal's stack traces vs Ruby's empty/`nil` answer,
+and decide helper vs refusal.
 
 ## Recent iterations
 
@@ -172,3 +174,4 @@ before landing.
 | 26 | 2026-10-25 | iteration 21: fourth full-corpus re-baseline | adopted run `20261025-113742`; 0 PASS regressions; gate green | **867** | 3 transitions since the third re-baseline (string_upto, string_to_i, format_interp); inventory 84 (14 fixable/53 structural/17 environmental). |
 | 27 | 2026-10-25 | iteration 22: below-start `Integer#step` | 1 PASS gained, 0 regressions; gate green | 868* | `float_step_to_a` DIFF→PASS; manifest changed for 3 programs, the 2 baselined PASSes re-ran PASS. *Subset count, not a re-baseline. |
 | 28 | 2026-10-25 | iteration 23: `File#reopen` closed handles | 1 PASS gained, 0 regressions; gate green | 869* | `file_reopen_closed` DIFF→PASS via sp_file_reopen + IOError subclass; manifest changed for 2 programs, the other (`issue_3131`, BUILDFAIL) unchanged. *Subset count, not a re-baseline. |
+| 29 | 2026-10-25 | iteration 24: `int_elem_operand_order` triage | reclassified structural (nil-extension); no source change; gate green | 869 (expected) | The setup `a[3] = 2` needs a nil-gap array store; Crystal Array(Int64) cannot hold nil. Same representation gap as array_gap_is_nil/underfill/zip_block_nil_elem/loop_bounded (BLOCKERS.md). |
