@@ -2889,6 +2889,20 @@ experiment in `BLOCKERS.md` (emit `Array(T?)` for the marked slots, nil-aware
 grow stores, a boxed operator path for nil reads; measure against the
 gap/underfill/zip subset). No source changed.
 
+### M2 iteration 25: `exception_backtrace_empty` reclassified environmental (2026-10-25)
+
+The test's `.expected` is the C backend's documented rendering (`backtrace` is
+`[]`, `empty?` is true), but the Crystal corpus oracle is **live CRuby**, which
+answers a real frame list with source paths and line numbers
+(`["test/exception_backtrace_empty.rb:6:in '<main>'"]`, `false`). The Crystal
+backend prints its own compiled-program frames (`.cr` path, `main`, libc) —
+honest, but not Ruby's. Matching would need per-exception frame tracking with
+Ruby's source-path/line/method formatting; a synthesized one-frame string for
+this program would be dishonest. The row is reclassified
+`exception-render / environmental` (the same oracle-drift class as
+`test_string_multiply_overflow`), with the frame-tracking alternative recorded
+in `BLOCKERS.md`. No source changed.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

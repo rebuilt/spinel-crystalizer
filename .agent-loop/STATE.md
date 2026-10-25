@@ -1,12 +1,12 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 24: one row reclassified)
-Base commit: `ec4999277` (iteration 23: File#reopen)
-Current milestone: **M2 — zero `fixable` DIFF rows** (13 fixable / 54 structural / 17 environmental)
-Status: **iteration 24 landed, gate green.** `test_int_elem_operand_order` was
-measured to be the nil-extension array representation (its `a[3] = 2` gap store
-dies before any operand-order line); reclassified structural. No source change,
-no PASS moved. PASS expected 869 at the next full run.
+Last updated: 2026-10-25 (iteration 25: one row reclassified)
+Base commit: `38c18a8ca` (iteration 24: int_elem_operand_order reclassified)
+Current milestone: **M2 — zero `fixable` DIFF rows** (12 fixable / 54 structural / 18 environmental)
+Status: **iteration 25 landed, gate green.** `test_exception_backtrace_empty`
+was measured to be oracle drift (live CRuby frames vs the C backend's documented
+`[]`); reclassified environmental. No source change, no PASS moved. The
+driver's post-iteration-25 run is due. PASS expected 869.
 
 ## Before iteration 1
 
@@ -87,7 +87,8 @@ numeric digit ranges); **iteration 18** closed `test_string_to_i_signed_minimum`
 **iteration 20** closed `test_format_interp_binary` (`format("%p", x)`);
 **iteration 22** closed `test_float_step_to_a` (below-start step); **iteration
 23** closed `test_file_reopen_closed` (reopen IOError); **iteration 24**
-reclassified `test_int_elem_operand_order` structural (nil-extension).
+reclassified `test_int_elem_operand_order` structural (nil-extension); **iteration
+25** reclassified `test_exception_backtrace_empty` environmental (oracle frames).
 Iterations 6, 11, 16 and 21 were full re-baselines; iteration 8 reclassified
 `test_poly_recv_hash_dup` as structural (poly boundary boxing, measured
 regressions — see `BLOCKERS.md`). Experiment notes for each are in
@@ -116,8 +117,8 @@ A row that is genuinely structural is reclassified only with a written reason in
 ## Corpus re-baseline debt
 
 The baseline is run `20261025-113742` (PASS 867). The driver's post-iteration-25
-run is the next re-baseline; it will need the `test_float_step_to_a` (22) and
-`test_file_reopen_closed` (23) rows removed and expects PASS 869.
+run is due; adopt it, delete the `test_float_step_to_a` (22) and
+`test_file_reopen_closed` (23) rows, and expect PASS 869.
 
 ## Open questions
 
@@ -139,10 +140,10 @@ run is the next re-baseline; it will need the `test_float_step_to_a` (22) and
 
 ## Next item
 
-Iteration 25: the driver's post-iteration-25 corpus run is due first (re-baseline
-it). Then `test_exception_backtrace_empty` (exception-render): experiment on how
-`e.backtrace` renders with Crystal's stack traces vs Ruby's empty/`nil` answer,
-and decide helper vs refusal.
+Iteration 26: **re-baseline from the driver's post-iteration-25 run first**
+(adopt `results.txt`; delete the `test_float_step_to_a` and
+`test_file_reopen_closed` rows; expect PASS 869). Then continue with
+`test_inspect` (inspect:generic) or `test_matchdata_index_bounds` (regexp).
 
 ## Recent iterations
 
@@ -175,3 +176,4 @@ and decide helper vs refusal.
 | 27 | 2026-10-25 | iteration 22: below-start `Integer#step` | 1 PASS gained, 0 regressions; gate green | 868* | `float_step_to_a` DIFF→PASS; manifest changed for 3 programs, the 2 baselined PASSes re-ran PASS. *Subset count, not a re-baseline. |
 | 28 | 2026-10-25 | iteration 23: `File#reopen` closed handles | 1 PASS gained, 0 regressions; gate green | 869* | `file_reopen_closed` DIFF→PASS via sp_file_reopen + IOError subclass; manifest changed for 2 programs, the other (`issue_3131`, BUILDFAIL) unchanged. *Subset count, not a re-baseline. |
 | 29 | 2026-10-25 | iteration 24: `int_elem_operand_order` triage | reclassified structural (nil-extension); no source change; gate green | 869 (expected) | The setup `a[3] = 2` needs a nil-gap array store; Crystal Array(Int64) cannot hold nil. Same representation gap as array_gap_is_nil/underfill/zip_block_nil_elem/loop_bounded (BLOCKERS.md). |
+| 30 | 2026-10-25 | iteration 25: `exception_backtrace_empty` triage | reclassified environmental (oracle frames); no source change; gate green | 869 (expected) | Live CRuby returns real frame strings (`test/...:6:in <main>`); the C backend documents `[]`; Crystal prints its own `.cr` frames. Matching needs frame tracking (BLOCKERS.md). |

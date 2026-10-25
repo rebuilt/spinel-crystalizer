@@ -70,8 +70,9 @@ completed by M2 work; do not force it out of order.
       table); iteration 20 closed `test_format_interp_binary`. The fourth
       re-baseline (iteration 21) left 14 fixable rows; iteration 22 closed
       `test_float_step_to_a`, iteration 23 `test_file_reopen_closed`; iteration
-      24 reclassified `test_int_elem_operand_order` structural (nil-extension).
-      13 fixable rows remain. Iteration 10 closed `test_string_clamp_ranges` and
+      24 reclassified `test_int_elem_operand_order` structural (nil-extension),
+      iteration 25 reclassified `test_exception_backtrace_empty` environmental.
+      12 fixable rows remain. Iteration 10 closed `test_string_clamp_ranges` and
       reclassified `test_string_multiply_overflow` environmental (CRuby 4.0.6
       oracle drift). `test_poly_recv_hash_dup` was reclassified structural at iteration 8
       (poly boundary boxing; see BLOCKERS.md). All baseline rows are removed on

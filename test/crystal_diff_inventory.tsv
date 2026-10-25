@@ -26,7 +26,7 @@ test_enumerator_block_returns_self	blockless-enumerator-value	structural
 test_enumerator_each_entry_receiver	enumerator-values	structural
 test_enumerator_with_index_gc	inspect:iterator-name	structural
 test_error_protocol_edges	class-display-name	structural
-test_exception_backtrace_empty	exception-render	fixable
+test_exception_backtrace_empty	exception-render	environmental
 test_exception_nonstring_message	exception-render	structural
 test_file_reopen_closed	fs-engine	fixable
 test_float_pow_negative_fractional	float-math	environmental
