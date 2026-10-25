@@ -38,6 +38,29 @@ expect_refuse "the constant 'Enumerator'"    'p Enumerator'
 expect_refuse "the constant 'Queue'"         'q = Queue.new; p q'
 expect_refuse "the constant 'RUBY_ENGINE'"   'p RUBY_ENGINE'
 expect_refuse "the constant 'Float::NAN'"    'p Float::NAN'
+expect_refuse "the constant 'Encoding'"      'p Encoding'
+expect_refuse "the constant 'Module'"        'p Module'
+
+# Shapes the target deliberately does not model. These used to reach Crystal
+# and fail there with a message about the wrong thing; each must be a named
+# refusal at its Ruby line.
+expect_refuse "an instance variable in a class method" \
+  'class C; def self.x = @x; end'
+expect_refuse "a top-level instance variable" '@x = 1'
+expect_refuse "a return at the top level" 'return 1'
+expect_refuse "ENV.delete with a block" 'ENV.delete("SPINEL_NOPE") { 1 }'
+expect_refuse "Thread.new" 'Thread.new { 1 }'
+expect_refuse "Fiber.new" 'Fiber.new { 1 }'
+expect_refuse "Fiber storage access" 'Fiber[:k] = 1'
+expect_refuse "a user-defined \`is_a?\`" \
+  'class C; def is_a?(k) = true; end'
+
+# The cheap-tail shapes whose Crystal surface has no exact equivalent.
+expect_refuse "Array#assoc" 'p [[1, 2]].assoc(1)'
+expect_refuse "Range#overlap?" 'p((1..2).overlap?(2..3))'
+expect_refuse "Array#concat with several arguments" 'p [1].concat([2], [3])'
+expect_refuse "Array#fetch with a Bool index" 'p [1].fetch(true)'
+expect_refuse "Range#last(n) on an endless" 'p((1..).last(2))'
 
 # ---- exception classes with no Crystal counterpart ---------------------------
 # A Ruby exception class Crystal does not define is refused by name in a

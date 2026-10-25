@@ -13,15 +13,17 @@ name: Crystal backend
 #   reject      No Crystal needed: `bin/spinel` alone. This is the honesty gate
 #               (every unsupported construct must be REFUSED, naming it, never
 #               emitted as a placeholder). It is the one that catches a missing
-#               arm, so it runs on every push and pull request.
+#               arm, so it runs on every push and pull request. The same job also
+#               checks the emission manifest and the DIFF inventory, both of
+#               which are emitter-only and need no Crystal build.
 #
 #   difference  Builds each ledger program with `crystal build --release` and
 #               byte-compares against CRuby. This is the one that catches a
 #               WRONG translation, which is the failure mode the refusal gate
 #               cannot see -- and the one the ArgumentsNode bug hid behind.
 #
-#   corpus      The 7,347-program corpus against the committed baseline. It is
-#               the only measure of net progress, but it needs ~800 `crystal
+#   corpus      The 7,939-program corpus against the committed baseline. It is
+#               the only measure of net progress, but it needs ~1,300 `crystal
 #               build` invocations, so it runs on a weekly schedule and on a
 #               manual dispatch, not on every push.
 #
@@ -42,6 +44,8 @@ on:
       - 'src/crystal_runtime.h'
       - 'scripts/crystal_*.sh'
       - 'test/crystal_corpus_baseline.txt'
+      - 'test/crystal_emission_manifest.txt'
+      - 'test/crystal_diff_inventory.tsv'
       - 'docs/internals/crystal-backend.md'
       - '.github/workflows/crystal.yml'
   pull_request:
@@ -50,6 +54,8 @@ on:
       - 'src/crystal_runtime.h'
       - 'scripts/crystal_*.sh'
       - 'test/crystal_corpus_baseline.txt'
+      - 'test/crystal_emission_manifest.txt'
+      - 'test/crystal_diff_inventory.tsv'
       - 'docs/internals/crystal-backend.md'
       - '.github/workflows/crystal.yml'
   # A weekly full-corpus run. The per-push jobs catch refusals and wrong
@@ -94,16 +100,23 @@ jobs:
       - name: Run the Crystal refusal gate
         run: bash scripts/crystal_reject_test.sh
 
+      - name: Check the emission manifest
+        run: bash scripts/crystal_emission_manifest.sh check
+
+      - name: Check the DIFF inventory
+        run: bash scripts/crystal_diff_inventory.sh
+
   # The difference ledger: every AGREE must build and byte-match CRuby, every
   # REFUSE must be refused, every DIVERGE must still diverge. This needs
   # Crystal, and it needs it at the pinned version.
   difference:
     runs-on: ubuntu-latest
-    # Ten-odd `crystal build --release` jobs, each of which costs about 10s:
+    # ~100 `crystal build --release` jobs, each of which costs about 10s:
     # the emitted programs are small, but the backend's own boxed runtime and
-    # the compiler's own pipeline dominate. Measured ~3 minutes for the whole
-    # ledger on a 2-core runner, so 30 leaves room for a cold cache.
-    timeout-minutes: 30
+    # the compiler's own pipeline dominate. Measured ~3 minutes for the original
+    # ledger on a 2-core runner, but the pure-spelling batch added pins and a
+    # cold cache is slower; 60 leaves room for the whole set.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
 
@@ -136,7 +149,7 @@ jobs:
   corpus:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    # 7,347 programs, ~800 of them built with `crystal build --release`. The
+    # 7,939 programs, ~1,300 of them built with `crystal build --release`. The
     # script runs 16 builds at once, but a hosted runner has far fewer cores
     # than the 32 this was measured on, so allow for a much slower machine.
     timeout-minutes: 120
@@ -173,6 +186,12 @@ jobs:
 
       - name: Gate the corpus against the committed baseline
         run: bash scripts/crystal_corpus_gate.sh /tmp/crystal-corpus/results.txt
+
+      - name: Check the emission manifest
+        run: bash scripts/crystal_emission_manifest.sh check
+
+      - name: Check the DIFF inventory
+        run: bash scripts/crystal_diff_inventory.sh /tmp/crystal-corpus/results.txt
 
       - name: Keep the raw corpus run for review
         if: always()

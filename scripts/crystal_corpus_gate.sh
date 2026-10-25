@@ -8,7 +8,9 @@
 #
 # The hard rule is the one every phase in docs/internals/crystal-backend.md is
 # held to: a change may add PASSes, may turn DIFF/BUILDFAIL into a named refusal,
-# but must never make a previously-PASSing program stop passing.
+# but must never make a previously-PASSing program stop passing. PASS now means
+# byte-identical stdout AND a matching exit status, so a turn into HANG,
+# CRASH, or EXITDIFF is a regression just like a turn into DIFF.
 #
 # Usage: crystal_corpus_gate.sh <results.txt> [baseline.txt]
 #   results.txt   a run's results.txt (STATUS<tab>key per line)
@@ -24,10 +26,22 @@ BASE="${2:-test/crystal_corpus_baseline.txt}"
 # status and name ran together (a past formatting slip, e.g. `BUILDFAILtest_x`)
 # would land under an empty key and be silently skipped -- including a PASS row,
 # which would hide a regression. Validate the shape before comparing.
-bad=$(awk 'NF && $1 !~ /^(PASS|DIFF|REFUSED|BUILDFAIL)$/ { n++ } END { print n+0 }' "$BASE")
+#
+# The runner's status vocabulary is more than the four historical buckets: it
+# distinguishes a build timeout, a hang, a signal death, and an exit-status
+# mismatch from a clean output difference. A baseline written by an older runner
+# still validates; a row with a status outside this set is a real error.
+STATUS_RE='^(PASS|DIFF|EXITDIFF|STDERRDIFF|HANG|CRASH|BUILDFAIL|BUILDTIMEOUT|REFUSED|ERROR)$'
+bad=$(awk -v re="$STATUS_RE" 'NF && $1 !~ re { n++ } END { print n+0 }' "$BASE")
 if [ "$bad" != "0" ]; then
   echo "crystal-corpus-gate: $bad malformed row(s) in $BASE:" >&2
-  awk 'NF && $1 !~ /^(PASS|DIFF|REFUSED|BUILDFAIL)$/ { print "  "NR": "$0 }' "$BASE" | head >&2
+  awk -v re="$STATUS_RE" 'NF && $1 !~ re { print "  "NR": "$0 }' "$BASE" | head >&2
+  exit 2
+fi
+bad=$(awk -v re="$STATUS_RE" 'NF && $1 !~ re { n++ } END { print n+0 }' "$RESULTS")
+if [ "$bad" != "0" ]; then
+  echo "crystal-corpus-gate: $bad malformed row(s) in $RESULTS:" >&2
+  awk -v re="$STATUS_RE" 'NF && $1 !~ re { print "  "NR": "$0 }' "$RESULTS" | head >&2
   exit 2
 fi
 

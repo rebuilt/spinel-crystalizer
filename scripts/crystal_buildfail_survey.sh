@@ -39,7 +39,22 @@ LOGS="$DIR/logs"
 # The BUILDFAIL keys, one per line.
 keys=$(awk '$1=="BUILDFAIL"{print $2}' "$RES" | sort)
 n=$(printf '%s\n' "$keys" | grep -c .)
-[ "$n" -gt 0 ] || { echo "crystal-buildfail-survey: no BUILDFAIL rows in $RES"; exit 0; }
+
+# Build timeouts have no compiler error to cluster, but they are part of the
+# same frontier: report them separately rather than folding them into BUILDFAIL.
+timeouts=$(awk '$1=="BUILDTIMEOUT"{print $2}' "$RES" | sort)
+nt=$(printf '%s\n' "$timeouts" | grep -c .)
+
+if [ "$n" -eq 0 ]; then
+  if [ "$nt" -gt 0 ]; then
+    echo "crystal-buildfail-survey: no BUILDFAIL rows in $RES"
+    echo "build timeouts: $nt (no compiler error to cluster)"
+    printf '%s\n' "$timeouts" | sed 's/^/  /'
+  else
+    echo "crystal-buildfail-survey: no BUILDFAIL or BUILDTIMEOUT rows in $RES"
+  fi
+  exit 0
+fi
 
 # One awk pass over the build logs. `first.txt` collects "<norm>\t<key>\t<line>"
 # for every BUILDFAIL program; the histogram and the example picker both read it.
@@ -66,6 +81,10 @@ printf '%s\n' "$keys" | while read -r k; do
 done
 
 echo "programs: $n   results: $RES"
+if [ "$nt" -gt 0 ]; then
+  echo "build timeouts: $nt (no compiler error to cluster)"
+  printf '%s\n' "$timeouts" | sed 's/^/  /'
+fi
 echo
 echo "=== BUILDFAIL first-error clusters (>= $MIN) ==="
 awk -F'\t' -v min="$MIN" '

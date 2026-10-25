@@ -1091,8 +1091,7 @@ p [10, 20, 30].each_cons(2).with_index.map { |pair, i| pair[1] }'
 # closes: a Hash window's elements are pair ARRAYS in Ruby and pair TUPLES in
 # Crystal, and a short last slice leaves Ruby's spare block params nil where
 # Crystal's multi-assign over the short Array raises.
-expect_diverge "window_hash_pair_elements" \
-  "Crystal's window over a Hash yields Tuples, Ruby's yields Arrays" \
+expect_agree "window_hash_pair_elements" \
   'p({ :a => 1, :b => 2 }.each_slice(2).to_a)'
 
 expect_diverge "window_short_last_slice" \
@@ -1118,6 +1117,99 @@ puts'
 # refusal rather than shipping a build error or, worse, a silent wrong value.
 expect_refuse 'a compiler-synthesized helper call (`__enumw_str_chars_with_index`)' \
   'p "ab".each_char.with_index { |c, i| break c }'
+
+# Pure spelling gaps closed in the BUILDFAIL sweep (2026-10-20). Each Crystal
+# name either does not exist or has a different arity/shape than Ruby's; the
+# emitter now maps the gated shape and these pins check the answer, not just
+# that the program compiles.
+expect_agree "hash_each_pair_block" 'h = { a: 1, b: 2 }
+h.each_pair { |k, v| p [k, v] }'
+
+expect_agree "hash_store_alias" 'h = {}
+p h.store(:k, 1)
+p h.store(:j, 2) { raise "block must not run" }
+p h'
+
+expect_agree "hash_update_no_block" 'h = { a: 1 }
+p h.update({ b: 2 })
+p h'
+
+expect_agree "warn_rendering" 'warn ["a", ["b", "c"]]
+warn nil
+warn({ a: 1 })
+warn 1.5'
+
+expect_agree "integer_truncate" 'p 3.truncate, (-3).truncate'
+
+expect_agree "string_new_copy" 'p String.new("a")'
+
+expect_agree "array_zip_no_args" 'p [1, 2].zip
+p [].zip'
+
+expect_agree "array_take" 'p [1, 2, 3].take(2)
+p [1, 2, 3].take(0)
+p [1, 2, 3].take(9)'
+
+expect_agree "string_at_out_of_bounds" 'p "abc"[10]
+p "abc"[-10]'
+
+expect_agree "string_start_end_many" 'p "abc".start_with?("x", "a")
+p "abc".end_with?("x", "c")
+p "abc".start_with?'
+
+expect_agree "io_print_no_args" 'STDOUT.print
+STDOUT.puts "after"'
+
+expect_agree "io_read_write_count" 'path = "/tmp/spinel_crystal_io_#{Process.pid}"
+File.write(path, "ABCDE")
+f = File.open(path)
+p f.read(2)
+p f.read(9)
+p f.read(0)
+p f.read
+f.close
+f = File.open(path, "w")
+p f.write("abc")
+f.close
+p File.read(path)
+File.delete(path)'
+
+expect_agree "range_last_count" 'p (1..5).last(2)
+p ("a".."e").last(2)
+p ((1..5).last(-1) rescue $!.class)'
+
+expect_agree "hash_merge_empty_arg" 'h = { a: 1 }
+p h.merge!({})
+p h'
+
+expect_agree "file_delete_many" 'a = "/tmp/spinel_crystal_del_a_#{Process.pid}"
+b = "/tmp/spinel_crystal_del_b_#{Process.pid}"
+File.write(a, "a")
+File.write(b, "b")
+p File.delete(a, b)
+p File.exist?(a), File.exist?(b)'
+
+expect_agree "int_upto_downto_float" 'p 1.upto(3.5).to_a
+p 4.downto(1.5).to_a
+p 1.upto(-0.5).to_a
+p 4.downto(4.5).to_a'
+
+expect_agree "mutable_string_local_alias" 's = +"a"
+t = s
+t << "b"
+p s, t'
+
+expect_agree "mutable_string_hash_value" 'h = { k: +"h" }
+h.each_value { |x| x << "!" }
+p h'
+
+expect_agree "mutable_string_array_value" 'a = [+"q"]
+a.each { |x| x << "z" }
+p a'
+
+expect_agree "mutable_string_render" 'p +"x"
+puts +"x"
+p "#{+"y"}"'
 
 if [ "$ok" = 1 ]; then
   echo "crystal-difference-test: PASS (agree=$n_agree refuse=$n_refuse diverge=$n_diverge)"

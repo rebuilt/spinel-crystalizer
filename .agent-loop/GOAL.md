@@ -1,0 +1,83 @@
+# Goal: a working Ruby-to-Crystal cross-compiler
+
+Spinel's Crystal backend reuses the parser and the whole-program analyzer and
+emits Crystal instead of C. The point is a cross-compiler that turns supported
+Ruby into Crystal whose observable behaviour matches CRuby.
+
+## The non-negotiable gate
+
+Every commit must satisfy all of these. The driver checks them independently;
+the agent must not trust its own transcript over the scripts.
+
+```sh
+bash scripts/crystal_agent_gate.sh        # build + refusal + manifest + inventory + ledger
+```
+
+and, after a full corpus run:
+
+```sh
+bash scripts/crystal_corpus_gate.sh <run>/results.txt   # zero baseline-PASS regressions
+bash scripts/crystal_diff_inventory.sh <run>/results.txt
+```
+
+A change may add PASSes, and may convert a DIFF or BUILDFAIL into an honest,
+named refusal. It may never turn a baselined PASS into anything else.
+
+## Milestones
+
+Current baseline at the start of the loop (2026-10-24, committed tree):
+
+```
+PASS 850   DIFF 98 (30 fixable, 52 structural, 16 environmental)
+BUILDFAIL 396   EXITDIFF 2   REFUSED 6593   (7,939 programs)
+```
+
+Working order: **M2 → M1 → M3 → M4**. M1 is a running measurement and may be
+completed by M2 work; do not force it out of order.
+
+- [ ] **M1 — 1,000 PASS, zero regressions.**
+      Requires a loop-owned full corpus run and a deliberate re-baseline of
+      `test/crystal_corpus_baseline.txt`. Record the new count here.
+
+- [ ] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv` (30 today).**
+      Top families at start: core-semantics (13), error-message-text (4),
+      string-range (3), string-faces (2), printf-unsupported (2), plus six
+      singletons. A row becomes PASS, or is reclassified with a written reason
+      in `BLOCKERS.md`; reclassification is not a way to dodge a fix.
+
+- [ ] **M3 — zero BUILDFAIL rows (396 today).**
+      Each one is translated correctly, or refused by name at the Ruby line.
+      Use `scripts/crystal_buildfail_survey.sh <corpus-run-dir>` to work the
+      clusters from largest to smallest; a cluster's size is an upper bound on
+      the PASS gain.
+
+- [ ] **M4 — frozen acceptance set at 100%.**
+      At M4 start, freeze the set into `.agent-loop/acceptance.txt`:
+      every `test/crystal_*.rb` file, plus every key marked `PASS` in the
+      then-current `test/crystal_corpus_baseline.txt`. Done when a full corpus
+      run reports PASS for every key in that file and every frozen test file
+      passes under `scripts/crystal_difference_test.sh` (or an equivalent
+      explicit run). This is the milestone where "all tests pass" is literally
+      true, by definition.
+
+- [ ] **DONE —** all boxes above checked at HEAD, the gate green, the tree clean.
+      Write `.agent-loop/DONE` so the driver exits 0.
+
+## Bookkeeping contract
+
+A green build is not a finished iteration. In the same commit:
+
+1. regenerate `test/crystal_emission_manifest.txt` after any intentional
+   emission change, and review that its diff names only the programs meant to
+   change;
+2. add/refresh the `test/crystal_diff_inventory.tsv` row for every new DIFF;
+3. re-baseline `test/crystal_corpus_baseline.txt` only after a full corpus run;
+4. append the phase entry to `docs/internals/crystal-backend.md`
+   (phase, change, PASS count, regressions);
+5. update `.agent-loop/STATE.md` and tick the milestone here.
+
+## Stopping
+
+The loop stops on: DONE plus a green gate, `.agent-loop/STOP`, the iteration
+cap, three corpus cycles with no progress, or two consecutive corpus
+regressions. Blocked items are parked in `BLOCKERS.md`, not silently dropped.

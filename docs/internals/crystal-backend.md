@@ -11,10 +11,10 @@ questions, not to replace the C backend:
    translation to Crystal's block model?
 
 **Verdict: yes to both, for a concrete subset.** The parser and analyzer are
-reused verbatim; only the emitter is new. A 7,474-program corpus now runs through
-the Crystal path: 612 compile and match CRuby byte-for-byte on stdout, and the
-rest are refused with a line-anchored reason naming the construct (see
-[Results](#results)).
+reused verbatim; only the emitter is new. A 7,939-program corpus now runs through
+the Crystal path: 850 pass the strict oracle (byte-identical stdout and a matching
+exit status), and the rest are refused at a named construct, fail to build, or
+diverge visibly (see [Results](#results)).
 
 ## What is reused vs. new
 
@@ -48,9 +48,38 @@ spinel --target crystal app.rb        # crystal build --release -> ./app, then r
  scripts/crystal_corpus_gate.sh        # fail if a baseline-PASS stopped passing
  scripts/crystal_obstacle_survey.sh    # per-reason first- and sole-obstacle histograms
  scripts/crystal_buildfail_survey.sh   # cluster the FIRST error of each BUILDFAIL (the frontier refusals cannot see)
+ scripts/crystal_emission_manifest.sh  # hash every emitted .cr; check or regenerate the manifest
+ scripts/crystal_diff_inventory.sh     # require one family/disposition row for every DIFF
 ```
 
-CI runs the first three on every push and pull request that touches the backend
+The corpus runner's statuses are deliberately narrower than "stdout looked the
+same": `PASS` means the two stdouts are byte-identical **and** the two exit
+statuses agree; `EXITDIFF` is the same stdout with a different exit status;
+`HANG` means either side exceeded the run timeout; `CRASH` means a signal exit;
+and `BUILDTIMEOUT` is distinct from `BUILDFAIL`. The runner writes the compared
+bytes, stderr, a reason, and (for a `DIFF`) a unified diff into `logs/` for every
+non-PASS program. `CRYSTAL_CORPUS_RUN_TIMEOUT` and
+`CRYSTAL_CORPUS_BUILD_TIMEOUT` override the 30 s and 300 s defaults;
+`CRYSTAL_CORPUS_STDERR=1` additionally requires byte-identical stderr and
+reports `STDERRDIFF` when it differs.
+
+Two complementary nets close the gap between "the statuses are unchanged" and
+"the backend is unchanged":
+
+- `test/crystal_emission_manifest.txt` stores a SHA-256 of the emitted Crystal
+  for every corpus program (`-` means the program was refused).
+  `scripts/crystal_emission_manifest.sh check` regenerates the hashes and fails
+  on any `CHANGED`, `NEW-EMIT`, `NOW-REFUSED`, `NEW`, or `MISSING` row;
+  `... generate` rewrites the manifest after a reviewed emission change.
+- `test/crystal_diff_inventory.tsv` gives every `DIFF` program exactly one
+  `key<TAB>family<TAB>disposition` row, where `disposition` is `fixable`,
+  `structural`, or `environmental`. `scripts/crystal_diff_inventory.sh [results]`
+  fails on an unclassified DIFF or a stale row, and prints the family and
+  disposition histogram. It defaults to the committed baseline, so it needs no
+  Crystal build.
+
+CI runs the refusal gate, the difference ledger, the emission manifest check, and
+the DIFF inventory check on every push and pull request that touches the backend
 (`.github/workflows/crystal.yml`), and the corpus on a weekly schedule.
 
 `--target` accepts `crystal`, `wasm32-wasi`, or `native` (both `--target=X` and
@@ -2120,6 +2149,265 @@ pointer-poking GC-stress internals. They currently BUILDFAIL on a Crystal
 error; converting them to line-anchored refusals is ledger work for the
 hygiene step rather than a translation.
 
+## The pure-spelling batch after the BUILDFAIL survey (2026-10-20)
+
+The survey was re-run on the latest 521-program BUILDFAIL baseline
+(`scripts/crystal_buildfail_survey.sh` over a fresh corpus run). The top of the
+tail was unchanged in shape: `String#<<` 16, `Hash#each_pair` 8, metaclass
+ivars 6, a nested `Array#<<` 6, `Pointer#copy_from` 5, `SpValue#[]` 4,
+`Int64#[]` 4, the `%`-format parse gap 4, `String#+` 4, `File#read` 4,
+top-level ivars 4, and `Hash.new` blocks 4. Most of those are structural (mutable
+String, class storage, container element widening, boxed dispatch), so the
+pass took only the clusters that were a **pure Crystal spelling or arity gap**:
+
+- `Hash#each_pair` with a plain `|k, v|` block -> `Hash#each` (Crystal yields the
+  same pair; a one-param or blockless call stays outside the gate);
+- `Hash#store` -> `[]=`, including the `SpValue` boxing a pinned
+  `Hash(SpValue, SpValue)` needs; `Hash#update` without a block -> `merge!`;
+- `Kernel#warn` -> the prelude's `sp_warn`, which reproduces Ruby's recursive
+  Array flattening and its nil/empty-array rendering;
+- `Integer#truncate` -> the receiver; `String.new(str)` -> `str.dup`;
+- no-argument `Array#zip` -> a one-element-array map; `Array#take(n)` ->
+  `first(n)`;
+- `IO#read(n)` / `read` / `write(String)` / zero-argument `print` -> the prelude
+  helpers (Ruby's nil-at-EOF, byte-count return, and print-nothing shapes), and
+  `IO::SEEK_*` -> `IO::Seek::*`;
+- `String#start_with?` / `#end_with?` with several candidates -> an any-match
+  helper (`start_with?()` is false);
+- the String index read's Int arm now uses `s[i, 1]?`, so an out-of-bounds read
+  answers nil as the helper's contract always said.
+
+Sixteen programs moved **BUILDFAIL -> PASS** (each now byte-identical to
+CRuby): `test_array_sum_user_block`, `test_array_zip_no_args`,
+`test_file_read_count`, `test_file_seek_tell_rewind`, `test_hash_each_next`,
+`test_int_ceil_floor_round`, `test_io_puts_compound_arg`, `test_issue_3254`,
+`test_split_nil_sideeffect`, `test_warn_kernel`, `test_warn_render`,
+`test_call_operand_lifetime`, `test_file_read_to_eof`,
+`test_file_read_negative_length`, `test_io_pipe`, and
+`test_poly_string_at_path_slot`. The last five came from the same helpers: the
+read/EOF/negative-length shapes, `IO#write`/`print`, and the
+`IO::FileDescriptor` -> `IO` class-name rendering (the String-index fix covered
+the polymorphic path-slot read). One program moved **REFUSED -> BUILDFAIL**
+(`test_hash_merge_bang`): `update` now emits, but its `merge!` block still has
+Ruby's three-parameter shape, so it is a visible build error rather than a
+refusal. Full PASS recheck: all 711 baseline PASS programs still pass; at the
+end of the pure-spelling batch (before the honesty pass below) the baseline was
+`PASS 727, DIFF 102, BUILDFAIL 506, HANG 4, EXITDIFF 2, REFUSED 6598`. The
+emission manifest recorded 1,341 emitted / 6,598 refused, and the difference
+ledger passed with twelve new AGREE pins (`agree=94 refuse=20 diverge=5`).
+
+A re-survey of the remaining 506 BUILDFAILs now starts with `String#<<` 19,
+`SpValue#<<` 7, metaclass ivars 6, nested `Array#<<` 6, `Pointer#copy_from` 5,
+`SpValue#[]` 4, `Int64#[]` 4, the `%`-format parse gap 4, `Hash` merge-type
+mismatches 4, and `String#+` 4.
+
+What stays: `String#<<` and the other in-place String mutators remain the
+largest single family (19 buildfails after the fix batch, 75 sole refusals) and
+need a mutable String representation or an alias-aware rewrite, not a name
+remap. Metaclass and top-level ivars need class-level storage; nested pushes and
+`SpValue#[]` need container/widening work. The `Pointer#copy_from` cluster is
+actually Crystal's `Array#concat` slice copy rejecting a widened element type,
+so it belongs to container widening rather than to the GC-stress/pointer
+hygiene pass.
+
+## The honesty-refusal pass (2026-10-20)
+
+The survey's remaining tail still had shapes that are *out of the subset by
+design*, not translation gaps: they compiled far enough to reach Crystal and
+then failed there with a message about the wrong thing. The pass converted them
+to line-anchored refusals at the Ruby source line:
+
+- instance variables in a class method (`def self.x; @x; end`) and at top level
+  (`@x = 1`) -> named refusals, since Crystal has no metaclass instance storage
+  and main is not an object;
+- a top-level `return` -> named refusal (Crystal's main is not a method);
+- `ENV.delete` with a block -> named refusal (Crystal's `ENV.delete` takes no
+  block);
+- `Thread.new` / `Fiber.new` and `Fiber[:key]` storage -> named refusals, the
+  documented Thread/Fiber boundary;
+- the constants `Encoding` and `Module`, including `is_a?(Module)` -> named
+  refusals (Crystal has neither the constant nor a Module type);
+- a user-defined `is_a?` / `kind_of?` / `instance_of?` -> named refusal
+  (Crystal's type-query predicates are pseudo-methods that cannot be redefined).
+
+The pass moved **27 BUILDFAILs, 3 HANGs, and 1 DIFF to REFUSED** (31 programs):
+the two Fiber hangs and the Thread/Fiber build failures, `test_issue_2978`'s
+`Thread.new` DIFF, the metaclass/top-level ivar cluster, the two Encoding
+programs, three Module programs, the `ENV.delete` block, the top-level return,
+and the one user-defined-`is_a?` build failure. `test_issue_2978` also left the
+DIFF inventory, which now has 101 rows at that point. The committed baseline is:
+
+```
+PASS 727   DIFF 101   BUILDFAIL 479   HANG 1   EXITDIFF 2   REFUSED 6629
+emission manifest: 1,310 emitted / 6,629 refused
+```
+
+The one remaining HANG at that point is `test_times_chain_boxed_receiver`; the two
+`EXITDIFF`s are the `at_exit` and stack-overflow cases from the harness pass.
+The re-survey of the remaining 479 BUILDFAILs starts with `String#<<` 19,
+`SpValue#<<` 7, nested `Array#<<` 6, `Pointer#copy_from` 5, `SpValue#[]` 4,
+`Int64#[]` 4, the `%`-format parse gap 4, `Hash` merge-type mismatches 4, and
+`String#+` 4.
+
+## The cheap-tail batch (2026-10-20)
+
+The next rung took the remaining name/arity gaps in the survey. Three programs
+became PASS and two became visible DIFFs; the rest were shapes whose semantics
+Crystal cannot reproduce, so they became named refusals:
+
+- `Hash#merge!` / `update` with an empty Hash argument -> `sp_merge_empty`, which
+  keeps the receiver's concrete K/V (this closed `test_hash_merge_bang`);
+- `Range#last(n)` on a literal range with both bounds -> `to_a.last(n)`; an
+  endless, beginless, Float, or value-held range is refused (the endless case
+  used to hang/raise from Crystal, not Ruby);
+- blockless `Int#upto(Float)` / `downto(Float)` -> an integer endpoint
+  (`floor`/`ceil`), because Crystal's iterator compares `current == to` and a
+  Float endpoint never matches (this closed the `times_chain` HANG);
+- `File.delete`/`unlink` with several paths -> `sp_file_delete_many`;
+- `Array#assoc`/`rassoc`, `Range#overlap?`, `Hash#sort`, multi-argument
+  `Array#concat`, and `Array#fetch` with a Bool index -> named refusals.
+
+Measured: **3 BUILDFAIL -> PASS, 2 BUILDFAIL -> DIFF, 10 BUILDFAIL -> REFUSED**
+(`test_hash_merge_bang`, `test_range_negative_count_arg`, and
+`test_string_range_accessors` are the PASSes; `test_dir_handle_objects` and
+`test_times_chain_boxed_receiver` are the DIFFs). Full PASS recheck: all 730
+baseline PASS programs still pass. The three extra refusals are
+the same multi-argument `concat` and `overlap?` shapes in
+`test_poly_array_concat_unshift_rindex`, `test_typed_array_concat_poly_arg`, and
+`test_range_overlap_empty_boxed`. The committed baseline is now:
+
+```
+PASS 730   DIFF 103   BUILDFAIL 465   HANG 0   EXITDIFF 2   REFUSED 6639
+```
+
+The DIFF inventory grew to 103 rows (30 fixable / 57 structural / 16
+environmental). The difference ledger passes with four new AGREE pins
+(`agree=98 refuse=20 diverge=5`). The two remaining programs from this batch
+that are still BUILDFAIL are `test_issue_2935` (a Hash read through a poly
+container) and `test_poly_binop_arm_fills_default` (poly element operator
+dispatch); both are container/poly-model work, not spelling gaps.
+
+## Mutable String: the first rung (2026-10-20)
+
+Crystal's `String` is immutable; Ruby's is a shared, mutable object. The first
+rung models the mutable case with an `SpStr` reference class:
+
+- `+s` on a String (`+"abc"`, the Ruby mutable-copy marker) emits
+  `SpStr.wrap(s)`. `String.new(str)` now emits a mutable `SpStr` copy as well;
+  `File.join` converts its arguments back to `String` at the boundary.
+- `SpStr` is backed by `IO::Memory` (amortized append) and carries `<<`, `concat`, `replace`, `upcase!`/`downcase!`/
+  `capitalize!`/`strip!`/`chomp!`/`reverse!`/`succ!`, `prepend`,
+  `sub!`/`gsub!` (including the block form), `insert`, `clear`, `[]`/`[]=` (Int, start+length, Range,
+  String and Regexp), `+`, comparison, `to_s`, and Ruby-shaped `inspect`.
+  The bang mutators answer nil when nothing matched/changed, matching Ruby.
+- The emitter pins locals initialized from `+s`/`String.new`, aliases of such a
+  local, block parameters bound to an SpStr container element, and array/hash
+  literals whose elements/values are all SpStr. Mutating methods on those reads
+  bypass the String-immutability refusal. `Hash` keys are snapshotted with
+  `.to_s`, as Ruby dups and freezes String keys.
+- A pre-emission scan widens a user method's String parameter to
+  `String | SpStr` when a call passes an SpStr (with a program-flat fallback for
+  class-value/union receivers), marks methods whose tail is an SpStr, and pins
+  an empty array's first SpStr push as `Array(SpStr)`.
+- Container widening: `a, b = [], []` types each target from its own later
+  pushes; a push through a container-element read (`a[0] << x`, `h[k] << x`)
+  routes through `sp_shovel_any`, which boxes only for `Array(SpValue)` and
+  keeps a concrete `Array(T)` unchanged; and a local rebound to `[]` after a
+  concrete assignment re-registers the boxed-container pin, so its later pushes
+  box instead of staying raw.
+- Collection answers: `Array#fetch(i)` carries Ruby's bounds message, the
+  block form yields every out-of-range index (including negative), a nilable
+  default expression keeps its nil, and `Hash#first` answers a `[key, value]`
+  Array rather than Crystal's Tuple.
+- `Hash.new { |h, k| ... }` with a default block: K comes from the hash's
+  reads, stores, or merge argument, V from the block tail (or a size read's
+  Int32), and a missing-key read emits `[]` so the default block runs instead
+  of `[]?`'s nil. The emitted value is `SpDefaultHash(K,V)`, a forwarding
+  wrapper that owns the Proc: `default_proc`, `default_proc.call`, `arity`,
+  `lambda?`, and a merge that copies the Proc all work. `merge({})` copies the
+  receiver through `merge_empty`.
+- `Array#concat` into a pinned `Array(SpValue)` routes through
+  `sp_concat_any`, which boxes each source element; this avoids Crystal's
+  `Pointer(Int64)`/`Pointer(SpValue)` copy mismatch for a concrete source.
+- `reduce`/`inject` with a dynamic Symbol operator folds through
+  `sp_reduce_sym`, whose runtime dispatch covers `+`, `-`, `*`, `/`, `&`, and
+  `|`; literal `reduce(:+)` keeps its native path.
+- Blockless finite enumerators: a materialized `Enumerator(T)` wrapper carries
+  `next`/`peek`/`rewind`/`size`/`to_a`/`first`/`take` plus eager `each`/`map`/
+  `select`/`reject`. It backs `each_slice`, `each_cons`, finite `cycle(n)`,
+  first-class `each_with_index`/`each_index`, `each_entry`, and
+  `repeated_permutation`. `slice_before`/`slice_after` use pattern chunks and
+  boxed equality. Ruby's `invalid slice size` / `invalid size` messages and
+  `StopIteration` are preserved.
+- Boxed values gained `SpValue#[]`/`[]=` over their `SpBox` payload, and a
+  `Hash(SpValue, SpValue)` store seen through a widened/poly receiver routes
+  through `sp_hash_store_any`, boxing both key and value.
+- Boxed-container pins for locals are now registered under the declaration's
+  scope. The same bare name in another method no longer inherits the pin; this
+  fixed `test_issue_2894` while restoring `test_block_autosplat` to its DIFF
+  state instead of a build failure.
+- With scoped pins in place, empty-array push discovery prefers same-scope
+  pushes. Array-only pushes keep the whole-program scan, because a same-scope
+  nested-array push can be partially inferred while other scopes' pushes are
+  what widen it to a spellable `Array(SpValue)`.
+- Poly/unknown receiver stores route through `sp_hash_store_any`: a runtime
+  case boxes keys and values for Hash(SpValue, SpValue) and Array(SpValue), and
+  falls back to the generic bracket store for concrete containers. Hash kinds
+  whose `cr_map_type` has no concrete spelling use the same path.
+- `Array#drop` aliases Crystal's `skip`, and `Tuple#inspect` renders Ruby's
+  Array shape (`[a, b]`) for pairs, zip elements, and each_with_index results.
+- Poly receivers with a Range index route through `sp_poly_slice`: Symbol
+  slices its name, String/Array keep their slice, and nil answers nil.
+- A MatchData reached through a container or block parameter routes Int/String
+  indexes through `sp_matchdata_get`; its class renders as Ruby's `MatchData`.
+- A Hash|Int / String|Int value produced by a conditional array literal routes
+  reads through `sp_poly_hash_index`, covering boxed hash reads and String
+  slicing without a blanket poly receiver fallback.
+
+Measured from the 19 `String#<<` BUILDFAILs: **19 PASS, 0 DIFF, 0 BUILDFAIL**.
+The container/wrapper change also let 22 previously REFUSED programs emit:
+**20 PASS, 0 DIFF, 2 BUILDFAIL**; the wider REFUSED sweep and the alias/ivar
+work closed the rest; four empty-Hash store programs moved BUILDFAIL -> PASS,
+and one REFUSED identity-return program became PASS, and the nested-push value/element
+split added one more, and a status sweep of the old BUILDFAIL set found eleven
+programs the later mutable-String and container work had already fixed. Net for
+the rung: **+120 PASS, −5 DIFF, −67 BUILDFAIL, −46 REFUSED**. Full PASS recheck:
+all 850 baseline programs still pass.
+
+```
+PASS 850   DIFF 98   BUILDFAIL 396   HANG 0   EXITDIFF 2   REFUSED 6593
+emission manifest: 1,346 emitted / 6,593 refused
+DIFF inventory: 98 rows (30 fixable / 52 structural / 16 environmental)
+difference ledger: PASS (agree=103 refuse=20 diverge=4)
+```
+
+Still open in this family: the byref/ivar alias DIFF
+(`test_byref_param_name_group`). Two REFUSED -> BUILDFAIL programs remain and
+need the next container/String rungs or named refusals:
+`test_boxed_string_key_handle` and `test_poly_string_iter_user_owns_name`.
+
+### Real-world benchmark checkpoint (2026-10-21)
+
+The repository's `benchmark/*.rb` suite was run as a real-world sanity check
+(73 files; 42 emit at all). Of those 42: **30 PASS, 2 DIFF, 1 HANG, 9
+BUILDFAIL**. The DIFFs are `bm_sieve` and `bm_so_mandelbrot`; the HANG is
+`bm_range_each`.
+
+One wall-clock run per PASS program (Crystal `--release`, including process
+startup) put Crystal ahead of CRuby on all 30. Representative results:
+
+| benchmark | CRuby | Crystal |
+|---|---:|---:|
+| `bm_fib` | 0.82 s | 0.04 s |
+| `bm_partial_sums` | 1.98 s | 0.08 s |
+| `bm_csv_process` | 1.36 s | 0.50 s |
+| `bm_template` | 1.32 s | 0.31 s |
+| `bm_str_concat` | 0.07 s | **0.00 s** |
+
+The first SpStr implementation's quadratic append (`@s += other`) showed up as
+`bm_str_concat` 0.40 s against CRuby's 0.06 s. SpStr is now backed by
+`IO::Memory`, so append is amortized and the benchmark is back under CRuby.
+
 
 ## Ruby → Crystal divergences handled
 
@@ -2151,7 +2439,7 @@ translates for the supported surface:
 Two corpora, deliberately. `examples/crystal_poc/` is the 18-program
 feasibility probe — each program compared against CRuby, proving the analysis
 contract is backend-agnostic. The measurement is the C backend's own corpus:
-7,474 top-level `test/*.rb` programs, run against the committed baseline
+7,939 top-level `test/*.rb` programs, run against the committed baseline
 (`test/crystal_corpus_baseline.txt`). The PoC probe is small enough to read; the
 measurement corpus is where a regression or a gain actually shows. It covers
 literals, arithmetic (incl. `**`, int vs float division), `while`/`until`,
@@ -2172,6 +2460,33 @@ programs: 7939   PASS 715   DIFF 104   BUILDFAIL 521   REFUSED 6599
 gate: PASS (686 PASS baselined, 0 regressions; the gate ran against the pre-merge baseline)
 difference-test: PASS (agree=82 refuse=20 diverge=5)
 ```
+
+**Harness correction (2026-10-20).** The corpus runner now requires
+byte-identical stdout *and* a matching exit status, and reports a hang or a
+build timeout as its own status instead of folding it into `PASS`/`BUILDFAIL`.
+Rechecking every baseline `PASS` moved four programs that the old stdout-only
+comparison had counted as passing:
+
+- `test_at_exit_hook_raises_and_exits` — stdout matches, exit status is 5 in
+  Crystal and 1 in CRuby (`EXITDIFF`);
+- `test_stack_overflow_unhandled` — stdout matches, exit status is 11 in Crystal
+  and 1 in CRuby (`EXITDIFF`);
+- `test_fiber_capture_no_leak_to_sibling` and `test_fiber_wide_router` — the
+  generated binary prints the expected prefix and then hangs
+  (`HANG`, killed at the 30 s run timeout).
+
+The committed baseline is therefore `PASS 711, DIFF 102, BUILDFAIL 521,
+HANG 4, EXITDIFF 2, REFUSED 6599` on the same 7,939 programs. The two programs
+the old inventory had filed under the `timeout` DIFF family (`i1007` and
+`times_chain_boxed_receiver`) are two of the four `HANG`s; they had been killed
+at the run timeout and compared on their partial output. The 715 row above is
+retained as the stdout-only measurement that preceded the harness change. The
+pure-spelling batch below then moves the committed baseline to `PASS 727,
+DIFF 102, BUILDFAIL 506, HANG 4, EXITDIFF 2, REFUSED 6598`; the honesty pass
+after it lands at `PASS 727, DIFF 101, BUILDFAIL 479, HANG 1, EXITDIFF 2,
+REFUSED 6629`; the cheap-tail batch lands at `PASS 730, DIFF 103,
+BUILDFAIL 465, HANG 0, EXITDIFF 2, REFUSED 6639`; the mutable-String rung
+lands at `PASS 850, DIFF 98, BUILDFAIL 396, HANG 0, EXITDIFF 2, REFUSED 6593`.
 
 The corpus grew by 465 programs upstream reorganized into `test/` (29 PASS,
 3 DIFF, 49 BUILDFAIL, 384 REFUSED among them). Across the 7,474 programs that

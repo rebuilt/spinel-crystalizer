@@ -26,6 +26,12 @@ packages/*/build/
 /perf.data
 /perf.data.old
 
+# Autonomous agent loop state: logs, corpus runs, and the kill switch are local.
+# GOAL.md, STATE.md, BLOCKERS.md and experiments/ stay tracked.
+/.agent-loop/logs/
+/.agent-loop/corpus/
+/.agent-loop/STOP
+
 # Local config and machine-local Makefile overrides
 .claude/
 CLAUDE.local.md

@@ -93,6 +93,26 @@ typedef struct {
                          not boxed (CR_POLY_BOXED is off), so it must not be
                          unboxed as if it were an SpValue. Scope-stacked with
                          `locals`. */
+  NameSet spstr_locals;/* locals holding a mutable SpStr: `s = +"a"`, an alias of
+                          one, or a block parameter bound to an SpStr element.
+                          Mutating methods on such a read bypass the String
+                          immutable refusals. */
+  NameSet spstr_arrays;/* locals whose array elements are SpStr (an array
+                          literal of `+"..."` values). */
+  NameSet spstr_hashes;
+  NameSet default_hashes;/* locals created by `Hash.new { ... }` with a default
+                         block: a missing key must run the block, so an index
+                         read emits Crystal's `[]`, not the nil-answering
+                         `[]?` (which bypasses the default). *//* locals whose hash values are SpStr. */
+  NameSet spstr_params;/* "scope@name" keys for user-method parameters that a
+                          call site passes an SpStr to; emitted as String | SpStr. */
+  NameSet spstr_returns;/* "scope@name" keys for user methods whose value is an SpStr
+                           (a parameter pass-through or a `+`/dup of one). */
+  NameSet spstr_maybe; /* locals/block params that may hold an SpStr in a union
+                          (mixed containers); is_a?(String) must include SpStr. */
+  NameSet spstr_ivars; /* "c<id>@name" keys for String ivars assigned an SpStr. */
+  int spstr_string_wrapped; /* a user `class String` reopen has been mirrored
+                               onto SpStr */
   int poly_sites;     /* metric: expression nodes inferred as TY_POLY/TY_UNKNOWN */
   int unsupported;    /* metric: constructs outside the PoC subset */
   int first_unsup;    /* node id of the first unsupported construct (-1 if none);
@@ -239,14 +259,19 @@ static void nameset_add_copy(NameSet *s, const char *name) {
 }
 /* Save the current depth so a nested scope (method/block) can be popped back.
    Both the declared-local and the boxed-local sets are stacked together. */
-typedef struct { int locals_n, boxed_n; } ScopeMark;
+typedef struct { int locals_n, boxed_n, spstr_n, spstr_a_n, spstr_h_n, spstr_m_n; } ScopeMark;
 static ScopeMark cr_push_scope(CrGen *g) {
-  ScopeMark m = { g->locals.n, g->boxed_locals.n };
+  ScopeMark m = { g->locals.n, g->boxed_locals.n, g->spstr_locals.n,
+                  g->spstr_arrays.n, g->spstr_hashes.n, g->spstr_maybe.n };
   return m;
 }
 static void cr_pop_scope(CrGen *g, ScopeMark m) {
   g->locals.n = m.locals_n;
   g->boxed_locals.n = m.boxed_n;
+  g->spstr_locals.n = m.spstr_n;
+  g->spstr_arrays.n = m.spstr_a_n;
+  g->spstr_hashes.n = m.spstr_h_n;
+  g->spstr_maybe.n = m.spstr_m_n;
 }
 
 /* ---- staged poly-runtime seam ----
@@ -293,6 +318,9 @@ static void cr_pop_scope(CrGen *g, ScopeMark m) {
 
 /* ---- forward declarations ---- */
 static void cr_emit_expr(CrGen *g, int id, Buf *b);
+static int cr_param_is_spstr(CrGen *g, Scope *s, const char *name);
+static void cr_scan_spstr_params(CrGen *g);
+static int cr_program_defines_method(CrGen *g, const char *name);
 static TyKind cr_ivar_type(CrGen *g, const char *name);
 static int cr_user_method_ok(CrGen *g, const char *name, TyKind rt, int bare);
 static int cr_empty_literal_kind(CrGen *g, int id);
@@ -301,6 +329,7 @@ static int cr_cond_empty_literal_kind(CrGen *g, int id);
 static int cr_recv_pin_kind(CrGen *g, int recv);
 static int cr_node_is_spvalue(CrGen *g, int id);
 static int cr_pin_has(CrGen *g, NameSet *s, int node, const char *name);
+static int cr_local_default_hash(CrGen *g, int recv);
 static void cr_pin_add_scope(CrGen *g, NameSet *s, Scope *sc, const char *name);
 static int cr_pin_has_ivar(CrGen *g, NameSet *s, int node);
 static void cr_pin_add_ivar(CrGen *g, NameSet *s, const char *name);
@@ -360,6 +389,7 @@ static int cr_subtree_calls_next(CrGen *g, int id);
 static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module);
 static void cr_emit_method(CrGen *g, Scope *s, Buf *b);
 static int cr_single_expr(const NodeTable *nt, int stmts_id);
+static int cr_tail_stmt(CrGen *g, int body);
 static void cr_scan_nil_uses(CrGen *g, int id, NilUseTally *out, int safe);
 static void cr_emit_recv(CrGen *g, int recv, Buf *b);
 
@@ -589,14 +619,44 @@ static int cr_boxable_elem(TyKind t) {
    proving the index in bounds, so any `[]=` beside a widening push is refused
    too. A lone `a[0] = v` with no push is left to the empty-literal refusal: it
    has no element type to pin from. */
-static void cr_find_pushed_elem(CrGen *g, const char *varname,
+static void cr_find_pushed_elem(CrGen *g, const char *varname, Scope *decl_scope,
                                 TyKind *elem, int *widen,
                                 int *refuse_id, TyKind *refuse_kind,
-                                const char **refuse_why) {
+                                const char **refuse_why, int *all_arrays) {
   TyKind first = TY_UNKNOWN;
   int heterogeneous = 0, all_scalar = 1, npush = 0;
   int all_boxable = 1;
+  int arrays_only = 1;
   int unboxable_id = -1; TyKind unboxable_kind = TY_UNKNOWN;
+
+  /* Prefer pushes written in the declaration's own scope. A push in another
+     method can share the bare name without sharing the local; the old
+     whole-program scan let that collide. If there are no same-scope pushes
+     (a captured local pushed inside a lambda, say), keep the old global scan. */
+  int scope_pushes = 0;
+  if (decl_scope) {
+    int same = 0, all_arrays = 1;
+    for (int id = 0; id < g->nt->count; id++) {
+      if (nt_kind(g->nt, id) != NK_CallNode) continue;
+      const char *nm = nt_str(g->nt, id, "name");
+      if (!nm || !(sp_streq(nm, "<<") || sp_streq(nm, "push") || sp_streq(nm, "unshift"))) continue;
+      int recv = nt_ref(g->nt, id, "receiver");
+      if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) continue;
+      const char *rn = nt_str(g->nt, recv, "name");
+      if (!rn || !sp_streq(rn, varname)) continue;
+      if (comp_scope_of(g->c, id) != decl_scope) continue;
+      same++;
+      int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+      for (int a = 0; a < argc; a++)
+        if (!ty_is_array(comp_ntype(g->c, argv[a])) &&
+            !ty_is_obj_array(comp_ntype(g->c, argv[a])))
+          all_arrays = 0;
+    }
+    /* Array-only pushes keep the whole-program scan: a same-scope array push
+       can be a partially inferred nested element, while other scopes' pushes
+       are what widen it to a spellable Array(SpValue). */
+    scope_pushes = same > 0 && !all_arrays;
+  }
 
   for (int id = 0; id < g->nt->count; id++) {
     if (nt_kind(g->nt, id) != NK_CallNode) continue;
@@ -606,10 +666,12 @@ static void cr_find_pushed_elem(CrGen *g, const char *varname,
     if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) continue;
     const char *rn = nt_str(g->nt, recv, "name");
     if (!rn || !sp_streq(rn, varname)) continue;
+    if (scope_pushes && decl_scope && comp_scope_of(g->c, id) != decl_scope) continue;
     int argc = 0; const int *argv = call_args(g->nt, id, &argc);
     for (int a = 0; a < argc; a++) {
       TyKind et = comp_ntype(g->c, argv[a]);
       npush++;
+      if (!ty_is_array(et) && !ty_is_obj_array(et)) arrays_only = 0;
       if (!cr_is_scalar_elem(et)) all_scalar = 0;
       if (!cr_boxable_elem(et)) {
         all_boxable = 0;
@@ -631,6 +693,7 @@ static void cr_find_pushed_elem(CrGen *g, const char *varname,
     if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) continue;
     const char *rn = nt_str(g->nt, recv, "name");
     if (!rn || !sp_streq(rn, varname)) continue;
+    if (scope_pushes && decl_scope && comp_scope_of(g->c, id) != decl_scope) continue;
     int argc = 0; const int *argv = call_args(g->nt, id, &argc);
     if (argc < 2) continue;
     TyKind vt = comp_ntype(g->c, argv[1]);
@@ -643,6 +706,7 @@ static void cr_find_pushed_elem(CrGen *g, const char *varname,
   *refuse_id = -1;
   *refuse_kind = TY_UNKNOWN;
   *refuse_why = NULL;
+  if (all_arrays) *all_arrays = arrays_only && npush > 0;
   if (!CR_POLY_CONTAINERS || npush == 0) return;   /* pre-P21, or no push to pin from */
 
   if (heterogeneous) {
@@ -683,6 +747,156 @@ static int cr_find_stored_kv(CrGen *g, const char *varname, TyKind *k, TyKind *v
   return 0;
 }
 
+/* The key type of the first `h[...]` read of local `varname`, for a
+   `Hash.new { ... }` whose only key evidence is reads (no `h[k] = v` store).
+   Whole-program and name-keyed, matching cr_find_stored_kv beside it. */
+static int cr_find_hash_read_key(CrGen *g, const char *varname, TyKind *k) {
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm || !sp_streq(nm, "[]")) continue;
+    int recv = nt_ref(g->nt, id, "receiver");
+    if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, recv, "name");
+    if (!rn || !sp_streq(rn, varname)) continue;
+    int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+    if (argc != 1) continue;
+    TyKind t = comp_ntype(g->c, argv[0]);
+    if (t != TY_UNKNOWN && t != TY_POLY) { *k = t; return 1; }
+  }
+  return 0;
+}
+
+/* A concrete Array(T) spelling for a store's array-literal value, used when a
+   default hash's V is the analyzer's poly array but the literal elements share a
+   concrete kind (`y[:k] = [:v]`). */
+static int cr_stored_array_v(CrGen *g, const char *varname, Buf *v) {
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm || !(sp_streq(nm, "[]=") || sp_streq(nm, "store"))) continue;
+    int recv = nt_ref(g->nt, id, "receiver");
+    if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, recv, "name");
+    if (!rn || !sp_streq(rn, varname)) continue;
+    int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+    if (argc < 2 || nt_kind(g->nt, argv[1]) != NK_ArrayNode) continue;
+    int n = 0; const int *els = nt_arr(g->nt, argv[1], "elements", &n);
+    if (n == 0) continue;
+    TyKind et = TY_UNKNOWN;
+    int ok = 1;
+    for (int i = 0; i < n && ok; i++) {
+      TyKind t = comp_ntype(g->c, els[i]);
+      if (t == TY_UNKNOWN || t == TY_POLY) ok = 0;
+      else if (i == 0) et = t;
+      else if (et != t) ok = 0;
+    }
+    Buf eb; memset(&eb, 0, sizeof eb);
+    if (ok && cr_map_type(g, et, &eb)) {
+      buf_printf(v, "Array(%s)", eb.p);
+      free(eb.p);
+      return 1;
+    }
+    free(eb.p);
+  }
+  return 0;
+}
+
+/* The key type of the first `h.merge({...})` argument, for a default hash whose
+   own key evidence is only the block assignment. */
+static int cr_find_hash_merge_key(CrGen *g, const char *varname, TyKind *k) {
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm || !sp_streq(nm, "merge")) continue;
+    int recv = nt_ref(g->nt, id, "receiver");
+    if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, recv, "name");
+    if (!rn || !sp_streq(rn, varname)) continue;
+    int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+    if (argc < 1 || nt_kind(g->nt, argv[0]) != NK_HashNode) continue;
+    int en = 0; const int *els = nt_arr(g->nt, argv[0], "elements", &en);
+    if (en < 1) continue;
+    int key = nt_ref(g->nt, els[0], "key");
+    TyKind t = key >= 0 ? comp_ntype(g->c, key) : TY_UNKNOWN;
+    if (t != TY_UNKNOWN && t != TY_POLY) { *k = t; return 1; }
+  }
+  return 0;
+}
+
+/* The type of a block's single tail expression, when it is concrete. Used for
+   `Hash.new { ... }` where the default value's type comes from the block. */
+static int cr_hash_block_ret(CrGen *g, int block, TyKind *v) {
+  int body = nt_ref(g->nt, block, "body");
+  int last = cr_tail_stmt(g, body);
+  if (last < 0) last = cr_single_expr(g->nt, body);
+  if (last < 0) return 0;
+  /* A default block that writes through its hash answers the stored value:
+     `hash[k] = expr` is a CallNode whose own type may stay unresolved, so take
+     the value operand's type. */
+  if (nt_kind(g->nt, last) == NK_CallNode) {
+    const char *nm = nt_str(g->nt, last, "name");
+    if (nm && (sp_streq(nm, "[]=") || sp_streq(nm, "store"))) {
+      int argc = 0; const int *argv = call_args(g->nt, last, &argc);
+      if (argc >= 2) {
+        TyKind at = comp_ntype(g->c, argv[1]);
+        if (at != TY_UNKNOWN && at != TY_POLY) { *v = at; return 1; }
+      }
+    }
+  }
+  TyKind t = comp_ntype(g->c, last);
+  if (t == TY_UNKNOWN || t == TY_POLY) return 0;
+  *v = t;
+  return 1;
+}
+
+/* Map a default-hash block's array-valued tail to a concrete Crystal array
+   type when all of its literal elements share a concrete scalar kind. The
+   analyzer has no TY_SYM_ARRAY, so `hash[k] = [k]` otherwise stays a poly array
+   that cr_map_type cannot spell. */
+static int cr_default_hash_array_v(CrGen *g, int block, Buf *v) {
+  int body = nt_ref(g->nt, block, "body");
+  int last = cr_tail_stmt(g, body);
+  if (last < 0) last = cr_single_expr(g->nt, body);
+  if (last < 0) return 0;
+  if (nt_kind(g->nt, last) == NK_CallNode) {
+    const char *nm = nt_str(g->nt, last, "name");
+    if (nm && (sp_streq(nm, "[]=") || sp_streq(nm, "store"))) {
+      int argc = 0; const int *argv = call_args(g->nt, last, &argc);
+      if (argc >= 2) last = argv[1];
+    }
+  }
+  if (nt_kind(g->nt, last) != NK_ArrayNode) return 0;
+  int n = 0; const int *els = nt_arr(g->nt, last, "elements", &n);
+  if (n == 0) return 0;
+  TyKind et = TY_UNKNOWN;
+  for (int i = 0; i < n; i++) {
+    TyKind t = comp_ntype(g->c, els[i]);
+    if (t == TY_UNKNOWN || t == TY_POLY) return 0;
+    if (i == 0) et = t;
+    else if (et != t) return 0;
+  }
+  Buf eb; memset(&eb, 0, sizeof eb);
+  if (!cr_map_type(g, et, &eb)) { free(eb.p); return 0; }
+  buf_printf(v, "Array(%s)", eb.p);
+  free(eb.p);
+  return 1;
+}
+
+/* True when a Hash.new block's tail is a Crystal Int32-returning size read.
+   The analyzer types Ruby integers as TY_INT (Int64), but `s.size` is Int32 in
+   Crystal; a `Hash(K, Int64).new do ... end` then rejects the block. Only used
+   when no store already fixed V. */
+static int cr_hash_block_int32(CrGen *g, int block) {
+  int body = nt_ref(g->nt, block, "body");
+  int last = cr_tail_stmt(g, body);
+  if (last < 0) last = cr_single_expr(g->nt, body);
+  if (last < 0 || nt_kind(g->nt, last) != NK_CallNode) return 0;
+  const char *n = nt_str(g->nt, last, "name");
+  return n && (sp_streq(n, "size") || sp_streq(n, "length") ||
+               sp_streq(n, "bytesize") || sp_streq(n, "count"));
+}
+
 /* Emit ` : Type` when t is concrete, nothing otherwise. */
 static void cr_emit_type_ann(CrGen *g, TyKind t, Buf *b) {
   Buf tmp; memset(&tmp, 0, sizeof tmp);
@@ -696,7 +910,12 @@ static void cr_emit_type_ann(CrGen *g, TyKind t, Buf *b) {
    and merely marked the slot nilable, and `Int64?` is exactly Ruby's
    Integer-or-nil. The param reaches here only when a call passes nil, so it was
    already a hard build error as a plain `Int64`. */
-static void cr_emit_param_ann(CrGen *g, LocalVar *lv, TyKind t, Buf *b) {
+static void cr_emit_param_ann(CrGen *g, Scope *s, const char *name,
+                              LocalVar *lv, TyKind t, Buf *b) {
+  if (cr_param_is_spstr(g, s, name)) {
+    buf_puts(b, " : String | SpStr");
+    return;
+  }
   Buf tmp; memset(&tmp, 0, sizeof tmp);
   if (cr_map_type(g, t, &tmp)) {
     buf_printf(b, " : %s", tmp.p);
@@ -829,6 +1048,499 @@ static TyKind cr_ivar_type(CrGen *g, const char *name) {
   return TY_UNKNOWN;
 }
 
+/* The two contexts Crystal cannot host an instance variable in: a class
+   (singleton) method has no instance on which to store it, and top-level main
+   has no object at all. Refuse by name instead of emitting `@x` and letting
+   Crystal reject it with "instance_vars are not yet allowed in metaclasses" or
+   "can't use instance variables at the top level". */
+static int cr_refuse_ivar_context(CrGen *g, int id) {
+  Scope *sc = comp_scope_of(g->c, id);
+  if (sc && sc->is_cmethod) {
+    cr_mark_unsupported(g, id,
+      "an instance variable in a class method (`def self.…`): Crystal has no metaclass instance storage");
+    return 1;
+  }
+  if (sc == &g->c->scopes[0] && !g->cur_meth) {
+    cr_mark_unsupported(g, id,
+      "a top-level instance variable: Crystal's main has no object to hold it");
+    return 1;
+  }
+  return 0;
+}
+
+/* The methods a Ruby-mutable SpStr answers. Only reads pinned as SpStr bypass
+   the String-immutability refusals; a plain String still refuses them. */
+static int cr_spstr_mutator(const char *n) {
+  return sp_streq(n, "<<") || sp_streq(n, "concat") ||
+         sp_streq(n, "replace") || sp_streq(n, "upcase!") ||
+         sp_streq(n, "downcase!") || sp_streq(n, "capitalize!") ||
+         sp_streq(n, "strip!") || sp_streq(n, "chomp!") ||
+         sp_streq(n, "reverse!") || sp_streq(n, "succ!") ||
+         sp_streq(n, "sub!") || sp_streq(n, "gsub!") ||
+         sp_streq(n, "insert") || sp_streq(n, "clear") ||
+         sp_streq(n, "[]") || sp_streq(n, "[]=");
+}
+
+static int cr_value_is_spstr(CrGen *g, int id) {
+  if (id < 0) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode)
+    return cr_value_is_spstr(g, nt_ref(g->nt, id, "body"));
+  if (k == NK_LocalVariableReadNode) {
+    const char *n = nt_str(g->nt, id, "name");
+    return n && nameset_has(&g->spstr_locals, n);
+  }
+  if (k == NK_CallNode) {
+    const char *nm = nt_str(g->nt, id, "name");
+    int recv = nt_ref(g->nt, id, "receiver");
+    if (nm && sp_streq(nm, "+@") && recv >= 0) {
+      TyKind t = comp_ntype(g->c, recv);
+      return t == TY_STRING || t == TY_STRBUF;
+    }
+    if (nm && recv < 0) {
+      Scope *cs = cr_callee_scope(g, nm, TY_UNKNOWN, 1);
+      if (cs) {
+        char key[192];
+        cr_pin_scope_key(key, sizeof key, cs, nm);
+        if (nameset_has(&g->spstr_returns, key)) return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+/* May this expression be an SpStr inside a union? Used by is_a?(String) on a
+   mixed container element. */
+static int cr_value_may_spstr(CrGen *g, int id) {
+  if (id < 0) return 0;
+  if (cr_value_is_spstr(g, id)) return 1;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode)
+    return cr_value_may_spstr(g, nt_ref(g->nt, id, "body"));
+  if (k == NK_LocalVariableReadNode) {
+    const char *n = nt_str(g->nt, id, "name");
+    return n && nameset_has(&g->spstr_maybe, n);
+  }
+  if (k == NK_CallNode) {
+    const char *nm = nt_str(g->nt, id, "name");
+    if (nm && (sp_streq(nm, "[]") || sp_streq(nm, "first") || sp_streq(nm, "last")))
+      return cr_value_may_spstr(g, nt_ref(g->nt, id, "receiver"));
+  }
+  if (k == NK_ArrayNode) {
+    int n = 0; const int *els = nt_arr(g->nt, id, "elements", &n);
+    for (int i = 0; i < n; i++) if (cr_value_may_spstr(g, els[i])) return 1;
+  }
+  if (k == NK_HashNode) {
+    int n = 0; const int *els = nt_arr(g->nt, id, "elements", &n);
+    for (int i = 0; i < n; i++)
+      if (nt_kind(g->nt, els[i]) == NK_AssocNode &&
+          cr_value_may_spstr(g, nt_ref(g->nt, els[i], "value"))) return 1;
+  }
+  return 0;
+}
+
+static int cr_read_may_spstr(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, recv, "name");
+  return n && nameset_has(&g->spstr_maybe, n);
+}
+
+/* 1 = an Array whose elements are SpStr, 2 = a Hash whose values are SpStr. */
+static int cr_value_mut_container(CrGen *g, int id) {
+  if (id < 0) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode)
+    return cr_value_mut_container(g, nt_ref(g->nt, id, "body"));
+  if (k == NK_LocalVariableReadNode) {
+    const char *n = nt_str(g->nt, id, "name");
+    if (!n) return 0;
+    if (nameset_has(&g->spstr_arrays, n)) return 1;
+    if (nameset_has(&g->spstr_hashes, n)) return 2;
+    return 0;
+  }
+  if (k == NK_ArrayNode) {
+    int n = 0; const int *els = nt_arr(g->nt, id, "elements", &n);
+    if (n == 0) return 0;
+    for (int i = 0; i < n; i++)
+      if (!cr_value_is_spstr(g, els[i])) return 0;
+    return 1;
+  }
+  if (k == NK_HashNode) {
+    int n = 0; const int *els = nt_arr(g->nt, id, "elements", &n);
+    if (n == 0) return 0;
+    for (int i = 0; i < n; i++) {
+      if (nt_kind(g->nt, els[i]) != NK_AssocNode) return 0;
+      if (!cr_value_is_spstr(g, nt_ref(g->nt, els[i], "value"))) return 0;
+    }
+    return 2;
+  }
+  return 0;
+}
+
+static int cr_read_is_spstr(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, recv, "name");
+  return n && nameset_has(&g->spstr_locals, n);
+}
+
+/* True when the read is a user METHOD parameter whose analyzer slot is the
+   heterogeneous boxed hash. Its emitted type is Hash(SpValue, SpValue), so a
+   store must box both operands. A default-hash block parameter has the same
+   analyzer kind but is emitted as a concrete Hash(K, V); it is excluded. */
+static int cr_recv_poly_hash_param(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, recv, "name");
+  Scope *sc = comp_scope_of(g->c, recv);
+  LocalVar *lv = (n && sc) ? scope_local(sc, n) : NULL;
+  return lv && lv->is_param && !lv->is_block_param &&
+         lv->type == TY_POLY_POLY_HASH;
+}
+
+/* A merge/merge_empty call on a default hash preserves the default Proc, so a
+   local bound to its result is a default hash too: its missing-key reads must
+   use `[]` as well. */
+static int cr_value_default_hash_preserve(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm || !(sp_streq(nm, "merge") || sp_streq(nm, "merge_empty"))) return 0;
+  int recv = nt_ref(g->nt, id, "receiver");
+  return recv >= 0 && cr_local_default_hash(g, recv);
+}
+
+/* True when the read is a local created by `Hash.new { ... }`: a missing key
+   runs the block, so the index read must use `[]`, not `[]?`. */
+static int cr_local_default_hash(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, recv, "name");
+  return n && nameset_has(&g->default_hashes, n);
+}
+
+/* True when the first push to local `varname` is an SpStr value. */
+static int cr_pushed_spstr(CrGen *g, const char *varname) {
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm || !(sp_streq(nm, "<<") || sp_streq(nm, "push") || sp_streq(nm, "unshift"))) continue;
+    int recv = nt_ref(g->nt, id, "receiver");
+    if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, recv, "name");
+    if (!rn || !sp_streq(rn, varname)) continue;
+    int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+    for (int a = 0; a < argc; a++)
+      if (cr_value_is_spstr(g, argv[a])) return 1;
+  }
+  return 0;
+}
+
+/* The key kind of an empty Hash whose first store/push carries an SpStr value
+   (`h = {}; h.store(:k, +"h")`). Returns 0 when no such store exists. */
+static int cr_stored_spstr_key(CrGen *g, const char *varname, TyKind *key) {
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm || !(sp_streq(nm, "store") || sp_streq(nm, "[]="))) continue;
+    int recv = nt_ref(g->nt, id, "receiver");
+    if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, recv, "name");
+    if (!rn || !sp_streq(rn, varname)) continue;
+    int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+    if (argc < 2) continue;
+    if (!cr_value_is_spstr(g, argv[1])) continue;
+    *key = comp_ntype(g->c, argv[0]);
+    return 1;
+  }
+  return 0;
+}
+
+/* Does this hash local get a value-mutating block (`h.each_value { |x| x << ... }`)? */
+static int cr_hash_values_mutated(CrGen *g, const char *varname) {
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm || !(sp_streq(nm, "each") || sp_streq(nm, "each_value") ||
+                 sp_streq(nm, "each_pair") || sp_streq(nm, "values"))) continue;
+    int recv = nt_ref(g->nt, id, "receiver");
+    if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, recv, "name");
+    if (!rn || !sp_streq(rn, varname)) continue;
+    int blk = nt_ref(g->nt, id, "block");
+    if (blk < 0) continue;
+    int body = nt_ref(g->nt, blk, "body");
+    Scope *bs = body >= 0 ? comp_scope_of(g->c, body) : NULL;
+    for (int c = 0; c < g->nt->count; c++) {
+      if (nt_kind(g->nt, c) != NK_CallNode) continue;
+      if (bs && comp_scope_of(g->c, c) != bs) continue;
+      const char *mn = nt_str(g->nt, c, "name");
+      if (mn && cr_spstr_mutator(mn)) return 1;
+    }
+  }
+  return 0;
+}
+
+static int cr_read_mut_container(CrGen *g, int recv) {
+  if (recv < 0) return 0;
+  if (nt_kind(g->nt, recv) == NK_LocalVariableReadNode)
+    return cr_value_mut_container(g, recv);
+  /* `h.values` over a mutable-value Hash answers Array(SpStr). */
+  if (nt_kind(g->nt, recv) == NK_CallNode &&
+      sp_streq(nt_str(g->nt, recv, "name"), "values")) {
+    int h = nt_ref(g->nt, recv, "receiver");
+    if (h >= 0 && cr_value_mut_container(g, h) == 2) return 1;
+  }
+  return 0;
+}
+
+/* Pre-emission scan: does this expression evaluate to an SpStr? The scan uses
+   its own scope-qualified local set because the emission-time set is built as
+   scopes are emitted. */
+static int cr_scan_is_spstr(CrGen *g, int id, NameSet *locals) {
+  if (id < 0) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode)
+    return cr_scan_is_spstr(g, nt_ref(g->nt, id, "body"), locals);
+  if (k == NK_LocalVariableReadNode) {
+    const char *n = nt_str(g->nt, id, "name");
+    if (!n) return 0;
+    char key[192];
+    cr_pin_scope_key(key, sizeof key, comp_scope_of(g->c, id), n);
+    if (nameset_has(locals, key)) return 1;
+    return nameset_has(&g->spstr_params, key);
+  }
+  if (k == NK_CallNode) {
+    const char *nm = nt_str(g->nt, id, "name");
+    int recv = nt_ref(g->nt, id, "receiver");
+    if (nm && recv >= 0) {
+      TyKind rt = comp_ntype(g->c, recv);
+      if (sp_streq(nm, "+@") && (rt == TY_STRING || rt == TY_STRBUF)) return 1;
+      if (sp_streq(nm, "dup") && cr_scan_is_spstr(g, recv, locals)) return 1;
+      if (sp_streq(nm, "+") && cr_scan_is_spstr(g, recv, locals)) return 1;
+      if (sp_streq(nm, "new") &&
+          nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+          sp_streq(nt_str(g->nt, recv, "name"), "String")) {
+        int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+        if (argc == 1 &&
+            (comp_ntype(g->c, argv[0]) == TY_STRING ||
+             comp_ntype(g->c, argv[0]) == TY_STRBUF)) return 1;
+      }
+    }
+    if (nm && recv < 0) {
+      Scope *cs = cr_callee_scope(g, nm, TY_UNKNOWN, 1);
+      if (cs) {
+        char key[192];
+        cr_pin_scope_key(key, sizeof key, cs, nm);
+        if (nameset_has(&g->spstr_returns, key)) return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+/* If a user method receives an SpStr at a String parameter, emit the parameter
+   as `String | SpStr` so the call typechecks and the shared identity survives.
+   The scan is a small local-write fixpoint plus one call-site walk. */
+static void cr_ns_add_key(NameSet *s, const char *key, int *changed) {
+  if (nameset_has(s, key)) return;
+  char *dup = malloc(strlen(key) + 1);
+  if (!dup) return;
+  strcpy(dup, key);
+  nameset_add(s, dup);
+  if (changed) *changed = 1;
+}
+
+static Scope *cr_constructor_scope(CrGen *g, const char *name, int recv) {
+  if (!name || !sp_streq(name, "new") || recv < 0) return NULL;
+  if (nt_kind(g->nt, recv) != NK_ConstantReadNode) return NULL;
+  const char *cn = nt_str(g->nt, recv, "name");
+  int ci = cn ? comp_class_index(g->c, cn) : -1;
+  if (ci < 0) return NULL;
+  for (int s = 1; s < g->c->nscopes; s++) {
+    Scope *sc = &g->c->scopes[s];
+    if (sc->class_id == ci && !sc->is_cmethod && sc->def_node >= 0 &&
+        sc->name && sp_streq(sc->name, "initialize"))
+      return sc;
+  }
+  return NULL;
+}
+
+static void cr_scan_spstr_params(CrGen *g) {
+  NameSet locals; memset(&locals, 0, sizeof locals);
+  for (int round = 0; round < 4; round++) {
+    int changed = 0;
+    for (int id = 0; id < g->nt->count; id++) {
+      if (nt_kind(g->nt, id) != NK_LocalVariableWriteNode) continue;
+      const char *n = nt_str(g->nt, id, "name");
+      int val = nt_ref(g->nt, id, "value");
+      if (!n || !cr_scan_is_spstr(g, val, &locals)) continue;
+      char key[192];
+      cr_pin_scope_key(key, sizeof key, comp_scope_of(g->c, id), n);
+      if (!nameset_has(&locals, key)) {
+        char *dup = malloc(strlen(key) + 1);
+        if (dup) { strcpy(dup, key); nameset_add(&locals, dup); changed = 1; }
+      }
+    }
+    if (!changed) break;
+  }
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm || (nm[0] == '_' && nm[1] == '_')) continue;
+    int recv = nt_ref(g->nt, id, "receiver");
+    int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+    TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+    Scope *callee = cr_callee_scope(g, nm, rt, recv < 0);
+    if (!callee) callee = cr_constructor_scope(g, nm, recv);
+    if (!callee) {
+      /* A call on a class value/union receiver has no single callee scope in the
+         analyzer, but the program-flat name is still the method a String|SpStr
+         argument must fit. Mark every same-name scope's String parameter. */
+      for (int s = 1; s < g->c->nscopes; s++) {
+        Scope *sc = &g->c->scopes[s];
+        if (!sc->name || sc->def_node < 0 || !sp_streq(sc->name, nm)) continue;
+        for (int aa = 0; aa < argc && aa < sc->nparams; aa++) {
+          if (!cr_scan_is_spstr(g, argv[aa], &locals)) continue;
+          const char *pn = sc->pnames ? sc->pnames[aa] : NULL;
+          LocalVar *lv = pn ? scope_local(sc, pn) : NULL;
+          if (!lv || (lv->type != TY_STRING && lv->type != TY_STRBUF)) continue;
+          char key[192];
+          cr_pin_scope_key(key, sizeof key, sc, pn);
+          if (!nameset_has(&g->spstr_params, key)) {
+            char *dup = malloc(strlen(key) + 1);
+            if (dup) { strcpy(dup, key); nameset_add(&g->spstr_params, dup); }
+          }
+        }
+      }
+      continue;
+    }
+    if (!callee->pnames) continue;
+    for (int aa = 0; aa < argc && aa < callee->nparams; aa++) {
+      if (!cr_scan_is_spstr(g, argv[aa], &locals)) continue;
+      const char *pn = callee->pnames[aa];
+      if (!pn) continue;
+      char key[192];
+      cr_pin_scope_key(key, sizeof key, callee, pn);
+      if (!nameset_has(&g->spstr_params, key)) {
+        char *dup = malloc(strlen(key) + 1);
+        if (dup) { strcpy(dup, key); nameset_add(&g->spstr_params, dup); }
+      }
+    }
+  }
+  /* A method whose tail is a parameter or an SpStr-preserving `dup`/`+` answers
+     an SpStr; a call to it can seed further parameters and container pins. */
+  for (int s = 1; s < g->c->nscopes; s++) {
+    Scope *sc = &g->c->scopes[s];
+    if (!sc->name || sc->def_node < 0 || sc->body < 0) continue;
+    int n = 0; const int *a = nt_arr(g->nt, sc->body, "body", &n);
+    int last = n > 0 ? a[n - 1] : -1;
+    if (last < 0 || !cr_scan_is_spstr(g, last, &locals)) continue;
+    char key[192];
+    cr_pin_scope_key(key, sizeof key, sc, sc->name);
+    if (!nameset_has(&g->spstr_returns, key)) {
+      char *dup = malloc(strlen(key) + 1);
+      if (dup) { strcpy(dup, key); nameset_add(&g->spstr_returns, dup); }
+    }
+  }
+  /* A String parameter whose own body mutates it may receive an SpStr even when
+     the call argument's type is only a union; make the signature a union too. */
+  for (int s = 1; s < g->c->nscopes; s++) {
+    Scope *sc = &g->c->scopes[s];
+    if (!sc->def_node || !sc->pnames) continue;
+    for (int pi = 0; pi < sc->nparams; pi++) {
+      const char *pn = sc->pnames[pi];
+      LocalVar *lv = pn ? scope_local(sc, pn) : NULL;
+      if (!lv) continue;
+      int mutated = 0;
+      for (int c = 0; c < g->nt->count && !mutated; c++) {
+        if (nt_kind(g->nt, c) != NK_CallNode) continue;
+        if (comp_scope_of(g->c, c) != sc) continue;
+        const char *mn = nt_str(g->nt, c, "name");
+        if (!mn || !sp_streq(mn, "<<")) continue;
+        int argc2 = 0; const int *argv2 = call_args(g->nt, c, &argc2);
+        if (argc2 < 1) continue;
+        TyKind at = comp_ntype(g->c, argv2[0]);
+        if (at != TY_STRING && at != TY_STRBUF) continue;
+        int r = nt_ref(g->nt, c, "receiver");
+        if (r >= 0 && nt_kind(g->nt, r) == NK_LocalVariableReadNode &&
+            sp_streq(nt_str(g->nt, r, "name"), pn)) mutated = 1;
+      }
+      if (!mutated) continue;
+      char key[192];
+      cr_pin_scope_key(key, sizeof key, sc, pn);
+      if (!nameset_has(&g->spstr_params, key)) {
+        char *dup = malloc(strlen(key) + 1);
+        if (dup) { strcpy(dup, key); nameset_add(&g->spstr_params, dup); }
+      }
+    }
+  }
+  for (int round = 0; round < 64; round++) {
+    int changed = 0;
+    for (int id = 0; id < g->nt->count; id++) {
+      if (nt_kind(g->nt, id) != NK_CallNode) continue;
+      const char *nm = nt_str(g->nt, id, "name");
+      if (!nm || (nm[0] == '_' && nm[1] == '_')) continue;
+      int recv = nt_ref(g->nt, id, "receiver");
+      int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+      TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+      Scope *callee = cr_callee_scope(g, nm, rt, recv < 0);
+    if (!callee) callee = cr_constructor_scope(g, nm, recv);
+      if (!callee || !callee->pnames) continue;
+      for (int a = 0; a < argc && a < callee->nparams; a++) {
+        const char *cpn = callee->pnames[a];
+        if (!cpn) continue;
+        char ck[192];
+        cr_pin_scope_key(ck, sizeof ck, callee, cpn);
+        int callee_spstr = nameset_has(&g->spstr_params, ck);
+        int arg_spstr = cr_scan_is_spstr(g, argv[a], &locals);
+        if (callee_spstr && nt_kind(g->nt, argv[a]) == NK_LocalVariableReadNode) {
+          const char *an = nt_str(g->nt, argv[a], "name");
+          if (an) {
+            char ak[192];
+            cr_pin_scope_key(ak, sizeof ak, comp_scope_of(g->c, argv[a]), an);
+            cr_ns_add_key(&g->spstr_params, ak, &changed);
+          }
+        }
+        if (arg_spstr && !callee_spstr)
+          cr_ns_add_key(&g->spstr_params, ck, &changed);
+      }
+    }
+    if (!changed) break;
+  }
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_InstanceVariableWriteNode) continue;
+    const char *iv = nt_str(g->nt, id, "name");
+    if (!iv) continue;
+    if (!cr_scan_is_spstr(g, nt_ref(g->nt, id, "value"), &locals)) continue;
+    Scope *sc = comp_scope_of(g->c, id);
+    if (!sc || sc->class_id < 0) continue;
+    char key[192];
+    snprintf(key, sizeof key, "c%d@%s", sc->class_id, iv);
+    cr_ns_add_key(&g->spstr_ivars, key, NULL);
+  }
+  for (int i = 0; i < locals.n; i++) free(locals.names[i]);
+  free(locals.names);
+}
+
+static int cr_param_is_spstr(CrGen *g, Scope *s, const char *name) {
+  if (!s || !name) return 0;
+  char key[192];
+  cr_pin_scope_key(key, sizeof key, s, name);
+  return nameset_has(&g->spstr_params, key);
+}
+
+static int cr_ivar_is_spstr(CrGen *g, ClassInfo *ci, const char *name) {
+  if (!ci || !name) return 0;
+  int cid = (int)(ci - g->c->classes);
+  char key[192];
+  snprintf(key, sizeof key, "c%d@%s", cid, name);
+  return nameset_has(&g->spstr_ivars, key);
+}
+
+
+static int cr_read_is_spstr_param(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, recv, "name");
+  return n && cr_param_is_spstr(g, comp_scope_of(g->c, recv), n);
+}
+
 /* Emit `id` as an SpValue, always through `sp_box`. The overloads make this
    correct for every case: a value that is ALREADY an SpValue (a boxed local
    read, a `sp_send` result) hits the identity overload, a scalar or a Crystal
@@ -945,6 +1657,17 @@ static void cr_pin_add_scope(CrGen *g, NameSet *s, Scope *sc, const char *name) 
   cr_pin_scope_key(k, sizeof k, sc, name);
   nameset_add_copy(s, k);
 }
+/* Register a local pin under the declaration's scope. Falling back to the bare
+   name only when no scope is available keeps the existing behavior for the
+   top level while preventing same-named locals in different methods from
+   sharing a boxed-container pin. */
+static void cr_pin_add_local(CrGen *g, NameSet *s, int node, const char *name) {
+  if (!name) return;
+  Scope *sc = comp_scope_of(g->c, node);
+  if (sc) cr_pin_add_scope(g, s, sc, name);
+  else nameset_add(s, name);
+}
+
 /* The empty-literal pin for a class's ivar: the first `@x = []` write inside a
    method of THIS class whose value is a bare empty container pins the ivar to
    the boxed spelling. The decl emitter must answer the SAME question the init
@@ -1171,6 +1894,7 @@ static int cr_recv_pin_kind(CrGen *g, int recv) {
     if (!rn) return 0;
     if (cr_pin_has(g, &g->poly_arrays, recv, rn)) return 1;
     if (cr_pin_has(g, &g->poly_hashes, recv, rn)) return 2;
+    if (nameset_has(&g->spstr_hashes, rn)) return 3;
     return 0;
   }
   if (k == NK_InstanceVariableReadNode) {
@@ -2064,6 +2788,13 @@ static const char *cr_core_class_name(CrGen *g, const char *n) {
    here; a value that merely resembles the Ruby one is a refusal, not a guess. */
 static int cr_const_remap(const char *path, const char *leaf, Buf *b) {
   if (!leaf) return 0;
+  /* Ruby's IO::SEEK_SET/CUR/END are Crystal's IO::Seek::Set/Current/End; the
+     File spellings are aliases in Ruby and take the same enum in Crystal. */
+  if (path && (sp_streq(path, "IO") || sp_streq(path, "File"))) {
+    if (sp_streq(leaf, "SEEK_SET")) { buf_puts(b, "IO::Seek::Set"); return 1; }
+    if (sp_streq(leaf, "SEEK_CUR")) { buf_puts(b, "IO::Seek::Current"); return 1; }
+    if (sp_streq(leaf, "SEEK_END")) { buf_puts(b, "IO::Seek::End"); return 1; }
+  }
   /* Ruby's Float::INFINITY is a constant VALUE, and a positive-zero divisor is
      the Crystal expression with exactly that value (verified: it compiles and
      prints Infinity). Writing the constant name itself would not compile. A bare
@@ -2093,6 +2824,8 @@ static const char *cr_missing_const(const char *path, const char *leaf) {
     { "Addrinfo", NULL, "Crystal has no Addrinfo; an address is an Addr" },
     { "Data", NULL, "Crystal 1.21 has no Data.define" },
     { "Enumerator", NULL, "Crystal has no Enumerator" },
+    { "Encoding", NULL, "Crystal has no Encoding module" },
+    { "Module", NULL, "Crystal has no Module type distinct from Class" },
     { "Queue", NULL, "Crystal's channel type is Channel, not Queue" },
     { "ConditionVariable", NULL, "Crystal has no ConditionVariable" },
     { "Regexp", NULL, "Crystal spells the class Regex; there is no Regexp" },
@@ -2225,6 +2958,7 @@ static const char *cr_exception_name(CrGen *g, const char *ruby) {
   /* Spelled differently, same meaning: CRuby raises ZeroDivisionError for `1/0`
      and Crystal raises DivisionByZeroError. Both catch the same condition. */
   if (sp_streq(ruby, "ZeroDivisionError")) return "DivisionByZeroError";
+  if (sp_streq(ruby, "StopIteration")) return "StopIteration";
   return NULL;
 }
 
@@ -2498,9 +3232,23 @@ static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) 
                                  "method differently)");
     return "size";
   }
-  /* Ruby spells these predicate methods in the third person; Crystal does not. */
-  if (sp_streq(n, "start_with?"))   return "starts_with?";
-  if (sp_streq(n, "end_with?"))     return "ends_with?";
+  /* Ruby spells these predicate methods in the third person; Crystal does not.
+     A program-defined class/poly method keeps the Ruby name: a class-value
+     receiver (the share_strings class tables) has no String arm to rename. */
+  if (sp_streq(n, "start_with?")) {
+    TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+    if (rt != TY_STRING && rt != TY_STRBUF &&
+        (cr_user_method_ok(g, n, rt, recv < 0) || cr_program_defines_method(g, n)))
+      return n;
+    return "starts_with?";
+  }
+  if (sp_streq(n, "end_with?")) {
+    TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+    if (rt != TY_STRING && rt != TY_STRBUF &&
+        (cr_user_method_ok(g, n, rt, recv < 0) || cr_program_defines_method(g, n)))
+      return n;
+    return "ends_with?";
+  }
   if (sp_streq(n, "exclude_end?"))  return "excludes_end?";
   /* Ruby's Range#cover?(other_range) walks the other Range's endpoints;
      Crystal's covers? with a Range argument fails to typecheck (its
@@ -2585,6 +3333,7 @@ static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) 
    program defines is never matched here. */
 static const char *cr_missing_method(CrGen *g, int id, int recv, const char *name) {
   if (!name) return NULL;
+  if (recv >= 0 && cr_read_is_spstr(g, recv) && cr_spstr_mutator(name)) return NULL;
   /* Ruby's Array#slice / Hash#slice / String#slice / Symbol#slice have no
      Crystal method at all -- Crystal's Array and Hash have `[]` but not `slice`
      (verified against Crystal 1.21). A user class defining `slice` is matched
@@ -2947,6 +3696,7 @@ static int cr_builtin_ok(const char *n) {
     "fill", "each_index", "max", "min", "map!", "slice_when", "upto",
     "itself", "dig", "tr",
     "compact", "flatten", "chunk_while",
+    "slice_before", "slice_after", "each_entry", "repeated_permutation",
     /* Hash -- verified byte-identical: each_key, each_value, transform_values,
        transform_keys, invert, clear (also on Array). to_h was verified on an
        Array of pairs but is NOT listed: it is net-negative in the corpus because
@@ -3428,7 +4178,14 @@ static void cr_emit_hash_entries(CrGen *g, const int *els, int from, int to, Buf
     int key = nt_ref(g->nt, els[i], "key");
     int val = nt_ref(g->nt, els[i], "value");
     if (i > from) buf_puts(b, ", ");
-    cr_emit_expr(g, key, b);
+    /* Ruby snapshots a String key (it dups and freezes it), so a mutable SpStr
+       key must be stored as its String value, not as the shared handle. */
+    if (cr_value_is_spstr(g, key)) {
+      cr_emit_expr(g, key, b);
+      buf_puts(b, ".to_s");
+    } else {
+      cr_emit_expr(g, key, b);
+    }
     buf_puts(b, " => ");
     cr_emit_operand(g, val, b);
   }
@@ -3623,6 +4380,7 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       return;
     }
     case NK_InstanceVariableReadNode: {
+      if (cr_refuse_ivar_context(g, id)) { buf_puts(b, "nil"); return; }
       const char *n = nt_str(g->nt, id, "name");   /* includes the leading @ */
       /* A read of a boxed ivar that the analyzer NARROWED to a concrete scalar
          is unboxed back; a read left poly stays the SpValue (its own methods
@@ -4164,6 +4922,130 @@ static void cr_emit_block_unbox(CrGen *g, Buf *b, const char *dst, const char *s
   else                      buf_printf(b, "%s = %s\n", dst, src);
 }
 
+/* Could this expression be a MatchData value reached through a container?
+   Used only to gate the narrow MatchData poly-index helper; it walks the
+   simple provenance forms (container reads, local initializers, array/hash
+   literals, match calls). */
+static int cr_expr_may_matchdata(CrGen *g, int id, int depth);
+static int cr_local_may_matchdata(CrGen *g, int read, const char *name, int depth) {
+  if (!name || depth > 8) return 0;
+  Scope *sc = comp_scope_of(g->c, read);
+  for (int w = 0; w < g->nt->count; w++) {
+    if (nt_kind(g->nt, w) != NK_LocalVariableWriteNode) continue;
+    const char *wn = nt_str(g->nt, w, "name");
+    if (!wn || !sp_streq(wn, name)) continue;
+    if (sc && comp_scope_of(g->c, w) != sc) continue;
+    if (cr_expr_may_matchdata(g, nt_ref(g->nt, w, "value"), depth + 1)) return 1;
+  }
+  return 0;
+}
+static int cr_expr_may_matchdata(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 8) return 0;
+  switch (nt_kind(g->nt, id)) {
+    case NK_ParenthesesNode:
+      return cr_expr_may_matchdata(g, nt_ref(g->nt, id, "body"), depth + 1);
+    case NK_LocalVariableReadNode: {
+      const char *n = nt_str(g->nt, id, "name");
+      if (cr_local_may_matchdata(g, id, n, depth + 1)) return 1;
+      /* A block parameter bound over a MatchData-containing collection:
+         `a.map { |m| m[0] }`. Walk to the enclosing BlockNode and ask its
+         call's receiver. */
+      int *par = an_parent_map(g->nt);
+      if (!par) return 0;
+      int p = (id >= 0 && id < g->nt->count) ? par[id] : -1;
+      while (p >= 0 && nt_kind(g->nt, p) != NK_BlockNode) p = par[p];
+      int found = 0;
+      if (p >= 0) {
+        int call = (p < g->nt->count) ? par[p] : -1;
+        if (call >= 0 && nt_kind(g->nt, call) == NK_CallNode) {
+          int br = nt_ref(g->nt, call, "receiver");
+          if (cr_expr_may_matchdata(g, br, depth + 1)) found = 1;
+        }
+      }
+      free(par);
+      return found;
+    }
+    case NK_CallNode: {
+      const char *n = nt_str(g->nt, id, "name");
+      if (n && (sp_streq(n, "match") || sp_streq(n, "match?"))) return 1;
+      if (n && (sp_streq(n, "[]") || sp_streq(n, "first") || sp_streq(n, "last")))
+        return cr_expr_may_matchdata(g, nt_ref(g->nt, id, "receiver"), depth + 1);
+      return 0;
+    }
+    case NK_ArrayNode: {
+      int n = 0; const int *els = nt_arr(g->nt, id, "elements", &n);
+      for (int i = 0; i < n; i++)
+        if (cr_expr_may_matchdata(g, els[i], depth + 1)) return 1;
+      return 0;
+    }
+    case NK_HashNode: {
+      int n = 0; const int *els = nt_arr(g->nt, id, "elements", &n);
+      for (int i = 0; i < n; i++)
+        if (nt_kind(g->nt, els[i]) == NK_AssocNode &&
+            cr_expr_may_matchdata(g, nt_ref(g->nt, els[i], "value"), depth + 1))
+          return 1;
+      return 0;
+    }
+    default: return 0;
+  }
+}
+
+/* A Hash or String value, possibly through one local binding. */
+static int cr_expr_is_hash_or_string(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 8) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_HashNode || k == NK_StringNode) return 1;
+  if (k == NK_ParenthesesNode)
+    return cr_expr_is_hash_or_string(g, nt_ref(g->nt, id, "body"), depth + 1);
+  if (k == NK_LocalVariableReadNode) {
+    const char *n = nt_str(g->nt, id, "name");
+    Scope *sc = comp_scope_of(g->c, id);
+    for (int w = 0; w < g->nt->count; w++) {
+      if (nt_kind(g->nt, w) != NK_LocalVariableWriteNode) continue;
+      const char *wn = nt_str(g->nt, w, "name");
+      if (!n || !wn || !sp_streq(wn, n)) continue;
+      if (sc && comp_scope_of(g->c, w) != sc) continue;
+      if (cr_expr_is_hash_or_string(g, nt_ref(g->nt, w, "value"), depth + 1)) return 1;
+    }
+  }
+  return 0;
+}
+
+/* Does this expression come from a conditional array literal carrying a Hash
+   plus a scalar (the `[{ ... }, 0][n]` shape)? Used only to gate the narrow
+   Hash|Int/String read dispatcher. */
+static int cr_expr_may_hash_scalar(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 8) return 0;
+  if (nt_kind(g->nt, id) == NK_ParenthesesNode)
+    return cr_expr_may_hash_scalar(g, nt_ref(g->nt, id, "body"), depth + 1);
+  if (nt_kind(g->nt, id) == NK_LocalVariableReadNode) {
+    const char *n = nt_str(g->nt, id, "name");
+    Scope *sc = comp_scope_of(g->c, id);
+    for (int w = 0; w < g->nt->count; w++) {
+      if (nt_kind(g->nt, w) != NK_LocalVariableWriteNode) continue;
+      const char *wn = nt_str(g->nt, w, "name");
+      if (!n || !wn || !sp_streq(wn, n)) continue;
+      if (sc && comp_scope_of(g->c, w) != sc) continue;
+      if (cr_expr_may_hash_scalar(g, nt_ref(g->nt, w, "value"), depth + 1)) return 1;
+    }
+    return 0;
+  }
+  if (nt_kind(g->nt, id) == NK_CallNode &&
+      sp_streq(nt_str(g->nt, id, "name") ? nt_str(g->nt, id, "name") : "", "[]")) {
+    int r = nt_ref(g->nt, id, "receiver");
+    if (r >= 0 && nt_kind(g->nt, r) == NK_ArrayNode) {
+      int n = 0; const int *els = nt_arr(g->nt, r, "elements", &n);
+      int has_obj = 0, has_scalar = 0;
+      for (int i = 0; i < n; i++) {
+        if (cr_expr_is_hash_or_string(g, els[i], depth + 1)) has_obj = 1;
+        if (nt_kind(g->nt, els[i]) == NK_IntegerNode) has_scalar = 1;
+      }
+      return has_obj && has_scalar;
+    }
+  }
+  return 0;
+}
+
 static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
                           const char *meth) {
   int params = nt_ref(g->nt, block, "parameters");
@@ -4194,6 +5076,38 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
   }
 
   TyKind recv_ty = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+
+  /* The block parameter bound to a mutable-String container element is itself
+     an SpStr, so its mutating reads may bypass the String-immutability gate. */
+  int rmk = cr_read_mut_container(g, recv);
+  if (preqs && pn > 0) {
+    int si = -1;
+    if (rmk == 1) si = 0;
+    else if (rmk == 2) {
+      if (meth && (sp_streq(meth, "each_value") || sp_streq(meth, "each_key")))
+        si = 0;
+      else if (meth && (sp_streq(meth, "each") || sp_streq(meth, "each_pair")) && pn >= 2)
+        si = 1;
+    }
+    if (si >= 0 && si < pn) {
+      const char *bn = nt_str(g->nt, preqs[si], "name");
+      if (bn) nameset_add(&g->spstr_locals, bn);
+    }
+    /* A mixed container can hold an SpStr in only some elements/values; the
+       block parameter may be one, so is_a?(String) has to accept both. */
+    if (rmk == 0 && cr_value_may_spstr(g, recv)) {
+      int mi = -1;
+      if (meth && (sp_streq(meth, "each_value") || sp_streq(meth, "each_key")))
+        mi = 0;
+      else if (meth && (sp_streq(meth, "each") || sp_streq(meth, "each_pair")) && pn >= 2)
+        mi = 1;
+      else mi = 0;
+      if (mi >= 0 && mi < pn) {
+        const char *bn = nt_str(g->nt, preqs[mi], "name");
+        if (bn) nameset_add(&g->spstr_maybe, bn);
+      }
+    }
+  }
 
   /* A widened array (Array(SpValue)) yields an SpValue per element, so a block
      parameter with a concrete inferred type has to be unboxed. P21 widens only
@@ -4550,6 +5464,14 @@ static void cr_emit_arg1(CrGen *g, int a, Scope *callee, int idx, Buf *b) {
     cr_emit_boxed(g, a, b);
     return;
   }
+  if (callee && idx >= 0 && idx < callee->nparams &&
+      callee->pnames && cr_param_is_spstr(g, callee, callee->pnames[idx]) &&
+      nt_kind(g->nt, a) == NK_InstanceVariableReadNode) {
+    buf_puts(b, "(");
+    cr_emit_expr(g, a, b);
+    buf_puts(b, ").not_nil!");
+    return;
+  }
   if (cr_is_multiline_ctl(nt_kind(g->nt, a)) || cr_node_is_blockcall(g, a)) {
     buf_puts(b, "(");
     cr_emit_expr(g, a, b);
@@ -4631,6 +5553,27 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
       cr_emit_expr(g, argv[0], b);
       buf_puts(b, ")[0])");
       return 1;
+    }
+    /* A `%` whose value is an SpStr or a union that can hold one needs runtime
+       conversion (SpStr is not a String for Crystal's formatter). */
+    if (sp_streq(name, "%") && argc == 1 && block < 0 &&
+        ((recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN) == TY_STRING ||
+         (recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN) == TY_STRBUF)) {
+      TyKind at = comp_ntype(g->c, argv[0]);
+      if (cr_value_is_spstr(g, argv[0]) || cr_value_may_spstr(g, argv[0]) ||
+          cr_read_is_spstr_param(g, argv[0]) ||
+          at == TY_POLY || at == TY_UNKNOWN || ty_is_array(at)) {
+        /* The receiver can be a multi-line `case`/`if` value. Wrapping it in
+           parentheses keeps the following comma outside the control
+           expression; without them Crystal parses `case ... end, x` as a
+           malformed argument list. */
+        buf_puts(b, "sp_percent((");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, "), ");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ")");
+        return 1;
+      }
     }
     /* `x == nil` / `x != nil` is the other spelling of "does this read have a
        value", so the left operand is a nil-tolerant position too. */
@@ -4758,6 +5701,177 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
     }
     buf_puts(b, ")");
     if (nt == TY_INT || nt == TY_FLOAT || nt == TY_STRING || nt == TY_BOOL) buf_puts(b, ")");
+    return 1;
+  }
+
+  /* Finite Array#cycle(n): a blockless call materializes the repeated
+     sequence into the Enumerator wrapper; the block form iterates n rounds and
+     answers nil, as Ruby's cycle does. An endless cycle(nil) stays refused. */
+  if (recv >= 0 && argc == 1 && sp_streq(name, "cycle") &&
+      ty_is_array(comp_ntype(g->c, recv)) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    if (block >= 0) {
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ".cycle(");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ").each");
+      cr_emit_block(b, g, block, 0, recv, "cycle");
+      return 1;
+    } else {
+      buf_puts(b, "Enumerator.new(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ".cycle(");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ").to_a)");
+      return 1;
+    }
+  }
+
+  /* Slice-family and combinatorial enumerators. Array receivers only. */
+  if (recv >= 0 && ty_is_array(comp_ntype(g->c, recv)) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    if ((sp_streq(name, "slice_before") || sp_streq(name, "slice_after")) &&
+        argc == 1) {
+      buf_printf(b, "sp_%s(", name);
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      if (block >= 0) {
+        buf_puts(b, ".each");
+        cr_emit_block(b, g, block, 0, recv, name);
+      }
+      return 1;
+    }
+    if (sp_streq(name, "each_entry") && argc == 0) {
+      if (block >= 0) {
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ".tap { |r| r.each");
+        cr_emit_block(b, g, block, 0, recv, "each");
+        buf_puts(b, " }");
+      } else {
+        buf_puts(b, "Enumerator.new(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ".to_a)");
+      }
+      return 1;
+    }
+    if (sp_streq(name, "repeated_permutation") && argc == 1) {
+      if (block >= 0) {
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ".repeated_permutations(");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ").each");
+        cr_emit_block(b, g, block, 0, recv, name);
+      } else {
+        buf_puts(b, "Enumerator.new(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ".repeated_permutations(");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ").to_a)");
+      }
+      return 1;
+    }
+  }
+
+  /* Blockless each_with_index/each_index answer a materialized external
+     Enumerator over [element, index] Arrays (or the indices themselves). */
+  if (recv >= 0 && block < 0 && argc == 0 &&
+      (sp_streq(name, "each_with_index") || sp_streq(name, "each_index")) &&
+      ty_is_array(comp_ntype(g->c, recv)) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    buf_puts(b, "Enumerator.new(");
+    cr_emit_recv(g, recv, b);
+    if (sp_streq(name, "each_index")) {
+      buf_puts(b, ".each_index.to_a)");
+    } else {
+      buf_puts(b, ".each_with_index.map { |pair| [pair[0], pair[1].to_i64] }.to_a)");
+    }
+    return 1;
+  }
+
+  /* Blockless each_slice/each_cons answer a materialized first-class
+     Enumerator in Ruby; Crystal's iterators have no next/peek/rewind surface.
+     Build the wrapper around the eager window array. */
+  if (recv >= 0 && block < 0 && argc == 1 &&
+      (sp_streq(name, "each_slice") || sp_streq(name, "each_cons")) &&
+      ty_is_array(comp_ntype(g->c, recv)) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    buf_printf(b, "sp_%s_enum(",
+               sp_streq(name, "each_slice") ? "each_slice" : "each_cons");
+    /* A receiver ending in a block (`xs.sort_by { ... }.each_slice(2)`) must
+       be parenthesized before the following comma. */
+    buf_puts(b, "(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, "), ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
+  /* Ruby's reduce/inject with a Symbol operator that is not a literal: fold
+     through runtime operator dispatch. Literal `reduce(:+)` keeps its existing
+     native path, so only the dynamic-symbol shape changes. */
+  if (CR_POLY_CONTAINERS && recv >= 0 && block < 0 &&
+      (sp_streq(name, "reduce") || sp_streq(name, "inject")) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0) &&
+      ((argc == 1 &&
+        (comp_ntype(g->c, argv[0]) == TY_SYMBOL ||
+         comp_ntype(g->c, argv[0]) == TY_POLY ||
+         comp_ntype(g->c, argv[0]) == TY_UNKNOWN) &&
+        nt_kind(g->nt, argv[0]) != NK_SymbolNode) ||
+       (argc == 2 &&
+        (comp_ntype(g->c, argv[1]) == TY_SYMBOL ||
+         comp_ntype(g->c, argv[1]) == TY_POLY ||
+         comp_ntype(g->c, argv[1]) == TY_UNKNOWN) &&
+        nt_kind(g->nt, argv[1]) != NK_SymbolNode))) {
+    buf_puts(b, "sp_reduce_sym(");
+    cr_emit_recv(g, recv, b);
+    if (argc == 2) {
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+    }
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[argc - 1], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
+  /* A concat into a pinned Array(SpValue) boxes each source element. The
+     source can be a concrete array of a different element type; Crystal's
+     native concat then tries to copy Pointer(Int64) into Pointer(SpValue). */
+  if (CR_POLY_CONTAINERS && recv >= 0 && argc == 1 && block < 0 &&
+      sp_streq(name, "concat") && cr_recv_pin_kind(g, recv) == 1 &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    buf_puts(b, "sp_concat_any(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
+  /* A push whose receiver is a CONTAINER-ELEMENT read (`a[0] << x`,
+     `h[k] << x`) can be an Array(SpValue) even though no pin names the read
+     expression: the element type came from an `Array.new(n, [])` fill or a
+     hash literal with empty-array values. The runtime helper boxes only for
+     the Array(SpValue) case; a concrete Array(T) takes the generic overload
+     and keeps its element type. */
+  if (CR_POLY_CONTAINERS && recv >= 0 && argc == 1 && block < 0 &&
+      sp_streq(name, "<<") &&
+      (ty_is_array(comp_ntype(g->c, recv)) ||
+       comp_ntype(g->c, recv) == TY_POLY) &&
+      nt_kind(g->nt, recv) == NK_CallNode &&
+      sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "", "[]") &&
+      comp_ntype(g->c, argv[0]) != TY_STRING &&
+      comp_ntype(g->c, argv[0]) != TY_STRBUF &&
+      !cr_value_is_spstr(g, argv[0]) && !cr_value_may_spstr(g, argv[0]) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    buf_puts(b, "sp_shovel_any(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
     return 1;
   }
 
@@ -5048,6 +6162,50 @@ static int cr_emit_self_return_wrap(CrGen *g, const CrCall *c, Buf *b) {
 static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
+  /* Poly receiver with a Range index: Symbol slices its name, String/Array
+     keep their slice. This is narrower than general poly indexing. */
+  if (recv >= 0 && sp_streq(name, "[]") && argc == 1 &&
+      comp_ntype(g->c, recv) == TY_POLY &&
+      (comp_ntype(g->c, argv[0]) == TY_RANGE ||
+       comp_ntype(g->c, argv[0]) == TY_STR_RANGE ||
+       nt_kind(g->nt, argv[0]) == NK_RangeNode) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    buf_puts(b, "sp_poly_slice(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
+  /* A MatchData reached through a container is a nilable poly value; its
+     Int/String index needs the narrow MatchData helper. Other poly receivers
+     keep the ordinary path. */
+  if (recv >= 0 && sp_streq(name, "[]") && argc == 1 &&
+      comp_ntype(g->c, recv) == TY_POLY &&
+      cr_expr_may_matchdata(g, recv, 0) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    buf_puts(b, "sp_matchdata_get(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
+  /* Hash|Int/String|Int from a conditional array literal. */
+  if (recv >= 0 && sp_streq(name, "[]") && argc == 1 &&
+      comp_ntype(g->c, recv) == TY_POLY &&
+      cr_expr_may_hash_scalar(g, recv, 0) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    buf_puts(b, "sp_poly_hash_index(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
   /* index read: Crystal uses bracket syntax, not a .[]() call.
      Ruby's `h[k]` / `a[i]` answer nil for a missing key or an out-of-range index;
      Crystal's `[]` raises KeyError/IndexError. The `?` form is the translation
@@ -5067,6 +6225,9 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
     int nilable = g->nil_ok && argc == 1 &&
                   nt_kind(g->nt, argv[0]) != NK_RangeNode &&
                   (ty_is_hash(rt) || ty_is_array(rt));
+    /* A Hash.new default block answers a missing key itself; `[]?` would
+       bypass it and return nil. */
+    if (cr_local_default_hash(g, recv)) nilable = 0;
     /* `s[regexp, name]` is the named-capture read. Ruby answers nil when the
        group did not participate; Crystal's `[]` instead declares a non-nilable
        String and asserts a match, so the nil answer is the `[]?` form. This is
@@ -5159,6 +6320,47 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* A poly hash parameter is emitted as Hash(SpValue, SpValue): a store boxes
+     both operands even when the receiver is not a pinned local. */
+  if (recv >= 0 && sp_streq(name, "[]=") && argc == 2 &&
+      cr_recv_poly_hash_param(g, recv) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    buf_puts(b, "sp_hash_store_any(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[1], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
+  /* A poly/unknown receiver's store goes through the runtime dispatcher: its
+     emitted static type may be Hash(SpValue, SpValue) or Array(SpValue) even
+     when the analyzer only knows TY_POLY. Concrete containers take the generic
+     overload and keep their own element type. */
+  int poly_store = recv >= 0 &&
+      (comp_ntype(g->c, recv) == TY_POLY ||
+       comp_ntype(g->c, recv) == TY_UNKNOWN ||
+       comp_ntype(g->c, recv) == TY_POLY_POLY_HASH);
+  if (!poly_store && recv >= 0 && ty_is_hash(comp_ntype(g->c, recv))) {
+    Buf probe; memset(&probe, 0, sizeof probe);
+    int concrete = cr_map_type(g, comp_ntype(g->c, recv), &probe);
+    free(probe.p);
+    if (!concrete) poly_store = 1;
+  }
+  if (recv >= 0 && sp_streq(name, "[]=") && argc == 2 && poly_store &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    buf_puts(b, "sp_hash_store_any(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[1], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
   /* index write: `a[i] = v` reaches the analyzer as a .[]= call. Crystal's
      bracket assignment is an expression that evaluates to the stored value,
      the same as Ruby's, so this holds in statement and value position alike. */
@@ -5218,9 +6420,425 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
   return 0;
 }
 
+/* A plain two-parameter block (`|k, v|`): two required params, no optional,
+   post or rest parameter. Used by the Hash#each_pair rewrite, where Crystal's
+   Hash#each yields one {K,V} Tuple that auto-splats into exactly two params. */
+static int cr_block_is_plain_pair(CrGen *g, int block) {
+  int params = nt_ref(g->nt, block, "parameters");
+  if (params < 0) return 0;
+  const char *pty = nt_type(g->nt, params);
+  int inner = -1;
+  if (pty && sp_streq(pty, "BlockParametersNode"))
+    inner = nt_ref(g->nt, params, "parameters");
+  else if (pty && sp_streq(pty, "ParametersNode"))
+    inner = params;
+  if (inner < 0) return 0;
+  int reqn = 0, optn = 0, postn = 0;
+  nt_arr(g->nt, inner, "requireds", &reqn);
+  nt_arr(g->nt, inner, "optionals", &optn);
+  nt_arr(g->nt, inner, "posts", &postn);
+  int rest = nt_ref(g->nt, inner, "rest");
+  return reqn == 2 && optn == 0 && postn == 0 && rest < 0;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
+  TyKind srt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+  const char *rconst = (recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode)
+                           ? nt_str(g->nt, recv, "name") : NULL;
+
+  /* Shapes the target deliberately does not model. Refusing them at the Ruby
+     line is the honest state; emitting them produced a Crystal build error with
+     no indication that the feature is out of subset. */
+  if (rconst && sp_streq(rconst, "ENV") && sp_streq(name, "delete") && block >= 0) {
+    cr_mark_unsupported(g, id,
+      "ENV.delete with a block (Crystal's ENV.delete takes no block)");
+    buf_puts(b, "nil");
+    return 1;
+  }
+  if (rconst && (sp_streq(rconst, "Thread") || sp_streq(rconst, "Fiber")) &&
+      sp_streq(name, "new") && comp_class_index(g->c, rconst) < 0) {
+    cr_mark_unsupportedf(g, id,
+      "%s.new (Thread/Fiber are outside the Crystal subset)", rconst);
+    buf_puts(b, "nil");
+    return 1;
+  }
+  if (rconst && sp_streq(rconst, "Fiber") && comp_class_index(g->c, rconst) < 0 &&
+      (sp_streq(name, "[]") || sp_streq(name, "[]="))) {
+    cr_mark_unsupported(g, id,
+      "Fiber storage access (Fiber is outside the Crystal subset)");
+    buf_puts(b, "nil");
+    return 1;
+  }
+
+  if (rconst && sp_streq(rconst, "File") && sp_streq(name, "join")) {
+    buf_puts(b, "File.join(");
+    for (int i = 0; i < argc; i++) {
+      if (i) buf_puts(b, ", ");
+      cr_emit_expr(g, argv[i], b);
+      buf_puts(b, ".to_s");
+    }
+    buf_puts(b, ")");
+    return 1;
+  }
+
+  /* A String|SpStr parameter's append dispatches on the runtime arm. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "<<") &&
+      cr_read_is_spstr_param(g, recv)) {
+    buf_puts(b, "sp_str_shovel(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "[]") &&
+      !cr_user_method_ok(g, name, srt, 0) &&
+      !cr_value_is_spstr(g, recv) && !cr_read_is_spstr(g, recv) &&
+      (cr_read_may_spstr(g, recv) || cr_value_may_spstr(g, recv))) {
+    buf_puts(b, "sp_mut_index(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
+  /* A value that may be an SpStr in a mixed union needs runtime dispatch for
+     these mutators; a plain array/poly receiver must not take this path. */
+  if (recv >= 0 && !cr_user_method_ok(g, name, srt, 0) &&
+      (cr_read_may_spstr(g, recv) || cr_value_may_spstr(g, recv))) {
+    if (sp_streq(name, "<<") && argc == 1 && block < 0) {
+      buf_puts(b, "sp_mut_shovel(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
+    if (sp_streq(name, "concat") && argc == 1 && block < 0) {
+      buf_puts(b, "sp_mut_concat(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
+    if (sp_streq(name, "upcase!") && argc == 0 && block < 0) {
+      buf_puts(b, "sp_mut_upcase(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")");
+      return 1;
+    }
+  }
+
+  /* A mutable SpStr local/block parameter answers the Ruby in-place mutators
+     directly. This runs before the String immutability and index specials so
+     `s << x`, `s[i] = x`, `s.upcase!` reach SpStr's methods. */
+  if (recv >= 0 && cr_read_is_spstr(g, recv) && cr_spstr_mutator(name) &&
+      (block < 0 || sp_streq(name, "sub!") || sp_streq(name, "gsub!"))) {
+    if (sp_streq(name, "[]") && argc == 1) {
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, "[");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, "]");
+      return 1;
+    }
+    if (sp_streq(name, "[]=") && argc == 2) {
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, "[");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, "] = ");
+      cr_emit_expr(g, argv[1], b);
+      return 1;
+    }
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, ".%s(", name);
+    for (int i = 0; i < argc; i++) {
+      if (i) buf_puts(b, ", ");
+      cr_emit_expr(g, argv[i], b);
+    }
+    buf_puts(b, ")");
+    if (block >= 0) cr_emit_block(b, g, block, 0, recv, name);
+    return 1;
+  }
+
+  /* Remaining name/arity gaps where Crystal's pair/enumeration model has no
+     exact equivalent. Each is a named refusal rather than a build error; a
+     later value-model rung can turn the individual shape back on. */
+  if (recv >= 0 && !cr_user_method_ok(g, name, srt, 0) &&
+      (ty_is_array(srt) || ty_is_obj_array(srt)) &&
+      (sp_streq(name, "assoc") || sp_streq(name, "rassoc"))) {
+    cr_mark_unsupportedf(g, id,
+      "Array#%s (Crystal has no pair-search; the pair element shape differs)",
+      name);
+    buf_puts(b, "nil");
+    return 1;
+  }
+  if (recv >= 0 && !cr_user_method_ok(g, name, srt, 0) &&
+      (srt == TY_RANGE || srt == TY_STR_RANGE || srt == TY_FLOAT_RANGE) &&
+      sp_streq(name, "overlap?")) {
+    cr_mark_unsupported(g, id,
+      "Range#overlap? (Crystal 1.21 has no Range overlap predicate)");
+    buf_puts(b, "nil");
+    return 1;
+  }
+  if (recv >= 0 && !cr_user_method_ok(g, name, srt, 0) &&
+      ty_is_hash(srt) && sp_streq(name, "sort")) {
+    cr_mark_unsupported(g, id,
+      "Hash#sort (Crystal's Hash has no sort; its pairs are Tuples, not Ruby's Arrays)");
+    buf_puts(b, "nil");
+    return 1;
+  }
+  if (recv >= 0 && !cr_user_method_ok(g, name, srt, 0) &&
+      ty_is_array(srt) && sp_streq(name, "concat") && argc > 1) {
+    cr_mark_unsupported(g, id,
+      "Array#concat with several arguments (Crystal's concat takes one; Ruby snapshots aliases)");
+    buf_puts(b, "nil");
+    return 1;
+  }
+  if (recv >= 0 && !cr_user_method_ok(g, name, srt, 0) &&
+      ty_is_array(srt) && sp_streq(name, "fetch") && argc == 1 &&
+      comp_ntype(g->c, argv[0]) == TY_BOOL) {
+    cr_mark_unsupported(g, id,
+      "Array#fetch with a Bool index (Ruby raises TypeError; Crystal's fetch takes an Int and a default)");
+    buf_puts(b, "nil");
+    return 1;
+  }
+
+  /* Pure spelling gaps in the Crystal stdlib. Each has a direct equivalent
+     whose Ruby semantics are identical for the shape gated here; a shape
+     outside the gate falls through to the existing allowlist/refusal path. */
+
+  /* Hash#each_pair is Hash#each's alias in Ruby. Crystal's Hash has no
+     each_pair, but Hash#each yields the same {K,V} pair, so a plain two-param
+     block auto-splats exactly as Ruby's pair yield does. A one-param block
+     would receive a Tuple rather than Ruby's Array, and a blockless call would
+     answer an Iterator rather than an Enumerator, so those stay for the
+     Enumerator/refusal work. */
+  if (recv >= 0 && block >= 0 && sp_streq(name, "each_pair") &&
+      ty_is_hash(srt) && !cr_user_method_ok(g, name, srt, 0) &&
+      cr_block_is_plain_pair(g, block)) {
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".each");
+    cr_emit_block(b, g, block, 0, recv, "each_pair");
+    return 1;
+  }
+
+  /* Crystal's blockless Int#upto/#downto builds an iterator whose stop test is
+     `current == to`; with a Float endpoint that equality never holds, so the
+     iterator runs until overflow (the test hangs). Ruby floors an upto Float
+     limit and ceils a downto limit, which is exactly the integer endpoint the
+     iterator wants. The block forms compare with < / > and already terminate. */
+  if (recv >= 0 && block < 0 && argc == 1 &&
+      (sp_streq(name, "upto") || sp_streq(name, "downto")) &&
+      srt == TY_INT && comp_ntype(g->c, argv[0]) == TY_FLOAT) {
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, ".%s((", name);
+    cr_emit_expr(g, argv[0], b);
+    buf_printf(b, ").%s.to_i)", sp_streq(name, "upto") ? "floor" : "ceil");
+    return 1;
+  }
+
+  if (recv >= 0 && argc == 2 && sp_streq(name, "store") &&
+      ty_is_hash(srt) && !cr_user_method_ok(g, name, srt, 0)) {
+    int pk = cr_recv_pin_kind(g, recv);
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, "[");
+    if (pk == 2) cr_emit_boxed(g, argv[0], b);
+    else         cr_emit_expr(g, argv[0], b);
+    buf_puts(b, "] = ");
+    if (pk == 2) cr_emit_boxed(g, argv[1], b);
+    else         cr_emit_expr(g, argv[1], b);
+    return 1;
+  }
+
+  /* An empty hash argument to merge!/update has no inferred K/V in a
+     value-position argument, so the generic emitter spells the boxed
+     Hash(SpValue, SpValue).new -- which cannot merge into a concrete
+     Hash(Symbol, Int64). sp_merge_empty keeps the receiver's own concrete type. */
+  if (recv >= 0 && argc == 1 && block < 0 &&
+      (sp_streq(name, "merge!") || sp_streq(name, "update")) &&
+      !cr_user_method_ok(g, name, srt, 0) &&
+      nt_kind(g->nt, argv[0]) == NK_HashNode) {
+    int en = 0;
+    nt_arr(g->nt, argv[0], "elements", &en);
+    if (en == 0) {
+      buf_puts(b, "sp_merge_empty(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")");
+      return 1;
+    }
+  }
+
+  /* Ruby's Hash#update without a block is merge! (both answer self and merge
+     the argument's entries in argument order). The block form's callback is
+     Ruby's |key, old, new| while Crystal's update yields only the old value, so
+     that shape is left to the ordinary gate. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "update") &&
+      ty_is_hash(srt) && !cr_user_method_ok(g, name, srt, 0)) {
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".merge!(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
+  /* Kernel#warn has no Crystal top-level method. Ruby renders each argument
+     like puts, recursively flattening Arrays (an empty Array prints nothing)
+     and printing nil as an empty line; sp_warn reproduces that. A user-defined
+     warn still wins. */
+  if (recv < 0 && sp_streq(name, "warn") &&
+      !cr_user_method_ok(g, name, TY_UNKNOWN, 1)) {
+    if (argc == 0) {
+      buf_puts(b, "sp_warn(nil)");
+      return 1;
+    }
+    if (argc == 1) {
+      buf_puts(b, "sp_warn(");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
+    buf_puts(b, "begin ");
+    for (int i = 0; i < argc; i++) {
+      if (i) buf_puts(b, "; ");
+      buf_puts(b, "sp_warn(");
+      cr_emit_expr(g, argv[i], b);
+      buf_puts(b, ")");
+    }
+    buf_puts(b, "; nil end");
+    return 1;
+  }
+
+  /* Integer#truncate with no precision is self in Ruby; Crystal has no
+     Integer#truncate at all. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "truncate") &&
+      (srt == TY_INT || srt == TY_BIGINT) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    cr_emit_expr(g, recv, b);
+    return 1;
+  }
+
+  /* Ruby's String.new(str) is a mutable copy of str. Crystal's String.new
+     takes a Pointer and rejects a String argument, so the mutable SpStr copy
+     carries Ruby's String mutability. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "new") &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      sp_streq(nt_str(g->nt, recv, "name"), "String") &&
+      (comp_ntype(g->c, argv[0]) == TY_STRING ||
+       comp_ntype(g->c, argv[0]) == TY_STRBUF)) {
+    buf_puts(b, "SpStr.new(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
+  /* Ruby's Array#zip with no arguments puts each element in its own
+     one-element Array; Crystal's zip requires at least one other enumerable. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "zip") &&
+      (ty_is_array(srt) || ty_is_obj_array(srt)) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    char z[32];
+    snprintf(z, sizeof z, "__cr_z%d", g->tmp_seq++);
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, ".map { |%s| [%s] }", z, z);
+    return 1;
+  }
+
+  /* Ruby's Array#take(n) is Crystal's first(n). A negative count raises
+     ArgumentError in both; Crystal's message differs (the ledger's
+     error-message-text family), but the shape is no longer a build error. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "take") &&
+      (ty_is_array(srt) || ty_is_obj_array(srt)) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".first(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
+  /* Ruby's IO#print with no arguments prints nothing and answers nil; Crystal's
+     IO#print requires at least one argument. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "print") &&
+      srt == TY_IO && !cr_user_method_ok(g, name, srt, 0)) {
+    buf_puts(b, "nil");
+    return 1;
+  }
+  if (recv < 0 && argc == 0 && block < 0 && sp_streq(name, "print") &&
+      !cr_user_method_ok(g, name, TY_UNKNOWN, 1)) {
+    buf_puts(b, "nil");
+    return 1;
+  }
+
+  /* Ruby's String#start_with? / #end_with? accept several candidate Strings
+     and OR them; Crystal's take exactly one. Zero candidates answer false. */
+  if (recv >= 0 && block < 0 && argc != 1 &&
+      (srt == TY_STRING || srt == TY_STRBUF || srt == TY_POLY ||
+       srt == TY_UNKNOWN) &&
+      (sp_streq(name, "start_with?") || sp_streq(name, "end_with?")) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    if (argc == 0) {
+      buf_puts(b, "false");
+      return 1;
+    }
+    int all_str = 1;
+    for (int i = 0; i < argc; i++)
+      if (comp_ntype(g->c, argv[i]) != TY_STRING &&
+          comp_ntype(g->c, argv[i]) != TY_STRBUF) all_str = 0;
+    if (all_str) {
+      buf_printf(b, "%s(", sp_streq(name, "start_with?")
+                            ? "sp_str_starts_with_any"
+                            : "sp_str_ends_with_any");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", [");
+      for (int i = 0; i < argc; i++) {
+        if (i) buf_puts(b, ", ");
+        cr_emit_expr(g, argv[i], b);
+      }
+      buf_puts(b, "])");
+      return 1;
+    }
+  }
+
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "read") &&
+      srt == TY_IO && !cr_user_method_ok(g, name, srt, 0)) {
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".gets_to_end");
+    return 1;
+  }
+
+  /* Ruby's IO#read(n) answers up to n bytes as a String, or nil at EOF;
+     Crystal's IO#read takes a Slice and answers the byte count. sp_io_read
+     keeps Ruby's nil/empty-string distinction. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "read") &&
+      srt == TY_IO && !cr_user_method_ok(g, name, srt, 0)) {
+    buf_puts(b, "sp_io_read(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
+  /* Ruby's IO#write(String) answers the number of bytes written; Crystal's
+     IO#write takes a Slice and answers Nil. sp_io_write bridges both. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "write") &&
+      srt == TY_IO &&
+      (comp_ntype(g->c, argv[0]) == TY_STRING ||
+       comp_ntype(g->c, argv[0]) == TY_STRBUF) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    buf_puts(b, "sp_io_write(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
   /* Ruby's Array#fill with a block answers the block's result for each index;
      Crystal's fill block must return the element type, but it yields the index
      as an Int32, so `a.fill(..) { |i| i }` on an Array(Int64) is a type error. */
@@ -5260,12 +6878,23 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       int route = cr_user_method_ok(g, "+@", urt, 0) ||
                   ((urt == TY_UNKNOWN || cr_is_poly(urt)) &&
                    cr_program_defines_method(g, "+@"));
-      /* Parenthesize only when a suffix is appended: `+(a || b)` must not
-         emit `a || b.sp_pos`, where the postfix would bind to the right
-         operand. The identity case emits the operand bare. */
-      if (route) buf_puts(b, "(");
+      if (route) {
+        buf_puts(b, "(");
+        cr_emit_expr(g, recv, b);
+        buf_puts(b, ").sp_pos");
+        return 1;
+      }
+      /* Ruby's `+s` is the mutable-String marker: a String value becomes a
+         mutable copy (identity for a mutable SpStr). Crystal's String is
+         immutable, so this is where a Ruby-mutable string is born. */
+      if (urt == TY_STRING || urt == TY_STRBUF) {
+        buf_puts(b, "SpStr.wrap(");
+        cr_emit_expr(g, recv, b);
+        buf_puts(b, ")");
+        return 1;
+      }
+      /* Every other `+x` is Ruby's identity. */
       cr_emit_expr(g, recv, b);
-      if (route) buf_puts(b, ").sp_pos");
       return 1;
     }
     buf_printf(b, "%c(", name[0]); cr_emit_expr(g, recv, b); buf_puts(b, ")");
@@ -5304,6 +6933,41 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ".to_a");
     return 1;
   }
+  /* A blockless each_with_index/each_index whose RESULT is itself the
+     Enumerator (a method tail or a first-class binding) keeps the external
+     wrapper. Chains whose result is consumed as an array fall through to the
+     existing .to_a materialization below. */
+  if (recv >= 0 && block < 0 && argc == 0 &&
+      (sp_streq(name, "each_with_index") || sp_streq(name, "each_index")) &&
+      ty_is_array(comp_ntype(g->c, recv)) &&
+      id == g->tail_value &&
+      comp_ntype(g->c, id) == TY_ENUMERATOR &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    buf_puts(b, "Enumerator.new(");
+    cr_emit_recv(g, recv, b);
+    if (sp_streq(name, "each_index")) {
+      buf_puts(b, ".each_index.to_a)");
+    } else {
+      buf_puts(b, ".each_with_index.map { |pair| [pair[0], pair[1].to_i64] }.to_a)");
+    }
+    return 1;
+  }
+
+  /* `arr.each_with_index.to_a` is an Array of [element, index] Arrays in
+     Ruby; the blockless branch below materializes Tuples for the sort_by/to_h
+     chains. Rewrite this one consumer to the Ruby pair shape. */
+  if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "to_a") &&
+      nt_kind(g->nt, recv) == NK_CallNode &&
+      sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "",
+               "each_with_index")) {
+    int inner = nt_ref(g->nt, recv, "receiver");
+    if (inner >= 0 && ty_is_array(comp_ntype(g->c, inner))) {
+      cr_emit_recv(g, inner, b);
+      buf_puts(b, ".each_with_index.map { |pair| [pair[0], pair[1].to_i64] }.to_a");
+      return 1;
+    }
+  }
+
   /* A blockless each_with_index is a pair Enumerator in Ruby. Crystal's is a
      lazy Iterator with no sort_by/size and without Ruby's Enumerable shape, so
      materialize it to an Array of {element, index} Tuples -- what the
@@ -5329,8 +6993,34 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     int bad = !is_const_arg;   /* a runtime class value has no type form */
     if (is_const_arg) {
       const char *cn = nt_str(g->nt, argv[0], "name");
+      if (cn && sp_streq(cn, "String") && comp_class_index(g->c, cn) < 0 &&
+          (cr_read_is_spstr(g, recv) || cr_read_may_spstr(g, recv))) {
+        if (nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
+          cr_emit_recv(g, recv, b);
+          buf_puts(b, ".is_a?(String) || ");
+          cr_emit_recv(g, recv, b);
+          buf_puts(b, ".is_a?(SpStr)");
+          /* Parenthesized by the caller's condition context; the direct spelling
+             lets Crystal narrow the union in the then-arm. */
+          return 1;
+        }
+        char t[32];
+        snprintf(t, sizeof t, "__cr_s%d", g->tmp_seq++);
+        buf_puts(b, "(begin ");
+        buf_printf(b, "%s = ", t);
+        cr_emit_recv(g, recv, b);
+        buf_printf(b, "; %s.is_a?(String) || %s.is_a?(SpStr) end)", t, t);
+        return 1;
+      }
       int ci = cn ? comp_class_index(g->c, cn) : -1;
       if (ci >= 0 && comp_class_is_module(g->c, &g->c->classes[ci])) bad = 1;
+      const char *why = (ci < 0 && cn) ? cr_missing_const(NULL, cn) : NULL;
+      if (why) {
+        cr_mark_unsupportedf(g, id,
+          "is_a?/kind_of?/instance_of? with the constant '%s' (%s)", cn, why);
+        buf_puts(b, "nil");
+        return 1;
+      }
     }
     if (bad) {
       cr_mark_unsupported(g, id, "is_a?/kind_of?/instance_of? with a runtime class "
@@ -5543,10 +7233,14 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      cannot even be iterated in Crystal (Range#each steps with succ, which a
      Float endpoint has not), so its max/min/first would fail to build too,
      while Ruby answers an inclusive range's endpoint without iterating. Emit
-     the endpoint directly. */
-  if (recv >= 0 && argc == 0 && block < 0) {
+     the endpoint directly. `last(n)` on a literal range with both bounds is the
+     same materialization Ruby performs; an endless, beginless, Float, or
+     value-held range is refused instead of handed to an iterator that would
+     never finish. */
+  if (recv >= 0 && block < 0 && argc <= 1) {
     TyKind rrt = comp_ntype(g->c, recv);
-    int is_range = (rrt == TY_RANGE || rrt == TY_FLOAT_RANGE);
+    int is_range = (rrt == TY_RANGE || rrt == TY_FLOAT_RANGE ||
+                    rrt == TY_STR_RANGE);
     int flt = (rrt == TY_FLOAT_RANGE), incl = 1;
     if (is_range && nt_kind(g->nt, recv) == NK_RangeNode) {
       int rl = nt_ref(g->nt, recv, "left"), rr = nt_ref(g->nt, recv, "right");
@@ -5555,8 +7249,23 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       incl = !(nt_int(g->nt, recv, "flags", 0) & 4);
     }
     if (is_range && sp_streq(name, "last")) {
+      if (argc == 0) {
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ".end");
+        return 1;
+      }
+      int rl = nt_ref(g->nt, recv, "left"), rr = nt_ref(g->nt, recv, "right");
+      if (nt_kind(g->nt, recv) != NK_RangeNode || rl < 0 || rr < 0 || flt) {
+        cr_mark_unsupported(g, id,
+          "Range#last(n) on an endless, beginless, Float, or value-held range "
+          "(Crystal cannot materialize it; Ruby may raise RangeError)");
+        buf_puts(b, "nil");
+        return 1;
+      }
       cr_emit_recv(g, recv, b);
-      buf_puts(b, ".end");
+      buf_puts(b, ".to_a.last(");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
       return 1;
     }
     if (is_range && flt && (sp_streq(name, "first") ||
@@ -5632,6 +7341,59 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     }
   }
 
+  /* `default_hash.merge({})`: the empty literal would otherwise be emitted as
+     Hash(SpValue, SpValue), which cannot merge into the wrapper's concrete K/V.
+     Copy the receiver (including its default Proc) instead. */
+  if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "merge") &&
+      cr_local_default_hash(g, recv) &&
+      nt_kind(g->nt, argv[0]) == NK_HashNode) {
+    int en = 0;
+    nt_arr(g->nt, argv[0], "elements", &en);
+    if (en == 0) {
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ".merge_empty");
+      return 1;
+    }
+  }
+
+  /* Ruby's Hash#default_proc: nil for an ordinary hash, the stored Proc for
+     one built by Hash.new { ... }. Default-hash locals are wrappers that own
+     the Proc; ordinary hashes answer nil. */
+  if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "default_proc")) {
+    if (cr_local_default_hash(g, recv)) {
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ".default_proc");
+      return 1;
+    }
+    if (ty_is_hash(srt) || nt_kind(g->nt, recv) == NK_HashNode) {
+      buf_puts(b, "nil");
+      return 1;
+    }
+  }
+
+  /* Ruby's Hash#first answers a [key, value] Array, or nil when empty;
+     Crystal's Hash#first answers a Tuple. */
+  if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "first") &&
+      ty_is_hash(srt) && !cr_user_method_ok(g, name, srt, 0)) {
+    buf_puts(b, "sp_hash_first(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
+  /* `regexp.match(str).captures` reaches a `MatchData | Nil` in Crystal,
+     while Ruby treats a successful match as the receiver and only raises if it
+     is nil. The corpus shape is a successful match; assert it so the capture
+     Array is usable, matching the index-read path's `.not_nil!`. */
+  if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "captures") &&
+      nt_kind(g->nt, recv) == NK_CallNode &&
+      sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "", "match") &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".not_nil!.captures");
+    return 1;
+  }
+
   /* Ruby's Hash#fetch(key) with no default raises KeyError on a miss, which is
      exactly Crystal's `h[key]`; Crystal's own fetch() requires a default. */
   if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "fetch") &&
@@ -5641,6 +7403,77 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, "]");
     return 1;
+  }
+
+  /* Ruby's one-argument Array#fetch, with or without a block. The no-block
+     form raises with Ruby's exact bounds message; the block form yields the
+     index for every out-of-range read, including negative indexes, where
+     Crystal's own block form can raise. A poly receiver is included for the
+     no-block form: `yield.fetch(i)` reaches here with the inlined array's
+     element type but an analyzer type of poly. */
+  if (recv >= 0 && argc == 1 && sp_streq(name, "fetch") &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    TyKind rt = comp_ntype(g->c, recv);
+    /* A poly receiver can be a user object with its own fetch; only claim it
+       for Array when the program defines no user `fetch` at all. */
+    int arrish = ty_is_array(rt) ||
+                 (block < 0 && rt == TY_POLY &&
+                  !cr_program_defines_method(g, "fetch"));
+    if (arrish && block < 0) {
+      buf_puts(b, "sp_arr_fetch(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
+    if (ty_is_array(rt) && block >= 0) {
+      buf_puts(b, "sp_arr_fetch_block(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      cr_emit_block(b, g, block, 0, recv, name);
+      return 1;
+    }
+  }
+  /* `a.fetch(i, default)` evaluates its default only on a miss, and Ruby's
+     out-of-range array read inside that default answers nil. The general call
+     path leaves the default nil-intolerant, so `a.fetch(4, [3][n])` crashed on
+     the out-of-range `[3][n]` instead of passing nil as the default. */
+  if (recv >= 0 && block < 0 && argc == 2 && sp_streq(name, "fetch") &&
+      ty_is_array(comp_ntype(g->c, recv)) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".fetch(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ", ");
+    int sv = g->nil_ok;
+    g->nil_ok = 1;
+    cr_emit_expr(g, argv[1], b);
+    g->nil_ok = sv;
+    buf_puts(b, ")");
+    return 1;
+  }
+
+  /* Ruby's File.delete / File.unlink takes any number of paths and answers the
+     count; Crystal's takes exactly one. */
+  if (recv >= 0 && argc > 1 && (sp_streq(name, "delete") || sp_streq(name, "unlink")) &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      sp_streq(nt_str(g->nt, recv, "name"), "File")) {
+    int all_str = 1;
+    for (int i = 0; i < argc; i++)
+      if (comp_ntype(g->c, argv[i]) != TY_STRING &&
+          comp_ntype(g->c, argv[i]) != TY_STRBUF) all_str = 0;
+    if (all_str) {
+      buf_puts(b, "sp_file_delete_many([");
+      for (int i = 0; i < argc; i++) {
+        if (i) buf_puts(b, ", ");
+        cr_emit_expr(g, argv[i], b);
+      }
+      buf_puts(b, "])");
+      return 1;
+    }
   }
 
   /* Ruby's File.delete / File.unlink with no path delete nothing and answer 0;
@@ -6382,6 +8215,25 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
          argument (`arr.inject(:+)`) has no Crystal form, so it stays refused.
          The block is emitted with the RUBY name (the yield oracle is keyed on
          Ruby names), the call with the Crystal name. */
+      /* Finite Array#cycle(n) is synthesized as __enum_cycle__<id>(recv, n). */
+      if (strncmp(name, "__enum_cycle__", 14) == 0 && recv < 0 && argc == 2 &&
+          ty_is_array(comp_ntype(g->c, argv[0]))) {
+        if (block >= 0) {
+          cr_emit_expr(g, argv[0], b);
+          buf_puts(b, ".cycle(");
+          cr_emit_expr(g, argv[1], b);
+          buf_puts(b, ").each");
+          cr_emit_block(b, g, block, 0, argv[0], "cycle");
+        } else {
+          buf_puts(b, "Enumerator.new(");
+          cr_emit_expr(g, argv[0], b);
+          buf_puts(b, ".cycle(");
+          cr_emit_expr(g, argv[1], b);
+          buf_puts(b, ").to_a)");
+        }
+        return;
+      }
+
       char ruby[32];
       TyKind erty = argc >= 1 ? comp_ntype(g->c, argv[0]) : TY_UNKNOWN;
       const char *real = cr_enum_passthrough(name, erty, ruby, sizeof ruby);
@@ -6427,7 +8279,8 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
       buf_puts(b, "nil");
       return;
     }
-    if (!cr_builtin_ok(name) && !isa_const && !user_meth) {
+    if (!cr_builtin_ok(name) && !isa_const && !user_meth &&
+        !(recv >= 0 && cr_read_is_spstr(g, recv) && cr_spstr_mutator(name))) {
       /* A receiverless call, or a call on a CONCRETE type, is verifiable: an
          unknown method there would be a Crystal build error, so refuse it. A call
          on an untyped (poly/unknown) receiver defers to Crystal's dynamic dispatch
@@ -6568,6 +8421,56 @@ static void cr_emit_ctl_value(CrGen *g, int id, Buf *b) {
   cr_emit_expr(g, av[0], b);
 }
 
+/* Emit a declaration for one local bound to a bare empty array literal.
+   Used by the multi-assign fast path, where the literal has no declaration
+   node of its own to consult; the push scan is keyed by the target name, the
+   same question a single `a = []` binding asks. Returns 0 when no precise
+   spelling is available and the caller should use its general path. */
+static int cr_emit_empty_array_local(CrGen *g, const char *name, int val,
+                                     Buf *b, int indent) {
+  if (!name || nameset_has(&g->locals, name)) return 0;
+  if (cr_pushed_spstr(g, name)) {
+    cr_indent(b, indent);
+    buf_printf(b, "%s : Array(SpStr) = Array(SpStr).new\n", cr_local(name));
+    nameset_add(&g->locals, name);
+    nameset_add(&g->spstr_arrays, name);
+    return 1;
+  }
+  TyKind et; int widen = 0, refuse_id = -1; TyKind refuse_kind = TY_UNKNOWN;
+  const char *refuse_why = NULL; int all_arrays = 0;
+  cr_find_pushed_elem(g, name, comp_scope_of(g->c, val), &et, &widen,
+                      &refuse_id, &refuse_kind, &refuse_why, &all_arrays);
+  if (refuse_id >= 0) return 0;
+  if (widen) {
+    cr_indent(b, indent);
+    buf_printf(b, "%s : Array(SpValue) = Array(SpValue).new\n", cr_local(name));
+    nameset_add(&g->locals, name);
+    cr_pin_add_local(g, &g->poly_arrays, val, name);
+    return 1;
+  }
+  if (et != TY_UNKNOWN && et != TY_POLY) {
+    Buf el; memset(&el, 0, sizeof el);
+    int elok = all_arrays ? cr_map_type(g, et, &el)
+                          : cr_array_elem_type(g, et, &el);
+    if (elok) {
+      cr_indent(b, indent);
+      buf_printf(b, "%s : Array(%s) = [] of %s\n", cr_local(name), el.p, el.p);
+      free(el.p);
+      nameset_add(&g->locals, name);
+      return 1;
+    }
+    free(el.p);
+  }
+  /* No push pins the element type: the same boxed carrier the generic empty
+     literal emits, registered so later stores box their values. */
+  cr_indent(b, indent);
+  buf_printf(b, "%s : Array(SpValue) = Array(SpValue).new\n", cr_local(name));
+  nameset_add(&g->locals, name);
+  cr_pin_add_local(g, &g->poly_arrays, val, name);
+  (void)val;
+  return 1;
+}
+
 static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
   NodeKind k = nt_kind(g->nt, id);
   switch (k) {
@@ -6590,6 +8493,38 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
       for (int i = 0; i < tn && ok; i++)
         if (nt_kind(g->nt, targets[i]) != NK_LocalVariableTargetNode) ok = 0;
       if (!ok) { cr_mark_unsupported(g, id, "a multi-assign with a non-local target"); return; }
+      /* `a, b = [], []` has no local-write node for either empty literal, so
+         the general tuple path emits both as Array(SpValue).new and later
+         scalar pushes fail to compile. When every RHS element is a bare empty
+         array and every target is a fresh local, type each target from its own
+         later pushes and emit one declaration per target. Restricting it to
+         all-empty literals keeps Ruby's left-to-right evaluation observable
+         only through the (side-effect-free) literals themselves. */
+      int rn = 0;
+      const int *rels = (val >= 0 && nt_kind(g->nt, val) == NK_ArrayNode)
+                            ? nt_arr(g->nt, val, "elements", &rn) : NULL;
+      int all_empty = (tn > 1 && rn == tn);
+      for (int i = 0; i < tn && all_empty; i++) {
+        const char *nm = nt_str(g->nt, targets[i], "name");
+        int en = 0;
+        if (!nm || nameset_has(&g->locals, nm) ||
+            nt_kind(g->nt, rels[i]) != NK_ArrayNode)
+          all_empty = 0;
+        else {
+          nt_arr(g->nt, rels[i], "elements", &en);
+          if (en != 0) all_empty = 0;
+        }
+      }
+      if (all_empty) {
+        int emitted = 1;
+        for (int i = 0; i < tn && emitted; i++) {
+          const char *nm = nt_str(g->nt, targets[i], "name");
+          emitted = cr_emit_empty_array_local(g, nm, rels[i], b, indent);
+        }
+        if (emitted) return;
+        /* A refusal in the push scan means the general path below handles the
+           shape (and reports it) as before. */
+      }
       cr_indent(b, indent);
       for (int i = 0; i < tn; i++) {
         const char *nm = nt_str(g->nt, targets[i], "name");
@@ -6605,15 +8540,55 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
     case NK_LocalVariableWriteNode: {
       const char *name = nt_str(g->nt, id, "name");
       int val = nt_ref(g->nt, id, "value");
+      /* Track the Ruby-mutable String shapes so a later read can use SpStr's
+         mutation methods without tripping the String-immutability gate. */
+      if (name) {
+        if (cr_value_is_spstr(g, val)) nameset_add(&g->spstr_locals, name);
+        if (cr_value_default_hash_preserve(g, val)) nameset_add(&g->default_hashes, name);
+        int mk = cr_value_mut_container(g, val);
+        if (mk == 1) nameset_add(&g->spstr_arrays, name);
+        else if (mk == 2) nameset_add(&g->spstr_hashes, name);
+        else if (cr_value_may_spstr(g, val)) nameset_add(&g->spstr_maybe, name);
+      }
       /* A bare `Hash.new` -- or, identically, a bare `{}` literal -- bound to a
          new local: Crystal cannot infer K/V for either empty hash spelling, so
          pin them from the first `h[k] = v` store and emit an explicitly
          parameterized local. A `{}` literal the analyzer left untyped rides the
          same pin; when no first store resolves both K/V the generic assignment
          keeps the boxed spelling the literal itself emitted. */
+      if (name && nt_kind(g->nt, val) == NK_HashNode &&
+          cr_hash_values_mutated(g, name)) {
+        int n = 0; const int *els = nt_arr(g->nt, val, "elements", &n);
+        if (n > 0) {
+          cr_indent(b, indent);
+          buf_printf(b, "%s = { ", cr_local(name));
+          for (int i = 0; i < n; i++) {
+            int key = nt_ref(g->nt, els[i], "key");
+            int hv = nt_ref(g->nt, els[i], "value");
+            if (i) buf_puts(b, ", ");
+            cr_emit_expr(g, key, b);
+            buf_puts(b, " => ");
+            if (nt_kind(g->nt, hv) == NK_InterpolatedStringNode ||
+                cr_value_is_spstr(g, hv) ||
+                comp_ntype(g->c, hv) == TY_STRING ||
+                comp_ntype(g->c, hv) == TY_STRBUF) {
+              buf_puts(b, "SpStr.wrap(");
+              cr_emit_expr(g, hv, b);
+              buf_puts(b, ")");
+            } else {
+              cr_emit_operand(g, hv, b);
+            }
+          }
+          buf_puts(b, " }\n");
+          nameset_add(&g->locals, name);
+          nameset_add(&g->spstr_hashes, name);
+          return;
+        }
+      }
       int hempty = nt_kind(g->nt, val) == NK_HashNode;
       int hnew = 0;
       int hdefarg = -1;
+      int hblock = -1;
       if (nt_kind(g->nt, val) == NK_CallNode) {
         const char *cn = nt_str(g->nt, val, "name");
         int recv = nt_ref(g->nt, val, "receiver");
@@ -6630,6 +8605,7 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
                where they agree). */
             hnew = 1;
             if (argc0 == 1) hdefarg = cargs0[0];
+            hblock = nt_ref(g->nt, val, "block");
           }
         }
       }
@@ -6647,16 +8623,55 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
            thrown away (test_empty_hash_int_int_no_widen regressed exactly
            there). */
         TyKind lt = cr_local_type(g, id, name);
-        int wedge_ok = lt == TY_UNKNOWN;
+        /* A `Hash.new { ... }` local the analyzer left as the heterogeneous
+           boxed hash still has concrete K/V evidence in its reads and block
+           tail; pin it explicitly. A store-only hash keeps the old rule. */
+        int wedge_ok = lt == TY_UNKNOWN ||
+                       (hblock >= 0 && lt == TY_POLY_POLY_HASH);
         TyKind kt, vt;
         Buf kb, vb; memset(&kb, 0, sizeof kb); memset(&vb, 0, sizeof vb);
-        if (wedge_ok &&
-            cr_find_stored_kv(g, name, &kt, &vt) &&
-            cr_map_type(g, kt, &kb) &&
-            (hdefarg < 0 ? cr_map_type(g, vt, &vb) : cr_map_type(g, comp_ntype(g->c, hdefarg), &vb))) {
+        {
+          TyKind sk = TY_UNKNOWN;
+          if (cr_stored_spstr_key(g, name, &sk) && cr_map_type(g, sk, &kb)) {
+            cr_indent(b, indent);
+            buf_printf(b, "%s : Hash(%s, SpStr) = Hash(%s, SpStr).new",
+                       cr_local(name), kb.p, kb.p);
+            free(kb.p);
+            nameset_add(&g->locals, name);
+            nameset_add(&g->spstr_hashes, name);
+            buf_puts(b, "\n");
+            return;
+          }
+          free(kb.p); memset(&kb, 0, sizeof kb);
+        }
+        int have_kv = cr_find_stored_kv(g, name, &kt, &vt);
+        int from_block = 0;
+        if (!have_kv && hblock >= 0 && hnew &&
+            (cr_find_hash_read_key(g, name, &kt) ||
+             cr_find_hash_merge_key(g, name, &kt)) &&
+            cr_hash_block_ret(g, hblock, &vt)) {
+          have_kv = 1;
+          from_block = 1;
+        }
+        int vok = 0;
+        if (hdefarg >= 0) {
+          vok = cr_map_type(g, comp_ntype(g->c, hdefarg), &vb);
+        } else if (from_block && vt == TY_INT && cr_hash_block_int32(g, hblock)) {
+          buf_puts(&vb, "Int32");
+          vok = 1;
+        } else if (vt == TY_POLY_ARRAY &&
+                   ((hblock >= 0 && cr_default_hash_array_v(g, hblock, &vb)) ||
+                    cr_stored_array_v(g, name, &vb))) {
+          vok = 1;
+        } else {
+          vok = cr_map_type(g, vt, &vb);
+        }
+        if (wedge_ok && have_kv &&
+            cr_map_type(g, kt, &kb) && vok) {
           cr_indent(b, indent);
-          buf_printf(b, "%s : Hash(%s, %s) = Hash(%s, %s).new",
-                     cr_local(name), kb.p, vb.p, kb.p, vb.p);
+          const char *ht = hblock >= 0 ? "SpDefaultHash" : "Hash";
+          buf_printf(b, "%s : %s(%s, %s) = %s(%s, %s).new",
+                     cr_local(name), ht, kb.p, vb.p, ht, kb.p, vb.p);
           if (hdefarg >= 0) {
             buf_puts(b, "(");
             cr_emit_expr(g, hdefarg, b);
@@ -6664,6 +8679,10 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
           }
           free(kb.p); free(vb.p);
           nameset_add(&g->locals, name);
+          if (hblock >= 0) {
+            nameset_add(&g->default_hashes, name);
+            cr_emit_block(b, g, hblock, 0, val, "new");
+          }
           buf_puts(b, "\n");
           return;
         }
@@ -6675,13 +8694,22 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
           nt_kind(g->nt, val) == NK_ArrayNode) {
         int en = 0; nt_arr(g->nt, val, "elements", &en);
         if (en == 0) {
+          if (cr_pushed_spstr(g, name)) {
+            cr_indent(b, indent);
+            buf_printf(b, "%s : Array(SpStr) = Array(SpStr).new", cr_local(name));
+            nameset_add(&g->locals, name);
+            nameset_add(&g->spstr_arrays, name);
+            buf_puts(b, "\n");
+            return;
+          }
           Buf probe; memset(&probe, 0, sizeof probe);
           int concrete = cr_map_type(g, comp_ntype(g->c, val), &probe);
           free(probe.p);
           if (!concrete) {
             TyKind et; int widen = 0, refuse_id = -1; TyKind refuse_kind = TY_UNKNOWN;
-            const char *refuse_why = NULL;
-            cr_find_pushed_elem(g, name, &et, &widen, &refuse_id, &refuse_kind, &refuse_why);
+            const char *refuse_why = NULL; int all_arrays = 0;
+            cr_find_pushed_elem(g, name, comp_scope_of(g->c, id), &et, &widen,
+                                &refuse_id, &refuse_kind, &refuse_why, &all_arrays);
             /* A non-scalar element (or an unsafe index write) cannot ride the
                P21 scalar-array representation: refuse at the offending write
                rather than emit code that fails to build. */
@@ -6698,12 +8726,14 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
               cr_indent(b, indent);
               buf_printf(b, "%s : Array(SpValue) = Array(SpValue).new", cr_local(name));
               nameset_add(&g->locals, name);
-              nameset_add(&g->poly_arrays, name);
+              cr_pin_add_local(g, &g->poly_arrays, id, name);
               buf_puts(b, "\n");
               return;
             } else if (et != TY_UNKNOWN && et != TY_POLY) {
               Buf el; memset(&el, 0, sizeof el);
-              if (cr_array_elem_type(g, et, &el)) {
+              int elok = all_arrays ? cr_map_type(g, et, &el)
+                                    : cr_array_elem_type(g, et, &el);
+              if (elok) {
                 cr_indent(b, indent);
                 buf_printf(b, "%s : Array(%s) = [] of %s", cr_local(name), el.p, el.p);
                 free(el.p);
@@ -6727,12 +8757,17 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
          already emits the boxed carrier -- an alias of a pinned local, a read of
          a pinned constant, a getter that answers one -- since the binding the
          emitted line creates holds exactly that type. */
-      if (name && !nameset_has(&g->locals, name)) {
+      if (name) {
+        /* Register the pin on a REASSIGNMENT too. A local can be concrete
+           (`words = split(...)`) and later rebound to `[]`, which emits the
+           boxed carrier; the declaration wedge does not run again, so without
+           this the later pushes into it stay raw and fail to compile. A
+           concrete empty literal answers 0 here and is left alone. */
         int klit = cr_empty_literal_kind(g, val);
         if (!klit) klit = cr_cond_empty_literal_kind(g, val);
         if (!klit) klit = cr_recv_pin_kind(g, val);
-        if (klit == 1) nameset_add(&g->poly_arrays, name);
-        else if (klit == 2) nameset_add(&g->poly_hashes, name);
+        if (klit == 1) cr_pin_add_local(g, &g->poly_arrays, id, name);
+        else if (klit == 2) cr_pin_add_local(g, &g->poly_hashes, id, name);
       }
       /* A local the inference widened to poly is the boxed runtime type when
          the poly runtime is active. Every write is boxed and the binding is
@@ -6790,6 +8825,7 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
       return;
     }
     case NK_InstanceVariableWriteNode: {
+      if (cr_refuse_ivar_context(g, id)) { buf_puts(b, "\n"); return; }
       const char *name = nt_str(g->nt, id, "name");   /* includes the leading @ */
       int val = nt_ref(g->nt, id, "value");
       /* A bare empty literal pins the ivar to the boxed container, the same
@@ -6811,6 +8847,7 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
       return;
     }
     case NK_InstanceVariableOperatorWriteNode: {
+      if (cr_refuse_ivar_context(g, id)) { buf_puts(b, "\n"); return; }
       /* `@x op= v`. A CONCRETE SCALAR ivar needs no boxing at all -- Crystal carries
          the compound forms natively -- so it emits exactly like the local case
          below. This node used to be refused outright unless the whole-slot
@@ -6892,6 +8929,11 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
       cr_emit_until(g, id, b, indent);
       return;
     case NK_ReturnNode: {
+      if (!g->cur_meth) {
+        cr_mark_unsupported(g, id,
+          "a return at the top level (Crystal's main is not a method)");
+        return;
+      }
       cr_indent(b, indent); buf_puts(b, "return");
       cr_emit_ctl_value(g, id, b);
       buf_puts(b, "\n");
@@ -6971,6 +9013,13 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
       "a user-defined `!` (Crystal's ! is a pseudo-method that cannot be redefined)");
     return;
   }
+  if (s->name && (sp_streq(s->name, "is_a?") || sp_streq(s->name, "kind_of?") ||
+                  sp_streq(s->name, "instance_of?"))) {
+    cr_mark_unsupportedf(g, s->def_node,
+      "a user-defined `%s` (Crystal's type-query predicates are pseudo-methods "
+      "that cannot be redefined)", s->name);
+    return;
+  }
   g->nmethods++;
 
   /* Read the parameter list straight from the DefNode. Required and optional
@@ -7037,7 +9086,7 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
       TyKind pt = lv ? lv->type : TY_UNKNOWN;
       if (!first) buf_puts(b, ", "); first = 0;
       buf_printf(b, "%s", cr_local(pn));
-      cr_emit_param_ann(g, lv, pt, b);
+      cr_emit_param_ann(g, s, pn, lv, pt, b);
     }
     for (int i = 0; i < opn; i++) {
       const char *pn = nt_str(g->nt, opts[i], "name");
@@ -7052,7 +9101,7 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
       }
       if (!first) buf_puts(b, ", "); first = 0;
       buf_printf(b, "%s", cr_local(pn));
-      cr_emit_param_ann(g, lv, pt, b);
+      cr_emit_param_ann(g, s, pn, lv, pt, b);
       buf_puts(b, " = ");
       cr_emit_expr(g, dflt, b);
     }
@@ -7522,6 +9571,48 @@ static int cr_body_last_defines(const NodeTable *nt, const int *arr, int n,
 }
 
 /* ---- classes ---- */
+/* A user `class String; def kind; ...; end; end` is emitted as a Crystal String
+   reopen. A mutable SpStr must answer the same methods with the underlying
+   String as self; delegate each simple, fully-required method to @s. */
+static void cr_emit_spstr_string_reopen(CrGen *g, int ci, Buf *b) {
+  if (ci < 0 || ci >= g->c->nclasses || g->spstr_string_wrapped) return;
+  ClassInfo *cls = &g->c->classes[ci];
+  if (!cls->name || !sp_streq(cls->name, "String") ||
+      comp_class_is_module(g->c, cls)) return;
+  int any = 0;
+  for (int s = 1; s < g->c->nscopes; s++) {
+    Scope *sc = &g->c->scopes[s];
+    if (sc->class_id != ci || sc->is_cmethod || sc->def_node < 0) continue;
+    if (!sc->name || !sc->name[0] || (sc->name[0] == '_' && sc->name[1] == '_')) continue;
+    if (sp_streq(sc->name, "initialize") || sp_streq(sc->name, "to_s") ||
+        sp_streq(sc->name, "inspect") || sp_streq(sc->name, "==") ||
+        sp_streq(sc->name, "!=") || sp_streq(sc->name, "<=>") ||
+        sp_streq(sc->name, "hash") || sp_streq(sc->name, "new") ||
+        cr_is_binop(sc->name)) continue;
+    if (sc->rest_idx >= 0 || sc->kwrest_idx >= 0 || sc->npost_rest > 0 ||
+        sc->blk_param || sc->yields) continue;
+    int ok = (sc->nparams == 0) || (sc->pnames != NULL);
+    for (int i = 0; i < sc->nparams && ok; i++)
+      if (!sc->pnames[i] || !sc->pdefault || sc->pdefault[i] >= 0) ok = 0;
+    if (!ok) continue;
+    if (!any) { buf_puts(b, "class SpStr\n"); any = 1; }
+    buf_printf(b, "  def %s(", sc->name);
+    for (int i = 0; i < sc->nparams; i++) {
+      if (i) buf_puts(b, ", ");
+      buf_puts(b, cr_local(sc->pnames[i]));
+    }
+    buf_puts(b, ")\n    to_s.");
+    buf_puts(b, sc->name);
+    buf_puts(b, "(");
+    for (int i = 0; i < sc->nparams; i++) {
+      if (i) buf_puts(b, ", ");
+      buf_puts(b, cr_local(sc->pnames[i]));
+    }
+    buf_puts(b, ")\n  end\n");
+  }
+  if (any) { buf_puts(b, "end\n"); g->spstr_string_wrapped = 1; }
+}
+
 static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module) {
   g->nclasses++;
   /* No user class inherits SpObject in P21: a widened array holds only scalars,
@@ -7626,6 +9717,12 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module) {
          the decl to Array(Rom) while `@roml = []` emitted Array(SpValue).new,
          and Crystal rejected the class on the mismatch. */
       int epin = cr_ivar_empty_pin(g, ci, ci->ivars[i]);
+      if (cr_ivar_is_spstr(g, ci, ci->ivars[i]) &&
+          (ci->ivar_types[i] == TY_STRING || ci->ivar_types[i] == TY_STRBUF)) {
+        if (inherited) continue;
+        buf_printf(b, "  %s : String | SpStr%s\n", ci->ivars[i], nilable ? "?" : "");
+        continue;
+      }
       Buf tmp; memset(&tmp, 0, sizeof tmp);
       if (epin == 1 || epin == 2) {
         if (inherited) continue;   /* the superclass already declares it */
@@ -8361,6 +10458,10 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    \"Float\"\n"
     "  when \"Nil\"\n"
     "    \"NilClass\"\n"
+    "  when \"Regex::MatchData\"\n"
+    "    \"MatchData\"\n"
+    "  when \"IO::FileDescriptor\"\n"
+    "    \"IO\"\n"
     "  else\n"
     "    n\n"
     "  end\n"
@@ -8519,6 +10620,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
      call site whose argument is a bare empty literal pins that callee's
      parameter, and the def's pushes onto the parameter box in response. */
   cr_scan_pin_flow(&g);
+  cr_scan_spstr_params(&g);
 
   /* Pass 1: declarations (classes, modules and top-level defs), so they are
      available to the executable statements that follow -- matching Ruby, where a
@@ -8535,6 +10637,8 @@ char *codegen_program_crystal(const NodeTable *nt) {
           cr_emit_class(&g, &c->classes[ci], &b, kk == NK_ModuleNode);
           cr_emit_sp_box_overload(&c->classes[ci], &b, kk == NK_ModuleNode);
           cr_emit_sp_box_send_overload(c, &c->classes[ci], &b, kk == NK_ModuleNode);
+          if (c->classes[ci].name && sp_streq(c->classes[ci].name, "String"))
+            cr_emit_spstr_string_reopen(&g, ci, &b);
         }
       } else if (kk == NK_DefNode) {
         Scope *s = cr_scope_for_def(c, tstmts[k]);
@@ -8579,6 +10683,14 @@ char *codegen_program_crystal(const NodeTable *nt) {
   free(g.poly_arrays.names);
   free(g.poly_hashes.names);
   free(g.boxed_locals.names);
+  free(g.spstr_locals.names);
+  free(g.spstr_arrays.names);
+  free(g.spstr_hashes.names);
+  free(g.default_hashes.names);
+  free(g.spstr_params.names);
+  free(g.spstr_returns.names);
+  free(g.spstr_maybe.names);
+  free(g.spstr_ivars.names);
   comp_free(c);
   return b.p;
 }
