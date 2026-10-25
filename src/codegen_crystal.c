@@ -7965,6 +7965,24 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      takes named `to:` / `by:`. */
   if (recv >= 0 && sp_streq(name, "step") && (argc == 1 || argc == 2)) {
     TyKind rt = comp_ntype(g->c, recv);
+    /* Ruby's Integer#step(limit) with no explicit step defaults to +1 and
+       yields NOTHING when limit < self; Crystal's step infers the direction
+       from the limit and descends (5.step(1) walked 5,4,3,2,1). Bind both
+       operands once and pick an empty iterator on the descending side. The
+       block form keeps the native step (its direction bug is separate). */
+    if (rt == TY_INT && argc == 1 && block < 0) {
+      char ra[48], rb[48];
+      int t = g->tmp_seq++;
+      snprintf(ra, sizeof ra, "__sp_st%d_a", t);
+      snprintf(rb, sizeof rb, "__sp_st%d_b", t);
+      buf_printf(b, "(%s = ", ra);
+      cr_emit_recv(g, recv, b);
+      buf_printf(b, "\n%s = ", rb);
+      cr_emit_expr(g, argv[0], b);
+      buf_printf(b, "\n%s > %s ? %s.downto(%s + 1_i64) : %s.step(to: %s))",
+                 ra, rb, ra, ra, ra, rb);
+      return 1;
+    }
     if (rt == TY_INT || rt == TY_FLOAT) {
       cr_emit_recv(g, recv, b);
       buf_puts(b, ".step(to: ");

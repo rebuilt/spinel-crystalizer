@@ -2842,6 +2842,21 @@ Their inventory rows are removed; the baseline keeps its line order, so its diff
 is those three keys. No emission changed in this iteration. M1 stands at
 **867 / 1,000**; M2 at 14 fixable rows.
 
+### M2 iteration 22: `Integer#step(limit)` below the start (2026-10-25)
+
+Ruby's `Integer#step(limit)` defaults to +1 and yields nothing when the limit is
+below the start (`5.step(1).to_a == []`); Crystal's `step(to: limit)` infers the
+direction from the limit and descends (`[5, 4, 3, 2, 1]`). For a blockless
+Integer step with no explicit `by`, the emitter now binds the receiver and limit
+once and picks an empty iterator (`n.downto(n + 1)`) on the descending side,
+otherwise the native `step(to:)`; both branches are `Iterator(Int64)`. Explicit
+steps and Float receivers keep the existing mapping.
+
+Measured **+1 PASS, 0 regressions** (`test_float_step_to_a` DIFF→PASS). The
+manifest changed for exactly three programs; the two baselined PASSes
+(`test_int_loop_to_max`, `test_range_step_endless`) were re-run and stay PASS.
+The block form of a below-start step still descends (documented follow-up).
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

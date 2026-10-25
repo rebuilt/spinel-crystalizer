@@ -1,11 +1,10 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 21: fourth full-corpus re-baseline)
-Base commit: `e6f088ffb` (iteration 20: format %p)
-Current milestone: **M2 — zero `fixable` DIFF rows** (14 fixable / 53 structural / 17 environmental)
-Status: **iteration 21 landed, gate green.** Fourth full loop corpus run adopted:
-**PASS 867 / DIFF 84 / BUILDFAIL 393 / EXITDIFF 2 / REFUSED 6593**, zero
-baseline-PASS regressions, inventory clean. M1 at 867/1,000.
+Last updated: 2026-10-25 (iteration 22 landed)
+Base commit: `19962170a` (iteration 21: fourth re-baseline, 867 PASS)
+Current milestone: **M2 — zero `fixable` DIFF rows** (14 committed; 13 real after iteration 22)
+Status: **iteration 22 landed, gate green.** Sixteen frontier items fixed; no
+baselined PASS regressed. PASS expected 868 at the next full run.
 
 ## Before iteration 1
 
@@ -83,8 +82,9 @@ step); **iteration 17** closed `test_string_upto_and_range` (upto value +
 numeric digit ranges); **iteration 18** closed `test_string_to_i_signed_minimum`
 (to_i width); **iteration 19** reclassified
 `test_string_inspect_nonprint_unicode` structural (Unicode category table);
-**iteration 20** closed `test_format_interp_binary` (`format("%p", x)`).
-Iterations 6, 11 and 16 were full re-baselines; iteration 8 reclassified
+**iteration 20** closed `test_format_interp_binary` (`format("%p", x)`);
+**iteration 22** closed `test_float_step_to_a` (below-start step).
+Iterations 6, 11, 16 and 21 were full re-baselines; iteration 8 reclassified
 `test_poly_recv_hash_dup` as structural (poly boundary boxing, measured
 regressions — see `BLOCKERS.md`). Experiment notes for each are in
 `.agent-loop/experiments/`. Remaining fixables, cheapest first:
@@ -111,9 +111,9 @@ A row that is genuinely structural is reclassified only with a written reason in
 
 ## Corpus re-baseline debt
 
-**Cleared at iteration 21.** The baseline is run `20261025-113742` (PASS 867);
-the three resolved rows are gone. Next re-baseline opportunity: the driver's run
-after iteration 25.
+The baseline is run `20261025-113742` (PASS 867). The driver's post-iteration-25
+run is the next re-baseline; it will need the `test_float_step_to_a` row
+(iteration 22) removed and expects PASS 868.
 
 ## Open questions
 
@@ -135,10 +135,10 @@ after iteration 25.
 
 ## Next item
 
-Iteration 22: `test_float_step_to_a` (float-math singleton). Experiment:
-emit/build/diff the target; compare Ruby's `Float#step(...).to_a` values with
-Crystal's `step` (rounding and the endpoint rule). Check the `float_step*` /
-`step*` baseline PASSes and measure the manifest blast radius before landing.
+Iteration 23: `test_file_reopen_closed` (fs-engine). Experiment: emit/build/diff
+the target; `File.reopen` on a closed handle has no Crystal equivalent, so decide
+between a runtime helper and a named refusal. Check the `file_*`/`io_*`/`fs_*`
+baseline PASSes and measure the manifest blast radius first.
 
 ## Recent iterations
 
@@ -168,3 +168,4 @@ Crystal's `step` (rounding and the endpoint rule). Check the `float_step*` /
 | 24 | 2026-10-25 | iteration 19: `String#inspect` triage | reclassified structural; no source change; gate green | 866 (expected) | CRuby escapes Cc/Zl/Zp/Cs/Cn and prints Cf/Zs raw; Crystal's printable? set differs both ways and has no category API. Fix needs the 738-interval table from lib/regexp/re_prop.h + an inspect emission seam (BLOCKERS.md). |
 | 25 | 2026-10-25 | iteration 20: `format("%p", x)` | 1 PASS gained, 0 regressions; gate green | 867* | `format_interp_binary` DIFF→PASS; manifest changed only that program; `format_binary` stays DIFF (needs a full `%b`/`%B` formatter). *Subset count, not a re-baseline. |
 | 26 | 2026-10-25 | iteration 21: fourth full-corpus re-baseline | adopted run `20261025-113742`; 0 PASS regressions; gate green | **867** | 3 transitions since the third re-baseline (string_upto, string_to_i, format_interp); inventory 84 (14 fixable/53 structural/17 environmental). |
+| 27 | 2026-10-25 | iteration 22: below-start `Integer#step` | 1 PASS gained, 0 regressions; gate green | 868* | `float_step_to_a` DIFF→PASS; manifest changed for 3 programs, the 2 baselined PASSes re-ran PASS. *Subset count, not a re-baseline. |
