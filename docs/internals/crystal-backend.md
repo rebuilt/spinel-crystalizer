@@ -2711,6 +2711,24 @@ manifest changed for exactly three programs; the two already-PASS clamp
 programs were re-run and stay PASS. The other two family rows remain DIFF with
 their seams recorded in the experiment note.
 
+### M2 iteration 15: String-range `step` with a non-positive count (2026-10-25)
+
+Only the `step(0)` line of `test_string_range_step_block` diverged: CRuby 4.0
+yields the begin once and stops for a zero count (nothing for a negative count,
+and nothing on an empty range), while Crystal's `Range#step(0)` keeps yielding
+until the block breaks. A String range, a block and a **literal non-positive**
+count now emit `sp_str_range_step0(range, count)`, a helper appended only when
+used: it answers the range (Ruby's block-form value), yields nothing when the
+count is negative, and yields the begin once when the count is zero and the
+range is non-empty (inclusive, exclusive or endless). A positive count keeps
+the native step, which already agrees.
+
+Measured **+1 PASS, 0 regressions** (`test_string_range_step_block` DIFF→PASS);
+the manifest changed for exactly that one program. A runtime count that can be
+zero still reaches the native step (documented follow-up, needs the wider
+route-every-string-step change). `test_string_upto_and_range` remains DIFF
+(succ-based walk and numeric endpoints).
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

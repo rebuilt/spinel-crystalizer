@@ -191,6 +191,9 @@ typedef struct {
   int uses_clamp_str_range; /* a String#clamp(Range) was emitted; the
                            sp_clamp_str_range helper (Ruby's exclusive-range
                            message) is appended only then. */
+  int uses_str_step0;   /* a String-range step with a literal non-positive
+                           count was emitted; sp_str_range_step0 (CRuby's
+                           zero/negative rule) is appended only then. */
   int pin_depth;        /* re-entrancy guard shared by the two pin scans that
                            follow a value (a constant's initializer, an ivar's
                            write): `A = B` / `B = A` and `@x = @y` / `@y = @x` are
@@ -7879,6 +7882,24 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* CRuby 4.0's String-range `step(n) { }` with a non-positive n: a negative
+     count yields nothing, a ZERO count yields the begin once and stops (both
+     answer the range). Crystal's Range#step(0) loops until the block breaks.
+     A positive count keeps the native step, which already agrees. */
+  if (recv >= 0 && block >= 0 && argc == 1 && sp_streq(name, "step") &&
+      comp_ntype(g->c, recv) == TY_STR_RANGE &&
+      nt_kind(g->nt, argv[0]) == NK_IntegerNode &&
+      nt_int(g->nt, argv[0], "value", 1) <= 0) {
+    buf_puts(b, "sp_str_range_step0(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    cr_emit_block(b, g, block, 0, recv, "step");
+    g->uses_str_step0 = 1;
+    return 1;
+  }
+
   /* Ruby's Numeric#step(limit, step) takes positional bounds; Crystal's step
      takes named `to:` / `by:`. */
   if (recv >= 0 && sp_streq(name, "step") && (argc == 1 || argc == 2)) {
@@ -11084,6 +11105,19 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  if i < 0 && i < -a.size\n"
     "    raise IndexError.new(\"index #{i} too small for array; minimum: #{a.size > 0 ? -a.size : 0}\")\n"
     "  end\n"
+    "end\n\n");
+
+  /* A String-range step with a literal non-positive count uses CRuby's rule
+     (see cr_emit_call_special). Appended only when used. */
+  if (g.uses_str_step0) buf_puts(&b,
+    "def sp_str_range_step0(r : Range, by : Int, &) : Range\n"
+    "  return r if by < 0 || r.begin.nil?\n"
+    "  b = r.begin.not_nil!\n"
+    "  e = r.end\n"
+    "  if e.nil? || (r.exclusive? ? b < e : b <= e)\n"
+    "    yield b\n"
+    "  end\n"
+    "  r\n"
     "end\n\n");
 
   /* A String#clamp(Range) names Ruby's exclusive-range error (see

@@ -1,10 +1,11 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 14 landed)
-Base commit: `93fff4028` (iteration 13: array store index message)
-Current milestone: **M2 — zero `fixable` DIFF rows** (22 committed; 19 real after iteration 14)
-Status: **iteration 14 landed, gate green.** Eleven frontier items fixed; no
-baselined PASS regressed. PASS expected 863 at the next full run.
+Last updated: 2026-10-25 (iteration 15 landed)
+Base commit: `3ab7bff5c` (iteration 14: String#clamp range message)
+Current milestone: **M2 — zero `fixable` DIFF rows** (22 committed; 18 real after iteration 15)
+Status: **iteration 15 landed, gate green.** Twelve frontier items fixed; no
+baselined PASS regressed. The driver's post-iteration-15 corpus run is the next
+re-baseline opportunity (four resolved rows to remove; expected PASS 864).
 
 ## Before iteration 1
 
@@ -76,7 +77,8 @@ pair Array), `test_zip_range_stops_at_receiver` + `test_zip_range_word_ends`
 closed `test_array_mul_negative_raises` (literal negative count); **iteration
 13** closed `test_array_negative_index_too_small` (store-index message);
 **iteration 14** closed `test_str_clamp_range_var` (clamp exclusive-range
-message). Iteration 6 and iteration 11 were full re-baselines; iteration 8 reclassified
+message); **iteration 15** closed `test_string_range_step_block` (non-positive
+step). Iteration 6 and iteration 11 were full re-baselines; iteration 8 reclassified
 `test_poly_recv_hash_dup` as structural (poly boundary boxing, measured
 regressions — see `BLOCKERS.md`). Experiment notes for each are in
 `.agent-loop/experiments/`. Remaining fixables, cheapest first:
@@ -103,9 +105,10 @@ A row that is genuinely structural is reclassified only with a written reason in
 
 ## Corpus re-baseline debt
 
-**Cleared at iteration 11.** The baseline is run `20261025-062345` (PASS 860);
-the three resolved rows are gone. Next re-baseline opportunity: the driver's run
-after iteration 15.
+The baseline is run `20261025-062345` (PASS 860). The driver's post-iteration-15
+run is the next re-baseline; adopt it and delete the rows for
+`test_array_mul_negative_raises`, `test_array_negative_index_too_small`,
+`test_str_clamp_range_var` and `test_string_range_step_block`.
 
 ## Open questions
 
@@ -127,11 +130,12 @@ after iteration 15.
 
 ## Next item
 
-Iteration 15: `test_string_range_step_block`. Experiment: inspect the emitted
-`("a".."e").step(k) { }` lowering and reproduce CRuby 4.0's rules (the block
-form answers the RANGE; `step <= 0` yields the begin once and stops; an endless
-range walks by succ until break). The driver's post-iteration-15 corpus run is
-also due after this iteration; re-baseline then.
+Iteration 16: **re-baseline from the driver's post-iteration-15 run first**
+(adopt `results.txt`, remove the rows resolved since iteration 11:
+`array_mul_negative_raises`, `array_negative_index_too_small`,
+`str_clamp_range_var`, `string_range_step_block`; expected PASS 864). Then
+continue with `test_string_upto_and_range` (succ-based `String#upto`, all-digit
+numeric endpoints, exclusive flag).
 
 ## Recent iterations
 
@@ -154,3 +158,4 @@ also due after this iteration; re-baseline then.
 | 17 | 2026-10-25 | iteration 12: `Array#*` negative literal count | 1 PASS gained, 0 regressions; gate green | 861* | `array_mul_negative_raises` DIFF→PASS via a fold of the guaranteed raise; manifest changed for exactly that program. *Subset count, not a re-baseline. |
 | 18 | 2026-10-25 | iteration 13: array store too-negative index message | 1 PASS gained, 0 regressions; gate green | 862* | `array_negative_index_too_small` DIFF→PASS via a hoisted pre-check + native store; manifest changed for 2 programs, the other (`array_index_gap`, BUILDFAIL) unchanged. *Subset count, not a re-baseline. |
 | 19 | 2026-10-25 | iteration 14: String#clamp(Range) exclusive message | 1 PASS gained, 0 regressions; gate green | 863* | `str_clamp_range_var` DIFF→PASS; manifest changed for 3 programs, the 2 already-PASS clamp programs re-ran PASS; the other 2 string-range rows stay DIFF (separate seams). *Subset count, not a re-baseline. |
+| 20 | 2026-10-25 | iteration 15: String-range step non-positive count | 1 PASS gained, 0 regressions; gate green | 864* | `string_range_step_block` DIFF→PASS via sp_str_range_step0 for literal non-positive counts; manifest changed only that program. *Subset count, not a re-baseline. |
