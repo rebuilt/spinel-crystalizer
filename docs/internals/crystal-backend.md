@@ -2673,6 +2673,23 @@ DIFF→PASS); the emission manifest changed for exactly that one program, so the
 blast radius is measured, not assumed. A dynamic negative count still carries
 Crystal's message and is documented follow-up.
 
+### M2 iteration 13: array store on a too-negative index (2026-10-25)
+
+Ruby's `a[-999] = v` raises `IndexError("index -999 too small for array;
+minimum: -3")`; Crystal raises the same class with `"Index out of bounds"`.
+The runtime already carries Ruby's exact message for pinned arrays
+(`sp_arr_idx_store`), but a concrete `Array(Int64)` took the native store.
+For a concrete array store at a **negative literal index** the emitter now
+hoists the receiver once, runs `sp_arr_idx_check` (appended only when used) and
+then keeps the native store, so the element type and the assignment's value are
+unchanged and a valid `a[-1] = 33` still stores.
+
+Measured **+1 PASS, 0 regressions** (`test_array_negative_index_too_small`
+DIFF→PASS). The manifest changed for exactly two programs; the other,
+`test_array_index_gap`, was BUILDFAIL and was re-run: it stays BUILDFAIL (growth
+semantics are a separate gap). A dynamic negative index still gets Crystal's
+message, the operator-wide helper being the documented alternative.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

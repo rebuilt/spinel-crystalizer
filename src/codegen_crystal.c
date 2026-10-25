@@ -185,6 +185,9 @@ typedef struct {
   int uses_clamp_str;   /* a two-bound String#clamp was emitted; the
                            sp_clamp_str helper (which raises on an inverted
                            bound, as Ruby does) is appended only then. */
+  int uses_idx_check;   /* a negative-literal array store was emitted; the
+                           sp_arr_idx_check helper (Ruby's IndexError text)
+                           is appended only then. */
   int pin_depth;        /* re-entrancy guard shared by the two pin scans that
                            follow a value (a constant's initializer, an ivar's
                            write): `A = B` / `B = A` and `@x = @y` / `@y = @x` are
@@ -6575,7 +6578,29 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, "))");
       return 1;
     }
-    cr_emit_recv(g, recv, b);
+    /* A CONCRETE array store at a negative LITERAL index can be too small:
+       Ruby's IndexError names the index and the minimum ("index -999 too small
+       for array; minimum: -3"), while Crystal's [] = says only "Index out of
+       bounds". Check first, then keep the native store (it preserves the
+       element type and the assignment's value). The receiver is hoisted so it
+       is evaluated once; the index is a literal, so emitting it twice costs
+       nothing observable. */
+    int idx_check = !box_val && !box_key &&
+                    ty_is_array(comp_ntype(g->c, recv)) &&
+                    nt_kind(g->nt, argv[0]) == NK_IntegerNode &&
+                    nt_int(g->nt, argv[0], "value", 0) < 0;
+    char itmp[48];
+    if (idx_check) {
+      snprintf(itmp, sizeof itmp, "__sp_is%d", g->tmp_seq++);
+      buf_printf(b, "(%s = ", itmp);
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, "\nsp_arr_idx_check(");
+      buf_printf(b, "%s, ", itmp);
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")\n");
+      g->uses_idx_check = 1;
+    }
+    if (idx_check) buf_puts(b, itmp); else cr_emit_recv(g, recv, b);
     buf_puts(b, "[");
     if (box_key) {
       buf_puts(b, "sp_box(");
@@ -6592,6 +6617,7 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
     } else {
       cr_emit_expr(g, argv[1], b);
     }
+    if (idx_check) buf_puts(b, ")");
     return 1;
   }
   return 0;
@@ -11028,6 +11054,15 @@ char *codegen_program_crystal(const NodeTable *nt) {
     }
   }
   cr_pop_scope(&g, saved);
+
+  /* A negative-literal concrete-array store checks Ruby's lower bound first
+     (see the [] = arm). Appended only when used. */
+  if (g.uses_idx_check) buf_puts(&b,
+    "def sp_arr_idx_check(a : Array(T), i : Int) : Nil forall T\n"
+    "  if i < 0 && i < -a.size\n"
+    "    raise IndexError.new(\"index #{i} too small for array; minimum: #{a.size > 0 ? -a.size : 0}\")\n"
+    "  end\n"
+    "end\n\n");
 
   /* A two-bound String#clamp checks its bounds; Crystal's does not (see
      cr_emit_call_special). Appended only when used. */
