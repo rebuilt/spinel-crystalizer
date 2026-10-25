@@ -22,6 +22,7 @@
 #   LOOP_CORPUS_WORKDIR scratch space             (default: /tmp/spinel-agent-corpus)
 #   LOOP_RUN_TIMEOUT    per-turn timeout          (default: 4h)
 #   LOOP_STALL_LIMIT    corpus cycles without gains before stopping (default: 3)
+#   LOOP_FAIL_LIMIT     consecutive failed turns before stopping (default: 3)
 #   LOOP_MAX_SECONDS    wall-clock cap, 0 = off   (default: 0)
 #   LOOP_MODEL          optional provider/model[#variant] override
 #
@@ -29,7 +30,8 @@
 # turn). The driver never deletes that file.
 #
 # Exit codes: 0 goal met or STOP; 2 iteration/wall-clock cap; 3 stalled;
-#             4 repeated corpus regressions; 1 setup error.
+#             4 repeated corpus regressions; 5 repeated failed turns;
+#             1 setup error.
 set -uo pipefail
 
 case "${1:-}" in
@@ -48,6 +50,7 @@ CORPUS_JOBS="${LOOP_CORPUS_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo
 CORPUS_WORKDIR="${LOOP_CORPUS_WORKDIR:-/tmp/spinel-agent-corpus}"
 RUN_TIMEOUT="${LOOP_RUN_TIMEOUT:-4h}"
 STALL_LIMIT="${LOOP_STALL_LIMIT:-3}"
+FAIL_LIMIT="${LOOP_FAIL_LIMIT:-3}"
 MAX_SECONDS="${LOOP_MAX_SECONDS:-0}"
 MODEL="${LOOP_MODEL:-}"
 
@@ -164,6 +167,7 @@ ${note}"
     rc=${PIPESTATUS[0]}
   fi
   say "iteration $i: opencode rc=$rc"
+  return "$rc"
 }
 
 archive_corpus() {
@@ -221,6 +225,7 @@ archive_corpus() {
 # --- main loop ----------------------------------------------------------------
 
 note=""
+fail_streak=0
 for ((i = 1; i <= MAX_ITERS; i++)); do
   if [ -f .agent-loop/STOP ]; then
     say ".agent-loop/STOP present; stopping before iteration $i"
@@ -235,7 +240,23 @@ for ((i = 1; i <= MAX_ITERS; i++)); do
     fi
   fi
 
-  run_agent "$i" "$note"
+  if run_agent "$i" "$note"; then
+    fail_streak=0
+  else
+    rc=$?
+    fail_streak=$((fail_streak + 1))
+    say "turn failed (rc=$rc); consecutive failed turns: $fail_streak/$FAIL_LIMIT"
+    if [ "$fail_streak" -ge "$FAIL_LIMIT" ]; then
+      say "stopping after $fail_streak consecutive failed turns. Last output:"
+      last_log=$(ls -t "$LOGDIR"/*-iter*.log 2>/dev/null | head -1)
+      [ -n "$last_log" ] && tail -n 20 "$last_log" >&2
+      exit 5
+    fi
+    note="The previous turn failed before doing any work (opencode rc=$rc).
+Retry the same item. If the failure names a provider or model problem, do not
+retry the identical call; report it and end the turn."
+    continue
+  fi
   note=""
 
   if [ -f .agent-loop/DONE ]; then

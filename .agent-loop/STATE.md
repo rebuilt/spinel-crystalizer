@@ -1,25 +1,30 @@
 # Loop state
 
-Last updated: 2026-10-24 (loop bootstrap, before iteration 1)
-Base commit: `31591456b`
+Last updated: 2026-10-24 (loop bootstrap; model pinned after provider rejection)
+Base commit: `521b711f8` (checkpoint: crystal backend WIP + autonomous loop)
 Current milestone: **M2 — zero `fixable` DIFF rows** (30 today)
-Status: **not started** — the working tree still carries a manual session's WIP.
+Status: **ready** — checkpoint gate is green; iteration 1 has not run yet.
 
 ## Before iteration 1
 
-The tree is dirty: the manual session's modified files (emitter, runtime, corpus
-scripts, baseline, docs) plus the new loop files. The driver refuses to start on
-a dirty tree. Checkpoint the manual work first, on a branch the loop owns:
+The checkpoint commit was gated green (`GATE: green`): build, refusal gate,
+emission manifest (7,939 programs / 1,346 emitted), and DIFF inventory (98 DIFFs
+classified). Two bootstrap turns failed before doing any work: the new session
+inherited the workspace default `iceman-contributor-free`, a free model that
+trains on request data, which the workspace privacy policy rejects. Fixed by
+pinning `model: opencode-go/deepseek-v4.1-flash#high` in
+`.opencode/agents/crystalizer.md`; override per run with
+`LOOP_MODEL=provider/model[#variant]`.
+
+Commit the model pin and the driver's consecutive-failure limit before starting;
+the driver refuses a dirty tree:
 
 ```sh
-git switch -c crystal/agent-loop
 git add -A
-git commit -m "checkpoint: crystal backend WIP before autonomous loop"
-bash scripts/crystal_agent_gate.sh          # must be green before the loop starts
+git commit -m "crystal: pin loop model and stop after repeated turn failures"
+LOOP_MAX_ITERS=40 bash scripts/agent_loop.sh
 ```
 
-If that gate is red, fix it by hand first: iteration 1 has no business debugging
-a pre-existing red tree.
 
 ## Baseline (committed state at bootstrap)
 
@@ -80,4 +85,5 @@ with the largest shared cause.
 
 | # | date | item | result | PASS | notes |
 |---|------|------|--------|------|-------|
-| — | — | bootstrap | files created | 850 | gate not yet run on this tree |
+| 1 | 2026-10-24 | bootstrap | provider error, no work | 850 | `iceman-contributor-free` blocked by workspace privacy policy |
+| 2 | 2026-10-24 | bootstrap | provider error, no work | 850 | same; model pinned to `opencode-go/deepseek-v4.1-flash#high` |

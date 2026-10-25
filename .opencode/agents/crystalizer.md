@@ -1,6 +1,12 @@
 ---
 description: Autonomous Crystal-backend engineer. Works the test frontier without asking questions.
 mode: primary
+# Pin a paid (non-training) model. The workspace default is a free contributor
+# model that trains on request data, which the workspace privacy policy rejects:
+#   "This Go model trains on request data. Allow paid endpoints that train on
+#    request data in your workspace's Privacy settings to use it."
+# Override per run with LOOP_MODEL=provider/model[#variant].
+model: opencode-go/deepseek-v4.1-flash#high
 steps: 300
 color: "#4fc3f7"
 permissions:
