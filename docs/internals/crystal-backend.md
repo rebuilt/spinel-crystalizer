@@ -2615,6 +2615,28 @@ manifest changed for exactly two programs; the other, `test_count_uses_equality`
 (a baselined DIFF), was re-run and stays DIFF — its `count(item)` lines are a
 separate `==`-versus-`===` item.
 
+### M2 iteration 10: error-message family and String#clamp bounds (2026-10-25)
+
+The four `error-message-text` rows were clustered first: they share no
+formatter. `Array#*` and `Array#[]=` carry Crystal's own exception text,
+`String#clamp` had no bound check at all, and `test_string_multiply_overflow` is
+oracle drift — live CRuby 4.0.6 raises `NoMemoryError` with empty stdout for
+`"x" * (1 << 60)`, while the test's `.expected` (and the backend) prints the
+documented four lines; the Crystal corpus compares against live CRuby, so no
+honest translation satisfies both. That row is reclassified **environmental**.
+
+The landed item is `String#clamp`: Ruby's `Comparable#clamp(min, max)` raises
+`ArgumentError` when `min > max`; Crystal's quietly returns a bound, so
+`"b".clamp("c", "a")` printed `"a"`. A two-bound String clamp now emits
+`sp_clamp_str`, a helper appended only when used that keeps the range check and
+then clamps; the Range forms already agree and keep the native path.
+
+Measured **+1 PASS, 0 regressions** (`test_string_clamp_ranges` DIFF→PASS). The
+manifest changed for exactly two programs; the other,
+`test_clamp_string_and_range` (baselined PASS), was re-run and stays PASS.
+Remaining rows in the family: `Array#*` negative text and the `[]=` too-small
+index text, each a separate operator-wide helper.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

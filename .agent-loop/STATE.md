@@ -1,10 +1,12 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 9 landed)
-Base commit: `c27723a30` (iteration 8: poly_recv_hash_dup reclassified)
-Current milestone: **M2 — zero `fixable` DIFF rows** (25 fixable, 52 structural)
-Status: **iteration 9 landed, gate green.** Seven frontier items fixed; no
-baselined PASS regressed. PASS expected 858 at the next full run.
+Last updated: 2026-10-25 (iteration 10 landed)
+Base commit: `5400bd878` (iteration 9: Hash quantifier pattern)
+Current milestone: **M2 — zero `fixable` DIFF rows** (25 committed rows; 24 real after iteration 10)
+Status: **iteration 10 landed, gate green.** Eight frontier items fixed; no
+baselined PASS regressed. The driver's post-iteration-10 corpus run is the next
+re-baseline opportunity (three resolved rows + the clamp row to remove; expected
+PASS 859).
 
 ## Before iteration 1
 
@@ -86,8 +88,9 @@ in `.agent-loop/experiments/`. Remaining fixables, cheapest first:
 5. `test_loop_bounded_index_read` — growing `Array(Int64)` write raises; Ruby
    nil-fills, a representation change.
 
-Then the other families: **error-message-text (4 rows)** (likely one shared
-formatter), **string-range (3)**, **string-faces (2), printf-unsupported (2)**,
+The **error-message-text** family is now 2 fixable rows (`array_mul`,
+`array[]=`; `string_clamp_ranges` fixed, `string_multiply_overflow`
+environmental). Then **string-range (3)**, **string-faces (2), printf-unsupported (2)**,
 and the singletons (`exception-render`, `float-math`, `fs-engine`,
 `inspect:generic`, `operand-order`, `regexp`).
 
@@ -96,10 +99,17 @@ A row that is genuinely structural is reclassified only with a written reason in
 
 ## Corpus re-baseline debt
 
-**Cleared at iteration 6.** `test/crystal_corpus_baseline.txt` is the
-2026-10-25 run; the six fixed rows are gone and the two new DIFFs
-(`test_inject_symbol_root`, `test_poly_recv_hash_dup`) are classified. The next
-driver corpus run (after iteration 10) is the next re-baseline opportunity.
+The baseline is the 2026-10-25 iteration-6 run. The driver's post-iteration-10
+run is the next re-baseline opportunity; adopt its results and, in that commit:
+
+- delete the rows for programs this loop has turned PASS since the baseline:
+  `test_masgn_const_array_unless_index` (iter 7),
+  `test_hash_all_pattern` (iter 9), `test_string_clamp_ranges` (iter 10);
+- keep `test_inject_symbol_root` (DIFF; empty positional fold) and
+  `test_poly_recv_hash_dup` (DIFF; poly boxing, now structural);
+- keep `test_string_multiply_overflow` as DIFF with its `environmental`
+  disposition (live-Ruby oracle drift, see the iteration-10 experiment);
+- expect PASS 859 if nothing else moved.
 
 ## Open questions
 
@@ -121,13 +131,12 @@ driver corpus run (after iteration 10) is the next re-baseline opportunity.
 
 ## Next item
 
-Iteration 10: switch families — the remaining `core-semantics` fixables all need
-value-model work (Proc values, poly-Integer reopen, poly numeric dispatch,
-growth-nil stores). Take the **error-message-text (4 rows)** family next
-(`test_array_mul_negative_raises`, `test_array_negative_index_too_small`,
-`test_string_clamp_ranges`, `test_string_multiply_overflow`): experiment first,
-since they may share one message formatter or be four different message texts.
-Check the `error`/`argument`/`range` baseline PASSes before landing.
+Iteration 11: continue the error-message family with
+`test_array_mul_negative_raises` — Crystal's `Array#*` with a negative count
+raises ArgumentError text "Negative array size: -3" where Ruby says "negative
+argument". Measure the manifest blast radius of a `sp_ary_mul` helper before
+landing (every `array * n` emission changes). Then the `[]=` too-small index
+text (`test_array_negative_index_too_small`), which is a store-path helper.
 
 ## Recent iterations
 
@@ -145,3 +154,4 @@ Check the `error`/`argument`/`range` baseline PASSes before landing.
 | 12 | 2026-10-25 | iteration 7: out-of-range constant-array reads | 1 PASS gained, 0 regressions; gate green | 858* | `masgn_const_array_unless_index` DIFF→PASS (literal and `i & k`-bounded indices take Crystal `[]?`); 38-file masgn/const-array subset shows only that transition; manifest changed only that program. *Subset count, not a re-baseline. |
 | 13 | 2026-10-25 | iteration 8: `poly_recv_hash_dup` triage | reclassified structural; no source change; gate green | 857 | MatchData false positive on a user `match` confirmed, but the program then needs poly boundary boxing (`CR_POLY_BOXED` 0). A boxed poly-index prototype fixed it and regressed 4 PASSes (issue_2903, poly_recv_aref_box_arm, poly_recv_aref_str_key, struct_member_in_block), so it was reverted. |
 | 14 | 2026-10-25 | iteration 9: Hash quantifier pattern semantics | 1 PASS gained, 0 regressions; gate green | 858* | `hash_all_pattern` DIFF→PASS; manifest changed for exactly 2 programs, the other (`count_uses_equality`, DIFF) unchanged. *Subset count, not a re-baseline. |
+| 15 | 2026-10-25 | iteration 10: `String#clamp` bounds check | 1 PASS gained, 0 regressions; gate green | 859* | `string_clamp_ranges` DIFF→PASS; `string_multiply_overflow` reclassified environmental (CRuby 4.0.6 NoMemoryError oracle drift); manifest changed for 2 programs, the other re-ran PASS. *Subset count, not a re-baseline. |

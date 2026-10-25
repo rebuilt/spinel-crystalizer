@@ -182,6 +182,9 @@ typedef struct {
   int uses_zip_pad;     /* a `zip` block over Array arguments was emitted; the
                            sp_zip_pad helper is appended only then, so every
                            other program's output is byte-identical. */
+  int uses_clamp_str;   /* a two-bound String#clamp was emitted; the
+                           sp_clamp_str helper (which raises on an inverted
+                           bound, as Ruby does) is appended only then. */
   int pin_depth;        /* re-entrancy guard shared by the two pin scans that
                            follow a value (a constant's initializer, an ivar's
                            write): `A = B` / `B = A` and `@x = @y` / `@y = @x` are
@@ -7330,6 +7333,26 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's Comparable#clamp RAISES ArgumentError when min > max; Crystal's
+     simply answers one of the bounds, so `"b".clamp("c", "a")` returned "a"
+     where Ruby raises. Route the two-bound String form through a helper that
+     keeps the range check (`String#clamp(Range)` already agrees). */
+  if (recv >= 0 && block < 0 && argc == 2 && sp_streq(name, "clamp") &&
+      comp_ntype(g->c, recv) == TY_STRING &&
+      comp_ntype(g->c, argv[0]) == TY_STRING &&
+      comp_ntype(g->c, argv[1]) == TY_STRING &&
+      !cr_user_method_ok(g, name, TY_STRING, 0)) {
+    buf_puts(b, "sp_clamp_str(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[1], b);
+    buf_puts(b, ")");
+    g->uses_clamp_str = 1;
+    return 1;
+  }
+
   /* Ruby's String#to_i auto-detects the base's prefix for base 0, treats a
      leading zero as octal only there, accepts `_` digit separators, and never
      raises (it answers 0 when no digits parse); Crystal's to_i defaults to
@@ -10974,6 +10997,16 @@ char *codegen_program_crystal(const NodeTable *nt) {
     }
   }
   cr_pop_scope(&g, saved);
+
+  /* A two-bound String#clamp checks its bounds; Crystal's does not (see
+     cr_emit_call_special). Appended only when used. */
+  if (g.uses_clamp_str) buf_puts(&b,
+    "def sp_clamp_str(s : String, lo : String, hi : String) : String\n"
+    "  if lo > hi\n"
+    "    raise ArgumentError.new(\"min argument must be less than or equal to max argument\")\n"
+    "  end\n"
+    "  s < lo ? lo : (s > hi ? hi : s)\n"
+    "end\n\n");
 
   /* The nil-padding helper a zip-with-block emission needs (see
      cr_emit_call_special). Emitted only when such a call exists, so every other
