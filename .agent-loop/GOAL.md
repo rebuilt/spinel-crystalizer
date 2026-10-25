@@ -38,9 +38,10 @@ completed by M2 work; do not force it out of order.
 - [ ] **M1 — 1,000 PASS, zero regressions.**
       Requires a loop-owned full corpus run and a deliberate re-baseline of
       `test/crystal_corpus_baseline.txt`. Record the new count here.
-      Progress: **867 PASS** — re-baselines adopted 2026-10-25 from runs
-      `20261025-031447` (857), `20261025-062345` (860), `20261025-090550` (864)
-      and `20261025-113742` (867); all with 0 regressions.
+      Progress: **869 PASS** — re-baselines adopted 2026-10-25 from runs
+      `20261025-031447` (857), `20261025-062345` (860), `20261025-090550` (864),
+      `20261025-113742` (867) and `20261025-142447` (869); all with 0
+      regressions.
 
 - [ ] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv` (30 today).**
       Top families at start: core-semantics (13), error-message-text (4),
@@ -72,7 +73,7 @@ completed by M2 work; do not force it out of order.
       `test_float_step_to_a`, iteration 23 `test_file_reopen_closed`; iteration
       24 reclassified `test_int_elem_operand_order` structural (nil-extension),
       iteration 25 reclassified `test_exception_backtrace_empty` environmental.
-      12 fixable rows remain. Iteration 10 closed `test_string_clamp_ranges` and
+      The fifth re-baseline (iteration 26) leaves 10 fixable rows. Iteration 10 closed `test_string_clamp_ranges` and
       reclassified `test_string_multiply_overflow` environmental (CRuby 4.0.6
       oracle drift). `test_poly_recv_hash_dup` was reclassified structural at iteration 8
       (poly boundary boxing; see BLOCKERS.md). All baseline rows are removed on

@@ -1,12 +1,11 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 25: one row reclassified)
-Base commit: `38c18a8ca` (iteration 24: int_elem_operand_order reclassified)
-Current milestone: **M2 — zero `fixable` DIFF rows** (12 fixable / 54 structural / 18 environmental)
-Status: **iteration 25 landed, gate green.** `test_exception_backtrace_empty`
-was measured to be oracle drift (live CRuby frames vs the C backend's documented
-`[]`); reclassified environmental. No source change, no PASS moved. The
-driver's post-iteration-25 run is due. PASS expected 869.
+Last updated: 2026-10-25 (iteration 26: fifth full-corpus re-baseline)
+Base commit: `27bea8d33` (iteration 25: exception_backtrace reclassified)
+Current milestone: **M2 — zero `fixable` DIFF rows** (10 fixable / 54 structural / 18 environmental)
+Status: **iteration 26 landed, gate green.** Fifth full loop corpus run adopted:
+**PASS 869 / DIFF 82 / BUILDFAIL 393 / EXITDIFF 2 / REFUSED 6593**, zero
+baseline-PASS regressions, inventory clean. M1 at 869/1,000.
 
 ## Before iteration 1
 
@@ -39,16 +38,16 @@ LOOP_MAX_ITERS=40 bash scripts/agent_loop.sh
 ```
 
 
-## Baseline (committed state; re-baselined 2026-10-25, iteration 21)
+## Baseline (committed state; re-baselined 2026-10-25, iteration 26)
 
 ```
-PASS 867   DIFF 84 (14 fixable, 53 structural, 17 environmental)
+PASS 869   DIFF 82 (10 fixable, 54 structural, 18 environmental)
 BUILDFAIL 393   EXITDIFF 2   REFUSED 6593   (7,939 programs)
 ```
 
-Adopted from `.agent-loop/corpus/20261025-113742` (driver run after iteration 20;
+Adopted from `.agent-loop/corpus/20261025-142447` (driver run after iteration 25;
 `corpus-gate: PASS, 0 regressions`). Previous baselines: `PASS 857` (iteration 6),
-`PASS 860` (11), `PASS 864` (16) and the checkpoint's
+`PASS 860` (11), `PASS 864` (16), `PASS 867` (21) and the checkpoint's
 `PASS 850 / DIFF 98 / BUILDFAIL 396`.
 
 Full corpus results from the driver land in
@@ -116,9 +115,9 @@ A row that is genuinely structural is reclassified only with a written reason in
 
 ## Corpus re-baseline debt
 
-The baseline is run `20261025-113742` (PASS 867). The driver's post-iteration-25
-run is due; adopt it, delete the `test_float_step_to_a` (22) and
-`test_file_reopen_closed` (23) rows, and expect PASS 869.
+**Cleared at iteration 26.** The baseline is run `20261025-142447` (PASS 869);
+the two resolved rows are gone. Next re-baseline opportunity: the driver's run
+after iteration 30.
 
 ## Open questions
 
@@ -140,10 +139,11 @@ run is due; adopt it, delete the `test_float_step_to_a` (22) and
 
 ## Next item
 
-Iteration 26: **re-baseline from the driver's post-iteration-25 run first**
-(adopt `results.txt`; delete the `test_float_step_to_a` and
-`test_file_reopen_closed` rows; expect PASS 869). Then continue with
-`test_inspect` (inspect:generic) or `test_matchdata_index_bounds` (regexp).
+Iteration 27: `test_inspect` (inspect:generic). Experiment: emit/build/diff the
+target; find which object's inspect rendering diverges (custom `inspect` vs the
+default `#<Class:0x...>` form) and whether one runtime helper can match CRuby.
+Check the `inspect*` baseline PASSes and the manifest blast radius before
+landing.
 
 ## Recent iterations
 
@@ -177,3 +177,4 @@ Iteration 26: **re-baseline from the driver's post-iteration-25 run first**
 | 28 | 2026-10-25 | iteration 23: `File#reopen` closed handles | 1 PASS gained, 0 regressions; gate green | 869* | `file_reopen_closed` DIFF→PASS via sp_file_reopen + IOError subclass; manifest changed for 2 programs, the other (`issue_3131`, BUILDFAIL) unchanged. *Subset count, not a re-baseline. |
 | 29 | 2026-10-25 | iteration 24: `int_elem_operand_order` triage | reclassified structural (nil-extension); no source change; gate green | 869 (expected) | The setup `a[3] = 2` needs a nil-gap array store; Crystal Array(Int64) cannot hold nil. Same representation gap as array_gap_is_nil/underfill/zip_block_nil_elem/loop_bounded (BLOCKERS.md). |
 | 30 | 2026-10-25 | iteration 25: `exception_backtrace_empty` triage | reclassified environmental (oracle frames); no source change; gate green | 869 (expected) | Live CRuby returns real frame strings (`test/...:6:in <main>`); the C backend documents `[]`; Crystal prints its own `.cr` frames. Matching needs frame tracking (BLOCKERS.md). |
+| 31 | 2026-10-25 | iteration 26: fifth full-corpus re-baseline | adopted run `20261025-142447`; 0 PASS regressions; gate green | **869** | 2 transitions since the fourth re-baseline (float_step, file_reopen); inventory 82 (10 fixable/54 structural/18 environmental). |

@@ -28,10 +28,8 @@ test_enumerator_with_index_gc	inspect:iterator-name	structural
 test_error_protocol_edges	class-display-name	structural
 test_exception_backtrace_empty	exception-render	environmental
 test_exception_nonstring_message	exception-render	structural
-test_file_reopen_closed	fs-engine	fixable
 test_float_pow_negative_fractional	float-math	environmental
 test_float_round_truncate_ndigits	crash:overflow	structural
-test_float_step_to_a	float-math	fixable
 test_float_to_s_fixed_1e15	float-format	environmental
 test_format_binary	printf-unsupported	fixable
 test_hash_each_entry_literal	inspect:tuple-as-pair	structural

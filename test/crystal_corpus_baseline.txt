@@ -2428,7 +2428,7 @@ BUILDFAIL test_file_read_nil_length
 REFUSED test_file_read_offset
 PASS test_file_read_to_eof
 REFUSED test_file_read_utf8_options
-DIFF test_file_reopen_closed
+PASS test_file_reopen_closed
 PASS test_file_seek_tell_rewind
 REFUSED test_file_size
 REFUSED test_file_stat_mode_and_truncate
@@ -2517,7 +2517,7 @@ PASS test_float_round_zero
 REFUSED test_float_spaceship
 PASS test_float_step_block
 REFUSED test_float_step_clamps_to_limit
-DIFF test_float_step_to_a
+PASS test_float_step_to_a
 REFUSED test_float_string_strict
 REFUSED test_float_to_i_inline
 REFUSED test_float_to_int_boundary

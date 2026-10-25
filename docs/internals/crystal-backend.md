@@ -2903,6 +2903,24 @@ this program would be dishonest. The row is reclassified
 `test_string_multiply_overflow`), with the frame-tracking alternative recorded
 in `BLOCKERS.md`. No source changed.
 
+### M2 re-baseline: the fifth full loop-owned corpus run (2026-10-25)
+
+The driver's run after iteration 25 (`.agent-loop/corpus/20261025-142447`) is
+adopted. Gate: `PASS (867 PASS baselined, 0 regressions)`. Committed metrics:
+
+```
+PASS 869   DIFF 82   BUILDFAIL 393   HANG 0   EXITDIFF 2   REFUSED 6593
+emission manifest: 1,346 emitted / 6,593 refused
+DIFF inventory: 82 rows (10 fixable / 54 structural / 18 environmental)
+difference ledger: PASS (agree=103 refuse=20 diverge=4)
+```
+
+The two transitions are exactly the iterations since the fourth re-baseline:
+`test_float_step_to_a` (iteration 22) and `test_file_reopen_closed` (23). Their
+inventory rows are removed; the baseline keeps its line order, so its diff is
+those two keys. No emission changed in this iteration. M1 stands at
+**869 / 1,000**; M2 at 10 fixable rows.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
