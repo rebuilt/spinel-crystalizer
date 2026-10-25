@@ -2785,6 +2785,25 @@ eight baselined PASSes stay PASS, `test_string_match_block` stays BUILDFAIL.
 The inspect row remains DIFF (needs `sp_str_inspect` with Ruby's
 printable/escape table, the next item).
 
+### M2 iteration 19: `String#inspect` reclassified structural (2026-10-25)
+
+The last string-faces row was measured, not papered over. CRuby's
+`String#inspect` escapes exactly the Unicode general categories **Cc, Zl, Zp,
+Cs, Cn** and prints everything else — including Cf (U+200B/U+FEFF/U+00AD) and
+Zs (U+00A0/U+3000) — raw. Crystal's `Char#printable?` is
+`!control? && (!whitespace? || self == ' ')`, which escapes Cf/Zs and prints Cn
+raw: the two sets differ in both directions, and Crystal exposes no
+general-category API, so no composition of its predicates reproduces Ruby.
+The first three lines of the test (C1 controls, line/paragraph separators)
+already agree; only the Cn/Cf/Zs faces differ.
+
+The correct fix is the C runtime's own approach: `sp_cp_inspect_escapes` reads
+`lib/regexp/re_prop.h` (4,144 runs; **738 merged escape intervals**, ~14 KB of
+Crystal source) plus an emission seam for `p`/`inspect` of String. That is a
+data port with a wide emission seam, so the row is reclassified
+`string-faces / structural` with the unblock experiment in `BLOCKERS.md`.
+No source changed this iteration.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

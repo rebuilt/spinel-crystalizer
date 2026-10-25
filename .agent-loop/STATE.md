@@ -1,10 +1,12 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 18 landed)
-Base commit: `1f3fd9d83` (iteration 17: String#upto + numeric ranges)
-Current milestone: **M2 — zero `fixable` DIFF rows** (18 committed; 16 real after iteration 18)
-Status: **iteration 18 landed, gate green.** Fourteen frontier items fixed; no
-baselined PASS regressed. PASS expected 866 at the next full run.
+Last updated: 2026-10-25 (iteration 19: one row reclassified)
+Base commit: `15d16dbc6` (iteration 18: String#to_i width)
+Current milestone: **M2 — zero `fixable` DIFF rows** (17 fixable / 53 structural / 17 environmental)
+Status: **iteration 19 landed, gate green.** `test_string_inspect_nonprint_unicode`
+was measured to need the Unicode general-category table plus an inspect emission
+seam; reclassified structural with a written reason and an unblock experiment.
+No source changed and no baseline PASS moved. PASS expected 866 at the next run.
 
 ## Before iteration 1
 
@@ -79,7 +81,9 @@ closed `test_array_mul_negative_raises` (literal negative count); **iteration
 message); **iteration 15** closed `test_string_range_step_block` (non-positive
 step); **iteration 17** closed `test_string_upto_and_range` (upto value +
 numeric digit ranges); **iteration 18** closed `test_string_to_i_signed_minimum`
-(to_i width). Iterations 6, 11 and 16 were full re-baselines; iteration 8 reclassified
+(to_i width); **iteration 19** reclassified
+`test_string_inspect_nonprint_unicode` structural (Unicode category table).
+Iterations 6, 11 and 16 were full re-baselines; iteration 8 reclassified
 `test_poly_recv_hash_dup` as structural (poly boundary boxing, measured
 regressions — see `BLOCKERS.md`). Experiment notes for each are in
 `.agent-loop/experiments/`. Remaining fixables, cheapest first:
@@ -131,13 +135,12 @@ PASS 866.
 
 ## Next item
 
-Iteration 19: `test_string_inspect_nonprint_unicode` — a CRuby-compatible
-`String#inspect` renderer. Experiment: compare Ruby's escape table against
-Crystal's on the program's characters (C1 controls and separators already
-agree; U+200B/U+FEFF/U+00AD/U+3000 must print raw, U+0378 and U+E0080 must
-escape as `\u{...}`). Add an `sp_str_inspect` helper where the emitter prints a
-String (p/inspect), appended only when used; measure the manifest blast radius
-first.
+Iteration 20: the **printf-unsupported (2 rows)** family
+(`test_format_binary`, `test_format_interp_binary`) — `%b` binary formatting,
+likely one shared format directive lowering. Experiment: emit/build/diff both;
+check the `format*`/`sprintf*` baseline PASSes and measure the manifest blast
+radius before landing. The driver's post-iteration-20 corpus run follows this
+iteration.
 
 ## Recent iterations
 
@@ -164,3 +167,4 @@ first.
 | 21 | 2026-10-25 | iteration 16: third full-corpus re-baseline | adopted run `20261025-090550`; 0 PASS regressions; gate green | **864** | 4 transitions since the second re-baseline (array_mul, array_index, str_clamp, string_range_step); inventory 87 (18 fixable/52 structural/17 environmental). |
 | 22 | 2026-10-25 | iteration 17: String#upto value + numeric digit ranges | 1 PASS gained, 0 regressions; gate green | 865* | `string_upto_and_range` DIFF→PASS; manifest changed for 4 programs, the 2 baselined PASSes re-ran PASS, 1 stayed BUILDFAIL. *Subset count, not a re-baseline. |
 | 23 | 2026-10-25 | iteration 18: String#to_i width (Int64) | 1 PASS gained, 0 regressions; gate green | 866* | `string_to_i_signed_minimum` DIFF→PASS; to_i emission moved to to_i64. Manifest changed for 10 programs, all re-run (8 PASS stay PASS, 1 BUILDFAIL unchanged). *Subset count, not a re-baseline. |
+| 24 | 2026-10-25 | iteration 19: `String#inspect` triage | reclassified structural; no source change; gate green | 866 (expected) | CRuby escapes Cc/Zl/Zp/Cs/Cn and prints Cf/Zs raw; Crystal's printable? set differs both ways and has no category API. Fix needs the 738-interval table from lib/regexp/re_prop.h + an inspect emission seam (BLOCKERS.md). |
