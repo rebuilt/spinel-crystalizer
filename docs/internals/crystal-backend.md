@@ -2857,6 +2857,21 @@ manifest changed for exactly three programs; the two baselined PASSes
 (`test_int_loop_to_max`, `test_range_step_endless`) were re-run and stay PASS.
 The block form of a below-start step still descends (documented follow-up).
 
+### M2 iteration 23: `File#reopen` on a closed handle (2026-10-25)
+
+Ruby's `f.reopen(g)` raises `IOError("closed stream")` when either handle is
+closed; Crystal raises `IO::Error("Closed")`, whose class also prints as
+`IO::Error` where Ruby prints `IOError`. The File-to-File form now emits
+`sp_file_reopen(f, g)` (appended only when used), which checks `closed?` on both
+handles and raises a runtime `class IOError < IO::Error` with Ruby's message.
+Subclassing `IO::Error` keeps `rescue IOError` (emitted as `IO::Error`) working
+for every other program, while `e.class` prints `IOError`. A path argument
+(`f.reopen(path)`) keeps the native form.
+
+Measured **+1 PASS, 0 regressions** (`test_file_reopen_closed` DIFF→PASS). The
+manifest changed for exactly two programs; `test_issue_3131` (baselined
+BUILDFAIL) was re-run and stays BUILDFAIL.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

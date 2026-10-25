@@ -1,10 +1,10 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 22 landed)
-Base commit: `19962170a` (iteration 21: fourth re-baseline, 867 PASS)
-Current milestone: **M2 — zero `fixable` DIFF rows** (14 committed; 13 real after iteration 22)
-Status: **iteration 22 landed, gate green.** Sixteen frontier items fixed; no
-baselined PASS regressed. PASS expected 868 at the next full run.
+Last updated: 2026-10-25 (iteration 23 landed)
+Base commit: `680ca517d` (iteration 22: below-start step)
+Current milestone: **M2 — zero `fixable` DIFF rows** (14 committed; 12 real after iteration 23)
+Status: **iteration 23 landed, gate green.** Seventeen frontier items fixed; no
+baselined PASS regressed. PASS expected 869 at the next full run.
 
 ## Before iteration 1
 
@@ -83,8 +83,9 @@ numeric digit ranges); **iteration 18** closed `test_string_to_i_signed_minimum`
 (to_i width); **iteration 19** reclassified
 `test_string_inspect_nonprint_unicode` structural (Unicode category table);
 **iteration 20** closed `test_format_interp_binary` (`format("%p", x)`);
-**iteration 22** closed `test_float_step_to_a` (below-start step).
-Iterations 6, 11, 16 and 21 were full re-baselines; iteration 8 reclassified
+**iteration 22** closed `test_float_step_to_a` (below-start step); **iteration
+23** closed `test_file_reopen_closed` (reopen IOError). Iterations 6, 11, 16 and
+21 were full re-baselines; iteration 8 reclassified
 `test_poly_recv_hash_dup` as structural (poly boundary boxing, measured
 regressions — see `BLOCKERS.md`). Experiment notes for each are in
 `.agent-loop/experiments/`. Remaining fixables, cheapest first:
@@ -112,8 +113,8 @@ A row that is genuinely structural is reclassified only with a written reason in
 ## Corpus re-baseline debt
 
 The baseline is run `20261025-113742` (PASS 867). The driver's post-iteration-25
-run is the next re-baseline; it will need the `test_float_step_to_a` row
-(iteration 22) removed and expects PASS 868.
+run is the next re-baseline; it will need the `test_float_step_to_a` (22) and
+`test_file_reopen_closed` (23) rows removed and expects PASS 869.
 
 ## Open questions
 
@@ -135,10 +136,11 @@ run is the next re-baseline; it will need the `test_float_step_to_a` row
 
 ## Next item
 
-Iteration 23: `test_file_reopen_closed` (fs-engine). Experiment: emit/build/diff
-the target; `File.reopen` on a closed handle has no Crystal equivalent, so decide
-between a runtime helper and a named refusal. Check the `file_*`/`io_*`/`fs_*`
-baseline PASSes and measure the manifest blast radius first.
+Iteration 24: `test_int_elem_operand_order` (operand-order singleton).
+Experiment: emit/build/diff the target; an operand-order divergence in element
+arithmetic usually means the emitter canonicalized a non-commutative operation.
+Check the `operand*`/`int_elem*` baseline PASSes and the manifest blast radius
+before landing.
 
 ## Recent iterations
 
@@ -169,3 +171,4 @@ baseline PASSes and measure the manifest blast radius first.
 | 25 | 2026-10-25 | iteration 20: `format("%p", x)` | 1 PASS gained, 0 regressions; gate green | 867* | `format_interp_binary` DIFF→PASS; manifest changed only that program; `format_binary` stays DIFF (needs a full `%b`/`%B` formatter). *Subset count, not a re-baseline. |
 | 26 | 2026-10-25 | iteration 21: fourth full-corpus re-baseline | adopted run `20261025-113742`; 0 PASS regressions; gate green | **867** | 3 transitions since the third re-baseline (string_upto, string_to_i, format_interp); inventory 84 (14 fixable/53 structural/17 environmental). |
 | 27 | 2026-10-25 | iteration 22: below-start `Integer#step` | 1 PASS gained, 0 regressions; gate green | 868* | `float_step_to_a` DIFF→PASS; manifest changed for 3 programs, the 2 baselined PASSes re-ran PASS. *Subset count, not a re-baseline. |
+| 28 | 2026-10-25 | iteration 23: `File#reopen` closed handles | 1 PASS gained, 0 regressions; gate green | 869* | `file_reopen_closed` DIFF→PASS via sp_file_reopen + IOError subclass; manifest changed for 2 programs, the other (`issue_3131`, BUILDFAIL) unchanged. *Subset count, not a re-baseline. |

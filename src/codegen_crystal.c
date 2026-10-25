@@ -196,6 +196,9 @@ typedef struct {
                            zero/negative rule) is appended only then. */
   int uses_str_digits;  /* an all-digit String Range was walked; the numeric
                            sp_str_upto_digits helpers are appended only then. */
+  int uses_file_reopen; /* a File#reopen(File) was emitted; the IOError wrapper
+                           (Ruby's class display and "closed stream" text) is
+                           appended only then. */
   int pin_depth;        /* re-entrancy guard shared by the two pin scans that
                            follow a value (a constant's initializer, an ivar's
                            write): `A = B` / `B = A` and `@x = @y` / `@y = @x` are
@@ -7914,6 +7917,24 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's `f.reopen(g)` raises IOError("closed stream") when EITHER handle is
+     closed; Crystal's File#reopen raises IO::Error("Closed"), whose class also
+     PRINTS as `IO::Error` where Ruby prints `IOError`. Route the File-to-File
+     form through a helper that keeps Ruby's class display and message (the
+     helper's class subclasses IO::Error, so `rescue IOError` -- emitted as
+     IO::Error -- still catches it). A path argument keeps the native form. */
+  if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "reopen") &&
+      comp_ntype(g->c, recv) == TY_IO &&
+      comp_ntype(g->c, argv[0]) == TY_IO) {
+    buf_puts(b, "sp_file_reopen(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    g->uses_file_reopen = 1;
+    return 1;
+  }
+
   /* Ruby's File.delete / File.unlink takes any number of paths and answers the
      count; Crystal's takes exactly one. */
   if (recv >= 0 && argc > 1 && (sp_streq(name, "delete") || sp_streq(name, "unlink")) &&
@@ -11211,6 +11232,17 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  if i < 0 && i < -a.size\n"
     "    raise IndexError.new(\"index #{i} too small for array; minimum: #{a.size > 0 ? -a.size : 0}\")\n"
     "  end\n"
+    "end\n\n");
+
+  /* File#reopen(File) with Ruby's IOError class/message (see
+     cr_emit_call_special). Appended only when used. */
+  if (g.uses_file_reopen) buf_puts(&b,
+    "class IOError < IO::Error\n"
+    "end\n"
+    "\n"
+    "def sp_file_reopen(f : File, g : File) : File\n"
+    "  raise IOError.new(\"closed stream\") if f.closed? || g.closed?\n"
+    "  f.reopen(g)\n"
     "end\n\n");
 
   /* The numeric walk for an all-digit String Range (see
