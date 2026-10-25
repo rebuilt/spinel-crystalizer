@@ -2637,6 +2637,25 @@ manifest changed for exactly two programs; the other,
 Remaining rows in the family: `Array#*` negative text and the `[]=` too-small
 index text, each a separate operator-wide helper.
 
+### M2 re-baseline: the second full loop-owned corpus run (2026-10-25)
+
+The driver's run after iteration 10 (`.agent-loop/corpus/20261025-062345`) is
+adopted. Gate: `PASS (857 PASS baselined, 0 regressions)`. Committed metrics:
+
+```
+PASS 860   DIFF 91   BUILDFAIL 393   HANG 0   EXITDIFF 2   REFUSED 6593
+emission manifest: 1,346 emitted / 6,593 refused
+DIFF inventory: 91 rows (22 fixable / 52 structural / 17 environmental)
+difference ledger: PASS (agree=103 refuse=20 diverge=4)
+```
+
+The three transitions are exactly the iterations since the first re-baseline:
+`test_masgn_const_array_unless_index` (iteration 7),
+`test_hash_all_pattern` (iteration 9) and `test_string_clamp_ranges`
+(iteration 10). Their inventory rows are removed; the baseline keeps its
+original line order, so its diff is those three keys. No emission changed in
+this iteration. M1 stands at **860 / 1,000**; M2 at 22 fixable rows.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

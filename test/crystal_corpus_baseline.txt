@@ -2741,7 +2741,7 @@ REFUSED test_handle_argument_held_before_nil_test
 REFUSED test_handle_nil_equality
 REFUSED test_hangs_548
 BUILDFAIL test_harness_batch_2453_2456
-DIFF test_hash_all_pattern
+PASS test_hash_all_pattern
 REFUSED test_hash_array_string_batch8
 REFUSED test_hash_blockless_enumerator
 PASS test_hash_block_methods_variants
@@ -4259,7 +4259,7 @@ REFUSED test_masgn_boxed_ivar_slot_mismatch
 REFUSED test_masgn_boxed_ivar_targets
 REFUSED test_masgn_boxed_ivar_typed_slot
 REFUSED test_masgn_classvar_target
-DIFF test_masgn_const_array_unless_index
+PASS test_masgn_const_array_unless_index
 REFUSED test_masgn_const_array_unless_nil
 REFUSED test_masgn_constpath_target
 REFUSED test_masgn_const_path_targets
@@ -6780,7 +6780,7 @@ REFUSED test_string_chomp_bang_mutates
 REFUSED test_string_chomp_lf_separator
 REFUSED test_string_chomp_scrub_rebind
 REFUSED test_string_clamp_operand_identity
-DIFF test_string_clamp_ranges
+PASS test_string_clamp_ranges
 REFUSED test_string_class_check_builder
 REFUSED test_string_clone_frozen
 REFUSED test_string_cmp_object_operand

@@ -1,12 +1,11 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 10 landed)
-Base commit: `5400bd878` (iteration 9: Hash quantifier pattern)
-Current milestone: **M2 — zero `fixable` DIFF rows** (25 committed rows; 24 real after iteration 10)
-Status: **iteration 10 landed, gate green.** Eight frontier items fixed; no
-baselined PASS regressed. The driver's post-iteration-10 corpus run is the next
-re-baseline opportunity (three resolved rows + the clamp row to remove; expected
-PASS 859).
+Last updated: 2026-10-25 (iteration 11: second full-corpus re-baseline)
+Base commit: `0313ed629` (iteration 10: String#clamp bounds)
+Current milestone: **M2 — zero `fixable` DIFF rows** (22 fixable / 52 structural / 17 environmental)
+Status: **iteration 11 landed, gate green.** Second full loop corpus run adopted:
+**PASS 860 / DIFF 91 / BUILDFAIL 393 / EXITDIFF 2 / REFUSED 6593**, zero
+baseline-PASS regressions, inventory clean. M1 at 860/1,000.
 
 ## Before iteration 1
 
@@ -39,16 +38,16 @@ LOOP_MAX_ITERS=40 bash scripts/agent_loop.sh
 ```
 
 
-## Baseline (committed state; re-baselined 2026-10-25)
+## Baseline (committed state; re-baselined 2026-10-25, iteration 11)
 
 ```
-PASS 857   DIFF 94 (27 fixable, 51 structural, 16 environmental)
+PASS 860   DIFF 91 (22 fixable, 52 structural, 17 environmental)
 BUILDFAIL 393   EXITDIFF 2   REFUSED 6593   (7,939 programs)
 ```
 
-Adopted from `.agent-loop/corpus/20261025-031447` (driver run after iteration 5;
-`corpus-gate: PASS, 0 regressions`). The previous checkpoint baseline was
-`PASS 850 / DIFF 98 / BUILDFAIL 396`.
+Adopted from `.agent-loop/corpus/20261025-062345` (driver run after iteration 10;
+`corpus-gate: PASS, 0 regressions`). Previous baselines: `PASS 857` (iteration 6)
+and the checkpoint's `PASS 850 / DIFF 98 / BUILDFAIL 396`.
 
 Full corpus results from the driver land in
 `.agent-loop/corpus/<timestamp>/results.txt`; the gate verdict is in
@@ -72,10 +71,13 @@ class ordering), `test_zip_block_unrelated_method` (zip block nil padding and
 pair Array), `test_zip_range_stops_at_receiver` + `test_zip_range_word_ends`
 (lazy infinite bounds + stdlib `zip?`), and `test_masgn_const_array_unless_index`
 (out-of-range constant-array reads). **Iteration 9** closed
-`test_hash_all_pattern` (Hash quantifier pair semantics). Iteration 6 was the
-full re-baseline; iteration 8 reclassified `test_poly_recv_hash_dup` as structural (poly boundary
-boxing, measured regressions — see `BLOCKERS.md`). Experiment notes for each are
-in `.agent-loop/experiments/`. Remaining fixables, cheapest first:
+`test_hash_all_pattern` (Hash quantifier pair semantics); **iteration 10** closed
+`test_string_clamp_ranges` (clamp bounds) and reclassified
+`test_string_multiply_overflow` environmental (oracle drift). Iteration 6 and
+iteration 11 were full re-baselines; iteration 8 reclassified
+`test_poly_recv_hash_dup` as structural (poly boundary boxing, measured
+regressions — see `BLOCKERS.md`). Experiment notes for each are in
+`.agent-loop/experiments/`. Remaining fixables, cheapest first:
 
 1. `test_at_exit_returns_proc` — Proc is not a first-class `SpValue`; returning
    the registered Proc is a value-model change.
@@ -99,17 +101,9 @@ A row that is genuinely structural is reclassified only with a written reason in
 
 ## Corpus re-baseline debt
 
-The baseline is the 2026-10-25 iteration-6 run. The driver's post-iteration-10
-run is the next re-baseline opportunity; adopt its results and, in that commit:
-
-- delete the rows for programs this loop has turned PASS since the baseline:
-  `test_masgn_const_array_unless_index` (iter 7),
-  `test_hash_all_pattern` (iter 9), `test_string_clamp_ranges` (iter 10);
-- keep `test_inject_symbol_root` (DIFF; empty positional fold) and
-  `test_poly_recv_hash_dup` (DIFF; poly boxing, now structural);
-- keep `test_string_multiply_overflow` as DIFF with its `environmental`
-  disposition (live-Ruby oracle drift, see the iteration-10 experiment);
-- expect PASS 859 if nothing else moved.
+**Cleared at iteration 11.** The baseline is run `20261025-062345` (PASS 860);
+the three resolved rows are gone. Next re-baseline opportunity: the driver's run
+after iteration 15.
 
 ## Open questions
 
@@ -131,12 +125,11 @@ run is the next re-baseline opportunity; adopt its results and, in that commit:
 
 ## Next item
 
-Iteration 11: continue the error-message family with
-`test_array_mul_negative_raises` — Crystal's `Array#*` with a negative count
-raises ArgumentError text "Negative array size: -3" where Ruby says "negative
-argument". Measure the manifest blast radius of a `sp_ary_mul` helper before
-landing (every `array * n` emission changes). Then the `[]=` too-small index
-text (`test_array_negative_index_too_small`), which is a store-path helper.
+Iteration 12: `test_array_mul_negative_raises`. Crystal's `Array#*` with a
+negative count raises `ArgumentError` text "Negative array size: -3" where Ruby
+says "negative argument". Experiment: prototype an `sp_ary_mul` helper and
+measure the manifest blast radius (every `array * n` emission changes) plus the
+`array*`/`string*` PASS subset before landing.
 
 ## Recent iterations
 
@@ -155,3 +148,4 @@ text (`test_array_negative_index_too_small`), which is a store-path helper.
 | 13 | 2026-10-25 | iteration 8: `poly_recv_hash_dup` triage | reclassified structural; no source change; gate green | 857 | MatchData false positive on a user `match` confirmed, but the program then needs poly boundary boxing (`CR_POLY_BOXED` 0). A boxed poly-index prototype fixed it and regressed 4 PASSes (issue_2903, poly_recv_aref_box_arm, poly_recv_aref_str_key, struct_member_in_block), so it was reverted. |
 | 14 | 2026-10-25 | iteration 9: Hash quantifier pattern semantics | 1 PASS gained, 0 regressions; gate green | 858* | `hash_all_pattern` DIFF→PASS; manifest changed for exactly 2 programs, the other (`count_uses_equality`, DIFF) unchanged. *Subset count, not a re-baseline. |
 | 15 | 2026-10-25 | iteration 10: `String#clamp` bounds check | 1 PASS gained, 0 regressions; gate green | 859* | `string_clamp_ranges` DIFF→PASS; `string_multiply_overflow` reclassified environmental (CRuby 4.0.6 NoMemoryError oracle drift); manifest changed for 2 programs, the other re-ran PASS. *Subset count, not a re-baseline. |
+| 16 | 2026-10-25 | iteration 11: second full-corpus re-baseline | adopted run `20261025-062345`; 0 PASS regressions; gate green | **860** | 3 transitions since the first re-baseline (masgn, hash_all_pattern, string_clamp); inventory 91 (22 fixable/52 structural/17 environmental). |

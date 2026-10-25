@@ -37,7 +37,6 @@ test_float_step_to_a	float-math	fixable
 test_float_to_s_fixed_1e15	float-format	environmental
 test_format_binary	printf-unsupported	fixable
 test_format_interp_binary	printf-unsupported	fixable
-test_hash_all_pattern	core-semantics	fixable
 test_hash_each_entry_literal	inspect:tuple-as-pair	structural
 test_hoisted_arg_keeps_nil	analysis-hoisting	structural
 test_hoisted_store_clears_nil_bit	analysis-hoisting	structural
@@ -55,7 +54,6 @@ test_issue_3067	core-semantics	fixable
 test_issue_3221	random	environmental
 test_ivar_hash_literal_shared_string_values	string-faces	structural
 test_loop_bounded_index_read	core-semantics	fixable
-test_masgn_const_array_unless_index	core-semantics	fixable
 test_matchdata_index_bounds	regexp	fixable
 test_modifier_rescue_standard_error	exception-control-flow	structural
 test_multi_assign_array_underfill	crash:oob	structural
@@ -84,7 +82,6 @@ test_safe_nav_blockless_enumerator	blockless-enumerator-value	structural
 test_send_setter_returns_method_value	core-semantics	fixable
 test_sort_min_max_block_comparator	sort-comparator	structural
 test_str_clamp_range_var	string-range	fixable
-test_string_clamp_ranges	error-message-text	fixable
 test_string_index_multibyte_offsets	string-faces	structural
 test_string_inspect_nonprint_unicode	string-faces	fixable
 test_string_multiply_overflow	error-message-text	environmental
