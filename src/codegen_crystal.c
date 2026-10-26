@@ -6363,7 +6363,52 @@ static long long cr_index_upper_bound(CrGen *g, int idx) {
   return -1;
 }
 
+/* The HashNode literal a local is FIRST bound to, when that is its only write
+   in the scope, or -1. Used to recover the literal's key/value families at a
+   store the analyzer widened to a poly kind. */
+static int cr_local_hash_literal(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return -1;
+  const char *nm = nt_str(g->nt, recv, "name");
+  if (!nm) return -1;
+  Scope *sc = comp_scope_of(g->c, recv);
+  int lit = -1, writes = 0;
+  for (int w = 0; w < g->nt->count; w++) {
+    if (nt_kind(g->nt, w) != NK_LocalVariableWriteNode) continue;
+    const char *wn = nt_str(g->nt, w, "name");
+    if (!wn || !sp_streq(wn, nm)) continue;
+    if (sc && comp_scope_of(g->c, w) != sc) continue;
+    writes++;
+    int v = nt_ref(g->nt, w, "value");
+    if (v >= 0 && nt_kind(g->nt, v) == NK_HashNode) lit = v;
+  }
+  return writes == 1 ? lit : -1;
+}
+
+/* The single key (kf) and value (vf) family of a hash literal's assocs:
+   1 int, 2 float, 3 string, 4 symbol, 0 unknown/mixed. */
+static void cr_hash_literal_families(CrGen *g, int hlit, int *kf, int *vf) {
+  *kf = 0; *vf = 0;
+  int n = 0;
+  const int *els = nt_arr(g->nt, hlit, "elements", &n);
+  if (n <= 0) return;
+  int k0 = -1, v0 = -1;
+  for (int i = 0; i < n; i++) {
+    if (nt_kind(g->nt, els[i]) != NK_AssocNode) { *kf = 0; *vf = 0; return; }
+    int kk = nt_kind(g->nt, nt_ref(g->nt, els[i], "key"));
+    int vk = nt_kind(g->nt, nt_ref(g->nt, els[i], "value"));
+    int kc = (kk == NK_IntegerNode) ? 1 : (kk == NK_StringNode) ? 3 :
+             (kk == NK_SymbolNode) ? 4 : 0;
+    int vc = (vk == NK_IntegerNode) ? 1 : (vk == NK_FloatNode) ? 2 :
+             (vk == NK_StringNode) ? 3 : 0;
+    if (kc == 0 || vc == 0) { *kf = 0; *vf = 0; return; }
+    if (i == 0) { k0 = kc; v0 = vc; }
+    else if (kc != k0 || vc != v0) { *kf = 0; *vf = 0; return; }
+  }
+  *kf = k0; *vf = v0;
+}
+
 static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
+
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
   /* Poly receiver with a Range index: Symbol slices its name, String/Array
@@ -6596,6 +6641,39 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
     int concrete = cr_map_type(g, comp_ntype(g->c, recv), &probe);
     free(probe.p);
     if (!concrete) poly_store = 1;
+  }
+  /* A poly-hash store whose KEY or VALUE family differs from the local's hash
+     LITERAL: Ruby mixes key objects and widens value types in one Hash, while
+     Crystal's Hash has a single K/V and the runtime helper's generic branch then
+     does not type-check. The store's own kind has already widened to
+     TY_POLY_POLY_HASH, so the literal is read back through the local's only
+     write. A pre-pass-boxed Hash(SpValue, SpValue) (pin kind 2) takes the helper
+     fine and is not refused. */
+  if (recv >= 0 && sp_streq(name, "[]=") && argc == 2 && poly_store &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0) &&
+      cr_recv_pin_kind(g, recv) != 2) {
+    int hlit = cr_local_hash_literal(g, recv);
+    if (hlit >= 0) {
+      int kf = 0, vf = 0;
+      cr_hash_literal_families(g, hlit, &kf, &vf);
+      TyKind kt_ = comp_ntype(g->c, argv[0]);
+      TyKind vt_ = comp_ntype(g->c, argv[1]);
+      int kmis = (kf == 4 && (kt_ == TY_STRING || kt_ == TY_INT || kt_ == TY_FLOAT)) ||
+                 (kf == 3 && (kt_ == TY_SYMBOL || kt_ == TY_INT || kt_ == TY_FLOAT)) ||
+                 (kf == 1 && (kt_ == TY_STRING || kt_ == TY_SYMBOL));
+      int vmis = (vf == 1 && (vt_ == TY_STRING || vt_ == TY_FLOAT || vt_ == TY_SYMBOL)) ||
+                 (vf == 2 && (vt_ == TY_INT || vt_ == TY_STRING || vt_ == TY_SYMBOL)) ||
+                 (vf == 3 && (vt_ == TY_INT || vt_ == TY_FLOAT || vt_ == TY_SYMBOL));
+      if (kmis || vmis) {
+        cr_mark_unsupported(g, id, kmis
+          ? "a hash store whose key type differs from the hash literal's (Ruby "
+            "mixes key types; Crystal's Hash has one key type)"
+          : "a hash store whose value type differs from the hash literal's (a "
+            "widened value needs the boxed Hash(SpValue, SpValue))");
+        buf_puts(b, "nil");
+        return 1;
+      }
+    }
   }
   if (recv >= 0 && sp_streq(name, "[]=") && argc == 2 && poly_store &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {

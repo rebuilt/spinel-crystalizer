@@ -3330,6 +3330,23 @@ affected program then hits the next seam (a 2-parameter block over a poly pair
 array; a blockless `map` on a poly receiver), so it was reverted rather than
 shipped as churn. Both unblocks are recorded in the experiment note.
 
+### M3 iteration 49: refusing poly-hash stores by literal family (2026-10-26)
+
+The poly-hash store (`h[k] = v` lowered to `sp_hash_store_any`) fails inside the
+helper's generic branch when the concrete literal hash cannot take the key/value.
+The store's analyzer kind is already `TY_POLY_POLY_HASH`, so the literal's family
+is recovered from the local's **only** write: `cr_local_hash_literal` +
+`cr_hash_literal_families` classify the assoc nodes as int/float/string/symbol,
+and the store is refused by name when the key or value family differs and the
+receiver is not a pre-pass-boxed `Hash(SpValue, SpValue)`
+(`cr_recv_pin_kind != 2`). A boxed hash takes the helper fine.
+
+Measured: `test_hash_mixed_key_writes` and `test_hash_poly_value_local`
+BUILDFAIL→**REFUSED** with reasons that name the mixed key/value; the manifest
+changed for exactly those two programs. Stores through a poly value read or a
+parameter (`test_hash_store_boxed_returns`) are not covered by the local scan and
+stay BUILDFAIL until the P22 poly-hash rung.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

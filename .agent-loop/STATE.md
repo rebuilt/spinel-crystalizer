@@ -1,11 +1,11 @@
 # Loop state
 
-Last updated: 2026-10-26 (driver iteration 7 / loop iteration 48)
+Last updated: 2026-10-26 (driver iteration 8 / loop iteration 49)
 Base commit: `66c2a048a` (iteration 46: variadic Struct#dig)
-Current milestone: **M3 — zero BUILDFAIL rows** (382 at the 887 baseline)
-Status: **iteration 48 landed, gate green.** The poly-hash store and
-`filter` clusters were probed; both need the next seam, so no source changed.
-M1 at 887/1,000; M2 complete; M3 at 382 BUILDFAILs.
+Current milestone: **M3 — zero BUILDFAIL rows** (380 expected after iteration 49; 382 at the 887 baseline)
+Status: **iteration 49 landed, gate green.** The poly-hash store refusal scan
+converted two BUILDFAILs into named refusals. M1 at 887/1,000; M2 complete; M3
+at 382 → 380 expected.
 
 ## Before iteration 1
 
@@ -166,12 +166,13 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-The poly-hash store refusal: scan the receiver local's FIRST write (a HashNode
-literal), classify its key/value families from the assoc node kinds, and refuse
-`h[k] = v` when the key or value family differs and `cr_recv_pin_kind != 2`
-(a pre-pass-boxed `Hash(SpValue,SpValue)` is fine). Expect up to 6
-BUILDFAIL→REFUSED. Keep the `filter`→`select` rename in the same change only if
-the two affected programs then reach a *refusal*, not another build error.
+Next M3 rung: the `ARGF`/`File` nil-receiver siblings are done for `gets`; the
+remaining nil-receiver clusters (`sub`/`upcase`/`split` on Nil or a poly
+receiver) are the String/poly boundary. Cheaper first: `test_class_named_like_native_class`
+(`class _Foo__Mutex` — the analyzer mangles a nested class name to a
+leading-underscore constant, invalid in Crystal) — map leading-underscore
+constant names to a valid Crystal constant at every emission site (class header,
+sp_box/sp_box_send, `==`, const path leaf) and measure.
 
 ## Recent iterations
 
@@ -228,3 +229,4 @@ the two affected programs then reach a *refusal*, not another build error.
 | 51 | 2026-10-26 | iteration 46 (driver 5): variadic Struct#dig | 1 PASS gained, 0 regressions; gate green | 888* | `struct_dig` BUILDFAIL→PASS (bracketed chain inside rescue nil); manifest changed only that program. *Subset count, not a re-baseline. |
 | 52 | 2026-10-26 | iteration 47 (driver 6): ninth full-corpus re-baseline | adopted run `20261026-112922`; 0 PASS regressions; gate green | **887** | 8 transitions (to_h ×5 incl. REFUSED→PASS, ARGF gets, struct ×3); inventory 74 with **0 fixable** — M2 complete; M3 at 382 BUILDFAILs. |
 | 53 | 2026-10-26 | iteration 48 (driver 7): poly-hash store + filter probes | no source change; gate green | 887 (baseline) | Store arm sees TY_POLY_POLY_HASH (declaration family needed for a refusal); filter→select correct but both programs then hit poly-block/map seams. Both recorded with unblocks. |
+| 54 | 2026-10-26 | iteration 49 (driver 8): poly-hash store refusal | 2 BUILDFAIL→REFUSED, 0 regressions; gate green | 887 (baseline) | declaration literal families + pin-kind gate; `hash_mixed_key_writes` and `hash_poly_value_local` become named refusals; manifest changed only those 2. |
