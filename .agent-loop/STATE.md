@@ -1,6 +1,6 @@
 # Loop state
 
-Last updated: 2026-10-26 (driver iteration 1 / loop iteration 42)
+Last updated: 2026-10-26 (driver iteration 2 / loop iteration 43)
 Base commit: `b3f3158e1` (iteration 41: eighth re-baseline, 879 PASS)
 Current milestone: **M3 — zero BUILDFAIL rows** (385 expected after iteration 42; 389 at the 879 baseline)
 Status: **iteration 42 landed, gate green.** `Array#to_h` element validation
@@ -169,13 +169,19 @@ None. Run `20261025-222042` is adopted (PASS 879, 0 regressions).
 
 ## Next item
 
-Next: `test_issue_3235` (parenthesized block-call receiver + Float#round sign of
-zero). The paren fix alone makes it build but DIFF (`-0.0001.round(2)` answers
-`-0.0` where CRuby answers `0.0`), so both must land together and the round-sign
-rule must be measured against CRuby (`(-0.04).round(1)` is `-0.0`, so the rule is
-not "always positive zero"). Also re-check `test_bundle_hash` (its next error is
-a `Hash(Int64, SpStr)#[]=` type mismatch) and the `String#+` poly cluster (a
-poly-boundary seam, documented).
+Next: a real M3 rung. Candidates in order of measured risk:
+1. **`Hash(…)#[]=` key/value type mismatch** (6 programs, two 3-clusters):
+   `hh[k] = v` on a hash whose static K/V differ from the boxed key/value.
+   Experiment first: a `sp_hash_store_any`-style arm may already exist for the
+   poly case; extend it to the mixed-keyed shapes.
+2. **`ARGF.gets`-style nil receivers** (3 `size for Nil`, plus `+`/`sub` for
+   Nil): the method result is nilable in Crystal but non-nil in Ruby at these
+   sites; a `.not_nil!` at a nil-intolerant consumption site (and a non-nil
+   local annotation for the stored form) is the likely seam.
+3. **Splat masgn lowering** (`a, *b, c = [...]`) — unblocks
+   `test_massign_underfill_nil` after the `rn > 0` gate.
+Do not touch the paren batch until a Ruby-compatible `Float#round` exists
+(parked in BLOCKERS).
 
 ## Recent iterations
 
@@ -226,3 +232,4 @@ poly-boundary seam, documented).
 | 45 | 2026-10-25 | iteration 40: Symbol range / `Symbol#succ` refusals | 2 BUILDFAIL→REFUSED, 0 regressions; gate green | 877 (expected) | Crystal cannot create symbols at run time; enumerating a literal Symbol range and `Symbol#succ` on a Symbol are now named refusals. A poly-`succ` refusal regressed a PASS and was reverted. |
 | 46 | 2026-10-26 | iteration 41: adopt the eighth full loop corpus run | re-baseline only; 0 regressions; gate green | **879** | Adopted `.agent-loop/corpus/20261025-222042`: PASS 879, DIFF 74 (0 fixable/56 structural/18 environmental), BUILDFAIL 389, EXITDIFF 2, REFUSED 6,595. Removed the `at_exit_returns_proc` and `send_setter_returns_method_value` rows; **M2 ticked**. |
 | 47 | 2026-10-26 | iteration 42 (driver 1): `Array#to_h` validation | 5 PASS gained, 0 regressions; gate green | 884* | sp_to_h validates elements like Ruby (TypeError/ArgumentError texts) and dispatches for poly receivers; boxed/pair/user-class/hash_to_h_block BUILDFAIL→PASS and nonarray_elements REFUSED→PASS; 12-program subset 11 PASS. *Subset count, not a re-baseline. |
+| 48 | 2026-10-26 | iteration 43 (driver 2): two measured refusals | no source change; gate green | 884 (expected) | Paren batch rejected (issue_3235 then DIFFs on Float#round sign; string_range_walk_upto HANGs); rn>0 underfill gate moves neither target. Both parked with unblocks. |

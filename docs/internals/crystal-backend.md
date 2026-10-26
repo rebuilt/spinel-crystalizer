@@ -3215,6 +3215,28 @@ batch. It parses, but `test_issue_3235` then DIFFs (`-0.0` vs `0.0`) and
 `test_string_range_walk_upto` HANGs on a `"a".."zzz"` walk — the existing
 `cr_node_is_blockcall` comment's caution was correct.
 
+### M3 iteration 43: two measured refusals (2026-10-26)
+
+Two "cheap-looking" M3 rungs were measured and rejected rather than shipped:
+
+- **Parenthesizing block-call receivers before a postfix** (`a.map { … }.first`)
+  makes `test_issue_3235` parse, but it then DIFFs: Ruby 4.0's
+  `Float#round(ndigits)` is decimal/dtoa-style (`(-0.0001).round(2)` is `0.0`
+  but `(-0.04).round(1)` is `-0.0`), while Crystal's `.round(n)` answers `-0.0`
+  for both. A build error must not become a silently wrong answer; the previous
+  `cr_node_is_blockcall` decision stands. `test_string_range_walk_upto` HANGs
+  once it parses (`"a".."zzz"`), needing the long String-range walk instead.
+- **Array-underfill masgn with an `rn > 0` gate** (excluding the synthetic
+  empty-array value the analyzer gives destructuring block parameters — the
+  shape that regressed 22 PASSes at iteration 39) changes only two programs and
+  moves neither: `test_massign_underfill_nil` still fails on its
+  `a, *b, c = [...]` splat, `test_multi_assign_array_underfill` is the
+  nil-extension DIFF.
+
+Both are recorded in `BLOCKERS.md` with their real unblocks (a Crystal port of
+CRuby's decimal round; splat masgn lowering). No source changed in this
+iteration.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
