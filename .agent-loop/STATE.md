@@ -1,11 +1,12 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 31: sixth full-corpus re-baseline)
-Base commit: `fa8c834b5` (iteration 30: Float bsearch)
-Current milestone: **M2 — zero `fixable` DIFF rows** (6 fixable / 53 structural / 18 environmental)
-Status: **iteration 31 landed, gate green.** Sixth full loop corpus run adopted:
-**PASS 874 / DIFF 77 / BUILDFAIL 393 / EXITDIFF 2 / REFUSED 6593**, zero
-baseline-PASS regressions, inventory clean. M1 at 874/1,000.
+Last updated: 2026-10-25 (iteration 32: one row reclassified)
+Base commit: `ae8c161ee` (iteration 31: sixth re-baseline, 874 PASS)
+Current milestone: **M2 — zero `fixable` DIFF rows** (5 fixable / 54 structural / 18 environmental)
+Status: **iteration 32 landed, gate green.** `test_inject_symbol_root` was
+measured to need poly/nil boundary boxing (`reduce?` makes the call-site
+parameter reject `String | Nil`); reclassified structural. No source change, no
+PASS moved. PASS expected 874 until the next full run.
 
 ## Before iteration 1
 
@@ -92,8 +93,9 @@ reclassified `test_int_elem_operand_order` structural (nil-extension); **iterati
 `test_puts_nested_inspect_container`; **iteration 28** closed
 `test_matchdata_index_bounds` (negative group-only indexing); **iteration 29**
 closed `test_issue_2926` (poly round); **iteration 30** closed
-`test_issue_3067` (Float bsearch over IEEE bits). Iterations 6, 11, 16 and 21
-were full re-baselines; iteration 8 reclassified
+`test_issue_3067` (Float bsearch over IEEE bits); **iteration 32** reclassified
+`test_inject_symbol_root` structural (nil-boundary). Iterations 6, 11, 16, 21
+and 31 were full re-baselines; iteration 8 reclassified
 `test_poly_recv_hash_dup` as structural (poly boundary boxing, measured
 regressions — see `BLOCKERS.md`). Experiment notes for each are in
 `.agent-loop/experiments/`. Remaining fixables, cheapest first:
@@ -144,11 +146,11 @@ after iteration 35.
 
 ## Next item
 
-Iteration 32: `test_inject_symbol_root` (empty seedless symbol fold). Experiment:
-the positional seedless fold over an empty array must answer nil while
-`inject_symbol_to_proc`'s `inter.length` must still compile; try `reduce?` only
-where the result is consumed nil-safely, or a small runtime helper. Check the
-`inject*`/`reduce*` baseline PASSes and the manifest blast radius.
+Iteration 33: `test_format_binary` — the last printf-unsupported row. Experiment:
+prototype a Crystal `sp_sprintf` binary arm (`%b`/`%B` with width, `+`/space/`#`/
+`-`/`0` flags, precision, `0b` prefix and Ruby's negative `..` two's-complement
+notation) and measure it against the test's 53 lines and the `format*` PASS
+subset before landing.
 
 ## Recent iterations
 
@@ -188,3 +190,4 @@ where the result is consumed nil-safely, or a small runtime helper. Check the
 | 34 | 2026-10-25 | iteration 29: poly `.round(<=0)` | 1 PASS gained, 0 regressions; gate green | 873* | `issue_2926` DIFF→PASS via sp_round_neg (tag dispatch + ties-away); manifest changed only that program. *Subset count, not a re-baseline. |
 | 35 | 2026-10-25 | iteration 30: Float `Range#bsearch` bit-level search | 1 PASS gained, 0 regressions; gate green | 874* | `issue_3067` DIFF→PASS via sp_bsearch_float (CRuby range_bsearch float branch); manifest changed for 2 programs, the other (`range_bsearch_float`) re-ran PASS. *Subset count, not a re-baseline. |
 | 36 | 2026-10-25 | iteration 31: sixth full-corpus re-baseline | adopted run `20261025-171140`; 0 PASS regressions; gate green | **874** | 5 transitions since the fifth re-baseline (inspect, puts_nested, matchdata, round, bsearch); inventory 77 (6 fixable/53 structural/18 environmental). |
+| 37 | 2026-10-25 | iteration 32: `inject_symbol_root` triage | reclassified structural (nil-boundary); no source change; gate green | 874 (baseline) | `reduce?` fixes the empty fold but the call-site `show(_, String)` rejects `String | Nil` (CR_POLY_BOXED 0); same rung as poly_recv_hash_dup (BLOCKERS.md). |

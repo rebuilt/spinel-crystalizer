@@ -3006,6 +3006,20 @@ The five transitions are exactly the iterations since the fifth re-baseline:
 its line order, so its diff is those five keys. No emission changed in this
 iteration. M1 stands at **874 / 1,000**; M2 at 6 fixable rows.
 
+### M2 iteration 32: `inject_symbol_root` reclassified structural (2026-10-25)
+
+A seedless symbol fold (`arr.inject(:+)`) answers nil over an empty receiver in
+Ruby, while Crystal's `reduce` raises `Enumerable::EmptyError`. A prototype
+emitting `reduce?` for non-literal receivers fixed the empty line but failed to
+**build**: the test's `show(label, s)` parameter is typed `String` from its call
+sites and rejects `String | Nil` (`CR_POLY_BOXED` is 0 — no boundary boxing).
+Emitting `reduce` keeps the concrete type but crashes on empty; the two cannot
+both hold without a nilable result at the call boundary — the same rung as
+`test_poly_recv_hash_dup`.
+
+The row is reclassified `nil-boundary / structural`, with the unblock experiment
+in `BLOCKERS.md`. Reverted; no source changed.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
