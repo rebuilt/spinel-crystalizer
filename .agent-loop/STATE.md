@@ -1,12 +1,12 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 32: one row reclassified)
-Base commit: `ae8c161ee` (iteration 31: sixth re-baseline, 874 PASS)
-Current milestone: **M2 — zero `fixable` DIFF rows** (5 fixable / 54 structural / 18 environmental)
-Status: **iteration 32 landed, gate green.** `test_inject_symbol_root` was
-measured to need poly/nil boundary boxing (`reduce?` makes the call-site
-parameter reject `String | Nil`); reclassified structural. No source change, no
-PASS moved. PASS expected 874 until the next full run.
+Last updated: 2026-10-25 (iteration 33: one row reclassified)
+Base commit: `057315129` (iteration 32: inject_symbol_root reclassified)
+Current milestone: **M2 — zero `fixable` DIFF rows** (4 fixable / 55 structural / 18 environmental)
+Status: **iteration 33 landed, gate green.** `test_format_binary` was measured to
+need a formatter port (the C runtime's `sp_fmt_binary` plus a walking
+`sp_sprintf`), not a directive arm; reclassified structural. No source change,
+no PASS moved.
 
 ## Before iteration 1
 
@@ -94,8 +94,9 @@ reclassified `test_int_elem_operand_order` structural (nil-extension); **iterati
 `test_matchdata_index_bounds` (negative group-only indexing); **iteration 29**
 closed `test_issue_2926` (poly round); **iteration 30** closed
 `test_issue_3067` (Float bsearch over IEEE bits); **iteration 32** reclassified
-`test_inject_symbol_root` structural (nil-boundary). Iterations 6, 11, 16, 21
-and 31 were full re-baselines; iteration 8 reclassified
+`test_inject_symbol_root` structural (nil-boundary); **iteration 33**
+reclassified `test_format_binary` structural (formatter port). Iterations 6, 11,
+16, 21 and 31 were full re-baselines; iteration 8 reclassified
 `test_poly_recv_hash_dup` as structural (poly boundary boxing, measured
 regressions — see `BLOCKERS.md`). Experiment notes for each are in
 `.agent-loop/experiments/`. Remaining fixables, cheapest first:
@@ -146,11 +147,12 @@ after iteration 35.
 
 ## Next item
 
-Iteration 33: `test_format_binary` — the last printf-unsupported row. Experiment:
-prototype a Crystal `sp_sprintf` binary arm (`%b`/`%B` with width, `+`/space/`#`/
-`-`/`0` flags, precision, `0b` prefix and Ruby's negative `..` two's-complement
-notation) and measure it against the test's 53 lines and the `format*` PASS
-subset before landing.
+Iteration 34: `test_loop_bounded_index_read` triage. Its crash is the same
+nil-extension gap already measured for `test_int_elem_operand_order`
+(`g[k + 3] = v` on a typed array must grow with nil gaps, which
+`Array(Int64)` cannot hold). Verify the emitted failure and reclassify
+`nil-extension / structural` with the shared unblock, or find a narrower fix if
+the growth is provably in-range.
 
 ## Recent iterations
 
@@ -191,3 +193,4 @@ subset before landing.
 | 35 | 2026-10-25 | iteration 30: Float `Range#bsearch` bit-level search | 1 PASS gained, 0 regressions; gate green | 874* | `issue_3067` DIFF→PASS via sp_bsearch_float (CRuby range_bsearch float branch); manifest changed for 2 programs, the other (`range_bsearch_float`) re-ran PASS. *Subset count, not a re-baseline. |
 | 36 | 2026-10-25 | iteration 31: sixth full-corpus re-baseline | adopted run `20261025-171140`; 0 PASS regressions; gate green | **874** | 5 transitions since the fifth re-baseline (inspect, puts_nested, matchdata, round, bsearch); inventory 77 (6 fixable/53 structural/18 environmental). |
 | 37 | 2026-10-25 | iteration 32: `inject_symbol_root` triage | reclassified structural (nil-boundary); no source change; gate green | 874 (baseline) | `reduce?` fixes the empty fold but the call-site `show(_, String)` rejects `String | Nil` (CR_POLY_BOXED 0); same rung as poly_recv_hash_dup (BLOCKERS.md). |
+| 38 | 2026-10-25 | iteration 33: `format_binary` triage | reclassified structural (formatter port); no source change; gate green | 874 (baseline) | Crystal has no %B/flags/precision/two's-complement %b and a single-directive arm cannot pass the mixed formats; port lib/sp_cold.c sp_fmt_binary + a walking sp_sprintf (BLOCKERS.md). |

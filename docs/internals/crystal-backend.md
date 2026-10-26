@@ -3020,6 +3020,22 @@ both hold without a nilable result at the call boundary — the same rung as
 The row is reclassified `nil-boundary / structural`, with the unblock experiment
 in `BLOCKERS.md`. Reverted; no source changed.
 
+### M2 iteration 33: `format_binary` reclassified structural (2026-10-25)
+
+The 53-line test covers the whole Ruby `%b`/`%B` conversion — width,
+`-`/`+`/space/`#`/`0` flags, precision, the `0b`/`0B` prefix, and negative
+values as two's-complement `..` notation (or signed magnitude under a sign
+flag) — plus mixed-directive strings (`"%b and %b" % [5, 6]`, `"v=%b"`),
+`format(...)` and `sprintf(...)`. Crystal's formatter has only lowercase `%b`
+with no flag/precision semantics and no `%B` (it raises `Malformed format
+string`), and a single-directive helper cannot pass the mixed strings.
+
+The C backend has the complete algorithm in `lib/sp_cold.c`
+(`sp_fmt_binary` / `sp_fmt_binary_big` / `fmt_binary_emit`). The row is
+reclassified `printf-unsupported / structural`, with that port (a Crystal
+`sp_sprintf` that walks the format and delegates non-binary directives) as the
+unblock experiment in `BLOCKERS.md`. No source changed.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
