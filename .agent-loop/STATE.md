@@ -1,10 +1,11 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 37 landed)
-Base commit: `0546bcae7` (iteration 36: seventh re-baseline, 875 PASS)
-Current milestone: **M2 — zero `fixable` DIFF rows** (2 committed; 1 real after iteration 37)
-Status: **iteration 37 landed, gate green.** Twenty-three frontier items fixed;
-no baselined PASS regressed. PASS expected 876 at the next full run.
+Last updated: 2026-10-25 (iteration 38 landed)
+Base commit: `efac99a8e` (iteration 37: at_exit Proc)
+Current milestone: **M2 — zero `fixable` DIFF rows** (1 committed; 0 real after iteration 38)
+Status: **iteration 38 landed, gate green.** Twenty-four frontier items fixed;
+no baselined PASS regressed. Every real fixable row is now closed; the last
+inventory row clears at the next re-baseline. PASS expected 877.
 
 ## Before iteration 1
 
@@ -96,7 +97,8 @@ closed `test_issue_2926` (poly round); **iteration 30** closed
 reclassified `test_format_binary` structural (formatter port); **iteration 34**
 reclassified `test_loop_bounded_index_read` structural (nil-extension); **iteration
 35** closed `test_builtins_integer_digits_reopen` (Integer→Int reopen);
-**iteration 37** closed `test_at_exit_returns_proc` (Proc identity).
+**iteration 37** closed `test_at_exit_returns_proc` (Proc identity); **iteration
+38** closed `test_send_setter_returns_method_value` (assignment-setter value).
 Iterations 6, 11, 16, 21, 31 and 36 were full re-baselines; iteration 8 reclassified
 `test_poly_recv_hash_dup` as structural (poly boundary boxing, measured
 regressions — see `BLOCKERS.md`). Experiment notes for each are in
@@ -125,8 +127,9 @@ A row that is genuinely structural is reclassified only with a written reason in
 ## Corpus re-baseline debt
 
 The baseline is run `20261025-194611` (PASS 875). The driver's post-iteration-40
-run is the next re-baseline; it will need the `test_at_exit_returns_proc` row
-(37) removed and expects PASS 876.
+run is the next re-baseline; it must delete the `test_at_exit_returns_proc` (37)
+and `test_send_setter_returns_method_value` (38) rows — the latter empties the
+`fixable` column — and expects PASS 877.
 
 ## Open questions
 
@@ -148,12 +151,11 @@ run is the next re-baseline; it will need the `test_at_exit_returns_proc` row
 
 ## Next item
 
-Iteration 38: the last fixable row, `test_send_setter_returns_method_value`.
-Experiment: confirm the analyzer folds `c.send(:x=, 8)` and `c.x = 8` into one
-CallNode, so the emitter cannot give the assignment syntax its RHS value without
-breaking the `send` forms (the P22u note documents this). If confirmed, reclassify
-`core-semantics / structural` (needs an analyzer-side distinction) with a
-BLOCKERS entry.
+Iteration 39: start **M3 — zero BUILDFAIL rows** (393). Run
+`scripts/crystal_buildfail_survey.sh .agent-loop/corpus/20261025-194611` and take
+the largest cluster, translating it or refusing it by name at the Ruby line.
+Also note that iteration 40's driver run and the following re-baseline will clear
+the last `fixable` inventory row and tick M2.
 
 ## Recent iterations
 
@@ -199,3 +201,4 @@ BLOCKERS entry.
 | 40 | 2026-10-25 | iteration 35: Integer reopen → `struct Int` | 1 PASS gained, 0 regressions; gate green | 875* | `builtins_integer_digits_reopen` DIFF→PASS; manifest changed for 2 programs, the other (`yield_receiver_builtin_reopened`, BUILDFAIL) unchanged. *Subset count, not a re-baseline. |
 | 41 | 2026-10-25 | iteration 36: seventh full-corpus re-baseline | adopted run `20261025-194611`; 0 PASS regressions; gate green | **875** | 1 transition (builtins_integer_digits_reopen); inventory 76 (2 fixable/56 structural/18 environmental). |
 | 42 | 2026-10-25 | iteration 37: `at_exit` returns its Proc | 1 PASS gained, 0 regressions; gate green | 876* | `at_exit_returns_proc` DIFF→PASS via sp_at_exit_register; manifest changed for 8 at_exit/warn programs, all re-run (6 PASS, 1 EXITDIFF unchanged). *Subset count, not a re-baseline. |
+| 43 | 2026-10-25 | iteration 38: assignment-setter value | 1 PASS gained, 0 regressions; gate green | 877* | `send_setter_returns_method_value` DIFF→PASS via call_is_setter_assign + a pure-RHS wrapper; manifest changed for 31 programs, all re-run (11 PASS, 16 BUILDFAIL unchanged). *Subset count, not a re-baseline. |

@@ -3103,6 +3103,26 @@ manifest changed for 8 at_exit/warn programs; all were re-run — six baselined
 PASSes stay PASS, `test_at_exit_hook_raises_and_exits` stays EXITDIFF. A Proc is
 still not a first-class `SpValue` (documented follow-up).
 
+### M2 iteration 38: the assignment-syntax setter value (2026-10-25)
+
+`obj.x = v` answers `v` in Ruby, while the writer's own return value can be
+anything; `obj.send(:x=, v)` instead keeps the writer's value. The P22u note
+claimed the analyzer folds both into one node, but it does mark the
+assignment-origin node: `call_is_setter_assign` is
+`nt_attr_write(nt, id) && name_is_plain_setter(name)` (the C backend already
+uses it). The Crystal emitter never consulted it.
+
+`cr_emit_call` now wraps an assignment-origin plain setter whose RHS is
+side-effect-free as `(<call>\n<rhs>)`, answering the argument; a recursion guard
+avoids re-wrapping. `send`/`public_send`/`__send__` forms have no `attr_write`
+marker and keep the writer's value. A call-valued RHS keeps the writer's value
+(the argument would otherwise be evaluated twice) — documented follow-up.
+
+Measured **+1 PASS, 0 regressions** (`test_send_setter_returns_method_value`
+DIFF→PASS). The manifest changed for 31 programs; all were re-run in one subset
+— the 11 baselined PASSes stay PASS, the 16 BUILDFAILs stay BUILDFAIL, and the
+target is the only transition.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

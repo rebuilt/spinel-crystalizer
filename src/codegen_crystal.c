@@ -378,6 +378,8 @@ static void cr_emit_call(CrGen *g, int id, Buf *b);
 /* Recursion guard for the `enum_self_result` wrapper: it re-emits the same call
    node once, and must not wrap again. */
 static int cr_selfres_active = -1;
+/* Recursion guard for the setter-assignment value wrapper (same node). */
+static int cr_setter_val_active = -1;
 static void cr_emit_unless(CrGen *g, int id, Buf *b, int indent);
 static void cr_emit_while(CrGen *g, int id, Buf *b, int indent);
 static void cr_emit_until(CrGen *g, int id, Buf *b, int indent);
@@ -8812,6 +8814,24 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
     cr_emit_expr(g, selfres, b);
     buf_puts(b, ")");
     cr_selfres_active = prev;
+    return;
+  }
+  /* `obj.x = v` (the ASSIGNMENT spelling) evaluates to v, while the writer's
+     own return value can be anything; `obj.send(:x=, v)` keeps the writer's
+     value. The analyzer marks the assignment-origin node (call_is_setter_assign)
+     but emits both through the same call, so wrap the assignment form to answer
+     the argument. The argument is re-emitted as the value, which is exact only
+     when it is side-effect-free; a call-valued RHS keeps the writer's value. */
+  if (recv >= 0 && block < 0 && argc == 1 &&
+      cr_setter_val_active != id && call_is_setter_assign(g->nt, id) &&
+      cr_node_is_pure_read(g, argv[0])) {
+    cr_setter_val_active = id;
+    buf_puts(b, "(");
+    cr_emit_call(g, id, b);
+    buf_puts(b, "\n");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    cr_setter_val_active = -1;
     return;
   }
   CrCall c = { id, name, recv, argc, argv, block };

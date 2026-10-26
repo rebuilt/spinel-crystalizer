@@ -82,8 +82,10 @@ completed by M2 work; do not force it out of order.
       `test_loop_bounded_index_read` structural (nil-extension), iteration 35
       closed `test_builtins_integer_digits_reopen` (Integer→Int reopen). The
       sixth re-baseline (iteration 31) left 6 fixable rows; the seventh
-      (iteration 36) left 2, and iteration 37 closed `test_at_exit_returns_proc`.
-      1 remains. Iteration 10 closed `test_string_clamp_ranges` and
+      (iteration 36) left 2, iteration 37 closed `test_at_exit_returns_proc` and
+      iteration 38 `test_send_setter_returns_method_value`. **Zero real fixable
+      rows remain**; the last inventory row clears at the iteration-40
+      re-baseline, which will tick this box. Iteration 10 closed `test_string_clamp_ranges` and
       reclassified `test_string_multiply_overflow` environmental (CRuby 4.0.6
       oracle drift). `test_poly_recv_hash_dup` was reclassified structural at iteration 8
       (poly boundary boxing; see BLOCKERS.md). All baseline rows are removed on
