@@ -208,6 +208,8 @@ typedef struct {
                            sp_round_neg helper is appended only then. */
   int uses_bsearch_float; /* a Float Range#bsearch was emitted; the bit-level
                            sp_bsearch_float helpers are appended only then. */
+  int uses_at_exit_proc; /* Kernel#at_exit was emitted; the Proc-returning
+                           sp_at_exit_register helper is appended only then. */
   int pin_depth;        /* re-entrancy guard shared by the two pin scans that
                            follow a value (a constant's initializer, an ivar's
                            write): `A = B` / `B = A` and `@x = @y` / `@y = @x` are
@@ -6767,6 +6769,17 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   const char *rconst = (recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode)
                            ? nt_str(g->nt, recv, "name") : NULL;
 
+  /* Ruby's Kernel#at_exit answers the Proc it registered (and runs it at
+     exit); Crystal's at_exit answers nil. Register the block through a helper
+     that returns it as a Proc. */
+  if (recv < 0 && block >= 0 && argc == 0 && sp_streq(name, "at_exit") &&
+      !cr_user_method_ok(g, name, TY_UNKNOWN, 1)) {
+    buf_puts(b, "sp_at_exit_register");
+    cr_emit_block(b, g, block, 0, -1, NULL);
+    g->uses_at_exit_proc = 1;
+    return 1;
+  }
+
   /* Ruby's Kernel#puts FLATTENS an Array argument and prints each element on
      its own line (recursively); Crystal's puts prints the Array's inspect on
      one line. A statically-Array argument goes through the flattening helper
@@ -11318,6 +11331,14 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  if i < 0 && i < -a.size\n"
     "    raise IndexError.new(\"index #{i} too small for array; minimum: #{a.size > 0 ? -a.size : 0}\")\n"
     "  end\n"
+    "end\n\n");
+
+  /* Kernel#at_exit answers the registered Proc (see cr_emit_call_special).
+     Appended only when used. */
+  if (g.uses_at_exit_proc) buf_puts(&b,
+    "def sp_at_exit_register(&block : -> T) : Proc(T) forall T\n"
+    "  at_exit { block.call; nil }\n"
+    "  block\n"
     "end\n\n");
 
   /* Ruby's Float Range#bsearch (see cr_emit_call_special). Appended only when

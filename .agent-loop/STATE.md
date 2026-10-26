@@ -1,11 +1,10 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 36: seventh full-corpus re-baseline)
-Base commit: `3830ac751` (iteration 35: Integer reopen)
-Current milestone: **M2 — zero `fixable` DIFF rows** (2 fixable / 56 structural / 18 environmental)
-Status: **iteration 36 landed, gate green.** Seventh full loop corpus run
-adopted: **PASS 875 / DIFF 76 / BUILDFAIL 393 / EXITDIFF 2 / REFUSED 6593**,
-zero baseline-PASS regressions, inventory clean. M1 at 875/1,000.
+Last updated: 2026-10-25 (iteration 37 landed)
+Base commit: `0546bcae7` (iteration 36: seventh re-baseline, 875 PASS)
+Current milestone: **M2 — zero `fixable` DIFF rows** (2 committed; 1 real after iteration 37)
+Status: **iteration 37 landed, gate green.** Twenty-three frontier items fixed;
+no baselined PASS regressed. PASS expected 876 at the next full run.
 
 ## Before iteration 1
 
@@ -96,8 +95,9 @@ closed `test_issue_2926` (poly round); **iteration 30** closed
 `test_inject_symbol_root` structural (nil-boundary); **iteration 33**
 reclassified `test_format_binary` structural (formatter port); **iteration 34**
 reclassified `test_loop_bounded_index_read` structural (nil-extension); **iteration
-35** closed `test_builtins_integer_digits_reopen` (Integer→Int reopen). Iterations
-6, 11, 16, 21 and 31 were full re-baselines; iteration 8 reclassified
+35** closed `test_builtins_integer_digits_reopen` (Integer→Int reopen);
+**iteration 37** closed `test_at_exit_returns_proc` (Proc identity).
+Iterations 6, 11, 16, 21, 31 and 36 were full re-baselines; iteration 8 reclassified
 `test_poly_recv_hash_dup` as structural (poly boundary boxing, measured
 regressions — see `BLOCKERS.md`). Experiment notes for each are in
 `.agent-loop/experiments/`. Remaining fixables, cheapest first:
@@ -124,9 +124,9 @@ A row that is genuinely structural is reclassified only with a written reason in
 
 ## Corpus re-baseline debt
 
-**Cleared at iteration 36.** The baseline is run `20261025-194611` (PASS 875);
-the resolved row is gone. Next re-baseline opportunity: the driver's run after
-iteration 40.
+The baseline is run `20261025-194611` (PASS 875). The driver's post-iteration-40
+run is the next re-baseline; it will need the `test_at_exit_returns_proc` row
+(37) removed and expects PASS 876.
 
 ## Open questions
 
@@ -148,12 +148,12 @@ iteration 40.
 
 ## Next item
 
-Iteration 37: triage the last two fixables — `test_at_exit_returns_proc` (the
-registered Proc is not a first-class value; `TY_PROC` sits outside the SpValue
-union) and `test_send_setter_returns_method_value` (the analyzer folds
-`send(:x=, v)` and `x = v` into one CallNode, so the two Ruby values cannot be
-told apart). Measure each blocker first; reclassify with a written reason if it
-is a value-model change.
+Iteration 38: the last fixable row, `test_send_setter_returns_method_value`.
+Experiment: confirm the analyzer folds `c.send(:x=, 8)` and `c.x = 8` into one
+CallNode, so the emitter cannot give the assignment syntax its RHS value without
+breaking the `send` forms (the P22u note documents this). If confirmed, reclassify
+`core-semantics / structural` (needs an analyzer-side distinction) with a
+BLOCKERS entry.
 
 ## Recent iterations
 
@@ -198,3 +198,4 @@ is a value-model change.
 | 39 | 2026-10-25 | iteration 34: `loop_bounded_index_read` triage | reclassified structural (nil-extension + per-binding nil); no source change; gate green | 874 (baseline) | Append-at-size store prototype fixed the first crash; the read at length then needs per-binding nilability (same `v` reused across loops defeats the per-name tally). Reverted, BLOCKERS.md. |
 | 40 | 2026-10-25 | iteration 35: Integer reopen → `struct Int` | 1 PASS gained, 0 regressions; gate green | 875* | `builtins_integer_digits_reopen` DIFF→PASS; manifest changed for 2 programs, the other (`yield_receiver_builtin_reopened`, BUILDFAIL) unchanged. *Subset count, not a re-baseline. |
 | 41 | 2026-10-25 | iteration 36: seventh full-corpus re-baseline | adopted run `20261025-194611`; 0 PASS regressions; gate green | **875** | 1 transition (builtins_integer_digits_reopen); inventory 76 (2 fixable/56 structural/18 environmental). |
+| 42 | 2026-10-25 | iteration 37: `at_exit` returns its Proc | 1 PASS gained, 0 regressions; gate green | 876* | `at_exit_returns_proc` DIFF→PASS via sp_at_exit_register; manifest changed for 8 at_exit/warn programs, all re-run (6 PASS, 1 EXITDIFF unchanged). *Subset count, not a re-baseline. |

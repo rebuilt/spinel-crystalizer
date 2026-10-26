@@ -3087,6 +3087,22 @@ key. No emission changed in this iteration. M1 stands at **875 / 1,000**; M2 at
 2 fixable rows (`test_at_exit_returns_proc`,
 `test_send_setter_returns_method_value`).
 
+### M2 iteration 37: `at_exit` answers the registered Proc (2026-10-25)
+
+Crystal's `at_exit` answers nil; Ruby answers the Proc it registered, and the
+test prints `v001.class`. The value is used only for `.class` (routed through
+`sp_class_of`, whose generic name shim strips a Proc's type arguments and spells
+`Proc`), so a full first-class-Proc model is not needed for this row. A
+receiverless `at_exit` with a block now emits `sp_at_exit_register do … end`
+(appended only when used), which registers the block with Crystal's `at_exit`
+and returns it as a `Proc(T)` (`at_exit { block.call; nil }` keeps the return
+type Nil).
+
+Measured **+1 PASS, 0 regressions** (`test_at_exit_returns_proc` DIFF→PASS). The
+manifest changed for 8 at_exit/warn programs; all were re-run — six baselined
+PASSes stay PASS, `test_at_exit_hook_raises_and_exits` stays EXITDIFF. A Proc is
+still not a first-class `SpValue` (documented follow-up).
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
