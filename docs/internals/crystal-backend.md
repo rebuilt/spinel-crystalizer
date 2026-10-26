@@ -3317,6 +3317,19 @@ is exactly those eight keys. No emission changed in this iteration. **M2 is
 complete; every remaining DIFF row is structural or environmental.** M1 stands
 at **887 / 1,000**; M3 at 382 BUILDFAILs.
 
+### M3 iteration 48: poly-hash store and `filter` probes (2026-10-26)
+
+Two clusters were probed and neither lands alone. The emitted poly-hash store
+`sp_hash_store_any(h, k, v)` fails inside the helper's generic branch when the
+concrete literal hash cannot take the key/value. Instrumentation shows the
+store has already widened the receiver's analyzer kind to `TY_POLY_POLY_HASH`,
+so the literal's key/value family is invisible at the store; a refusal (or a
+widening) must read the local's first write (the hash literal) and check
+`cr_recv_pin_kind != 2`. The `filter`→`select` rename is correct, but each
+affected program then hits the next seam (a 2-parameter block over a poly pair
+array; a blockless `map` on a poly receiver), so it was reverted rather than
+shipped as churn. Both unblocks are recorded in the experiment note.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
