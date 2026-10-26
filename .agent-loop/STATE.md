@@ -1,11 +1,11 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 30 landed)
-Base commit: `fa8461285` (iteration 29: poly round)
-Current milestone: **M2 — zero `fixable` DIFF rows** (10 committed; 6 real after iteration 30)
-Status: **iteration 30 landed, gate green.** Twenty-one frontier items fixed; no
-baselined PASS regressed. The driver's post-iteration-30 corpus run is due
-(expected PASS 874).
+Last updated: 2026-10-25 (iteration 31: sixth full-corpus re-baseline)
+Base commit: `fa8c834b5` (iteration 30: Float bsearch)
+Current milestone: **M2 — zero `fixable` DIFF rows** (6 fixable / 53 structural / 18 environmental)
+Status: **iteration 31 landed, gate green.** Sixth full loop corpus run adopted:
+**PASS 874 / DIFF 77 / BUILDFAIL 393 / EXITDIFF 2 / REFUSED 6593**, zero
+baseline-PASS regressions, inventory clean. M1 at 874/1,000.
 
 ## Before iteration 1
 
@@ -38,16 +38,16 @@ LOOP_MAX_ITERS=40 bash scripts/agent_loop.sh
 ```
 
 
-## Baseline (committed state; re-baselined 2026-10-25, iteration 26)
+## Baseline (committed state; re-baselined 2026-10-25, iteration 31)
 
 ```
-PASS 869   DIFF 82 (10 fixable, 54 structural, 18 environmental)
+PASS 874   DIFF 77 (6 fixable, 53 structural, 18 environmental)
 BUILDFAIL 393   EXITDIFF 2   REFUSED 6593   (7,939 programs)
 ```
 
-Adopted from `.agent-loop/corpus/20261025-142447` (driver run after iteration 25;
-`corpus-gate: PASS, 0 regressions`). Previous baselines: `PASS 857` (iteration 6),
-`PASS 860` (11), `PASS 864` (16), `PASS 867` (21) and the checkpoint's
+Adopted from `.agent-loop/corpus/20261025-171140` (driver run after iteration 30;
+`corpus-gate: PASS, 0 regressions`). Previous baselines: `PASS 857` (6), 860 (11),
+864 (16), 867 (21), 869 (26) and the checkpoint's
 `PASS 850 / DIFF 98 / BUILDFAIL 396`.
 
 Full corpus results from the driver land in
@@ -120,11 +120,9 @@ A row that is genuinely structural is reclassified only with a written reason in
 
 ## Corpus re-baseline debt
 
-The baseline is run `20261025-142447` (PASS 869). The driver's post-iteration-30
-run is due; adopt it, delete the `test_inspect` (27),
-`test_puts_nested_inspect_container` (27 bonus),
-`test_matchdata_index_bounds` (28), `test_issue_2926` (29) and
-`test_issue_3067` (30) rows, and expect PASS 874.
+**Cleared at iteration 31.** The baseline is run `20261025-171140` (PASS 874);
+the five resolved rows are gone. Next re-baseline opportunity: the driver's run
+after iteration 35.
 
 ## Open questions
 
@@ -146,11 +144,11 @@ run is due; adopt it, delete the `test_inspect` (27),
 
 ## Next item
 
-Iteration 31: **re-baseline from the driver's post-iteration-30 run first**
-(adopt `results.txt`; delete the `test_inspect`, `test_puts_nested_inspect_container`,
-`test_matchdata_index_bounds`, `test_issue_2926` and `test_issue_3067` rows;
-expect PASS 874). Then continue with `test_inject_symbol_root` (empty seedless
-fold) or `test_format_binary` (a full `%b`/`%B` formatter).
+Iteration 32: `test_inject_symbol_root` (empty seedless symbol fold). Experiment:
+the positional seedless fold over an empty array must answer nil while
+`inject_symbol_to_proc`'s `inter.length` must still compile; try `reduce?` only
+where the result is consumed nil-safely, or a small runtime helper. Check the
+`inject*`/`reduce*` baseline PASSes and the manifest blast radius.
 
 ## Recent iterations
 
@@ -189,3 +187,4 @@ fold) or `test_format_binary` (a full `%b`/`%B` formatter).
 | 33 | 2026-10-25 | iteration 28: negative MatchData index | 1 PASS gained, 0 regressions; gate green | 872* | `matchdata_index_bounds` DIFF→PASS via sp_matchdata_neg (groups-only negative range); manifest changed only that program. *Subset count, not a re-baseline. |
 | 34 | 2026-10-25 | iteration 29: poly `.round(<=0)` | 1 PASS gained, 0 regressions; gate green | 873* | `issue_2926` DIFF→PASS via sp_round_neg (tag dispatch + ties-away); manifest changed only that program. *Subset count, not a re-baseline. |
 | 35 | 2026-10-25 | iteration 30: Float `Range#bsearch` bit-level search | 1 PASS gained, 0 regressions; gate green | 874* | `issue_3067` DIFF→PASS via sp_bsearch_float (CRuby range_bsearch float branch); manifest changed for 2 programs, the other (`range_bsearch_float`) re-ran PASS. *Subset count, not a re-baseline. |
+| 36 | 2026-10-25 | iteration 31: sixth full-corpus re-baseline | adopted run `20261025-171140`; 0 PASS regressions; gate green | **874** | 5 transitions since the fifth re-baseline (inspect, puts_nested, matchdata, round, bsearch); inventory 77 (6 fixable/53 structural/18 environmental). |

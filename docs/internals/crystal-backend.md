@@ -2987,6 +2987,25 @@ changed for exactly two programs; `test_range_bsearch_float` (baselined PASS)
 was re-run and stays PASS. Integer Range bsearch keeps Crystal's find-minimum
 (Ruby's integer branch is a different algorithm; documented follow-up).
 
+### M2 re-baseline: the sixth full loop-owned corpus run (2026-10-25)
+
+The driver's run after iteration 30 (`.agent-loop/corpus/20261025-171140`) is
+adopted. Gate: `PASS (869 PASS baselined, 0 regressions)`. Committed metrics:
+
+```
+PASS 874   DIFF 77   BUILDFAIL 393   HANG 0   EXITDIFF 2   REFUSED 6593
+emission manifest: 1,346 emitted / 6,593 refused
+DIFF inventory: 77 rows (6 fixable / 53 structural / 18 environmental)
+difference ledger: PASS (agree=103 refuse=20 diverge=4)
+```
+
+The five transitions are exactly the iterations since the fifth re-baseline:
+`test_inspect` (27), `test_puts_nested_inspect_container` (27 bonus),
+`test_matchdata_index_bounds` (28), `test_issue_2926` (29) and
+`test_issue_3067` (30). Their inventory rows are removed; the baseline keeps
+its line order, so its diff is those five keys. No emission changed in this
+iteration. M1 stands at **874 / 1,000**; M2 at 6 fixable rows.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

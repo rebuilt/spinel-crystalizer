@@ -3176,7 +3176,7 @@ REFUSED test_inline_yield_splat_shapes
 REFUSED test_inline_yield_string_param_alias
 PASS test_inline_yield_value_type_result
 PASS test_inner_container_alias_string_mutated
-DIFF test_inspect
+PASS test_inspect
 PASS test_inspect_result_survives_gc
 REFUSED test_inspect_subclass_in_parent_slot
 REFUSED test_instance_call_arity
@@ -3570,7 +3570,7 @@ PASS test_issue_2921
 PASS test_issue_2923
 BUILDFAIL test_issue_2924
 REFUSED test_issue_2925
-DIFF test_issue_2926
+PASS test_issue_2926
 REFUSED test_issue_2927
 PASS test_issue_2928
 PASS test_issue_2929
@@ -3706,7 +3706,7 @@ REFUSED test_issue_3063
 REFUSED test_issue_3064
 REFUSED test_issue_3065
 REFUSED test_issue_3066
-DIFF test_issue_3067
+PASS test_issue_3067
 REFUSED test_issue_3068
 REFUSED test_issue_3069
 PASS test_issue_3070
@@ -4305,7 +4305,7 @@ BUILDFAIL test_matchdata_deconstruct_keys_type
 REFUSED test_matchdata_frozen_query
 REFUSED test_matchdata_gsub_named_backref
 PASS test_matchdata_in_container
-DIFF test_matchdata_index_bounds
+PASS test_matchdata_index_bounds
 REFUSED test_matchdata_index_eq
 REFUSED test_matchdata_index_range
 REFUSED test_matchdata_match_by_name
@@ -5721,7 +5721,7 @@ REFUSED test_puts_array_call_once
 PASS test_puts_class_value
 REFUSED test_puts_hash_and_ostruct
 PASS test_puts_in_case_value_arm
-DIFF test_puts_nested_inspect_container
+PASS test_puts_nested_inspect_container
 PASS test_puts_nil
 PASS test_puts_object_nested_new_arg
 PASS test_puts_object_to_s_poly
