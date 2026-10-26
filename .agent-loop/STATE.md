@@ -1,12 +1,12 @@
 # Loop state
 
-Last updated: 2026-10-26 (driver iteration 5 / loop iteration 46)
-Base commit: `b3f3158e1` (iteration 41: eighth re-baseline, 879 PASS)
-Current milestone: **M3 — zero BUILDFAIL rows** (385 expected after iteration 42; 389 at the 879 baseline)
-Status: **iteration 46 landed, gate green.** Four rungs since the driver
-restart: `Array#to_h` (+5 PASS), ARGF `gets`/`readlines` (+1), the Struct
-surface (+2) and variadic `Struct#dig` (+1). PASS expected 888 at the next full
-run. **M2 is complete.**
+Last updated: 2026-10-26 (driver iteration 6 / loop iteration 47)
+Base commit: `66c2a048a` (iteration 46: variadic Struct#dig)
+Current milestone: **M3 — zero BUILDFAIL rows** (382 at the 887 baseline)
+Status: **iteration 47 landed, gate green.** The ninth full corpus run is
+adopted: **PASS 887 / DIFF 74 / BUILDFAIL 382 / EXITDIFF 2 / REFUSED 6594**,
+zero baseline-PASS regressions, inventory clean (**0 fixable**). M1 at
+887/1,000; M2 complete.
 
 ## Before iteration 1
 
@@ -39,25 +39,16 @@ LOOP_MAX_ITERS=40 bash scripts/agent_loop.sh
 ```
 
 
-## Baseline (committed state; re-baselined 2026-10-26, iteration 41)
+## Baseline (committed state; re-baselined 2026-10-26, iteration 47)
 
 ```
-PASS 879   DIFF 74 (0 fixable, 56 structural, 18 environmental)
-BUILDFAIL 389   EXITDIFF 2   REFUSED 6595   (7,939 programs)
+PASS 887   DIFF 74 (0 fixable, 56 structural, 18 environmental)
+BUILDFAIL 382   EXITDIFF 2   REFUSED 6594   (7,939 programs)
 ```
 
-Adopted from `.agent-loop/corpus/20261025-222042` (driver run after iteration 40;
-`corpus-gate: PASS, 0 regressions`). Six transitions: `test_at_exit_returns_proc`,
-`test_send_setter_returns_method_value`, `test_multi_write_scalar_rhs` and
-`test_hash_to_h_block_one_param` → PASS; `test_symbol_range_enum` and
-`test_symbol_string_methods` → REFUSED. Previous baselines: `PASS 875` (36),
-874 (31), 869 (26), 867 (21), 864 (16), 860 (11), 857 (6) and the checkpoint's
-`PASS 850 / DIFF 98 / BUILDFAIL 396`.
-
-Full corpus results from the driver land in
-`.agent-loop/corpus/<timestamp>/results.txt`; the gate verdict is in
-`corpus-gate.txt` in the same directory, and the pass/fail history is
-`corpus/history.tsv`. `crystal_buildfail_survey.sh` takes that directory.
+Adopted from `.agent-loop/corpus/20261026-112922` (driver run after restarted
+iteration 5; `corpus-gate: PASS, 0 regressions`). Previous baselines: 850
+(checkpoint), 857, 860, 864, 867, 869, 874, 875, 879.
 
 ## Frontier queue (M3)
 
@@ -176,12 +167,11 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-The driver's post-iteration-5 corpus run is due: re-baseline first (expect
-PASS 888, BUILDFAIL 381). Then the poly-hash `Hash(…)#[]=` cluster (6
-BUILDFAILs): the failure is inside `sp_hash_store_any`'s generic branch, so
-either widen the store through a runtime boxed hash or refuse the shape at the
-call site once the static test can see it (probe the analyzer types at the
-desugared store, not just the `[]=` arm).
+Continue M3 with the poly-hash `Hash(…)#[]=` cluster (6 BUILDFAILs): the failure
+is inside `sp_hash_store_any`'s generic branch. Experiment: instrument the
+*desugared* store site (the analyzer rewrites `h1["x"] = 9` and friends) to see
+whether the key/value types are visible there; if not, the runtime helper needs
+a boxed-hash fallback and the call site needs to pass a widened receiver.
 
 ## Recent iterations
 
@@ -236,3 +226,4 @@ desugared store, not just the `[]=` arm).
 | 49 | 2026-10-26 | iteration 44 (driver 3): ARGF gets/readlines | 1 PASS gained, 0 regressions; gate green | 885* | `argf_reads_whole_lines` BUILDFAIL→PASS; gets is a maybe-missing read, nil-intolerant gets asserts, ARGF.readlines → gets_to_end.lines; manifest changed only that program. *Subset count, not a re-baseline. |
 | 50 | 2026-10-26 | iteration 45 (driver 4): Struct values_at/dig/NameError | 2 PASS gained, 0 regressions; gate green | 887* | `struct_member_dynamic_key` and `struct_dig_missing_key` BUILDFAIL→PASS; struct [] unknown names raise NameError (runtime class), dig rescues to nil, values_at no-arg → []; 36-program subset keeps all 12 baselined PASSes. *Subset count, not a re-baseline. |
 | 51 | 2026-10-26 | iteration 46 (driver 5): variadic Struct#dig | 1 PASS gained, 0 regressions; gate green | 888* | `struct_dig` BUILDFAIL→PASS (bracketed chain inside rescue nil); manifest changed only that program. *Subset count, not a re-baseline. |
+| 52 | 2026-10-26 | iteration 47 (driver 6): ninth full-corpus re-baseline | adopted run `20261026-112922`; 0 PASS regressions; gate green | **887** | 8 transitions (to_h ×5 incl. REFUSED→PASS, ARGF gets, struct ×3); inventory 74 with **0 fixable** — M2 complete; M3 at 382 BUILDFAILs. |

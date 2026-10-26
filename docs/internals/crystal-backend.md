@@ -3297,6 +3297,26 @@ not visible at the user store arm — the error comes from
 (`h2[:b] = 2` reports `Hash(String,Int64)`). It remains the poly-hash
 representation seam.
 
+### M3 re-baseline: the ninth full loop-owned corpus run (2026-10-26)
+
+The driver's run after iteration 5 of the restarted loop
+(`.agent-loop/corpus/20261026-112922`) is adopted. Gate:
+`PASS (879 PASS baselined, 0 regressions)`. Committed metrics:
+
+```
+PASS 887   DIFF 74   BUILDFAIL 382   HANG 0   EXITDIFF 2   REFUSED 6594
+emission manifest: 1,345 emitted / 6,594 refused
+DIFF inventory: 74 rows (0 fixable / 56 structural / 18 environmental)
+difference ledger: PASS (agree=103 refuse=20 diverge=4)
+```
+
+The eight transitions are the driver-restart rungs: `to_h` validation (4
+BUILDFAIL + 1 REFUSED→PASS), ARGF `gets`/`readlines` (1), the Struct surface
+(2) and variadic Struct#dig (1). The baseline keeps its line order, so its diff
+is exactly those eight keys. No emission changed in this iteration. **M2 is
+complete; every remaining DIFF row is structural or environmental.** M1 stands
+at **887 / 1,000**; M3 at 382 BUILDFAILs.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

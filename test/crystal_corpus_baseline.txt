@@ -78,7 +78,7 @@ REFUSED test_arg_forwarding_receiver_splat_call
 REFUSED test_arg_forwarding_to_no_params
 REFUSED test_arg_forwarding_to_rest_callee
 REFUSED test_argf_reads_args
-BUILDFAIL test_argf_reads_whole_lines
+PASS test_argf_reads_whole_lines
 REFUSED test_argf_walks_argv
 REFUSED test_argument_error_words
 PASS test_argv_gc
@@ -302,12 +302,12 @@ REFUSED test_array_sum_seed_classes
 PASS test_array_sum_user_block
 REFUSED test_array_sum_user_coerce
 REFUSED test_array_times_non_count_type_error
-BUILDFAIL test_array_to_h_boxed_element_errors
-REFUSED test_array_to_h_nonarray_elements
-BUILDFAIL test_array_to_h_pair_check
+PASS test_array_to_h_boxed_element_errors
+PASS test_array_to_h_nonarray_elements
+PASS test_array_to_h_pair_check
 PASS test_array_to_h_pairs
 PASS test_array_to_h_sort_bang_block
-BUILDFAIL test_array_to_h_user_class_slot
+PASS test_array_to_h_user_class_slot
 PASS test_array_transpose_mixed_rows
 BUILDFAIL test_array_transpose_nil
 PASS test_array_transpose_poly_elements
@@ -7212,8 +7212,8 @@ REFUSED test_struct_data_ivars
 REFUSED test_struct_data_reflection
 REFUSED test_struct_data_repeated_keyword
 REFUSED test_struct_deconstruct_keys_stop
-BUILDFAIL test_struct_dig
-BUILDFAIL test_struct_dig_missing_key
+PASS test_struct_dig
+PASS test_struct_dig_missing_key
 REFUSED test_struct_dig_multi_key
 REFUSED test_struct_dig_paths
 REFUSED test_struct_display_to_s
@@ -7240,7 +7240,7 @@ REFUSED test_struct_masgn_string_member
 REFUSED test_struct_member_arg_rooted
 REFUSED test_struct_member_array_literal_element
 REFUSED test_struct_member_block_param_store
-BUILDFAIL test_struct_member_dynamic_key
+PASS test_struct_member_dynamic_key
 REFUSED test_struct_member_from_poly_send
 REFUSED test_struct_member_hash_mixed_keys
 PASS test_struct_member_in_block
