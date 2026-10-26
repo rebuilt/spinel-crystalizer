@@ -206,6 +206,8 @@ typedef struct {
                            indexing) is appended only then. */
   int uses_round_neg;   /* a poly `.round(<=0)` was emitted; the tag-dispatching
                            sp_round_neg helper is appended only then. */
+  int uses_bsearch_float; /* a Float Range#bsearch was emitted; the bit-level
+                           sp_bsearch_float helpers are appended only then. */
   int pin_depth;        /* re-entrancy guard shared by the two pin scans that
                            follow a value (a constant's initializer, an ivar's
                            write): `A = B` / `B = A` and `@x = @y` / `@y = @x` are
@@ -8022,6 +8024,25 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's Float Range#bsearch: CRuby maps the endpoints to their IEEE-754 bit
+     patterns and bisects those integers (range.c BSEARCH), which is why a
+     find-any/any-mode search can hit 2.0 for one block and miss it for another;
+     Crystal's bsearch only implements find-minimum. Emit the faithful helper
+     for a Float range with a block. */
+  if (recv >= 0 && block >= 0 && argc == 0 && sp_streq(name, "bsearch") &&
+      comp_ntype(g->c, recv) == TY_FLOAT_RANGE &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    char rt[48];
+    snprintf(rt, sizeof rt, "__sp_bs%d", g->tmp_seq++);
+    buf_printf(b, "(%s = ", rt);
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, "\nsp_bsearch_float(%s.begin, %s.end, %s.exclusive?)", rt, rt, rt);
+    cr_emit_block(b, g, block, 0, recv, "bsearch");
+    buf_puts(b, ")");
+    g->uses_bsearch_float = 1;
+    return 1;
+  }
+
   /* CRuby 4.0's String-range `step(n) { }` with a non-positive n: a negative
      count yields nothing, a ZERO count yields the begin once and stops (both
      answer the range). Crystal's Range#step(0) loops until the block breaks.
@@ -11290,6 +11311,57 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  if i < 0 && i < -a.size\n"
     "    raise IndexError.new(\"index #{i} too small for array; minimum: #{a.size > 0 ? -a.size : 0}\")\n"
     "  end\n"
+    "end\n\n");
+
+  /* Ruby's Float Range#bsearch (see cr_emit_call_special). Appended only when
+     used. */
+  if (g.uses_bsearch_float) buf_puts(&b,
+    "def sp_double_bits(d : Float64) : Int64\n"
+    "  bits = d.abs.unsafe_as(Int64)\n"
+    "  d < 0 ? -bits : bits\n"
+    "end\n"
+    "\n"
+    "def sp_bits_double(i : Int64) : Float64\n"
+    "  if i < 0\n"
+    "    -((-i).unsafe_as(Float64))\n"
+    "  else\n"
+    "    i.unsafe_as(Float64)\n"
+    "  end\n"
+    "end\n"
+    "\n"
+    "def sp_bsearch_float(lo : Float64, hi : Float64, excl : Bool,\n"
+    "                     &block : Float64 -> T) : Float64? forall T\n"
+    "  low = sp_double_bits(lo)\n"
+    "  high = sp_double_bits(hi)\n"
+    "  high += 1 unless excl\n"
+    "  low -= 1\n"
+    "  satisfied : Float64? = nil\n"
+    "  while low + 1 < high\n"
+    "    mid = ((high < 0) == (low < 0)) ? low + (high - low) // 2 : (low + high) // 2\n"
+    "    val = sp_bits_double(mid)\n"
+    "    v = block.call(val)\n"
+    "    smaller = false\n"
+    "    case v\n"
+    "    when Bool\n"
+    "      if v\n"
+    "        satisfied = val\n"
+    "        smaller = true\n"
+    "      end\n"
+    "    when Nil\n"
+    "    when Number\n"
+    "      n = v.to_f\n"
+    "      return val if n == 0\n"
+    "      smaller = n < 0\n"
+    "    else\n"
+    "      raise ArgumentError.new(\"wrong argument type (must be numeric, true, false or nil)\")\n"
+    "    end\n"
+    "    if smaller\n"
+    "      high = mid\n"
+    "    else\n"
+    "      low = mid\n"
+    "    end\n"
+    "  end\n"
+    "  satisfied\n"
     "end\n\n");
 
   /* A poly `.round(<=0)` dispatches on the runtime tag (see

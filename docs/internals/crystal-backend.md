@@ -2967,6 +2967,26 @@ Measured **+1 PASS, 0 regressions** (`test_issue_2926` DIFF→PASS); the manifes
 changed for exactly that one program. The statically-Float arm's ties-EVEN
 `.round(n)` is a separate, documented follow-up.
 
+### M2 iteration 30: Float `Range#bsearch` over IEEE-754 bits (2026-10-25)
+
+Ruby's `Range#bsearch` maps Float endpoints to their **IEEE-754 bit patterns**
+and bisects those integers, with a dual-mode block protocol (numeric zero means
+found, negative searches lower; `true` records the answer and searches lower;
+`false`/`nil` searches higher). That is why `(0.0..10.0).bsearch { 4-x*x }`
+hits exactly `2.0` while `{ x*x-4 }` over the same range does not. Crystal's
+`bsearch` only implements find-minimum over values, so the emitted program
+answered `2.0/0.0/0.0` where Ruby answers `nil/2.0/nil`.
+
+A `TY_FLOAT_RANGE` receiver with a block now emits `sp_bsearch_float(begin, end,
+exclusive?) { … }` (receiver hoisted; helper appended only when used), a port
+of CRuby's `range_bsearch` float branch using `Float64#unsafe_as(Int64)` for the
+bit mapping and a `case` over `Bool`/`Nil`/`Number` for the block result.
+
+Measured **+1 PASS, 0 regressions** (`test_issue_3067` DIFF→PASS). The manifest
+changed for exactly two programs; `test_range_bsearch_float` (baselined PASS)
+was re-run and stays PASS. Integer Range bsearch keeps Crystal's find-minimum
+(Ruby's integer branch is a different algorithm; documented follow-up).
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

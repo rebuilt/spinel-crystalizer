@@ -1,10 +1,11 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 29 landed)
-Base commit: `83cc19805` (iteration 28: negative MatchData index)
-Current milestone: **M2 — zero `fixable` DIFF rows** (10 committed; 7 real after iteration 29)
-Status: **iteration 29 landed, gate green.** Twenty frontier items fixed; no
-baselined PASS regressed. PASS expected 873 at the next full run.
+Last updated: 2026-10-25 (iteration 30 landed)
+Base commit: `fa8461285` (iteration 29: poly round)
+Current milestone: **M2 — zero `fixable` DIFF rows** (10 committed; 6 real after iteration 30)
+Status: **iteration 30 landed, gate green.** Twenty-one frontier items fixed; no
+baselined PASS regressed. The driver's post-iteration-30 corpus run is due
+(expected PASS 874).
 
 ## Before iteration 1
 
@@ -90,8 +91,9 @@ reclassified `test_int_elem_operand_order` structural (nil-extension); **iterati
 **iteration 27** closed `test_inspect` (puts flattening) and, as a bonus,
 `test_puts_nested_inspect_container`; **iteration 28** closed
 `test_matchdata_index_bounds` (negative group-only indexing); **iteration 29**
-closed `test_issue_2926` (poly round). Iterations 6, 11, 16 and 21 were full
-re-baselines; iteration 8 reclassified
+closed `test_issue_2926` (poly round); **iteration 30** closed
+`test_issue_3067` (Float bsearch over IEEE bits). Iterations 6, 11, 16 and 21
+were full re-baselines; iteration 8 reclassified
 `test_poly_recv_hash_dup` as structural (poly boundary boxing, measured
 regressions — see `BLOCKERS.md`). Experiment notes for each are in
 `.agent-loop/experiments/`. Remaining fixables, cheapest first:
@@ -119,10 +121,10 @@ A row that is genuinely structural is reclassified only with a written reason in
 ## Corpus re-baseline debt
 
 The baseline is run `20261025-142447` (PASS 869). The driver's post-iteration-30
-run is the next re-baseline; it must delete the `test_inspect` (27),
+run is due; adopt it, delete the `test_inspect` (27),
 `test_puts_nested_inspect_container` (27 bonus),
-`test_matchdata_index_bounds` (28) and `test_issue_2926` (29) rows, and expect
-PASS 873.
+`test_matchdata_index_bounds` (28), `test_issue_2926` (29) and
+`test_issue_3067` (30) rows, and expect PASS 874.
 
 ## Open questions
 
@@ -144,10 +146,11 @@ PASS 873.
 
 ## Next item
 
-Iteration 30: `test_issue_3067` (Float `Range#bsearch`). Experiment: emit/build/
-diff the target; Ruby's bsearch block protocol (`true`/`false`/`nil`) differs
-from Crystal's, so a helper may be needed. Also note the driver's post-iteration-30
-corpus run follows this iteration.
+Iteration 31: **re-baseline from the driver's post-iteration-30 run first**
+(adopt `results.txt`; delete the `test_inspect`, `test_puts_nested_inspect_container`,
+`test_matchdata_index_bounds`, `test_issue_2926` and `test_issue_3067` rows;
+expect PASS 874). Then continue with `test_inject_symbol_root` (empty seedless
+fold) or `test_format_binary` (a full `%b`/`%B` formatter).
 
 ## Recent iterations
 
@@ -185,3 +188,4 @@ corpus run follows this iteration.
 | 32 | 2026-10-25 | iteration 27: `puts` flattens arrays | 1 PASS + 1 bonus PASS, 0 regressions; gate green | 871* | `inspect` DIFF→PASS and `puts_nested_inspect_container` (structural DIFF) also PASS via sp_puts; manifest changed for exactly those 2 programs. *Subset count, not a re-baseline. |
 | 33 | 2026-10-25 | iteration 28: negative MatchData index | 1 PASS gained, 0 regressions; gate green | 872* | `matchdata_index_bounds` DIFF→PASS via sp_matchdata_neg (groups-only negative range); manifest changed only that program. *Subset count, not a re-baseline. |
 | 34 | 2026-10-25 | iteration 29: poly `.round(<=0)` | 1 PASS gained, 0 regressions; gate green | 873* | `issue_2926` DIFF→PASS via sp_round_neg (tag dispatch + ties-away); manifest changed only that program. *Subset count, not a re-baseline. |
+| 35 | 2026-10-25 | iteration 30: Float `Range#bsearch` bit-level search | 1 PASS gained, 0 regressions; gate green | 874* | `issue_3067` DIFF→PASS via sp_bsearch_float (CRuby range_bsearch float branch); manifest changed for 2 programs, the other (`range_bsearch_float`) re-ran PASS. *Subset count, not a re-baseline. |
