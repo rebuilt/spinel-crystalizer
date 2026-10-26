@@ -2349,6 +2349,11 @@ static int cr_maybe_missing(CrGen *g, int id) {
     }
     if (k != NK_CallNode) return 0;
     const char *nm = nt_str(g->nt, cur, "name");
+    /* A no-argument `gets` answers nil at EOF, like a missing index read. */
+    if (nm && sp_streq(nm, "gets")) {
+      int gac = 0; call_args(g->nt, cur, &gac);
+      return gac == 0;
+    }
     if (!nm || !sp_streq(nm, "[]")) return 0;
     int recv = nt_ref(g->nt, cur, "receiver");
     if (recv < 0) return 0;
@@ -6836,6 +6841,31 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_printf(b, "else %s.to_h\nend)", tv);
     g->uses_to_h = 1;
     return 1;
+  }
+
+  /* `gets` answers nil only at EOF; at a nil-intolerant site Ruby would raise
+     NoMethodError on that nil, so assert it (Crystal's nilable String? would
+     otherwise stop `.size`/`[0]` from compiling). A nil-CHECKED site keeps the
+     nilable value (cr_maybe_missing + the nil-use scan make the local `T?`),
+     so EOF still reads as nil there. */
+  /* ARGF#readlines is Ruby's chomped all-lines read; Crystal's ARGF has
+     gets/gets_to_end, and String#lines is chomped like Ruby's readlines. */
+  if (block < 0 && argc == 0 && sp_streq(name, "readlines") &&
+      recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      sp_streq(nt_str(g->nt, recv, "name"), "ARGF")) {
+    buf_puts(b, "ARGF.gets_to_end.lines");
+    return 1;
+  }
+
+  if (block < 0 && argc == 0 && sp_streq(name, "gets") && !g->nil_ok) {
+    int is_argf = recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+                  (sp_streq(nt_str(g->nt, recv, "name"), "ARGF") ||
+                   sp_streq(nt_str(g->nt, recv, "name"), "STDIN"));
+    if (recv < 0 || is_argf) {
+      if (recv >= 0) { buf_puts(b, nt_str(g->nt, recv, "name")); buf_puts(b, ".gets().not_nil!"); }
+      else buf_puts(b, "gets().not_nil!");
+      return 1;
+    }
   }
 
   /* Ruby's Kernel#at_exit answers the Proc it registered (and runs it at

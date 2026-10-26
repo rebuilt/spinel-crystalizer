@@ -52,6 +52,11 @@ spinel --target crystal app.rb        # crystal build --release -> ./app, then r
  scripts/crystal_diff_inventory.sh     # require one family/disposition row for every DIFF
 ```
 
+A design for a delta runner that rebuilds only the programs whose emitted
+Crystal changed (and reuses the rest of a previous run) is in
+[crystal-corpus-delta.md](crystal-corpus-delta.md). It keeps the release oracle
+and the committed baseline unchanged.
+
 The corpus runner's statuses are deliberately narrower than "stdout looked the
 same": `PASS` means the two stdouts are byte-identical **and** the two exit
 statuses agree; `EXITDIFF` is the same stdout with a different exit status;
@@ -3236,6 +3241,23 @@ Two "cheap-looking" M3 rungs were measured and rejected rather than shipped:
 Both are recorded in `BLOCKERS.md` with their real unblocks (a Crystal port of
 CRuby's decimal round; splat masgn lowering). No source changed in this
 iteration.
+
+### M3 iteration 44: `ARGF.gets` nilability and `readlines` (2026-10-26)
+
+Crystal's `ARGF.gets` answers `String?`, so a program that reads a line as a
+whole (`ARGF.gets.size`, `long[0]`) failed to build; Ruby only reaches those
+calls when the line is non-nil. `cr_maybe_missing` now recognises a no-argument
+`gets` (like a missing index read), so `line = gets` is declared `String?`
+exactly when every later read is nil-safe, and a nil-intolerant no-argument
+`gets` on a bare call, `ARGF` or `STDIN` emits `.not_nil!`. `ARGF.readlines`,
+absent from Crystal's `ARGF`, emits `ARGF.gets_to_end.lines` (Ruby's readlines
+is chomped, which is `String#lines`).
+
+Measured **+1 PASS, 0 regressions** (`test_argf_reads_whole_lines` BUILDFAIL→PASS;
+the 9000/16384-byte sidecar lines come back whole). The manifest changed for
+exactly that program; a 20-file ARGF/gets/readlines subset shows the target as
+the only transition (`test_file_read_to_eof` stays PASS, the 18 REFUSEDs stay
+REFUSED).
 
 ## Ruby → Crystal divergences handled
 

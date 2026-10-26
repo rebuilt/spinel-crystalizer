@@ -1,11 +1,11 @@
 # Loop state
 
-Last updated: 2026-10-26 (driver iteration 2 / loop iteration 43)
+Last updated: 2026-10-26 (driver iteration 3 / loop iteration 44)
 Base commit: `b3f3158e1` (iteration 41: eighth re-baseline, 879 PASS)
 Current milestone: **M3 — zero BUILDFAIL rows** (385 expected after iteration 42; 389 at the 879 baseline)
-Status: **iteration 42 landed, gate green.** `Array#to_h` element validation
-closed the stdlib `element_type(self)[0]` cluster: **+5 PASS**, no regressions.
-PASS expected 884 at the next full run. **M2 is complete.**
+Status: **iteration 44 landed, gate green.** Two rungs since the driver
+restart: `Array#to_h` validation (+5 PASS) and ARGF `gets`/`readlines`
+(+1 PASS). PASS expected 885 at the next full run. **M2 is complete.**
 
 ## Before iteration 1
 
@@ -169,19 +169,16 @@ None. Run `20261025-222042` is adopted (PASS 879, 0 regressions).
 
 ## Next item
 
-Next: a real M3 rung. Candidates in order of measured risk:
-1. **`Hash(…)#[]=` key/value type mismatch** (6 programs, two 3-clusters):
-   `hh[k] = v` on a hash whose static K/V differ from the boxed key/value.
-   Experiment first: a `sp_hash_store_any`-style arm may already exist for the
-   poly case; extend it to the mixed-keyed shapes.
-2. **`ARGF.gets`-style nil receivers** (3 `size for Nil`, plus `+`/`sub` for
-   Nil): the method result is nilable in Crystal but non-nil in Ruby at these
-   sites; a `.not_nil!` at a nil-intolerant consumption site (and a non-nil
-   local annotation for the stored form) is the likely seam.
-3. **Splat masgn lowering** (`a, *b, c = [...]`) — unblocks
-   `test_massign_underfill_nil` after the `rn > 0` gate.
-Do not touch the paren batch until a Ruby-compatible `Float#round` exists
-(parked in BLOCKERS).
+Next M3 rungs, in measured order:
+1. **`Hash(…)#[]=` key/value mismatch** (6 programs): the emitted runtime
+   `sp_hash_store_any` generic branch (`else hh[k] = v`) fails to compile for a
+   concrete Hash(K,V) with a widened key/value; these are poly-hash
+   representation cases (`Hash(String,Int64)` widened by a String store; mixed
+   key types). Triage as structural if confirmed, or box the store.
+2. **`f.gets` on a File receiver** (same nilability as ARGF) if a corpus
+   program needs it.
+3. **Splat masgn** (`a, *b, c = [...]`) — unblocks `test_massign_underfill_nil`.
+4. Nil-extension gradient (`test_array_gap_is_nil`, p/compact only).
 
 ## Recent iterations
 
@@ -233,3 +230,4 @@ Do not touch the paren batch until a Ruby-compatible `Float#round` exists
 | 46 | 2026-10-26 | iteration 41: adopt the eighth full loop corpus run | re-baseline only; 0 regressions; gate green | **879** | Adopted `.agent-loop/corpus/20261025-222042`: PASS 879, DIFF 74 (0 fixable/56 structural/18 environmental), BUILDFAIL 389, EXITDIFF 2, REFUSED 6,595. Removed the `at_exit_returns_proc` and `send_setter_returns_method_value` rows; **M2 ticked**. |
 | 47 | 2026-10-26 | iteration 42 (driver 1): `Array#to_h` validation | 5 PASS gained, 0 regressions; gate green | 884* | sp_to_h validates elements like Ruby (TypeError/ArgumentError texts) and dispatches for poly receivers; boxed/pair/user-class/hash_to_h_block BUILDFAIL→PASS and nonarray_elements REFUSED→PASS; 12-program subset 11 PASS. *Subset count, not a re-baseline. |
 | 48 | 2026-10-26 | iteration 43 (driver 2): two measured refusals | no source change; gate green | 884 (expected) | Paren batch rejected (issue_3235 then DIFFs on Float#round sign; string_range_walk_upto HANGs); rn>0 underfill gate moves neither target. Both parked with unblocks. |
+| 49 | 2026-10-26 | iteration 44 (driver 3): ARGF gets/readlines | 1 PASS gained, 0 regressions; gate green | 885* | `argf_reads_whole_lines` BUILDFAIL→PASS; gets is a maybe-missing read, nil-intolerant gets asserts, ARGF.readlines → gets_to_end.lines; manifest changed only that program. *Subset count, not a re-baseline. |
