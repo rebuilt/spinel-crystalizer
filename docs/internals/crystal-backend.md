@@ -3053,6 +3053,22 @@ per-binding (flow-sensitive) nilability plus nil-extension array elements — th
 same rung as `test_int_elem_operand_order` / `array_gap_is_nil`. `BLOCKERS.md`
 carries the unblock and the subset to measure. No source changed.
 
+### M2 iteration 35: reopening `Integer` reopens Crystal's `Int` (2026-10-25)
+
+A program's own `class Integer; def digits; end` was emitted as a fresh
+`class Integer`, unrelated to the native `Int64` receiver, so `5.digits` kept
+dispatching to Crystal's stdlib `Int#digits` (`[5]` instead of the reopen's
+`[9, 9]`). Crystal's `Int` is a struct, and redefining a stdlib method inside a
+`struct Int` reopen overrides it (probed). `cr_emit_class` now emits
+`struct Int` for a Ruby `Integer` reopen; nothing else about the builtin class
+changes (no ivars, no superclass).
+
+Measured **+1 PASS, 0 regressions** (`test_builtins_integer_digits_reopen`
+DIFF→PASS). The manifest changed for exactly two programs; the other,
+`test_yield_receiver_builtin_reopened` (baselined BUILDFAIL), was re-run and
+stays BUILDFAIL. Other builtin reopens (`String`, `Float`, `Symbol`, …) still
+emit a fresh Ruby-named class — a per-type follow-up.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

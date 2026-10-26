@@ -10295,7 +10295,14 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module) {
        superclass that carries the message constructor; see
        cr_exception_superclass. */
     else if (!is_module) sup = cr_exception_superclass(g, ci);
-    if (sup)     buf_printf(b, "%s %s < %s\n", "class", ci->name, sup);
+    /* A reopen of Ruby's `Integer` (the program's own `def digits` etc.) must
+       attach to Crystal's NATIVE integer type: `class Integer` only defines an
+       unrelated class, so `5.digits` kept dispatching to Int#digits. Crystal's
+       Int is a struct, and redefining a stdlib method in a `struct Int` reopen
+       overrides it (verified with `digits`). */
+    if (!is_module && ci->name && sp_streq(ci->name, "Integer"))
+      buf_puts(b, "struct Int\n");
+    else if (sup)     buf_printf(b, "%s %s < %s\n", "class", ci->name, sup);
     else         buf_printf(b, "%s %s\n", is_module ? "module" : "class", ci->name);
   }
   /* typed ivar declarations (classes only; modules carry none). Crystal needs the

@@ -1,12 +1,11 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 34: one row reclassified)
-Base commit: `cf6bc5686` (iteration 33: format_binary reclassified)
-Current milestone: **M2 — zero `fixable` DIFF rows** (3 fixable / 56 structural / 18 environmental)
-Status: **iteration 34 landed, gate green.** `test_loop_bounded_index_read` was
-measured to need per-binding nilability plus nil-extension stores (two working
-prototypes, still blocked by the per-name `v` union); reclassified structural.
-No source change, no PASS moved.
+Last updated: 2026-10-25 (iteration 35 landed)
+Base commit: `13d480d2a` (iteration 34: loop_bounded reclassified)
+Current milestone: **M2 — zero `fixable` DIFF rows** (3 committed; 2 real after iteration 35)
+Status: **iteration 35 landed, gate green.** Twenty-two frontier items fixed; no
+baselined PASS regressed. The driver's post-iteration-35 corpus run is due
+(expected PASS 875).
 
 ## Before iteration 1
 
@@ -96,7 +95,8 @@ closed `test_issue_2926` (poly round); **iteration 30** closed
 `test_issue_3067` (Float bsearch over IEEE bits); **iteration 32** reclassified
 `test_inject_symbol_root` structural (nil-boundary); **iteration 33**
 reclassified `test_format_binary` structural (formatter port); **iteration 34**
-reclassified `test_loop_bounded_index_read` structural (nil-extension). Iterations
+reclassified `test_loop_bounded_index_read` structural (nil-extension); **iteration
+35** closed `test_builtins_integer_digits_reopen` (Integer→Int reopen). Iterations
 6, 11, 16, 21 and 31 were full re-baselines; iteration 8 reclassified
 `test_poly_recv_hash_dup` as structural (poly boundary boxing, measured
 regressions — see `BLOCKERS.md`). Experiment notes for each are in
@@ -124,9 +124,9 @@ A row that is genuinely structural is reclassified only with a written reason in
 
 ## Corpus re-baseline debt
 
-**Cleared at iteration 31.** The baseline is run `20261025-171140` (PASS 874);
-the five resolved rows are gone. Next re-baseline opportunity: the driver's run
-after iteration 35.
+The baseline is run `20261025-171140` (PASS 874). The driver's post-iteration-35
+run is due; adopt it, delete the `test_builtins_integer_digits_reopen` row
+(iteration 35), and expect PASS 875.
 
 ## Open questions
 
@@ -148,12 +148,11 @@ after iteration 35.
 
 ## Next item
 
-Iteration 35: the driver's post-iteration-35 corpus run is due first
-(re-baseline). Then the three remaining fixable rows are the hard tail:
-`test_at_exit_returns_proc` (Proc value model),
-`test_builtins_integer_digits_reopen` (poly-Integer reopen dispatch) and
-`test_send_setter_returns_method_value` (analyzer folds assignment/send into one
-node). Triage each against its actual blocker before coding.
+Iteration 36: **re-baseline from the driver's post-iteration-35 run first**
+(adopt `results.txt`; delete the `test_builtins_integer_digits_reopen` row; expect
+PASS 875). Then triage the last two fixables: `test_at_exit_returns_proc` (Proc
+value model) and `test_send_setter_returns_method_value` (analyzer folds the two
+spellings into one node) — both measured blockers before any code.
 
 ## Recent iterations
 
@@ -196,3 +195,4 @@ node). Triage each against its actual blocker before coding.
 | 37 | 2026-10-25 | iteration 32: `inject_symbol_root` triage | reclassified structural (nil-boundary); no source change; gate green | 874 (baseline) | `reduce?` fixes the empty fold but the call-site `show(_, String)` rejects `String | Nil` (CR_POLY_BOXED 0); same rung as poly_recv_hash_dup (BLOCKERS.md). |
 | 38 | 2026-10-25 | iteration 33: `format_binary` triage | reclassified structural (formatter port); no source change; gate green | 874 (baseline) | Crystal has no %B/flags/precision/two's-complement %b and a single-directive arm cannot pass the mixed formats; port lib/sp_cold.c sp_fmt_binary + a walking sp_sprintf (BLOCKERS.md). |
 | 39 | 2026-10-25 | iteration 34: `loop_bounded_index_read` triage | reclassified structural (nil-extension + per-binding nil); no source change; gate green | 874 (baseline) | Append-at-size store prototype fixed the first crash; the read at length then needs per-binding nilability (same `v` reused across loops defeats the per-name tally). Reverted, BLOCKERS.md. |
+| 40 | 2026-10-25 | iteration 35: Integer reopen → `struct Int` | 1 PASS gained, 0 regressions; gate green | 875* | `builtins_integer_digits_reopen` DIFF→PASS; manifest changed for 2 programs, the other (`yield_receiver_builtin_reopened`, BUILDFAIL) unchanged. *Subset count, not a re-baseline. |

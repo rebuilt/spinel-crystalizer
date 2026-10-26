@@ -79,8 +79,9 @@ completed by M2 work; do not force it out of order.
       iteration 30 `test_issue_3067`; iteration 32 reclassified
       `test_inject_symbol_root` structural (nil-boundary), iteration 33
       `test_format_binary` structural (formatter port), iteration 34
-      `test_loop_bounded_index_read` structural (nil-extension). The sixth
-      re-baseline (iteration 31) left 6 fixable rows; 3 remain. Iteration 10 closed `test_string_clamp_ranges` and
+      `test_loop_bounded_index_read` structural (nil-extension), iteration 35
+      closed `test_builtins_integer_digits_reopen` (Integer→Int reopen). The
+      sixth re-baseline (iteration 31) left 6 fixable rows; 2 remain. Iteration 10 closed `test_string_clamp_ranges` and
       reclassified `test_string_multiply_overflow` environmental (CRuby 4.0.6
       oracle drift). `test_poly_recv_hash_dup` was reclassified structural at iteration 8
       (poly boundary boxing; see BLOCKERS.md). All baseline rows are removed on
