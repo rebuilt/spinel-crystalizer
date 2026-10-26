@@ -210,6 +210,8 @@ typedef struct {
                            sp_bsearch_float helpers are appended only then. */
   int uses_at_exit_proc; /* Kernel#at_exit was emitted; the Proc-returning
                            sp_at_exit_register helper is appended only then. */
+  int uses_to_h;        /* Array#to_h was emitted; the Ruby-validating
+                           sp_to_h helpers are appended only then. */
   int pin_depth;        /* re-entrancy guard shared by the two pin scans that
                            follow a value (a constant's initializer, an ivar's
                            write): `A = B` / `B = A` and `@x = @y` / `@y = @x` are
@@ -6804,6 +6806,38 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     }
   }
 
+  /* Ruby's Array#to_h VALIDATES every element: a non-array raises TypeError
+     ("wrong element type Integer at 1 (expected array)"), a non-pair array
+     raises ArgumentError ("wrong array length at 0 (expected 2, was 3)"). Crystal
+     either drops extras or fails to compile on a heterogeneous element union
+     (its stdlib Enumerable#to_h indexes the element type). Route array and
+     runtime-typed receivers through the validating helper. */
+  if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "to_h") &&
+      ty_is_array(comp_ntype(g->c, recv)) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    buf_puts(b, "sp_to_h(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    g->uses_to_h = 1;
+    return 1;
+  }
+  /* The RUNTIME-TYPED receiver: it may be an Array (validated), a boxed value,
+     or a user object with its own to_h. Dispatch explicitly so each arm picks
+     the right shape (Crystal's overloads cannot take the union as one). */
+  if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "to_h") &&
+      comp_ntype(g->c, recv) == TY_POLY &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    char tv[48];
+    snprintf(tv, sizeof tv, "__sp_th%d", g->tmp_seq++);
+    buf_printf(b, "(case %s = ", tv);
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, "\nwhen Array then sp_to_h(%s)\n", tv);
+    buf_printf(b, "when SpValue then sp_to_h(%s)\n", tv);
+    buf_printf(b, "else %s.to_h\nend)", tv);
+    g->uses_to_h = 1;
+    return 1;
+  }
+
   /* Ruby's Kernel#at_exit answers the Proc it registered (and runs it at
      exit); Crystal's at_exit answers nil. Register the block through a helper
      that returns it as a Proc. */
@@ -11419,6 +11453,52 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_at_exit_register(&block : -> T) : Proc(T) forall T\n"
     "  at_exit { block.call; nil }\n"
     "  block\n"
+    "end\n\n");
+
+  /* Array#to_h with Ruby's element validation (see cr_emit_call_special).
+     Appended only when used. */
+  if (g.uses_to_h) buf_puts(&b,
+    "class TypeError < Exception\n"
+    "end\n"
+    "\n"
+    "def sp_to_h_class(e) : String\n"
+    "  case e\n"
+    "  when Int    then \"Integer\"\n"
+    "  when Float  then \"Float\"\n"
+    "  when String then \"String\"\n"
+    "  when Symbol then \"Symbol\"\n"
+    "  when Nil    then \"NilClass\"\n"
+    "  when Bool   then e ? \"TrueClass\" : \"FalseClass\"\n"
+    "  else e.class.name\n"
+    "  end\n"
+    "end\n"
+    "\n"
+    "def sp_to_h(a : Array) : Hash(SpValue, SpValue)\n"
+    "  h = Hash(SpValue, SpValue).new\n"
+    "  i = 0\n"
+    "  a.each do |e|\n"
+    "    if e.is_a?(Array)\n"
+    "      if e.size != 2\n"
+    "        raise ArgumentError.new(\"wrong array length at #{i} (expected 2, was #{e.size})\")\n"
+    "      end\n"
+    "      h[sp_box(e[0])] = sp_box(e[1])\n"
+    "    else\n"
+    "      raise TypeError.new(\"wrong element type #{sp_to_h_class(e)} at #{i} (expected array)\")\n"
+    "    end\n"
+    "    i += 1\n"
+    "  end\n"
+    "  h\n"
+    "end\n"
+    "\n"
+    "def sp_to_h(x : SpValue) : SpValue\n"
+    "  raw = x.raw\n"
+    "  if raw.is_a?(Array)\n"
+    "    sp_box(sp_to_h(raw))\n"
+    "  elsif raw.is_a?(SpBox)\n"
+    "    sp_box(raw.val.to_h)\n"
+    "  else\n"
+    "    raise TypeError.new(\"wrong element type #{sp_to_h_class(raw)} (expected array)\")\n"
+    "  end\n"
     "end\n\n");
 
   /* Ruby's Float Range#bsearch (see cr_emit_call_special). Appended only when

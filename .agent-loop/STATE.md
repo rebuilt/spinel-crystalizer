@@ -1,13 +1,11 @@
 # Loop state
 
-Last updated: 2026-10-26 (iteration 41 landed)
-Base commit: `cf3cc7704` (iteration 40: Symbol-range refusals)
-Current milestone: **M3 — zero BUILDFAIL rows** (389 after iteration 40; 393 baseline)
-Status: **iteration 41 landed, gate green.** Run `20261025-222042` is adopted:
-**879 PASS**, 74 DIFF (0 fixable / 56 structural / 18 environmental), 389
-BUILDFAIL, 2 EXITDIFF, 6,595 REFUSED. **M2 is complete** (ticked in
-`GOAL.md`). M3 is the long tail: the largest first-error cluster is 4 programs
-and 306 of the 389 are singletons.
+Last updated: 2026-10-26 (driver iteration 1 / loop iteration 42)
+Base commit: `b3f3158e1` (iteration 41: eighth re-baseline, 879 PASS)
+Current milestone: **M3 — zero BUILDFAIL rows** (385 expected after iteration 42; 389 at the 879 baseline)
+Status: **iteration 42 landed, gate green.** `Array#to_h` element validation
+closed the stdlib `element_type(self)[0]` cluster: **+5 PASS**, no regressions.
+PASS expected 884 at the next full run. **M2 is complete.**
 
 ## Before iteration 1
 
@@ -73,13 +71,13 @@ type, 36 nil receiver, 78 other, 10 arity, 9 merge/cast. The largest individual
 cluster is 4 and 306 are singletons, so the unit of work is a **rung** that
 moves a family, not a single test:
 
-1. **Block-call receiver before a postfix** (3): `p(a.map do … end[0])` must be
-   parenthesized. `test_bundle_hash`, `test_issue_3235`,
-   `test_string_range_walk_upto` (all `expecting token ')'`).
-2. **`to_h` helper type expression** (3): the emitted
-   `Hash(typeof(Enumerable.element_type(self)[0]), …)` is invalid.
-   `test_array_to_h_boxed_element_errors`, `test_array_to_h_pair_check`,
-   `test_array_to_h_user_class_slot`.
+1. ~~**Block-call receiver before a postfix** (3)~~ — **disproved at iteration
+   42**: parenthesizing parses, but `test_issue_3235` then DIFFs (`-0.0` vs
+   `0.0` for `(-0.0001).round(2)`) and `test_string_range_walk_upto` HANGs on
+   `"a".."zzz"`. Keep the deliberate BUILDFAIL; only revisit with the round-sign
+   fix and the long String-range walk together.
+2. ~~**`to_h` helper type expression** (3)~~ — **done at iteration 42**
+   (validating `sp_to_h`; +5 PASS including a REFUSED→PASS bonus).
 3. **Real masgn vs block-parameter underfill** (2): the broad underfill path
    regressed 22 PASSes on synthetic block-parameter `MultiWriteNode`s; add the
    parent/role test and re-run that 40-program subset.
@@ -130,8 +128,9 @@ reclassified `test_loop_bounded_index_read` structural (nil-extension); **iterat
 **iteration 37** closed `test_at_exit_returns_proc` (Proc identity); **iteration
 38** closed `test_send_setter_returns_method_value` (assignment-setter value);
 **iteration 39** started M3 (scalar-RHS masgn: 2 BUILDFAIL→PASS); **iteration 40**
-refused Symbol ranges / Symbol#succ by name (2 BUILDFAIL→REFUSED). Iterations 6,
-11, 16, 21, 31 and 36 were full re-baselines; iteration 8 reclassified
+refused Symbol ranges / Symbol#succ by name (2 BUILDFAIL→REFUSED); **iteration
+42** added the validating `sp_to_h` (+5 PASS). Iterations 6, 11, 16, 21, 31, 36
+and 41 were full re-baselines; iteration 8 reclassified
 `test_poly_recv_hash_dup` as structural (poly boundary boxing, measured
 regressions — see `BLOCKERS.md`). **Iteration 41** adopted run
 `20261025-222042` (**879 PASS**) and removed the last two inventory rows; M2 is
@@ -170,14 +169,13 @@ None. Run `20261025-222042` is adopted (PASS 879, 0 regressions).
 
 ## Next item
 
-Iteration 42: **M3 cheap-bug batch.** Parenthesize a block-call receiver used as
-a postfix receiver (`test_bundle_hash`, `test_issue_3235`,
-`test_string_range_walk_upto`) and fix the `to_h` helper type expression
-(`test_array_to_h_boxed_element_errors`, `test_array_to_h_pair_check`,
-`test_array_to_h_user_class_slot`); then the real-masgn vs block-parameter
-underfill distinction (`test_massign_underfill_nil`,
-`test_destructure_splat_underflow`) if the 40-program subset stays clean.
-Expect 4–6 PASSes.
+Next: `test_issue_3235` (parenthesized block-call receiver + Float#round sign of
+zero). The paren fix alone makes it build but DIFF (`-0.0001.round(2)` answers
+`-0.0` where CRuby answers `0.0`), so both must land together and the round-sign
+rule must be measured against CRuby (`(-0.04).round(1)` is `-0.0`, so the rule is
+not "always positive zero"). Also re-check `test_bundle_hash` (its next error is
+a `Hash(Int64, SpStr)#[]=` type mismatch) and the `String#+` poly cluster (a
+poly-boundary seam, documented).
 
 ## Recent iterations
 
@@ -227,3 +225,4 @@ Expect 4–6 PASSes.
 | 44 | 2026-10-25 | iteration 39: M3 start + scalar-RHS masgn | 2 PASS gained, 0 regressions; gate green | 877* | buildfail survey (393, long tail); scalar-RHS masgn emits per-target assignments; `multi_write_scalar_rhs` and `hash_to_h_block_one_param` BUILDFAIL→PASS; manifest changed for 3 programs. A broad masgn fix regressed 22 PASSes and was reverted. |
 | 45 | 2026-10-25 | iteration 40: Symbol range / `Symbol#succ` refusals | 2 BUILDFAIL→REFUSED, 0 regressions; gate green | 877 (expected) | Crystal cannot create symbols at run time; enumerating a literal Symbol range and `Symbol#succ` on a Symbol are now named refusals. A poly-`succ` refusal regressed a PASS and was reverted. |
 | 46 | 2026-10-26 | iteration 41: adopt the eighth full loop corpus run | re-baseline only; 0 regressions; gate green | **879** | Adopted `.agent-loop/corpus/20261025-222042`: PASS 879, DIFF 74 (0 fixable/56 structural/18 environmental), BUILDFAIL 389, EXITDIFF 2, REFUSED 6,595. Removed the `at_exit_returns_proc` and `send_setter_returns_method_value` rows; **M2 ticked**. |
+| 47 | 2026-10-26 | iteration 42 (driver 1): `Array#to_h` validation | 5 PASS gained, 0 regressions; gate green | 884* | sp_to_h validates elements like Ruby (TypeError/ArgumentError texts) and dispatches for poly receivers; boxed/pair/user-class/hash_to_h_block BUILDFAIL→PASS and nonarray_elements REFUSED→PASS; 12-program subset 11 PASS. *Subset count, not a re-baseline. |

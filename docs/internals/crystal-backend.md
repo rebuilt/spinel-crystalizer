@@ -3188,6 +3188,33 @@ No source changed in this iteration. M1 stands at **879 / 1,000** and M3 at
 **389 BUILDFAIL**; the buildfail survey's largest first-error cluster is 4
 programs and 306 of the 389 are singletons, so M3 proceeds rung by rung.
 
+### M3 iteration 42: `Array#to_h` element validation (2026-10-26)
+
+The stdlib `Enumerable#to_h` cluster failed with
+`undefined method '[]' for Int64` at `Enumerable.element_type(self)[0]`: Crystal
+indexes the static element type, so a heterogeneous pair array does not compile,
+while a typed array of arrays silently drops extra elements. Ruby validates each
+element instead (TypeError for a non-array with the element's class and index;
+ArgumentError for a non-pair with the expected/actual length).
+
+Array and runtime-typed receivers of `to_h` now emit `sp_to_h` (appended only
+when used): the Array arm validates and boxes into `Hash(SpValue, SpValue)` (the
+emitted Hash inspect override renders Ruby's `{a: 1}` form), and the poly arm
+dispatches explicitly — `case v = recv; when Array then sp_to_h(v); when SpValue
+then sp_to_h(v); else v.to_h` — so a user object's own `to_h` still wins. A
+runtime `class TypeError < Exception` ships with the helper (Crystal has none).
+
+Measured **+5 PASS, 0 regressions**: `test_array_to_h_boxed_element_errors`,
+`test_array_to_h_pair_check`, `test_array_to_h_user_class_slot`,
+`test_hash_to_h_block_one_param` BUILDFAIL→PASS and
+`test_array_to_h_nonarray_elements` REFUSED→PASS. The 12-program manifest subset
+holds 11 PASS; the six baselined PASSes stay PASS.
+
+Also recorded then reverted: the old note's "parenthesize a block-call receiver"
+batch. It parses, but `test_issue_3235` then DIFFs (`-0.0` vs `0.0`) and
+`test_string_range_walk_upto` HANGs on a `"a".."zzz"` walk — the existing
+`cr_node_is_blockcall` comment's caution was correct.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
