@@ -212,6 +212,12 @@ typedef struct {
                            sp_at_exit_register helper is appended only then. */
   int uses_to_h;        /* Array#to_h was emitted; the Ruby-validating
                            sp_to_h helpers are appended only then. */
+  int uses_class_render_type_error; /* a runtime helper raises Ruby's
+                           TypeError; `class TypeError < Exception` is appended
+                           once (Crystal has none). */
+  int uses_class_render_name_error; /* a struct member miss raises Ruby's
+                           NameError; `class NameError < Exception` is
+                           appended once (Crystal has none). */
   int pin_depth;        /* re-entrancy guard shared by the two pin scans that
                            follow a value (a constant's initializer, an ivar's
                            write): `A = B` / `B = A` and `@x = @y` / `@y = @x` are
@@ -6868,6 +6874,47 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     }
   }
 
+  /* Ruby's Struct#dig with one argument reads the member like `self[key]`, but
+     a MISSING member / out-of-range position answers nil instead of raising
+     (unlike []). Crystal's structs have no dig, so emit the bracketed read with
+     the miss swallowed. */
+  if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "dig")) {
+    TyKind rt = comp_ntype(g->c, recv);
+    int ci = ty_is_object(rt) ? ty_object_class(rt) : -1;
+    if (ci >= 0 && ci < g->c->nclasses && g->c->classes[ci].is_struct) {
+      buf_puts(b, "(begin\n");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, "[");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, "]\nrescue\nnil\nend)");
+      g->uses_class_render_name_error = 1;
+      return 1;
+    }
+  }
+
+  /* A Struct's `values_at` is Ruby's member read: no arguments answer [], and a
+     non-Integer argument raises TypeError ("no implicit conversion of Symbol
+     into Integer"). Crystal's structs have no values_at. Only the statically
+     decidable shapes are taken; an Integer/Range index list keeps the native
+     path (a build error) until the member-value lowering exists. */
+  if (recv >= 0 && block < 0 && sp_streq(name, "values_at")) {
+    TyKind rt = comp_ntype(g->c, recv);
+    int ci = ty_is_object(rt) ? ty_object_class(rt) : -1;
+    if (ci >= 0 && ci < g->c->nclasses && g->c->classes[ci].is_struct) {
+      if (argc == 0) { buf_puts(b, "([] of SpValue)"); return 1; }
+      int bad = 0;
+      for (int i = 0; i < argc; i++) {
+        TyKind at = comp_ntype(g->c, argv[i]);
+        if (at == TY_SYMBOL || at == TY_STRING) bad = 1;
+      }
+      if (bad) {
+        buf_puts(b, "(raise TypeError.new(\"no implicit conversion of Symbol into Integer\"))");
+        g->uses_class_render_type_error = 1;
+        return 1;
+      }
+    }
+  }
+
   /* Ruby's Kernel#at_exit answers the Proc it registered (and runs it at
      exit); Crystal's at_exit answers nil. Register the block through a helper
      that returns it as a Proc. */
@@ -10620,17 +10667,20 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module) {
         buf_printf(b, "    return false unless %s == other.%s\n", ci->ivars[i], ci->ivars[i] + 1);
       buf_puts(b, "    true\n  end\n");
 
+      /* An unknown member name raises Ruby's NameError; the class for it is
+         appended once per program (Crystal has none). */
+      g->uses_class_render_name_error = 1;
       /* [] reads a member by symbol, string name, or integer position (negative
          counts from the end). Emitted as bracket syntax at the call site, so no
          allowlist entry is needed. The result is the union of the member types. */
       buf_puts(b, "  def [](key : Symbol)\n    case key\n");
       for (int i = 0; i < ci->nivars; i++)
         buf_printf(b, "    when %s:%s then %s\n", "", ci->ivars[i] + 1, ci->ivars[i]);
-      buf_puts(b, "    else raise IndexError.new(\"no member\")\n    end\n  end\n");
+      buf_puts(b, "    else raise NameError.new(\"no member\")\n    end\n  end\n");
       buf_puts(b, "  def [](key : String)\n    case key\n");
       for (int i = 0; i < ci->nivars; i++)
         buf_printf(b, "    when \"%s\" then %s\n", ci->ivars[i] + 1, ci->ivars[i]);
-      buf_puts(b, "    else raise IndexError.new(\"no member\")\n    end\n  end\n");
+      buf_puts(b, "    else raise NameError.new(\"no member\")\n    end\n  end\n");
       buf_printf(b, "  def [](key : Int64)\n    i = key < 0 ? key + %d : key\n", ci->nivars);
       buf_printf(b, "    if i < 0 || i >= %d; raise IndexError.new(\"bad index\"); end\n", ci->nivars);
       buf_puts(b, "    case i\n");
@@ -10665,7 +10715,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module) {
             buf_printf(b, "    when :%s then %s = value\n", ci->ivars[i] + 1, ci->ivars[i]);
           free(m.p);
         }
-        buf_puts(b, "    else raise IndexError.new(\"no member\")\n    end\n  end\n");
+        buf_puts(b, "    else raise NameError.new(\"no member\")\n    end\n  end\n");
 
         buf_printf(b, "  def []=(key : String, value : %s)\n    case key\n", t.p);
         for (int i = 0; i < ci->nivars; i++) {
@@ -10675,7 +10725,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module) {
             buf_printf(b, "    when \"%s\" then %s = value\n", ci->ivars[i] + 1, ci->ivars[i]);
           free(m.p);
         }
-        buf_puts(b, "    else raise IndexError.new(\"no member\")\n    end\n  end\n");
+        buf_puts(b, "    else raise NameError.new(\"no member\")\n    end\n  end\n");
 
         buf_printf(b, "  def []=(key : Int64, value : %s)\n", t.p);
         buf_printf(b, "    i = key < 0 ? key + %d : key\n", ci->nivars);
@@ -11487,10 +11537,15 @@ char *codegen_program_crystal(const NodeTable *nt) {
 
   /* Array#to_h with Ruby's element validation (see cr_emit_call_special).
      Appended only when used. */
-  if (g.uses_to_h) buf_puts(&b,
+  /* Ruby's TypeError has no Crystal counterpart; define it once for whichever
+     helper raises it. */
+  if (g.uses_to_h || g.uses_class_render_type_error) buf_puts(&b,
     "class TypeError < Exception\n"
-    "end\n"
-    "\n"
+    "end\n\n");
+  if (g.uses_class_render_name_error) buf_puts(&b,
+    "class NameError < Exception\n"
+    "end\n\n");
+  if (g.uses_to_h) buf_puts(&b,
     "def sp_to_h_class(e) : String\n"
     "  case e\n"
     "  when Int    then \"Integer\"\n"

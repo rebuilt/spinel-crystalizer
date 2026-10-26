@@ -3259,6 +3259,25 @@ exactly that program; a 20-file ARGF/gets/readlines subset shows the target as
 the only transition (`test_file_read_to_eof` stays PASS, the 18 REFUSEDs stay
 REFUSED).
 
+### M3 iteration 45: Struct `values_at`, `dig`, NameError (2026-10-26)
+
+The per-class Struct surface was missing `values_at` and `dig`, and its `[]`
+raised IndexError for an unknown member NAME where Ruby raises NameError.
+`values_at` with no arguments now emits `([] of SpValue)`; a Symbol/String
+argument list emits `raise TypeError` (Ruby: "no implicit conversion of Symbol
+into Integer"). `dig(key)` emits the bracketed member read with a bare
+`rescue nil`, because Ruby's Struct#dig answers nil for a missing or
+out-of-range member while `[]` raises. Unknown-member arms in `[]`/`[]=` raise a
+runtime `class NameError < Exception` (appended once per program — Crystal has
+none).
+
+Measured **+2 PASS, 0 regressions**: `test_struct_member_dynamic_key` and
+`test_struct_dig_missing_key` BUILDFAIL→PASS. A 36-program struct/boxed subset
+holds 14 PASS / 2 DIFF / 20 BUILDFAIL with those two as the only transitions.
+An earlier revision set the NameError flag only in the `dig` arm and regressed
+three baselined PASSes with "undefined constant NameError"; the flag is now set
+where the struct index methods are emitted.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
