@@ -9,7 +9,6 @@ test_at_exit_returns_proc	core-semantics	fixable
 test_basicobject_dup_rescued	exception-control-flow	structural
 test_block_autosplat	core-semantics	structural
 test_boxed_container_read_at	crash:hash-key	structural
-test_builtins_integer_digits_reopen	core-semantics	fixable
 test_byref_param_name_group	string-faces	structural
 test_class_in_collection	class-display-name	structural
 test_class_named_like_builtin_module_path	class-display-name	structural

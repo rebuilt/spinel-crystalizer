@@ -1,11 +1,11 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 35 landed)
-Base commit: `13d480d2a` (iteration 34: loop_bounded reclassified)
-Current milestone: **M2 — zero `fixable` DIFF rows** (3 committed; 2 real after iteration 35)
-Status: **iteration 35 landed, gate green.** Twenty-two frontier items fixed; no
-baselined PASS regressed. The driver's post-iteration-35 corpus run is due
-(expected PASS 875).
+Last updated: 2026-10-25 (iteration 36: seventh full-corpus re-baseline)
+Base commit: `3830ac751` (iteration 35: Integer reopen)
+Current milestone: **M2 — zero `fixable` DIFF rows** (2 fixable / 56 structural / 18 environmental)
+Status: **iteration 36 landed, gate green.** Seventh full loop corpus run
+adopted: **PASS 875 / DIFF 76 / BUILDFAIL 393 / EXITDIFF 2 / REFUSED 6593**,
+zero baseline-PASS regressions, inventory clean. M1 at 875/1,000.
 
 ## Before iteration 1
 
@@ -38,16 +38,16 @@ LOOP_MAX_ITERS=40 bash scripts/agent_loop.sh
 ```
 
 
-## Baseline (committed state; re-baselined 2026-10-25, iteration 31)
+## Baseline (committed state; re-baselined 2026-10-25, iteration 36)
 
 ```
-PASS 874   DIFF 77 (6 fixable, 53 structural, 18 environmental)
+PASS 875   DIFF 76 (2 fixable, 56 structural, 18 environmental)
 BUILDFAIL 393   EXITDIFF 2   REFUSED 6593   (7,939 programs)
 ```
 
-Adopted from `.agent-loop/corpus/20261025-171140` (driver run after iteration 30;
+Adopted from `.agent-loop/corpus/20261025-194611` (driver run after iteration 35;
 `corpus-gate: PASS, 0 regressions`). Previous baselines: `PASS 857` (6), 860 (11),
-864 (16), 867 (21), 869 (26) and the checkpoint's
+864 (16), 867 (21), 869 (26), 874 (31) and the checkpoint's
 `PASS 850 / DIFF 98 / BUILDFAIL 396`.
 
 Full corpus results from the driver land in
@@ -124,9 +124,9 @@ A row that is genuinely structural is reclassified only with a written reason in
 
 ## Corpus re-baseline debt
 
-The baseline is run `20261025-171140` (PASS 874). The driver's post-iteration-35
-run is due; adopt it, delete the `test_builtins_integer_digits_reopen` row
-(iteration 35), and expect PASS 875.
+**Cleared at iteration 36.** The baseline is run `20261025-194611` (PASS 875);
+the resolved row is gone. Next re-baseline opportunity: the driver's run after
+iteration 40.
 
 ## Open questions
 
@@ -148,11 +148,12 @@ run is due; adopt it, delete the `test_builtins_integer_digits_reopen` row
 
 ## Next item
 
-Iteration 36: **re-baseline from the driver's post-iteration-35 run first**
-(adopt `results.txt`; delete the `test_builtins_integer_digits_reopen` row; expect
-PASS 875). Then triage the last two fixables: `test_at_exit_returns_proc` (Proc
-value model) and `test_send_setter_returns_method_value` (analyzer folds the two
-spellings into one node) — both measured blockers before any code.
+Iteration 37: triage the last two fixables — `test_at_exit_returns_proc` (the
+registered Proc is not a first-class value; `TY_PROC` sits outside the SpValue
+union) and `test_send_setter_returns_method_value` (the analyzer folds
+`send(:x=, v)` and `x = v` into one CallNode, so the two Ruby values cannot be
+told apart). Measure each blocker first; reclassify with a written reason if it
+is a value-model change.
 
 ## Recent iterations
 
@@ -196,3 +197,4 @@ spellings into one node) — both measured blockers before any code.
 | 38 | 2026-10-25 | iteration 33: `format_binary` triage | reclassified structural (formatter port); no source change; gate green | 874 (baseline) | Crystal has no %B/flags/precision/two's-complement %b and a single-directive arm cannot pass the mixed formats; port lib/sp_cold.c sp_fmt_binary + a walking sp_sprintf (BLOCKERS.md). |
 | 39 | 2026-10-25 | iteration 34: `loop_bounded_index_read` triage | reclassified structural (nil-extension + per-binding nil); no source change; gate green | 874 (baseline) | Append-at-size store prototype fixed the first crash; the read at length then needs per-binding nilability (same `v` reused across loops defeats the per-name tally). Reverted, BLOCKERS.md. |
 | 40 | 2026-10-25 | iteration 35: Integer reopen → `struct Int` | 1 PASS gained, 0 regressions; gate green | 875* | `builtins_integer_digits_reopen` DIFF→PASS; manifest changed for 2 programs, the other (`yield_receiver_builtin_reopened`, BUILDFAIL) unchanged. *Subset count, not a re-baseline. |
+| 41 | 2026-10-25 | iteration 36: seventh full-corpus re-baseline | adopted run `20261025-194611`; 0 PASS regressions; gate green | **875** | 1 transition (builtins_integer_digits_reopen); inventory 76 (2 fixable/56 structural/18 environmental). |

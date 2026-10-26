@@ -3069,6 +3069,24 @@ DIFF→PASS). The manifest changed for exactly two programs; the other,
 stays BUILDFAIL. Other builtin reopens (`String`, `Float`, `Symbol`, …) still
 emit a fresh Ruby-named class — a per-type follow-up.
 
+### M2 re-baseline: the seventh full loop-owned corpus run (2026-10-25)
+
+The driver's run after iteration 35 (`.agent-loop/corpus/20261025-194611`) is
+adopted. Gate: `PASS (874 PASS baselined, 0 regressions)`. Committed metrics:
+
+```
+PASS 875   DIFF 76   BUILDFAIL 393   HANG 0   EXITDIFF 2   REFUSED 6593
+emission manifest: 1,346 emitted / 6,593 refused
+DIFF inventory: 76 rows (2 fixable / 56 structural / 18 environmental)
+difference ledger: PASS (agree=103 refuse=20 diverge=4)
+```
+
+The one transition is `test_builtins_integer_digits_reopen` (iteration 35); its
+inventory row is removed. The baseline keeps its line order, so its diff is that
+key. No emission changed in this iteration. M1 stands at **875 / 1,000**; M2 at
+2 fixable rows (`test_at_exit_returns_proc`,
+`test_send_setter_returns_method_value`).
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

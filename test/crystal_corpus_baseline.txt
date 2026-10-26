@@ -922,7 +922,7 @@ REFUSED test_builtins_inject
 REFUSED test_builtins_integer_bit_length
 REFUSED test_builtins_integer_ceildiv
 REFUSED test_builtins_integer_digits
-DIFF test_builtins_integer_digits_reopen
+PASS test_builtins_integer_digits_reopen
 REFUSED test_builtins_integer_fdiv
 REFUSED test_builtins_integer_gcd_lcm
 REFUSED test_builtins_integer_remainder
