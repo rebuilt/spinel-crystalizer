@@ -143,6 +143,12 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 None. Run `20261025-222042` is adopted (PASS 879, 0 regressions).
 
+## Tree note (other writer)
+
+`docs/internals/crystal-corpus-delta.md` is an untracked spec written by another
+session (loop tooling). It is deliberately not committed by the loop; leave it
+alone and do not `git add -A` over it. Our commits stage explicit paths.
+
 ## Open questions
 
 - An **unbounded** dynamic index into a known-length constant array
