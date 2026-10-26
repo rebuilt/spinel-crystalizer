@@ -1,13 +1,13 @@
 # Loop state
 
-Last updated: 2026-10-26 (driver iteration 12 / loop iteration 53)
+Last updated: 2026-10-26 (driver iteration 13 / loop iteration 54)
 Base commit: `66c2a048a` (iteration 46: variadic Struct#dig)
 Current milestone: **M3 — zero BUILDFAIL rows** (378 expected; 382 at the 887 baseline)
-PASS expected **889** after iteration 53 (887 baseline + `class_named` + `array_gap_is_nil`), pending a clean full-corpus adoption
-Status: **iteration 53 landed, gate green.** A literal array stored past its
-length is emitted `Array(T?)` with a nil-gap store, closing the first
-nil-extension DIFF (`test_array_gap_is_nil`). M1 at 887/1,000 (889 expected);
-M2 complete; M3 at 382 → 378.
+PASS expected **890** after iteration 54 (887 baseline + `class_named` + `array_gap_is_nil` + `zip_block_nil_elem`), pending a clean full-corpus adoption
+Status: **iteration 54 landed, gate green.** Call-bound arrays are now widened
+with `sp_nilable`, and a read passed to `zip` counts as nil-tolerant, closing the
+second nil-extension DIFF (`test_zip_block_nil_elem`). M1 at 887/1,000 (890
+expected); M2 complete; M3 at 382 → 378.
 
 ## Before iteration 1
 
@@ -173,14 +173,15 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-`test_zip_block_nil_elem` is the next nil-extension rung: `a = s.bytes;
-a[3] = 1` binds from a call, not a literal, so `cr_scan_gap_arrays` does not mark
-it. Add a conversion (`sp_nilable(a : Array(T)) : Array(T?)`) at the binding for
-a marked local, run the same nil-tolerant use scan, and measure the
-`array_gap`/`zip_block_nil_elem` subset.
+The nil-extension rungs that remain need per-binding nilability (the underfill /
+masgn family: `multi_assign_array_underfill`, `massign_underfill_nil`,
+`test_loop_bounded_index_read`) and stay parked. Take the next item from the M3
+queue instead: **real masgn vs block-parameter underfill** (2 BUILDFAILs) with the
+missing parent/role test, measured against the 40-program block-parameter subset
+that caught the 22-PASS regression — do not land it if that subset moves.
 
-The pending bookkeeping waits for the next clean full-corpus run (driver
-iteration 15): re-baseline to PASS 889, add
+The pending bookkeeping waits for the driver's next clean full-corpus run
+(iteration 15): re-baseline to PASS 890, add
 `test_gc_roots_beyond_array<TAB>oracle-drift<TAB>environmental`, and remove
 `test_array_gap_is_nil<TAB>crash:oob<TAB>structural`.
 
@@ -244,3 +245,4 @@ iteration 15): re-baseline to PASS 889, add
 | 56 | 2026-10-26 | iteration 51 (driver 10): conditional return value | 1 BUILDFAIL→DIFF, 0 regressions; gate green | 887 (baseline) | `return (if … end)` parenthesized in `cr_emit_ctl_value`; `test_gc_roots_beyond_array` builds and its stdout equals the pinned `.expected`, but CRuby 4.0.6 raises SystemStackError at depth 7000 → environmental DIFF; manifest changed only that program; M3 379→378 expected; inventory row pending the next full run. |
 | 57 | 2026-10-26 | iteration 52 (driver 11): corpora timeout triage | no source change; baseline unchanged; gate green | 887 (baseline) | run `20261026-141351` lost 22 PASS + 2 DIFF to BUILDTIMEOUT under load (16 cold builds, load 28/24 cores); 24-program re-run at 4 jobs / 1200 s cap recovered 22 PASS + same 2 DIFF; true state 888/75/378/6596; `gc_roots` inventory row still pending adoption. |
 | 58 | 2026-10-26 | iteration 53 (driver 12): nil-gap array stores | 1 DIFF→PASS, 0 regressions; gate green | 889* expected | literal array + literal index past its length + nil-tolerant reads → `Array(T?)` with `sp_arr_gap_store`; `test_array_gap_is_nil` PASS; manifest changed for 3 programs (2 stay BUILDFAIL); inventory row removal pending adoption. *Expected count, not a re-baseline. |
+| 59 | 2026-10-26 | iteration 54 (driver 13): call-bound nil arrays | 1 DIFF→PASS, 0 regressions; gate green | 890* expected | `sp_nilable` at a call-bound array + `zip` accepted as a nil-tolerant argument use; `test_zip_block_nil_elem` PASS; manifest changed for 3 programs (`issue_2946` PASS stays, `nil_narrowing_flag_window` BUILDFAIL stays). *Expected count, not a re-baseline. |

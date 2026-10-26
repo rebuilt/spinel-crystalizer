@@ -191,6 +191,8 @@ typedef struct {
                            bound, as Ruby does) is appended only then. */
   int uses_arr_gap;     /* a nil-gap array store was emitted; the
                            sp_arr_gap_store helper is appended only then. */
+  int uses_nilable;     /* a call-bound array was widened to Array(T?); the
+                           sp_nilable helper is appended only then. */
   int uses_idx_check;   /* a negative-literal array store was emitted; the
                            sp_arr_idx_check helper (Ruby's IndexError text)
                            is appended only then. */
@@ -1823,7 +1825,8 @@ static int cr_gap_read_ok(CrGen *g, const int *par, int read) {
     int p2 = par[p1];
     const char *n2 = (p2 >= 0 && nt_kind(nt, p2) == NK_CallNode) ? nt_str(nt, p2, "name") : NULL;
     return n2 && (sp_streq(n2, "p") || sp_streq(n2, "puts") || sp_streq(n2, "print") ||
-                  sp_streq(n2, "pp") || sp_streq(n2, "inspect"));
+                  sp_streq(n2, "pp") || sp_streq(n2, "inspect") ||
+                  sp_streq(n2, "zip") || sp_streq(n2, "zip?"));
   }
   if (k1 != NK_CallNode) return 0;
   const char *n = nt_str(nt, p1, "name");
@@ -1873,15 +1876,27 @@ static void cr_scan_gap_arrays(CrGen *g) {
     if (nt_kind(nt, w) != NK_LocalVariableWriteNode) continue;
     const char *nm = nt_str(nt, w, "name");
     int val = nt_ref(nt, w, "value");
-    if (!nm || val < 0 || nt_kind(nt, val) != NK_ArrayNode) continue;
-    int en = 0; const int *els = nt_arr(nt, val, "elements", &en);
-    if (en <= 0 || !els) continue;
+    if (!nm || val < 0) continue;
+    int lit = nt_kind(nt, val) == NK_ArrayNode;
+    int en = 0; const int *els = NULL;
+    if (lit) {
+      els = nt_arr(nt, val, "elements", &en);
+      if (en <= 0 || !els) continue;
+    }
+    /* A literal has a known length, so a store past it proves the hole. A
+       binding from a call (`a = s.bytes`, `a = s.split`) has no length, so a
+       positive literal index may land past the end and the element type has to
+       carry nil. The emitted element type is left to Crystal in that case (it
+       may be narrower than the analyzer's Ruby kind, e.g. String#bytes is
+       Array(UInt8)); sp_nilable only adds the nil arm. */
+    TyKind vt0 = comp_ntype(g->c, val);
+    if (!lit && !ty_is_array(vt0)) continue;
     Buf el; memset(&el, 0, sizeof el);
-    int conc = cr_array_elem_type(g, comp_ntype(g->c, val), &el);
+    int conc = cr_array_elem_type(g, vt0, &el);
     free(el.p);
     if (!conc) continue;
     int spstr = 0;
-    for (int i = 0; i < en && !spstr; i++)
+    for (int i = 0; lit && i < en && !spstr; i++)
       if (nt_kind(nt, els[i]) == NK_StringNode && cr_value_is_spstr(g, els[i])) spstr = 1;
     if (spstr) continue;
     Scope *sc = comp_scope_of(g->c, w);
@@ -1904,7 +1919,8 @@ static void cr_scan_gap_arrays(CrGen *g) {
       if (!rn || !sp_streq(rn, nm) || comp_scope_of(g->c, r) != sc) continue;
       int an = 0; const int *av = call_args(nt, x, &an);
       if (an != 2 || !av || nt_kind(nt, av[0]) != NK_IntegerNode) continue;
-      if (nt_int(nt, av[0], "value", 0) > en) gap = 1;
+      long long k = nt_int(nt, av[0], "value", 0);
+      if (lit ? (k > en) : (k >= 1)) gap = 1;
     }
     if (!gap) continue;
     int ok = 1;
@@ -9925,6 +9941,16 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
             return;
           }
           free(gel.p);
+        } else if (name && cr_pin_has(g, &g->gap_arrays, id, name)) {
+          /* The binding is not a literal: Crystal owns the concrete element
+             type (`s.bytes` is Array(UInt8)), so only add the nil arm. */
+          buf_printf(b, "%s = sp_nilable(", cr_local(name));
+          cr_emit_expr(g, val, b);
+          buf_puts(b, ")");
+          g->uses_nilable = 1;
+          nameset_add(&g->locals, name);
+          buf_puts(b, "\n");
+          return;
         }
         TyKind vt = comp_ntype(g->c, val);
         Buf ann; memset(&ann, 0, sizeof ann);
@@ -11816,6 +11842,13 @@ char *codegen_program_crystal(const NodeTable *nt) {
     }
   }
   cr_pop_scope(&g, saved);
+
+  /* A call-bound array widened for nil holes (see cr_scan_gap_arrays).
+     Appended only when used. */
+  if (g.uses_nilable) buf_puts(&b,
+    "def sp_nilable(a : Array(T)) : Array(T?) forall T\n"
+    "  a.map { |x| x.as(T?) }\n"
+    "end\n\n");
 
   /* A nil-gap array store fills Ruby's holes (see cr_scan_gap_arrays).
      Appended only when used. */

@@ -3419,6 +3419,25 @@ regression). Expected corpus PASS 889 once a clean full run is adopted; the row
 adoption. `test_zip_block_nil_elem` stores into a non-literal binding
 (`s.bytes`), which the literal-length proof does not cover — next rung.
 
+### M3 iteration 54: nil holes for call-bound arrays (2026-10-26)
+
+Iteration 53 widened literal arrays. `test_zip_block_nil_elem` also stores past
+the end of arrays bound from a call (`a = s.bytes`), where the length is unknown
+and Crystal's element type may be narrower than the analyzer's Ruby kind
+(`String#bytes` is `Array(UInt8)`). `cr_scan_gap_arrays` therefore marks a
+call-bound array local for any positive literal store index, and its binding is
+emitted `name = sp_nilable(<expr>)` — a generic
+`Array(T) -> Array(T?)` conversion that keeps Crystal's concrete element type and
+adds only the nil arm (appended only when used). The nil-tolerant use scan from
+iteration 53 still gates it; it now also accepts a read handed to `zip`/`zip?`,
+which is exactly the partner-array shape (a literal `b = [1.5]` was being
+rejected on that path).
+
+Measured: `test_zip_block_nil_elem` DIFF→**PASS**. The manifest changed for
+exactly three programs: this one, `test_issue_2946` (PASS, re-run PASS) and
+`test_nil_narrowing_flag_window` (BUILDFAIL, re-run BUILDFAIL). The
+iteration-53 programs keep their statuses. Expected corpus PASS 890.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
