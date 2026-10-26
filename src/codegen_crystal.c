@@ -9195,6 +9195,33 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
         /* A refusal in the push scan means the general path below handles the
            shape (and reports it) as before. */
       }
+      /* A statically NON-ARRAY RHS: Ruby's multiple assignment treats it as a
+         one-element array (the first target takes the value, the rest are nil),
+         while a Crystal `a, b = 1` indexes the scalar and fails to build. A
+         Range is scalar too (it has no to_ary). POLY/UNKNOWN RHSs and array
+         literals are left alone (the tuple path; the former may be an array at
+         run time). Only fresh locals are taken. */
+      {
+        TyKind vt = val >= 0 ? comp_ntype(g->c, val) : TY_UNKNOWN;
+        int scalar = !(ty_is_array(vt) || vt == TY_POLY || vt == TY_UNKNOWN);
+        int fresh = 1;
+        for (int i = 0; i < tn && fresh; i++) {
+          const char *nm = nt_str(g->nt, targets[i], "name");
+          if (!nm || nameset_has(&g->locals, nm)) fresh = 0;
+        }
+        if (scalar && fresh && tn > 0) {
+          for (int i = 0; i < tn; i++) {
+            const char *nm = nt_str(g->nt, targets[i], "name");
+            cr_indent(b, indent);
+            buf_printf(b, "%s = ", cr_local(nm));
+            if (i == 0) cr_emit_expr(g, val, b);
+            else buf_puts(b, "nil");
+            buf_puts(b, "\n");
+            nameset_add(&g->locals, nm);
+          }
+          return;
+        }
+      }
       cr_indent(b, indent);
       for (int i = 0; i < tn; i++) {
         const char *nm = nt_str(g->nt, targets[i], "name");

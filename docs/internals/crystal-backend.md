@@ -3123,6 +3123,29 @@ DIFF→PASS). The manifest changed for 31 programs; all were re-run in one subse
 — the 11 baselined PASSes stay PASS, the 16 BUILDFAILs stay BUILDFAIL, and the
 target is the only transition.
 
+### M3 iteration 39: a scalar RHS to a multiple assignment (2026-10-25)
+
+The buildfail survey over the 393 BUILDFAILs shows a long tail: the largest
+first-error cluster is 5 programs and is not one cause (`undefined method '[]'
+for Int64` covers scalar-RHS masgn, poly-RHS masgn and a runtime-helper type
+expression). Ruby's `a, b = 1` treats the value as `[1]` — the first target takes
+it, the rest are nil — while the emitter always wrote a Crystal destructuring
+that indexes the scalar.
+
+A broad fix (scalar + literal-array underfill + refusals) regressed **22
+baselined PASSes**: the underfill path also fires on block-parameter
+destructuring, which the analyzer lowers to a MultiWriteNode (`|(lo, hi)|`
+emitted `lo = nil; hi = nil`). It was reverted. The landed slice is the
+**scalar path only**: a non-array/poly/unknown RHS (Range included — no
+`to_ary`) with fresh local targets emits one assignment per target.
+
+Measured **+2 PASS, 0 regressions**: `test_multi_write_scalar_rhs`
+BUILDFAIL→PASS and `test_hash_to_h_block_one_param` BUILDFAIL→PASS. The manifest
+changed for exactly those three programs (the third, `test_massign_underfill_nil`,
+keeps its own unrelated failure). Literal-array underfill and poly-RHS
+destructuring need a runtime helper and a way to tell a real masgn from a
+destructuring block parameter — documented follow-up.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
