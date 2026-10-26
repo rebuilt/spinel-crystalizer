@@ -3347,6 +3347,25 @@ changed for exactly those two programs. Stores through a poly value read or a
 parameter (`test_hash_store_boxed_returns`) are not covered by the local scan and
 stay BUILDFAIL until the P22 poly-hash rung.
 
+### M3 iteration 50: qualified class names (2026-10-26)
+
+A class that shares its Ruby name with another one is qualified by the analyzer
+as `<salt>_<path>__<Name>` (`_Foo__Mutex` for `Foo::Mutex` beside a top-level
+`Foo__Mutex`). A leading underscore is not a legal Crystal constant, so the
+declaration did not parse at all (`undefined constant Foo::_Foo__Mutex`).
+`cr_class_type_name` spells the qualified name `Sp<name>` and, for a class
+emitted at the **top level** whose Ruby name was a path, puts the path back as a
+prefix (`class Foo::Sp_Foo__Mutex`), which matches the analyzer's `Foo::...`
+reads. `cr_emit_class` now carries its emission depth (0 from the top-level
+passes, `depth + 1` for the recursive nested-class call) so a class lexically
+inside a module keeps the bare mapped name (`module Bar` / `class Sp_Bar__Mutex`)
+instead of doubling the path. Applied to the class header, the generated `==`
+signature, `sp_box`/`sp_box_send`, the constant-path leaf and bare constant reads.
+
+Measured: `test_class_named_like_native_class` BUILDFAIL→**PASS** (the builtin
+`Mutex#synchronize` tail already worked); the emission manifest changed for
+exactly that program. M3: 380 → 379 expected.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

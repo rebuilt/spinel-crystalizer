@@ -1,11 +1,12 @@
 # Loop state
 
-Last updated: 2026-10-26 (driver iteration 8 / loop iteration 49)
+Last updated: 2026-10-26 (driver iteration 9 / loop iteration 50)
 Base commit: `66c2a048a` (iteration 46: variadic Struct#dig)
-Current milestone: **M3 — zero BUILDFAIL rows** (380 expected after iteration 49; 382 at the 887 baseline)
-Status: **iteration 49 landed, gate green.** The poly-hash store refusal scan
-converted two BUILDFAILs into named refusals. M1 at 887/1,000; M2 complete; M3
-at 382 → 380 expected.
+Current milestone: **M3 — zero BUILDFAIL rows** (379 expected after iteration 50; 382 at the 887 baseline)
+Status: **iteration 50 landed, gate green.** Qualified class names are spelled as
+legal Crystal constants (path-prefixed when the class is top level), converting a
+malformed emission into a PASS. M1 at 887/1,000; M2 complete; M3 at 382 → 379
+expected.
 
 ## Before iteration 1
 
@@ -164,15 +165,19 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
   `String?` when every use is nil-tolerant; full P22 boundary boxing is the
   fallback.
 
+- The difference ledger prints `NOTE [diverge struct_member_name_error]: now
+  AGREES with CRuby -- promote to expect_agree?`. The struct unknown-member path
+  (iteration 45) answers NameError in the runtime, so promote that row to
+  `expect_agree` in the next bookkeeping pass and confirm the ledger still passes.
+
 ## Next item
 
-Next M3 rung: the `ARGF`/`File` nil-receiver siblings are done for `gets`; the
-remaining nil-receiver clusters (`sub`/`upcase`/`split` on Nil or a poly
-receiver) are the String/poly boundary. Cheaper first: `test_class_named_like_native_class`
-(`class _Foo__Mutex` — the analyzer mangles a nested class name to a
-leading-underscore constant, invalid in Crystal) — map leading-underscore
-constant names to a valid Crystal constant at every emission site (class header,
-sp_box/sp_box_send, `==`, const path leaf) and measure.
+The other malformed emission singleton: `test_gc_roots_beyond_array` (the build
+error is an unbalanced `end`). Probe its emitted file first — if one statement
+emits a construct with a missing/extra terminator, the fix is local; if the
+`raise ... unless` modifier or the deep block nesting is mis-tracked, refuse it by
+name and move to the nil-extension gradient (`test_array_gap_is_nil`, `p`/`compact`
+only).
 
 ## Recent iterations
 
@@ -230,3 +235,4 @@ sp_box/sp_box_send, `==`, const path leaf) and measure.
 | 52 | 2026-10-26 | iteration 47 (driver 6): ninth full-corpus re-baseline | adopted run `20261026-112922`; 0 PASS regressions; gate green | **887** | 8 transitions (to_h ×5 incl. REFUSED→PASS, ARGF gets, struct ×3); inventory 74 with **0 fixable** — M2 complete; M3 at 382 BUILDFAILs. |
 | 53 | 2026-10-26 | iteration 48 (driver 7): poly-hash store + filter probes | no source change; gate green | 887 (baseline) | Store arm sees TY_POLY_POLY_HASH (declaration family needed for a refusal); filter→select correct but both programs then hit poly-block/map seams. Both recorded with unblocks. |
 | 54 | 2026-10-26 | iteration 49 (driver 8): poly-hash store refusal | 2 BUILDFAIL→REFUSED, 0 regressions; gate green | 887 (baseline) | declaration literal families + pin-kind gate; `hash_mixed_key_writes` and `hash_poly_value_local` become named refusals; manifest changed only those 2. |
+| 55 | 2026-10-26 | iteration 50 (driver 9): qualified class names | 1 BUILDFAIL→PASS, 0 regressions; gate green | 887 (baseline) | `test_class_named_like_native_class` PASS; `Sp<name>` spelling + path prefix for top-level path classes, emission depth threaded through `cr_emit_class`; manifest changed only that program; M3 380→379 expected. |

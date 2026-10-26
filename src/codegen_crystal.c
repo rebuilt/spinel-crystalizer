@@ -430,7 +430,8 @@ static int cr_has_unverified_poly_call(CrGen *g);
 static void cr_emit_if(CrGen *g, int id, Buf *b, int indent);
 static void cr_emit_case(CrGen *g, int id, Buf *b, int indent);
 static int cr_subtree_calls_next(CrGen *g, int id);
-static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module);
+static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
+                          int depth);
 static void cr_emit_method(CrGen *g, Scope *s, Buf *b);
 static int cr_single_expr(const NodeTable *nt, int stmts_id);
 static int cr_tail_stmt(CrGen *g, int body);
@@ -3920,6 +3921,39 @@ static int cr_user_method_ok(CrGen *g, const char *name, TyKind rt, int bare) {
 }
 
 /* Emit a constant path (C::CONST, A::B::C) by walking the parent chain. */
+/* A Crystal constant must start with an uppercase letter. The analyzer's
+   qualified name for a class that shares its Ruby name with another one is a run
+   of salt underscores, then each Ruby path segment followed by `__`, then the
+   class's own name: `_Foo__Mutex` is `Foo::Mutex` beside a top-level
+   `Foo__Mutex`. Such a name is emitted as `Sp<name>`; when the class is written
+   at the TOP level but its Ruby name was a path (the source said
+   `class Foo::Mutex`), the path is spelled back as a prefix, so the declaration
+   (`class Foo::Sp_Foo__Mutex`) and the `Foo::Sp_Foo__Mutex` reads agree. A
+   nested class is already inside its namespace and gets the bare mapped name. */
+static void cr_class_type_name(const char *qname, int nested, char *out, size_t cap) {
+  if (!out || cap == 0) return;
+  out[0] = 0;
+  if (!qname) return;
+  if (qname[0] != '_') { snprintf(out, cap, "%s", qname); return; }
+  const char *base = qname;
+  while (*base == '_') base++;
+  const char *last = NULL;
+  for (const char *q = base; (q = strstr(q, "__")) != NULL; q += 2) last = q;
+  if (last && !nested) {
+    for (const char *q = base; q < last; q++) {
+      size_t l = strlen(out);
+      if (*q == '_' && q + 1 < last && q[1] == '_') {
+        if (l + 2 < cap) { out[l] = ':'; out[l + 1] = ':'; out[l + 2] = 0; }
+        q++;
+      } else if (l + 1 < cap) { out[l] = *q; out[l + 1] = 0; }
+    }
+    size_t l = strlen(out);
+    if (l + 2 < cap) { out[l] = ':'; out[l + 1] = ':'; out[l + 2] = 0; }
+  }
+  size_t l = strlen(out);
+  snprintf(out + l, cap - l, "Sp%s", qname);
+}
+
 static void cr_emit_const_path(CrGen *g, int id, Buf *b) {
   int parent = nt_ref(g->nt, id, "parent");
   /* Crystal resolves `::` only when the receiver is itself a constant path; a
@@ -3964,7 +3998,11 @@ static void cr_emit_const_path(CrGen *g, int id, Buf *b) {
   }
   buf_puts(b, "::");
   const char *nm = nt_str(g->nt, id, "name");
-  buf_puts(b, nm ? nm : "");
+  if (nm && nm[0] == '_') {
+    char cbuf[512];
+    cr_class_type_name(nm, 1, cbuf, sizeof cbuf);
+    buf_puts(b, cbuf);
+  } else buf_puts(b, nm ? nm : "");
 }
 
 /* Parameter shape of a def as cr_emit_method would write it: requireds,
@@ -4468,7 +4506,12 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
            compile-time "undefined constant"). A user class of the same name
            wins, so this only fires for the names Crystal actually has. */
         const char *m = cr_core_class_name(g, n);
-        buf_puts(b, m ? m : n);
+        if (m) buf_puts(b, m);
+        else if (n[0] == '_') {
+          char cbuf[512];
+          cr_class_type_name(n, 1, cbuf, sizeof cbuf);
+          buf_puts(b, cbuf);
+        } else buf_puts(b, n);
       } else buf_puts(b, "");
       return;
     }
@@ -10536,7 +10579,8 @@ static void cr_emit_spstr_string_reopen(CrGen *g, int ci, Buf *b) {
   if (any) { buf_puts(b, "end\n"); g->spstr_string_wrapped = 1; }
 }
 
-static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module) {
+static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
+                          int depth) {
   g->nclasses++;
   /* No user class inherits SpObject in P21: a widened array holds only scalars,
      which live in SpValue's Raw union directly, so nothing needs the object base.
@@ -10586,10 +10630,12 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module) {
        unrelated class, so `5.digits` kept dispatching to Int#digits. Crystal's
        Int is a struct, and redefining a stdlib method in a `struct Int` reopen
        overrides it (verified with `digits`). */
+    char cbuf[512];
+    cr_class_type_name(ci->name, depth > 0, cbuf, sizeof cbuf);
     if (!is_module && ci->name && sp_streq(ci->name, "Integer"))
       buf_puts(b, "struct Int\n");
-    else if (sup)     buf_printf(b, "%s %s < %s\n", "class", ci->name, sup);
-    else         buf_printf(b, "%s %s\n", is_module ? "module" : "class", ci->name);
+    else if (sup)     buf_printf(b, "%s %s < %s\n", "class", cbuf, sup);
+    else         buf_printf(b, "%s %s\n", is_module ? "module" : "class", cbuf);
   }
   /* typed ivar declarations (classes only; modules carry none). Crystal needs the
      annotation: a bare `@d` in a class body parses as a read, not a declaration,
@@ -10744,7 +10790,9 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module) {
       /* == is member-wise (Ruby Struct equality), not Crystal's default identity.
          Typed to the class so `a == b` dispatches here while `a == nil` / a foreign
          type still falls through to Object#== (identity) -- matching Ruby's answer. */
-      buf_printf(b, "  def ==(other : %s)\n", ci->name);
+      { char cb2[512];
+        cr_class_type_name(ci->name, 0, cb2, sizeof cb2);
+        buf_printf(b, "  def ==(other : %s)\n", cb2); }
       for (int i = 0; i < ci->nivars; i++)
         buf_printf(b, "    return false unless %s == other.%s\n", ci->ivars[i], ci->ivars[i] + 1);
       buf_puts(b, "    true\n  end\n");
@@ -10872,7 +10920,8 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module) {
         int cp = nt_ref(g->nt, arr[i], "constant_path");
         if (cp >= 0) nm = nt_str(g->nt, cp, "name");
         int ci = nm ? comp_class_index(g->c, nm) : -1;
-        if (ci >= 0) cr_emit_class(g, &g->c->classes[ci], b, kk == NK_ModuleNode);
+        if (ci >= 0) cr_emit_class(g, &g->c->classes[ci], b, kk == NK_ModuleNode,
+                                   depth + 1);
         else cr_mark_unsupported(g, arr[i], "a nested class/module");
       } else if (kk == NK_ConstantWriteNode) {
         cr_emit_stmt(g, arr[i], b, 1);   /* pure declaration; hoists safely */
@@ -11011,7 +11060,9 @@ static int cr_struct_def_ci(Compiler *c, int node) {
 static void cr_emit_sp_box_overload(ClassInfo *ci, Buf *b, int is_module) {
   if (is_module || ci->enclosing_class != -1 || ci->is_native_class ||
       is_builtin_reopen(ci->name)) return;
-  buf_printf(b, "def sp_box(v : %s) : SpValue\n  SpValue.new(SpBox.new(v))\nend\n\n", ci->name);
+  { char cb3[512];
+    cr_class_type_name(ci->name, 0, cb3, sizeof cb3);
+    buf_printf(b, "def sp_box(v : %s) : SpValue\n  SpValue.new(SpBox.new(v))\nend\n\n", cb3); }
 }
 
 /* One `sp_box_send` arm per top-level user class: the dynamic-dispatch answer for a
@@ -11078,8 +11129,10 @@ static void cr_emit_sp_box_send_overload(Compiler *c, ClassInfo *ci, Buf *b,
   for (int k = 0; k < narms; k++)
     buf_printf(&body, "    when \"%s\" then sp_box(v.val.%s())\n", arms[k], cr_def_name(arms[k]));
 
-  buf_printf(b, "def sp_box_send(v : SpBox(%s), name : String, args : Array(SpValue)) : SpValue\n",
-             ci->name);
+  { char cb4[512];
+    cr_class_type_name(ci->name, 0, cb4, sizeof cb4);
+    buf_printf(b, "def sp_box_send(v : SpBox(%s), name : String, args : Array(SpValue)) : SpValue\n",
+               cb4); }
   buf_puts(b, "  unless args.empty?\n");
   /* The `#{}` belong to the GENERATED Crystal, so they go through a format specifier:
      writing them into a printf format would interpolate the spinel-side `name` at
@@ -11567,7 +11620,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
         if (cp >= 0) nm = nt_str(nt, cp, "name");
         int ci = nm ? comp_class_index(c, nm) : -1;
         if (ci >= 0) {
-          cr_emit_class(&g, &c->classes[ci], &b, kk == NK_ModuleNode);
+          cr_emit_class(&g, &c->classes[ci], &b, kk == NK_ModuleNode, 0);
           cr_emit_sp_box_overload(&c->classes[ci], &b, kk == NK_ModuleNode);
           cr_emit_sp_box_send_overload(c, &c->classes[ci], &b, kk == NK_ModuleNode);
           if (c->classes[ci].name && sp_streq(c->classes[ci].name, "String"))
@@ -11579,7 +11632,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
       } else if (kk == NK_ConstantWriteNode) {
         int sci = cr_struct_def_ci(c, tstmts[k]);
         if (sci >= 0) {
-          cr_emit_class(&g, &c->classes[sci], &b, 0);
+          cr_emit_class(&g, &c->classes[sci], &b, 0, 0);
           cr_emit_sp_box_overload(&c->classes[sci], &b, 0);
           cr_emit_sp_box_send_overload(c, &c->classes[sci], &b, 0);
         }
