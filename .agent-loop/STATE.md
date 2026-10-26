@@ -1,12 +1,12 @@
 # Loop state
 
-Last updated: 2026-10-26 (driver iteration 4 / loop iteration 45)
+Last updated: 2026-10-26 (driver iteration 5 / loop iteration 46)
 Base commit: `b3f3158e1` (iteration 41: eighth re-baseline, 879 PASS)
 Current milestone: **M3 — zero BUILDFAIL rows** (385 expected after iteration 42; 389 at the 879 baseline)
-Status: **iteration 45 landed, gate green.** Three rungs since the driver
-restart: `Array#to_h` validation (+5 PASS), ARGF `gets`/`readlines` (+1) and the
-Struct surface (`values_at`/`dig`/NameError, +2). PASS expected 887 at the next
-full run. **M2 is complete.**
+Status: **iteration 46 landed, gate green.** Four rungs since the driver
+restart: `Array#to_h` (+5 PASS), ARGF `gets`/`readlines` (+1), the Struct
+surface (+2) and variadic `Struct#dig` (+1). PASS expected 888 at the next full
+run. **M2 is complete.**
 
 ## Before iteration 1
 
@@ -176,13 +176,12 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-The driver's post-iteration-5 corpus run is due next turn: re-baseline first
-(expect PASS 887, BUILDFAIL 382). Then continue M3 with:
-1. `Hash(…)#[]=` key/value mismatch (6 programs) — confirmed poly-hash
-   representation (mixed key types / widened values); triage as structural in
-   BLOCKERS or box the store.
-2. `test_struct_dig` (nested dig with several keys).
-3. Nil-receiver `sub`/`upcase`/`split` clusters (poly/String boundary).
+The driver's post-iteration-5 corpus run is due: re-baseline first (expect
+PASS 888, BUILDFAIL 381). Then the poly-hash `Hash(…)#[]=` cluster (6
+BUILDFAILs): the failure is inside `sp_hash_store_any`'s generic branch, so
+either widen the store through a runtime boxed hash or refuse the shape at the
+call site once the static test can see it (probe the analyzer types at the
+desugared store, not just the `[]=` arm).
 
 ## Recent iterations
 
@@ -236,3 +235,4 @@ The driver's post-iteration-5 corpus run is due next turn: re-baseline first
 | 48 | 2026-10-26 | iteration 43 (driver 2): two measured refusals | no source change; gate green | 884 (expected) | Paren batch rejected (issue_3235 then DIFFs on Float#round sign; string_range_walk_upto HANGs); rn>0 underfill gate moves neither target. Both parked with unblocks. |
 | 49 | 2026-10-26 | iteration 44 (driver 3): ARGF gets/readlines | 1 PASS gained, 0 regressions; gate green | 885* | `argf_reads_whole_lines` BUILDFAIL→PASS; gets is a maybe-missing read, nil-intolerant gets asserts, ARGF.readlines → gets_to_end.lines; manifest changed only that program. *Subset count, not a re-baseline. |
 | 50 | 2026-10-26 | iteration 45 (driver 4): Struct values_at/dig/NameError | 2 PASS gained, 0 regressions; gate green | 887* | `struct_member_dynamic_key` and `struct_dig_missing_key` BUILDFAIL→PASS; struct [] unknown names raise NameError (runtime class), dig rescues to nil, values_at no-arg → []; 36-program subset keeps all 12 baselined PASSes. *Subset count, not a re-baseline. |
+| 51 | 2026-10-26 | iteration 46 (driver 5): variadic Struct#dig | 1 PASS gained, 0 regressions; gate green | 888* | `struct_dig` BUILDFAIL→PASS (bracketed chain inside rescue nil); manifest changed only that program. *Subset count, not a re-baseline. |

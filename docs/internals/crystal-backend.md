@@ -3278,6 +3278,25 @@ An earlier revision set the NameError flag only in the `dig` arm and regressed
 three baselined PASSes with "undefined constant NameError"; the flag is now set
 where the struct index methods are emitted.
 
+### M3 iteration 46: variadic `Struct#dig` (2026-10-26)
+
+The one-key `dig` arm (iteration 45) now accepts the variadic form. Ruby's
+`Struct#dig(key, *rest)` reads the member like `self[key]` and digs further keys
+into the member's value; a missing member, an out-of-range position or a nil
+intermediate answers nil. The emitter writes the bracketed chain
+`recv[k1][k2]…` inside `(begin … rescue nil end)`, so every miss is swallowed.
+
+Measured **+1 PASS**: `test_struct_dig` BUILDFAIL→PASS (member dig by
+symbol/string/int and nested hash dig). The manifest changed for exactly that
+one program; the 3-file struct-dig subset holds 3 PASS (the two iteration-45
+gains included).
+
+Also re-probed this iteration: the `Hash(…)#[]=` key/value mismatch cluster is
+not visible at the user store arm — the error comes from
+`sp_hash_store_any`'s generic branch, and a static key-family test does not fire
+(`h2[:b] = 2` reports `Hash(String,Int64)`). It remains the poly-hash
+representation seam.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

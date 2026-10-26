@@ -6874,19 +6874,23 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     }
   }
 
-  /* Ruby's Struct#dig with one argument reads the member like `self[key]`, but
-     a MISSING member / out-of-range position answers nil instead of raising
-     (unlike []). Crystal's structs have no dig, so emit the bracketed read with
-     the miss swallowed. */
-  if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "dig")) {
+  /* Ruby's Struct#dig is variadic: the first key reads the member like
+     `self[key]`, further keys index into the member's value. A missing member /
+     out-of-range position answers nil instead of raising (unlike []), and a nil
+     intermediate ends the dig as nil. Crystal's structs have no dig, so emit the
+     bracketed chain with the miss swallowed. */
+  if (recv >= 0 && block < 0 && argc >= 1 && sp_streq(name, "dig")) {
     TyKind rt = comp_ntype(g->c, recv);
     int ci = ty_is_object(rt) ? ty_object_class(rt) : -1;
     if (ci >= 0 && ci < g->c->nclasses && g->c->classes[ci].is_struct) {
       buf_puts(b, "(begin\n");
       cr_emit_recv(g, recv, b);
-      buf_puts(b, "[");
-      cr_emit_expr(g, argv[0], b);
-      buf_puts(b, "]\nrescue\nnil\nend)");
+      for (int i = 0; i < argc; i++) {
+        buf_puts(b, "[");
+        cr_emit_expr(g, argv[i], b);
+        buf_puts(b, "]");
+      }
+      buf_puts(b, "\nrescue\nnil\nend)");
       g->uses_class_render_name_error = 1;
       return 1;
     }
