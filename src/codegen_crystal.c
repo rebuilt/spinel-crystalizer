@@ -6771,6 +6771,39 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   const char *rconst = (recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode)
                            ? nt_str(g->nt, recv, "name") : NULL;
 
+  /* Symbol#succ mints a NEW symbol (:a -> :b), which Crystal cannot do at run
+     time ("You can't dynamically create symbols"). Refuse by name. */
+  if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "succ") &&
+      comp_ntype(g->c, recv) == TY_SYMBOL) {
+    cr_mark_unsupported(g, id, "Symbol#succ (Crystal cannot create symbols at run time)");
+    buf_puts(b, "nil");
+    return 1;
+  }
+
+  /* A SYMBOL RANGE cannot be enumerated in Crystal: symbols are compile-time
+     constants there ("You can't dynamically create symbols"), while Ruby's
+     `(:a..:e).to_a` mints :b..:e from Symbol#succ. Refuse the enumerating
+     methods by name at the Ruby line instead of shipping the Crystal build
+     error (`undefined method 'succ' for Symbol`). `include?`/`cover?` compare
+     without creating a symbol and keep their native path. */
+  if (recv >= 0 && nt_kind(g->nt, recv) == NK_RangeNode) {
+    int rl = nt_ref(g->nt, recv, "left"), rr = nt_ref(g->nt, recv, "right");
+    if (rl >= 0 && rr >= 0 && nt_kind(g->nt, rl) == NK_SymbolNode &&
+        nt_kind(g->nt, rr) == NK_SymbolNode) {
+      static const char *const ENUM[] = {
+        "to_a", "each", "map", "collect", "select", "filter", "reject",
+        "sort", "sort_by", "min", "max", "minmax", "first", "last", "sum",
+        "count", "find", "detect", "each_slice", "each_cons", "step", NULL };
+      for (int i = 0; ENUM[i]; i++) {
+        if (!sp_streq(name, ENUM[i])) continue;
+        cr_mark_unsupported(g, id, "a Symbol range enumerated into new symbols "
+                                   "(Crystal cannot create symbols at run time)");
+        buf_puts(b, "nil");
+        return 1;
+      }
+    }
+  }
+
   /* Ruby's Kernel#at_exit answers the Proc it registered (and runs it at
      exit); Crystal's at_exit answers nil. Register the block through a helper
      that returns it as a Proc. */

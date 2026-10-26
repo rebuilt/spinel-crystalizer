@@ -91,7 +91,7 @@ completed by M2 work; do not force it out of order.
       (poly boundary boxing; see BLOCKERS.md). All baseline rows are removed on
       the next full-corpus re-baseline.
 
-- [ ] **M3 — zero BUILDFAIL rows (393 at M3 start; 391 after iteration 39).**
+- [ ] **M3 — zero BUILDFAIL rows (393 at M3 start; 389 after iteration 40).**
       Each one is translated correctly, or refused by name at the Ruby line.
       Use `scripts/crystal_buildfail_survey.sh <corpus-run-dir>` to work the
       clusters from largest to smallest; a cluster's size is an upper bound on

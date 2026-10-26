@@ -1,11 +1,12 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 39 landed)
-Base commit: `fea8c22cd` (iteration 38: assignment-setter value)
-Current milestone: **M3 — zero BUILDFAIL rows** (391 after iteration 39; 393 baseline)
-Status: **iteration 39 landed, gate green.** M2's last real row is closed (the
-inventory clears at the iteration-40 re-baseline). M3 started with the buildfail
-survey; the scalar-RHS masgn slice fixed 2 BUILDFAILs. PASS expected 877.
+Last updated: 2026-10-25 (iteration 40 landed)
+Base commit: `a90f98a59` (iteration 39: scalar-RHS masgn)
+Current milestone: **M3 — zero BUILDFAIL rows** (389 after iteration 40; 393 baseline)
+Status: **iteration 40 landed, gate green.** The Symbol-range/`Symbol#succ`
+cluster became two named refusals (Crystal cannot create symbols at run time).
+The driver's post-iteration-40 corpus run is due; its re-baseline clears M2's
+last inventory row. PASS expected 877.
 
 ## Before iteration 1
 
@@ -99,7 +100,8 @@ reclassified `test_loop_bounded_index_read` structural (nil-extension); **iterat
 35** closed `test_builtins_integer_digits_reopen` (Integer→Int reopen);
 **iteration 37** closed `test_at_exit_returns_proc` (Proc identity); **iteration
 38** closed `test_send_setter_returns_method_value` (assignment-setter value);
-**iteration 39** started M3 (scalar-RHS masgn: 2 BUILDFAIL→PASS). Iterations 6,
+**iteration 39** started M3 (scalar-RHS masgn: 2 BUILDFAIL→PASS); **iteration 40**
+refused Symbol ranges / Symbol#succ by name (2 BUILDFAIL→REFUSED). Iterations 6,
 11, 16, 21, 31 and 36 were full re-baselines; iteration 8 reclassified
 `test_poly_recv_hash_dup` as structural (poly boundary boxing, measured
 regressions — see `BLOCKERS.md`). Experiment notes for each are in
@@ -128,9 +130,10 @@ A row that is genuinely structural is reclassified only with a written reason in
 ## Corpus re-baseline debt
 
 The baseline is run `20261025-194611` (PASS 875). The driver's post-iteration-40
-run is the next re-baseline; it must delete the `test_at_exit_returns_proc` (37)
-and `test_send_setter_returns_method_value` (38) rows — the latter empties the
-`fixable` column — and expects PASS 877.
+run is due; adopt it, delete the `test_at_exit_returns_proc` (37) and
+`test_send_setter_returns_method_value` (38) rows — emptying `fixable` and
+ticking M2 — and expect PASS 877 and BUILDFAIL 389 (the two Symbol refusals plus
+the two iteration-39 PASSes).
 
 ## Open questions
 
@@ -152,11 +155,11 @@ and `test_send_setter_returns_method_value` (38) rows — the latter empties the
 
 ## Next item
 
-Iteration 40: continue M3 with the next survey cluster — 4 programs with
-`expected argument #1 to 'String#+' to be String, not (…)` (e.g.
-`test_concat_print_poly_unbox`: `puts(("[ " + text) + " ]")`), likely an unboxed
-poly operand at a String operator. Experiment first, measure the manifest blast
-radius. The driver's post-iteration-40 corpus run and the M2 re-baseline follow.
+Iteration 41: **re-baseline from the driver's post-iteration-40 run first** (it
+clears M2's last `fixable` row and adopts the M3 changes; expect PASS 877 and the
+`fixable` column empty, which ticks M2). Then continue M3 with the next survey
+cluster (the `String#+` poly-operand cluster is documented as a poly-boundary
+seam and was not landed).
 
 ## Recent iterations
 
@@ -204,3 +207,4 @@ radius. The driver's post-iteration-40 corpus run and the M2 re-baseline follow.
 | 42 | 2026-10-25 | iteration 37: `at_exit` returns its Proc | 1 PASS gained, 0 regressions; gate green | 876* | `at_exit_returns_proc` DIFF→PASS via sp_at_exit_register; manifest changed for 8 at_exit/warn programs, all re-run (6 PASS, 1 EXITDIFF unchanged). *Subset count, not a re-baseline. |
 | 43 | 2026-10-25 | iteration 38: assignment-setter value | 1 PASS gained, 0 regressions; gate green | 877* | `send_setter_returns_method_value` DIFF→PASS via call_is_setter_assign + a pure-RHS wrapper; manifest changed for 31 programs, all re-run (11 PASS, 16 BUILDFAIL unchanged). *Subset count, not a re-baseline. |
 | 44 | 2026-10-25 | iteration 39: M3 start + scalar-RHS masgn | 2 PASS gained, 0 regressions; gate green | 877* | buildfail survey (393, long tail); scalar-RHS masgn emits per-target assignments; `multi_write_scalar_rhs` and `hash_to_h_block_one_param` BUILDFAIL→PASS; manifest changed for 3 programs. A broad masgn fix regressed 22 PASSes and was reverted. |
+| 45 | 2026-10-25 | iteration 40: Symbol range / `Symbol#succ` refusals | 2 BUILDFAIL→REFUSED, 0 regressions; gate green | 877 (expected) | Crystal cannot create symbols at run time; enumerating a literal Symbol range and `Symbol#succ` on a Symbol are now named refusals. A poly-`succ` refusal regressed a PASS and was reverted. |

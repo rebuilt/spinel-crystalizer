@@ -3146,6 +3146,28 @@ keeps its own unrelated failure). Literal-array underfill and poly-RHS
 destructuring need a runtime helper and a way to tell a real masgn from a
 destructuring block parameter — documented follow-up.
 
+### M3 iteration 40: Symbol ranges and `Symbol#succ` refused by name (2026-10-25)
+
+The `undefined method 'succ' for Symbol` cluster (3 BUILDFAILs) is a **Crystal
+capability limit**, not a lowering gap: Crystal 1.21 cannot create symbols at run
+time ("You can't dynamically create symbols"; `String#to_sym`,
+`String#to_symbol` and `Symbol.new` are all undefined). Ruby's `(:a..:e).to_a`
+mints :b..:e and `Symbol#succ` mints :b, so neither can be represented. A
+String-range-plus-`to_sym` lowering was prototyped and cannot compile for the
+same reason.
+
+A literal Symbol range receiver of an enumerating method (`to_a`, `each`, `map`,
+`select`, `first`, `step`, …; `include?`/`cover?` keep the native path) is now
+refused by name, as is `Symbol#succ` on a statically-Symbol receiver. A `succ`
+refusal on POLY receivers was tried and **reverted**: it turned the baselined
+PASS `test_yield_receiver_builtin_succ` into a refusal.
+
+Measured: `test_symbol_range_enum` and `test_symbol_string_methods`
+BUILDFAIL→**REFUSED** (honest named refusals, M3), `test_yield_receiver_builtin_succ`
+stays PASS, `test_yield_receiver_builtin_succ_symbol` stays BUILDFAIL (it needs a
+dynamic-symbol value model). The manifest changed for exactly the two refused
+programs.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
