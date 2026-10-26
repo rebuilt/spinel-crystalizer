@@ -3036,6 +3036,23 @@ reclassified `printf-unsupported / structural`, with that port (a Crystal
 `sp_sprintf` that walks the format and delegates non-binary directives) as the
 unblock experiment in `BLOCKERS.md`. No source changed.
 
+### M2 iteration 34: `loop_bounded_index_read` reclassified structural (2026-10-25)
+
+The program's crash is not only the `g[k + 3] = v` gap store. The store writes
+at exactly `length` each turn (Ruby appends; the expected array has no nils), so
+a prototype `sp_aset_grow` (append at size, native otherwise) fixed that line and
+the run then matched up to `p lt, lnil`. The next crash is `v = late[r]` with
+`r == late.size`: Ruby answers nil, and declaring `v : Int64?` + reading `[]?`
+is defeated by the **per-name** nil-use tally — the same top-level `v` is reused
+in another loop (`v = nx[m]; ns += v`) where no nil test dominates, so the union
+type makes that read fail to build. An enhanced scan (both branches of
+`v.nil?` treated as safe) does not change the all-or-nothing per-name decision.
+
+Reverted. The row is reclassified `nil-extension / structural`: it needs
+per-binding (flow-sensitive) nilability plus nil-extension array elements — the
+same rung as `test_int_elem_operand_order` / `array_gap_is_nil`. `BLOCKERS.md`
+carries the unblock and the subset to measure. No source changed.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

@@ -45,7 +45,7 @@ test_issue_2966	core-semantics	structural
 test_issue_2983	error-class-diverge	environmental
 test_issue_3221	random	environmental
 test_ivar_hash_literal_shared_string_values	string-faces	structural
-test_loop_bounded_index_read	core-semantics	fixable
+test_loop_bounded_index_read	nil-extension	structural
 test_modifier_rescue_standard_error	exception-control-flow	structural
 test_multi_assign_array_underfill	crash:oob	structural
 test_nested_while_shared_header	analysis-hoisting	structural

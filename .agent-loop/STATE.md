@@ -1,12 +1,12 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 33: one row reclassified)
-Base commit: `057315129` (iteration 32: inject_symbol_root reclassified)
-Current milestone: **M2 — zero `fixable` DIFF rows** (4 fixable / 55 structural / 18 environmental)
-Status: **iteration 33 landed, gate green.** `test_format_binary` was measured to
-need a formatter port (the C runtime's `sp_fmt_binary` plus a walking
-`sp_sprintf`), not a directive arm; reclassified structural. No source change,
-no PASS moved.
+Last updated: 2026-10-25 (iteration 34: one row reclassified)
+Base commit: `cf6bc5686` (iteration 33: format_binary reclassified)
+Current milestone: **M2 — zero `fixable` DIFF rows** (3 fixable / 56 structural / 18 environmental)
+Status: **iteration 34 landed, gate green.** `test_loop_bounded_index_read` was
+measured to need per-binding nilability plus nil-extension stores (two working
+prototypes, still blocked by the per-name `v` union); reclassified structural.
+No source change, no PASS moved.
 
 ## Before iteration 1
 
@@ -95,8 +95,9 @@ reclassified `test_int_elem_operand_order` structural (nil-extension); **iterati
 closed `test_issue_2926` (poly round); **iteration 30** closed
 `test_issue_3067` (Float bsearch over IEEE bits); **iteration 32** reclassified
 `test_inject_symbol_root` structural (nil-boundary); **iteration 33**
-reclassified `test_format_binary` structural (formatter port). Iterations 6, 11,
-16, 21 and 31 were full re-baselines; iteration 8 reclassified
+reclassified `test_format_binary` structural (formatter port); **iteration 34**
+reclassified `test_loop_bounded_index_read` structural (nil-extension). Iterations
+6, 11, 16, 21 and 31 were full re-baselines; iteration 8 reclassified
 `test_poly_recv_hash_dup` as structural (poly boundary boxing, measured
 regressions — see `BLOCKERS.md`). Experiment notes for each are in
 `.agent-loop/experiments/`. Remaining fixables, cheapest first:
@@ -147,12 +148,12 @@ after iteration 35.
 
 ## Next item
 
-Iteration 34: `test_loop_bounded_index_read` triage. Its crash is the same
-nil-extension gap already measured for `test_int_elem_operand_order`
-(`g[k + 3] = v` on a typed array must grow with nil gaps, which
-`Array(Int64)` cannot hold). Verify the emitted failure and reclassify
-`nil-extension / structural` with the shared unblock, or find a narrower fix if
-the growth is provably in-range.
+Iteration 35: the driver's post-iteration-35 corpus run is due first
+(re-baseline). Then the three remaining fixable rows are the hard tail:
+`test_at_exit_returns_proc` (Proc value model),
+`test_builtins_integer_digits_reopen` (poly-Integer reopen dispatch) and
+`test_send_setter_returns_method_value` (analyzer folds assignment/send into one
+node). Triage each against its actual blocker before coding.
 
 ## Recent iterations
 
@@ -194,3 +195,4 @@ the growth is provably in-range.
 | 36 | 2026-10-25 | iteration 31: sixth full-corpus re-baseline | adopted run `20261025-171140`; 0 PASS regressions; gate green | **874** | 5 transitions since the fifth re-baseline (inspect, puts_nested, matchdata, round, bsearch); inventory 77 (6 fixable/53 structural/18 environmental). |
 | 37 | 2026-10-25 | iteration 32: `inject_symbol_root` triage | reclassified structural (nil-boundary); no source change; gate green | 874 (baseline) | `reduce?` fixes the empty fold but the call-site `show(_, String)` rejects `String | Nil` (CR_POLY_BOXED 0); same rung as poly_recv_hash_dup (BLOCKERS.md). |
 | 38 | 2026-10-25 | iteration 33: `format_binary` triage | reclassified structural (formatter port); no source change; gate green | 874 (baseline) | Crystal has no %B/flags/precision/two's-complement %b and a single-directive arm cannot pass the mixed formats; port lib/sp_cold.c sp_fmt_binary + a walking sp_sprintf (BLOCKERS.md). |
+| 39 | 2026-10-25 | iteration 34: `loop_bounded_index_read` triage | reclassified structural (nil-extension + per-binding nil); no source change; gate green | 874 (baseline) | Append-at-size store prototype fixed the first crash; the read at length then needs per-binding nilability (same `v` reused across loops defeats the per-name tally). Reverted, BLOCKERS.md. |
