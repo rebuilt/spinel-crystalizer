@@ -1,12 +1,13 @@
 # Loop state
 
-Last updated: 2026-10-25 (iteration 40 landed)
-Base commit: `a90f98a59` (iteration 39: scalar-RHS masgn)
+Last updated: 2026-10-26 (iteration 41 landed)
+Base commit: `cf3cc7704` (iteration 40: Symbol-range refusals)
 Current milestone: **M3 — zero BUILDFAIL rows** (389 after iteration 40; 393 baseline)
-Status: **iteration 40 landed, gate green.** The Symbol-range/`Symbol#succ`
-cluster became two named refusals (Crystal cannot create symbols at run time).
-The driver's post-iteration-40 corpus run is due; its re-baseline clears M2's
-last inventory row. PASS expected 877.
+Status: **iteration 41 landed, gate green.** Run `20261025-222042` is adopted:
+**879 PASS**, 74 DIFF (0 fixable / 56 structural / 18 environmental), 389
+BUILDFAIL, 2 EXITDIFF, 6,595 REFUSED. **M2 is complete** (ticked in
+`GOAL.md`). M3 is the long tail: the largest first-error cluster is 4 programs
+and 306 of the 389 are singletons.
 
 ## Before iteration 1
 
@@ -39,16 +40,19 @@ LOOP_MAX_ITERS=40 bash scripts/agent_loop.sh
 ```
 
 
-## Baseline (committed state; re-baselined 2026-10-25, iteration 36)
+## Baseline (committed state; re-baselined 2026-10-26, iteration 41)
 
 ```
-PASS 875   DIFF 76 (2 fixable, 56 structural, 18 environmental)
-BUILDFAIL 393   EXITDIFF 2   REFUSED 6593   (7,939 programs)
+PASS 879   DIFF 74 (0 fixable, 56 structural, 18 environmental)
+BUILDFAIL 389   EXITDIFF 2   REFUSED 6595   (7,939 programs)
 ```
 
-Adopted from `.agent-loop/corpus/20261025-194611` (driver run after iteration 35;
-`corpus-gate: PASS, 0 regressions`). Previous baselines: `PASS 857` (6), 860 (11),
-864 (16), 867 (21), 869 (26), 874 (31) and the checkpoint's
+Adopted from `.agent-loop/corpus/20261025-222042` (driver run after iteration 40;
+`corpus-gate: PASS, 0 regressions`). Six transitions: `test_at_exit_returns_proc`,
+`test_send_setter_returns_method_value`, `test_multi_write_scalar_rhs` and
+`test_hash_to_h_block_one_param` → PASS; `test_symbol_range_enum` and
+`test_symbol_string_methods` → REFUSED. Previous baselines: `PASS 875` (36),
+874 (31), 869 (26), 867 (21), 864 (16), 860 (11), 857 (6) and the checkpoint's
 `PASS 850 / DIFF 98 / BUILDFAIL 396`.
 
 Full corpus results from the driver land in
@@ -56,13 +60,38 @@ Full corpus results from the driver land in
 `corpus-gate.txt` in the same directory, and the pass/fail history is
 `corpus/history.tsv`. `crystal_buildfail_survey.sh` takes that directory.
 
-## Frontier queue (M2, in order)
+## Frontier queue (M3)
 
-Rebuild the list with:
+Rebuild the survey with:
 
 ```sh
-awk -F'\t' '$3=="fixable"' test/crystal_diff_inventory.tsv | sort -k2
+bash scripts/crystal_buildfail_survey.sh .agent-loop/corpus/20261025-222042 2
 ```
+
+The 389 BUILDFAILs' first errors: 140 `undefined method`, 116 expected-argument
+type, 36 nil receiver, 78 other, 10 arity, 9 merge/cast. The largest individual
+cluster is 4 and 306 are singletons, so the unit of work is a **rung** that
+moves a family, not a single test:
+
+1. **Block-call receiver before a postfix** (3): `p(a.map do … end[0])` must be
+   parenthesized. `test_bundle_hash`, `test_issue_3235`,
+   `test_string_range_walk_upto` (all `expecting token ')'`).
+2. **`to_h` helper type expression** (3): the emitted
+   `Hash(typeof(Enumerable.element_type(self)[0]), …)` is invalid.
+   `test_array_to_h_boxed_element_errors`, `test_array_to_h_pair_check`,
+   `test_array_to_h_user_class_slot`.
+3. **Real masgn vs block-parameter underfill** (2): the broad underfill path
+   regressed 22 PASSes on synthetic block-parameter `MultiWriteNode`s; add the
+   parent/role test and re-run that 40-program subset.
+   `test_destructure_splat_underflow`, `test_massign_underfill_nil`.
+4. **Singletons from malformed emission**: `test_class_named_like_native_class`
+   (`class _Foo__Mutex`) and `test_gc_roots_beyond_array` (unbalanced `end`).
+5. **P22 poly/nil boundary** — the umbrella for most `type:argument` and
+   `nil receiver` errors; see `BLOCKERS.md` and the open questions below.
+6. **Nil-extension gradient**: `test_array_gap_is_nil` (p/compact only) is the
+   cheapest rung, then `test_zip_block_nil_elem`; arithmetic cases stay parked.
+
+## M2 history (closed at iteration 41)
 
 **Iteration 1 result: the 13 `core-semantics` rows do NOT share causes.** Each
 was emitted/built/diffed against CRuby (`.agent-loop/experiments/2026-10-24-core-semantics-clustering.md`)
@@ -104,62 +133,51 @@ reclassified `test_loop_bounded_index_read` structural (nil-extension); **iterat
 refused Symbol ranges / Symbol#succ by name (2 BUILDFAIL→REFUSED). Iterations 6,
 11, 16, 21, 31 and 36 were full re-baselines; iteration 8 reclassified
 `test_poly_recv_hash_dup` as structural (poly boundary boxing, measured
-regressions — see `BLOCKERS.md`). Experiment notes for each are in
-`.agent-loop/experiments/`. Remaining fixables, cheapest first:
+regressions — see `BLOCKERS.md`). **Iteration 41** adopted run
+`20261025-222042` (**879 PASS**) and removed the last two inventory rows; M2 is
+closed. Experiment notes for each iteration are in `.agent-loop/experiments/`.
 
-1. `test_at_exit_returns_proc` — Proc is not a first-class `SpValue`; returning
-   the registered Proc is a value-model change.
-2. `test_builtins_integer_digits_reopen` — poly-Integer reopen dispatch.
-3. `test_issue_2926` / `test_issue_3067` — poly `.round(ndigits)` / Float
-   `Range#bsearch` protocol.
-4. `test_send_setter_returns_method_value` — analyzer folds `send(:x=, v)` and
-   `x = v` into one node, so the emitter cannot give assignment-syntax its RHS
-   value without breaking the `send` forms (documented P22u decision).
-5. `test_loop_bounded_index_read` — growing `Array(Int64)` write raises; Ruby
-   nil-fills, a representation change.
-
-The **error-message-text** family is now 2 fixable rows (`array_mul`,
-`array[]=`; `string_clamp_ranges` fixed, `string_multiply_overflow`
-environmental). Then **string-range (3)**, **string-faces (2), printf-unsupported (2)**,
-and the singletons (`exception-render`, `float-math`, `fs-engine`,
-`inspect:generic`, `operand-order`, `regexp`).
-
-A row that is genuinely structural is reclassified only with a written reason in
-`BLOCKERS.md`; it then leaves the M2 count.
+A row that is genuinely structural was reclassified only with a written reason
+in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-The baseline is run `20261025-194611` (PASS 875). The driver's post-iteration-40
-run is due; adopt it, delete the `test_at_exit_returns_proc` (37) and
-`test_send_setter_returns_method_value` (38) rows — emptying `fixable` and
-ticking M2 — and expect PASS 877 and BUILDFAIL 389 (the two Symbol refusals plus
-the two iteration-39 PASSes).
+None. Run `20261025-222042` is adopted (PASS 879, 0 regressions).
 
 ## Open questions
 
 - An **unbounded** dynamic index into a known-length constant array
   (`TABLE[i]` with i out of range) still raises instead of answering nil, since
-  making every such read nilable (`T?`) would break in-range arithmetic. A
-  typed `at`-style helper or an explicit nil bit is the value-model question;
-  iteration 7 deliberately stopped at literal / `&`-bounded indices.
+  making every such read nilable (`T?`) would break in-range arithmetic. Next
+  experiment: emit `[]?` only where the read is nil-tolerant (`g->nil_ok`,
+  extended to `p`/`puts` arguments), keeping the concrete form elsewhere; a
+  typed `at`-style helper or an explicit nil bit is the value-model question.
+  Iteration 7 deliberately stopped at literal / `&`-bounded indices.
 - A class held in a variable (`k = Dog; k < Cat`) still emits Crystal's native
-  false for unrelated classes. A nilable helper is possible now that conditions
-  accept `Bool?`, but the operand types are `TY_CLASS` and the class id may be
-  dynamic; check `class_ancestor_tests_dynamic` emission before designing.
+  false for unrelated classes. Crystal 1.21 conditions **do** accept `Bool?`
+  (probed), so a `sp_class_cmp(a, b) : Bool?` helper (strict `<`, reverse `<=`,
+  else nil) is viable. Measured caveat: the existing target
+  `test/class_value_ordering.rb` is REFUSED at line 5 (keyword/rest parameters),
+  so it is unreachable until keyword args land; test the helper on a minimal
+  probe first.
 - Does a seedless symbol fold (`arr.inject(:+)`) over a possibly-empty receiver
-  have to answer nil? Ruby does; Crystal's `reduce` raises, and `reduce?` widens
-  the result. Cheap experiment: emit `reduce?` for the seedless fold on an
-  unknown receiver and build `inject_symbol_root` + `inject_symbol_to_proc`
-  (`inter.length` must still compile). If the widening breaks the latter, the
-  fix needs a typed fold, not a one-line change.
+  have to answer nil? Ruby does; Crystal's `reduce` raises. Iteration 32
+  measured that `reduce?` fixes the empty answer but the call's `String`
+  parameter rejects `String | Nil` (`CR_POLY_BOXED` is 0). Next experiment:
+  compute the parameter type as the join of call-site argument types and emit
+  `String?` when every use is nil-tolerant; full P22 boundary boxing is the
+  fallback.
 
 ## Next item
 
-Iteration 41: **re-baseline from the driver's post-iteration-40 run first** (it
-clears M2's last `fixable` row and adopts the M3 changes; expect PASS 877 and the
-`fixable` column empty, which ticks M2). Then continue M3 with the next survey
-cluster (the `String#+` poly-operand cluster is documented as a poly-boundary
-seam and was not landed).
+Iteration 42: **M3 cheap-bug batch.** Parenthesize a block-call receiver used as
+a postfix receiver (`test_bundle_hash`, `test_issue_3235`,
+`test_string_range_walk_upto`) and fix the `to_h` helper type expression
+(`test_array_to_h_boxed_element_errors`, `test_array_to_h_pair_check`,
+`test_array_to_h_user_class_slot`); then the real-masgn vs block-parameter
+underfill distinction (`test_massign_underfill_nil`,
+`test_destructure_splat_underflow`) if the 40-program subset stays clean.
+Expect 4–6 PASSes.
 
 ## Recent iterations
 
@@ -208,3 +226,4 @@ seam and was not landed).
 | 43 | 2026-10-25 | iteration 38: assignment-setter value | 1 PASS gained, 0 regressions; gate green | 877* | `send_setter_returns_method_value` DIFF→PASS via call_is_setter_assign + a pure-RHS wrapper; manifest changed for 31 programs, all re-run (11 PASS, 16 BUILDFAIL unchanged). *Subset count, not a re-baseline. |
 | 44 | 2026-10-25 | iteration 39: M3 start + scalar-RHS masgn | 2 PASS gained, 0 regressions; gate green | 877* | buildfail survey (393, long tail); scalar-RHS masgn emits per-target assignments; `multi_write_scalar_rhs` and `hash_to_h_block_one_param` BUILDFAIL→PASS; manifest changed for 3 programs. A broad masgn fix regressed 22 PASSes and was reverted. |
 | 45 | 2026-10-25 | iteration 40: Symbol range / `Symbol#succ` refusals | 2 BUILDFAIL→REFUSED, 0 regressions; gate green | 877 (expected) | Crystal cannot create symbols at run time; enumerating a literal Symbol range and `Symbol#succ` on a Symbol are now named refusals. A poly-`succ` refusal regressed a PASS and was reverted. |
+| 46 | 2026-10-26 | iteration 41: adopt the eighth full loop corpus run | re-baseline only; 0 regressions; gate green | **879** | Adopted `.agent-loop/corpus/20261025-222042`: PASS 879, DIFF 74 (0 fixable/56 structural/18 environmental), BUILDFAIL 389, EXITDIFF 2, REFUSED 6,595. Removed the `at_exit_returns_proc` and `send_setter_returns_method_value` rows; **M2 ticked**. |

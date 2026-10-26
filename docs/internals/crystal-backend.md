@@ -3168,6 +3168,26 @@ stays PASS, `test_yield_receiver_builtin_succ_symbol` stays BUILDFAIL (it needs 
 dynamic-symbol value model). The manifest changed for exactly the two refused
 programs.
 
+### M2 completion: the eighth full loop-owned corpus run (2026-10-26)
+
+The driver's run after iteration 40 (`.agent-loop/corpus/20261025-222042`) is
+adopted. Gate: `PASS (875 PASS baselined, 0 regressions)`. Committed metrics:
+
+```
+PASS 879   DIFF 74   BUILDFAIL 389   HANG 0   EXITDIFF 2   REFUSED 6595
+emission manifest: unchanged (no emission change this iteration)
+DIFF inventory: 74 rows (0 fixable / 56 structural / 18 environmental)
+```
+
+Six transitions since the seventh re-baseline: `test_at_exit_returns_proc`,
+`test_send_setter_returns_method_value`, `test_multi_write_scalar_rhs` and
+`test_hash_to_h_block_one_param` DIFF/BUILDFAIL→PASS; `test_symbol_range_enum`
+and `test_symbol_string_methods` BUILDFAIL→REFUSED. The inventory rows for the
+two fixed DIFFs are removed, leaving zero `fixable` rows — **M2 is complete**.
+No source changed in this iteration. M1 stands at **879 / 1,000** and M3 at
+**389 BUILDFAIL**; the buildfail survey's largest first-error cluster is 4
+programs and 306 of the 389 are singletons, so M3 proceeds rung by rung.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

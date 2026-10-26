@@ -324,7 +324,7 @@ EXITDIFF test_at_exit_hook_raises_and_exits
 PASS test_at_exit_hook_survives_collection
 PASS test_at_exit_lifo
 REFUSED test_at_exit_registered_from_thread_during_drain
-DIFF test_at_exit_returns_proc
+PASS test_at_exit_returns_proc
 PASS test_at_exit_runs_on_abort
 PASS test_at_exit_runs_on_exit
 PASS test_at_exit_runs_on_uncaught
@@ -2967,7 +2967,7 @@ REFUSED test_hash_tail_inline_result_slot
 PASS test_hash_temp_gc_root
 PASS test_hash_to_a_entries
 REFUSED test_hash_to_hash_answers_receiver
-BUILDFAIL test_hash_to_h_block_one_param
+PASS test_hash_to_h_block_one_param
 REFUSED test_hash_to_h_identity
 REFUSED test_hash_to_proc_foreign_key
 REFUSED test_hash_transform_group
@@ -4538,7 +4538,7 @@ REFUSED test_multi_return_bare
 REFUSED test_multi_value_return_splat
 REFUSED test_multi_write_call_rhs_as_expr
 REFUSED test_multi_write_ivar_const_from_array_rhs
-BUILDFAIL test_multi_write_scalar_rhs
+PASS test_multi_write_scalar_rhs
 REFUSED test_multi_yield_map_param
 REFUSED test_mutable_str_alias_uaf
 REFUSED test_mutable_str_force_encoding_return
@@ -6366,7 +6366,7 @@ REFUSED test_send_reaches_toplevel_def
 REFUSED test_send_recv_class_before_toplevel
 REFUSED test_send_runtime_name_switch
 REFUSED test_send_runtime_name_toplevel
-DIFF test_send_setter_returns_method_value
+PASS test_send_setter_returns_method_value
 REFUSED test_send_shared_string_native_arg
 REFUSED test_send_shared_string_writer_value
 REFUSED test_send_splat_into_writer
@@ -7363,9 +7363,9 @@ REFUSED test_symbol_pool_grows
 REFUSED test_symbol_pool_grows_thread
 REFUSED test_symbol_proc_absent_method
 REFUSED test_symbol_proc_pair_block_locals
-BUILDFAIL test_symbol_range_enum
+REFUSED test_symbol_range_enum
 REFUSED test_symbol_reduce_user_method
-BUILDFAIL test_symbol_string_methods
+REFUSED test_symbol_string_methods
 REFUSED test_symbol_to_proc_after_positional
 PASS test_symbol_to_proc_call
 REFUSED test_symbol_to_proc_unary_op

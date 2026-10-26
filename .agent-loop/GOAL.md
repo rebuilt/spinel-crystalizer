@@ -32,70 +32,43 @@ PASS 850   DIFF 98 (30 fixable, 52 structural, 16 environmental)
 BUILDFAIL 396   EXITDIFF 2   REFUSED 6593   (7,939 programs)
 ```
 
-Working order: **M2 → M1 → M3 → M4**. M1 is a running measurement and may be
-completed by M2 work; do not force it out of order.
+Working order: **M2 → M1 → M3 → M4**. M1 is a running measurement and, with M2
+closed, M3 work is what moves it; do not hold M3 back waiting for M1.
 
 - [ ] **M1 — 1,000 PASS, zero regressions.**
       Requires a loop-owned full corpus run and a deliberate re-baseline of
       `test/crystal_corpus_baseline.txt`. Record the new count here.
-      Progress: **875 PASS** — re-baselines adopted 2026-10-25 from runs
-      `20261025-031447` (857), `20261025-062345` (860), `20261025-090550` (864),
-      `20261025-113742` (867), `20261025-142447` (869), `20261025-171140` (874)
-      and `20261025-194611` (875); all with 0 regressions.
+      Progress: **879 PASS** — re-baselines adopted from runs
+      `20261025-031447` (857), `20261025-062345` (860),
+      `20261025-090550` (864), `20261025-113742` (867),
+      `20261025-142447` (869), `20261025-171140` (874),
+      `20261025-194611` (875) and `20261025-222042` (879); all with
+      0 regressions. The 121 remaining PASSes come from the M3 frontier: the
+      remaining DIFFs are mostly structural, and the BUILDFAIL first errors
+      cluster around poly/nil boundaries.
 
-- [ ] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv` (30 today).**
-      Top families at start: core-semantics (13), error-message-text (4),
-      string-range (3), string-faces (2), printf-unsupported (2), plus six
-      singletons. A row becomes PASS, or is reclassified with a written reason
-      in `BLOCKERS.md`; reclassification is not a way to dodge a fix.
-      Progress: iteration 1 clustered the 13 core-semantics rows (13 distinct
-      causes) and closed `test_inject_symbol_op` (`inject(&:op)` fold), plus a
-      BUILDFAIL→PASS on `test_inject_symbol_to_proc`. Iteration 2 closed
-      `test_integer_times_as_expr` (value-position `times`). Iteration 3 closed
-      `test_class_ordering_unrelated_nil` (three-valued class ordering folded at
-      compile time). Iteration 4 closed `test_zip_block_unrelated_method` (zip
-      block nil padding and pair Array). Iteration 5 closed
-      `test_zip_range_stops_at_receiver` and `test_zip_range_word_ends` (lazy
-      infinite bounds + `zip?`). Iteration 7 closed
-      `test_masgn_const_array_unless_index` (out-of-range constant-array reads).
-      Iteration 9 closed `test_hash_all_pattern` (Hash quantifier pattern
-      semantics). Iteration 10 closed `test_string_clamp_ranges` and
-      reclassified `test_string_multiply_overflow` environmental (CRuby 4.0.6
-      oracle drift). Iteration 11 adopted the second full-corpus run (860).
-      Iteration 12 closed `test_array_mul_negative_raises`, iteration 13
-      `test_array_negative_index_too_small`, iteration 14
-      `test_str_clamp_range_var`, iteration 15 `test_string_range_step_block`.
-      Iteration 17 closed `test_string_upto_and_range`, iteration 18
-      `test_string_to_i_signed_minimum`; iteration 19 reclassified
-      `test_string_inspect_nonprint_unicode` structural (Unicode category
-      table); iteration 20 closed `test_format_interp_binary`. The fourth
-      re-baseline (iteration 21) left 14 fixable rows; iteration 22 closed
-      `test_float_step_to_a`, iteration 23 `test_file_reopen_closed`; iteration
-      24 reclassified `test_int_elem_operand_order` structural (nil-extension),
-      iteration 25 reclassified `test_exception_backtrace_empty` environmental.
-      The fifth re-baseline (iteration 26) left 10 fixable rows; iteration 27
-      closed `test_inspect` (and a structural puts row as a bonus), iteration
-      28 `test_matchdata_index_bounds`, iteration 29 `test_issue_2926`,
-      iteration 30 `test_issue_3067`; iteration 32 reclassified
-      `test_inject_symbol_root` structural (nil-boundary), iteration 33
-      `test_format_binary` structural (formatter port), iteration 34
-      `test_loop_bounded_index_read` structural (nil-extension), iteration 35
-      closed `test_builtins_integer_digits_reopen` (Integer→Int reopen). The
-      sixth re-baseline (iteration 31) left 6 fixable rows; the seventh
-      (iteration 36) left 2, iteration 37 closed `test_at_exit_returns_proc` and
-      iteration 38 `test_send_setter_returns_method_value`. **Zero real fixable
-      rows remain**; the last inventory row clears at the iteration-40
-      re-baseline, which will tick this box. Iteration 10 closed `test_string_clamp_ranges` and
-      reclassified `test_string_multiply_overflow` environmental (CRuby 4.0.6
-      oracle drift). `test_poly_recv_hash_dup` was reclassified structural at iteration 8
-      (poly boundary boxing; see BLOCKERS.md). All baseline rows are removed on
-      the next full-corpus re-baseline.
+- [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
+      Completed 2026-10-26 (iteration 41). Every fixable row was either made
+      PASS or reclassified with a measured reason in `BLOCKERS.md`; the last
+      two (`test_at_exit_returns_proc`, `test_send_setter_returns_method_value`)
+      became PASS at iterations 37–38 and their rows were removed when run
+      `20261025-222042` was adopted. The inventory now has 74 rows, all
+      `structural` (56) or `environmental` (18). The families that started
+      fixable — core-semantics (13), error-message-text (4), string-range (3),
+      string-faces (2), printf-unsupported (2) and the six singletons — are
+      closed or parked with a written reason. Reclassification was only used
+      when a measured prototype showed the row needs a value-model or
+      representation change.
 
-- [ ] **M3 — zero BUILDFAIL rows (393 at M3 start; 389 after iteration 40).**
+- [ ] **M3 — zero BUILDFAIL rows (393 at M3 start; 389 today, run
+      `20261025-222042`).**
       Each one is translated correctly, or refused by name at the Ruby line.
       Use `scripts/crystal_buildfail_survey.sh <corpus-run-dir>` to work the
       clusters from largest to smallest; a cluster's size is an upper bound on
-      the PASS gain.
+      the PASS gain. The survey is a long tail — the largest first-error cluster
+      is 4 programs and 306 of the 389 are singletons — so the unit of work is
+      a rung that moves a whole error family (poly/nil boundary, helper type
+      expressions, block-call receivers), not one test.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:
