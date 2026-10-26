@@ -1,12 +1,15 @@
 # Loop state
 
-Last updated: 2026-10-26 (driver iteration 10 / loop iteration 51)
+Last updated: 2026-10-26 (driver iteration 11 / loop iteration 52)
 Base commit: `66c2a048a` (iteration 46: variadic Struct#dig)
-Current milestone: **M3 — zero BUILDFAIL rows** (378 expected after iteration 51; 382 at the 887 baseline)
-Status: **iteration 51 landed, gate green.** A multi-line conditional as a
-return/next/break value is parenthesized, so it is a value expression instead of
-the modifier form; the malformed-emission BUILDFAIL becomes a correct program.
-M1 at 887/1,000; M2 complete; M3 at 382 → 378 expected.
+Current milestone: **M3 — zero BUILDFAIL rows** (378 expected; 382 at the 887 baseline)
+Status: **iteration 52 triaged the driver's regressed full run; gate green, no
+source change.** Run `20261026-141351` lost 22 baselined PASSes and 2 DIFFs to
+`BUILDTIMEOUT` under host load (16 cold-cache builds, load 28/24 cores, 300 s
+cap). A 24-program re-run with 4 jobs and a 1200 s cap recovered 22 PASS + the
+same 2 DIFF, so the baseline was correct and was not touched. True state: PASS
+888, DIFF 75, BUILDFAIL 378, REFUSED 6596. M1 at 887/1,000; M2 complete; M3 at
+382 → 378.
 
 ## Before iteration 1
 
@@ -172,14 +175,16 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-**Adopt the driver's next full-corpus run** (it runs at the end of driver
-iteration 10): re-baseline `test/crystal_corpus_baseline.txt` (expect PASS 888,
-from the qualified-class fix), and in that same commit add the pending inventory
-row `test_gc_roots_beyond_array<TAB>oracle-drift<TAB>environmental` — the row is
-reported stale until the baseline itself says DIFF for that program.
+**Adopt the next clean full-corpus run** (the driver runs one every 5 turns):
+re-baseline (expect PASS 888, DIFF 75, BUILDFAIL 378, REFUSED 6596) and add the
+pending inventory row
+`test_gc_roots_beyond_array<TAB>oracle-drift<TAB>environmental` in the same
+commit. If the run again loses PASSes to BUILDTIMEOUT, re-verify only those
+programs with `CRYSTAL_CORPUS_BUILD_TIMEOUT=1200` and a low job count before
+touching anything (see the triage note).
 
-After that, the nil-extension gradient: `test_array_gap_is_nil` (`p`/`compact`
-only), then `test_zip_block_nil_elem`.
+After the adoption, the nil-extension gradient: `test_array_gap_is_nil`
+(`p`/`compact` only), then `test_zip_block_nil_elem`.
 
 ## Recent iterations
 
@@ -239,3 +244,4 @@ only), then `test_zip_block_nil_elem`.
 | 54 | 2026-10-26 | iteration 49 (driver 8): poly-hash store refusal | 2 BUILDFAIL→REFUSED, 0 regressions; gate green | 887 (baseline) | declaration literal families + pin-kind gate; `hash_mixed_key_writes` and `hash_poly_value_local` become named refusals; manifest changed only those 2. |
 | 55 | 2026-10-26 | iteration 50 (driver 9): qualified class names | 1 BUILDFAIL→PASS, 0 regressions; gate green | 887 (baseline) | `test_class_named_like_native_class` PASS; `Sp<name>` spelling + path prefix for top-level path classes, emission depth threaded through `cr_emit_class`; manifest changed only that program; M3 380→379 expected. |
 | 56 | 2026-10-26 | iteration 51 (driver 10): conditional return value | 1 BUILDFAIL→DIFF, 0 regressions; gate green | 887 (baseline) | `return (if … end)` parenthesized in `cr_emit_ctl_value`; `test_gc_roots_beyond_array` builds and its stdout equals the pinned `.expected`, but CRuby 4.0.6 raises SystemStackError at depth 7000 → environmental DIFF; manifest changed only that program; M3 379→378 expected; inventory row pending the next full run. |
+| 57 | 2026-10-26 | iteration 52 (driver 11): corpora timeout triage | no source change; baseline unchanged; gate green | 887 (baseline) | run `20261026-141351` lost 22 PASS + 2 DIFF to BUILDTIMEOUT under load (16 cold builds, load 28/24 cores); 24-program re-run at 4 jobs / 1200 s cap recovered 22 PASS + same 2 DIFF; true state 888/75/378/6596; `gc_roots` inventory row still pending adoption. |

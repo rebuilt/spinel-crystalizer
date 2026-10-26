@@ -3383,6 +3383,21 @@ was pinned on a Ruby with a deeper main-thread stack), so the disposition is
 environmental and waits for the next full-corpus adoption to enter the inventory.
 The emission manifest changed for exactly that program. M3: 379 → 378 expected.
 
+### M3 iteration 52: triaging the build-timeout "regression" (2026-10-26)
+
+The driver's full run `20261026-141351` reported 22 baselined PASSes as
+BUILDTIMEOUT (plus the two DIFFs `test_float_to_s_fixed_1e15` and
+`test_format_binary`). None of those programs' emitted code changed in
+iterations 49–51 (the manifests moved exactly 4 programs, all intended), the
+timeout build logs are empty (killed at the corpus runner's 300 s cap), and the
+host was at load 28 on 24 cores while 16 cold-cache release builds ran.
+
+Re-running just those 24 programs with 4 jobs and a 1200 s cap recovered
+**22 PASS + the same 2 DIFF**, so the run is invalid as a baseline and
+`test/crystal_corpus_baseline.txt` was left untouched. True state after the last
+three iterations: **PASS 888, DIFF 75, BUILDFAIL 378, REFUSED 6596**, pending a
+clean full run to adopt it and to enter the `gc_roots` oracle-drift row.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
