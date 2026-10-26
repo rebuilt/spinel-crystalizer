@@ -9357,7 +9357,16 @@ static void cr_emit_ctl_value(CrGen *g, int id, Buf *b) {
     buf_puts(b, "nil");
     return;
   }
+  /* An if/unless/case used as the value is a MULTI-LINE expression. Written
+     bare after `return`, Crystal parses `return if cond` as the modifier form
+     and the branches do not belong to it (`else` is then a syntax error);
+     parentheses make it one expression again. Ruby's ternary is an if node, so
+     `return a ? b : c` takes this path too. */
+  NodeKind vk = nt_kind(g->nt, av[0]);
+  int wrap = (vk == NK_IfNode || vk == NK_UnlessNode || vk == NK_CaseNode);
+  if (wrap) buf_puts(b, "(");
   cr_emit_expr(g, av[0], b);
+  if (wrap) buf_puts(b, ")");
 }
 
 /* Emit a declaration for one local bound to a bare empty array literal.

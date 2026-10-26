@@ -1,12 +1,12 @@
 # Loop state
 
-Last updated: 2026-10-26 (driver iteration 9 / loop iteration 50)
+Last updated: 2026-10-26 (driver iteration 10 / loop iteration 51)
 Base commit: `66c2a048a` (iteration 46: variadic Struct#dig)
-Current milestone: **M3 — zero BUILDFAIL rows** (379 expected after iteration 50; 382 at the 887 baseline)
-Status: **iteration 50 landed, gate green.** Qualified class names are spelled as
-legal Crystal constants (path-prefixed when the class is top level), converting a
-malformed emission into a PASS. M1 at 887/1,000; M2 complete; M3 at 382 → 379
-expected.
+Current milestone: **M3 — zero BUILDFAIL rows** (378 expected after iteration 51; 382 at the 887 baseline)
+Status: **iteration 51 landed, gate green.** A multi-line conditional as a
+return/next/break value is parenthesized, so it is a value expression instead of
+the modifier form; the malformed-emission BUILDFAIL becomes a correct program.
+M1 at 887/1,000; M2 complete; M3 at 382 → 378 expected.
 
 ## Before iteration 1
 
@@ -172,12 +172,14 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-The other malformed emission singleton: `test_gc_roots_beyond_array` (the build
-error is an unbalanced `end`). Probe its emitted file first — if one statement
-emits a construct with a missing/extra terminator, the fix is local; if the
-`raise ... unless` modifier or the deep block nesting is mis-tracked, refuse it by
-name and move to the nil-extension gradient (`test_array_gap_is_nil`, `p`/`compact`
-only).
+**Adopt the driver's next full-corpus run** (it runs at the end of driver
+iteration 10): re-baseline `test/crystal_corpus_baseline.txt` (expect PASS 888,
+from the qualified-class fix), and in that same commit add the pending inventory
+row `test_gc_roots_beyond_array<TAB>oracle-drift<TAB>environmental` — the row is
+reported stale until the baseline itself says DIFF for that program.
+
+After that, the nil-extension gradient: `test_array_gap_is_nil` (`p`/`compact`
+only), then `test_zip_block_nil_elem`.
 
 ## Recent iterations
 
@@ -236,3 +238,4 @@ only).
 | 53 | 2026-10-26 | iteration 48 (driver 7): poly-hash store + filter probes | no source change; gate green | 887 (baseline) | Store arm sees TY_POLY_POLY_HASH (declaration family needed for a refusal); filter→select correct but both programs then hit poly-block/map seams. Both recorded with unblocks. |
 | 54 | 2026-10-26 | iteration 49 (driver 8): poly-hash store refusal | 2 BUILDFAIL→REFUSED, 0 regressions; gate green | 887 (baseline) | declaration literal families + pin-kind gate; `hash_mixed_key_writes` and `hash_poly_value_local` become named refusals; manifest changed only those 2. |
 | 55 | 2026-10-26 | iteration 50 (driver 9): qualified class names | 1 BUILDFAIL→PASS, 0 regressions; gate green | 887 (baseline) | `test_class_named_like_native_class` PASS; `Sp<name>` spelling + path prefix for top-level path classes, emission depth threaded through `cr_emit_class`; manifest changed only that program; M3 380→379 expected. |
+| 56 | 2026-10-26 | iteration 51 (driver 10): conditional return value | 1 BUILDFAIL→DIFF, 0 regressions; gate green | 887 (baseline) | `return (if … end)` parenthesized in `cr_emit_ctl_value`; `test_gc_roots_beyond_array` builds and its stdout equals the pinned `.expected`, but CRuby 4.0.6 raises SystemStackError at depth 7000 → environmental DIFF; manifest changed only that program; M3 379→378 expected; inventory row pending the next full run. |

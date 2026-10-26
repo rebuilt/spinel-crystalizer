@@ -3366,6 +3366,23 @@ Measured: `test_class_named_like_native_class` BUILDFAIL→**PASS** (the builtin
 `Mutex#synchronize` tail already worked); the emission manifest changed for
 exactly that program. M3: 380 → 379 expected.
 
+### M3 iteration 51: a multi-line conditional as a `return` value (2026-10-26)
+
+`return a ? b : c` (and `return (if … end)`) emitted the value as a bare
+multi-line `if` after `return`; Crystal parses that as the modifier form
+`return if cond`, so the branches lost their owner and the file ended one `end`
+too deep ("expecting token 'EOF', not 'end'"). `cr_emit_ctl_value` now wraps an
+if/unless/case value in parentheses, which is one expression again. `next` and
+`break` use the same emitter. The block-chain closers were counted and were
+already balanced; only the conditional was wrong.
+
+Measured: `test_gc_roots_beyond_array` BUILDFAIL→**DIFF**, and the generated
+stdout is byte-identical to the pinned `.expected`. The DIFF is the oracle:
+live CRuby 4.0.6 raises `SystemStackError` at the depth-7000 case (the `.expected`
+was pinned on a Ruby with a deeper main-thread stack), so the disposition is
+environmental and waits for the next full-corpus adoption to enter the inventory.
+The emission manifest changed for exactly that program. M3: 379 → 378 expected.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
