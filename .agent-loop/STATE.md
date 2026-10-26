@@ -1,15 +1,13 @@
 # Loop state
 
-Last updated: 2026-10-26 (driver iteration 11 / loop iteration 52)
+Last updated: 2026-10-26 (driver iteration 12 / loop iteration 53)
 Base commit: `66c2a048a` (iteration 46: variadic Struct#dig)
 Current milestone: **M3 — zero BUILDFAIL rows** (378 expected; 382 at the 887 baseline)
-Status: **iteration 52 triaged the driver's regressed full run; gate green, no
-source change.** Run `20261026-141351` lost 22 baselined PASSes and 2 DIFFs to
-`BUILDTIMEOUT` under host load (16 cold-cache builds, load 28/24 cores, 300 s
-cap). A 24-program re-run with 4 jobs and a 1200 s cap recovered 22 PASS + the
-same 2 DIFF, so the baseline was correct and was not touched. True state: PASS
-888, DIFF 75, BUILDFAIL 378, REFUSED 6596. M1 at 887/1,000; M2 complete; M3 at
-382 → 378.
+PASS expected **889** after iteration 53 (887 baseline + `class_named` + `array_gap_is_nil`), pending a clean full-corpus adoption
+Status: **iteration 53 landed, gate green.** A literal array stored past its
+length is emitted `Array(T?)` with a nil-gap store, closing the first
+nil-extension DIFF (`test_array_gap_is_nil`). M1 at 887/1,000 (889 expected);
+M2 complete; M3 at 382 → 378.
 
 ## Before iteration 1
 
@@ -175,16 +173,16 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-**Adopt the next clean full-corpus run** (the driver runs one every 5 turns):
-re-baseline (expect PASS 888, DIFF 75, BUILDFAIL 378, REFUSED 6596) and add the
-pending inventory row
-`test_gc_roots_beyond_array<TAB>oracle-drift<TAB>environmental` in the same
-commit. If the run again loses PASSes to BUILDTIMEOUT, re-verify only those
-programs with `CRYSTAL_CORPUS_BUILD_TIMEOUT=1200` and a low job count before
-touching anything (see the triage note).
+`test_zip_block_nil_elem` is the next nil-extension rung: `a = s.bytes;
+a[3] = 1` binds from a call, not a literal, so `cr_scan_gap_arrays` does not mark
+it. Add a conversion (`sp_nilable(a : Array(T)) : Array(T?)`) at the binding for
+a marked local, run the same nil-tolerant use scan, and measure the
+`array_gap`/`zip_block_nil_elem` subset.
 
-After the adoption, the nil-extension gradient: `test_array_gap_is_nil`
-(`p`/`compact` only), then `test_zip_block_nil_elem`.
+The pending bookkeeping waits for the next clean full-corpus run (driver
+iteration 15): re-baseline to PASS 889, add
+`test_gc_roots_beyond_array<TAB>oracle-drift<TAB>environmental`, and remove
+`test_array_gap_is_nil<TAB>crash:oob<TAB>structural`.
 
 ## Recent iterations
 
@@ -245,3 +243,4 @@ After the adoption, the nil-extension gradient: `test_array_gap_is_nil`
 | 55 | 2026-10-26 | iteration 50 (driver 9): qualified class names | 1 BUILDFAIL→PASS, 0 regressions; gate green | 887 (baseline) | `test_class_named_like_native_class` PASS; `Sp<name>` spelling + path prefix for top-level path classes, emission depth threaded through `cr_emit_class`; manifest changed only that program; M3 380→379 expected. |
 | 56 | 2026-10-26 | iteration 51 (driver 10): conditional return value | 1 BUILDFAIL→DIFF, 0 regressions; gate green | 887 (baseline) | `return (if … end)` parenthesized in `cr_emit_ctl_value`; `test_gc_roots_beyond_array` builds and its stdout equals the pinned `.expected`, but CRuby 4.0.6 raises SystemStackError at depth 7000 → environmental DIFF; manifest changed only that program; M3 379→378 expected; inventory row pending the next full run. |
 | 57 | 2026-10-26 | iteration 52 (driver 11): corpora timeout triage | no source change; baseline unchanged; gate green | 887 (baseline) | run `20261026-141351` lost 22 PASS + 2 DIFF to BUILDTIMEOUT under load (16 cold builds, load 28/24 cores); 24-program re-run at 4 jobs / 1200 s cap recovered 22 PASS + same 2 DIFF; true state 888/75/378/6596; `gc_roots` inventory row still pending adoption. |
+| 58 | 2026-10-26 | iteration 53 (driver 12): nil-gap array stores | 1 DIFF→PASS, 0 regressions; gate green | 889* expected | literal array + literal index past its length + nil-tolerant reads → `Array(T?)` with `sp_arr_gap_store`; `test_array_gap_is_nil` PASS; manifest changed for 3 programs (2 stay BUILDFAIL); inventory row removal pending adoption. *Expected count, not a re-baseline. |

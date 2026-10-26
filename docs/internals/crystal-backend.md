@@ -3398,6 +3398,27 @@ Re-running just those 24 programs with 4 jobs and a 1200 s cap recovered
 three iterations: **PASS 888, DIFF 75, BUILDFAIL 378, REFUSED 6596**, pending a
 clean full run to adopt it and to enter the `gc_roots` oracle-drift row.
 
+### M3 iteration 53: nil holes in array stores (2026-10-26)
+
+`a = ["x"]; a[3] = "y"` is `["x", nil, nil, "y"]` in Ruby, but Crystal's
+`Array(String)` cannot hold nil and its `[]=` raises. `cr_scan_gap_arrays` marks
+a local whose only write is a non-empty literal array with a concrete element
+type, which is stored at a literal index past the literal's length, and whose
+every read tolerates nil (print/inspect, the collection methods whose answers are
+not fed to a concrete operation, and a `[]` read only in a print or a discarded
+position). Such a local is emitted `Array(T?)` (`[ ... ] of T?`), the store goes
+through `sp_arr_gap_store` (grow with nil, negative index from the end, raise
+below `-len`), and the helper is appended only when used. Anything else keeps the
+concrete element type, so a nil can never leak into an arithmetic or typed call.
+
+Measured: `test_array_gap_is_nil` DIFF→**PASS**. The manifest changed for exactly
+three programs: this one, plus `test_array_index_gap` and
+`test_int_array_foreign_values`, which stay BUILDFAIL when re-run (no PASS
+regression). Expected corpus PASS 889 once a clean full run is adopted; the row
+`test_array_gap_is_nil / crash:oob / structural` leaves the inventory at that
+adoption. `test_zip_block_nil_elem` stores into a non-literal binding
+(`s.bytes`), which the literal-length proof does not cover — next rung.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

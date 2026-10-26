@@ -38,7 +38,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
 - [ ] **M1 — 1,000 PASS, zero regressions.**
       Requires a loop-owned full corpus run and a deliberate re-baseline of
       `test/crystal_corpus_baseline.txt`. Record the new count here.
-      Progress: **887 PASS** — re-baselines adopted from runs
+      Progress: **887 PASS** baseline; **889 expected** after iterations 50 and
+      53 (`class_named_like_native_class`, `array_gap_is_nil`), pending adoption.
+      Re-baselines adopted from runs
       `20261025-031447` (857), `20261025-062345` (860),
       `20261025-090550` (864), `20261025-113742` (867),
       `20261025-142447` (869), `20261025-171140` (874),

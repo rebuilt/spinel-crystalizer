@@ -68,6 +68,10 @@ typedef struct {
                          `{}` or `Hash.new`): a store to one boxes the key AND
                          the value, and an index read boxes the key. Keyed by
                          name for the same reason as poly_arrays. */
+  NameSet gap_arrays; /* locals bound to a literal array that is stored past its
+                         length: Ruby fills the holes with nil, so the local is
+                         emitted Array(T?) and the store uses sp_arr_gap_store.
+                         Keyed scope@name by cr_scan_gap_arrays. */
   NameSet poly_elems; /* block parameters bound to an ELEMENT of a pinned wide
                          container: the yielded value is the SpValue itself (a
                          `map` over `banks` yields `b : SpValue`), so reads of
@@ -185,6 +189,8 @@ typedef struct {
   int uses_clamp_str;   /* a two-bound String#clamp was emitted; the
                            sp_clamp_str helper (which raises on an inverted
                            bound, as Ruby does) is appended only then. */
+  int uses_arr_gap;     /* a nil-gap array store was emitted; the
+                           sp_arr_gap_store helper is appended only then. */
   int uses_idx_check;   /* a negative-literal array store was emitted; the
                            sp_arr_idx_check helper (Ruby's IndexError text)
                            is appended only then. */
@@ -1803,6 +1809,116 @@ static int cr_pin_has(CrGen *g, NameSet *s, int node, const char *name) {
   return nameset_has(s, k);
 }
 
+/* True when every use of a local bound to a literal array tolerates a nil
+   element: the value goes to p/puts/print/inspect, or it is the receiver of a
+   collection method whose answer is not fed to a concrete operation. Used by
+   cr_scan_gap_arrays before widening the element type. */
+static int cr_gap_read_ok(CrGen *g, const int *par, int read) {
+  const NodeTable *nt = g->nt;
+  int p1 = par ? par[read] : -1;
+  if (p1 < 0) return 0;
+  NodeKind k1 = nt_kind(nt, p1);
+  const char *t1 = nt_type(nt, p1);
+  if (t1 && sp_streq(t1, "ArgumentsNode")) {
+    int p2 = par[p1];
+    const char *n2 = (p2 >= 0 && nt_kind(nt, p2) == NK_CallNode) ? nt_str(nt, p2, "name") : NULL;
+    return n2 && (sp_streq(n2, "p") || sp_streq(n2, "puts") || sp_streq(n2, "print") ||
+                  sp_streq(n2, "pp") || sp_streq(n2, "inspect"));
+  }
+  if (k1 != NK_CallNode) return 0;
+  const char *n = nt_str(nt, p1, "name");
+  if (!n) return 0;
+  int recv = nt_ref(nt, p1, "receiver");
+  if (recv == read) {
+    static const char *const OK[] = {
+      "[]", "at", "first", "last", "fetch", "compact", "size", "length",
+      "empty?", "inspect", "to_s", "zip", "zip?", "each", "each_with_index",
+      "map", "select", "reject", "sort", "min", "max", "join", "include?",
+      "nil?", "dup", "[]=", "<<", "push", "concat", NULL };
+    int known = 0;
+    for (int i = 0; OK[i]; i++) if (sp_streq(n, OK[i])) { known = 1; break; }
+    if (!known) return 0;
+    int value_read = sp_streq(n, "[]") || sp_streq(n, "at") || sp_streq(n, "first") ||
+                     sp_streq(n, "last") || sp_streq(n, "fetch") || sp_streq(n, "min") ||
+                     sp_streq(n, "max");
+    if (!value_read) return 1;
+    int p2 = par[p1];
+    if (p2 < 0) return 0;
+    NodeKind k2 = nt_kind(nt, p2);
+    if (k2 == NK_StatementsNode) return 1;        /* value discarded */
+    const char *t2 = nt_type(nt, p2);
+    if (t2 && sp_streq(t2, "ArgumentsNode")) {
+      int p3 = par[p2];
+      const char *n3 = (p3 >= 0 && nt_kind(nt, p3) == NK_CallNode) ? nt_str(nt, p3, "name") : NULL;
+      return n3 && (sp_streq(n3, "p") || sp_streq(n3, "puts") || sp_streq(n3, "print") ||
+                    sp_streq(n3, "pp") || sp_streq(n3, "inspect"));
+    }
+    return 0;
+  }
+  /* handed to zip as its partner array: nilable elements are exactly what the
+     zip padding expects. */
+  return sp_streq(n, "zip") || sp_streq(n, "zip?");
+}
+
+/* A local bound to a literal array and stored at a literal index past the
+   literal's length: Ruby pads the holes with nil, while Crystal's Array(T)
+   cannot hold one. Mark the local (scope@name) when it is the only binding and
+   every read tolerates nil, so the declaration can widen to Array(T?) and the
+   store can use sp_arr_gap_store. Anything else keeps today's spelling rather
+   than risk a nil leaking into a concrete operation. */
+static void cr_scan_gap_arrays(CrGen *g) {
+  const NodeTable *nt = g->nt;
+  int *par = an_parent_map(g->nt);
+  for (int w = 0; w < nt->count; w++) {
+    if (nt_kind(nt, w) != NK_LocalVariableWriteNode) continue;
+    const char *nm = nt_str(nt, w, "name");
+    int val = nt_ref(nt, w, "value");
+    if (!nm || val < 0 || nt_kind(nt, val) != NK_ArrayNode) continue;
+    int en = 0; const int *els = nt_arr(nt, val, "elements", &en);
+    if (en <= 0 || !els) continue;
+    Buf el; memset(&el, 0, sizeof el);
+    int conc = cr_array_elem_type(g, comp_ntype(g->c, val), &el);
+    free(el.p);
+    if (!conc) continue;
+    int spstr = 0;
+    for (int i = 0; i < en && !spstr; i++)
+      if (nt_kind(nt, els[i]) == NK_StringNode && cr_value_is_spstr(g, els[i])) spstr = 1;
+    if (spstr) continue;
+    Scope *sc = comp_scope_of(g->c, w);
+    int writes = 0;
+    for (int x = 0; x < nt->count; x++) {
+      if (nt_kind(nt, x) != NK_LocalVariableWriteNode) continue;
+      const char *xn = nt_str(nt, x, "name");
+      if (!xn || !sp_streq(xn, nm) || comp_scope_of(g->c, x) != sc) continue;
+      writes++;
+    }
+    if (writes != 1) continue;
+    int gap = 0;
+    for (int x = 0; x < nt->count && !gap; x++) {
+      if (nt_kind(nt, x) != NK_CallNode) continue;
+      const char *cn = nt_str(nt, x, "name");
+      if (!cn || !sp_streq(cn, "[]=")) continue;
+      int r = nt_ref(nt, x, "receiver");
+      if (r < 0 || nt_kind(nt, r) != NK_LocalVariableReadNode) continue;
+      const char *rn = nt_str(nt, r, "name");
+      if (!rn || !sp_streq(rn, nm) || comp_scope_of(g->c, r) != sc) continue;
+      int an = 0; const int *av = call_args(nt, x, &an);
+      if (an != 2 || !av || nt_kind(nt, av[0]) != NK_IntegerNode) continue;
+      if (nt_int(nt, av[0], "value", 0) > en) gap = 1;
+    }
+    if (!gap) continue;
+    int ok = 1;
+    for (int x = 0; x < nt->count && ok; x++) {
+      if (nt_kind(nt, x) != NK_LocalVariableReadNode) continue;
+      const char *rn = nt_str(nt, x, "name");
+      if (!rn || !sp_streq(rn, nm) || comp_scope_of(g->c, x) != sc) continue;
+      if (!cr_gap_read_ok(g, par, x)) ok = 0;
+    }
+    if (ok) cr_pin_add_local(g, &g->gap_arrays, w, nm);
+  }
+  free(par);
+}
+
 /* True when the receiver node is pinned to the boxed container spelling: the one
    question, in the one place that asks it (cr_recv_pin_kind). */
 static int cr_receiver_is_pinned(CrGen *g, int recv) {
@@ -1931,6 +2047,14 @@ static int cr_cond_empty_literal_kind(CrGen *g, int id) {
    SpValue. A pinned container is the opposite -- a NAKED Array(SpValue) whose
    own methods are Crystal's real ones -- which is exactly why the dispatch seam
    has to subtract it back out (cr_emit_poly_call's container_holder). */
+/* True when the receiver is a local cr_scan_gap_arrays widened to Array(T?):
+   its store goes through the nil-gap helper. */
+static int cr_recv_gap_array(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, recv, "name");
+  return n && cr_pin_has(g, &g->gap_arrays, recv, n);
+}
+
 static int cr_recv_pin_kind(CrGen *g, int recv) {
   if (recv < 0) return 0;
   NodeKind k = nt_kind(g->nt, recv);
@@ -6734,6 +6858,17 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
      bracket assignment is an expression that evaluates to the stored value,
      the same as Ruby's, so this holds in statement and value position alike. */
   if (recv >= 0 && sp_streq(name, "[]=") && argc == 2) {
+    if (cr_recv_gap_array(g, recv)) {
+      g->uses_arr_gap = 1;
+      buf_puts(b, "sp_arr_gap_store(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[1], b);
+      buf_puts(b, ")");
+      return 1;
+    }
     /* Crystal's String is immutable; Ruby's String#[]= mutates in place. (`[]=`
        is special-cased before the missing-method table, so guard it here.) */
     if (comp_ntype(g->c, recv) == TY_STRING) {
@@ -9772,6 +9907,25 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
            declared type the local is pinned to non-nil and every later `v.nil?`
            becomes a build error. Declaring `T?` states what the read actually
            produces, so nilability reaches the uses that ask about it. */
+        if (name && cr_pin_has(g, &g->gap_arrays, id, name) &&
+            nt_kind(g->nt, val) == NK_ArrayNode) {
+          Buf gel; memset(&gel, 0, sizeof gel);
+          if (cr_array_elem_type(g, comp_ntype(g->c, val), &gel)) {
+            int gen = 0; const int *gels = nt_arr(g->nt, val, "elements", &gen);
+            buf_printf(b, "%s = ", cr_local(name));
+            buf_puts(b, "[");
+            for (int gi = 0; gi < gen; gi++) {
+              if (gi) buf_puts(b, ", ");
+              cr_emit_operand(g, gels[gi], b);
+            }
+            buf_printf(b, "] of %s?", gel.p);
+            free(gel.p);
+            nameset_add(&g->locals, name);
+            buf_puts(b, "\n");
+            return;
+          }
+          free(gel.p);
+        }
         TyKind vt = comp_ntype(g->c, val);
         Buf ann; memset(&ann, 0, sizeof ann);
         /* Declare `T?` only when a later expression asks whether this local is
@@ -11615,6 +11769,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
      call site whose argument is a bare empty literal pins that callee's
      parameter, and the def's pushes onto the parameter box in response. */
   cr_scan_pin_flow(&g);
+  cr_scan_gap_arrays(&g);
   cr_scan_spstr_params(&g);
 
   /* Pass 1: declarations (classes, modules and top-level defs), so they are
@@ -11661,6 +11816,28 @@ char *codegen_program_crystal(const NodeTable *nt) {
     }
   }
   cr_pop_scope(&g, saved);
+
+  /* A nil-gap array store fills Ruby's holes (see cr_scan_gap_arrays).
+     Appended only when used. */
+  if (g.uses_arr_gap) buf_puts(&b,
+    "def sp_arr_gap_store(a : Array(T?), i : Int64, v : T?) : T? forall T\n"
+    "  len = a.size\n"
+    "  j = i < 0 ? len + i : i\n"
+    "  if j < 0\n"
+    "    raise IndexError.new(\"index #{i} too small for array; minimum: #{len > 0 ? -len : 0}\")\n"
+    "  end\n"
+    "  if j >= len\n"
+    "    k = len\n"
+    "    while k < j\n"
+    "      a << nil\n"
+    "      k += 1\n"
+    "    end\n"
+    "    a << v\n"
+    "  else\n"
+    "    a[j] = v\n"
+    "  end\n"
+    "  v\n"
+    "end\n\n");
 
   /* A negative-literal concrete-array store checks Ruby's lower bound first
      (see the [] = arm). Appended only when used. */
