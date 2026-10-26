@@ -1,13 +1,14 @@
 # Loop state
 
-Last updated: 2026-10-26 (driver iteration 13 / loop iteration 54)
+Last updated: 2026-10-26 (driver iteration 14 / loop iteration 55)
 Base commit: `66c2a048a` (iteration 46: variadic Struct#dig)
-Current milestone: **M3 — zero BUILDFAIL rows** (378 expected; 382 at the 887 baseline)
-PASS expected **890** after iteration 54 (887 baseline + `class_named` + `array_gap_is_nil` + `zip_block_nil_elem`), pending a clean full-corpus adoption
-Status: **iteration 54 landed, gate green.** Call-bound arrays are now widened
-with `sp_nilable`, and a read passed to `zip` counts as nil-tolerant, closing the
-second nil-extension DIFF (`test_zip_block_nil_elem`). M1 at 887/1,000 (890
-expected); M2 complete; M3 at 382 → 378.
+Current milestone: **M3 — zero BUILDFAIL rows** (374 expected; 382 at the 887 baseline)
+PASS expected **892** after iteration 55 (887 baseline + `class_named` + `array_gap_is_nil` + `zip_block_nil_elem` + 2 masgn), pending a clean full-corpus adoption; BUILDFAIL 374, REFUSED 6,598
+Status: **iteration 55 landed, gate green.** Real multiple assignments are told
+apart from the synthetic parameter destructuring, literal-RHS underfill/splat is
+emitted exactly (CRuby's split), and a non-literal splat is refused instead of
+silently dropping targets. Two BUILDFAILs became PASS and two became named
+refusals. M1 at 887/1,000 (892 expected); M2 complete; M3 at 382 → 374.
 
 ## Before iteration 1
 
@@ -173,17 +174,21 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-The nil-extension rungs that remain need per-binding nilability (the underfill /
-masgn family: `multi_assign_array_underfill`, `massign_underfill_nil`,
-`test_loop_bounded_index_read`) and stay parked. Take the next item from the M3
-queue instead: **real masgn vs block-parameter underfill** (2 BUILDFAILs) with the
-missing parent/role test, measured against the 40-program block-parameter subset
-that caught the 22-PASS regression — do not land it if that subset moves.
+The M3 survey cluster **"recursive block expansion"** (3 programs,
+`test_lowered_block_given` etc.): a self-recursive call that passes a block into a
+method whose block is inlined makes Crystal's compiler recurse forever. Detect a
+call to the enclosing method that carries a block (the emitter knows the current
+scope and the callee) and refuse it by name; measure against the `lowered_*` and
+`yield_*` subsets before landing.
 
-The pending bookkeeping waits for the driver's next clean full-corpus run
-(iteration 15): re-baseline to PASS 890, add
-`test_gc_roots_beyond_array<TAB>oracle-drift<TAB>environmental`, and remove
-`test_array_gap_is_nil<TAB>crash:oob<TAB>structural`.
+After that, `test_multi_assign_array_underfill` (DIFF) is the non-literal
+array-RHS rung: a runtime splitter with nilable targets, gated by the
+nil-tolerant use scan.
+
+The bookkeeping at the next clean full-corpus run (driver iteration 15):
+re-baseline to PASS 892 / DIFF 73 / BUILDFAIL 374 / REFUSED 6,598, add
+`test_gc_roots_beyond_array<TAB>oracle-drift<TAB>environmental`, and remove the
+`test_array_gap_is_nil` and `test_zip_block_nil_elem` structural rows.
 
 ## Recent iterations
 
@@ -246,3 +251,4 @@ The pending bookkeeping waits for the driver's next clean full-corpus run
 | 57 | 2026-10-26 | iteration 52 (driver 11): corpora timeout triage | no source change; baseline unchanged; gate green | 887 (baseline) | run `20261026-141351` lost 22 PASS + 2 DIFF to BUILDTIMEOUT under load (16 cold builds, load 28/24 cores); 24-program re-run at 4 jobs / 1200 s cap recovered 22 PASS + same 2 DIFF; true state 888/75/378/6596; `gc_roots` inventory row still pending adoption. |
 | 58 | 2026-10-26 | iteration 53 (driver 12): nil-gap array stores | 1 DIFF→PASS, 0 regressions; gate green | 889* expected | literal array + literal index past its length + nil-tolerant reads → `Array(T?)` with `sp_arr_gap_store`; `test_array_gap_is_nil` PASS; manifest changed for 3 programs (2 stay BUILDFAIL); inventory row removal pending adoption. *Expected count, not a re-baseline. |
 | 59 | 2026-10-26 | iteration 54 (driver 13): call-bound nil arrays | 1 DIFF→PASS, 0 regressions; gate green | 890* expected | `sp_nilable` at a call-bound array + `zip` accepted as a nil-tolerant argument use; `test_zip_block_nil_elem` PASS; manifest changed for 3 programs (`issue_2946` PASS stays, `nil_narrowing_flag_window` BUILDFAIL stays). *Expected count, not a re-baseline. |
+| 60 | 2026-10-26 | iteration 55 (driver 14): masgn real/parameter + literal splat | 2 BUILDFAIL→PASS, 2 BUILDFAIL→REFUSED, 0 regressions; gate green | 892* expected | `cr_masgn_real` via `__destr_*`/line 0; literal-RHS exact underfill and CRuby splat split; non-literal splat refused (was silently dropping rest/post targets); manifest 7 programs; block-param 23-file subset 5/5 PASS. *Expected count, not a re-baseline. |

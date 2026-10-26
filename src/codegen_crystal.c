@@ -58,6 +58,10 @@ typedef struct { char **names; int *reads; int *safe; int n, cap; } NilUseTally;
 typedef struct {
   Compiler *c;
   const NodeTable *nt;
+  const int *parent;  /* an_parent_map over nt: who owns each node, so a
+                         multiple assignment can tell a real one from the
+                         synthetic MultiWriteNode a destructuring block
+                         parameter lowers to. */
   NameSet locals;     /* declared local names in the current scope (stacked) */
   NameSet poly_arrays;/* locals declared Array(SpValue) (a widened empty `[]`):
                          a push to one boxes, but a push to a concrete array --
@@ -1871,7 +1875,7 @@ static int cr_gap_read_ok(CrGen *g, const int *par, int read) {
    than risk a nil leaking into a concrete operation. */
 static void cr_scan_gap_arrays(CrGen *g) {
   const NodeTable *nt = g->nt;
-  int *par = an_parent_map(g->nt);
+  const int *par = g->parent;
   for (int w = 0; w < nt->count; w++) {
     if (nt_kind(nt, w) != NK_LocalVariableWriteNode) continue;
     const char *nm = nt_str(nt, w, "name");
@@ -1932,7 +1936,6 @@ static void cr_scan_gap_arrays(CrGen *g) {
     }
     if (ok) cr_pin_add_local(g, &g->gap_arrays, w, nm);
   }
-  free(par);
 }
 
 /* True when the receiver node is pinned to the boxed container spelling: the one
@@ -2063,6 +2066,43 @@ static int cr_cond_empty_literal_kind(CrGen *g, int id) {
    SpValue. A pinned container is the opposite -- a NAKED Array(SpValue) whose
    own methods are Crystal's real ones -- which is exactly why the dispatch seam
    has to subtract it back out (cr_emit_poly_call's container_holder). */
+/* A real multiple assignment is a statement, `a, b = ...`; a destructuring
+   block parameter (`|(a, b)|`) lowers to the SAME MultiWriteNode but its parent
+   is a parameters node. Only the real one may be rewritten (the broad underfill
+   change at iteration 39 regressed 22 PASSes by rewriting the parameter form). */
+static int cr_masgn_real(CrGen *g, int id) {
+  int p = g->parent ? g->parent[id] : -1;
+  if (p >= 0) {
+    const char *t = nt_type(g->nt, p);
+    if (t && (sp_streq(t, "BlockParametersNode") || sp_streq(t, "ParametersNode") ||
+              sp_streq(t, "RequiredDestructuredParameterNode") ||
+              sp_streq(t, "MultiTargetNode")))
+      return 0;
+  }
+  /* A destructured PARAMETER (`def m((a, b))`, `|(a, *r)|`) is lowered by the
+     desugarer into a MultiWriteNode whose value is the synthesized
+     `__destr_*` parameter local and whose source line is 0; its parent is an
+     ordinary StatementsNode, so the node type alone cannot tell it apart. */
+  int val = nt_ref(g->nt, id, "value");
+  if (val >= 0 && nt_kind(g->nt, val) == NK_LocalVariableReadNode) {
+    const char *vn = nt_str(g->nt, val, "name");
+    if (vn && strncmp(vn, "__destr_", 8) == 0) return 0;
+  }
+  if ((int)nt_int(g->nt, id, "node_line", 0) == 0) return 0;
+  return 1;
+}
+
+/* The assignable name a multiple-assignment target spells, or NULL. *ivar is
+   set when the name needs no local renaming (an ivar already carries `@`). */
+static const char *cr_masgn_target(CrGen *g, int t, int *ivar) {
+  *ivar = 0;
+  if (t < 0) return NULL;
+  NodeKind k = nt_kind(g->nt, t);
+  if (k == NK_LocalVariableTargetNode) return nt_str(g->nt, t, "name");
+  if (k == NK_InstanceVariableTargetNode) { *ivar = 1; return nt_str(g->nt, t, "name"); }
+  return NULL;
+}
+
 /* True when the receiver is a local cr_scan_gap_arrays widened to Array(T?):
    its store goes through the nil-gap helper. */
 static int cr_recv_gap_array(CrGen *g, int recv) {
@@ -9624,6 +9664,96 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
         /* A refusal in the push scan means the general path below handles the
            shape (and reports it) as before. */
       }
+      /* A REAL multiple assignment whose RHS is an array LITERAL has a known
+         length, so Ruby's underfill (missing targets answer nil) and the splat
+         split can be emitted exactly. The literal is evaluated once into a
+         temp, in order; each target then reads its element. The post-splat
+         targets take the elements from max(len - post, pre), never the ones a
+         pre target already took, which is CRuby's rule. A destructuring BLOCK
+         parameter is the same node kind but not real (cr_masgn_real), so it
+         keeps the old lowering. */
+      if (cr_masgn_real(g, id) && val >= 0 && nt_kind(g->nt, val) == NK_ArrayNode) {
+        int rest_n = nt_ref(g->nt, id, "rest");
+        int post_n = 0; const int *rights = nt_arr(g->nt, id, "rights", &post_n);
+        int tgt_ok = 1, rest_tgt = -1;
+        for (int i = 0; i < tn && tgt_ok; i++) {
+          int iv; if (!cr_masgn_target(g, targets[i], &iv)) tgt_ok = 0;
+        }
+        for (int i = 0; i < post_n && tgt_ok; i++) {
+          int iv; if (!cr_masgn_target(g, rights[i], &iv)) tgt_ok = 0;
+        }
+        if (rest_n >= 0) {
+          rest_tgt = nt_ref(g->nt, rest_n, "expression");
+          int iv;
+          if (!cr_masgn_target(g, rest_tgt, &iv)) tgt_ok = 0;
+        }
+        if (tgt_ok && rn == 0 && rest_n >= 0) {
+          cr_mark_unsupported(g, id, "a splat multiple assignment of an empty literal (the splat has no element type)");
+          return;
+        }
+        if (tgt_ok && rn == 0) {
+          for (int i = 0; i < tn; i++) {
+            int iv; const char *nm = cr_masgn_target(g, targets[i], &iv);
+            cr_indent(b, indent);
+            buf_printf(b, "%s = nil\n", iv ? nm : cr_local(nm));
+          }
+          for (int i = 0; i < post_n; i++) {
+            int iv; const char *nm = cr_masgn_target(g, rights[i], &iv);
+            cr_indent(b, indent);
+            buf_printf(b, "%s = nil\n", iv ? nm : cr_local(nm));
+          }
+          return;
+        }
+        if (tgt_ok) {
+          int tmp = g->tmp_seq++;
+          cr_indent(b, indent);
+          buf_printf(b, "__sp_mw%d = ", tmp);
+          cr_emit_expr(g, val, b);
+          buf_puts(b, "\n");
+          int start = rn - post_n;
+          if (start < tn) start = tn;
+          if (start < 0) start = 0;
+          for (int i = 0; i < tn; i++) {
+            int iv; const char *nm = cr_masgn_target(g, targets[i], &iv);
+            cr_indent(b, indent);
+            buf_printf(b, "%s = ", iv ? nm : cr_local(nm));
+            if (i < rn) buf_printf(b, "__sp_mw%d[%d]", tmp, i);
+            else buf_puts(b, "nil");
+            buf_puts(b, "\n");
+          }
+          if (rest_n >= 0) {
+            int iv; const char *nm = cr_masgn_target(g, rest_tgt, &iv);
+            int cnt = start - tn;
+            if (cnt < 0) cnt = 0;
+            int from = cnt > 0 ? tn : 0;
+            cr_indent(b, indent);
+            buf_printf(b, "%s = __sp_mw%d[%d, %d]\n",
+                       iv ? nm : cr_local(nm), tmp, from, cnt);
+          }
+          for (int k = 0; k < post_n; k++) {
+            int iv; const char *nm = cr_masgn_target(g, rights[k], &iv);
+            int idx = start + k;
+            cr_indent(b, indent);
+            buf_printf(b, "%s = ", iv ? nm : cr_local(nm));
+            if (idx >= tn && idx >= 0 && idx < rn) buf_printf(b, "__sp_mw%d[%d]", tmp, idx);
+            else buf_puts(b, "nil");
+            buf_puts(b, "\n");
+          }
+          return;
+        }
+      }
+      /* A REAL splat masgn with a non-literal RHS: the split is only known at
+         run time, and the old general path silently dropped the splat and post
+         targets (it emitted only the pre-splat `lefts`). Refuse rather than
+         emit a partial assignment. */
+      {
+        int rest_n = nt_ref(g->nt, id, "rest");
+        int post_n = 0; nt_arr(g->nt, id, "rights", &post_n);
+        if (cr_masgn_real(g, id) && (rest_n >= 0 || post_n > 0)) {
+          cr_mark_unsupported(g, id, "a splat multiple assignment whose right side is not a literal (the split is only known at run time)");
+          return;
+        }
+      }
       /* A statically NON-ARRAY RHS: Ruby's multiple assignment treats it as a
          one-element array (the first target takes the value, the rest are nil),
          while a Crystal `a, b = 1` indexes the scalar and fails to build. A
@@ -11794,6 +11924,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   /* The pin-flow pre-pass must run before ANY declaration body is emitted: a
      call site whose argument is a bare empty literal pins that callee's
      parameter, and the def's pushes onto the parameter box in response. */
+  g.parent = an_parent_map(nt);
   cr_scan_pin_flow(&g);
   cr_scan_gap_arrays(&g);
   cr_scan_spstr_params(&g);
@@ -12151,6 +12282,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   free(g.spstr_returns.names);
   free(g.spstr_maybe.names);
   free(g.spstr_ivars.names);
+  free((void *)g.parent);
   comp_free(c);
   return b.p;
 }

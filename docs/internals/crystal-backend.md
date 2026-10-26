@@ -3438,6 +3438,32 @@ exactly three programs: this one, `test_issue_2946` (PASS, re-run PASS) and
 `test_nil_narrowing_flag_window` (BUILDFAIL, re-run BUILDFAIL). The
 iteration-53 programs keep their statuses. Expected corpus PASS 890.
 
+### M3 iteration 55: real multiple assignment vs parameter, literal splat (2026-10-26)
+
+The synthetic `MultiWriteNode` a destructured parameter lowers to has an ordinary
+`StatementsNode` parent, so iteration 39's broad underfill rewrite could not tell
+it apart and regressed 22 PASSes. `cr_masgn_real` now also recognises the lowered
+form by its RHS: a parameter destructuring's value is the synthesized
+`__destr_<n>_<k>` local and its `node_line` is 0. Only real assignments take the
+new path.
+
+A real assignment with an array **literal** RHS now has exact underfill/splat
+semantics: the literal is evaluated once into a temp, each pre target reads its
+element (nil past the length), the splat takes `max(len - post, pre) ..` as a
+slice, and post targets read from that same split — CRuby's rule, probed for
+`a, *b, c = [1]` and `w, *x, y, z = [1, 2]`. Locals and ivars are targets; an
+empty literal nils the fixed targets and is refused with a splat (no element
+type). A real splat whose RHS is not a literal was previously emitted as only
+the pre-splat targets — rest and post targets were **silently dropped** — and is
+now refused by name ("the split is only known at run time").
+
+Measured: `test_massign_underfill_nil` and `test_massign_nil_underflow`
+BUILDFAIL→**PASS**; `test_destructure_splat_underflow` and
+`test_local_read_before_widen` BUILDFAIL→**REFUSED**. Manifest changed for 7
+programs (1,343→1,341 emitted, 6,596→6,598 refused); the two baselined PASSes
+among them and all 5 PASSes of the 23-file block-parameter subset stayed PASS.
+Expected corpus: PASS 892, DIFF 73, BUILDFAIL 374, REFUSED 6,598.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
