@@ -39,8 +39,8 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       Requires a loop-owned full corpus run and a deliberate re-baseline of
       `test/crystal_corpus_baseline.txt`. Record the new count here.
       Progress: **902 PASS** — adopted from run `20261026-194838` (11th
-      loop-owned re-baseline; 0 regressions); **904 expected** after iteration 65
-      (`empty_hash_key_context`, `issue_3027`).
+      loop-owned re-baseline; 0 regressions); **905 expected** after iterations
+      65–66 (`empty_hash_key_context`, `issue_3027`, `io_gets_long_line`).
       Re-baselines adopted from runs
       `20261025-031447` (857), `20261025-062345` (860),
       `20261025-090550` (864), `20261025-113742` (867),
@@ -64,7 +64,7 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       when a measured prototype showed the row needs a value-model or
       representation change.
 
-- [ ] **M3 — zero BUILDFAIL rows (393 at M3 start; 358 expected after iteration 65).**
+- [ ] **M3 — zero BUILDFAIL rows (393 at M3 start; 357 expected after iteration 66).**
       Each one is translated correctly, or refused by name at the Ruby line.
       Use `scripts/crystal_buildfail_survey.sh <corpus-run-dir>` to work the
       clusters from largest to smallest; a cluster's size is an upper bound on

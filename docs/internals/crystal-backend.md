@@ -3663,6 +3663,23 @@ BUILDFAIL→**PASS**. The manifest changed for 6 programs; the already-PASS
 `test_hash_fetch_keyerror` stays PASS and the other three stay BUILDFAIL.
 Expected corpus: PASS 904, DIFF 72, BUILDFAIL 358, REFUSED 6,603.
 
+### M3 iteration 66: IO#gets keeps its terminator (2026-10-26)
+
+Crystal's `IO#gets(chomp = true)` strips the line's terminator while Ruby's keeps
+it, and `IO#readlines` has no Crystal IO method at all. `f.gets` on an IO
+receiver now emits `f.gets(chomp: false)` in every position, with `.not_nil!`
+appended in a nil-intolerant one (`f.gets.size` — the same failure Ruby gives on
+a nil read, and it keeps the concrete result type); a nil-tolerant `p f.gets`
+still prints nil. `f.readlines` emits `f.each_line(chomp: false).to_a`. `gets`
+also joins `[]`/`min`/`max` as a call that receives the enclosing print's
+`nil_ok` flag, and that flag is captured before `cr_emit_recv` (which clears it
+for the receiver) — without that, every printed `gets` carried a `.not_nil!` and
+crashed at EOF.
+
+Measured: `test_io_gets_long_line` BUILDFAIL→**PASS**; the manifest changed for
+exactly that program. Expected corpus: PASS 905, DIFF 72, BUILDFAIL 357, REFUSED
+6,603.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

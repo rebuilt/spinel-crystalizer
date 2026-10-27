@@ -1,13 +1,13 @@
 # Loop state
 
-Last updated: 2026-10-26 (driver iteration 24 / loop iteration 65)
+Last updated: 2026-10-26 (driver iteration 25 / loop iteration 66)
 Base commit: `66c2a048a` (iteration 46: variadic Struct#dig)
-Current milestone: **M3 — zero BUILDFAIL rows** (358 expected; 360 at the 902 baseline)
-PASS **902** adopted; **904 / DIFF 72 / BUILDFAIL 358** expected after iteration 65; REFUSED 6,603
-Status: **iteration 65 landed, gate green.** A one-argument `Hash#fetch`/
-`ENV.fetch` miss now raises a KeyError carrying Ruby's message and the missing
-key (reopened KeyError), closing two BUILDFAILs. M1 at 902/1,000 (904 expected);
-M2 complete; M3 at 360 → 358 expected.
+Current milestone: **M3 — zero BUILDFAIL rows** (357 expected; 360 at the 902 baseline)
+PASS **902** adopted; **905 / DIFF 72 / BUILDFAIL 357** expected after iteration 66; REFUSED 6,603
+Status: **iteration 66 landed, gate green.** `IO#gets` now keeps Ruby's line
+terminator (`chomp: false`, `.not_nil!` only in nil-intolerant positions) and
+`readlines` maps to `each_line(chomp: false).to_a`, closing one BUILDFAIL. M1 at
+902/1,000 (905 expected); M2 complete; M3 at 360 → 357 expected.
 
 ## Before iteration 1
 
@@ -174,16 +174,17 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-`undefined method 'key' for KeyError` is closed; the remaining `e.key`-adjacent
-shapes are the 3 BUILDFAILs whose emission changed
-(`hash_one_class_values_bounds`, `hash_store_via_local_from_param_element`,
-`issue_3120`) — all poly-hash/union seams, already parked. Take the next
-singleton from the survey instead: `undefined method 'size' for Nil`
-(`test_io_gets_long_line` and one more) looks like a nil-guard on an IO read
-that the nil-use scan misses; probe the emitted `gets().size` chain first.
+The driver runs the full corpus at the end of this iteration. **Adopt that run**
+next turn: verify the counts against it (expect PASS 905, DIFF 72, BUILDFAIL 357,
+REFUSED 6,603).
 
-At the next adoption (driver run after iteration 25): verify the counts against
-the run (expect PASS 904, DIFF 72, BUILDFAIL 358, REFUSED 6,603).
+After the adoption, the two remaining programs of the `gets`/nil cluster
+(`test_forward_call_param_type_inference`, `test_regexp_match_data`) need a
+nilable-receiver fact: an ivar read whose declaration is nilable but whose
+analyzer type is concrete (`@arr.size`), and a `match` result that Crystal types
+`MatchData?`. Prototype a `nilable_locals`/nilable-ivar read that appends
+`.not_nil!` only in nil-intolerant positions; measure the `nil_*`/`regexp_*`
+subsets.
 
 ## Recent iterations
 
@@ -257,3 +258,4 @@ the run (expect PASS 904, DIFF 72, BUILDFAIL 358, REFUSED 6,603).
 | 68 | 2026-10-26 | iteration 63 (driver 22): poly-hash/union-name triage | no source change; gate green | 902 (baseline) | store/merge of a foreign K/V through a poly parameter and the union method-name split both need the boxed-value model; the ivar concrete-hash variant was prototyped and reverted (analyzer gives a poly hash kind); both parked in BLOCKERS.md. |
 | 69 | 2026-10-26 | iteration 64 (driver 23): mutable-string/Struct-arms triage | no source change; gate green | 902 (baseline) | `map(&:dup)` SpStr tracking + SpStr#[]= error text and Struct dispatch arms for synthesized methods both need representation work; the Struct-arm skip was measured (builds, DIFFs on alloc-site) and reverted; parked in BLOCKERS.md. |
 | 70 | 2026-10-26 | iteration 65 (driver 24): KeyError#key | 2 BUILDFAIL→PASS, 0 regressions; gate green | 904* expected | one-arg Hash#fetch/ENV.fetch miss → `sp_hash_fetch`/`sp_env_fetch` raising a reopened KeyError with Ruby's "key not found" text and `key`; manifest 6 programs (1 PASS stays PASS, 3 BUILDFAIL). *Expected count, not a re-baseline. |
+| 71 | 2026-10-26 | iteration 66 (driver 25): IO gets chomp | 1 BUILDFAIL→PASS, 0 regressions; gate green | 905* expected | `f.gets` → `gets(chomp: false)` (+`.not_nil!` only when nil-intolerant), `readlines` → `each_line(chomp: false).to_a`, `gets` receives the print nil_ok; manifest changed only that program. *Expected count, not a re-baseline. |

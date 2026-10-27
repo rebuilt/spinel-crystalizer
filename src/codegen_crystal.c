@@ -5054,7 +5054,8 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
          receiver, so the hand-off stops at the call it is meant for. */
       const char *cnm = nt_str(g->nt, id, "name");
       int nil_read = cnm && nt_ref(g->nt, id, "receiver") >= 0 &&
-                     (sp_streq(cnm, "[]") || sp_streq(cnm, "min") || sp_streq(cnm, "max"));
+                     (sp_streq(cnm, "[]") || sp_streq(cnm, "min") ||
+                      sp_streq(cnm, "max") || sp_streq(cnm, "gets"));
       if (nil_read) g->nil_ok = saved_nil_ok;
       cr_emit_call(g, id, b);
       g->nil_ok = 0;
@@ -7321,7 +7322,30 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, "ARGF.gets_to_end.lines");
     return 1;
   }
+  /* Ruby's IO#readlines keeps each line's terminator; Crystal's read_lines
+     strips it by default and has no `readlines`, so name the chomp form. */
+  if (block < 0 && argc == 0 && sp_streq(name, "readlines") && recv >= 0 &&
+      comp_ntype(g->c, recv) == TY_IO &&
+      !cr_user_method_ok(g, name, TY_IO, 0)) {
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".each_line(chomp: false).to_a");
+    return 1;
+  }
 
+  /* A File/IO#gets answers nil at EOF and, unlike Crystal's default, keeps the
+     line's terminator in Ruby. Emit the chomp:false form in EVERY position; in
+     a nil-intolerant one (`f.gets.size`) Ruby raises on a nil read, so
+     `.not_nil!` is the same failure, while a nil-tolerant one (`p f.gets`)
+     prints nil. */
+  if (block < 0 && argc == 0 && sp_streq(name, "gets") && recv >= 0 &&
+      comp_ntype(g->c, recv) == TY_IO &&
+      !cr_user_method_ok(g, name, TY_IO, 0)) {
+    int nok = g->nil_ok;   /* cr_emit_recv clears it for the receiver */
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".gets(chomp: false)");
+    if (!nok) buf_puts(b, ".not_nil!");
+    return 1;
+  }
   if (block < 0 && argc == 0 && sp_streq(name, "gets") && !g->nil_ok) {
     int is_argf = recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode &&
                   (sp_streq(nt_str(g->nt, recv, "name"), "ARGF") ||
