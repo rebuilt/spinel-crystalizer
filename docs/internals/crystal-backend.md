@@ -4191,6 +4191,18 @@ receiver that is a blockless `each_line`/`each_char`/`each_byte` call.
 `test_string_each_line_enum` is PASS. Manifest changed for exactly that one
 program. Gate green.
 
+### M3 iteration 97: Math.<fn> argument coercion (2026-10-27)
+
+Ruby's `Math.<fn>` accepts only a real Numeric and raises
+`TypeError: can't convert <what> into Float` for anything else (`nil` for nil,
+the class name otherwise). Crystal's Math casts with `to_f64`, which does not
+compile for a union. A `Math.<name>(...)` call whose first argument is not
+statically numeric now emits `Math.<name>(sp_math_f(arg), ...)`; the helper
+accepts Int/Float and raises Ruby's TypeError with `sp_math_name`.
+
+`test_math_fn_nil_typeerror` is PASS. Manifest changed for 2 programs
+(`test_math_poly_arg_unbox` keeps its BUILDFAIL on a later seam). Gate green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

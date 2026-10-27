@@ -264,6 +264,8 @@ typedef struct {
                            only then. */
   int uses_range_minmax; /* Range#min(n)/max(n) was emitted; the helper is
                            appended only then. */
+  int uses_math_f;      /* a Math.<fn> call with a non-numeric argument was
+                           emitted; the Float coercion helper is appended. */
   int uses_arr_fill;    /* Array#fill with a non-Int start (or a boxed value)
                            was emitted; the helper is appended only then. */
   int uses_map_bang;    /* map!/collect! on a boxed array was emitted; the
@@ -8626,6 +8628,26 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
+  /* Ruby's Math.<fn> accepts only a real Numeric: nil, a String, a Symbol or any
+     other object raises TypeError ("can't convert nil into Float"). Crystal's
+     Math casts with to_f64, which does not compile for a union. */
+  if (recv >= 0 && block < 0 && argc >= 1 &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      sp_streq(nt_str(g->nt, recv, "name"), "Math")) {
+    TyKind mt = comp_ntype(g->c, argv[0]);
+    if (mt != TY_INT && mt != TY_BIGINT && mt != TY_FLOAT) {
+      g->uses_math_f = 1;
+      buf_printf(b, "Math.%s(sp_math_f(", name);
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      for (int i = 1; i < argc; i++) {
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[i], b);
+      }
+      buf_puts(b, ")");
+      return 1;
+    }
+  }
   /* Ruby's IO#read(length, outbuf) / IO#pread(length, offset, outbuf) write
      into a caller-supplied String; with Ruby 4.0's frozen literals that raises
      FrozenError, a class Crystal has no counterpart for. Refuse by name. */
@@ -13458,7 +13480,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
       !g.uses_file_join && !g.uses_hash_sum)
     buf_puts(&b, "class TypeError < Exception\nend\n\n");
   if (g.uses_to_h || g.uses_class_render_type_error || g.uses_file_join ||
-      g.uses_hash_sum || g.uses_arr_fill) buf_puts(&b,
+      g.uses_hash_sum || g.uses_arr_fill || g.uses_math_f) buf_puts(&b,
     "class TypeError < Exception\n"
     "end\n\n");
   if (g.uses_class_render_name_error) buf_puts(&b,
@@ -13637,6 +13659,20 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    i += 1\n"
     "  end\n"
     "  out\n"
+    "end\n\n");
+
+  /* Math.<fn> argument coercion (see cr_emit_call_special). */
+  if (g.uses_math_f) buf_puts(&b,
+    "def sp_math_name(x) : String\n"
+    "  return \"nil\" if x.nil?\n"
+    "  sp_ruby_class_name(x)\n"
+    "end\n"
+    "def sp_math_f(x) : Float64\n"
+    "  case x\n"
+    "  when Int then x.to_f64\n"
+    "  when Float then x\n"
+    "  else raise TypeError.new(\"can't convert #{sp_math_name(x)} into Float\")\n"
+    "  end\n"
     "end\n\n");
 
   /* Array#fill with Ruby's start coercion (see cr_emit_call_special). */
