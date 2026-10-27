@@ -8648,6 +8648,21 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       return 1;
     }
   }
+  /* An equality SCAN (`include?`/`index`/`rindex`) whose argument is a boxed
+     (poly) value needs Ruby's equality between a boxed value and the element;
+     the emitted comparison answers false instead. Refuse by name. */
+  if (recv >= 0 && block < 0 && argc == 1 &&
+      (sp_streq(name, "include?") || sp_streq(name, "index") ||
+       sp_streq(name, "rindex")) &&
+      comp_ntype(g->c, argv[0]) == TY_POLY &&
+      comp_ntype(g->c, recv) == TY_STR_ARRAY &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 1)) {
+    cr_mark_unsupported(g, id,
+      "include?/index with a boxed (poly) argument on an array: Ruby's equality "
+      "against a boxed value has no Crystal form here");
+    buf_puts(b, "nil");
+    return 1;
+  }
   /* Ruby's Array#take(n) is Crystal's first(n). A negative count raises
      ArgumentError in both; Crystal's message differs (the ledger's
      error-message-text family), but the shape is no longer a build error. */
@@ -11924,6 +11939,23 @@ static int cr_ivar_reads_safe(CrGen *g, ClassInfo *ci, const char *name) {
     const char *pn = NULL;
     if (cr_ivar_receiver_call(g, id, &pn) && cr_call_on_concrete_value(g, pn))
       return 0;
+    /* A boxed value as the SUBJECT of a `case`, or as the argument of an
+       equality scan (`include?`/`index`/`rindex`), needs Ruby's comparison
+       semantics; the emitter answers the else arm / false instead. */
+    if (nt_kind(g->nt, id) == NK_InstanceVariableReadNode) {
+      for (int c3 = 0; c3 < g->nt->count; c3++) {
+        NodeKind k3 = nt_kind(g->nt, c3);
+        if (k3 == NK_CaseNode && nt_ref(g->nt, c3, "predicate") == id) return 0;
+        if (k3 != NK_CallNode) continue;
+        const char *n3 = nt_str(g->nt, c3, "name");
+        if (!n3 || !(sp_streq(n3, "include?") || sp_streq(n3, "index") ||
+                     sp_streq(n3, "rindex") || sp_streq(n3, "member?"))) continue;
+        int an3 = 0;
+        const int *av3 = call_args(g->nt, c3, &an3);
+        for (int k4 = 0; k4 < an3; k4++)
+          if (av3[k4] == id) return 0;
+      }
+    }
   }
   return 1;
 }
@@ -12434,7 +12466,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
         if (inherited) continue;   /* the superclass already declares it */
         buf_printf(b, "  %s : %s%s\n", ci->ivars[i], tmp.p, nilable ? "?" : "");
         free(tmp.p);
-      } else if (CR_POLY_IVARS && cr_is_poly(ci->ivar_types[i]) && !has_init &&
+      } else if (CR_POLY_IVARS && cr_is_poly(ci->ivar_types[i]) &&
                  cr_ivar_reads_safe(g, ci, ci->ivars[i])) {
         /* A widened ivar is the boxed runtime value; every write boxes through
            `sp_box` (see the ivar-write path) and a concrete read unboxes back

@@ -4472,6 +4472,24 @@ modes plus the nil rule; it is emitted for a `bsearch` with a block on an Intege
 `test_range_bsearch_beginless_endless` and `_int32` are BUILDFAIL → PASS.
 Manifest 4 programs, all re-run PASS. Gate green.
 
+### M3 iteration 126: the boxed-ivar relaxation lands (2026-10-27)
+
+The largest refusal family — "an instance variable with a poly/unknown type"
+(756 programs) — already had a boxed path (`@x : SpValue`) gated on the class
+having no explicit `initialize`. Dropping that gate moves 25 programs:
+**13 REFUSED→PASS with no PASS regressions and no new DIFFs**, plus 12
+REFUSED→BUILDFAIL.
+
+Two unsafe read shapes had to stay refused first, or the change would answer
+wrongly: a boxed ivar as the SUBJECT of a `case` (every arm fell through) and a
+boxed value as the argument of a String-array `include?`/`index`. Both are
+refused by name now.
+
+The 12 REFUSED→BUILDFAIL conversions are boxed values reaching a concrete
+operation (or an `initialize` that does not assign the boxed ivar); a
+per-operator table removes two of them but over-refuses two currently-passing
+programs, so they are recorded as follow-up work (`BLOCKERS.md`).
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
