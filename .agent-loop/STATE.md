@@ -1,13 +1,13 @@
 # Loop state
 
-Last updated: 2026-10-26 (driver iteration 25 / loop iteration 66)
+Last updated: 2026-10-26 (driver iteration 26 / loop iteration 67)
 Base commit: `66c2a048a` (iteration 46: variadic Struct#dig)
-Current milestone: **M3 — zero BUILDFAIL rows** (357 expected; 360 at the 902 baseline)
-PASS **902** adopted; **905 / DIFF 72 / BUILDFAIL 357** expected after iteration 66; REFUSED 6,603
-Status: **iteration 66 landed, gate green.** `IO#gets` now keeps Ruby's line
-terminator (`chomp: false`, `.not_nil!` only in nil-intolerant positions) and
-`readlines` maps to `each_line(chomp: false).to_a`, closing one BUILDFAIL. M1 at
-902/1,000 (905 expected); M2 complete; M3 at 360 → 357 expected.
+Current milestone: **M3 — zero BUILDFAIL rows** (357 at the adopted 905 baseline)
+PASS **905** adopted; DIFF 72 (0 fixable); BUILDFAIL 357; REFUSED 6,603
+Status: **iteration 67 adopted run `20261026-225038`; gate green, no source
+change.** The baseline moves to PASS 905 / DIFF 72 / BUILDFAIL 357 / REFUSED
+6,603 with 0 regressions; the inventory already matches (72 rows, 0 fixable).
+M1 at 905/1,000; M2 complete; M3 at 357.
 
 ## Before iteration 1
 
@@ -43,13 +43,13 @@ LOOP_MAX_ITERS=40 bash scripts/agent_loop.sh
 ## Baseline (committed state; re-baselined 2026-10-26, iteration 47)
 
 ```
-PASS 902   DIFF 72 (0 fixable, 53 structural, 19 environmental)
-BUILDFAIL 360   EXITDIFF 2   REFUSED 6603   (7,939 programs)
+PASS 905   DIFF 72 (0 fixable, 53 structural, 19 environmental)
+BUILDFAIL 357   EXITDIFF 2   REFUSED 6603   (7,939 programs)
 ```
 
-Adopted from `.agent-loop/corpus/20261026-194838` (driver run after iteration 20;
-`corpus-gate: PASS (892 PASS baselined, 0 regressions)`). Previous baselines: 850
-(checkpoint), 857, 860, 864, 867, 869, 874, 875, 879, 887, 892.
+Adopted from `.agent-loop/corpus/20261026-225038` (driver run after iteration 25;
+`corpus-gate: PASS (902 PASS baselined, 0 regressions)`). Previous baselines: 850
+(checkpoint), 857, 860, 864, 867, 869, 874, 875, 879, 887, 892, 902.
 
 ## Frontier queue (M3)
 
@@ -134,8 +134,8 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-None. Run `20261026-194838` is adopted (PASS 902, 0 regressions); the inventory
-was reconciled in the same commit.
+None. Run `20261026-225038` is adopted (PASS 905, 0 regressions); the inventory
+already matched (72 rows).
 
 ## Tree note (other writer)
 
@@ -174,17 +174,14 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-The driver runs the full corpus at the end of this iteration. **Adopt that run**
-next turn: verify the counts against it (expect PASS 905, DIFF 72, BUILDFAIL 357,
-REFUSED 6,603).
-
-After the adoption, the two remaining programs of the `gets`/nil cluster
-(`test_forward_call_param_type_inference`, `test_regexp_match_data`) need a
-nilable-receiver fact: an ivar read whose declaration is nilable but whose
-analyzer type is concrete (`@arr.size`), and a `match` result that Crystal types
-`MatchData?`. Prototype a `nilable_locals`/nilable-ivar read that appends
-`.not_nil!` only in nil-intolerant positions; measure the `nil_*`/`regexp_*`
-subsets.
+Prototype the nilable-receiver fact for the two remaining programs of the
+`gets`/nil cluster: `test_forward_call_param_type_inference` (`@arr.size` where
+the ivar declaration is nilable but the analyzer type is concrete) and
+`test_regexp_match_data` (a `match` result Crystal types `MatchData?`). The
+cheapest experiment: append `.not_nil!` to a receiver read whose emitted slot is
+nilable (ivar declared nilable; a local bound to `match`/`gets` with a concrete
+analyzer kind) only when `!g->nil_ok`; measure the `nil_*`/`regexp_*`/`ivar_*`
+subsets, since a wrongly-added assertion would turn a PASS into a crash.
 
 ## Recent iterations
 
@@ -259,3 +256,4 @@ subsets.
 | 69 | 2026-10-26 | iteration 64 (driver 23): mutable-string/Struct-arms triage | no source change; gate green | 902 (baseline) | `map(&:dup)` SpStr tracking + SpStr#[]= error text and Struct dispatch arms for synthesized methods both need representation work; the Struct-arm skip was measured (builds, DIFFs on alloc-site) and reverted; parked in BLOCKERS.md. |
 | 70 | 2026-10-26 | iteration 65 (driver 24): KeyError#key | 2 BUILDFAIL→PASS, 0 regressions; gate green | 904* expected | one-arg Hash#fetch/ENV.fetch miss → `sp_hash_fetch`/`sp_env_fetch` raising a reopened KeyError with Ruby's "key not found" text and `key`; manifest 6 programs (1 PASS stays PASS, 3 BUILDFAIL). *Expected count, not a re-baseline. |
 | 71 | 2026-10-26 | iteration 66 (driver 25): IO gets chomp | 1 BUILDFAIL→PASS, 0 regressions; gate green | 905* expected | `f.gets` → `gets(chomp: false)` (+`.not_nil!` only when nil-intolerant), `readlines` → `each_line(chomp: false).to_a`, `gets` receives the print nil_ok; manifest changed only that program. *Expected count, not a re-baseline. |
+| 72 | 2026-10-26 | iteration 67 (driver 26): twelfth full-corpus re-baseline | adopted run `20261026-225038`; 0 regressions; gate green | **905** | 3 transitions since 902, all BUILDFAIL→PASS (KeyError#key ×2, IO gets); inventory unchanged (72 rows, 0 fixable); M3 at 357. |

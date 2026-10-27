@@ -3680,6 +3680,23 @@ Measured: `test_io_gets_long_line` BUILDFAIL→**PASS**; the manifest changed fo
 exactly that program. Expected corpus: PASS 905, DIFF 72, BUILDFAIL 357, REFUSED
 6,603.
 
+### M3 iteration 67: the twelfth full loop-owned corpus run (2026-10-26)
+
+The driver's run after iteration 25 (`.agent-loop/corpus/20261026-225038`) is
+adopted. Gate: `PASS (902 PASS baselined, 0 regressions)`. Committed metrics:
+
+```
+PASS 905   DIFF 72   BUILDFAIL 357   EXITDIFF 2   REFUSED 6,603
+emission manifest: unchanged (no emission change this iteration)
+DIFF inventory: 72 rows (0 fixable / 53 structural / 19 environmental)
+```
+
+Three transitions since the 902 baseline, all BUILDFAIL→PASS from iterations
+65–66: `test_empty_hash_key_context` and `test_issue_3027` (KeyError#key and
+Ruby's key-not-found message) and `test_io_gets_long_line` (IO#gets keeps its
+terminator; readlines). No inventory row changed. M1 stands at **905 / 1,000**
+and M3 at **357 BUILDFAIL**.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
