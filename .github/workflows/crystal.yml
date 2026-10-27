@@ -111,11 +111,11 @@ jobs:
   # Crystal, and it needs it at the pinned version.
   difference:
     runs-on: ubuntu-latest
-    # ~100 `crystal build --release` jobs, each of which costs about 10s:
+    # ~110 `crystal build --release` jobs, each of which costs about 10s:
     # the emitted programs are small, but the backend's own boxed runtime and
-    # the compiler's own pipeline dominate. Measured ~3 minutes for the original
-    # ledger on a 2-core runner, but the pure-spelling batch added pins and a
-    # cold cache is slower; 60 leaves room for the whole set.
+    # the compiler's own pipeline dominate. The cases are independent (own temp
+    # dir, own CRYSTAL_CACHE_DIR), so --jobs N halves the wall clock on the
+    # 2-core hosted runner; 60 leaves room for a cold cache.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
@@ -140,7 +140,7 @@ jobs:
         run: make -j$(getconf _NPROCESSORS_ONLN) bin/spinel
 
       - name: Run the Crystal difference ledger
-        run: bash scripts/crystal_difference_test.sh
+        run: bash scripts/crystal_difference_test.sh --jobs 2
 
   # The full corpus against the committed baseline. Scheduled only -- see the
   # header. Fails only on a REGRESSION (a baseline-PASS that stopped passing);

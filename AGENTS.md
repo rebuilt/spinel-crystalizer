@@ -19,7 +19,7 @@ Crystal backend, cheap to expensive:
 bash scripts/crystal_reject_test.sh                # honesty gate, no Crystal needed
 bash scripts/crystal_emission_manifest.sh check    # every emitted .cr hash
 bash scripts/crystal_diff_inventory.sh             # one disposition per DIFF
-bash scripts/crystal_difference_test.sh            # AGREE/REFUSE/DIVERGE ledger
+bash scripts/crystal_difference_test.sh --jobs "$(nproc)"  # AGREE/REFUSE/DIVERGE ledger
 bash scripts/crystal_agent_gate.sh                 # all of the above + build
 bash scripts/crystal_agent_gate.sh --fast          # all except the difference ledger
 ```

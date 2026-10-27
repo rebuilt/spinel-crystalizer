@@ -42,7 +42,7 @@ spinel --target crystal app.rb        # crystal build --release -> ./app, then r
  scripts/poc_crystal.sh                # run the 18-program PoC corpus vs CRuby and print metrics
  scripts/crystal_reject_test.sh        # assert the honesty gate refuses with a reason
  scripts/crystal_refuse_survey.sh      # the first-obstacle histogram over refusals
- scripts/crystal_difference_test.sh    # pin each Ruby-vs-Crystal difference: agree / refuse / diverge
+ scripts/crystal_difference_test.sh    # pin each difference; --jobs N runs cases in parallel
  scripts/crystal_corpus_list.sh        # the corpus program list the gate measures
  scripts/crystal_corpus.sh            # run the whole corpus vs CRuby -> results.txt
  scripts/crystal_corpus_delta.sh      # rebuild only programs whose emitted .cr changed

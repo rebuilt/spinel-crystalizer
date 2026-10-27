@@ -5,12 +5,13 @@
 # cheap half of the contract in .agent-loop/GOAL.md:
 #
 #   build -> honesty gate -> emission manifest -> DIFF inventory -> difference ledger
+#   (the ledger runs --jobs N, so this is minutes rather than half an hour)
 #
 # It deliberately does NOT run the 7,939-program corpus; the loop driver owns
 # that (scripts/agent_loop.sh) and archives its results under .agent-loop/corpus.
 #
 # Usage:
-#   bash scripts/crystal_agent_gate.sh          # full: includes the ~3 min ledger
+#   bash scripts/crystal_agent_gate.sh          # full: includes the parallel ledger
 #   bash scripts/crystal_agent_gate.sh --fast   # skips the difference ledger
 #
 # Exit status is 0 only when every step that ran passed.
@@ -53,7 +54,7 @@ if [ "$FAST" = 1 ]; then
   echo
   echo "note: --fast skipped scripts/crystal_difference_test.sh (the ledger)"
 else
-  run "difference ledger" bash scripts/crystal_difference_test.sh
+  run "difference ledger" bash scripts/crystal_difference_test.sh --jobs "$JOBS"
 fi
 
 if [ "$fail" -ne 0 ]; then

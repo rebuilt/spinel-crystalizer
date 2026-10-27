@@ -14,15 +14,48 @@
 # (no runtime metaprogramming, no untyped). It complements crystal_reject_test.sh,
 # which pins refusal messages in isolation.
 #
-# Usage: crystal_difference_test.sh [path-to-spinel]
+# Usage: crystal_difference_test.sh [--jobs N] [path-to-spinel]
+#
+# --jobs N (or CRYSTAL_DIFF_JOBS) runs N cases at once. Every case gets its own
+# temp directory and its own CRYSTAL_CACHE_DIR, so builds cannot race; results
+# are aggregated in declaration order, so the output is deterministic. The
+# default is 1 (sequential).
 set -u
 cd "$(git rev-parse --show-toplevel)" || exit 1
-SPINEL="${1:-bin/spinel}"
+
+SPINEL="${SPINEL:-bin/spinel}"
+JOBS="${CRYSTAL_DIFF_JOBS:-1}"
+WORKER_CASE=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --jobs)
+      [ $# -ge 2 ] || { echo "crystal-difference-test: --jobs needs a number" >&2; exit 2; }
+      JOBS=$2; shift 2 ;;
+    --worker)
+      [ $# -ge 2 ] || { echo "crystal-difference-test: --worker needs a directory" >&2; exit 2; }
+      WORKER_CASE=$2; shift 2 ;;
+    -h|--help)
+      awk 'NR>1 { if (/^#/) print; else exit }' "$0"; exit 0 ;;
+    *)
+      SPINEL=$1; shift ;;
+  esac
+done
+case "$JOBS" in
+  ''|*[!0-9]*) echo "crystal-difference-test: --jobs must be a positive integer" >&2; exit 2 ;;
+esac
+[ "$JOBS" -ge 1 ] || { echo "crystal-difference-test: --jobs must be >= 1" >&2; exit 2; }
+
 CRYSTAL="${CRYSTAL:-crystal}"
+COLLECT=0
+if [ "$JOBS" -gt 1 ] && [ -z "$WORKER_CASE" ]; then COLLECT=1; fi
+
 tmp=$(mktemp -d /tmp/spinel-crystal-diff.XXXXXX)
 trap 'rm -rf "$tmp"' EXIT
 ok=1
 n_agree=0; n_refuse=0; n_diverge=0
+CASE_SEQ=0
+CASE_DIR="$tmp/cases"
+mkdir -p "$CASE_DIR"
 
 have_crystal=1
 command -v "$CRYSTAL" >/dev/null 2>&1 || { have_crystal=0; echo "note: '$CRYSTAL' not found; AGREE/DIVERGE build checks skipped"; }
@@ -36,12 +69,29 @@ emit_cr() {
   return 0
 }
 
-# expect_agree <label> <ruby source> : transpile, build, run both, byte-compare.
+# expect_agree <label> <ruby source> [needles] : transpile, build, run both,
+# byte-compare; optional |-separated substrings must appear in the emitted .cr.
 expect_agree() {
-  local label="$1" src="$2"
+  local label="$1" src="$2" needles="${3:-}"
+  if [ "$COLLECT" = 1 ]; then
+    new_case agree "$label"
+    printf '%s\n' "$src" > "$CASE_PATH/src.rb"
+    [ -n "$needles" ] && printf '%s\n' "$needles" > "$CASE_PATH/needles"
+    return
+  fi
   if ! emit_cr "$label" "$src"; then
     echo "FAIL [agree $label]: refused, but should translate: $(head -1 "$tmp/$label.emit")"
     ok=0; return
+  fi
+  if [ -n "$needles" ]; then
+    local n
+    while IFS= read -r n; do
+      [ -n "$n" ] || continue
+      if ! grep -qF "$n" "$tmp/$label.cr"; then
+        echo "FAIL [agree $label]: emitted Crystal does not contain: $n"
+        ok=0
+      fi
+    done < <(printf '%s\n' "$needles" | tr '|' '\n')
   fi
   if [ "$have_crystal" = 0 ]; then n_agree=$((n_agree+1)); return; fi
   ruby "$tmp/$label.rb" > "$tmp/$label.rbout" 2>&1
@@ -61,6 +111,11 @@ expect_agree() {
 # Used for the broad Struct surface, which is too large for an inline source.
 expect_agree_file() {
   local label="$1" rb="$2"
+  if [ "$COLLECT" = 1 ]; then
+    new_case agree_file "$label"
+    printf '%s\n' "$rb" > "$CASE_PATH/file"
+    return
+  fi
   if ! "$SPINEL" --target crystal "$rb" -S > "$tmp/$label.cr" 2> "$tmp/$label.emit"; then
     echo "FAIL [agree $label]: refused, but should translate: $(head -1 "$tmp/$label.emit")"
     ok=0; return
@@ -83,6 +138,12 @@ expect_agree_file() {
 # expect_refuse <substring-of-diagnostic> <ruby source> : must exit non-zero and name the reason.
 expect_refuse() {
   local want="$1" src="$2" out
+  if [ "$COLLECT" = 1 ]; then
+    new_case refuse "refuse"
+    printf '%s\n' "$want" > "$CASE_PATH/want"
+    printf '%s\n' "$src" > "$CASE_PATH/src.rb"
+    return
+  fi
   printf '%s\n' "$src" > "$tmp/refuse.rb"
   if out=$("$SPINEL" --target crystal "$tmp/refuse.rb" -S 2>&1); then
     echo "FAIL [refuse]: compiled, but must be refused: $src"; ok=0; return
@@ -99,6 +160,12 @@ expect_refuse() {
 # it to expect_agree.
 expect_diverge() {
   local label="$1" note="$2" src="$3"
+  if [ "$COLLECT" = 1 ]; then
+    new_case diverge "$label"
+    printf '%s\n' "$note" > "$CASE_PATH/note"
+    printf '%s\n' "$src" > "$CASE_PATH/src.rb"
+    return
+  fi
   if ! emit_cr "$label" "$src"; then
     echo "FAIL [diverge $label]: refused, but should emit ($note)"; ok=0; return
   fi
@@ -115,6 +182,93 @@ expect_diverge() {
   fi
 }
 
+# ---- parallel execution -----------------------------------------------------
+
+# new_case <kind> <label> : allocate a case directory while collecting.
+new_case() {
+  CASE_SEQ=$((CASE_SEQ + 1))
+  CASE_PATH="$CASE_DIR/$(printf '%04d' "$CASE_SEQ")"
+  mkdir -p "$CASE_PATH"
+  printf '%s\n' "$1" > "$CASE_PATH/kind"
+  printf '%s\n' "$2" > "$CASE_PATH/label"
+}
+
+# worker_main <case-dir> : run one collected case. The existing expect_*
+# functions do the work; this wrapper only converts their globals into a result
+# line and a captured log. Each worker has its own temp dir and Crystal cache.
+worker_main() {
+  local d="$1" kind label want note src rb
+  kind=$(cat "$d/kind")
+  label=$(cat "$d/label")
+  ok=1
+  n_agree=0; n_refuse=0; n_diverge=0
+  : > "$d/worker.log"
+  case "$kind" in
+    agree)
+      src=$(cat "$d/src.rb")
+      local needles=""
+      [ -f "$d/needles" ] && needles=$(cat "$d/needles")
+      expect_agree "$label" "$src" "$needles" > "$d/worker.log" 2>&1 ;;
+    agree_file)
+      rb=$(cat "$d/file")
+      expect_agree_file "$label" "$rb" > "$d/worker.log" 2>&1 ;;
+    refuse)
+      want=$(cat "$d/want")
+      src=$(cat "$d/src.rb")
+      expect_refuse "$want" "$src" > "$d/worker.log" 2>&1 ;;
+    diverge)
+      note=$(cat "$d/note")
+      src=$(cat "$d/src.rb")
+      expect_diverge "$label" "$note" "$src" > "$d/worker.log" 2>&1 ;;
+    *)
+      echo "unknown case kind: $kind" > "$d/worker.log"
+      ok=0 ;;
+  esac
+  if [ "$ok" = 1 ]; then
+    printf 'PASS\t%s\t%s\n' "$kind" "$label" > "$d/result"
+  else
+    printf 'FAIL\t%s\t%s\n' "$kind" "$label" > "$d/result"
+  fi
+  return 0
+}
+
+# parallel_run : execute every collected case, then replay results in order.
+parallel_run() {
+  local dirs=() d status kind label
+  mapfile -t dirs < <(find "$CASE_DIR" -mindepth 1 -maxdepth 1 -type d | sort)
+  if [ "${#dirs[@]}" -eq 0 ]; then
+    echo "crystal-difference-test: no cases collected" >&2
+    ok=0
+    return
+  fi
+  printf '%s\n' "${dirs[@]}" | xargs -P "$JOBS" -I{} \
+    bash "$0" --worker {} "$SPINEL" >/dev/null 2>&1
+
+  for d in "${dirs[@]}"; do
+    if [ ! -f "$d/result" ]; then
+      echo "FAIL [worker ${d##*/}]: produced no result"
+      ok=0
+      continue
+    fi
+    IFS=$'\t' read -r status kind label < "$d/result"
+    [ -s "$d/worker.log" ] && cat "$d/worker.log"
+    if [ "$status" = PASS ]; then
+      case "$kind" in
+        agree|agree_file) n_agree=$((n_agree + 1)) ;;
+        refuse) n_refuse=$((n_refuse + 1)) ;;
+        diverge) n_diverge=$((n_diverge + 1)) ;;
+      esac
+    else
+      ok=0
+    fi
+  done
+}
+
+if [ -n "$WORKER_CASE" ]; then
+  worker_main "$WORKER_CASE"
+  exit 0
+fi
+
 # ---- AGREE: the backend translates these; output matches CRuby --------------
 
 # The boxed poly-value runtime (SpValue, sp_box, the scalar operators) is
@@ -122,15 +276,7 @@ expect_diverge() {
 # in this test drives it yet, but the emitted file must still compile and run,
 # and the runtime must be present -- otherwise a later phase that boxes into it
 # would be building against a name that is not there.
-expect_agree "runtime_skeleton" 'p 1 + 1'
-if have_crystal=1; then
-  if ! grep -q 'class SpValue' "$tmp/runtime_skeleton.cr"; then
-    echo "FAIL [runtime_skeleton]: SpValue runtime not emitted"; ok=0
-  fi
-  if ! grep -q 'def sp_box' "$tmp/runtime_skeleton.cr"; then
-    echo "FAIL [runtime_skeleton]: sp_box helper not emitted"; ok=0
-  fi
-fi
+expect_agree "runtime_skeleton" 'p 1 + 1' 'class SpValue|def sp_box'
 
 # [] into a Hash/Array answers nil on a miss in Ruby; Crystal raises. We emit
 # []? where the value is consumed as possibly-nil (cr_maybe_missing).
@@ -1210,6 +1356,10 @@ p a'
 expect_agree "mutable_string_render" 'p +"x"
 puts +"x"
 p "#{+"y"}"'
+
+if [ "$COLLECT" = 1 ]; then
+  parallel_run
+fi
 
 if [ "$ok" = 1 ]; then
   echo "crystal-difference-test: PASS (agree=$n_agree refuse=$n_refuse diverge=$n_diverge)"
