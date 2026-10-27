@@ -3905,6 +3905,23 @@ Measured: `test_nullable_poly_hash_arg_unbox` BUILDFAIL→**PASS**. Manifest
 changed for 41 programs; all re-run, the 27 baselined PASSes among them stay
 PASS. Expected corpus: PASS 917, DIFF 72, BUILDFAIL 345, REFUSED 6,603.
 
+### M3 iteration 80: nilable operands assert where Ruby would fail (2026-10-28)
+
+`slash = p.rindex("/")` binds a local whose Crystal result is `Int32?` while the
+analyzer typed it Int; `slash + 1` is a binop OPERAND, so the iteration-70
+receiver assertion did not reach it. `cr_value_maybe_nil` now also names Ruby's
+nil-on-miss finders (`index`, `rindex`, `find_index`, `find`, `detect`), so such
+a local is registered in `nilable_locals`, and the generic binop emission uses a
+new `cr_emit_operand_nn`, which appends `.not_nil!` to a nilable ivar/local
+operand (the failure Ruby gives at that use). A nil-test comparison (`x == nil`,
+`nil == x`, `<=> nil`) is excluded — asserting there would break the guard the
+program uses (caught during the iteration: `if slash == nil` had emitted
+`slash.not_nil! == nil`).
+
+Measured: `test_bundle_misc_c_31` BUILDFAIL→**PASS**. Manifest changed for 7
+programs; the 3 baselined PASSes among them stay PASS and the other 3 stay
+BUILDFAIL. Expected corpus: PASS 918, DIFF 72, BUILDFAIL 344, REFUSED 6,603.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

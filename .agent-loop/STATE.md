@@ -1,14 +1,13 @@
 # Loop state
 
-Last updated: 2026-10-28 (driver iteration 38 / loop iteration 79)
+Last updated: 2026-10-28 (driver iteration 39 / loop iteration 80)
 Base commit: `66c2a048a` (iteration 46: variadic Struct#dig)
-Current milestone: **M3 — zero BUILDFAIL rows** (345 expected; 347 at the 915 baseline)
-PASS **915** adopted; **917 / DIFF 72 / BUILDFAIL 345** expected after iteration 79; REFUSED 6,603
-Status: **iteration 79 landed, gate green.** `+` on a poly/union receiver
-dispatches through `sp_add_any` (numeric arithmetic, String/SpStr concatenation,
-TypeError otherwise), closing one BUILDFAIL; three regressions were caught and
-fixed by the changed subset. M1 at 915/1,000 (917 expected); M2 complete; M3 at
-347 → 345 expected.
+Current milestone: **M3 — zero BUILDFAIL rows** (344 expected; 347 at the 915 baseline)
+PASS **915** adopted; **918 / DIFF 72 / BUILDFAIL 344** expected after iteration 80; REFUSED 6,603
+Status: **iteration 80 landed, gate green.** A nilable local bound to a Ruby
+nil-on-miss finder (`rindex`/`index`/`find`) now asserts `.not_nil!` as a binop
+operand (nil tests excluded), closing one BUILDFAIL. M1 at 915/1,000 (918
+expected); M2 complete; M3 at 347 → 344 expected.
 
 ## Before iteration 1
 
@@ -175,10 +174,9 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-The emitted-union family is closing. Next, reuse the same shape for the
-remaining `-`/`*` operators on a poly receiver if the survey shows them (probe
-`sp_sub_any` before code), or take the next singleton from the survey. The
-driver's full run is due after iteration 40.
+The driver's full run is due after iteration 40. **Adopt that run** next turn:
+verify the counts against it (expect PASS 918, DIFF 72, BUILDFAIL 344,
+REFUSED 6,603) and reconcile the inventory in the same commit.
 
 ## Recent iterations
 
@@ -266,3 +264,4 @@ driver's full run is due after iteration 40.
 | 82 | 2026-10-27 | iteration 77 (driver 36): fourteenth full-corpus re-baseline | adopted run `20261027-042755`; 0 regressions; gate green | **915** | 5 transitions since 910, all BUILDFAIL→PASS (boxed step ×2, poly to_i, case-op options ×2); inventory unchanged (72 rows, 0 fixable); M3 at 347. |
 | 83 | 2026-10-28 | iteration 78 (driver 37): case-op0 on unions | 1 BUILDFAIL→PASS, 0 regressions; gate green | 916* expected | `sp_case_op0` for zero-arg upcase/downcase/capitalize (swapcase per char); non-String raises NoMethodError; manifest 16 programs, 9 PASS stay PASS. *Expected count, not a re-baseline. |
 | 84 | 2026-10-28 | iteration 79 (driver 38): poly `+` | 1 BUILDFAIL→PASS, 0 regressions; gate green | 917* expected | `sp_add_any` (Int/Float/String/SpStr arms, TypeError otherwise); operand parens for block calls, `||` receiver excluded; 3 regressions caught by the 42-program subset and fixed. *Expected count, not a re-baseline. |
+| 85 | 2026-10-28 | iteration 80 (driver 39): nilable operands | 1 BUILDFAIL→PASS, 0 regressions; gate green | 918* expected | `nilable_locals` covers rindex/index/find_index/find/detect; `cr_emit_operand_nn` asserts binop operands (nil tests excluded); manifest 7 programs, 3 PASS stay PASS. *Expected count, not a re-baseline. |

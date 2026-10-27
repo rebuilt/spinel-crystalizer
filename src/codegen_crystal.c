@@ -3000,6 +3000,24 @@ static void cr_emit_operand(CrGen *g, int id, Buf *b) {
   cr_emit_expr(g, id, b);
   if (paren) buf_puts(b, ")");
 }
+static int cr_recv_nilable_ivar(CrGen *g, int recv);
+
+/* An operator operand that is a nilable slot (an ivar declared `T?` or a local
+   bound to a maybe-nil call) asserts `.not_nil!`: Ruby fails on a nil receiver
+   or operand at exactly that use. */
+static void cr_emit_operand_nn(CrGen *g, int id, Buf *b) {
+  int paren = cr_needs_parens(g, id) || cr_node_is_blockcall(g, id);
+  if (paren) buf_puts(b, "(");
+  cr_emit_expr(g, id, b);
+  if (paren) buf_puts(b, ")");
+  int assert_nil = cr_recv_nilable_ivar(g, id);
+  if (!assert_nil && id >= 0 && nt_kind(g->nt, id) == NK_LocalVariableReadNode) {
+    const char *rn = nt_str(g->nt, id, "name");
+    assert_nil = rn && cr_pin_has(g, &g->nilable_locals, id, rn);
+  }
+  if (assert_nil) buf_puts(b, ".not_nil!");
+}
+
 /* `coll.each_cons(n)` / `coll.each_slice(n)` written WITHOUT a block: in Ruby that
    is an Enumerable source whose every step is ONE Array -- the window or the
    slice -- and Crystal spells the same call as its own lazy Iterator over those
@@ -3190,7 +3208,9 @@ static int cr_value_maybe_nil(CrGen *g, int id) {
   if (nt_ref(g->nt, id, "block") >= 0) return 0;   /* the block's value answers */
   const char *nm = nt_str(g->nt, id, "name");
   return nm && (sp_streq(nm, "match") || sp_streq(nm, "gets") ||
-                sp_streq(nm, "fetch"));
+                sp_streq(nm, "fetch") || sp_streq(nm, "index") ||
+                sp_streq(nm, "rindex") || sp_streq(nm, "find_index") ||
+                sp_streq(nm, "find") || sp_streq(nm, "detect"));
 }
 
 /* Is this ivar's DECLARATION nilable-typed (the class never assigns it in an
@@ -6314,12 +6334,19 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
     if (arg_box && !recv_box) recv_box = 1;
     /* A boxed comparison answers Bool, so the box stays inside this expression:
        nothing about the enclosing code changes type. */
+    /* `x == nil` / `nil == x` (and `<=> nil`) is the nil TEST itself: neither
+       side may assert its nilable slot. */
+    int cmp_nil = (sp_streq(name, "==") || sp_streq(name, "!=") || sp_streq(name, "<=>")) &&
+                  ((recv >= 0 && nt_kind(g->nt, recv) == NK_NilNode) ||
+                   (argv[0] >= 0 && nt_kind(g->nt, argv[0]) == NK_NilNode));
     if (recv_box) {
       buf_puts(b, "sp_box(");
       cr_emit_recv(g, recv, b);
       buf_puts(b, ")");
-    } else {
+    } else if (cmp_nil) {
       cr_emit_operand(g, recv, b);
+    } else {
+      cr_emit_operand_nn(g, recv, b);
     }
     g->nil_ok = savb;
     buf_printf(b, " %s ", op);
@@ -6327,8 +6354,10 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, "sp_box(");
       cr_emit_recv(g, argv[0], b);
       buf_puts(b, ")");
-    } else {
+    } else if (cmp_nil) {
       cr_emit_operand(g, argv[0], b);
+    } else {
+      cr_emit_operand_nn(g, argv[0], b);
     }
     return 1;
   }
