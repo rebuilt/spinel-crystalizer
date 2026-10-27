@@ -3933,6 +3933,15 @@ static const char *cr_missing_method(CrGen *g, int id, int recv, const char *nam
      covers a union receiver that the container-family checks below cannot name. */
   if (sp_streq(name, "slice"))
     return "Crystal has no slice; index with [] or a range instead";
+  /* Crystal's Symbols are compile-time only. A literal String can be spelled as
+     a Symbol (`:"foo"`), but a run-time String cannot be interned at all, so
+     `to_sym`/`intern` on anything but a Symbol receiver is refused by name
+     rather than emitted as an undefined method. */
+  if ((sp_streq(name, "to_sym") || sp_streq(name, "intern")) && recv >= 0) {
+    TyKind symt = comp_ntype(g->c, recv);
+    if (symt != TY_SYMBOL)
+      return "Crystal cannot create a Symbol from a run-time String (symbols are compile-time)";
+  }
 
   /* The module or class a call is on, for the table below. A bare constant
      (`GC.start`) names it directly; `Thread.new{...}.value` names it through the

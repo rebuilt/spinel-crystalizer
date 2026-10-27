@@ -4155,6 +4155,19 @@ Float end steps by one, and the general case is `first(n)` /
 `test_range_min_max_count_bounds` is PASS. Manifest changed for 2 programs,
 both re-run PASS. Gate green.
 
+### M3 iteration 94: `to_sym` on a run-time String is refused (2026-10-27)
+
+Crystal has no `String#to_sym` at all — symbols are compile-time only — so every
+emitted `.to_sym` was an undefined-method build failure. `cr_missing_method` now
+refuses `to_sym`/`intern` on any receiver that is not statically a Symbol (a
+Symbol receiver is identity and keeps working), naming the construct at its Ruby
+line. The first attempt gated on a `TY_STRING` receiver and never fired: the
+safe-navigation and poly-receiver call sites are exactly the ones that needed it.
+
+`test_safe_nav_no_c_nil_result` and `test_boxed_symbol_string_predicates` are
+BUILDFAIL → REFUSED. The manifest moves 2 programs from emitted to refused; no
+PASS regression. Gate green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
