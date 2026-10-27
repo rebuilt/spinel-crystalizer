@@ -3615,6 +3615,23 @@ BUILDFAIL→PASS; `test_cvar_in_reopened_module` and
 removed from the inventory. M1 stands at **902 / 1,000** and M3 at **360
 BUILDFAIL**.
 
+### M3 iteration 63: poly-hash stores and union method names triaged (2026-10-26)
+
+Two survey clusters were traced to the poly/union boundary and parked rather
+than half-fixed. (1) A store or `merge!` of a foreign key/value into a concrete
+hash through a parameter (`def m(h) = h.merge!({"z" => :s})` called with an
+Int-valued hash) needs Ruby's mixed-K/mixed-V Hash; the parameter is specialized
+per call site, so the emitter sees only a poly hash and the helper is
+instantiated with the concrete K/V, where Crystal rejects the foreign value. The
+concrete-looking variant — an ivar `@items = {}` with one stored value class
+emitted `Hash(String, Item)` — was prototyped and reverted: the analyzer types
+that hash `TY_STR_POLY_HASH`, and resolving the value class needs the LOCAL
+wedge's first-store AST scan applied to the ivar pin. (2) A call on a poly
+receiver whose arms spell a method differently (`Hash#each_pair` vs a user
+`each_pair`, `Array#filter` vs a user `filter`) cannot be renamed; it needs the
+boxed dispatch (`CR_POLY_DISPATCH`). No source change; both are in `BLOCKERS.md`
+with unblock experiments.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
