@@ -1330,7 +1330,7 @@ REFUSED test_class_reopen_bare_subclasses
 REFUSED test_class_reopen_behind_extended_module
 REFUSED test_class_reopen_class_methods
 REFUSED test_class_reopen_on_builtin_class
-BUILDFAIL test_class_reopen_replaces_methods
+PASS test_class_reopen_replaces_methods
 REFUSED test_class_singleton_class_p
 REFUSED test_class_singleton_def
 REFUSED test_class_singleton_methods
@@ -1548,7 +1548,7 @@ REFUSED test_computed_send_container_arm_prelude
 REFUSED test_computed_undef_beside_string_class_eval
 PASS test_concat_boxed_source
 PASS test_concat_chain_operand_gc_root
-BUILDFAIL test_concat_print_poly_unbox
+PASS test_concat_print_poly_unbox
 REFUSED test_concat_self_alias_snapshot
 REFUSED test_concat_source_evaluated_once
 REFUSED test_concurrency_class_constants
@@ -1696,7 +1696,7 @@ REFUSED test_cvar_gc_root
 REFUSED test_cvar_gvar_array_op_assign_value
 REFUSED test_cvar_hash_write_through_getter
 REFUSED test_cvar_in_body_begin_rescue
-BUILDFAIL test_cvar_in_reopened_module
+REFUSED test_cvar_in_reopened_module
 REFUSED test_cvar_method_first_assign
 REFUSED test_cvar_nil_init_typed_later
 REFUSED test_cvar_or_write_typed
@@ -2659,7 +2659,7 @@ REFUSED test_gc_first_thread_threshold
 REFUSED test_gc_fresh_receiver_eq_exc_rooted
 REFUSED test_gc_fresh_receiver_render_rooted
 REFUSED test_gc_full_cycle_space_bound
-BUILDFAIL test_gc_grandparent_ivar_scan
+PASS test_gc_grandparent_ivar_scan
 REFUSED test_gc_ivar_set_receiver_root
 REFUSED test_gc_locality_build
 PASS test_gc_mark_stack_growth
@@ -3018,7 +3018,7 @@ REFUSED test_i1021
 REFUSED test_i1027
 REFUSED test_i1031
 BUILDFAIL test_i1035
-BUILDFAIL test_i1041
+PASS test_i1041
 REFUSED test_i709
 REFUSED test_i898
 PASS test_i912
@@ -3527,7 +3527,7 @@ PASS test_issue_2871
 REFUSED test_issue_2872
 DIFF test_issue_2873
 REFUSED test_issue_2874
-BUILDFAIL test_issue_2875
+PASS test_issue_2875
 REFUSED test_issue_2876
 REFUSED test_issue_2877
 PASS test_issue_2878
@@ -4504,14 +4504,14 @@ REFUSED test_module_method_copy_layout
 REFUSED test_module_method_defined_inherited
 REFUSED test_module_method_dispatchers_link
 PASS test_module_method_via_class_value
-BUILDFAIL test_module_nested_reopen_yield
+PASS test_module_nested_reopen_yield
 REFUSED test_module_new_without_block
 REFUSED test_module_private_attr_reader
 REFUSED test_module_public_instance_methods
 BUILDFAIL test_module_relative_constant_path
 REFUSED test_module_reopen_after_include_ivar
 REFUSED test_module_reopen_after_include_namespaced
-BUILDFAIL test_module_reopen_cmeth_redefine
+PASS test_module_reopen_cmeth_redefine
 PASS test_module_scoped_class_method_block_param
 REFUSED test_module_singleton_accessor
 REFUSED test_module_singleton_accessor_poly
@@ -4523,10 +4523,10 @@ REFUSED test_monitor_reentrant
 REFUSED test_more_truthies_nil_compare
 REFUSED test_multi_arg_lambda
 REFUSED test_multi_arg_yield
-DIFF test_multi_assign_array_underfill
+PASS test_multi_assign_array_underfill
 REFUSED test_multi_assign_ivar_type
 REFUSED test_multi_assign_operand_gc_root
-BUILDFAIL test_multi_assign_poly_rhs
+PASS test_multi_assign_poly_rhs
 REFUSED test_multi_assign_rest_from_splat
 REFUSED test_multi_assign_runtime_array_targets
 REFUSED test_multi_assign_splat_then_elements
@@ -4602,7 +4602,7 @@ BUILDFAIL test_nested_index_write_poly_index
 REFUSED test_nested_massign
 REFUSED test_nested_massign_poly
 REFUSED test_nested_module_builtin_name
-BUILDFAIL test_nested_module_singleton_name
+REFUSED test_nested_module_singleton_name
 REFUSED test_nested_pattern_data_deconstruct
 REFUSED test_nested_proc_arg_channel
 PASS test_nested_send_dispatch
@@ -7843,7 +7843,7 @@ REFUSED test_yield_inline_self_call_narrowed
 BUILDFAIL test_yield_inplace_face_receiver
 REFUSED test_yield_inside_escaping_block
 REFUSED test_yield_inside_thread_body
-BUILDFAIL test_yield_into_local_divergent
+PASS test_yield_into_local_divergent
 REFUSED test_yield_kwsplat_block_keywords
 REFUSED test_yield_lent_param_block_rebind
 REFUSED test_yield_membership_single_site_poly_arg

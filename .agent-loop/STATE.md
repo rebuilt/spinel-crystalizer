@@ -1,13 +1,13 @@
 # Loop state
 
-Last updated: 2026-10-26 (driver iteration 20 / loop iteration 61)
+Last updated: 2026-10-26 (driver iteration 21 / loop iteration 62)
 Base commit: `66c2a048a` (iteration 46: variadic Struct#dig)
-Current milestone: **M3 — zero BUILDFAIL rows** (360 expected; 371 at the 892 baseline)
-PASS **892** adopted; **902 / DIFF 72 / BUILDFAIL 360** expected after iteration 61; REFUSED 6,603
-Status: **iteration 61 landed, gate green.** Reopened classes/modules emit their
-own body instead of the first one again, recovering four BUILDFAILs and refusing
-two by name. M1 at 892/1,000 (902 expected); M2 complete; M3 at 371 → 360
-expected.
+Current milestone: **M3 — zero BUILDFAIL rows** (360 at the adopted 902 baseline; 371 at the 892 baseline)
+PASS **902** adopted; DIFF 72 (0 fixable); BUILDFAIL 360; REFUSED 6,603
+Status: **iteration 62 adopted run `20261026-194838`; gate green, no source
+change.** The baseline moves to PASS 902 / DIFF 72 / BUILDFAIL 360 / REFUSED
+6,603 with 0 regressions; the inventory is reconciled (72 rows, 0 fixable).
+M1 at 902/1,000; M2 complete; M3 at 360.
 
 ## Before iteration 1
 
@@ -43,13 +43,13 @@ LOOP_MAX_ITERS=40 bash scripts/agent_loop.sh
 ## Baseline (committed state; re-baselined 2026-10-26, iteration 47)
 
 ```
-PASS 892   DIFF 73 (0 fixable, 54 structural, 19 environmental)
-BUILDFAIL 371   EXITDIFF 2   REFUSED 6601   (7,939 programs)
+PASS 902   DIFF 72 (0 fixable, 53 structural, 19 environmental)
+BUILDFAIL 360   EXITDIFF 2   REFUSED 6603   (7,939 programs)
 ```
 
-Adopted from `.agent-loop/corpus/20261026-170539` (driver run after iteration 15;
-`corpus-gate: PASS (887 PASS baselined, 0 regressions)`). Previous baselines: 850
-(checkpoint), 857, 860, 864, 867, 869, 874, 875, 879, 887.
+Adopted from `.agent-loop/corpus/20261026-194838` (driver run after iteration 20;
+`corpus-gate: PASS (892 PASS baselined, 0 regressions)`). Previous baselines: 850
+(checkpoint), 857, 860, 864, 867, 869, 874, 875, 879, 887, 892.
 
 ## Frontier queue (M3)
 
@@ -134,7 +134,7 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-None. Run `20261026-170539` is adopted (PASS 892, 0 regressions); the inventory
+None. Run `20261026-194838` is adopted (PASS 902, 0 regressions); the inventory
 was reconciled in the same commit.
 
 ## Tree note (other writer)
@@ -174,16 +174,14 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-The driver runs the full corpus at the end of this iteration. **Adopt that run**
-next turn: verify the counts against it (expect PASS 902, DIFF 72, BUILDFAIL 360,
-REFUSED 6,603) and remove
-`test_multi_assign_array_underfill<TAB>crash:oob<TAB>structural` from the
-inventory in the same commit.
-
-After the adoption, take the survey's next rung from the new run's BUILDFAIL
-list; the `String#+` remainder (`test_nullable_poly_hash_arg_unbox`) needs the
-poly-arithmetic seam (untyped parameter receiving an `Int64 | String` argument)
-and is not cheap.
+The new survey's `expected argument #2 to 'Hash(…)#[]=' to be Int64, not String`
+cluster (3 programs, e.g. `test_hash_store_boxed_returns`): a hash store through
+a parameter or poly-valued receiver whose concrete Crystal hash has an Int key
+while the store's key is a String. Ruby mixes key types in one Hash; Crystal's
+Hash has one K. The iteration-49 refusal only reaches stores whose receiver is a
+local with a single literal binding; extend it to the parameter/receiver-kind
+shape (the concrete key kind is available from `cr_map_type` on the receiver),
+and refuse by name when the key's kind differs.
 
 ## Recent iterations
 
@@ -253,3 +251,4 @@ and is not cheap.
 | 64 | 2026-10-26 | iteration 59 (driver 18): `out += v` union operand | 1 BUILDFAIL→PASS, 0 regressions; gate green | 895* expected | `+=` on a String local with a non-String operand → `sp_str_plus` (Ruby TypeError text) + `TypeError` class; `test_issue_2875` PASS; manifest changed only that program. *Expected count, not a re-baseline. |
 | 65 | 2026-10-26 | iteration 60 (driver 19): String + call site + nil narrowing | 3 BUILDFAIL→PASS, 0 regressions; gate green | 898* expected | `+` with a non-String/call operand → `sp_str_plus`; nil-tested branch reads count as nil-safe (double-count bug caught by `array_get_index_ranges`, fixed); manifest 63 programs, all re-run. *Expected count, not a re-baseline. |
 | 66 | 2026-10-26 | iteration 61 (driver 20): reopened class bodies | 4 BUILDFAIL→PASS, 2 →REFUSED, 0 regressions; gate green | 902* expected | `cr_emit_class` walks the emitting ClassNode body, not `ci->def_node`, so each reopening contributes its methods; manifest 8 programs, all BUILDFAIL. *Expected count, not a re-baseline. |
+| 67 | 2026-10-26 | iteration 62 (driver 21): eleventh full-corpus re-baseline | adopted run `20261026-194838`; 0 regressions; gate green | **902** | 12 transitions since 892 (10 PASS gains, 2 BUILDFAIL→REFUSED); inventory 72 rows (0 fixable / 53 structural / 19 environmental); M3 at 360. |

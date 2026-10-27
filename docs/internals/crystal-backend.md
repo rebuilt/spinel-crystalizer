@@ -3593,6 +3593,28 @@ Measured: `test_class_reopen_replaces_methods`,
 BUILDFAIL→REFUSED. Manifest changed for 8 programs (all BUILDFAIL). Expected
 corpus: PASS 902, DIFF 72, BUILDFAIL 360, REFUSED 6,603.
 
+### M3 iteration 62: the eleventh full loop-owned corpus run (2026-10-26)
+
+The driver's run after iteration 20 (`.agent-loop/corpus/20261026-194838`) is
+adopted. Gate: `PASS (892 PASS baselined, 0 regressions)`. Committed metrics:
+
+```
+PASS 902   DIFF 72   BUILDFAIL 360   EXITDIFF 2   REFUSED 6,603
+emission manifest: unchanged (no emission change this iteration)
+DIFF inventory: 72 rows (0 fixable / 53 structural / 19 environmental)
+```
+
+Twelve transitions since the 892 baseline, all from iterations 58–61:
+`test_multi_assign_array_underfill` DIFF→PASS; `test_multi_assign_poly_rhs`,
+`test_issue_2875`, `test_concat_print_poly_unbox`,
+`test_gc_grandparent_ivar_scan`, `test_i1041`,
+`test_class_reopen_replaces_methods`, `test_module_nested_reopen_yield`,
+`test_module_reopen_cmeth_redefine` and `test_yield_into_local_divergent`
+BUILDFAIL→PASS; `test_cvar_in_reopened_module` and
+`test_nested_module_singleton_name` BUILDFAIL→REFUSED. The fixed DIFF row is
+removed from the inventory. M1 stands at **902 / 1,000** and M3 at **360
+BUILDFAIL**.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
