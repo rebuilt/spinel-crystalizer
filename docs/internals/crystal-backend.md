@@ -3747,6 +3747,21 @@ changed for 140 programs (every class with readers gains arms); all re-run — 8
 baselined PASSes stay PASS, 5 DIFFs stay DIFF, only the 2 targets transition.
 Expected corpus: PASS 909, DIFF 72, BUILDFAIL 353, REFUSED 6,603.
 
+### M3 iteration 71: a wrong-arity user call raises at run time (2026-10-27)
+
+CRuby raises `ArgumentError` at run time when a call omits a required argument,
+while Crystal rejects the call at compile time. The generic user-call path now
+resolves the callee (with `cr_callee_scope_of_node`, which also reaches a class
+method like `M.run!`) and, for a call with no keywords to a plain
+required-parameter method with too few arguments, emits Ruby's
+`raise ArgumentError.new("wrong number of arguments (given N, expected M)")`.
+Calls in dead code keep the raise un-executed, matching CRuby; a method with
+optionals or a rest parameter is not claimed.
+
+Measured: `test_missing_positional_arg_warns` BUILDFAIL→**PASS**; the manifest
+changed for exactly that program. Expected corpus: PASS 910, DIFF 72,
+BUILDFAIL 352, REFUSED 6,603.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

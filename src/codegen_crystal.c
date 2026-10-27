@@ -9688,6 +9688,28 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
     /* The callee's scope, so an argument at a widened parameter position can be
        boxed to match its SpValue parameter type. */
     if (user_meth) callee = cr_callee_scope(g, name, rt, bare);
+    /* Ruby raises ArgumentError at RUN TIME when a statically visible call omits
+       a required argument, where Crystal rejects the call at compile time. Emit
+       that raise (Ruby's text) for a plain required-parameter method; a call with
+       keywords or a splat keeps its own path. */
+    {
+      Scope *acal = callee ? callee : cr_callee_scope_of_node(g, name, id);
+      int kw = 0;
+      if (id >= 0) {
+        int an = nt_ref(g->nt, id, "arguments");
+        if (an >= 0) {
+          int kn = 0; nt_arr(g->nt, an, "keywords", &kn);
+          kw = kn > 0;
+        }
+      }
+      if (acal && acal->body >= 0 && !kw && acal->nparams == acal->nrequired &&
+          acal->nrequired > 0 && argc < acal->nrequired &&
+          acal->rest_idx < 0 && acal->npost_rest == 0) {
+        buf_printf(b, "raise ArgumentError.new(\"wrong number of arguments "
+                      "(given %d, expected %d)\")", argc, acal->nrequired);
+        return;
+      }
+    }
     /* A method Crystal does not have on THIS receiver, whatever its name is in
        the allowlist. Checked after the user-method test, so a method the program
        defines always wins, and before the allowlist gate, which cannot see a
