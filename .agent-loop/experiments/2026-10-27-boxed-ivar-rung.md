@@ -45,3 +45,19 @@ honest-refusal→BUILDFAIL conversions. The rung is the right next target, but t
 read-safety predicate needs a per-operator table first (and the two PASS
 programs are the canaries). Tree reverted; fast gate green; counts unchanged
 (952 / 302 / 6,612 expected).
+
+## Second measurement (iteration 123)
+
+Adding the per-operator read-safety table (`+` allowed, every other binop
+refuses) did **not** change the transition set at all — the same 12 gains, 2
+PASS→REFUSED, 2 REFUSED→DIFF, 8 REFUSED→BUILDFAIL. Excluding Struct classes from
+the boxed path did not restore the two canaries either.
+
+Diagnosis from the two canaries: both EMIT (rc=0, PASS) at HEAD, and both are
+files with several classes (`test_unset_ivar_param_boxes_nil` has `Deep` with no
+`initialize`, whose `@n` already takes the boxed path). Relaxing `!has_init`
+makes a DIFFERENT class in the same file take the boxed path, and the refusal
+reports that class at the line of the *file's* failure (24 / 37), which hides
+which class changed. The next attempt needs a per-class diagnostic (print the
+class whose ivar is being decided) to isolate it; the operator table alone is not
+the missing piece.
