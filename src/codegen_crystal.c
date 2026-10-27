@@ -448,7 +448,7 @@ static void cr_emit_if(CrGen *g, int id, Buf *b, int indent);
 static void cr_emit_case(CrGen *g, int id, Buf *b, int indent);
 static int cr_subtree_calls_next(CrGen *g, int id);
 static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
-                          int depth);
+                          int depth, int node);
 static void cr_emit_method(CrGen *g, Scope *s, Buf *b);
 static int cr_single_expr(const NodeTable *nt, int stmts_id);
 static int cr_tail_stmt(CrGen *g, int body);
@@ -11138,7 +11138,7 @@ static void cr_emit_spstr_string_reopen(CrGen *g, int ci, Buf *b) {
 }
 
 static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
-                          int depth) {
+                          int depth, int node) {
   g->nclasses++;
   /* No user class inherits SpObject in P21: a widened array holds only scalars,
      which live in SpValue's Raw union directly, so nothing needs the object base.
@@ -11437,11 +11437,18 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
   Scope *dmeth[256]; int ndmeth = 0;
 
   /* methods: walk the body's DefNodes (and class-level constants) */
+  /* The node being emitted, not necessarily ci->def_node: a class or module can
+     be REOPENED (`module NS; class Base; ...` again). The analyzer keeps one
+     ClassInfo, so using its first def_node would re-emit the FIRST body at every
+     reopening and silently drop the methods added later ("undefined method
+     'transaction' for NS::Base.class"). Emit the body of the node that spelling
+     resolved to; Pass 1 calls this once per ClassNode/ModuleNode. */
+  int cdef = node >= 0 ? node : ci->def_node;
   int cbody = -1;
-  if (ci->def_node >= 0) {
-    const char *cty = nt_type(g->nt, ci->def_node);
+  if (cdef >= 0) {
+    const char *cty = nt_type(g->nt, cdef);
     if (cty && (sp_streq(cty, "ClassNode") || sp_streq(cty, "ModuleNode")))
-      cbody = nt_ref(g->nt, ci->def_node, "body");
+      cbody = nt_ref(g->nt, cdef, "body");
     else if (ci->is_struct && !ci->is_data && cty && sp_streq(cty, "ConstantWriteNode")) {
       /* block-form: Point = Struct.new(:x) do def m; end end -- the methods live
          in the call's block body (the analyzer fixes their class_id to this one). */
@@ -11479,7 +11486,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
         if (cp >= 0) nm = nt_str(g->nt, cp, "name");
         int ci = nm ? comp_class_index(g->c, nm) : -1;
         if (ci >= 0) cr_emit_class(g, &g->c->classes[ci], b, kk == NK_ModuleNode,
-                                   depth + 1);
+                                   depth + 1, arr[i]);
         else cr_mark_unsupported(g, arr[i], "a nested class/module");
       } else if (kk == NK_ConstantWriteNode) {
         cr_emit_stmt(g, arr[i], b, 1);   /* pure declaration; hoists safely */
@@ -12180,7 +12187,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
         if (cp >= 0) nm = nt_str(nt, cp, "name");
         int ci = nm ? comp_class_index(c, nm) : -1;
         if (ci >= 0) {
-          cr_emit_class(&g, &c->classes[ci], &b, kk == NK_ModuleNode, 0);
+          cr_emit_class(&g, &c->classes[ci], &b, kk == NK_ModuleNode, 0, tstmts[k]);
           cr_emit_sp_box_overload(&c->classes[ci], &b, kk == NK_ModuleNode);
           cr_emit_sp_box_send_overload(c, &c->classes[ci], &b, kk == NK_ModuleNode);
           if (c->classes[ci].name && sp_streq(c->classes[ci].name, "String"))
@@ -12192,7 +12199,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
       } else if (kk == NK_ConstantWriteNode) {
         int sci = cr_struct_def_ci(c, tstmts[k]);
         if (sci >= 0) {
-          cr_emit_class(&g, &c->classes[sci], &b, 0, 0);
+          cr_emit_class(&g, &c->classes[sci], &b, 0, 0, -1);
           cr_emit_sp_box_overload(&c->classes[sci], &b, 0);
           cr_emit_sp_box_send_overload(c, &c->classes[sci], &b, 0);
         }

@@ -1,13 +1,13 @@
 # Loop state
 
-Last updated: 2026-10-26 (driver iteration 19 / loop iteration 60)
+Last updated: 2026-10-26 (driver iteration 20 / loop iteration 61)
 Base commit: `66c2a048a` (iteration 46: variadic Struct#dig)
-Current milestone: **M3 — zero BUILDFAIL rows** (366 expected; 371 at the 892 baseline)
-PASS **892** adopted; **898 / DIFF 72 / BUILDFAIL 366** expected after iteration 60; REFUSED 6,601
-Status: **iteration 60 landed, gate green.** The `String#+` call site goes
-through `sp_str_plus` for non-String/call operands, and nil-tested branches count
-their reads as nil-safe, closing three cluster BUILDFAILs. M1 at 892/1,000 (898
-expected); M2 complete; M3 at 371 → 366 expected.
+Current milestone: **M3 — zero BUILDFAIL rows** (360 expected; 371 at the 892 baseline)
+PASS **892** adopted; **902 / DIFF 72 / BUILDFAIL 360** expected after iteration 61; REFUSED 6,603
+Status: **iteration 61 landed, gate green.** Reopened classes/modules emit their
+own body instead of the first one again, recovering four BUILDFAILs and refusing
+two by name. M1 at 892/1,000 (902 expected); M2 complete; M3 at 371 → 360
+expected.
 
 ## Before iteration 1
 
@@ -174,18 +174,16 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-`test_nullable_poly_hash_arg_unbox` is the last program of the `String#+` cluster:
-its receiver is an untyped method parameter (`def act(n); n + 100; end` called
-with several types), so the analyzer gives no String kind to key the rewrite on.
-Next experiment: find the emitted-receiver kind at the call site (the call's
-inferred argument types) and route a String-typed instantiation through
-`sp_str_plus`; measure the method-param/widening subsets first. If the seam is
-not cheap, leave it and take the survey's next refusal rung.
-
-At the next adoption (driver run after iteration 20): remove
+The driver runs the full corpus at the end of this iteration. **Adopt that run**
+next turn: verify the counts against it (expect PASS 902, DIFF 72, BUILDFAIL 360,
+REFUSED 6,603) and remove
 `test_multi_assign_array_underfill<TAB>crash:oob<TAB>structural` from the
-inventory; verify the measured counts against the run (expect PASS 898, DIFF 72,
-BUILDFAIL 366, REFUSED 6,601).
+inventory in the same commit.
+
+After the adoption, take the survey's next rung from the new run's BUILDFAIL
+list; the `String#+` remainder (`test_nullable_poly_hash_arg_unbox`) needs the
+poly-arithmetic seam (untyped parameter receiving an `Int64 | String` argument)
+and is not cheap.
 
 ## Recent iterations
 
@@ -254,3 +252,4 @@ BUILDFAIL 366, REFUSED 6,601).
 | 63 | 2026-10-26 | iteration 58 (driver 17): non-literal masgn splitter | 2 PASS gained (1 DIFF, 1 BUILDFAIL), 0 regressions; gate green | 894* expected | `sp_masgn_at` (Tuple/Array/scalar overloads) + nil-tolerant per-target reads with `.not_nil!` for concrete uses; `multi_assign_array_underfill` PASS and `multi_assign_poly_rhs` PASS; manifest 19 programs, 3 PASS regressions caught and fixed by the Tuple overload. *Expected count, not a re-baseline. |
 | 64 | 2026-10-26 | iteration 59 (driver 18): `out += v` union operand | 1 BUILDFAIL→PASS, 0 regressions; gate green | 895* expected | `+=` on a String local with a non-String operand → `sp_str_plus` (Ruby TypeError text) + `TypeError` class; `test_issue_2875` PASS; manifest changed only that program. *Expected count, not a re-baseline. |
 | 65 | 2026-10-26 | iteration 60 (driver 19): String + call site + nil narrowing | 3 BUILDFAIL→PASS, 0 regressions; gate green | 898* expected | `+` with a non-String/call operand → `sp_str_plus`; nil-tested branch reads count as nil-safe (double-count bug caught by `array_get_index_ranges`, fixed); manifest 63 programs, all re-run. *Expected count, not a re-baseline. |
+| 66 | 2026-10-26 | iteration 61 (driver 20): reopened class bodies | 4 BUILDFAIL→PASS, 2 →REFUSED, 0 regressions; gate green | 902* expected | `cr_emit_class` walks the emitting ClassNode body, not `ci->def_node`, so each reopening contributes its methods; manifest 8 programs, all BUILDFAIL. *Expected count, not a re-baseline. |

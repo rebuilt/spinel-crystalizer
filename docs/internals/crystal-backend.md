@@ -3573,6 +3573,26 @@ Measured: `test_concat_print_poly_unbox`, `test_gc_grandparent_ivar_scan` and
 re-run (45 baselined PASSes stay PASS, 4 DIFFs stay DIFF, the rest BUILDFAIL).
 Expected corpus: PASS 898, DIFF 72, BUILDFAIL 366, REFUSED 6,601.
 
+### M3 iteration 61: reopened classes emit their own body (2026-10-26)
+
+A class or module written a second time (`module NS; class Base; def
+self.transaction; ...`) emitted the FIRST body again: the analyzer keeps one
+ClassInfo whose `def_node` is the first ClassNode, and `cr_emit_class` always
+walked that body, so methods added by the reopening were silently dropped
+("undefined method 'transaction' for NS::Base.class"). `cr_emit_class` now takes
+the node being emitted (`-1` for the Struct `ConstantWrite` path) and walks its
+body; Pass 1 calls it once per ClassNode/ModuleNode and the nested-class
+recursion passes the nested node, so each reopening contributes its own methods.
+Class-wide pieces (ivars, readers/writers, synthesized initialize, box helpers)
+still come from the ClassInfo.
+
+Measured: `test_class_reopen_replaces_methods`,
+`test_module_nested_reopen_yield`, `test_module_reopen_cmeth_redefine` and
+`test_yield_into_local_divergent` BUILDFAIL→**PASS**;
+`test_cvar_in_reopened_module` and `test_nested_module_singleton_name`
+BUILDFAIL→REFUSED. Manifest changed for 8 programs (all BUILDFAIL). Expected
+corpus: PASS 902, DIFF 72, BUILDFAIL 360, REFUSED 6,603.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
