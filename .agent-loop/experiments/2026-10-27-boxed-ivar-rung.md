@@ -61,3 +61,35 @@ reports that class at the line of the *file's* failure (24 / 37), which hides
 which class changed. The next attempt needs a per-class diagnostic (print the
 class whose ivar is being decided) to isolate it; the operator table alone is not
 the missing piece.
+
+## Third measurement (iteration 124): the rung is READY but blocked on inventory
+
+Re-measured the relaxation cleanly (no operator table, no struct exclusion):
+
+```
+27 programs move:  13 REFUSED -> PASS   0 PASS regressions
+                   12 REFUSED -> BUILDFAIL
+                    2 REFUSED -> DIFF  (case_when_value_constant,
+                                        str_array_include_nil_arg)
+```
+
+The 13 gains include `ivar_polymorphic`, `poly_gc`, `user_class_aset_dispatch`,
+`isa_guarded_return_narrow`, `issue224_bare_new_inherited`,
+`void_value_hash_store_nil`, `bundle_class_15`, ... and the two earlier canaries
+now PASS (the iteration-122 "PASS → REFUSED" reading was wrong: they EMIT with
+the relaxation alone).
+
+Gate green. NOT landed for one bookkeeping reason: the two new DIFFs cannot be
+inventoried. `crystal_diff_inventory.sh` validates against the committed
+baseline run and rejects a row for a program that is not DIFF there ("stale
+inventory row"), so the contract "every new DIFF has a row and the check passes"
+cannot be satisfied until a full corpus run is adopted. The driver's delta/corpus
+runner has failed on every attempt so far ("outdir is not empty").
+
+The 12 REFUSED→BUILDFAILs are a diagnostic regression that the operand/receiver
+predicates would need to narrow (the per-operator table removes 2 of them but
+over-refuses the two canaries, which are multi-class files).
+
+So the rung is measured, ready, and gated; it needs (a) a full corpus run to
+adopt (so the 2 DIFFs can be inventoried) and (b) a finer read-safety predicate
+for the 12.
