@@ -3550,6 +3550,29 @@ that program. The `+` call-site seam stays unlanded on purpose — it builds
 reads raise KeyError where Ruby answers nil), turning a BUILDFAIL into a DIFF for
 no PASS. Expected corpus: PASS 895, DIFF 72, BUILDFAIL 369, REFUSED 6,601.
 
+### M3 iteration 60: String `+` call site and nil-tested narrowing (2026-10-26)
+
+The `String#+`-with-a-union cluster's second seam is the call site: the `+=`
+helper is now used for any `+` on a String receiver whose operand is not
+statically a String/SpStr, or is a method call (a nilable ivar behind an
+untyped-return method emits `String?` although the analyzer types the call
+String). The helper concatenates a String/SpStr and raises Ruby's TypeError
+otherwise.
+
+Landing it exposed `test_concat_print_poly_unbox`'s next seam: `raw =
+node["text"]` inside `text = raw.nil? ? "" : raw` raised KeyError for a missing
+key where Ruby answers nil. `cr_scan_nil_uses` now treats a read of `x` in the
+non-nil branch of a nil test (`x.nil? ? a : x`, `if x`, `unless x.nil?`) as a
+safe use. The first cut double-counted reads the plain scan already marks safe
+(`x.to_s`, `p x`, `x || d`), which made `safe > reads` and declared a nilable
+local concrete; `test_array_get_index_ranges` regressed PASS→DIFF and the
+narrowing now skips an already-safe position.
+
+Measured: `test_concat_print_poly_unbox`, `test_gc_grandparent_ivar_scan` and
+`test_i1041` BUILDFAIL→**PASS**. The manifest changed for 63 programs; all were
+re-run (45 baselined PASSes stay PASS, 4 DIFFs stay DIFF, the rest BUILDFAIL).
+Expected corpus: PASS 898, DIFF 72, BUILDFAIL 366, REFUSED 6,601.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

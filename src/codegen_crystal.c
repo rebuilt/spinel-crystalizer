@@ -2637,6 +2637,71 @@ static int cr_peek(CrGen *g, int a) {
    the child must NOT be walked again by the caller's generic child loop, so the
    id is recorded in `handled` and the caller skips it -- otherwise the same read
    is counted once as safe and once as unsafe and every local looks unsafe. */
+/* Mark one read of `name` as nil-safe WITHOUT counting a new read: the normal
+   scan already counted the read, this only balances the safe count for a read
+   the branch narrowing proves non-nil. */
+static void cr_tally_safe_only(NilUseTally *t, const char *name) {
+  if (!name) return;
+  for (int i = 0; i < t->n; i++)
+    if (sp_streq(t->names[i], name)) { t->safe[i]++; return; }
+  if (t->n == t->cap) {
+    t->cap = t->cap ? t->cap * 2 : 16;
+    t->names = realloc(t->names, sizeof(char *) * t->cap);
+    t->reads = realloc(t->reads, sizeof(int) * t->cap);
+    t->safe  = realloc(t->safe,  sizeof(int) * t->cap);
+  }
+  t->names[t->n] = (char *)name; t->reads[t->n] = 0; t->safe[t->n] = 1; t->n++;
+}
+
+/* `x.nil? ? a : x` (and `if x` / `unless x.nil?` forms) narrow x in one branch:
+   a read of x there cannot see nil, so it tolerates the nilable declaration. */
+static void cr_mark_narrowed_reads(CrGen *g, int id, NilUseTally *out,
+                                   const char *name, int depth) {
+  if (id < 0 || !name || depth > 40) return;
+  if (nt_kind(g->nt, id) == NK_LocalVariableReadNode) {
+    const char *rn = nt_str(g->nt, id, "name");
+    if (!rn || !sp_streq(rn, name)) return;
+    /* The plain scan ALREADY marks a read safe when it is the receiver of a
+       query (nil?/inspect/to_s/to_a), an argument of p/puts/print/pp, or the
+       left of `||`; bumping those again would make safe exceed reads, which
+       turns a nilable local concrete. Only the remaining reads need the
+       narrowing mark. */
+    int par = g->parent ? g->parent[id] : -1;
+    if (par >= 0) {
+      NodeKind pk = nt_kind(g->nt, par);
+      if (pk == NK_CallNode && nt_ref(g->nt, par, "receiver") == id) {
+        const char *pn = nt_str(g->nt, par, "name");
+        if (pn && (sp_streq(pn, "nil?") || sp_streq(pn, "inspect") ||
+                   sp_streq(pn, "to_s") || sp_streq(pn, "to_a")))
+          return;
+      }
+      if (pk == NK_OrNode && nt_ref(g->nt, par, "left") == id) return;
+      /* an argument of a print: its ArgumentsNode parent names the call */
+      int pa = par;
+      if (pk == NK_ArrayNode) pa = g->parent[par];   /* element of a printed array */
+      if (pa >= 0) {
+        const char *pt = nt_type(g->nt, pa);
+        if (pt && sp_streq(pt, "ArgumentsNode")) {
+          int pc = g->parent[pa];
+          const char *pcn = (pc >= 0 && nt_kind(g->nt, pc) == NK_CallNode) ? nt_str(g->nt, pc, "name") : NULL;
+          if (pcn && (sp_streq(pcn, "p") || sp_streq(pcn, "puts") || sp_streq(pcn, "print") ||
+                      sp_streq(pcn, "pp")))
+            return;
+        }
+      }
+    }
+    cr_tally_safe_only(out, name);
+    return;
+  }
+  for (int i = 0; i < nt_num_refs(g->nt, id); i++)
+    cr_mark_narrowed_reads(g, nt_ref_at(g->nt, id, i), out, name, depth + 1);
+  for (int i = 0; i < nt_num_arrs(g->nt, id); i++) {
+    int n = 0; const int *a = nt_arr_at(g->nt, id, i, &n);
+    for (int j = 0; j < n; j++)
+      cr_mark_narrowed_reads(g, a[j], out, name, depth + 1);
+  }
+}
+
 static void cr_nil_slot(CrGen *g, int a, NilUseTally *out, int *handled, int *nhandled) {
   int r = cr_peek(g, a);
   handled[(*nhandled)++] = a;
@@ -2670,6 +2735,30 @@ static void cr_scan_nil_uses(CrGen *g, int id, NilUseTally *out, int safe) {
     }
   } else if (k == NK_OrNode) {
     cr_nil_slot(g, nt_ref(g->nt, id, "left"), out, handled, &nh);
+  } else if (k == NK_IfNode || k == NK_UnlessNode) {
+    int pred = cr_peek(g, nt_ref(g->nt, id, "predicate"));
+    const char *nn = NULL;
+    int then_safe = 0, else_safe = 0;
+    if (pred >= 0 && nt_kind(g->nt, pred) == NK_CallNode &&
+        sp_streq(nt_str(g->nt, pred, "name"), "nil?")) {
+      int r = nt_ref(g->nt, pred, "receiver");
+      if (r >= 0 && nt_kind(g->nt, r) == NK_LocalVariableReadNode) {
+        nn = nt_str(g->nt, r, "name");
+        else_safe = (k == NK_IfNode);      /* `x.nil? ? a : x` */
+        then_safe = (k == NK_UnlessNode);  /* `unless x.nil? ... else x` */
+      }
+    } else if (pred >= 0 && nt_kind(g->nt, pred) == NK_LocalVariableReadNode) {
+      nn = nt_str(g->nt, pred, "name");
+      then_safe = (k == NK_IfNode);        /* `x ? x.a : b` */
+      else_safe = (k == NK_UnlessNode);
+    }
+    if (nn) {
+      if (then_safe)
+        cr_mark_narrowed_reads(g, nt_ref(g->nt, id, "statements"), out, nn, 0);
+      if (else_safe)
+        cr_mark_narrowed_reads(g, nt_ref(g->nt, id,
+                              k == NK_IfNode ? "subsequent" : "else_clause"), out, nn, 0);
+    }
   }
 
   for (int i = 0; i < nt_num_refs(g->nt, id); i++) {
@@ -5971,6 +6060,29 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
     if ((sp_streq(name, "==") || sp_streq(name, "!=")) &&
         nt_kind(g->nt, argv[0]) == NK_NilNode)
       g->nil_ok = 1;
+    /* Ruby's String#+ needs a String operand and raises TypeError for
+       everything else. Crystal's String#+ rejects a union/nil/int operand at
+       COMPILE time even when the value is a String at run time
+       (`"a" + (Int64 | String)`), so those sites go through sp_str_plus (the
+       same helper the `+=` path uses), which concatenates a String (or its
+       SpStr form) and raises Ruby's TypeError for every other kind. */
+    if (sp_streq(name, "+") && argc == 1 && recv >= 0 &&
+        comp_ntype(g->c, recv) == TY_STRING &&
+        !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0) &&
+        ((comp_ntype(g->c, argv[0]) != TY_STRING &&
+          comp_ntype(g->c, argv[0]) != TY_STRBUF) ||
+         /* A method call may emit a nilable result (`def own; @own; end` with
+            `@own : String?`) even when the analyzer types it String; the
+            helper handles both the String and the nil case. */
+         nt_kind(g->nt, argv[0]) == NK_CallNode)) {
+      g->uses_str_plus = 1;
+      buf_puts(b, "sp_str_plus(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
     /* A concrete receiver against a boxed (poly) operand: box the receiver so
        the SpValue operator runs. `Float64#-(SpValue)` does not exist, but
        `SpValue#-(Raw)` does (the operand overloads). A boxed receiver already
