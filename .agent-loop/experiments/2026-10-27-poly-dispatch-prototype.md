@@ -87,3 +87,27 @@ So the dispatch rung is blocked either way:
 - with it: a runtime edit whose validation is a full corpus run.
 
 Reverted; tree clean; fast gate green; counts unchanged (966 / 313 / 6,588).
+
+## Landed (iteration 136)
+
+Applied together: the trigger (`cr_recv_boxed` claims a poly ivar the class
+assigns), the `cr_returns_spvalue` leaf, the no-argument `sp_send_any` arm, and
+the `sp_scalar_send` `<<` arm (a boxed plain String is a `Raw` member, so it
+never reaches an `SpBox(String)` arm).
+
+Validation: the runtime edit moves every emitted hash by construction (1,351
+hashes), so the subset was chosen to cover the blast radius: **all 136 baselined
+PASS programs whose source contains `<<`** plus the 19 programs the rung moves —
+153 programs, **143 PASS, 10 pre-existing BUILDFAIL, 0 regressions**, with 6
+gains:
+
+```
+hash_one_class_values              BUILDFAIL -> PASS
+implicit_alloc_site_holder_poly_array      REFUSED -> PASS
+implicit_alloc_site_holder_shared_method   REFUSED -> PASS
+implicit_alloc_site_holder_specialization  REFUSED -> PASS
+poly_to_s_base_user_to_s                   REFUSED -> PASS
+strbuf_object_return_boxed                 REFUSED -> PASS
+```
+
+The full corpus run (the driver's) is what re-baselines the manifest/ledger.

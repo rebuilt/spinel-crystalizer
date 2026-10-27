@@ -266,6 +266,8 @@ typedef struct {
                            appended only then. */
   int uses_bsearch_range; /* Range#bsearch over an Integer range was emitted;
                            CRuby's sequence search is appended only then. */
+  int uses_send_any;    /* a no-argument call on a boxed value of unknown
+                           class was dispatched; the helper is appended. */
   int uses_to_s_base;   /* to_s(base) on a boxed value was emitted; the
                            dispatch helper is appended only then. */
   int uses_md_name;     /* a MatchData named-group read was emitted; the
@@ -1108,6 +1110,8 @@ static int argc_1_index_read(CrGen *g, int id) {
    (Array(SpValue) / Hash(SpValue, SpValue)) also hands back an SpValue, so a
    receiver like `banks[0].n` must dispatch through the runtime seam exactly
    like a poly local does. */
+static int cr_ivar_assigned_in_init(CrGen *g, ClassInfo *ci, const char *name);
+
 static int cr_recv_boxed(CrGen *g, int recv) {
   if (recv < 0) return 0;
   /* A pinned container -- a registered local or ivar, or a constant whose own
@@ -1127,6 +1131,21 @@ static int cr_recv_boxed(CrGen *g, int recv) {
     if (rn && cr_pin_has(g, &g->poly_elems, recv, rn))
       return 1;
     return CR_POLY_LOCALS && rn && cr_is_poly(cr_local_type(g, recv, rn));
+  }
+  /* A poly IVAR the class assigns is declared `SpValue` and reads as a boxed
+     value; an ivar it never assigns is `T?` (not an SpValue read). */
+  if (rk == NK_InstanceVariableReadNode && CR_POLY_IVARS) {
+    const char *rn = nt_str(g->nt, recv, "name");
+    Scope *sc0 = comp_scope_of(g->c, recv);
+    int cid0 = (sc0 && sc0->class_id >= 0) ? sc0->class_id : g->cur_class;
+    if (rn && cid0 >= 0 && cid0 < g->c->nclasses) {
+      ClassInfo *ci0 = &g->c->classes[cid0];
+      for (int i0 = 0; i0 < ci0->nivars; i0++)
+        if (ci0->ivars[i0] && sp_streq(ci0->ivars[i0], rn) &&
+            cr_is_poly(ci0->ivar_types[i0]) &&
+            cr_ivar_assigned_in_init(g, ci0, ci0->ivars[i0]))
+          return 1;
+    }
   }
   /* A call whose callee answers a pinned-container ELEMENT is itself an
      SpValue: a call on IT dispatches (`c.bank(2).n`). The scoped key guards
@@ -2399,7 +2418,8 @@ static int cr_returns_spvalue(CrGen *g, int e) {
       }
     }
   }
-  return 0;
+  /* A leaf that already emits an SpValue: a boxed local or ivar read. */
+  return cr_node_is_spvalue(g, e);
 }
 
 /* Whole-method pre-pass: a user method whose EVERY return path answers a
@@ -7765,6 +7785,23 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
   TyKind srt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+  /* A no-argument call on a BOXED value whose class is unknown: dispatch through
+     the runtime seam (SpBox#sp_send reaches the per-class arms). */
+  if (recv >= 0 && block < 0 && argc == 0 && cr_node_is_spvalue(g, recv) &&
+      (srt == TY_POLY || srt == TY_UNKNOWN) &&
+      !(sp_streq(name, "to_s") || sp_streq(name, "inspect") ||
+        sp_streq(name, "class") || sp_streq(name, "nil?") ||
+        sp_streq(name, "==") || sp_streq(name, "!=") ||
+        sp_streq(name, "is_a?") || sp_streq(name, "kind_of?") ||
+        sp_streq(name, "instance_of?") || sp_streq(name, "object_id") ||
+        sp_streq(name, "hash") || sp_streq(name, "equal?") ||
+        sp_streq(name, "respond_to?") || sp_streq(name, "!"))) {
+    g->uses_send_any = 1;
+    buf_puts(b, "sp_send_any(");
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, ", \"%s\")", name);
+    return 1;
+  }
   /* Ruby's `File.join` joins with exactly one separator and flattens nested
      Arrays; Crystal's `File.join` keeps empty/duplicate separators and does not
      flatten (`File.join("", "a")` is "a", `File.join("a//", "b")` is "a///b").
@@ -13965,6 +14002,14 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  return nil if mode != 1\n"
     "  return nil if l > top\n"
     "  l.to_i64\n"
+    "end\n\n");
+
+  /* No-argument dispatch on a boxed value (see cr_emit_call_special). */
+  if (g.uses_send_any) buf_puts(&b,
+    "def sp_send_any(v : SpValue, name : String) : SpValue\n"
+    "  r = v.raw\n"
+    "  return r.sp_send(name, [] of SpValue) if r.is_a?(SpObject)\n"
+    "  raise ArgumentError.new(\"undefined method '#{name}' for #{sp_ruby_class_name(r)}\")\n"
     "end\n\n");
 
   /* to_s(base) on a boxed value (see cr_emit_call_special). */

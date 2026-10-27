@@ -4503,6 +4503,25 @@ landing were measured to be INTERPROCEDURAL (the boxed value escapes through a
 getter before a concrete method is called on it), so they need poly dispatch, not
 a read-safety predicate.
 
+### M3 iteration 136: poly-ivar reads dispatch, and `<<` on a boxed String (2026-10-27)
+
+The dispatch seam existed (`SpObject#sp_send` → `SpBox#sp_send` →
+`sp_box_send`), but `cr_node_is_spvalue` never claimed a poly IVAR read, so a
+method whose tail is a boxed ivar never entered `returns_boxed` and the dispatch
+path never fired. It now does — for an ivar the class assigns in `initialize`
+(an ivar it never assigns is `T?`, not an SpValue) — plus a `cr_returns_spvalue`
+leaf and a no-argument `sp_send_any` arm. A boxed plain `String` is a `Raw`
+member, so `<<` on it lands in `sp_scalar_send`, which gained an `when "<<"`
+arm answering `sp_box(v + sp_unbox_s(arg))` for a String and Ruby's
+ArgumentError otherwise.
+
+Six programs gain: `hash_one_class_values` (BUILDFAIL→PASS),
+`implicit_alloc_site_holder_{poly_array,shared_method,specialization}`,
+`poly_to_s_base_user_to_s` and `strbuf_object_return_boxed` (REFUSED→PASS).
+The runtime edit moves every emitted hash by construction, so the validating
+subset was all 136 baselined-PASS programs containing `<<` plus the rung's 19:
+153 programs, 143 PASS, 0 regressions.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
