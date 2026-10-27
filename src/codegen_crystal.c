@@ -101,6 +101,12 @@ typedef struct {
                          not boxed (CR_POLY_BOXED is off), so it must not be
                          unboxed as if it were an SpValue. Scope-stacked with
                          `locals`. */
+  const char *cur_write_name; /* the local being bound by the write whose value
+                         is currently emitted (lets a value choose a lazy form
+                         when the local is later `.next`ed). */
+  NameSet endless_sources; /* locals bound to an array literal holding a
+                         beginless/endless Range: a step read from one must stay
+                         lazy. */
   NameSet union_locals;  /* locals whose emitted Crystal type is a UNION (a mixed
                          literal's element read): a call whose receiver-specific
                          meaning differs per arm needs a runtime dispatch. */
@@ -208,6 +214,8 @@ typedef struct {
                            only then. */
   int uses_step;        /* a blockless step on a poly/union receiver went
                            through sp_step1/sp_step2. */
+  int uses_step_iter;   /* a step in a lazy context (block form or a local later
+                           `.next`ed) went through sp_step1_i/sp_step2_i. */
   int uses_key_error_key; /* a one-argument Hash#fetch was emitted through
                              sp_hash_fetch, which carries Ruby's KeyError#key;
                              the KeyError reopen is appended only then. */
@@ -331,11 +339,11 @@ static void nameset_add_copy(NameSet *s, const char *name) {
 /* Save the current depth so a nested scope (method/block) can be popped back.
    Both the declared-local and the boxed-local sets are stacked together. */
 typedef struct { int locals_n, boxed_n, spstr_n, spstr_a_n, spstr_h_n, spstr_m_n,
-                 nl_n, ul_n; } ScopeMark;
+                 nl_n, ul_n, es_n; } ScopeMark;
 static ScopeMark cr_push_scope(CrGen *g) {
   ScopeMark m = { g->locals.n, g->boxed_locals.n, g->spstr_locals.n,
                   g->spstr_arrays.n, g->spstr_hashes.n, g->spstr_maybe.n,
-                  g->nilable_locals.n, g->union_locals.n };
+                  g->nilable_locals.n, g->union_locals.n, g->endless_sources.n };
   return m;
 }
 static void cr_pop_scope(CrGen *g, ScopeMark m) {
@@ -347,6 +355,7 @@ static void cr_pop_scope(CrGen *g, ScopeMark m) {
   g->spstr_maybe.n = m.spstr_m_n;
   g->nilable_locals.n = m.nl_n;
   g->union_locals.n = m.ul_n;
+  g->endless_sources.n = m.es_n;
 }
 
 /* ---- staged poly-runtime seam ----
@@ -3076,6 +3085,66 @@ static int cr_recv_lazy_window_chain(CrGen *g, int recv, int depth) {
    concrete: Ruby's String#match (no block) and IO/ARGF gets answer nil on a
    miss/EOF, and Crystal's forms are nilable for the same reason. A local bound
    from one is registered in nilable_locals so a receiver read can assert. */
+/* Does `val` (an ArrayNode) hold a beginless/endless Range element? */
+static int cr_array_has_endless_range(CrGen *g, int val) {
+  if (val < 0 || nt_kind(g->nt, val) != NK_ArrayNode) return 0;
+  int n = 0; const int *els = nt_arr(g->nt, val, "elements", &n);
+  for (int i = 0; i < n; i++) {
+    int u = els[i];
+    if (nt_kind(g->nt, u) == NK_ParenthesesNode) u = cr_single_expr(g->nt, nt_ref(g->nt, u, "body"));
+    if (u < 0 || nt_kind(g->nt, u) != NK_RangeNode) continue;
+    if (nt_ref(g->nt, u, "left") < 0 || nt_ref(g->nt, u, "right") < 0) return 1;
+  }
+  return 0;
+}
+
+/* Does this expression come from an array literal one of whose element Ranges
+   is beginless or endless (`[(1.5..), ...][0]`)? A step on it must stay LAZY:
+   the materialized form would never finish. */
+static int cr_value_endless_source(CrGen *g, int id) {
+  if (id < 0) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode) return cr_value_endless_source(g, nt_ref(g->nt, id, "body"));
+  if (k == NK_LocalVariableReadNode) {
+    const char *n = nt_str(g->nt, id, "name");
+    return n && cr_pin_has(g, &g->endless_sources, id, n);
+  }
+  if (k == NK_CallNode && sp_streq(nt_str(g->nt, id, "name") ? nt_str(g->nt, id, "name") : "", "[]")) {
+    int r = nt_ref(g->nt, id, "receiver");
+    if (r >= 0 && nt_kind(g->nt, r) == NK_LocalVariableReadNode) {
+      const char *rn = nt_str(g->nt, r, "name");
+      if (rn && cr_pin_has(g, &g->endless_sources, r, rn)) return 1;
+      return 0;
+    }
+    if (r >= 0 && nt_kind(g->nt, r) == NK_ArrayNode) {
+      int n = 0; const int *els = nt_arr(g->nt, r, "elements", &n);
+      for (int i = 0; i < n; i++) {
+        int u = els[i];
+        if (nt_kind(g->nt, u) == NK_ParenthesesNode) u = cr_single_expr(g->nt, nt_ref(g->nt, u, "body"));
+        if (u < 0 || nt_kind(g->nt, u) != NK_RangeNode) continue;
+        if (nt_ref(g->nt, u, "left") < 0 || nt_ref(g->nt, u, "right") < 0) return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+/* Is `name` (in `sc`) used as the receiver of `next` anywhere? Then a step bound
+   to it must answer a lazy Iterator, not the materialized Array. */
+static int cr_name_uses_next(CrGen *g, Scope *sc, const char *name) {
+  if (!name) return 0;
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *cn = nt_str(g->nt, id, "name");
+    if (!cn || !sp_streq(cn, "next")) continue;
+    int r = nt_ref(g->nt, id, "receiver");
+    if (r < 0 || nt_kind(g->nt, r) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, r, "name");
+    if (rn && sp_streq(rn, name) && comp_scope_of(g->c, r) == sc) return 1;
+  }
+  return 0;
+}
+
 /* Does this expression's EMITTED Crystal type form a union although the
    analyzer gave it one kind? The emitter ships a union for an element read of a
    MIXED array literal (`[(1..10), 5][0]`) and for a local bound from one.
@@ -7333,11 +7402,32 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      and Crystal's Int#step takes no argument at all. Dispatch in a helper that
      answers an Array (Ruby's Enumerator is only used with to_a/map here) and
      raises Ruby's errors for step 0 and a non-numeric receiver. */
-  if (recv >= 0 && block < 0 && (argc == 1 || argc == 2) && sp_streq(name, "step") &&
+  if (recv >= 0 && (argc == 1 || argc == 2) && sp_streq(name, "step") &&
       (srt == TY_POLY || srt == TY_UNKNOWN || cr_value_emitted_union(g, recv)) &&
       !cr_user_method_ok(g, name, TY_POLY, 0)) {
-    g->uses_step = 1;
-    buf_printf(b, "sp_step%d(", argc);
+    if (block >= 0) {
+      /* The block form must stay LAZY (an endless Range cannot be
+         materialized, and `break` must stop the walk): a Range iterator's
+         `each` answers both. */
+      g->uses_step_iter = 1;
+      buf_printf(b, "sp_step%d_i(", argc);
+      cr_emit_recv(g, recv, b);
+      for (int i = 0; i < argc; i++) {
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[i], b);
+      }
+      buf_puts(b, ").each");
+      cr_emit_block(b, g, block, 0, recv, "step");
+      return 1;
+    }
+    /* A local that is later `.next`ed needs the lazy iterator; anything else
+       takes the materialized Array (Ruby's Enumerator prints/`map`s as an
+       Array in the places the corpus uses). */
+    int want_iter = cr_value_endless_source(g, recv) ||
+                    (g->cur_write_name &&
+                     cr_name_uses_next(g, comp_scope_of(g->c, id), g->cur_write_name));
+    if (want_iter) g->uses_step_iter = 1; else g->uses_step = 1;
+    buf_printf(b, want_iter ? "sp_step%d_i(" : "sp_step%d(", argc);
     cr_emit_recv(g, recv, b);
     for (int i = 0; i < argc; i++) {
       buf_puts(b, ", ");
@@ -10508,10 +10598,15 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
         nameset_add(&g->locals, name);
         int savv = g->nil_ok;
         if (missing) g->nil_ok = 1;   /* the RHS read is itself a maybe-missing read */
+        const char *saved_wn = g->cur_write_name;
+        g->cur_write_name = name;
         cr_emit_expr(g, val, b);
+        g->cur_write_name = saved_wn;
         g->nil_ok = savv;
         if (name && cr_value_emitted_union(g, val))
           cr_pin_add_local(g, &g->union_locals, id, name);
+        if (name && cr_array_has_endless_range(g, val))
+          cr_pin_add_local(g, &g->endless_sources, id, name);
         if (name && cr_value_maybe_nil(g, val) && !missing) {
           /* The analyzer typed the result concretely (MatchData, String); the
              emitted call is nilable, so a receiver read must assert. */
@@ -12448,10 +12543,40 @@ char *codegen_program_crystal(const NodeTable *nt) {
   }
   cr_pop_scope(&g, saved);
 
-  /* step on a poly/union receiver. Appended only when used. */
-  if (g.uses_step) buf_puts(&b,
-    "class NoMethodError < Exception\n"
+  /* The lazy step form (block or a local later `.next`ed): Crystal's Range
+     iterators match Ruby's Enumerator for endless ranges, float steps, `next`
+     and `break`. Appended only when used. */
+  if (g.uses_step_iter) buf_puts(&b,
+    "def sp_step1_i(x : Range, a)\n"
+    "  raise ArgumentError.new(\"step can't be 0\") if a == 0\n"
+    "  x.step(a)\n"
     "end\n"
+    "def sp_step1_i(x : Int, a)\n"
+    "  (x..a).step(1)\n"
+    "end\n"
+    "def sp_step1_i(x : Float, a)\n"
+    "  (x..a).step(1)\n"
+    "end\n"
+    "def sp_step1_i(x, a)\n"
+    "  raise NoMethodError.new(\"undefined method 'step' for an instance of #{x.class}\")\n"
+    "end\n"
+    "def sp_step2_i(x : Int, limit, by)\n"
+    "  raise ArgumentError.new(\"step can't be 0\") if by == 0\n"
+    "  (x..limit).step(by)\n"
+    "end\n"
+    "def sp_step2_i(x : Float, limit, by)\n"
+    "  raise ArgumentError.new(\"step can't be 0\") if by == 0\n"
+    "  (x..limit.to_f).step(by)\n"
+    "end\n"
+    "def sp_step2_i(x, limit, by)\n"
+    "  raise NoMethodError.new(\"undefined method 'step' for an instance of #{x.class}\")\n"
+    "end\n\n");
+
+  /* step on a poly/union receiver. Appended only when used. */
+  if (g.uses_step || g.uses_step_iter) buf_puts(&b,
+    "class NoMethodError < Exception\n"
+    "end\n");
+  if (g.uses_step) buf_puts(&b,
     "def sp_step1(x : Range, a)\n"
     "  raise ArgumentError.new(\"step can't be 0\") if a == 0\n"
     "  x.step(a).to_a\n"

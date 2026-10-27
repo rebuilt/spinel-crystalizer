@@ -3800,6 +3800,26 @@ two programs; the other (`test_boxed_endless_float_step`) stays BUILDFAIL — it
 also needs the BLOCK form and `Enumerator#next`. Expected corpus: PASS 911,
 DIFF 72, BUILDFAIL 351, REFUSED 6,603.
 
+### M3 iteration 74: a lazy step for endless ranges, blocks and `.next` (2026-10-27)
+
+The Array-answering `sp_step1`/`sp_step2` helpers cannot serve a BLOCK form (the
+walk must not materialize), an endless Range (materializing never finishes), or a
+result later used as `receiver.next` (an Array has no `next`). A lazy
+`sp_step1_i`/`sp_step2_i` family returns Crystal's Iterator, and the emitter picks
+it for the block form (`.each` + the block, so `break` stops an endless walk),
+for a local later `.next`ed (`cr_name_uses_next`), and for a step read from an
+endless source (`endless_sources` marks a local bound to an array literal holding
+a beginless/endless Range). A mixed-literal element `(1.5..)` is a
+ParenthesesNode whose body is a StatementsNode, so the range check unwraps with
+`cr_single_expr`; without that the endless source was missed and the Array helper
+hung.
+
+Measured: `test_boxed_endless_float_step` BUILDFAIL→**PASS** (and
+`test_boxed_range_step` keeps PASS with unchanged emission — its mixed literal has
+no endless range, so it keeps the Array form that prints/`map`s like Ruby's
+Enumerator). Manifest changed for exactly the one program. Expected corpus:
+PASS 912, DIFF 72, BUILDFAIL 350, REFUSED 6,603.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

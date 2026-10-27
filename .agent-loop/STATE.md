@@ -1,14 +1,13 @@
 # Loop state
 
-Last updated: 2026-10-27 (driver iteration 32 / loop iteration 73)
+Last updated: 2026-10-27 (driver iteration 33 / loop iteration 74)
 Base commit: `66c2a048a` (iteration 46: variadic Struct#dig)
-Current milestone: **M3 — zero BUILDFAIL rows** (351 expected; 352 at the 910 baseline)
-PASS **910** adopted; **911 / DIFF 72 / BUILDFAIL 351** expected after iteration 73; REFUSED 6,603
-Status: **iteration 73 landed, gate green.** Blockless `step` on a poly or
-union-emitted receiver dispatches per arm (Range step vs Integer/Float limit) in
-`sp_step1`/`sp_step2`, with a new `union_locals` fact for mixed-literal element
-reads. One BUILDFAIL became PASS. M1 at 910/1,000 (911 expected); M2 complete;
-M3 at 352 → 351 expected.
+Current milestone: **M3 — zero BUILDFAIL rows** (350 expected; 352 at the 910 baseline)
+PASS **910** adopted; **912 / DIFF 72 / BUILDFAIL 350** expected after iteration 74; REFUSED 6,603
+Status: **iteration 74 landed, gate green.** A lazy `sp_step1_i`/`sp_step2_i`
+family serves the block form, endless ranges and a later `.next`; the Array
+helpers stay for the finite mixed-literal case. One BUILDFAIL became PASS. M1 at
+910/1,000 (912 expected); M2 complete; M3 at 352 → 350 expected.
 
 ## Before iteration 1
 
@@ -175,13 +174,14 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-`test_boxed_endless_float_step` is one step away from the same shape: it also
-uses the BLOCK form (`xs[0].step(0.5) { |x| break ... }` on an endless Range)
-and `Enumerator#next`. Next experiment: a lazy `sp_step1i`/`sp_step2i` returning
-Crystal's Iterator for the block form (`.each { }`, which supports `break`) and
-for a step bound to a local that is later `.next`ed; keep the Array-answering
-helpers for `first`/`to_a`/`map` so `test_boxed_range_step` stays green, and
-measure both tests plus the `step*` subset.
+The step family is closed. The driver's full run is due after iteration 35.
+Meanwhile take the survey's next singleton; the `Integer#to_i(base)` shape
+(`test_poly_to_i_base`) needs the same union fact — the receiver `vals[0]` of a
+heterogeneous literal is a union while `comp_ntype` says String, so the call is
+emitted natively. Reuse `cr_value_emitted_union` in the `to_i(1 arg)` branch
+(helper `sp_to_i_base` was prototyped and reverted in iteration 30 only because
+the condition keyed on the analyzer type) and measure the `poly_to_i`/`to_i*`
+subsets.
 
 ## Recent iterations
 
@@ -263,3 +263,4 @@ measure both tests plus the `step*` subset.
 | 76 | 2026-10-27 | iteration 71 (driver 30): wrong-arity user call | 1 BUILDFAIL→PASS, 0 regressions; gate green | 910* expected | `cr_callee_scope_of_node` arity check → Ruby's `raise ArgumentError.new("wrong number of arguments (given N, expected M)")` at run time; manifest changed only that program. *Expected count, not a re-baseline. |
 | 77 | 2026-10-27 | iteration 72 (driver 31): thirteenth full-corpus re-baseline | adopted run `20261027-014856`; 0 regressions; gate green | **910** | 5 transitions since 905, all BUILDFAIL→PASS (nilable receivers ×2, Struct arms ×2, wrong-arity); inventory unchanged (72 rows, 0 fixable); M3 at 352. |
 | 78 | 2026-10-27 | iteration 73 (driver 32): blockless boxed step | 1 BUILDFAIL→PASS, 0 regressions; gate green | 911* expected | `sp_step1`/`sp_step2` per-arm dispatch (Range step vs Integer/Float limit) + `union_locals` (mixed-literal element reads); manifest 2 programs (the other stays BUILDFAIL: block form/`next`). *Expected count, not a re-baseline. |
+| 79 | 2026-10-27 | iteration 74 (driver 33): lazy step | 1 BUILDFAIL→PASS, 0 regressions; gate green | 912* expected | `sp_step1_i`/`sp_step2_i` for the block form / `.next` / endless sources (`endless_sources`); Array helpers stay for finite mixed literals; manifest changed only that program. *Expected count, not a re-baseline. |
