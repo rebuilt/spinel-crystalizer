@@ -51,3 +51,19 @@ inert without it).
 Next: extend the top-level `sp_box_send` generator with args-aware arms for the
 class's own `[]`/`[]=` (and reuse the param-type unboxing already written for the
 in-class arms).
+
+## Fifth measurement (iteration 142)
+
+Added the args-aware `[]` arm to the TOP-LEVEL `sp_box_send` generator: a scan of
+the class's scopes for a one-parameter `[]`, a prefix
+`if name == "[]" && args.size == 1 ... end` before the zero-argument guard, and
+`if (!narms && !br_ok) return;`. The emitter built, but **`bin/spinel` then
+SEGFAULTED** on the target program (before this change it printed a refusal or a
+build error) — so the scan reads something unsafe (`nt_type`/`scope_local` on a
+node that is null, or a scope whose `def_node` is -1 in a class the loop reaches).
+
+Reverted immediately; `bin/spinel` is healthy again. The next attempt must:
+1. run the emit-only step (no crystal build) on the target after each edit;
+2. guard the scan with `sc2->def_node >= 0` BEFORE `nt_ref`, and skip scopes whose
+   class_id is not the emitter's class (including inherited ones);
+3. print the arm count/param type under a debug env var before emitting.
