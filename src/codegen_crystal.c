@@ -3839,6 +3839,11 @@ static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) 
     return "ends_with?";
   }
   if (sp_streq(n, "exclude_end?"))  return "excludes_end?";
+  /* Ruby's Hash#each_pair is an alias of Hash#each; Crystal spells it `each`
+     (a block gets key, value; a blockless call is the pair iterator). */
+  if (sp_streq(n, "each_pair") && recv >= 0 &&
+      (ty_is_hash(comp_ntype(g->c, recv)) || cr_recv_pin_kind(g, recv) == 2))
+    return "each";
   /* Ruby's Time#mon / Time#mday are aliases of month / day; Crystal spells the
      full names. */
   if ((sp_streq(n, "mon") || sp_streq(n, "mday")) && recv >= 0 &&

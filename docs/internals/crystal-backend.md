@@ -4280,6 +4280,19 @@ DIFF, so `Time.parse(str)` is refused by name instead.
 `test_time_parse_unread_form` is BUILDFAIL → REFUSED; `test_time_parse` was
 already REFUSED. Manifest moves exactly that one program. Gate green.
 
+### M3 iteration 106: Hash#each_pair is each (2026-10-27)
+
+Ruby's `Hash#each_pair` is an alias of `Hash#each`; Crystal spells only `each`.
+`cr_translate_name` now renames it for a Hash (or pinned-hash) receiver. The
+rename reaches exactly one program in the manifest
+(`test_poly_enumerator_iterate`), which stays BUILDFAIL on its next seam, and it
+does NOT reach `test_hash_enum_boxed_cmethod_namesake`: that call is emitted by
+the blockless-enumeration path, which writes the Ruby name directly. The
+blockless path (the same seam as the Enumerator object) is the place to fix
+next; the rename itself is exact and kept.
+
+No PASS change, no regression. Gate green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
