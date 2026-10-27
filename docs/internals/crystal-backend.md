@@ -4522,6 +4522,17 @@ The runtime edit moves every emitted hash by construction, so the validating
 subset was all 136 baselined-PASS programs containing `<<` plus the rung's 19:
 153 programs, 143 PASS, 0 regressions.
 
+### M3 iteration 138: an Int64 ivar fed a Crystal Int32 size (2026-10-27)
+
+`@len = s.size` does not compile: the analyzer types the ivar Int64, while
+Crystal's `size`/`length`/`bytesize` answer Int32. An ivar write whose slot is
+Int64/BIGINT and whose value is a zero-argument `size`/`length`/`bytesize` call
+now appends `.to_i64` (the widening the runtime helpers already do internally);
+nothing else about ivar writes changes.
+
+`test_bundle_classd_46` is REFUSED → PASS and `test_bundle_classd_14` is
+BUILDFAIL → PASS. Manifest changed for exactly 3 programs. Gate green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

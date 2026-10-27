@@ -11561,6 +11561,8 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
       return;
     }
     case NK_InstanceVariableWriteNode: {
+      /* an Int64 ivar fed a zero-argument size/length/bytesize, which Crystal
+         answers as Int32 */
       if (cr_refuse_ivar_context(g, id)) { buf_puts(b, "\n"); return; }
       const char *name = nt_str(g->nt, id, "name");   /* includes the leading @ */
       int val = nt_ref(g->nt, id, "value");
@@ -11578,7 +11580,21 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
       buf_printf(b, "%s = ", name ? name : "");
       if ((CR_POLY_BOXED || CR_POLY_IVARS) && cr_is_poly(cr_ivar_type(g, name)))
         cr_emit_boxed(g, val, b);
-      else cr_emit_expr(g, val, b);
+      else {
+        cr_emit_expr(g, val, b);
+        TyKind it0 = cr_ivar_type(g, name);
+        if ((it0 == TY_INT || it0 == TY_BIGINT) && val >= 0 &&
+            nt_kind(g->nt, val) == NK_CallNode &&
+            nt_ref(g->nt, val, "block") < 0) {
+          const char *vn0 = nt_str(g->nt, val, "name");
+          int van0 = 0;
+          call_args(g->nt, val, &van0);
+          if (vn0 && van0 == 0 &&
+              (sp_streq(vn0, "size") || sp_streq(vn0, "length") ||
+               sp_streq(vn0, "bytesize")))
+            buf_puts(b, ".to_i64");
+        }
+      }
       buf_puts(b, "\n");
       return;
     }

@@ -1,10 +1,10 @@
 # Loop state
 
-Last updated: 2026-10-27 (iteration 137: boxed [] dispatch gap)
-Base commit: `28d690fef` (iteration 136: poly-ivar dispatch landed)
-Current milestone: **M3 — zero BUILDFAIL rows** (312 expected at 972 PASS)
-PASS **918** adopted (972 expected); DIFF 72 (0 fixable); BUILDFAIL 344 (312
-expected); REFUSED 6,603 (6,582 expected)
+Last updated: 2026-10-27 (iteration 138: Int64 ivar fed an Int32 size)
+Base commit: `1066c7872` (iteration 137: boxed [] gap)
+Current milestone: **M3 — zero BUILDFAIL rows** (311 expected at 974 PASS)
+PASS **918** adopted (974 expected); DIFF 72 (0 fixable); BUILDFAIL 344 (311
+expected); REFUSED 6,603 (6,581 expected)
 Status: **green; sixteen BUILDFAIL→PASS rungs since the 918 baseline, plus
 five named refusals at iterations 94–95, a
 `take`-on-enumerator fix at 96 Math argument coercion at 97 and the
@@ -3849,6 +3849,7 @@ program the manifest moves before landing.
 | 130 | 2026-10-27 | iteration 126: boxed-ivar relaxation lands | 13 REFUSED→PASS, 0 PASS regressions, 0 new DIFFs; gate green | 965* expected | Dropped the `!has_init` gate on the `@x : SpValue` path, keeping two unsafe shapes refused (a boxed ivar as a `case` subject; a boxed argument to a String-array `include?`/`index`) — without them the change answered wrongly. 25 programs move: 13 PASS, 12 REFUSED→BUILDFAIL (recorded as follow-ups). *Expected count, not a re-baseline. |
 | 131 | 2026-10-27 | iteration 127: to_s(base) on a boxed value | 1 PASS, 0 regressions; gate green | 966* expected | `x.to_s(base)` on a poly/boxed receiver emits `sp_to_s_base` (Integer renders in the base, everything else raises Ruby's ArgumentError). `test_poly_to_s_base_user_to_s` PASS; manifest changed for exactly that program. The other 11 boxed-ivar follow-ups are interprocedural (boxed value escapes through a getter) → poly dispatch. *Expected count, not a re-baseline. |
 | 139 | 2026-10-27 | iteration 136: poly-ivar dispatch + boxed String `<<` | 6 PASS, 0 regressions on a 153-program subset; gate green | 972* expected | `cr_node_is_spvalue` now claims a poly ivar the class assigns (unassigned ivars stay `T?`), `cr_returns_spvalue` has the leaf fallback, a no-arg `sp_send_any` arm dispatches, and `sp_scalar_send` appends for a boxed plain String. Gains: `hash_one_class_values` (BUILDFAIL→PASS), `implicit_alloc_site_holder_{poly_array,shared_method,specialization}`, `poly_to_s_base_user_to_s`, `strbuf_object_return_boxed`. The runtime edit moves all 1,351 hashes by construction; the subset was every baselined-PASS program containing `<<` plus the rung's 19. *Expected count, not a re-baseline. |
+| 141 | 2026-10-27 | iteration 138: Int64 ivar fed an Int32 size | 2 PASS, 0 regressions; gate green | 974* expected | An ivar write into an Int64 slot from a zero-arg `size`/`length`/`bytesize` appends `.to_i64` (Crystal answers Int32). `bundle_classd_46` REFUSED→PASS and `bundle_classd_14` BUILDFAIL→PASS; manifest changed for exactly 3 programs. *Expected count, not a re-baseline. |
 | 140 | 2026-10-27 | iteration 137: boxed `[]` dispatch gap | no source change; fast gate green | 972 (expected) | The self-escaping-initialize nilable declaration builds the program but it then raises in `SpBox#[]` ("undefined method '[]'"): a boxed user struct's `[]` has no generated arm (the arms cover attr readers). Inert without that, so reverted; the next rung is the arm generator's method list. *No change. |
 | 138 | 2026-10-27 | iteration 134: dispatch rung blocked | no source change; fast gate green | 966 (expected) | The measured dispatch rung (+5 PASS, 0 regressions) is blocked on one REFUSED→DIFF: `strbuf_object_return_boxed` appends to a boxed plain `String`, which needs the mutable-string representation (SpStr tracking, parked). BLOCKERS.md updated with the exact unblock. *No change. |
 | 137 | 2026-10-27 | iteration 133: poly-ivar dispatch measured | no source change; fast gate green | 966 (expected) | The trigger was `cr_node_is_spvalue` not claiming a poly IVAR read: adding it (plus the `returns_spvalue` leaf and the call-site arm) gives **5 gains, 0 PASS regressions**, but 1 REFUSED→DIFF (`strbuf_object_return_boxed` dispatches `<<` on a boxed plain String — needs the mutable-string rung); a `<<` refusal costs `test_string_returned_arg_stored_unaffected` (PASS). Blocked on inventory + mutable strings. *No change. |
