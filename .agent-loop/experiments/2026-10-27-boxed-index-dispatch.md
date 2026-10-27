@@ -67,3 +67,20 @@ Reverted immediately; `bin/spinel` is healthy again. The next attempt must:
 2. guard the scan with `sc2->def_node >= 0` BEFORE `nt_ref`, and skip scopes whose
    class_id is not the emitter's class (including inherited ones);
 3. print the arm count/param type under a debug env var before emitting.
+
+## Sixth measurement (iteration 143): the segfault cause found
+
+The crash was NOT in the scope scan: with a debug dump it printed
+`DBG cls=Idx cidx=0 nscopes=7` and `DBG [] pt=8` (the Symbol parameter), then
+died. `Idx` has NO readers and no other zero-argument method, so `narms == 0`
+and the `body` buffer the generator later formats is `NULL` — the emitter
+dereferenced it.
+
+Fix measured: when `narms == 0` but an index arm exists, emit the methods'
+fallback raise directly and return (no empty `case`). With that the emitter no
+longer crashes and the program gets past the arm generation.
+
+Remaining: the emitter's index READ arm needs the `sp_unbox_i` wrap for a boxed
+index; the exact source text of that arm differs from the anchor used in this
+session's patch scripts, so the four ready pieces still need a careful edit.
+Reverted; emitter healthy (emit rc=0); fast gate green.
