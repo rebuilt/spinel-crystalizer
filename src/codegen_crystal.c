@@ -214,6 +214,9 @@ typedef struct {
                            only then. */
   int uses_to_i_any;    /* no-argument to_i on a poly/union receiver went
                            through sp_to_i_any (Ruby's lenient parse). */
+  int uses_add_any;     /* `+` on a poly/union receiver went through
+                           sp_add_any (Int/Float arithmetic, String concat,
+                           TypeError otherwise). */
   int uses_case_op;     /* upcase/downcase/capitalize/swapcase WITH arguments on a
                            poly/union receiver: Ruby evaluates the options, then
                            raises ArgumentError or NoMethodError per arm. */
@@ -6246,6 +6249,30 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
       cr_emit_recv(g, recv, b);
       buf_puts(b, ", ");
       cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
+    /* `+` on a POLY/UNION receiver: Crystal cannot add a union (`Int64 |
+       String`) even when the operand is a plain number; Ruby answers the
+       arithmetic on the numeric arm, concatenates on the String arm, and raises
+       TypeError otherwise. A program-defined `+` keeps the call path. */
+    if (sp_streq(name, "+") && argc == 1 && block < 0 &&
+        (comp_ntype(g->c, recv) == TY_POLY || cr_value_emitted_union(g, recv)) &&
+        !cr_program_defines_method(g, "+") &&
+        /* A boxed read can arrive through a coalesce (`h[k] || 0`), which the
+           SpValue operator path already answers; the node test alone misses it. */
+        nt_kind(g->nt, recv) != NK_OrNode &&
+        !cr_node_is_spvalue(g, recv) && !cr_node_is_spvalue(g, argv[0]) &&
+        comp_ntype(g->c, argv[0]) != TY_NIL &&
+        !ty_is_array(comp_ntype(g->c, argv[0])) &&
+        !ty_is_hash(comp_ntype(g->c, argv[0]))) {
+      g->uses_add_any = 1;
+      buf_puts(b, "sp_add_any(");
+      /* `h.delete("b") do ... end` as either operand: parenthesize so the
+         block's `end` does not swallow the following comma. */
+      cr_emit_operand(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_operand(g, argv[0], b);
       buf_puts(b, ")");
       return 1;
     }
@@ -12639,6 +12666,34 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_step2_i(x, limit, by)\n"
     "  raise NoMethodError.new(\"undefined method 'step' for an instance of #{x.class}\")\n"
+    "end\n\n");
+
+  /* `+` on a poly/union receiver. Appended only when used. */
+  if (g.uses_add_any && !g.uses_str_plus) buf_puts(&b,
+    "class TypeError < Exception\n"
+    "end\n");
+  /* `+` on a poly/union receiver. Appended only when used. */
+  if (g.uses_add_any) buf_puts(&b,
+    "def sp_add_any(x : Int, y : Int) : Int64\n"
+    "  x.to_i64 + y.to_i64\n"
+    "end\n"
+    "def sp_add_any(x : Float, y : Int) : Float64\n"
+    "  x + y.to_f\n"
+    "end\n"
+    "def sp_add_any(x : Int, y : Float) : Float64\n"
+    "  x.to_f + y\n"
+    "end\n"
+    "def sp_add_any(x : Float, y : Float) : Float64\n"
+    "  x + y\n"
+    "end\n"
+    "def sp_add_any(x : String, y : String) : String\n"
+    "  x + y\n"
+    "end\n"
+    "def sp_add_any(x : SpStr, y : String) : String\n"
+    "  x.to_s + y\n"
+    "end\n"
+    "def sp_add_any(x, y)\n"
+    "  raise TypeError.new(\"no implicit conversion of #{y.class} into #{x.class}\")\n"
     "end\n\n");
 
   /* A case-mapping call with arguments on a poly/union receiver. Appended only

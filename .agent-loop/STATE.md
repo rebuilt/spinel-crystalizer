@@ -1,14 +1,14 @@
 # Loop state
 
-Last updated: 2026-10-28 (driver iteration 37 / loop iteration 78)
+Last updated: 2026-10-28 (driver iteration 38 / loop iteration 79)
 Base commit: `66c2a048a` (iteration 46: variadic Struct#dig)
-Current milestone: **M3 — zero BUILDFAIL rows** (346 expected; 347 at the 915 baseline)
-PASS **915** adopted; **916 / DIFF 72 / BUILDFAIL 346** expected after iteration 78; REFUSED 6,603
-Status: **iteration 78 landed, gate green.** Zero-argument case mapping on a
-union receiver dispatches through `sp_case_op0` (String arm performs the call,
-other types raise NoMethodError; `swapcase` mapped per char). One BUILDFAIL
-became PASS. M1 at 915/1,000 (916 expected); M2 complete; M3 at 347 → 346
-expected.
+Current milestone: **M3 — zero BUILDFAIL rows** (345 expected; 347 at the 915 baseline)
+PASS **915** adopted; **917 / DIFF 72 / BUILDFAIL 345** expected after iteration 79; REFUSED 6,603
+Status: **iteration 79 landed, gate green.** `+` on a poly/union receiver
+dispatches through `sp_add_any` (numeric arithmetic, String/SpStr concatenation,
+TypeError otherwise), closing one BUILDFAIL; three regressions were caught and
+fixed by the changed subset. M1 at 915/1,000 (917 expected); M2 complete; M3 at
+347 → 345 expected.
 
 ## Before iteration 1
 
@@ -175,13 +175,10 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-Take the next survey rung. The union-name family is nearly closed; the remaining
-`String#+` remainder (`test_nullable_poly_hash_arg_unbox`) was probed at
-iteration 69 and needs the emitted-union fact on a *method result* rather than a
-mixed literal. Next experiment: extend `cr_value_emitted_union` to a user call
-whose Crystal return is a union (the analyzer's `is_union_param`/return-shape
-helpers may already answer it) and re-probe the `String#+` call site with
-`sp_str_plus`; otherwise take the next singleton from the survey.
+The emitted-union family is closing. Next, reuse the same shape for the
+remaining `-`/`*` operators on a poly receiver if the survey shows them (probe
+`sp_sub_any` before code), or take the next singleton from the survey. The
+driver's full run is due after iteration 40.
 
 ## Recent iterations
 
@@ -268,3 +265,4 @@ helpers may already answer it) and re-probe the `String#+` call site with
 | 81 | 2026-10-28 | iteration 76 (driver 35): case-op options on unions | 2 BUILDFAIL→PASS, 0 regressions; gate green | 915* expected | `sp_case_op(x, name, *opts)`: String/Symbol arms raise ArgumentError, others NoMethodError, options evaluated in order; manifest changed only the two programs. *Expected count, not a re-baseline. |
 | 82 | 2026-10-27 | iteration 77 (driver 36): fourteenth full-corpus re-baseline | adopted run `20261027-042755`; 0 regressions; gate green | **915** | 5 transitions since 910, all BUILDFAIL→PASS (boxed step ×2, poly to_i, case-op options ×2); inventory unchanged (72 rows, 0 fixable); M3 at 347. |
 | 83 | 2026-10-28 | iteration 78 (driver 37): case-op0 on unions | 1 BUILDFAIL→PASS, 0 regressions; gate green | 916* expected | `sp_case_op0` for zero-arg upcase/downcase/capitalize (swapcase per char); non-String raises NoMethodError; manifest 16 programs, 9 PASS stay PASS. *Expected count, not a re-baseline. |
+| 84 | 2026-10-28 | iteration 79 (driver 38): poly `+` | 1 BUILDFAIL→PASS, 0 regressions; gate green | 917* expected | `sp_add_any` (Int/Float/String/SpStr arms, TypeError otherwise); operand parens for block calls, `||` receiver excluded; 3 regressions caught by the 42-program subset and fixed. *Expected count, not a re-baseline. |

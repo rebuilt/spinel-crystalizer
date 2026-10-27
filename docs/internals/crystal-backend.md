@@ -3888,6 +3888,23 @@ Measured: `test_poly_recv_class_value_split_limit` BUILDFAIL→**PASS**. The
 manifest changed for 16 programs; all re-run, the 9 baselined PASSes among them
 stay PASS. Expected corpus: PASS 916, DIFF 72, BUILDFAIL 346, REFUSED 6,603.
 
+### M3 iteration 79: `+` on a poly receiver (2026-10-28)
+
+A poly-typed method parameter (`def act(n)` called with an `Int64 | String`
+value from a poly hash) used as `n + 100` cannot be added by Crystal at all.
+`+` with one argument and no block on a poly/union receiver now goes through
+`sp_add_any`: Int/Float arithmetic, String/String concatenation (including an
+SpStr receiver) and Ruby's TypeError otherwise. The operands are emitted with
+`cr_emit_operand` so a block-call operand is parenthesized, and a receiver that
+is an `||` coalesce is excluded (its emitted SpValue is the existing boxing
+path's job). Three PASS regressions found by the 42-program changed subset were
+fixed in the iteration: SpStr concatenation, the coalesce receiver, and the
+block-call operand.
+
+Measured: `test_nullable_poly_hash_arg_unbox` BUILDFAIL→**PASS**. Manifest
+changed for 41 programs; all re-run, the 27 baselined PASSes among them stay
+PASS. Expected corpus: PASS 917, DIFF 72, BUILDFAIL 345, REFUSED 6,603.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
