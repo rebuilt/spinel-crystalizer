@@ -84,3 +84,29 @@ Remaining: the emitter's index READ arm needs the `sp_unbox_i` wrap for a boxed
 index; the exact source text of that arm differs from the anchor used in this
 session's patch scripts, so the four ready pieces still need a careful edit.
 Reverted; emitter healthy (emit rc=0); fast gate green.
+
+## Seventh measurement (iteration 144): the arm fires; the Symbol unbox is broken
+
+After the `narms == 0` reordering the top-level `[]` arm is emitted and the boxed
+index reaches the runtime. The next failure is in the runtime helper:
+
+```
+def sp_unbox_sym(v : SpValue) : Symbol
+  raw = v.raw
+  raw.is_a?(Symbol) ? raw : raw.to_s.to_sym   # String#to_sym does not exist
+end
+```
+
+Crystal has no `String#to_sym` (the backend refuses it by name, iteration 94);
+the helper only compiles when it is INSTANTIATED, and this rung is the first call
+that instantiates it, so the branch with `to_sym` is now compiled and fails.
+
+So the last piece is a runtime change: `sp_unbox_sym` must raise Ruby's TypeError
+for a non-Symbol raw instead of interning a String. That is a runtime edit (all
+emitted hashes move), so it needs the driver's full corpus run, exactly like the
+`<<` arm at iteration 136.
+
+Everything else in the rung is now proven: the top-level `[]` arm (with the
+`narms == 0` fallback), the typed-boundary unbox, the call-site dispatch, the
+self-escape nilable declaration, and the in-class arm collection. Reverted for
+the runtime-edit reason; emitter healthy.
