@@ -1,13 +1,13 @@
 # Loop state
 
-Last updated: 2026-10-27 (driver iteration 33 / loop iteration 74)
+Last updated: 2026-10-27 (driver iteration 34 / loop iteration 75)
 Base commit: `66c2a048a` (iteration 46: variadic Struct#dig)
-Current milestone: **M3 — zero BUILDFAIL rows** (350 expected; 352 at the 910 baseline)
-PASS **910** adopted; **912 / DIFF 72 / BUILDFAIL 350** expected after iteration 74; REFUSED 6,603
-Status: **iteration 74 landed, gate green.** A lazy `sp_step1_i`/`sp_step2_i`
-family serves the block form, endless ranges and a later `.next`; the Array
-helpers stay for the finite mixed-literal case. One BUILDFAIL became PASS. M1 at
-910/1,000 (912 expected); M2 complete; M3 at 352 → 350 expected.
+Current milestone: **M3 — zero BUILDFAIL rows** (349 expected; 352 at the 910 baseline)
+PASS **910** adopted; **913 / DIFF 72 / BUILDFAIL 349** expected after iteration 75; REFUSED 6,603
+Status: **iteration 75 landed, gate green.** `to_i(base)`/`to_i` on a poly or
+union-emitted receiver dispatch through Ruby-lenient helpers
+(`sp_to_i_base`/`sp_to_i_any`), closing one BUILDFAIL. M1 at 910/1,000 (913
+expected); M2 complete; M3 at 352 → 349 expected.
 
 ## Before iteration 1
 
@@ -174,14 +174,12 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-The step family is closed. The driver's full run is due after iteration 35.
-Meanwhile take the survey's next singleton; the `Integer#to_i(base)` shape
-(`test_poly_to_i_base`) needs the same union fact — the receiver `vals[0]` of a
-heterogeneous literal is a union while `comp_ntype` says String, so the call is
-emitted natively. Reuse `cr_value_emitted_union` in the `to_i(1 arg)` branch
-(helper `sp_to_i_base` was prototyped and reverted in iteration 30 only because
-the condition keyed on the analyzer type) and measure the `poly_to_i`/`to_i*`
-subsets.
+The driver's full run is due after iteration 35. Before then, continue reusing
+`cr_value_emitted_union` for the survey's union-receiver singletons:
+`undefined method 'upcase' for Int64` (`test_poly_case_option_evaluation`) is the
+same shape with one argument — probe a `sp_str_send1`-style helper (String arm
+performs `upcase`, a non-String arm raises NoMethodError with Ruby's text) and
+the `upcase`-on-union caller set; measure the `poly_case*`/`upcase*` subsets.
 
 ## Recent iterations
 
@@ -264,3 +262,4 @@ subsets.
 | 77 | 2026-10-27 | iteration 72 (driver 31): thirteenth full-corpus re-baseline | adopted run `20261027-014856`; 0 regressions; gate green | **910** | 5 transitions since 905, all BUILDFAIL→PASS (nilable receivers ×2, Struct arms ×2, wrong-arity); inventory unchanged (72 rows, 0 fixable); M3 at 352. |
 | 78 | 2026-10-27 | iteration 73 (driver 32): blockless boxed step | 1 BUILDFAIL→PASS, 0 regressions; gate green | 911* expected | `sp_step1`/`sp_step2` per-arm dispatch (Range step vs Integer/Float limit) + `union_locals` (mixed-literal element reads); manifest 2 programs (the other stays BUILDFAIL: block form/`next`). *Expected count, not a re-baseline. |
 | 79 | 2026-10-27 | iteration 74 (driver 33): lazy step | 1 BUILDFAIL→PASS, 0 regressions; gate green | 912* expected | `sp_step1_i`/`sp_step2_i` for the block form / `.next` / endless sources (`endless_sources`); Array helpers stay for finite mixed literals; manifest changed only that program. *Expected count, not a re-baseline. |
+| 80 | 2026-10-27 | iteration 75 (driver 34): poly to_i | 1 BUILDFAIL→PASS, 0 regressions; gate green | 913* expected | `sp_to_i_base`/`sp_to_i_any` (Ruby-lenient String#to_i, ArgumentError for a base on a non-String); manifest 4 programs (2 PASS stay PASS). *Expected count, not a re-baseline. |

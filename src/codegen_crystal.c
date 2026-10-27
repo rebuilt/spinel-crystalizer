@@ -212,6 +212,10 @@ typedef struct {
   int uses_str_plus;    /* a String `+=` with a non-String operand was emitted;
                            sp_str_plus and its TypeError class are appended
                            only then. */
+  int uses_to_i_any;    /* no-argument to_i on a poly/union receiver went
+                           through sp_to_i_any (Ruby's lenient parse). */
+  int uses_to_i_base;   /* to_i(base) on a poly/union receiver went through
+                           sp_to_i_base. */
   int uses_step;        /* a blockless step on a poly/union receiver went
                            through sp_step1/sp_step2. */
   int uses_step_iter;   /* a step in a lazy context (block form or a local later
@@ -7436,6 +7440,31 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
+  /* Ruby's to_i(base) on a POLY/UNION receiver: a String parses with the given
+     base, a non-String raises ArgumentError ("wrong number of arguments (given
+     1, expected 0)"); Crystal's Int#to_i takes no argument, so the union does
+     not compile. Dispatch in a helper. */
+  if (recv >= 0 && block < 0 && sp_streq(name, "to_i") &&
+      (srt == TY_POLY || srt == TY_UNKNOWN || cr_value_emitted_union(g, recv)) &&
+      !cr_user_method_ok(g, name, TY_POLY, 0)) {
+    if (argc == 1) {
+      g->uses_to_i_base = 1;
+      buf_puts(b, "sp_to_i_base(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
+    if (argc == 0) {
+      /* Ruby's String#to_i is LENIENT ("ff" -> 0); Crystal's raises. */
+      g->uses_to_i_any = 1;
+      buf_puts(b, "sp_to_i_any(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")");
+      return 1;
+    }
+  }
   const char *rconst = (recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode)
                            ? nt_str(g->nt, recv, "name") : NULL;
 
@@ -12572,8 +12601,36 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  raise NoMethodError.new(\"undefined method 'step' for an instance of #{x.class}\")\n"
     "end\n\n");
 
+  /* to_i(base) on a poly/union receiver. Appended only when used. */
+  if (g.uses_to_i_base) buf_puts(&b,
+    "def sp_to_i_base(x : String, base)\n"
+    "  x.to_i64(base, strict: false) { 0_i64 }\n"
+    "end\n"
+    "def sp_to_i_base(x : SpStr, base)\n"
+    "  x.to_s.to_i64(base, strict: false) { 0_i64 }\n"
+    "end\n"
+    "def sp_to_i_base(x, base)\n"
+    "  raise ArgumentError.new(\"wrong number of arguments (given 1, expected 0)\")\n"
+    "end\n\n");
+  if (g.uses_to_i_any) buf_puts(&b,
+    "def sp_to_i_any(x : String) : Int64\n"
+    "  x.to_i64(strict: false) { 0_i64 }\n"
+    "end\n"
+    "def sp_to_i_any(x : SpStr) : Int64\n"
+    "  x.to_s.to_i64(strict: false) { 0_i64 }\n"
+    "end\n"
+    "def sp_to_i_any(x : Int) : Int64\n"
+    "  x.to_i64\n"
+    "end\n"
+    "def sp_to_i_any(x : Float) : Int64\n"
+    "  x.to_i64\n"
+    "end\n"
+    "def sp_to_i_any(x)\n"
+    "  raise NoMethodError.new(\"undefined method 'to_i' for an instance of #{x.class}\")\n"
+    "end\n\n");
+
   /* step on a poly/union receiver. Appended only when used. */
-  if (g.uses_step || g.uses_step_iter) buf_puts(&b,
+  if (g.uses_step || g.uses_step_iter || g.uses_to_i_any) buf_puts(&b,
     "class NoMethodError < Exception\n"
     "end\n");
   if (g.uses_step) buf_puts(&b,

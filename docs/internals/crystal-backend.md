@@ -3820,6 +3820,22 @@ no endless range, so it keeps the Array form that prints/`map`s like Ruby's
 Enumerator). Manifest changed for exactly the one program. Expected corpus:
 PASS 912, DIFF 72, BUILDFAIL 350, REFUSED 6,603.
 
+### M3 iteration 75: `to_i` on a poly/union receiver (2026-10-27)
+
+`vals[0].to_i(16)` on a heterogeneous literal's element (a Crystal union while
+the analyzer says String) and the no-argument `vals[0].to_i` both reached
+Crystal's strict `String#to_i`, which raises on `"ff"` where Ruby answers 0.
+Using the iteration-73 `cr_value_emitted_union` fact, `to_i(base)` goes through
+`sp_to_i_base` (String/SpStr parse with `to_i64(base, strict: false) { 0_i64 }`;
+a non-String raises Ruby's `ArgumentError: wrong number of arguments (given 1,
+expected 0)`, which is what `42.to_i(16)` gives), and no-argument `to_i` goes
+through `sp_to_i_any` (lenient String parse, Int/Float `to_i64`, NoMethodError
+otherwise).
+
+Measured: `test_poly_to_i_base` BUILDFAIL→**PASS**. Manifest changed for 4
+programs; both baselined PASSes among them stay PASS. Expected corpus: PASS 913,
+DIFF 72, BUILDFAIL 349, REFUSED 6,603.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
