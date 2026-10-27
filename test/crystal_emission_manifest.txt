@@ -7524,7 +7524,7 @@ a1d3e5bee7c7e1bce37c1ce41508ff4450d2b2754d17fd703694cbb0dd025f07	test_time_numer
 -	test_time_operand_type_errors
 -	test_time_operator_assignment
 -	test_time_parse
-c81e027f16ae85a8ab88354e777062bf4c6b51501c4756f9bab32319155fc976	test_time_parse_unread_form
+-	test_time_parse_unread_form
 -	test_time_plus_rational
 -	test_time_predicates_getgm
 -	test_time_reopen_boxed_cmp

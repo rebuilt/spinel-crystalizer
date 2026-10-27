@@ -8639,6 +8639,19 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
+  /* Ruby's Time.parse runs Date._parse, which accepts free-form dates ("Oct 9
+     2026", "Fri, 09 Oct 2026 10:23:24 +0200", "10:23"). Crystal's Time.parse
+     needs an explicit format, and the corpus oracle is live CRuby, so the call
+     is refused by name rather than answered for a subset. */
+  if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "parse") &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      sp_streq(nt_str(g->nt, recv, "name"), "Time")) {
+    cr_mark_unsupported(g, id,
+      "Time.parse (Ruby's Date._parse reads free-form dates; Crystal needs an "
+      "explicit format)");
+    buf_puts(b, "nil");
+    return 1;
+  }
   /* A Time compared with a non-Time object: Ruby answers false for `==`/`!=`,
      nil for `<=>`, and raises ArgumentError ("comparison of Time with 5
      failed") for the ordering operators. Crystal's Time#<=> takes only a Time,

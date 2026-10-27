@@ -4268,6 +4268,18 @@ catching it turned a named REFUSED into a BUILDFAIL in the first cut.
 `test_time_compare_nontime` is PASS; `test_time_cmp_nilable_operand` stays
 REFUSED. Manifest changed for exactly the one program. Gate green.
 
+### M3 iteration 105: Time.parse refused by name (2026-10-27)
+
+CRuby's `Time.parse` runs `Date._parse`, which reads free-form dates ("Oct 9
+2026", "Fri, 09 Oct 2026 10:23:24 +0200", "10:23"), while Crystal's needs an
+explicit format. The test that exercises it is marked `# spinel: not-cruby` and
+pins Spinel's ISO-only answer in `.expected`, but the corpus oracle is live
+CRuby: an ISO-only reader was measured to turn the BUILDFAIL into a wrong-answer
+DIFF, so `Time.parse(str)` is refused by name instead.
+
+`test_time_parse_unread_form` is BUILDFAIL → REFUSED; `test_time_parse` was
+already REFUSED. Manifest moves exactly that one program. Gate green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
