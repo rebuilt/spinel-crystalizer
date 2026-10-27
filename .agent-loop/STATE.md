@@ -4,7 +4,7 @@ Last updated: 2026-10-27 (iteration 126: boxed-ivar relaxation lands)
 Base commit: `689f97efa` (iteration 125: corpus-run race fix)
 Current milestone: **M3 — zero BUILDFAIL rows** (314 expected at 965 PASS)
 PASS **918** adopted (965 expected); DIFF 72 (0 fixable); BUILDFAIL 344 (314
-expected); REFUSED 6,603 (6,606 expected)
+expected); REFUSED 6,603 (6,588 expected — the manifest's count)
 Status: **green; sixteen BUILDFAIL→PASS rungs since the 918 baseline, plus
 five named refusals at iterations 94–95, a
 `take`-on-enumerator fix at 96 Math argument coercion at 97 and the
