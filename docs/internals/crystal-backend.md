@@ -4143,6 +4143,18 @@ plain `fill(9, 1)` forms keep Crystal's native call.
 `test_array_fill_boxed_offsets` and `test_array_fill_range_arity` are PASS.
 Manifest changed for 5 programs, all re-run (3 BUILDFAIL unchanged). Gate green.
 
+### M3 iteration 93: Range#min(n) / Range#max(n) (2026-10-27)
+
+Crystal has no `Range#min(n)`/`max(n)`, and its Enumerable fold compares the nil
+bound of a one-sided range. `sp_range_min_n`/`sp_range_max_n` implement Ruby's
+answers: `max(n)` descends from the end, a beginless min and an endless max
+raise RangeError, a Float-bounded range raises TypeError, an Int begin with a
+Float end steps by one, and the general case is `first(n)` /
+`to_a.last(n).reverse` (Crystal's `Range#last(n)` does not exist).
+
+`test_range_min_max_count_bounds` is PASS. Manifest changed for 2 programs,
+both re-run PASS. Gate green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

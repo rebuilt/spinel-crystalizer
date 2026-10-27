@@ -262,6 +262,8 @@ typedef struct {
   int uses_no_method_error; /* a Ruby call that CRuby 4.0 answers with
                            NoMethodError was emitted; the class is appended
                            only then. */
+  int uses_range_minmax; /* Range#min(n)/max(n) was emitted; the helper is
+                           appended only then. */
   int uses_arr_fill;    /* Array#fill with a non-Int start (or a boxed value)
                            was emitted; the helper is appended only then. */
   int uses_map_bang;    /* map!/collect! on a boxed array was emitted; the
@@ -3931,6 +3933,7 @@ static const char *cr_missing_method(CrGen *g, int id, int recv, const char *nam
      covers a union receiver that the container-family checks below cannot name. */
   if (sp_streq(name, "slice"))
     return "Crystal has no slice; index with [] or a range instead";
+
   /* The module or class a call is on, for the table below. A bare constant
      (`GC.start`) names it directly; `Thread.new{...}.value` names it through the
      constructor, so resolve one `new` hop as well. NULL when the receiver is a
@@ -8580,6 +8583,24 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's Range#min(n)/max(n): the n smallest ascending / n largest
+     descending, a beginless min and an endless max raise RangeError, and a
+     Float-bounded range cannot be iterated (TypeError). Crystal has no such
+     form, and its Enumerable fold compares a nil bound. */
+  if (recv >= 0 && block < 0 && argc == 1 &&
+      (sp_streq(name, "min") || sp_streq(name, "max")) &&
+      (comp_ntype(g->c, recv) == TY_RANGE || comp_ntype(g->c, recv) == TY_FLOAT_RANGE ||
+       comp_ntype(g->c, recv) == TY_STR_RANGE) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 1)) {
+    g->uses_range_error = 1;
+    g->uses_range_minmax = 1;
+    buf_printf(b, "sp_range_%s_n(", name);
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* Ruby's Array#fill(value, start[, length]) coerces its START: nil means 0, a
      String raises TypeError, and a Range with a length raises too. Crystal's
      fill takes Ints only, and a pinned Array(SpValue) needs the value boxed. */
@@ -13539,6 +13560,47 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "      puts e\n"
     "    end\n"
     "  end\n"
+    "end\n\n");
+
+  /* Range#min(n)/max(n) (see cr_emit_call_special). */
+  if (g.uses_range_minmax) buf_puts(&b,
+    "def sp_range_min_n(r : Range, n : Int) : Array\n"
+    "  b = r.begin\n"
+    "  raise RangeError.new(\"cannot get the minimum of beginless range\") if b.nil?\n"
+    "  raise TypeError.new(\"can't iterate from Float\") if b.is_a?(Float)\n"
+    "  r.first(n)\n"
+    "end\n"
+    "def sp_range_min_n(r : Range(Float64, Float64), n : Int) : Array(Int64)\n"
+    "  raise TypeError.new(\"can't iterate from Float\")\n"
+    "end\n"
+    "def sp_range_max_n(r : Range(Float64, Float64), n : Int) : Array(Int64)\n"
+    "  raise TypeError.new(\"can't iterate from Float\")\n"
+    "end\n"
+    "def sp_range_min_n(r : Range(Int64, Float64), n : Int) : Array(Int64)\n"
+    "  b = r.begin.to_i64\n"
+    "  out = Array(Int64).new\n"
+    "  i = 0_i64\n"
+    "  while i < n\n"
+    "    out << (b + i)\n"
+    "    i += 1\n"
+    "  end\n"
+    "  out\n"
+    "end\n"
+    "def sp_range_max_n(r : Range, n : Int) : Array\n"
+    "  e = r.end\n"
+    "  raise RangeError.new(\"cannot get the maximum of endless range\") if e.nil?\n"
+    "  raise TypeError.new(\"can't iterate from Float\") if e.is_a?(Float) && r.begin.is_a?(Float)\n"
+    "  r.to_a.last(n).reverse\n"
+    "end\n"
+    "def sp_range_max_n(r : Range(Nil, Int), n : Int) : Array(Int64)\n"
+    "  e = r.end.not_nil!.to_i64\n"
+    "  out = Array(Int64).new\n"
+    "  i = 0_i64\n"
+    "  while i < n\n"
+    "    out << (e - i)\n"
+    "    i += 1\n"
+    "  end\n"
+    "  out\n"
     "end\n\n");
 
   /* Array#fill with Ruby's start coercion (see cr_emit_call_special). */
