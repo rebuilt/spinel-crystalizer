@@ -1,13 +1,14 @@
 # Loop state
 
-Last updated: 2026-10-27 (driver iteration 31 / loop iteration 72)
+Last updated: 2026-10-27 (driver iteration 32 / loop iteration 73)
 Base commit: `66c2a048a` (iteration 46: variadic Struct#dig)
-Current milestone: **M3 — zero BUILDFAIL rows** (352 at the adopted 910 baseline)
-PASS **910** adopted; DIFF 72 (0 fixable); BUILDFAIL 352; REFUSED 6,603
-Status: **iteration 72 adopted run `20261027-014856`; gate green, no source
-change.** The baseline moves to PASS 910 / DIFF 72 / BUILDFAIL 352 / REFUSED
-6,603 with 0 regressions; the inventory already matches (72 rows, 0 fixable).
-M1 at 910/1,000; M2 complete; M3 at 352.
+Current milestone: **M3 — zero BUILDFAIL rows** (351 expected; 352 at the 910 baseline)
+PASS **910** adopted; **911 / DIFF 72 / BUILDFAIL 351** expected after iteration 73; REFUSED 6,603
+Status: **iteration 73 landed, gate green.** Blockless `step` on a poly or
+union-emitted receiver dispatches per arm (Range step vs Integer/Float limit) in
+`sp_step1`/`sp_step2`, with a new `union_locals` fact for mixed-literal element
+reads. One BUILDFAIL became PASS. M1 at 910/1,000 (911 expected); M2 complete;
+M3 at 352 → 351 expected.
 
 ## Before iteration 1
 
@@ -174,11 +175,13 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-The `Integer#step` shape (`test_boxed_range_step`: `p(x.step(3).to_a)` where `x`
-is an Integer) — Ruby's `Integer#step(limit, by)` returns an Enumerator (or
-consumes a block); Crystal's `Int#step` takes none. Probe emitting
-`(x..limit).step(by)` (and the block form) against the `step*`/`range_step*`
-subsets, taking care that `x > limit` / negative steps keep Ruby's empty answer.
+`test_boxed_endless_float_step` is one step away from the same shape: it also
+uses the BLOCK form (`xs[0].step(0.5) { |x| break ... }` on an endless Range)
+and `Enumerator#next`. Next experiment: a lazy `sp_step1i`/`sp_step2i` returning
+Crystal's Iterator for the block form (`.each { }`, which supports `break`) and
+for a step bound to a local that is later `.next`ed; keep the Array-answering
+helpers for `first`/`to_a`/`map` so `test_boxed_range_step` stays green, and
+measure both tests plus the `step*` subset.
 
 ## Recent iterations
 
@@ -259,3 +262,4 @@ subsets, taking care that `x > limit` / negative steps keep Ruby's empty answer.
 | 75 | 2026-10-27 | iteration 70 (driver 29): Struct dispatch arms | 2 BUILDFAIL→PASS, 0 regressions; gate green | 909* expected | arms only for emitted methods (skip `__` and a Struct's synthesized iterators) + reader arms (Struct/attr); manifest 140 programs, all re-run (83 PASS stay PASS). *Expected count, not a re-baseline. |
 | 76 | 2026-10-27 | iteration 71 (driver 30): wrong-arity user call | 1 BUILDFAIL→PASS, 0 regressions; gate green | 910* expected | `cr_callee_scope_of_node` arity check → Ruby's `raise ArgumentError.new("wrong number of arguments (given N, expected M)")` at run time; manifest changed only that program. *Expected count, not a re-baseline. |
 | 77 | 2026-10-27 | iteration 72 (driver 31): thirteenth full-corpus re-baseline | adopted run `20261027-014856`; 0 regressions; gate green | **910** | 5 transitions since 905, all BUILDFAIL→PASS (nilable receivers ×2, Struct arms ×2, wrong-arity); inventory unchanged (72 rows, 0 fixable); M3 at 352. |
+| 78 | 2026-10-27 | iteration 73 (driver 32): blockless boxed step | 1 BUILDFAIL→PASS, 0 regressions; gate green | 911* expected | `sp_step1`/`sp_step2` per-arm dispatch (Range step vs Integer/Float limit) + `union_locals` (mixed-literal element reads); manifest 2 programs (the other stays BUILDFAIL: block form/`next`). *Expected count, not a re-baseline. |

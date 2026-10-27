@@ -101,6 +101,9 @@ typedef struct {
                          not boxed (CR_POLY_BOXED is off), so it must not be
                          unboxed as if it were an SpValue. Scope-stacked with
                          `locals`. */
+  NameSet union_locals;  /* locals whose emitted Crystal type is a UNION (a mixed
+                         literal's element read): a call whose receiver-specific
+                         meaning differs per arm needs a runtime dispatch. */
   NameSet nilable_locals; /* locals whose emitted value may be nil although the
                          analyzer type is concrete (a `match`/`gets` result):
                          a receiver read in a nil-intolerant position asserts
@@ -203,6 +206,8 @@ typedef struct {
   int uses_str_plus;    /* a String `+=` with a non-String operand was emitted;
                            sp_str_plus and its TypeError class are appended
                            only then. */
+  int uses_step;        /* a blockless step on a poly/union receiver went
+                           through sp_step1/sp_step2. */
   int uses_key_error_key; /* a one-argument Hash#fetch was emitted through
                              sp_hash_fetch, which carries Ruby's KeyError#key;
                              the KeyError reopen is appended only then. */
@@ -326,11 +331,11 @@ static void nameset_add_copy(NameSet *s, const char *name) {
 /* Save the current depth so a nested scope (method/block) can be popped back.
    Both the declared-local and the boxed-local sets are stacked together. */
 typedef struct { int locals_n, boxed_n, spstr_n, spstr_a_n, spstr_h_n, spstr_m_n,
-                 nl_n; } ScopeMark;
+                 nl_n, ul_n; } ScopeMark;
 static ScopeMark cr_push_scope(CrGen *g) {
   ScopeMark m = { g->locals.n, g->boxed_locals.n, g->spstr_locals.n,
                   g->spstr_arrays.n, g->spstr_hashes.n, g->spstr_maybe.n,
-                  g->nilable_locals.n };
+                  g->nilable_locals.n, g->union_locals.n };
   return m;
 }
 static void cr_pop_scope(CrGen *g, ScopeMark m) {
@@ -341,6 +346,7 @@ static void cr_pop_scope(CrGen *g, ScopeMark m) {
   g->spstr_hashes.n = m.spstr_h_n;
   g->spstr_maybe.n = m.spstr_m_n;
   g->nilable_locals.n = m.nl_n;
+  g->union_locals.n = m.ul_n;
 }
 
 /* ---- staged poly-runtime seam ----
@@ -3070,6 +3076,33 @@ static int cr_recv_lazy_window_chain(CrGen *g, int recv, int depth) {
    concrete: Ruby's String#match (no block) and IO/ARGF gets answer nil on a
    miss/EOF, and Crystal's forms are nilable for the same reason. A local bound
    from one is registered in nilable_locals so a receiver read can assert. */
+/* Does this expression's EMITTED Crystal type form a union although the
+   analyzer gave it one kind? The emitter ships a union for an element read of a
+   MIXED array literal (`[(1..10), 5][0]`) and for a local bound from one.
+   TyKind cannot answer this; the literal's element kinds can. */
+static int cr_value_emitted_union(CrGen *g, int id) {
+  if (id < 0) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode) return cr_value_emitted_union(g, nt_ref(g->nt, id, "body"));
+  if (k == NK_LocalVariableReadNode) {
+    const char *n = nt_str(g->nt, id, "name");
+    return n && cr_pin_has(g, &g->union_locals, id, n);
+  }
+  if (k == NK_CallNode && sp_streq(nt_str(g->nt, id, "name") ? nt_str(g->nt, id, "name") : "", "[]")) {
+    int r = nt_ref(g->nt, id, "receiver");
+    if (r >= 0 && nt_kind(g->nt, r) == NK_ArrayNode) {
+      int n = 0; const int *els = nt_arr(g->nt, r, "elements", &n);
+      TyKind first = TY_UNKNOWN;
+      for (int i = 0; i < n; i++) {
+        TyKind t = comp_ntype(g->c, els[i]);
+        if (i == 0) first = t;
+        else if (t != first) return 1;
+      }
+    }
+  }
+  return 0;
+}
+
 static int cr_value_maybe_nil(CrGen *g, int id) {
   if (id < 0) return 0;
   NodeKind k = nt_kind(g->nt, id);
@@ -7294,6 +7327,25 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
   TyKind srt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+  /* Ruby's `step` on a POLY/UNION receiver (a Range/Integer/Float element of a
+     mixed literal): the meaning differs per arm -- Range#step(n) takes the step,
+     Integer#step(limit, by) and Float#step(limit, by) take a limit and a step --
+     and Crystal's Int#step takes no argument at all. Dispatch in a helper that
+     answers an Array (Ruby's Enumerator is only used with to_a/map here) and
+     raises Ruby's errors for step 0 and a non-numeric receiver. */
+  if (recv >= 0 && block < 0 && (argc == 1 || argc == 2) && sp_streq(name, "step") &&
+      (srt == TY_POLY || srt == TY_UNKNOWN || cr_value_emitted_union(g, recv)) &&
+      !cr_user_method_ok(g, name, TY_POLY, 0)) {
+    g->uses_step = 1;
+    buf_printf(b, "sp_step%d(", argc);
+    cr_emit_recv(g, recv, b);
+    for (int i = 0; i < argc; i++) {
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[i], b);
+    }
+    buf_puts(b, ")");
+    return 1;
+  }
   const char *rconst = (recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode)
                            ? nt_str(g->nt, recv, "name") : NULL;
 
@@ -10458,6 +10510,8 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
         if (missing) g->nil_ok = 1;   /* the RHS read is itself a maybe-missing read */
         cr_emit_expr(g, val, b);
         g->nil_ok = savv;
+        if (name && cr_value_emitted_union(g, val))
+          cr_pin_add_local(g, &g->union_locals, id, name);
         if (name && cr_value_maybe_nil(g, val) && !missing) {
           /* The analyzer typed the result concretely (MatchData, String); the
              emitted call is nilable, so a receiver read must assert. */
@@ -12393,6 +12447,35 @@ char *codegen_program_crystal(const NodeTable *nt) {
     }
   }
   cr_pop_scope(&g, saved);
+
+  /* step on a poly/union receiver. Appended only when used. */
+  if (g.uses_step) buf_puts(&b,
+    "class NoMethodError < Exception\n"
+    "end\n"
+    "def sp_step1(x : Range, a)\n"
+    "  raise ArgumentError.new(\"step can't be 0\") if a == 0\n"
+    "  x.step(a).to_a\n"
+    "end\n"
+    "def sp_step1(x : Int, a)\n"
+    "  (x..a).step(1).to_a\n"
+    "end\n"
+    "def sp_step1(x : Float, a)\n"
+    "  (x..a).step(1).to_a\n"
+    "end\n"
+    "def sp_step1(x, a)\n"
+    "  raise NoMethodError.new(\"undefined method 'step' for an instance of #{x.class}\")\n"
+    "end\n"
+    "def sp_step2(x : Int, limit, by)\n"
+    "  raise ArgumentError.new(\"step can't be 0\") if by == 0\n"
+    "  (x..limit).step(by).to_a\n"
+    "end\n"
+    "def sp_step2(x : Float, limit, by)\n"
+    "  raise ArgumentError.new(\"step can't be 0\") if by == 0\n"
+    "  (x..limit.to_f).step(by).to_a\n"
+    "end\n"
+    "def sp_step2(x, limit, by)\n"
+    "  raise NoMethodError.new(\"undefined method 'step' for an instance of #{x.class}\")\n"
+    "end\n\n");
 
   /* Ruby's KeyError#key (and its "key not found" message) for a one-argument
      Hash#fetch/ENV.fetch miss. Appended only when used. */

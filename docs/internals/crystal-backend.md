@@ -3781,6 +3781,25 @@ emitted methods and readers), and `test_missing_positional_arg_warns`
 (run-time wrong-arity ArgumentError). No inventory row changed. M1 stands at
 **910 / 1,000** and M3 at **352 BUILDFAIL**.
 
+### M3 iteration 73: blockless `step` on a poly/union receiver (2026-10-27)
+
+Ruby's `step` means different things per receiver arm: a Range takes the STEP
+(`(1..10).step(3)`), an Integer/Float takes a LIMIT and an optional step
+(`5.step(10, 3)`), and Crystal's `Int#step` takes no argument at all. A blockless
+`step` whose receiver is poly/unknown or "union-emitted" now goes through
+`sp_step1`/`sp_step2` (Range/Int/Float overloads plus a NoMethodError fallback
+with Ruby's text; a zero step raises Ruby's `step can't be 0`, while a negative
+Range step keeps Crystal's empty answer, which matches Ruby). The new
+`cr_value_emitted_union` fact recognises the union that an element read of a
+MIXED array literal emits (`[(1..10), 5][0]`), tracked per local in
+`union_locals` — the analyzer's single TyKind cannot see it. `class
+NoMethodError < Exception` is emitted with the helpers.
+
+Measured: `test_boxed_range_step` BUILDFAIL→**PASS**. The manifest changed for
+two programs; the other (`test_boxed_endless_float_step`) stays BUILDFAIL — it
+also needs the BLOCK form and `Enumerator#next`. Expected corpus: PASS 911,
+DIFF 72, BUILDFAIL 351, REFUSED 6,603.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
