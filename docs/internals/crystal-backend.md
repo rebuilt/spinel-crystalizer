@@ -3645,6 +3645,24 @@ for Structs builds both programs but they DIFF on the implicit alloc-site model,
 so it is not a corpus gain and was reverted. Both are in `BLOCKERS.md` with
 unblock experiments.
 
+### M3 iteration 65: KeyError#key and Ruby's key-not-found message (2026-10-26)
+
+Crystal's KeyError carries neither the missing key nor Ruby's message, but both
+are known where the miss is raised. A one-argument `Hash#fetch(scalar_key)` now
+emits `sp_hash_fetch`, which raises a `KeyError` constructed with Ruby's
+`key not found: <inspect>` text and the key stored in a reopened `KeyError`
+(`sp_key`, plus a `key` reader); the boxed `Hash(SpValue, SpValue)` form of the
+empty-literal pin has its own overload that takes the raw scalar key and boxes
+it for the lookup. One-argument `ENV.fetch(key)` routes to `sp_env_fetch`, which
+raises the same error (Ruby's ENV message is identical). The reopen and helpers
+are appended only when used, and a non-scalar key keeps the plain `h[key]`
+read.
+
+Measured: `test_empty_hash_key_context` and `test_issue_3027`
+BUILDFAIL→**PASS**. The manifest changed for 6 programs; the already-PASS
+`test_hash_fetch_keyerror` stays PASS and the other three stay BUILDFAIL.
+Expected corpus: PASS 904, DIFF 72, BUILDFAIL 358, REFUSED 6,603.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

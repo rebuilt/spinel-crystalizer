@@ -1,14 +1,13 @@
 # Loop state
 
-Last updated: 2026-10-26 (driver iteration 23 / loop iteration 64)
+Last updated: 2026-10-26 (driver iteration 24 / loop iteration 65)
 Base commit: `66c2a048a` (iteration 46: variadic Struct#dig)
-Current milestone: **M3 — zero BUILDFAIL rows** (360 at the adopted 902 baseline; 371 at the 892 baseline)
-PASS **902** adopted; DIFF 72 (0 fixable); BUILDFAIL 360; REFUSED 6,603
-Status: **iteration 64 triaged the mutable-String store and Struct dispatch-arm
-clusters; gate green, no source change.** Both need a representation/tracking
-change and are parked with unblock experiments; the Struct variant was measured
-(skip the arms: builds, DIFFs on the alloc-site model) and reverted. M1 at
-902/1,000; M2 complete; M3 at 360.
+Current milestone: **M3 — zero BUILDFAIL rows** (358 expected; 360 at the 902 baseline)
+PASS **902** adopted; **904 / DIFF 72 / BUILDFAIL 358** expected after iteration 65; REFUSED 6,603
+Status: **iteration 65 landed, gate green.** A one-argument `Hash#fetch`/
+`ENV.fetch` miss now raises a KeyError carrying Ruby's message and the missing
+key (reopened KeyError), closing two BUILDFAILs. M1 at 902/1,000 (904 expected);
+M2 complete; M3 at 360 → 358 expected.
 
 ## Before iteration 1
 
@@ -175,12 +174,16 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-`e.key` on a KeyError (2 programs: `test_empty_hash_key_context`,
-`test_issue_3027`) looks tractable without the boxed-value model: the missing key
-must be carried by the raise site. Scope the cheapest version — a runtime
-`KeyError` subclass with `key`/`receiver` fields, raised by the emitter's hash
-reads where the key is available — and measure `hash_*`/`issue_3027`; if the
-raise-site plumbing is too broad, take the next singleton from the survey.
+`undefined method 'key' for KeyError` is closed; the remaining `e.key`-adjacent
+shapes are the 3 BUILDFAILs whose emission changed
+(`hash_one_class_values_bounds`, `hash_store_via_local_from_param_element`,
+`issue_3120`) — all poly-hash/union seams, already parked. Take the next
+singleton from the survey instead: `undefined method 'size' for Nil`
+(`test_io_gets_long_line` and one more) looks like a nil-guard on an IO read
+that the nil-use scan misses; probe the emitted `gets().size` chain first.
+
+At the next adoption (driver run after iteration 25): verify the counts against
+the run (expect PASS 904, DIFF 72, BUILDFAIL 358, REFUSED 6,603).
 
 ## Recent iterations
 
@@ -253,3 +256,4 @@ raise-site plumbing is too broad, take the next singleton from the survey.
 | 67 | 2026-10-26 | iteration 62 (driver 21): eleventh full-corpus re-baseline | adopted run `20261026-194838`; 0 regressions; gate green | **902** | 12 transitions since 892 (10 PASS gains, 2 BUILDFAIL→REFUSED); inventory 72 rows (0 fixable / 53 structural / 19 environmental); M3 at 360. |
 | 68 | 2026-10-26 | iteration 63 (driver 22): poly-hash/union-name triage | no source change; gate green | 902 (baseline) | store/merge of a foreign K/V through a poly parameter and the union method-name split both need the boxed-value model; the ivar concrete-hash variant was prototyped and reverted (analyzer gives a poly hash kind); both parked in BLOCKERS.md. |
 | 69 | 2026-10-26 | iteration 64 (driver 23): mutable-string/Struct-arms triage | no source change; gate green | 902 (baseline) | `map(&:dup)` SpStr tracking + SpStr#[]= error text and Struct dispatch arms for synthesized methods both need representation work; the Struct-arm skip was measured (builds, DIFFs on alloc-site) and reverted; parked in BLOCKERS.md. |
+| 70 | 2026-10-26 | iteration 65 (driver 24): KeyError#key | 2 BUILDFAIL→PASS, 0 regressions; gate green | 904* expected | one-arg Hash#fetch/ENV.fetch miss → `sp_hash_fetch`/`sp_env_fetch` raising a reopened KeyError with Ruby's "key not found" text and `key`; manifest 6 programs (1 PASS stays PASS, 3 BUILDFAIL). *Expected count, not a re-baseline. |

@@ -196,6 +196,9 @@ typedef struct {
   int uses_str_plus;    /* a String `+=` with a non-String operand was emitted;
                            sp_str_plus and its TypeError class are appended
                            only then. */
+  int uses_key_error_key; /* a one-argument Hash#fetch was emitted through
+                             sp_hash_fetch, which carries Ruby's KeyError#key;
+                             the KeyError reopen is appended only then. */
   int uses_masgn_at;    /* a non-literal multiple-assignment RHS was split at
                            run time; sp_masgn_at is appended only then. */
   int uses_arr_gap;     /* a nil-gap array store was emitted; the
@@ -8534,10 +8537,40 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's ENV.fetch(key) with no default answers "key not found: <inspect>"
+     and carries the key in the KeyError; Crystal's ENV[] raises its own
+     KeyError with neither. */
+  if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "fetch") &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      sp_streq(nt_str(g->nt, recv, "name"), "ENV") &&
+      comp_ntype(g->c, argv[0]) == TY_STRING) {
+    g->uses_key_error_key = 1;
+    buf_puts(b, "sp_env_fetch(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* Ruby's Hash#fetch(key) with no default raises KeyError on a miss, which is
-     exactly Crystal's `h[key]`; Crystal's own fetch() requires a default. */
+     exactly Crystal's `h[key]`; Crystal's own fetch() requires a default.
+     Ruby's KeyError carries the missing key (`e.key`) and answers
+     "key not found: <inspect>"; Crystal's has neither, so a SCALAR key goes
+     through sp_hash_fetch, which raises Crystal's KeyError with both set (the
+     KeyError reopen is appended only when used). A non-scalar key keeps the
+     plain read: the carry field is a scalar union. */
   if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "fetch") &&
       ty_is_hash(comp_ntype(g->c, recv))) {
+    TyKind kt = argv[0] >= 0 ? comp_ntype(g->c, argv[0]) : TY_UNKNOWN;
+    int kscalar = (kt == TY_INT || kt == TY_FLOAT || kt == TY_STRING ||
+                   kt == TY_STRBUF || kt == TY_SYMBOL || kt == TY_BOOL);
+    if (kscalar) {
+      g->uses_key_error_key = 1;
+      buf_puts(b, "sp_hash_fetch(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
     cr_emit_recv(g, recv, b);
     buf_puts(b, "[");
     cr_emit_expr(g, argv[0], b);
@@ -12219,6 +12252,35 @@ char *codegen_program_crystal(const NodeTable *nt) {
     }
   }
   cr_pop_scope(&g, saved);
+
+  /* Ruby's KeyError#key (and its "key not found" message) for a one-argument
+     Hash#fetch/ENV.fetch miss. Appended only when used. */
+  if (g.uses_key_error_key) buf_puts(&b,
+    "class KeyError\n"
+    "  property sp_key : String | Int64 | Float64 | Symbol | Bool | Nil = nil\n"
+    "  def key; sp_key; end\n"
+    "end\n"
+    "def sp_hash_fetch(h : Hash(K, V), k : K) : V forall K, V\n"
+    "  h.fetch(k) do\n"
+    "    e = KeyError.new(\"key not found: #{k.inspect}\")\n"
+    "    e.sp_key = k\n"
+    "    raise e\n"
+    "  end\n"
+    "end\n"
+    "def sp_hash_fetch(h : Hash(SpValue, SpValue), k : K) : SpValue forall K\n"
+    "  h.fetch(sp_box(k)) do\n"
+    "    e = KeyError.new(\"key not found: #{k.inspect}\")\n"
+    "    e.sp_key = k\n"
+    "    raise e\n"
+    "  end\n"
+    "end\n"
+    "def sp_env_fetch(k : String) : String\n"
+    "  ENV.fetch(k) do\n"
+    "    e = KeyError.new(\"key not found: #{k.inspect}\")\n"
+    "    e.sp_key = k\n"
+    "    raise e\n"
+    "  end\n"
+    "end\n\n");
 
   /* A String `+=` whose operand is not statically a String (see
      NK_LocalVariableOperatorWriteNode). Appended only when used. */
