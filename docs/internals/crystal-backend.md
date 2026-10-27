@@ -3483,6 +3483,30 @@ manifest changed for exactly those three programs (1,341→1,338 emitted,
 REFUSED 6,601. Mutual recursion through yielding blocks is still uncovered; no
 corpus instance.
 
+### M3 iteration 57: the tenth full loop-owned corpus run (2026-10-26)
+
+The driver's run after iteration 15 (`.agent-loop/corpus/20261026-170539`) is
+adopted. Gate: `PASS (887 PASS baselined, 0 regressions)`. Committed metrics:
+
+```
+PASS 892   DIFF 73   BUILDFAIL 371   EXITDIFF 2   REFUSED 6,601
+emission manifest: unchanged (no emission change this iteration)
+DIFF inventory: 73 rows (0 fixable / 54 structural / 19 environmental)
+```
+
+Eight transitions since the ninth re-baseline, all from iterations 49–56:
+`test_class_named_like_native_class`, `test_massign_underfill_nil` and
+`test_massign_nil_underflow` BUILDFAIL→PASS; `test_array_gap_is_nil` and
+`test_zip_block_nil_elem` DIFF→PASS; `test_hash_mixed_key_writes`,
+`test_hash_poly_value_local`, `test_destructure_splat_underflow`,
+`test_local_read_before_widen`, `test_lowered_block_given`,
+`test_lowered_yield_block_value_types` and `test_recursive_implicit_yield_value`
+BUILDFAIL→REFUSED; `test_gc_roots_beyond_array` BUILDFAIL→DIFF (the oracle
+raises `SystemStackError` at depth 7000 where the pinned `.expected` has the full
+answer). The two fixed DIFF rows are removed and the `gc_roots` row is added as
+`oracle-drift / environmental`. M1 stands at **892 / 1,000** and M3 at **371
+BUILDFAIL**.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

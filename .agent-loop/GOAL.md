@@ -38,16 +38,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
 - [ ] **M1 — 1,000 PASS, zero regressions.**
       Requires a loop-owned full corpus run and a deliberate re-baseline of
       `test/crystal_corpus_baseline.txt`. Record the new count here.
-      Progress: **887 PASS** baseline; **892 expected** after iterations 50 and
-      53–55 (`class_named_like_native_class`, `array_gap_is_nil`,
-      `zip_block_nil_elem`, `massign_underfill_nil`, `massign_nil_underflow`),
-      pending adoption.
+      Progress: **892 PASS** — adopted from run `20261026-170539` (10th
+      loop-owned re-baseline; 0 regressions).
       Re-baselines adopted from runs
       `20261025-031447` (857), `20261025-062345` (860),
       `20261025-090550` (864), `20261025-113742` (867),
       `20261025-142447` (869), `20261025-171140` (874),
-      `20261025-194611` (875), `20261025-222042` (879) and
-      `20261026-112922` (887); all with 0 regressions. The 113 remaining PASSes come from the M3 frontier: the
+      `20261025-194611` (875), `20261025-222042` (879),
+      `20261026-112922` (887) and `20261026-170539` (892); all with 0
+      regressions. The 113 remaining PASSes come from the M3 frontier: the
       remaining DIFFs are mostly structural, and the BUILDFAIL first errors
       cluster around poly/nil boundaries.
 
@@ -64,7 +63,7 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       when a measured prototype showed the row needs a value-model or
       representation change.
 
-- [ ] **M3 — zero BUILDFAIL rows (393 at M3 start; 371 expected after iteration 56).**
+- [ ] **M3 — zero BUILDFAIL rows (393 at M3 start; 371 at the 892 baseline).**
       Each one is translated correctly, or refused by name at the Ruby line.
       Use `scripts/crystal_buildfail_survey.sh <corpus-run-dir>` to work the
       clusters from largest to smallest; a cluster's size is an upper bound on

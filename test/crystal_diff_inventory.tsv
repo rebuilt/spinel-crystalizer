@@ -3,7 +3,6 @@
 # disposition: fixable | structural | environmental
 # Check with scripts/crystal_diff_inventory.sh.
 test_array_fill_range	container-fill	structural
-test_array_gap_is_nil	crash:oob	structural
 test_array_sum_kahan	float-math	environmental
 test_basicobject_dup_rescued	exception-control-flow	structural
 test_block_autosplat	core-semantics	structural
@@ -30,6 +29,7 @@ test_float_pow_negative_fractional	float-math	environmental
 test_float_round_truncate_ndigits	crash:overflow	structural
 test_float_to_s_fixed_1e15	float-format	environmental
 test_format_binary	printf-unsupported	structural
+test_gc_roots_beyond_array	oracle-drift	environmental
 test_hash_each_entry_literal	inspect:tuple-as-pair	structural
 test_hoisted_arg_keeps_nil	analysis-hoisting	structural
 test_hoisted_store_clears_nil_bit	analysis-hoisting	structural
@@ -75,4 +75,3 @@ test_string_scan_literal	regexp	environmental
 test_struct_index_dynamic	error-class-diverge	environmental
 test_tail_ivar_write_nullable_number	nil-flow	structural
 test_times_chain_boxed_receiver	enumerator-values	structural
-test_zip_block_nil_elem	crash:oob	structural

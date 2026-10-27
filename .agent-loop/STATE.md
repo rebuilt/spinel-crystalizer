@@ -1,13 +1,13 @@
 # Loop state
 
-Last updated: 2026-10-26 (driver iteration 15 / loop iteration 56)
+Last updated: 2026-10-26 (driver iteration 16 / loop iteration 57)
 Base commit: `66c2a048a` (iteration 46: variadic Struct#dig)
-Current milestone: **M3 — zero BUILDFAIL rows** (371 expected; 382 at the 887 baseline)
-PASS expected **892** after iteration 55 (887 baseline + `class_named` + `array_gap_is_nil` + `zip_block_nil_elem` + 2 masgn), pending a clean full-corpus adoption; BUILDFAIL 371, REFUSED 6,601 (iteration 55's 2 refusals become 5)
-Status: **iteration 56 landed, gate green.** A block that itself yields, passed
-back into the same self-recursive yielding method, is refused by name instead of
-hitting Crystal's "recursive block expansion" error. Three BUILDFAILs became
-named refusals. M1 at 887/1,000 (892 expected); M2 complete; M3 at 382 → 371.
+Current milestone: **M3 — zero BUILDFAIL rows** (371 at the adopted 892 baseline; 382 at the 887 baseline)
+PASS **892** adopted; DIFF 73 (0 fixable); BUILDFAIL 371; REFUSED 6,601
+Status: **iteration 57 adopted run `20261026-170539`; gate green, no source
+change.** The baseline moves to PASS 892 / DIFF 73 / BUILDFAIL 371 / REFUSED
+6,601 with 0 regressions; the inventory is reconciled (73 rows, 0 fixable).
+M1 at 892/1,000; M2 complete; M3 at 371.
 
 ## Before iteration 1
 
@@ -43,13 +43,13 @@ LOOP_MAX_ITERS=40 bash scripts/agent_loop.sh
 ## Baseline (committed state; re-baselined 2026-10-26, iteration 47)
 
 ```
-PASS 887   DIFF 74 (0 fixable, 56 structural, 18 environmental)
-BUILDFAIL 382   EXITDIFF 2   REFUSED 6594   (7,939 programs)
+PASS 892   DIFF 73 (0 fixable, 54 structural, 19 environmental)
+BUILDFAIL 371   EXITDIFF 2   REFUSED 6601   (7,939 programs)
 ```
 
-Adopted from `.agent-loop/corpus/20261026-112922` (driver run after restarted
-iteration 5; `corpus-gate: PASS, 0 regressions`). Previous baselines: 850
-(checkpoint), 857, 860, 864, 867, 869, 874, 875, 879.
+Adopted from `.agent-loop/corpus/20261026-170539` (driver run after iteration 15;
+`corpus-gate: PASS (887 PASS baselined, 0 regressions)`). Previous baselines: 850
+(checkpoint), 857, 860, 864, 867, 869, 874, 875, 879, 887.
 
 ## Frontier queue (M3)
 
@@ -134,7 +134,8 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-None. Run `20261025-222042` is adopted (PASS 879, 0 regressions).
+None. Run `20261026-170539` is adopted (PASS 892, 0 regressions); the inventory
+was reconciled in the same commit.
 
 ## Tree note (other writer)
 
@@ -173,16 +174,13 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-The driver runs the full corpus at the end of this iteration. **Adopt that run**
-next turn: re-baseline to the measured counts (expect PASS 892, DIFF 73,
-BUILDFAIL 371, REFUSED 6,601) and, in the same commit, add
-`test_gc_roots_beyond_array<TAB>oracle-drift<TAB>environmental` and remove the
-`test_array_gap_is_nil` and `test_zip_block_nil_elem` structural rows. Verify the
-counts against the run instead of trusting these expected numbers.
-
-After the adoption, continue with `test_multi_assign_array_underfill` (DIFF): the
-non-literal array-RHS multiple assignment needs a runtime splitter with nilable
-targets, gated by the nil-tolerant use scan.
+`test_multi_assign_array_underfill` (DIFF, `crash:oob`): a multiple assignment
+whose RHS is a non-literal array (`a, b, c = s([1, 2])`) still takes Crystal's
+tuple destructuring, which raises on a short array where Ruby nils the missing
+targets. Next experiment: a runtime splitter (fixed targets from `[i]?`, the splat
+from a slice) with nilable targets, gated by the nil-tolerant use scan already
+used by the array-gap and masgn paths; measure the `masgn_*`/`multi_assign_*`
+subsets before landing.
 
 ## Recent iterations
 
@@ -247,3 +245,4 @@ targets, gated by the nil-tolerant use scan.
 | 59 | 2026-10-26 | iteration 54 (driver 13): call-bound nil arrays | 1 DIFF→PASS, 0 regressions; gate green | 890* expected | `sp_nilable` at a call-bound array + `zip` accepted as a nil-tolerant argument use; `test_zip_block_nil_elem` PASS; manifest changed for 3 programs (`issue_2946` PASS stays, `nil_narrowing_flag_window` BUILDFAIL stays). *Expected count, not a re-baseline. |
 | 60 | 2026-10-26 | iteration 55 (driver 14): masgn real/parameter + literal splat | 2 BUILDFAIL→PASS, 2 BUILDFAIL→REFUSED, 0 regressions; gate green | 892* expected | `cr_masgn_real` via `__destr_*`/line 0; literal-RHS exact underfill and CRuby splat split; non-literal splat refused (was silently dropping rest/post targets); manifest 7 programs; block-param 23-file subset 5/5 PASS. *Expected count, not a re-baseline. |
 | 61 | 2026-10-26 | iteration 56 (driver 15): recursive block expansion | 3 BUILDFAIL→REFUSED, 0 regressions; gate green | 892 (expected) | bare self-call carrying a yielding block to an `is_lowered_yield` scope refused by name; manifest changed only those 3; M3 374→371 expected. |
+| 62 | 2026-10-26 | iteration 57 (driver 16): tenth full-corpus re-baseline | adopted run `20261026-170539`; 0 regressions; gate green | **892** | 8 transitions since 887 (5 PASS gains, 7 BUILDFAIL→REFUSED, gc_roots→DIFF); inventory 73 rows (0 fixable / 54 structural / 19 environmental); M3 at 371. |
