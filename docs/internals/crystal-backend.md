@@ -4345,6 +4345,17 @@ than nil. A named REFUSED must not become a wrong-answer DIFF, so the change was
 reverted; the fix belongs in the index arm's nilable decision for a `slice`
 call. No source change this iteration.
 
+### M3 iteration 111: the `slice` nil-tolerance gap (2026-10-27)
+
+The `slice` → `[]` mapping was re-applied with a `was_slice` flag forcing the
+nilable decision and a Range index accepted for `[]?`; the out-of-range nil
+answers still differed, so it was reverted again. The measurement is precise:
+`a.slice(4..).nil?` emits `a[(4..)].nil?` while `a[4..].nil?` emits
+`a[(4..)]?.nil?`. The receiver of `.nil?` marks the context nil-tolerant only
+for a set of method NAMES known to answer nil, and `slice` is not in it, so the
+index arm sees a nil-intolerant context. Adding `slice` to that set is the next
+attempt. No source change this iteration.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
