@@ -59,3 +59,23 @@ call, which is why the message is misleading. The next probe is to call
 `sp_box(Idx.new(Holder.new))`-style from top-level code (not from an initialize)
 and to inline the body (`SpValue.new(SpBox.new(Idx.new(self)))`) to see whether
 the `SpBox(Idx)` instantiation is what fails.
+
+## root cause (iteration 130)
+
+`@lut = sp_box(Idx.new(self))` fails **because `self` escapes**: the same call
+from top-level code, and the same call with another instance
+(`sp_box(Idx.new(Holder.new))`), both build; two-stepping through a temporary
+does not help. Crystal then refuses to prove the ivar initialised and asks for a
+nilable declaration — which the emitter can now do
+(`cr_ivar_init_self_escape`: a write to the ivar whose value mentions `self`
+makes the declaration `T?`).
+
+Measured over the manifest: 2 programs change; the target then BUILDS but
+answers `SpValue#[]` (ArgumentError) where Ruby calls the user struct's `Idx#[]`
+— i.e. the boxed value needs DISPATCH, not a nilable slot. That is
+REFUSED → DIFF, the direction the loop must not take, so the change was
+reverted.
+
+Every remaining boxed-ivar follow-up therefore lands on the same requirement:
+dispatch a call on a boxed value to the runtime class (the parked
+`CR_POLY_DISPATCH` rung). No turn-sized alternative remains.
