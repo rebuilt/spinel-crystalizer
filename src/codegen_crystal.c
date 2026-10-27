@@ -11798,7 +11798,16 @@ static void cr_emit_sp_box_send_overload(Compiler *c, ClassInfo *ci, Buf *b,
       if (sc->class_id != anc || sc->is_cmethod) continue;
       if (!sc->name || !sc->name[0]) continue;
       if (strncmp(sc->name, "__prep_", 7) == 0) continue;   /* compiler shadow helper */
+      if (strncmp(sc->name, "__", 2) == 0) continue;        /* internal helper, no Ruby name */
       if (sc->cs_synth) continue;                           /* synthesized method */
+      /* A Struct's `each`/`each_pair`/`each_with_index` come from the analyzer's
+         Struct model, not from the emitter (whose Struct surface is
+         to_a/values/members/to_h/[]/dig/values_at/==). An arm that calls one
+         does not compile even though the arm is never dispatched. */
+      if (ci->is_struct &&
+          (sp_streq(sc->name, "each") || sp_streq(sc->name, "each_pair") ||
+           sp_streq(sc->name, "each_with_index")))
+        continue;
       /* Zero-argument only: no positional params, no rest, no post-rest, no keywords,
          and no block parameter (a block-taking method needs the proc protocol). */
       if (sc->nparams != 0 || sc->rest_idx >= 0 || sc->npost_rest > 0 ||
@@ -11814,6 +11823,22 @@ static void cr_emit_sp_box_send_overload(Compiler *c, ClassInfo *ci, Buf *b,
       arms[narms++] = sc->name;
     }
     anc = ac->parent;
+  }
+  /* Struct members and attr_* readers are emitted as zero-argument methods but
+     are not DefNode scopes, so the loop above misses them; a dynamic dispatch
+     to `row.name` needs the arm. A writer takes an argument and cannot be one. */
+  for (int anc = cidx; anc >= 0 && anc < c->nclasses; anc = c->classes[anc].parent) {
+    ClassInfo *ac = &c->classes[anc];
+    for (int i = 0; i < ac->nreaders; i++) {
+      const char *rn = ac->readers[i];
+      if (!rn || !rn[0]) continue;
+      if (cr_is_binop(rn) || sp_streq(rn, "==") || sp_streq(rn, "initialize")) continue;
+      int dup = 0;
+      for (int k = 0; k < narms; k++) if (sp_streq(rn, arms[k])) { dup = 1; break; }
+      if (dup) continue;
+      if (narms >= (int)(sizeof arms / sizeof arms[0])) break;
+      arms[narms++] = rn;
+    }
   }
   if (!narms) return;
 

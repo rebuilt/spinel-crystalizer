@@ -3728,6 +3728,25 @@ analyzer type never selects the helper. `test_cmp_two_elem_reads` (whose
 inside Crystal's own `time.cr` — unrelated. The cluster needs an emitted-union
 fact; parked in `BLOCKERS.md`. No source change.
 
+### M3 iteration 70: Struct dispatch arms for emitted methods and readers (2026-10-27)
+
+The `sp_box_send` arm set collected every instance-method scope, including a
+Struct's analyzer-synthesized `each`/`each_pair`/`each_with_index` (the emitter
+writes only the documented Struct surface) and every `__`-prefixed helper — arms
+whose bodies do not compile even though nothing dispatches through them.
+`cr_emit_sp_box_send_overload` now skips the `__` names and, for a Struct, those
+three synthesized iterators; it also adds arms for `attr_*`/Struct READERS
+(`ClassInfo.readers`, up the parent chain), which are emitted as zero-argument
+methods but are not DefNode scopes. The readers were the missing half:
+`first_record(left).sp_send("name")` previously fell to the generic
+"undefined method" fallback at run time.
+
+Measured: `test_implicit_alloc_site_escape_layout` and
+`test_implicit_alloc_site_store_specialization` BUILDFAIL→**PASS**. Manifest
+changed for 140 programs (every class with readers gains arms); all re-run — 83
+baselined PASSes stay PASS, 5 DIFFs stay DIFF, only the 2 targets transition.
+Expected corpus: PASS 909, DIFF 72, BUILDFAIL 353, REFUSED 6,603.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

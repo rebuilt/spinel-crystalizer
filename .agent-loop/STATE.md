@@ -1,14 +1,13 @@
 # Loop state
 
-Last updated: 2026-10-27 (driver iteration 28 / loop iteration 69)
+Last updated: 2026-10-27 (driver iteration 29 / loop iteration 70)
 Base commit: `66c2a048a` (iteration 46: variadic Struct#dig)
-Current milestone: **M3 — zero BUILDFAIL rows** (355 expected; 357 at the 905 baseline)
-PASS **905** adopted; **907 / DIFF 72 / BUILDFAIL 355** expected after iteration 68; REFUSED 6,603
-Status: **iteration 69 triaged the union `sub`/`split` cluster; gate green, no
-source change.** The runtime dispatch prototype (`sp_str_send2`) never fired: the
-analyzer type is String while the emitted type is a union from a mixed-literal
-index read, so the selection needs an emitted-union fact. Parked in
-`BLOCKERS.md`. M1 at 905/1,000 (907 expected); M2 complete; M3 at 355 expected.
+Current milestone: **M3 — zero BUILDFAIL rows** (353 expected; 357 at the 905 baseline)
+PASS **905** adopted; **909 / DIFF 72 / BUILDFAIL 353** expected after iteration 70; REFUSED 6,603
+Status: **iteration 70 landed, gate green.** The Struct dispatch arms now cover
+only emitted methods and also the readers, so a boxed Struct's dynamic `name`
+dispatch works; two BUILDFAILs became PASS. M1 at 905/1,000 (909 expected); M2
+complete; M3 at 357 → 353 expected.
 
 ## Before iteration 1
 
@@ -175,13 +174,10 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-Take a fresh look at the survey's singletons that are NOT poly/union-boundary:
-the `e.key`/`gets` families are closed and the mutable-string tracking is parked.
-Next candidate: the Struct dispatch arms (`undefined method 'each' for RowB`,
-`test_implicit_alloc_site_escape_layout` / `..._store_specialization`) with the
-*precise* fix — emit an arm only for methods the class actually emits, rather
-than the measured all-Struct-arms skip — and measure the `struct_*` /
-`implicit_alloc*` subsets. The driver's full run is due after iteration 30.
+The driver's full run is due after iteration 30. **Adopt that run** next turn:
+verify the counts against it (expect PASS 909, DIFF 72, BUILDFAIL 353,
+REFUSED 6,603). The Struct-arm change was verified on all 140 affected programs
+(only the two targets transition), but the full run is the authority.
 
 ## Recent iterations
 
@@ -259,3 +255,4 @@ than the measured all-Struct-arms skip — and measure the `struct_*` /
 | 72 | 2026-10-26 | iteration 67 (driver 26): twelfth full-corpus re-baseline | adopted run `20261026-225038`; 0 regressions; gate green | **905** | 3 transitions since 902, all BUILDFAIL→PASS (KeyError#key ×2, IO gets); inventory unchanged (72 rows, 0 fixable); M3 at 357. |
 | 73 | 2026-10-26 | iteration 68 (driver 27): nilable receiver asserts | 2 BUILDFAIL→PASS, 0 regressions; gate green | 907* expected | `nilable_ivars`/`nilable_locals` + `cr_emit_recv` `.not_nil!` only when nil-intolerant; safe-nav marks its receiver nil-tolerant (regression caught and fixed); manifest 13 programs. *Expected count, not a re-baseline. |
 | 74 | 2026-10-27 | iteration 69 (driver 28): union sub/split triage | no source change; gate green | 905 (baseline) | `sp_str_send2` prototype never fired (analyzer type String, emitted type a union from a mixed-literal index read); `cmp_two_elem` then crashes in Crystal's time.cr; parked in BLOCKERS.md. |
+| 75 | 2026-10-27 | iteration 70 (driver 29): Struct dispatch arms | 2 BUILDFAIL→PASS, 0 regressions; gate green | 909* expected | arms only for emitted methods (skip `__` and a Struct's synthesized iterators) + reader arms (Struct/attr); manifest 140 programs, all re-run (83 PASS stay PASS). *Expected count, not a re-baseline. |
