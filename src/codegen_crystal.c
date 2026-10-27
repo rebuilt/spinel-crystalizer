@@ -193,6 +193,9 @@ typedef struct {
   int uses_clamp_str;   /* a two-bound String#clamp was emitted; the
                            sp_clamp_str helper (which raises on an inverted
                            bound, as Ruby does) is appended only then. */
+  int uses_str_plus;    /* a String `+=` with a non-String operand was emitted;
+                           sp_str_plus and its TypeError class are appended
+                           only then. */
   int uses_masgn_at;    /* a non-literal multiple-assignment RHS was split at
                            run time; sp_masgn_at is appended only then. */
   int uses_arr_gap;     /* a nil-gap array store was emitted; the
@@ -10291,6 +10294,23 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
       const char *name = nt_str(g->nt, id, "name");
       const char *op   = nt_str(g->nt, id, "binary_operator");
       int val = nt_ref(g->nt, id, "value");
+      /* `out += v` is `out = out + v`. Ruby's String#+ needs a String operand
+         and raises TypeError otherwise, while Crystal's String#+ rejects a
+         union operand at compile time even when it is a String at run time
+         (`out += sym` where sym is `Int64 | String`). Route the non-String
+         operand through sp_str_plus, which concatenates a String (or its SpStr
+         form) and raises Ruby's TypeError for every other kind. */
+      if (name && op && sp_streq(op, "+") && val >= 0 &&
+          cr_local_type(g, id, name) == TY_STRING &&
+          comp_ntype(g->c, val) != TY_STRING &&
+          comp_ntype(g->c, val) != TY_STRBUF) {
+        g->uses_str_plus = 1;
+        cr_indent(b, indent);
+        buf_printf(b, "%s = sp_str_plus(%s, ", cr_local(name), cr_local(name));
+        cr_emit_expr(g, val, b);
+        buf_puts(b, ")\n");
+        return;
+      }
       cr_indent(b, indent);
       if (op && (sp_streq(op, "+") || sp_streq(op, "-") || sp_streq(op, "*") ||
                  sp_streq(op, "/") || sp_streq(op, "%"))) {
@@ -12080,6 +12100,27 @@ char *codegen_program_crystal(const NodeTable *nt) {
     }
   }
   cr_pop_scope(&g, saved);
+
+  /* A String `+=` whose operand is not statically a String (see
+     NK_LocalVariableOperatorWriteNode). Appended only when used. */
+  if (g.uses_str_plus) buf_puts(&b,
+    "class TypeError < Exception\n"
+    "end\n"
+    "def sp_str_plus(a : String, v) : String\n"
+    "  case v\n"
+    "  when String then a + v\n"
+    "  when SpStr then a + v.to_s\n"
+    "  when Nil then raise TypeError.new(\"no implicit conversion of nil into String\")\n"
+    "  when Int then raise TypeError.new(\"no implicit conversion of Integer into String\")\n"
+    "  when Float then raise TypeError.new(\"no implicit conversion of Float into String\")\n"
+    "  when Symbol then raise TypeError.new(\"no implicit conversion of Symbol into String\")\n"
+    "  when Bool then raise TypeError.new(\"no implicit conversion of #{v} into String\")\n"
+    "  else raise TypeError.new(\"no implicit conversion of #{v.class} into String\")\n"
+    "  end\n"
+    "end\n"
+    "def sp_str_plus(a : SpStr, v) : String\n"
+    "  sp_str_plus(a.to_s, v)\n"
+    "end\n\n");
 
   /* A multiple assignment from a non-literal value (see the MultiWriteNode
      arm). Ruby destructures an Array and treats anything else as one scalar;

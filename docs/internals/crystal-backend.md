@@ -3532,6 +3532,24 @@ Also probed and reverted: a `sp_str_plus` helper for the 4-program
 seam (missing-key poly-hash reads) and left the operator-write (`out += v`) and
 nilable-returning-method cases failing — no PASS, one new DIFF.
 
+### M3 iteration 59: `out += v` with a union operand (2026-10-26)
+
+The `String#+`-with-a-union cluster's first seam is the operator write. In
+`test_issue_2875`, `out += sym` on a String local with `sym : Int64 | String`
+emits a Crystal `String#+(Int64 | String)`, a compile error even though every
+value used is a String. `NK_LocalVariableOperatorWriteNode` now emits
+`out = sp_str_plus(out, sym)` for `+=` on a `TY_STRING` local with a non-String
+operand. `sp_str_plus` concatenates a String (or its SpStr form) and raises
+Ruby's TypeError — with Ruby's text for nil/Integer/Float/Symbol/Bool — for
+anything else; a `TypeError < Exception` class is emitted with it because
+Crystal has none. Both are appended only when used.
+
+Measured: `test_issue_2875` BUILDFAIL→**PASS**; the manifest changed for exactly
+that program. The `+` call-site seam stays unlanded on purpose — it builds
+`test_concat_print_poly_unbox` only up to the next seam (missing-key poly-hash
+reads raise KeyError where Ruby answers nil), turning a BUILDFAIL into a DIFF for
+no PASS. Expected corpus: PASS 895, DIFF 72, BUILDFAIL 369, REFUSED 6,601.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

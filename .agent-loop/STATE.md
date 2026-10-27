@@ -1,13 +1,12 @@
 # Loop state
 
-Last updated: 2026-10-26 (driver iteration 17 / loop iteration 58)
+Last updated: 2026-10-26 (driver iteration 18 / loop iteration 59)
 Base commit: `66c2a048a` (iteration 46: variadic Struct#dig)
-Current milestone: **M3 — zero BUILDFAIL rows** (370 expected; 371 at the 892 baseline)
-PASS **892** adopted; **894 / DIFF 72 / BUILDFAIL 370** expected after iteration 58; REFUSED 6,601
-Status: **iteration 58 landed, gate green.** A multiple assignment from a
-non-literal value (array or scalar) is split at run time, closing the last
-array-underfill DIFF and one poly-RHS BUILDFAIL. M1 at 892/1,000 (894 expected);
-M2 complete; M3 at 371 → 370 expected.
+Current milestone: **M3 — zero BUILDFAIL rows** (369 expected; 371 at the 892 baseline)
+PASS **892** adopted; **895 / DIFF 72 / BUILDFAIL 369** expected after iteration 59; REFUSED 6,601
+Status: **iteration 59 landed, gate green.** `out += v` on a String local with
+a union operand routes through a Ruby-semantics `sp_str_plus`. M1 at
+892/1,000 (895 expected); M2 complete; M3 at 371 → 369 expected.
 
 ## Before iteration 1
 
@@ -174,17 +173,19 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-The `String#+`-with-a-union cluster (4 programs) needs three separate seams; the
-iteration-58 probe measured them (see the experiment note). Take the cheapest
-first: the **operator write** path (`out += v` with a non-String operand) — emit
-`out = sp_str_plus(out, v)` there, reusing the reverted helper, and measure. The
-missing-key poly-hash read and the nilable-returning-method type are the other
-two.
+Continue the `String#+` cluster with the **`+` call-site seam** (the reverted
+`sp_str_plus` branch plus the `sp_str_plus(a : String, v)`/`SpStr` overloads,
+already in the tree for `+=`). It must land with the next seam in the same
+change, or it turns `test_concat_print_poly_unbox` into a DIFF for no PASS: the
+`raw = node["text"]` read inside `text = raw.nil? ? "" : raw` needs the nil-use
+scan to count a read in the nil-tested branch as safe, so the read emits `[]?`
+(Ruby's nil for a missing key) instead of Crystal's raising `[]`. Measure the
+cluster plus the `poly_hash`/`nil_narrowing` subsets.
 
 At the next adoption (driver run after iteration 20): remove
 `test_multi_assign_array_underfill<TAB>crash:oob<TAB>structural` from the
-inventory; verify the measured counts against the run (expect PASS 894, DIFF 72,
-BUILDFAIL 370, REFUSED 6,601).
+inventory; verify the measured counts against the run (expect PASS 895, DIFF 72,
+BUILDFAIL 369, REFUSED 6,601).
 
 ## Recent iterations
 
@@ -251,3 +252,4 @@ BUILDFAIL 370, REFUSED 6,601).
 | 61 | 2026-10-26 | iteration 56 (driver 15): recursive block expansion | 3 BUILDFAIL→REFUSED, 0 regressions; gate green | 892 (expected) | bare self-call carrying a yielding block to an `is_lowered_yield` scope refused by name; manifest changed only those 3; M3 374→371 expected. |
 | 62 | 2026-10-26 | iteration 57 (driver 16): tenth full-corpus re-baseline | adopted run `20261026-170539`; 0 regressions; gate green | **892** | 8 transitions since 887 (5 PASS gains, 7 BUILDFAIL→REFUSED, gc_roots→DIFF); inventory 73 rows (0 fixable / 54 structural / 19 environmental); M3 at 371. |
 | 63 | 2026-10-26 | iteration 58 (driver 17): non-literal masgn splitter | 2 PASS gained (1 DIFF, 1 BUILDFAIL), 0 regressions; gate green | 894* expected | `sp_masgn_at` (Tuple/Array/scalar overloads) + nil-tolerant per-target reads with `.not_nil!` for concrete uses; `multi_assign_array_underfill` PASS and `multi_assign_poly_rhs` PASS; manifest 19 programs, 3 PASS regressions caught and fixed by the Tuple overload. *Expected count, not a re-baseline. |
+| 64 | 2026-10-26 | iteration 59 (driver 18): `out += v` union operand | 1 BUILDFAIL→PASS, 0 regressions; gate green | 895* expected | `+=` on a String local with a non-String operand → `sp_str_plus` (Ruby TypeError text) + `TypeError` class; `test_issue_2875` PASS; manifest changed only that program. *Expected count, not a re-baseline. |
