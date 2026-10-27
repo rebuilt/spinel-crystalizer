@@ -3978,6 +3978,35 @@ boxed, and `x.n` on a boxed value still needs the dynamic-dispatch rung. Manifes
 changed for exactly those two programs; gate green (agree=103 refuse=20
 diverge=4); 4-program subset 3 PASS / 1 BUILDFAIL with no regression.
 
+### M3 iteration 84: the File class surface (2026-10-27)
+
+`test_file_path_predicates` sat behind five CRuby/Crystal differences in the
+`File` class surface, all of which the backend had been passing through to
+Crystal's own `File`:
+
+ - `File.join` joins with exactly one separator and flattens nested Arrays;
+   Crystal keeps empty/duplicate separators and does not flatten. `sp_file_join`
+   is CRuby's rule (the same one `lib/sp_cold.c` uses, #2785), with a generic
+   component arm that takes a String and raises Ruby's TypeError otherwise; a
+   boxed (`SpValue`) component deliberately keeps Crystal's call and its honest
+   BUILDFAIL.
+ - `File.zero?`/`File.empty?` answer false for a path that is not there; Crystal's
+   `File.size` raises, so `sp_file_zero` rescues to false.
+ - `File.basename(path, ".*")` drops the last extension; Crystal strips only a
+   literal suffix. `sp_file_basename2` implements Ruby's rule.
+ - `File.exists?`/`Dir.exists?` were removed in Ruby 4.0: the call now emits a
+   `raise NoMethodError` (the class is emitted alongside, as the `step`/`to_i`
+   helpers already do) instead of answering Crystal's `true`.
+ - `File::ALT_SEPARATOR` is nil off Windows and has no Crystal constant; it emits
+   `nil`, matching the C backend (#2781).
+
+`test_file_path_predicates` is PASS. Manifest changed for exactly three
+programs — it, `test_file_join_poly_component` and `test_call_operand_lifetime`
+— all re-run PASS under the corpus runner. The first cut regressed
+`test_file_join_poly_component` (its component is a mixed-literal element,
+`Int64 | String`) and was fixed by the generic arm before landing. Gate green
+(agree=103 refuse=20 diverge=4); inventory unchanged at 72 rows, 0 fixable.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

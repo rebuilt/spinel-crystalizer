@@ -1,17 +1,17 @@
 # Loop state
 
-Last updated: 2026-10-27 (iteration 83: one-class hash values unbox at their reads)
-Base commit: `25d1d3bd8` (recovery after the blocked loop turn)
-Current milestone: **M3 — zero BUILDFAIL rows** (343 expected at 919 PASS)
-PASS **918** adopted (919 expected); DIFF 72 (0 fixable); BUILDFAIL 344 (343
+Last updated: 2026-10-27 (iteration 84: the File class surface)
+Base commit: `a8f7f1223` (iteration 83: one-class hash value unbox)
+Current milestone: **M3 — zero BUILDFAIL rows** (342 expected at 920 PASS)
+PASS **918** adopted (920 expected); DIFF 72 (0 fixable); BUILDFAIL 344 (342
 expected); REFUSED 6,603
-Status: **green; one BUILDFAIL→PASS landed.** `test_hash_one_class_values` now
-builds and passes: a local and a block binding that hold a boxed hash value the
-analyzer typed as a user class are unboxed on read, and the hash yield row is
-used only when the binding is a concrete class (the narrower rule the reverted
-iteration-2 attempt asked for). The two programs that attempt regressed are PASS
-again. `test_hash_one_class_values_bounds` stays BUILDFAIL: its mixed-class
-values stay boxed, which is the dynamic-dispatch rung.
+Status: **green; two BUILDFAIL→PASS rungs landed since the 918 baseline.**
+Iteration 83 unboxed one-class hash values; iteration 84 closed the File class
+surface (`File.join` separator rule + Array flattening, `File.zero?`/`empty?` on
+a missing path, `File.basename(p, ".*")`, `File.exists?`/`Dir.exists?` removed in
+Ruby 4.0, `File::ALT_SEPARATOR`). `test_file_path_predicates` is PASS and the two
+other changed programs re-run PASS. The `expecting token ')'` cluster was
+re-measured and left as a deliberate BUILDFAIL (see the experiment note).
 
 ## Before iteration 1
 
@@ -91,6 +91,14 @@ moves a family, not a single test:
    whose value parameter is a concrete class are unboxed (`sp_unbox_as`);
    `test_hash_one_class_values` PASS. The `_bounds` sibling stays BUILDFAIL
    (boxed values need dispatch), not this rung.
+8. ~~**File class surface** (1 program, 5 seams)~~ — **done at iteration 84**:
+   `File.join` (Ruby separator rule + Array flatten), `File.zero?`/`empty?`,
+   `File.basename(p, ".*")`, `File.exists?`/`Dir.exists?` (NoMethodError in Ruby
+   4.0) and `File::ALT_SEPARATOR` (nil). `test_file_path_predicates` PASS.
+9. **`expecting token ')'` cluster** (3) — **re-measured at iteration 84**: still
+   a trap; parenthesizing the index receiver newly builds `test_issue_3235`
+   (wrong Float#round) and `test_string_range_walk_upto` (HANG). Needs the
+   decimal-round port first. Keep the deliberate BUILDFAIL.
 
 ## M2 history (closed at iteration 41)
 
@@ -184,17 +192,17 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-The hash-value rung is closed for the one-class case; the boundary cases in
-`test_hash_one_class_values_bounds` (mixed classes, an escaping hash, a stored
-nil) keep their values boxed, so a method call on one still needs the
-poly-dispatch rung — that is the same rung as the parked union-name split, not a
-new seam. The next survey cluster to take is `Hash(…) can't be merged into
-Hash(…)` (3 programs, `test_merge_poly_hash_through_param` and neighbours; the
-parked boxed-hash blocker names the first-store ivar wedge as its unblock), or
-the `expecting token ')'` cluster (3 programs, `test_bundle_hash` and
-neighbours), which is a parse-shape emission bug and probably the cheaper of the
-two. Start with `test_bundle_hash`: emit it and find the construct that leaves
-an unterminated call.
+The File class surface is closed for the corpus shapes measured in iteration 84;
+the remaining File-family singletons (`File#read` arity, `Time.parse`) are
+separate seams. The `expecting token ')'` cluster is now explicitly NOT next:
+re-measuring it (experiment `2026-10-27-file-class-surface.md`) confirms the
+parenthesization would newly build `test_issue_3235` (Float#round sign-of-zero)
+and `test_string_range_walk_upto` (HANG), so it needs the decimal-round port
+first. Take the `Hash(…) can't be merged into Hash(…)` cluster (3 programs,
+`test_merge_poly_hash_through_param`) next, or, if its first-store scan proves
+as wide as the parked blocker says, the `expected argument #2 to 'Hash(…)#[]='`
+store cluster (3); start by emitting `test_merge_poly_hash_through_param` and
+reading the helper's inferred K/V.
 
 ## Recent iterations
 
@@ -287,3 +295,4 @@ an unterminated call.
 | 87 | 2026-10-28 | iteration 82 (driver 1): fifteenth full-corpus re-baseline | adopted run `20261027-072819`; 0 regressions; gate green | **918** | 3 transitions since 915, all BUILDFAIL→PASS (case-op0, poly `+`, nilable operands); inventory unchanged (72 rows, 0 fixable); M3 at 344. |
 | 88 | 2026-10-27 | iterations 1–3 (driver): provider blocks | no work, no tree change | 918 (baseline) | Turns ended with `Provider blocked the response` from `deepseek-v4.1-flash` after large tool outputs; recorded in BLOCKERS.md. |
 | 89 | 2026-10-27 | iteration 83: one-class hash value reads | 1 BUILDFAIL→PASS, 0 regressions; gate green | 919* expected | `spvalue_locals` unboxes a local whose write emits a boxed hash element; `values`/`keys` chain over a pinned hash is pinned (ARRAY row); the HASH yield row applies only when the block binds a concrete class. `test_hash_one_class_values` PASS; the two programs the blanket attempt regressed stay PASS; `_bounds` stays BUILDFAIL; manifest changed exactly those 2. *Expected count, not a re-baseline. |
+| 90 | 2026-10-27 | iteration 84: the File class surface | 1 BUILDFAIL→PASS, 0 regressions; gate green | 920* expected | 5 seams: `sp_file_join` (Ruby separator + Array flatten, boxed components keep Crystal's join), `sp_file_zero`, `sp_file_basename2`, `File.exists?`/`Dir.exists?` → `raise NoMethodError` (Ruby 4.0), `File::ALT_SEPARATOR` → nil. `test_file_path_predicates` PASS; a first cut regressed `test_file_join_poly_component` (`Int64 \| String` component) and was fixed by the generic arm. Manifest changed exactly 3 programs, all re-run PASS. *Expected count, not a re-baseline. |

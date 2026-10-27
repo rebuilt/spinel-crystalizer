@@ -252,6 +252,16 @@ typedef struct {
   int uses_file_reopen; /* a File#reopen(File) was emitted; the IOError wrapper
                            (Ruby's class display and "closed stream" text) is
                            appended only then. */
+  int uses_file_zero;   /* a File.zero? / File.empty? class predicate was
+                           emitted; the missing-path-safe helper is appended
+                           only then. */
+  int uses_file_join;   /* File.join was emitted; Ruby's separator rule and
+                           Array flattening are appended only then. */
+  int uses_file_basename2; /* File.basename(path, suffix) was emitted; Ruby's
+                           glob-suffix rule is appended only then. */
+  int uses_no_method_error; /* a Ruby call that CRuby 4.0 answers with
+                           NoMethodError was emitted; the class is appended
+                           only then. */
   int uses_puts_array;  /* Kernel#puts on an Array was emitted; the flattening
                            sp_puts helper is appended only then. */
   int uses_md_neg;      /* a negative integer MatchData index was emitted; the
@@ -5022,9 +5032,21 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       } else buf_puts(b, "");
       return;
     }
-    case NK_ConstantPathNode:
+    case NK_ConstantPathNode: {
+      /* Ruby's `File::ALT_SEPARATOR` is nil off Windows, and Crystal has no
+         such constant (the C backend emits NULL for the same reason, #2781).
+         The target platform is POSIX, so nil is the answer Ruby gives here. */
+      int aps = nt_ref(g->nt, id, "parent");
+      const char *apn = nt_str(g->nt, id, "name");
+      if (aps >= 0 && nt_kind(g->nt, aps) == NK_ConstantReadNode &&
+          sp_streq(nt_str(g->nt, aps, "name"), "File") &&
+          apn && sp_streq(apn, "ALT_SEPARATOR")) {
+        buf_puts(b, "nil");
+        return;
+      }
       cr_emit_const_path(g, id, b);
       return;
+    }
     case NK_SelfNode:
       /* Crystal's self has the same instance/class meaning as Ruby's inside a
          method body. */
@@ -7502,6 +7524,78 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
   TyKind srt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+  /* Ruby's `File.join` joins with exactly one separator and flattens nested
+     Arrays; Crystal's `File.join` keeps empty/duplicate separators and does not
+     flatten (`File.join("", "a")` is "a", `File.join("a//", "b")` is "a///b").
+     Emit CRuby's rule (the same one lib/sp_cold.c sp_file_join implements for
+     the C backend, #2785). */
+  if (recv >= 0 && block < 0 && sp_streq(name, "join") &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode) {
+    const char *jrn = nt_str(g->nt, recv, "name");
+    /* A boxed (SpValue) component keeps Crystal's own `File.join` and its
+       honest BUILDFAIL: the Ruby rule needs a String, and unboxing a value the
+       analyzer left poly would be a guess about its class. */
+    int all_stringy = 1;
+    for (int i = 0; i < argc; i++)
+      if (cr_node_is_spvalue(g, argv[i])) all_stringy = 0;
+    if (jrn && sp_streq(jrn, "File") && all_stringy) {
+      g->uses_file_join = 1;
+      buf_puts(b, "sp_file_join(");
+      for (int i = 0; i < argc; i++) {
+        if (i) buf_puts(b, ", ");
+        cr_emit_expr(g, argv[i], b);
+      }
+      buf_puts(b, ")");
+      return 1;
+    }
+  }
+  /* Ruby's `File.basename(path, suffix)` treats ".*" as "drop the last
+     extension" (and otherwise strips a literal suffix); Crystal's strips only a
+     literal suffix, so "c.tar.gz" keeps ".gz" under ".*". Emit Ruby's rule. */
+  if (recv >= 0 && block < 0 && argc == 2 && sp_streq(name, "basename") &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode) {
+    const char *brn = nt_str(g->nt, recv, "name");
+    if (brn && sp_streq(brn, "File")) {
+      g->uses_file_basename2 = 1;
+      buf_puts(b, "sp_file_basename2(");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[1], b);
+      buf_puts(b, ")");
+      return 1;
+    }
+  }
+  /* `File.exists?` / `Dir.exists?` were removed in Ruby 4.0: CRuby answers
+     NoMethodError at the call, while Crystal still has `exists?` and answers
+     true. Raise Ruby's error, after evaluating the argument as the call would. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "exists?") &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode) {
+    const char *xrn = nt_str(g->nt, recv, "name");
+    if (xrn && (sp_streq(xrn, "File") || sp_streq(xrn, "Dir"))) {
+      g->uses_no_method_error = 1;
+      buf_puts(b, "(begin; ");
+      cr_emit_expr(g, argv[0], b);
+      buf_printf(b, "; raise NoMethodError.new(\"undefined method 'exists?' for class %s\"); end)", xrn);
+      return 1;
+    }
+  }
+  /* Ruby's `File.zero?` / `File.empty?` (and FileTest's, which share the
+     vocabulary) ask whether the path names a ZERO-LENGTH file. They answer
+     false for a path that does not exist, where Crystal's `File.empty?` raises;
+     the guarded helper reproduces Ruby. A directory is false in both (its size
+     is never 0). */
+  if (recv >= 0 && argc == 1 && block < 0 &&
+      (sp_streq(name, "zero?") || sp_streq(name, "empty?")) &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode) {
+    const char *frn = nt_str(g->nt, recv, "name");
+    if (frn && (sp_streq(frn, "File") || sp_streq(frn, "FileTest"))) {
+      g->uses_file_zero = 1;
+      buf_puts(b, "sp_file_zero(");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
+  }
   /* Ruby's `step` on a POLY/UNION receiver (a Range/Integer/Float element of a
      mixed literal): the meaning differs per arm -- Range#step(n) takes the step,
      Integer#step(limit, by) and Float#step(limit, by) take a limit and a step --
@@ -12837,7 +12931,8 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n\n");
 
   /* step on a poly/union receiver. Appended only when used. */
-  if (g.uses_step || g.uses_step_iter || g.uses_to_i_any || g.uses_case_op) buf_puts(&b,
+  if (g.uses_step || g.uses_step_iter || g.uses_to_i_any || g.uses_case_op ||
+      g.uses_no_method_error) buf_puts(&b,
     "class NoMethodError < Exception\n"
     "end\n");
   if (g.uses_step) buf_puts(&b,
@@ -12980,7 +13075,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
      Appended only when used. */
   /* Ruby's TypeError has no Crystal counterpart; define it once for whichever
      helper raises it. */
-  if (g.uses_to_h || g.uses_class_render_type_error) buf_puts(&b,
+  if (g.uses_to_h || g.uses_class_render_type_error || g.uses_file_join) buf_puts(&b,
     "class TypeError < Exception\n"
     "end\n\n");
   if (g.uses_class_render_name_error) buf_puts(&b,
@@ -13118,6 +13213,68 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "      puts e\n"
     "    end\n"
     "  end\n"
+    "end\n\n");
+
+  /* File.basename(path, suffix): Ruby drops the last extension for ".*" and
+     strips a literal suffix otherwise (see cr_emit_call_special). Appended only
+     when used. */
+  if (g.uses_file_basename2) buf_puts(&b,
+    "def sp_file_basename2(path : String, suffix : String) : String\n"
+    "  base = File.basename(path)\n"
+    "  n = base.size\n"
+    "  if suffix == \".*\"\n"
+    "    dot = base.rindex('.')\n"
+    "    n = dot if dot && dot > 0\n"
+    "  elsif !suffix.empty? && n > suffix.size && base.ends_with?(suffix)\n"
+    "    n -= suffix.size\n"
+    "  end\n"
+    "  n == base.size ? base : base[0, n]\n"
+    "end\n\n");
+
+  /* File.join: CRuby's one-separator rule plus Array flattening (see
+     cr_emit_call_special). Appended only when used. */
+  if (g.uses_file_join) buf_puts(&b,
+    "def sp_file_join(parts : Array(String)) : String\n"
+    "  out = \"\"\n"
+    "  parts.each_with_index do |p, i|\n"
+    "    if i > 0\n"
+    "      if !out.empty? && out.ends_with?('/')\n"
+    "        p = p.lstrip('/')\n"
+    "      elsif !p.starts_with?('/')\n"
+    "        out += \"/\"\n"
+    "      end\n"
+    "    end\n"
+    "    out += p\n"
+    "  end\n"
+    "  out\n"
+    "end\n"
+    "def sp_file_join(*parts) : String\n"
+    "  flat = Array(String).new\n"
+    "  parts.each { |p| sp_file_join_add(flat, p) }\n"
+    "  sp_file_join(flat)\n"
+    "end\n"
+    "def sp_file_join_add(flat : Array(String), p : String)\n"
+    "  flat << p\n"
+    "end\n"
+    "def sp_file_join_add(flat : Array(String), p : Array)\n"
+    "  p.each { |e| sp_file_join_add(flat, e) }\n"
+    "end\n"
+    "def sp_file_join_add(flat : Array(String), p)\n"
+    "  if p.is_a?(String)\n"
+    "    flat << p\n"
+    "  else\n"
+    "    raise TypeError.new(\"no implicit conversion of #{p.class} into String\")\n"
+    "  end\n"
+    "end\n\n");
+
+  /* File.zero?/File.empty? answer false for a path that is not there, where
+     Crystal's File.size raises (see cr_emit_call_special). Appended only when
+     used. */
+  if (g.uses_file_zero) buf_puts(&b,
+    "def sp_file_zero(path : String) : Bool\n"
+    "  File.size(path) == 0\n"
+    "rescue\n"
+    "  false\n"
     "end\n\n");
 
   /* File#reopen(File) with Ruby's IOError class/message (see
