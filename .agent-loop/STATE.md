@@ -1,14 +1,13 @@
 # Loop state
 
-Last updated: 2026-10-28 (driver iteration 40 / loop iteration 81)
+Last updated: 2026-10-28 (driver iteration 1 / loop iteration 82)
 Base commit: `66c2a048a` (iteration 46: variadic Struct#dig)
-Current milestone: **M3 — zero BUILDFAIL rows** (344 expected; 347 at the 915 baseline)
-PASS **915** adopted; **918 / DIFF 72 / BUILDFAIL 344** expected after iteration 80; REFUSED 6,603
-Status: **iteration 81 retried the union `sub`/`split` cluster; gate green, no
-source change.** The dispatch branch now fires with `cr_value_emitted_union`, but
-the exposed seams (Ruby-exact capture-keeping Regex split, and a `String#<=` on
-an Int operand) are separate rungs, so it was reverted and re-parked. M1 at
-915/1,000 (918 expected); M2 complete; M3 at 344 expected.
+Current milestone: **M3 — zero BUILDFAIL rows** (344 at the adopted 918 baseline)
+PASS **918** adopted; DIFF 72 (0 fixable); BUILDFAIL 344; REFUSED 6,603
+Status: **iteration 82 adopted run `20261027-072819`; gate green, no source
+change.** The baseline moves to PASS 918 / DIFF 72 / BUILDFAIL 344 / REFUSED
+6,603 with 0 regressions; the inventory already matches (72 rows, 0 fixable).
+M1 at 918/1,000; M2 complete; M3 at 344.
 
 ## Before iteration 1
 
@@ -44,13 +43,14 @@ LOOP_MAX_ITERS=40 bash scripts/agent_loop.sh
 ## Baseline (committed state; re-baselined 2026-10-26, iteration 47)
 
 ```
-PASS 915   DIFF 72 (0 fixable, 53 structural, 19 environmental)
-BUILDFAIL 347   EXITDIFF 2   REFUSED 6603   (7,939 programs)
+PASS 918   DIFF 72 (0 fixable, 53 structural, 19 environmental)
+BUILDFAIL 344   EXITDIFF 2   REFUSED 6603   (7,939 programs)
 ```
 
-Adopted from `.agent-loop/corpus/20261027-042755` (driver run after iteration 35;
-`corpus-gate: PASS (910 PASS baselined, 0 regressions)`). Previous baselines: 850
-(checkpoint), 857, 860, 864, 867, 869, 874, 875, 879, 887, 892, 902, 905, 910.
+Adopted from `.agent-loop/corpus/20261027-072819` (driver run after iteration 40;
+`corpus-gate: PASS (915 PASS baselined, 0 regressions)`). Previous baselines: 850
+(checkpoint), 857, 860, 864, 867, 869, 874, 875, 879, 887, 892, 902, 905, 910,
+915.
 
 ## Frontier queue (M3)
 
@@ -175,9 +175,14 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-The driver runs the full corpus at the end of this iteration. **Adopt that run**
-next turn: verify the counts against it (expect PASS 918, DIFF 72, BUILDFAIL 344,
-REFUSED 6,603) and reconcile the inventory in the same commit.
+Take the next survey rung. The union-name family's remaining members
+(`each_pair`/`filter` zero-argument dispatch, the `map(&:upcase)` residual) and
+the parked sub/split cluster need separate runtime helpers; the cheapest new
+probe is `undefined method 'n' for SpValue` (2 programs,
+`test_hash_one_class_values` / `_bounds`): a boxed value read from a hash whose
+values are all one class, where the analyzer knows the class. Probe unboxing at
+the call receiver (`sp_unbox_as`) or pinning that hash's value type, measured on
+the `hash_one_class*`/`poly*` subsets.
 
 ## Recent iterations
 
@@ -267,3 +272,4 @@ REFUSED 6,603) and reconcile the inventory in the same commit.
 | 84 | 2026-10-28 | iteration 79 (driver 38): poly `+` | 1 BUILDFAIL→PASS, 0 regressions; gate green | 917* expected | `sp_add_any` (Int/Float/String/SpStr arms, TypeError otherwise); operand parens for block calls, `||` receiver excluded; 3 regressions caught by the 42-program subset and fixed. *Expected count, not a re-baseline. |
 | 85 | 2026-10-28 | iteration 80 (driver 39): nilable operands | 1 BUILDFAIL→PASS, 0 regressions; gate green | 918* expected | `nilable_locals` covers rindex/index/find_index/find/detect; `cr_emit_operand_nn` asserts binop operands (nil tests excluded); manifest 7 programs, 3 PASS stay PASS. *Expected count, not a re-baseline. |
 | 86 | 2026-10-28 | iteration 81 (driver 40): union sub/split retry | no source change; gate green | 918* expected | with `cr_value_emitted_union` the dispatch branch fires; Regex split captures differ from Ruby and two programs then need `String#<=` dispatch, so reverted and re-parked with narrower unblocks. |
+| 87 | 2026-10-28 | iteration 82 (driver 1): fifteenth full-corpus re-baseline | adopted run `20261027-072819`; 0 regressions; gate green | **918** | 3 transitions since 915, all BUILDFAIL→PASS (case-op0, poly `+`, nilable operands); inventory unchanged (72 rows, 0 fixable); M3 at 344. |

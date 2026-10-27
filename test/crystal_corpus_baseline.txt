@@ -1014,7 +1014,7 @@ REFUSED test_bundle_misc_c_17
 PASS test_bundle_misc_c_23
 REFUSED test_bundle_misc_c_26
 PASS test_bundle_misc_c_30
-BUILDFAIL test_bundle_misc_c_31
+PASS test_bundle_misc_c_31
 REFUSED test_bundle_misc_c_33
 REFUSED test_bundle_misc_c_34
 REFUSED test_bundle_misc_c_35
@@ -4754,7 +4754,7 @@ REFUSED test_nullable_int_sentinel_reads
 REFUSED test_nullable_int_to_s_evaluates_once
 REFUSED test_nullable_num_compare
 REFUSED test_nullable_obj_nil_compare
-BUILDFAIL test_nullable_poly_hash_arg_unbox
+PASS test_nullable_poly_hash_arg_unbox
 REFUSED test_nullable_scalar_carriers
 REFUSED test_nullable_scalar_join
 REFUSED test_nullable_scalar_nil_reads
@@ -5364,7 +5364,7 @@ REFUSED test_poly_recv_bytes_boxed_local
 PASS test_poly_recv_class_method_string_face
 PASS test_poly_recv_class_value_array_face_meet
 PASS test_poly_recv_class_value_array_join
-BUILDFAIL test_poly_recv_class_value_split_limit
+PASS test_poly_recv_class_value_split_limit
 REFUSED test_poly_recv_default_ivar
 REFUSED test_poly_recv_default_ivar_variants
 PASS test_poly_recv_default_value_type

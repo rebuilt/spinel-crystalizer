@@ -38,10 +38,8 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
 - [ ] **M1 — 1,000 PASS, zero regressions.**
       Requires a loop-owned full corpus run and a deliberate re-baseline of
       `test/crystal_corpus_baseline.txt`. Record the new count here.
-      Progress: **915 PASS** — adopted from run `20261027-042755` (14th
-      loop-owned re-baseline; 0 regressions); **918 expected** after iterations
-      78–80 (`poly_recv_class_value_split_limit`, `nullable_poly_hash_arg_unbox`,
-      `bundle_misc_c_31`).
+      Progress: **918 PASS** — adopted from run `20261027-072819` (15th
+      loop-owned re-baseline; 0 regressions).
       Re-baselines adopted from runs
       `20261025-031447` (857), `20261025-062345` (860),
       `20261025-090550` (864), `20261025-113742` (867),
@@ -49,8 +47,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `20261025-194611` (875), `20261025-222042` (879),
       `20261026-112922` (887), `20261026-170539` (892),
       `20261026-194838` (902), `20261026-225038` (905),
-      `20261027-014856` (910) and `20261027-042755` (915); all with 0
-      regressions. The 85 remaining PASSes come from the M3 frontier: the
+      `20261027-014856` (910), `20261027-042755` (915) and
+      `20261027-072819` (918); all with 0 regressions. The 82 remaining PASSes
+      come from the M3 frontier: the
       remaining DIFFs are mostly structural, and the BUILDFAIL first errors
       cluster around poly/nil boundaries.
 
@@ -67,7 +66,7 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       when a measured prototype showed the row needs a value-model or
       representation change.
 
-- [ ] **M3 — zero BUILDFAIL rows (393 at M3 start; 344 expected after iteration 80).**
+- [ ] **M3 — zero BUILDFAIL rows (393 at M3 start; 344 at the 918 baseline).**
       Each one is translated correctly, or refused by name at the Ruby line.
       Use `scripts/crystal_buildfail_survey.sh <corpus-run-dir>` to work the
       clusters from largest to smallest; a cluster's size is an upper bound on

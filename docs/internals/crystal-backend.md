@@ -3934,6 +3934,23 @@ Ruby, one field through the helper), and the two other programs then fail on a
 `String#<=` with an Int operand — a comparison-operator rung. The source was
 reverted; the cluster remains parked with those two narrower unblocks.
 
+### M3 iteration 82: the fifteenth full loop-owned corpus run (2026-10-28)
+
+The driver's run after iteration 40 (`.agent-loop/corpus/20261027-072819`) is
+adopted. Gate: `PASS (915 PASS baselined, 0 regressions)`. Committed metrics:
+
+```
+PASS 918   DIFF 72   BUILDFAIL 344   EXITDIFF 2   REFUSED 6,603
+emission manifest: unchanged (no emission change this iteration)
+DIFF inventory: 72 rows (0 fixable / 53 structural / 19 environmental)
+```
+
+Three transitions since the 915 baseline, all BUILDFAIL→PASS from iterations
+78–80: `test_poly_recv_class_value_split_limit` (zero-argument case mapping on a
+union), `test_nullable_poly_hash_arg_unbox` (`+` on a poly receiver), and
+`test_bundle_misc_c_31` (nilable binop operands). No inventory row changed. M1
+stands at **918 / 1,000** and M3 at **344 BUILDFAIL**.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
