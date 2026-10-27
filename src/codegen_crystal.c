@@ -10701,8 +10701,9 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
        Nil in Crystal, so all three want Ruby's nilable read rather than one that
        raises before the question can be asked. */
     int sav = g->nil_ok;
-    if (sp_streq(name, "nil?") || sp_streq(name, "inspect") || sp_streq(name, "to_s"))
-      g->nil_ok = 1;
+    if (sp_streq(name, "nil?") || sp_streq(name, "inspect") || sp_streq(name, "to_s") ||
+        sp_streq(name, "=~") || sp_streq(name, "!~"))
+      g->nil_ok = 1;   /* NilClass defines all five: a nil receiver is valid */
     int safe_nav = 0;
     {
       /* Safe navigation is a node FLAG (`nt_safe_nav`), not the call operator
@@ -11423,11 +11424,14 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
           }
           if (wn == 1) cr_pin_add_local(g, &g->spvalue_locals, id, name);
         }
-        if (name && cr_value_maybe_nil(g, val) && !missing) {
+        if (name && !missing &&
+            (cr_value_maybe_nil(g, val) || nt_kind(g->nt, val) == NK_NilNode)) {
           /* The analyzer typed the result concretely (MatchData, String); the
-             emitted call is nilable, so a receiver read must assert. */
+             emitted call is nilable, so a receiver read must assert. A local
+             bound to a bare `nil` is nilable by construction. */
           TyKind vt = comp_ntype(g->c, val);
-          if (vt != TY_UNKNOWN && vt != TY_POLY && vt != TY_NIL)
+          if (nt_kind(g->nt, val) == NK_NilNode ||
+              (vt != TY_UNKNOWN && vt != TY_POLY && vt != TY_NIL))
             cr_pin_add_local(g, &g->nilable_locals, id, name);
         }
         buf_puts(b, "\n");

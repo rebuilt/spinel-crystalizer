@@ -4428,6 +4428,21 @@ body for no PASS gain. `Struct#[]` with a Float offset is refused at the
 no source change. The frontier is now documented in `STATE.md` as blocked on the
 value model.
 
+### M3 iteration 117: the nilable-local pin for a bare `nil` write (2026-10-27)
+
+A local bound to a bare `nil` (`wrapper = nil` then reassigned) was not
+registered as nilable, so a receiver read emitted the plain form and Crystal
+rejected `Wrapper | Nil`. The registration's guard, `cr_value_maybe_nil`, only
+answers for a fixed set of calls (`match`, `gets`, `fetch`, ...), so the
+`NilNode` write never reached the type test; it now registers directly. `=~` and
+`!~` joined the nil-tolerant receiver set (`nil?`, `inspect`, `to_s`), since
+`NilClass` defines both — without that, `test_nil_match_op_variable` regressed
+from PASS to a NilAssertionError.
+
+`test_bundle_classd_50` and `test_inlined_ensure_tail_resource_idiom` are
+BUILDFAIL → PASS. Manifest 6 programs, all re-run, no status regressions. Gate
+green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
