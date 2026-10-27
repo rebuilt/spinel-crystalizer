@@ -4254,6 +4254,20 @@ helpers now take raw field values (`sp_time_int` for Int or numeric String,
 iteration 100's `test_issue_3099`. Manifest changed for 4 programs; the fourth
 keeps its BUILDFAIL on the `Time#<=>` non-Time seam. Gate green.
 
+### M3 iteration 103: a Time compared with a non-Time object (2026-10-27)
+
+Ruby answers `false` for `Time#==` with a non-Time, `nil` for `<=>`, and raises
+`ArgumentError` ("comparison of Time with 5 failed") for the ordering
+operators; Crystal's `Time#<=>` takes only a Time, so each of these failed to
+compile. The emitter now answers with `sp_time_eq_other` / `sp_time_cmp_nil` /
+`sp_time_cmp_fail` for an operand that is statically neither a Time nor
+poly/unknown. Unknown operands are left to the existing refusal: a
+`Time | nil` local is a Time at run time (`test_time_cmp_nilable_operand`), and
+catching it turned a named REFUSED into a BUILDFAIL in the first cut.
+
+`test_time_compare_nontime` is PASS; `test_time_cmp_nilable_operand` stays
+REFUSED. Manifest changed for exactly the one program. Gate green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

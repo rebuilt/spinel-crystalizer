@@ -264,6 +264,8 @@ typedef struct {
                            only then. */
   int uses_range_minmax; /* Range#min(n)/max(n) was emitted; the helper is
                            appended only then. */
+  int uses_time_cmp;    /* a Time comparison with a non-Time operand was
+                           emitted; the comparison helpers are appended. */
   int uses_time_ctor;   /* Time.utc/local/new with numeric fields was emitted;
                            the range-checking constructor helper is appended. */
   int uses_math_f;      /* a Math.<fn> call with a non-numeric argument was
@@ -8637,6 +8639,32 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
+  /* A Time compared with a non-Time object: Ruby answers false for `==`/`!=`,
+     nil for `<=>`, and raises ArgumentError ("comparison of Time with 5
+     failed") for the ordering operators. Crystal's Time#<=> takes only a Time,
+     so the call does not compile. */
+  if (recv >= 0 && block < 0 && argc == 1 && comp_ntype(g->c, recv) == TY_TIME &&
+      comp_ntype(g->c, argv[0]) != TY_TIME &&
+      comp_ntype(g->c, argv[0]) != TY_POLY &&
+      comp_ntype(g->c, argv[0]) != TY_UNKNOWN &&
+      (sp_streq(name, "==") || sp_streq(name, "!=") || sp_streq(name, "<=>") ||
+       sp_streq(name, "<") || sp_streq(name, ">") || sp_streq(name, "<=") ||
+       sp_streq(name, ">=")) &&
+      !cr_user_method_ok(g, name, TY_TIME, 1)) {
+    g->uses_time_cmp = 1;
+    if (sp_streq(name, "!=")) buf_puts(b, "!");
+    if (sp_streq(name, "==") || sp_streq(name, "!="))
+      buf_puts(b, "sp_time_eq_other(");
+    else if (sp_streq(name, "<=>"))
+      buf_puts(b, "sp_time_cmp_nil(");
+    else
+      buf_puts(b, "sp_time_cmp_fail(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* Ruby's Time.utc / Time.local / Time.new validate their fields: an
      out-of-range month/day/hour/minute/second raises ArgumentError, while a
      valid but impossible day (Feb 30) normalizes and a 60th second rolls into
@@ -13700,6 +13728,18 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    i += 1\n"
     "  end\n"
     "  out\n"
+    "end\n\n");
+
+  /* Time compared with a non-Time object (see cr_emit_call_special). */
+  if (g.uses_time_cmp) buf_puts(&b,
+    "def sp_time_eq_other(t : Time, v) : Bool\n"
+    "  false\n"
+    "end\n"
+    "def sp_time_cmp_nil(t : Time, v)\n"
+    "  nil\n"
+    "end\n"
+    "def sp_time_cmp_fail(t : Time, v) : NoReturn\n"
+    "  raise ArgumentError.new(\"comparison of Time with #{v.inspect} failed\")\n"
     "end\n\n");
 
   /* Time.utc/local/new field validation (see cr_emit_call_special). */
