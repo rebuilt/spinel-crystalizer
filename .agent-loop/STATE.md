@@ -1,23 +1,17 @@
 # Loop state
 
-Last updated: 2026-10-27 (recovery after driver exit 5)
-Base commit: `849b9c3ba` (iteration 82: adopt the fifteenth full run, 918 PASS)
-Current milestone: **M3 — zero BUILDFAIL rows** (344 at the 918 baseline)
-PASS **918** adopted; DIFF 72 (0 fixable); BUILDFAIL 344; REFUSED 6,603
-Status: **recovered; 918 baseline is green again.** The driver ran four turns:
-iteration 1 adopted the 918 run; iterations 2–4 all ended with
-`Provider blocked the response` from `deepseek-v4.1-flash`, so
-`LOOP_FAIL_LIMIT=3` stopped the driver (exit 5). Iteration 2 left an
-uncommitted pinned-hash yield change that was net **−1 PASS** (one BUILDFAIL
-fixed, two PASSes regressed to DIFF); it has been reverted and preserved as
-`experiments/2026-10-27-poly-hash-values.{md,patch}`. The five changed
-programs now match the baseline with no transitions.
-
-**Next item:** either re-attempt the one-class `values` binding with the
-narrower rule in that note (hash rows only when the hash's value type is a
-concrete class), or take the next M3 BUILDFAIL cluster. The provider block is
-recorded in `BLOCKERS.md`; if it recurs, retry once, then switch
-`LOOP_MODEL` (e.g. `opencode-go/kimi-k3.1-pro#high`).
+Last updated: 2026-10-27 (iteration 83: one-class hash values unbox at their reads)
+Base commit: `25d1d3bd8` (recovery after the blocked loop turn)
+Current milestone: **M3 — zero BUILDFAIL rows** (343 expected at 919 PASS)
+PASS **918** adopted (919 expected); DIFF 72 (0 fixable); BUILDFAIL 344 (343
+expected); REFUSED 6,603
+Status: **green; one BUILDFAIL→PASS landed.** `test_hash_one_class_values` now
+builds and passes: a local and a block binding that hold a boxed hash value the
+analyzer typed as a user class are unboxed on read, and the hash yield row is
+used only when the binding is a concrete class (the narrower rule the reverted
+iteration-2 attempt asked for). The two programs that attempt regressed are PASS
+again. `test_hash_one_class_values_bounds` stays BUILDFAIL: its mixed-class
+values stay boxed, which is the dynamic-dispatch rung.
 
 ## Before iteration 1
 
@@ -92,6 +86,11 @@ moves a family, not a single test:
    `nil receiver` errors; see `BLOCKERS.md` and the open questions below.
 6. **Nil-extension gradient**: `test_array_gap_is_nil` (p/compact only) is the
    cheapest rung, then `test_zip_block_nil_elem`; arithmetic cases stay parked.
+7. ~~**One-class hash value reads** (2)~~ — **done at iteration 83**: a local
+   whose write emits a boxed hash element and a block binding over a pinned hash
+   whose value parameter is a concrete class are unboxed (`sp_unbox_as`);
+   `test_hash_one_class_values` PASS. The `_bounds` sibling stays BUILDFAIL
+   (boxed values need dispatch), not this rung.
 
 ## M2 history (closed at iteration 41)
 
@@ -185,14 +184,17 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-Take the next survey rung. The union-name family's remaining members
-(`each_pair`/`filter` zero-argument dispatch, the `map(&:upcase)` residual) and
-the parked sub/split cluster need separate runtime helpers; the cheapest new
-probe is `undefined method 'n' for SpValue` (2 programs,
-`test_hash_one_class_values` / `_bounds`): a boxed value read from a hash whose
-values are all one class, where the analyzer knows the class. Probe unboxing at
-the call receiver (`sp_unbox_as`) or pinning that hash's value type, measured on
-the `hash_one_class*`/`poly*` subsets.
+The hash-value rung is closed for the one-class case; the boundary cases in
+`test_hash_one_class_values_bounds` (mixed classes, an escaping hash, a stored
+nil) keep their values boxed, so a method call on one still needs the
+poly-dispatch rung — that is the same rung as the parked union-name split, not a
+new seam. The next survey cluster to take is `Hash(…) can't be merged into
+Hash(…)` (3 programs, `test_merge_poly_hash_through_param` and neighbours; the
+parked boxed-hash blocker names the first-store ivar wedge as its unblock), or
+the `expecting token ')'` cluster (3 programs, `test_bundle_hash` and
+neighbours), which is a parse-shape emission bug and probably the cheaper of the
+two. Start with `test_bundle_hash`: emit it and find the construct that leaves
+an unterminated call.
 
 ## Recent iterations
 
@@ -283,3 +285,5 @@ the `hash_one_class*`/`poly*` subsets.
 | 85 | 2026-10-28 | iteration 80 (driver 39): nilable operands | 1 BUILDFAIL→PASS, 0 regressions; gate green | 918* expected | `nilable_locals` covers rindex/index/find_index/find/detect; `cr_emit_operand_nn` asserts binop operands (nil tests excluded); manifest 7 programs, 3 PASS stay PASS. *Expected count, not a re-baseline. |
 | 86 | 2026-10-28 | iteration 81 (driver 40): union sub/split retry | no source change; gate green | 918* expected | with `cr_value_emitted_union` the dispatch branch fires; Regex split captures differ from Ruby and two programs then need `String#<=` dispatch, so reverted and re-parked with narrower unblocks. |
 | 87 | 2026-10-28 | iteration 82 (driver 1): fifteenth full-corpus re-baseline | adopted run `20261027-072819`; 0 regressions; gate green | **918** | 3 transitions since 915, all BUILDFAIL→PASS (case-op0, poly `+`, nilable operands); inventory unchanged (72 rows, 0 fixable); M3 at 344. |
+| 88 | 2026-10-27 | iterations 1–3 (driver): provider blocks | no work, no tree change | 918 (baseline) | Turns ended with `Provider blocked the response` from `deepseek-v4.1-flash` after large tool outputs; recorded in BLOCKERS.md. |
+| 89 | 2026-10-27 | iteration 83: one-class hash value reads | 1 BUILDFAIL→PASS, 0 regressions; gate green | 919* expected | `spvalue_locals` unboxes a local whose write emits a boxed hash element; `values`/`keys` chain over a pinned hash is pinned (ARRAY row); the HASH yield row applies only when the block binds a concrete class. `test_hash_one_class_values` PASS; the two programs the blanket attempt regressed stay PASS; `_bounds` stays BUILDFAIL; manifest changed exactly those 2. *Expected count, not a re-baseline. |

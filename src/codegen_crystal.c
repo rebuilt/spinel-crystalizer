@@ -110,6 +110,9 @@ typedef struct {
   NameSet union_locals;  /* locals whose emitted Crystal type is a UNION (a mixed
                          literal's element read): a call whose receiver-specific
                          meaning differs per arm needs a runtime dispatch. */
+  NameSet spvalue_locals; /* locals whose first write emits an SpValue although
+                         the analyzer typed them a user object class (a boxed
+                         hash's element): a read unboxes back to the class. */
   NameSet nilable_locals; /* locals whose emitted value may be nil although the
                          analyzer type is concrete (a `match`/`gets` result):
                          a receiver read in a nil-intolerant position asserts
@@ -349,11 +352,12 @@ static void nameset_add_copy(NameSet *s, const char *name) {
 /* Save the current depth so a nested scope (method/block) can be popped back.
    Both the declared-local and the boxed-local sets are stacked together. */
 typedef struct { int locals_n, boxed_n, spstr_n, spstr_a_n, spstr_h_n, spstr_m_n,
-                 nl_n, ul_n, es_n; } ScopeMark;
+                 nl_n, ul_n, es_n, sv_n; } ScopeMark;
 static ScopeMark cr_push_scope(CrGen *g) {
   ScopeMark m = { g->locals.n, g->boxed_locals.n, g->spstr_locals.n,
                   g->spstr_arrays.n, g->spstr_hashes.n, g->spstr_maybe.n,
-                  g->nilable_locals.n, g->union_locals.n, g->endless_sources.n };
+                  g->nilable_locals.n, g->union_locals.n, g->endless_sources.n,
+                  g->spvalue_locals.n };
   return m;
 }
 static void cr_pop_scope(CrGen *g, ScopeMark m) {
@@ -366,6 +370,7 @@ static void cr_pop_scope(CrGen *g, ScopeMark m) {
   g->nilable_locals.n = m.nl_n;
   g->union_locals.n = m.ul_n;
   g->endless_sources.n = m.es_n;
+  g->spvalue_locals.n = m.sv_n;
 }
 
 /* ---- staged poly-runtime seam ----
@@ -4944,6 +4949,19 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
     }
     case NK_LocalVariableReadNode: {
       const char *n = nt_str(g->nt, id, "name");
+      /* A local the analyzer typed as a USER CLASS but whose write emits a boxed
+         element: unbox back to the class the reads expect (`x.n` on a boxed hash
+         value). */
+      if (n && cr_pin_has(g, &g->spvalue_locals, id, n) &&
+          ty_is_object(comp_ntype(g->c, id))) {
+        Buf cn; memset(&cn, 0, sizeof cn);
+        if (cr_map_type(g, comp_ntype(g->c, id), &cn)) {
+          buf_printf(b, "sp_unbox_as(%s, %s)", cr_local(n), cn.p);
+          free(cn.p);
+          return;
+        }
+        free(cn.p);
+      }
       /* A read of a boxed local that the analyzer NARROWED to a concrete type
          (inside `if x.is_a?(String)`, say) is unboxed back to it, so concrete
          code sees the value it expects. A read the analyzer left poly stays an
@@ -5705,10 +5723,35 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
      on TY_POLY_ARRAY for those so the yield protocol is found, and the block
      binding follows what will RUN, not the analyzer's kind. */
   int recv_pinned = recv >= 0 && CR_POLY_CONTAINERS && cr_receiver_is_pinned(g, recv);
+  int pin_kind = recv_pinned ? cr_recv_pin_kind(g, recv) : 0;
+  /* `hash.values.map { |v| ... }`: the map's receiver is a CALL whose result is
+     the boxed hash's Array(SpValue), so the block still yields SpValues. The
+     values/keys chain over a pinned boxed hash is pinned too, but it is an ARRAY
+     of values, so it keeps the array yield row (pin kind 1). */
+  if (!recv_pinned && recv >= 0 && nt_kind(g->nt, recv) == NK_CallNode) {
+    const char *vn = nt_str(g->nt, recv, "name");
+    if (vn && (sp_streq(vn, "values") || sp_streq(vn, "keys"))) {
+      int vr = nt_ref(g->nt, recv, "receiver");
+      if (vr >= 0 && cr_receiver_is_pinned(g, vr) && cr_recv_pin_kind(g, vr) == 2) {
+        recv_pinned = 1;
+        pin_kind = 1;
+      }
+    }
+  }
+  /* A block over a pinned HASH gets the hash yield row only when it binds the
+     value to a CONCRETE class: `@items.each_value { |it| it.describe }` on a
+     one-class hash unboxes to Item. A poly-valued hash keeps the array row (no
+     unbox: its values stay SpValues and reach the runtime dispatch), which is
+     what the earlier blanket hash row regressed. */
+  int hash_row = 0;
+  if (pin_kind == 2 && pn >= 1) {
+    const char *vn = nt_str(g->nt, preqs[pn - 1], "name");
+    LocalVar *vl = vn ? scope_local(comp_scope_of(g->c, block), vn) : NULL;
+    if (vl && ty_is_object(vl->type)) hash_row = 1;
+  }
+  TyKind ykind = hash_row ? TY_POLY_POLY_HASH : (recv_pinned ? TY_POLY_ARRAY : recv_ty);
   TyKind yt[4]; memset(yt, 0, sizeof yt);
-  int nyield = (recv >= 0 && meth)
-                   ? ty_block_yield(recv_pinned ? TY_POLY_ARRAY : recv_ty, meth, yt, 4)
-                   : 0;
+  int nyield = (recv >= 0 && meth) ? ty_block_yield(ykind, meth, yt, 4) : 0;
   int widen_block = CR_POLY_CONTAINERS && pn == 1 && nyield == 1 &&
                     ((recv_ty == TY_POLY_ARRAY && yt[0] == TY_POLY) || recv_pinned);
 
@@ -10732,6 +10775,20 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
           cr_pin_add_local(g, &g->union_locals, id, name);
         if (name && cr_array_has_endless_range(g, val))
           cr_pin_add_local(g, &g->endless_sources, id, name);
+        /* A local the analyzer typed as a user class but whose write emits a
+           BOXED element (a hash whose values were widened): reads unbox. Only a
+           single write keeps the fact unambiguous. */
+        if (name && val >= 0 && cr_node_is_spvalue(g, val) &&
+            ty_is_object(comp_ntype(g->c, val))) {
+          int wn = 0;
+          Scope *wsc = comp_scope_of(g->c, id);
+          for (int x = 0; x < g->nt->count; x++) {
+            if (nt_kind(g->nt, x) != NK_LocalVariableWriteNode) continue;
+            const char *xn = nt_str(g->nt, x, "name");
+            if (xn && sp_streq(xn, name) && comp_scope_of(g->c, x) == wsc) wn++;
+          }
+          if (wn == 1) cr_pin_add_local(g, &g->spvalue_locals, id, name);
+        }
         if (name && cr_value_maybe_nil(g, val) && !missing) {
           /* The analyzer typed the result concretely (MatchData, String); the
              emitted call is nilable, so a receiver read must assert. */

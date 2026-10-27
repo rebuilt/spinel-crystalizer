@@ -3951,6 +3951,33 @@ union), `test_nullable_poly_hash_arg_unbox` (`+` on a poly receiver), and
 `test_bundle_misc_c_31` (nilable binop operands). No inventory row changed. M1
 stands at **918 / 1,000** and M3 at **344 BUILDFAIL**.
 
+### M3 iteration 83: a one-class hash's values unbox at their reads (2026-10-27)
+
+`test_hash_one_class_values` was the `undefined method 'n' for SpValue` cluster
+(two programs). A hash whose values are all one class is typed that class by the
+analyzer (`Item`), but its emitted slot is still `Hash(SpValue, SpValue)`, so
+every value the program reads is an `SpValue` while the source calls `Item`
+methods on it. Three narrow seams close the gap:
+
+ - `spvalue_locals`: a local whose single write emits an `SpValue` although the
+   analyzer typed it a user class (`x = st.fetch("a")`, whose callee answers a
+   boxed hash element) is unboxed on read with `sp_unbox_as(x, Item)`.
+ - a `values`/`keys` call over a pinned boxed hash counts as a pinned receiver,
+   so `@items.values.map { |it| ... }` takes the widen-block path (it stays the
+   ARRAY yield row: the call's result is `Array(SpValue)`).
+ - a block directly over a pinned hash uses the HASH yield row only when it
+   binds the value to a concrete class, and then unboxes the yielded `SpValue`.
+   The earlier blanket hash row (iteration 2's reverted attempt) also covered
+   poly-valued hashes, where the binding must stay boxed and dispatch through
+   the runtime — that is what regressed `test_hash_each_key_value` and
+   `test_poly_poly_hash_each_value`, both PASS again here.
+
+`test_hash_one_class_values` is now PASS. `test_hash_one_class_values_bounds`
+stays BUILDFAIL: its mixed-class/escaping/nil-storing cases keep the values
+boxed, and `x.n` on a boxed value still needs the dynamic-dispatch rung. Manifest
+changed for exactly those two programs; gate green (agree=103 refuse=20
+diverge=4); 4-program subset 3 PASS / 1 BUILDFAIL with no regression.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
