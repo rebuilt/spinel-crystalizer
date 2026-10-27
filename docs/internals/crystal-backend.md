@@ -3854,6 +3854,24 @@ exactly those two. `test_poly_recv_class_value_split_limit` stays BUILDFAIL (a
 `map(&:upcase)` shape). Expected corpus: PASS 915, DIFF 72, BUILDFAIL 347,
 REFUSED 6,603.
 
+### M3 iteration 77: the fourteenth full loop-owned corpus run (2026-10-27)
+
+The driver's run after iteration 35 (`.agent-loop/corpus/20261027-042755`) is
+adopted. Gate: `PASS (910 PASS baselined, 0 regressions)`. Committed metrics:
+
+```
+PASS 915   DIFF 72   BUILDFAIL 347   EXITDIFF 2   REFUSED 6,603
+emission manifest: unchanged (no emission change this iteration)
+DIFF inventory: 72 rows (0 fixable / 53 structural / 19 environmental)
+```
+
+Five transitions since the 910 baseline, all BUILDFAIL→PASS from iterations
+73–76: `test_boxed_range_step` and `test_boxed_endless_float_step` (poly/union
+`step`, lazy where needed), `test_poly_to_i_base` (lenient `to_i`), and
+`test_poly_case_option_evaluation` / `test_poly_case_surplus_options`
+(case-mapping options on a union receiver). No inventory row changed. M1 stands
+at **915 / 1,000** and M3 at **347 BUILDFAIL**.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

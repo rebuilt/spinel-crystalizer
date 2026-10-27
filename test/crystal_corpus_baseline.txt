@@ -671,7 +671,7 @@ REFUSED test_boxed_each_line_beside_program_class
 REFUSED test_boxed_each_line_block
 REFUSED test_boxed_each_with_index_items
 REFUSED test_boxed_encoding_symbol_name
-BUILDFAIL test_boxed_endless_float_step
+PASS test_boxed_endless_float_step
 REFUSED test_boxed_endless_range_step
 REFUSED test_boxed_enumerable_entries
 BUILDFAIL test_boxed_enumerator_each_answer
@@ -744,7 +744,7 @@ REFUSED test_boxed_range_eq_float_range
 REFUSED test_boxed_range_eql
 BUILDFAIL test_boxed_range_iterators
 BUILDFAIL test_boxed_range_percent
-BUILDFAIL test_boxed_range_step
+PASS test_boxed_range_step
 BUILDFAIL test_boxed_range_user_iterator
 REFUSED test_boxed_rational_abs2
 REFUSED test_boxed_rational_coerce
@@ -5059,8 +5059,8 @@ REFUSED test_poly_call_result_method
 BUILDFAIL test_poly_call_unanswered_unrelated_class
 REFUSED test_poly_call_user_call_arity_shadow
 REFUSED test_poly_call_user_defined_call
-BUILDFAIL test_poly_case_option_evaluation
-BUILDFAIL test_poly_case_surplus_options
+PASS test_poly_case_option_evaluation
+PASS test_poly_case_surplus_options
 REFUSED test_poly_channel_root_survives_other_workers_gc
 PASS test_poly_class_dispatch
 REFUSED test_poly_class_is_a_module
@@ -5468,7 +5468,7 @@ REFUSED test_poly_to_c_flags
 REFUSED test_poly_to_enum_each_block
 REFUSED test_poly_to_f_via_str_poly_hash
 REFUSED test_poly_to_h_builtin_arm
-BUILDFAIL test_poly_to_i_base
+PASS test_poly_to_i_base
 REFUSED test_poly_to_i_base_beside_class_to_i
 REFUSED test_poly_to_i_base_user_to_i
 REFUSED test_poly_to_i_via_str_poly_hash

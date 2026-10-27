@@ -1,14 +1,13 @@
 # Loop state
 
-Last updated: 2026-10-28 (driver iteration 35 / loop iteration 76)
+Last updated: 2026-10-27 (driver iteration 36 / loop iteration 77)
 Base commit: `66c2a048a` (iteration 46: variadic Struct#dig)
-Current milestone: **M3 — zero BUILDFAIL rows** (347 expected; 352 at the 910 baseline)
-PASS **910** adopted; **915 / DIFF 72 / BUILDFAIL 347** expected after iteration 76; REFUSED 6,603
-Status: **iteration 76 landed, gate green.** Case-mapping methods with option
-arguments on a union receiver dispatch through `sp_case_op`, whose arms raise
-ArgumentError (String/Symbol) or NoMethodError after the options evaluate in
-order. Two BUILDFAILs became PASS. M1 at 910/1,000 (915 expected); M2 complete;
-M3 at 352 → 347 expected.
+Current milestone: **M3 — zero BUILDFAIL rows** (347 at the adopted 915 baseline)
+PASS **915** adopted; DIFF 72 (0 fixable); BUILDFAIL 347; REFUSED 6,603
+Status: **iteration 77 adopted run `20261027-042755`; gate green, no source
+change.** The baseline moves to PASS 915 / DIFF 72 / BUILDFAIL 347 / REFUSED
+6,603 with 0 regressions; the inventory already matches (72 rows, 0 fixable).
+M1 at 915/1,000; M2 complete; M3 at 347.
 
 ## Before iteration 1
 
@@ -44,13 +43,13 @@ LOOP_MAX_ITERS=40 bash scripts/agent_loop.sh
 ## Baseline (committed state; re-baselined 2026-10-26, iteration 47)
 
 ```
-PASS 910   DIFF 72 (0 fixable, 53 structural, 19 environmental)
-BUILDFAIL 352   EXITDIFF 2   REFUSED 6603   (7,939 programs)
+PASS 915   DIFF 72 (0 fixable, 53 structural, 19 environmental)
+BUILDFAIL 347   EXITDIFF 2   REFUSED 6603   (7,939 programs)
 ```
 
-Adopted from `.agent-loop/corpus/20261027-014856` (driver run after iteration 30;
-`corpus-gate: PASS (905 PASS baselined, 0 regressions)`). Previous baselines: 850
-(checkpoint), 857, 860, 864, 867, 869, 874, 875, 879, 887, 892, 902, 905.
+Adopted from `.agent-loop/corpus/20261027-042755` (driver run after iteration 35;
+`corpus-gate: PASS (910 PASS baselined, 0 regressions)`). Previous baselines: 850
+(checkpoint), 857, 860, 864, 867, 869, 874, 875, 879, 887, 892, 902, 905, 910.
 
 ## Frontier queue (M3)
 
@@ -135,7 +134,7 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-None. Run `20261027-014856` is adopted (PASS 910, 0 regressions); the inventory
+None. Run `20261027-042755` is adopted (PASS 915, 0 regressions); the inventory
 already matched (72 rows).
 
 ## Tree note (other writer)
@@ -175,9 +174,11 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-The driver runs the full corpus at the end of this iteration. **Adopt that run**
-next turn: verify the counts against it (expect PASS 915, DIFF 72, BUILDFAIL 347,
-REFUSED 6,603) and reconcile the inventory in the same commit.
+Take the next non-poly rung from the survey. The `map(&:upcase)` shape
+(`test_poly_recv_class_value_split_limit`: a symbolic-proc zero-argument
+case-mapping on a poly hash value) is a union-name call with 0 args — the same
+`cr_value_emitted_union` fact can select a `sp_case_op0` helper (String/Symbol
+perform the method, others raise NoMethodError), so probe that next.
 
 ## Recent iterations
 
@@ -262,3 +263,4 @@ REFUSED 6,603) and reconcile the inventory in the same commit.
 | 79 | 2026-10-27 | iteration 74 (driver 33): lazy step | 1 BUILDFAIL→PASS, 0 regressions; gate green | 912* expected | `sp_step1_i`/`sp_step2_i` for the block form / `.next` / endless sources (`endless_sources`); Array helpers stay for finite mixed literals; manifest changed only that program. *Expected count, not a re-baseline. |
 | 80 | 2026-10-27 | iteration 75 (driver 34): poly to_i | 1 BUILDFAIL→PASS, 0 regressions; gate green | 913* expected | `sp_to_i_base`/`sp_to_i_any` (Ruby-lenient String#to_i, ArgumentError for a base on a non-String); manifest 4 programs (2 PASS stay PASS). *Expected count, not a re-baseline. |
 | 81 | 2026-10-28 | iteration 76 (driver 35): case-op options on unions | 2 BUILDFAIL→PASS, 0 regressions; gate green | 915* expected | `sp_case_op(x, name, *opts)`: String/Symbol arms raise ArgumentError, others NoMethodError, options evaluated in order; manifest changed only the two programs. *Expected count, not a re-baseline. |
+| 82 | 2026-10-27 | iteration 77 (driver 36): fourteenth full-corpus re-baseline | adopted run `20261027-042755`; 0 regressions; gate green | **915** | 5 transitions since 910, all BUILDFAIL→PASS (boxed step ×2, poly to_i, case-op options ×2); inventory unchanged (72 rows, 0 fixable); M3 at 347. |
