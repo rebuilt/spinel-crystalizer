@@ -262,6 +262,8 @@ typedef struct {
   int uses_no_method_error; /* a Ruby call that CRuby 4.0 answers with
                            NoMethodError was emitted; the class is appended
                            only then. */
+  int uses_sum_block;   /* a block (or poly-array) `sum` was folded through the
+                           boxed sp_add_any; the helper is appended only then. */
   int uses_hash_sum;    /* a Hash#sum was emitted; Ruby's seed rule and
                            TypeError are appended only then. */
   int uses_puts_array;  /* Kernel#puts on an Array was emitted; the flattening
@@ -7551,6 +7553,75 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       return 1;
     }
   }
+  /* Ruby's `Enumerable#sum` starts from Integer 0 and adds each value, but
+     Crystal starts from `T.zero`: a block result that is nil/true/false/
+     Symbol/String (or an SpValue element) has no zero, so the call does not
+     compile. Fold through the boxed `sp_add_any` instead, which reproduces
+     both the promotion (0 + Float is a Float) and Ruby's TypeError. */
+  if (recv >= 0 && sp_streq(name, "sum") && argc <= 1 &&
+      (srt == TY_POLY_ARRAY || cr_recv_pin_kind(g, recv) == 1 || ty_is_array(srt)) &&
+      !cr_user_method_ok(g, name, TY_POLY, 0)) {
+    int poly_recv = cr_recv_pin_kind(g, recv) == 1;
+    int sized_recv = poly_recv || srt == TY_STR_ARRAY;
+    TyKind seedt = argc == 1 ? comp_ntype(g->c, argv[0]) : TY_UNKNOWN;
+    int str_seed = seedt == TY_STRING || seedt == TY_STRBUF;
+    /* A seed the boxed fold cannot answer: Ruby CONCATENATES an Array seed
+       (`[1,2].sum([])` is [1, 2]) and a user object's `+` is its own. Leave
+       those on Crystal's call, which is what the corpus already has. */
+    int box_seed_ok = argc == 0 || str_seed ||
+                      seedt == TY_INT || seedt == TY_BIGINT || seedt == TY_FLOAT ||
+                      seedt == TY_NIL;
+    if (block < 0 && box_seed_ok && sized_recv) {
+      g->uses_add_any = 1;
+      g->uses_sum_block = 1;
+      if (argc == 1) {
+        buf_puts(b, "sp_sum_seed_boxed(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[0], b);
+      } else {
+        buf_puts(b, "sp_sum_boxed(");
+        cr_emit_recv(g, recv, b);
+      }
+      buf_puts(b, ")");
+      return 1;
+    }
+    if (block >= 0) {
+      int sbody = nt_ref(g->nt, block, "body");
+      int stail = cr_tail_stmt(g, sbody);
+      TyKind stt = stail >= 0 ? comp_ntype(g->c, stail) : TY_UNKNOWN;
+      int snum = stt == TY_INT || stt == TY_BIGINT || stt == TY_FLOAT;
+      /* Only a result that is one of Ruby's addends but has no Crystal `zero`
+         is folded: nil/true/false/Symbol/String, and an unresolved (boxed)
+         value. A USER class's `+` is its own and keeps Crystal's call. */
+      int zless = stt == TY_NIL || stt == TY_BOOL || stt == TY_STRING ||
+                  stt == TY_STRBUF || stt == TY_SYMBOL || stt == TY_POLY;
+      /* The block binds a USER class (`vs.sum { |v| v }` over an array of
+         objects): its `+` is the class's own, so Crystal's call stays. */
+      int obj_elem = 0;
+      int bpars = nt_ref(g->nt, block, "parameters");
+      if (bpars >= 0 && nt_type(g->nt, bpars) &&
+          sp_streq(nt_type(g->nt, bpars), "BlockParametersNode")) {
+        int binner = nt_ref(g->nt, bpars, "parameters");
+        int bn = 0;
+        const int *brq = binner >= 0 ? nt_arr(g->nt, binner, "requireds", &bn) : NULL;
+        if (brq && bn >= 1) {
+          const char *p0n = nt_str(g->nt, brq[0], "name");
+          LocalVar *p0v = p0n ? scope_local(comp_scope_of(g->c, block), p0n) : NULL;
+          if (p0v && ty_is_object(p0v->type)) obj_elem = 1;
+        }
+      }
+      if (box_seed_ok && zless && !snum && !obj_elem && !ty_is_obj_array(srt)) {
+        g->uses_add_any = 1;
+        g->uses_sum_block = 1;
+        buf_puts(b, "sp_sum_block(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ")");
+        cr_emit_block(b, g, block, 0, recv, name);
+        return 1;
+      }
+    }
+  }
   /* Ruby's `Hash#sum` folds the [key, value] PAIRS from an Integer 0: an empty
      hash answers the seed, and a non-empty one raises TypeError because 0 +
      [k, v] is not an addition. Crystal folds the pairs through `Enumerable#sum`,
@@ -12908,6 +12979,35 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_add_any(x, y)\n"
     "  raise TypeError.new(\"no implicit conversion of #{y.class} into #{x.class}\")\n"
+    "end\n"
+    /* Ruby's `sum` starts at Integer 0 and adds each value; with a BOXED
+       accumulator (the block-sum fold) both operands are SpValues. Ruby's
+       message names `true`/`false`/`nil`/a Symbol by inspect and everything
+       else by class. */
+    "def sp_coerce_name(v : SpValue) : String\n"
+    "  r = v.raw\n"
+    "  return (r ? \"true\" : \"false\") if r.is_a?(Bool)\n"
+    "  return \"nil\" if r.nil?\n"
+    "  return \":#{r}\" if r.is_a?(Symbol)\n"
+    "  sp_ruby_class_name(r)\n"
+    "end\n"
+    "def sp_add_any(x : SpValue, y : SpValue) : SpValue\n"
+    "  a = x.raw\n"
+    "  b = y.raw\n"
+    "  if a.is_a?(Int)\n"
+    "    return sp_box(a.to_i64 + b.to_i64) if b.is_a?(Int)\n"
+    "    return sp_box(a.to_f + b) if b.is_a?(Float)\n"
+    "    raise TypeError.new(\"#{sp_coerce_name(y)} can't be coerced into Integer\")\n"
+    "  elsif a.is_a?(Float)\n"
+    "    return sp_box(a + b.to_f) if b.is_a?(Int)\n"
+    "    return sp_box(a + b) if b.is_a?(Float)\n"
+    "    raise TypeError.new(\"#{sp_coerce_name(y)} can't be coerced into Float\")\n"
+    "  elsif a.is_a?(String)\n"
+    "    return sp_box(a + b) if b.is_a?(String)\n"
+    "    raise TypeError.new(\"no implicit conversion of #{sp_coerce_name(y)} into String\")\n"
+    "  else\n"
+    "    raise TypeError.new(\"#{sp_coerce_name(y)} can't be coerced into #{sp_coerce_name(x)}\")\n"
+    "  end\n"
     "end\n\n");
 
   /* A case-mapping call with arguments on a poly/union receiver. Appended only
@@ -13248,6 +13348,31 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "      puts e\n"
     "    end\n"
     "  end\n"
+    "end\n\n");
+
+  /* `sum` folded through the boxed add, for a block result (or element) that has
+     no Crystal `zero` (see cr_emit_call_special). Appended only when used. */
+  if (g.uses_sum_block) buf_puts(&b,
+    "def sp_sum_boxed(xs) : SpValue\n"
+    "  acc = sp_box(0)\n"
+    "  xs.each do |x|\n"
+    "    acc = sp_add_any(acc, sp_box(x))\n"
+    "  end\n"
+    "  acc\n"
+    "end\n"
+    "def sp_sum_seed_boxed(xs, init) : SpValue\n"
+    "  acc = sp_box(init)\n"
+    "  xs.each do |x|\n"
+    "    acc = sp_add_any(acc, sp_box(x))\n"
+    "  end\n"
+    "  acc\n"
+    "end\n"
+    "def sp_sum_block(xs) : SpValue\n"
+    "  acc = sp_box(0)\n"
+    "  xs.each do |x|\n"
+    "    acc = sp_add_any(acc, sp_box(yield x))\n"
+    "  end\n"
+    "  acc\n"
     "end\n\n");
 
   /* Hash#sum: Ruby folds [key, value] pairs from an Integer 0, so only an empty

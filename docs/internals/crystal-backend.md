@@ -4026,6 +4026,28 @@ refused by name at the Ruby line instead.
 `.sum([])`) is now a named REFUSED. Manifest changed for exactly those two
 programs, and a 6-program sum subset shows no other transition. Gate green.
 
+### M3 iteration 86: the sum family's block members (2026-10-27)
+
+A block `sum` dies in Crystal because `Enumerable#sum` starts from `T.zero` and a
+block result of nil/true/false/Symbol/String has no zero. Three helpers close it:
+`sp_add_any(x : SpValue, y : SpValue)` (Ruby's `+` over boxed values: Int/Float
+promotion, String concatenation, TypeError otherwise, with Ruby's
+`true`/`nil`/`:sym`/class wording through `sp_coerce_name`), `sp_sum_boxed` /
+`sp_sum_seed_boxed` for the blockless pinned `Array(SpValue)` and String-array
+sums, and `sp_sum_block(xs) { }` for the block form — all folding from
+`sp_box(0)`.
+
+The first cut folded every array receiver and the changed-program sweep caught
+three PASS regressions, each fixed by a narrowing rather than a revert: an Array
+seed CONCATENATES in Ruby, so only a scalar/absent seed is folded; a USER seed's
+`+` is the class's own, so a non-scalar seed skips the fold; and the blockless
+fold is pinned-container only, because the analyzer calls some receivers poly
+whose emitted type is `Array(Int64)`.
+
+`test_sum_empty_block_body`, `test_sum_non_numeric_raises` and
+`test_empty_array_const` are PASS. All 48 changed programs were re-run (31 PASS,
+2 DIFF, 15 BUILDFAIL) with exactly three status changes, all gains. Gate green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
