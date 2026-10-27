@@ -4064,6 +4064,23 @@ gains. `test_issue_2930` and `test_poly_blockless_map_enum` now reach their next
 seam (a 2-param block over a poly receiver; the blockless-Enumerator lowering).
 Gate green.
 
+### M3 iteration 88: Range#take, and Range#size with an infinite end (2026-10-27)
+
+Ruby answers `(2..Float::INFINITY).take(4)` with `[2, 3, 4, 5]` and
+`(1..Float::INFINITY).size` with `Infinity`. Crystal has no `Range#take` (its
+`first(n)` is the same answer, and the Array arm of that rename already
+existed), and its `Range#size` converts the end to Int64, so the emitted program
+raised `Arithmetic overflow`. `take` now renames for a Range receiver too, and
+`sp_range_size(r)` answers `Float64::INFINITY` for an endless or infinite-Float
+end and `r.size` otherwise; it is emitted for every `Range#size`/`length` behind
+`uses_range_size`.
+
+`test_range_size_infinite_local` is PASS, and `test_range_unbounded_bounds`
+(DIFF, `crash:overflow`) becomes PASS for the same reason. Six programs changed,
+all re-run: 4 PASS, 1 DIFF and 1 BUILDFAIL both unchanged. Its inventory row is
+left in place until the next full run is adopted, since the inventory check
+validates against the committed baseline.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

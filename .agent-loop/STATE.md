@@ -1,15 +1,21 @@
 # Loop state
 
-Last updated: 2026-10-27 (iteration 87: name spellings)
-Base commit: `a51a1e102` (iteration 86: the sum block fold)
-Current milestone: **M3 — zero BUILDFAIL rows** (336 expected at 926 PASS)
-PASS **918** adopted (926 expected); DIFF 72 (0 fixable); BUILDFAIL 344 (336
+Last updated: 2026-10-27 (iteration 88: Range#take + infinite EndRange size)
+Base commit: `7b12de717` (iteration 87: name spellings)
+Current milestone: **M3 — zero BUILDFAIL rows** (335 expected at 928 PASS)
+PASS **918** adopted (928 expected); DIFF 72 (0 fixable); BUILDFAIL 344 (335
 expected); REFUSED 6,603 (6,604 expected)
-Status: **green; eight BUILDFAIL→PASS rungs since the 918 baseline.** Iterations
-83–87: one-class hash value unbox, the File class surface, `Hash#sum`, the sum
-block fold (+3), and name spellings (`filter`→`select`, a class named `Value` →
-`Sp_Value`, +2). The three parked clusters (union `sub`/`split`, block-call
-index parens, boxed-hash merge/store) all need representation rungs.
+Status: **green; nine BUILDFAIL→PASS rungs since the 918 baseline.** Iterations
+83–88: one-class hash value unbox, the File class surface, `Hash#sum`, the sum
+block fold (+3), name spellings (+2) and Range#take/size with an infinite end
+(+1, plus one DIFF→PASS). The three parked clusters (union `sub`/`split`,
+block-call index parens, boxed-hash merge/store) all need representation rungs.
+
+**Re-baseline debt:** one inventory row is now stale —
+`test_range_unbounded_bounds` is PASS but its `crash:overflow` row must stay
+until a full corpus run is adopted (the inventory check validates against the
+committed baseline). Remove it when the next run is adopted, and expect DIFF 72
+→ 71.
 
 ## Before iteration 1
 
@@ -196,16 +202,14 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-`test_issue_2930` and `test_poly_blockless_map_enum` now reach their next seam
-after the `filter` rename. The cheaper of the two is the blockless-Enumerator
-lowering (`h[:k].map` / `.select` with no block → an Enumerator whose `.each`/
-`.to_a`/`.class` work): the emitter already has a blockless path for typed
-receivers, and this is its boxed/poly arm. `test_issue_2930` needs the
-auto-splat of a 2-param block over a poly receiver, which is riskier (the same
-analyzer-poly/emitted-concrete confusion that cost three narrowings in iteration
-86). Take the Enumerator arm first and measure it on
-`poly_blockless_map_enum`/`poly_blockless_*` plus every program the manifest
-moves.
+`test_range_one_sided_queries` (BUILDFAIL) is the nearest neighbour of the
+last rung — re-emit it and check whether its remaining error is the same
+Range shape (`size`/`take`/`first` on a one-sided range) or a new seam. If it is
+new, take the blockless-Enumerator arm for a boxed/poly receiver
+(`test_poly_blockless_map_enum`), which is the next queued rung from iteration
+87; `test_issue_2930`'s 2-param auto-splat stays behind it because the analyzer
+calls the receiver poly while it emits as an Array (the confusion that cost
+three narrowings in iteration 86).
 
 ## Recent iterations
 
@@ -302,3 +306,4 @@ moves.
 | 91 | 2026-10-27 | iteration 85: Hash#sum from Ruby's Integer 0 | 1 BUILDFAIL→PASS, 1 BUILDFAIL→REFUSED, 0 regressions; gate green | 921* expected | `sp_hash_sum`/`sp_hash_sum0` with scalar-seed overloads: empty hash answers the seed, non-empty raises Ruby's TypeError (pairs are never added); an Array seed (which concatenates pairs) is refused by name. `test_hash_sum_no_block` PASS, `test_hash_sum_array_init` REFUSED; manifest changed exactly those 2; 6-program sum subset unchanged elsewhere. *Expected count, not a re-baseline. |
 | 92 | 2026-10-27 | iteration 86: the sum family's block members | 3 BUILDFAIL→PASS, 0 regressions; gate green | 924* expected | `sp_add_any(SpValue, SpValue)` + `sp_coerce_name`, `sp_sum_boxed`/`sp_sum_seed_boxed`/`sp_sum_block` folding from `sp_box(0)`. Three regressions caught by the changed-program run and fixed by narrowings: Array seed (concat), user-object seed (its own `+`), analyzer-poly-but-emitted-concrete receivers. Manifest 48 programs, all re-run (exactly 3 status changes, all gains). *Expected count, not a re-baseline. |
 | 93 | 2026-10-27 | iteration 87: name spellings (`filter`, `Value`) | 2 BUILDFAIL→PASS, 0 regressions; gate green | 926* expected | `filter`/`filter!` → `select`/`select!` in `cr_translate_name` (user methods keep the name); a user class named `Value` (Crystal stdlib struct) is emitted as `Sp_Value`, and the ConstantRead class reference follows. `test_object_truthy` and `test_block_value_cond_boxed` PASS; manifest 6 programs, all re-run, exactly two status changes, both gains. *Expected count, not a re-baseline. |
+| 94 | 2026-10-27 | iteration 88: Range#take + infinite-end size | 1 BUILDFAIL→PASS + 1 DIFF→PASS, 0 regressions; gate green | 928* expected | `take`→`first` for a Range receiver; `sp_range_size` answers `Float64::INFINITY` for an endless/infinite-Float end (Crystal's size overflowed at `(1..Float::INFINITY)`). `test_range_size_infinite_local` and `test_range_unbounded_bounds` PASS; 6 changed programs re-run, the other 4 unchanged. Inventory row for the DIFF→PASS left until the next adopted run. *Expected count, not a re-baseline. |

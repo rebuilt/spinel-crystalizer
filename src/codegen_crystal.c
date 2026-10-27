@@ -262,6 +262,8 @@ typedef struct {
   int uses_no_method_error; /* a Ruby call that CRuby 4.0 answers with
                            NoMethodError was emitted; the class is appended
                            only then. */
+  int uses_range_size;  /* Range#size was emitted; the infinite/endless-end
+                           helper is appended only then. */
   int uses_sum_block;   /* a block (or poly-array) `sum` was folded through the
                            boxed sp_add_any; the helper is appended only then. */
   int uses_hash_sum;    /* a Hash#sum was emitted; Ruby's seed rule and
@@ -8346,11 +8348,25 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's Range#size counts an infinite or endless end as Float::INFINITY;
+     Crystal's `size` converts the end to Int64 and raises Arithmetic overflow
+     for `(1..Float::INFINITY)`. Answer Ruby's value. */
+  if (recv >= 0 && argc == 0 && block < 0 &&
+      (sp_streq(name, "size") || sp_streq(name, "length")) &&
+      (srt == TY_RANGE || srt == TY_FLOAT_RANGE) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_range_size = 1;
+    buf_puts(b, "sp_range_size(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* Ruby's Array#take(n) is Crystal's first(n). A negative count raises
      ArgumentError in both; Crystal's message differs (the ledger's
      error-message-text family), but the shape is no longer a build error. */
   if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "take") &&
-      (ty_is_array(srt) || ty_is_obj_array(srt)) &&
+      (ty_is_array(srt) || ty_is_obj_array(srt) ||
+       srt == TY_RANGE || srt == TY_FLOAT_RANGE) &&
       !cr_user_method_ok(g, name, srt, 0)) {
     cr_emit_recv(g, recv, b);
     buf_puts(b, ".first(");
@@ -13361,6 +13377,16 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "      puts e\n"
     "    end\n"
     "  end\n"
+    "end\n\n");
+
+  /* Range#size with an infinite/endless end answers Float::INFINITY (see
+     cr_emit_call_special). Appended only when used. */
+  if (g.uses_range_size) buf_puts(&b,
+    "def sp_range_size(r : Range) : Int64 | Float64\n"
+    "  e = r.end\n"
+    "  return Float64::INFINITY if e.nil?\n"
+    "  return Float64::INFINITY if e.is_a?(Float) && e.infinite?\n"
+    "  r.size.to_i64\n"
     "end\n\n");
 
   /* `sum` folded through the boxed add, for a block result (or element) that has
