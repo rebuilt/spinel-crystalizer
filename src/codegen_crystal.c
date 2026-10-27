@@ -264,6 +264,8 @@ typedef struct {
                            only then. */
   int uses_range_minmax; /* Range#min(n)/max(n) was emitted; the helper is
                            appended only then. */
+  int uses_reduce_op;   /* inject/reduce with a run-time operator name was
+                           emitted; the Symbol/String dispatch is appended. */
   int uses_values_at;   /* Array#values_at was emitted; Ruby's index coercion
                            (Float truncation, Range, nil padding) is appended. */
   int uses_time_cmp;    /* a Time comparison with a non-Time operand was
@@ -6761,23 +6763,25 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
-  /* Ruby's reduce/inject with a Symbol operator that is not a literal: fold
-     through runtime operator dispatch. Literal `reduce(:+)` keeps its existing
-     native path, so only the dynamic-symbol shape changes. */
+  /* Ruby's reduce/inject with an operator that is not a literal: a Symbol or a
+     String names the operator, anything else raises TypeError ("5 is not a
+     symbol nor a string"). Fold through runtime operator dispatch. Literal
+     `reduce(:+)` keeps its native path, so only the dynamic shape changes. */
   if (CR_POLY_CONTAINERS && recv >= 0 && block < 0 &&
       (sp_streq(name, "reduce") || sp_streq(name, "inject")) &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0) &&
-      ((argc == 1 &&
-        (comp_ntype(g->c, argv[0]) == TY_SYMBOL ||
-         comp_ntype(g->c, argv[0]) == TY_POLY ||
-         comp_ntype(g->c, argv[0]) == TY_UNKNOWN) &&
-        nt_kind(g->nt, argv[0]) != NK_SymbolNode) ||
-       (argc == 2 &&
-        (comp_ntype(g->c, argv[1]) == TY_SYMBOL ||
-         comp_ntype(g->c, argv[1]) == TY_POLY ||
-         comp_ntype(g->c, argv[1]) == TY_UNKNOWN) &&
-        nt_kind(g->nt, argv[1]) != NK_SymbolNode))) {
-    buf_puts(b, "sp_reduce_sym(");
+      !ty_is_hash(comp_ntype(g->c, recv)) &&
+      (ty_is_array(comp_ntype(g->c, recv)) ||
+       ty_is_obj_array(comp_ntype(g->c, recv)) ||
+       comp_ntype(g->c, recv) == TY_STR_ARRAY ||
+       cr_recv_pin_kind(g, recv) == 1 ||
+       comp_ntype(g->c, recv) == TY_POLY_ARRAY ||
+       comp_ntype(g->c, recv) == TY_POLY ||
+       comp_ntype(g->c, recv) == TY_UNKNOWN) &&
+      ((argc == 1 && nt_kind(g->nt, argv[0]) != NK_SymbolNode) ||
+       (argc == 2 && nt_kind(g->nt, argv[1]) != NK_SymbolNode))) {
+    g->uses_reduce_op = 1;
+    buf_puts(b, "sp_reduce_op(");
     cr_emit_recv(g, recv, b);
     if (argc == 2) {
       buf_puts(b, ", ");
@@ -13606,7 +13610,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     buf_puts(&b, "class TypeError < Exception\nend\n\n");
   if (g.uses_to_h || g.uses_class_render_type_error || g.uses_file_join ||
       g.uses_hash_sum || g.uses_arr_fill || g.uses_math_f ||
-      g.uses_values_at) buf_puts(&b,
+      g.uses_values_at || g.uses_reduce_op) buf_puts(&b,
     "class TypeError < Exception\n"
     "end\n\n");
   if (g.uses_class_render_name_error) buf_puts(&b,
@@ -13785,6 +13789,38 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    i += 1\n"
     "  end\n"
     "  out\n"
+    "end\n\n");
+
+  /* inject/reduce with a run-time operator name (see cr_emit_call_special). */
+  if (g.uses_reduce_op) buf_puts(&b,
+    "def sp_op_sym(v) : Symbol\n"
+    "  case v\n"
+    "  when Symbol then v\n"
+    "  when String\n"
+    "    case v\n"
+    "    when \"+\" then :+\n"
+    "    when \"-\" then :-\n"
+    "    when \"*\" then :*\n"
+    "    when \"/\" then :/\n"
+    "    when \"&\" then :&\n"
+    "    when \"|\" then :|\n"
+    "    else raise TypeError.new(\"#{v.inspect} is not a symbol nor a string\")\n"
+    "    end\n"
+    "  else\n"
+    "    raise TypeError.new(\"#{v.inspect} is not a symbol nor a string\")\n"
+    "  end\n"
+    "end\n"
+    "def sp_reduce_op(a : Array(T), op) : SpValue forall T\n"
+    "  sp_reduce_sym(a, sp_op_sym(op))\n"
+    "end\n"
+    "def sp_reduce_op(a : Array(T), init, op) : SpValue forall T\n"
+    "  sp_reduce_sym(a, init, sp_op_sym(op))\n"
+    "end\n"
+    "def sp_reduce_op(h : Hash, op) : SpValue\n"
+    "  sp_reduce_sym(h.to_a, sp_op_sym(op))\n"
+    "end\n"
+    "def sp_reduce_op(h : Hash, init, op) : SpValue\n"
+    "  sp_reduce_sym(h.to_a, init, sp_op_sym(op))\n"
     "end\n\n");
 
   /* Array#values_at with Ruby's coercion (see cr_emit_call_special). */

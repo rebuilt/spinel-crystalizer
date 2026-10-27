@@ -4356,6 +4356,23 @@ for a set of method NAMES known to answer nil, and `slice` is not in it, so the
 index arm sees a nil-intolerant context. Adding `slice` to that set is the next
 attempt. No source change this iteration.
 
+### M3 iteration 112: inject/reduce with a run-time operator name (2026-10-27)
+
+Ruby's `inject`/`reduce` without a block folds with the operator named by a
+Symbol OR a String, and raises `TypeError: <inspect> is not a symbol nor a
+string` for anything else; a Hash folds its pairs. Crystal's `reduce` needs a
+block, and the backend's runtime dispatch took a Symbol only and was gated to
+boxed/poly arrays.
+
+`sp_reduce_op` now takes the raw operator: a Symbol passes through, a String
+maps `+ - * / & |`, anything else raises Ruby's TypeError (`v.inspect`), and
+Hash overloads fold `h.to_a`. The arm fires for any non-hash receiver with a
+non-literal-Symbol operator.
+
+`test_inject_runtime_operator` and `test_poly_inject_runtime_operator` are PASS
+(the second also covers `{a: 1}.inject(:+)` → `[:a, 1]`). Manifest 4 programs,
+all re-run PASS. Gate green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
