@@ -38,18 +38,16 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
 - [ ] **M1 — 1,000 PASS, zero regressions.**
       Requires a loop-owned full corpus run and a deliberate re-baseline of
       `test/crystal_corpus_baseline.txt`. Record the new count here.
-      Progress: **905 PASS** — adopted from run `20261026-225038` (12th
-      loop-owned re-baseline; 0 regressions); **910 expected** after iterations
-      68–71 (`forward_call_param_type_inference`, `regexp_match_data`, two
-      implicit-alloc-site Struct programs, `missing_positional_arg_warns`).
+      Progress: **910 PASS** — adopted from run `20261027-014856` (13th
+      loop-owned re-baseline; 0 regressions).
       Re-baselines adopted from runs
       `20261025-031447` (857), `20261025-062345` (860),
       `20261025-090550` (864), `20261025-113742` (867),
       `20261025-142447` (869), `20261025-171140` (874),
       `20261025-194611` (875), `20261025-222042` (879),
       `20261026-112922` (887), `20261026-170539` (892),
-      `20261026-194838` (902) and `20261026-225038` (905); all with 0
-      regressions. The 95 remaining PASSes come from the M3 frontier: the
+      `20261026-194838` (902), `20261026-225038` (905) and
+      `20261027-014856` (910); all with 0 regressions. The 90 remaining PASSes come from the M3 frontier: the
       remaining DIFFs are mostly structural, and the BUILDFAIL first errors
       cluster around poly/nil boundaries.
 
@@ -66,7 +64,7 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       when a measured prototype showed the row needs a value-model or
       representation change.
 
-- [ ] **M3 — zero BUILDFAIL rows (393 at M3 start; 352 expected after iteration 71).**
+- [ ] **M3 — zero BUILDFAIL rows (393 at M3 start; 352 at the 910 baseline).**
       Each one is translated correctly, or refused by name at the Ruby line.
       Use `scripts/crystal_buildfail_survey.sh <corpus-run-dir>` to work the
       clusters from largest to smallest; a cluster's size is an upper bound on

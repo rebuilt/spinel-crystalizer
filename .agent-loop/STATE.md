@@ -1,13 +1,13 @@
 # Loop state
 
-Last updated: 2026-10-27 (driver iteration 30 / loop iteration 71)
+Last updated: 2026-10-27 (driver iteration 31 / loop iteration 72)
 Base commit: `66c2a048a` (iteration 46: variadic Struct#dig)
-Current milestone: **M3 — zero BUILDFAIL rows** (352 expected; 357 at the 905 baseline)
-PASS **905** adopted; **910 / DIFF 72 / BUILDFAIL 352** expected after iteration 71; REFUSED 6,603
-Status: **iteration 71 landed, gate green.** A user call that omits a required
-argument now raises Ruby's ArgumentError at run time instead of failing the
-Crystal build, closing one BUILDFAIL. M1 at 905/1,000 (910 expected); M2
-complete; M3 at 357 → 352 expected.
+Current milestone: **M3 — zero BUILDFAIL rows** (352 at the adopted 910 baseline)
+PASS **910** adopted; DIFF 72 (0 fixable); BUILDFAIL 352; REFUSED 6,603
+Status: **iteration 72 adopted run `20261027-014856`; gate green, no source
+change.** The baseline moves to PASS 910 / DIFF 72 / BUILDFAIL 352 / REFUSED
+6,603 with 0 regressions; the inventory already matches (72 rows, 0 fixable).
+M1 at 910/1,000; M2 complete; M3 at 352.
 
 ## Before iteration 1
 
@@ -43,13 +43,13 @@ LOOP_MAX_ITERS=40 bash scripts/agent_loop.sh
 ## Baseline (committed state; re-baselined 2026-10-26, iteration 47)
 
 ```
-PASS 905   DIFF 72 (0 fixable, 53 structural, 19 environmental)
-BUILDFAIL 357   EXITDIFF 2   REFUSED 6603   (7,939 programs)
+PASS 910   DIFF 72 (0 fixable, 53 structural, 19 environmental)
+BUILDFAIL 352   EXITDIFF 2   REFUSED 6603   (7,939 programs)
 ```
 
-Adopted from `.agent-loop/corpus/20261026-225038` (driver run after iteration 25;
-`corpus-gate: PASS (902 PASS baselined, 0 regressions)`). Previous baselines: 850
-(checkpoint), 857, 860, 864, 867, 869, 874, 875, 879, 887, 892, 902.
+Adopted from `.agent-loop/corpus/20261027-014856` (driver run after iteration 30;
+`corpus-gate: PASS (905 PASS baselined, 0 regressions)`). Previous baselines: 850
+(checkpoint), 857, 860, 864, 867, 869, 874, 875, 879, 887, 892, 902, 905.
 
 ## Frontier queue (M3)
 
@@ -134,7 +134,7 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-None. Run `20261026-225038` is adopted (PASS 905, 0 regressions); the inventory
+None. Run `20261027-014856` is adopted (PASS 910, 0 regressions); the inventory
 already matched (72 rows).
 
 ## Tree note (other writer)
@@ -174,14 +174,11 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-The driver runs the full corpus at the end of this iteration. **Adopt that run**
-next turn: verify the counts against it (expect PASS 910, DIFF 72, BUILDFAIL 352,
-REFUSED 6,603) and reconcile any inventory change in the same commit.
-
-After the adoption, take the survey's next non-poly singleton: the
-`Int64#step` shape (`x.step(3)` on an Integer receiver, `test_boxed_range_step`)
-is the closest — Ruby's Integer#step returns an Enumerator/comsumes a block,
-Crystal's Int#step takes none; probe `(x..limit).step(by)` emission first.
+The `Integer#step` shape (`test_boxed_range_step`: `p(x.step(3).to_a)` where `x`
+is an Integer) — Ruby's `Integer#step(limit, by)` returns an Enumerator (or
+consumes a block); Crystal's `Int#step` takes none. Probe emitting
+`(x..limit).step(by)` (and the block form) against the `step*`/`range_step*`
+subsets, taking care that `x > limit` / negative steps keep Ruby's empty answer.
 
 ## Recent iterations
 
@@ -261,3 +258,4 @@ Crystal's Int#step takes none; probe `(x..limit).step(by)` emission first.
 | 74 | 2026-10-27 | iteration 69 (driver 28): union sub/split triage | no source change; gate green | 905 (baseline) | `sp_str_send2` prototype never fired (analyzer type String, emitted type a union from a mixed-literal index read); `cmp_two_elem` then crashes in Crystal's time.cr; parked in BLOCKERS.md. |
 | 75 | 2026-10-27 | iteration 70 (driver 29): Struct dispatch arms | 2 BUILDFAIL→PASS, 0 regressions; gate green | 909* expected | arms only for emitted methods (skip `__` and a Struct's synthesized iterators) + reader arms (Struct/attr); manifest 140 programs, all re-run (83 PASS stay PASS). *Expected count, not a re-baseline. |
 | 76 | 2026-10-27 | iteration 71 (driver 30): wrong-arity user call | 1 BUILDFAIL→PASS, 0 regressions; gate green | 910* expected | `cr_callee_scope_of_node` arity check → Ruby's `raise ArgumentError.new("wrong number of arguments (given N, expected M)")` at run time; manifest changed only that program. *Expected count, not a re-baseline. |
+| 77 | 2026-10-27 | iteration 72 (driver 31): thirteenth full-corpus re-baseline | adopted run `20261027-014856`; 0 regressions; gate green | **910** | 5 transitions since 905, all BUILDFAIL→PASS (nilable receivers ×2, Struct arms ×2, wrong-arity); inventory unchanged (72 rows, 0 fixable); M3 at 352. |

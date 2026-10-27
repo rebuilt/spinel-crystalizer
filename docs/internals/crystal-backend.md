@@ -3762,6 +3762,25 @@ Measured: `test_missing_positional_arg_warns` BUILDFAIL→**PASS**; the manifest
 changed for exactly that program. Expected corpus: PASS 910, DIFF 72,
 BUILDFAIL 352, REFUSED 6,603.
 
+### M3 iteration 72: the thirteenth full loop-owned corpus run (2026-10-27)
+
+The driver's run after iteration 30 (`.agent-loop/corpus/20261027-014856`) is
+adopted. Gate: `PASS (905 PASS baselined, 0 regressions)`. Committed metrics:
+
+```
+PASS 910   DIFF 72   BUILDFAIL 352   EXITDIFF 2   REFUSED 6,603
+emission manifest: unchanged (no emission change this iteration)
+DIFF inventory: 72 rows (0 fixable / 53 structural / 19 environmental)
+```
+
+Five transitions since the 905 baseline, all BUILDFAIL→PASS from iterations
+68–71: `test_forward_call_param_type_inference` and `test_regexp_match_data`
+(nilable receiver assertions), `test_implicit_alloc_site_escape_layout` and
+`test_implicit_alloc_site_store_specialization` (Struct dispatch arms for
+emitted methods and readers), and `test_missing_positional_arg_warns`
+(run-time wrong-arity ArgumentError). No inventory row changed. M1 stands at
+**910 / 1,000** and M3 at **352 BUILDFAIL**.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
