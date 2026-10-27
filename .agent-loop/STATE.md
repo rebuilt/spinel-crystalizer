@@ -237,6 +237,14 @@ a measured reason:
 - **Struct#values_at / Struct#[] with Float**: blocked on union receivers and
   poly ivars (iteration 116).
 
+**Iteration 117 measurement:** the `Nil`-receiver family
+(`test_bundle_classd_50`) was probed again — a bare `nil` write does not register
+the `nilable_locals` pin because the top-level statement path does not run the
+registration site, and the later write's analyzer type is poly (excluded by
+design). Wiring the top-level path is the next concrete attempt, with the
+manifest as the blast-radius check (see
+`experiments/2026-10-27-nilable-local-nil-write.md`).
+
 No turn-sized item remains that does not require a representation change. The
 next steps are: (a) a deliberate prototype of union dispatch on a small PASS
 subset with the regression set measured first, or (b) the driver's full corpus
