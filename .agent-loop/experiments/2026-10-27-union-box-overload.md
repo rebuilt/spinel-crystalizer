@@ -39,3 +39,23 @@ mixed-literal element-type rung — rather than to change `sp_box`.
 
 No source change this iteration; tree clean; fast gate green; counts unchanged
 (966 / 313 / 6,588 expected).
+
+## Probe results (iteration 129)
+
+On the emitted program (no source change, patched copies in /tmp):
+
+| `@lut = …` in `Holder#initialize` | build |
+|---|---|
+| `[sp_box(Idx.new(self)), sp_box(0_i64)][0_i64]` (as emitted) | **fails** |
+| `[sp_box(Idx.new(self)), sp_box(0_i64)][0_i64]` with a typed `Array(SpValue)` | **fails** |
+| `sp_box(0_i64)` | ok |
+| `sp_box(Idx.new(self))` | **fails** |
+
+So it is not the union boxing and not the mixed literal: the trigger is
+`sp_box(<a user struct that holds a reference to self>)`. The generated overload
+`def sp_box(v : Idx) : SpValue; SpValue.new(SpBox.new(v)); end` is emitted AFTER
+the class; Crystal reports the failure at the `initialize` rather than at the
+call, which is why the message is misleading. The next probe is to call
+`sp_box(Idx.new(Holder.new))`-style from top-level code (not from an initialize)
+and to inline the body (`SpValue.new(SpBox.new(Idx.new(self)))`) to see whether
+the `SpBox(Idx)` instantiation is what fails.
