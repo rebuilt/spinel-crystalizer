@@ -4095,6 +4095,26 @@ beginless range raises Ruby's TypeError ("can't iterate from NilClass").
 `test_range_one_sided_queries` is PASS. Manifest changed for exactly that one
 program. Gate green.
 
+### M3 iteration 90: boxed symbol folds, Array#delete blocks, statement `flatten!` (2026-10-27)
+
+`[].reduce(10, :+)` emitted a native fold that added an `SpValue` element to an
+`Int64` seed. The runtime's operator dispatch (`sp_reduce_sym`, with and without
+a seed) now handles a literal `:op` fold over a pinned `Array(SpValue)` and over
+a Range; the gate is narrow (seeded + pinned, bare `[]`, or a Range) because the
+helper answers a boxed value where the native fold answered a concrete one —
+four PASSing programs changed when it was broader.
+
+`Array#delete(obj) { block }` (Crystal's `delete` takes no block) answers the
+last deleted element or the block's value through `sp_arr_delete`, and a
+statement-position `flatten!` on a local becomes `(a = a.flatten)`.
+
+`test_array_fold_delete_flatten_rindex` and `test_str_array_delete_boxed_needle`
+are PASS. Manifest changed for 3 programs, all re-run; the wider sweep over the
+8 programs the first cut touched showed 7 PASS and no regression. Gate green.
+
+The blockless-Enumerator arm was prototyped and reverted: it needs
+union-receiver dispatch (`a = cond ? [1] : "s"; a.each`) first.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

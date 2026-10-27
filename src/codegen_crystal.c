@@ -262,6 +262,8 @@ typedef struct {
   int uses_no_method_error; /* a Ruby call that CRuby 4.0 answers with
                            NoMethodError was emitted; the class is appended
                            only then. */
+  int uses_arr_delete;  /* Array#delete with a not-found block was emitted; the
+                           helper is appended only then. */
   int uses_range_size;  /* Range#size was emitted; the infinite/endless-end
                            helper is appended only then. */
   int uses_range_error; /* a one-sided Range query was emitted; RangeError (and
@@ -6632,6 +6634,59 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's `flatten!` in STATEMENT position on a local: Crystal has `flatten`
+     only, so mutate the local in place. The statement's value is discarded, so
+     Ruby's nil return (when nothing changed) is not observable here; a value
+     position keeps the raw call and its honest BUILDFAIL. */
+  if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "flatten!") &&
+      !g->tail_value && nt_kind(g->nt, recv) == NK_LocalVariableReadNode &&
+      (ty_is_array(comp_ntype(g->c, recv)) || ty_is_obj_array(comp_ntype(g->c, recv))) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    const char *fl = nt_str(g->nt, recv, "name");
+    buf_printf(b, "(%s = %s.flatten)", cr_local(fl), cr_local(fl));
+    return 1;
+  }
+  /* Ruby's Array#delete(obj) { block } answers the block when obj is not found;
+     Crystal's `delete` takes no block. */
+  if (recv >= 0 && block >= 0 && argc == 1 && sp_streq(name, "delete") &&
+      (ty_is_array(comp_ntype(g->c, recv)) || ty_is_obj_array(comp_ntype(g->c, recv)) ||
+       cr_recv_pin_kind(g, recv) == 1) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 1)) {
+    g->uses_arr_delete = 1;
+    buf_puts(b, "sp_arr_delete(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    cr_emit_block(b, g, block, 0, recv, name);
+    return 1;
+  }
+  /* A LITERAL `reduce(:op)` over a BOXED array: the native fold adds an SpValue
+     element to the concrete seed (`Int64#+` with an SpValue), which does not
+     compile; the runtime operator dispatch performs Ruby's addition. Concrete
+     arrays keep their native fold. */
+  if (CR_POLY_CONTAINERS && recv >= 0 && block < 0 &&
+      (sp_streq(name, "reduce") || sp_streq(name, "inject")) &&
+      (argc == 1 || argc == 2) &&
+      nt_kind(g->nt, argv[argc - 1]) == NK_SymbolNode &&
+      ((cr_recv_pin_kind(g, recv) == 1 && argc == 2) ||
+       (cr_empty_literal_kind(g, recv) == 1 && argc == 1) ||
+       comp_ntype(g->c, recv) == TY_RANGE || comp_ntype(g->c, recv) == TY_FLOAT_RANGE) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    int rrng2 = comp_ntype(g->c, recv) == TY_RANGE ||
+                comp_ntype(g->c, recv) == TY_FLOAT_RANGE;
+    buf_puts(b, "sp_reduce_sym(");
+    cr_emit_recv(g, recv, b);
+    if (rrng2) buf_puts(b, ".to_a");
+    if (argc == 2) {
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+    }
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[argc - 1], b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* Ruby's reduce/inject with a Symbol operator that is not a literal: fold
      through runtime operator dispatch. Literal `reduce(:+)` keeps its existing
      native path, so only the dynamic-symbol shape changes. */
@@ -13437,6 +13492,25 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "      puts e\n"
     "    end\n"
     "  end\n"
+    "end\n\n");
+
+  /* Array#delete with a not-found block: Ruby deletes EVERY equal element and
+     answers the last one, or the block's value (see cr_emit_call_special). */
+  if (g.uses_arr_delete) buf_puts(&b,
+    "def sp_arr_delete(a : Array, obj)\n"
+    "  last = nil\n"
+    "  found = false\n"
+    "  i = 0\n"
+    "  while i < a.size\n"
+    "    if a[i] == obj\n"
+    "      last = a[i]\n"
+    "      found = true\n"
+    "      a.delete_at(i)\n"
+    "    else\n"
+    "      i += 1\n"
+    "    end\n"
+    "  end\n"
+    "  found ? last : yield\n"
     "end\n\n");
 
   /* Range#size with an infinite/endless end answers Float::INFINITY (see
