@@ -264,6 +264,8 @@ typedef struct {
                            only then. */
   int uses_range_minmax; /* Range#min(n)/max(n) was emitted; the helper is
                            appended only then. */
+  int uses_values_at;   /* Array#values_at was emitted; Ruby's index coercion
+                           (Float truncation, Range, nil padding) is appended. */
   int uses_time_cmp;    /* a Time comparison with a non-Time operand was
                            emitted; the comparison helpers are appended. */
   int uses_time_ctor;   /* Time.utc/local/new with numeric fields was emitted;
@@ -8103,6 +8105,18 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      into Integer"). Crystal's structs have no values_at. Only the statically
      decidable shapes are taken; an Integer/Range index list keeps the native
      path (a build error) until the member-value lowering exists. */
+  /* Ruby's Array#values_at truncates a Float index, accepts a Range, and pads
+     an out-of-range index with nil; Crystal's takes Ints only and raises. */
+  if (recv >= 0 && block < 0 && sp_streq(name, "values_at") &&
+      (ty_is_array(comp_ntype(g->c, recv)) || cr_recv_pin_kind(g, recv) == 1) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), argc)) {
+    g->uses_values_at = 1;
+    buf_puts(b, "sp_arr_values_at(");
+    cr_emit_recv(g, recv, b);
+    if (argc) { buf_puts(b, ", "); cr_emit_args(g, argv, argc, b); }
+    buf_puts(b, ")");
+    return 1;
+  }
   if (recv >= 0 && block < 0 && sp_streq(name, "values_at")) {
     TyKind rt = comp_ntype(g->c, recv);
     int ci = ty_is_object(rt) ? ty_object_class(rt) : -1;
@@ -8781,7 +8795,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     TyKind lnt = argc == 3 ? comp_ntype(g->c, argv[2]) : TY_UNKNOWN;
     int odd_fill = (argc == 2 &&
                     (flt == TY_NIL || flt == TY_STRING || flt == TY_STRBUF ||
-                     flt == TY_POLY)) ||
+                     flt == TY_POLY || flt == TY_RANGE || flt == TY_FLOAT_RANGE)) ||
                    (argc == 3 &&
                     (flt == TY_NIL || flt == TY_STRING || flt == TY_STRBUF ||
                      flt == TY_POLY || flt == TY_RANGE || flt == TY_FLOAT_RANGE ||
@@ -13591,7 +13605,8 @@ char *codegen_program_crystal(const NodeTable *nt) {
       !g.uses_file_join && !g.uses_hash_sum)
     buf_puts(&b, "class TypeError < Exception\nend\n\n");
   if (g.uses_to_h || g.uses_class_render_type_error || g.uses_file_join ||
-      g.uses_hash_sum || g.uses_arr_fill || g.uses_math_f) buf_puts(&b,
+      g.uses_hash_sum || g.uses_arr_fill || g.uses_math_f ||
+      g.uses_values_at) buf_puts(&b,
     "class TypeError < Exception\n"
     "end\n\n");
   if (g.uses_class_render_name_error) buf_puts(&b,
@@ -13772,6 +13787,47 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  out\n"
     "end\n\n");
 
+  /* Array#values_at with Ruby's coercion (see cr_emit_call_special). */
+  if (g.uses_values_at) buf_puts(&b,
+    "def sp_values_at_i(v) : Int64\n"
+    "  case v\n"
+    "  when Int then v.to_i64\n"
+    "  when Float then v.to_i64\n"
+    "  when Nil then 0_i64\n"
+    "  else raise TypeError.new(\"no implicit conversion of #{sp_ruby_class_name(v)} into Integer\")\n"
+    "  end\n"
+    "end\n"
+    "def sp_values_at_one(a, v : Int, acc)\n"
+    "  i = v.to_i64\n"
+    "  i += a.size if i < 0\n"
+    "  acc << (i >= 0 && i < a.size ? a[i] : nil)\n"
+    "end\n"
+    "def sp_values_at_one(a, v : Float, acc)\n"
+    "  i = sp_values_at_i(v)\n"
+    "  i += a.size if i < 0\n"
+    "  acc << (i >= 0 && i < a.size ? a[i] : nil)\n"
+    "end\n"
+    "def sp_values_at_one(a, v : Range, acc)\n"
+    "  from = v.begin.nil? ? 0_i64 : sp_values_at_i(v.begin)\n"
+    "  to = v.end.nil? ? (a.size - 1).to_i64 : sp_values_at_i(v.end)\n"
+    "  to -= 1 if v.excludes_end? && !v.end.nil?\n"
+    "  from += a.size if from < 0\n"
+    "  to += a.size if to < 0\n"
+    "  i = from\n"
+    "  while i <= to\n"
+    "    acc << (i >= 0 && i < a.size ? a[i] : nil)\n"
+    "    i += 1\n"
+    "  end\n"
+    "end\n"
+    "def sp_values_at_one(a, v, acc)\n"
+    "  raise TypeError.new(\"no implicit conversion of #{sp_ruby_class_name(v)} into Integer\")\n"
+    "end\n"
+    "def sp_arr_values_at(a : Array(T), *idx) : Array(T?) forall T\n"
+    "  acc = Array(T?).new\n"
+    "  idx.each { |v| sp_values_at_one(a, v, acc) }\n"
+    "  acc\n"
+    "end\n\n");
+
   /* Time compared with a non-Time object (see cr_emit_call_special). */
   if (g.uses_time_cmp) buf_puts(&b,
     "def sp_time_eq_other(t : Time, v) : Bool\n"
@@ -13876,6 +13932,19 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  i = s\n"
     "  while i < a.size\n"
     "    a[i] = sp_fill_elem(a, value)\n"
+    "    i += 1\n"
+    "  end\n"
+    "  a\n"
+    "end\n"
+    "def sp_arr_fill(a : Array, value, start : Range) : Array\n"
+    "  from = start.begin.nil? ? 0_i64 : sp_arr_fill_start(start.begin)\n"
+    "  to = start.end.nil? ? (a.size - 1).to_i64 : sp_arr_fill_start(start.end)\n"
+    "  to -= 1 if start.excludes_end? && !start.end.nil?\n"
+    "  from += a.size if from < 0\n"
+    "  to += a.size if to < 0\n"
+    "  i = from\n"
+    "  while i <= to\n"
+    "    a[i] = sp_fill_elem(a, value) if i >= 0 && i < a.size\n"
     "    i += 1\n"
     "  end\n"
     "  a\n"

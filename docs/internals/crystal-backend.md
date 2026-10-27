@@ -4318,6 +4318,21 @@ emitted raw. `cr_missing_method` names it before that check.
 `test_regexp_union_interpolated_beside_class_value` is BUILDFAIL → REFUSED.
 Manifest moves exactly that one program. Gate green.
 
+### M3 iteration 109: Array#values_at with Ruby's index coercion (2026-10-27)
+
+Crystal's `Array#values_at(*indexes)` takes Ints only and raises on an
+out-of-range index; Ruby truncates a Float index toward zero, accepts a Range
+(beginless, endless, exclusive, negative bounds), and pads an out-of-range index
+with nil. `sp_arr_values_at` with `sp_values_at_one` overloads implements that,
+and `sp_arr_fill(a, value, start : Range)` covers the fill-tail shape
+(`a.fill(9, 2..)`).
+
+`test_array_values_at_float_index` and `test_array_values_at_open_range` are
+PASS. Manifest 11 programs, all re-run: 6 PASS, 1 DIFF and the rest BUILDFAIL
+all unchanged. (The first cut's global `out`→`acc` rename broke four unrelated
+helpers; it was reverted and re-applied with bounded anchors before landing.)
+Gate green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
