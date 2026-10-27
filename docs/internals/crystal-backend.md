@@ -4402,6 +4402,21 @@ applications produced out-of-range nil DIFFs, and the `[]?` the plain form gets
 comes from the constant-array rule, which has no Range handling. No source
 change this iteration.
 
+### M3 iteration 115: MatchData named-group access and #names (2026-10-27)
+
+Crystal's `MatchData#[]` takes a String (not a Symbol), raises KeyError for a
+known-but-unmatched group where Ruby answers nil, and has no `names`.
+`md.names` now emits `.named_captures.keys` (the same pattern order, the refusal
+row removed), and `md[:name]` / `md[sym]` emit `sp_md_name`, which raises Ruby's
+IndexError ("undefined group name reference: <name>") for an unknown name and
+answers nil for a known-but-unmatched one; a value position asserts. The arm is
+restricted to a statically MatchData receiver — with the poly
+`cr_expr_may_matchdata` heuristic included, `test_poly_recv_hash_dup` turned
+DIFF → BUILDFAIL.
+
+`test_matchdata_named_groups` is REFUSED → PASS. Manifest 19 programs, all
+re-run (12 PASS, the rest unchanged). Gate green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

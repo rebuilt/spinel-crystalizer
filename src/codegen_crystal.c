@@ -264,6 +264,9 @@ typedef struct {
                            only then. */
   int uses_range_minmax; /* Range#min(n)/max(n) was emitted; the helper is
                            appended only then. */
+  int uses_md_name;     /* a MatchData named-group read was emitted; the
+                           helper that answers nil for a known-but-unmatched
+                           group and IndexError for an unknown one is appended. */
   int uses_reduce_op;   /* inject/reduce with a run-time operator name was
                            emitted; the Symbol/String dispatch is appended. */
   int uses_values_at;   /* Array#values_at was emitted; Ruby's index coercion
@@ -4137,7 +4140,6 @@ static const char *cr_missing_method(CrGen *g, int id, int recv, const char *nam
        lazy named-capture index is, through named_captures). */
     { TY_MATCHDATA, "offset",     "Crystal's MatchData has no offset; use begin/end" },
     { TY_MATCHDATA, "values_at",  "Crystal's MatchData has no values_at" },
-    { TY_MATCHDATA, "names",      "Crystal's MatchData exposes named captures through named_captures, not names" },
     { TY_MATCHDATA, "byteoffset", "Crystal's MatchData has byte_begin/byte_end, not byteoffset" },
     { TY_MATCHDATA, "bytebegin",  "Crystal's MatchData spells it byte_begin" },
     { TY_MATCHDATA, "byteend",    "Crystal's MatchData spells it byte_end" },
@@ -7248,6 +7250,45 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's MatchData#names is the ordered group-name list; Crystal's MatchData
+     keeps the same order in named_captures. */
+  if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "names") &&
+      comp_ntype(g->c, recv) == TY_MATCHDATA &&
+      !cr_user_method_ok(g, name, TY_MATCHDATA, 0)) {
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".named_captures.keys");
+    return 1;
+  }
+  /* Ruby's MatchData#[](name) takes a Symbol or a String; Crystal's takes a
+     String only, so a Symbol (literal or value) is spelled as its name. */
+  if (recv >= 0 && sp_streq(name, "[]") && argc == 1 &&
+      comp_ntype(g->c, recv) == TY_MATCHDATA) {
+    /* A named group that did not participate answers nil in Ruby while
+       Crystal's `[]` raises KeyError, so the read is the `[]?` form; a value
+       position that cannot take nil asserts (Ruby raises at the next call). */
+    int mnk = g->nil_ok;
+    g->uses_md_name = 1;
+    if (nt_kind(g->nt, argv[0]) == NK_SymbolNode) {
+      const char *sn = nt_str(g->nt, argv[0], "unescaped");
+      if (sn) {
+        buf_puts(b, "sp_md_name(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ".not_nil!");
+        buf_printf(b, ", \"%s\")", sn);
+        if (!mnk) buf_puts(b, ".not_nil!");
+        return 1;
+      }
+    }
+    if (comp_ntype(g->c, argv[0]) == TY_SYMBOL) {
+      buf_puts(b, "sp_md_name(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ".not_nil!, ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ".to_s)");
+      if (!mnk) buf_puts(b, ".not_nil!");
+      return 1;
+    }
+  }
   /* A MatchData reached through a container is a nilable poly value; its
      Int/String index needs the narrow MatchData helper. Other poly receivers
      keep the ordinary path. */
@@ -13789,6 +13830,13 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    i += 1\n"
     "  end\n"
     "  out\n"
+    "end\n\n");
+
+  /* MatchData named-group read (see cr_emit_call_special). */
+  if (g.uses_md_name) buf_puts(&b,
+    "def sp_md_name(m : Regex::MatchData, name : String) : String?\n"
+    "  raise IndexError.new(\"undefined group name reference: #{name}\") unless m.named_captures.has_key?(name)\n"
+    "  m[name]?\n"
     "end\n\n");
 
   /* inject/reduce with a run-time operator name (see cr_emit_call_special). */
