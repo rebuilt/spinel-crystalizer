@@ -8628,6 +8628,21 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
+  /* Ruby's Math.lgamma answers [log|Gamma(x)|, sign]; Crystal's answers the log
+     alone. The sign helper is always emitted, so pair them, evaluating the
+     argument once. */
+  if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "lgamma") &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      sp_streq(nt_str(g->nt, recv, "name"), "Math")) {
+    g->uses_math_f = 1;
+    buf_puts(b, "(begin\n");
+    buf_puts(b, "__sp_lg = sp_math_f(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")\n");
+    buf_puts(b, "[Math.lgamma(__sp_lg), sp_lgamma_sign(__sp_lg)]\n");
+    buf_puts(b, "end)");
+    return 1;
+  }
   /* Ruby's Math.<fn> accepts only a real Numeric: nil, a String, a Symbol or any
      other object raises TypeError ("can't convert nil into Float"). Crystal's
      Math casts with to_f64, which does not compile for a union. */

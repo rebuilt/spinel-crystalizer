@@ -4203,6 +4203,18 @@ accepts Int/Float and raises Ruby's TypeError with `sp_math_name`.
 `test_math_fn_nil_typeerror` is PASS. Manifest changed for 2 programs
 (`test_math_poly_arg_unbox` keeps its BUILDFAIL on a later seam). Gate green.
 
+### M3 iteration 98: Math.lgamma answers a pair (2026-10-27)
+
+Ruby's `Math.lgamma(x)` answers `[log|Gamma(x)|, sign]`; Crystal's answers the
+log alone. The backend now emits
+`(begin; __sp_lg = sp_math_f(arg); [Math.lgamma(__sp_lg), sp_lgamma_sign(__sp_lg)]; end)`
+— the argument evaluated once and coerced like every other Math argument, the
+sign from the runtime's `sp_lgamma_sign`.
+
+`test_math_poly_arg_unbox` is PASS. Manifest changed for 3 programs
+(`test_issue_3116` stays PASS, `test_issue_3016` keeps its BUILDFAIL on a later
+seam). Gate green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
