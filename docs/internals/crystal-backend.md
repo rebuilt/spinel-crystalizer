@@ -4386,6 +4386,22 @@ The mapping was reverted a third time (it also turned two REFUSED programs into
 BUILDFAIL). The next attempt extends the constant-array out-of-range rule to a
 Range index whose start is at or past the length. No source change.
 
+### M3 iteration 114: the `slice(regexp)` shape explored, `slice` parked (2026-10-27)
+
+The narrowest `slice` lowering — `String#slice(regexp[, group])`, which is exactly
+`[]` with Ruby's match-or-nil answer — was implemented (the refusal is allowed
+through for that shape, the index arm maps it, and a Regexp index on a String is
+always nilable). `test_string_aref_regexp_value` moved past the slice call and
+failed on the next seam: a named capture read with a SYMBOL group
+(`c[pattern, :ver]`) emits `[:ver]?` on Crystal's MatchData, which takes
+Int/Range/String there. Symbol→String mapping for named captures is a separate
+change, and the program needs several more shapes.
+
+The general `slice` → `[]` mapping stays parked in `BLOCKERS.md`: three
+applications produced out-of-range nil DIFFs, and the `[]?` the plain form gets
+comes from the constant-array rule, which has no Range handling. No source
+change this iteration.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
