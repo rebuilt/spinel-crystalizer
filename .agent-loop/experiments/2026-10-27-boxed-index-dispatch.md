@@ -110,3 +110,24 @@ Everything else in the rung is now proven: the top-level `[]` arm (with the
 `narms == 0` fallback), the typed-boundary unbox, the call-site dispatch, the
 self-escape nilable declaration, and the in-class arm collection. Reverted for
 the runtime-edit reason; emitter healthy.
+
+## Eighth measurement (iteration 145): the emitter pieces work; the helper needs a container fallback
+
+With the top-level `[]` arm, the typed-boundary unbox, the `sp_send_any1` call and
+the self-escape nilable declaration applied **without any runtime edit**, the
+target program PASSES and `test_ivar_recv_before_boxed_index_user_brackets` is
+REFUSED → PASS.
+
+The manifest sweep (17 programs) then shows two regressions that block landing:
+
+- `test_poly_slot_typed_array_read` PASS → (BUILDFAIL, then DIFF once the
+  receiver is asserted): the slot is POLY (so `cr_node_is_spvalue` is true and the
+  read dispatches), but the run-time value is an `Array(Int64)`; `sp_send_any1`
+  sees a non-`SpObject` raw and raises ArgumentError where Ruby indexes the array.
+- `test_poly_hash_index_dispatch` REFUSED → DIFF (same shape, hash).
+
+So `sp_send_any1` needs a CONTAINER fallback (Array/Hash/String index) — a
+runtime helper change, which moves every emitted hash and needs the driver's full
+corpus run. The emitter side is complete and proven by the passing target.
+
+Reverted; emitter healthy; fast gate green.
