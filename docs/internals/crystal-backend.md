@@ -4417,6 +4417,17 @@ DIFF → BUILDFAIL.
 `test_matchdata_named_groups` is REFUSED → PASS. Manifest 19 programs, all
 re-run (12 PASS, the rest unchanged). Gate green.
 
+### M3 iteration 116: Struct#values_at and Struct#[] with a Float triaged (2026-10-27)
+
+A generated `values_at(*idx)` on each pure Struct (over the existing `to_a`, with
+Float truncation, Ranges, negative offsets and Ruby's IndexError/TypeError
+messages) worked for simple cases but the program's `x = [s, 0][0]` receiver is
+`Int64 | S`, i.e. union dispatch (parked), and the change touched every Struct
+body for no PASS gain. `Struct#[]` with a Float offset is refused at the
+`Struct.new` line because the read gives the members a poly type. Both reverted;
+no source change. The frontier is now documented in `STATE.md` as blocked on the
+value model.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-10-27 (iteration 115: MatchData named groups)
-Base commit: `1e479c86a` (iteration 114: slice parked)
+Last updated: 2026-10-27 (iteration 116: Struct values_at / index triaged)
+Base commit: `5f13c7f85` (iteration 115: MatchData named groups)
 Current milestone: **M3 — zero BUILDFAIL rows** (307 expected at 947 PASS)
 PASS **918** adopted (947 expected); DIFF 72 (0 fixable); BUILDFAIL 344 (307
 expected); REFUSED 6,603 (6,612 expected)
@@ -124,6 +124,123 @@ moves a family, not a single test:
     `test_sum_non_numeric_raises`, `test_empty_array_const`).
     `test_boxed_float_array_empty_sum` stays BUILDFAIL: a union receiver needs
     the emitted-union dispatch rung.
+
+## M2 history (closed at iteration 41)
+
+**Iteration 1 result: the 13 `core-semantics` rows do NOT share causes.** Each
+was emitted/built/diffed against CRuby (`.agent-loop/experiments/2026-10-24-core-semantics-clustering.md`)
+and each has its own seam. **Iterations 1–7** closed `test_inject_symbol_op`
+(block-argument operator fold), `test_integer_times_as_expr` (value-position
+`times`), `test_class_ordering_unrelated_nil` (constant-folded three-valued
+class ordering), `test_zip_block_unrelated_method` (zip block nil padding and
+pair Array), `test_zip_range_stops_at_receiver` + `test_zip_range_word_ends`
+(lazy infinite bounds + stdlib `zip?`), and `test_masgn_const_array_unless_index`
+(out-of-range constant-array reads). **Iteration 9** closed
+`test_hash_all_pattern` (Hash quantifier pair semantics); **iteration 10** closed
+`test_string_clamp_ranges` (clamp bounds) and reclassified
+`test_string_multiply_overflow` environmental (oracle drift); **iteration 12**
+closed `test_array_mul_negative_raises` (literal negative count); **iteration
+13** closed `test_array_negative_index_too_small` (store-index message);
+**iteration 14** closed `test_str_clamp_range_var` (clamp exclusive-range
+message); **iteration 15** closed `test_string_range_step_block` (non-positive
+step); **iteration 17** closed `test_string_upto_and_range` (upto value +
+numeric digit ranges); **iteration 18** closed `test_string_to_i_signed_minimum`
+(to_i width); **iteration 19** reclassified
+`test_string_inspect_nonprint_unicode` structural (Unicode category table);
+**iteration 20** closed `test_format_interp_binary` (`format("%p", x)`);
+**iteration 22** closed `test_float_step_to_a` (below-start step); **iteration
+23** closed `test_file_reopen_closed` (reopen IOError); **iteration 24**
+reclassified `test_int_elem_operand_order` structural (nil-extension); **iteration
+25** reclassified `test_exception_backtrace_empty` environmental (oracle frames);
+**iteration 27** closed `test_inspect` (puts flattening) and, as a bonus,
+`test_puts_nested_inspect_container`; **iteration 28** closed
+`test_matchdata_index_bounds` (negative group-only indexing); **iteration 29**
+closed `test_issue_2926` (poly round); **iteration 30** closed
+`test_issue_3067` (Float bsearch over IEEE bits); **iteration 32** reclassified
+`test_inject_symbol_root` structural (nil-boundary); **iteration 33**
+reclassified `test_format_binary` structural (formatter port); **iteration 34**
+reclassified `test_loop_bounded_index_read` structural (nil-extension); **iteration
+35** closed `test_builtins_integer_digits_reopen` (Integer→Int reopen);
+**iteration 37** closed `test_at_exit_returns_proc` (Proc identity); **iteration
+38** closed `test_send_setter_returns_method_value` (assignment-setter value);
+**iteration 39** started M3 (scalar-RHS masgn: 2 BUILDFAIL→PASS); **iteration 40**
+refused Symbol ranges / Symbol#succ by name (2 BUILDFAIL→REFUSED); **iteration
+42** added the validating `sp_to_h` (+5 PASS). Iterations 6, 11, 16, 21, 31, 36
+and 41 were full re-baselines; iteration 8 reclassified
+`test_poly_recv_hash_dup` as structural (poly boundary boxing, measured
+regressions — see `BLOCKERS.md`). **Iteration 41** adopted run
+`20261025-222042` (**879 PASS**) and removed the last two inventory rows; M2 is
+closed. Experiment notes for each iteration are in `.agent-loop/experiments/`.
+
+A row that is genuinely structural was reclassified only with a written reason
+in `BLOCKERS.md`, and then left the M2 count.
+
+## Corpus re-baseline debt
+
+None. Run `20261027-042755` is adopted (PASS 915, 0 regressions); the inventory
+already matched (72 rows).
+
+## Tree note (other writer)
+
+`docs/internals/crystal-corpus-delta.md` is an untracked spec written by another
+session (loop tooling). It is deliberately not committed by the loop; leave it
+alone and do not `git add -A` over it. Our commits stage explicit paths.
+
+## Open questions
+
+- An **unbounded** dynamic index into a known-length constant array
+  (`TABLE[i]` with i out of range) still raises instead of answering nil, since
+  making every such read nilable (`T?`) would break in-range arithmetic. Next
+  experiment: emit `[]?` only where the read is nil-tolerant (`g->nil_ok`,
+  extended to `p`/`puts` arguments), keeping the concrete form elsewhere; a
+  typed `at`-style helper or an explicit nil bit is the value-model question.
+  Iteration 7 deliberately stopped at literal / `&`-bounded indices.
+- A class held in a variable (`k = Dog; k < Cat`) still emits Crystal's native
+  false for unrelated classes. Crystal 1.21 conditions **do** accept `Bool?`
+  (probed), so a `sp_class_cmp(a, b) : Bool?` helper (strict `<`, reverse `<=`,
+  else nil) is viable. Measured caveat: the existing target
+  `test/class_value_ordering.rb` is REFUSED at line 5 (keyword/rest parameters),
+  so it is unreachable until keyword args land; test the helper on a minimal
+  probe first.
+- Does a seedless symbol fold (`arr.inject(:+)`) over a possibly-empty receiver
+  have to answer nil? Ruby does; Crystal's `reduce` raises. Iteration 32
+  measured that `reduce?` fixes the empty answer but the call's `String`
+  parameter rejects `String | Nil` (`CR_POLY_BOXED` is 0). Next experiment:
+  compute the parameter type as the join of call-site argument types and emit
+  `String?` when every use is nil-tolerant; full P22 boundary boxing is the
+  fallback.
+
+- The difference ledger prints `NOTE [diverge struct_member_name_error]: now
+  AGREES with CRuby -- promote to expect_agree?`. The struct unknown-member path
+  (iteration 45) answers NameError in the runtime, so promote that row to
+  `expect_agree` in the next bookkeeping pass and confirm the ledger still passes.
+
+## Next item — frontier status: BLOCKED on the value model
+
+Every remaining cluster in the survey is value-model work, and each attempt has
+a measured reason:
+
+- **Union/poly receivers and element reads** (`a = cond ? [1] : "s"; a.each`,
+  `x = [s, 0][0]; x.values_at(1.5)`, the parked `sub`/`split` cluster): need
+  union dispatch or boxed values; the blanket forms regressed PASSes
+  (iterations 8, 69, 81).
+- **Boxed-hash merge/store widening** (`Hash(…) can't be merged`, `Hash#[]=`
+  stores): needs the first-store ivar wedge / `Hash(SpValue, SpValue)`
+  (BLOCKERS.md).
+- **Nilable parameter/ivar receivers** (`(Block | Nil)#x`): the analyzer
+  reports poly, so the read has no concrete type to assert.
+- **A real Enumerator object** (blockless `map`/`select`/`each_pair`): a runtime
+  class plus replay semantics; the `SpEnum` prototype needed union dispatch to
+  finish (`test_poly_blockless_map_enum`).
+- **`slice` → `[]`**: parked in BLOCKERS.md with the const-array Range-rule
+  unblock.
+- **Struct#values_at / Struct#[] with Float**: blocked on union receivers and
+  poly ivars (iteration 116).
+
+No turn-sized item remains that does not require a representation change. The
+next steps are: (a) a deliberate prototype of union dispatch on a small PASS
+subset with the regression set measured first, or (b) the driver's full corpus
+run to verify and re-baseline 947 / 307 / 6,612 and then a fresh survey.
 
 ## M2 history (closed at iteration 41)
 
@@ -2726,6 +2843,7 @@ program the manifest moves before landing.
 | 113 | 2026-10-27 | iteration 109: Array#values_at coercion | 2 BUILDFAIL→PASS, 0 regressions; gate green | 944* expected | `sp_arr_values_at` with Int/Float/Range index overloads (Float truncation, Range beginless/endless/exclusive/negative, nil padding) and `sp_arr_fill(a, value, start : Range)`. `test_array_values_at_float_index` and `test_array_values_at_open_range` PASS; manifest 11 programs, all re-run (6 PASS, 1 DIFF unchanged). A global rename in the first cut broke four helpers and was reverted before landing. *Expected count, not a re-baseline. |
 | 116 | 2026-10-27 | iteration 112: inject with a run-time operator | 2 BUILDFAIL→PASS, 0 regressions; gate green | 946* expected | `sp_reduce_op` takes the raw operator (Symbol passes, a String maps `+ - * / & \|`, anything else raises Ruby's TypeError with inspect) and Hash overloads fold `h.to_a`; the arm fires for any non-hash receiver. `inject_runtime_operator` and `poly_inject_runtime_operator` PASS; manifest 4 programs, all re-run PASS. *Expected count, not a re-baseline. |
 | 119 | 2026-10-27 | iteration 115: MatchData named groups | 1 REFUSED→PASS, 0 regressions; gate green | 947* expected | `names` → `named_captures.keys` (refusal row removed); `md[:name]`/`md[sym]` → `sp_md_name` (IndexError for an unknown name, nil for a known-unmatched one, assert in a value position), restricted to a statically MatchData receiver (the poly heuristic turned `poly_recv_hash_dup` DIFF→BUILDFAIL). Manifest 19 programs, all re-run. *Expected count, not a re-baseline. |
+| 120 | 2026-10-27 | iteration 116: Struct values_at / Float index | no source change; fast gate green | 947 (expected) | A generated Struct#values_at worked for simple cases but the program's `[s, 0][0]` receiver is `Int64 \| S` (union dispatch, parked) and the change touched every Struct body for no PASS gain; `Struct#[]` with a Float is refused at Struct.new (poly ivars). Both reverted. *No change. |
 | 118 | 2026-10-27 | iteration 114: `slice(regexp)` explored | no source change; fast gate green | 946 (expected) | The narrow `String#slice(regexp[, group])` lowering was implemented and reverted: the program then hit a SYMBOL named-capture read (`c[pattern, :ver]` → `[:ver]?` on MatchData) and needs more shapes. General `slice`→`[]` parked in BLOCKERS.md with three measurements. *No change. |
 | 117 | 2026-10-27 | iteration 113: slice `[]?` provenance | no source change; fast gate green | 946 (expected) | Third `slice`→`[]` attempt with a debug print: `g->nil_ok` is **0** at `a.slice(4..).nil?`, so the nilable rule cannot fire; the plain `a[4..].nil?` `[]?` comes from the CONST-ARRAY out-of-range rule, which has no Range handling. Reverted (it also turned 2 REFUSED into BUILDFAIL). *No change. |
 | 115 | 2026-10-27 | iteration 111: slice nil-tolerance | no source change; fast gate green | 944 (expected) | `a.slice(4..).nil?` emits the raising index form while `a[4..].nil?` gets `[]?`: the nil-tolerant context is keyed on a method-name set that lacks `slice`. Mapping re-applied with `was_slice` + Range nilable, still 2 DIFF; reverted. *No change. |
