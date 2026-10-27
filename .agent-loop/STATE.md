@@ -1,14 +1,14 @@
 # Loop state
 
-Last updated: 2026-10-26 (driver iteration 27 / loop iteration 68)
+Last updated: 2026-10-27 (driver iteration 28 / loop iteration 69)
 Base commit: `66c2a048a` (iteration 46: variadic Struct#dig)
 Current milestone: **M3 — zero BUILDFAIL rows** (355 expected; 357 at the 905 baseline)
 PASS **905** adopted; **907 / DIFF 72 / BUILDFAIL 355** expected after iteration 68; REFUSED 6,603
-Status: **iteration 68 landed, gate green.** A receiver read whose emitted slot
-is nilable but whose analyzer type is concrete asserts `.not_nil!` only in a
-nil-intolerant position (nilable ivars and `match`/`gets` locals), closing two
-BUILDFAILs. A safe-nav regression was caught and fixed in the same iteration.
-M1 at 905/1,000 (907 expected); M2 complete; M3 at 357 → 355 expected.
+Status: **iteration 69 triaged the union `sub`/`split` cluster; gate green, no
+source change.** The runtime dispatch prototype (`sp_str_send2`) never fired: the
+analyzer type is String while the emitted type is a union from a mixed-literal
+index read, so the selection needs an emitted-union fact. Parked in
+`BLOCKERS.md`. M1 at 905/1,000 (907 expected); M2 complete; M3 at 355 expected.
 
 ## Before iteration 1
 
@@ -175,12 +175,13 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-The driver's full run is due after iteration 30. Before then, take the next
-non-poly rung from the survey: `undefined method 'sub' for Int64` /
-`undefined method 'split' for Int64` (union receivers whose *emitted* type is
-`Int64 | String` and whose call names exist only on the String arm) — the same
-union-name split, so probe whether a narrow `sp_send`-style dispatch for these
-two names is cheap before code; otherwise take a singleton.
+Take a fresh look at the survey's singletons that are NOT poly/union-boundary:
+the `e.key`/`gets` families are closed and the mutable-string tracking is parked.
+Next candidate: the Struct dispatch arms (`undefined method 'each' for RowB`,
+`test_implicit_alloc_site_escape_layout` / `..._store_specialization`) with the
+*precise* fix — emit an arm only for methods the class actually emits, rather
+than the measured all-Struct-arms skip — and measure the `struct_*` /
+`implicit_alloc*` subsets. The driver's full run is due after iteration 30.
 
 ## Recent iterations
 
@@ -257,3 +258,4 @@ two names is cheap before code; otherwise take a singleton.
 | 71 | 2026-10-26 | iteration 66 (driver 25): IO gets chomp | 1 BUILDFAIL→PASS, 0 regressions; gate green | 905* expected | `f.gets` → `gets(chomp: false)` (+`.not_nil!` only when nil-intolerant), `readlines` → `each_line(chomp: false).to_a`, `gets` receives the print nil_ok; manifest changed only that program. *Expected count, not a re-baseline. |
 | 72 | 2026-10-26 | iteration 67 (driver 26): twelfth full-corpus re-baseline | adopted run `20261026-225038`; 0 regressions; gate green | **905** | 3 transitions since 902, all BUILDFAIL→PASS (KeyError#key ×2, IO gets); inventory unchanged (72 rows, 0 fixable); M3 at 357. |
 | 73 | 2026-10-26 | iteration 68 (driver 27): nilable receiver asserts | 2 BUILDFAIL→PASS, 0 regressions; gate green | 907* expected | `nilable_ivars`/`nilable_locals` + `cr_emit_recv` `.not_nil!` only when nil-intolerant; safe-nav marks its receiver nil-tolerant (regression caught and fixed); manifest 13 programs. *Expected count, not a re-baseline. |
+| 74 | 2026-10-27 | iteration 69 (driver 28): union sub/split triage | no source change; gate green | 905 (baseline) | `sp_str_send2` prototype never fired (analyzer type String, emitted type a union from a mixed-literal index read); `cmp_two_elem` then crashes in Crystal's time.cr; parked in BLOCKERS.md. |

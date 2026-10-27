@@ -3715,6 +3715,19 @@ Measured: `test_forward_call_param_type_inference` and
 (7 baselined PASSes stay PASS, 4 BUILDFAIL). Expected corpus: PASS 907, DIFF 72,
 BUILDFAIL 355, REFUSED 6,603.
 
+### M3 iteration 69: the union `sub`/`split` cluster triaged (2026-10-27)
+
+A runtime dispatch helper (`sp_str_send2`: String and SpStr arms perform the
+call, anything else raises Ruby's NoMethodError) was prototyped for
+`sub`/`split` on a poly receiver and reverted: the two failing programs
+(`test_boxed_split_regexp_limit`, `test_poly_recv_string_shortcut_beside_class_method`)
+have a String analyzer type while the EMITTED type is a union, because the
+receiver is a mixed-literal index read (`[+"a1b", 1][0]`); keying on the
+analyzer type never selects the helper. `test_cmp_two_elem_reads` (whose
+`e.message.sub` receiver is nilable) became a DIFF only because it then crashes
+inside Crystal's own `time.cr` — unrelated. The cluster needs an emitted-union
+fact; parked in `BLOCKERS.md`. No source change.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
