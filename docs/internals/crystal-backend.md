@@ -4215,6 +4215,19 @@ sign from the runtime's `sp_lgamma_sign`.
 (`test_issue_3116` stays PASS, `test_issue_3016` keeps its BUILDFAIL on a later
 seam). Gate green.
 
+### M3 iteration 99: the lgamma pair's element read is a poly-index seam (2026-10-27)
+
+`test_issue_3016` fails at `r[0].finite?` where `r = Math.lgamma(x)`. The pair is
+emitted as `[Float64, Int32]`, and `r[0]` is a union of the element types, so
+`.finite?` does not compile. Two attempts were measured and reverted: emitting
+the pair as a Tuple (Ruby-shaped under `p`, but `Tuple#[](index : Int)` still
+answers the union) and emitting a literal index for a poly receiver (the
+analyzer types the local as an array, so the arm never fired).
+
+The element read is a poly-dispatch question: Ruby dispatches `.finite?` on
+whatever `r[0]` holds. No source change landed; the tree stayed at the previous
+green commit and the gate is green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
