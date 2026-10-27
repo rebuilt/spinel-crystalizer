@@ -7490,6 +7490,21 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
+  /* A ZERO-argument case-mapping call on a poly/union receiver: the String arm
+     performs the call (Ruby's Symbol arm would need a new Symbol, impossible in
+     Crystal, so a non-String arm raises NoMethodError instead of silently
+     answering a String). */
+  if (recv >= 0 && block < 0 && argc == 0 &&
+      (sp_streq(name, "upcase") || sp_streq(name, "downcase") ||
+       sp_streq(name, "capitalize") || sp_streq(name, "swapcase")) &&
+      (srt == TY_POLY || srt == TY_UNKNOWN || cr_value_emitted_union(g, recv)) &&
+      !cr_user_method_ok(g, name, TY_POLY, 0)) {
+    g->uses_case_op = 1;
+    buf_puts(b, "sp_case_op0(");
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, ", \"%s\")", name);
+    return 1;
+  }
   const char *rconst = (recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode)
                            ? nt_str(g->nt, recv, "name") : NULL;
 
@@ -12628,6 +12643,19 @@ char *codegen_program_crystal(const NodeTable *nt) {
 
   /* A case-mapping call with arguments on a poly/union receiver. Appended only
      when used. */
+  if (g.uses_case_op) buf_puts(&b,
+    "def sp_case_op0(x : String, name : String) : String\n"
+    "  case name\n"
+    "  when \"upcase\" then x.upcase\n"
+    "  when \"downcase\" then x.downcase\n"
+    "  when \"capitalize\" then x.capitalize\n"
+    "  when \"swapcase\" then x.chars.map { |c| c.uppercase? ? c.downcase : c.upcase }.join\n"
+    "  else raise NoMethodError.new(\"undefined method '#{name}' for an instance of String\")\n"
+    "  end\n"
+    "end\n"
+    "def sp_case_op0(x, name : String)\n"
+    "  raise NoMethodError.new(\"undefined method '#{name}' for an instance of #{x.class}\")\n"
+    "end\n");
   if (g.uses_case_op) buf_puts(&b,
     "def sp_case_op(x : String, name : String, *opts)\n"
     "  raise ArgumentError.new(\"invalid option\")\n"

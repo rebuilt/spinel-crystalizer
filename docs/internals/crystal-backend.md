@@ -3872,6 +3872,22 @@ Five transitions since the 910 baseline, all BUILDFAIL→PASS from iterations
 (case-mapping options on a union receiver). No inventory row changed. M1 stands
 at **915 / 1,000** and M3 at **347 BUILDFAIL**.
 
+### M3 iteration 78: zero-argument case mapping on a union receiver (2026-10-28)
+
+`h[:a].split(",", 2).map(&:upcase)` widens the block parameter to a Crystal
+union (the poly hash's String arm splits to String while the module arm returns
+`[n, s]`), and a zero-argument `upcase` on that union did not compile. Such a
+call now goes through `sp_case_op0(x, name)`: the String arm performs
+`upcase`/`downcase`/`capitalize`, and `swapcase` is spelled with a per-char map
+because Crystal's String has none; any other type raises Ruby's NoMethodError
+text. The Symbol arm is deliberately absent — Ruby would return a new Symbol,
+which Crystal cannot create at run time, so it raises instead of silently
+answering a String.
+
+Measured: `test_poly_recv_class_value_split_limit` BUILDFAIL→**PASS**. The
+manifest changed for 16 programs; all re-run, the 9 baselined PASSes among them
+stay PASS. Expected corpus: PASS 916, DIFF 72, BUILDFAIL 346, REFUSED 6,603.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

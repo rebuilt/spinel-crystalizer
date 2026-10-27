@@ -1,13 +1,14 @@
 # Loop state
 
-Last updated: 2026-10-27 (driver iteration 36 / loop iteration 77)
+Last updated: 2026-10-28 (driver iteration 37 / loop iteration 78)
 Base commit: `66c2a048a` (iteration 46: variadic Struct#dig)
-Current milestone: **M3 — zero BUILDFAIL rows** (347 at the adopted 915 baseline)
-PASS **915** adopted; DIFF 72 (0 fixable); BUILDFAIL 347; REFUSED 6,603
-Status: **iteration 77 adopted run `20261027-042755`; gate green, no source
-change.** The baseline moves to PASS 915 / DIFF 72 / BUILDFAIL 347 / REFUSED
-6,603 with 0 regressions; the inventory already matches (72 rows, 0 fixable).
-M1 at 915/1,000; M2 complete; M3 at 347.
+Current milestone: **M3 — zero BUILDFAIL rows** (346 expected; 347 at the 915 baseline)
+PASS **915** adopted; **916 / DIFF 72 / BUILDFAIL 346** expected after iteration 78; REFUSED 6,603
+Status: **iteration 78 landed, gate green.** Zero-argument case mapping on a
+union receiver dispatches through `sp_case_op0` (String arm performs the call,
+other types raise NoMethodError; `swapcase` mapped per char). One BUILDFAIL
+became PASS. M1 at 915/1,000 (916 expected); M2 complete; M3 at 347 → 346
+expected.
 
 ## Before iteration 1
 
@@ -174,11 +175,13 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-Take the next non-poly rung from the survey. The `map(&:upcase)` shape
-(`test_poly_recv_class_value_split_limit`: a symbolic-proc zero-argument
-case-mapping on a poly hash value) is a union-name call with 0 args — the same
-`cr_value_emitted_union` fact can select a `sp_case_op0` helper (String/Symbol
-perform the method, others raise NoMethodError), so probe that next.
+Take the next survey rung. The union-name family is nearly closed; the remaining
+`String#+` remainder (`test_nullable_poly_hash_arg_unbox`) was probed at
+iteration 69 and needs the emitted-union fact on a *method result* rather than a
+mixed literal. Next experiment: extend `cr_value_emitted_union` to a user call
+whose Crystal return is a union (the analyzer's `is_union_param`/return-shape
+helpers may already answer it) and re-probe the `String#+` call site with
+`sp_str_plus`; otherwise take the next singleton from the survey.
 
 ## Recent iterations
 
@@ -264,3 +267,4 @@ perform the method, others raise NoMethodError), so probe that next.
 | 80 | 2026-10-27 | iteration 75 (driver 34): poly to_i | 1 BUILDFAIL→PASS, 0 regressions; gate green | 913* expected | `sp_to_i_base`/`sp_to_i_any` (Ruby-lenient String#to_i, ArgumentError for a base on a non-String); manifest 4 programs (2 PASS stay PASS). *Expected count, not a re-baseline. |
 | 81 | 2026-10-28 | iteration 76 (driver 35): case-op options on unions | 2 BUILDFAIL→PASS, 0 regressions; gate green | 915* expected | `sp_case_op(x, name, *opts)`: String/Symbol arms raise ArgumentError, others NoMethodError, options evaluated in order; manifest changed only the two programs. *Expected count, not a re-baseline. |
 | 82 | 2026-10-27 | iteration 77 (driver 36): fourteenth full-corpus re-baseline | adopted run `20261027-042755`; 0 regressions; gate green | **915** | 5 transitions since 910, all BUILDFAIL→PASS (boxed step ×2, poly to_i, case-op options ×2); inventory unchanged (72 rows, 0 fixable); M3 at 347. |
+| 83 | 2026-10-28 | iteration 78 (driver 37): case-op0 on unions | 1 BUILDFAIL→PASS, 0 regressions; gate green | 916* expected | `sp_case_op0` for zero-arg upcase/downcase/capitalize (swapcase per char); non-String raises NoMethodError; manifest 16 programs, 9 PASS stay PASS. *Expected count, not a re-baseline. |
