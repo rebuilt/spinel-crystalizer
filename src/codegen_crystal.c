@@ -262,6 +262,8 @@ typedef struct {
   int uses_no_method_error; /* a Ruby call that CRuby 4.0 answers with
                            NoMethodError was emitted; the class is appended
                            only then. */
+  int uses_map_bang;    /* map!/collect! on a boxed array was emitted; the
+                           boxing helper is appended only then. */
   int uses_arr_delete;  /* Array#delete with a not-found block was emitted; the
                            helper is appended only then. */
   int uses_range_size;  /* Range#size was emitted; the infinite/endless-end
@@ -6644,6 +6646,19 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
     const char *fl = nt_str(g->nt, recv, "name");
     buf_printf(b, "(%s = %s.flatten)", cr_local(fl), cr_local(fl));
+    return 1;
+  }
+  /* map!/collect! on a pinned Array(SpValue): the block's result must be BOXED
+     before it is stored back into the widened slot. */
+  if (recv >= 0 && block >= 0 && argc == 0 &&
+      (sp_streq(name, "map!") || sp_streq(name, "collect!")) &&
+      cr_recv_pin_kind(g, recv) == 1 &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    g->uses_map_bang = 1;
+    buf_puts(b, "sp_map_bang_boxed(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    cr_emit_block(b, g, block, 0, recv, name);
     return 1;
   }
   /* Ruby's Array#delete(obj) { block } answers the block when obj is not found;
@@ -13492,6 +13507,18 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "      puts e\n"
     "    end\n"
     "  end\n"
+    "end\n\n");
+
+  /* map!/collect! writing back into an Array(SpValue) (see
+     cr_emit_call_special). */
+  if (g.uses_map_bang) buf_puts(&b,
+    "def sp_map_bang_boxed(a : Array(SpValue)) : Array(SpValue)\n"
+    "  i = 0\n"
+    "  while i < a.size\n"
+    "    a[i] = sp_box(yield a[i])\n"
+    "    i += 1\n"
+    "  end\n"
+    "  a\n"
     "end\n\n");
 
   /* Array#delete with a not-found block: Ruby deletes EVERY equal element and

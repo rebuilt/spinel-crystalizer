@@ -4115,6 +4115,19 @@ are PASS. Manifest changed for 3 programs, all re-run; the wider sweep over the
 The blockless-Enumerator arm was prototyped and reverted: it needs
 union-receiver dispatch (`a = cond ? [1] : "s"; a.each`) first.
 
+### M3 iteration 91: map!/collect! writing back into a boxed array (2026-10-27)
+
+An empty literal pins a local to `Array(SpValue)`, and Crystal's `map!` stores
+the block's raw result back through `unsafe_put`, which requires an `SpValue`:
+`a = []; a.map! { 0 }` failed to build because the block tail had nothing to
+widen against. `sp_map_bang_boxed(a : Array(SpValue)) { }` stores
+`sp_box(yield a[i])` in place and answers the array (Ruby's `map!` returns
+self); it is emitted for `map!`/`collect!` with a block when the receiver is a
+pinned boxed array.
+
+`test_map_bang_empty_receiver` is PASS. Manifest changed for exactly that one
+program. Gate green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
