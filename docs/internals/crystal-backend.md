@@ -3922,6 +3922,17 @@ Measured: `test_bundle_misc_c_31` BUILDFAIL→**PASS**. Manifest changed for 7
 programs; the 3 baselined PASSes among them stay PASS and the other 3 stay
 BUILDFAIL. Expected corpus: PASS 918, DIFF 72, BUILDFAIL 344, REFUSED 6,603.
 
+### M3 iteration 81: the union `sub`/`split` cluster retried (2026-10-28)
+
+With `cr_value_emitted_union` in place, the iteration-69 runtime dispatch branch
+for `sub`/`split` on a union receiver now fires (confirmed with a debug dump:
+the receiver is poly and union-emitted). It is still not landable: a
+Regex-separated `split` with a limit does not keep capture groups through
+Crystal's split (`"a1b22c333d".split(/(\d)/, 3)` is `["a", "b", "c", "d"]` in
+Ruby, one field through the helper), and the two other programs then fail on a
+`String#<=` with an Int operand — a comparison-operator rung. The source was
+reverted; the cluster remains parked with those two narrower unblocks.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
