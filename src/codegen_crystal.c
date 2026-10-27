@@ -101,6 +101,13 @@ typedef struct {
                          not boxed (CR_POLY_BOXED is off), so it must not be
                          unboxed as if it were an SpValue. Scope-stacked with
                          `locals`. */
+  NameSet nilable_locals; /* locals whose emitted value may be nil although the
+                         analyzer type is concrete (a `match`/`gets` result):
+                         a receiver read in a nil-intolerant position asserts
+                         `.not_nil!`, which is the failure Ruby gives. */
+  NameSet nilable_ivars; /* "<class index>@<ivar>" keys for ivars whose
+                         DECLARATION is nilable while the analyzer type is
+                         concrete (no initialize assigns them). */
   NameSet spstr_locals;/* locals holding a mutable SpStr: `s = +"a"`, an alias of
                           one, or a block parameter bound to an SpStr element.
                           Mutating methods on such a read bypass the String
@@ -318,10 +325,12 @@ static void nameset_add_copy(NameSet *s, const char *name) {
 }
 /* Save the current depth so a nested scope (method/block) can be popped back.
    Both the declared-local and the boxed-local sets are stacked together. */
-typedef struct { int locals_n, boxed_n, spstr_n, spstr_a_n, spstr_h_n, spstr_m_n; } ScopeMark;
+typedef struct { int locals_n, boxed_n, spstr_n, spstr_a_n, spstr_h_n, spstr_m_n,
+                 nl_n; } ScopeMark;
 static ScopeMark cr_push_scope(CrGen *g) {
   ScopeMark m = { g->locals.n, g->boxed_locals.n, g->spstr_locals.n,
-                  g->spstr_arrays.n, g->spstr_hashes.n, g->spstr_maybe.n };
+                  g->spstr_arrays.n, g->spstr_hashes.n, g->spstr_maybe.n,
+                  g->nilable_locals.n };
   return m;
 }
 static void cr_pop_scope(CrGen *g, ScopeMark m) {
@@ -331,6 +340,7 @@ static void cr_pop_scope(CrGen *g, ScopeMark m) {
   g->spstr_arrays.n = m.spstr_a_n;
   g->spstr_hashes.n = m.spstr_h_n;
   g->spstr_maybe.n = m.spstr_m_n;
+  g->nilable_locals.n = m.nl_n;
 }
 
 /* ---- staged poly-runtime seam ----
@@ -3056,12 +3066,55 @@ static int cr_recv_lazy_window_chain(CrGen *g, int recv, int depth) {
 
 /* Emit a subexpression that sits in receiver or operand position, adding the
    parentheses the operator form needs there. */
+/* The value a call answers may be nil although the analyzer typed the result
+   concrete: Ruby's String#match (no block) and IO/ARGF gets answer nil on a
+   miss/EOF, and Crystal's forms are nilable for the same reason. A local bound
+   from one is registered in nilable_locals so a receiver read can assert. */
+static int cr_value_maybe_nil(CrGen *g, int id) {
+  if (id < 0) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode) return cr_value_maybe_nil(g, nt_ref(g->nt, id, "body"));
+  if (k != NK_CallNode) return 0;
+  if (nt_ref(g->nt, id, "block") >= 0) return 0;   /* the block's value answers */
+  const char *nm = nt_str(g->nt, id, "name");
+  return nm && (sp_streq(nm, "match") || sp_streq(nm, "gets") ||
+                sp_streq(nm, "fetch"));
+}
+
+/* Is this ivar's DECLARATION nilable-typed (the class never assigns it in an
+   initialize, so the emitter writes `T?`)? Keyed by class index so the same
+   name in another class cannot answer. */
+static int cr_recv_nilable_ivar(CrGen *g, int recv) {
+  if (nt_kind(g->nt, recv) != NK_InstanceVariableReadNode) return 0;
+  const char *name = nt_str(g->nt, recv, "name");
+  if (!name) return 0;
+  int cid = g->cur_class;
+  Scope *sc = comp_scope_of(g->c, recv);
+  if (sc && sc->class_id >= 0) cid = sc->class_id;
+  if (cid < 0 || cid >= g->c->nclasses) return 0;
+  char key[176];
+  snprintf(key, sizeof key, "c%d@%s", cid, name);
+  return nameset_has(&g->nilable_ivars, key);
+}
+
 static void cr_emit_recv(CrGen *g, int recv, Buf *b) {
+  /* The receiver position's nil-tolerance: 1 for a nil-safe read (`[]`, `min`,
+     `max`, `gets`, `nil?`/`inspect`/`to_s`), 0 when the call itself would fail
+     on a nil receiver. Captured before cr_emit_expr clears the ambient flag. */
+  int nok = g->nil_ok;
   int paren = cr_needs_parens(g, recv);
   if (paren) buf_puts(b, "(");
   cr_emit_expr(g, recv, b);
   if (paren) buf_puts(b, ")");
   if (cr_recv_lazy_window(g, recv)) buf_puts(b, ".to_a");
+  if (!nok) {
+    int assert_nil = cr_recv_nilable_ivar(g, recv);
+    if (!assert_nil && recv >= 0 && nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
+      const char *rn = nt_str(g->nt, recv, "name");
+      assert_nil = rn && cr_pin_has(g, &g->nilable_locals, recv, rn);
+    }
+    if (assert_nil) buf_puts(b, ".not_nil!");
+  }
 }
 
 /* Does a Ruby format string use a named reference ("%<name>spec" or "%{name}")?
@@ -9703,7 +9756,12 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
          reported `undefined method 'm' for Nil`.) */
       char tmp[48];
       snprintf(tmp, sizeof tmp, "__cr_sn%d", g->tmp_seq++);
+      /* `x&.m` tolerates a nil receiver by definition: the read must not assert
+         its nilable slot. */
+      int savsn = g->nil_ok;
+      g->nil_ok = 1;
       cr_emit_recv(g, recv, b);
+      g->nil_ok = savsn;
       buf_printf(b, ".try { |%s| %s.%s(", tmp, tmp, mname);
       int sav2 = g->nil_ok;
       int savcr = g->ctx.class_render;
@@ -10378,6 +10436,13 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
         if (missing) g->nil_ok = 1;   /* the RHS read is itself a maybe-missing read */
         cr_emit_expr(g, val, b);
         g->nil_ok = savv;
+        if (name && cr_value_maybe_nil(g, val) && !missing) {
+          /* The analyzer typed the result concretely (MatchData, String); the
+             emitted call is nilable, so a receiver read must assert. */
+          TyKind vt = comp_ntype(g->c, val);
+          if (vt != TY_UNKNOWN && vt != TY_POLY && vt != TY_NIL)
+            cr_pin_add_local(g, &g->nilable_locals, id, name);
+        }
         buf_puts(b, "\n");
         return;
       } else {
@@ -11313,6 +11378,11 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
         if (inherited) continue;
         buf_printf(b, "  %s : String | SpStr%s\n", ci->ivars[i], nilable ? "?" : "");
         continue;
+      }
+      if (nilable) {
+        char ik[176];
+        snprintf(ik, sizeof ik, "c%d@%s", (int)(ci - g->c->classes), ci->ivars[i]);
+        nameset_add_copy(&g->nilable_ivars, ik);
       }
       Buf tmp; memset(&tmp, 0, sizeof tmp);
       if (epin == 1 || epin == 2) {

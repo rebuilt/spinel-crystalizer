@@ -3697,6 +3697,24 @@ Ruby's key-not-found message) and `test_io_gets_long_line` (IO#gets keeps its
 terminator; readlines). No inventory row changed. M1 stands at **905 / 1,000**
 and M3 at **357 BUILDFAIL**.
 
+### M3 iteration 68: nilable receiver slots assert where Ruby would fail (2026-10-26)
+
+The analyzer types some reads concretely while the emitted slot is nilable: an
+ivar the class never assigns in an initialize (declared `T?`), and a local bound
+to Crystal's nilable `String#match`/`gets`/`fetch`. In a receiver position that
+would fail on nil in Ruby, `cr_emit_recv` now appends `.not_nil!` — it captures
+the position's `nil_ok` before `cr_emit_expr` clears it, and consults
+`nilable_ivars` (recorded during the class declaration) and `nilable_locals`
+(recorded at the first binding). A nil-tolerant read (`p x`, `x.nil?`, `x&.m`)
+is untouched; the safe-navigation path now marks its receiver nil-tolerant,
+without which `test_safe_nav_typed_receiver` regressed PASS→DIFF (caught by the
+changed subset, fixed in the iteration).
+
+Measured: `test_forward_call_param_type_inference` and
+`test_regexp_match_data` BUILDFAIL→**PASS**. Manifest changed for 13 programs
+(7 baselined PASSes stay PASS, 4 BUILDFAIL). Expected corpus: PASS 907, DIFF 72,
+BUILDFAIL 355, REFUSED 6,603.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

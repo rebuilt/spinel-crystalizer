@@ -1,13 +1,14 @@
 # Loop state
 
-Last updated: 2026-10-26 (driver iteration 26 / loop iteration 67)
+Last updated: 2026-10-26 (driver iteration 27 / loop iteration 68)
 Base commit: `66c2a048a` (iteration 46: variadic Struct#dig)
-Current milestone: **M3 — zero BUILDFAIL rows** (357 at the adopted 905 baseline)
-PASS **905** adopted; DIFF 72 (0 fixable); BUILDFAIL 357; REFUSED 6,603
-Status: **iteration 67 adopted run `20261026-225038`; gate green, no source
-change.** The baseline moves to PASS 905 / DIFF 72 / BUILDFAIL 357 / REFUSED
-6,603 with 0 regressions; the inventory already matches (72 rows, 0 fixable).
-M1 at 905/1,000; M2 complete; M3 at 357.
+Current milestone: **M3 — zero BUILDFAIL rows** (355 expected; 357 at the 905 baseline)
+PASS **905** adopted; **907 / DIFF 72 / BUILDFAIL 355** expected after iteration 68; REFUSED 6,603
+Status: **iteration 68 landed, gate green.** A receiver read whose emitted slot
+is nilable but whose analyzer type is concrete asserts `.not_nil!` only in a
+nil-intolerant position (nilable ivars and `match`/`gets` locals), closing two
+BUILDFAILs. A safe-nav regression was caught and fixed in the same iteration.
+M1 at 905/1,000 (907 expected); M2 complete; M3 at 357 → 355 expected.
 
 ## Before iteration 1
 
@@ -174,14 +175,12 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-Prototype the nilable-receiver fact for the two remaining programs of the
-`gets`/nil cluster: `test_forward_call_param_type_inference` (`@arr.size` where
-the ivar declaration is nilable but the analyzer type is concrete) and
-`test_regexp_match_data` (a `match` result Crystal types `MatchData?`). The
-cheapest experiment: append `.not_nil!` to a receiver read whose emitted slot is
-nilable (ivar declared nilable; a local bound to `match`/`gets` with a concrete
-analyzer kind) only when `!g->nil_ok`; measure the `nil_*`/`regexp_*`/`ivar_*`
-subsets, since a wrongly-added assertion would turn a PASS into a crash.
+The driver's full run is due after iteration 30. Before then, take the next
+non-poly rung from the survey: `undefined method 'sub' for Int64` /
+`undefined method 'split' for Int64` (union receivers whose *emitted* type is
+`Int64 | String` and whose call names exist only on the String arm) — the same
+union-name split, so probe whether a narrow `sp_send`-style dispatch for these
+two names is cheap before code; otherwise take a singleton.
 
 ## Recent iterations
 
@@ -257,3 +256,4 @@ subsets, since a wrongly-added assertion would turn a PASS into a crash.
 | 70 | 2026-10-26 | iteration 65 (driver 24): KeyError#key | 2 BUILDFAIL→PASS, 0 regressions; gate green | 904* expected | one-arg Hash#fetch/ENV.fetch miss → `sp_hash_fetch`/`sp_env_fetch` raising a reopened KeyError with Ruby's "key not found" text and `key`; manifest 6 programs (1 PASS stays PASS, 3 BUILDFAIL). *Expected count, not a re-baseline. |
 | 71 | 2026-10-26 | iteration 66 (driver 25): IO gets chomp | 1 BUILDFAIL→PASS, 0 regressions; gate green | 905* expected | `f.gets` → `gets(chomp: false)` (+`.not_nil!` only when nil-intolerant), `readlines` → `each_line(chomp: false).to_a`, `gets` receives the print nil_ok; manifest changed only that program. *Expected count, not a re-baseline. |
 | 72 | 2026-10-26 | iteration 67 (driver 26): twelfth full-corpus re-baseline | adopted run `20261026-225038`; 0 regressions; gate green | **905** | 3 transitions since 902, all BUILDFAIL→PASS (KeyError#key ×2, IO gets); inventory unchanged (72 rows, 0 fixable); M3 at 357. |
+| 73 | 2026-10-26 | iteration 68 (driver 27): nilable receiver asserts | 2 BUILDFAIL→PASS, 0 regressions; gate green | 907* expected | `nilable_ivars`/`nilable_locals` + `cr_emit_recv` `.not_nil!` only when nil-intolerant; safe-nav marks its receiver nil-tolerant (regression caught and fixed); manifest 13 programs. *Expected count, not a re-baseline. |
