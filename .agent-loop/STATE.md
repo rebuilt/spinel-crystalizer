@@ -1,13 +1,14 @@
 # Loop state
 
-Last updated: 2026-10-27 (driver iteration 34 / loop iteration 75)
+Last updated: 2026-10-28 (driver iteration 35 / loop iteration 76)
 Base commit: `66c2a048a` (iteration 46: variadic Struct#dig)
-Current milestone: **M3 — zero BUILDFAIL rows** (349 expected; 352 at the 910 baseline)
-PASS **910** adopted; **913 / DIFF 72 / BUILDFAIL 349** expected after iteration 75; REFUSED 6,603
-Status: **iteration 75 landed, gate green.** `to_i(base)`/`to_i` on a poly or
-union-emitted receiver dispatch through Ruby-lenient helpers
-(`sp_to_i_base`/`sp_to_i_any`), closing one BUILDFAIL. M1 at 910/1,000 (913
-expected); M2 complete; M3 at 352 → 349 expected.
+Current milestone: **M3 — zero BUILDFAIL rows** (347 expected; 352 at the 910 baseline)
+PASS **910** adopted; **915 / DIFF 72 / BUILDFAIL 347** expected after iteration 76; REFUSED 6,603
+Status: **iteration 76 landed, gate green.** Case-mapping methods with option
+arguments on a union receiver dispatch through `sp_case_op`, whose arms raise
+ArgumentError (String/Symbol) or NoMethodError after the options evaluate in
+order. Two BUILDFAILs became PASS. M1 at 910/1,000 (915 expected); M2 complete;
+M3 at 352 → 347 expected.
 
 ## Before iteration 1
 
@@ -174,12 +175,9 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-The driver's full run is due after iteration 35. Before then, continue reusing
-`cr_value_emitted_union` for the survey's union-receiver singletons:
-`undefined method 'upcase' for Int64` (`test_poly_case_option_evaluation`) is the
-same shape with one argument — probe a `sp_str_send1`-style helper (String arm
-performs `upcase`, a non-String arm raises NoMethodError with Ruby's text) and
-the `upcase`-on-union caller set; measure the `poly_case*`/`upcase*` subsets.
+The driver runs the full corpus at the end of this iteration. **Adopt that run**
+next turn: verify the counts against it (expect PASS 915, DIFF 72, BUILDFAIL 347,
+REFUSED 6,603) and reconcile the inventory in the same commit.
 
 ## Recent iterations
 
@@ -263,3 +261,4 @@ the `upcase`-on-union caller set; measure the `poly_case*`/`upcase*` subsets.
 | 78 | 2026-10-27 | iteration 73 (driver 32): blockless boxed step | 1 BUILDFAIL→PASS, 0 regressions; gate green | 911* expected | `sp_step1`/`sp_step2` per-arm dispatch (Range step vs Integer/Float limit) + `union_locals` (mixed-literal element reads); manifest 2 programs (the other stays BUILDFAIL: block form/`next`). *Expected count, not a re-baseline. |
 | 79 | 2026-10-27 | iteration 74 (driver 33): lazy step | 1 BUILDFAIL→PASS, 0 regressions; gate green | 912* expected | `sp_step1_i`/`sp_step2_i` for the block form / `.next` / endless sources (`endless_sources`); Array helpers stay for finite mixed literals; manifest changed only that program. *Expected count, not a re-baseline. |
 | 80 | 2026-10-27 | iteration 75 (driver 34): poly to_i | 1 BUILDFAIL→PASS, 0 regressions; gate green | 913* expected | `sp_to_i_base`/`sp_to_i_any` (Ruby-lenient String#to_i, ArgumentError for a base on a non-String); manifest 4 programs (2 PASS stay PASS). *Expected count, not a re-baseline. |
+| 81 | 2026-10-28 | iteration 76 (driver 35): case-op options on unions | 2 BUILDFAIL→PASS, 0 regressions; gate green | 915* expected | `sp_case_op(x, name, *opts)`: String/Symbol arms raise ArgumentError, others NoMethodError, options evaluated in order; manifest changed only the two programs. *Expected count, not a re-baseline. |

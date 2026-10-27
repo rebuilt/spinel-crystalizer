@@ -3836,6 +3836,24 @@ Measured: `test_poly_to_i_base` BUILDFAIL→**PASS**. Manifest changed for 4
 programs; both baselined PASSes among them stay PASS. Expected corpus: PASS 913,
 DIFF 72, BUILDFAIL 349, REFUSED 6,603.
 
+### M3 iteration 76: case-mapping options on a union receiver (2026-10-28)
+
+`value.upcase(case_option(...), ...)` on a union receiver (a heterogeneous
+literal's element) rejected the union at compile time, but Ruby first evaluates
+the option arguments (observable) and then raises: **ArgumentError** for a String
+or Symbol receiver (invalid/too many options) and **NoMethodError** for any other
+arm. A case-mapping call with 1–8 arguments on a poly/union receiver now goes
+through `sp_case_op(x, name, *opts)`, whose String and Symbol arms raise
+`ArgumentError("invalid option")` and whose fallback raises `NoMethodError` with
+Ruby's "for an instance of X" text; the options are helper arguments, so they
+evaluate in order before the raise.
+
+Measured: `test_poly_case_option_evaluation` and
+`test_poly_case_surplus_options` BUILDFAIL→**PASS**; the manifest changed for
+exactly those two. `test_poly_recv_class_value_split_limit` stays BUILDFAIL (a
+`map(&:upcase)` shape). Expected corpus: PASS 915, DIFF 72, BUILDFAIL 347,
+REFUSED 6,603.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

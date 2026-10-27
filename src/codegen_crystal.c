@@ -214,6 +214,9 @@ typedef struct {
                            only then. */
   int uses_to_i_any;    /* no-argument to_i on a poly/union receiver went
                            through sp_to_i_any (Ruby's lenient parse). */
+  int uses_case_op;     /* upcase/downcase/capitalize/swapcase WITH arguments on a
+                           poly/union receiver: Ruby evaluates the options, then
+                           raises ArgumentError or NoMethodError per arm. */
   int uses_to_i_base;   /* to_i(base) on a poly/union receiver went through
                            sp_to_i_base. */
   int uses_step;        /* a blockless step on a poly/union receiver went
@@ -7465,6 +7468,28 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       return 1;
     }
   }
+  /* A case-mapping method WITH arguments on a poly/union receiver: Ruby
+     evaluates the option arguments in order, then raises ArgumentError for a
+     String receiver (too many/invalid options) or NoMethodError for any other
+     arm; Crystal would reject the union at compile time without running the
+     arguments at all. Dispatch in a helper that takes (and thereby evaluates)
+     the arguments and raises the arm's class. */
+  if (recv >= 0 && block < 0 && argc >= 1 && argc <= 8 &&
+      (sp_streq(name, "upcase") || sp_streq(name, "downcase") ||
+       sp_streq(name, "capitalize") || sp_streq(name, "swapcase")) &&
+      (srt == TY_POLY || srt == TY_UNKNOWN || cr_value_emitted_union(g, recv)) &&
+      !cr_user_method_ok(g, name, TY_POLY, 0)) {
+    g->uses_case_op = 1;
+    buf_puts(b, "sp_case_op(");
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, ", \"%s\"", name);
+    for (int i = 0; i < argc; i++) {
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[i], b);
+    }
+    buf_puts(b, ")");
+    return 1;
+  }
   const char *rconst = (recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode)
                            ? nt_str(g->nt, recv, "name") : NULL;
 
@@ -12601,6 +12626,19 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  raise NoMethodError.new(\"undefined method 'step' for an instance of #{x.class}\")\n"
     "end\n\n");
 
+  /* A case-mapping call with arguments on a poly/union receiver. Appended only
+     when used. */
+  if (g.uses_case_op) buf_puts(&b,
+    "def sp_case_op(x : String, name : String, *opts)\n"
+    "  raise ArgumentError.new(\"invalid option\")\n"
+    "end\n"
+    "def sp_case_op(x : Symbol, name : String, *opts)\n"
+    "  raise ArgumentError.new(\"invalid option\")\n"
+    "end\n"
+    "def sp_case_op(x, name : String, *opts)\n"
+    "  raise NoMethodError.new(\"undefined method '#{name}' for an instance of #{x.class}\")\n"
+    "end\n\n");
+
   /* to_i(base) on a poly/union receiver. Appended only when used. */
   if (g.uses_to_i_base) buf_puts(&b,
     "def sp_to_i_base(x : String, base)\n"
@@ -12630,7 +12668,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n\n");
 
   /* step on a poly/union receiver. Appended only when used. */
-  if (g.uses_step || g.uses_step_iter || g.uses_to_i_any) buf_puts(&b,
+  if (g.uses_step || g.uses_step_iter || g.uses_to_i_any || g.uses_case_op) buf_puts(&b,
     "class NoMethodError < Exception\n"
     "end\n");
   if (g.uses_step) buf_puts(&b,
