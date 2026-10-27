@@ -1,13 +1,23 @@
 # Loop state
 
-Last updated: 2026-10-28 (driver iteration 1 / loop iteration 82)
-Base commit: `66c2a048a` (iteration 46: variadic Struct#dig)
-Current milestone: **M3 — zero BUILDFAIL rows** (344 at the adopted 918 baseline)
+Last updated: 2026-10-27 (recovery after driver exit 5)
+Base commit: `849b9c3ba` (iteration 82: adopt the fifteenth full run, 918 PASS)
+Current milestone: **M3 — zero BUILDFAIL rows** (344 at the 918 baseline)
 PASS **918** adopted; DIFF 72 (0 fixable); BUILDFAIL 344; REFUSED 6,603
-Status: **iteration 82 adopted run `20261027-072819`; gate green, no source
-change.** The baseline moves to PASS 918 / DIFF 72 / BUILDFAIL 344 / REFUSED
-6,603 with 0 regressions; the inventory already matches (72 rows, 0 fixable).
-M1 at 918/1,000; M2 complete; M3 at 344.
+Status: **recovered; 918 baseline is green again.** The driver ran four turns:
+iteration 1 adopted the 918 run; iterations 2–4 all ended with
+`Provider blocked the response` from `deepseek-v4.1-flash`, so
+`LOOP_FAIL_LIMIT=3` stopped the driver (exit 5). Iteration 2 left an
+uncommitted pinned-hash yield change that was net **−1 PASS** (one BUILDFAIL
+fixed, two PASSes regressed to DIFF); it has been reverted and preserved as
+`experiments/2026-10-27-poly-hash-values.{md,patch}`. The five changed
+programs now match the baseline with no transitions.
+
+**Next item:** either re-attempt the one-class `values` binding with the
+narrower rule in that note (hash rows only when the hash's value type is a
+concrete class), or take the next M3 BUILDFAIL cluster. The provider block is
+recorded in `BLOCKERS.md`; if it recurs, retry once, then switch
+`LOOP_MODEL` (e.g. `opencode-go/kimi-k3.1-pro#high`).
 
 ## Before iteration 1
 
