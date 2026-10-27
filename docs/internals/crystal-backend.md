@@ -4306,6 +4306,18 @@ receiver still renames to `each`.
 `test_boxed_struct_names` are BUILDFAIL → REFUSED. Manifest moves 3 programs;
 no PASS regression. Gate green.
 
+### M3 iteration 108: Regexp.union refused by name (2026-10-27)
+
+Ruby's `Regexp.union("a.", /b1/)` answers `/a\.|(?-mix:b1)/` — a Regexp argument
+is wrapped in a `(?-mix:)` group — while Crystal's `Regex.union` renders
+`/a\.|b1/`, and there is no `Regexp` class object at all. The class table
+already carried a `Regexp` row, but the "a user class shadows the stdlib name"
+check suppressed it when the program reopens `class Regexp`, so the call was
+emitted raw. `cr_missing_method` names it before that check.
+
+`test_regexp_union_interpolated_beside_class_value` is BUILDFAIL → REFUSED.
+Manifest moves exactly that one program. Gate green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

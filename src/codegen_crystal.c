@@ -3965,6 +3965,16 @@ static const char *cr_missing_method(CrGen *g, int id, int recv, const char *nam
      covers a union receiver that the container-family checks below cannot name. */
   if (sp_streq(name, "slice"))
     return "Crystal has no slice; index with [] or a range instead";
+  /* Regexp.union builds a Ruby-flavoured source: a Regexp argument is wrapped
+     as `(?-mix:...)`, which Crystal's Regex.union does not do, so the rendered
+     pattern differs. The class table's Regexp row cannot fire when the program
+     reopens `class Regexp` (the user-class shadow check), so it is named here. */
+  if (sp_streq(name, "union") && recv >= 0 &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      sp_streq(nt_str(g->nt, recv, "name"), "Regexp"))
+    return "Regexp.union builds a Ruby-flavoured source ((?-mix: groups); "
+           "Crystal's Regex.union renders differently, and there is no Regexp "
+           "class object)";
   /* Crystal's Symbols are compile-time only. A literal String can be spelled as
      a Symbol (`:"foo"`), but a run-time String cannot be interned at all, so
      `to_sym`/`intern` on anything but a Symbol receiver is refused by name

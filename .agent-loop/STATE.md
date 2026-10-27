@@ -1,10 +1,10 @@
 # Loop state
 
-Last updated: 2026-10-27 (iteration 107: each_pair union refusal)
-Base commit: `cc9497d4c` (iteration 106: each_pair alias)
-Current milestone: **M3 — zero BUILDFAIL rows** (312 expected at 942 PASS)
-PASS **918** adopted (942 expected); DIFF 72 (0 fixable); BUILDFAIL 344 (312
-expected); REFUSED 6,603 (6,612 expected)
+Last updated: 2026-10-27 (iteration 108: Regexp.union refusal)
+Base commit: `03eda495f` (iteration 107: each_pair union refusal)
+Current milestone: **M3 — zero BUILDFAIL rows** (311 expected at 942 PASS)
+PASS **918** adopted (942 expected); DIFF 72 (0 fixable); BUILDFAIL 344 (311
+expected); REFUSED 6,603 (6,613 expected)
 Status: **green; sixteen BUILDFAIL→PASS rungs since the 918 baseline, plus
 five named refusals at iterations 94–95, a
 `take`-on-enumerator fix at 96 Math argument coercion at 97 and the
@@ -12,8 +12,8 @@ five named refusals at iterations 94–95, a
 attempts at the lgamma element read, which is a poly-dispatch seam, Time constructor
 validation at 100 its argument coercion at 102 and
 non-Time comparison at 103 and the `Time.parse`
-refusal at 105 and the `each_pair` alias at 106 and its union
-refusal at 107.** Iterations
+refusal at 105 and the `each_pair` alias at 106 its union
+refusal at 107 and the `Regexp.union` refusal at 108.** Iterations
 83–91: one-class hash value unbox, the File class surface, `Hash#sum`, the sum
 block fold (+3), name spellings (+2), Range#take/size (plus a DIFF→PASS),
 one-sided Range queries, boxed symbol folds / `Array#delete` blocks /
@@ -120,6 +120,108 @@ moves a family, not a single test:
     `test_sum_non_numeric_raises`, `test_empty_array_const`).
     `test_boxed_float_array_empty_sum` stays BUILDFAIL: a union receiver needs
     the emitted-union dispatch rung.
+
+## M2 history (closed at iteration 41)
+
+**Iteration 1 result: the 13 `core-semantics` rows do NOT share causes.** Each
+was emitted/built/diffed against CRuby (`.agent-loop/experiments/2026-10-24-core-semantics-clustering.md`)
+and each has its own seam. **Iterations 1–7** closed `test_inject_symbol_op`
+(block-argument operator fold), `test_integer_times_as_expr` (value-position
+`times`), `test_class_ordering_unrelated_nil` (constant-folded three-valued
+class ordering), `test_zip_block_unrelated_method` (zip block nil padding and
+pair Array), `test_zip_range_stops_at_receiver` + `test_zip_range_word_ends`
+(lazy infinite bounds + stdlib `zip?`), and `test_masgn_const_array_unless_index`
+(out-of-range constant-array reads). **Iteration 9** closed
+`test_hash_all_pattern` (Hash quantifier pair semantics); **iteration 10** closed
+`test_string_clamp_ranges` (clamp bounds) and reclassified
+`test_string_multiply_overflow` environmental (oracle drift); **iteration 12**
+closed `test_array_mul_negative_raises` (literal negative count); **iteration
+13** closed `test_array_negative_index_too_small` (store-index message);
+**iteration 14** closed `test_str_clamp_range_var` (clamp exclusive-range
+message); **iteration 15** closed `test_string_range_step_block` (non-positive
+step); **iteration 17** closed `test_string_upto_and_range` (upto value +
+numeric digit ranges); **iteration 18** closed `test_string_to_i_signed_minimum`
+(to_i width); **iteration 19** reclassified
+`test_string_inspect_nonprint_unicode` structural (Unicode category table);
+**iteration 20** closed `test_format_interp_binary` (`format("%p", x)`);
+**iteration 22** closed `test_float_step_to_a` (below-start step); **iteration
+23** closed `test_file_reopen_closed` (reopen IOError); **iteration 24**
+reclassified `test_int_elem_operand_order` structural (nil-extension); **iteration
+25** reclassified `test_exception_backtrace_empty` environmental (oracle frames);
+**iteration 27** closed `test_inspect` (puts flattening) and, as a bonus,
+`test_puts_nested_inspect_container`; **iteration 28** closed
+`test_matchdata_index_bounds` (negative group-only indexing); **iteration 29**
+closed `test_issue_2926` (poly round); **iteration 30** closed
+`test_issue_3067` (Float bsearch over IEEE bits); **iteration 32** reclassified
+`test_inject_symbol_root` structural (nil-boundary); **iteration 33**
+reclassified `test_format_binary` structural (formatter port); **iteration 34**
+reclassified `test_loop_bounded_index_read` structural (nil-extension); **iteration
+35** closed `test_builtins_integer_digits_reopen` (Integer→Int reopen);
+**iteration 37** closed `test_at_exit_returns_proc` (Proc identity); **iteration
+38** closed `test_send_setter_returns_method_value` (assignment-setter value);
+**iteration 39** started M3 (scalar-RHS masgn: 2 BUILDFAIL→PASS); **iteration 40**
+refused Symbol ranges / Symbol#succ by name (2 BUILDFAIL→REFUSED); **iteration
+42** added the validating `sp_to_h` (+5 PASS). Iterations 6, 11, 16, 21, 31, 36
+and 41 were full re-baselines; iteration 8 reclassified
+`test_poly_recv_hash_dup` as structural (poly boundary boxing, measured
+regressions — see `BLOCKERS.md`). **Iteration 41** adopted run
+`20261025-222042` (**879 PASS**) and removed the last two inventory rows; M2 is
+closed. Experiment notes for each iteration are in `.agent-loop/experiments/`.
+
+A row that is genuinely structural was reclassified only with a written reason
+in `BLOCKERS.md`, and then left the M2 count.
+
+## Corpus re-baseline debt
+
+None. Run `20261027-042755` is adopted (PASS 915, 0 regressions); the inventory
+already matched (72 rows).
+
+## Tree note (other writer)
+
+`docs/internals/crystal-corpus-delta.md` is an untracked spec written by another
+session (loop tooling). It is deliberately not committed by the loop; leave it
+alone and do not `git add -A` over it. Our commits stage explicit paths.
+
+## Open questions
+
+- An **unbounded** dynamic index into a known-length constant array
+  (`TABLE[i]` with i out of range) still raises instead of answering nil, since
+  making every such read nilable (`T?`) would break in-range arithmetic. Next
+  experiment: emit `[]?` only where the read is nil-tolerant (`g->nil_ok`,
+  extended to `p`/`puts` arguments), keeping the concrete form elsewhere; a
+  typed `at`-style helper or an explicit nil bit is the value-model question.
+  Iteration 7 deliberately stopped at literal / `&`-bounded indices.
+- A class held in a variable (`k = Dog; k < Cat`) still emits Crystal's native
+  false for unrelated classes. Crystal 1.21 conditions **do** accept `Bool?`
+  (probed), so a `sp_class_cmp(a, b) : Bool?` helper (strict `<`, reverse `<=`,
+  else nil) is viable. Measured caveat: the existing target
+  `test/class_value_ordering.rb` is REFUSED at line 5 (keyword/rest parameters),
+  so it is unreachable until keyword args land; test the helper on a minimal
+  probe first.
+- Does a seedless symbol fold (`arr.inject(:+)`) over a possibly-empty receiver
+  have to answer nil? Ruby does; Crystal's `reduce` raises. Iteration 32
+  measured that `reduce?` fixes the empty answer but the call's `String`
+  parameter rejects `String | Nil` (`CR_POLY_BOXED` is 0). Next experiment:
+  compute the parameter type as the join of call-site argument types and emit
+  `String?` when every use is nil-tolerant; full P22 boundary boxing is the
+  fallback.
+
+- The difference ledger prints `NOTE [diverge struct_member_name_error]: now
+  AGREES with CRuby -- promote to expect_agree?`. The struct unknown-member path
+  (iteration 45) answers NameError in the runtime, so promote that row to
+  `expect_agree` in the next bookkeeping pass and confirm the ledger still passes.
+
+## Next item
+
+The naming/refusal seams around the stdlib class table are settled. What is
+left is dominated by representation work (poly element reads, boxed-hash
+merge/store, nilable hash/array ivars, a real Enumerator object); each needs a
+measured prototype before it can land, and the last three attempts at them
+(`poly_recv_hash_dup`, the union `sub`/`split`, the blockless enumerator)
+regressed PASSes and were reverted. Prefer, in order: (a) a program whose only
+missing piece is a helper with exact Ruby semantics, (b) a named refusal for a
+construct Crystal cannot express. The driver's full corpus run is the point to
+verify and re-baseline 942 / 311 / 6,613.
 
 ## M2 history (closed at iteration 41)
 
@@ -1923,5 +2025,6 @@ program the manifest moves before landing.
 | 108 | 2026-10-27 | iteration 103: Time vs non-Time comparison | 1 BUILDFAIL→PASS, 0 regressions; gate green | 942* expected | A TY_TIME receiver compared with a statically non-Time, non-poly operand answers Ruby (`false`/`nil`/ArgumentError) through `sp_time_eq_other`/`sp_time_cmp_nil`/`sp_time_cmp_fail`; unknown operands stay on the existing refusal (`test_time_cmp_nilable_operand` measured: catching them turned REFUSED into BUILDFAIL). Manifest changed for exactly 1 program. *Expected count, not a re-baseline. |
 | 109 | 2026-10-27 | iteration 105: Time.parse refusal | 1 BUILDFAIL→REFUSED, 0 regressions; gate green | 942* expected | `Time.parse(str)` refused: Ruby's Date._parse reads free-form dates, Crystal needs a format, and the corpus oracle is live CRuby (an ISO-only reader measured as a wrong-answer DIFF). Manifest moves exactly that program. *Expected count, not a re-baseline. |
 | 111 | 2026-10-27 | iteration 107: each_pair union refusal | 3 BUILDFAIL→REFUSED, 0 regressions; gate green | 942* expected | `each_pair` on a receiver whose class is unknown and whose program defines that name is refused (the Hash arm spells `each`), mirroring the `include?` policy. `hash_enum_boxed_cmethod_namesake`, `poly_enumerator_iterate` and `boxed_struct_names` REFUSED; manifest 3 programs. *Expected count, not a re-baseline. |
+| 112 | 2026-10-27 | iteration 108: Regexp.union refusal | 1 BUILDFAIL→REFUSED, 0 regressions; gate green | 942* expected | `Regexp.union` is refused before the stdlib class table (a reopened `class Regexp` suppresses that row): Ruby wraps Regexp arguments in `(?-mix:)`, Crystal's Regex.union does not, and there is no Regexp class object. Manifest 1 program. *Expected count, not a re-baseline. |
 | 110 | 2026-10-27 | iteration 106: Hash#each_pair → each | no PASS change, 0 regressions; gate green | 942 (expected) | `cr_translate_name` renames `each_pair` for a Hash/pinned-hash receiver (exact alias). Manifest 1 program (`test_poly_enumerator_iterate` stays BUILDFAIL on a later seam); `test_hash_enum_boxed_cmethod_namesake` is unaffected because the blockless path emits the raw name. *No count change. |
 | 105 | 2026-10-27 | iteration 99: lgamma element read triage | no source change; gate green | 938 (expected) | `r[0].finite?` on a `[Float64, Int32]` pair is a poly element read. Tuple form and literal-index-for-poly both measured and reverted; needs element types through the local or `sp_send` dispatch (parked). *No change, no re-baseline. |
