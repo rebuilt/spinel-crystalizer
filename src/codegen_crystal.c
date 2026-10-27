@@ -264,6 +264,8 @@ typedef struct {
                            only then. */
   int uses_range_minmax; /* Range#min(n)/max(n) was emitted; the helper is
                            appended only then. */
+  int uses_time_ctor;   /* Time.utc/local/new with numeric fields was emitted;
+                           the range-checking constructor helper is appended. */
   int uses_math_f;      /* a Math.<fn> call with a non-numeric argument was
                            emitted; the Float coercion helper is appended. */
   int uses_arr_fill;    /* Array#fill with a non-Int start (or a boxed value)
@@ -8628,6 +8630,23 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
+  /* Ruby's Time.utc / Time.local / Time.new validate their fields: an
+     out-of-range month/day/hour/minute/second raises ArgumentError, while a
+     valid but impossible day (Feb 30) normalizes and a 60th second rolls into
+     the next minute. Crystal's Time.utc silently normalizes every field. */
+  if (recv >= 0 && block < 0 && argc >= 3 && argc <= 6 &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      sp_streq(nt_str(g->nt, recv, "name"), "Time") &&
+      (sp_streq(name, "utc") || sp_streq(name, "local") || sp_streq(name, "new"))) {
+    g->uses_time_ctor = 1;
+    buf_printf(b, "sp_time_%s(", sp_streq(name, "utc") ? "utc" : "local");
+    for (int i = 0; i < argc; i++) {
+      if (i) buf_puts(b, ", ");
+      cr_emit_expr(g, argv[i], b);
+    }
+    buf_puts(b, ")");
+    return 1;
+  }
   /* Ruby's Math.lgamma answers [log|Gamma(x)|, sign]; Crystal's answers the log
      alone. The sign helper is always emitted, so pair them, evaluating the
      argument once. */
@@ -13674,6 +13693,24 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    i += 1\n"
     "  end\n"
     "  out\n"
+    "end\n\n");
+
+  /* Time.utc/local/new field validation (see cr_emit_call_special). */
+  if (g.uses_time_ctor) buf_puts(&b,
+    "def sp_time_fields(m : Int, d : Int, h : Int, mi : Int, s : Int) : Nil\n"
+    "  raise ArgumentError.new(\"mon out of range\") unless 1 <= m <= 12\n"
+    "  raise ArgumentError.new(\"mday out of range\") unless 1 <= d <= 31\n"
+    "  raise ArgumentError.new(\"hour out of range\") unless 0 <= h <= 23\n"
+    "  raise ArgumentError.new(\"min out of range\") unless 0 <= mi <= 59\n"
+    "  raise ArgumentError.new(\"sec out of range\") unless 0 <= s <= 60\n"
+    "end\n"
+    "def sp_time_utc(y, m, d, h = 0, mi = 0, s = 0) : Time\n"
+    "  sp_time_fields(m, d, h, mi, s)\n"
+    "  Time.utc(y.to_i32, m.to_i32, 1) + ((d - 1) * 86400 + h * 3600 + mi * 60 + s).seconds\n"
+    "end\n"
+    "def sp_time_local(y, m, d, h = 0, mi = 0, s = 0) : Time\n"
+    "  sp_time_fields(m, d, h, mi, s)\n"
+    "  Time.local(y.to_i32, m.to_i32, 1) + ((d - 1) * 86400 + h * 3600 + mi * 60 + s).seconds\n"
     "end\n\n");
 
   /* Math.<fn> argument coercion (see cr_emit_call_special). */

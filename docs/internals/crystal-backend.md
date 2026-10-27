@@ -4228,6 +4228,19 @@ The element read is a poly-dispatch question: Ruby dispatches `.finite?` on
 whatever `r[0]` holds. No source change landed; the tree stayed at the previous
 green commit and the gate is green.
 
+### M3 iteration 100: Time.utc/local/new field validation (2026-10-27)
+
+Ruby validates a Time constructor's fields — an out-of-range month, day, hour,
+minute or second raises ArgumentError — while a valid day-of-month that does not
+exist in that month (Feb 30) normalizes and a 60th second rolls into the next
+minute. Crystal's `Time.utc` normalizes every field silently and `Time.new`
+takes a Timespec. `sp_time_utc`/`sp_time_local` range-check the fields and then
+anchor at the 1st of the month and shift by `(d-1)*86400 + h*3600 + mi*60 + s`
+seconds; `Time.new` with numeric fields uses the local zone.
+
+`test_issue_3099` is PASS. Manifest changed for 4 programs, the other three
+keeping their status. Gate green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
