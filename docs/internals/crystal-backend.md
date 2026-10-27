@@ -4373,6 +4373,19 @@ non-literal-Symbol operator.
 (the second also covers `{a: 1}.inject(:+)` → `[:a, 1]`). Manifest 4 programs,
 all re-run PASS. Gate green.
 
+### M3 iteration 113: the `[]?` provenance for Range indices (2026-10-27)
+
+A third `slice` → `[]` attempt (forcing the nilable decision with `was_slice`,
+plus a debug print) showed the real mechanism: inside `p a.slice(4..).nil?`,
+`g->nil_ok` is 0 at the call, so the nilable rule cannot fire. The `[]?` form
+the plain `a[4..].nil?` gets comes from the CONSTANT-ARRAY out-of-range rule,
+which emits `]?` for a statically-out-of-range index regardless of context —
+and that rule has no Range handling, so `4..` is never seen as out of range.
+
+The mapping was reverted a third time (it also turned two REFUSED programs into
+BUILDFAIL). The next attempt extends the constant-array out-of-range rule to a
+Range index whose start is at or past the length. No source change.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
