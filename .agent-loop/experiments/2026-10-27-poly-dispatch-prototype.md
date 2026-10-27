@@ -65,3 +65,25 @@ then refuses `test_string_returned_arg_stored_unaffected`, which PASSES.
 So the rung is one mutable-string fix away; it cannot land while the DIFF is
 un-inventoriable (the inventory validates against the adopted baseline) and a
 blanket `<<` refusal costs a PASS. Reverted; tree clean.
+
+## Third measurement (iteration 135): the fix works but needs a runtime edit
+
+`strbuf_object_return_boxed` boxes a PLAIN String; a String is a `Raw` member, so
+the value never reaches an `SpBox(String)` arm — it lands in
+`sp_scalar_send`, whose `case` has no `<<`. Measured fix (works, the program then
+PASSes): an `when "<<"` arm in `sp_scalar_send` answering
+`sp_box(v + sp_unbox_s(args[0]))` for a String raw and Ruby's ArgumentError
+otherwise.
+
+But `sp_scalar_send` is part of the UNCONDITIONAL runtime, so this one-line fix
+changes the emitted hash of **all 1,351 emitted programs** (the manifest diff
+becomes the whole corpus). Validating it therefore needs the driver's full
+corpus run — out of scope for a turn ("do not run the full corpus"). An
+emitter-side alternative (track the value as SpStr) is the parked mutable-string
+rung.
+
+So the dispatch rung is blocked either way:
+- without the runtime fix: one REFUSED→DIFF (un-inventoriable until a full run);
+- with it: a runtime edit whose validation is a full corpus run.
+
+Reverted; tree clean; fast gate green; counts unchanged (966 / 313 / 6,588).
