@@ -4333,6 +4333,18 @@ all unchanged. (The first cut's global `out`→`acc` rename broke four unrelated
 helpers; it was reverted and re-applied with bounded anchors before landing.)
 Gate green.
 
+### M3 iteration 110: Array/String#slice triaged (2026-10-27)
+
+Ruby's `Array#slice`/`String#slice` are exactly `[]` for one index or a
+start+length, so the `slice` refusal was narrowed to Hash receivers and the
+index arm normalised `slice` to `[]`. Measured over the 22 currently refused
+programs: 1 PASS, 2 DIFF, 17 still refused for another construct. The two DIFFs
+are the out-of-range nil answers (`a.slice(4..).nil?`, `a.slice(start, len)`
+with `start` outside `[-len, len]`): the emitted form answered something other
+than nil. A named REFUSED must not become a wrong-answer DIFF, so the change was
+reverted; the fix belongs in the index arm's nilable decision for a `slice`
+call. No source change this iteration.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
