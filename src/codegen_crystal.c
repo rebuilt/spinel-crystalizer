@@ -4075,6 +4075,7 @@ static const char *cr_missing_method(CrGen *g, int id, int recv, const char *nam
     { TY_REGEX, "eql?",    "Crystal compares Regex with ==" },
     { TY_REGEX, "names",   "Crystal exposes named captures lazily, not as a name list" },
     { TY_REGEX, "freeze",  "Crystal has no freeze" },
+    { TY_IO,     "winsize", "Crystal exposes the terminal size only through io/console's ioctl; there is no IO#winsize" },
     { TY_STRING, "[]=",    "Crystal's String is immutable and has no []=; a Ruby index-assign needs a mutable buffer" },
     { TY_STRING, "sum",    "Crystal's String has no sum (Ruby's byte checksum)" },
     { TY_FLOAT,  "succ",   "Crystal's Float has no succ" },
@@ -8608,6 +8609,17 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ")");
+    return 1;
+  }
+  /* Ruby's IO#read(length, outbuf) / IO#pread(length, offset, outbuf) write
+     into a caller-supplied String; with Ruby 4.0's frozen literals that raises
+     FrozenError, a class Crystal has no counterpart for. Refuse by name. */
+  if (recv >= 0 && block < 0 && comp_ntype(g->c, recv) == TY_IO &&
+      (sp_streq(name, "read") || sp_streq(name, "pread")) && argc >= 2) {
+    cr_mark_unsupported(g, id,
+      "IO#read/#pread into a caller's outbuf (Ruby raises FrozenError for a "
+      "frozen buffer, which Crystal has no exception for)");
+    buf_puts(b, "nil");
     return 1;
   }
   /* Ruby's Array#fill(value, start[, length]) coerces its START: nil means 0, a

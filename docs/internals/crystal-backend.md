@@ -4168,6 +4168,18 @@ safe-navigation and poly-receiver call sites are exactly the ones that needed it
 BUILDFAIL → REFUSED. The manifest moves 2 programs from emitted to refused; no
 PASS regression. Gate green.
 
+### M3 iteration 95: two IO constructs refused by name (2026-10-27)
+
+`IO#read(length, outbuf)` / `IO#pread(length, offset, outbuf)` write into a
+caller-supplied String; Ruby 4.0's frozen literals make that raise
+`FrozenError`, a class Crystal has no counterpart for, and Crystal's IO has only
+`read(slice)`. Both are refused by name now. `IO#winsize` (io/console's ioctl)
+is likewise refused.
+
+`test_issue_3335_frozen_io_outbuf`, `test_issue_3131` and
+`test_require_io_console_winsize` are BUILDFAIL → REFUSED. Manifest moves 3
+programs from emitted to refused; no PASS regression. Gate green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
