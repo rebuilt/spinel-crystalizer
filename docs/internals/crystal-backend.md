@@ -4128,6 +4128,21 @@ pinned boxed array.
 `test_map_bang_empty_receiver` is PASS. Manifest changed for exactly that one
 program. Gate green.
 
+### M3 iteration 92: Array#fill with Ruby's start coercion (2026-10-27)
+
+Crystal's `Array#fill` takes Ints only and needs an `SpValue` for a pinned
+`Array(SpValue)`, so every Ruby fill arm with a dynamic start failed to build.
+`sp_arr_fill(a, value[, start[, len]])` implements Ruby's coercion: a `nil`
+start is 0, a negative start counts from the end, a `nil` length fills to the
+end, a Range start WITH a length raises TypeError ("no implicit conversion of
+Range into Integer"), and any other non-Int start raises with its Ruby class
+name; the value is boxed for an `Array(SpValue)` receiver. It is emitted when
+the receiver is pinned boxed or the start/length is Nil/String/Range/poly; the
+plain `fill(9, 1)` forms keep Crystal's native call.
+
+`test_array_fill_boxed_offsets` and `test_array_fill_range_arity` are PASS.
+Manifest changed for 5 programs, all re-run (3 BUILDFAIL unchanged). Gate green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

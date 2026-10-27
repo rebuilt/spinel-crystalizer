@@ -262,6 +262,8 @@ typedef struct {
   int uses_no_method_error; /* a Ruby call that CRuby 4.0 answers with
                            NoMethodError was emitted; the class is appended
                            only then. */
+  int uses_arr_fill;    /* Array#fill with a non-Int start (or a boxed value)
+                           was emitted; the helper is appended only then. */
   int uses_map_bang;    /* map!/collect! on a boxed array was emitted; the
                            boxing helper is appended only then. */
   int uses_arr_delete;  /* Array#delete with a not-found block was emitted; the
@@ -8578,6 +8580,36 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's Array#fill(value, start[, length]) coerces its START: nil means 0, a
+     String raises TypeError, and a Range with a length raises too. Crystal's
+     fill takes Ints only, and a pinned Array(SpValue) needs the value boxed. */
+  if (recv >= 0 && block < 0 && sp_streq(name, "fill") && argc >= 1 && argc <= 3 &&
+      (ty_is_array(comp_ntype(g->c, recv)) || cr_recv_pin_kind(g, recv) == 1) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), argc)) {
+    int pinned_fill = cr_recv_pin_kind(g, recv) == 1;
+    TyKind flt = argc >= 2 ? comp_ntype(g->c, argv[1]) : TY_UNKNOWN;
+    TyKind lnt = argc == 3 ? comp_ntype(g->c, argv[2]) : TY_UNKNOWN;
+    int odd_fill = (argc == 2 &&
+                    (flt == TY_NIL || flt == TY_STRING || flt == TY_STRBUF ||
+                     flt == TY_POLY)) ||
+                   (argc == 3 &&
+                    (flt == TY_NIL || flt == TY_STRING || flt == TY_STRBUF ||
+                     flt == TY_POLY || flt == TY_RANGE || flt == TY_FLOAT_RANGE ||
+                     lnt == TY_NIL || lnt == TY_POLY));
+    if (pinned_fill || odd_fill) {
+      g->uses_arr_fill = 1;
+      buf_puts(b, "sp_arr_fill(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      for (int i = 1; i < argc; i++) {
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[i], b);
+      }
+      buf_puts(b, ")");
+      return 1;
+    }
+  }
   /* Ruby's Array#fill with a block answers the block's result for each index;
      Crystal's fill block must return the element type, but it yields the index
      as an Int32, so `a.fill(..) { |i| i }` on an Array(Int64) is a type error. */
@@ -13369,7 +13401,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
       !g.uses_file_join && !g.uses_hash_sum)
     buf_puts(&b, "class TypeError < Exception\nend\n\n");
   if (g.uses_to_h || g.uses_class_render_type_error || g.uses_file_join ||
-      g.uses_hash_sum) buf_puts(&b,
+      g.uses_hash_sum || g.uses_arr_fill) buf_puts(&b,
     "class TypeError < Exception\n"
     "end\n\n");
   if (g.uses_class_render_name_error) buf_puts(&b,
@@ -13507,6 +13539,58 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "      puts e\n"
     "    end\n"
     "  end\n"
+    "end\n\n");
+
+  /* Array#fill with Ruby's start coercion (see cr_emit_call_special). */
+  if (g.uses_arr_fill) buf_puts(&b,
+    "def sp_arr_fill_start(start) : Int64\n"
+    "  case start\n"
+    "  when Nil then 0_i64\n"
+    "  when Int then start.to_i64\n"
+    "  else raise TypeError.new(\"no implicit conversion of #{sp_ruby_class_name(start)} into Integer\")\n"
+    "  end\n"
+    "end\n"
+    "def sp_fill_elem(a : Array(SpValue), v) : SpValue\n"
+    "  sp_box(v)\n"
+    "end\n"
+    "def sp_fill_elem(a, v)\n"
+    "  v\n"
+    "end\n"
+    "def sp_arr_fill(a : Array, value) : Array\n"
+    "  i = 0\n"
+    "  while i < a.size\n"
+    "    a[i] = sp_fill_elem(a, value)\n"
+    "    i += 1\n"
+    "  end\n"
+    "  a\n"
+    "end\n"
+    "def sp_arr_fill(a : Array, value, start) : Array\n"
+    "  s = sp_arr_fill_start(start)\n"
+    "  s += a.size if s < 0\n"
+    "  raise IndexError.new(\"index #{s} outside of array bounds\") if a.size > 0 && s > a.size\n"
+    "  i = s\n"
+    "  while i < a.size\n"
+    "    a[i] = sp_fill_elem(a, value)\n"
+    "    i += 1\n"
+    "  end\n"
+    "  a\n"
+    "end\n"
+    "def sp_arr_fill(a : Array, value, start, len) : Array\n"
+    "  if start.is_a?(Range)\n"
+    "    raise TypeError.new(\"no implicit conversion of Range into Integer\")\n"
+    "  end\n"
+    "  s = sp_arr_fill_start(start)\n"
+    "  s += a.size if s < 0\n"
+    "  raise IndexError.new(\"index #{s} outside of array bounds\") if a.size > 0 && s > a.size\n"
+    "  n = len.nil? ? a.size - s : sp_arr_fill_start(len)\n"
+    "  i = s\n"
+    "  j = 0_i64\n"
+    "  while i < a.size && j < n\n"
+    "    a[i] = sp_fill_elem(a, value)\n"
+    "    i += 1\n"
+    "    j += 1\n"
+    "  end\n"
+    "  a\n"
     "end\n\n");
 
   /* map!/collect! writing back into an Array(SpValue) (see
