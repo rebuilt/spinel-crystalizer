@@ -1,14 +1,13 @@
 # Loop state
 
-Last updated: 2026-10-26 (driver iteration 22 / loop iteration 63)
+Last updated: 2026-10-26 (driver iteration 23 / loop iteration 64)
 Base commit: `66c2a048a` (iteration 46: variadic Struct#dig)
 Current milestone: **M3 — zero BUILDFAIL rows** (360 at the adopted 902 baseline; 371 at the 892 baseline)
 PASS **902** adopted; DIFF 72 (0 fixable); BUILDFAIL 360; REFUSED 6,603
-Status: **iteration 63 triaged the poly-hash store/merge and union-name
-clusters; gate green, no source change.** Both need the boxed-value model and are
-parked in `BLOCKERS.md` with unblock experiments; a concrete ivar-hash variant
-was prototyped and reverted (the analyzer gives those hashes a poly kind, so the
-concrete spelling cannot be derived without a first-store scan). M1 at
+Status: **iteration 64 triaged the mutable-String store and Struct dispatch-arm
+clusters; gate green, no source change.** Both need a representation/tracking
+change and are parked with unblock experiments; the Struct variant was measured
+(skip the arms: builds, DIFFs on the alloc-site model) and reverted. M1 at
 902/1,000; M2 complete; M3 at 360.
 
 ## Before iteration 1
@@ -176,13 +175,12 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-Take a **non-poly** rung from the survey: `undefined method '[]=' for String`
-(2 programs, e.g. `test_container_string_index_write`, `test_nested_index_write_poly_index`)
-— Ruby's mutable `String#[]=`; the emitter already refuses a store whose
-receiver is statically `TY_STRING`, so these reach the arm through a string-ish
-receiver whose type is not `TY_STRING` (SpStr/union). Either translate the SpStr
-store (it is mutable) or broaden the existing named refusal; measure the
-`string_*`/`container_*` subsets first.
+`e.key` on a KeyError (2 programs: `test_empty_hash_key_context`,
+`test_issue_3027`) looks tractable without the boxed-value model: the missing key
+must be carried by the raise site. Scope the cheapest version — a runtime
+`KeyError` subclass with `key`/`receiver` fields, raised by the emitter's hash
+reads where the key is available — and measure `hash_*`/`issue_3027`; if the
+raise-site plumbing is too broad, take the next singleton from the survey.
 
 ## Recent iterations
 
@@ -254,3 +252,4 @@ store (it is mutable) or broaden the existing named refusal; measure the
 | 66 | 2026-10-26 | iteration 61 (driver 20): reopened class bodies | 4 BUILDFAIL→PASS, 2 →REFUSED, 0 regressions; gate green | 902* expected | `cr_emit_class` walks the emitting ClassNode body, not `ci->def_node`, so each reopening contributes its methods; manifest 8 programs, all BUILDFAIL. *Expected count, not a re-baseline. |
 | 67 | 2026-10-26 | iteration 62 (driver 21): eleventh full-corpus re-baseline | adopted run `20261026-194838`; 0 regressions; gate green | **902** | 12 transitions since 892 (10 PASS gains, 2 BUILDFAIL→REFUSED); inventory 72 rows (0 fixable / 53 structural / 19 environmental); M3 at 360. |
 | 68 | 2026-10-26 | iteration 63 (driver 22): poly-hash/union-name triage | no source change; gate green | 902 (baseline) | store/merge of a foreign K/V through a poly parameter and the union method-name split both need the boxed-value model; the ivar concrete-hash variant was prototyped and reverted (analyzer gives a poly hash kind); both parked in BLOCKERS.md. |
+| 69 | 2026-10-26 | iteration 64 (driver 23): mutable-string/Struct-arms triage | no source change; gate green | 902 (baseline) | `map(&:dup)` SpStr tracking + SpStr#[]= error text and Struct dispatch arms for synthesized methods both need representation work; the Struct-arm skip was measured (builds, DIFFs on alloc-site) and reverted; parked in BLOCKERS.md. |

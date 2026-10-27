@@ -3632,6 +3632,19 @@ receiver whose arms spell a method differently (`Hash#each_pair` vs a user
 boxed dispatch (`CR_POLY_DISPATCH`). No source change; both are in `BLOCKERS.md`
 with unblock experiments.
 
+### M3 iteration 64: mutable-String stores and Struct dispatch arms triaged (2026-10-26)
+
+Two more survey clusters were measured and parked. (1) `g[0][c] = "*"` with
+`g = ["abc"].map(&:dup)` emits the poly store helper on a plain Crystal String:
+`SpStr` already has `[]=` and is a reference, but `String#dup` emits a String and
+`map(&:dup)` is not tracked as `Array(SpStr)`, and `SpStr#[]=` lacks Ruby's
+`index N out of string` error. (2) A Struct's `sp_box_send` arms include
+analyzer-synthesized methods (`each`, `each_pair`, `each_with_index`,
+`__enum_to_a`, `__to_enum_each`) that the emitter never writes; skipping the arms
+for Structs builds both programs but they DIFF on the implicit alloc-site model,
+so it is not a corpus gain and was reverted. Both are in `BLOCKERS.md` with
+unblock experiments.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
