@@ -8501,6 +8501,21 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
+  /* Ruby's Enumerable#take(n) on a blockless each_line/each_char/each_byte
+     enumerator is an ARRAY of the first n; Crystal's iterator `first(n)` is a
+     lazy iterator, so materialize it. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "take") &&
+      nt_kind(g->nt, recv) == NK_CallNode && nt_ref(g->nt, recv, "block") < 0) {
+    const char *ern = nt_str(g->nt, recv, "name");
+    if (ern && (sp_streq(ern, "each_line") || sp_streq(ern, "each_char") ||
+                sp_streq(ern, "each_byte"))) {
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ".first(");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ").to_a");
+      return 1;
+    }
+  }
   /* Ruby's Array#take(n) is Crystal's first(n). A negative count raises
      ArgumentError in both; Crystal's message differs (the ledger's
      error-message-text family), but the shape is no longer a build error. */

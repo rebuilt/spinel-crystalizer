@@ -4180,6 +4180,17 @@ is likewise refused.
 `test_require_io_console_winsize` are BUILDFAIL → REFUSED. Manifest moves 3
 programs from emitted to refused; no PASS regression. Gate green.
 
+### M3 iteration 96: `take` on a blockless each_line/char/byte enumerator (2026-10-27)
+
+Ruby's blockless `String#each_line` is an Enumerator whose `to_a`/`first(n)`/
+`take(n)`/`next` all work; Crystal's `String#each_line` returns a
+`String::LineIterator` with no `take`, and its `first(n)` is a LAZY iterator
+(`Iterator::FirstIterator`), so `take(n)` is emitted as `first(n).to_a` for a
+receiver that is a blockless `each_line`/`each_char`/`each_byte` call.
+
+`test_string_each_line_enum` is PASS. Manifest changed for exactly that one
+program. Gate green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
