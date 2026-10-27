@@ -4048,6 +4048,22 @@ whose emitted type is `Array(Int64)`.
 `test_empty_array_const` are PASS. All 48 changed programs were re-run (31 PASS,
 2 DIFF, 15 BUILDFAIL) with exactly three status changes, all gains. Gate green.
 
+### M3 iteration 87: name spellings — `filter`, and a class named `Value` (2026-10-27)
+
+Two spelling fixes with no semantic change. Ruby's `filter`/`filter!` are
+aliases of `select`/`select!` but Crystal has no `filter`, so `cr_translate_name`
+renames them (a user-defined `filter` keeps its name). And a user class named
+`Value` collides with Crystal 1.21's stdlib `Value` struct — `class Value` fails
+with "Value is not a class, it's a struct" — so `cr_class_type_name` spells it
+`Sp_Value`, and the ConstantRead site that emits a class reference consults the
+same function so `Value.new` follows the declaration.
+
+`test_object_truthy` and `test_block_value_cond_boxed` are PASS. Manifest changed
+for 6 programs, all re-run: 2 PASS, 4 BUILDFAIL, exactly two status changes, both
+gains. `test_issue_2930` and `test_poly_blockless_map_enum` now reach their next
+seam (a 2-param block over a poly receiver; the blockless-Enumerator lowering).
+Gate green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

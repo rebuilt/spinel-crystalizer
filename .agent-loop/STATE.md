@@ -1,17 +1,15 @@
 # Loop state
 
-Last updated: 2026-10-27 (iteration 86: the sum family's block members)
-Base commit: `21fe6f856` (iteration 85: Hash#sum)
-Current milestone: **M3 — zero BUILDFAIL rows** (338 expected at 924 PASS)
-PASS **918** adopted (924 expected); DIFF 72 (0 fixable); BUILDFAIL 344 (338
+Last updated: 2026-10-27 (iteration 87: name spellings)
+Base commit: `a51a1e102` (iteration 86: the sum block fold)
+Current milestone: **M3 — zero BUILDFAIL rows** (336 expected at 926 PASS)
+PASS **918** adopted (926 expected); DIFF 72 (0 fixable); BUILDFAIL 344 (336
 expected); REFUSED 6,603 (6,604 expected)
-Status: **green; six BUILDFAIL→PASS rungs since the 918 baseline.** Iterations
-83–86: one-class hash value unbox, the File class surface, `Hash#sum`, and the
-sum family's block members (+3: `test_sum_empty_block_body`,
-`test_sum_non_numeric_raises`, `test_empty_array_const`). The block-cell fold
-took three measured narrowings to avoid PASS regressions (Array seed concat,
-user seed's own `+`, analyzer-poly but emitted-concrete arrays); the experiment
-note records them.
+Status: **green; eight BUILDFAIL→PASS rungs since the 918 baseline.** Iterations
+83–87: one-class hash value unbox, the File class surface, `Hash#sum`, the sum
+block fold (+3), and name spellings (`filter`→`select`, a class named `Value` →
+`Sp_Value`, +2). The three parked clusters (union `sub`/`split`, block-call
+index parens, boxed-hash merge/store) all need representation rungs.
 
 ## Before iteration 1
 
@@ -198,13 +196,16 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-The sum family is closed except `test_boxed_float_array_empty_sum`, which needs
-union-receiver dispatch (`Array(Float64) | Int64` from indexing a mixed literal)
-— the same emitted-union rung the parked `sub`/`split` cluster needs. Otherwise
-take the `Hash#[]=` store cluster (`expected argument #2 to 'Hash(…)#[]='`,
-3 programs) if a cheap store-side gate exists; it is the same boxed-hash wedge
-as the merge cluster, so probe `test_hash_store_boxed_returns` first and confirm
-whether the receiver is a parameter (parked) or a pinned local (fixable).
+`test_issue_2930` and `test_poly_blockless_map_enum` now reach their next seam
+after the `filter` rename. The cheaper of the two is the blockless-Enumerator
+lowering (`h[:k].map` / `.select` with no block → an Enumerator whose `.each`/
+`.to_a`/`.class` work): the emitter already has a blockless path for typed
+receivers, and this is its boxed/poly arm. `test_issue_2930` needs the
+auto-splat of a 2-param block over a poly receiver, which is riskier (the same
+analyzer-poly/emitted-concrete confusion that cost three narrowings in iteration
+86). Take the Enumerator arm first and measure it on
+`poly_blockless_map_enum`/`poly_blockless_*` plus every program the manifest
+moves.
 
 ## Recent iterations
 
@@ -300,3 +301,4 @@ whether the receiver is a parameter (parked) or a pinned local (fixable).
 | 90 | 2026-10-27 | iteration 84: the File class surface | 1 BUILDFAIL→PASS, 0 regressions; gate green | 920* expected | 5 seams: `sp_file_join` (Ruby separator + Array flatten, boxed components keep Crystal's join), `sp_file_zero`, `sp_file_basename2`, `File.exists?`/`Dir.exists?` → `raise NoMethodError` (Ruby 4.0), `File::ALT_SEPARATOR` → nil. `test_file_path_predicates` PASS; a first cut regressed `test_file_join_poly_component` (`Int64 \| String` component) and was fixed by the generic arm. Manifest changed exactly 3 programs, all re-run PASS. *Expected count, not a re-baseline. |
 | 91 | 2026-10-27 | iteration 85: Hash#sum from Ruby's Integer 0 | 1 BUILDFAIL→PASS, 1 BUILDFAIL→REFUSED, 0 regressions; gate green | 921* expected | `sp_hash_sum`/`sp_hash_sum0` with scalar-seed overloads: empty hash answers the seed, non-empty raises Ruby's TypeError (pairs are never added); an Array seed (which concatenates pairs) is refused by name. `test_hash_sum_no_block` PASS, `test_hash_sum_array_init` REFUSED; manifest changed exactly those 2; 6-program sum subset unchanged elsewhere. *Expected count, not a re-baseline. |
 | 92 | 2026-10-27 | iteration 86: the sum family's block members | 3 BUILDFAIL→PASS, 0 regressions; gate green | 924* expected | `sp_add_any(SpValue, SpValue)` + `sp_coerce_name`, `sp_sum_boxed`/`sp_sum_seed_boxed`/`sp_sum_block` folding from `sp_box(0)`. Three regressions caught by the changed-program run and fixed by narrowings: Array seed (concat), user-object seed (its own `+`), analyzer-poly-but-emitted-concrete receivers. Manifest 48 programs, all re-run (exactly 3 status changes, all gains). *Expected count, not a re-baseline. |
+| 93 | 2026-10-27 | iteration 87: name spellings (`filter`, `Value`) | 2 BUILDFAIL→PASS, 0 regressions; gate green | 926* expected | `filter`/`filter!` → `select`/`select!` in `cr_translate_name` (user methods keep the name); a user class named `Value` (Crystal stdlib struct) is emitted as `Sp_Value`, and the ConstantRead class reference follows. `test_object_truthy` and `test_block_value_cond_boxed` PASS; manifest 6 programs, all re-run, exactly two status changes, both gains. *Expected count, not a re-baseline. |

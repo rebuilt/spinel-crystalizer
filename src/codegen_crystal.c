@@ -3808,6 +3808,14 @@ static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) 
     return "ends_with?";
   }
   if (sp_streq(n, "exclude_end?"))  return "excludes_end?";
+  /* Ruby's `filter`/`filter!` are aliases of `select`/`select!` on the receivers
+     Ruby defines them on (Array, Hash, Set); Crystal spells them `select`. A
+     user class that defines its own keeps the name. */
+  if (sp_streq(n, "filter") || sp_streq(n, "filter!")) {
+    TyKind frt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+    if (cr_user_method_ok(g, n, frt, 0)) return n;
+    return sp_streq(n, "filter!") ? "select!" : "select";
+  }
   /* Ruby's Range#cover?(other_range) walks the other Range's endpoints;
      Crystal's covers? with a Range argument fails to typecheck (its
      implementation compares the Range itself against the endpoints --
@@ -4442,6 +4450,11 @@ static void cr_class_type_name(const char *qname, int nested, char *out, size_t 
   if (!out || cap == 0) return;
   out[0] = 0;
   if (!qname) return;
+  /* A user class named exactly like a Crystal stdlib struct (`Value`) has no
+     Crystal class to open: `class Value` is "Value is not a class, it's a
+     struct". Emit it under the underscore-prefixed spelling instead, with the
+     same prefix the `_`-named classes already get. */
+  if (sp_streq(qname, "Value")) { snprintf(out, cap, "Sp_Value"); return; }
   if (qname[0] != '_') { snprintf(out, cap, "%s", qname); return; }
   const char *base = qname;
   while (*base == '_') base++;
@@ -5028,7 +5041,7 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
            wins, so this only fires for the names Crystal actually has. */
         const char *m = cr_core_class_name(g, n);
         if (m) buf_puts(b, m);
-        else if (n[0] == '_') {
+        else if (n[0] == '_' || sp_streq(n, "Value")) {
           char cbuf[512];
           cr_class_type_name(n, 1, cbuf, sizeof cbuf);
           buf_puts(b, cbuf);
