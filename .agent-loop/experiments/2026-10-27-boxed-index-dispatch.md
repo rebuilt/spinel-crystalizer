@@ -30,3 +30,24 @@ as a group; the arm generator + the call-site dispatch are ready, the unbox is
 the remaining piece.
 
 Tree clean; fast gate green; counts unchanged (974 / 311 / 6,581 expected).
+
+## Fourth measurement (iteration 141)
+
+With the typed-boundary unbox in place the program BUILDS and reaches the
+runtime: `sp_box_send(SpBox(Idx), "[]", …)` raises "undefined method '[]' for an
+instance of SpBox(Idx)". So there are TWO arm generators, and only the in-class
+`sp_send` one got the `[]` arm:
+
+- `SpBox#sp_send` calls the TOP-LEVEL `sp_box_send(v : SpBox(X), …)`, whose arms
+  are generated separately (the `when "name" then sp_box(v.val.name())` form,
+  zero-argument only, from `ci->readers`/`ci->writers`);
+- the in-class `sp_send` arms (the args-aware one I extended) are a different,
+  `CR_POLY_DISPATCH`-gated path.
+
+So the `[]` arm has to be added to the TOP-LEVEL `sp_box_send` generator, with
+argument unboxing — that is the remaining piece. Reverted (the four changes are
+inert without it).
+
+Next: extend the top-level `sp_box_send` generator with args-aware arms for the
+class's own `[]`/`[]=` (and reuse the param-type unboxing already written for the
+in-class arms).
