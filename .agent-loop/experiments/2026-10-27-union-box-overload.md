@@ -1,0 +1,41 @@
+# 2026-10-27 — boxing a union expression (boxed-ivar follow-up)
+
+Item: `test_ivar_recv_before_boxed_index_user_brackets` (one of the boxed-ivar
+landing's 12 REFUSED→BUILDFAIL follow-ups).
+
+## Measurement
+
+The emitted class is
+
+```crystal
+class Holder
+  @data : Array(Int64)
+  @lut : SpValue
+  def initialize()
+    @data = [10_i64, 20_i64, 30_i64]
+    @lut = sp_box([Idx.new(self), 0_i64][0_i64])
+  end
+```
+
+and Crystal answers `this 'initialize' doesn't explicitly initialize instance
+variable '@lut' of Holder, rendering it nilable` at the `def initialize` line,
+even though the assignment is a direct top-level statement of that initialize.
+
+A minimal reproduction with the SAME shape — `@lut = sp_box([Idx.new, 0][0])`
+where the array element type is `Idx | Int32` and `sp_box` has an `Int32` and an
+`Idx` overload — compiles and initialises fine (Crystal resolves the union across
+the overloads at run time). So the emitted overload SET (the full runtime has
+`sp_box(v : SpValue::Raw)` plus per-class `sp_box(v : Idx)`) is what makes the
+resolution differ; the error message is a red herring (it reports the initialize,
+not the overload).
+
+## Next probe
+
+Reproduce with the real runtime's overloads: emit the program, replace only the
+array literal by a typed `Array(SpValue)` (`[sp_box(Idx.new(self)), sp_box(0)][0]`)
+and see whether the initialize error disappears. If it does, the fix is to widen
+a mixed literal that holds a user class to `Array(SpValue)` — the parked
+mixed-literal element-type rung — rather than to change `sp_box`.
+
+No source change this iteration; tree clean; fast gate green; counts unchanged
+(966 / 313 / 6,588 expected).
