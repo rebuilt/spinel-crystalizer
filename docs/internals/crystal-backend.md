@@ -3507,6 +3507,31 @@ answer). The two fixed DIFF rows are removed and the `gc_roots` row is added as
 `oracle-drift / environmental`. M1 stands at **892 / 1,000** and M3 at **371
 BUILDFAIL**.
 
+### M3 iteration 58: multiple assignment from a non-literal value (2026-10-26)
+
+A real multiple assignment whose RHS is not an array literal (`a, b, c =
+s([10, 20])`) took Crystal's tuple destructuring, which raises when the array is
+shorter than the target list. It is now split at run time: the RHS is evaluated
+once into a temp and each target reads through `sp_masgn_at`, whose Tuple and
+Array overloads answer `[i]?` (nil past the end) and whose scalar overload is
+Ruby's "a non-array RHS is one element, the rest nil". A target whose every read
+tolerates nil (the `cr_gap_read_ok` scan, now also accepting a read inside an
+array literal handed to a print) keeps the `T?`; one used concretely takes
+`.not_nil!`, raising where the whole destructuring raises today. Fresh locals
+only. The Tuple overload is load-bearing: `IO.pipe` emits a Crystal Tuple, and
+without it three baselined PASSes regressed (caught by the manifest and the
+19-program subset).
+
+Measured: `test_multi_assign_array_underfill` DIFF→**PASS**;
+`test_multi_assign_poly_rhs` BUILDFAIL→**PASS**. Manifest changed for 19
+programs (12 PASS now, 7 still BUILDFAIL as in the baseline). Expected corpus:
+PASS 894, DIFF 72, BUILDFAIL 370, REFUSED 6,601.
+
+Also probed and reverted: a `sp_str_plus` helper for the 4-program
+`String#+`-with-a-union cluster. It fixed the union case but exposed the next
+seam (missing-key poly-hash reads) and left the operator-write (`out += v`) and
+nilable-returning-method cases failing — no PASS, one new DIFF.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

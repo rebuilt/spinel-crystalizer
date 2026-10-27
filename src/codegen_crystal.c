@@ -193,6 +193,8 @@ typedef struct {
   int uses_clamp_str;   /* a two-bound String#clamp was emitted; the
                            sp_clamp_str helper (which raises on an inverted
                            bound, as Ruby does) is appended only then. */
+  int uses_masgn_at;    /* a non-literal multiple-assignment RHS was split at
+                           run time; sp_masgn_at is appended only then. */
   int uses_arr_gap;     /* a nil-gap array store was emitted; the
                            sp_arr_gap_store helper is appended only then. */
   int uses_nilable;     /* a call-bound array was widened to Array(T?); the
@@ -1825,6 +1827,20 @@ static int cr_gap_read_ok(CrGen *g, const int *par, int read) {
   if (p1 < 0) return 0;
   NodeKind k1 = nt_kind(nt, p1);
   const char *t1 = nt_type(nt, p1);
+  /* A read that is an element of an array LITERAL handed straight to a print or
+     inspect is only rendered, so nil is tolerated there too. */
+  if (k1 == NK_ArrayNode) {
+    int pa = par[p1];
+    const char *ta = pa >= 0 ? nt_type(nt, pa) : NULL;
+    if (ta && sp_streq(ta, "ArgumentsNode")) {
+      int pc = par[pa];
+      const char *nc = (pc >= 0 && nt_kind(nt, pc) == NK_CallNode) ? nt_str(nt, pc, "name") : NULL;
+      if (nc && (sp_streq(nc, "p") || sp_streq(nc, "puts") || sp_streq(nc, "print") ||
+                 sp_streq(nc, "pp") || sp_streq(nc, "inspect")))
+        return 1;
+    }
+    return 0;
+  }
   if (t1 && sp_streq(t1, "ArgumentsNode")) {
     int p2 = par[p1];
     const char *n2 = (p2 >= 0 && nt_kind(nt, p2) == NK_CallNode) ? nt_str(nt, p2, "name") : NULL;
@@ -1865,6 +1881,19 @@ static int cr_gap_read_ok(CrGen *g, const int *par, int read) {
   /* handed to zip as its partner array: nilable elements are exactly what the
      zip padding expects. */
   return sp_streq(n, "zip") || sp_streq(n, "zip?");
+}
+
+/* True when every read of `name` in `sc` tolerates nil (or it is never read):
+   the target of a multiple assignment may then be emitted as `[i]?`. */
+static int cr_target_all_nil_safe(CrGen *g, const int *par, Scope *sc, const char *name) {
+  if (!name) return 0;
+  for (int x = 0; x < g->nt->count; x++) {
+    if (nt_kind(g->nt, x) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, x, "name");
+    if (!rn || !sp_streq(rn, name) || comp_scope_of(g->c, x) != sc) continue;
+    if (!cr_gap_read_ok(g, par, x)) return 0;
+  }
+  return 1;
 }
 
 /* A local bound to a literal array and stored at a literal index past the
@@ -9792,6 +9821,46 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
           return;
         }
       }
+      /* A REAL multiple assignment with a NON-LITERAL array RHS and no splat:
+         Ruby nil-fills targets past the array's length, while Crystal's tuple
+         destructuring raises. Read each target from the hoisted array instead.
+         A target whose every read tolerates nil takes `[i]?` (the nil is
+         carried); one used concretely takes `[i]`, which raises exactly where
+         the whole destructuring raises today. Fresh locals only: a target that
+         already has a concrete Crystal type must not silently widen. */
+      {
+        int rest_n = nt_ref(g->nt, id, "rest");
+        int post_n = 0; nt_arr(g->nt, id, "rights", &post_n);
+        TyKind rt = val >= 0 ? comp_ntype(g->c, val) : TY_UNKNOWN;
+        int scalarish = !(ty_is_array(rt) || rt == TY_POLY || rt == TY_UNKNOWN);
+        if (cr_masgn_real(g, id) && rest_n < 0 && post_n == 0 &&
+            val >= 0 && nt_kind(g->nt, val) != NK_ArrayNode && !scalarish) {
+          int all_fresh = 1;
+          for (int i = 0; i < tn && all_fresh; i++) {
+            const char *nm = nt_str(g->nt, targets[i], "name");
+            if (!nm || nameset_has(&g->locals, nm)) all_fresh = 0;
+          }
+          if (all_fresh) {
+            int tmp = g->tmp_seq++;
+            Scope *sc = comp_scope_of(g->c, id);
+            cr_indent(b, indent);
+            buf_printf(b, "__sp_mw%d = ", tmp);
+            cr_emit_expr(g, val, b);
+            buf_puts(b, "\n");
+            g->uses_masgn_at = 1;
+            for (int i = 0; i < tn; i++) {
+              const char *nm = nt_str(g->nt, targets[i], "name");
+              int safe = cr_target_all_nil_safe(g, g->parent, sc, nm);
+              cr_indent(b, indent);
+              buf_printf(b, "%s = sp_masgn_at(__sp_mw%d, %d)%s\n",
+                         cr_local(nm), tmp, i, safe ? "" : ".not_nil!");
+            }
+            for (int i = 0; i < tn; i++)
+              nameset_add(&g->locals, nt_str(g->nt, targets[i], "name"));
+            return;
+          }
+        }
+      }
       /* A statically NON-ARRAY RHS: Ruby's multiple assignment treats it as a
          one-element array (the first target takes the value, the rest are nil),
          while a Crystal `a, b = 1` indexes the scalar and fails to build. A
@@ -12011,6 +12080,20 @@ char *codegen_program_crystal(const NodeTable *nt) {
     }
   }
   cr_pop_scope(&g, saved);
+
+  /* A multiple assignment from a non-literal value (see the MultiWriteNode
+     arm). Ruby destructures an Array and treats anything else as one scalar;
+     this pair keeps both answers, with `[i]?` nil-fill for an Array. */
+  if (g.uses_masgn_at) buf_puts(&b,
+    "def sp_masgn_at(x : Tuple(*T), i : Int32) forall T\n"
+    "  x[i]?\n"
+    "end\n"
+    "def sp_masgn_at(x : Array(T), i : Int32) : T? forall T\n"
+    "  x[i]?\n"
+    "end\n"
+    "def sp_masgn_at(x, i : Int32)\n"
+    "  i == 0 ? x : nil\n"
+    "end\n\n");
 
   /* A call-bound array widened for nil holes (see cr_scan_gap_arrays).
      Appended only when used. */

@@ -1,13 +1,13 @@
 # Loop state
 
-Last updated: 2026-10-26 (driver iteration 16 / loop iteration 57)
+Last updated: 2026-10-26 (driver iteration 17 / loop iteration 58)
 Base commit: `66c2a048a` (iteration 46: variadic Struct#dig)
-Current milestone: **M3 — zero BUILDFAIL rows** (371 at the adopted 892 baseline; 382 at the 887 baseline)
-PASS **892** adopted; DIFF 73 (0 fixable); BUILDFAIL 371; REFUSED 6,601
-Status: **iteration 57 adopted run `20261026-170539`; gate green, no source
-change.** The baseline moves to PASS 892 / DIFF 73 / BUILDFAIL 371 / REFUSED
-6,601 with 0 regressions; the inventory is reconciled (73 rows, 0 fixable).
-M1 at 892/1,000; M2 complete; M3 at 371.
+Current milestone: **M3 — zero BUILDFAIL rows** (370 expected; 371 at the 892 baseline)
+PASS **892** adopted; **894 / DIFF 72 / BUILDFAIL 370** expected after iteration 58; REFUSED 6,601
+Status: **iteration 58 landed, gate green.** A multiple assignment from a
+non-literal value (array or scalar) is split at run time, closing the last
+array-underfill DIFF and one poly-RHS BUILDFAIL. M1 at 892/1,000 (894 expected);
+M2 complete; M3 at 371 → 370 expected.
 
 ## Before iteration 1
 
@@ -174,13 +174,17 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-`test_multi_assign_array_underfill` (DIFF, `crash:oob`): a multiple assignment
-whose RHS is a non-literal array (`a, b, c = s([1, 2])`) still takes Crystal's
-tuple destructuring, which raises on a short array where Ruby nils the missing
-targets. Next experiment: a runtime splitter (fixed targets from `[i]?`, the splat
-from a slice) with nilable targets, gated by the nil-tolerant use scan already
-used by the array-gap and masgn paths; measure the `masgn_*`/`multi_assign_*`
-subsets before landing.
+The `String#+`-with-a-union cluster (4 programs) needs three separate seams; the
+iteration-58 probe measured them (see the experiment note). Take the cheapest
+first: the **operator write** path (`out += v` with a non-String operand) — emit
+`out = sp_str_plus(out, v)` there, reusing the reverted helper, and measure. The
+missing-key poly-hash read and the nilable-returning-method type are the other
+two.
+
+At the next adoption (driver run after iteration 20): remove
+`test_multi_assign_array_underfill<TAB>crash:oob<TAB>structural` from the
+inventory; verify the measured counts against the run (expect PASS 894, DIFF 72,
+BUILDFAIL 370, REFUSED 6,601).
 
 ## Recent iterations
 
@@ -246,3 +250,4 @@ subsets before landing.
 | 60 | 2026-10-26 | iteration 55 (driver 14): masgn real/parameter + literal splat | 2 BUILDFAIL→PASS, 2 BUILDFAIL→REFUSED, 0 regressions; gate green | 892* expected | `cr_masgn_real` via `__destr_*`/line 0; literal-RHS exact underfill and CRuby splat split; non-literal splat refused (was silently dropping rest/post targets); manifest 7 programs; block-param 23-file subset 5/5 PASS. *Expected count, not a re-baseline. |
 | 61 | 2026-10-26 | iteration 56 (driver 15): recursive block expansion | 3 BUILDFAIL→REFUSED, 0 regressions; gate green | 892 (expected) | bare self-call carrying a yielding block to an `is_lowered_yield` scope refused by name; manifest changed only those 3; M3 374→371 expected. |
 | 62 | 2026-10-26 | iteration 57 (driver 16): tenth full-corpus re-baseline | adopted run `20261026-170539`; 0 regressions; gate green | **892** | 8 transitions since 887 (5 PASS gains, 7 BUILDFAIL→REFUSED, gc_roots→DIFF); inventory 73 rows (0 fixable / 54 structural / 19 environmental); M3 at 371. |
+| 63 | 2026-10-26 | iteration 58 (driver 17): non-literal masgn splitter | 2 PASS gained (1 DIFF, 1 BUILDFAIL), 0 regressions; gate green | 894* expected | `sp_masgn_at` (Tuple/Array/scalar overloads) + nil-tolerant per-target reads with `.not_nil!` for concrete uses; `multi_assign_array_underfill` PASS and `multi_assign_poly_rhs` PASS; manifest 19 programs, 3 PASS regressions caught and fixed by the Tuple overload. *Expected count, not a re-baseline. |
