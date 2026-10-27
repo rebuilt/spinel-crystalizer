@@ -67,7 +67,7 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       representation change.
 
 - [ ] **M3 — zero BUILDFAIL rows (393 at M3 start; 344 at the 918 baseline;
-      315 expected after iteration 105 — one-class hash value unbox (83), the
+      312 expected after iteration 107 — one-class hash value unbox (83), the
       File class surface (84), `Hash#sum` (85), the sum block fold (86), name
       spellings (87), Range#take/infinite size (88), one-sided Range queries
       (89), boxed symbol folds / delete blocks / `flatten!` (90),
@@ -76,7 +76,8 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       outbuf/`winsize` refusals (95), `take` on a line enumerator (96), Math
       argument coercion (97), `Math.lgamma` (98), Time constructor validation
       (100), its argument coercion (102), non-Time comparison (103) and the
-      `Time.parse` refusal (105)).**
+      `Time.parse` refusal (105), the `each_pair` alias (106) and its union
+      refusal (107)).**
       Each one is translated correctly, or refused by name at the Ruby line.
       Use `scripts/crystal_buildfail_survey.sh <corpus-run-dir>` to work the
       clusters from largest to smallest; a cluster's size is an upper bound on

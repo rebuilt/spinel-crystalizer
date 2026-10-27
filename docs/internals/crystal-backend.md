@@ -4293,6 +4293,19 @@ next; the rename itself is exact and kept.
 
 No PASS change, no regression. Gate green.
 
+### M3 iteration 107: `each_pair` on an unknown receiver refused (2026-10-27)
+
+`def pairs(r) = r.each_pair` on a poly receiver can be a Hash (Crystal spells it
+`each`) or a user class that defines `each_pair`; no single Crystal name
+resolves the union, so the call emitted the Ruby name and failed to build.
+`cr_translate_name` now refuses it when the program defines a method of that
+name, with the same wording and policy as `include?`. A statically-Hash
+receiver still renames to `each`.
+
+`test_hash_enum_boxed_cmethod_namesake`, `test_poly_enumerator_iterate` and
+`test_boxed_struct_names` are BUILDFAIL → REFUSED. Manifest moves 3 programs;
+no PASS regression. Gate green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

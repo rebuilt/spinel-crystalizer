@@ -3841,9 +3841,23 @@ static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) 
   if (sp_streq(n, "exclude_end?"))  return "excludes_end?";
   /* Ruby's Hash#each_pair is an alias of Hash#each; Crystal spells it `each`
      (a block gets key, value; a blockless call is the pair iterator). */
-  if (sp_streq(n, "each_pair") && recv >= 0 &&
-      (ty_is_hash(comp_ntype(g->c, recv)) || cr_recv_pin_kind(g, recv) == 2))
-    return "each";
+  if (sp_streq(n, "each_pair") && recv >= 0) {
+    TyKind eprt = comp_ntype(g->c, recv);
+    if (ty_is_hash(eprt) || cr_recv_pin_kind(g, recv) == 2) return "each";
+    /* A receiver whose class is not statically known may be a user class that
+       spells the name `each_pair` (Crystal's Hash spells it `each`): no single
+       name resolves the union, so refuse by name rather than emit one arm's
+       spelling, exactly as `include?` does. */
+    if (cr_any_method_named(g, n)) {
+      Buf eprobe; memset(&eprobe, 0, sizeof eprobe);
+      int epconc = cr_map_type(g, eprt, &eprobe);
+      free(eprobe.p);
+      if (!epconc)
+        cr_mark_unsupported(g, id, "a call to a user-defined method on a receiver "
+                                   "whose class is not statically known (the union's "
+                                   "arms spell the method differently)");
+    }
+  }
   /* Ruby's Time#mon / Time#mday are aliases of month / day; Crystal spells the
      full names. */
   if ((sp_streq(n, "mon") || sp_streq(n, "mday")) && recv >= 0 &&
