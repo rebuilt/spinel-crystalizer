@@ -4490,6 +4490,19 @@ operation (or an `initialize` that does not assign the boxed ivar); a
 per-operator table removes two of them but over-refuses two currently-passing
 programs, so they are recorded as follow-up work (`BLOCKERS.md`).
 
+### M3 iteration 127: `to_s(base)` on a boxed value (2026-10-27)
+
+`x.to_s(base)` on a boxed/poly receiver emitted `SpValue#to_s(Int64)` (Crystal's
+takes an IO) and did not compile. It now emits `sp_to_s_base`: an Integer renders
+in that base, every other receiver raises ArgumentError ("wrong number of
+arguments (given 1, expected 0)"), matching CRuby for a user object or a Float.
+
+`test_poly_to_s_base_user_to_s` is PASS; the manifest changed for exactly that
+program. The other eleven REFUSED→BUILDFAIL follow-ups from the boxed-ivar
+landing were measured to be INTERPROCEDURAL (the boxed value escapes through a
+getter before a concrete method is called on it), so they need poly dispatch, not
+a read-safety predicate.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

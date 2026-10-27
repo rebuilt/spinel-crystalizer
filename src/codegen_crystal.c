@@ -266,6 +266,8 @@ typedef struct {
                            appended only then. */
   int uses_bsearch_range; /* Range#bsearch over an Integer range was emitted;
                            CRuby's sequence search is appended only then. */
+  int uses_to_s_base;   /* to_s(base) on a boxed value was emitted; the
+                           dispatch helper is appended only then. */
   int uses_md_name;     /* a MatchData named-group read was emitted; the
                            helper that answers nil for a known-but-unmatched
                            group and IndexError for an unknown one is appended. */
@@ -8648,6 +8650,20 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       return 1;
     }
   }
+  /* Ruby's `x.to_s(base)` on a boxed value: Integer renders in that base, every
+     other receiver raises ArgumentError (Integer#to_s is the only one taking a
+     base). Crystal's SpValue#to_s takes an IO, so the call does not compile. */
+  if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "to_s") &&
+      (comp_ntype(g->c, recv) == TY_POLY || cr_node_is_spvalue(g, recv)) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 1)) {
+    g->uses_to_s_base = 1;
+    buf_puts(b, "sp_to_s_base(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* An equality SCAN (`include?`/`index`/`rindex`) whose argument is a boxed
      (poly) value needs Ruby's equality between a boxed value and the element;
      the emitted comparison answers false instead. Refuse by name. */
@@ -13949,6 +13965,14 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  return nil if mode != 1\n"
     "  return nil if l > top\n"
     "  l.to_i64\n"
+    "end\n\n");
+
+  /* to_s(base) on a boxed value (see cr_emit_call_special). */
+  if (g.uses_to_s_base) buf_puts(&b,
+    "def sp_to_s_base(x : SpValue, base) : String\n"
+    "  r = x.raw\n"
+    "  return r.to_s(base.to_i) if r.is_a?(Int)\n"
+    "  raise ArgumentError.new(\"wrong number of arguments (given 1, expected 0)\")\n"
     "end\n\n");
 
   /* MatchData named-group read (see cr_emit_call_special). */
