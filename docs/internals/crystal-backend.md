@@ -4456,6 +4456,22 @@ ivar reads already got.
 `test_inference_method_set` is BUILDFAIL → PASS; the manifest changed for exactly
 that one program. Gate green.
 
+### M3 iteration 120: Range#bsearch over a one-sided Integer range (2026-10-27)
+
+Ruby searches the SEQUENCE: a beginless range starts at the Int64 minimum, an
+endless one ends at the maximum, the midpoint is computed so `hi - lo` cannot
+overflow, the mode is decided by the FIRST yielded value (true/false is
+find-minimum, an Integer is find-any), and a nil answer in find-any mode stops
+the search. Crystal's `bsearch` implements only find-minimum over a real
+Enumerable, so a one-sided range compared `Nil`.
+
+`sp_bsearch_range(lo, hi, excl) { }` uses Int128 bounds and implements both
+modes plus the nil rule; it is emitted for a `bsearch` with a block on an Integer
+(or unknown) range.
+
+`test_range_bsearch_beginless_endless` and `_int32` are BUILDFAIL → PASS.
+Manifest 4 programs, all re-run PASS. Gate green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

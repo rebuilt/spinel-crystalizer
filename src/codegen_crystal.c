@@ -264,6 +264,8 @@ typedef struct {
                            only then. */
   int uses_range_minmax; /* Range#min(n)/max(n) was emitted; the helper is
                            appended only then. */
+  int uses_bsearch_range; /* Range#bsearch over an Integer range was emitted;
+                           CRuby's sequence search is appended only then. */
   int uses_md_name;     /* a MatchData named-group read was emitted; the
                            helper that answers nil for a known-but-unmatched
                            group and IndexError for an unknown one is appended. */
@@ -9731,6 +9733,23 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      find-any/any-mode search can hit 2.0 for one block and miss it for another;
      Crystal's bsearch only implements find-minimum. Emit the faithful helper
      for a Float range with a block. */
+  /* Ruby's Range#bsearch over an INTEGER range: a one-sided range spans most of
+     Int64, so the midpoint (hi - lo) overflows; CRuby searches the sequence in
+     unsigned arithmetic. Emit the faithful helper (Int128 bounds). */
+  if (recv >= 0 && block >= 0 && argc == 0 && sp_streq(name, "bsearch") &&
+      (comp_ntype(g->c, recv) == TY_RANGE ||
+       comp_ntype(g->c, recv) == TY_UNKNOWN) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    char rt2[48];
+    snprintf(rt2, sizeof rt2, "__sp_bsi%d", g->tmp_seq++);
+    buf_printf(b, "(%s = ", rt2);
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, "\nsp_bsearch_range(%s.begin, %s.end, %s.excludes_end?)", rt2, rt2, rt2);
+    cr_emit_block(b, g, block, 0, recv, "bsearch");
+    buf_puts(b, ")");
+    g->uses_bsearch_range = 1;
+    return 1;
+  }
   if (recv >= 0 && block >= 0 && argc == 0 && sp_streq(name, "bsearch") &&
       comp_ntype(g->c, recv) == TY_FLOAT_RANGE &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
@@ -13863,6 +13882,41 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    i += 1\n"
     "  end\n"
     "  out\n"
+    "end\n\n");
+
+  /* Range#bsearch over an Integer range (see cr_emit_call_special). */
+  if (g.uses_bsearch_range) buf_puts(&b,
+    "def sp_bsearch_range(lo, hi, excl) : Int64?\n"
+    "  l : Int128 = lo.nil? ? Int64::MIN.to_i128 : lo.to_i64.to_i128\n"
+    "  h : Int128 = hi.nil? ? Int64::MAX.to_i128 : hi.to_i64.to_i128\n"
+    "  h -= 1 if excl && !hi.nil?\n"
+    "  top = h\n"
+    "  return nil if l > h\n"
+    "  mode = 0\n"
+    "  while l <= h\n"
+    "    mid = (l + h) // 2\n"
+    "    v = yield mid.to_i64\n"
+    "    mode = v.is_a?(Int) ? 2 : 1 if mode == 0\n"
+    "    if mode == 1\n"
+    "      if v == true\n"
+    "        h = mid - 1\n"
+    "      else\n"
+    "        l = mid + 1\n"
+    "      end\n"
+    "    else\n"
+    "      return nil unless v.is_a?(Int)   # a nil answer stops the search\n"
+    "      iv = v\n"
+    "      return mid.to_i64 if iv == 0\n"
+    "      if iv < 0\n"
+    "        h = mid - 1\n"
+    "      else\n"
+    "        l = mid + 1\n"
+    "      end\n"
+    "    end\n"
+    "  end\n"
+    "  return nil if mode != 1\n"
+    "  return nil if l > top\n"
+    "  l.to_i64\n"
     "end\n\n");
 
   /* MatchData named-group read (see cr_emit_call_special). */
