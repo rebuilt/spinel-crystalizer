@@ -264,6 +264,8 @@ typedef struct {
                            only then. */
   int uses_range_size;  /* Range#size was emitted; the infinite/endless-end
                            helper is appended only then. */
+  int uses_range_error; /* a one-sided Range query was emitted; RangeError (and
+                           TypeError) are appended only then. */
   int uses_sum_block;   /* a block (or poly-array) `sum` was folded through the
                            boxed sp_add_any; the helper is appended only then. */
   int uses_hash_sum;    /* a Hash#sum was emitted; Ruby's seed rule and
@@ -3134,6 +3136,19 @@ static int cr_recv_lazy_window_chain(CrGen *g, int recv, int depth) {
    concrete: Ruby's String#match (no block) and IO/ARGF gets answer nil on a
    miss/EOF, and Crystal's forms are nilable for the same reason. A local bound
    from one is registered in nilable_locals so a receiver read can assert. */
+/* The RangeNode a receiver expression denotes when it is one-sided (beginless
+   `..5` or endless `1..`), through parentheses; -1 otherwise. */
+static int cr_one_sided_range(CrGen *g, int recv, int *beginless, int *endless) {
+  int id = recv;
+  while (id >= 0 && nt_kind(g->nt, id) == NK_ParenthesesNode)
+    id = cr_single_expr(g->nt, nt_ref(g->nt, id, "body"));
+  if (id < 0 || nt_kind(g->nt, id) != NK_RangeNode) return -1;
+  int l = nt_ref(g->nt, id, "left"), r = nt_ref(g->nt, id, "right");
+  *beginless = (l < 0 && r >= 0);
+  *endless = (l >= 0 && r < 0);
+  return (*beginless || *endless) ? id : -1;
+}
+
 /* Does `val` (an ArrayNode) hold a beginless/endless Range element? */
 static int cr_array_has_endless_range(CrGen *g, int val) {
   if (val < 0 || nt_kind(g->nt, val) != NK_ArrayNode) return 0;
@@ -8348,6 +8363,46 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* A one-sided Range answers Ruby's rules, not Crystal's: `(..5).max` is 5,
+     counting one is Infinity, but `first`/`min` on a beginless range and
+     `last`/`max` on an endless one raise RangeError, and `to_a` on a beginless
+     one raises TypeError ("can't iterate from NilClass"). */
+  if (recv >= 0 && block < 0 && argc == 0) {
+    int rbl = 0, rel = 0;
+    int rng = cr_one_sided_range(g, recv, &rbl, &rel);
+    if (rng >= 0) {
+      const char *rerr = NULL;
+      int rtype = 0;
+      if (sp_streq(name, "max")) {
+        if (rbl) { cr_emit_expr(g, nt_ref(g->nt, rng, "right"), b); return 1; }
+        if (rel) rerr = "cannot get the maximum of endless range";
+      } else if (sp_streq(name, "min")) {
+        if (rbl) rerr = "cannot get the minimum of beginless range";
+      } else if (sp_streq(name, "first")) {
+        if (rbl) rerr = "cannot get the first element of beginless range";
+      } else if (sp_streq(name, "last")) {
+        if (rel) rerr = "cannot get the last element of endless range";
+      } else if (sp_streq(name, "minmax")) {
+        if (rbl) rerr = "cannot get the minimum of beginless range";
+        else if (rel) rerr = "cannot get the maximum of endless range";
+      } else if (sp_streq(name, "to_a")) {
+        if (rbl) rtype = 1;
+      } else if (sp_streq(name, "count")) {
+        buf_puts(b, "Float64::INFINITY");
+        return 1;
+      }
+      if (rerr) {
+        g->uses_range_error = 1;
+        buf_printf(b, "(raise RangeError.new(\"%s\"))", rerr);
+        return 1;
+      }
+      if (rtype) {
+        g->uses_range_error = 1;
+        buf_puts(b, "(raise TypeError.new(\"can't iterate from NilClass\"))");
+        return 1;
+      }
+    }
+  }
   /* Ruby's Range#size counts an infinite or endless end as Float::INFINITY;
      Crystal's `size` converts the end to Int64 and raises Arithmetic overflow
      for `(1..Float::INFINITY)`. Answer Ruby's value. */
@@ -13238,6 +13293,11 @@ char *codegen_program_crystal(const NodeTable *nt) {
      Appended only when used. */
   /* Ruby's TypeError has no Crystal counterpart; define it once for whichever
      helper raises it. */
+  if (g.uses_range_error)
+    buf_puts(&b, "class RangeError < Exception\nend\n\n");
+  if (g.uses_range_error && !g.uses_to_h && !g.uses_class_render_type_error &&
+      !g.uses_file_join && !g.uses_hash_sum)
+    buf_puts(&b, "class TypeError < Exception\nend\n\n");
   if (g.uses_to_h || g.uses_class_render_type_error || g.uses_file_join ||
       g.uses_hash_sum) buf_puts(&b,
     "class TypeError < Exception\n"

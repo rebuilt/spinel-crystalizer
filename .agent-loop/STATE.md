@@ -1,14 +1,14 @@
 # Loop state
 
-Last updated: 2026-10-27 (iteration 88: Range#take + infinite EndRange size)
-Base commit: `7b12de717` (iteration 87: name spellings)
-Current milestone: **M3 — zero BUILDFAIL rows** (335 expected at 928 PASS)
-PASS **918** adopted (928 expected); DIFF 72 (0 fixable); BUILDFAIL 344 (335
+Last updated: 2026-10-27 (iteration 89: one-sided Range queries)
+Base commit: `59addf067` (iteration 88: Range#take + infinite-end size)
+Current milestone: **M3 — zero BUILDFAIL rows** (334 expected at 929 PASS)
+PASS **918** adopted (929 expected); DIFF 72 (0 fixable); BUILDFAIL 344 (334
 expected); REFUSED 6,603 (6,604 expected)
-Status: **green; nine BUILDFAIL→PASS rungs since the 918 baseline.** Iterations
-83–88: one-class hash value unbox, the File class surface, `Hash#sum`, the sum
-block fold (+3), name spellings (+2) and Range#take/size with an infinite end
-(+1, plus one DIFF→PASS). The three parked clusters (union `sub`/`split`,
+Status: **green; ten BUILDFAIL→PASS rungs since the 918 baseline.** Iterations
+83–89: one-class hash value unbox, the File class surface, `Hash#sum`, the sum
+block fold (+3), name spellings (+2), Range#take/size (plus a DIFF→PASS) and
+one-sided Range queries. The three parked clusters (union `sub`/`split`,
 block-call index parens, boxed-hash merge/store) all need representation rungs.
 
 **Re-baseline debt:** one inventory row is now stale —
@@ -202,14 +202,13 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-`test_range_one_sided_queries` (BUILDFAIL) is the nearest neighbour of the
-last rung — re-emit it and check whether its remaining error is the same
-Range shape (`size`/`take`/`first` on a one-sided range) or a new seam. If it is
-new, take the blockless-Enumerator arm for a boxed/poly receiver
-(`test_poly_blockless_map_enum`), which is the next queued rung from iteration
-87; `test_issue_2930`'s 2-param auto-splat stays behind it because the analyzer
-calls the receiver poly while it emits as an Array (the confusion that cost
-three narrowings in iteration 86).
+The Range surface is now closed for the measured shapes; the remaining
+`Range(…)` errors in the survey are arity/`select`-specific singletons. Take the
+blockless-Enumerator arm for a boxed/poly receiver (`test_poly_blockless_map_enum`:
+`h[:k].map` with no block must answer an Enumerator whose `each` replays the
+original method, `to_a` materializes it and `class` is `Enumerator`). That is a
+runtime object plus an emitter arm; measure it on `poly_blockless_*` and every
+program the manifest moves before landing.
 
 ## Recent iterations
 
@@ -307,3 +306,4 @@ three narrowings in iteration 86).
 | 92 | 2026-10-27 | iteration 86: the sum family's block members | 3 BUILDFAIL→PASS, 0 regressions; gate green | 924* expected | `sp_add_any(SpValue, SpValue)` + `sp_coerce_name`, `sp_sum_boxed`/`sp_sum_seed_boxed`/`sp_sum_block` folding from `sp_box(0)`. Three regressions caught by the changed-program run and fixed by narrowings: Array seed (concat), user-object seed (its own `+`), analyzer-poly-but-emitted-concrete receivers. Manifest 48 programs, all re-run (exactly 3 status changes, all gains). *Expected count, not a re-baseline. |
 | 93 | 2026-10-27 | iteration 87: name spellings (`filter`, `Value`) | 2 BUILDFAIL→PASS, 0 regressions; gate green | 926* expected | `filter`/`filter!` → `select`/`select!` in `cr_translate_name` (user methods keep the name); a user class named `Value` (Crystal stdlib struct) is emitted as `Sp_Value`, and the ConstantRead class reference follows. `test_object_truthy` and `test_block_value_cond_boxed` PASS; manifest 6 programs, all re-run, exactly two status changes, both gains. *Expected count, not a re-baseline. |
 | 94 | 2026-10-27 | iteration 88: Range#take + infinite-end size | 1 BUILDFAIL→PASS + 1 DIFF→PASS, 0 regressions; gate green | 928* expected | `take`→`first` for a Range receiver; `sp_range_size` answers `Float64::INFINITY` for an endless/infinite-Float end (Crystal's size overflowed at `(1..Float::INFINITY)`). `test_range_size_infinite_local` and `test_range_unbounded_bounds` PASS; 6 changed programs re-run, the other 4 unchanged. Inventory row for the DIFF→PASS left until the next adopted run. *Expected count, not a re-baseline. |
+| 95 | 2026-10-27 | iteration 89: one-sided Range queries | 1 BUILDFAIL→PASS, 0 regressions; gate green | 929* expected | `cr_one_sided_range` + Ruby's answers for a literal one-sided Range: `(..5).max`→end, `count`→Infinity, `first`/`min` on beginless and `last`/`max`/`minmax` on endless raise RangeError, `to_a` on beginless raises TypeError (`class RangeError` emitted on first use). Manifest changed for exactly that program. *Expected count, not a re-baseline. |

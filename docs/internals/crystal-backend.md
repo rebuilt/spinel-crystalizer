@@ -4081,6 +4081,20 @@ all re-run: 4 PASS, 1 DIFF and 1 BUILDFAIL both unchanged. Its inventory row is
 left in place until the next full run is adopted, since the inventory check
 validates against the committed baseline.
 
+### M3 iteration 89: one-sided Range queries (2026-10-27)
+
+Crystal's beginless range is `Range(Nil, Int64)`, so `(..5).max` compared `Nil`,
+and a blockless `count` on an endless range would iterate forever. Ruby's rules
+for the no-argument queries are now emitted at the call when
+`cr_one_sided_range` finds a literal one-sided Range (through parentheses): a
+beginless `max` is the range's end, `count` is `Float64::INFINITY`, `first`/`min`
+on a beginless range and `last`/`max`/`minmax` on an endless one raise
+`RangeError` (the class is emitted alongside on first use), and `to_a` on a
+beginless range raises Ruby's TypeError ("can't iterate from NilClass").
+
+`test_range_one_sided_queries` is PASS. Manifest changed for exactly that one
+program. Gate green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
