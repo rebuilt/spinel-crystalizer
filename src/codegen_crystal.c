@@ -9253,12 +9253,50 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   return 0;
 }
 
+/* Does any node under `id` have kind `want`? Used to ask whether a block body
+   contains a `yield` (Crystal expands exactly those blocks at the call site). */
+static int cr_node_has_kind(const NodeTable *nt, int id, NodeKind want, int depth) {
+  if (id < 0 || depth > 48) return 0;
+  if (nt_kind(nt, id) == want) return 1;
+  int nr = nt_num_refs(nt, id);
+  for (int i = 0; i < nr; i++)
+    if (cr_node_has_kind(nt, nt_ref_at(nt, id, i), want, depth + 1)) return 1;
+  int na = nt_num_arrs(nt, id);
+  for (int i = 0; i < na; i++) {
+    int n = 0; const int *a = nt_arr_at(nt, id, i, &n);
+    for (int k = 0; k < n; k++)
+      if (cr_node_has_kind(nt, a[k], want, depth + 1)) return 1;
+  }
+  return 0;
+}
+
 static void cr_emit_call(CrGen *g, int id, Buf *b) {
   const char *name = nt_str(g->nt, id, "name");
   int recv  = nt_ref(g->nt, id, "receiver");
   int argc  = 0; const int *argv = call_args(g->nt, id, &argc);
   int block = nt_ref(g->nt, id, "block");
   if (!name) { g->unsupported++; buf_puts(b, "nil"); return; }
+  /* Crystal inlines a block that itself contains a `yield` into the callee at
+     every call site. Handing such a block back to the SAME self-recursive
+     yielding method (which the analyzer already marks is_lowered_yield) makes
+     that expansion run forever: "recursive block expansion". There is no
+     finite Crystal form for the recursive step, so refuse it by name instead of
+     shipping a file the compiler rejects with an internal-sounding message. */
+  if (block >= 0 && recv < 0 && g->cur_meth && g->cur_meth->name &&
+      sp_streq(name, g->cur_meth->name)) {
+    Scope *cs = cr_callee_scope_of_node(g, name, id);
+    if (cs && cs->is_lowered_yield) {
+      int blkbody = nt_ref(g->nt, block, "body");
+      if (blkbody >= 0 && cr_node_has_kind(g->nt, blkbody, NK_YieldNode, 0)) {
+        cr_mark_unsupported(g, id,
+          "a block that itself yields, passed back into the same self-recursive "
+          "yielding method (Crystal expands such a block at every call site, so "
+          "the recursion never ends)");
+        buf_puts(b, "nil");
+        return;
+      }
+    }
+  }
   /* A desugared iterator whose RUBY call answers its receiver
      (`enum_self_result`): `recv.upto(limit) { }` became `range.each { }`, but
      Ruby's value is recv. Evaluate the walk, then answer the receiver. Only a

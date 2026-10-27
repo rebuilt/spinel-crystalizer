@@ -3464,6 +3464,25 @@ programs (1,343→1,341 emitted, 6,596→6,598 refused); the two baselined PASSe
 among them and all 5 PASSes of the 23-file block-parameter subset stayed PASS.
 Expected corpus: PASS 892, DIFF 73, BUILDFAIL 374, REFUSED 6,598.
 
+### M3 iteration 56: refusing recursive block expansion (2026-10-26)
+
+A self-recursive method that yields and forwards a block which itself yields
+(`gen(n - 1) { |x| yield x }`) makes Crystal's compiler inline that block at the
+recursive call site forever (`recursive block expansion`, `call.cr:454`). The
+analyzer already marks the method `Scope.is_lowered_yield` (the C backend passes
+the block as a proc); the Crystal backend emits a literal `yield`, so there is no
+finite form. `cr_emit_call` now refuses a bare call to the current method when
+the callee is `is_lowered_yield` and the passed block's body contains a
+`YieldNode` (`cr_node_has_kind`). Entry calls with non-yielding blocks, and
+non-yielding recursive methods, are untouched.
+
+Measured: `test_lowered_block_given`, `test_lowered_yield_block_value_types` and
+`test_recursive_implicit_yield_value` BUILDFAIL→**REFUSED** with that reason. The
+manifest changed for exactly those three programs (1,341→1,338 emitted,
+6,598→6,601 refused). Expected corpus: PASS 892, DIFF 73, BUILDFAIL **371**,
+REFUSED 6,601. Mutual recursion through yielding blocks is still uncovered; no
+corpus instance.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
