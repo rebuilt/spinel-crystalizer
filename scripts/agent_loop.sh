@@ -229,16 +229,16 @@ archive_corpus() {
   if [ "$force_full" = 1 ] || [ -z "$prev" ] \
      || { [ "$full_every" -gt 0 ] && [ $((corpus_runs % full_every)) -eq 0 ]; }; then
     say "corpus run $corpus_runs: full -> $out (jobs=$CORPUS_JOBS)"
-    bash scripts/crystal_corpus_delta.sh --full "$out" "$CORPUS_JOBS" 2>&1 | tee "$out/delta.log"
+    bash scripts/crystal_corpus_delta.sh --full "$out" "$CORPUS_JOBS" 2>&1 | tee "$out.log"
   else
     say "corpus run $corpus_runs: delta from ${prev##*/} -> $out (jobs=$CORPUS_JOBS)"
-    bash scripts/crystal_corpus_delta.sh --prev "$prev" "$out" "$CORPUS_JOBS" 2>&1 | tee "$out/delta.log"
+    bash scripts/crystal_corpus_delta.sh --prev "$prev" "$out" "$CORPUS_JOBS" 2>&1 | tee "$out.log"
   fi
   rc=${PIPESTATUS[0]}
 
   if [ "$rc" -ne 0 ] || [ ! -f "$out/results.txt" ]; then
-    say "corpus run failed (rc=$rc); see $out/delta.log"
-    tail -n 20 "$out/delta.log" >&2
+    say "corpus run failed (rc=$rc); see $out.log"
+    tail -n 20 "$out.log" >&2
     return 1
   fi
 
