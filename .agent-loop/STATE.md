@@ -1,9 +1,9 @@
 # Loop state
 
-Last updated: 2026-10-27 (iteration 117: nilable-local pin for a bare nil write)
-Base commit: `46ee18608` (iteration 116: frontier triage)
-Current milestone: **M3 — zero BUILDFAIL rows** (305 expected at 949 PASS)
-PASS **918** adopted (949 expected); DIFF 72 (0 fixable); BUILDFAIL 344 (305
+Last updated: 2026-10-27 (iteration 118: nilable attr_reader asserts)
+Base commit: `143ec5818` (iteration 117: nilable-local pin)
+Current milestone: **M3 — zero BUILDFAIL rows** (304 expected at 950 PASS)
+PASS **918** adopted (950 expected); DIFF 72 (0 fixable); BUILDFAIL 344 (304
 expected); REFUSED 6,603 (6,612 expected)
 Status: **green; sixteen BUILDFAIL→PASS rungs since the 918 baseline, plus
 five named refusals at iterations 94–95, a
@@ -2852,6 +2852,7 @@ program the manifest moves before landing.
 | 116 | 2026-10-27 | iteration 112: inject with a run-time operator | 2 BUILDFAIL→PASS, 0 regressions; gate green | 946* expected | `sp_reduce_op` takes the raw operator (Symbol passes, a String maps `+ - * / & \|`, anything else raises Ruby's TypeError with inspect) and Hash overloads fold `h.to_a`; the arm fires for any non-hash receiver. `inject_runtime_operator` and `poly_inject_runtime_operator` PASS; manifest 4 programs, all re-run PASS. *Expected count, not a re-baseline. |
 | 119 | 2026-10-27 | iteration 115: MatchData named groups | 1 REFUSED→PASS, 0 regressions; gate green | 947* expected | `names` → `named_captures.keys` (refusal row removed); `md[:name]`/`md[sym]` → `sp_md_name` (IndexError for an unknown name, nil for a known-unmatched one, assert in a value position), restricted to a statically MatchData receiver (the poly heuristic turned `poly_recv_hash_dup` DIFF→BUILDFAIL). Manifest 19 programs, all re-run. *Expected count, not a re-baseline. |
 | 121 | 2026-10-27 | iteration 117: nilable-local pin for bare `nil` | 2 BUILDFAIL→PASS, 0 regressions; gate green | 949* expected | The registration guard (`cr_value_maybe_nil`) only answered for a fixed call set, so a `nil` write never registered; it now registers directly, and `=~`/`!~` joined the nil-tolerant set (otherwise `nil_match_op_variable` regressed). `bundle_classd_50` and `inlined_ensure_tail_resource_idiom` PASS; manifest 6 programs, all re-run. *Expected count, not a re-baseline. |
+| 122 | 2026-10-27 | iteration 118: nilable attr_reader assert | 1 BUILDFAIL→PASS, 0 regressions; gate green | 950* expected | `cr_recv_nilable_reader`: a zero-arg generated attr_reader of a nilable ivar asserts `.not_nil!` in a nil-intolerant receiver position (the ivar-read treatment applied through the reader). `test_inference_method_set` PASS; manifest changed for exactly that program. *Expected count, not a re-baseline. |
 | 120 | 2026-10-27 | iteration 116: Struct values_at / Float index | no source change; fast gate green | 947 (expected) | A generated Struct#values_at worked for simple cases but the program's `[s, 0][0]` receiver is `Int64 \| S` (union dispatch, parked) and the change touched every Struct body for no PASS gain; `Struct#[]` with a Float is refused at Struct.new (poly ivars). Both reverted. *No change. |
 | 118 | 2026-10-27 | iteration 114: `slice(regexp)` explored | no source change; fast gate green | 946 (expected) | The narrow `String#slice(regexp[, group])` lowering was implemented and reverted: the program then hit a SYMBOL named-capture read (`c[pattern, :ver]` → `[:ver]?` on MatchData) and needs more shapes. General `slice`→`[]` parked in BLOCKERS.md with three measurements. *No change. |
 | 117 | 2026-10-27 | iteration 113: slice `[]?` provenance | no source change; fast gate green | 946 (expected) | Third `slice`→`[]` attempt with a debug print: `g->nil_ok` is **0** at `a.slice(4..).nil?`, so the nilable rule cannot fire; the plain `a[4..].nil?` `[]?` comes from the CONST-ARRAY out-of-range rule, which has no Range handling. Reverted (it also turned 2 REFUSED into BUILDFAIL). *No change. |

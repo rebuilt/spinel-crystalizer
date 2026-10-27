@@ -3286,6 +3286,34 @@ static int cr_recv_nilable_ivar(CrGen *g, int recv) {
   return nameset_has(&g->nilable_ivars, key);
 }
 
+/* A generated attr_reader whose ivar declaration is nilable answers `T?`:
+   `c.block.x` must assert at the call site (Ruby raises on a nil receiver). */
+static int cr_recv_nilable_reader(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, recv, "name");
+  int r = nt_ref(g->nt, recv, "receiver");
+  if (!nm || r < 0 || nt_ref(g->nt, recv, "block") >= 0) return 0;
+  int an = 0;
+  call_args(g->nt, recv, &an);
+  if (an != 0) return 0;
+  TyKind rt = comp_ntype(g->c, r);
+  int tci = ty_is_object(rt) ? ty_object_class(rt) : -1;
+  if (tci < 0) return 0;
+  char iv[136];
+  snprintf(iv, sizeof iv, "@%s", nm);
+  for (int c = tci; c >= 0 && c < g->c->nclasses;
+       c = cr_emitted_parent(g, &g->c->classes[c])) {
+    ClassInfo *cl = &g->c->classes[c];
+    for (int i = 0; i < cl->nreaders; i++) {
+      if (!cl->readers[i] || !sp_streq(cl->readers[i], nm)) continue;
+      char key[176];
+      snprintf(key, sizeof key, "c%d@%s", c, iv);
+      return nameset_has(&g->nilable_ivars, key);
+    }
+  }
+  return 0;
+}
+
 static void cr_emit_recv(CrGen *g, int recv, Buf *b) {
   /* The receiver position's nil-tolerance: 1 for a nil-safe read (`[]`, `min`,
      `max`, `gets`, `nil?`/`inspect`/`to_s`), 0 when the call itself would fail
@@ -3298,6 +3326,7 @@ static void cr_emit_recv(CrGen *g, int recv, Buf *b) {
   if (cr_recv_lazy_window(g, recv)) buf_puts(b, ".to_a");
   if (!nok) {
     int assert_nil = cr_recv_nilable_ivar(g, recv);
+    if (!assert_nil) assert_nil = cr_recv_nilable_reader(g, recv);
     if (!assert_nil && recv >= 0 && nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
       const char *rn = nt_str(g->nt, recv, "name");
       assert_nil = rn && cr_pin_has(g, &g->nilable_locals, recv, rn);

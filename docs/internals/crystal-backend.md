@@ -4443,6 +4443,19 @@ from PASS to a NilAssertionError.
 BUILDFAIL → PASS. Manifest 6 programs, all re-run, no status regressions. Gate
 green.
 
+### M3 iteration 118: a nilable attr_reader asserts at the call site (2026-10-27)
+
+A reader for an ivar the class never assigns in `initialize` answers `T?`
+(`@block : Block?`), so `c.block.x` failed to compile in Crystal while Ruby
+raises only when the value is nil. `cr_recv_nilable_reader` recognises a
+zero-argument call that is a generated attr_reader (walking `readers[]` up the
+emitted parents) whose ivar is registered in `nilable_ivars`, and the receiver
+emission asserts `.not_nil!` in a nil-intolerant position — the same treatment
+ivar reads already got.
+
+`test_inference_method_set` is BUILDFAIL → PASS; the manifest changed for exactly
+that one program. Gate green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
