@@ -66,7 +66,10 @@ CRYSTAL="${CRYSTAL:-crystal}"
 
 cd "$(git rev-parse --show-toplevel)" || exit 1
 REPO=$PWD
-SPINEL="$REPO/bin/spinel"
+# The delta runner hashes the emitted Crystal with the emission-manifest pass and
+# then has the corpus re-emit the changed programs. Both must use the same
+# emitter, so allow an override instead of pinning the path here.
+SPINEL="${SPINEL:-$REPO/bin/spinel}"
 
 [ -f "$LIST" ] || { echo "crystal-corpus: no such list: $LIST" >&2; exit 2; }
 [ -x "$SPINEL" ] || { echo "crystal-corpus: spinel not built: $SPINEL" >&2; exit 2; }

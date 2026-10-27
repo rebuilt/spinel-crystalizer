@@ -18,9 +18,10 @@
 #   LOOP_AGENT          agent id                  (default: crystalizer)
 #   LOOP_SESSION        stable session id         (default: ses_crystalizerloop)
 #   LOOP_MAX_ITERS      turn cap                  (default: 40)
-#   LOOP_CORPUS_EVERY   full corpus every N turns (default: 5)
+#   LOOP_CORPUS_EVERY   corpus run every N turns  (default: 5)
+#   LOOP_CORPUS_FULL    force a full (non-delta) corpus run (default: 0)
+#   LOOP_CORPUS_FULL_EVERY  full run every N corpus cycles, 0 = never (default: 20)
 #   LOOP_CORPUS_JOBS    parallel crystal builds   (default: all cores)
-#   LOOP_CORPUS_WORKDIR scratch space             (default: /tmp/spinel-agent-corpus)
 #   LOOP_RUN_TIMEOUT    per-turn timeout          (default: 4h)
 #   LOOP_STALL_LIMIT    corpus cycles without gains before stopping (default: 3)
 #   LOOP_FAIL_LIMIT     consecutive failed turns before stopping (default: 3)
@@ -37,9 +38,11 @@
 #             1 setup error.
 set -uo pipefail
 
+usage() { awk 'NR>1 { if (/^#/) print; else exit }' "$0"; }
+
 DRY_RUN=0
 case "${1:-}" in
-  -h|--help) sed -n '2,32p' "$0"; exit 0 ;;
+  -h|--help) usage; exit 0 ;;
   --dry-run|--check) DRY_RUN=1 ;;
   "") ;;
   *) echo "usage: agent_loop.sh [--dry-run|--help]" >&2; exit 2 ;;
@@ -52,7 +55,6 @@ SESSION="${LOOP_SESSION:-ses_crystalizerloop}"
 MAX_ITERS="${LOOP_MAX_ITERS:-40}"
 CORPUS_EVERY="${LOOP_CORPUS_EVERY:-5}"
 CORPUS_JOBS="${LOOP_CORPUS_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 8)}"
-CORPUS_WORKDIR="${LOOP_CORPUS_WORKDIR:-/tmp/spinel-agent-corpus}"
 RUN_TIMEOUT="${LOOP_RUN_TIMEOUT:-4h}"
 STALL_LIMIT="${LOOP_STALL_LIMIT:-3}"
 FAIL_LIMIT="${LOOP_FAIL_LIMIT:-3}"
@@ -85,6 +87,10 @@ fi
 
 mkdir -p "$LOGDIR" "$ARCHIVE"
 [ -f "$HISTORY" ] || printf 'timestamp\tpass\tdiff\texitdiff\tbuildfail\tbuildtimeout\trefused\tfixable\tcorpus_gate_rc\tinventory_rc\n' > "$HISTORY"
+# Count corpus runs from the archive history so LOOP_CORPUS_FULL_EVERY survives a
+# driver restart instead of resetting to 1.
+corpus_runs=$(($(wc -l < "$HISTORY") - 1))
+[ "$corpus_runs" -lt 0 ] && corpus_runs=0
 
 # The loop commits every green step. A dirty base would blur what an iteration
 # changed, and the first bail-out would be indistinguishable from pre-existing
@@ -190,31 +196,51 @@ ${note}"
   return "$rc"
 }
 
+# Newest completed archive the delta runner can use as a cache. Archives written
+# before the delta runner existed have no meta.tsv/env.txt, so the first run
+# after the upgrade seeds with a full run and every later one is a delta.
+previous_corpus_run() {
+  local d
+  for d in $(ls -dt "$ARCHIVE"/*/ 2>/dev/null); do
+    d=${d%/}
+    if [ -f "$d/meta.tsv" ] && [ -f "$d/env.txt" ] && [ -f "$d/results.txt" ] && [ -f "$d/COMPLETE" ]; then
+      printf '%s\n' "$d"
+      return 0
+    fi
+  done
+  return 1
+}
+
 archive_corpus() {
-  local ts out run list rc grc irc pass diff exitdiff buildfail buildtimeout refused fixable total
+  local ts out prev rc grc irc pass diff exitdiff buildfail buildtimeout refused fixable total
+  local full_every force_full
   ts=$(date +%Y%m%d-%H%M%S)
   out="$ARCHIVE/$ts"
-  run="$CORPUS_WORKDIR/$ts/run"
-  # crystal_corpus.sh does `rm -rf "$OUT"` before it reads the list, so the list
-  # must live OUTSIDE the results directory or the runner deletes its own input.
-  list="$CORPUS_WORKDIR/$ts/list.txt"
-  mkdir -p "$out" "$run" "$(dirname "$list")"
+  mkdir -p "$out"
 
-  say "full corpus run -> $run (jobs=$CORPUS_JOBS); this takes a while"
-  bash scripts/crystal_corpus_list.sh > "$list" 2>"$out/list.err"
-  bash scripts/crystal_corpus.sh "$list" "$run" "$CORPUS_JOBS" > "$out/run.log" 2>&1
-  rc=$?
+  full_every="${LOOP_CORPUS_FULL_EVERY:-20}"
+  force_full="${LOOP_CORPUS_FULL:-0}"
+  corpus_runs=$((${corpus_runs:-0} + 1))
+  prev=$(previous_corpus_run) || prev=""
 
-  if [ ! -f "$run/results.txt" ]; then
-    say "corpus run produced no results (rc=$rc); see $out/run.log"
+  # A full run is the only source a baseline may be re-baselined from, and the
+  # backstop for a cache-key gap. Delta runs reuse the previous verdict for
+  # programs whose emitted .cr and test source did not change.
+  if [ "$force_full" = 1 ] || [ -z "$prev" ] \
+     || { [ "$full_every" -gt 0 ] && [ $((corpus_runs % full_every)) -eq 0 ]; }; then
+    say "corpus run $corpus_runs: full -> $out (jobs=$CORPUS_JOBS)"
+    bash scripts/crystal_corpus_delta.sh --full "$out" "$CORPUS_JOBS" 2>&1 | tee "$out/delta.log"
+  else
+    say "corpus run $corpus_runs: delta from ${prev##*/} -> $out (jobs=$CORPUS_JOBS)"
+    bash scripts/crystal_corpus_delta.sh --prev "$prev" "$out" "$CORPUS_JOBS" 2>&1 | tee "$out/delta.log"
+  fi
+  rc=${PIPESTATUS[0]}
+
+  if [ "$rc" -ne 0 ] || [ ! -f "$out/results.txt" ]; then
+    say "corpus run failed (rc=$rc); see $out/delta.log"
+    tail -n 20 "$out/delta.log" >&2
     return 1
   fi
-
-  cp "$run/results.txt" "$out/results.txt"
-  cp "$list" "$out/list.txt" 2>/dev/null
-  cp -a "$run/logs" "$out/logs" 2>/dev/null
-  mkdir -p "$out/work"
-  find "$run/work" -maxdepth 1 -name '*.cr' -exec cp {} "$out/work/" \; 2>/dev/null
 
   bash scripts/crystal_corpus_gate.sh "$out/results.txt" > "$out/corpus-gate.txt" 2>&1
   grc=$?
@@ -238,7 +264,6 @@ archive_corpus() {
   say "corpus gate rc=$grc, inventory rc=$irc -> $out"
   [ "$grc" -eq 0 ] || say "REGRESSION: a baselined PASS stopped passing; see $out/corpus-gate.txt"
 
-  rm -rf "$CORPUS_WORKDIR/$ts"
   return 0
 }
 

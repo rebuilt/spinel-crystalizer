@@ -45,6 +45,7 @@ spinel --target crystal app.rb        # crystal build --release -> ./app, then r
  scripts/crystal_difference_test.sh    # pin each Ruby-vs-Crystal difference: agree / refuse / diverge
  scripts/crystal_corpus_list.sh        # the corpus program list the gate measures
  scripts/crystal_corpus.sh            # run the whole corpus vs CRuby -> results.txt
+ scripts/crystal_corpus_delta.sh      # rebuild only programs whose emitted .cr changed
  scripts/crystal_corpus_gate.sh        # fail if a baseline-PASS stopped passing
  scripts/crystal_obstacle_survey.sh    # per-reason first- and sole-obstacle histograms
  scripts/crystal_buildfail_survey.sh   # cluster the FIRST error of each BUILDFAIL (the frontier refusals cannot see)

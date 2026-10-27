@@ -32,6 +32,15 @@ bash scripts/crystal_corpus.sh /tmp/corpus.txt /tmp/corpus 16
 bash scripts/crystal_corpus_gate.sh /tmp/corpus/results.txt
 ```
 
+Delta corpus (same release oracle, but reuses the verdict for programs whose
+emitted `.cr` and test source are unchanged):
+
+```sh
+bash scripts/crystal_corpus_delta.sh --full /tmp/corpus-a 16             # seed
+bash scripts/crystal_corpus_delta.sh --prev /tmp/corpus-a /tmp/corpus-b 16
+bash scripts/crystal_corpus_delta.sh --prev /tmp/corpus-a --rerun test_foo /tmp/corpus-c 16
+```
+
 ## Crystal backend rules
 
 - `PASS` means byte-identical stdout and matching exit status against CRuby.
