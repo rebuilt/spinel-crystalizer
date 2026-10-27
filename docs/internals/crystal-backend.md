@@ -4241,6 +4241,19 @@ seconds; `Time.new` with numeric fields uses the local zone.
 `test_issue_3099` is PASS. Manifest changed for 4 programs, the other three
 keeping their status. Gate green.
 
+### M3 iteration 102: Time constructor argument coercion and Time#mon/mday (2026-10-27)
+
+Ruby's `Time.utc`/`local`/`new` accept numeric Strings for every field and a
+3-letter English month name (any case) for the month, with only year and month
+required; `Time#mon`/`#mday` are aliases of `month`/`day`. The constructor
+helpers now take raw field values (`sp_time_int` for Int or numeric String,
+`sp_time_month` for the 3-letter name then the number, day defaulting to 1), and
+`cr_translate_name` renames `mon`/`mday` for a TY_TIME receiver.
+
+`test_time_numeric_string_args` and `test_time_month_name_arg` are PASS, as is
+iteration 100's `test_issue_3099`. Manifest changed for 4 programs; the fourth
+keeps its BUILDFAIL on the `Time#<=>` non-Time seam. Gate green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

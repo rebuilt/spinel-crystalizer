@@ -3837,6 +3837,13 @@ static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) 
     return "ends_with?";
   }
   if (sp_streq(n, "exclude_end?"))  return "excludes_end?";
+  /* Ruby's Time#mon / Time#mday are aliases of month / day; Crystal spells the
+     full names. */
+  if ((sp_streq(n, "mon") || sp_streq(n, "mday")) && recv >= 0 &&
+      comp_ntype(g->c, recv) == TY_TIME) {
+    if (cr_user_method_ok(g, n, TY_TIME, 0)) return n;
+    return sp_streq(n, "mon") ? "month" : "day";
+  }
   /* Ruby's `filter`/`filter!` are aliases of `select`/`select!` on the receivers
      Ruby defines them on (Array, Hash, Set); Crystal spells them `select`. A
      user class that defines its own keeps the name. */
@@ -8634,7 +8641,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      out-of-range month/day/hour/minute/second raises ArgumentError, while a
      valid but impossible day (Feb 30) normalizes and a 60th second rolls into
      the next minute. Crystal's Time.utc silently normalizes every field. */
-  if (recv >= 0 && block < 0 && argc >= 3 && argc <= 6 &&
+  if (recv >= 0 && block < 0 && argc >= 2 && argc <= 6 &&
       nt_kind(g->nt, recv) == NK_ConstantReadNode &&
       sp_streq(nt_str(g->nt, recv, "name"), "Time") &&
       (sp_streq(name, "utc") || sp_streq(name, "local") || sp_streq(name, "new"))) {
@@ -13697,6 +13704,24 @@ char *codegen_program_crystal(const NodeTable *nt) {
 
   /* Time.utc/local/new field validation (see cr_emit_call_special). */
   if (g.uses_time_ctor) buf_puts(&b,
+    "def sp_time_int(v) : Int64\n"
+    "  case v\n"
+    "  when Int then v.to_i64\n"
+    "  when String\n"
+    "    x = v.strip.to_i64?\n"
+    "    raise ArgumentError.new(\"not a number\") if x.nil?\n"
+    "    x\n"
+    "  when Nil then 0_i64\n"
+    "  else raise ArgumentError.new(\"not a number\")\n"
+    "  end\n"
+    "end\n"
+    "def sp_time_month(v) : Int64\n"
+    "  if v.is_a?(String) && v.size == 3\n"
+    "    idx = %w(jan feb mar apr may jun jul aug sep oct nov dec).index(v.downcase)\n"
+    "    return (idx + 1).to_i64 if idx\n"
+    "  end\n"
+    "  sp_time_int(v)\n"
+    "end\n"
     "def sp_time_fields(m : Int, d : Int, h : Int, mi : Int, s : Int) : Nil\n"
     "  raise ArgumentError.new(\"mon out of range\") unless 1 <= m <= 12\n"
     "  raise ArgumentError.new(\"mday out of range\") unless 1 <= d <= 31\n"
@@ -13704,13 +13729,25 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  raise ArgumentError.new(\"min out of range\") unless 0 <= mi <= 59\n"
     "  raise ArgumentError.new(\"sec out of range\") unless 0 <= s <= 60\n"
     "end\n"
-    "def sp_time_utc(y, m, d, h = 0, mi = 0, s = 0) : Time\n"
-    "  sp_time_fields(m, d, h, mi, s)\n"
-    "  Time.utc(y.to_i32, m.to_i32, 1) + ((d - 1) * 86400 + h * 3600 + mi * 60 + s).seconds\n"
+    "def sp_time_utc(y, m, d = 1, h = 0, mi = 0, s = 0) : Time\n"
+    "  yy = sp_time_int(y)\n"
+    "  mm = sp_time_month(m)\n"
+    "  dd = sp_time_int(d)\n"
+    "  hh = sp_time_int(h)\n"
+    "  ni = sp_time_int(mi)\n"
+    "  ss = sp_time_int(s)\n"
+    "  sp_time_fields(mm, dd, hh, ni, ss)\n"
+    "  Time.utc(yy.to_i32, mm.to_i32, 1) + ((dd - 1) * 86400 + hh * 3600 + ni * 60 + ss).seconds\n"
     "end\n"
-    "def sp_time_local(y, m, d, h = 0, mi = 0, s = 0) : Time\n"
-    "  sp_time_fields(m, d, h, mi, s)\n"
-    "  Time.local(y.to_i32, m.to_i32, 1) + ((d - 1) * 86400 + h * 3600 + mi * 60 + s).seconds\n"
+    "def sp_time_local(y, m, d = 1, h = 0, mi = 0, s = 0) : Time\n"
+    "  yy = sp_time_int(y)\n"
+    "  mm = sp_time_month(m)\n"
+    "  dd = sp_time_int(d)\n"
+    "  hh = sp_time_int(h)\n"
+    "  ni = sp_time_int(mi)\n"
+    "  ss = sp_time_int(s)\n"
+    "  sp_time_fields(mm, dd, hh, ni, ss)\n"
+    "  Time.local(yy.to_i32, mm.to_i32, 1) + ((dd - 1) * 86400 + hh * 3600 + ni * 60 + ss).seconds\n"
     "end\n\n");
 
   /* Math.<fn> argument coercion (see cr_emit_call_special). */
