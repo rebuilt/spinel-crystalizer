@@ -4007,6 +4007,25 @@ programs — it, `test_file_join_poly_component` and `test_call_operand_lifetime
 `Int64 | String`) and was fixed by the generic arm before landing. Gate green
 (agree=103 refuse=20 diverge=4); inventory unchanged at 72 rows, 0 fixable.
 
+### M3 iteration 85: `Hash#sum` starts from Ruby's Integer 0 (2026-10-27)
+
+Crystal's `Enumerable#sum` starts from `T.zero`, which a Hash cannot answer: it
+yields `[key, value]` pairs, so `Tuple#zero` does not exist and no `Hash#sum`
+compiled. Ruby folds the same pairs from an Integer `0`, so an empty hash
+answers the seed and a non-empty one raises `TypeError` ("Array can't be coerced
+into Integer") — the pairs are never added.
+
+`sp_hash_sum(h, init)` (`sp_hash_sum0` without a seed) implements that for the
+scalar seeds: Integer, Float, String, SpStr, Symbol, `true`/`false` and `nil`
+each answer the seed for an empty hash and raise Ruby's TypeError (with Ruby's
+per-class wording) otherwise. An Array seed is *not* implemented because Ruby
+concatenates the pairs (`{1=>2}.sum([])` is `[1, 2]`); a non-scalar seed is
+refused by name at the Ruby line instead.
+
+`test_hash_sum_no_block` is PASS; `test_hash_sum_array_init` (whose first line is
+`.sum([])`) is now a named REFUSED. Manifest changed for exactly those two
+programs, and a 6-program sum subset shows no other transition. Gate green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

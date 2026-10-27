@@ -1,17 +1,14 @@
 # Loop state
 
-Last updated: 2026-10-27 (iteration 84: the File class surface)
-Base commit: `a8f7f1223` (iteration 83: one-class hash value unbox)
-Current milestone: **M3 — zero BUILDFAIL rows** (342 expected at 920 PASS)
-PASS **918** adopted (920 expected); DIFF 72 (0 fixable); BUILDFAIL 344 (342
-expected); REFUSED 6,603
-Status: **green; two BUILDFAIL→PASS rungs landed since the 918 baseline.**
-Iteration 83 unboxed one-class hash values; iteration 84 closed the File class
-surface (`File.join` separator rule + Array flattening, `File.zero?`/`empty?` on
-a missing path, `File.basename(p, ".*")`, `File.exists?`/`Dir.exists?` removed in
-Ruby 4.0, `File::ALT_SEPARATOR`). `test_file_path_predicates` is PASS and the two
-other changed programs re-run PASS. The `expecting token ')'` cluster was
-re-measured and left as a deliberate BUILDFAIL (see the experiment note).
+Last updated: 2026-10-27 (iteration 85: Hash#sum from Ruby's Integer 0)
+Base commit: `34558b882` (iteration 84: the File class surface)
+Current milestone: **M3 — zero BUILDFAIL rows** (341 expected at 921 PASS)
+PASS **918** adopted (921 expected); DIFF 72 (0 fixable); BUILDFAIL 344 (341
+expected); REFUSED 6,603 (6,604 expected)
+Status: **green; three BUILDFAIL→PASS rungs since the 918 baseline.** Iteration
+83 unboxed one-class hash values; 84 closed the File class surface; 85 made
+`Hash#sum` start from Ruby's Integer 0 (and refused a non-scalar seed). The
+`expecting token ')'` cluster is re-measured and stays a deliberate BUILDFAIL.
 
 ## Before iteration 1
 
@@ -99,6 +96,11 @@ moves a family, not a single test:
    a trap; parenthesizing the index receiver newly builds `test_issue_3235`
    (wrong Float#round) and `test_string_range_walk_upto` (HANG). Needs the
    decimal-round port first. Keep the deliberate BUILDFAIL.
+10. **`sum` family** (`zero for X.class`, 5) — **Hash member done at iteration
+    85** (`sp_hash_sum`; +1 PASS, 1 REFUSED). The block members
+    (`test_sum_empty_block_body`, `test_sum_non_numeric_raises`) need a boxed
+    `sp_add_any(SpValue, SpValue)` fold; `test_boxed_float_array_empty_sum`
+    (union receiver) and `test_empty_array_const` (constant typing) are separate.
 
 ## M2 history (closed at iteration 41)
 
@@ -192,17 +194,15 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-The File class surface is closed for the corpus shapes measured in iteration 84;
-the remaining File-family singletons (`File#read` arity, `Time.parse`) are
-separate seams. The `expecting token ')'` cluster is now explicitly NOT next:
-re-measuring it (experiment `2026-10-27-file-class-surface.md`) confirms the
-parenthesization would newly build `test_issue_3235` (Float#round sign-of-zero)
-and `test_string_range_walk_upto` (HANG), so it needs the decimal-round port
-first. Take the `Hash(…) can't be merged into Hash(…)` cluster (3 programs,
-`test_merge_poly_hash_through_param`) next, or, if its first-store scan proves
-as wide as the parked blocker says, the `expected argument #2 to 'Hash(…)#[]='`
-store cluster (3); start by emitting `test_merge_poly_hash_through_param` and
-reading the helper's inferred K/V.
+The sum family's block members are the next rung: `test_sum_empty_block_body`
+and `test_sum_non_numeric_raises` need the fold to start at `sp_box(0)` and add
+each block result with Ruby's `+`, which today has no `SpValue` overload. Add
+`sp_add_any(x : SpValue, y : SpValue) : SpValue` (Int/Float/String arms, TypeError
+otherwise) and route a block-sum whose tail is not statically numeric through the
+boxed fold. `test_boxed_float_array_empty_sum` (union receiver) and
+`test_empty_array_const` (constant typing) stay separate seams. The
+`Hash(…) can't be merged into Hash(…)` cluster remains parked on the boxed-hash
+wedge, and `expecting token ')'` needs the decimal-round port first.
 
 ## Recent iterations
 
@@ -296,3 +296,4 @@ reading the helper's inferred K/V.
 | 88 | 2026-10-27 | iterations 1–3 (driver): provider blocks | no work, no tree change | 918 (baseline) | Turns ended with `Provider blocked the response` from `deepseek-v4.1-flash` after large tool outputs; recorded in BLOCKERS.md. |
 | 89 | 2026-10-27 | iteration 83: one-class hash value reads | 1 BUILDFAIL→PASS, 0 regressions; gate green | 919* expected | `spvalue_locals` unboxes a local whose write emits a boxed hash element; `values`/`keys` chain over a pinned hash is pinned (ARRAY row); the HASH yield row applies only when the block binds a concrete class. `test_hash_one_class_values` PASS; the two programs the blanket attempt regressed stay PASS; `_bounds` stays BUILDFAIL; manifest changed exactly those 2. *Expected count, not a re-baseline. |
 | 90 | 2026-10-27 | iteration 84: the File class surface | 1 BUILDFAIL→PASS, 0 regressions; gate green | 920* expected | 5 seams: `sp_file_join` (Ruby separator + Array flatten, boxed components keep Crystal's join), `sp_file_zero`, `sp_file_basename2`, `File.exists?`/`Dir.exists?` → `raise NoMethodError` (Ruby 4.0), `File::ALT_SEPARATOR` → nil. `test_file_path_predicates` PASS; a first cut regressed `test_file_join_poly_component` (`Int64 \| String` component) and was fixed by the generic arm. Manifest changed exactly 3 programs, all re-run PASS. *Expected count, not a re-baseline. |
+| 91 | 2026-10-27 | iteration 85: Hash#sum from Ruby's Integer 0 | 1 BUILDFAIL→PASS, 1 BUILDFAIL→REFUSED, 0 regressions; gate green | 921* expected | `sp_hash_sum`/`sp_hash_sum0` with scalar-seed overloads: empty hash answers the seed, non-empty raises Ruby's TypeError (pairs are never added); an Array seed (which concatenates pairs) is refused by name. `test_hash_sum_no_block` PASS, `test_hash_sum_array_init` REFUSED; manifest changed exactly those 2; 6-program sum subset unchanged elsewhere. *Expected count, not a re-baseline. |

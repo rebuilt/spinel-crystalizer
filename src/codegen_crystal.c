@@ -262,6 +262,8 @@ typedef struct {
   int uses_no_method_error; /* a Ruby call that CRuby 4.0 answers with
                            NoMethodError was emitted; the class is appended
                            only then. */
+  int uses_hash_sum;    /* a Hash#sum was emitted; Ruby's seed rule and
+                           TypeError are appended only then. */
   int uses_puts_array;  /* Kernel#puts on an Array was emitted; the flattening
                            sp_puts helper is appended only then. */
   int uses_md_neg;      /* a negative integer MatchData index was emitted; the
@@ -7549,6 +7551,38 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       return 1;
     }
   }
+  /* Ruby's `Hash#sum` folds the [key, value] PAIRS from an Integer 0: an empty
+     hash answers the seed, and a non-empty one raises TypeError because 0 +
+     [k, v] is not an addition. Crystal folds the pairs through `Enumerable#sum`,
+     which needs `Tuple#zero` and does not compile at all. A scalar seed
+     (Integer/Float/String/Symbol/nil/true/false) is the whole corpus shape; any
+     other seed could CONCATENATE pairs in Ruby (`h.sum([])` is [1, 2]), which
+     this helper does not reproduce, so it is refused by name. */
+  if (recv >= 0 && block < 0 && sp_streq(name, "sum") &&
+      (ty_is_hash(srt) || cr_recv_pin_kind(g, recv) == 2) && argc <= 1) {
+    if (argc == 1) {
+      TyKind st = comp_ntype(g->c, argv[0]);
+      int scalar = st == TY_INT || st == TY_BIGINT || st == TY_FLOAT ||
+                   st == TY_STRING || st == TY_STRBUF || st == TY_SYMBOL ||
+                   st == TY_BOOL || st == TY_NIL;
+      if (!scalar) {
+        cr_mark_unsupported(g, id,
+          "Hash#sum with a non-scalar seed (Ruby concatenates the key/value pairs)");
+        buf_puts(b, "nil");
+        return 1;
+      }
+    }
+    g->uses_hash_sum = 1;
+    if (argc == 1) buf_puts(b, "sp_hash_sum(");
+    else           buf_puts(b, "sp_hash_sum0(");
+    cr_emit_recv(g, recv, b);
+    if (argc == 1) {
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+    }
+    buf_puts(b, ")");
+    return 1;
+  }
   /* Ruby's `File.basename(path, suffix)` treats ".*" as "drop the last
      extension" (and otherwise strips a literal suffix); Crystal's strips only a
      literal suffix, so "c.tar.gz" keeps ".gz" under ".*". Emit Ruby's rule. */
@@ -13075,7 +13109,8 @@ char *codegen_program_crystal(const NodeTable *nt) {
      Appended only when used. */
   /* Ruby's TypeError has no Crystal counterpart; define it once for whichever
      helper raises it. */
-  if (g.uses_to_h || g.uses_class_render_type_error || g.uses_file_join) buf_puts(&b,
+  if (g.uses_to_h || g.uses_class_render_type_error || g.uses_file_join ||
+      g.uses_hash_sum) buf_puts(&b,
     "class TypeError < Exception\n"
     "end\n\n");
   if (g.uses_class_render_name_error) buf_puts(&b,
@@ -13213,6 +13248,41 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "      puts e\n"
     "    end\n"
     "  end\n"
+    "end\n\n");
+
+  /* Hash#sum: Ruby folds [key, value] pairs from an Integer 0, so only an empty
+     hash answers (see cr_emit_call_special). Appended only when used. */
+  if (g.uses_hash_sum) buf_puts(&b,
+    "def sp_hash_sum0(h : Hash) : SpValue\n"
+    "  sp_hash_sum(h, 0)\n"
+    "end\n"
+    "def sp_hash_sum(h : Hash, init : Int) : SpValue\n"
+    "  raise TypeError.new(\"Array can't be coerced into Integer\") unless h.empty?\n"
+    "  sp_box(init)\n"
+    "end\n"
+    "def sp_hash_sum(h : Hash, init : Float) : SpValue\n"
+    "  raise TypeError.new(\"Array can't be coerced into Float\") unless h.empty?\n"
+    "  sp_box(init)\n"
+    "end\n"
+    "def sp_hash_sum(h : Hash, init : String) : SpValue\n"
+    "  raise TypeError.new(\"Array can't be coerced into String\") unless h.empty?\n"
+    "  sp_box(init)\n"
+    "end\n"
+    "def sp_hash_sum(h : Hash, init : SpStr) : SpValue\n"
+    "  raise TypeError.new(\"Array can't be coerced into String\") unless h.empty?\n"
+    "  sp_box(init)\n"
+    "end\n"
+    "def sp_hash_sum(h : Hash, init : Symbol) : SpValue\n"
+    "  raise TypeError.new(\"Array can't be coerced into Symbol\") unless h.empty?\n"
+    "  sp_box(init)\n"
+    "end\n"
+    "def sp_hash_sum(h : Hash, init : Bool) : SpValue\n"
+    "  raise TypeError.new(\"Array can't be coerced into #{init ? \"TrueClass\" : \"FalseClass\"}\") unless h.empty?\n"
+    "  sp_box(init)\n"
+    "end\n"
+    "def sp_hash_sum(h : Hash, init : Nil) : SpValue\n"
+    "  raise TypeError.new(\"Array can't be coerced into NilClass\") unless h.empty?\n"
+    "  sp_box(init)\n"
     "end\n\n");
 
   /* File.basename(path, suffix): Ruby drops the last extension for ".*" and

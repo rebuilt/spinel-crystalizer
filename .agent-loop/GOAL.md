@@ -67,8 +67,8 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       representation change.
 
 - [ ] **M3 — zero BUILDFAIL rows (393 at M3 start; 344 at the 918 baseline;
-      342 expected after iteration 84 — one-class hash value unbox (83) and the
-      File class surface (84)).**
+      341 expected after iteration 85 — one-class hash value unbox (83), the
+      File class surface (84) and `Hash#sum` (85)).**
       Each one is translated correctly, or refused by name at the Ruby line.
       Use `scripts/crystal_buildfail_survey.sh <corpus-run-dir>` to work the
       clusters from largest to smallest; a cluster's size is an upper bound on
