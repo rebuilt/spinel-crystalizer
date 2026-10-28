@@ -1,11 +1,30 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 177: `<=>` across kinds folds to nil, +1 PASS)
-Base commit: `e7c23ec04` (iteration 176: poly-array sort comparator, +1 PASS)
+Last updated: 2026-10-28 (iteration 178: sort_by Schwartzian lowering, +1 PASS)
+Base commit: `8a0a6df60` (iteration 177: `<=>` across kinds folds to nil, +1 PASS)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,012 PASS)
 PASS **1,012** adopted (run `20261028-083539`); DIFF 71 (0 fixable);
 BUILDFAIL 320; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,534
-Status: **`<=>` across non-comparable scalar kinds folds to Ruby's nil: +1 PASS.**
+Status: **`sort_by` lowered to Ruby's stable Schwartzian: +1 PASS.**
+Crystal's native `sort_by` compares keys with `<=>`, which a union key type has
+no definition for (the failure lands in Crystal's `number.cr`). `sort_by` with a
+block over an array receiver now emits `sp_sort_by_any(recv) { |e| key }` — a
+conditionally appended lowering that maps each element to `{key, index, element}`
+(key block once per element in input order), sorts with `sp_cmp_any` on the key
+and the index as the stability tiebreak, then takes the elements. `sp_cmp_any`
+gained an **Array arm** (element-wise, stop at the first difference: Ruby's
+`Array#<=>`, the multi-key idiom). The trigger is every array receiver, not just
+`poly_array`, because `sort_by { |s| [s.length, s] }` on an `Array(String)`
+carries the union in the *key*. `test_sort_by_array_key` PASSes;
+`test_array_sort_by_schwartzian` now stops at the boxed-container boundary
+(`p(ident(Array(SpValue).new))`) instead of inside Crystal's stdlib. Measured
+over the 320-program BUILDFAIL list: **4 PASS / 0 DIFF / 6 REFUSED / 310
+BUILDFAIL**. The four baselined-PASS programs whose emission changed
+(`amp_sym_in_string_literals`, `enum_window_of_window`, `sort_by_with_index`,
+`str_array_sort_by`) were re-run and all still PASS; the one baseline DIFF in the
+diff (`dir_handle_objects`) is still DIFF. Manifest diff 13 programs. Expected
+adopted-relative counts: **PASS 1,016**, DIFF 71, BUILDFAIL 317, REFUSED 6,536.
+Status (iteration 177): `<=>` across non-comparable scalar kinds folds to Ruby's nil: +1 PASS.
 Ruby's `<=>` never raises and never fails to compile; for two scalar kinds that
 cannot be compared (`:abc <=> "abc"`, `1 <=> "x"`), it answers nil, so the
 emitter now folds the pair to the literal `nil` when both kinds are known and

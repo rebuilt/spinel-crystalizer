@@ -305,6 +305,8 @@ typedef struct {
                            only then. */
   int uses_boxed_shovel; /* `<<` on a boxed value was emitted; the String/SpStr
                            append helper is appended only then. */
+  int uses_sort_by_any; /* sort_by with a block over a poly array was emitted;
+                           the stable Schwartzian lowering is appended then. */
   int uses_cmp_any;    /* sort/sort!/min/max over a poly array was emitted; the
                            Ruby comparator (ArgumentError on incomparable
                            elements) is appended then. */
@@ -9038,6 +9040,24 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* `sort_by` with a block over a POLY array: Crystal's sort_by compares its
+     keys with `<=>`, which a union key type has no single definition for (the
+     failure lands inside Crystal's own Number#<=>). Ruby's sort_by is a stable
+     Schwartzian transform that calls the key block once per element in input
+     order; sp_sort_by_any spells exactly that with the Ruby comparator, so an
+     incomparable key pair raises ArgumentError as it does in Ruby. */
+  if (recv >= 0 && argc == 0 && block >= 0 &&
+      (ty_is_array(srt) || ty_is_obj_array(srt) || srt == TY_POLY_ARRAY) &&
+      sp_streq(name, "sort_by") && !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_cmp_any = 1;
+    g->uses_sort_by_any = 1;
+    buf_puts(b, "sp_sort_by_any(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ") ");
+    cr_emit_block(b, g, block, 0, recv, "sort_by");
+    return 1;
+  }
+
   /* A blockless `map` on a concrete Array answers a lazy Enumerator in Ruby.
      Crystal's Array#map requires a block, and the Enumerator the backend models
      is eager (it materializes), so the lazy chain this call starts has no
@@ -15298,11 +15318,30 @@ char *codegen_program_crystal(const NodeTable *nt) {
      known (see the push/insert arms in cr_emit_call). Crystal's overload
      resolution keeps a concrete element type and boxes only for the boxed
      carrier, so no static element-type guess is needed. */
+  /* Ruby's sort_by: the key block runs once per element in input order, the sort
+     is stable, and an incomparable key pair raises ArgumentError. The index is
+     the stability tiebreak. */
+  if (g.uses_sort_by_any) buf_puts(&b,
+    "def sp_sort_by_any(a : Array(E), &block : E -> K) : Array(E) forall E, K\n"
+    "  a.map_with_index { |e, i| {block.call(e), i, e} }\n"
+    "   .sort { |x, y| r = sp_cmp_any(x[0], y[0]); r != 0 ? r : (x[1] <=> y[1]) }\n"
+    "   .map { |t| t[2] }\n"
+    "end\n\n");
+
   /* The comparator sort/min/max over a poly array use: Ruby's `<=>` semantics,
      with the ArgumentError Ruby raises for two incomparable values. */
   if (g.uses_cmp_any) buf_puts(&b,
     "def sp_cmp_any(x, y) : Int32\n"
-    "  if x.is_a?(String) && y.is_a?(String)\n"
+    "  if x.is_a?(Array) && y.is_a?(Array)\n"
+    "    n = x.size < y.size ? x.size : y.size\n"
+    "    i = 0\n"
+    "    while i < n\n"
+    "      r = sp_cmp_any(x[i], y[i])\n"
+    "      return r unless r == 0\n"
+    "      i += 1\n"
+    "    end\n"
+    "    return x.size <=> y.size\n"
+    "  elsif x.is_a?(String) && y.is_a?(String)\n"
     "    return x <=> y\n"
     "  elsif x.is_a?(Symbol) && y.is_a?(Symbol)\n"
     "    return x <=> y\n"

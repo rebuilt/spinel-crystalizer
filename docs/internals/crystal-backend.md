@@ -4959,6 +4959,26 @@ BUILDFAIL. No baselined-PASS program contains `<=>`, so the fold cannot regress
 one; manifest diff exactly 1 program. Expected adopted-relative counts:
 **PASS 1,015**, DIFF 71, BUILDFAIL 317, REFUSED 6,536.
 
+### M3 iteration 178: `sort_by` as Ruby's stable Schwartzian lowering (2026-10-28)
+
+Crystal's native `sort_by` compares its keys with `<=>`, which a union key type
+has no definition for — the failure lands inside Crystal's own `Number#<=>`
+(`number.cr:233`). `sort_by` with a block over an array receiver now emits
+`sp_sort_by_any(recv) { |e| key }`, a conditionally appended lowering that does
+what Ruby does: map each element to `{key, index, element}` (the key block runs
+once per element, in input order), sort with `sp_cmp_any` on the key and the
+index as the stability tiebreak, then take the elements. `sp_cmp_any` gained an
+**Array arm** (element-wise, stop at the first difference — Ruby's `Array#<=>`,
+which is the multi-key idiom) because array keys otherwise raised. The trigger is
+every array receiver, not just a `poly_array` one: `sort_by { |s| [s.length, s] }`
+on an `Array(String)` carries the union in the *key*. `test_sort_by_array_key`
+PASSes; `test_array_sort_by_schwartzian` gets past the stdlib failure and stops
+at the boxed-container boundary instead. Measured over the 320-program BUILDFAIL
+list: 4 PASS / 0 DIFF / 6 REFUSED / 310 BUILDFAIL; the four baselined-PASS
+programs whose emission changed all still PASS and the one DIFF in the manifest
+diff is still DIFF. Manifest diff 13 programs. Expected adopted-relative counts:
+**PASS 1,016**, DIFF 71, BUILDFAIL 317, REFUSED 6,536.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

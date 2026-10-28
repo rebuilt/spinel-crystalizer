@@ -60,8 +60,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       at **1,013 expected**, and iteration 176 a further **+1 PASS** (1,014
       expected) from sorting a poly array through Ruby's comparator, and
       iteration 177 a further **+1 PASS** (1,015 expected) from folding `<=>`
-      across non-comparable scalar kinds to Ruby's nil; the DIFF count is
-      unchanged at 71. The
+      across non-comparable scalar kinds to Ruby's nil, and iteration 178 a
+      further **+1 PASS** (1,016 expected) from lowering `sort_by` to Ruby's
+      stable Schwartzian; the DIFF count is unchanged at 71. The
       remaining PASSes come from the M3 frontier: the remaining DIFFs are mostly
       structural, and the residual refusals cluster around representation rungs
       (Proc/lambda, Method and class objects, Rational/Complex, poly dispatch,
