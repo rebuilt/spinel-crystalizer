@@ -295,6 +295,8 @@ typedef struct {
   int uses_float_conv;  /* Kernel#Float was emitted; likewise. */
   int uses_to_f_any;    /* to_f on a poly/union receiver was emitted; the
                            arm-dispatching helper is appended only then. */
+  int uses_boxed_shovel; /* `<<` on a boxed value was emitted; the String/SpStr
+                           append helper is appended only then. */
   int uses_store_any;  /* a push/insert on a receiver whose emitted array may
                            be the boxed carrier was emitted; the overload pair
                            that boxes only for Array(SpValue) is appended. */
@@ -6684,6 +6686,30 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* `x << y` on a boxed value: `sp_scalar_send` answers it for a plain String
+     (out of place -- Crystal's String is immutable), but an SpStr read back out
+     of a container has no arm at all and raised. Ruby's String#<< mutates, and
+     a mutable buffer shared through a container must observe the append, so the
+     SpStr arm appends IN PLACE. The String arm is delegated unchanged. */
+  if ((CR_POLY_DISPATCH || (cr_recv_boxed(g, recv) && !container_holder)) &&
+      recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "<<") &&
+      !container_holder && !cr_user_method_ok(g, name, TY_POLY, 0)) {
+    g->uses_boxed_shovel = 1;
+    TyKind nt = comp_ntype(g->c, id);
+    if (nt == TY_INT)         buf_puts(b, "sp_unbox_i(");
+    else if (nt == TY_FLOAT)  buf_puts(b, "sp_unbox_f(");
+    else if (nt == TY_STRING) buf_puts(b, "sp_unbox_s(");
+    else if (nt == TY_BOOL)   buf_puts(b, "sp_unbox_b(");
+    buf_puts(b, "sp_shovel_boxed(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_boxed(g, argv[0], b);
+    buf_puts(b, ")");
+    if (nt == TY_INT || nt == TY_FLOAT || nt == TY_STRING || nt == TY_BOOL)
+      buf_puts(b, ")");
+    return 1;
+  }
+
   /* A call on a widened receiver: the run-time value's own kind decides what
      answers, so it goes through the boxed dispatch. This is the seam that lets
      `x.m` work when x is a poly slot -- an Integer, a String, an Array, a user
@@ -7022,6 +7048,37 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
         buf_puts(b, ", ");
         cr_emit_expr(g, argv[i], b);
       }
+      buf_puts(b, ")");
+      return 1;
+    }
+  }
+
+  /* `Array#insert(index, obj)` stores obj itself; on a boxed carrier the store
+     needs the same boxing as a push, and `insert` is not one of the names the
+     push arm above covers. A container-element read with a string-ish argument
+     is the String/SpStr shape (`rows[i].insert(1, ".")`), answered by the
+     container's own mutator, so it is left alone. */
+  if (CR_POLY_CONTAINERS && recv >= 0 && argc == 2 && block < 0 &&
+      sp_streq(name, "insert") &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    TyKind yt = comp_ntype(g->c, argv[1]);
+    int strish = yt == TY_STRING || yt == TY_STRBUF ||
+                 cr_value_is_spstr(g, argv[1]) || cr_value_may_spstr(g, argv[1]);
+    const char *rnm = nt_kind(g->nt, recv) == NK_CallNode
+                          ? nt_str(g->nt, recv, "name") : NULL;
+    int elem_read = rnm && sp_streq(rnm, "[]");
+    TyKind it = comp_ntype(g->c, recv);
+    int poly_ins = (it == TY_POLY || cr_is_poly(it)) && !strish;
+    if (!(elem_read && strish) &&
+        (cr_recv_pin_kind(g, recv) == 1 || it == TY_POLY_ARRAY || poly_ins ||
+         cr_value_emitted_union(g, recv))) {
+      g->uses_store_any = 1;
+      buf_puts(b, "sp_store_insert_any(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[1], b);
       buf_puts(b, ")");
       return 1;
     }
@@ -14696,6 +14753,24 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "end\n");
 
+  /* `<<` on a boxed value (see cr_emit_poly_call): the String arm is the one
+     sp_scalar_send already had; the SpStr arm appends in place, as Ruby's
+     String#<< does for a mutable buffer shared through a container. */
+  if (g.uses_boxed_shovel) buf_puts(&b,
+    "def sp_shovel_boxed(v : SpValue, x : SpValue) : SpValue\n"
+    "  r = v.raw\n"
+    "  if r.is_a?(SpStr)\n"
+    "    r << sp_unbox_s(x)\n"
+    "    sp_box(r)\n"
+    "  else\n"
+    "    sp_scalar_send(r, \"<<\", [x])\n"
+    "  end\n"
+    "end\n"
+    "def sp_shovel_boxed(v : SpStr, x : SpValue) : SpValue\n"
+    "  v << sp_unbox_s(x)\n"
+    "  sp_box(v)\n"
+    "end\n\n");
+
   /* Element stores into a receiver whose emitted array type is not statically
      known (see the push/insert arms in cr_emit_call). Crystal's overload
      resolution keeps a concrete element type and boxes only for the boxed
@@ -14706,6 +14781,12 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_store_any(a : Array(T), x : T) : Nil forall T\n"
     "  a << x\n"
+    "end\n"
+    "def sp_store_insert_any(a : Array(SpValue), i, x) : Nil\n"
+    "  a.insert(i, sp_box(x))\n"
+    "end\n"
+    "def sp_store_insert_any(a : Array(T), i, x : T) : Nil forall T\n"
+    "  a.insert(i, x)\n"
     "end\n\n");
 
   /* No-argument dispatch on a boxed value (see cr_emit_call_special). */

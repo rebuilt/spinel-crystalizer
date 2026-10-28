@@ -43,8 +43,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       build timeouts were re-run PASS). Iteration 159 measured **+16 PASS**
       (985 expected, 0 PASS regressions) from the Kernel#Integer/#Float and
       `to_i(base)` rung, and iteration 160 a further **+2 PASS** (987 expected)
-      from the boxed array element store; the next loop-owned full run
-      re-baselines both. The
+      from the boxed array element store, and iteration 161 a further **+1 PASS**
+      (988 expected) from the boxed `SpStr` append plus `Array#insert`; the next
+      loop-owned full run re-baselines all three. The
       remaining PASSes come from the M3 frontier: the remaining DIFFs are mostly
       structural, and the residual refusals cluster around representation rungs
       (Proc/lambda, Method and class objects, Rational/Complex, poly dispatch,

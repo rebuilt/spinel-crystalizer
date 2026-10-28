@@ -4682,6 +4682,26 @@ it exposes the boxed-`SpStr` `<<` gap in `sp_scalar_send` (an always-emitted
 helper), which is the next rung. Expected adopted-relative counts: PASS 987,
 DIFF 71, BUILDFAIL 305, REFUSED 6,570.
 
+### M3 iteration 161: boxed `<<` on a mutable String, and `Array#insert` (2026-10-27)
+
+A value read back out of a boxed container and appended to (`a[0] << "!"`) went
+through `SpValue#sp_send` → `sp_scalar_send`, whose `<<` arm answers a plain
+`String` only; an `SpStr` (the mutable buffer) raised. Ruby's `String#<<`
+mutates, so the SpStr arm now appends IN PLACE and returns the same buffer
+boxed, while the String arm keeps its out-of-place form (Crystal's `String` is
+immutable). The fix is a CONDITIONALLY emitted helper at the call site rather
+than a `crystal_runtime.h` edit, so the manifest moves 39 programs instead of
+all 1,371; an `SpStr` overload of the helper was needed too (`h[:k] << "y"`
+emits a raw `SpStr` receiver). The `Array#insert` arm from iteration 160 is
+re-landed with the container-element/string guard.
+
+Measured on that 39-program subset: **1 new PASS
+(`test_string_array_insert_element`, BUILDFAIL→PASS), 0 PASS regressions, 0
+other status changes**; the two earlier gains whose text moved stayed PASS.
+`test_polyarray_insert_delete_at` still fails one seam on: a mixed literal is
+emitted `Array(Int64 | String)` rather than the boxed carrier. Expected
+adopted-relative counts: PASS 988, DIFF 71, BUILDFAIL 304, REFUSED 6,570.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
