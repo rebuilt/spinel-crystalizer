@@ -1,11 +1,19 @@
 # Loop state
 
-Last updated: 2026-10-27 (iteration 161: boxed `<<` on SpStr + Array#insert)
-Base commit: `7b9e6ad4c` (iteration 160: boxed array element stores)
+Last updated: 2026-10-27 (iteration 162: pack/unpack1 measured, reverted)
+Base commit: `5d091db27` (iteration 161: boxed `<<` on SpStr)
 Current milestone: **M3 — zero BUILDFAIL rows** (304 at the adopted 969 baseline)
 PASS **969** adopted (976 verified); DIFF 71 (0 fixable); BUILDFAIL 304;
 BUILDTIMEOUT 4 (all four verified PASS); REFUSED 6,586
-Status: **green; +1 PASS, 0 regressions; the boxed-insert rung is done.**
+Status: **green, no source change.** Iteration 162 implemented a working
+`Array#pack`/`String#unpack1` port (pack `C n U m0 E`, unpack `C Q< B H`,
+literal formats only; every answer verified against CRuby) and measured it on
+the 9 programs it unblocks: **4 PASS but 4 DIFF + 1 BUILDFAIL**, each the
+program's NEXT seam (embedded-NUL `split`, endless-range String index,
+`to_s(16)` on a boxed integer, the `Errno::ENOENT` class name, `e.message`).
+A REFUSED→DIFF cannot be inventoried before a full corpus run, so the port was
+reverted and recorded in BLOCKERS.md; the four latent seams are now the
+cheapest measured rungs.
 `sp_shovel_boxed` (conditionally emitted — NOT a `crystal_runtime.h` edit, so
 the manifest moves 39 programs, not 1,371) appends IN PLACE for an `SpStr` read
 back out of a boxed container and delegates to the old `sp_scalar_send` String
@@ -208,15 +216,16 @@ ivars, boxed array/hash stores, mutable strings, Enumerator).
 
 ## Next item
 
-1. **Mixed-literal widening to the boxed carrier** — the measured follow-up from
-   iteration 161: `arr = [1, "two"]` emits `Array(Int64 | String)`, so a foreign
-   store (`arr.insert(1, :mid)`) has no overload. The pin scan already widens
-   `a = []`; extend it to a mixed literal with a foreign store and re-run the
-   `polyarray_*`/`int_array_foreign*` subset.
-2. **`pack`/`unpack1`** (9+3 sole) — a self-contained directive port, like the
-   sprintf one, but larger than one turn.
+1. **Embedded-NUL `String#split`** (unmasked by the iteration-162 pack port) —
+   measured: `[0,104,105,0].pack("C*").split(...)` answers the wrong lines, and
+   `test_strip_nul` NEEDS ONLY THIS to turn the pack port into a PASS. Same
+   family as the endless-range String index (`str_endless_range_from_zero`) and
+   `to_s(16)` on a boxed integer (`float_no_fma_contraction`); all three are
+   small, and the pack port then lands +4.
+2. **Mixed-literal widening to the boxed carrier** — `arr = [1, "two"]` emits
+   `Array(Int64 | String)`, so a foreign store has no overload.
 3. Otherwise the next loop-owned full corpus run re-baselines 988 / 71 / 304 /
-   6,570 (969 + 16 + 2 + 1), and its survey decides the following rung.
+   6,570, and its survey decides the following rung.
 
 
 ## M2 history (closed at iteration 41)
