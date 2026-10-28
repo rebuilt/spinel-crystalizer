@@ -27,3 +27,14 @@ compile), which is a representation question, not an assertion.
 The operand half (`cr_emit_operand_nn`) is already applied to binop operands; the
 remaining `… for Nil` programs split into (a) nilable case subjects and (b)
 nilable receivers in poly paths — both parked.
+
+## Side finding (iteration 149): constant paths in `when` bypass the refusal table
+
+`test_case_when_builtin_value_const` fails with `undefined constant
+Socket::AF_INET`. `cr_missing_const` already carries a `Socket` row (Crystal's
+socket library spells its family constants differently), but that table is not
+consulted for a ConstantPathNode emitted from a `when` condition, so the read
+reaches the emitted program and fails at build time instead of being refused by
+name. Adding `Socket::*` to the refusal path for constant reads would turn it
+into a named refusal (not a PASS); the value-constant-in-`when` semantics
+(equality, not `Module#===`) are a separate, larger piece.
