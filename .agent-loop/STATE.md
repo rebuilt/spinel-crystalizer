@@ -1,11 +1,22 @@
 # Loop state
 
-Last updated: 2026-10-27 (iteration 163: NUL-aware String#strip)
-Base commit: `bc702e86f` (iteration 162: pack measured, reverted)
+Last updated: 2026-10-27 (iteration 164: endless-range String index measured, reverted)
+Base commit: `43b38e0b1` (iteration 163: NUL-aware String#strip)
 Current milestone: **M3 — zero BUILDFAIL rows** (304 at the adopted 969 baseline)
 PASS **969** adopted (976 verified); DIFF 71 (0 fixable); BUILDFAIL 304;
 BUILDTIMEOUT 4 (all four verified PASS); REFUSED 6,586
-Status: **green; correctness step, no PASS change.**
+Status: **no source change this iteration; tree clean at the iteration-163
+commit.** Iteration 164 prototyped Ruby's nil-answering `s[i..]` (Crystal's
+open-Range read raises IndexError where Ruby answers nil past the end):
+`sp_str_tail` answered CRuby exactly on `s[9..]`→nil, `s[5..]`→"", `s[-3..]`
+and a multibyte string, with a 1-program manifest diff. It was gated at
+nil-tolerant reads only, but `scripts/crystal_difference_test.sh` reported
+`agree=11` (from 104) with `string_at_out_of_bounds` failing to compile, so the
+change was reverted. NOTE: the same ledger run FAILED again after the revert, on
+the tree that was green 20 minutes earlier (the fast gate and the manifest check
+pass, and an unrelated `> /tmp/opencode/led.log` redirect also failed), so the
+ledger's failure looks environmental, not caused by the reverted change; it
+needs a re-run before the next step is trusted. See BLOCKERS.md.
 `String#strip`/`#lstrip`/`#rstrip` now trim Ruby's byte set
 `"\0\t\n\v\f\r "` (Crystal's `strip` drops only whitespace, so a NUL
 survived). Manifest diff exactly 3 programs, all baselined PASS, all preserved;
