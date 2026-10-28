@@ -68,7 +68,8 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       expected) from numbering backreferences (`\k<1>`/`\k<-1>`), and iteration 180
       a further **+2 PASS** (1,020 expected) from `SpStr#equal?` identity, and
       iteration 181 a BUILDFAIL→REFUSED conversion for typed-hash stores of a
-      foreign kind (PASS unchanged at 1,020); the DIFF count is unchanged at 71. The
+      foreign kind, and iteration 184 a further **+8 PASS** (1,028 expected) from
+      `eql?`; the DIFF count is unchanged at 71. The
       remaining PASSes come from the M3 frontier: the remaining DIFFs are mostly
       structural, and the residual refusals cluster around representation rungs
       (Proc/lambda, Method and class objects, Rational/Complex, poly dispatch,

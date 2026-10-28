@@ -310,6 +310,8 @@ typedef struct {
   int uses_cmp_any;    /* sort/sort!/min/max over a poly array was emitted; the
                            Ruby comparator (ArgumentError on incomparable
                            elements) is appended then. */
+  int uses_eql;        /* `eql?` was translated; the class-strict equality
+                           helper is appended then. */
   int uses_ident;      /* `equal?` was translated; the identity helper (same?
                            for references, class+value for scalars) is appended. */
   int uses_catch;      /* catch/throw was emitted; the SpThrow exception and the
@@ -1392,6 +1394,30 @@ static int cr_read_is_spstr(CrGen *g, int recv) {
    heterogeneous boxed hash. Its emitted type is Hash(SpValue, SpValue), so a
    store must box both operands. A default-hash block parameter has the same
    analyzer kind but is emitted as a concrete Hash(K, V); it is excluded. */
+/* True when `node` is a plain String literal, or a local whose ONLY write in its
+   scope is one. Crystal interns such literals (two occurrences are one object),
+   while Ruby makes each literal a distinct frozen String, so object identity
+   between two of these is not the same answer in the two languages. */
+static int cr_str_literal_value(CrGen *g, int node) {
+  if (node < 0) return 0;
+  if (nt_kind(g->nt, node) == NK_StringNode) return 1;
+  if (nt_kind(g->nt, node) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, node, "name");
+  Scope *sc = comp_scope_of(g->c, node);
+  if (!n || !sc) return 0;
+  int seen = 0, lit = 0;
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_LocalVariableWriteNode) continue;
+    const char *wn = nt_str(g->nt, id, "name");
+    if (!wn || !sp_streq(wn, n)) continue;
+    if (comp_scope_of(g->c, id) != sc) continue;
+    seen++;
+    int v = nt_ref(g->nt, id, "value");
+    if (v >= 0 && nt_kind(g->nt, v) == NK_StringNode) lit = 1;
+  }
+  return seen == 1 && lit;
+}
+
 /* The key/value kinds a typed hash kind holds, or 0 when the kind carries a
    boxed (poly) side or is not a hash at all. */
 static int cr_hash_kv(TyKind t, TyKind *k, TyKind *v) {
@@ -4426,7 +4452,7 @@ static const char *cr_missing_method(CrGen *g, int id, int recv, const char *nam
      fails to compile, so catch them by name here too. */
   {
     static const char *const gone[] = {
-      "respond_to?", "eql?", "then", "yield_self",
+      "respond_to?", "then", "yield_self",
       "freeze", "frozen?", "send", "public_send", NULL,
     };
     for (int i = 0; gone[i]; i++)
@@ -8194,6 +8220,23 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_printf(b, ", \"%s\")", name);
     return 1;
   }
+  /* Ruby's `eql?` is `==` plus class strictness for the numeric kinds
+     (`1.eql?(1.0)` is false while `1 == 1.0` is true) and structural for
+     containers, which Crystal's `==` already gives. A boxed operand keeps the
+     old refusal for the same reason `equal?` does. */
+  if (recv >= 0 && sp_streq(name, "eql?") && argc == 1 && block < 0 &&
+      srt != TY_POLY && srt != TY_UNKNOWN &&
+      !cr_node_is_spvalue(g, recv) && !cr_node_is_spvalue(g, argv[0]) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_eql = 1;
+    buf_puts(b, "sp_eql(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
   /* Ruby's `equal?` is object identity: `same?` for references, class and value
      for immediates (so `1.equal?(1.0)` is false, and `1.equal?("a")` cannot
      raise). A BOXED receiver or operand keeps the old refusal: the SpValue
@@ -8201,6 +8244,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      object reaching two poly slots would answer false where Ruby says true. */
   if (recv >= 0 && sp_streq(name, "equal?") && argc == 1 && block < 0 &&
       srt != TY_POLY && srt != TY_UNKNOWN &&
+      !(cr_str_literal_value(g, recv) && cr_str_literal_value(g, argv[0])) &&
       !cr_node_is_spvalue(g, recv) && !cr_node_is_spvalue(g, argv[0]) &&
       !cr_user_method_ok(g, name, srt, 0)) {
     g->uses_ident = 1;
@@ -15429,6 +15473,21 @@ char *codegen_program_crystal(const NodeTable *nt) {
   /* `equal?`: identity. Crystal's `same?` is reference identity and its `==`
      on a value type is the value comparison, so one helper covers both and the
      class check keeps `1.equal?(1.0)` false, as Ruby answers. */
+  /* `eql?`: `==` with Ruby's numeric class strictness. */
+  if (g.uses_eql) buf_puts(&b,
+    "def sp_eql(a, b) : Bool\n"
+    "  if (a.is_a?(Int) || a.is_a?(Float)) && (b.is_a?(Int) || b.is_a?(Float))\n"
+    "    a.class == b.class && a == b\n"
+    "  elsif a.is_a?(Range) && b.is_a?(Range)\n"
+    "    # Ruby's Range#eql? compares the endpoints with eql? and the end\n"
+    "    # exclusivity, so (0..1.0).eql?(0..1) is false while == answers true.\n"
+    "    sp_eql(a.begin, b.begin) && sp_eql(a.end, b.end) &&\n"
+    "      a.excludes_end? == b.excludes_end?\n"
+    "  else\n"
+    "    a == b\n"
+    "  end\n"
+    "end\n\n");
+
   if (g.uses_ident) buf_puts(&b,
     "def sp_ident(a, b) : Bool\n"
     "  if a.is_a?(Reference)\n"

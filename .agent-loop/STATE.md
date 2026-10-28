@@ -1,12 +1,25 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 183: three M3 attempts measured, reverted)
-Base commit: `e1b475ea9` (iteration 182: full run adopted, 1,015 PASS)
+Last updated: 2026-10-28 (iteration 184: eql? landed, +8 PASS)
+Base commit: `ca39842c6` (iteration 183: three attempts measured, reverted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,015 PASS)
 PASS **1,015** adopted (run `20261028-102250`, at `8a0a6df60`); DIFF 71
 (0 fixable); BUILDFAIL 311; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,540
-Status: **no source change this iteration; three M3 candidates measured and
-reverted.** (1) `Hash(K, V)#[]=` through `sp_hash_store_any` fails inside the
+Status: **`eql?` landed: +8 PASS, 0 DIFF.**
+`eql?` was refused through the blanket name list; it now emits a conditionally
+appended `sp_eql(a, b)` (`==` plus Ruby's numeric class strictness and a Range
+arm comparing endpoints with `eql?` and the end exclusivity). The first
+measurement exposed a latent divergence in iteration 172's `equal?`: Ruby makes
+every string literal a distinct frozen String while Crystal interns them, so
+`test_eql_equal` (two literal-derived strings) answered true where Ruby says
+false. Two broad guards were rejected (3 and 2 baselined PASSes lost); the
+landed rule refuses identity only between two **literal-derived** strings
+(`cr_str_literal_value`), leaving every other shape alone. Measured: the
+17-program `eql?` list is **8 PASS / 0 DIFF / 1 REFUSED / 8 BUILDFAIL**; the 7
+baselined-PASS `equal?` callers all still PASS; the manifest diff is 16 programs,
+none a baselined PASS. Expected adopted-relative counts: **PASS 1,028**, DIFF 71,
+BUILDFAIL 316, REFUSED 6,529.
+Status (iteration 183): no source change; three M3 candidates measured and reverted. (1) `Hash(K, V)#[]=` through `sp_hash_store_any` fails inside the
 helper's generic `else` arm (the receiver is a union whose concrete hash arm
 cannot hold the pair) — Ruby widens that hash, so the fix is in the analyzer and
 the call site cannot refuse it. (2) `Exception#message` as a String

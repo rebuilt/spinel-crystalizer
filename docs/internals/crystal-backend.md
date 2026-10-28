@@ -5057,6 +5057,25 @@ conversion. (3) Block auto-splat for an unknown yield row: a guarded
 baselined-PASS** programs, since the array-family proxy row does not describe
 what those calls yield. All reverted; counts unchanged.
 
+### M3 iteration 184: `eql?` (+8 PASS) and the string-literal identity guard (2026-10-28)
+
+`eql?` was refused through the blanket name list. It now emits a conditionally
+appended `sp_eql(a, b)`: `==` plus Ruby's numeric class strictness (`1.eql?(1.0)`
+is false) and a Range arm (endpoints compared with `eql?` plus the end
+exclusivity, so `(0..1.0).eql?(0..1)` is false while `==` answers true — without
+that arm `test_range_float_end_eql` was a new DIFF). The first measurement also
+exposed a latent divergence in iteration 172's `equal?`: Ruby makes every string
+literal a distinct frozen String, Crystal interns them, so `s.equal?(t)` for two
+literal-derived strings answered true where Ruby says false
+(`test_eql_equal`). Two broad guards were rejected (refusing every `TY_STRING`
+operand cost 3 baselined PASSes; refusing when both are `TY_STRING` cost 2); the
+landed rule refuses identity between two **literal-derived** strings
+(`cr_str_literal_value`) and leaves every other shape alone. Measured: the
+17-program `eql?` list is **8 PASS / 0 DIFF / 1 REFUSED / 8 BUILDFAIL**, the 7
+baselined-PASS `equal?` callers all still PASS, and the manifest diff is 16
+programs (none a baselined PASS). Expected adopted-relative counts:
+**PASS 1,028**, DIFF 71, BUILDFAIL 316, REFUSED 6,529.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
