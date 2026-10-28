@@ -5104,6 +5104,25 @@ one BUILDFAIL→REFUSED; none lost). HEAD (`a41aec6b0`) is four commits ahead;
 the post-run work is verified by its own subsets (`eql?` +8, `then`/`yield_self`
 +5), so the next run should read **1,033 / 71 / 2 / 316 / 0 / 6,524**.
 
+### M3 iteration 187: `String#slice` maps to the index read (+1 PASS) (2026-10-28)
+
+`slice` was refused by name. Ruby's `String#slice` *is* the index read in every
+form (Integer, `(start, len)`, Range, Regexp) and the string index path already
+carries Ruby's nil answers, so a `TY_STRING`/`TY_STRBUF` receiver now reuses
+`cr_emit_index_call` verbatim (`slice!`, and the Hash/Array forms, stay
+refused). The array half was measured first and **not** landed: mapping it gave
+two REFUSED→DIFF programs (`array_slice_start_oob_nil`,
+`array_literal_range_past_end`) whose binaries crash, because `a[start, len]` and
+`a[range]` with a start outside `[-len, len]` raise in Crystal where Ruby
+answers nil — that is the index path's semantics (the plain `a[4, 1]` lines
+beside them have the same problem), and fixing it needs Ruby's out-of-range nil
+on array Range reads plus a truncating `(start, len)` helper, gated on
+`g->nil_ok`. Measured after the narrowing: 9 sole-obstacle programs **1 PASS / 4
+BUILDFAIL / 4 REFUSED, 0 DIFF**; the whole 64-program slice list **0 DIFF**; no
+baselined-PASS program calls `.slice(`. Manifest diff 5 programs, all baselined
+REFUSED. Expected adopted-relative counts: **PASS 1,034**, DIFF 71,
+BUILDFAIL 320, REFUSED 6,520.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

@@ -4224,8 +4224,6 @@ static const char *cr_missing_method(CrGen *g, int id, int recv, const char *nam
      before this table (the caller passes NULL for a user method), so a
      remaining `slice` is a guaranteed "undefined method". Refusing by name also
      covers a union receiver that the container-family checks below cannot name. */
-  if (sp_streq(name, "slice"))
-    return "Crystal has no slice; index with [] or a range instead";
   /* Regexp.union builds a Ruby-flavoured source: a Regexp argument is wrapped
      as `(?-mix:...)`, which Crystal's Regex.union does not do, so the rendered
      pattern differs. The class table's Regexp row cannot fire when the program
@@ -8222,6 +8220,22 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_printf(b, ", \"%s\")", name);
     return 1;
   }
+  /* Ruby's Array#slice and String#slice ARE the index read: `a.slice(i)`,
+     `a.slice(i, len)` and `a.slice(range)` answer exactly what `a[i]`,
+     `a[i, len]` and `a[range]` answer, including the nil for a start outside
+     [-len, len]. Hash#slice is NOT (`h.slice(:a, :b)` is a sub-hash), so only
+     STRING receivers only for now: the Array form measured two REFUSED→DIFF
+     programs (`array_slice_start_oob_nil`, `array_literal_range_past_end`),
+     because `a[start, len]` and `a[range]` with a start past the end raise in
+     Crystal where Ruby answers nil -- that belongs to the index path, not to
+     `slice`. `slice!` stays refused. */
+  if (recv >= 0 && block < 0 && argc >= 1 && sp_streq(name, "slice") &&
+      (srt == TY_STRING || srt == TY_STRBUF) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    CrCall ic = { id, "[]", recv, argc, argv, block };
+    if (cr_emit_index_call(g, &ic, b)) return 1;
+  }
+
   /* Ruby's `then` / `yield_self` pass the receiver to the block and answer the
      block's value (Crystal's `tap` answers the receiver), so the helper yields
      it. Without a block the call answers an Enumerator, which has no faithful

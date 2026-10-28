@@ -1,12 +1,28 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 186: full run adopted, 1,020 PASS)
-Base commit: `a41aec6b0` (iteration 185: then/yield_self, +5 PASS)
+Last updated: 2026-10-28 (iteration 187: String#slice mapped, +1 PASS)
+Base commit: `b119c74b1` (iteration 186: full run adopted, 1,020 PASS)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,020 PASS)
 PASS **1,020** adopted (run `20261028-121459`, at `48b8274fd`); DIFF 71
 (0 fixable); BUILDFAIL 305; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,541
-Status: **full run `20261028-121459` adopted and re-baselined: 1,020 PASS, 0
-regressions.** PASS 1,020 / DIFF 71 / EXITDIFF 2 / BUILDFAIL 305 /
+Status: **`String#slice` mapped onto the index read: +1 PASS, 0 DIFF.**
+`slice` was refused by name; Ruby's `String#slice` is the index read in every
+form and the string index path already carries Ruby's nil answers, so a
+`TY_STRING`/`TY_STRBUF` receiver now reuses `cr_emit_index_call` verbatim
+(`slice!` and the Hash/Array forms stay refused). The array half was measured
+and NOT landed: mapping it produced two REFUSED→DIFF programs
+(`array_slice_start_oob_nil`, `array_literal_range_past_end`) whose binaries
+crash, because `a[start, len]` and `a[range]` with a start outside `[-len, len]`
+raise in Crystal where Ruby answers nil — that is the index path's semantics
+(the plain `a[4, 1]` lines beside them have the same problem) and needs Ruby's
+out-of-range nil on array Range reads plus a truncating `(start, len)` helper
+gated on `g->nil_ok`. Measured: 9 sole-obstacle programs **1 PASS / 4 BUILDFAIL
+/ 4 REFUSED, 0 DIFF**; the 64-program slice list **0 DIFF**; no baselined-PASS
+program calls `.slice(`. Manifest diff 5 programs, all baselined REFUSED.
+Expected adopted-relative counts: **PASS 1,034**, DIFF 71, BUILDFAIL 320,
+REFUSED 6,520.
+Status (iteration 186): full run `20261028-121459` adopted and re-baselined:
+1,020 PASS, 0 regressions. PASS 1,020 / DIFF 71 / EXITDIFF 2 / BUILDFAIL 305 /
 BUILDTIMEOUT 0 / REFUSED 6,541 over 7,939 programs; the corpus gate against the
 1,015 baseline reports 0 regressions and the inventory classifies all 71 DIFFs.
 6 baseline lines changed: 5 gained PASS (`int_element_alias_not_string`,
