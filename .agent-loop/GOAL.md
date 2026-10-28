@@ -43,13 +43,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       run `20261028-102250`: **1,015 PASS, 0 regressions**, and iteration 186 the
       next one `20261028-121459`: **1,020 PASS, 0 regressions**, and iteration 190
       `20261028-144336`: **1,034 PASS, 0 regressions**, and iteration 194
-      `20261028-154659`: **1,039 PASS, 0 regressions** (DIFF 71, EXITDIFF 2,
-      BUILDFAIL 321, REFUSED 6,506), 5 gained, 0 lost. The count continues
+      `20261028-154659`: **1,039 PASS, 0 regressions**, and iteration 198
+      `20261028-163146`: **1,042 PASS, 0 regressions** (DIFF 71, EXITDIFF 2,
+      BUILDFAIL 319, REFUSED 6,505), 3 gained, 0 lost. The count continues
       below.
       Requires a loop-owned full corpus run and a deliberate re-baseline of
       `test/crystal_corpus_baseline.txt`. Record the new count here.
-      Progress: **1,039 PASS** adopted from run `20261028-154659`
-      (iteration 194). History: 969 adopted from run `20261027-184129` (16th loop-owned re-baseline; 0 real regressions: four
+      Progress: **1,042 PASS** adopted from run `20261028-163146`
+      (iteration 198). History: 969 adopted from run `20261027-184129` (16th loop-owned re-baseline; 0 real regressions: four
       build timeouts were re-run PASS). Iteration 159 measured **+16 PASS**
       (985 expected, 0 PASS regressions) from the Kernel#Integer/#Float and
       `to_i(base)` rung, and iteration 160 a further **+2 PASS** (987 expected)

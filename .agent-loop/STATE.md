@@ -1,12 +1,19 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 197: eql? rung built, still not landable)
-Base commit: `011927228` (iteration 196: eql? guard measured, reverted)
-Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,039 PASS)
-PASS **1,039** adopted (run `20261028-154659`, at `d30c49015`); DIFF 71
-(0 fixable); BUILDFAIL 321; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,506
-Status: **no source change; the whole `eql?` rung was built and still not
-landable.** All four pieces were implemented — `eql?` always translates, the
+Last updated: 2026-10-28 (iteration 198: full run adopted, 1,042 PASS)
+Base commit: `c4f1fab9c` (iteration 197: eql? rung built, not landable)
+Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,042 PASS)
+PASS **1,042** adopted (run `20261028-163146`, at `c4f1fab9c`); DIFF 71
+(0 fixable); BUILDFAIL 319; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,505
+Status: **full run `20261028-163146` adopted and re-baselined: 1,042 PASS, 0
+regressions.** PASS 1,042 / DIFF 71 / EXITDIFF 2 / BUILDFAIL 319 /
+BUILDTIMEOUT 0 / REFUSED 6,505 over 7,939 programs; the corpus gate against the
+1,039 baseline reports 0 regressions and the inventory classifies all 71 DIFFs.
+**3 gained PASS** (`issue_3084`, `string_slice_bang_value`,
+`receiver_before_arguments`), none lost; BUILDFAIL held at 319. The run is at
+HEAD (`c4f1fab9c`) — no lag.
+Status (iteration 197): no source change; the whole `eql?` rung was built and
+still not landable. All four pieces were implemented — `eql?` always translates, the
 helper unboxes an `SpValue` operand and compares Arrays element-wise with class
 strictness, and `Array#uniq` routes through a new `sp_uniq_eql` — and the four
 programs came out **4 DIFF, 0 PASS**: `uniq` through a POLY parameter still takes
@@ -609,9 +616,8 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-None. Run `20261028-154659` is adopted (PASS 1,039, 0 regressions, 71 DIFFs
-classified); HEAD is one commit ahead and the next run will confirm
-1,041 / 71 / 2 / 320 / 0 / 6,513.
+None. Run `20261028-163146` is adopted (PASS 1,042, 0 regressions, 71 DIFFs
+classified) and it is at HEAD, so the baseline is exact.
 ## Tree note (other writer)
 
 `docs/internals/crystal-corpus-delta.md` is an untracked spec written by another

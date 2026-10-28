@@ -5282,6 +5282,19 @@ shapes keeps them BUILDFAIL but then the two array programs cannot pass either.
 Reverted; counts unchanged (PASS 1,039 adopted / 1,040 expected at HEAD,
 DIFF 71, BUILDFAIL 319, REFUSED 6,509).
 
+### M3 iteration 198: full run `20261028-163146` adopted (1,042 PASS) (2026-10-28)
+
+The loop-owned full run `20261028-163146` reports **PASS 1,042 / DIFF 71 /
+EXITDIFF 2 / BUILDFAIL 319 / BUILDTIMEOUT 0 / REFUSED 6,505** over 7,939
+programs. Against the 1,039 baseline the corpus gate reports **0 regressions**
+and the difference inventory classifies all 71 DIFFs, so
+`test/crystal_corpus_baseline.txt` was re-baselined: **3 gained PASS**
+(`issue_3084` and `string_slice_bang_value` from the `slice!` rungs,
+`receiver_before_arguments` from the SpStr read methods), none lost. The
+BUILDFAIL count held at 319 (`test_int_hash_nil_key_lookup`'s conversion to a
+refusal offset the four new seams). HEAD is at this run's commit (`c4f1fab9c`),
+so no lag is recorded.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

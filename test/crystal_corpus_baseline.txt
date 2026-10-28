@@ -3336,7 +3336,7 @@ REFUSED test_interp_symbol
 PASS test_interp_value_obj_default_to_s
 REFUSED test_int_float_exact_compare
 PASS test_int_hash_missing_nil_check
-BUILDFAIL test_int_hash_nil_key_lookup
+REFUSED test_int_hash_nil_key_lookup
 REFUSED test_int_hash_nil_or_boxed_key
 REFUSED test_int_hash_opw_foreign_key
 PASS test_int_int_hash_keys_values
@@ -3721,7 +3721,7 @@ REFUSED test_issue_3079
 PASS test_issue_3081
 PASS test_issue_3082
 PASS test_issue_3083
-REFUSED test_issue_3084
+PASS test_issue_3084
 REFUSED test_issue_3085
 REFUSED test_issue_3086
 REFUSED test_issue_3087
@@ -5927,7 +5927,7 @@ REFUSED test_reader_read_only_no_copy
 REFUSED test_reader_shadows_inherited_def
 REFUSED test_reader_subclass_alias
 REFUSED test_read_nonblock_eof_nil
-BUILDFAIL test_receiver_before_arguments
+PASS test_receiver_before_arguments
 REFUSED test_receiver_evaluated_once
 REFUSED test_recursive_block_forward_value
 REFUSED test_recursive_block_method
@@ -7086,7 +7086,7 @@ REFUSED test_string_slice_bang_frozen
 REFUSED test_string_slice_bang_many_bindings
 REFUSED test_string_slice_bang_open_range
 REFUSED test_string_slice_bang_regexp_arm
-REFUSED test_string_slice_bang_value
+PASS test_string_slice_bang_value
 REFUSED test_string_slice_bang_value_rooted
 REFUSED test_string_slice_casecmp_succ
 PASS test_string_slice_range
