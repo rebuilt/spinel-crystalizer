@@ -16,7 +16,8 @@
 #
 # Environment:
 #   LOOP_AGENT          agent id                  (default: crystalizer)
-#   LOOP_SESSION        stable session id         (default: ses_crystalizerloop)
+#   LOOP_SESSION        session id (default: a fresh ses_crystalizerloop_<timestamp>
+#                       per driver start; set it to resume a specific session)
 #   LOOP_MAX_ITERS      turn cap                  (default: 40)
 #   LOOP_CORPUS_EVERY   corpus run every N turns  (default: 5)
 #   LOOP_CORPUS_FULL    force a full (non-delta) corpus run (default: 0)
@@ -51,7 +52,12 @@ esac
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
 AGENT="${LOOP_AGENT:-crystalizer}"
-SESSION="${LOOP_SESSION:-ses_crystalizerloop}"
+# A fresh session per driver start. The long-lived ses_crystalizerloop session
+# accumulated 80+ iterations of tool output and the provider began rejecting it
+# with "Provider blocked the response"; a fresh session with the same agent and
+# model works. The STATE.md handoff carries what the next turn needs, so rotating
+# the transcript costs nothing. Set LOOP_SESSION to resume one specific session.
+SESSION="${LOOP_SESSION:-ses_crystalizerloop_$(date +%Y%m%d_%H%M%S)}"
 MAX_ITERS="${LOOP_MAX_ITERS:-40}"
 CORPUS_EVERY="${LOOP_CORPUS_EVERY:-5}"
 CORPUS_JOBS="${LOOP_CORPUS_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 8)}"
@@ -177,7 +183,9 @@ experiment first. Implement it, run the full gate
 together with the state update.
 
 Do not ask questions. Do not run the full corpus; the driver runs it every
-$CORPUS_EVERY iterations. A targeted subset is fine. If .agent-loop/STOP exists,
+$CORPUS_EVERY iterations. A targeted subset is fine. Keep tool output small:
+targeted grep -n / sed -n ranges, never a whole-file dump or a whole diff; large
+outputs have triggered the provider's response block. If .agent-loop/STOP exists,
 finish or revert the atomic step, update STATE.md, and end the turn.
 ${note}"
 

@@ -11,6 +11,12 @@ Array has no Enumerator class), converting a BUILDFAIL back into a named refusal
 A full Int64-safe combinatorics port was measured and reverted: it fixed the
 build but exposed a parked nil-extension crash as a DIFF.
 
+**Loop infrastructure (2026-10-27):** the driver now starts a fresh
+`ses_crystalizerloop_<timestamp>` session for each run; the old
+`ses_crystalizerloop` is context-poisoned (the provider blocks after large tool
+outputs). `LOOP_SESSION` still pins a session when resuming. Keep tool output
+small — targeted reads, never a whole-file dump.
+
 ## Before iteration 1
 
 The checkpoint commit was gated green (`GATE: green`): build, refusal gate,

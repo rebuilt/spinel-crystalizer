@@ -138,3 +138,6 @@ the turn. The driver will stop on its own.
   to get green. Honest refusal is progress; a hidden divergence is not.
 - Do not delete or rewrite tests, baselines, or manifests to hide a regression.
 - Keep `/tmp` and `~/.cache` as the only writable paths outside the repo.
+- Keep tool output small: targeted `grep -n` / `sed -n` ranges, never a
+  whole-file dump or a whole diff. Large outputs have triggered the provider's
+  response block.
