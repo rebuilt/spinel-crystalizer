@@ -4552,6 +4552,17 @@ AGREES with CRuby`. The Struct unknown-member path already raises the emitted
 row was promoted from `expect_diverge` to `expect_agree`. The ledger now passes
 with `agree=104 refuse=20 diverge=3` and the NOTE is gone; no source changed.
 
+### M3 iteration 3 (restarted counter): the delta runner's outdir guard (2026-10-27)
+
+The driver switched to `scripts/crystal_corpus_delta.sh`, which required its
+output directory to be empty. The driver pre-creates that archive directory and
+earlier failed attempts leave a log in it, so every cycle died with "outdir is
+not empty" (11 archives). The guard now refuses only an outdir that already
+holds a completed run (`results.txt`); a directory with just a caller log
+proceeds. Validated both ways: a stale dir with a log starts the run, a dir with
+`results.txt` is refused. No source changed; the next driver cycle should
+produce a full run for adoption (974 PASS expected vs 918 adopted).
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

@@ -75,7 +75,11 @@ JOBS=${2:-16}
   && die "outdir must differ from the previous run dir"
 
 mkdir -p "$OUT" || exit 2
-[ -z "$(ls -A "$OUT" 2>/dev/null)" ] || die "outdir is not empty: $OUT"
+# A *completed* run is the thing not to clobber. The driver pre-creates the
+# archive directory (and earlier versions left a log there), so requiring the
+# directory itself to be empty made every delta run die with "outdir is not
+# empty" once a caller had created it.
+[ ! -e "$OUT/results.txt" ] || die "outdir already holds a run: $OUT/results.txt"
 
 SPINEL="${SPINEL:-$REPO/bin/spinel}"
 CRYSTAL="${CRYSTAL:-crystal}"

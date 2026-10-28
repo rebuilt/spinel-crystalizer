@@ -1,6 +1,6 @@
 # Loop state
 
-Last updated: 2026-10-27 (iteration 2 / loop 151: difference-ledger promotion)
+Last updated: 2026-10-27 (iteration 3 / loop 152: delta-runner outdir fix)
 Base commit: `a2e4a45e1` (iteration 150: state header refresh)
 Current milestone: **M3 — zero BUILDFAIL rows** (310 expected at 974 PASS)
 PASS **918** adopted (974 expected); DIFF 72 (0 fixable); BUILDFAIL 344 (310
@@ -190,11 +190,15 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item — the frontier is blocked on two infrastructure items
 
-1. **A full corpus run.** The driver's long-lived process still holds the
-   pre-fix corpus function, so every cycle dies on "outdir is not empty"
-   (11 archives since 2026-10-27 11:51). Until a run is adopted, M1 cannot be
-   re-baselined (974 expected vs 918 adopted) and no runtime-validated rung can
-   land with its regressions inventoried.
+1. **A full corpus run.** The driver now runs the delta runner
+   (`scripts/crystal_corpus_delta.sh`), which refused every archive with "outdir
+   is not empty": it required the output directory itself to be empty, but the
+   driver pre-creates that directory and earlier attempts leave a log there.
+   *Fixed at iteration 3*: the runner now refuses only an outdir that already
+   holds a completed run (`results.txt`); a directory with just a caller log
+   proceeds. The next driver cycle should produce a run; until one is adopted,
+   M1 cannot be re-baselined (974 expected vs 918 adopted) and no
+   runtime-validated rung can land with its regressions inventoried.
 2. **The typed-boundary/runtime helpers.** The boxed-`[]` rung's emitter side is
    complete and passes its target; it needs `sp_send_any1`'s Array/String
    fallback (Hash needs key typing) to avoid the two regressions it currently
@@ -3811,6 +3815,7 @@ program the manifest moves before landing.
 
 ## Recent iterations
 
+| 152 | 2026-10-27 | iteration 3 (restarted): delta-runner outdir fix | no source change; script fix validated on stale/completed dirs; gate green | 974 expected | `crystal_corpus_delta.sh` now refuses only an outdir holding `results.txt`, not one a caller pre-created with a log; the "outdir is not empty" blocker is cleared for the next driver cycle. |
 | 151 | 2026-10-27 | iteration 2 (restarted): ledger promotion | no source change; ledger agree=104 refuse=20 diverge=3; gate green | 974 expected | `struct_member_name_error` promoted from `expect_diverge` to `expect_agree` (the Struct [] path now raises the emitted `NameError` class, so the rescued class name matches CRuby); the ledger NOTE is gone. |
 | # | date | item | result | PASS | notes |
 |---|------|------|--------|------|-------|
