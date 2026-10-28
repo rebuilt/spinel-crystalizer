@@ -9314,6 +9314,22 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       return 1;
     }
   }
+  /* The class of a blockless combination/permutation: Ruby answers an
+     Enumerator, while the eager Array has no Enumerator class. Refuse by name
+     rather than ship `Array` where Ruby prints `Enumerator`. */
+  if (recv >= 0 && sp_streq(name, "class") && block < 0 && argc == 0 &&
+      nt_kind(g->nt, recv) == NK_CallNode) {
+    const char *rn = nt_str(g->nt, recv, "name");
+    if (rn && (sp_streq(rn, "combination") || sp_streq(rn, "permutation") ||
+               sp_streq(rn, "repeated_combination") ||
+               sp_streq(rn, "repeated_permutation"))) {
+      cr_mark_unsupported(g, id, "the class of a blockless combination/permutation "
+                                "(Ruby answers Enumerator; the eager Array has no "
+                                "Enumerator class)");
+      buf_puts(b, "nil");
+      return 1;
+    }
+  }
   /* `size`/`length` on a mixed-literal element (a union of String and a
      non-collection): Crystal's `.size` does not exist on the other arm. Ruby's
      String/Array/Hash answer their count, Integer#size a machine word, and

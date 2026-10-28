@@ -1,17 +1,15 @@
 # Loop state
 
-Last updated: 2026-10-27 (iteration 7 / loop 157: union masgn/chars/combination)
+Last updated: 2026-10-27 (iteration 8 / loop 158: Enumerator-class refusal)
 Base commit: `a2e4a45e1` (iteration 150: state header refresh)
 Current milestone: **M3 — zero BUILDFAIL rows** (304 at the adopted 969 baseline)
-PASS **969** adopted (976 verified); DIFF 71 (0 fixable); BUILDFAIL 305 (304 at
-the adopted baseline); BUILDTIMEOUT 4 (all four verified PASS); REFUSED 6,585
-Status: **green; three PASS landed from four small rungs.** The emitted-union
-fact now reaches multiple-assignment targets, `chars`/`size` on a union-emitted
-local dispatch through new helpers, and Array combinatorics rename to Crystal's
-`...s` spellings. `test_container_read_blockless_enumerator` BUILDFAIL→PASS and
-`test_array_combination` / `test_array_combination_block` REFUSED→PASS; two
-combinatorics programs went REFUSED→BUILDFAIL on Crystal's Int64 `combinations`
-type bug (the Ruby-semantics port is the follow-up).
+PASS **969** adopted (976 verified); DIFF 71 (0 fixable); BUILDFAIL 304;
+BUILDTIMEOUT 4 (all four verified PASS); REFUSED 6,586
+Status: **green; one precise refusal landed.** The `.class` of a blockless
+combination/permutation is refused by name (Ruby answers Enumerator; the eager
+Array has no Enumerator class), converting a BUILDFAIL back into a named refusal.
+A full Int64-safe combinatorics port was measured and reverted: it fixed the
+build but exposed a parked nil-extension crash as a DIFF.
 
 ## Before iteration 1
 
@@ -192,11 +190,11 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-Port Ruby's Array combinatorics to runtime helpers (`sp_combination`,
-`sp_permutation`, `sp_repeated_combination`, `sp_repeated_permutation`) so the two
-REFUSED→BUILDFAIL programs build, then decide their disposition (the blockless
-Enumerator's class is a separate model). After that, the runtime-helper rungs the
-16th run now validates (`sp_send_any1` container fallback, `sp_unbox_sym`).
+The runtime-helper rungs the 16th run validates: `sp_send_any1`'s Array/Hash
+container fallback (boxed-`[]` dispatch, `test_ivar_recv_before_boxed_index_user_brackets`)
+and `sp_unbox_sym`'s non-Symbol TypeError. Both are runtime edits whose call-site
+subset can be enumerated from the archived emitted files.
+
 
 ## M2 history (closed at iteration 41)
 
@@ -3803,6 +3801,7 @@ program the manifest moves before landing.
 
 ## Recent iterations
 
+| 158 | 2026-10-27 | iteration 8: Enumerator-class refusal | 1 BUILDFAIL→REFUSED, 0 regressions; gate green | 972 adopted (976 true) | `.class` on a blockless combinatorics call refused by name; a full Int64-safe port was measured (fixes the build but exposes the nil-extension crash as a DIFF) and reverted. |
 | 157 | 2026-10-27 | iteration 7: union masgn/chars/combination | 3 PASS gained, 0 regressions; gate green | 972 adopted (976 true) | masgn targets join `union_locals`; `sp_chars_any`/`sp_len_any` for union-emitted receivers; Array combinatorics renamed to `...s`; two REFUSED→BUILDFAIL on Crystal's Int64 combinations bug. |
 | 155 | 2026-10-27 | iteration 6: sixteenth full-corpus re-baseline | adopted run `20261027-184129`; 4 timeouts re-run PASS; gate green | **969** (973 verified) | 54 gains since 918; 4 BUILDTIMEOUT rows verified PASS at an 1800 s cap; inventory 71 rows (1 stale row removed). |
 | 154 | 2026-10-27 | iteration 5: each_byte family on a union | 1 BUILDFAIL→PASS, 0 regressions; gate green | 975* expected | `sp_each_byte`/`sp_each_codepoint`/`sp_each_char`/`sp_each_line` (String arm → Array, NoMethodError otherwise, block over the Array); `test_poly_each_byte` PASS; manifest changed for 4 programs. *Expected count, not a re-baseline. |

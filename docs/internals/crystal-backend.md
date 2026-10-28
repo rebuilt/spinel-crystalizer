@@ -4626,6 +4626,22 @@ Measured: `test_container_read_blockless_enumerator` BUILDFAIL→**PASS**, and
 Enumerator's class differs from Ruby's — the Ruby-semantics combinatorics port and
 an Enumerator model are the follow-ups. No baselined PASS regressed.
 
+### M3 iteration 158: the Enumerator class of a blockless combination (2026-10-27)
+
+Ruby's blockless `combination`/`permutation`/`repeated_*` returns an
+**Enumerator**; the eager Array of Arrays the emitter now answers cannot print as
+one. `.class` on such a call is refused by name. A full Int64-safe runtime port
+of the combinatorics was measured first: it fixed the build, but a previously
+REFUSED program (`test_array_nil_bit_after_shift_and_backtrack`, refused only
+because `combination` was missing) then built and crashed at its computed-index
+array gap store — a named refusal turned into a DIFF exposing the parked
+nil-extension rung — so the port was reverted AND this precise refusal landed
+instead.
+
+Measured: `test_combination_returns_enumerator` BUILDFAIL→**REFUSED**; the
+manifest changed for exactly that program. Adopted-relative counts: PASS 972,
+DIFF 71, BUILDFAIL 304, REFUSED 6,586.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
