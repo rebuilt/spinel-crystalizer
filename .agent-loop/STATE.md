@@ -1,11 +1,29 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 179: numbered `\k<...>` backrefs, +2 PASS)
-Base commit: `64c27cb81` (iteration 178: sort_by Schwartzian lowering, +1 PASS)
+Last updated: 2026-10-28 (iteration 180: SpStr identity, +2 PASS)
+Base commit: `380b187e6` (iteration 179: numbered `\k<...>` backrefs, +2 PASS)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,012 PASS)
 PASS **1,012** adopted (run `20261028-083539`); DIFF 71 (0 fixable);
 BUILDFAIL 320; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,534
-Status: **Ruby's numbered `\k<...>` backreferences translate: +2 PASS.**
+Status: **`SpStr#equal?` identity: +2 PASS, manifest moves wholesale.**
+`test_int_element_alias_not_string` and `test_string_alias_out_of_container`
+failed with `undefined method 'equal?' for SpStr` — the `equal?` arm declines a
+boxed receiver, so the call emitted natively. `SpStr` now carries Ruby's
+identity predicate (`same?` for another `SpStr`, false otherwise); the wrapper
+*is* the mutable String's identity, so it is exact. Both PASS. Measured over the
+320-program BUILDFAIL list: **8 PASS / 0 DIFF / 6 REFUSED / 306 BUILDFAIL**.
+`CR_RUNTIME` is in every program, so the manifest moves wholesale by
+construction (1,399 hash lines, no status flips — the iteration-166 trade). A
+conditionally emitted `class SpStr` reopen does **not** work: the arm never fires
+for these receivers, so the native call is emitted. Three neighbouring fixes were
+measured and deliberately left: String methods on a union receiver
+(`sub`/`split`, 7 programs), multi-argument `push` on a boxed carrier (arity
+fixed with a `tap` fold but the next error is the container widening), and
+`sp_send_any` on a specialized parameter — all three need the
+emitted-union/container-widening fact (BLOCKERS #22/#32), which is now the
+dominant M3 blocker. Expected adopted-relative counts: **PASS 1,020**, DIFF 71,
+BUILDFAIL 317, REFUSED 6,536.
+Status (iteration 179): Ruby's numbered `\k<...>` backreferences translate: +2 PASS.
 PCRE2 reads `\k<...>` as a *named* reference only, so Ruby's absolute
 (`\k<1>`) and relative (`\k<-1>`) numeric forms failed Crystal's regex
 compiler. The literal rewriter now emits `\1` and `\g{-1}` respectively and

@@ -4993,6 +4993,24 @@ translates Ruby's `\h`/`\H` — now emits `\1` for `\k<1>` and `\g{-1}` for
 Expected adopted-relative counts: **PASS 1,018**, DIFF 71, BUILDFAIL 317,
 REFUSED 6,536.
 
+### M3 iteration 180: `SpStr#equal?` identity (+2 PASS) (2026-10-28)
+
+`test_int_element_alias_not_string` and `test_string_alias_out_of_container`
+failed with `undefined method 'equal?' for SpStr`: the `equal?` arm declines a
+boxed receiver, so the call emitted natively. `SpStr` now carries Ruby's
+identity predicate (`same?` for another `SpStr`, false otherwise) — the wrapper
+*is* the mutable String's identity, so this is exact, and both programs PASS.
+Measured over the 320-program BUILDFAIL list: 8 PASS / 0 DIFF / 6 REFUSED / 306
+BUILDFAIL. `CR_RUNTIME` is emitted into every program, so the manifest moves
+wholesale by construction (1,399 hash lines, no status flips) — the same trade
+iteration 166 recorded. A conditionally emitted `class SpStr` reopen does not
+work: the `equal?` arm never fires for these receivers, so the *native* call is
+what gets emitted. Three neighbouring fixes were measured and left alone with
+their reasons: String methods on a union receiver (`sub`/`split`), multi-argument
+`push` on a boxed carrier, and `sp_send_any` on a specialized parameter — all
+three need the emitted-union/container-widening fact. Expected adopted-relative
+counts: **PASS 1,020**, DIFF 71, BUILDFAIL 317, REFUSED 6,536.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
