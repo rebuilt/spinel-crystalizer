@@ -4784,6 +4784,24 @@ of them are a shadowing collision with a user class of the same name. Reverted
 and parked with the raise-site requirement (see BLOCKERS). Counts unchanged:
 PASS 994, DIFF 71, BUILDFAIL 305, REFUSED 6,563 expected.
 
+### M3 iteration 169: the poly/unknown-ivar family has no read-safety unblock (2026-10-28)
+
+Measured, reverted. BLOCKERS #27 recorded the unblock for the boxed-ivar refusal
+as a per-operator read-safety table. Instrumenting `cr_ivar_reads_safe` showed
+the 70 single-reason poly-ivar programs split **40 scalar-poly** (`ty=50`) and
+**30 container-poly** (`ty=22/23/29`, needing the boxed-container declaration,
+which this predicate cannot reach); inside the 40 the blockers are an
+`attr_writer`/`def x=` writer (11), `[]=` (7), `<<` (2), then a one-each method
+tail — **no binary operator at all**. Per-name allowance (`<<` alone: 1
+REFUSED→BUILDFAIL; every observed name: 1 PASS / 1 DIFF / 12 BUILDFAIL) and a
+forced-safe ceiling (5 PASS / 5 DIFF / 30 BUILDFAIL) bound the rung: even an
+oracle-perfect predicate cannot be landed. The 30 build failures are a 14-way
+`SpValue` method long tail (`size`, `sum`, `round`, `zero`, `<<`, `[]?`, `[]=`
+arities, `sp_box` of a user class). Reverted (`git checkout src/codegen_crystal.c`);
+the unblock is the `SpValue` method surface plus the boxed-container ivar
+declaration. Counts unchanged: PASS 994, DIFF 71, BUILDFAIL 305, REFUSED 6,563
+expected.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
