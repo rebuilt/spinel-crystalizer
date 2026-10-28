@@ -1,36 +1,22 @@
 # Loop state
 
-Last updated: 2026-10-27 (iteration 146: frontier consolidated as blocked)
-Base commit: `2ceb99066` (iteration 145: boxed [] emitter pieces)
+Last updated: 2026-10-27 (iteration 149: frontier blocked; see the two items below)
+Base commit: `3d9731ee8` (iteration 149: constant-path refusal gap recorded)
 Current milestone: **M3 — zero BUILDFAIL rows** (311 expected at 974 PASS)
 PASS **918** adopted (974 expected); DIFF 72 (0 fixable); BUILDFAIL 344 (311
 expected); REFUSED 6,603 (6,581 expected)
-Status: **green; sixteen BUILDFAIL→PASS rungs since the 918 baseline, plus
-five named refusals at iterations 94–95, a
-`take`-on-enumerator fix at 96 Math argument coercion at 97 and the
-`lgamma` pair at 98; iteration 99 measured and reverted two
-attempts at the lgamma element read, which is a poly-dispatch seam, Time constructor
-validation at 100 its argument coercion at 102 and
-non-Time comparison at 103 and the `Time.parse`
-refusal at 105 and the `each_pair` alias at 106 its union
-refusal at 107 and the `Regexp.union` refusal at 108 `Array#values_at` at 109; iteration 110 measured and
-reverted a `slice` → `[]` mapping twice; the remaining gap
-is a nil-tolerance name set; the inject/reduce
-operator dispatch landed at 112. MatchData named groups landed at 115; `slice` is parked in BLOCKERS.md (three
-measured applications; the const-array Range rule is the missing piece).** Iterations
-83–91: one-class hash value unbox, the File class surface, `Hash#sum`, the sum
-block fold (+3), name spellings (+2), Range#take/size (plus a DIFF→PASS),
-one-sided Range queries, boxed symbol folds / `Array#delete` blocks /
-statement `flatten!` (+2), `map!`/`collect!` onto a boxed array and
-`Array#fill` start coercion (+2), Range#min(n)/max(n), the `to_sym` refusal and the IO outbuf/
-`winsize` refusals, `take` on a line enumerator, Math argument coercion, and `Math.lgamma`. The three parked clusters (union `sub`/`split`,
-block-call index parens, boxed-hash merge/store) all need representation rungs.
-
-**Re-baseline debt:** one inventory row is now stale —
-`test_range_unbounded_bounds` is PASS but its `crash:overflow` row must stay
-until a full corpus run is adopted (the inventory check validates against the
-committed baseline). Remove it when the next run is adopted, and expect DIFF 72
-→ 71.
+Status: **green, and the frontier is blocked on two infrastructure items.** This
+driver run landed **+56 PASS** (918 → 974 expected): the one-class hash unbox,
+the File class surface, `Hash#sum`, the sum block fold, name spellings,
+Range#take/size, one-sided Range queries, boxed symbol folds, `Array#delete`
+blocks, statement `flatten!`, `map!`/`collect!`, `Array#fill`, Range#min/max,
+the `to_sym`/IO refusals, `take` on line enumerators, Math coercion, `lgamma`,
+`Array#values_at`, the inject/reduce operator dispatch, the boxed-ivar
+relaxation (+13), the nilable pins and reader asserts, `Hash#each_pair`, Range
+bsearch, and the Int64-ivar size widening. What remains needs either a full
+corpus run (to re-baseline and to inventory runtime-validated rungs) or a parked
+representation rung; both are enumerated at the end of this file and in
+`BLOCKERS.md`.
 
 ## Before iteration 1
 
