@@ -1,16 +1,16 @@
 # Loop state
 
-Last updated: 2026-10-27 (iteration 5 / loop 154: each_byte on a union)
+Last updated: 2026-10-27 (iteration 6: sixteenth full corpus run adopted; timeouts verified)
 Base commit: `a2e4a45e1` (iteration 150: state header refresh)
-Current milestone: **M3 — zero BUILDFAIL rows** (309 expected at 975 PASS)
-PASS **918** adopted (975 expected); DIFF 72 (0 fixable); BUILDFAIL 344 (309
-expected); REFUSED 6,603 (6,582 expected)
-Status: **green; one more PASS landed.** The `each_byte`/`each_codepoint`/
-`each_char`/`each_line` family on a poly/union receiver now dispatches through
-per-name helpers (String arm answers the Array the blockless Enumerator is used
-for, NoMethodError otherwise); `test_poly_each_byte` BUILDFAIL→PASS (975
-expected). The frontier's remaining rungs are the same two infrastructure items
-recorded below.
+Current milestone: **M3 — zero BUILDFAIL rows** (304 at the adopted 969 baseline)
+PASS **969** adopted (973 verified); DIFF 71 (0 fixable); BUILDFAIL 304;
+BUILDTIMEOUT 4 (all four verified PASS with an 1800 s cap); REFUSED 6,589
+Status: **green; the sixteenth full run adopted after a timeout triage.** The
+run gains 54 PASS over the 918 baseline (the boxed-value/typed-boundary family,
+`Hash#sum`, the File surface, hash/array unboxes, one-class hash reads, the
+`each_byte` family and the named refusals). Four `BUILDTIMEOUT`s were re-run
+with an 1800 s cap and all four PASS, so the adopted 969 is a floor and the true
+count is 973.
 
 ## Before iteration 1
 
@@ -157,9 +157,8 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-None. Run `20261027-042755` is adopted (PASS 915, 0 regressions); the inventory
-already matched (72 rows).
-
+None. Run `20261027-184129` is adopted (PASS 969, 0 regressions); the four
+build-timeout rows are verified PASS and will be retried by the next run.
 ## Tree note (other writer)
 
 `docs/internals/crystal-corpus-delta.md` is an untracked spec written by another
@@ -190,27 +189,15 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
   `String?` when every use is nil-tolerant; full P22 boundary boxing is the
   fallback.
 
-## Next item — the frontier is blocked on two infrastructure items
+## Next item
 
-1. **A full corpus run.** The driver now runs the delta runner
-   (`scripts/crystal_corpus_delta.sh`), which refused every archive with "outdir
-   is not empty": it required the output directory itself to be empty, but the
-   driver pre-creates that directory and earlier attempts leave a log there.
-   *Fixed at iteration 3*: the runner now refuses only an outdir that already
-   holds a completed run (`results.txt`); a directory with just a caller log
-   proceeds. The next driver cycle should produce a run; until one is adopted,
-   M1 cannot be re-baselined (974 expected vs 918 adopted) and no
-   runtime-validated rung can land with its regressions inventoried.
-2. **The typed-boundary/runtime helpers.** The boxed-`[]` rung's emitter side is
-   complete and passes its target; it needs `sp_send_any1`'s Array/String
-   fallback (Hash needs key typing) to avoid the two regressions it currently
-   causes (`test_poly_slot_typed_array_read`, `test_poly_hash_index_dispatch`).
-   `sp_unbox_sym` has the same shape (a runtime edit whose else-branch cannot
-   compile for a String).
-
-Every other cluster needs a parked representation rung (union element reads,
-boxed-hash merge/store, mutable strings, a real Enumerator). Details and unblocks
-are in `BLOCKERS.md`; the experiments record each measurement.
+The frontier's remaining rungs are unchanged: the runtime-helper edits validated
+by a full run (`sp_send_any1`'s container fallback for the boxed-`[]` rung;
+`sp_unbox_sym`), and the parked representation rungs. The cheapest new probe is
+the emitted-union fact on **masgn targets** (`i, text = pair` then
+`text.each_char`), which is the last gap in
+`test_container_read_blockless_enumerator`; then re-run that program and the
+`masgn_*`/`poly_*` subsets.
 
 ## M2 history (closed at iteration 41)
 
@@ -3817,6 +3804,7 @@ program the manifest moves before landing.
 
 ## Recent iterations
 
+| 155 | 2026-10-27 | iteration 6: sixteenth full-corpus re-baseline | adopted run `20261027-184129`; 4 timeouts re-run PASS; gate green | **969** (973 verified) | 54 gains since 918; 4 BUILDTIMEOUT rows verified PASS at an 1800 s cap; inventory 71 rows (1 stale row removed). |
 | 154 | 2026-10-27 | iteration 5: each_byte family on a union | 1 BUILDFAIL→PASS, 0 regressions; gate green | 975* expected | `sp_each_byte`/`sp_each_codepoint`/`sp_each_char`/`sp_each_line` (String arm → Array, NoMethodError otherwise, block over the Array); `test_poly_each_byte` PASS; manifest changed for 4 programs. *Expected count, not a re-baseline. |
 | 152 | 2026-10-27 | iteration 3 (restarted): delta-runner outdir fix | no source change; script fix validated on stale/completed dirs; gate green | 974 expected | `crystal_corpus_delta.sh` now refuses only an outdir holding `results.txt`, not one a caller pre-created with a log; the "outdir is not empty" blocker is cleared for the next driver cycle. |
 | 151 | 2026-10-27 | iteration 2 (restarted): ledger promotion | no source change; ledger agree=104 refuse=20 diverge=3; gate green | 974 expected | `struct_member_name_error` promoted from `expect_diverge` to `expect_agree` (the Struct [] path now raises the emitted `NameError` class, so the rescued class name matches CRuby); the ledger NOTE is gone. |

@@ -58,7 +58,6 @@ test_random_float_seed	random	environmental
 test_random_inspect	random	environmental
 test_range_each_slice_answers_receiver	enumerator-values	structural
 test_range_each_slice_returns_receiver	window-semantics	structural
-test_range_unbounded_bounds	crash:overflow	structural
 test_regexp_pike_capture_and_bol	regexp	structural
 test_regexp_split_compat	regexp	environmental
 test_require_engine_branch	fs-engine	environmental

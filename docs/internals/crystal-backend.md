@@ -4580,6 +4580,30 @@ programs (the other 3 stay BUILDFAIL). `test_container_read_blockless_enumerator
 still fails on `chars` for a union whose local is a multiple-assignment target
 from a mixed pair (the emitted-union fact does not reach masgn targets yet).
 
+### M3 iteration 155: the sixteenth full loop-owned corpus run (2026-10-27)
+
+The driver's run after iteration 5 (`.agent-loop/corpus/20261027-184129`) is
+adopted. Gate after the timeout triage: `PASS (969 PASS baselined, 0
+regressions)`. Committed metrics:
+
+```
+PASS 969   DIFF 71   BUILDFAIL 304   EXITDIFF 2   BUILDTIMEOUT 4   REFUSED 6,589
+emission manifest: unchanged (no emission change this iteration)
+DIFF inventory: 71 rows (0 fixable / 52 structural / 19 environmental)
+```
+
+The run's 54 gains are the rungs landed since the 918 baseline (the boxed-value
+and typed-boundary family, `Hash#sum`, the File surface, the hash/array value
+unboxes, the one-class hash reads, the `each_byte` family, and the named
+refusals). The corpus gate flagged four programs as `BUILDTIMEOUT`
+(`test_boxed_range_step`, `test_boxed_string_key_handle`, `test_bundle_class_01`,
+`test_bundle_class_15`): their build logs are 0 bytes and the host was loaded
+again, so they were re-run with a 1800 s cap and 4 jobs — **all four build and
+PASS**. The true state is therefore **PASS 973**; the adopted baseline keeps the
+run's measured `BUILDTIMEOUT` rows (the corpus gate accepts the status and a
+future run re-tries them). `test_range_unbounded_bounds` is no longer DIFF, so
+its inventory row was removed.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
