@@ -1,11 +1,22 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 167: self.class rewrite measured, unsound)
-Base commit: `a52b1427e` (iteration 166: pack/unpack1 landed, +6 PASS)
+Last updated: 2026-10-28 (iteration 168: exception-class names measured, not a rung)
+Base commit: `c25ceebd6` (iteration 167: self.class rewrite measured, reverted)
 Current milestone: **M3 — zero BUILDFAIL rows** (304 at the adopted 969 baseline)
 PASS **969** adopted (976 verified); DIFF 71 (0 fixable); BUILDFAIL 304;
 BUILDTIMEOUT 4 (all four verified PASS); REFUSED 6,586
-Status: **no source change this iteration; tree clean at `a52b1427e`.**
+Status: **no source change this iteration; tree clean at `c25ceebd6`.**
+Iteration 168 measured the exception-class frontier (1,412 programs name an
+unmapped class; **166 are sole-obstacle**) by patching the prelude with Ruby's
+24 missing exception classes + `Math::DomainError` and mapping the names to
+themselves: **2 PASS / 20 DIFF / 100 BUILDFAIL / 43 REFUSED / 1 HANG**. Every
+one of the 251 class mentions in those sources is in a `rescue` clause — there
+is no raise-only subset — so the class exists to *catch* an operation error and
+Crystal still raises Crystal's own class at that site. Reverted; the refusal
+stands. Unblock = raise-site fidelity (nil receiver/foreign operand/overflow
+raise the Ruby class) + conditional, non-shadowing emission (8 BUILDFAILs were
+`superclass mismatch for class NoMethodError`, a user class of the same name).
+Status (iteration 167): no source change; self.class rewrite measured, unsound.
 Iteration 167 tested the `self.class` family (21 sole-obstacle programs) as a
 static rewrite to the lexical class. It fired for 7 programs and produced
 **0 PASS / 5 DIFF / 2 BUILDFAIL**, exposing that the premise is wrong: the
@@ -262,18 +273,33 @@ ivars, boxed array/hash stores, mutable strings, Enumerator).
 1. **The next loop-owned full corpus run** — it will verify and re-baseline
    994 / 71 / 305 / 6,563 (969 + 16 + 2 + 1 + 6) and show what the pack work
    left behind. Do not re-baseline from a subset.
-2. **`e.message` on a rescue variable** (`bundle_file_a`, and the two parked
-   programs from iteration 119) — the only remaining pack-chain seam; parked
-   because the assert makes three BUILDFAILs build and then DIFF.
-3. **The refusal frontier is now value-model work**: `method` 36 /
-   `Rational` 29 / `proc` 27 / `class` 21 / `Complex` 15 sole-obstacle programs
-   each need a new representation (Method/Class objects, Proc, Rational/Complex,
-   poly dispatch), plus the mixed-literal widening noted at iteration 161 and
-   the nilable-ivar ternary (159). Pick the one with a measurable single-program
-   canary and prototype the VALUE MODEL in `/tmp` before touching the emitter.
-2. **Mixed-literal widening to the boxed carrier** — `arr = [1, "two"]` emits
-   `Array(Int64 | String)`, so a foreign store has no overload.
-3. Otherwise the next loop-owned full corpus run re-baselines 988 / 71 / 304 /
+2. **Boxed-ivar per-operator read-safety table** (BLOCKERS #27; the survey's
+   largest non-exception sole-obstacle bucket at **117 programs**, "an instance
+   variable with a poly/unknown type"). The unblock is fully specified: extend
+   `cr_ivar_reads_safe` with an operator table (which operators accept a boxed
+   operand — `sp_add_any` does, `Float64#*` does not) instead of the blanket
+   "operand of a binary operator" refusal, then re-run the measured 25-program
+   manifest sweep with `test_array_new_poly_size` /
+   `test_unset_ivar_param_boxes_nil` as no-regression canaries and require 0
+   PASS regressions before landing.
+3. **Mixed-literal widening to the boxed carrier** — `arr = [1, "two"]` emits
+   `Array(Int64 | String)`, so a foreign store has no overload
+   (`test_polyarray_insert_delete_at` is the canary).
+4. ~~**Exception-class names**~~ — **measured and reverted at iteration 168**:
+   166 sole-obstacle programs, +2 PASS but 20 DIFF and 100 BUILDFAIL. The
+   classes exist only to catch operation errors (every mention is in a `rescue`
+   clause), so the unblock is raise-site fidelity plus non-shadowing emission,
+   not a name table. See BLOCKERS #36 and the experiment note.
+5. **`e.message` on a rescue variable** (`bundle_file_a`, and the two parked
+   programs from iteration 119) — parked because the assert makes three
+   BUILDFAILs build and then DIFF.
+6. **The refusal frontier is value-model work**: `Rational` 29 / `proc` 27 /
+   `class` 21 / `Complex` 15 sole-obstacle programs each need a new
+   representation (Method/Class objects, Proc, Rational/Complex, poly dispatch),
+   plus the nilable-ivar ternary (159). Pick the one with a measurable
+   single-program canary and prototype the VALUE MODEL in `/tmp` before touching
+   the emitter.
+7. Otherwise the next loop-owned full corpus run re-baselines 988 / 71 / 304 /
    6,570, and its survey decides the following rung.
 
 

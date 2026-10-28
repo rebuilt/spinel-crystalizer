@@ -4766,6 +4766,24 @@ prints `CHILD GRANDCHILD`; the module-qualified spelling is also double-prefixed
 tag, the same model `Object#class` on a boxed value and `Class#method` need.
 Counts unchanged: PASS 994, DIFF 71, BUILDFAIL 305, REFUSED 6,563 expected.
 
+### M3 iteration 168: the exception-class refusal is a raise-site rung (2026-10-28)
+
+Measured, reverted. The obstacle survey's second-largest sole-obstacle bucket
+(`the exception class 'X' has no Crystal equivalent`) covers 1,412 programs and
+166 that have no other obstacle. The prototype declared Ruby's 24 missing
+exception classes in the prelude under their Ruby names with Ruby's parent
+(`NoMethodError < NameError`, `EOFError < IOError`, `FloatDomainError <
+RangeError`, `LoadError < ScriptError`, `Interrupt < SignalException`,
+`FrozenError < RuntimeError`, `module Math; class DomainError`) and mapped each
+name to itself in `cr_exception_name`. The 166-program run answered **2 PASS,
+20 DIFF, 100 BUILDFAIL, 43 REFUSED, 1 HANG**: every class mention in those
+sources is a `rescue` clause (no raise-only subset), so the class is there to
+catch an operation error that Crystal still raises as a Crystal class — the
+handler cannot fire. The 100 BUILDFAILs would be new M3 rows for +2 PASS, and 8
+of them are a shadowing collision with a user class of the same name. Reverted
+and parked with the raise-site requirement (see BLOCKERS). Counts unchanged:
+PASS 994, DIFF 71, BUILDFAIL 305, REFUSED 6,563 expected.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
