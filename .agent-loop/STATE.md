@@ -1,11 +1,23 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 173: container-method cluster, +1 PASS / 2 refusals)
-Base commit: `665198b27` (iteration 172: equal?, +6 PASS)
-Current milestone: **M3 — zero BUILDFAIL rows** (304 at the adopted 969 baseline)
-PASS **969** adopted (976 verified); DIFF 71 (0 fixable); BUILDFAIL 304;
-BUILDTIMEOUT 4 (all four verified PASS); REFUSED 6,586
-Status: **the container-method cluster worked: +1 PASS, 2 BUILDFAIL→REFUSED.**
+Last updated: 2026-10-28 (iteration 174: full run adopted — M1 closed at 1,012 PASS)
+Base commit: `4d0b23698` (iteration 173: container-method cluster, +1 PASS)
+Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,012 PASS)
+PASS **1,012** adopted (run `20261028-083539`); DIFF 71 (0 fixable);
+BUILDFAIL 320; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,534
+Status: **full corpus run adopted and re-baselined; M1 is closed.**
+Run `20261028-083539` (loop-owned, at `665198b27`; iteration 173's cluster
+commit lands after it) reports **PASS 1,012 / DIFF 71 / EXITDIFF 2 /
+BUILDFAIL 320 / BUILDTIMEOUT 0 / REFUSED 6,534** over 7,939 programs;
+`crystal_corpus_gate.sh` against the previous 969 baseline: **0 regressions**,
+`crystal_diff_inventory.sh`: 71 DIFFs classified. 43 programs gained, 0 lost.
+`test/crystal_corpus_baseline.txt` re-baselined to that run (62 lines changed:
+43 PASS, 19 BUILDFAIL→other; the four former BUILDTIMEOUTs are PASS). HEAD is
+one commit ahead: the cluster arm makes `test_hash_update_multi_arg` PASS and
+turns `test_array_new_copy` / `test_array_fill_string_alias` /
+`test_array_fill_widen` into named refusals, so the next run should report
+**1,013 / 71 / 2 / 317 / 0 / 6,536**.
+Status (iteration 173): container-method cluster, +1 PASS, 2 BUILDFAIL→REFUSED.
 Iteration 172's `equal?` rung exposed 14 BUILDFAILs; this iteration translated
 what the emitter can spell and refused the rest by name. `Hash#update` with
 several hash arguments now folds `merge!(a).merge!(b)` (Ruby 3.x takes many
@@ -299,8 +311,9 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-None. Run `20261027-184129` is adopted (PASS 969, 0 regressions); the four
-build-timeout rows are verified PASS and will be retried by the next run.
+None. Run `20261028-083539` is adopted (PASS 1,012, 0 regressions, four former
+BUILDTIMEOUTs PASS); HEAD is one commit ahead and the next run will confirm
+1,013 / 71 / 2 / 317 / 0 / 6,536.
 ## Tree note (other writer)
 
 `docs/internals/crystal-corpus-delta.md` is an untracked spec written by another

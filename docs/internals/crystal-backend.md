@@ -4886,6 +4886,24 @@ long tail (element widening for `<<`, the emitted-union fact for `equal?` on
 Expected adopted-relative counts: **PASS 1006**, DIFF 71, BUILDFAIL 320,
 REFUSED 6,535.
 
+### M1 closed (iteration 174): the 1,012-PASS baseline (2026-10-28)
+
+The loop-owned full run `20261028-083539` reports **PASS 1,012 / DIFF 71 /
+EXITDIFF 2 / BUILDFAIL 320 / BUILDTIMEOUT 0 / REFUSED 6,534** over 7,939
+programs. Against the previous 969 baseline the corpus gate reports **0
+regressions** and the difference inventory classifies all 71 DIFFs, so
+`test/crystal_corpus_baseline.txt` was re-baselined (62 lines changed: 43
+programs gained PASS — `array_combination`, `array_combination_block`,
+`array_pack_returns_string`, `begin_else_value`, `binary_string_length_bytes`,
+`block_tail_rescue_modifier`, `boxed_range_step`, `boxed_string_key_handle`, …
+— and none lost; the four former BUILDTIMEOUTs now PASS). M1's criterion
+(1,000 PASS, zero regressions, deliberate re-baseline) is met and the milestone
+is closed; M3 (zero BUILDFAIL) is the active one. The run is one commit behind
+HEAD: iteration 173's cluster arm makes `test_hash_update_multi_arg` PASS and
+turns `test_array_new_copy` / `test_array_fill_string_alias` /
+`test_array_fill_widen` into named refusals, so the next run should read
+1,013 / 71 / 2 / 317 / 0 / 6,536.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
