@@ -4845,6 +4845,25 @@ exactly those 5 plus the 2 REFUSED→BUILDFAIL programs
 `else_runs_ensure` — Crystal rejects `return` inside `ensure`). Expected
 adopted-relative counts: **PASS 999**, DIFF 71, BUILDFAIL 307, REFUSED 6,554.
 
+### M3 iteration 172: `equal?` identity (+6 PASS) (2026-10-28)
+
+`equal?` was refused through the blanket "Crystal's Object has no such method"
+list. It now emits a conditionally appended `sp_ident(a, b)`: `same?` for
+references, class plus `==` for immediates (so `1.equal?(1.0)` is false and
+`1.equal?("a")` is false rather than a compile error). Measured over the 23
+sole-obstacle programs: **6 PASS / 14 BUILDFAIL / 3 REFUSED, 0 DIFF**. The arm
+carries a receiver-type guard (concrete only, not poly/unknown, and neither side
+a boxed `SpValue`): without it, `test_box_random_argf` becomes a DIFF, because
+the program then reaches `p w.map { |x| x.class }` and renders `Random::PCG32`
+where CRuby says `Random` — the `.class`-in-a-block gap, a separate item whose
+widening also broke `ARGF` rendering and was reverted. The 14 BUILDFAILs are
+honest REFUSED→BUILDFAIL conversions and form a cluster of container-method
+seams (`Array#fill`, `Array(T).new(array)`, `<<` on a typed array, `combinations`,
+blockless `map`, `#exception`, `Hash#update`, `File#sysread`, `unshift`). Manifest
+diff exactly 20 programs (the 6 PASS plus those 14); emitted 1,385 → 1,405.
+Expected adopted-relative counts: **PASS 1005**, DIFF 71, BUILDFAIL 321,
+REFUSED 6,534.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

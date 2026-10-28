@@ -1,11 +1,28 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 171: catch/throw landed, +5 PASS)
-Base commit: `f1647f3eb` (iteration 170: container-poly ivar declaration reverted)
+Last updated: 2026-10-28 (iteration 172: equal? landed, +6 PASS)
+Base commit: `4a27ce4a6` (iteration 171: catch/throw, +5 PASS)
 Current milestone: **M3 — zero BUILDFAIL rows** (304 at the adopted 969 baseline)
 PASS **969** adopted (976 verified); DIFF 71 (0 fixable); BUILDFAIL 304;
 BUILDTIMEOUT 4 (all four verified PASS); REFUSED 6,586
-Status: **`catch`/`throw` landed: +5 PASS, 0 DIFF, 2 recorded REFUSED→BUILDFAIL.**
+Status: **`equal?` landed: +6 PASS, 0 DIFF, 14 recorded REFUSED→BUILDFAIL.**
+`equal?` was in the blanket "Crystal's Object has no such method" refusal list;
+it now emits a conditionally appended `sp_ident(a, b)` (`same?` for references,
+class+value for immediates, so `1.equal?(1.0)` is false and `1.equal?("a")` does
+not raise). Measured over the 23 sole-obstacle programs: **6 PASS / 14 BUILDFAIL
+/ 3 REFUSED, 0 DIFF**. The arm keeps a receiver-type guard (concrete only, not
+poly/unknown, neither side a boxed `SpValue`): without it `test_box_random_argf`
+becomes a DIFF at `p w.map { |x| x.class }` (`Random::PCG32` vs `Random`), and
+widening the `.class` gate to poly receivers then exposed `ARGF` rendering — a
+separate item, reverted. The 14 BUILDFAILs are a **cluster of container-method
+seams** the refusal had hidden (`Array#fill`, `Array(T).new(array)`, `<<` on a
+typed array, `combinations`, blockless `map`, `#exception`, `Hash#update` without
+a block, `File#sysread`, `.size` on a union, `unshift`, `equal?` on a union, read
+before assignment) — the next rung. Manifest diff exactly 20 programs (6 PASS +
+14 BUILDFAIL); emitted 1,385 → 1,405. Expected adopted-relative counts:
+**PASS 1005**, DIFF 71, BUILDFAIL 321, REFUSED 6,534. NOTE the M3 count rises by
+14 by design (REFUSED programs now name their real seam); M1 is primary.
+Status (iteration 171): catch/throw landed, +5 PASS, 0 DIFF.
 A conditionally emitted `SpThrow < Exception` carries the boxed tag and value;
 `catch(:tag) { body }` emits `sp_catch(sp_box(:tag)) do ... end` (block value, or
 the thrown value on a tag match, re-raise otherwise) and `throw :tag, v` emits
@@ -323,39 +340,50 @@ ivars, boxed array/hash stores, mutable strings, Enumerator).
    (`@log = log` then `@log << x` must be visible through `log`), so the rung
    needs container-wide widening of locals, parameters and call-site types.
    See BLOCKERS #32 and the experiment note.
-4. ~~**`catch` / `throw`**~~ — **landed at iteration 171**: +5 PASS, 0 DIFF,
-   2 REFUSED→BUILDFAIL. `SpThrow < Exception` + `sp_catch`, conditionally
-   emitted; a `throw` with no lexically enclosing `catch` stays REFUSED.
-   Follow-ups (one program each): `sum` on a boxed catch value, and `return`
-   inside `ensure` (Crystal forbids it: `test_else_runs_ensure`).
-5. **`return` inside `ensure`** (`test_else_runs_ensure`, and any program whose
+5. ~~**`equal?`**~~ — **landed at iteration 172**: +6 PASS, 0 DIFF, 14
+   REFUSED→BUILDFAIL via `sp_ident` (identity). Follow-up: the 14 BUILDFAILs are
+   a container-method cluster (`Array#fill` with an SpStr start, `Array(T).new`
+   given an Array, `<<` on a typed array with a boxed element, `combinations`,
+   blockless `map`, `RuntimeError#exception`, `Hash#update` without a block,
+   `File#sysread`, `.size` on a union, `unshift` with a converted element,
+   `equal?` on a union receiver, read-before-assignment) — see next item.
+6. **The container-method cluster** exposed by iteration 172 (14 BUILDFAILs, each
+   a one-line translation once reached): start with `Array(T).new` given an
+   existing Array (`mixed.dup` emits `Array(T).new(mixed)`) and `Array#fill` with
+   a non-Int start, both of which have runtime helpers already (`sp_arr_fill`).
+   Re-measure with the 14-program list in the iteration-172 experiment note.
+7. **`.class` inside a block over a mixed container** (`p w.map { |x| x.class }`
+   renders Crystal's `Random::PCG32`; routing through `sp_class_of` fixed that
+   but exposed Crystal's `IO::ARGF` rendering, so it needs the ARGF render seam
+   too). One program today (`test_box_random_argf`), 1-2 with the ARGF fix.
+8. **`return` inside `ensure`** (`test_else_runs_ensure`, and any program whose
    first obstacle hides it) — Crystal rejects `return` in an `ensure` block
    ("can't return from ensure") while Ruby returns from the method, discarding
    the pending return/exception. The Crystal form is to assign the value to a
    slot and return it after the begin/ensure, so the unwinding still happens
-   first. One program today, so rung it only with the survey's next cluster.
-6. **Mixed-literal widening to the boxed carrier** — `arr = [1, "two"]` emits
+   first.
+9. **Mixed-literal widening to the boxed carrier** — `arr = [1, "two"]` emits
    `Array(Int64 | String)`, so a foreign store has no overload
    (`test_polyarray_insert_delete_at` is the canary). Note iteration 170's
    measurement: the ivar half of this family is sound only if the *source*
    container widens too.
-7. ~~**Exception-class names**~~ — **measured and reverted at iteration 168**:
+10. ~~**Exception-class names**~~ — **measured and reverted at iteration 168**:
    166 sole-obstacle programs, +2 PASS but 20 DIFF and 100 BUILDFAIL. The
    classes exist only to catch operation errors (every mention is in a `rescue`
    clause), so the unblock is raise-site fidelity plus non-shadowing emission,
    not a name table. Note the backend already conditionally emits `TypeError`,
    `NoMethodError`, `NameError`, `RangeError`, `FloatDomainError` for its own
    raise sites — extend that set, not a blanket prelude.
-8. **`e.message` on a rescue variable** (`bundle_file_a`, and the two parked
+11. **`e.message` on a rescue variable** (`bundle_file_a`, and the two parked
    programs from iteration 119) — parked because the assert makes three
    BUILDFAILs build and then DIFF.
-9. **The refusal frontier is value-model work**: `Rational` 29 / `proc` 27 /
-   `class` 21 / `Complex` 15 sole-obstacle programs each need a new
-   representation (Method/Class objects, Proc, Rational/Complex, poly dispatch),
-   plus the nilable-ivar ternary (159). Pick the one with a measurable
-   single-program canary and prototype the VALUE MODEL in `/tmp` before touching
-   the emitter.
-10. Otherwise the next loop-owned full corpus run re-baselines 988 / 71 / 304 /
+12. **The refusal frontier is value-model work**: `Rational` 30 / `proc` 30 /
+   `<<` on an immutable String 38 / `class` 21 / `Complex` 15 / `lambda` 10
+   sole-obstacle programs each need a new representation (Method/Class objects,
+   Proc, Rational/Complex, mutable strings, poly dispatch), plus the
+   nilable-ivar ternary (159). Pick the one with a measurable single-program
+   canary and prototype the VALUE MODEL in `/tmp` before touching the emitter.
+13. Otherwise the next loop-owned full corpus run re-baselines 988 / 71 / 304 /
    6,570, and its survey decides the following rung.
 
 

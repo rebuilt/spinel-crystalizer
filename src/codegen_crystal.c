@@ -305,6 +305,8 @@ typedef struct {
                            only then. */
   int uses_boxed_shovel; /* `<<` on a boxed value was emitted; the String/SpStr
                            append helper is appended only then. */
+  int uses_ident;      /* `equal?` was translated; the identity helper (same?
+                           for references, class+value for scalars) is appended. */
   int uses_catch;      /* catch/throw was emitted; the SpThrow exception and the
                            tag-matching sp_catch helper are appended only then. */
   int catch_depth;     /* lexically inside a `catch` block: a `throw` outside one
@@ -4357,7 +4359,7 @@ static const char *cr_missing_method(CrGen *g, int id, int recv, const char *nam
      fails to compile, so catch them by name here too. */
   {
     static const char *const gone[] = {
-      "respond_to?", "eql?", "equal?", "then", "yield_self",
+      "respond_to?", "eql?", "then", "yield_self",
       "freeze", "frozen?", "send", "public_send", NULL,
     };
     for (int i = 0; gone[i]; i++)
@@ -8082,6 +8084,24 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_printf(b, ", \"%s\")", name);
     return 1;
   }
+  /* Ruby's `equal?` is object identity: `same?` for references, class and value
+     for immediates (so `1.equal?(1.0)` is false, and `1.equal?("a")` cannot
+     raise). A BOXED receiver or operand keeps the old refusal: the SpValue
+     wrapper's identity is the box's, not the wrapped object's, so a shared
+     object reaching two poly slots would answer false where Ruby says true. */
+  if (recv >= 0 && sp_streq(name, "equal?") && argc == 1 && block < 0 &&
+      srt != TY_POLY && srt != TY_UNKNOWN &&
+      !cr_node_is_spvalue(g, recv) && !cr_node_is_spvalue(g, argv[0]) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_ident = 1;
+    buf_puts(b, "sp_ident(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
   /* Ruby's `File.join` joins with exactly one separator and flattens nested
      Arrays; Crystal's `File.join` keeps empty/duplicate separators and does not
      flatten (`File.join("", "a")` is "a", `File.join("a//", "b")` is "a///b").
@@ -15142,6 +15162,18 @@ char *codegen_program_crystal(const NodeTable *nt) {
      known (see the push/insert arms in cr_emit_call). Crystal's overload
      resolution keeps a concrete element type and boxes only for the boxed
      carrier, so no static element-type guess is needed. */
+  /* `equal?`: identity. Crystal's `same?` is reference identity and its `==`
+     on a value type is the value comparison, so one helper covers both and the
+     class check keeps `1.equal?(1.0)` false, as Ruby answers. */
+  if (g.uses_ident) buf_puts(&b,
+    "def sp_ident(a, b) : Bool\n"
+    "  if a.is_a?(Reference)\n"
+    "    b.is_a?(Reference) ? a.same?(b) : false\n"
+    "  else\n"
+    "    b.is_a?(Reference) ? false : (a.class == b.class && a == b)\n"
+    "  end\n"
+    "end\n\n");
+
   /* catch/throw: the tag and value are boxed so one exception class serves
      every throw site. `catch` answers the block's value or the thrown value;
      a non-matching tag is re-raised to the next enclosing catch. */

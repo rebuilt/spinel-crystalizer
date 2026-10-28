@@ -47,8 +47,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       (988 expected) from the boxed `SpStr` append plus `Array#insert`, and
       iteration 166 a further **+6 PASS** (994 expected) from `Array#pack` /
       `String#unpack1` and the Ruby error-class names, and iteration 171 a
-      further **+5 PASS** (999 expected) from `catch`/`throw`; the next
-      loop-owned full run re-baselines the whole set. The
+      further **+5 PASS** (999 expected) from `catch`/`throw`, and iteration 172
+      a further **+6 PASS** (1005 expected) from `equal?`; the next loop-owned
+      full run re-baselines the whole set. The
       remaining PASSes come from the M3 frontier: the remaining DIFFs are mostly
       structural, and the residual refusals cluster around representation rungs
       (Proc/lambda, Method and class objects, Rational/Complex, poly dispatch,
