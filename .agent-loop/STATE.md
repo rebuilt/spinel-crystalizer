@@ -1,11 +1,25 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 176: poly-array sort comparator, +1 PASS)
-Base commit: `8fc43add6` (iteration 175: 2 named refusals, hidden DIFF removed)
+Last updated: 2026-10-28 (iteration 177: `<=>` across kinds folds to nil, +1 PASS)
+Base commit: `e7c23ec04` (iteration 176: poly-array sort comparator, +1 PASS)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,012 PASS)
 PASS **1,012** adopted (run `20261028-083539`); DIFF 71 (0 fixable);
 BUILDFAIL 320; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,534
-Status: **sorting a poly array now uses Ruby's comparator: +1 PASS.**
+Status: **`<=>` across non-comparable scalar kinds folds to Ruby's nil: +1 PASS.**
+Ruby's `<=>` never raises and never fails to compile; for two scalar kinds that
+cannot be compared (`:abc <=> "abc"`, `1 <=> "x"`), it answers nil, so the
+emitter now folds the pair to the literal `nil` when both kinds are known and
+scalar and not in a comparable pair (two numerics / the same scalar kind / two
+arrays keep the native call). The first version folded every non-comparable pair
+and turned 2 BUILDFAIL programs into DIFF — `test_object_spaceship_default`
+(Ruby's `Object#<=>` is 0 for the same object) and `test_class_spaceship`
+(`Module#<=>` is ancestry order) — so object and class kinds keep the native
+call. `test_issue_3081` PASSes. Measured over the 320-program BUILDFAIL list:
+**3 PASS / 0 DIFF / 6 REFUSED / 311 BUILDFAIL**. No baselined-PASS program
+contains `<=>` at all, so the fold cannot regress one. Manifest diff exactly 1
+program. Expected adopted-relative counts: **PASS 1,015**, DIFF 71,
+BUILDFAIL 317, REFUSED 6,536.
+Status (iteration 176): sorting a poly array now uses Ruby's comparator: +1 PASS.
 `[1, "x", 2].sort` emits `sort { |a, b| sp_cmp_any(a, b) }` (conditionally
 emitted helper: String/Symbol/numeric arms, `ArgumentError` naming both classes
 for an incomparable pair), and a **discarded** `min`/`max` routes the same way

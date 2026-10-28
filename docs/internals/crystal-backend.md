@@ -4941,6 +4941,24 @@ over the 320-program BUILDFAIL list: 2 PASS / 0 DIFF / 6 REFUSED / 312
 BUILDFAIL. Manifest diff exactly 5 programs. Expected adopted-relative counts:
 **PASS 1,014**, DIFF 71, BUILDFAIL 317, REFUSED 6,536.
 
+### M3 iteration 177: `<=>` across kinds folds to Ruby's nil (2026-10-28)
+
+Ruby's `<=>` never raises and never fails: for two values of non-comparable
+kinds it answers `nil` (`:abc <=> "abc"` → nil), while Crystal rejects the call
+outright (`Symbol#<=> takes a Symbol`). With both operand kinds known at compile
+time the answer is static, so the emitter folds the pair to the literal `nil`
+when the kinds are **scalars** (numeric, String/SpStr, Symbol, Bool) and not in
+a comparable pair (two numerics, the same scalar kind, two arrays keep the
+native call). The first version folded every non-comparable pair and turned two
+BUILDFAIL programs into DIFF — `test_object_spaceship_default` (Ruby's
+`Object#<=>` is 0 for the same object) and `test_class_spaceship`
+(`Module#<=>` is ancestry order) — so the fold is restricted to the scalar
+matrix and object/class kinds keep the native call. `test_issue_3081` PASSes;
+measured over the 320-program BUILDFAIL list: 3 PASS / 0 DIFF / 6 REFUSED / 311
+BUILDFAIL. No baselined-PASS program contains `<=>`, so the fold cannot regress
+one; manifest diff exactly 1 program. Expected adopted-relative counts:
+**PASS 1,015**, DIFF 71, BUILDFAIL 317, REFUSED 6,536.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

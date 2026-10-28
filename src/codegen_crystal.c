@@ -6483,6 +6483,33 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, "nil");
     return 1;
   }
+  /* Ruby's `<=>` answers nil -- it never raises -- when the two operands are not
+     comparable: a Symbol against a String, a number against a String, and so on.
+     With both kinds known at compile time the pair's answer is static, and
+     Crystal would reject the call outright (`Symbol#<=>` takes a Symbol). Pairs
+     Crystal does compare (the same scalar kind, two numeric kinds -- Ruby
+     compares an Integer with a Float too -- or two arrays) keep the native call. */
+  if (recv >= 0 && argc == 1 && sp_streq(name, "<=>") &&
+      !cr_is_poly(comp_ntype(g->c, recv)) && !cr_is_poly(comp_ntype(g->c, argv[0])) &&
+      comp_ntype(g->c, recv) != TY_UNKNOWN && comp_ntype(g->c, argv[0]) != TY_UNKNOWN &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    TyKind a = comp_ntype(g->c, recv), b2 = comp_ntype(g->c, argv[0]);
+    int an = (a == TY_INT || a == TY_BIGINT || a == TY_FLOAT);
+    int bn = (b2 == TY_INT || b2 == TY_BIGINT || b2 == TY_FLOAT);
+    int as = (a == TY_STRING || a == TY_STRBUF);
+    int bs = (b2 == TY_STRING || b2 == TY_STRBUF);
+    int comparable = (an && bn) || (as && bs) ||
+                     (a == TY_SYMBOL && b2 == TY_SYMBOL) ||
+                     (a == TY_BOOL && b2 == TY_BOOL) ||
+                     (ty_is_array(a) && ty_is_array(b2));
+    /* Only the SCALAR matrix folds: an object kind has Ruby's Object#<=> (0 for
+       the same object, nil otherwise) and a class kind has Module#<=>'s ancestry
+       order, neither of which is statically nil. Those keep the native call. */
+    int scalar = (an || as || a == TY_SYMBOL || a == TY_BOOL);
+    int scalar2 = (bn || bs || b2 == TY_SYMBOL || b2 == TY_BOOL);
+    if (scalar && scalar2 && !comparable) { buf_puts(b, "nil"); return 1; }
+  }
+
   /* binary operator */
   if (recv >= 0 && argc == 1 && cr_is_binop(name)) {
     const char *op = name;
