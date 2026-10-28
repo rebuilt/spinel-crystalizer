@@ -1,6 +1,6 @@
 # Loop state
 
-Last updated: 2026-10-27 (iteration 149: Socket constant refusal)
+Last updated: 2026-10-27 (iteration 2 / loop 151: difference-ledger promotion)
 Base commit: `a2e4a45e1` (iteration 150: state header refresh)
 Current milestone: **M3 — zero BUILDFAIL rows** (310 expected at 974 PASS)
 PASS **918** adopted (974 expected); DIFF 72 (0 fixable); BUILDFAIL 344 (310
@@ -187,11 +187,6 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
   compute the parameter type as the join of call-site argument types and emit
   `String?` when every use is nil-tolerant; full P22 boundary boxing is the
   fallback.
-
-- The difference ledger prints `NOTE [diverge struct_member_name_error]: now
-  AGREES with CRuby -- promote to expect_agree?`. The struct unknown-member path
-  (iteration 45) answers NameError in the runtime, so promote that row to
-  `expect_agree` in the next bookkeeping pass and confirm the ledger still passes.
 
 ## Next item — the frontier is blocked on two infrastructure items
 
@@ -3816,6 +3811,7 @@ program the manifest moves before landing.
 
 ## Recent iterations
 
+| 151 | 2026-10-27 | iteration 2 (restarted): ledger promotion | no source change; ledger agree=104 refuse=20 diverge=3; gate green | 974 expected | `struct_member_name_error` promoted from `expect_diverge` to `expect_agree` (the Struct [] path now raises the emitted `NameError` class, so the rescued class name matches CRuby); the ledger NOTE is gone. |
 | # | date | item | result | PASS | notes |
 |---|------|------|--------|------|-------|
 | 1 | 2026-10-24 | bootstrap | provider error, no work | 850 | `iceman-contributor-free` blocked by workspace privacy policy |

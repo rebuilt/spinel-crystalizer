@@ -4544,6 +4544,14 @@ spells its family/type constants differently).
 `test_case_when_builtin_value_const` is BUILDFAIL → REFUSED. Manifest moves
 exactly that program. Gate green.
 
+### M3 iteration 2 (restarted counter): the last `diverge` ledger row agrees (2026-10-27)
+
+The difference ledger kept printing `NOTE [diverge struct_member_name_error]: now
+AGREES with CRuby`. The Struct unknown-member path already raises the emitted
+`NameError` class (iteration 45), so the rescued class name matches CRuby and the
+row was promoted from `expect_diverge` to `expect_agree`. The ledger now passes
+with `agree=104 refuse=20 diverge=3` and the NOTE is gone; no source changed.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

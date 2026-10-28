@@ -1093,10 +1093,9 @@ expect_agree "param_type_name" 'p({a: 1}.class)'
 # renders symbol keys with CRuby's spelling ({a: 1}, not {:a => 1}).
 expect_agree "struct_to_h_print" 'P = Struct.new(:a); p P.new(1).to_h'
 
-# An unknown member NAME: Ruby raises NameError, but Crystal 1.21 defines no such
-# class (its whole hierarchy is Exception/ArgumentError/IndexError/KeyError/...),
-# so [] and []= answer IndexError. Both are errors; only the class differs.
-expect_diverge "struct_member_name_error" "no NameError in Crystal, so IndexError" 'P = Struct.new(:a)
+# An unknown member NAME: Ruby raises NameError; the emitter now defines a
+# NameError class for its Struct [] path, so the rescued class name agrees too.
+expect_agree "struct_member_name_error" 'P = Struct.new(:a)
 p(begin; P.new(1)[:zz]; rescue => e; e.class; end)'
 
 # Statement-position GC.start rewrites to GC.collect: "collect now" in both,
