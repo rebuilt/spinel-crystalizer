@@ -1,11 +1,21 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 165: nil-answering s[i..] landed)
-Base commit: `0e959a47c` (iteration 164: state + tooling note)
+Last updated: 2026-10-28 (iteration 166: pack/unpack1 landed, +6 PASS)
+Base commit: `b8d0ae6ee` (iteration 165: nil-answering s[i..])
 Current milestone: **M3 — zero BUILDFAIL rows** (304 at the adopted 969 baseline)
 PASS **969** adopted (976 verified); DIFF 71 (0 fixable); BUILDFAIL 304;
 BUILDTIMEOUT 4 (all four verified PASS); REFUSED 6,586
-Status: **green; `s[i..]` now answers CRuby's nil (no PASS change).**
+Status: **green; the pack chain landed: +6 PASS, 1 recorded REFUSED→BUILDFAIL.**
+`Array#pack`/`String#unpack1` translate a literal format over pack `C n U m0` /
+unpack `C` (uncovered directives are refused by name, which also closes a silent
+`.pack` emit on a poly-array receiver); `sp_ruby_class_name` maps Crystal's
+file/IO exception classes to Ruby's (`File::NotFoundError` → `Errno::ENOENT`),
+which is an always-emitted helper, so the manifest moves wholesale by
+construction and the 30 baselined-PASS programs mentioning `File`/`Dir`/`IO` were
+re-run. Expected adopted-relative counts: PASS 994, DIFF 71, BUILDFAIL 305,
+REFUSED 6,563. Run the gate as `JOBS=12` (see the tooling paragraph below).
+
+Status (previous step): **`s[i..]` answers CRuby's nil (no PASS change).**
 `sp_str_tail` (char-indexed, `String?`) serves a nil-tolerant endless-Range
 String read; a nil-intolerant read keeps its type with `.not_nil!`. Manifest
 diff exactly one baselined-DIFF program whose first line now agrees.
@@ -239,12 +249,15 @@ ivars, boxed array/hash stores, mutable strings, Enumerator).
 
 ## Next item
 
-1. **The pack chain** — the NUL-aware strip (163) and the endless-range String
-   index (165) are landed; remaining seams are `e.message` being `String?`
-   (`bundle_file_a`), the `Errno::ENOENT` class name (`file_size`) and
-   `to_s(16)` on a boxed integer (`float_no_fma_contraction`). Each is small;
-   the port (+4/+5) lands when the whole set is green, so the next step should
-   close all three in one measured batch.
+1. **The next loop-owned full corpus run** — it will verify and re-baseline
+   994 / 71 / 305 / 6,563 (969 + 16 + 2 + 1 + 6) and show what the pack work
+   left behind. Do not re-baseline from a subset.
+2. **`e.message` on a rescue variable** (`bundle_file_a`, and the two parked
+   programs from iteration 119) — the only remaining pack-chain seam; parked
+   because the assert makes three BUILDFAILs build and then DIFF.
+3. Otherwise the refusal frontier: `method` 36 / `Rational` 29 / `proc` 27 /
+   `class` 21 / `Complex` 15 sole-obstacle programs, all needing a value-model
+   rung, and the mixed-literal widening noted at iteration 161.
 2. **Mixed-literal widening to the boxed carrier** — `arr = [1, "two"]` emits
    `Array(Int64 | String)`, so a foreign store has no overload.
 3. Otherwise the next loop-owned full corpus run re-baselines 988 / 71 / 304 /

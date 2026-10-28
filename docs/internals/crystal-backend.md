@@ -4734,6 +4734,26 @@ this 24-core box (agree=58/11 with bogus "does not compile" failures at
 `JOBS=12 bash scripts/crystal_agent_gate.sh` is green. Counts unchanged: PASS
 988, DIFF 71, BUILDFAIL 304, REFUSED 6,570 expected.
 
+### M3 iteration 166: `Array#pack` / `String#unpack1`, and Ruby error-class names (2026-10-28)
+
+Crystal has neither `pack` nor `unpack`. A literal format is now translated when
+every directive is covered (pack `C n U m0`, unpack `C`; counts and `*`), through
+a conditionally emitted `sp_pack`/`sp_unpack1` pair (elements boxed, hand-written
+strict base64, `SpStr` overload); an uncovered format — including the
+`E`/`Q<`/`B` forms whose programs need a Bignum or a boxed-string slice — is
+refused by name, which also closes a hole where `pack` on a poly-array receiver
+emitted Crystal's non-existent method. `sp_ruby_class_name` now maps Crystal's
+file/IO exception classes to Ruby's (`File::NotFoundError` → `Errno::ENOENT`,
+`File::Error`/`IO::Error` → `IOError`); it is emitted into every program, so the
+manifest moves wholesale by construction, and the 30 baselined-PASS programs that
+mention `File`/`Dir`/`IO`/`Errno` were re-run.
+
+Measured: 9-program pack subset **6 PASS** (`array_pack_returns_string`,
+`binary_string_length_bytes`, `pack_utf8`, `string_search_binary`, `strip_nul`,
+`file_size`), 2 REFUSED as designed, 1 REFUSED→BUILDFAIL (`bundle_file_a`,
+`e.message` is `String?`). 39-program IO/File subset: 36 PASS, 0 regressions.
+Expected adopted-relative counts: PASS 994, DIFF 71, BUILDFAIL 305, REFUSED 6,563.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

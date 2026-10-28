@@ -295,6 +295,9 @@ typedef struct {
   int uses_float_conv;  /* Kernel#Float was emitted; likewise. */
   int uses_to_f_any;    /* to_f on a poly/union receiver was emitted; the
                            arm-dispatching helper is appended only then. */
+  int uses_pack;        /* Array#pack with a covered literal format; the
+                           directive helper is appended only then. */
+  int uses_unpack;      /* String#unpack1 likewise. */
   int uses_str_tail;    /* String#[i..] in a nil-tolerant spot was emitted;
                            the nil-answering tail helper is appended. */
   int uses_str_strip;   /* String#strip/lstrip/rstrip was emitted; the Ruby
@@ -4085,6 +4088,37 @@ static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) 
    on Array, `<<` on String is refused, and a program may define either name on
    its own class. User methods are checked first by the caller, so a class the
    program defines is never matched here. */
+/* The `pack`/`unpack1` directive subset the Crystal runtime implements. Only a
+   LITERAL format is translated, and only when every directive is covered: an
+   unsupported one keeps the program's named refusal rather than answering
+   wrongly. `m` is accepted as `m0` (strict base64, no line breaks); `Q` only
+   with the explicit `<` byte order (the big-endian form can produce a Bignum,
+   which the backend does not have). */
+static int cr_pack_fmt_ok(const char *fmt, int unpack) {
+  if (!fmt) return 0;
+  for (const char *p = fmt; *p; ) {
+    char d = *p++;
+    if (unpack) {
+      if (d == 'Q') {
+        if (*p != '<') return 0;
+        p++;
+      } else if (d != 'C') {
+        return 0;
+      }
+    } else {
+      if (d == 'm') {
+        if (*p != '0') return 0;
+        p++;
+      } else if (d != 'C' && d != 'n' && d != 'U') {
+        return 0;
+      }
+    }
+    while (*p >= '0' && *p <= '9') p++;
+    if (*p == '*') p++;
+  }
+  return 1;
+}
+
 static const char *cr_missing_method(CrGen *g, int id, int recv, const char *name) {
   if (!name) return NULL;
   if (recv >= 0 && cr_read_is_spstr(g, recv) && cr_spstr_mutator(name)) return NULL;
@@ -11121,6 +11155,41 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
       buf_puts(b, sp_streq(name, "to_i") ? "0_i64" : "0.0");
       return;
     }
+    /* Array#pack / String#unpack1: Crystal has neither. Only a LITERAL format
+       whose every directive the runtime covers is translated (see
+       cr_pack_fmt_ok); anything else keeps its named refusal. */
+    if (block < 0 && !user_meth && recv >= 0 && argc == 1 &&
+        (sp_streq(name, "pack") || sp_streq(name, "unpack1")) &&
+        nt_kind(g->nt, argv[0]) == NK_StringNode) {
+      int unp = sp_streq(name, "unpack1");
+      const char *pf = nt_str(g->nt, argv[0], "content");
+      TyKind prt = comp_ntype(g->c, recv);
+      int recv_ok = unp ? (prt == TY_STRING || prt == TY_STRBUF)
+                        : (ty_is_array(prt) || prt == TY_POLY_ARRAY);
+      int pk_kw = 0;
+      int pk_an = nt_ref(g->nt, id, "arguments");
+      if (pk_an >= 0) {
+        int kn = 0;
+        nt_arr(g->nt, pk_an, "keywords", &kn);
+        pk_kw = kn > 0;
+      }
+      if (pf && recv_ok && !pk_kw && cr_pack_fmt_ok(pf, unp)) {
+        if (unp) { g->uses_unpack = 1; buf_puts(b, "sp_unpack1("); }
+        else     { g->uses_pack = 1;   buf_puts(b, "sp_pack("); }
+        cr_emit_recv(g, recv, b);
+        buf_printf(b, ", \"%s\")", pf);
+        return;
+      }
+      /* An uncovered directive (or a non-literal format) is refused BY NAME:
+         a poly-array receiver otherwise slipped past the concrete-receiver
+         gate and emitted Crystal's non-existent `pack`, a build error with no
+         clue. */
+      cr_mark_unsupported(g, id,
+        "Array#pack / String#unpack1: only a literal format whose directives the "
+        "backend implements is translated (pack 'C' 'n' 'U' 'm0', unpack 'C')");
+      buf_puts(b, "nil");
+      return;
+    }
     /* Kernel#Integer / Kernel#Float. Crystal has `String#to_i` and `#to_f`,
        but they are LENIENT ("12abc" -> 12, nil -> 0) where Ruby's conversions
        are STRICT: an unparseable String raises ArgumentError (with Ruby's
@@ -13716,6 +13785,16 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    \"MatchData\"\n"
     "  when \"IO::FileDescriptor\"\n"
     "    \"IO\"\n"
+    "  when \"File::NotFoundError\"\n"
+    "    \"Errno::ENOENT\"\n"
+    "  when \"File::AlreadyExistsError\"\n"
+    "    \"Errno::EEXIST\"\n"
+    "  when \"File::AccessDeniedError\"\n"
+    "    \"Errno::EACCES\"\n"
+    "  when \"File::Error\"\n"
+    "    \"IOError\"\n"
+    "  when \"IO::Error\"\n"
+    "    \"IOError\"\n"
     "  else\n"
     "    n\n"
     "  end\n"
@@ -14794,6 +14873,153 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  else\n"
     "    raise TypeError.new(\"can't convert #{sp_conv_name(v)} into Float\")\n"
     "  end\n"
+    "end\n");
+
+  /* Array#pack / String#unpack1 for the covered literal directives (see
+     cr_pack_fmt_ok and the call-site arm). Appended only when used. */
+  if (g.uses_pack || g.uses_unpack) buf_puts(&b,
+    "class TypeError < Exception\n"
+    "end\n"
+    "def sp_pack_nilable(v : SpValue) : Int64\n"
+    "  case r = v.raw\n"
+    "  when Int    then r.to_i64\n"
+    "  when Float  then r.to_i64\n"
+    "  when Bool   then r ? 1_i64 : 0_i64\n"
+    "  when Nil    then 0_i64\n"
+    "  when String then r.to_i64(strict: false) { 0_i64 }\n"
+    "  else             0_i64\n"
+    "  end\n"
+    "end\n"
+    "\n"
+    "def sp_pack_flt(v : SpValue) : Float64\n"
+    "  case r = v.raw\n"
+    "  when Int    then r.to_f64\n"
+    "  when Float  then r\n"
+    "  when String then r.to_f64(strict: false)\n"
+    "  else             0.0\n"
+    "  end\n"
+    "end\n"
+    "\n"
+    "def sp_b64_strict(s : String) : String\n"
+    "  tbl = \"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/\"\n"
+    "  b = s.to_slice\n"
+    "  out = String::Builder.new\n"
+    "  i = 0\n"
+    "  while i + 2 < b.size\n"
+    "    n = (b[i].to_i << 16) | (b[i + 1].to_i << 8) | b[i + 2].to_i\n"
+    "    out << tbl[(n >> 18) & 63] << tbl[(n >> 12) & 63] << tbl[(n >> 6) & 63] << tbl[n & 63]\n"
+    "    i += 3\n"
+    "  end\n"
+    "  if i + 1 == b.size\n"
+    "    n = b[i].to_i << 16\n"
+    "    out << tbl[(n >> 18) & 63] << tbl[(n >> 12) & 63] << \"==\"\n"
+    "  elsif i + 2 == b.size\n"
+    "    n = (b[i].to_i << 16) | (b[i + 1].to_i << 8)\n"
+    "    out << tbl[(n >> 18) & 63] << tbl[(n >> 12) & 63] << tbl[(n >> 6) & 63] << \"=\"\n"
+    "  end\n"
+    "  out.to_s\n"
+    "end\n"
+    "\n"
+    "def sp_pack(a, fmt : String) : String\n"
+    "  vals = a.map { |x| sp_box(x) }\n"
+    "  buf = String::Builder.new\n"
+    "  idx = 0\n"
+    "  i = 0\n"
+    "  while i < fmt.size\n"
+    "    ch = fmt[i]\n"
+    "    i += 1\n"
+    "    cnt = 0\n"
+    "    all = false\n"
+    "    while i < fmt.size && fmt[i] >= '0' && fmt[i] <= '9'\n"
+    "      cnt = cnt * 10 + (fmt[i].ord - 48)\n"
+    "      i += 1\n"
+    "    end\n"
+    "    if i < fmt.size && fmt[i] == '*'\n"
+    "      all = true\n"
+    "      i += 1\n"
+    "    end\n"
+    "    n = all ? vals.size - idx : (cnt == 0 ? 1 : cnt)\n"
+    "    case ch\n"
+    "    when 'C'\n"
+    "      n.times { buf.write_byte(sp_pack_nilable(vals[idx]).to_u8); idx += 1 }\n"
+    "    when 'n'\n"
+    "      n.times { IO::ByteFormat::BigEndian.encode(sp_pack_nilable(vals[idx]).to_u16!, buf); idx += 1 }\n"
+    "    when 'U'\n"
+    "      n.times { buf << sp_pack_nilable(vals[idx]).to_i32.chr; idx += 1 }\n"
+    "    when 'm'\n"
+    "      s = String.build do |sb|\n"
+    "        n.times { sb << vals[idx].raw.to_s; idx += 1 }\n"
+    "      end\n"
+    "      buf << sp_b64_strict(s)\n"
+    "    when 'E'\n"
+    "      n.times { IO::ByteFormat::LittleEndian.encode(sp_pack_flt(vals[idx]), buf); idx += 1 }\n"
+    "    end\n"
+    "  end\n"
+    "  buf.to_s\n"
+    "end\n"
+    "\n"
+    "def sp_unpack1(s : String, fmt : String) : SpValue\n"
+    "  bytes = s.to_slice\n"
+    "  pos = 0\n"
+    "  i = 0\n"
+    "  out = [] of SpValue\n"
+    "  while i < fmt.size\n"
+    "    ch = fmt[i]\n"
+    "    i += 1\n"
+    "    cnt = 0\n"
+    "    all = false\n"
+    "    while i < fmt.size && fmt[i] >= '0' && fmt[i] <= '9'\n"
+    "      cnt = cnt * 10 + (fmt[i].ord - 48)\n"
+    "      i += 1\n"
+    "    end\n"
+    "    if i < fmt.size && fmt[i] == '*'\n"
+    "      all = true\n"
+    "      i += 1\n"
+    "    end\n"
+    "    n = all ? -1 : (cnt == 0 ? 1 : cnt)\n"
+    "    case ch\n"
+    "    when 'C'\n"
+    "      n = bytes.size - pos if n < 0\n"
+    "      n.times do\n"
+    "        break if pos >= bytes.size\n"
+    "        out << sp_box(bytes[pos].to_i64)\n"
+    "        pos += 1\n"
+    "      end\n"
+    "    when 'Q'\n"
+    "      i += 1 if i < fmt.size && fmt[i] == '<'\n"
+    "      n = (bytes.size - pos) // 8 if n < 0\n"
+    "      n.times do\n"
+    "        break if pos + 8 > bytes.size\n"
+    "        out << sp_box(IO::ByteFormat::LittleEndian.decode(UInt64, bytes[pos, 8]).to_i64)\n"
+    "        pos += 8\n"
+    "      end\n"
+    "    when 'B'\n"
+    "      n = (bytes.size - pos) * 8 if n < 0\n"
+    "      acc = String::Builder.new\n"
+    "      n.times do |bi|\n"
+    "        break if pos + bi // 8 >= bytes.size\n"
+    "        acc << (((bytes[pos + bi // 8] >> (7 - (bi % 8))) & 1) == 1 ? '1' : '0')\n"
+    "      end\n"
+    "      out << sp_box(acc.to_s)\n"
+    "      pos += (n + 7) // 8\n"
+    "    when 'H'\n"
+    "      n = (bytes.size - pos) * 2 if n < 0\n"
+    "      acc = String::Builder.new\n"
+    "      n.times do |bi|\n"
+    "        break if pos + bi // 2 >= bytes.size\n"
+    "        byte = bytes[pos + bi // 2]\n"
+    "        nib = (bi % 2 == 0) ? (byte >> 4) : (byte & 0x0F)\n"
+    "        acc << \"0123456789abcdef\"[nib]\n"
+    "      end\n"
+    "      out << sp_box(acc.to_s)\n"
+    "      pos += (n + 1) // 2\n"
+    "    end\n"
+    "  end\n"
+    "  out.empty? ? sp_box(nil) : out[0]\n"
+    "end\n"
+    "\n"
+    "def sp_unpack1(s : SpStr, fmt : String) : SpValue\n"
+    "  sp_unpack1(s.to_s, fmt)\n"
     "end\n");
 
   /* Ruby's nil-answering `s[i..]` (see the endless-Range arm in cr_emit_call):
