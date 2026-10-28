@@ -305,6 +305,12 @@ typedef struct {
                            only then. */
   int uses_boxed_shovel; /* `<<` on a boxed value was emitted; the String/SpStr
                            append helper is appended only then. */
+  int uses_catch;      /* catch/throw was emitted; the SpThrow exception and the
+                           tag-matching sp_catch helper are appended only then. */
+  int catch_depth;     /* lexically inside a `catch` block: a `throw` outside one
+                           can never be caught and would answer Ruby's
+                           UncaughtThrowError (a class/equality surface this
+                           backend does not model), so it stays refused. */
   int uses_store_any;  /* a push/insert on a receiver whose emitted array may
                            be the boxed carrier was emitted; the overload pair
                            that boxes only for Array(SpValue) is appended. */
@@ -8020,6 +8026,45 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
   TyKind srt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+
+  /* Ruby's catch/throw: a tag-scoped non-local exit. Crystal has no throw
+     primitive, so the tag and the value ride a dedicated exception that
+     `catch` rescues; a tag that does not match is re-raised, exactly as Ruby
+     propagates it to the next enclosing catch. The helper answers the boxed
+     value (Ruby's catch value can be any type), so a scalar destination
+     unboxes. */
+  if (recv < 0 && sp_streq(name, "catch") && block >= 0 && argc == 1 &&
+      !cr_user_method_ok(g, name, TY_UNKNOWN, 1)) {
+    g->uses_catch = 1;
+    const char *uf = cr_unbox_fn(comp_ntype(g->c, id));
+    if (uf) buf_printf(b, "%s(", uf);
+    buf_puts(b, "sp_catch(");
+    cr_emit_boxed(g, argv[0], b);
+    buf_puts(b, ") ");
+    g->catch_depth++;
+    cr_emit_block(b, g, block, 0, -1, "catch");
+    g->catch_depth--;
+    if (uf) buf_puts(b, ")");
+    return 1;
+  }
+  if (recv < 0 && sp_streq(name, "throw") && block < 0 &&
+      (argc == 1 || argc == 2) && !cr_user_method_ok(g, name, TY_UNKNOWN, 1)) {
+    if (g->catch_depth == 0) {
+      cr_mark_unsupported(g, id,
+        "a `throw` with no enclosing `catch` (Ruby answers UncaughtThrowError, "
+        "whose class and equality surface the Crystal backend does not model)");
+      buf_puts(b, "nil");
+      return 1;
+    }
+    g->uses_catch = 1;
+    buf_puts(b, "raise SpThrow.new(");
+    cr_emit_boxed(g, argv[0], b);
+    buf_puts(b, ", ");
+    if (argc == 2) cr_emit_boxed(g, argv[1], b);
+    else           buf_puts(b, "SpValue.new(nil)");
+    buf_puts(b, ")");
+    return 1;
+  }
   /* A no-argument call on a BOXED value whose class is unknown: dispatch through
      the runtime seam (SpBox#sp_send reaches the per-class arms). */
   if (recv >= 0 && block < 0 && argc == 0 && cr_node_is_spvalue(g, recv) &&
@@ -15097,6 +15142,26 @@ char *codegen_program_crystal(const NodeTable *nt) {
      known (see the push/insert arms in cr_emit_call). Crystal's overload
      resolution keeps a concrete element type and boxes only for the boxed
      carrier, so no static element-type guess is needed. */
+  /* catch/throw: the tag and value are boxed so one exception class serves
+     every throw site. `catch` answers the block's value or the thrown value;
+     a non-matching tag is re-raised to the next enclosing catch. */
+  if (g.uses_catch) buf_puts(&b,
+    "class SpThrow < Exception\n"
+    "  getter tag : SpValue\n"
+    "  getter val : SpValue\n"
+    "  def initialize(@tag : SpValue, @val : SpValue)\n"
+    "    super(\"uncaught throw\")\n"
+    "  end\n"
+    "end\n"
+    "def sp_catch(tag : SpValue, &block : -> T) : SpValue forall T\n"
+    "  begin\n"
+    "    sp_box(yield)\n"
+    "  rescue t : SpThrow\n"
+    "    raise t unless t.tag == tag\n"
+    "    t.val\n"
+    "  end\n"
+    "end\n\n");
+
   if (g.uses_store_any) buf_puts(&b,
     "def sp_store_any(a : Array(SpValue), x) : Nil\n"
     "  a << sp_box(x)\n"

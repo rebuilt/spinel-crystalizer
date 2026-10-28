@@ -1,11 +1,27 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 170: container-poly ivar declaration measured, aliasing)
-Base commit: `6356e1258` (iteration 169: poly-ivar read-safety table disproved)
+Last updated: 2026-10-28 (iteration 171: catch/throw landed, +5 PASS)
+Base commit: `f1647f3eb` (iteration 170: container-poly ivar declaration reverted)
 Current milestone: **M3 — zero BUILDFAIL rows** (304 at the adopted 969 baseline)
 PASS **969** adopted (976 verified); DIFF 71 (0 fixable); BUILDFAIL 304;
 BUILDTIMEOUT 4 (all four verified PASS); REFUSED 6,586
-Status: **no source change this iteration; tree clean at `6356e1258`.**
+Status: **`catch`/`throw` landed: +5 PASS, 0 DIFF, 2 recorded REFUSED→BUILDFAIL.**
+A conditionally emitted `SpThrow < Exception` carries the boxed tag and value;
+`catch(:tag) { body }` emits `sp_catch(sp_box(:tag)) do ... end` (block value, or
+the thrown value on a tag match, re-raise otherwise) and `throw :tag, v` emits
+`raise SpThrow.new(...)`. Two narrowings keep it honest: a user method named
+`catch`/`throw` wins, and a `throw` with no lexically enclosing `catch` stays
+REFUSED (Ruby's `UncaughtThrowError` equality surface is not modelled — the
+unprotected form measured as a DIFF in `test_issue_3098`). Measured over all 44
+corpus programs mentioning either name: **5 PASS / 2 BUILDFAIL / 37 REFUSED, 0
+DIFF** (`catch_depth_bounded`, `catch_throw_through_loop`, `nested_catch`,
+`range_each_no_block_param`, `throw_method_block_value`). Manifest diff exactly
+7 programs (the 5 PASS + `catch_throw_string_value` and `else_runs_ensure`);
+emitted 1,378 → 1,385. Expected adopted-relative counts: **PASS 999**, DIFF 71,
+BUILDFAIL 307, REFUSED 6,554. Remaining seams: `sum` on a boxed catch value,
+and `return` inside `ensure` (Crystal forbids it).
+Status (iteration 170): no source change; container-poly ivar declaration
+measured and reverted (reference identity).
 Iteration 170 measured the container-poly ivar half of that family (23 of the 30
 programs are `poly_array` 15 / `int_array_array` 3 / `sym|str_poly_hash` 4).
 Declaring the boxed spelling (`Array(SpValue)`, `Hash(K, SpValue)`) answers
@@ -307,34 +323,39 @@ ivars, boxed array/hash stores, mutable strings, Enumerator).
    (`@log = log` then `@log << x` must be visible through `log`), so the rung
    needs container-wide widening of locals, parameters and call-site types.
    See BLOCKERS #32 and the experiment note.
-4. **`catch` / `throw`** (8 sole-obstacle programs; canary
-   `test/catch_throw_string_value`). A tag-based non-local exit maps onto a
-   Crystal exception: a conditionally emitted `SpThrow < Exception` carrying the
-   tag and value, a `sp_catch(tag) { ... }` that returns the block's value or the
-   thrown value, and `throw :tag, v` emitted as `raise SpThrow.new(...)`. An
-   untagged/unmatched throw must raise `UncaughtThrowError` (an emitted
-   Ruby-named class, see #36) — prototype the runtime pair against the 8
-   programs before touching the call arms.
-5. **Mixed-literal widening to the boxed carrier** — `arr = [1, "two"]` emits
+4. ~~**`catch` / `throw`**~~ — **landed at iteration 171**: +5 PASS, 0 DIFF,
+   2 REFUSED→BUILDFAIL. `SpThrow < Exception` + `sp_catch`, conditionally
+   emitted; a `throw` with no lexically enclosing `catch` stays REFUSED.
+   Follow-ups (one program each): `sum` on a boxed catch value, and `return`
+   inside `ensure` (Crystal forbids it: `test_else_runs_ensure`).
+5. **`return` inside `ensure`** (`test_else_runs_ensure`, and any program whose
+   first obstacle hides it) — Crystal rejects `return` in an `ensure` block
+   ("can't return from ensure") while Ruby returns from the method, discarding
+   the pending return/exception. The Crystal form is to assign the value to a
+   slot and return it after the begin/ensure, so the unwinding still happens
+   first. One program today, so rung it only with the survey's next cluster.
+6. **Mixed-literal widening to the boxed carrier** — `arr = [1, "two"]` emits
    `Array(Int64 | String)`, so a foreign store has no overload
    (`test_polyarray_insert_delete_at` is the canary). Note iteration 170's
    measurement: the ivar half of this family is sound only if the *source*
    container widens too.
-6. ~~**Exception-class names**~~ — **measured and reverted at iteration 168**:
+7. ~~**Exception-class names**~~ — **measured and reverted at iteration 168**:
    166 sole-obstacle programs, +2 PASS but 20 DIFF and 100 BUILDFAIL. The
    classes exist only to catch operation errors (every mention is in a `rescue`
    clause), so the unblock is raise-site fidelity plus non-shadowing emission,
-   not a name table. See BLOCKERS #36 and the experiment note.
-7. **`e.message` on a rescue variable** (`bundle_file_a`, and the two parked
+   not a name table. Note the backend already conditionally emits `TypeError`,
+   `NoMethodError`, `NameError`, `RangeError`, `FloatDomainError` for its own
+   raise sites — extend that set, not a blanket prelude.
+8. **`e.message` on a rescue variable** (`bundle_file_a`, and the two parked
    programs from iteration 119) — parked because the assert makes three
    BUILDFAILs build and then DIFF.
-8. **The refusal frontier is value-model work**: `Rational` 29 / `proc` 27 /
+9. **The refusal frontier is value-model work**: `Rational` 29 / `proc` 27 /
    `class` 21 / `Complex` 15 sole-obstacle programs each need a new
    representation (Method/Class objects, Proc, Rational/Complex, poly dispatch),
    plus the nilable-ivar ternary (159). Pick the one with a measurable
    single-program canary and prototype the VALUE MODEL in `/tmp` before touching
    the emitter.
-9. Otherwise the next loop-owned full corpus run re-baselines 988 / 71 / 304 /
+10. Otherwise the next loop-owned full corpus run re-baselines 988 / 71 / 304 /
    6,570, and its survey decides the following rung.
 
 

@@ -4821,6 +4821,30 @@ source containers too — the P21 poly-container representation `cr_map_type`
 deliberately defers. Reverted; counts unchanged: PASS 994, DIFF 71,
 BUILDFAIL 305, REFUSED 6,563 expected.
 
+### M3 iteration 171: `catch`/`throw` (+5 PASS) (2026-10-28)
+
+Ruby's tag-scoped non-local exit is now translated. A conditionally emitted
+`SpThrow < Exception` carries the boxed tag and value; `catch(:tag) { body }`
+emits `sp_catch(sp_box(:tag)) do ... end` (the helper answers the block's value,
+or the thrown value when the tag matches, and re-raises a non-matching tag so it
+reaches the next enclosing catch), and `throw :tag, v` emits
+`raise SpThrow.new(...)` (a one-argument throw boxes nil). A scalar destination
+unboxes the helper result, the standard boxed-helper rule. Two deliberate
+narrowings came out of the first measurement (4 PASS / 2 DIFF / 2 BUILDFAIL):
+a user method named `catch`/`throw` wins over the Kernel form, and a `throw`
+with no *lexically* enclosing `catch` stays REFUSED by name — Ruby answers
+`UncaughtThrowError` there, whose class/equality surface this backend does not
+model, and modelling it badly turned `test_issue_3098` into a DIFF.
+
+Measured over all 44 corpus programs that mention either name: **5 PASS / 2
+BUILDFAIL / 37 REFUSED, 0 DIFF** (all 5 were REFUSED):
+`catch_depth_bounded`, `catch_throw_through_loop`, `nested_catch`,
+`range_each_no_block_param`, `throw_method_block_value`. The manifest diff is
+exactly those 5 plus the 2 REFUSED→BUILDFAIL programs
+(`catch_throw_string_value` — `sum` on a boxed catch value;
+`else_runs_ensure` — Crystal rejects `return` inside `ensure`). Expected
+adopted-relative counts: **PASS 999**, DIFF 71, BUILDFAIL 307, REFUSED 6,554.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
