@@ -1,11 +1,24 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 184: eql? landed, +8 PASS)
-Base commit: `ca39842c6` (iteration 183: three attempts measured, reverted)
+Last updated: 2026-10-28 (iteration 185: then/yield_self landed, +5 PASS)
+Base commit: `8449b6e86` (iteration 184: eql? landed, +8 PASS)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,015 PASS)
 PASS **1,015** adopted (run `20261028-102250`, at `8a0a6df60`); DIFF 71
 (0 fixable); BUILDFAIL 311; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,540
-Status: **`eql?` landed: +8 PASS, 0 DIFF.**
+Status: **`then` / `yield_self` landed: +5 PASS, 0 DIFF.**
+Both were in the blanket refusal list; they now emit
+`sp_then(x : T, &block : T -> U) : U forall T, U` (the block's value, where
+Crystal's `tap` answers the receiver; `x : T` is required or Crystal reports
+"undefined constant T"). Two shapes stay refused: a **blockless** `then` (an
+Enumerator) and `then` on a **bare empty container literal** — the block body
+types the literal and that inference does not reach a literal behind a call, and
+emitting it made `test_empty_hash_key_through_tap` a REFUSED→DIFF. Measured:
+**5 PASS / 3 REFUSED / 0 DIFF** over the candidates (`next_in_inner_loop_keeps_outer_value`,
+`nil_receiver_tap_then`, `tap_void_receiver`, `then_block_always_breaks`,
+`yield_tail_tap_value`); no baselined-PASS program contains `.then`/`.yield_self`;
+manifest diff is those 5. Expected adopted-relative counts: **PASS 1,033**,
+DIFF 71, BUILDFAIL 316, REFUSED 6,524.
+Status (iteration 184): `eql?` landed: +8 PASS, 0 DIFF.
 `eql?` was refused through the blanket name list; it now emits a conditionally
 appended `sp_eql(a, b)` (`==` plus Ruby's numeric class strictness and a Range
 arm comparing endpoints with `eql?` and the end exclusivity). The first

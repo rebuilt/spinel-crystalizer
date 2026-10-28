@@ -5076,6 +5076,21 @@ baselined-PASS `equal?` callers all still PASS, and the manifest diff is 16
 programs (none a baselined PASS). Expected adopted-relative counts:
 **PASS 1,028**, DIFF 71, BUILDFAIL 316, REFUSED 6,529.
 
+### M3 iteration 185: `then` / `yield_self` (+5 PASS) (2026-10-28)
+
+Ruby's `then` / `yield_self` pass the receiver to the block and answer the
+block's value (Crystal's `tap` answers the receiver), so both leave the blanket
+refusal list and emit `sp_then(x : T, &block : T -> U) : U forall T, U` — note
+`x : T` is required, or Crystal reports "undefined constant T". Two shapes stay
+refused: a **blockless** `then` (an Enumerator) and `then` on a **bare empty
+container literal** (`{}.then { |h| h[[]] }`), because the block body is what
+types the literal and that inference does not reach a literal behind a call —
+emitting it turned `test_empty_hash_key_through_tap` into a REFUSED→DIFF (no
+output at all). Measured over the candidate set: **5 PASS / 3 REFUSED / 0
+DIFF**; no baselined-PASS program contains `.then`/`.yield_self`, and the
+manifest diff is those 5. Expected adopted-relative counts: **PASS 1,033**,
+DIFF 71, BUILDFAIL 316, REFUSED 6,524.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

@@ -310,6 +310,8 @@ typedef struct {
   int uses_cmp_any;    /* sort/sort!/min/max over a poly array was emitted; the
                            Ruby comparator (ArgumentError on incomparable
                            elements) is appended then. */
+  int uses_then;       /* `then`/`yield_self` was translated; the helper that
+                           yields the receiver to the block is appended then. */
   int uses_eql;        /* `eql?` was translated; the class-strict equality
                            helper is appended then. */
   int uses_ident;      /* `equal?` was translated; the identity helper (same?
@@ -4452,7 +4454,7 @@ static const char *cr_missing_method(CrGen *g, int id, int recv, const char *nam
      fails to compile, so catch them by name here too. */
   {
     static const char *const gone[] = {
-      "respond_to?", "then", "yield_self",
+      "respond_to?",
       "freeze", "frozen?", "send", "public_send", NULL,
     };
     for (int i = 0; gone[i]; i++)
@@ -8220,6 +8222,38 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_printf(b, ", \"%s\")", name);
     return 1;
   }
+  /* Ruby's `then` / `yield_self` pass the receiver to the block and answer the
+     block's value (Crystal's `tap` answers the receiver), so the helper yields
+     it. Without a block the call answers an Enumerator, which has no faithful
+     form here: refuse it by name. */
+  if (recv >= 0 && argc == 0 && (sp_streq(name, "then") || sp_streq(name, "yield_self")) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    if (block < 0) {
+      cr_mark_unsupported(g, id,
+        "a blockless `then`/`yield_self` (Ruby answers an Enumerator, which has "
+        "no Crystal form here)");
+      buf_puts(b, "nil");
+      return 1;
+    }
+    /* A bare empty container literal has no element type of its own: the block
+       body is what tells it one (`{}.then { |h| h[[]] }`), and that inference
+       does not reach a literal behind the call. Refuse rather than hand Crystal
+       an untyped literal. */
+    if (cr_empty_literal_kind(g, recv)) {
+      cr_mark_unsupported(g, id,
+        "`then`/`yield_self` on a bare empty container literal (the block's use "
+        "of the receiver cannot type the literal)");
+      buf_puts(b, "nil");
+      return 1;
+    }
+    g->uses_then = 1;
+    buf_puts(b, "sp_then(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ") ");
+    cr_emit_block(b, g, block, 0, recv, name);
+    return 1;
+  }
+
   /* Ruby's `eql?` is `==` plus class strictness for the numeric kinds
      (`1.eql?(1.0)` is false while `1 == 1.0` is true) and structural for
      containers, which Crystal's `==` already gives. A boxed operand keeps the
@@ -15473,6 +15507,12 @@ char *codegen_program_crystal(const NodeTable *nt) {
   /* `equal?`: identity. Crystal's `same?` is reference identity and its `==`
      on a value type is the value comparison, so one helper covers both and the
      class check keeps `1.equal?(1.0)` false, as Ruby answers. */
+  /* `then`/`yield_self`: yield the receiver, answer the block's value. */
+  if (g.uses_then) buf_puts(&b,
+    "def sp_then(x : T, &block : T -> U) : U forall T, U\n"
+    "  yield x\n"
+    "end\n\n");
+
   /* `eql?`: `==` with Ruby's numeric class strictness. */
   if (g.uses_eql) buf_puts(&b,
     "def sp_eql(a, b) : Bool\n"
