@@ -1,11 +1,23 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 187: String#slice mapped, +1 PASS)
-Base commit: `b119c74b1` (iteration 186: full run adopted, 1,020 PASS)
+Last updated: 2026-10-28 (iteration 188: array index-nil rung measured, reverted)
+Base commit: `df2be37fd` (iteration 187: String#slice mapped, +1 PASS)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,020 PASS)
 PASS **1,020** adopted (run `20261028-121459`, at `48b8274fd`); DIFF 71
 (0 fixable); BUILDFAIL 305; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,541
-Status: **`String#slice` mapped onto the index read: +1 PASS, 0 DIFF.**
+Status: **no source change; the array index-nil rung was built, measured and
+reverted.** The follow-up to 187 built `sp_slice2` (Ruby's `a[start, len]` nil +
+truncation, probed on seven forms), the `slice` nil_ok hand-off, array Range
+reads via `[]?`, and the array `slice` mapping. Each variant was blocked
+differently: nilable only in nil-tolerant contexts leaves `x = a[4..]` raising
+where Ruby answers nil (DIFF); nilable everywhere turns the baselined-PASS
+`test_array_index_range_variable` (a range read through a parameter, returned)
+into BUILDFAIL; literal-Range-only restores it and re-breaks the value-position
+variable range. Ruby's `a[range]` never raises, so the faithful type is
+`Array(T)?` and the missing fact is flow-sensitive — the same class as BLOCKERS
+#22. Counts unchanged: PASS 1,020 adopted (1,034 expected at HEAD), DIFF 71,
+BUILDFAIL 320, REFUSED 6,520.
+Status (iteration 187): `String#slice` mapped onto the index read: +1 PASS, 0 DIFF.
 `slice` was refused by name; Ruby's `String#slice` is the index read in every
 form and the string index path already carries Ruby's nil answers, so a
 `TY_STRING`/`TY_STRBUF` receiver now reuses `cr_emit_index_call` verbatim

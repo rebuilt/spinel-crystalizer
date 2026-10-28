@@ -5123,6 +5123,23 @@ baselined-PASS program calls `.slice(`. Manifest diff 5 programs, all baselined
 REFUSED. Expected adopted-relative counts: **PASS 1,034**, DIFF 71,
 BUILDFAIL 320, REFUSED 6,520.
 
+### M3 iteration 188: the array index-nil rung measured, nothing landed (2026-10-28)
+
+The follow-up to iteration 187's array half built all four pieces — a
+`sp_slice2(a, start, len)` helper (Ruby's truncation and nil, probed against
+CRuby on seven forms), the `slice` nil_ok hand-off, array Range reads via
+Crystal's `[]?`, and the array `slice` mapping — and every variant was blocked
+by a different measurement. Range nilable only in nil-tolerant contexts leaves
+`x = a[4..]` raising where Ruby answers nil (a DIFF); making it nilable
+everywhere turns `test_array_index_range_variable` (a baselined PASS that reads
+`a[range]` through a parameter and returns it) into a BUILDFAIL; restricting it
+to literal Ranges restores that PASS and re-breaks the value-position variable
+range. Ruby's `a[range]` never raises, so the faithful type is `Array(T)?`, and
+the missing fact is flow-sensitive ("this read tolerates nil, or is provably in
+range") — the same class as BLOCKERS #22. Everything was reverted; counts
+unchanged (PASS 1,020 adopted / 1,034 expected at HEAD, DIFF 71, BUILDFAIL 320,
+REFUSED 6,520).
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
