@@ -295,6 +295,8 @@ typedef struct {
   int uses_float_conv;  /* Kernel#Float was emitted; likewise. */
   int uses_to_f_any;    /* to_f on a poly/union receiver was emitted; the
                            arm-dispatching helper is appended only then. */
+  int uses_str_tail;    /* String#[i..] in a nil-tolerant spot was emitted;
+                           the nil-answering tail helper is appended. */
   int uses_str_strip;   /* String#strip/lstrip/rstrip was emitted; the Ruby
                            conformant (NUL-aware) trim helpers are appended
                            only then. */
@@ -7632,6 +7634,29 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
         return 1;
       }
     }
+    /* Ruby's `s[i..]` answers nil when i is past the end (and "" exactly at
+       it); Crystal's open-Range read raises IndexError. In a nil-tolerant
+       context the read goes through the helper, which answers Ruby's nil or
+       the tail (char-indexed, so a negative i and multibyte strings agree). */
+    if (rt == TY_STRING && argc == 1 && g->nil_ok &&
+        nt_kind(g->nt, argv[0]) == NK_RangeNode) {
+      int rb = nt_ref(g->nt, argv[0], "left");
+      int re = nt_ref(g->nt, argv[0], "right");
+      if (rb >= 0 && re < 0) {
+        int savt = g->nil_ok;
+        g->uses_str_tail = 1;
+        buf_puts(b, "sp_str_tail(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ", ");
+        cr_emit_expr(g, rb, b);
+        buf_puts(b, ")");
+        /* Restore the enclosing context's nil tolerance, then keep the String
+           type where the read itself is nil-intolerant. */
+        g->nil_ok = savt;
+        if (!savt) buf_puts(b, ".not_nil!");
+        return 1;
+      }
+    }
     /* A MatchData read: Crystal's `match` answers `MatchData | Nil`, and the
        model already believes the match succeeded (in Ruby too, `[]` on a nil
        match is an error -- a NoMethodError where this answers a
@@ -14770,6 +14795,20 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    raise TypeError.new(\"can't convert #{sp_conv_name(v)} into Float\")\n"
     "  end\n"
     "end\n");
+
+  /* Ruby's nil-answering `s[i..]` (see the endless-Range arm in cr_emit_call):
+     a start past the end is nil, and the index is by CHARACTER, so a negative
+     start and a multibyte string agree with CRuby. Appended only when used. */
+  if (g.uses_str_tail) buf_puts(&b,
+    "def sp_str_tail(s : String, i : Int) : String?\n"
+    "  n = s.size.to_i64\n"
+    "  j = i.to_i64 < 0 ? n + i.to_i64 : i.to_i64\n"
+    "  return nil if j < 0 || j > n\n"
+    "  s[j.to_i, (n - j).to_i]\n"
+    "end\n"
+    "def sp_str_tail(s : SpStr, i : Int) : String?\n"
+    "  sp_str_tail(s.to_s, i)\n"
+    "end\n\n");
 
   /* Ruby-conformant String trims (see the strip arm in cr_emit_call). Ruby
      strips "\0\t\n\v\f\r "; Crystal's String#strip knows only whitespace, so a

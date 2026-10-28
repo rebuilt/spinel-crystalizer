@@ -1,12 +1,19 @@
 # Loop state
 
-Last updated: 2026-10-27 (iteration 164: endless-range String index measured, reverted)
-Base commit: `43b38e0b1` (iteration 163: NUL-aware String#strip)
+Last updated: 2026-10-28 (iteration 165: nil-answering s[i..] landed)
+Base commit: `0e959a47c` (iteration 164: state + tooling note)
 Current milestone: **M3 — zero BUILDFAIL rows** (304 at the adopted 969 baseline)
 PASS **969** adopted (976 verified); DIFF 71 (0 fixable); BUILDFAIL 304;
 BUILDTIMEOUT 4 (all four verified PASS); REFUSED 6,586
-Status: **no source change this iteration; tree clean at the iteration-163
-commit.** Iteration 164 prototyped Ruby's nil-answering `s[i..]` (Crystal's
+Status: **green; `s[i..]` now answers CRuby's nil (no PASS change).**
+`sp_str_tail` (char-indexed, `String?`) serves a nil-tolerant endless-Range
+String read; a nil-intolerant read keeps its type with `.not_nil!`. Manifest
+diff exactly one baselined-DIFF program whose first line now agrees.
+**Tooling: the difference ledger is FLAKY above ~12 jobs on this 24-core box**
+(`--jobs 24` → agree=58/11 with bogus "does not compile"; `--jobs 12`/`8` →
+agree=104). The gate is unchanged; run it as `JOBS=12 bash
+scripts/crystal_agent_gate.sh`. Iteration 164's failure was this flake, not the
+change below. Iteration 164 prototyped Ruby's nil-answering `s[i..]` (Crystal's
 open-Range read raises IndexError where Ruby answers nil past the end):
 `sp_str_tail` answered CRuby exactly on `s[9..]`→nil, `s[5..]`→"", `s[-3..]`
 and a multibyte string, with a 1-program manifest diff. It was gated at
@@ -232,13 +239,12 @@ ivars, boxed array/hash stores, mutable strings, Enumerator).
 
 ## Next item
 
-1. **The pack chain** — the NUL-aware strip landed at iteration 163; the
-   remaining seams measured by the iteration-162 port are `e.message` being
-   `String?` (`bundle_file_a`), the `Errno::ENOENT` class name (`file_size`),
-   the endless-range String index (`str_endless_range_from_zero`) and
-   `to_s(16)` on a boxed integer (`float_no_fma_contraction`). Each is small and
-   independently landable if it turns a baselined DIFF into PASS; the port
-   (+4/+5) lands when the whole set is green.
+1. **The pack chain** — the NUL-aware strip (163) and the endless-range String
+   index (165) are landed; remaining seams are `e.message` being `String?`
+   (`bundle_file_a`), the `Errno::ENOENT` class name (`file_size`) and
+   `to_s(16)` on a boxed integer (`float_no_fma_contraction`). Each is small;
+   the port (+4/+5) lands when the whole set is green, so the next step should
+   close all three in one measured batch.
 2. **Mixed-literal widening to the boxed carrier** — `arr = [1, "two"]` emits
    `Array(Int64 | String)`, so a foreign store has no overload.
 3. Otherwise the next loop-owned full corpus run re-baselines 988 / 71 / 304 /

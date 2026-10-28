@@ -4717,6 +4717,23 @@ Measured: manifest diff exactly 3 programs, all baselined PASS, **3/3 preserved,
 (`test_strip_nul` still needs `pack`, reverted at iteration 162). No count
 change: PASS 988, DIFF 71, BUILDFAIL 304, REFUSED 6,570 expected.
 
+### M3 iteration 165: Ruby's nil-answering `s[i..]` (2026-10-28)
+
+CRuby answers nil for `s[i..]` when `i` is past the end (and `""` exactly at it);
+Crystal's open-Range `String#[]` raises IndexError, so a whole `p` line crashed.
+The read now goes through `sp_str_tail(s, i) : String?` in nil-tolerant
+contexts, char-indexed so a negative start and a multibyte receiver agree
+(`"héllo"[1..]` is "éllo"); a nil-intolerant read keeps its String type with
+`.not_nil!`. Measured: manifest diff exactly one program
+(`test_string_index_multibyte_offsets`, a baselined DIFF whose first line now
+agrees), **no PASS change**.
+
+Also measured: `scripts/crystal_difference_test.sh` is flaky above ~12 jobs on
+this 24-core box (agree=58/11 with bogus "does not compile" failures at
+`--jobs 24`, agree=104 at `--jobs 12`/`8`); the gate is unchanged and
+`JOBS=12 bash scripts/crystal_agent_gate.sh` is green. Counts unchanged: PASS
+988, DIFF 71, BUILDFAIL 304, REFUSED 6,570 expected.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
