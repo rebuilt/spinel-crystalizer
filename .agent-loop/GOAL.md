@@ -73,8 +73,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       foreign kind, iteration 184 a further **+8 PASS** (1,028 expected) from
       `eql?`, iteration 185 a further **+5 PASS** (1,033 expected) from
       `then`/`yield_self`, iteration 187 a further **+1 PASS** (1,034 expected)
-      from `String#slice`, and iteration 189 a further **+3 PASS** (1,037
-      expected) from `Hash#key?`; the DIFF count is unchanged at 71. The
+      from `String#slice`, iteration 189 a further **+3 PASS** (1,037 expected)
+      from `Hash#key?`, and iteration 192 a further **+2 PASS** (1,039 expected)
+      from `Array#slice!`; the DIFF count is unchanged at 71. The
       remaining PASSes come from the M3 frontier: the remaining DIFFs are mostly
       structural, and the residual refusals cluster around representation rungs
       (Proc/lambda, Method and class objects, Rational/Complex, poly dispatch,

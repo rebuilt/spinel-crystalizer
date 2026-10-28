@@ -1,11 +1,25 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 191: Time.at sub-second forms measured, reverted)
-Base commit: `9973b59f8` (iteration 190: full run adopted, 1,034 PASS)
+Last updated: 2026-10-28 (iteration 192: Array#slice! in place, +2 PASS)
+Base commit: `9da023337` (iteration 191: Time.at forms measured, reverted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,034 PASS)
 PASS **1,034** adopted (run `20261028-144336`, at `df2be37fd`); DIFF 71
 (0 fixable); BUILDFAIL 317; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,515
-Status: **no source change; `Time.at` sub-second forms measured and reverted.**
+Status: **`Array#slice!` in place: +2 PASS, 0 DIFF.**
+`slice!` was refused for every Array receiver. Ruby removes the slice and answers
+it (nil for an out-of-range start or a negative length), which the conditionally
+appended `sp_slice_bang2(a, start, len)` / `sp_slice_bang_r(a, range)` pair
+spells (copy the slice, then `delete_at` it). Three facts came from measurement:
+a nilable `r.begin`/`r.end` does not narrow in a ternary (so `.try(&.to_i64)`
+plus a `te` local), `slice!` must join the nil_ok hand-off list in `cr_emit_expr`
+(or `p a.slice!(9, 2)` gets `.not_nil!` and raises), and `slice!` is a separate
+mutating shape from the `slice` → `[]` mapping. 9 sole-obstacle programs: **2
+PASS / 7 REFUSED / 0 DIFF** (`array_slice_bang_bounds`,
+`array_slice_bang_out_of_range`); the String and poly-array forms stay refused;
+no baselined-PASS program calls `.slice!`. Expected adopted-relative counts:
+**PASS 1,039**, DIFF 71, BUILDFAIL 320, REFUSED 6,515.
+Status (iteration 191): no source change; `Time.at` sub-second forms measured and
+reverted.
 `Time.unix_ns` covers `Time.at(float)`, `Time.at(sec, usec)` and a Float
 expression (the literal's decimal text converts to whole nanoseconds at compile
 time; `_i64` is needed on every integer), and a `Time` arm in `sp_cmp_any` makes

@@ -5188,6 +5188,23 @@ Crystal's fiber stack pool). The unit of work is that surface, not the
 constructor. Everything was reverted; counts unchanged (PASS 1,034 adopted /
 1,037 expected at HEAD, DIFF 71, BUILDFAIL 320, REFUSED 6,517).
 
+### M3 iteration 192: `Array#slice!` in place (+2 PASS) (2026-10-28)
+
+`slice!` was refused for every Array receiver. Ruby removes the slice and
+answers it (nil for an out-of-range start or a negative length), which a
+conditionally appended helper pair spells: `sp_slice_bang2(a, start, len)` and
+`sp_slice_bang_r(a, range)` (begin/end/exclusivity → (start, len), then the same
+`delete_at` loop). Three facts came from measurement: a nilable `r.begin`/`r.end`
+does not narrow in a ternary, so `.try(&.to_i64)` plus a `te` local are needed;
+`slice!` must join the nil_ok hand-off list in `cr_emit_expr` (or
+`p a.slice!(9, 2)` is emitted with `.not_nil!` and raises instead of printing
+nil); and `slice!` is a separate mutating shape from the `slice` → `[]` mapping.
+The 9 sole-obstacle programs give **2 PASS / 7 REFUSED / 0 DIFF**
+(`array_slice_bang_bounds`, `array_slice_bang_out_of_range`); the String and
+poly-array forms stay refused. No baselined-PASS program calls `.slice!`.
+Expected adopted-relative counts: **PASS 1,039**, DIFF 71, BUILDFAIL 320,
+REFUSED 6,515.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

@@ -310,6 +310,8 @@ typedef struct {
   int uses_cmp_any;    /* sort/sort!/min/max over a poly array was emitted; the
                            Ruby comparator (ArgumentError on incomparable
                            elements) is appended then. */
+  int uses_slice_bang; /* Array#slice! was emitted; the in-place helpers are
+                           appended then. */
   int uses_then;       /* `then`/`yield_self` was translated; the helper that
                            yields the receiver to the block is appended then. */
   int uses_eql;        /* `eql?` was translated; the class-strict equality
@@ -4425,7 +4427,6 @@ static const char *cr_missing_method(CrGen *g, int id, int recv, const char *nam
   /* Container methods Crystal lacks (keyed on the container family, so every
      element type is covered without listing each TyKind). */
   if (ty_is_array(rt)) {
-    if (sp_streq(name, "slice!")) return "Crystal's Array has no slice!; it is not mutated in place";
     if (sp_streq(name, "append")) return "Crystal spells Array#append `push`";
     if (sp_streq(name, "prepend")) return "Crystal spells Array#prepend `unshift`";
   }
@@ -5657,7 +5658,8 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
          receiver, so the hand-off stops at the call it is meant for. */
       const char *cnm = nt_str(g->nt, id, "name");
       int nil_read = cnm && nt_ref(g->nt, id, "receiver") >= 0 &&
-                     (sp_streq(cnm, "[]") || sp_streq(cnm, "min") ||
+                     (sp_streq(cnm, "[]") || sp_streq(cnm, "slice") ||
+                      sp_streq(cnm, "slice!") || sp_streq(cnm, "min") ||
                       sp_streq(cnm, "max") || sp_streq(cnm, "gets"));
       if (nil_read) g->nil_ok = saved_nil_ok;
       cr_emit_call(g, id, b);
@@ -8238,6 +8240,35 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       !cr_user_method_ok(g, name, srt, 0)) {
     CrCall ic = { id, "[]", recv, argc, argv, block };
     if (cr_emit_index_call(g, &ic, b)) return 1;
+  }
+
+  /* Ruby's Array#slice!(start, len) / (range) removes the slice in place and
+     answers it (nil when the start is out of range or the length is negative).
+     Crystal's Array has no slice!, so the helpers do both halves. */
+  if (recv >= 0 && block < 0 && sp_streq(name, "slice!") &&
+      (ty_is_array(srt) || srt == TY_POLY_ARRAY) &&
+      !cr_user_method_ok(g, name, srt, 0) &&
+      (argc == 2 || (argc == 1 && nt_kind(g->nt, argv[0]) == NK_RangeNode))) {
+    int sv3 = g->nil_ok;
+    g->uses_slice_bang = 1;
+    if (argc == 1) {
+      buf_puts(b, "sp_slice_bang_r(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+    } else {
+      buf_puts(b, "sp_slice_bang2(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[1], b);
+      buf_puts(b, ")");
+    }
+    g->nil_ok = sv3;
+    if (!sv3) buf_puts(b, ".not_nil!");
+    return 1;
   }
 
   /* Ruby's Hash#key? with a RANGE key: Ruby compares hash keys with eql?+hash,
@@ -15540,6 +15571,54 @@ char *codegen_program_crystal(const NodeTable *nt) {
   /* `equal?`: identity. Crystal's `same?` is reference identity and its `==`
      on a value type is the value comparison, so one helper covers both and the
      class check keeps `1.equal?(1.0)` false, as Ruby answers. */
+  /* Ruby's Array#slice!: remove the slice in place and answer it (nil when the
+     start is out of range or the length is negative). */
+  if (g.uses_slice_bang) buf_puts(&b,
+    "def sp_slice_bang2(a : Array(T), start, len) : Array(T)? forall T\n"
+    "  i = start.to_i64\n"
+    "  i += a.size if i < 0\n"
+    "  n = len.to_i64\n"
+    "  return nil if n < 0 || i < 0 || i > a.size\n"
+    "  m = a.size - i\n"
+    "  n = m if n > m\n"
+    "  r = Array(T).new(n)\n"
+    "  k = 0_i64\n"
+    "  while k < n\n"
+    "    r << a[i + k]\n"
+    "    k += 1\n"
+    "  end\n"
+    "  k = 0_i64\n"
+    "  while k < n\n"
+    "    a.delete_at(i)\n"
+    "    k += 1\n"
+    "  end\n"
+    "  r\n"
+    "end\n"
+    "def sp_slice_bang_r(a : Array(T), r : Range) : Array(T)? forall T\n"
+    "  from = r.begin.try(&.to_i64) || 0_i64\n"
+    "  from += a.size if from < 0\n"
+    "  te = r.end.try(&.to_i64)\n"
+    "  to = te.nil? ? a.size.to_i64 : te\n"
+    "  to += a.size if to < 0\n"
+    "  to -= 1 if r.excludes_end? && !te.nil?\n"
+    "  n = to - from + 1\n"
+    "  return nil if n < 0 || from < 0 || from > a.size\n"
+    "  m = a.size - from\n"
+    "  n = m if n > m\n"
+    "  r2 = Array(T).new(n)\n"
+    "  k = 0_i64\n"
+    "  while k < n\n"
+    "    r2 << a[from + k]\n"
+    "    k += 1\n"
+    "  end\n"
+    "  k = 0_i64\n"
+    "  while k < n\n"
+    "    a.delete_at(from)\n"
+    "    k += 1\n"
+    "  end\n"
+    "  r2\n"
+    "end\n\n");
+
   /* `then`/`yield_self`: yield the receiver, answer the block's value. */
   if (g.uses_then) buf_puts(&b,
     "def sp_then(x : T, &block : T -> U) : U forall T, U\n"
