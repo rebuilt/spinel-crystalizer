@@ -1,11 +1,21 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 181: typed-hash store refusals)
-Base commit: `28a73061c` (iteration 180: SpStr identity, +2 PASS)
-Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,012 PASS)
-PASS **1,012** adopted (run `20261028-083539`); DIFF 71 (0 fixable);
-BUILDFAIL 320; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,534
-Status: **typed-hash stores of a foreign kind now name their refusal.**
+Last updated: 2026-10-28 (iteration 182: full run adopted, 1,015 PASS)
+Base commit: `48b8274fd` (iteration 181: typed-hash store refusals)
+Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,015 PASS)
+PASS **1,015** adopted (run `20261028-102250`, at `8a0a6df60`); DIFF 71
+(0 fixable); BUILDFAIL 311; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,540
+Status: **full run `20261028-102250` adopted and re-baselined: 1,015 PASS, 0
+regressions.** PASS 1,015 / DIFF 71 / EXITDIFF 2 / BUILDFAIL 311 /
+BUILDTIMEOUT 0 / REFUSED 6,540 over 7,939 programs; the corpus gate against the
+1,012 baseline reports 0 regressions and the inventory classifies all 71 DIFFs.
+9 baseline lines changed: 3 gained PASS (`hash_update_multi_arg`,
+`issue_3081`, `sort_mixed_type_raises`) and 6 BUILDFAIL→REFUSED from iteration
+175's named refusals; none lost. HEAD (`48b8274fd`) is five commits ahead; the
+post-run changes are verified by their own subsets (`sort_by_array_key` +1, the
+numbered backreferences +2, `SpStr#equal?` +2, one hash-store refusal), so the
+next run should read **1,020 / 71 / 2 / 316 / 0 / 6,537**.
+Status (iteration 181): typed-hash stores of a foreign kind now name their refusal.
 Ruby widens a hash on a foreign key/value; the emitted `Hash(K, V)` cannot hold
 the pair, so Crystal rejected the store. A narrow predicate now refuses the
 shape at the Ruby line: only the four fully-typed kinds
@@ -417,9 +427,9 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-None. Run `20261028-083539` is adopted (PASS 1,012, 0 regressions, four former
-BUILDTIMEOUTs PASS); HEAD is one commit ahead and the next run will confirm
-1,013 / 71 / 2 / 317 / 0 / 6,536.
+None. Run `20261028-102250` is adopted (PASS 1,015, 0 regressions, 71 DIFFs
+classified); HEAD is five commits ahead and the next run will confirm
+1,020 / 71 / 2 / 316 / 0 / 6,537.
 ## Tree note (other writer)
 
 `docs/internals/crystal-corpus-delta.md` is an untracked spec written by another

@@ -141,9 +141,9 @@ BUILDFAIL test_array_fill_offset_check
 PASS test_array_fill_poly
 DIFF test_array_fill_range
 PASS test_array_fill_range_arity
-BUILDFAIL test_array_fill_string_alias
+REFUSED test_array_fill_string_alias
 REFUSED test_array_fill_value_kinds
-BUILDFAIL test_array_fill_widen
+REFUSED test_array_fill_widen
 REFUSED test_array_filter_bang_next_break
 REFUSED test_array_filter_bang_return
 PASS test_array_first_last_empty
@@ -199,7 +199,7 @@ PASS test_array_new_block_next
 PASS test_array_new_block_next_ptr
 REFUSED test_array_new_block_strbuf_local
 PASS test_array_new_container_default
-BUILDFAIL test_array_new_copy
+REFUSED test_array_new_copy
 REFUSED test_array_new_empty_literal
 REFUSED test_array_new_fill_rooted
 REFUSED test_array_new_fill_sized
@@ -2060,7 +2060,7 @@ BUILDFAIL test_enumerator_blockless_regroup
 DIFF test_enumerator_block_returns_self
 REFUSED test_enumerator_boxed_endless_walk
 REFUSED test_enumerator_chain_new
-BUILDFAIL test_enumerator_each_blockless_self
+REFUSED test_enumerator_each_blockless_self
 REFUSED test_enumerator_each_block_result
 DIFF test_enumerator_each_entry_receiver
 REFUSED test_enumerator_each_two_params_scalar_step
@@ -2142,7 +2142,7 @@ REFUSED test_enum_terminal_chunk_zip_lazy
 REFUSED test_enum_to_enum_args_block_view
 REFUSED test_enum_user_each_runs_once
 PASS test_enum_window_of_window
-BUILDFAIL test_enum_with_index_bare_next
+REFUSED test_enum_with_index_bare_next
 REFUSED test_enum_with_index_map
 REFUSED test_enum_with_index_source_root
 DIFF test_enum_with_index_value
@@ -2977,7 +2977,7 @@ PASS test_hash_transform_values_boxed_next
 REFUSED test_hash_update_block_value_widens
 REFUSED test_hash_update_forwarded_block
 REFUSED test_hash_update_forwarded_proc_boxed
-BUILDFAIL test_hash_update_multi_arg
+PASS test_hash_update_multi_arg
 REFUSED test_hash_update_widens_slot
 REFUSED test_hash_user_key
 REFUSED test_hash_user_key_eql
@@ -3718,7 +3718,7 @@ REFUSED test_issue_3076
 REFUSED test_issue_3077
 REFUSED test_issue_3078
 REFUSED test_issue_3079
-BUILDFAIL test_issue_3081
+PASS test_issue_3081
 PASS test_issue_3082
 PASS test_issue_3083
 REFUSED test_issue_3084
@@ -3935,7 +3935,7 @@ PASS test_issue_3332_empty_literal_zip
 REFUSED test_issue_3333_frozen_byte_mutators
 REFUSED test_issue_3334_frozen_encoding_setters
 REFUSED test_issue_3335_frozen_io_outbuf
-BUILDFAIL test_issue_3336_io_outbuf_filled
+REFUSED test_issue_3336_io_outbuf_filled
 PASS test_issue_3337_yield_local_tail_multistmt
 REFUSED test_issue_3338_scrub_bang_frozen_clean
 REFUSED test_issue_3339_zero_arg_string_mutators
@@ -6548,7 +6548,7 @@ REFUSED test_sort_by_time_key
 PASS test_sort_by_with_index
 BUILDFAIL test_sort_by_with_index_offset
 DIFF test_sort_min_max_block_comparator
-BUILDFAIL test_sort_mixed_type_raises
+PASS test_sort_mixed_type_raises
 REFUSED test_sort_with_comparator
 REFUSED test_source_encoding
 REFUSED test_source_file

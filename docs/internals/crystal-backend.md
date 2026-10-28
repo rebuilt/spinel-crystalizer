@@ -5028,6 +5028,20 @@ BUILDFAIL 316, REFUSED 6,537. The remaining hash-store failures have other
 roots (a value side declared `Array(SpValue)` where it should be `SpValue`, and
 array stores needing the container widening).
 
+### M3 iteration 182: full run `20261028-102250` adopted (1,015 PASS) (2026-10-28)
+
+The loop-owned full run `20261028-102250` (at `8a0a6df60`) reports **PASS 1,015
+/ DIFF 71 / EXITDIFF 2 / BUILDFAIL 311 / BUILDTIMEOUT 0 / REFUSED 6,540** over
+7,939 programs. Against the 1,012 baseline the corpus gate reports **0
+regressions** and the difference inventory classifies all 71 DIFFs, so
+`test/crystal_corpus_baseline.txt` was re-baselined (9 lines: 3 gained PASS —
+`hash_update_multi_arg`, `issue_3081`, `sort_mixed_type_raises` — plus 6
+BUILDFAIL→REFUSED transitions from iteration 175's named refusals; none lost).
+HEAD (`48b8274fd`) is five commits ahead of the run; the changes after it are
+verified by their own subsets (`sort_by_array_key` +1, the numbered
+backreferences +2, `SpStr#equal?` +2, one hash-store refusal), so the next run
+should read **1,020 / 71 / 2 / 316 / 0 / 6,537**.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
