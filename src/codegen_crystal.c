@@ -290,6 +290,11 @@ typedef struct {
                            the range-checking constructor helper is appended. */
   int uses_math_f;      /* a Math.<fn> call with a non-numeric argument was
                            emitted; the Float coercion helper is appended. */
+  int uses_int_conv;    /* Kernel#Integer was emitted; the strict, Ruby-message
+                           conversion helpers are appended only then. */
+  int uses_float_conv;  /* Kernel#Float was emitted; likewise. */
+  int uses_to_f_any;    /* to_f on a poly/union receiver was emitted; the
+                           arm-dispatching helper is appended only then. */
   int uses_arr_fill;    /* Array#fill with a non-Int start (or a boxed value)
                            was emitted; the helper is appended only then. */
   int uses_map_bang;    /* map!/collect! on a boxed array was emitted; the
@@ -3768,7 +3773,10 @@ static void cr_emit_rescue(CrGen *g, int id, Buf *b, int indent) {
   int else_stmts = else_c >= 0 ? nt_ref(g->nt, else_c, "statements") : -1;
   int ens_stmts  = ens_c  >= 0 ? nt_ref(g->nt, ens_c,  "statements") : -1;
 
-  if (clause < 0 && else_stmts < 0 && ens_stmts < 0) {
+  /* An EMPTY else (`begin; 1; rescue; 2; else; end`) has an else_clause but no
+     statements node, and Ruby answers nil for it: keep the handler frame so the
+     explicit nil below is emitted. */
+  if (clause < 0 && else_c < 0 && ens_stmts < 0) {
     cr_emit_stmts(g, body, b, indent);
     return;
   }
@@ -3842,9 +3850,22 @@ static void cr_emit_rescue(CrGen *g, int id, Buf *b, int indent) {
     g->rescue_var = save;
     clause = nt_ref(g->nt, clause, "subsequent");
   }
-  if (else_stmts >= 0) {
+  if (else_c >= 0) {
     cr_indent(b, indent); buf_puts(b, "else\n");
-    cr_emit_stmts(g, else_stmts, b, indent + 1);
+    /* Ruby's `begin ... rescue ... else ... end` answers the ELSE clause's
+       value, and an empty else answers nil. Crystal keeps the begin body's
+       value when the else branch has no statements, so an explicit nil is
+       emitted (the `m`/`n` shapes in begin_else_value.rb). */
+    int en = 0;
+    if (else_stmts >= 0) {
+      const char *ety = nt_type(g->nt, else_stmts);
+      if (ety && sp_streq(ety, "StatementsNode"))
+        nt_arr(g->nt, else_stmts, "body", &en);
+      else
+        en = 1;
+    }
+    if (en == 0) { cr_indent(b, indent + 1); buf_puts(b, "nil\n"); }
+    else cr_emit_stmts(g, else_stmts, b, indent + 1);
   }
   if (ens_stmts >= 0) {
     cr_indent(b, indent); buf_puts(b, "ensure\n");
@@ -8114,6 +8135,19 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       return 1;
     }
   }
+  /* Ruby's String#to_f is a LENIENT scan ("17abc" -> 17.0, "" -> 0.0) and
+     NilClass answers 0.0, while a union receiver has no single Crystal #to_f
+     and a read-back SpStr has none at all. Dispatch in a helper like to_i. */
+  if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "to_f") &&
+      (srt == TY_POLY || srt == TY_UNKNOWN || cr_value_emitted_union(g, recv) ||
+       cr_value_may_spstr(g, recv)) &&
+      !cr_user_method_ok(g, name, TY_POLY, 0)) {
+    g->uses_to_f_any = 1;
+    buf_puts(b, "sp_to_f_any(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* A case-mapping method WITH arguments on a poly/union receiver: Ruby
      evaluates the option arguments in order, then raises ArgumentError for a
      String receiver (too many/invalid options) or NoMethodError for any other
@@ -9416,35 +9450,54 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
-  /* Ruby's String#to_i auto-detects the base's prefix for base 0, treats a
-     leading zero as octal only there, accepts `_` digit separators, and never
-     raises (it answers 0 when no digits parse); Crystal's to_i defaults to
-     strict:true (raising ArgumentError) with no prefix/underscore handling
-     (string.cr `to_i`). Set the flags that make Crystal answer as Ruby does.
-     `to_i64`, not `to_i`: Crystal's to_i answers an Int32, so Ruby's Integer
-     values past 2**31 (including Int64::MIN, `"-9223372036854775808"`) fell
-     into the no-digits fallback and answered 0. */
+  /* Ruby's String#to_i auto-detects a base prefix for base 0, treats a leading
+     zero as octal only there, accepts `_` digit separators, honours a prefix
+     that matches an explicit base (`"0d19".to_i(10)` is 19, `"0x1f".to_i(16)`
+     is 31) and never raises (it answers 0 when no digits parse). Crystal's
+     to_i defaults to strict:true and knows only the 0x/0b/0o prefixes, and its
+     `prefix:` option also overrides the requested base (`"017".to_i(16)` came
+     back 17 where Ruby answers 23). Route both the plain and the base form
+     through the shared parser: `to_i64`, not `to_i`, because Crystal's to_i
+     answers an Int32 (Ruby's Integer values past 2**31 fell into the no-digits
+     fallback and answered 0). */
   if (recv >= 0 && sp_streq(name, "to_i") && argc <= 1 &&
       comp_ntype(g->c, recv) == TY_STRING &&
       !cr_user_method_ok(g, name, TY_STRING, 0)) {
-    /* Crystal rejects base 0 outright, so Ruby's autodetect is spelled by
-       leaving the (valid) default base in place and letting prefix/octal
-       detection override it per string. A bare `s.to_i` keeps Crystal's default
-       base 10 and only needs strict/underscore. The `{ 0_i64 }` block is Ruby's
-       "no digits parsed means 0": Crystal's parser otherwise raises on "08" or
-       "", where Ruby answers 0. */
-    int base0 = argc == 1 && nt_kind(g->nt, argv[0]) == NK_IntegerNode &&
-                nt_int(g->nt, argv[0], "value", -1) == 0;
+    if (argc == 1) {
+      g->uses_int_conv = 1;
+      buf_puts(b, "sp_to_i_arg(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
+    g->uses_int_conv = 1;
+    buf_puts(b, "sp_to_i_arg(");
     cr_emit_recv(g, recv, b);
-    buf_puts(b, ".to_i64(");
-    if (base0)          buf_puts(b, "10, ");
-    else if (argc == 1) { cr_emit_expr(g, argv[0], b); buf_puts(b, ", "); }
-    buf_puts(b, "strict: false, underscore: true");
-    if (base0) buf_puts(b, ", prefix: true, leading_zero_is_octal: true");
-    buf_puts(b, ") { 0_i64 }");
+    if (argc == 1) {
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+    } else {
+      buf_puts(b, ", 10_i64");
+    }
+    buf_puts(b, ")");
     return 1;
   }
 
+  /* Ruby's String#to_f is a LENIENT scan ("17abc" -> 17.0, "abc" -> 0.0) while
+     Crystal's String#to_f raises ArgumentError, and a mutable read-back (SpStr)
+     has no #to_f at all. The helper overloads both, so the same emission covers
+     a plain String and an SpStr whose static type is String. */
+  if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "to_f") &&
+      (comp_ntype(g->c, recv) == TY_STRING || comp_ntype(g->c, recv) == TY_STRBUF) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    g->uses_float_conv = 1;
+    buf_puts(b, "sp_to_f_arg(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* Crystal's Float#to_i returns an Int32 and raises once the value passes
      2**31; Ruby's returns a full Integer. Crystal's Float#to_i64 keeps Ruby's
      value across the whole Int64 range, so use it. Past Int64 the two still
@@ -10905,6 +10958,65 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
           acal->rest_idx < 0 && acal->npost_rest == 0) {
         buf_printf(b, "raise ArgumentError.new(\"wrong number of arguments "
                       "(given %d, expected %d)\")", argc, acal->nrequired);
+        return;
+      }
+    }
+    /* A mutable-string read-back (SpStr) inherits its static String type, but
+       SpStr has no #to_f; Ruby's String#to_f is the LENIENT scan (0.0 for no
+       digits, trailing garbage ignored), so route it through the helper. */
+    if (block < 0 && argc == 0 && recv >= 0 && sp_streq(name, "to_f") &&
+        cr_read_is_spstr(g, recv)) {
+      g->uses_float_conv = 1;
+      buf_puts(b, "sp_to_f_arg(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ".to_s)");
+      return;
+    }
+    /* Ruby's NilClass#to_i / #to_f answer 0 / 0.0; Crystal's Nil has neither,
+       so a literal `nil.to_i` in a rescue-checked conversion was a build error. */
+    if (block < 0 && argc == 0 && recv >= 0 &&
+        comp_ntype(g->c, recv) == TY_NIL &&
+        (sp_streq(name, "to_i") || sp_streq(name, "to_f"))) {
+      buf_puts(b, sp_streq(name, "to_i") ? "0_i64" : "0.0");
+      return;
+    }
+    /* Kernel#Integer / Kernel#Float. Crystal has `String#to_i` and `#to_f`,
+       but they are LENIENT ("12abc" -> 12, nil -> 0) where Ruby's conversions
+       are STRICT: an unparseable String raises ArgumentError (with Ruby's
+       "invalid value for Integer(): ..." text), nil/true/a container raises
+       TypeError, `Float` with a base arg is an ArgumentError, and `Integer`
+       honours 0x/0b/0o/0d prefixes, a leading-zero octal and underscores.
+       `Integer` also accepts a base, which Crystal has no form of at all.
+       Emit the runtime helper, which reproduces CRuby's answers and messages.
+       A user object argument is refused (it may define to_int/to_f, which the
+       helper cannot call); a base that is not statically an Integer keeps the
+       refusal, because Ruby raises TypeError for it. */
+    if (block < 0 && !user_meth && argc >= 1 &&
+        (bare || (recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+                  sp_streq(nt_str(g->nt, recv, "name"), "Kernel")))) {
+      int conv_int = sp_streq(name, "Integer");
+      int conv_flt = sp_streq(name, "Float");
+      TyKind at = comp_ntype(g->c, argv[0]);
+      /* `Integer(s, exception: false)` answers nil instead of raising; that
+         needs a nilable result type, so the keyword form keeps its refusal. */
+      int conv_kw = 0;
+      int conv_an = nt_ref(g->nt, id, "arguments");
+      if (conv_an >= 0) {
+        int kn = 0;
+        nt_arr(g->nt, conv_an, "keywords", &kn);
+        conv_kw = kn > 0;
+      }
+      if ((conv_int || conv_flt) && !conv_kw && !ty_is_object(at) &&
+          ((conv_int && (argc == 1 || argc == 2)) || (conv_flt && argc == 1)) &&
+          (argc == 1 || comp_ntype(g->c, argv[1]) == TY_INT)) {
+        g->uses_int_conv |= conv_int;
+        g->uses_float_conv |= conv_flt;
+        buf_printf(b, "%s(", conv_int ? "sp_int_conv" : "sp_float_conv");
+        for (int i = 0; i < argc; i++) {
+          if (i) buf_puts(b, ", ");
+          cr_emit_expr(g, argv[i], b);
+        }
+        buf_puts(b, ")");
         return;
       }
     }
@@ -13845,10 +13957,10 @@ char *codegen_program_crystal(const NodeTable *nt) {
   /* to_i(base) on a poly/union receiver. Appended only when used. */
   if (g.uses_to_i_base) buf_puts(&b,
     "def sp_to_i_base(x : String, base)\n"
-    "  x.to_i64(base, strict: false) { 0_i64 }\n"
+    "  sp_to_i_arg(x, base)\n"
     "end\n"
     "def sp_to_i_base(x : SpStr, base)\n"
-    "  x.to_s.to_i64(base, strict: false) { 0_i64 }\n"
+    "  sp_to_i_arg(x.to_s, base)\n"
     "end\n"
     "def sp_to_i_base(x, base)\n"
     "  raise ArgumentError.new(\"wrong number of arguments (given 1, expected 0)\")\n"
@@ -14237,6 +14349,311 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  return nil if l > top\n"
     "  l.to_i64\n"
     "end\n\n");
+
+  /* Kernel#Integer / Kernel#Float, and Ruby's String#to_i(base) prefix
+     table (see the arms in cr_emit_call). Ruby's conversions are strict
+     and base-aware; Crystal's to_i/to_f are lenient and know only the
+     0x/0b/0o prefixes, so the runtime reproduces CRuby's answers and
+     messages. Appended only when one of them was emitted. */
+  if (g.uses_int_conv || g.uses_float_conv || g.uses_to_i_base ||
+      g.uses_to_f_any) buf_puts(&b,
+    "class TypeError < Exception\n"
+    "end\n"
+    "class RangeError < Exception\n"
+    "end\n"
+    "class FloatDomainError < RangeError\n"
+    "end\n"
+    "def sp_conv_name(v) : String\n"
+    "  case v\n"
+    "  when Nil     then \"nil\"\n"
+    "  when Bool    then v ? \"true\" : \"false\"\n"
+    "  when SpStr   then \"String\"\n"
+    "  when SpValue then sp_conv_name(v.raw)\n"
+    "  else              sp_ruby_class_name(v)\n"
+    "  end\n"
+    "end\n"
+    "\n"
+    "def sp_conv_bad(kind : String, s : String) : NoReturn\n"
+    "  raise ArgumentError.new(\"invalid value for #{kind}(): #{s.inspect}\")\n"
+    "end\n"
+    "\n"
+    "def sp_int_digit(ch : Char) : Int32\n"
+    "  if ch >= '0' && ch <= '9'\n"
+    "    ch.ord - 48\n"
+    "  elsif ch >= 'a' && ch <= 'z'\n"
+    "    ch.ord - 87\n"
+    "  elsif ch >= 'A' && ch <= 'Z'\n"
+    "    ch.ord - 55\n"
+    "  else\n"
+    "    -1\n"
+    "  end\n"
+    "end\n"
+    "\n"
+    "def sp_conv_base(b) : Int64\n"
+    "  case b\n"
+    "  when Int then b.to_i64\n"
+    "  when Nil then raise TypeError.new(\"no implicit conversion from nil to integer\")\n"
+    "  else          raise TypeError.new(\"no implicit conversion of #{sp_conv_name(b)} into Integer\")\n"
+    "  end\n"
+    "end\n"
+    "\n"
+    "def sp_int_scan(s : String, b : Int64, strict : Bool, kind : String) : Int64\n"
+    "  unless b == 0 || (2 <= b && b <= 36)\n"
+    "    raise ArgumentError.new(\"invalid radix #{b}\")\n"
+    "  end\n"
+    "  ws = \" \\t\\n\\v\\f\\r\"\n"
+    "  n = s.bytesize\n"
+    "  i = 0\n"
+    "  while i < n && ws.includes?(s.byte_at(i).unsafe_chr)\n"
+    "    i += 1\n"
+    "  end\n"
+    "  neg = false\n"
+    "  if i < n\n"
+    "    c = s.byte_at(i).unsafe_chr\n"
+    "    if c == '-' || c == '+'\n"
+    "      neg = c == '-'\n"
+    "      i += 1\n"
+    "    end\n"
+    "  end\n"
+    "  j = n\n"
+    "  if strict\n"
+    "    j = n\n"
+    "    while j > i && ws.includes?(s.byte_at(j - 1).unsafe_chr)\n"
+    "      j -= 1\n"
+    "    end\n"
+    "  end\n"
+    "  if b == 0\n"
+    "    b = 10\n"
+    "    if i + 1 < j && s.byte_at(i) == 48_u8\n"
+    "      case s.byte_at(i + 1).unsafe_chr\n"
+    "      when 'x', 'X' then b = 16; i += 2\n"
+    "      when 'b', 'B' then b = 2;  i += 2\n"
+    "      when 'o', 'O' then b = 8;  i += 2\n"
+    "      when 'd', 'D' then b = 10; i += 2\n"
+    "      else                b = 8\n"
+    "      end\n"
+    "    end\n"
+    "  elsif i + 1 < j && s.byte_at(i) == 48_u8\n"
+    "    c2 = s.byte_at(i + 1).unsafe_chr\n"
+    "    if (b == 16 && (c2 == 'x' || c2 == 'X')) ||\n"
+    "       (b == 2  && (c2 == 'b' || c2 == 'B')) ||\n"
+    "       (b == 8  && (c2 == 'o' || c2 == 'O')) ||\n"
+    "       (b == 10 && (c2 == 'd' || c2 == 'D'))\n"
+    "      i += 2\n"
+    "    end\n"
+    "  end\n"
+    "  acc = 0_i128\n"
+    "  ndig = 0\n"
+    "  prev_digit = false\n"
+    "  while i < j\n"
+    "    ch = s.byte_at(i).unsafe_chr\n"
+    "    if ch == '_'\n"
+    "      ok = prev_digit && i + 1 < j && sp_int_digit(s.byte_at(i + 1).unsafe_chr) >= 0 &&\n"
+    "           sp_int_digit(s.byte_at(i + 1).unsafe_chr) < b\n"
+    "      break unless ok\n"
+    "      prev_digit = false\n"
+    "      i += 1\n"
+    "      next\n"
+    "    end\n"
+    "    d = sp_int_digit(ch)\n"
+    "    break if d < 0 || d >= b\n"
+    "    acc = acc * b + (neg ? -d : d)\n"
+    "    prev_digit = true\n"
+    "    ndig += 1\n"
+    "    i += 1\n"
+    "  end\n"
+    "  if strict\n"
+    "    sp_conv_bad(kind, s) if ndig == 0 || !prev_digit || i != j\n"
+    "    raise RangeError.new(\"integer out of Int64 range\") if acc > Int64::MAX || acc < Int64::MIN\n"
+    "  end\n"
+    "  return 0_i64 if ndig == 0\n"
+    "  raise RangeError.new(\"integer out of Int64 range\") if acc > Int64::MAX || acc < Int64::MIN\n"
+    "  acc.to_i64\n"
+    "end\n"
+    "\n"
+    "def sp_int_parse(s : String, base) : Int64\n"
+    "  sp_int_scan(s, base.nil? ? 0_i64 : sp_conv_base(base), true, \"Integer\")\n"
+    "end\n"
+    "\n"
+    "def sp_to_i_arg(s : String, base) : Int64\n"
+    "  sp_int_scan(s, sp_conv_base(base), false, \"Integer\")\n"
+    "end\n"
+    "def sp_to_i_arg(s : SpStr, base) : Int64\n"
+    "  sp_int_scan(s.to_s, sp_conv_base(base), false, \"Integer\")\n"
+    "end\n"
+    "\n"
+    "def sp_to_f_arg(s : String) : Float64\n"
+    "  s.delete('_').to_f64(strict: false)\n"
+    "rescue\n"
+    "  0.0\n"
+    "end\n"
+    "def sp_to_f_arg(s : SpStr) : Float64\n"
+    "  sp_to_f_arg(s.to_s)\n"
+    "end\n"
+    "def sp_to_f_any(x : String) : Float64\n"
+    "  sp_to_f_arg(x)\n"
+    "end\n"
+    "def sp_to_f_any(x : SpStr) : Float64\n"
+    "  sp_to_f_arg(x.to_s)\n"
+    "end\n"
+    "def sp_to_f_any(x : Int) : Float64\n"
+    "  x.to_f64\n"
+    "end\n"
+    "def sp_to_f_any(x : Float) : Float64\n"
+    "  x.to_f64\n"
+    "end\n"
+    "def sp_to_f_any(x : Nil) : Float64\n"
+    "  0.0\n"
+    "end\n"
+    "def sp_to_f_any(x)\n"
+    "  raise NoMethodError.new(\"undefined method 'to_f' for an instance of #{sp_conv_name(x)}\")\n"
+    "end\n"
+    "\n"
+    "def sp_float_clean(s : String) : String\n"
+    "  out = String::Builder.new\n"
+    "  prev_digit = false\n"
+    "  prev_underscore = false\n"
+    "  i = 0\n"
+    "  while i < s.bytesize\n"
+    "    ch = s.byte_at(i).unsafe_chr\n"
+    "    if ch == '_'\n"
+    "      sp_conv_bad(\"Float\", s) unless prev_digit && i + 1 < s.bytesize &&\n"
+    "                                     s.byte_at(i + 1).unsafe_chr >= '0' &&\n"
+    "                                     s.byte_at(i + 1).unsafe_chr <= '9'\n"
+    "      prev_digit = false\n"
+    "      prev_underscore = true\n"
+    "      i += 1\n"
+    "      next\n"
+    "    end\n"
+    "    out << ch\n"
+    "    prev_digit = ch >= '0' && ch <= '9'\n"
+    "    prev_underscore = false\n"
+    "    i += 1\n"
+    "  end\n"
+    "  sp_conv_bad(\"Float\", s) if prev_underscore\n"
+    "  out.to_s\n"
+    "end\n"
+    "\n"
+    "def sp_float_hex(t : String) : Float64?\n"
+    "  i = 0\n"
+    "  neg = false\n"
+    "  if i < t.size && (t[i] == '+' || t[i] == '-')\n"
+    "    neg = t[i] == '-'\n"
+    "    i += 1\n"
+    "  end\n"
+    "  return nil unless i + 1 < t.size && t[i] == '0' && (t[i + 1] == 'x' || t[i + 1] == 'X')\n"
+    "  i += 2\n"
+    "  mant = 0.0\n"
+    "  ndig = 0\n"
+    "  while i < t.size && sp_int_digit(t[i]) >= 0 && sp_int_digit(t[i]) < 16\n"
+    "    mant = mant * 16 + sp_int_digit(t[i])\n"
+    "    ndig += 1\n"
+    "    i += 1\n"
+    "  end\n"
+    "  frac = 0\n"
+    "  if i < t.size && t[i] == '.'\n"
+    "    i += 1\n"
+    "    while i < t.size && sp_int_digit(t[i]) >= 0 && sp_int_digit(t[i]) < 16\n"
+    "      mant = mant * 16 + sp_int_digit(t[i])\n"
+    "      ndig += 1\n"
+    "      frac += 1\n"
+    "      i += 1\n"
+    "    end\n"
+    "  end\n"
+    "  return nil if ndig == 0\n"
+    "  exp = 0\n"
+    "  if i < t.size && (t[i] == 'p' || t[i] == 'P')\n"
+    "    i += 1\n"
+    "    esign = 1\n"
+    "    if i < t.size && (t[i] == '+' || t[i] == '-')\n"
+    "      esign = -1 if t[i] == '-'\n"
+    "      i += 1\n"
+    "    end\n"
+    "    en = 0\n"
+    "    nd = 0\n"
+    "    while i < t.size && t[i] >= '0' && t[i] <= '9'\n"
+    "      en = en * 10 + (t[i].ord - 48)\n"
+    "      nd += 1\n"
+    "      i += 1\n"
+    "    end\n"
+    "    return nil if nd == 0\n"
+    "    exp = esign * en\n"
+    "  end\n"
+    "  return nil if i != t.size\n"
+    "  v = mant * (2.0 ** (exp - 4 * frac))\n"
+    "  neg ? -v : v\n"
+    "end\n"
+    "\n"
+    "def sp_float_parse(s : String) : Float64\n"
+    "  t = sp_float_clean(s.strip)\n"
+    "  low = t.downcase\n"
+    "  if low == \"infinity\" || low == \"+infinity\" || low == \"-infinity\" ||\n"
+    "     low == \"inf\" || low == \"+inf\" || low == \"-inf\" ||\n"
+    "     low == \"nan\" || low == \"+nan\" || low == \"-nan\"\n"
+    "    sp_conv_bad(\"Float\", s)\n"
+    "  end\n"
+    "  if v = sp_float_hex(t)\n"
+    "    return v\n"
+    "  end\n"
+    "  r = t.to_f64?\n"
+    "  if r.nil?\n"
+    "    unless t.matches?(/\\A[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?\\z/)\n"
+    "      sp_conv_bad(\"Float\", s)\n"
+    "    end\n"
+    "    neg = t[0] == '-'\n"
+    "    inf = neg ? -Float64::INFINITY : Float64::INFINITY\n"
+    "    zero = neg ? -0.0 : 0.0\n"
+    "    if (ei = t.index('e') || t.index('E'))\n"
+    "      return zero if t[ei + 1] == '-'\n"
+    "      return inf\n"
+    "    end\n"
+    "    return inf\n"
+    "  end\n"
+    "  r.not_nil!\n"
+    "end\n"
+    "\n"
+    "def sp_int_conv(v, base = nil) : Int64\n"
+    "  case v\n"
+    "  when SpStr\n"
+    "    return sp_int_parse(v.to_s, base)\n"
+    "  when String\n"
+    "    return sp_int_parse(v, base)\n"
+    "  else\n"
+    "    raise ArgumentError.new(\"base specified for non string value\") unless base.nil? || base == 0\n"
+    "  end\n"
+    "  case v\n"
+    "  when Nil\n"
+    "    raise TypeError.new(\"can't convert nil into Integer\")\n"
+    "  when Bool\n"
+    "    raise TypeError.new(\"can't convert #{v} into Integer\")\n"
+    "  when Int\n"
+    "    v.to_i64\n"
+    "  when Float\n"
+    "    raise FloatDomainError.new(v.to_s) unless v.finite?\n"
+    "    v.to_i64\n"
+    "  else\n"
+    "    raise TypeError.new(\"can't convert #{sp_conv_name(v)} into Integer\")\n"
+    "  end\n"
+    "end\n"
+    "\n"
+    "def sp_float_conv(v) : Float64\n"
+    "  case v\n"
+    "  when Nil\n"
+    "    raise TypeError.new(\"can't convert nil into Float\")\n"
+    "  when Bool\n"
+    "    raise TypeError.new(\"can't convert #{v} into Float\")\n"
+    "  when Int\n"
+    "    v.to_f64\n"
+    "  when Float\n"
+    "    v.to_f64\n"
+    "  when SpStr\n"
+    "    sp_float_parse(v.to_s)\n"
+    "  when String\n"
+    "    sp_float_parse(v)\n"
+    "  else\n"
+    "    raise TypeError.new(\"can't convert #{sp_conv_name(v)} into Float\")\n"
+    "  end\n"
+    "end\n");
 
   /* No-argument dispatch on a boxed value (see cr_emit_call_special). */
   if (g.uses_send_any) buf_puts(&b,

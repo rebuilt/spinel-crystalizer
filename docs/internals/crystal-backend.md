@@ -4642,6 +4642,26 @@ Measured: `test_combination_returns_enumerator` BUILDFAIL→**REFUSED**; the
 manifest changed for exactly that program. Adopted-relative counts: PASS 972,
 DIFF 71, BUILDFAIL 304, REFUSED 6,586.
 
+### M3 iteration 159: Kernel#Integer / #Float, and Ruby's `to_i(base)` table (2026-10-27)
+
+Ruby's conversions are strict and base-aware; Crystal has only the lenient
+`String#to_i`/`#to_f`, no base argument and no `0d`/bare-leading-0 octal rule.
+A conditionally emitted runtime block now reproduces CRuby's answers and
+*message text* (`invalid value for Integer(): "..."`, `can't convert nil into
+Integer`, `base specified for non string value`, `invalid radix N`,
+FloatDomainError for a non-finite Float), plus a lenient parser shared by
+`String#to_i(base)` so both the plain and the base form take a matching prefix
+(`"0d19".to_i(10)` is 19, `"017".to_i(16)` is 23). `String#to_f` (and an SpStr
+read-back, which has none) goes through the lenient scan, `nil.to_i`/`nil.to_f`
+answer 0/0.0, and an empty `else` in `begin/rescue/else` now yields nil as Ruby
+does. A call with a keyword argument (`Integer(s, exception: false)`) and a
+user-object argument (it may define `to_int`/`to_f`) keep their refusal.
+
+Measured on the 29-program manifest-diff subset: **16 REFUSED→PASS, 0 PASS
+regressions, 0 new DIFF**. Two REFUSED→BUILDFAIL follow-ups are recorded in
+BLOCKERS.md (nilable-ivar ternary; unboxed `Array(SpValue)` store). Expected
+adopted-relative counts: PASS 985, DIFF 71, BUILDFAIL 306, REFUSED 6,571.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

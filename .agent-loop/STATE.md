@@ -1,15 +1,20 @@
 # Loop state
 
-Last updated: 2026-10-27 (iteration 8 / loop 158: Enumerator-class refusal)
-Base commit: `a2e4a45e1` (iteration 150: state header refresh)
+Last updated: 2026-10-27 (iteration 159: Kernel#Integer/#Float + to_i(base))
+Base commit: `38a8d74f2` (loop-tooling commit; state header refresh)
 Current milestone: **M3 — zero BUILDFAIL rows** (304 at the adopted 969 baseline)
 PASS **969** adopted (976 verified); DIFF 71 (0 fixable); BUILDFAIL 304;
 BUILDTIMEOUT 4 (all four verified PASS); REFUSED 6,586
-Status: **green; one precise refusal landed.** The `.class` of a blockless
-combination/permutation is refused by name (Ruby answers Enumerator; the eager
-Array has no Enumerator class), converting a BUILDFAIL back into a named refusal.
-A full Int64-safe combinatorics port was measured and reverted: it fixed the
-build but exposed a parked nil-extension crash as a DIFF.
+Status: **green; +16 PASS from one runtime rung, 0 PASS regressions.**
+`Kernel#Integer` / `Kernel#Float` and the `String#to_i(base)` prefix table now
+go through a conditionally emitted parser that reproduces CRuby's answers and
+messages (strict validation, 0x/0b/0o/0d and bare-leading-0 octal, matching
+prefixes for an explicit base, `inf`/`nan` rejection, FloatDomainError, lenient
+`to_f`), `nil.to_i`/`nil.to_f` answer 0/0.0, and an EMPTY `else` yields nil.
+Two REFUSED→BUILDFAIL follow-ups (nilable ivar ternary, unboxed Array(SpValue)
+store) are recorded in BLOCKERS.md. Expected adopted-relative counts after this
+step: PASS 985, DIFF 71, BUILDFAIL 306, REFUSED 6,571 (subset-measured; the next
+loop-owned full corpus run re-baselines).
 
 **Loop infrastructure (2026-10-27):** the driver now starts a fresh
 `ses_crystalizerloop_<timestamp>` session for each run; the old
@@ -194,12 +199,26 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
   `String?` when every use is nil-tolerant; full P22 boundary boxing is the
   fallback.
 
+## Frontier queue v3 (rebuilt at iteration 159)
+
+The sole-obstacle method histogram now reads `method` 36, `Rational` 29,
+`proc` 27, `class` 21, `Complex` 15, `pack` 9, `instance_exec` 10, `catch` 8,
+`chunk` 6, `lazy` 5. `Integer` (16 sole) and the whole `String#to_i` table are
+closed. The parked representation rungs are unchanged (Proc/lambda, Method
+objects, class objects, Rational/Complex, Regexp-as-class, poly dispatch, nilable
+ivars, boxed array/hash stores, mutable strings, Enumerator).
+
 ## Next item
 
-The runtime-helper rungs the 16th run validates: `sp_send_any1`'s Array/Hash
-container fallback (boxed-`[]` dispatch, `test_ivar_recv_before_boxed_index_user_brackets`)
-and `sp_unbox_sym`'s non-Symbol TypeError. Both are runtime edits whose call-site
-subset can be enumerated from the archived emitted files.
+1. **`test_rescue_value_empty_container` / boxed array store** — one of the two
+   follow-ups from iteration 159 and the cheapest: `<<`/`push`/`[]=` on a
+   receiver the emitter types `Array(SpValue)` must box its argument. It is the
+   same seam as the boxed-hash store rung and its call-site subset is every
+   emitted program containing `Array(SpValue)`.
+2. **`pack`/`unpack1`** (9+3 sole) — a self-contained directive port, like the
+   sprintf one, but larger than one turn.
+3. Otherwise the next loop-owned full corpus run re-baselines 985 / 71 / 306 /
+   6,571, and its survey decides the following rung.
 
 
 ## M2 history (closed at iteration 41)
