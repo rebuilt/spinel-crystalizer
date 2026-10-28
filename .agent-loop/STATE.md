@@ -1,11 +1,22 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 193: String#slice! on SpStr, +2 PASS)
-Base commit: `d30c49015` (iteration 192: Array#slice! in place, +2 PASS)
-Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,034 PASS)
-PASS **1,034** adopted (run `20261028-144336`, at `df2be37fd`); DIFF 71
-(0 fixable); BUILDFAIL 317; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,515
-Status: **`String#slice!` on a mutable buffer: +2 PASS, 0 DIFF.**
+Last updated: 2026-10-28 (iteration 194: full run adopted, 1,039 PASS)
+Base commit: `3595be73c` (iteration 193: String#slice!, +2 PASS)
+Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,039 PASS)
+PASS **1,039** adopted (run `20261028-154659`, at `d30c49015`); DIFF 71
+(0 fixable); BUILDFAIL 321; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,506
+Status: **full run `20261028-154659` adopted and re-baselined: 1,039 PASS, 0
+regressions.** PASS 1,039 / DIFF 71 / EXITDIFF 2 / BUILDFAIL 321 /
+BUILDTIMEOUT 0 / REFUSED 6,506 over 7,939 programs; the corpus gate against the
+1,034 baseline reports 0 regressions and the inventory classifies all 71 DIFFs.
+**5 gained PASS** (`array_slice_bang_bounds`, `array_slice_bang_out_of_range`,
+`default_nil_param_with_str_return`, `infer_trailing_raise_return`,
+`issue_3028`), none lost. Note the BUILDFAIL count rose by 4: those are
+REFUSED→BUILDFAIL conversions from the `slice!`/`key?` rungs, which exposed their
+next seam (M3 debt, not a regression). HEAD (`3595be73c`) adds
+`String#slice!` (+2 measured), so the next run should read **1,041 / 71 / 2 /
+320 / 0 / 6,513**.
+Status (iteration 193): `String#slice!` on a mutable buffer: +2 PASS, 0 DIFF.
 `String#slice!` removes part of the string in place and answers it; only a
 mutable receiver (`SpStr` from `+"x"`/`String.new`; a literal is frozen in Ruby)
 is claimed, through a copy-out/cut/rewrite helper family (`sp_str_bang_cut` plus
@@ -560,9 +571,9 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-None. Run `20261028-144336` is adopted (PASS 1,034, 0 regressions, 71 DIFFs
+None. Run `20261028-154659` is adopted (PASS 1,039, 0 regressions, 71 DIFFs
 classified); HEAD is one commit ahead and the next run will confirm
-1,037 / 71 / 2 / 320 / 0 / 6,517.
+1,041 / 71 / 2 / 320 / 0 / 6,513.
 ## Tree note (other writer)
 
 `docs/internals/crystal-corpus-delta.md` is an untracked spec written by another

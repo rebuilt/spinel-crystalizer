@@ -257,8 +257,8 @@ REFUSED test_array_setop_splat
 REFUSED test_array_set_ops_poly_operand
 REFUSED test_array_setop_variadic_mixed_kinds
 REFUSED test_array_slice_bang
-REFUSED test_array_slice_bang_bounds
-REFUSED test_array_slice_bang_out_of_range
+PASS test_array_slice_bang_bounds
+PASS test_array_slice_bang_out_of_range
 PASS test_array_slice_before_after
 REFUSED test_array_slice_sample_methods
 REFUSED test_array_slice_start_oob_nil
@@ -1753,7 +1753,7 @@ REFUSED test_default_call_name_body_local
 PASS test_default_cycle_inline
 REFUSED test_default_empty_array_object_rows_use
 REFUSED test_default_initialize_copy
-REFUSED test_default_nil_param_with_str_return
+PASS test_default_nil_param_with_str_return
 REFUSED test_default_param_aliases_earlier
 REFUSED test_default_param_reads_sibling_with_receiver
 REFUSED test_default_poly_ivar_not_narrowed_variants
@@ -1983,7 +1983,7 @@ REFUSED test_empty_hash_key_through_tap
 REFUSED test_empty_hash_literal_kwsplat
 REFUSED test_empty_hash_method_return
 REFUSED test_empty_hash_nonscalar_key
-REFUSED test_empty_hash_param_default
+BUILDFAIL test_empty_hash_param_default
 BUILDFAIL test_empty_hash_poly_keys
 PASS test_empty_hash_receiver_call
 PASS test_empty_hash_takes_return_type
@@ -2916,7 +2916,7 @@ REFUSED test_hash_poly_value_local
 REFUSED test_hash_predicates_merge_minby_wave10
 REFUSED test_hash_range_enum_extensions
 REFUSED test_hash_range_key
-REFUSED test_hash_reader_as_key
+BUILDFAIL test_hash_reader_as_key
 REFUSED test_hash_reader_dispatch
 REFUSED test_hash_reduce_inject_ewi
 REFUSED test_hash_reduce_predicate
@@ -3110,7 +3110,7 @@ REFUSED test_index_write
 REFUSED test_index_write_widens_global_param_array
 REFUSED test_indirect_writer_nil_integer
 PASS test_inference_method_set
-REFUSED test_infer_trailing_raise_return
+PASS test_infer_trailing_raise_return
 REFUSED test_inherited_cmethod_bare_new_two_hops
 BUILDFAIL test_inherited_cmethod_self_call_override
 REFUSED test_inherited_cmethod_self_class
@@ -3336,7 +3336,7 @@ REFUSED test_interp_symbol
 PASS test_interp_value_obj_default_to_s
 REFUSED test_int_float_exact_compare
 PASS test_int_hash_missing_nil_check
-REFUSED test_int_hash_nil_key_lookup
+BUILDFAIL test_int_hash_nil_key_lookup
 REFUSED test_int_hash_nil_or_boxed_key
 REFUSED test_int_hash_opw_foreign_key
 PASS test_int_int_hash_keys_values
@@ -3666,7 +3666,7 @@ REFUSED test_issue_3024
 REFUSED test_issue_3024b
 REFUSED test_issue_3026
 PASS test_issue_3027
-REFUSED test_issue_3028
+PASS test_issue_3028
 REFUSED test_issue_3030
 REFUSED test_issue_3031
 REFUSED test_issue_3032
@@ -5927,7 +5927,7 @@ REFUSED test_reader_read_only_no_copy
 REFUSED test_reader_shadows_inherited_def
 REFUSED test_reader_subclass_alias
 REFUSED test_read_nonblock_eof_nil
-REFUSED test_receiver_before_arguments
+BUILDFAIL test_receiver_before_arguments
 REFUSED test_receiver_evaluated_once
 REFUSED test_recursive_block_forward_value
 REFUSED test_recursive_block_method

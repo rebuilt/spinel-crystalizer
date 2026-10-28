@@ -5221,6 +5221,20 @@ DIFF** (`array_slice_bang_bounds`, `array_slice_bang_out_of_range`,
 `.slice!`. Expected adopted-relative counts: **PASS 1,041**, DIFF 71,
 BUILDFAIL 320, REFUSED 6,513.
 
+### M3 iteration 194: full run `20261028-154659` adopted (1,039 PASS) (2026-10-28)
+
+The loop-owned full run `20261028-154659` (at `d30c49015`) reports **PASS 1,039
+/ DIFF 71 / EXITDIFF 2 / BUILDFAIL 321 / BUILDTIMEOUT 0 / REFUSED 6,506** over
+7,939 programs. Against the 1,034 baseline the corpus gate reports **0
+regressions** and the difference inventory classifies all 71 DIFFs, so
+`test/crystal_corpus_baseline.txt` was re-baselined: **5 gained PASS**
+(`array_slice_bang_bounds`, `array_slice_bang_out_of_range`,
+`default_nil_param_with_str_return`, `infer_trailing_raise_return`,
+`issue_3028`), none lost. The BUILDFAIL count rose by 4 (REFUSED→BUILDFAIL
+conversions from the `slice!`/`key?` rungs that exposed their next seam). HEAD
+(`3595be73c`) adds `String#slice!` (+2, measured), so the next run should read
+**1,041 / 71 / 2 / 320 / 0 / 6,513**.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
