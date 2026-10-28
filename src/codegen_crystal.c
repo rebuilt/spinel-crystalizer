@@ -312,6 +312,8 @@ typedef struct {
                            elements) is appended then. */
   int uses_slice_bang; /* Array#slice! was emitted; the in-place helpers are
                            appended then. */
+  int uses_str_slice_bang; /* String#slice! (mutable receiver) was emitted; the
+                              SpStr in-place helpers are appended then. */
   int uses_then;       /* `then`/`yield_self` was translated; the helper that
                            yields the receiver to the block is appended then. */
   int uses_eql;        /* `eql?` was translated; the class-strict equality
@@ -8242,6 +8244,50 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     if (cr_emit_index_call(g, &ic, b)) return 1;
   }
 
+  /* Ruby's String#slice! on a MUTABLE string (SpStr, `+"x"` / String.new):
+     removes and answers the part (nil when out of range). A frozen literal
+     keeps the refusal, since Ruby would raise FrozenError there. */
+  if (recv >= 0 && block < 0 && sp_streq(name, "slice!") &&
+      (comp_ntype(g->c, recv) == TY_STRBUF || cr_value_is_spstr(g, recv)) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0) &&
+      (argc == 1 || argc == 2)) {
+    int sv4 = g->nil_ok;
+    g->uses_str_slice_bang = 1;
+    TyKind a0 = comp_ntype(g->c, argv[0]);
+    const char *fn = "sp_str_slice_bang2";
+    if (argc == 2 &&
+        !((a0 == TY_INT || a0 == TY_BIGINT) &&
+          (comp_ntype(g->c, argv[1]) == TY_INT ||
+           comp_ntype(g->c, argv[1]) == TY_BIGINT))) {
+      cr_mark_unsupported(g, id,
+        "String#slice! with a non-integer start/length pair");
+      buf_puts(b, "nil");
+      return 1;
+    }
+    if (argc == 1) {
+      if (nt_kind(g->nt, argv[0]) == NK_RangeNode || a0 == TY_RANGE ||
+          a0 == TY_FLOAT_RANGE) fn = "sp_str_slice_bang_r";
+      else if (a0 == TY_STRING || a0 == TY_STRBUF) fn = "sp_str_slice_bang_s";
+      else if (a0 == TY_INT || a0 == TY_BIGINT) fn = "sp_str_slice_bang_i";
+      else {
+        cr_mark_unsupported(g, id,
+          "String#slice! with a Regexp or other non-integer/non-string argument");
+        buf_puts(b, "nil");
+        return 1;
+      }
+    }
+    buf_printf(b, "%s(", fn);
+    cr_emit_recv(g, recv, b);
+    for (int i = 0; i < argc; i++) {
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[i], b);
+    }
+    buf_puts(b, ")");
+    g->nil_ok = sv4;
+    if (!sv4) buf_puts(b, ".not_nil!");
+    return 1;
+  }
+
   /* Ruby's Array#slice!(start, len) / (range) removes the slice in place and
      answers it (nil when the start is out of range or the length is negative).
      Crystal's Array has no slice!, so the helpers do both halves. */
@@ -15571,6 +15617,46 @@ char *codegen_program_crystal(const NodeTable *nt) {
   /* `equal?`: identity. Crystal's `same?` is reference identity and its `==`
      on a value type is the value comparison, so one helper covers both and the
      class check keeps `1.equal?(1.0)` false, as Ruby answers. */
+  /* Ruby's String#slice!: cut [i, n) out of the mutable buffer and answer it. */
+  if (g.uses_str_slice_bang) buf_puts(&b,
+    "def sp_str_bang_cut(s : SpStr, i : Int64, n : Int64) : String?\n"
+    "  str = s.to_s\n"
+    "  return nil if n < 0 || i < 0 || i > str.size\n"
+    "  m = str.size - i\n"
+    "  n = m if n > m\n"
+    "  out = str[i, n]\n"
+    "  s.replace(str[0, i] + str[(i + n)..])\n"
+    "  out\n"
+    "end\n"
+    "def sp_str_slice_bang_i(s : SpStr, idx) : String?\n"
+    "  str = s.to_s\n"
+    "  i = idx.to_i64\n"
+    "  i += str.size if i < 0\n"
+    "  sp_str_bang_cut(s, i, 1_i64)\n"
+    "end\n"
+    "def sp_str_slice_bang2(s : SpStr, start, len) : String?\n"
+    "  str = s.to_s\n"
+    "  i = start.to_i64\n"
+    "  i += str.size if i < 0\n"
+    "  sp_str_bang_cut(s, i, len.to_i64)\n"
+    "end\n"
+    "def sp_str_slice_bang_s(s : SpStr, sub : String) : String?\n"
+    "  str = s.to_s\n"
+    "  i = str.index(sub)\n"
+    "  return nil if i.nil?\n"
+    "  sp_str_bang_cut(s, i.to_i64, sub.size.to_i64)\n"
+    "end\n"
+    "def sp_str_slice_bang_r(s : SpStr, r : Range) : String?\n"
+    "  str = s.to_s\n"
+    "  from = r.begin.try(&.to_i64) || 0_i64\n"
+    "  from += str.size if from < 0\n"
+    "  te = r.end.try(&.to_i64)\n"
+    "  to = te.nil? ? str.size.to_i64 : te\n"
+    "  to += str.size if to < 0\n"
+    "  to -= 1 if r.excludes_end? && !te.nil?\n"
+    "  sp_str_bang_cut(s, from, to - from + 1)\n"
+    "end\n\n");
+
   /* Ruby's Array#slice!: remove the slice in place and answer it (nil when the
      start is out of range or the length is negative). */
   if (g.uses_slice_bang) buf_puts(&b,

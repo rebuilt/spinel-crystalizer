@@ -5205,6 +5205,22 @@ poly-array forms stay refused. No baselined-PASS program calls `.slice!`.
 Expected adopted-relative counts: **PASS 1,039**, DIFF 71, BUILDFAIL 320,
 REFUSED 6,515.
 
+### M3 iteration 193: `String#slice!` on a mutable buffer (+2 PASS) (2026-10-28)
+
+`String#slice!` removes part of the string in place and answers it; a plain
+literal is frozen in Ruby, so only a mutable receiver (`SpStr`, from `+"x"` /
+`String.new`) is claimed, and `SpStr`'s `to_s`/`replace` are enough for a
+copy-out/cut/rewrite helper family (`sp_str_bang_cut` plus `_i`, `_2`, `_s` for a
+substring and `_r` for a Range). Dispatching must test the argument **type**, not
+the node kind: a Range held in a variable is a local read (`test_string_slice_bang_many_bindings`
+was a build failure until then), and a Regexp argument — `slice!(/re/, n)` — has
+no `to_i64`, so non-integer start/length pairs and Regexp-only calls are refused
+by name. The 9 sole-obstacle `slice!` programs are now **4 PASS / 5 REFUSED / 0
+DIFF** (`array_slice_bang_bounds`, `array_slice_bang_out_of_range`,
+`issue_3084`, `string_slice_bang_value`); no baselined-PASS program calls
+`.slice!`. Expected adopted-relative counts: **PASS 1,041**, DIFF 71,
+BUILDFAIL 320, REFUSED 6,513.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

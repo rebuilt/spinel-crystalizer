@@ -1,11 +1,22 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 192: Array#slice! in place, +2 PASS)
-Base commit: `9da023337` (iteration 191: Time.at forms measured, reverted)
+Last updated: 2026-10-28 (iteration 193: String#slice! on SpStr, +2 PASS)
+Base commit: `d30c49015` (iteration 192: Array#slice! in place, +2 PASS)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,034 PASS)
 PASS **1,034** adopted (run `20261028-144336`, at `df2be37fd`); DIFF 71
 (0 fixable); BUILDFAIL 317; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,515
-Status: **`Array#slice!` in place: +2 PASS, 0 DIFF.**
+Status: **`String#slice!` on a mutable buffer: +2 PASS, 0 DIFF.**
+`String#slice!` removes part of the string in place and answers it; only a
+mutable receiver (`SpStr` from `+"x"`/`String.new`; a literal is frozen in Ruby)
+is claimed, through a copy-out/cut/rewrite helper family (`sp_str_bang_cut` plus
+`_i`, `_2`, `_s` for a substring, `_r` for a Range). Dispatching must test the
+argument **type**, not the node kind (a Range in a variable is a local read), and
+a Regexp argument has no `to_i64`, so non-integer start/length pairs and
+Regexp-only calls are refused by name. The 9 sole-obstacle `slice!` programs are
+now **4 PASS / 5 REFUSED / 0 DIFF**; no baselined-PASS program calls `.slice!`.
+Expected adopted-relative counts: **PASS 1,041**, DIFF 71, BUILDFAIL 320,
+REFUSED 6,513.
+Status (iteration 192): `Array#slice!` in place: +2 PASS, 0 DIFF.
 `slice!` was refused for every Array receiver. Ruby removes the slice and answers
 it (nil for an out-of-range start or a negative length), which the conditionally
 appended `sp_slice_bang2(a, start, len)` / `sp_slice_bang_r(a, range)` pair
