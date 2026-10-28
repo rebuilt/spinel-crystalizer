@@ -5235,6 +5235,23 @@ conversions from the `slice!`/`key?` rungs that exposed their next seam). HEAD
 (`3595be73c`) adds `String#slice!` (+2, measured), so the next run should read
 **1,041 / 71 / 2 / 320 / 0 / 6,513**.
 
+### M3 iteration 195: SpStr reads and widened-hash `dig`/`values_at` (2026-10-28)
+
+Two of the four seams the last full run exposed (the other two are the parked
+parameter widening and nilable ivars). **(1)** `SpStr` carries only the mutators,
+so `String.new("abc").include?("b")` emitted `includes?` on the SpStr and failed;
+`include?`, `index` and `rindex` now emit `(recv).to_s` plus the string method on
+the backing String (one evaluation of the receiver). **(2)** The emitted
+`Hash(SpValue, SpValue)` needs boxed keys: `g.dig(nil)` passed a bare nil, so
+`dig` and `values_at` box every key when the receiver is the pinned boxed hash,
+mirroring the index read; `h.values_at(nil)` on a *concrete* `Hash(Int64, Int64)`
+(Ruby answers nil for the missing entry, Crystal rejects the key) is now refused
+by name. Measured: `test_receiver_before_arguments` BUILDFAIL→**PASS**,
+`test_int_hash_nil_key_lookup` BUILDFAIL→REFUSED, and the 41 baselined-PASS
+programs calling `.dig(`/`.values_at(`/`.include?(`/`.index(`/`.rindex(` all still
+PASS. Manifest diff exactly those 2 programs. Expected adopted-relative counts:
+**PASS 1,040**, DIFF 71, BUILDFAIL 319, REFUSED 6,509.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

@@ -1,12 +1,26 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 194: full run adopted, 1,039 PASS)
-Base commit: `3595be73c` (iteration 193: String#slice!, +2 PASS)
+Last updated: 2026-10-28 (iteration 195: SpStr reads + hash dig, +1 PASS)
+Base commit: `ae442d420` (iteration 194: full run adopted, 1,039 PASS)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,039 PASS)
 PASS **1,039** adopted (run `20261028-154659`, at `d30c49015`); DIFF 71
 (0 fixable); BUILDFAIL 321; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,506
-Status: **full run `20261028-154659` adopted and re-baselined: 1,039 PASS, 0
-regressions.** PASS 1,039 / DIFF 71 / EXITDIFF 2 / BUILDFAIL 321 /
+Status: **two of the four new seams closed: +1 PASS, 1 BUILDFAIL→REFUSED.**
+`SpStr` carries only the mutators, so `String.new("abc").include?("b")` emitted
+`includes?` on the SpStr and failed; `include?`, `index` and `rindex` now emit
+`(recv).to_s` plus the string method on the backing String.
+`test_receiver_before_arguments` PASSes. The emitted `Hash(SpValue, SpValue)`
+needs boxed keys, so `dig`/`values_at` box every key on a pinned boxed hash
+(`g.dig(nil)` passed a bare nil); `h.values_at(nil)` on a concrete
+`Hash(Int64, Int64)` is refused by name (Ruby answers nil for the missing entry),
+so `test_int_hash_nil_key_lookup` is REFUSED rather than BUILDFAIL. The other two
+new seams are the parked parameter widening (`test_empty_hash_param_default`) and
+nilable ivars (`test_hash_reader_as_key`). 41 baselined-PASS programs calling
+`.dig(`/`.values_at(`/`.include?(`/`.index(`/`.rindex(` all still PASS; manifest
+diff exactly 2 programs. Expected adopted-relative counts: **PASS 1,040**,
+DIFF 71, BUILDFAIL 319, REFUSED 6,509.
+Status (iteration 194): full run `20261028-154659` adopted and re-baselined:
+1,039 PASS, 0 regressions. PASS 1,039 / DIFF 71 / EXITDIFF 2 / BUILDFAIL 321 /
 BUILDTIMEOUT 0 / REFUSED 6,506 over 7,939 programs; the corpus gate against the
 1,034 baseline reports 0 regressions and the inventory classifies all 71 DIFFs.
 **5 gained PASS** (`array_slice_bang_bounds`, `array_slice_bang_out_of_range`,

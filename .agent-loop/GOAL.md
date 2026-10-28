@@ -77,7 +77,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       from `String#slice`, iteration 189 a further **+3 PASS** (1,037 expected)
       from `Hash#key?`, iteration 192 a further **+2 PASS** (1,039 expected) from
       `Array#slice!`, and iteration 193 a further **+2 PASS** (1,041 expected)
-      from `String#slice!`; the DIFF count is unchanged at 71. The
+      from `String#slice!`, and iteration 195 a further **+1 PASS** (1,040
+      expected) from SpStr reads and widened-hash `dig`/`values_at`; the DIFF
+      count is unchanged at 71. The
       remaining PASSes come from the M3 frontier: the remaining DIFFs are mostly
       structural, and the residual refusals cluster around representation rungs
       (Proc/lambda, Method and class objects, Rational/Complex, poly dispatch,

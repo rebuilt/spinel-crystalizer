@@ -8829,6 +8829,80 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      out-of-range position answers nil instead of raising (unlike []), and a nil
      intermediate ends the dig as nil. Crystal's structs have no dig, so emit the
      bracketed chain with the miss swallowed. */
+  /* A read-only String method called on the MUTABLE wrapper (SpStr): the class
+     only carries the mutators, so `String.new("abc").include?(…)` emitted
+     `includes?` on the SpStr and failed. The backing String answers it. */
+  if (recv >= 0 && block < 0 &&
+      (comp_ntype(g->c, recv) == TY_STRBUF || cr_value_is_spstr(g, recv)) &&
+      (sp_streq(name, "include?") || sp_streq(name, "index") ||
+       sp_streq(name, "rindex")) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    buf_puts(b, "(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ").to_s.");
+    buf_puts(b, sp_streq(name, "include?") ? "includes?" : name);
+    buf_puts(b, "(");
+    cr_emit_args(g, argv, argc, b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
+  /* Ruby's Hash#dig on a WIDENED hash: the keys are SpValue in the emitted
+     Hash(SpValue, SpValue), so each key is boxed exactly as an index read boxes
+     it (`g.dig(nil)` used to pass a bare nil). */
+  if (recv >= 0 && block < 0 && argc >= 1 && sp_streq(name, "dig") &&
+      ty_is_hash(comp_ntype(g->c, recv)) && cr_recv_pin_kind(g, recv) == 2 &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".dig(");
+    for (int i = 0; i < argc; i++) {
+      if (i) buf_puts(b, ", ");
+      buf_puts(b, "sp_box(");
+      cr_emit_expr(g, argv[i], b);
+      buf_puts(b, ")");
+    }
+    buf_puts(b, ")");
+    return 1;
+  }
+
+  /* The same for Hash#values_at on a widened hash: box every key. */
+  if (recv >= 0 && block < 0 && argc >= 1 && sp_streq(name, "values_at") &&
+      ty_is_hash(comp_ntype(g->c, recv)) && cr_recv_pin_kind(g, recv) == 2 &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".values_at(");
+    for (int i = 0; i < argc; i++) {
+      if (i) buf_puts(b, ", ");
+      buf_puts(b, "sp_box(");
+      cr_emit_expr(g, argv[i], b);
+      buf_puts(b, ")");
+    }
+    buf_puts(b, ")");
+    return 1;
+  }
+
+  /* Hash#values_at on a CONCRETE hash whose key kind cannot take one of the
+     arguments (`h.values_at(nil)` on a Hash(Int64, Int64)): Ruby answers nil for
+     the missing entry, Crystal's typed Hash rejects the key. Name it. */
+  if (recv >= 0 && block < 0 && argc >= 1 && sp_streq(name, "values_at") &&
+      ty_is_hash(comp_ntype(g->c, recv)) && cr_recv_pin_kind(g, recv) != 2 &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    TyKind hk, hv;
+    if (cr_hash_kv(comp_ntype(g->c, recv), &hk, &hv)) {
+      for (int i = 0; i < argc; i++) {
+        TyKind kt = comp_ntype(g->c, argv[i]);
+        if (kt == TY_NIL || (kt != hk && !(hk == TY_STRING &&
+                             (kt == TY_STRBUF || kt == TY_STRING)))) {
+          cr_mark_unsupported(g, id,
+            "Hash#values_at with a key of a different kind than the receiver's "
+            "typed Hash (Ruby answers nil for the missing entry)");
+          buf_puts(b, "nil");
+          return 1;
+        }
+      }
+    }
+  }
+
   if (recv >= 0 && block < 0 && argc >= 1 && sp_streq(name, "dig")) {
     TyKind rt = comp_ntype(g->c, recv);
     int ci = ty_is_object(rt) ? ty_object_class(rt) : -1;
