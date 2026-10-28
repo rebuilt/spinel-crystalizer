@@ -1,11 +1,23 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 196: eql? guard measured, reverted)
-Base commit: `051fd6cda` (iteration 195: SpStr reads + hash dig, +1 PASS)
+Last updated: 2026-10-28 (iteration 197: eql? rung built, still not landable)
+Base commit: `011927228` (iteration 196: eql? guard measured, reverted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,039 PASS)
 PASS **1,039** adopted (run `20261028-154659`, at `d30c49015`); DIFF 71
 (0 fixable); BUILDFAIL 321; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,506
-Status: **no source change; the `eql?` guard was measured and reverted.**
+Status: **no source change; the whole `eql?` rung was built and still not
+landable.** All four pieces were implemented — `eql?` always translates, the
+helper unboxes an `SpValue` operand and compares Arrays element-wise with class
+strictness, and `Array#uniq` routes through a new `sp_uniq_eql` — and the four
+programs came out **4 DIFF, 0 PASS**: `uniq` through a POLY parameter still takes
+the native path (`def u(a); a.uniq; end`), and Ruby's `Array#eql?` calls `to_ary`
+on an operand, which the backend does not model. Refusing the poly shapes keeps
+them BUILDFAIL but then the array programs cannot pass either. Reverted; counts
+unchanged: PASS 1,039 adopted (1,040 expected at HEAD), DIFF 71, BUILDFAIL 319,
+REFUSED 6,509. **Stop retrying this rung** until `uniq`/`eql?` have a poly
+receiver path and `to_ary` coercion exists.
+Status (iteration 196): no source change; the `eql?` guard was measured and
+reverted.
 Four BUILDFAIL programs still hit `undefined method 'eql?'`: two array ones (a
 poly-typed parameter never reaches the helper because the arm keeps `equal?`'s
 poly/boxed guards; Crystal defines `eql?` on nothing) and two Range ones

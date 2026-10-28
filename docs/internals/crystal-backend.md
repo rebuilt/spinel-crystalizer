@@ -5267,6 +5267,21 @@ an `sp_uniq_eql` helper, and the boxed Range read — and none alone yields a PA
 without a DIFF. Reverted; counts unchanged (PASS 1,039 adopted / 1,040 expected
 at HEAD, DIFF 71, BUILDFAIL 319, REFUSED 6,509).
 
+### M3 iteration 197: the `eql?` rung built end-to-end, still not landable (2026-10-28)
+
+The whole four-piece rung from iteration 196 was built: `eql?` always
+translates (Crystal defines it on nothing), `sp_eql` unboxes an `SpValue` operand
+and compares Arrays element-wise with class strictness, and `Array#uniq` routes
+through a new `sp_uniq_eql` (Ruby compares with `eql?`+hash, so `[1.0, 1].uniq`
+keeps both while Crystal's `==` collapses them). Result on the four programs:
+**4 DIFF, 0 PASS.** Two residual semantics the rung does not cover — `uniq`
+through a POLY parameter still takes the native path (`def u(a); a.uniq; end`),
+and Ruby's `Array#eql?` calls `to_ary` on an operand, which the backend does not
+model — so every program lands on a DIFF rather than a PASS. Refusing the poly
+shapes keeps them BUILDFAIL but then the two array programs cannot pass either.
+Reverted; counts unchanged (PASS 1,039 adopted / 1,040 expected at HEAD,
+DIFF 71, BUILDFAIL 319, REFUSED 6,509).
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
