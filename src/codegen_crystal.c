@@ -220,6 +220,9 @@ typedef struct {
   int uses_add_any;     /* `+` on a poly/union receiver went through
                            sp_add_any (Int/Float arithmetic, String concat,
                            TypeError otherwise). */
+  int uses_each_byte;   /* each_byte/each_codepoint on a poly/union receiver went
+                           through sp_each_byte/sp_each_codepoint (Array of byte
+                           values, NoMethodError for a non-String). */
   int uses_case_op;     /* upcase/downcase/capitalize/swapcase WITH arguments on a
                            poly/union receiver: Ruby evaluates the options, then
                            raises ArgumentError or NoMethodError per arm. */
@@ -7989,6 +7992,26 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       return 1;
     }
   }
+  /* `each_byte`/`each_codepoint` on a poly/union receiver: Crystal has no such
+     method on the non-String arm. Answer the String arm's byte/codepoint Array
+     (a blockless Enumerator is used with to_a/sum/reduce/map in the corpus) and
+     raise Ruby's NoMethodError otherwise; a block runs over the Array. */
+  if (recv >= 0 && argc == 0 &&
+      (sp_streq(name, "each_byte") || sp_streq(name, "each_codepoint") ||
+       sp_streq(name, "each_char") || sp_streq(name, "each_line")) &&
+      (srt == TY_POLY || srt == TY_UNKNOWN || cr_value_emitted_union(g, recv)) &&
+      !cr_user_method_ok(g, name, TY_POLY, 0)) {
+    g->uses_each_byte = 1;
+    g->uses_no_method_error = 1;
+    buf_printf(b, "sp_%s(", name);
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    if (block >= 0) {
+      buf_puts(b, ".each");
+      cr_emit_block(b, g, block, 0, recv, name);
+    }
+    return 1;
+  }
   /* Ruby's `step` on a POLY/UNION receiver (a Range/Integer/Float element of a
      mixed literal): the meaning differs per arm -- Range#step(n) takes the step,
      Integer#step(limit, by) and Float#step(limit, by) take a limit and a step --
@@ -13610,6 +13633,33 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  else\n"
     "    raise TypeError.new(\"#{sp_coerce_name(y)} can't be coerced into #{sp_coerce_name(x)}\")\n"
     "  end\n"
+    "end\n\n");
+
+  /* each_byte/each_codepoint on a poly/union receiver. Appended only when used. */
+  if (g.uses_each_byte) buf_puts(&b,
+    "def sp_each_byte(x : String) : Array(Int64)\n"
+    "  x.bytes.map(&.to_i64)\n"
+    "end\n"
+    "def sp_each_byte(x)\n"
+    "  raise NoMethodError.new(\"undefined method 'each_byte' for an instance of #{x.class}\")\n"
+    "end\n"
+    "def sp_each_codepoint(x : String) : Array(Int64)\n"
+    "  x.codepoints.to_a.map(&.to_i64)\n"
+    "end\n"
+    "def sp_each_codepoint(x)\n"
+    "  raise NoMethodError.new(\"undefined method 'each_codepoint' for an instance of #{x.class}\")\n"
+    "end\n"
+    "def sp_each_char(x : String) : Array(String)\n"
+    "  x.chars.map(&.to_s)\n"
+    "end\n"
+    "def sp_each_char(x)\n"
+    "  raise NoMethodError.new(\"undefined method 'each_char' for an instance of #{x.class}\")\n"
+    "end\n"
+    "def sp_each_line(x : String) : Array(String)\n"
+    "  x.lines(chomp: false)\n"
+    "end\n"
+    "def sp_each_line(x)\n"
+    "  raise NoMethodError.new(\"undefined method 'each_line' for an instance of #{x.class}\")\n"
     "end\n\n");
 
   /* A case-mapping call with arguments on a poly/union receiver. Appended only

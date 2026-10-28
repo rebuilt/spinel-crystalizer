@@ -1,14 +1,16 @@
 # Loop state
 
-Last updated: 2026-10-27 (iteration 3 / loop 152: delta-runner outdir fix)
+Last updated: 2026-10-27 (iteration 5 / loop 154: each_byte on a union)
 Base commit: `a2e4a45e1` (iteration 150: state header refresh)
-Current milestone: **M3 — zero BUILDFAIL rows** (310 expected at 974 PASS)
-PASS **918** adopted (974 expected); DIFF 72 (0 fixable); BUILDFAIL 344 (310
+Current milestone: **M3 — zero BUILDFAIL rows** (309 expected at 975 PASS)
+PASS **918** adopted (975 expected); DIFF 72 (0 fixable); BUILDFAIL 344 (309
 expected); REFUSED 6,603 (6,582 expected)
-Status: **green; one more named refusal landed.** A `Socket` constant path is
-refused by name (`case_when_builtin_value_const` BUILDFAIL→REFUSED; manifest
-moves only that program). The frontier is otherwise the same two infrastructure
-items recorded below.
+Status: **green; one more PASS landed.** The `each_byte`/`each_codepoint`/
+`each_char`/`each_line` family on a poly/union receiver now dispatches through
+per-name helpers (String arm answers the Array the blockless Enumerator is used
+for, NoMethodError otherwise); `test_poly_each_byte` BUILDFAIL→PASS (975
+expected). The frontier's remaining rungs are the same two infrastructure items
+recorded below.
 
 ## Before iteration 1
 
@@ -3815,6 +3817,7 @@ program the manifest moves before landing.
 
 ## Recent iterations
 
+| 154 | 2026-10-27 | iteration 5: each_byte family on a union | 1 BUILDFAIL→PASS, 0 regressions; gate green | 975* expected | `sp_each_byte`/`sp_each_codepoint`/`sp_each_char`/`sp_each_line` (String arm → Array, NoMethodError otherwise, block over the Array); `test_poly_each_byte` PASS; manifest changed for 4 programs. *Expected count, not a re-baseline. |
 | 152 | 2026-10-27 | iteration 3 (restarted): delta-runner outdir fix | no source change; script fix validated on stale/completed dirs; gate green | 974 expected | `crystal_corpus_delta.sh` now refuses only an outdir holding `results.txt`, not one a caller pre-created with a log; the "outdir is not empty" blocker is cleared for the next driver cycle. |
 | 151 | 2026-10-27 | iteration 2 (restarted): ledger promotion | no source change; ledger agree=104 refuse=20 diverge=3; gate green | 974 expected | `struct_member_name_error` promoted from `expect_diverge` to `expect_agree` (the Struct [] path now raises the emitted `NameError` class, so the rescued class name matches CRuby); the ledger NOTE is gone. |
 | # | date | item | result | PASS | notes |

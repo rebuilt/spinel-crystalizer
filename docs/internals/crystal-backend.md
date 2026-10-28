@@ -4563,6 +4563,23 @@ proceeds. Validated both ways: a stale dir with a log starts the run, a dir with
 `results.txt` is refused. No source changed; the next driver cycle should
 produce a full run for adoption (974 PASS expected vs 918 adopted).
 
+### M3 iteration 154: each_byte-family iterators on a union receiver (2026-10-27)
+
+A zero-argument `each_byte`/`each_codepoint`/`each_char`/`each_line` on a
+poly/union receiver (a value only known to be a String at run time) had no
+Crystal method on the other arm. The call now routes through
+`sp_each_byte`/`sp_each_codepoint`/`sp_each_char`/`sp_each_line`, whose String arm
+answers the byte/codepoint/one-char-String/line-with-terminator Array (what the
+blockless Enumerator is used for in the corpus: `to_a`/`sum`/`reduce`/`map`) and
+whose fallback raises Ruby's NoMethodError; a block runs over that Array.
+`sp_each_line` keeps the terminator (`lines(chomp: false)`) because Ruby's
+each_line does.
+
+Measured: `test_poly_each_byte` BUILDFAIL→**PASS**. The manifest changed for 4
+programs (the other 3 stay BUILDFAIL). `test_container_read_blockless_enumerator`
+still fails on `chars` for a union whose local is a multiple-assignment target
+from a mixed pair (the emitted-union fact does not reach masgn targets yet).
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
