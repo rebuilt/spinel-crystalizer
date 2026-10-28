@@ -4662,6 +4662,26 @@ regressions, 0 new DIFF**. Two REFUSED→BUILDFAIL follow-ups are recorded in
 BLOCKERS.md (nilable-ivar ternary; unboxed `Array(SpValue)` store). Expected
 adopted-relative counts: PASS 985, DIFF 71, BUILDFAIL 306, REFUSED 6,571.
 
+### M3 iteration 160: boxed array element stores (2026-10-27)
+
+A receiver whose emitted Crystal type is `Array(SpValue)` (a `[]`-default
+parameter, an ivar, a rescue union) stored the raw argument, so Crystal rejected
+the push. The static element type cannot be recovered at the call site, so the
+store dispatches in the runtime: `sp_store_any(a : Array(SpValue), x)` boxes and
+the generic `Array(T), x : T` overload keeps a concrete element type; Crystal's
+overload resolution (and union dispatch) picks the right arm, including inside
+an `is_a?(Array)` narrowing. `String#<<` shares the name, so a container-element
+read with a string-ish argument keeps the existing string path (without that
+guard seven baselined PASSes regressed) and `unshift` keeps the pin path.
+
+Measured on the 32-program manifest-diff subset: **2 PASS gained
+(BUILDFAIL→PASS `issue_2919`, REFUSED→PASS `rescue_value_empty_container`), 0
+PASS regressions, 0 other status changes**; the two DIFF programs whose text
+moved stayed DIFF. `Array#insert` was measured on the same helper and reverted:
+it exposes the boxed-`SpStr` `<<` gap in `sp_scalar_send` (an always-emitted
+helper), which is the next rung. Expected adopted-relative counts: PASS 987,
+DIFF 71, BUILDFAIL 305, REFUSED 6,570.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

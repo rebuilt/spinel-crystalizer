@@ -42,7 +42,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `20261027-184129` (16th loop-owned re-baseline; 0 real regressions: four
       build timeouts were re-run PASS). Iteration 159 measured **+16 PASS**
       (985 expected, 0 PASS regressions) from the Kernel#Integer/#Float and
-      `to_i(base)` rung; the next loop-owned full run re-baselines it. The
+      `to_i(base)` rung, and iteration 160 a further **+2 PASS** (987 expected)
+      from the boxed array element store; the next loop-owned full run
+      re-baselines both. The
       remaining PASSes come from the M3 frontier: the remaining DIFFs are mostly
       structural, and the residual refusals cluster around representation rungs
       (Proc/lambda, Method and class objects, Rational/Complex, poly dispatch,

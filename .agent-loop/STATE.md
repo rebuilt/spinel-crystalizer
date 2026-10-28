@@ -1,20 +1,18 @@
 # Loop state
 
-Last updated: 2026-10-27 (iteration 159: Kernel#Integer/#Float + to_i(base))
-Base commit: `38a8d74f2` (loop-tooling commit; state header refresh)
+Last updated: 2026-10-27 (iteration 160: boxed array element stores)
+Base commit: `8c79e1e23` (iteration 159: Kernel#Integer/#Float)
 Current milestone: **M3 — zero BUILDFAIL rows** (304 at the adopted 969 baseline)
 PASS **969** adopted (976 verified); DIFF 71 (0 fixable); BUILDFAIL 304;
 BUILDTIMEOUT 4 (all four verified PASS); REFUSED 6,586
-Status: **green; +16 PASS from one runtime rung, 0 PASS regressions.**
-`Kernel#Integer` / `Kernel#Float` and the `String#to_i(base)` prefix table now
-go through a conditionally emitted parser that reproduces CRuby's answers and
-messages (strict validation, 0x/0b/0o/0d and bare-leading-0 octal, matching
-prefixes for an explicit base, `inf`/`nan` rejection, FloatDomainError, lenient
-`to_f`), `nil.to_i`/`nil.to_f` answer 0/0.0, and an EMPTY `else` yields nil.
-Two REFUSED→BUILDFAIL follow-ups (nilable ivar ternary, unboxed Array(SpValue)
-store) are recorded in BLOCKERS.md. Expected adopted-relative counts after this
-step: PASS 985, DIFF 71, BUILDFAIL 306, REFUSED 6,571 (subset-measured; the next
-loop-owned full corpus run re-baselines).
+Status: **green; +2 PASS, 0 regressions, boxed-array-store follow-up closed.**
+`sp_store_any` dispatches an array element store on the EMITTED array type
+(`Array(SpValue)` boxes, `Array(T)` keeps its element), so a `[]`-default
+parameter, an ivar or a rescue union can push. `String#<<` shares the name, so a
+container-element read with a string-ish argument keeps the string path (that
+guard restored 7 baselined PASSes) and `unshift` keeps the pin path.
+Expected adopted-relative counts: PASS 987, DIFF 71, BUILDFAIL 305, REFUSED
+6,570 (subset-measured; the next loop-owned full corpus run re-baselines).
 
 **Loop infrastructure (2026-10-27):** the driver now starts a fresh
 `ses_crystalizerloop_<timestamp>` session for each run; the old
@@ -210,15 +208,16 @@ ivars, boxed array/hash stores, mutable strings, Enumerator).
 
 ## Next item
 
-1. **`test_rescue_value_empty_container` / boxed array store** — one of the two
-   follow-ups from iteration 159 and the cheapest: `<<`/`push`/`[]=` on a
-   receiver the emitter types `Array(SpValue)` must box its argument. It is the
-   same seam as the boxed-hash store rung and its call-site subset is every
-   emitted program containing `Array(SpValue)`.
+1. **`sp_scalar_send`'s boxed `<<` for `SpStr`** — measured at iteration 160: it
+   is the only gap between the READY `Array#insert` arm and two PASSes
+   (`test_string_array_insert_element`, `test_polyarray_insert_delete_at`). It
+   edits `crystal_runtime.h`, so every emitted hash moves: validate with every
+   baselined-PASS program containing `<<` (the iteration-136 precedent) and
+   regenerate the manifest.
 2. **`pack`/`unpack1`** (9+3 sole) — a self-contained directive port, like the
    sprintf one, but larger than one turn.
-3. Otherwise the next loop-owned full corpus run re-baselines 985 / 71 / 306 /
-   6,571, and its survey decides the following rung.
+3. Otherwise the next loop-owned full corpus run re-baselines 987 / 71 / 305 /
+   6,570 (969 + 16 + 2), and its survey decides the following rung.
 
 
 ## M2 history (closed at iteration 41)

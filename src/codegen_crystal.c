@@ -295,6 +295,9 @@ typedef struct {
   int uses_float_conv;  /* Kernel#Float was emitted; likewise. */
   int uses_to_f_any;    /* to_f on a poly/union receiver was emitted; the
                            arm-dispatching helper is appended only then. */
+  int uses_store_any;  /* a push/insert on a receiver whose emitted array may
+                           be the boxed carrier was emitted; the overload pair
+                           that boxes only for Array(SpValue) is appended. */
   int uses_arr_fill;    /* Array#fill with a non-Int start (or a boxed value)
                            was emitted; the helper is appended only then. */
   int uses_map_bang;    /* map!/collect! on a boxed array was emitted; the
@@ -6981,6 +6984,44 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
       cr_emit_recv(g, recv, b);
       buf_printf(b, ".%s(", name);
       cr_emit_boxed_args(g, argv, argc, b);
+      buf_puts(b, ")");
+      return 1;
+    }
+    /* A POLY-ARRAY receiver that no pin names (a parameter whose default is
+       `[]`, an ivar, a rescue union, a read-back element) may still be emitted
+       as `Array(SpValue)`, and then the element needs boxing. The static type
+       cannot say which concrete array Crystal inferred, so dispatch in the
+       runtime: the `Array(SpValue)` overload boxes, the generic one keeps a
+       concrete element type. */
+    TyKind pt = comp_ntype(g->c, recv);
+    /* `<<` is shared with String#<<, so a POLY receiver needs the argument to
+       tell them apart: a String-ish argument keeps the existing string path
+       (`rows[i] << "!"`), any other element type takes the array store. */
+    int poly_arrayish = (pt == TY_POLY || cr_is_poly(pt)) && argc == 1 &&
+        comp_ntype(g->c, argv[0]) != TY_STRING &&
+        comp_ntype(g->c, argv[0]) != TY_STRBUF &&
+        !cr_value_is_spstr(g, argv[0]) && !cr_value_may_spstr(g, argv[0]);
+    int append_name = sp_streq(name, "<<") || sp_streq(name, "push");
+    /* A container-element read (`rows[i] << "!"`) is the String#<< shape unless
+       the argument is a non-string element: the arm above already owns it, and
+       an `Array(SpStr)` element has no boxing to do. */
+    int strish_arg = argc == 1 &&
+        (comp_ntype(g->c, argv[0]) == TY_STRING ||
+         comp_ntype(g->c, argv[0]) == TY_STRBUF ||
+         cr_value_is_spstr(g, argv[0]) || cr_value_may_spstr(g, argv[0]));
+    const char *rnm = nt_kind(g->nt, recv) == NK_CallNode
+                          ? nt_str(g->nt, recv, "name") : NULL;
+    int elem_read = rnm && sp_streq(rnm, "[]");
+    if (append_name && !(elem_read && strish_arg) &&
+        (pt == TY_POLY_ARRAY || poly_arrayish ||
+         cr_value_emitted_union(g, recv))) {
+      g->uses_store_any = 1;
+      buf_puts(b, "sp_store_any(");
+      cr_emit_recv(g, recv, b);
+      for (int i = 0; i < argc; i++) {
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[i], b);
+      }
       buf_puts(b, ")");
       return 1;
     }
@@ -14654,6 +14695,18 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    raise TypeError.new(\"can't convert #{sp_conv_name(v)} into Float\")\n"
     "  end\n"
     "end\n");
+
+  /* Element stores into a receiver whose emitted array type is not statically
+     known (see the push/insert arms in cr_emit_call). Crystal's overload
+     resolution keeps a concrete element type and boxes only for the boxed
+     carrier, so no static element-type guess is needed. */
+  if (g.uses_store_any) buf_puts(&b,
+    "def sp_store_any(a : Array(SpValue), x) : Nil\n"
+    "  a << sp_box(x)\n"
+    "end\n"
+    "def sp_store_any(a : Array(T), x : T) : Nil forall T\n"
+    "  a << x\n"
+    "end\n\n");
 
   /* No-argument dispatch on a boxed value (see cr_emit_call_special). */
   if (g.uses_send_any) buf_puts(&b,
