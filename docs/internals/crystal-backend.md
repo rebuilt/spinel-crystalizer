@@ -4702,6 +4702,21 @@ other status changes**; the two earlier gains whose text moved stayed PASS.
 emitted `Array(Int64 | String)` rather than the boxed carrier. Expected
 adopted-relative counts: PASS 988, DIFF 71, BUILDFAIL 304, REFUSED 6,570.
 
+### M3 iteration 163: Ruby's NUL-aware `String#strip` (2026-10-27)
+
+Ruby strips `"\0\t\n\v\f\r "`; Crystal's `String#strip` knows only
+whitespace, so the NUL byte survived at either end of binary data (a
+`pack("C*")` string, a socket read) and the emitter passed the call straight
+through. `strip`/`lstrip`/`rstrip` on a String receiver now go through a
+conditionally emitted byte-wise trim (with `SpStr` overloads; the mutating forms
+stay with the mutable-buffer rung). Verified byte-identical against CRuby on
+leading/trailing/interior NUL probes and on ordinary whitespace.
+
+Measured: manifest diff exactly 3 programs, all baselined PASS, **3/3 preserved,
+0 regressions, 0 gains** — a correctness step with no PASS gain on its own
+(`test_strip_nul` still needs `pack`, reverted at iteration 162). No count
+change: PASS 988, DIFF 71, BUILDFAIL 304, REFUSED 6,570 expected.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

@@ -295,6 +295,9 @@ typedef struct {
   int uses_float_conv;  /* Kernel#Float was emitted; likewise. */
   int uses_to_f_any;    /* to_f on a poly/union receiver was emitted; the
                            arm-dispatching helper is appended only then. */
+  int uses_str_strip;   /* String#strip/lstrip/rstrip was emitted; the Ruby
+                           conformant (NUL-aware) trim helpers are appended
+                           only then. */
   int uses_boxed_shovel; /* `<<` on a boxed value was emitted; the String/SpStr
                            append helper is appended only then. */
   int uses_store_any;  /* a push/insert on a receiver whose emitted array may
@@ -11070,6 +11073,21 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
       buf_puts(b, ".to_s)");
       return;
     }
+    /* Ruby's String#strip also removes the NUL byte; Crystal's `strip` only
+       knows whitespace, so binary data (a String built by `pack("C*")`, a
+       socket read) came back with its NULs intact. Route the three trims
+       through the runtime's Ruby-conformant set "\0\t\n\v\f\r ". */
+    if (block < 0 && argc == 0 && !user_meth && recv >= 0 &&
+        (sp_streq(name, "strip") || sp_streq(name, "lstrip") ||
+         sp_streq(name, "rstrip")) &&
+        (comp_ntype(g->c, recv) == TY_STRING ||
+         comp_ntype(g->c, recv) == TY_STRBUF)) {
+      g->uses_str_strip = 1;
+      buf_printf(b, "sp_str_%s(", name);
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")");
+      return;
+    }
     /* Ruby's NilClass#to_i / #to_f answer 0 / 0.0; Crystal's Nil has neither,
        so a literal `nil.to_i` in a rescue-checked conversion was a build error. */
     if (block < 0 && argc == 0 && recv >= 0 &&
@@ -14752,6 +14770,45 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    raise TypeError.new(\"can't convert #{sp_conv_name(v)} into Float\")\n"
     "  end\n"
     "end\n");
+
+  /* Ruby-conformant String trims (see the strip arm in cr_emit_call). Ruby
+     strips "\0\t\n\v\f\r "; Crystal's String#strip knows only whitespace, so a
+     NUL byte survived at either end. Appended only when used. */
+  if (g.uses_str_strip) buf_puts(&b,
+    "def sp_str_ws?(b : UInt8) : Bool\n"
+    "  b == 0_u8 || b == 9_u8 || b == 10_u8 || b == 11_u8 || b == 12_u8 ||\n"
+    "    b == 13_u8 || b == 32_u8\n"
+    "end\n"
+    "def sp_str_strip(s : String) : String\n"
+    "  i = 0\n"
+    "  j = s.bytesize\n"
+    "  while i < j && sp_str_ws?(s.byte_at(i))\n"
+    "    i += 1\n"
+    "  end\n"
+    "  while j > i && sp_str_ws?(s.byte_at(j - 1))\n"
+    "    j -= 1\n"
+    "  end\n"
+    "  s.byte_slice(i, j - i)\n"
+    "end\n"
+    "def sp_str_lstrip(s : String) : String\n"
+    "  i = 0\n"
+    "  j = s.bytesize\n"
+    "  while i < j && sp_str_ws?(s.byte_at(i))\n"
+    "    i += 1\n"
+    "  end\n"
+    "  s.byte_slice(i, j - i)\n"
+    "end\n"
+    "def sp_str_rstrip(s : String) : String\n"
+    "  i = 0\n"
+    "  j = s.bytesize\n"
+    "  while j > i && sp_str_ws?(s.byte_at(j - 1))\n"
+    "    j -= 1\n"
+    "  end\n"
+    "  s.byte_slice(i, j - i)\n"
+    "end\n"
+    "def sp_str_strip(s : SpStr) : String; sp_str_strip(s.to_s); end\n"
+    "def sp_str_lstrip(s : SpStr) : String; sp_str_lstrip(s.to_s); end\n"
+    "def sp_str_rstrip(s : SpStr) : String; sp_str_rstrip(s.to_s); end\n\n");
 
   /* `<<` on a boxed value (see cr_emit_poly_call): the String arm is the one
      sp_scalar_send already had; the SpStr arm appends in place, as Ruby's

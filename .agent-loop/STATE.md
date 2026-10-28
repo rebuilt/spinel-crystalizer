@@ -1,11 +1,16 @@
 # Loop state
 
-Last updated: 2026-10-27 (iteration 162: pack/unpack1 measured, reverted)
-Base commit: `5d091db27` (iteration 161: boxed `<<` on SpStr)
+Last updated: 2026-10-27 (iteration 163: NUL-aware String#strip)
+Base commit: `bc702e86f` (iteration 162: pack measured, reverted)
 Current milestone: **M3 — zero BUILDFAIL rows** (304 at the adopted 969 baseline)
 PASS **969** adopted (976 verified); DIFF 71 (0 fixable); BUILDFAIL 304;
 BUILDTIMEOUT 4 (all four verified PASS); REFUSED 6,586
-Status: **green, no source change.** Iteration 162 implemented a working
+Status: **green; correctness step, no PASS change.**
+`String#strip`/`#lstrip`/`#rstrip` now trim Ruby's byte set
+`"\0\t\n\v\f\r "` (Crystal's `strip` drops only whitespace, so a NUL
+survived). Manifest diff exactly 3 programs, all baselined PASS, all preserved;
+0 regressions, 0 gains on its own (`test_strip_nul` still needs `pack`, which is
+parked behind four more seams). Iteration 162 implemented a working
 `Array#pack`/`String#unpack1` port (pack `C n U m0 E`, unpack `C Q< B H`,
 literal formats only; every answer verified against CRuby) and measured it on
 the 9 programs it unblocks: **4 PASS but 4 DIFF + 1 BUILDFAIL**, each the
@@ -216,12 +221,13 @@ ivars, boxed array/hash stores, mutable strings, Enumerator).
 
 ## Next item
 
-1. **Embedded-NUL `String#split`** (unmasked by the iteration-162 pack port) —
-   measured: `[0,104,105,0].pack("C*").split(...)` answers the wrong lines, and
-   `test_strip_nul` NEEDS ONLY THIS to turn the pack port into a PASS. Same
-   family as the endless-range String index (`str_endless_range_from_zero`) and
-   `to_s(16)` on a boxed integer (`float_no_fma_contraction`); all three are
-   small, and the pack port then lands +4.
+1. **The pack chain** — the NUL-aware strip landed at iteration 163; the
+   remaining seams measured by the iteration-162 port are `e.message` being
+   `String?` (`bundle_file_a`), the `Errno::ENOENT` class name (`file_size`),
+   the endless-range String index (`str_endless_range_from_zero`) and
+   `to_s(16)` on a boxed integer (`float_no_fma_contraction`). Each is small and
+   independently landable if it turns a baselined DIFF into PASS; the port
+   (+4/+5) lands when the whole set is green.
 2. **Mixed-literal widening to the boxed carrier** — `arr = [1, "two"]` emits
    `Array(Int64 | String)`, so a foreign store has no overload.
 3. Otherwise the next loop-owned full corpus run re-baselines 988 / 71 / 304 /
