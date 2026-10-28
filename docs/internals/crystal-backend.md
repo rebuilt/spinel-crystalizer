@@ -4979,6 +4979,20 @@ programs whose emission changed all still PASS and the one DIFF in the manifest
 diff is still DIFF. Manifest diff 13 programs. Expected adopted-relative counts:
 **PASS 1,016**, DIFF 71, BUILDFAIL 317, REFUSED 6,536.
 
+### M3 iteration 179: Ruby's numbered `\k<...>` backreferences (2026-10-28)
+
+Ruby's `\k<...>` accepts a name, an absolute group number (`\k<1>`) and a
+relative group number (`\k<-1>`); PCRE2, which backs Crystal's regex, reads
+`\k<...>` as a *named* reference only and rejects a digit there ("subpattern
+name must start with a non-digit"). The literal rewriter — which already
+translates Ruby's `\h`/`\H` — now emits `\1` for `\k<1>` and `\g{-1}` for
+`\k<-1>`, leaving `\k<name>` untouched. `test_regexp_backref_ignorecase` and
+`test_regexp_named_backref` PASS. Measured over the 320-program BUILDFAIL list:
+6 PASS / 0 DIFF / 6 REFUSED / 308 BUILDFAIL. No baselined-PASS program contains
+`\k<`, so the rewrite cannot regress one; manifest diff exactly 2 programs.
+Expected adopted-relative counts: **PASS 1,018**, DIFF 71, BUILDFAIL 317,
+REFUSED 6,536.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

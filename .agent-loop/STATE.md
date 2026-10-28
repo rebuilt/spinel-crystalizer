@@ -1,11 +1,21 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 178: sort_by Schwartzian lowering, +1 PASS)
-Base commit: `8a0a6df60` (iteration 177: `<=>` across kinds folds to nil, +1 PASS)
+Last updated: 2026-10-28 (iteration 179: numbered `\k<...>` backrefs, +2 PASS)
+Base commit: `64c27cb81` (iteration 178: sort_by Schwartzian lowering, +1 PASS)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,012 PASS)
 PASS **1,012** adopted (run `20261028-083539`); DIFF 71 (0 fixable);
 BUILDFAIL 320; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,534
-Status: **`sort_by` lowered to Ruby's stable Schwartzian: +1 PASS.**
+Status: **Ruby's numbered `\k<...>` backreferences translate: +2 PASS.**
+PCRE2 reads `\k<...>` as a *named* reference only, so Ruby's absolute
+(`\k<1>`) and relative (`\k<-1>`) numeric forms failed Crystal's regex
+compiler. The literal rewriter now emits `\1` and `\g{-1}` respectively and
+leaves `\k<name>` untouched (it already translated `\h`/`\H`).
+`test_regexp_backref_ignorecase` and `test_regexp_named_backref` PASS. Measured
+over the 320-program BUILDFAIL list: **6 PASS / 0 DIFF / 6 REFUSED / 308
+BUILDFAIL**. No baselined-PASS program contains `\k<`, so the rewrite cannot
+regress one; manifest diff exactly 2 programs. Expected adopted-relative counts:
+**PASS 1,018**, DIFF 71, BUILDFAIL 317, REFUSED 6,536.
+Status (iteration 178): `sort_by` lowered to Ruby's stable Schwartzian: +1 PASS.
 Crystal's native `sort_by` compares keys with `<=>`, which a union key type has
 no definition for (the failure lands in Crystal's `number.cr`). `sort_by` with a
 block over an array receiver now emits `sp_sort_by_any(recv) { |e| key }` — a

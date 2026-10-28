@@ -3013,6 +3013,32 @@ static void cr_emit_regex_pat(Buf *b, const char *s) {
       p++;
       continue;
     }
+    /* Ruby's \k<1> is a NUMBERED backreference; PCRE2 rejects a digit-leading
+       subpattern name, so translate it to the \1 form (the two are the same
+       reference). A named \k<name> is accepted by both and stays as it is. */
+    if (*p == '\\' && p[1] == 'k' && p[2] == '<') {
+      const unsigned char *q = p + 3;
+      int digits = 0;
+      while (*q >= '0' && *q <= '9') { q++; digits++; }
+      if (digits == 0 && *q == '-' ) {
+        const unsigned char *r2 = q + 1;
+        int rd = 0;
+        while (*r2 >= '0' && *r2 <= '9') { r2++; rd++; }
+        if (rd > 0 && *r2 == '>') {
+          buf_puts(b, "\\g{");
+          buf_putn(b, (const char *)(q + 1), (size_t)rd);
+          buf_puts(b, "}");
+          p = r2;
+          continue;
+        }
+      }
+      if (digits > 0 && *q == '>') {
+        buf_puts(b, "\\");
+        buf_putn(b, (const char *)(p + 3), (size_t)digits);
+        p = q;
+        continue;
+      }
+    }
     if (*p == '\\' && p[1]) { buf_putn(b, (const char *)p, 2); p++; continue; }
     if (*p == '[') in_class = 1;
     else if (*p == ']') in_class = 0;
