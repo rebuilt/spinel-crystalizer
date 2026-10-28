@@ -1,11 +1,29 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 172: equal? landed, +6 PASS)
-Base commit: `4a27ce4a6` (iteration 171: catch/throw, +5 PASS)
+Last updated: 2026-10-28 (iteration 173: container-method cluster, +1 PASS / 2 refusals)
+Base commit: `665198b27` (iteration 172: equal?, +6 PASS)
 Current milestone: **M3 — zero BUILDFAIL rows** (304 at the adopted 969 baseline)
 PASS **969** adopted (976 verified); DIFF 71 (0 fixable); BUILDFAIL 304;
 BUILDTIMEOUT 4 (all four verified PASS); REFUSED 6,586
-Status: **`equal?` landed: +6 PASS, 0 DIFF, 14 recorded REFUSED→BUILDFAIL.**
+Status: **the container-method cluster worked: +1 PASS, 2 BUILDFAIL→REFUSED.**
+Iteration 172's `equal?` rung exposed 14 BUILDFAILs; this iteration translated
+what the emitter can spell and refused the rest by name. `Hash#update` with
+several hash arguments now folds `merge!(a).merge!(b)` (Ruby 3.x takes many
+hashes, `merge!` answers self) — `test_hash_update_multi_arg` PASS. `Array.new`
+gained two arms: `Array.new(array)` → `array.dup` (a shallow copy with new
+identity) and `Array.new(n)` with only a size → `Array(Nil).new(n)` when the
+analyzer leaves no concrete array kind. Refused by name:
+`Array#fill(value)` with a value of a different element kind (Ruby widens the
+array; a typed Crystal Array cannot hold it) and `Array.new(arg)` whose argument
+kind is unknown (copy vs size spellings differ). Measured over the 14:
+**1 PASS / 2 REFUSED / 11 BUILDFAIL**. No baselined-PASS program mentions
+`.fill(`, `.update(` or `Array.new(` (grep over the baseline keys), so no PASS
+can regress from these arms. Manifest diff 7 programs (1 PASS, 3 hash→refused,
+3 BUILDFAIL text changes); emitted 1,405 → 1,402. Expected adopted-relative
+counts: **PASS 1006**, DIFF 71, BUILDFAIL 320, REFUSED 6,535. The 11 remaining
+BUILDFAILs are the long tail listed in the experiment note; the two cheapest
+are `File#sysread` and blockless `map` (both want a named refusal).
+Status (iteration 172): `equal?` landed, +6 PASS, 0 DIFF.
 `equal?` was in the blanket "Crystal's Object has no such method" refusal list;
 it now emits a conditionally appended `sp_ident(a, b)` (`same?` for references,
 class+value for immediates, so `1.equal?(1.0)` is false and `1.equal?("a")` does
@@ -347,11 +365,16 @@ ivars, boxed array/hash stores, mutable strings, Enumerator).
    blockless `map`, `RuntimeError#exception`, `Hash#update` without a block,
    `File#sysread`, `.size` on a union, `unshift` with a converted element,
    `equal?` on a union receiver, read-before-assignment) — see next item.
-6. **The container-method cluster** exposed by iteration 172 (14 BUILDFAILs, each
-   a one-line translation once reached): start with `Array(T).new` given an
-   existing Array (`mixed.dup` emits `Array(T).new(mixed)`) and `Array#fill` with
-   a non-Int start, both of which have runtime helpers already (`sp_arr_fill`).
-   Re-measure with the 14-program list in the iteration-172 experiment note.
+6. **The container-method cluster** — **worked at iteration 173**: +1 PASS
+   (`Hash#update` multi-arg / `Array.new(array)` / `Array.new(n)` arms) and 2
+   BUILDFAIL→REFUSED (`Array#fill` with a foreign-kind value, `Array.new` with an
+   unknown-kind argument). The 11 remaining BUILDFAILs, cheapest first:
+   `File#sysread` and blockless `map` on an array (both want a named refusal —
+   Ruby returns an Enumerator), then `unshift` with a converted element,
+   `RuntimeError#exception`, `read before assignment to local`, `.size` on
+   `Int64 | SpStr | String`, `combinations` on a union, and `equal?` on
+   `Int64 | Random::PCG32` / `SpStr` (needs the emitted-union fact; a
+   receiver-side SpStr guard was measured at -2 PASS).
 7. **`.class` inside a block over a mixed container** (`p w.map { |x| x.class }`
    renders Crystal's `Random::PCG32`; routing through `sp_class_of` fixed that
    but exposed Crystal's `IO::ARGF` rendering, so it needs the ARGF render seam

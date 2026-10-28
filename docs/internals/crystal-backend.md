@@ -4864,6 +4864,28 @@ diff exactly 20 programs (the 6 PASS plus those 14); emitted 1,385 → 1,405.
 Expected adopted-relative counts: **PASS 1005**, DIFF 71, BUILDFAIL 321,
 REFUSED 6,534.
 
+### M3 iteration 173: the container-method cluster — one translation, two refusals (2026-10-28)
+
+Worked the 14-program cluster iteration 172's `equal?` rung exposed.
+**Translated**: `Hash#update` with several hashes (the arm only handled one
+argument; `merge!` answers self so `h.merge!(a).merge!(b)` is Ruby's fold —
+`test_hash_update_multi_arg` PASSes); `Array.new(array)` as `array.dup` (a
+shallow copy, same elements, new identity); `Array.new(n)` with only a size as
+`Array(Nil).new(n)` when the analyzer leaves no concrete array kind.
+**Refused by name**: `Array#fill(value)` with a value of a different element
+kind (Ruby widens the array; a typed Crystal Array cannot hold it —
+`test_array_fill_string_alias` and the baseline-BUILDFAIL `test_array_fill_widen`
+become named refusals), and `Array.new(arg)` whose argument kind is unknown (the
+copy and size spellings differ; `test_array_new_copy`). Measured over the 14:
+**1 PASS / 2 REFUSED / 11 BUILDFAIL**, from 14 BUILDFAIL. The 11 are an honest
+long tail (element widening for `<<`, the emitted-union fact for `equal?` on
+`Int64 | Random::PCG32`, `combinations` on a union, blockless `map`,
+`RuntimeError#exception`, a read-before-assignment defect, union `.size`,
+`File#sysread`, `unshift` conversion). No baselined-PASS program mentions
+`.fill(`, `.update(` or `Array.new(`, so no PASS can regress from these arms.
+Expected adopted-relative counts: **PASS 1006**, DIFF 71, BUILDFAIL 320,
+REFUSED 6,535.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

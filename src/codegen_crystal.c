@@ -8881,12 +8881,16 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      the argument's entries in argument order). The block form's callback is
      Ruby's |key, old, new| while Crystal's update yields only the old value, so
      that shape is left to the ordinary gate. */
-  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "update") &&
+  if (recv >= 0 && argc >= 1 && block < 0 && sp_streq(name, "update") &&
       ty_is_hash(srt) && !cr_user_method_ok(g, name, srt, 0)) {
-    cr_emit_recv(g, recv, b);
-    buf_puts(b, ".merge!(");
-    cr_emit_expr(g, argv[0], b);
-    buf_puts(b, ")");
+    /* Ruby's update takes several hashes (3.x) and folds them in argument
+       order; merge! answers self, so a chain is the same fold. */
+    for (int i = 0; i < argc; i++) {
+      if (i == 0) cr_emit_recv(g, recv, b);
+      buf_puts(b, ".merge!(");
+      cr_emit_expr(g, argv[i], b);
+      buf_puts(b, ")");
+    }
     return 1;
   }
 
@@ -8937,6 +8941,54 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, "SpStr.new(");
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ")");
+    return 1;
+  }
+
+  /* Ruby's Array.new(array) is a shallow copy of that array, of whatever
+     element kind. Crystal's Array.new takes a size (and a bare `Array` has no
+     element type to instantiate), so the copy is `dup` -- same elements, new
+     array, which is the identity Ruby gives it. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "new") &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      sp_streq(nt_str(g->nt, recv, "name"), "Array") &&
+      (ty_is_array(comp_ntype(g->c, argv[0])) ||
+       ty_is_obj_array(comp_ntype(g->c, argv[0])) ||
+       comp_ntype(g->c, argv[0]) == TY_POLY_ARRAY ||
+       cr_recv_pin_kind(g, argv[0]) == 1)) {
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ".dup");
+    return 1;
+  }
+
+  /* Ruby's Array.new(n) with a size and nothing else is n nils. Crystal needs
+     the element type spelled, and the analyzer leaves this call with no concrete
+     array kind, so the faithful spelling is Array(Nil). A call the analyzer DID
+     pin to a concrete array keeps the annotated `Array.new(n)`, whose T comes
+     from the declaration. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "new") &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      sp_streq(nt_str(g->nt, recv, "name"), "Array") &&
+      (comp_ntype(g->c, argv[0]) == TY_INT || comp_ntype(g->c, argv[0]) == TY_BIGINT) &&
+      (comp_ntype(g->c, id) == TY_POLY_ARRAY || comp_ntype(g->c, id) == TY_UNKNOWN)) {
+    buf_puts(b, "Array(Nil).new(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
+  /* Array.new(arg) whose argument kind is not known at compile time: Ruby takes
+     the array-copy form for an Array and the size form for an Integer, and the
+     two spellings differ, so a union cannot be emitted without a run-time
+     dispatch. Name it instead of emitting a call that cannot compile. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "new") &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      sp_streq(nt_str(g->nt, recv, "name"), "Array") &&
+      (comp_ntype(g->c, argv[0]) == TY_POLY ||
+       comp_ntype(g->c, argv[0]) == TY_UNKNOWN)) {
+    cr_mark_unsupported(g, id,
+      "Array.new with an argument whose kind is unknown at compile time (Ruby "
+      "copies an Array and counts an Integer; the two spellings differ)");
+    buf_puts(b, "Array(SpValue).new");
     return 1;
   }
 
@@ -9264,6 +9316,30 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   /* Ruby's Array#fill(value, start[, length]) coerces its START: nil means 0, a
      String raises TypeError, and a Range with a length raises too. Crystal's
      fill takes Ints only, and a pinned Array(SpValue) needs the value boxed. */
+  /* A one-argument fill whose value is of a different element kind: Ruby
+     replaces every element, so the array becomes heterogeneous, which a typed
+     Crystal Array cannot represent (and the analyzer's poly_array receiver is
+     still emitted with its concrete element type). Refuse at the call rather
+     than emit `fill` and let Crystal reject it. */
+  if (recv >= 0 && block < 0 && sp_streq(name, "fill") && argc == 1 &&
+      cr_recv_pin_kind(g, recv) != 1 &&
+      (srt == TY_INT_ARRAY || srt == TY_FLOAT_ARRAY || srt == TY_STR_ARRAY ||
+       srt == TY_POLY_ARRAY) &&
+      !cr_user_method_ok(g, name, srt, 1)) {
+    TyKind vlt = comp_ntype(g->c, argv[0]);
+    int same = (srt == TY_INT_ARRAY && vlt == TY_INT) ||
+               (srt == TY_FLOAT_ARRAY && vlt == TY_FLOAT) ||
+               (srt == TY_STR_ARRAY && (vlt == TY_STRING || vlt == TY_STRBUF)) ||
+               (srt == TY_POLY_ARRAY && (vlt == TY_INT || vlt == TY_FLOAT ||
+                                         vlt == TY_BIGINT));
+    if (!same) {
+      cr_mark_unsupported(g, id,
+        "Array#fill with a value of a different element kind (Ruby widens the "
+        "array; Crystal's typed Array cannot hold it)");
+      buf_puts(b, "nil");
+      return 1;
+    }
+  }
   if (recv >= 0 && block < 0 && sp_streq(name, "fill") && argc >= 1 && argc <= 3 &&
       (ty_is_array(comp_ntype(g->c, recv)) || cr_recv_pin_kind(g, recv) == 1) &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), argc)) {
