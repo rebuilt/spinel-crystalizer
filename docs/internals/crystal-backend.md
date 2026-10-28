@@ -5091,6 +5091,19 @@ DIFF**; no baselined-PASS program contains `.then`/`.yield_self`, and the
 manifest diff is those 5. Expected adopted-relative counts: **PASS 1,033**,
 DIFF 71, BUILDFAIL 316, REFUSED 6,524.
 
+### M3 iteration 186: full run `20261028-121459` adopted (1,020 PASS) (2026-10-28)
+
+The loop-owned full run `20261028-121459` (at `48b8274fd`) reports **PASS 1,020
+/ DIFF 71 / EXITDIFF 2 / BUILDFAIL 305 / BUILDTIMEOUT 0 / REFUSED 6,541** over
+7,939 programs. Against the 1,015 baseline the corpus gate reports **0
+regressions** and the difference inventory classifies all 71 DIFFs, so
+`test/crystal_corpus_baseline.txt` was re-baselined (6 lines: 5 gained PASS —
+`int_element_alias_not_string`, `string_alias_out_of_container`,
+`sort_by_array_key`, `regexp_backref_ignorecase`, `regexp_named_backref` — and
+one BUILDFAIL→REFUSED; none lost). HEAD (`a41aec6b0`) is four commits ahead;
+the post-run work is verified by its own subsets (`eql?` +8, `then`/`yield_self`
++5), so the next run should read **1,033 / 71 / 2 / 316 / 0 / 6,524**.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

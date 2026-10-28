@@ -1,11 +1,21 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 185: then/yield_self landed, +5 PASS)
-Base commit: `8449b6e86` (iteration 184: eql? landed, +8 PASS)
-Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,015 PASS)
-PASS **1,015** adopted (run `20261028-102250`, at `8a0a6df60`); DIFF 71
-(0 fixable); BUILDFAIL 311; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,540
-Status: **`then` / `yield_self` landed: +5 PASS, 0 DIFF.**
+Last updated: 2026-10-28 (iteration 186: full run adopted, 1,020 PASS)
+Base commit: `a41aec6b0` (iteration 185: then/yield_self, +5 PASS)
+Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,020 PASS)
+PASS **1,020** adopted (run `20261028-121459`, at `48b8274fd`); DIFF 71
+(0 fixable); BUILDFAIL 305; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,541
+Status: **full run `20261028-121459` adopted and re-baselined: 1,020 PASS, 0
+regressions.** PASS 1,020 / DIFF 71 / EXITDIFF 2 / BUILDFAIL 305 /
+BUILDTIMEOUT 0 / REFUSED 6,541 over 7,939 programs; the corpus gate against the
+1,015 baseline reports 0 regressions and the inventory classifies all 71 DIFFs.
+6 baseline lines changed: 5 gained PASS (`int_element_alias_not_string`,
+`string_alias_out_of_container`, `sort_by_array_key`,
+`regexp_backref_ignorecase`, `regexp_named_backref`) and one
+BUILDFAIL→REFUSED; none lost. HEAD (`a41aec6b0`) is four commits ahead; the
+post-run work is verified by its own subsets (`eql?` +8, `then`/`yield_self`
++5), so the next run should read **1,033 / 71 / 2 / 316 / 0 / 6,524**.
+Status (iteration 185): `then` / `yield_self` landed: +5 PASS, 0 DIFF.
 Both were in the blanket refusal list; they now emit
 `sp_then(x : T, &block : T -> U) : U forall T, U` (the block's value, where
 Crystal's `tap` answers the receiver; `x : T` is required or Crystal reports
@@ -466,9 +476,9 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-None. Run `20261028-102250` is adopted (PASS 1,015, 0 regressions, 71 DIFFs
-classified); HEAD is five commits ahead and the next run will confirm
-1,020 / 71 / 2 / 316 / 0 / 6,537.
+None. Run `20261028-121459` is adopted (PASS 1,020, 0 regressions, 71 DIFFs
+classified); HEAD is four commits ahead and the next run will confirm
+1,033 / 71 / 2 / 316 / 0 / 6,524.
 ## Tree note (other writer)
 
 `docs/internals/crystal-corpus-delta.md` is an untracked spec written by another
