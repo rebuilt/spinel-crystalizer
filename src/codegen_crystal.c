@@ -1392,6 +1392,35 @@ static int cr_read_is_spstr(CrGen *g, int recv) {
    heterogeneous boxed hash. Its emitted type is Hash(SpValue, SpValue), so a
    store must box both operands. A default-hash block parameter has the same
    analyzer kind but is emitted as a concrete Hash(K, V); it is excluded. */
+/* The key/value kinds a typed hash kind holds, or 0 when the kind carries a
+   boxed (poly) side or is not a hash at all. */
+static int cr_hash_kv(TyKind t, TyKind *k, TyKind *v) {
+  switch (t) {
+    case TY_STR_INT_HASH: *k = TY_STRING; *v = TY_INT;    return 1;
+    case TY_STR_STR_HASH: *k = TY_STRING; *v = TY_STRING; return 1;
+    case TY_INT_INT_HASH: *k = TY_INT;    *v = TY_INT;    return 1;
+    case TY_INT_STR_HASH: *k = TY_INT;    *v = TY_STRING; return 1;
+    default: return 0;
+  }
+}
+
+/* True when a store of `key`/`val` into a receiver of kind `ht` cannot type
+   check: Ruby widens the hash, while the emitted Hash(K, V) rejects the pair.
+   A boxed side (the *_POLY_HASH kinds) and a mismatched-kind STRBUF value are
+   deliberately NOT claimed -- the runtime helpers box those. */
+static int cr_hash_store_mismatch(CrGen *g, TyKind ht, int key, int val) {
+  TyKind hk, hv;
+  if (!cr_hash_kv(ht, &hk, &hv)) return 0;
+  TyKind kt = comp_ntype(g->c, key), vt = comp_ntype(g->c, val);
+  if (kt == TY_UNKNOWN || vt == TY_UNKNOWN) return 0;
+  int key_ok = (kt == hk);
+  int val_ok = (vt == hv) || (hv == TY_STRING && (vt == TY_STRBUF || vt == TY_STRING));
+  /* A string-ish key is fine for a String-keyed hash even when the value was
+     read out of a mutable slot. */
+  if (hk == TY_STRING && (kt == TY_STRBUF || kt == TY_STRING)) key_ok = 1;
+  return !(key_ok && val_ok);
+}
+
 static int cr_recv_poly_hash_param(CrGen *g, int recv) {
   if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
   const char *n = nt_str(g->nt, recv, "name");
@@ -7833,6 +7862,22 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
     g->nil_ok = savr;
     buf_puts(b, (nilable || nilmiss) ? "]?" : "]");
     if (nilmiss) buf_puts(b, " || SpValue.new(nil))");
+    return 1;
+  }
+
+  /* A store whose key or value kind differs from the receiver's typed hash:
+     Ruby widens the hash (`{:a => 1}["b"] = 2` is a mixed-key hash), while the
+     emitted Hash(K, V) cannot hold the pair, so Crystal rejects the call. Name
+     the shape instead of emitting a call that cannot type check. */
+  TyKind hst = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+  if (recv >= 0 && sp_streq(name, "[]=") && argc == 2 &&
+      ty_is_hash(hst) && cr_hash_store_mismatch(g, hst, argv[0], argv[1]) &&
+      !cr_recv_pin_kind(g, recv) && cr_recv_poly_hash_param(g, recv) == 0 &&
+      !cr_user_method_ok(g, name, hst, 0)) {
+    cr_mark_unsupported(g, id,
+      "a Hash store whose key or value kind differs from the receiver's typed "
+      "Hash (Ruby widens the hash; Crystal's Hash(K, V) rejects the pair)");
+    buf_puts(b, "nil");
     return 1;
   }
 

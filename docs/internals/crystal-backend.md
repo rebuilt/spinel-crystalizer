@@ -5011,6 +5011,23 @@ their reasons: String methods on a union receiver (`sub`/`split`), multi-argumen
 three need the emitted-union/container-widening fact. Expected adopted-relative
 counts: **PASS 1,020**, DIFF 71, BUILDFAIL 317, REFUSED 6,536.
 
+### M3 iteration 181: typed-hash stores of a foreign kind name their refusal (2026-10-28)
+
+Ruby widens a hash on a foreign key or value (`{:a => 1}["b"] = 2` is a
+mixed-key hash); the emitted `Hash(K, V)` cannot hold the pair, so Crystal
+rejects the store outright. The emitter now names the shape at the Ruby line
+("a Hash store whose key or value kind differs from the receiver's typed Hash")
+through a deliberately narrow predicate: only the four fully-typed kinds
+(`Hash(String|Int, String|Int)`), only when the receiver is not a pinned/boxed
+carrier and not a poly hash parameter (those keep `sp_hash_store_any`), and a
+String-ish key/value is accepted for a String side. Measured over the
+320-program BUILDFAIL list: 8 PASS / 0 DIFF / 7 REFUSED / 305 BUILDFAIL. The 87
+baselined-PASS programs containing an index store all still PASS. Manifest diff
+exactly 1 program. Expected adopted-relative counts: **PASS 1,020**, DIFF 71,
+BUILDFAIL 316, REFUSED 6,537. The remaining hash-store failures have other
+roots (a value side declared `Array(SpValue)` where it should be `SpValue`, and
+array stores needing the container widening).
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

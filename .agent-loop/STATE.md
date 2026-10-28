@@ -1,11 +1,25 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 180: SpStr identity, +2 PASS)
-Base commit: `380b187e6` (iteration 179: numbered `\k<...>` backrefs, +2 PASS)
+Last updated: 2026-10-28 (iteration 181: typed-hash store refusals)
+Base commit: `28a73061c` (iteration 180: SpStr identity, +2 PASS)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,012 PASS)
 PASS **1,012** adopted (run `20261028-083539`); DIFF 71 (0 fixable);
 BUILDFAIL 320; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,534
-Status: **`SpStr#equal?` identity: +2 PASS, manifest moves wholesale.**
+Status: **typed-hash stores of a foreign kind now name their refusal.**
+Ruby widens a hash on a foreign key/value; the emitted `Hash(K, V)` cannot hold
+the pair, so Crystal rejected the store. A narrow predicate now refuses the
+shape at the Ruby line: only the four fully-typed kinds
+(`Hash(String|Int, String|Int)`), only when the receiver is not pinned/boxed and
+not a poly hash parameter, with String-ish key/value accepted for a String side.
+Measured over the 320-program BUILDFAIL list: **8 PASS / 0 DIFF / 7 REFUSED /
+305 BUILDFAIL** (one BUILDFAIL→REFUSED). The 87 baselined-PASS programs
+containing an index store all still PASS; manifest diff exactly 1 program.
+**The poly-parameter widening STATE named was NOT attempted**: the parameter is
+emitted unannotated and Crystal infers it from call sites, so the fix is the
+whole poly-boundary representation (box at every call site, unbox every use, and
+a container arm for `sp_box_send`) — see the experiment note. Expected
+adopted-relative counts: **PASS 1,020**, DIFF 71, BUILDFAIL 316, REFUSED 6,537.
+Status (iteration 180): `SpStr#equal?` identity: +2 PASS, manifest moves wholesale.
 `test_int_element_alias_not_string` and `test_string_alias_out_of_container`
 failed with `undefined method 'equal?' for SpStr` — the `equal?` arm declines a
 boxed receiver, so the call emitted natively. `SpStr` now carries Ruby's
