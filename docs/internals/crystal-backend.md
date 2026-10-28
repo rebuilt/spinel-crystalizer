@@ -5173,6 +5173,21 @@ regressions** and the difference inventory classifies all 71 DIFFs, so
 none lost). HEAD (`08481d166`) is one commit ahead (`Hash#key?`, +3), so the next
 run should read **1,037 / 71 / 2 / 320 / 0 / 6,517**.
 
+### M3 iteration 191: `Time.at` sub-second forms measured, reverted (2026-10-28)
+
+Crystal's `Time.unix_ns` does take nanoseconds, so `Time.at(1_600_000_000.5)`,
+`Time.at(sec, usec)` and a Float expression all translate (the literal's own
+decimal text is converted to whole nanoseconds at compile time, since a Float64
+cannot round-trip `1234567890.123456789`; the `_i64` suffix is required on every
+integer in the expression). With a `Time` arm added to `sp_cmp_any`,
+`sort_by { |s| Time.at(…) }` orders by instant exactly as CRuby does. The 11
+sole-obstacle programs still gave **0 PASS / 1 DIFF / 5 BUILDFAIL / 5 REFUSED**,
+because each then stops on the **Time method surface** the refusal had hidden
+(`to_f`, `floor`, `usec`, `round`, `eql?`, and a `sort_by!` path that dies in
+Crystal's fiber stack pool). The unit of work is that surface, not the
+constructor. Everything was reverted; counts unchanged (PASS 1,034 adopted /
+1,037 expected at HEAD, DIFF 71, BUILDFAIL 320, REFUSED 6,517).
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

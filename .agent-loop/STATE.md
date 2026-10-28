@@ -1,12 +1,22 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 190: full run adopted, 1,034 PASS)
-Base commit: `08481d166` (iteration 189: Hash#key? rename, +3 PASS)
+Last updated: 2026-10-28 (iteration 191: Time.at sub-second forms measured, reverted)
+Base commit: `9973b59f8` (iteration 190: full run adopted, 1,034 PASS)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,034 PASS)
 PASS **1,034** adopted (run `20261028-144336`, at `df2be37fd`); DIFF 71
 (0 fixable); BUILDFAIL 317; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,515
-Status: **full run `20261028-144336` adopted and re-baselined: 1,034 PASS, 0
-regressions.** PASS 1,034 / DIFF 71 / EXITDIFF 2 / BUILDFAIL 317 /
+Status: **no source change; `Time.at` sub-second forms measured and reverted.**
+`Time.unix_ns` covers `Time.at(float)`, `Time.at(sec, usec)` and a Float
+expression (the literal's decimal text converts to whole nanoseconds at compile
+time; `_i64` is needed on every integer), and a `Time` arm in `sp_cmp_any` makes
+`sort_by` over instants exact. But the 11 sole-obstacle programs gave **0 PASS /
+1 DIFF / 5 BUILDFAIL / 5 REFUSED**: each then stops on the **Time method
+surface** the refusal had hidden (`to_f`, `floor`, `usec`, `round`, `eql?`, plus a
+`sort_by!` path dying in Crystal's fiber stack pool). The unit of work is that
+surface, not the constructor. Everything reverted; counts unchanged: PASS 1,034
+adopted (1,037 expected at HEAD), DIFF 71, BUILDFAIL 320, REFUSED 6,517.
+Status (iteration 190): full run `20261028-144336` adopted and re-baselined:
+1,034 PASS, 0 regressions. PASS 1,034 / DIFF 71 / EXITDIFF 2 / BUILDFAIL 317 /
 BUILDTIMEOUT 0 / REFUSED 6,515 over 7,939 programs; the corpus gate against the
 1,020 baseline reports 0 regressions and the inventory classifies all 71 DIFFs.
 26 baseline lines changed: **14 gained PASS** (the `eql?` eight, the
