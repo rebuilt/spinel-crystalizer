@@ -5140,6 +5140,23 @@ range") — the same class as BLOCKERS #22. Everything was reverted; counts
 unchanged (PASS 1,020 adopted / 1,034 expected at HEAD, DIFF 71, BUILDFAIL 320,
 REFUSED 6,520).
 
+### M3 iteration 189: `Hash#key?` → `has_key?` (+3 PASS) (2026-10-28)
+
+A rebuilt sole-obstacle method histogram has no free table rungs left (`equal?`,
+`eql?` and `then` are done). `Hash#key?` is Ruby's `has_key?` exactly, and
+Crystal spells only the latter, so the name is translated for hash receivers and
+the per-type refusal is removed. The first measurement gave 3 PASS + 1 DIFF:
+`test_hash_range_key` diverges on a *Range* key, because Ruby compares hash keys
+with `eql?`+hash while Crystal's `has_key?` uses `==`+hash and the two disagree
+when the endpoint classes differ (`(1..2).eql?(1..2.0)` false, `==` true) — a
+narrow refusal for a Range argument keeps that program REFUSED. Measured after
+the narrowing: **3 PASS / 1 REFUSED / 4 BUILDFAIL / 0 DIFF**; no baselined-PASS
+program calls `.key?`. `freeze` was also measured (a no-op answering the
+receiver): **9 PASS / 2 DIFF**, both DIFFs the frozen-state semantics
+(`FrozenError` on mutation), so it stays parked behind a real frozen flag.
+Expected adopted-relative counts: **PASS 1,037**, DIFF 71, BUILDFAIL 320,
+REFUSED 6,517.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

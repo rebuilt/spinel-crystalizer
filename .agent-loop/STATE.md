@@ -1,12 +1,25 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 188: array index-nil rung measured, reverted)
-Base commit: `df2be37fd` (iteration 187: String#slice mapped, +1 PASS)
+Last updated: 2026-10-28 (iteration 189: Hash#key? rename, +3 PASS)
+Base commit: `d892c0bba` (iteration 188: array index-nil rung measured, reverted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,020 PASS)
 PASS **1,020** adopted (run `20261028-121459`, at `48b8274fd`); DIFF 71
 (0 fixable); BUILDFAIL 305; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,541
-Status: **no source change; the array index-nil rung was built, measured and
-reverted.** The follow-up to 187 built `sp_slice2` (Ruby's `a[start, len]` nil +
+Status: **`Hash#key?` translates to `has_key?`: +3 PASS, 0 DIFF.**
+A rebuilt sole-obstacle method histogram has no free table rungs left. Ruby's
+`Hash#key?` is `has_key?` exactly, and Crystal spells only the latter, so the
+name is translated for hash receivers and the per-type refusal is removed. The
+first measurement gave 3 PASS + 1 DIFF: `test_hash_range_key` diverges on a
+*Range* key, because Ruby compares hash keys with `eql?`+hash while Crystal's
+`has_key?` uses `==`+hash and the two disagree when the endpoint classes differ
+(`(1..2).eql?(1..2.0)` false, `==` true); a narrow refusal for a Range argument
+keeps that program REFUSED. Measured after the narrowing: **3 PASS / 1 REFUSED /
+4 BUILDFAIL / 0 DIFF**; no baselined-PASS program calls `.key?`. `freeze` was
+also measured as a no-op (9 PASS / 2 DIFF — both the frozen-state semantics), so
+it stays parked behind a real frozen flag. Expected adopted-relative counts:
+**PASS 1,037**, DIFF 71, BUILDFAIL 320, REFUSED 6,517.
+Status (iteration 188): no source change; the array index-nil rung was built,
+measured and reverted. The follow-up to 187 built `sp_slice2` (Ruby's `a[start, len]` nil +
 truncation, probed on seven forms), the `slice` nil_ok hand-off, array Range
 reads via `[]?`, and the array `slice` mapping. Each variant was blocked
 differently: nilable only in nil-tolerant contexts leaves `x = a[4..]` raising

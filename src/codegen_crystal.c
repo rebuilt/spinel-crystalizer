@@ -4006,6 +4006,10 @@ static int cr_any_method_named(CrGen *g, const char *n) {
 }
 
 static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) {
+  /* Ruby's Hash#key? IS has_key? (same key comparison, same answer); Crystal
+     spells only the latter. */
+  if (sp_streq(n, "key?") && recv >= 0 && ty_is_hash(comp_ntype(g->c, recv)))
+    return "has_key?";
   if (sp_streq(n, "include?")) {
     TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
     /* Hash#include? checks keys; Crystal's Hash answers that as has_key?. */
@@ -4435,7 +4439,7 @@ static const char *cr_missing_method(CrGen *g, int id, int recv, const char *nam
     if (sp_streq(name, "fetch_values")) return "Crystal's Hash has no fetch_values";
     if (sp_streq(name, "flatten"))  return "Crystal's Hash has no flatten";
     if (sp_streq(name, "value?"))   return "Crystal's Hash has no value?";
-    if (sp_streq(name, "key?"))     return "Crystal's Hash has no key?; use has_key?";
+
   }
   if (rt == TY_MUTEX && sp_streq(name, "locked?"))
     return "Crystal's Mutex has no locked?";
@@ -8234,6 +8238,21 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       !cr_user_method_ok(g, name, srt, 0)) {
     CrCall ic = { id, "[]", recv, argc, argv, block };
     if (cr_emit_index_call(g, &ic, b)) return 1;
+  }
+
+  /* Ruby's Hash#key? with a RANGE key: Ruby compares hash keys with eql?+hash,
+     Crystal's has_key? with ==+hash, and the two disagree for a Range whose
+     endpoint classes differ ((1..2).eql?(1..2.0) is false, == is true). Refuse
+     that one shape; every other key kind translates (see cr_translate_name). */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "key?") &&
+      ty_is_hash(srt) && !cr_user_method_ok(g, name, srt, 0) &&
+      (comp_ntype(g->c, argv[0]) == TY_RANGE ||
+       comp_ntype(g->c, argv[0]) == TY_FLOAT_RANGE)) {
+    cr_mark_unsupported(g, id,
+      "Hash#key? with a Range key (Ruby compares keys with eql?, which differs "
+      "from Crystal's == when the endpoint classes differ)");
+    buf_puts(b, "nil");
+    return 1;
   }
 
   /* Ruby's `then` / `yield_self` pass the receiver to the block and answer the
