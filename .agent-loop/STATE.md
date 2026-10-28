@@ -1,11 +1,27 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 174: full run adopted — M1 closed at 1,012 PASS)
-Base commit: `4d0b23698` (iteration 173: container-method cluster, +1 PASS)
+Last updated: 2026-10-28 (iteration 175: M3 tail — 2 named refusals, hidden DIFF removed)
+Base commit: `357794059` (iteration 174: full run adopted, M1 closed at 1,012 PASS)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,012 PASS)
 PASS **1,012** adopted (run `20261028-083539`); DIFF 71 (0 fixable);
 BUILDFAIL 320; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,534
-Status: **full corpus run adopted and re-baselined; M1 is closed.**
+Status: **M3 tail worked: 2 named refusals, a hidden DIFF removed.**
+The build-failure survey on the adopted run shows 320 BUILDFAILs, **273
+singletons** (largest cluster 3), so M3 is a per-family tail. Two untranslatable
+shapes are now refused by name: a **blockless `map` on a concrete Array** (Ruby
+answers a lazy Enumerator; the backend's Enumerator is eager, and Crystal's
+`Array#map` needs a block) — 2 programs — and **Ruby's raw binary IO**
+(`sysread`/`syswrite`/`sysseek` and their outbuf protocol) — 1 program.
+Re-running the 320-program list at HEAD also caught a **hidden BUILDFAIL→DIFF**
+the adopted baseline cannot see: iteration 173's `Array.new(n)` →
+`Array(Nil).new(n)` arm made `test_bundle_poly_b1` build, and its
+`Array.new(3) == [nil,nil,nil]` compares `Array(Nil)` against the boxed RHS and
+answers false where Ruby answers true; the arm produced no PASS anywhere, so it
+is **reverted**. Measured over the 320: **1 PASS (`test_hash_update_multi_arg`,
+the iteration-173 `Hash#update` fold, now verified), 0 DIFF, 6 REFUSED, 313
+BUILDFAIL**. Manifest diff exactly 4 programs; emitted 1,402 → 1,399. The next
+full run should read **1,013 / 71 / 2 / 317 / 0 / 6,536**.
+Status (iteration 174): full corpus run adopted; M1 closed at 1,012 PASS.
 Run `20261028-083539` (loop-owned, at `665198b27`; iteration 173's cluster
 commit lands after it) reports **PASS 1,012 / DIFF 71 / EXITDIFF 2 /
 BUILDFAIL 320 / BUILDTIMEOUT 0 / REFUSED 6,534** over 7,939 programs;

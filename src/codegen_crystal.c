@@ -4353,6 +4353,13 @@ static const char *cr_missing_method(CrGen *g, int id, int recv, const char *nam
   }
   if (rt == TY_MUTEX && sp_streq(name, "locked?"))
     return "Crystal's Mutex has no locked?";
+  /* Ruby's raw binary IO calls carry an outbuf protocol Crystal's IO does not
+     have: sysread(len, outbuf) replaces outbuf and answers it, syswrite answers
+     the byte count, sysseek is the raw-offset form. Named rather than emitted. */
+  if (rt == TY_IO && (sp_streq(name, "sysread") || sp_streq(name, "syswrite") ||
+                      sp_streq(name, "sysseek")))
+    return "Ruby's raw binary IO (sysread/syswrite/sysseek and their outbuf "
+           "protocol) has no Crystal form";
   /* Methods Crystal's Object simply has not, whatever the receiver. A concrete
      receiver is already refused by the name allowlist, but a poly/untyped one
      (a Time, a Thread, a container element) reaches dynamic dispatch and then
@@ -8960,22 +8967,6 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
-  /* Ruby's Array.new(n) with a size and nothing else is n nils. Crystal needs
-     the element type spelled, and the analyzer leaves this call with no concrete
-     array kind, so the faithful spelling is Array(Nil). A call the analyzer DID
-     pin to a concrete array keeps the annotated `Array.new(n)`, whose T comes
-     from the declaration. */
-  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "new") &&
-      nt_kind(g->nt, recv) == NK_ConstantReadNode &&
-      sp_streq(nt_str(g->nt, recv, "name"), "Array") &&
-      (comp_ntype(g->c, argv[0]) == TY_INT || comp_ntype(g->c, argv[0]) == TY_BIGINT) &&
-      (comp_ntype(g->c, id) == TY_POLY_ARRAY || comp_ntype(g->c, id) == TY_UNKNOWN)) {
-    buf_puts(b, "Array(Nil).new(");
-    cr_emit_expr(g, argv[0], b);
-    buf_puts(b, ")");
-    return 1;
-  }
-
   /* Array.new(arg) whose argument kind is not known at compile time: Ruby takes
      the array-copy form for an Array and the size form for an Integer, and the
      two spellings differ, so a union cannot be emitted without a run-time
@@ -8989,6 +8980,20 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       "Array.new with an argument whose kind is unknown at compile time (Ruby "
       "copies an Array and counts an Integer; the two spellings differ)");
     buf_puts(b, "Array(SpValue).new");
+    return 1;
+  }
+
+  /* A blockless `map` on a concrete Array answers a lazy Enumerator in Ruby.
+     Crystal's Array#map requires a block, and the Enumerator the backend models
+     is eager (it materializes), so the lazy chain this call starts has no
+     faithful spelling: name it instead of emitting a call that cannot compile. */
+  if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "map") &&
+      (ty_is_array(srt) || ty_is_obj_array(srt) || srt == TY_POLY_ARRAY) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    cr_mark_unsupported(g, id,
+      "a blockless `map` (Ruby answers a lazy Enumerator; Crystal's Array#map "
+      "requires a block and the backend's Enumerator is eager)");
+    buf_puts(b, "nil");
     return 1;
   }
 

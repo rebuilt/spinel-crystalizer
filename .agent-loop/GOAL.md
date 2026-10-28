@@ -54,8 +54,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `String#unpack1` and the Ruby error-class names, and iteration 171 a
       further **+5 PASS** (999 expected) from `catch`/`throw`, and iteration 172
       a further **+6 PASS** (1005 expected) from `equal?`, and iteration 173 a
-      further **+1 PASS** (1006 expected) from the container-method cluster; the
-      next loop-owned full run re-baselines the whole set. The
+      further **+1 PASS** (1006 expected) from the container-method cluster; run
+      `20261028-083539` then re-baselined **1,012**, and iteration 175's M3 tail
+      work (two named refusals plus an arm reverted for a hidden DIFF) puts HEAD
+      at **1,013 expected**, with the DIFF count unchanged at 71. The
       remaining PASSes come from the M3 frontier: the remaining DIFFs are mostly
       structural, and the residual refusals cluster around representation rungs
       (Proc/lambda, Method and class objects, Rational/Complex, poly dispatch,

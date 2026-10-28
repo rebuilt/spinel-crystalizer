@@ -4904,6 +4904,25 @@ turns `test_array_new_copy` / `test_array_fill_string_alias` /
 `test_array_fill_widen` into named refusals, so the next run should read
 1,013 / 71 / 2 / 317 / 0 / 6,536.
 
+### M3 iteration 175: two named refusals, and an arm reverted for a hidden DIFF (2026-10-28)
+
+M3's frontier after the 1,012-PASS adoption is a long tail: the build-failure
+survey on run `20261028-083539` reports 320 BUILDFAILs with **273 singletons**
+(largest cluster 3), so the work is per-family. Two shapes that cannot be
+translated are now refused by name instead of shipped for Crystal to reject: a
+**blockless `map` on a concrete Array** (Ruby answers a lazy Enumerator; the
+backend's Enumerator is eager and Crystal's `Array#map` needs a block) and
+**Ruby's raw binary IO** (`sysread`/`syswrite`/`sysseek` and their outbuf
+protocol). Re-running the 320-program list at HEAD also exposed a **hidden
+BUILDFAIL→DIFF** the adopted baseline could not see: iteration 173's
+`Array.new(n)` → `Array(Nil).new(n)` arm made `test_bundle_poly_b1` build, and
+its `Array.new(3) == [nil,nil,nil]` then compares `Array(Nil)` against the
+boxed RHS and answers false where Ruby answers true. That arm produced no PASS
+anywhere, so it is reverted. Measured over the 320: **1 PASS (the `Hash#update`
+fold, now verified), 0 DIFF, 6 REFUSED, 313 BUILDFAIL**. Manifest diff exactly
+4 programs; emitted 1,402 → 1,399. Expected adopted-relative counts:
+**PASS 1,013**, DIFF 71, BUILDFAIL 317, REFUSED 6,536.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
