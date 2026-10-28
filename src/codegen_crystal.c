@@ -220,6 +220,10 @@ typedef struct {
   int uses_add_any;     /* `+` on a poly/union receiver went through
                            sp_add_any (Int/Float arithmetic, String concat,
                            TypeError otherwise). */
+  int uses_len_any;     /* size/length on a union-emitted local went through
+                           sp_len_any (String/SpStr/Array/Hash size, Int#size). */
+  int uses_chars_any;   /* `chars` on a poly/union receiver went through
+                           sp_chars_any (String arm only). */
   int uses_each_byte;   /* each_byte/each_codepoint on a poly/union receiver went
                            through sp_each_byte/sp_each_codepoint (Array of byte
                            values, NoMethodError for a non-String). */
@@ -3195,6 +3199,39 @@ static int cr_one_sided_range(CrGen *g, int recv, int *beginless, int *endless) 
   *beginless = (l < 0 && r >= 0);
   *endless = (l >= 0 && r < 0);
   return (*beginless || *endless) ? id : -1;
+}
+
+/* Is `id` an array literal (or a local bound to one) whose element KINDS
+   differ? A multiple assignment from it binds targets whose emitted Crystal
+   type is a UNION (`i, text = [0, "hello"]`). */
+static int cr_array_literal_mixed(CrGen *g, int id) {
+  if (id < 0) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode) return cr_array_literal_mixed(g, nt_ref(g->nt, id, "body"));
+  if (k == NK_LocalVariableReadNode) {
+    const char *n = nt_str(g->nt, id, "name");
+    Scope *sc = comp_scope_of(g->c, id);
+    int lit = -1, writes = 0;
+    for (int w = 0; n && w < g->nt->count; w++) {
+      if (nt_kind(g->nt, w) != NK_LocalVariableWriteNode) continue;
+      const char *wn = nt_str(g->nt, w, "name");
+      if (!wn || !sp_streq(wn, n) || comp_scope_of(g->c, w) != sc) continue;
+      writes++;
+      int v = nt_ref(g->nt, w, "value");
+      if (v >= 0 && nt_kind(g->nt, v) == NK_ArrayNode) lit = v;
+    }
+    if (!n || writes != 1 || lit < 0) return 0;
+    id = lit;
+  }
+  if (nt_kind(g->nt, id) != NK_ArrayNode) return 0;
+  int n = 0; const int *els = nt_arr(g->nt, id, "elements", &n);
+  TyKind first = TY_UNKNOWN;
+  for (int i = 0; i < n; i++) {
+    TyKind t = comp_ntype(g->c, els[i]);
+    if (i == 0) first = t;
+    else if (t != first) return 1;
+  }
+  return 0;
 }
 
 /* Does `val` (an ArrayNode) hold a beginless/endless Range element? */
@@ -9254,6 +9291,43 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      map compiles one block whose return type must unify across every arm.
      A block form on such a receiver is emitted as it has always been, refusal
      being no more honest than the model's own answer. */
+  /* Ruby's Array#combination(n); Crystal spells it combinations(n) and answers
+     the combinations eagerly (Ruby's blockless form is an Enumerator used with
+     select/size/to_a). A block runs over that Array. */
+  {
+    int comb = sp_streq(name, "combination") || sp_streq(name, "permutation") ||
+               sp_streq(name, "repeated_combination") ||
+               sp_streq(name, "repeated_permutation");
+    if (recv >= 0 && argc == 1 && comb &&
+        (ty_is_array(comp_ntype(g->c, recv)) || comp_ntype(g->c, recv) == TY_POLY ||
+         comp_ntype(g->c, recv) == TY_UNKNOWN || cr_value_emitted_union(g, recv)) &&
+        !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0) &&
+        !cr_any_method_named(g, name)) {
+      cr_emit_recv(g, recv, b);
+      buf_printf(b, ".%ss(", name);
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      if (block >= 0) {
+        buf_puts(b, ".each");
+        cr_emit_block(b, g, block, 0, recv, name);
+      }
+      return 1;
+    }
+  }
+  /* `size`/`length` on a mixed-literal element (a union of String and a
+     non-collection): Crystal's `.size` does not exist on the other arm. Ruby's
+     String/Array/Hash answer their count, Integer#size a machine word, and
+     Integer#length/most others raise NoMethodError. */
+  if (recv >= 0 && argc == 0 && block < 0 &&
+      (sp_streq(name, "size") || sp_streq(name, "length")) &&
+      cr_value_emitted_union(g, recv) &&
+      !cr_user_method_ok(g, name, TY_POLY, 0)) {
+    g->uses_len_any = 1;
+    buf_puts(b, "sp_len_any(");
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, ", \"%s\")", name);
+    return 1;
+  }
   if (recv >= 0 && sp_streq(name, "chars") && argc == 0 &&
       (comp_ntype(g->c, recv) == TY_STRING || cr_is_poly(comp_ntype(g->c, recv)) ||
        comp_ntype(g->c, recv) == TY_UNKNOWN) &&
@@ -9268,6 +9342,17 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     if (comp_ntype(g->c, recv) == TY_STRING) {
       cr_emit_recv(g, recv, b);
       buf_puts(b, ".chars.map(&.to_s)");
+    } else if (cr_value_emitted_union(g, recv)) {
+      /* A mixed-literal element known to be a union: the String arm answers
+         one-character Strings, any other arm raises Ruby's NoMethodError.
+         `sp_chars_any` dispatches at compile time over the union (calling
+         `.chars` on the receiver itself does not compile on a non-String arm).
+         A general poly receiver keeps `sp_chars_str`, whose model also answers a
+         user class's own chars (replacing it regressed three PASSes). */
+      g->uses_chars_any = 1;
+      buf_puts(b, "sp_chars_any(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")");
     } else {
       buf_puts(b, "sp_chars_str(");
       cr_emit_recv(g, recv, b);
@@ -11045,6 +11130,26 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
          targets are supported; a nested/ivar target is refused. */
       int tn = 0; const int *targets = nt_arr(g->nt, id, "lefts", &tn);
       int val = nt_ref(g->nt, id, "value");
+      /* A multiple assignment from a MIXED array literal binds each target to a
+         union element type (`i, text = [0, "hello"]`); record the targets so a
+         receiver use (`text.each_char`) takes the union dispatch. */
+      if (val >= 0 && cr_array_literal_mixed(g, val)) {
+        for (int i = 0; i < tn; i++) {
+          const char *nm = nt_str(g->nt, targets[i], "name");
+          if (nm) cr_pin_add_local(g, &g->union_locals, id, nm);
+        }
+        int rn2 = 0; const int *rights2 = nt_arr(g->nt, id, "rights", &rn2);
+        for (int i = 0; i < rn2; i++) {
+          const char *nm = nt_str(g->nt, rights2[i], "name");
+          if (nm) cr_pin_add_local(g, &g->union_locals, id, nm);
+        }
+        int rest2 = nt_ref(g->nt, id, "rest");
+        if (rest2 >= 0) {
+          int rt = nt_ref(g->nt, rest2, "expression");
+          const char *nm = rt >= 0 ? nt_str(g->nt, rt, "name") : NULL;
+          if (nm) cr_pin_add_local(g, &g->union_locals, id, nm);
+        }
+      }
       int ok = (tn > 0);
       for (int i = 0; i < tn && ok; i++)
         if (nt_kind(g->nt, targets[i]) != NK_LocalVariableTargetNode) ok = 0;
@@ -13633,6 +13738,39 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  else\n"
     "    raise TypeError.new(\"#{sp_coerce_name(y)} can't be coerced into #{sp_coerce_name(x)}\")\n"
     "  end\n"
+    "end\n\n");
+
+  /* size/length on a union-emitted local. Appended only when used. */
+  if (g.uses_len_any) buf_puts(&b,
+    "def sp_len_any(x : String, name : String) : Int64\n"
+    "  x.size.to_i64\n"
+    "end\n"
+    "def sp_len_any(x : SpStr, name : String) : Int64\n"
+    "  x.size.to_i64\n"
+    "end\n"
+    "def sp_len_any(x : Array, name : String) : Int64\n"
+    "  x.size.to_i64\n"
+    "end\n"
+    "def sp_len_any(x : Hash, name : String) : Int64\n"
+    "  x.size.to_i64\n"
+    "end\n"
+    "def sp_len_any(x : Int, name : String) : Int64\n"
+    "  name == \"size\" ? 8_i64 : raise NoMethodError.new(\"undefined method '#{name}' for an instance of Int64\")\n"
+    "end\n"
+    "def sp_len_any(x, name : String) : Int64\n"
+    "  raise NoMethodError.new(\"undefined method '#{name}' for an instance of #{x.class}\")\n"
+    "end\n\n");
+
+  /* chars on a poly/union receiver. Appended only when used. */
+  if (g.uses_chars_any) buf_puts(&b,
+    "def sp_chars_any(x : String) : Array(String)\n"
+    "  x.chars.map(&.to_s)\n"
+    "end\n"
+    "def sp_chars_any(x : SpStr) : Array(String)\n"
+    "  x.to_s.chars.map(&.to_s)\n"
+    "end\n"
+    "def sp_chars_any(x)\n"
+    "  raise NoMethodError.new(\"undefined method 'chars' for an instance of #{x.class}\")\n"
     "end\n\n");
 
   /* each_byte/each_codepoint on a poly/union receiver. Appended only when used. */

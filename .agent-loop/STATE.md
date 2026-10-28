@@ -1,16 +1,17 @@
 # Loop state
 
-Last updated: 2026-10-27 (iteration 6: sixteenth full corpus run adopted; timeouts verified)
+Last updated: 2026-10-27 (iteration 7 / loop 157: union masgn/chars/combination)
 Base commit: `a2e4a45e1` (iteration 150: state header refresh)
 Current milestone: **M3 — zero BUILDFAIL rows** (304 at the adopted 969 baseline)
-PASS **969** adopted (973 verified); DIFF 71 (0 fixable); BUILDFAIL 304;
-BUILDTIMEOUT 4 (all four verified PASS with an 1800 s cap); REFUSED 6,589
-Status: **green; the sixteenth full run adopted after a timeout triage.** The
-run gains 54 PASS over the 918 baseline (the boxed-value/typed-boundary family,
-`Hash#sum`, the File surface, hash/array unboxes, one-class hash reads, the
-`each_byte` family and the named refusals). Four `BUILDTIMEOUT`s were re-run
-with an 1800 s cap and all four PASS, so the adopted 969 is a floor and the true
-count is 973.
+PASS **969** adopted (976 verified); DIFF 71 (0 fixable); BUILDFAIL 305 (304 at
+the adopted baseline); BUILDTIMEOUT 4 (all four verified PASS); REFUSED 6,585
+Status: **green; three PASS landed from four small rungs.** The emitted-union
+fact now reaches multiple-assignment targets, `chars`/`size` on a union-emitted
+local dispatch through new helpers, and Array combinatorics rename to Crystal's
+`...s` spellings. `test_container_read_blockless_enumerator` BUILDFAIL→PASS and
+`test_array_combination` / `test_array_combination_block` REFUSED→PASS; two
+combinatorics programs went REFUSED→BUILDFAIL on Crystal's Int64 `combinations`
+type bug (the Ruby-semantics port is the follow-up).
 
 ## Before iteration 1
 
@@ -191,13 +192,11 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Next item
 
-The frontier's remaining rungs are unchanged: the runtime-helper edits validated
-by a full run (`sp_send_any1`'s container fallback for the boxed-`[]` rung;
-`sp_unbox_sym`), and the parked representation rungs. The cheapest new probe is
-the emitted-union fact on **masgn targets** (`i, text = pair` then
-`text.each_char`), which is the last gap in
-`test_container_read_blockless_enumerator`; then re-run that program and the
-`masgn_*`/`poly_*` subsets.
+Port Ruby's Array combinatorics to runtime helpers (`sp_combination`,
+`sp_permutation`, `sp_repeated_combination`, `sp_repeated_permutation`) so the two
+REFUSED→BUILDFAIL programs build, then decide their disposition (the blockless
+Enumerator's class is a separate model). After that, the runtime-helper rungs the
+16th run now validates (`sp_send_any1` container fallback, `sp_unbox_sym`).
 
 ## M2 history (closed at iteration 41)
 
@@ -3804,6 +3803,7 @@ program the manifest moves before landing.
 
 ## Recent iterations
 
+| 157 | 2026-10-27 | iteration 7: union masgn/chars/combination | 3 PASS gained, 0 regressions; gate green | 972 adopted (976 true) | masgn targets join `union_locals`; `sp_chars_any`/`sp_len_any` for union-emitted receivers; Array combinatorics renamed to `...s`; two REFUSED→BUILDFAIL on Crystal's Int64 combinations bug. |
 | 155 | 2026-10-27 | iteration 6: sixteenth full-corpus re-baseline | adopted run `20261027-184129`; 4 timeouts re-run PASS; gate green | **969** (973 verified) | 54 gains since 918; 4 BUILDTIMEOUT rows verified PASS at an 1800 s cap; inventory 71 rows (1 stale row removed). |
 | 154 | 2026-10-27 | iteration 5: each_byte family on a union | 1 BUILDFAIL→PASS, 0 regressions; gate green | 975* expected | `sp_each_byte`/`sp_each_codepoint`/`sp_each_char`/`sp_each_line` (String arm → Array, NoMethodError otherwise, block over the Array); `test_poly_each_byte` PASS; manifest changed for 4 programs. *Expected count, not a re-baseline. |
 | 152 | 2026-10-27 | iteration 3 (restarted): delta-runner outdir fix | no source change; script fix validated on stale/completed dirs; gate green | 974 expected | `crystal_corpus_delta.sh` now refuses only an outdir holding `results.txt`, not one a caller pre-created with a log; the "outdir is not empty" blocker is cleared for the next driver cycle. |

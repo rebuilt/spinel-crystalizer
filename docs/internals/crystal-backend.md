@@ -4604,6 +4604,28 @@ run's measured `BUILDTIMEOUT` rows (the corpus gate accepts the status and a
 future run re-tries them). `test_range_unbounded_bounds` is no longer DIFF, so
 its inventory row was removed.
 
+### M3 iteration 157: union masgn targets, chars/length, Array combinatorics (2026-10-27)
+
+Four small rungs landed together, validated by a 6-program changed subset:
+
+- the emitted-union fact now reaches **multiple-assignment targets**
+  (`i, text = [0, "hello"]`), so `text.each_char` takes the union dispatch;
+- `chars` on a union-emitted local dispatches through `sp_chars_any` (String/SpStr
+  → one-character Strings, else NoMethodError); a general poly receiver keeps
+  `sp_chars_str` (replacing it wholesale regressed three PASSes);
+- `size`/`length` on a union-emitted local dispatches through `sp_len_any`
+  (String/SpStr/Array/Hash sizes, Integer#size = 8, else NoMethodError);
+- `combination`/`permutation`/`repeated_combination`/`repeated_permutation` are
+  renamed to Crystal's `...s` spellings for array receivers.
+
+Measured: `test_container_read_blockless_enumerator` BUILDFAIL→**PASS**, and
+`test_array_combination` / `test_array_combination_block` REFUSED→**PASS**.
+`test_array_nil_bit_after_shift_and_backtrack` and
+`test_combination_returns_enumerator` went REFUSED→BUILDFAIL: Crystal's own
+`Array#combinations` does not type-check for Int64 elements, and the blockless
+Enumerator's class differs from Ruby's — the Ruby-semantics combinatorics port and
+an Enumerator model are the follow-ups. No baselined PASS regressed.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

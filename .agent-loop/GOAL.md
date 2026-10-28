@@ -38,7 +38,7 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
 - [ ] **M1 — 1,000 PASS, zero regressions.**
       Requires a loop-owned full corpus run and a deliberate re-baseline of
       `test/crystal_corpus_baseline.txt`. Record the new count here.
-      Progress: **969 PASS** (973 verified) — adopted from run
+      Progress: **969 PASS** (976 verified) — adopted from run
       `20261027-184129` (16th loop-owned re-baseline; 0 real regressions: four
       build timeouts were re-run PASS). The 31 remaining PASSes come from the M3
       frontier: the remaining DIFFs are mostly structural, and the BUILDFAILs
