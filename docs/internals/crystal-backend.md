@@ -4754,6 +4754,18 @@ Measured: 9-program pack subset **6 PASS** (`array_pack_returns_string`,
 `e.message` is `String?`). 39-program IO/File subset: 36 PASS, 0 regressions.
 Expected adopted-relative counts: PASS 994, DIFF 71, BUILDFAIL 305, REFUSED 6,563.
 
+### M3 iteration 167: `self.class` is not a lexical rewrite (2026-10-28)
+
+Measured, reverted. The `class` refusal family (21 sole-obstacle programs) looked
+like a static rewrite — inside an instance method `self.class` is the lexical
+class — but the emitter DOES support `class Child < Base` for simple shapes
+(only `super` is refused), so `bundle_classd_36` printed `BASE` where CRuby
+prints `CHILD GRANDCHILD`; the module-qualified spelling is also double-prefixed
+(`Brainfuck::Brainfuck__Array`). 0 of the 7 programs that emitted became PASS
+(5 DIFF, 2 BUILDFAIL), so it is reverted. `self.class` needs a run-time class
+tag, the same model `Object#class` on a boxed value and `Class#method` need.
+Counts unchanged: PASS 994, DIFF 71, BUILDFAIL 305, REFUSED 6,563 expected.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

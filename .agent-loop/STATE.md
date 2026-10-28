@@ -1,11 +1,21 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 166: pack/unpack1 landed, +6 PASS)
-Base commit: `b8d0ae6ee` (iteration 165: nil-answering s[i..])
+Last updated: 2026-10-28 (iteration 167: self.class rewrite measured, unsound)
+Base commit: `a52b1427e` (iteration 166: pack/unpack1 landed, +6 PASS)
 Current milestone: **M3 — zero BUILDFAIL rows** (304 at the adopted 969 baseline)
 PASS **969** adopted (976 verified); DIFF 71 (0 fixable); BUILDFAIL 304;
 BUILDTIMEOUT 4 (all four verified PASS); REFUSED 6,586
-Status: **green; the pack chain landed: +6 PASS, 1 recorded REFUSED→BUILDFAIL.**
+Status: **no source change this iteration; tree clean at `a52b1427e`.**
+Iteration 167 tested the `self.class` family (21 sole-obstacle programs) as a
+static rewrite to the lexical class. It fired for 7 programs and produced
+**0 PASS / 5 DIFF / 2 BUILDFAIL**, exposing that the premise is wrong: the
+emitter DOES emit `class Child < Base` for simple shapes, so `self.class` is
+dynamic (`bundle_classd_36` printed `BASE` where CRuby prints `CHILD`), and the
+qualified class spelling inside a module is double-prefixed. Reverted;
+`self.class` needs a real class-object model. See the experiment note.
+
+Status (previous step): **the pack chain landed: +6 PASS, 1 recorded
+REFUSED→BUILDFAIL.**
 `Array#pack`/`String#unpack1` translate a literal format over pack `C n U m0` /
 unpack `C` (uncovered directives are refused by name, which also closes a silent
 `.pack` emit on a poly-array receiver); `sp_ruby_class_name` maps Crystal's
@@ -255,9 +265,12 @@ ivars, boxed array/hash stores, mutable strings, Enumerator).
 2. **`e.message` on a rescue variable** (`bundle_file_a`, and the two parked
    programs from iteration 119) — the only remaining pack-chain seam; parked
    because the assert makes three BUILDFAILs build and then DIFF.
-3. Otherwise the refusal frontier: `method` 36 / `Rational` 29 / `proc` 27 /
-   `class` 21 / `Complex` 15 sole-obstacle programs, all needing a value-model
-   rung, and the mixed-literal widening noted at iteration 161.
+3. **The refusal frontier is now value-model work**: `method` 36 /
+   `Rational` 29 / `proc` 27 / `class` 21 / `Complex` 15 sole-obstacle programs
+   each need a new representation (Method/Class objects, Proc, Rational/Complex,
+   poly dispatch), plus the mixed-literal widening noted at iteration 161 and
+   the nilable-ivar ternary (159). Pick the one with a measurable single-program
+   canary and prototype the VALUE MODEL in `/tmp` before touching the emitter.
 2. **Mixed-literal widening to the boxed carrier** — `arr = [1, "two"]` emits
    `Array(Int64 | String)`, so a foreign store has no overload.
 3. Otherwise the next loop-owned full corpus run re-baselines 988 / 71 / 304 /
