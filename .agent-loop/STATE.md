@@ -1,11 +1,26 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 175: M3 tail — 2 named refusals, hidden DIFF removed)
-Base commit: `357794059` (iteration 174: full run adopted, M1 closed at 1,012 PASS)
+Last updated: 2026-10-28 (iteration 176: poly-array sort comparator, +1 PASS)
+Base commit: `8fc43add6` (iteration 175: 2 named refusals, hidden DIFF removed)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,012 PASS)
 PASS **1,012** adopted (run `20261028-083539`); DIFF 71 (0 fixable);
 BUILDFAIL 320; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,534
-Status: **M3 tail worked: 2 named refusals, a hidden DIFF removed.**
+Status: **sorting a poly array now uses Ruby's comparator: +1 PASS.**
+`[1, "x", 2].sort` emits `sort { |a, b| sp_cmp_any(a, b) }` (conditionally
+emitted helper: String/Symbol/numeric arms, `ArgumentError` naming both classes
+for an incomparable pair), and a **discarded** `min`/`max` routes the same way
+(a *used* one keeps its old emission). Two narrower forms were measured and
+reverted: unconditional nilable min/max broke 2 baselined-PASS programs at their
+use sites, and a non-nilable sort-then-first turned 4 PASS programs into DIFF on
+the empty answer. `test_sort_mixed_type_raises` PASSes. Measured over the
+320-program BUILDFAIL list: **2 PASS / 0 DIFF / 6 REFUSED / 312 BUILDFAIL**. The
+affected PASS set was checked program by program (the 4 programs the earlier
+variants touched all still PASS; `test_dir_handle_objects` stays DIFF). Manifest
+diff exactly 5 programs. Expected adopted-relative counts: **PASS 1,014**,
+DIFF 71, BUILDFAIL 317, REFUSED 6,536. The cluster's other program,
+`test_array_sort_by_schwartzian`, fails in its own `<=>(other)` where `other` is
+a widened union — a different rung.
+Status (iteration 175): M3 tail — 2 named refusals, hidden DIFF removed.
 The build-failure survey on the adopted run shows 320 BUILDFAILs, **273
 singletons** (largest cluster 3), so M3 is a per-family tail. Two untranslatable
 shapes are now refused by name: a **blockless `map` on a concrete Array** (Ruby

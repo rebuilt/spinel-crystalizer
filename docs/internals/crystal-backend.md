@@ -4923,6 +4923,24 @@ fold, now verified), 0 DIFF, 6 REFUSED, 313 BUILDFAIL**. Manifest diff exactly
 4 programs; emitted 1,402 → 1,399. Expected adopted-relative counts:
 **PASS 1,013**, DIFF 71, BUILDFAIL 317, REFUSED 6,536.
 
+### M3 iteration 176: sorting a poly array with Ruby's comparator (2026-10-28)
+
+A heterogeneous array (`[1, "x", 2]` → `Array(Int64 | String)`) cannot be sorted
+by Crystal: `<=>` has no single definition for the union. Ruby compares the
+values and raises `ArgumentError` for two incomparable ones, so a conditionally
+emitted `sp_cmp_any(x, y) : Int32` now spells that (`String`/`Symbol`/numeric
+arms; the raise names both classes through `sp_ruby_class_name`). `sort`/`sort!`
+over a `poly_array` receiver route through it, and a **discarded** `min`/`max`
+does too (the only observable effect there is the raise; a *used* min/max keeps
+its old emission because Ruby's nil-for-empty answer would make every concrete
+use site nilable). Both of those narrower forms were measured first and
+reverted: unconditional nilable min/max broke two baselined-PASS programs at
+their use sites, and a non-nilable sort-then-first turned four PASS programs
+into DIFF on the empty answer. `test_sort_mixed_type_raises` PASSes; measured
+over the 320-program BUILDFAIL list: 2 PASS / 0 DIFF / 6 REFUSED / 312
+BUILDFAIL. Manifest diff exactly 5 programs. Expected adopted-relative counts:
+**PASS 1,014**, DIFF 71, BUILDFAIL 317, REFUSED 6,536.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

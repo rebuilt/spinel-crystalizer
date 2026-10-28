@@ -57,7 +57,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       further **+1 PASS** (1006 expected) from the container-method cluster; run
       `20261028-083539` then re-baselined **1,012**, and iteration 175's M3 tail
       work (two named refusals plus an arm reverted for a hidden DIFF) puts HEAD
-      at **1,013 expected**, with the DIFF count unchanged at 71. The
+      at **1,013 expected**, and iteration 176 a further **+1 PASS** (1,014
+      expected) from sorting a poly array through Ruby's comparator; the DIFF
+      count is unchanged at 71. The
       remaining PASSes come from the M3 frontier: the remaining DIFFs are mostly
       structural, and the residual refusals cluster around representation rungs
       (Proc/lambda, Method and class objects, Rational/Complex, poly dispatch,

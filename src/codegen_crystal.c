@@ -305,6 +305,9 @@ typedef struct {
                            only then. */
   int uses_boxed_shovel; /* `<<` on a boxed value was emitted; the String/SpStr
                            append helper is appended only then. */
+  int uses_cmp_any;    /* sort/sort!/min/max over a poly array was emitted; the
+                           Ruby comparator (ArgumentError on incomparable
+                           elements) is appended then. */
   int uses_ident;      /* `equal?` was translated; the identity helper (same?
                            for references, class+value for scalars) is appended. */
   int uses_catch;      /* catch/throw was emitted; the SpThrow exception and the
@@ -8983,6 +8986,31 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* sort / sort! over a POLY array: its element type is a union (or the boxed
+     SpValue), so Crystal's `<=>` has no single definition and `sort` does not
+     compile. Ruby compares the values and raises ArgumentError when two of them
+     cannot be compared; sp_cmp_any is exactly that comparator. The sorted array
+     itself keeps its type, so the call's result is unchanged. (Ruby's blockless
+     min/max are NOT routed here: the faithful empty answer is nil, and a nilable
+     result breaks the concrete use sites these programs already have.) */
+  if (recv >= 0 && block < 0 && argc == 0 && srt == TY_POLY_ARRAY &&
+      (sp_streq(name, "sort") || sp_streq(name, "sort!") ||
+       ((sp_streq(name, "min") || sp_streq(name, "max")) &&
+        g->cur_ctx.value == 0)) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_cmp_any = 1;
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, sp_streq(name, "sort!") ? ".sort!" : ".sort");
+    buf_puts(b, " { |__spcx, __spcy| sp_cmp_any(__spcx, __spcy) }");
+    /* A DISCARDED min/max only has to raise like Ruby when two elements cannot
+       be compared, so the sorted end with the nilable empty answer is enough;
+       a USED min/max keeps its old emission, because Ruby's nil-for-empty
+       answer would make every concrete use site nilable. */
+    if (sp_streq(name, "min"))      buf_puts(b, ".first?");
+    else if (sp_streq(name, "max")) buf_puts(b, ".last?");
+    return 1;
+  }
+
   /* A blockless `map` on a concrete Array answers a lazy Enumerator in Ruby.
      Crystal's Array#map requires a block, and the Enumerator the backend models
      is eager (it materializes), so the lazy chain this call starts has no
@@ -15243,6 +15271,24 @@ char *codegen_program_crystal(const NodeTable *nt) {
      known (see the push/insert arms in cr_emit_call). Crystal's overload
      resolution keeps a concrete element type and boxes only for the boxed
      carrier, so no static element-type guess is needed. */
+  /* The comparator sort/min/max over a poly array use: Ruby's `<=>` semantics,
+     with the ArgumentError Ruby raises for two incomparable values. */
+  if (g.uses_cmp_any) buf_puts(&b,
+    "def sp_cmp_any(x, y) : Int32\n"
+    "  if x.is_a?(String) && y.is_a?(String)\n"
+    "    return x <=> y\n"
+    "  elsif x.is_a?(Symbol) && y.is_a?(Symbol)\n"
+    "    return x <=> y\n"
+    "  elsif (x.is_a?(Int) || x.is_a?(Float)) && (y.is_a?(Int) || y.is_a?(Float))\n"
+    "    xi = x.is_a?(Int) ? x.to_i64 : x.to_f64\n"
+    "    yi = y.is_a?(Int) ? y.to_i64 : y.to_f64\n"
+    "    return xi <=> yi if xi.is_a?(Int64) && yi.is_a?(Int64)\n"
+    "    r = xi.to_f64 <=> yi.to_f64\n"
+    "    return r unless r.nil?\n"
+    "  end\n"
+    "  raise ArgumentError.new(\"comparison of #{sp_ruby_class_name(x)} with #{sp_ruby_class_name(y)} failed\")\n"
+    "end\n\n");
+
   /* `equal?`: identity. Crystal's `same?` is reference identity and its `==`
      on a value type is the value comparison, so one helper covers both and the
      class check keeps `1.equal?(1.0)` false, as Ruby answers. */
