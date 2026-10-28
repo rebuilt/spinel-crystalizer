@@ -4533,6 +4533,17 @@ nothing else about ivar writes changes.
 `test_bundle_classd_46` is REFUSED → PASS and `test_bundle_classd_14` is
 BUILDFAIL → PASS. Manifest changed for exactly 3 programs. Gate green.
 
+### M3 iteration 149: a Socket constant is refused by name (2026-10-27)
+
+`cr_missing_const` carried a `Socket` row, but it was not consulted for a
+ConstantPathNode emitted from a `when` condition, so `Socket::AF_INET` reached
+the emitted program as an undefined constant. The ConstantPathNode arm now
+refuses any path rooted at `Socket`, naming the reason (Crystal's socket library
+spells its family/type constants differently).
+
+`test_case_when_builtin_value_const` is BUILDFAIL → REFUSED. Manifest moves
+exactly that program. Gate green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

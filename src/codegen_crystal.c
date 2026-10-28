@@ -5187,6 +5187,20 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       return;
     }
     case NK_ConstantPathNode: {
+      /* A Socket constant has no Crystal spelling here (the library spells its
+         family/type constants differently), so refuse it by name instead of
+         emitting an undefined constant. */
+      {
+        int sps = nt_ref(g->nt, id, "parent");
+        if (sps >= 0 && nt_kind(g->nt, sps) == NK_ConstantReadNode &&
+            sp_streq(nt_str(g->nt, sps, "name"), "Socket")) {
+          cr_mark_unsupported(g, id,
+            "a Socket constant (Crystal's socket library spells its family and "
+            "type constants differently)");
+          buf_puts(b, "nil");
+          return;
+        }
+      }
       /* Ruby's `File::ALT_SEPARATOR` is nil off Windows, and Crystal has no
          such constant (the C backend emits NULL for the same reason, #2781).
          The target platform is POSIX, so nil is the answer Ruby gives here. */
