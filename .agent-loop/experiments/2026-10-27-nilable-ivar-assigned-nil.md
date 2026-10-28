@@ -14,3 +14,16 @@ program; the operand/case-subject assertion is the missing piece (the same
 `nilable_locals` gap the `=~` probe exposed at iteration 117).
 
 Reverted; tree clean; fast gate green; counts unchanged (974 / 311 / 6,581).
+
+## Correction (iteration 148)
+
+The "operand/case-subject assertion" is NOT the right fix for the case subject:
+`case nil` is legal Ruby (it dispatches on `NilClass#===`), so asserting
+`.not_nil!` would turn a legitimate else-arm into a NilAssertionError. The
+`case_nilable_int_subject` program needs the subject to stay nilable through the
+comparison — a nilable case subject (Crystal's `when 0..4` on an `Int64?` does not
+compile), which is a representation question, not an assertion.
+
+The operand half (`cr_emit_operand_nn`) is already applied to binop operands; the
+remaining `… for Nil` programs split into (a) nilable case subjects and (b)
+nilable receivers in poly paths — both parked.
