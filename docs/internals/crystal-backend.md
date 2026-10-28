@@ -5252,6 +5252,21 @@ programs calling `.dig(`/`.values_at(`/`.include?(`/`.index(`/`.rindex(` all sti
 PASS. Manifest diff exactly those 2 programs. Expected adopted-relative counts:
 **PASS 1,040**, DIFF 71, BUILDFAIL 319, REFUSED 6,509.
 
+### M3 iteration 196: the `eql?` guard leaves four programs one rung away (2026-10-28)
+
+The last full run's BUILDFAIL logs name four programs that still hit
+`undefined method 'eql?'` after iteration 184: two array ones (a poly-typed
+parameter `def e(a, b); a.eql?(b); end` never reaches the helper because the arm
+keeps `equal?`'s poly/boxed guards) and two Range ones (`Int64 | Range` operand).
+Always translating plus SpValue unboxing turns all four into **DIFF** (Ruby's
+`Array#eql?` is class-strict element-wise, and `Array#uniq` compares with
+`eql?`+hash so `[1.0, 1].uniq` keeps both while Crystal's `==` collapses them);
+adding an Array arm leaves only the `uniq` and the boxed-mixed-literal Range
+read. The rung is therefore four pieces — always-translate + unbox, an Array arm,
+an `sp_uniq_eql` helper, and the boxed Range read — and none alone yields a PASS
+without a DIFF. Reverted; counts unchanged (PASS 1,039 adopted / 1,040 expected
+at HEAD, DIFF 71, BUILDFAIL 319, REFUSED 6,509).
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

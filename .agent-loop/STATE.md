@@ -1,11 +1,23 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 195: SpStr reads + hash dig, +1 PASS)
-Base commit: `ae442d420` (iteration 194: full run adopted, 1,039 PASS)
+Last updated: 2026-10-28 (iteration 196: eql? guard measured, reverted)
+Base commit: `051fd6cda` (iteration 195: SpStr reads + hash dig, +1 PASS)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,039 PASS)
 PASS **1,039** adopted (run `20261028-154659`, at `d30c49015`); DIFF 71
 (0 fixable); BUILDFAIL 321; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,506
-Status: **two of the four new seams closed: +1 PASS, 1 BUILDFAIL→REFUSED.**
+Status: **no source change; the `eql?` guard was measured and reverted.**
+Four BUILDFAIL programs still hit `undefined method 'eql?'`: two array ones (a
+poly-typed parameter never reaches the helper because the arm keeps `equal?`'s
+poly/boxed guards; Crystal defines `eql?` on nothing) and two Range ones
+(`Int64 | Range` operand). Always translating plus SpValue unboxing turns all
+four into DIFF (Ruby's `Array#eql?` is class-strict element-wise; `Array#uniq`
+compares with `eql?`+hash so `[1.0, 1].uniq` keeps both); an Array arm leaves
+only the `uniq` semantics and the boxed-mixed-literal Range read. The rung is
+four pieces and none alone yields a PASS without a DIFF. Reverted; counts
+unchanged: PASS 1,039 adopted (1,040 expected at HEAD), DIFF 71, BUILDFAIL 319,
+REFUSED 6,509.
+Status (iteration 195): two of the four new seams closed: +1 PASS, 1
+BUILDFAIL→REFUSED.
 `SpStr` carries only the mutators, so `String.new("abc").include?("b")` emitted
 `includes?` on the SpStr and failed; `include?`, `index` and `rindex` now emit
 `(recv).to_s` plus the string method on the backing String.
