@@ -5157,6 +5157,22 @@ receiver): **9 PASS / 2 DIFF**, both DIFFs the frozen-state semantics
 Expected adopted-relative counts: **PASS 1,037**, DIFF 71, BUILDFAIL 320,
 REFUSED 6,517.
 
+### M3 iteration 190: full run `20261028-144336` adopted (1,034 PASS) (2026-10-28)
+
+The loop-owned full run `20261028-144336` (at `df2be37fd`) reports **PASS 1,034
+/ DIFF 71 / EXITDIFF 2 / BUILDFAIL 317 / BUILDTIMEOUT 0 / REFUSED 6,515** over
+7,939 programs. Against the 1,020 baseline the corpus gate reports **0
+regressions** and the difference inventory classifies all 71 DIFFs, so
+`test/crystal_corpus_baseline.txt` was re-baselined (26 lines: **14 gained PASS**
+— the `eql?` eight (`eql_on_chain_result`, `matchdata_index_eq`,
+`range_equality`, `range_float_end_eql`, `regexp_eq_non_regexp`,
+`regexp_equality_options`, `struct_value_equality`, `symbol_eql_equal_poly`), the
+`then`/`yield_self` five (`next_in_inner_loop_keeps_outer_value`,
+`nil_receiver_tap_then`, `tap_void_receiver`, `then_block_always_breaks`,
+`yield_tail_tap_value`) and `string_slice_range` — plus 12 other transitions;
+none lost). HEAD (`08481d166`) is one commit ahead (`Hash#key?`, +3), so the next
+run should read **1,037 / 71 / 2 / 320 / 0 / 6,517**.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

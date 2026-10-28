@@ -122,8 +122,8 @@ REFUSED test_array_element_set_bad_index
 REFUSED test_array_empty_and_pattern
 PASS test_array_enum_materialize
 REFUSED test_array_eq_cross_kind
-REFUSED test_array_eql_strict
-REFUSED test_array_eql_to_ary_operand
+BUILDFAIL test_array_eql_strict
+BUILDFAIL test_array_eql_to_ary_operand
 REFUSED test_array_eq_to_ary_operand
 REFUSED test_array_fetch_block_next
 REFUSED test_array_fetch_block_value_setup
@@ -740,8 +740,8 @@ REFUSED test_boxed_proc_parameters_lambda
 REFUSED test_boxed_push_statement
 REFUSED test_boxed_quantifier_pattern
 REFUSED test_boxed_random_methods
-REFUSED test_boxed_range_eq_float_range
-REFUSED test_boxed_range_eql
+BUILDFAIL test_boxed_range_eq_float_range
+BUILDFAIL test_boxed_range_eql
 BUILDFAIL test_boxed_range_iterators
 BUILDFAIL test_boxed_range_percent
 PASS test_boxed_range_step
@@ -2169,7 +2169,7 @@ REFUSED test_env_update_hash_kinds
 REFUSED test_env_update_non_hash_name
 PASS test_eq_concrete_recv_boxed_arg_user_eq
 REFUSED test_eql_equal
-REFUSED test_eql_on_chain_result
+PASS test_eql_on_chain_result
 REFUSED test_eq_string_vs_int
 REFUSED test_equal_identity_through_boxes
 PASS test_equal_p_boxed_argument
@@ -2738,7 +2738,7 @@ REFUSED test_gvar_opassign_value
 REFUSED test_gvar_pid
 REFUSED test_gvar_write_value
 REFUSED test_handle_argument_held_before_nil_test
-REFUSED test_handle_nil_equality
+BUILDFAIL test_handle_nil_equality
 REFUSED test_hangs_548
 BUILDFAIL test_harness_batch_2453_2456
 PASS test_hash_all_pattern
@@ -3677,7 +3677,7 @@ REFUSED test_issue_3036
 REFUSED test_issue_3037
 REFUSED test_issue_3038
 REFUSED test_issue_3039
-REFUSED test_issue_3040
+BUILDFAIL test_issue_3040
 REFUSED test_issue_3041
 REFUSED test_issue_3042
 REFUSED test_issue_3042b
@@ -4306,7 +4306,7 @@ REFUSED test_matchdata_frozen_query
 REFUSED test_matchdata_gsub_named_backref
 PASS test_matchdata_in_container
 PASS test_matchdata_index_bounds
-REFUSED test_matchdata_index_eq
+PASS test_matchdata_index_eq
 REFUSED test_matchdata_index_range
 REFUSED test_matchdata_match_by_name
 REFUSED test_matchdata_methods
@@ -4622,7 +4622,7 @@ REFUSED test_new_recv_struct_unnamed_arm_case
 REFUSED test_new_recv_struct_unnamed_arm_if
 REFUSED test_new_recv_struct_unnamed_arm_logic
 REFUSED test_new_recv_struct_unnamed_arm_unless
-REFUSED test_next_in_inner_loop_keeps_outer_value
+PASS test_next_in_inner_loop_keeps_outer_value
 REFUSED test_next_in_io_loop_under_ensure
 REFUSED test_next_in_proc_and_yield
 REFUSED test_next_in_run_once_block
@@ -4693,7 +4693,7 @@ REFUSED test_nil_push_arguments_run_first
 BUILDFAIL test_nil_rationalize_variable
 REFUSED test_nil_receiver_called_names
 REFUSED test_nil_receiver_reassigned_by_argument
-REFUSED test_nil_receiver_tap_then
+PASS test_nil_receiver_tap_then
 REFUSED test_nil_receiver_user_object_plan
 REFUSED test_nil_recv_alias_of_reader
 REFUSED test_nil_recv_cached_loop
@@ -5205,7 +5205,7 @@ REFUSED test_poly_hash_is_int_with_user_hash
 BUILDFAIL test_poly_hash_key_p_kinds
 REFUSED test_poly_hash_merge_beside_user_method
 REFUSED test_poly_hash_merge_long_keywords
-REFUSED test_poly_hash_slice_recv_from_dispatch
+BUILDFAIL test_poly_hash_slice_recv_from_dispatch
 REFUSED test_poly_hash_slice_splat_keys
 REFUSED test_poly_hash_slice_under_poly_user_slice
 REFUSED test_poly_hash_surface
@@ -5407,7 +5407,7 @@ REFUSED test_poly_size_user_return
 REFUSED test_poly_slice_assign
 REFUSED test_poly_slice_bang_recv_root
 REFUSED test_poly_slice_non_object_receiver
-REFUSED test_poly_slice_three_keys_compare
+BUILDFAIL test_poly_slice_three_keys_compare
 REFUSED test_poly_slot_op_assign
 PASS test_poly_slot_typed_array_read
 REFUSED test_poly_splat_anonymous_rest
@@ -5829,14 +5829,14 @@ REFUSED test_range_enumerable_blocks
 REFUSED test_range_enumerable_finite
 REFUSED test_range_enum_family
 PASS test_range_eq_across_numeric
-REFUSED test_range_equality
+PASS test_range_equality
 PASS test_range_exclude_end_size
 PASS test_range_exclusive_nonliteral
 REFUSED test_range_flat_map
 REFUSED test_range_float_arg_cover
 REFUSED test_range_float_begin_iterate
 REFUSED test_range_float_end_bound_readers
-REFUSED test_range_float_end_eql
+PASS test_range_float_end_eql
 REFUSED test_range_float_end_index
 REFUSED test_range_float_type
 PASS test_range_held_begin
@@ -5996,14 +5996,14 @@ BUILDFAIL test_regexp_empty_iteration_capture
 REFUSED test_regexp_encoding_introspection
 REFUSED test_regexp_end_anchor_window
 REFUSED test_regexp_eql_hash_by_source
-REFUSED test_regexp_eq_non_regexp
-REFUSED test_regexp_equality_options
+PASS test_regexp_eq_non_regexp
+PASS test_regexp_equality_options
 REFUSED test_regexp_error_catchable
 REFUSED test_regexp_error_flag_suffix
 REFUSED test_regexp_escape_control
 REFUSED test_regexp_group_name_validation
 REFUSED test_regexp_gsub_zero_width
-REFUSED test_regexp_hash_flags
+BUILDFAIL test_regexp_hash_flags
 PASS test_regexp_inline_comment
 REFUSED test_regexp_inline_options
 REFUSED test_regexp_keep
@@ -6258,7 +6258,7 @@ REFUSED test_safe_nav_builtin_scalar
 REFUSED test_safe_nav_chain_receiver_once
 BUILDFAIL test_safe_nav_chunk_family
 REFUSED test_safe_nav_class_value_hoisted_arg
-REFUSED test_safe_nav_hash_face_boxed
+BUILDFAIL test_safe_nav_hash_face_boxed
 PASS test_safe_navigation_returns_nil
 REFUSED test_safe_nav_int_into_nullable_slot
 REFUSED test_safe_nav_iter_stmt
@@ -6731,7 +6731,7 @@ REFUSED test_string_append_through_method_element
 REFUSED test_string_append_through_new
 REFUSED test_string_append_through_new_global
 REFUSED test_string_append_through_proc_keyword
-REFUSED test_string_aref_regexp_value
+BUILDFAIL test_string_aref_regexp_value
 REFUSED test_string_arg_conformance
 REFUSED test_string_array_append_value
 PASS test_string_array_chained_push
@@ -7089,7 +7089,7 @@ REFUSED test_string_slice_bang_regexp_arm
 REFUSED test_string_slice_bang_value
 REFUSED test_string_slice_bang_value_rooted
 REFUSED test_string_slice_casecmp_succ
-REFUSED test_string_slice_range
+PASS test_string_slice_range
 REFUSED test_string_slot_root_form
 REFUSED test_string_splat_changed_array
 REFUSED test_string_splat_global_toplevel
@@ -7270,7 +7270,7 @@ PASS test_struct_to_h
 BUILDFAIL test_struct_to_h_block
 REFUSED test_struct_to_h_block_composite
 BUILDFAIL test_struct_to_h_block_key
-REFUSED test_struct_value_equality
+PASS test_struct_value_equality
 BUILDFAIL test_struct_values_at_float_offset
 REFUSED test_struct_valuesat_hash_set_init_wave10
 REFUSED test_struct_values_fresh_receiver_root
@@ -7350,7 +7350,7 @@ REFUSED test_symbol_case_setbyte_chr_toc
 REFUSED test_symbol_clamp
 REFUSED test_symbol_cmp_boxed
 REFUSED test_symbol_embedded_nul
-REFUSED test_symbol_eql_equal_poly
+PASS test_symbol_eql_equal_poly
 REFUSED test_symbol_id2name_ruby_desc_minmax
 BUILDFAIL test_symbol_inspect_nonascii
 PASS test_symbol_inspect_quoting
@@ -7403,10 +7403,10 @@ REFUSED test_tap_param_unread_slot
 REFUSED test_tap_then_expr
 REFUSED test_tap_then_forwarded_callable
 REFUSED test_tap_then_tail_value
-REFUSED test_tap_void_receiver
+PASS test_tap_void_receiver
 REFUSED test_tcp_connect_concurrent
 PASS test_ternary_lazy_arms
-REFUSED test_then_block_always_breaks
+PASS test_then_block_always_breaks
 REFUSED test_then_forwarded_beside_own_then
 REFUSED test_then_literal_and_user_blocks
 REFUSED test_then_next_arm_array_kinds
@@ -7525,7 +7525,7 @@ REFUSED test_time_operator_assignment
 REFUSED test_time_parse
 REFUSED test_time_parse_unread_form
 REFUSED test_time_plus_rational
-REFUSED test_time_predicates_getgm
+BUILDFAIL test_time_predicates_getgm
 REFUSED test_time_reopen_boxed_cmp
 REFUSED test_time_reopen_boxed_operator
 REFUSED test_time_respond_to
@@ -7899,7 +7899,7 @@ REFUSED test_yield_string_mutator_tail
 REFUSED test_yield_string_param_block_append
 REFUSED test_yield_tail_early_return_binding
 REFUSED test_yield_tail_index_op_write_value
-REFUSED test_yield_tail_tap_value
+PASS test_yield_tail_tap_value
 REFUSED test_yield_tail_unshared_identity
 REFUSED test_yield_through_forwarded_block_no_append
 REFUSED test_yield_through_forwarded_proc_context

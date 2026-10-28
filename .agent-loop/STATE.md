@@ -1,11 +1,19 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 189: Hash#key? rename, +3 PASS)
-Base commit: `d892c0bba` (iteration 188: array index-nil rung measured, reverted)
-Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,020 PASS)
-PASS **1,020** adopted (run `20261028-121459`, at `48b8274fd`); DIFF 71
-(0 fixable); BUILDFAIL 305; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,541
-Status: **`Hash#key?` translates to `has_key?`: +3 PASS, 0 DIFF.**
+Last updated: 2026-10-28 (iteration 190: full run adopted, 1,034 PASS)
+Base commit: `08481d166` (iteration 189: Hash#key? rename, +3 PASS)
+Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,034 PASS)
+PASS **1,034** adopted (run `20261028-144336`, at `df2be37fd`); DIFF 71
+(0 fixable); BUILDFAIL 317; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,515
+Status: **full run `20261028-144336` adopted and re-baselined: 1,034 PASS, 0
+regressions.** PASS 1,034 / DIFF 71 / EXITDIFF 2 / BUILDFAIL 317 /
+BUILDTIMEOUT 0 / REFUSED 6,515 over 7,939 programs; the corpus gate against the
+1,020 baseline reports 0 regressions and the inventory classifies all 71 DIFFs.
+26 baseline lines changed: **14 gained PASS** (the `eql?` eight, the
+`then`/`yield_self` five, and `string_slice_range`) plus 12 other transitions;
+none lost. HEAD (`08481d166`) is one commit ahead (`Hash#key?`, +3), so the next
+run should read **1,037 / 71 / 2 / 320 / 0 / 6,517**.
+Status (iteration 189): `Hash#key?` translates to `has_key?`: +3 PASS, 0 DIFF.
 A rebuilt sole-obstacle method histogram has no free table rungs left. Ruby's
 `Hash#key?` is `has_key?` exactly, and Crystal spells only the latter, so the
 name is translated for hash receivers and the per-type refusal is removed. The
@@ -517,9 +525,9 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-None. Run `20261028-121459` is adopted (PASS 1,020, 0 regressions, 71 DIFFs
-classified); HEAD is four commits ahead and the next run will confirm
-1,033 / 71 / 2 / 316 / 0 / 6,524.
+None. Run `20261028-144336` is adopted (PASS 1,034, 0 regressions, 71 DIFFs
+classified); HEAD is one commit ahead and the next run will confirm
+1,037 / 71 / 2 / 320 / 0 / 6,517.
 ## Tree note (other writer)
 
 `docs/internals/crystal-corpus-delta.md` is an untracked spec written by another
