@@ -1,11 +1,21 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 169: poly-ivar read-safety table disproved)
-Base commit: `b445ab656` (iteration 168: exception-class names measured, reverted)
+Last updated: 2026-10-28 (iteration 170: container-poly ivar declaration measured, aliasing)
+Base commit: `6356e1258` (iteration 169: poly-ivar read-safety table disproved)
 Current milestone: **M3 — zero BUILDFAIL rows** (304 at the adopted 969 baseline)
 PASS **969** adopted (976 verified); DIFF 71 (0 fixable); BUILDFAIL 304;
 BUILDTIMEOUT 4 (all four verified PASS); REFUSED 6,586
-Status: **no source change this iteration; tree clean at `b445ab656`.**
+Status: **no source change this iteration; tree clean at `6356e1258`.**
+Iteration 170 measured the container-poly ivar half of that family (23 of the 30
+programs are `poly_array` 15 / `int_array_array` 3 / `sym|str_poly_hash` 4).
+Declaring the boxed spelling (`Array(SpValue)`, `Hash(K, SpValue)`) answers
+**2 PASS / 2 DIFF / 19 BUILDFAIL** ungated, and **0 PASS / 1 DIFF / 9 BUILDFAIL**
+when gated to literal writes (the gate excludes the two PASSes). The DIFFs are
+reference identity — `@log = log` then `@log << x` must stay visible through
+`log`, so an element-wise copy is unsound. Reverted; the rung needs
+container-wide widening (locals, parameters and their call-site types).
+Status (iteration 169): no source change; poly-ivar read-safety table
+disproved (forced-safe ceiling 5 PASS / 5 DIFF / 30 BUILDFAIL).
 Iteration 169 measured the boxed-ivar frontier (BLOCKERS #27's "per-operator
 read-safety table"). Instrumenting `cr_ivar_reads_safe` showed the 70
 single-reason poly-ivar programs split **40 scalar-poly** / **30 container-poly**
@@ -290,31 +300,41 @@ ivars, boxed array/hash stores, mutable strings, Enumerator).
    and a one-each method tail, never an operator. Forcing the predicate safe
    answers 5 PASS / 5 DIFF / 30 BUILDFAIL, so no table can land. See BLOCKERS #27
    and the experiment note.
-3. **Boxed-container ivar declaration** — the measured half of the poly-ivar
-   family: **30 programs** refuse because `ci->ivar_types[i]` is `ty=22/23/29`
-   (Array/Hash poly), which `cr_map_type` cannot spell and the empty-literal pin
-   (`cr_ivar_empty_pin`) does not reach because the literal is not empty. Emit
-   `Array(SpValue)` / `Hash(SpValue, SpValue)` for a poly container ivar and
-   validate with the 30-program list (`/tmp/exp/ivar/class.tsv`, column 2 > 0)
-   plus `test/polyarray_insert_delete_at`; the same rung as BLOCKERS #32.
-4. **Mixed-literal widening to the boxed carrier** — `arr = [1, "two"]` emits
+3. ~~**Boxed-container ivar declaration**~~ — **measured and reverted at
+   iteration 170**. The 23 container-poly programs answer 2 PASS / 2 DIFF /
+   19 BUILDFAIL with an ivar-only boxed declaration, and 0 PASS / 1 DIFF /
+   9 BUILDFAIL when gated to literal writes. The DIFFs are reference identity
+   (`@log = log` then `@log << x` must be visible through `log`), so the rung
+   needs container-wide widening of locals, parameters and call-site types.
+   See BLOCKERS #32 and the experiment note.
+4. **`catch` / `throw`** (8 sole-obstacle programs; canary
+   `test/catch_throw_string_value`). A tag-based non-local exit maps onto a
+   Crystal exception: a conditionally emitted `SpThrow < Exception` carrying the
+   tag and value, a `sp_catch(tag) { ... }` that returns the block's value or the
+   thrown value, and `throw :tag, v` emitted as `raise SpThrow.new(...)`. An
+   untagged/unmatched throw must raise `UncaughtThrowError` (an emitted
+   Ruby-named class, see #36) — prototype the runtime pair against the 8
+   programs before touching the call arms.
+5. **Mixed-literal widening to the boxed carrier** — `arr = [1, "two"]` emits
    `Array(Int64 | String)`, so a foreign store has no overload
-   (`test_polyarray_insert_delete_at` is the canary).
-5. ~~**Exception-class names**~~ — **measured and reverted at iteration 168**:
+   (`test_polyarray_insert_delete_at` is the canary). Note iteration 170's
+   measurement: the ivar half of this family is sound only if the *source*
+   container widens too.
+6. ~~**Exception-class names**~~ — **measured and reverted at iteration 168**:
    166 sole-obstacle programs, +2 PASS but 20 DIFF and 100 BUILDFAIL. The
    classes exist only to catch operation errors (every mention is in a `rescue`
    clause), so the unblock is raise-site fidelity plus non-shadowing emission,
    not a name table. See BLOCKERS #36 and the experiment note.
-6. **`e.message` on a rescue variable** (`bundle_file_a`, and the two parked
+7. **`e.message` on a rescue variable** (`bundle_file_a`, and the two parked
    programs from iteration 119) — parked because the assert makes three
    BUILDFAILs build and then DIFF.
-7. **The refusal frontier is value-model work**: `Rational` 29 / `proc` 27 /
+8. **The refusal frontier is value-model work**: `Rational` 29 / `proc` 27 /
    `class` 21 / `Complex` 15 sole-obstacle programs each need a new
    representation (Method/Class objects, Proc, Rational/Complex, poly dispatch),
    plus the nilable-ivar ternary (159). Pick the one with a measurable
    single-program canary and prototype the VALUE MODEL in `/tmp` before touching
    the emitter.
-8. Otherwise the next loop-owned full corpus run re-baselines 988 / 71 / 304 /
+9. Otherwise the next loop-owned full corpus run re-baselines 988 / 71 / 304 /
    6,570, and its survey decides the following rung.
 
 

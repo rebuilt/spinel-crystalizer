@@ -4802,6 +4802,25 @@ the unblock is the `SpValue` method surface plus the boxed-container ivar
 declaration. Counts unchanged: PASS 994, DIFF 71, BUILDFAIL 305, REFUSED 6,563
 expected.
 
+### M3 iteration 170: the container-poly ivar declaration breaks on reference identity (2026-10-28)
+
+Measured, reverted. Iteration 169 left the container half of the poly-ivar
+family (23 of 30 programs: `poly_array` 15, `int_array_array` 3, `sym`/`str`
+`_poly_hash` 4) as the next rung: declare an ivar whose analyzer kind is a
+container as the boxed spelling (`Array(SpValue)`, `Hash(K, SpValue)`), which
+`cr_map_type` cannot spell and `cr_ivar_empty_pin` never reaches. Declaration
+alone answered **2 PASS / 2 DIFF / 19 BUILDFAIL** (the failures are the
+write-side `must be Array(SpValue), not Array(Int64 | String)` mismatches), and
+adding a conditionally emitted `sp_poly_elems`/`sp_poly_hash` pair gated to
+literal writes answered **0 PASS / 1 DIFF / 9 BUILDFAIL** (the gate excludes the
+two PASSes; what remains is `<< on SpValue` and read-boundary widening). The
+DIFFs are the reason it cannot be landed: Ruby arrays are references, so
+`@log = log` followed by `@log << x` must be visible through `log`, and a
+per-write element-wise copy silently breaks it. The sound version widens the
+source containers too — the P21 poly-container representation `cr_map_type`
+deliberately defers. Reverted; counts unchanged: PASS 994, DIFF 71,
+BUILDFAIL 305, REFUSED 6,563 expected.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
