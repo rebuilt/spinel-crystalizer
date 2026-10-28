@@ -5042,6 +5042,21 @@ verified by their own subsets (`sort_by_array_key` +1, the numbered
 backreferences +2, `SpStr#equal?` +2, one hash-store refusal), so the next run
 should read **1,020 / 71 / 2 / 316 / 0 / 6,537**.
 
+### M3 iteration 183: three attempts measured and reverted (2026-10-28)
+
+None of the three M3 candidates could be landed; the missing fact is the same in
+each. (1) `Hash(K, V)#[]=` through `sp_hash_store_any`: the failing line is the
+helper's generic `else` arm, because the receiver is a union whose concrete hash
+arm cannot hold the pair — Ruby widens that hash, so the fix belongs in the
+analyzer, and the call site cannot refuse it (the union arms are unknown there).
+(2) `Exception#message` as a String (`sp_exc_message`, message or class name):
+all three programs build and then DIFF for independent reasons (a `time.cr`
+crash, `Dir` error text, NaN/nil sort answers), i.e. a BUILDFAIL→DIFF
+conversion. (3) Block auto-splat for an unknown yield row: a guarded
+`elem.is_a?(Array) ? …` binding made `test_issue_2930` PASS but regressed **6
+baselined-PASS** programs, since the array-family proxy row does not describe
+what those calls yield. All reverted; counts unchanged.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

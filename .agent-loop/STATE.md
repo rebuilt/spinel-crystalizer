@@ -1,12 +1,25 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 182: full run adopted, 1,015 PASS)
-Base commit: `48b8274fd` (iteration 181: typed-hash store refusals)
+Last updated: 2026-10-28 (iteration 183: three M3 attempts measured, reverted)
+Base commit: `e1b475ea9` (iteration 182: full run adopted, 1,015 PASS)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,015 PASS)
 PASS **1,015** adopted (run `20261028-102250`, at `8a0a6df60`); DIFF 71
 (0 fixable); BUILDFAIL 311; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,540
-Status: **full run `20261028-102250` adopted and re-baselined: 1,015 PASS, 0
-regressions.** PASS 1,015 / DIFF 71 / EXITDIFF 2 / BUILDFAIL 311 /
+Status: **no source change this iteration; three M3 candidates measured and
+reverted.** (1) `Hash(K, V)#[]=` through `sp_hash_store_any` fails inside the
+helper's generic `else` arm (the receiver is a union whose concrete hash arm
+cannot hold the pair) — Ruby widens that hash, so the fix is in the analyzer and
+the call site cannot refuse it. (2) `Exception#message` as a String
+(`sp_exc_message`) builds all 3 programs and they then DIFF for independent
+reasons (`time.cr` crash, `Dir` error text, NaN/nil sort answers) — a
+BUILDFAIL→DIFF conversion. (3) Block auto-splat for an unknown yield row made
+`test_issue_2930` PASS but regressed **6 baselined-PASS** programs (the
+array-family proxy row does not describe what those calls yield), even after
+letting the table row win (`agree=104` restored, regressions stayed). Counts
+unchanged: PASS 1,015 adopted (1,020 expected at HEAD), DIFF 71, BUILDFAIL 316,
+REFUSED 6,537.
+Status (iteration 182): full run `20261028-102250` adopted and re-baselined:
+1,015 PASS, 0 regressions. PASS 1,015 / DIFF 71 / EXITDIFF 2 / BUILDFAIL 311 /
 BUILDTIMEOUT 0 / REFUSED 6,540 over 7,939 programs; the corpus gate against the
 1,012 baseline reports 0 regressions and the inventory classifies all 71 DIFFs.
 9 baseline lines changed: 3 gained PASS (`hash_update_multi_arg`,
