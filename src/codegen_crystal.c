@@ -3659,6 +3659,16 @@ static int cr_node_window_link(CrGen *g, int id) {
 
 /* Does this chain bottom out in a blockless window call, through links that do
    not change what one step hands the block? */
+/* The window method at the bottom of a blockless window chain (`each_slice(2)`
+   under `.map { }`), or NULL. cr_chain_over_window only answers WHETHER the
+   chain is a window; the splat lowering needs to know which one. */
+static const char *cr_window_chain_name(CrGen *g, int id, int depth) {
+  if (depth > 4 || id < 0) return NULL;
+  if (cr_node_blockless_window(g, id)) return nt_str(g->nt, id, "name");
+  if (!cr_node_window_link(g, id)) return NULL;
+  return cr_window_chain_name(g, nt_ref(g->nt, id, "receiver"), depth + 1);
+}
+
 static int cr_chain_over_window(CrGen *g, int id, int depth) {
   if (depth > 4) return 0;
   if (cr_node_blockless_window(g, id)) return 1;
@@ -6846,12 +6856,35 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
   if (pn > 0) buf_puts(b, "|");
   buf_puts(b, "\n");
   if (splat) {
-    cr_indent(b, indent + 1);
-    for (int i = 0; i < pn; i++) {
-      if (i) buf_puts(b, ", ");
-      buf_puts(b, cr_local(nt_str(g->nt, preqs[i], "name")));
+    /* Ruby nil-fills a block parameter the yielded value does not carry -- the
+       SHORT TAIL of each_slice(n) is the case that exists at run time (every
+       other splat row yields a fixed arity: each_cons always yields n). Crystal's
+       `a, b = [5]` RAISES IndexError, so each_slice takes each parameter with
+       sp_masgn_at (its `[i]?`) and asserts only where the body needs a non-nil
+       value, the same rule the multiple-assignment arm uses. Other rows keep the
+       plain destructure, whose Tuple/Array types are what the body expects. */
+    const char *wrow = (meth && sp_streq(meth, "each_slice")) ? meth
+                       : (window_yield && recv >= 0) ? cr_window_chain_name(g, recv, 0)
+                       : NULL;
+    int slice_row = wrow != NULL && sp_streq(wrow, "each_slice");
+    if (slice_row) {
+      g->uses_masgn_at = 1;
+      Scope *bsc = comp_scope_of(g->c, body);
+      for (int i = 0; i < pn; i++) {
+        const char *rn = nt_str(g->nt, preqs[i], "name");
+        int safe = rn ? cr_target_all_nil_safe(g, g->parent, bsc, rn) : 0;
+        cr_indent(b, indent + 1);
+        buf_printf(b, "%s = sp_masgn_at(%s, %d)%s\n", cr_local(rn), elem, i,
+                   safe ? "" : ".not_nil!");
+      }
+    } else {
+      cr_indent(b, indent + 1);
+      for (int i = 0; i < pn; i++) {
+        if (i) buf_puts(b, ", ");
+        buf_puts(b, cr_local(nt_str(g->nt, preqs[i], "name")));
+      }
+      buf_printf(b, " = %s\n", elem);
     }
-    buf_printf(b, " = %s\n", elem);
   } else if (widen_block) {
     /* Unbox the single yielded SpValue to the parameter's inferred type. A
        parameter the inference itself left poly is bound as the SpValue directly. */

@@ -1,14 +1,23 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 255: Array#fill range grows)
-Base commit: `4b934e9ee` (iteration 254, no source change)
+Last updated: 2026-10-29 (iteration 256: each_slice short tail)
+Base commit: `86fc0a2aa` (iteration 255)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,119** adopted (run `20261029-120806`); DIFF 70 (0 fixable);
 BUILDFAIL 323; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,425
-(expected at HEAD after iteration 255: PASS 1,120, DIFF 69)
+(expected at HEAD after iteration 256: PASS 1,121, DIFF 68)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, and `20261029-120806` 1,119. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **`Array#fill(value, range)` grows the array (DIFF→PASS).**
+Status: **`each_slice` short tails nil-fill their block parameters (DIFF→PASS).**
+The last slice of `each_slice(2)` may be short, and Crystal's `a, b = [5]` raises
+IndexError where Ruby gives `b = nil`. The splat row now takes each parameter via
+`sp_masgn_at` + `cr_target_all_nil_safe`, but ONLY for the `each_slice` row (the
+first cut applied it to every row and regressed four baselined PASSes through
+`sp_masgn_at`'s tuple-union type); `cr_window_chain_name` names the window under
+a blockless `.map` chain. Manifest delta four programs: one DIFF→PASS
+(`test_next_value_each_slice`), one still DIFF, two baselined PASSes intact.
+Expected at HEAD: **PASS 1,121**, DIFF 68, BUILDFAIL 323, REFUSED 6,425.
+Status (iteration 255): `Array#fill(value, range)` grows the array (DIFF→PASS).
 `[1,2,3].fill(9, 0..9)` answers ten 9s in CRuby; the helper clamped every index
 to the existing elements, so the array never grew (a one-line DIFF). It now grows
 contiguously; a start past the END — which Ruby pads with nil and so needs a

@@ -6183,6 +6183,22 @@ DIFF→PASS, three baselined PASSes that emit the helper still PASS, four unchan
 BUILDFAILs.
 Expected: **PASS 1,120**, DIFF 69, BUILDFAIL 323, REFUSED 6,425.
 
+### M3 iteration 256: `each_slice` short tail nil-fills its block parameters (DIFF→PASS) (2026-10-29)
+
+`[1,2,3,4,5].each_slice(2).map { |a, b| a }` answers `[1, 3, 5]` in CRuby (the
+last slice is `[5]`, so `b` is nil); the emitted `a, b = __cr_elem` RAISES
+IndexError in Crystal. The splat row now takes each parameter with
+`sp_masgn_at(x, i)` and asserts only where `cr_target_all_nil_safe` says the body
+needs a non-nil value. The first cut applied that to every splat row and
+regressed four baselined PASSes (a Tuple row answers a union of the tuple's
+element types through `sp_masgn_at`); only `each_slice` has a variable-length
+row (`each_cons` always yields n), so the lowering is restricted to it, with a
+new `cr_window_chain_name` to name the window under a blockless `.map` chain.
+Manifest delta is four programs: `test_next_value_each_slice` DIFF→PASS,
+`test_each_row_boxed_params` still DIFF, the two baselined PASSes that emit an
+each_slice splat still PASS.
+Expected: **PASS 1,121**, DIFF 68, BUILDFAIL 323, REFUSED 6,425.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
