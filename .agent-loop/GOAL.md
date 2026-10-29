@@ -84,7 +84,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       from `Hash#key?`, iteration 192 a further **+2 PASS** (1,039 expected) from
       `Array#slice!`, and iteration 193 a further **+2 PASS** (1,041 expected)
       from `String#slice!`, and iteration 195 a further **+1 PASS** (1,040
-      expected) from SpStr reads and widened-hash `dig`/`values_at`; the DIFF
+      expected) from SpStr reads and widened-hash `dig`/`values_at`, and
+      iteration 208 a further **+3 PASS** (1,056 expected) from
+      `String#chomp`/`#ord`/`#chop`; the DIFF
       count is unchanged at 71. The
       remaining PASSes come from the M3 frontier: the remaining DIFFs are mostly
       structural, and the residual refusals cluster around representation rungs
@@ -115,7 +117,8 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       argument coercion (97), `Math.lgamma` (98), Time constructor validation
       (100), its argument coercion (102), non-Time comparison (103) and the
       `Time.parse` refusal (105), the `each_pair` alias (106) and its union
-      refusal (107) and the `Regexp.union` refusal (108)).**
+      refusal (107) and the `Regexp.union` refusal (108), and the `ARGF#filename`
+      refusal (208, which converts a BUILDFAIL to an honest refusal)).**
       Each one is translated correctly, or refused by name at the Ruby line.
       Use `scripts/crystal_buildfail_survey.sh <corpus-run-dir>` to work the
       clusters from largest to smallest; a cluster's size is an upper bound on

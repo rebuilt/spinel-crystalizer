@@ -312,6 +312,14 @@ typedef struct {
   int uses_str_strip;   /* String#strip/lstrip/rstrip was emitted; the Ruby
                            conformant (NUL-aware) trim helpers are appended
                            only then. */
+  int uses_str_chomp;   /* String#chomp was emitted; the CRuby-conformant
+                           separator helpers (one- and two-argument) are
+                           appended only then. */
+  int uses_str_ord;     /* String#ord was emitted; the empty-string-checking
+                           codepoint helper is appended only then. */
+  int uses_str_chop;    /* String#chop was emitted; the character-chopping
+                           helper (chomp's separator rules first) is appended
+                           only then. */
   int uses_boxed_shovel; /* `<<` on a boxed value was emitted; the String/SpStr
                            append helper is appended only then. */
   int uses_sort_by_any; /* sort_by with a block over a poly array was emitted;
@@ -3497,6 +3505,24 @@ static int cr_value_emitted_union(CrGen *g, int id) {
     }
   }
   return 0;
+}
+
+/* A receiver the string helpers can take safely: a definite String/StrBuf whose
+   Crystal expression is not a CALL. A call's result may be nil in Crystal
+   (`gets` answers String?, `lines.first` String?, `s[i]` String?), and Ruby's
+   String#chomp/ord/chop accept a nil receiver only by raising NoMethodError.
+   Emitting the helper there would turn a named refusal into a run-time
+   NilAssertionError (measured on `gets().chomp` and `s.lines.first.chomp`,
+   whose programs also hide unrelated emitter gaps). Locals and ivars are fine:
+   cr_emit_recv already asserts a declared-nilable slot. */
+static int cr_recv_definite_str(CrGen *g, int recv) {
+  if (recv < 0) return 0;
+  int id = recv;
+  while (id >= 0 && nt_kind(g->nt, id) == NK_ParenthesesNode)
+    id = cr_single_expr(g->nt, nt_ref(g->nt, id, "body"));
+  if (id < 0 || nt_kind(g->nt, id) == NK_CallNode) return 0;
+  TyKind t = comp_ntype(g->c, recv);
+  return t == TY_STRING || t == TY_STRBUF;
 }
 
 static int cr_value_maybe_nil(CrGen *g, int id) {
@@ -9048,6 +9074,20 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, "ARGF.gets_to_end.lines");
     return 1;
   }
+  /* ARGF#filename names the file ARGF is currently walking ("-" for stdin);
+     Crystal's IO::ARGF exposes no name at all, and the backend does not track
+     the per-file ARGV walk, so this is a named refusal rather than the build
+     error the generic emitter ships (`undefined method 'filename' for
+     IO::ARGF`). */
+  if (block < 0 && argc == 0 && sp_streq(name, "filename") && recv >= 0 &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      sp_streq(nt_str(g->nt, recv, "name"), "ARGF")) {
+    cr_mark_unsupported(g, id, "ARGF#filename (the backend does not track the "
+                              "per-file ARGV walk and Crystal's ARGF has no "
+                              "name to report)");
+    buf_puts(b, "nil");
+    return 1;
+  }
   /* Ruby's IO#readlines keeps each line's terminator; Crystal's read_lines
      strips it by default and has no `readlines`, so name the chomp form. */
   if (block < 0 && argc == 0 && sp_streq(name, "readlines") && recv >= 0 &&
@@ -11959,6 +11999,62 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
       cr_emit_recv(g, recv, b);
       buf_puts(b, ")");
       return;
+    }
+    /* Ruby's String#chomp/ord/chop have no Crystal form that answers the same
+       values. Crystal's own `chomp` leaves a lone trailing "\r" in place where
+       Ruby removes it, has no paragraph mode (`chomp("")` removes ALL trailing
+       "\n"/"\r\n") and disagrees on `chomp("\n")`; String#ord and String#chop
+       do not exist at all. So these route through the runtime's helpers, which
+       reproduce CRuby case by case (no-arg, "", "\n", "\r\n", a general
+       separator, NUL bytes, multi-byte characters). Ruby's chomp argument must
+       be a String or nil (nil is a no-op), so any other static kind keeps its
+       name refusal rather than coercing to one of those answers. */
+    if (block < 0 && !user_meth && recv >= 0 && cr_recv_definite_str(g, recv)) {
+      const char *helper = NULL;
+      if (argc == 0 && sp_streq(name, "chomp")) {
+        helper = "sp_str_chomp";
+        g->uses_str_chomp = 1;
+      } else if (argc == 0 && sp_streq(name, "ord")) {
+        helper = "sp_str_ord";
+        g->uses_str_ord = 1;
+      } else if (argc == 0 && sp_streq(name, "chop")) {
+        helper = "sp_str_chop";
+        g->uses_str_chomp = 1;
+        g->uses_str_chop = 1;
+      } else if (argc == 1 && sp_streq(name, "chomp") &&
+                 (comp_ntype(g->c, argv[0]) == TY_STRING ||
+                  comp_ntype(g->c, argv[0]) == TY_STRBUF ||
+                  comp_ntype(g->c, argv[0]) == TY_NIL)) {
+        helper = "sp_str_chomp";
+        g->uses_str_chomp = 1;
+      }
+      if (helper) {
+        if (nt_safe_nav(g->nt, id)) {
+          /* `x&.chomp` answers nil when x is nil, so the helper must sit inside
+             the `try` (the same rewrite the generic path uses). */
+          char tmp[48];
+          snprintf(tmp, sizeof tmp, "__cr_sn%d", g->tmp_seq++);
+          int sav = g->nil_ok;
+          g->nil_ok = 1;
+          cr_emit_recv(g, recv, b);
+          g->nil_ok = sav;
+          buf_printf(b, ".try { |%s| %s(%s", tmp, helper, tmp);
+          for (int i = 0; i < argc; i++) {
+            buf_puts(b, ", ");
+            cr_emit_expr(g, argv[i], b);
+          }
+          buf_puts(b, ") }");
+        } else {
+          buf_printf(b, "%s(", helper);
+          cr_emit_recv(g, recv, b);
+          for (int i = 0; i < argc; i++) {
+            buf_puts(b, ", ");
+            cr_emit_expr(g, argv[i], b);
+          }
+          buf_puts(b, ")");
+        }
+        return;
+      }
     }
     /* Ruby's NilClass#to_i / #to_f answer 0 / 0.0; Crystal's Nil has neither,
        so a literal `nil.to_i` in a rescue-checked conversion was a build error. */
@@ -15909,6 +16005,94 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_str_strip(s : SpStr) : String; sp_str_strip(s.to_s); end\n"
     "def sp_str_lstrip(s : SpStr) : String; sp_str_lstrip(s.to_s); end\n"
     "def sp_str_rstrip(s : SpStr) : String; sp_str_rstrip(s.to_s); end\n\n");
+
+  /* Ruby-conformant String#chomp (see the chomp/ord/chop arm in cr_emit_call).
+     Crystal's own chomp keeps a lone trailing "\r", has no paragraph mode and
+     disagrees on `chomp("\n")`; these follow CRuby byte for byte: the no-arg
+     form (and the "\n" separator) removes "\r\n", "\n" or a lone "\r"; the
+     empty separator removes every trailing "\n"/"\r\n" pair; nil never
+     removes anything; any other separator removes exactly itself. Appended
+     only when used, and re-verified against CRuby over a 95-case matrix. */
+  if (g.uses_str_chomp) buf_puts(&b,
+    "def sp_str_chomp(s : String?) : String\n"
+    "  s = s.not_nil!\n"
+    "  n = s.bytesize\n"
+    "  return s if n == 0\n"
+    "  if n >= 2 && s.byte_at(n - 1) == 10_u8 && s.byte_at(n - 2) == 13_u8\n"
+    "    return s.byte_slice(0, n - 2)\n"
+    "  end\n"
+    "  b = s.byte_at(n - 1)\n"
+    "  return s.byte_slice(0, n - 1) if b == 10_u8 || b == 13_u8\n"
+    "  s\n"
+    "end\n"
+    "def sp_str_chomp(s : String?, sep : String?) : String\n"
+    "  s = s.not_nil!\n"
+    "  return s if sep.nil?\n"
+    "  sep = sep.not_nil!\n"
+    "  if sep.bytesize == 0\n"
+    "    n = s.bytesize\n"
+    "    while n > 0\n"
+    "      if n >= 2 && s.byte_at(n - 1) == 10_u8 && s.byte_at(n - 2) == 13_u8\n"
+    "        n -= 2\n"
+    "      elsif s.byte_at(n - 1) == 10_u8\n"
+    "        n -= 1\n"
+    "      else\n"
+    "        break\n"
+    "      end\n"
+    "    end\n"
+    "    return s.byte_slice(0, n)\n"
+    "  end\n"
+    "  return sp_str_chomp(s) if sep == \"\\n\"\n"
+    "  n = s.bytesize\n"
+    "  m = sep.bytesize\n"
+    "  return s if m > n\n"
+    "  s.byte_slice(n - m, m) == sep ? s.byte_slice(0, n - m) : s\n"
+    "end\n"
+    "def sp_str_chomp(s : SpStr) : String; sp_str_chomp(s.to_s); end\n"
+    "def sp_str_chomp(s : SpStr, sep : String?) : String; sp_str_chomp(s.to_s, sep); end\n"
+    "def sp_str_chomp(s : String | SpStr) : String; sp_str_chomp(s.to_s); end\n"
+    "def sp_str_chomp(s : String | SpStr, sep : String?) : String; sp_str_chomp(s.to_s, sep); end\n\n");
+
+  /* Ruby's String#ord: the first CHARACTER's codepoint and an ArgumentError
+     with CRuby's "empty string" text on an empty receiver. Crystal has no
+     String#ord, and its `codepoint_at` answers U+FFFD for a malformed lead
+     byte where CRuby answers the byte itself for a BINARY string (the C
+     backend's sp_utf8_decode rule). Decode exactly as sp_utf8_decode does --
+     a malformed sequence yields its leading byte -- and answer an Int64 so
+     the value has the backend's Integer type. */
+  if (g.uses_str_ord) buf_puts(&b,
+    "def sp_str_ord(s : String?) : Int64\n"
+    "  s = s.not_nil!\n"
+    "  raise ArgumentError.new(\"empty string\") if s.empty?\n"
+    "  n = s.bytesize\n"
+    "  b0 = s.byte_at(0).to_i64\n"
+    "  return b0 if b0 < 0xC0\n"
+    "  c1 = (n > 1 ? s.byte_at(1).to_i64 : 0_i64)\n"
+    "  return b0 if (c1 & 0xC0) != 0x80\n"
+    "  return ((b0 & 0x1F) << 6) | (c1 & 0x3F) if b0 < 0xE0\n"
+    "  c2 = (n > 2 ? s.byte_at(2).to_i64 : 0_i64)\n"
+    "  return b0 if (c2 & 0xC0) != 0x80\n"
+    "  return ((b0 & 0x0F) << 12) | ((c1 & 0x3F) << 6) | (c2 & 0x3F) if b0 < 0xF0\n"
+    "  c3 = (n > 3 ? s.byte_at(3).to_i64 : 0_i64)\n"
+    "  return b0 if (c3 & 0xC0) != 0x80\n"
+    "  ((b0 & 0x07) << 18) | ((c1 & 0x3F) << 12) | ((c2 & 0x3F) << 6) | (c3 & 0x3F)\n"
+    "end\n"
+    "def sp_str_ord(s : SpStr) : Int64; sp_str_ord(s.to_s); end\n"
+    "def sp_str_ord(s : String | SpStr) : Int64; sp_str_ord(s.to_s); end\n\n");
+
+  /* Ruby's String#chop removes ONE character, except that a trailing "\r\n"
+     goes as a pair -- which is exactly chomp's separator rule, then a
+     character removed. Depends on sp_str_chomp, emitted alongside. */
+  if (g.uses_str_chop) buf_puts(&b,
+    "def sp_str_chop(s : String?) : String\n"
+    "  s = s.not_nil!\n"
+    "  return \"\" if s.bytesize == 0\n"
+    "  t = sp_str_chomp(s)\n"
+    "  return t if t.bytesize != s.bytesize\n"
+    "  s.rchop\n"
+    "end\n"
+    "def sp_str_chop(s : SpStr) : String; sp_str_chop(s.to_s); end\n"
+    "def sp_str_chop(s : String | SpStr) : String; sp_str_chop(s.to_s); end\n\n");
 
   /* `<<` on a boxed value (see cr_emit_poly_call): the String arm is the one
      sp_scalar_send already had; the SpStr arm appends in place, as Ruby's

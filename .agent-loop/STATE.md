@@ -1,12 +1,28 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 207: push answers the receiver)
+Last updated: 2026-10-29 (iteration 208: String#chomp/#ord/#chop)
 Base commit: `cde373d01` (iteration 206: full run adopted, 1,047 PASS)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,047** adopted (run `20261028-174235`, at `f65397415`); DIFF 71
 (0 fixable); BUILDFAIL 322; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,497
-Status: **push/`<<` now answer the receiver (value position fixed).**
-The assignment-as-operand sweep (iteration 205's lesson) found a statement helper
+Status: **String#chomp/#ord/#chop now translate through CRuby-conformant
+helpers (+3 PASS, 0 DIFF).**
+Ruby's `chomp` keeps a lone trailing `"\r"` in Crystal, has no paragraph mode
+and disagrees on `chomp("\n")`; `String#ord`/`#chop` do not exist in Crystal
+1.21. Three runtime helpers (verified against CRuby over a 95-case matrix:
+NUL bytes, multi-byte characters, every separator form) are emitted for a
+receiver that is a definite `String`/`StrBuf` and **not a call** — a call's
+Crystal result may be `String?` (`gets`, `lines.first`, `s[i]`), where the
+helper would turn a named refusal into a run-time `NilAssertionError`.
+`ARGF#filename` gained a named refusal (it was a guaranteed build error), so
+one program went BUILDFAIL→REFUSED rather than another REFUSED→BUILDFAIL.
+Measured: +3 PASS (`test_issue_3085`, `test_str_ord_empty`,
+`test_str_chomp_paragraph_mode`); the 67-program family sweep is 3 PASS / 64
+REFUSED, 0 DIFF, 0 BUILDFAIL. Expected at HEAD: **PASS 1,056**, DIFF 71,
+BUILDFAIL 318, REFUSED 6,494.
+Status (iteration 207): push/`<<` now answer the receiver (value position fixed).
+Following iteration 205's lesson (an assignment-shaped emission must be
+parenthesised when used as an operand), the same sweep found a statement helper
 used as a value: on a boxed carrier `a.push(3)` emitted `sp_store_any(...)`, which
 returns `Nil`, so `b = a.push(3)` was nil where Ruby answers the array. The arm
 now emits `recv.tap { |t| sp_store_any(t, x); }` (receiver evaluated once, answers
@@ -719,8 +735,9 @@ in `BLOCKERS.md`, and then left the M2 count.
 ## Corpus re-baseline debt
 
 None. Run `20261028-174235` is adopted (PASS 1,047, 0 regressions, 71 DIFFs
-classified); HEAD is two commits ahead (the globals rung, +6 measured) and the
-next run will confirm 1,053.
+classified); HEAD is four commits ahead (the globals rung +6, the global `op=`
+tail +1, push/`<<` value position +0, and the chomp/ord/chop rung +3, all
+measured) and the next full run will confirm **1,056**.
 ## Tree note (other writer)
 
 `docs/internals/crystal-corpus-delta.md` is an untracked spec written by another
@@ -782,18 +799,47 @@ closed. The parked representation rungs are unchanged (Proc/lambda, Method
 objects, class objects, Rational/Complex, Regexp-as-class, poly dispatch, nilable
 ivars, boxed array/hash stores, mutable strings, Enumerator).
 
+## Frontier queue v5 (re-surveyed at iteration 208)
+
+**Survey caveat, measured this iteration:** `crystal_obstacle_survey.sh`
+normalizes a quoted name to `'X'`, so every unsupported method name (and its
+`!`/`?` variants) collapses into one bucket and a program that needs `chomp` AND
+`chomp!` counts as sole-obstacle. Rebuilding the per-name histogram from the raw
+`spinel-crystal-why:` lines (dedup the *raw* line, keep programs with exactly
+one distinct reason) gives the true tail: `method` 38, `proc` 31, `Rational` 30,
+`class` 22, `Complex` 17, `lambda` 10, `instance_exec` 10, `encoding` 7, `lazy`
+6, `chunk` 6, `strip!` 5, `chomp` 5, `[]=` 5, `slice` 4, `ord` 4, `include` 4,
+`hash` 4, `between?` 4, `to_h` 3, `prepend` 3, `object_id` 3,
+`instance_variable_set` 3, `eval` 3, `collect!` 3, `collect` 3. The
+`chomp`/`ord`/`chop` names are now landable (5+4+1 programs, +3 measured — the
+rest of that family hits `chomp!`, `Integer#chr`, `ARGF#filename`, `File#eof?`
+or a nilable-call receiver first).
+
 ## Next item
 
-1. **The next loop-owned full corpus run** — it will verify and re-baseline
-   994 / 71 / 305 / 6,563 (969 + 16 + 2 + 1 + 6) and show what the pack work
-   left behind. Do not re-baseline from a subset.
-2. ~~**Boxed-ivar per-operator read-safety table**~~ — **measured and disproved at
+1. **The next loop-owned full corpus run** (the driver's turn; iteration 206 was
+   the last one, so ~211) — it will verify **1,056** PASS / 71 DIFF / 318
+   BUILDFAIL / 6,494 REFUSED and re-baseline. Do not re-baseline from a subset.
+2. **`chomp!`/`strip!`/`chomp`-with-call-receiver tail** (measured this
+   iteration): the mutable-string mutators (`chomp!`/`strip!`, 5+6 sole) need
+   the SpStr mutator path on an immutable literal receiver, i.e. the same
+   mutable-string model as `<<`; and `gets().chomp` / `s[i].ord` /
+   `s.lines.first.chomp` need a **nilable-call fact** the emitter does not
+   carry (it knows only nilable locals/ivars/readers and a name list). A
+   `cr_recv_definite_str`-style predicate for calls would widen the chomp/ord/
+   chop arm by ~4 programs and is the cheapest next rung in this family.
+3. **`Integer#chr` on a byte > 0x7f** (found by the chomp work,
+   `test_string_with_embedded_nul`): `0xc8.chr` emits a 2-byte UTF-8 `Char`
+   where Ruby's `Integer#chr` (no argument, 0..255) builds 1 byte; the test then
+   reads 3 bytes where CRuby reads 2. One helper, and it unblocks the
+   NUL/`ord` family.
+4. ~~**Boxed-ivar per-operator read-safety table**~~ — **measured and disproved at
    iteration 169**. The 70 single-reason poly-ivar programs are 40 scalar-poly /
    30 container-poly; the scalar blockers are writers (11), `[]=` (7), `<<` (2)
    and a one-each method tail, never an operator. Forcing the predicate safe
    answers 5 PASS / 5 DIFF / 30 BUILDFAIL, so no table can land. See BLOCKERS #27
    and the experiment note.
-3. ~~**Boxed-container ivar declaration**~~ — **measured and reverted at
+5. ~~**Boxed-container ivar declaration**~~ — **measured and reverted at
    iteration 170**. The 23 container-poly programs answer 2 PASS / 2 DIFF /
    19 BUILDFAIL with an ivar-only boxed declaration, and 0 PASS / 1 DIFF /
    9 BUILDFAIL when gated to literal writes. The DIFFs are reference identity

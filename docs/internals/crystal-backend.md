@@ -5408,6 +5408,30 @@ emission changed all still PASS. No new PASS was measured (the affected programs
 were already passing or stop earlier), so the counts are unchanged: **PASS
 1,053**, DIFF 71, BUILDFAIL 319, REFUSED 6,496.
 
+### M3 iteration 208: String#chomp/#ord/#chop through CRuby-conformant helpers (+3 PASS) (2026-10-29)
+
+Ruby's `String#chomp` is not Crystal's: a lone trailing `"\r"` stays in Crystal,
+there is no paragraph mode (`chomp("")`), and `chomp("\n")` disagrees on
+`"\r\n"`. `String#ord` and `String#chop` do not exist in Crystal 1.21 at all, and
+Ruby's `ord` raises `ArgumentError.new("empty string")` on `""` (Crystal's
+`codepoint_at` answers U+FFFD for a malformed lead byte, where Ruby's BINARY
+answer is the byte — the same rule as the C runtime's `sp_utf8_decode`). Three
+runtime helpers (`sp_str_chomp`, one- and two-argument, `sp_str_ord`,
+`sp_str_chop`) were verified against CRuby over a 95-case matrix (every chomp
+form, NUL bytes, multi-byte characters) and are emitted only for a receiver that
+is a definite `String`/`StrBuf` and **not a call** — a call's Crystal result can
+be `String?` (`gets`, `lines.first`, `s[i]`), where a helper would turn a named
+refusal into a run-time `NilAssertionError`. `ARGF#filename` gained a named
+refusal (it used to emit `ARGF.filename()`, a guaranteed build error), which
+converts `test_argf_class_no_args` BUILDFAIL→REFUSED instead of adding one.
+Measured: +3 PASS (`test_issue_3085`, `test_str_ord_empty`,
+`test_str_chomp_paragraph_mode`), 0 DIFF, 0 new BUILDFAIL; the 67-program sweep
+of every corpus program mentioning `.chomp`/`.ord`/`.chop` is 3 PASS / 64
+REFUSED. Manifest: those three NEW-EMIT plus the one NOW-REFUSED. The remaining
+family is blocked by `chomp!`/`strip!` (mutable strings), `Integer#chr`,
+`ARGF#filename` and nilable-call receivers. Expected: **PASS 1,056**, DIFF 71,
+BUILDFAIL 318, REFUSED 6,494.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
