@@ -1,12 +1,23 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 203: frontier re-surveyed after the Time work)
-Base commit: `46000d227` (iteration 202: `frozen?` fold reverted; STATE trimmed)
+Last updated: 2026-10-29 (iteration 204: user globals landed, +5 PASS)
+Base commit: `1ebd1b387` (iteration 203: frontier re-surveyed)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,042 PASS)
 PASS **1,042** adopted (run `20261028-163146`, at `c4f1fab9c`); DIFF 71
 (0 fixable); BUILDFAIL 319; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,505
-Status: **no source change; a `frozen?` fold was measured and reverted, and this
-file was trimmed.**
+Status: **user globals landed: +5 PASS, 0 DIFF.**
+One class property per global in an emitted `module SpGlob`, typed from the
+analyzer (concrete → `T?` with the `$!` read rule, poly → `SpValue`). Reads,
+writes and `||=` are emitted; `$x op= v` only as a **statement** (as a method
+tail it answered 10 where Ruby says 8, so it is refused there) and
+`$x &&= v`/poly op-assign stay refused. Only identifier-shaped names are claimed.
+The 180 programs mentioning a global: **5 PASS / 4 BUILDFAIL / 171 REFUSED, 0
+DIFF**; the four baselined-PASS programs mentioning a `$global` all still PASS.
+Two honesty canaries that asserted the old blanket refusal now assert
+`$x &&= 1` (capability update, not a weakening). Expected adopted-relative
+counts: **PASS 1,052**, DIFF 71, BUILDFAIL 319, REFUSED 6,497.
+Status (iteration 203): no source change; frontier re-surveyed after the Time
+work and STATE trimmed.
 `frozen?` on a value Ruby guarantees unfrozen (a fresh `{}`/`[]`, `Array.new`,
 `Hash.new`, `String.new`, `+"..."`) was folded to `false`, with every other
 receiver still refused. It did not fire: for those receivers the name-table

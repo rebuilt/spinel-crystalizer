@@ -284,6 +284,11 @@ typedef struct {
                            emitted; the Symbol/String dispatch is appended. */
   int uses_values_at;   /* Array#values_at was emitted; Ruby's index coercion
                            (Float truncation, Range, nil padding) is appended. */
+  /* The user globals the program mentions (everything but `$!`): one class
+     property each in the emitted SpGlob module. */
+  char *globs[24];
+  TyKind glob_types[24];
+  int nglobs;
   int uses_time_at;     /* Time.at with a sub-second argument was emitted; the
                            nanosecond-literal parser is only code-side. */
   int uses_time_surface;/* a Time field/rounding method was emitted; the helpers
@@ -2988,6 +2993,57 @@ static void cr_scan_nil_uses(CrGen *g, int id, NilUseTally *out, int safe) {
    it needs -- and the save/restore around each rescue clause that keeps `$!`
    faithful -- is emitted only when the answer is yes, so a program that never
    spells `$!` keeps byte-identical output. */
+/* `$name` shapes this backend can model: a plain identifier after the `$`
+   (Ruby also allows `$_`, `$1..$9`, `$-w` and punctuation globals -- those stay
+   refused, since Crystal identifiers cannot spell them). */
+static int cr_glob_spellable(const char *n) {
+  if (!n || n[0] != '$' || !n[1]) return 0;
+  const char *p = n + 1;
+  if (!((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') || *p == '_')) return 0;
+  for (p++; *p; p++)
+    if (!((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') ||
+          (*p >= '0' && *p <= '9') || *p == '_'))
+      return 0;
+  return 1;
+}
+
+/* Record every spellable global the program mentions, with the first concrete
+   analyzer type seen; a poly read or write makes the slot poly for good. */
+static void cr_scan_globals(CrGen *g, int id) {
+  if (id < 0) return;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_GlobalVariableReadNode || k == NK_GlobalVariableWriteNode ||
+      k == NK_GlobalVariableOrWriteNode || k == NK_GlobalVariableAndWriteNode ||
+      k == NK_GlobalVariableOperatorWriteNode || k == NK_GlobalVariableTargetNode) {
+    const char *n = nt_str(g->nt, id, "name");
+    if (n && !sp_streq(n, "$!") && cr_glob_spellable(n)) {
+      TyKind t = comp_ntype(g->c, id);
+      if (k == NK_GlobalVariableWriteNode || k == NK_GlobalVariableOrWriteNode ||
+          k == NK_GlobalVariableAndWriteNode ||
+          k == NK_GlobalVariableOperatorWriteNode) {
+        int v = nt_ref(g->nt, id, "value");
+        if (v >= 0) t = comp_ntype(g->c, v);
+      }
+      int found = -1;
+      for (int i = 0; i < g->nglobs; i++)
+        if (sp_streq(g->globs[i], n)) { found = i; break; }
+      if (found >= 0) {
+        if (cr_is_poly(t)) g->glob_types[found] = TY_POLY;
+      } else if (g->nglobs < 24) {
+        g->globs[g->nglobs] = (char *)n;
+        g->glob_types[g->nglobs] = t;
+        g->nglobs++;
+      }
+    }
+  }
+  for (int i = 0; i < nt_num_refs(g->nt, id); i++)
+    cr_scan_globals(g, nt_ref_at(g->nt, id, i));
+  for (int i = 0; i < nt_num_arrs(g->nt, id); i++) {
+    int n = 0; const int *a = nt_arr_at(g->nt, id, i, &n);
+    for (int j = 0; j < n; j++) cr_scan_globals(g, a[j]);
+  }
+}
+
 static int cr_mentions_last_error(CrGen *g, int id) {
   if (id < 0) return 0;
   NodeKind k = nt_kind(g->nt, id);
@@ -5377,9 +5433,20 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
         buf_puts(b, saved_nil_ok ? "SpErr.last" : "SpErr.last.not_nil!");
         return;
       }
-      cr_mark_unsupportedf(g, id, "the global variable '%s' ($! is the only "
-                                  "global in the subset)", n ? n : "?");
-      buf_puts(b, "nil");
+      int gi = -1;
+      for (int i = 0; i < g->nglobs; i++)
+        if (n && sp_streq(g->globs[i], n)) { gi = i; break; }
+      if (gi < 0) {
+        cr_mark_unsupportedf(g, id, "the global variable '%s'", n ? n : "?");
+        buf_puts(b, "nil");
+        return;
+      }
+      /* One class property per global in the emitted SpGlob module. Ruby's
+         unset global is nil, so a concrete slot is read as `T?` and asserted
+         where the analyzer's concrete use needs it (the same rule `$!` uses). */
+      buf_printf(b, "SpGlob.%s", n + 1);
+      if (!saved_nil_ok && g->glob_types[gi] != TY_POLY)
+        buf_puts(b, ".not_nil!");
       return;
     }
     case NK_GlobalVariableWriteNode: {
@@ -5387,23 +5454,66 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
          read-only variable`), and every other global is outside the subset --
          so no global assignment is emitted. Refuse, naming which. */
       const char *n = nt_str(g->nt, id, "name");
-      if (n && sp_streq(n, "$!"))
+      if (n && sp_streq(n, "$!")) {
         cr_mark_unsupported(g, id, "an assignment to $! (it is read-only in Ruby)");
-      else
-        cr_mark_unsupportedf(g, id, "an assignment to the global variable '%s' "
-                                    "($! is the only global in the subset)",
+        buf_puts(b, "nil");
+        return;
+      }
+      int gi = -1;
+      for (int i = 0; i < g->nglobs; i++)
+        if (n && sp_streq(g->globs[i], n)) { gi = i; break; }
+      if (gi < 0) {
+        cr_mark_unsupportedf(g, id, "an assignment to the global variable '%s'",
                              n ? n : "?");
+        buf_puts(b, "nil");
+        return;
+      }
+      buf_printf(b, "SpGlob.%s = ", n + 1);
+      if (g->glob_types[gi] == TY_POLY) { buf_puts(b, "sp_box("); }
+      cr_emit_expr(g, nt_ref(g->nt, id, "value"), b);
+      if (g->glob_types[gi] == TY_POLY) { buf_puts(b, ")"); }
+      return;
+    }
+    case NK_GlobalVariableOrWriteNode: {
+      const char *n = nt_str(g->nt, id, "name");
+      int gi = -1;
+      for (int i = 0; i < g->nglobs; i++)
+        if (n && sp_streq(g->globs[i], n)) { gi = i; break; }
+      if (gi >= 0 && g->glob_types[gi] != TY_POLY) {
+        buf_printf(b, "(SpGlob.%s || (SpGlob.%s = ", n + 1, n + 1);
+        cr_emit_expr(g, nt_ref(g->nt, id, "value"), b);
+        buf_puts(b, "))");
+        return;
+      }
+      cr_mark_unsupportedf(g, id, "an assignment to the global variable '%s'",
+                           n ? n : "?");
       buf_puts(b, "nil");
       return;
     }
-    case NK_GlobalVariableOrWriteNode:
-    case NK_GlobalVariableAndWriteNode:
     case NK_GlobalVariableOperatorWriteNode: {
-      /* `$x ||= …` / `$x &&= …` / `$x op= …`: no global assignment is in the
-         subset, so name the global rather than the node kind. */
       const char *n = nt_str(g->nt, id, "name");
-      cr_mark_unsupportedf(g, id, "an assignment to the global variable '%s' "
-                                  "($! is the only global in the subset)",
+      const char *op = nt_str(g->nt, id, "binary_operator");
+      int gi = -1;
+      for (int i = 0; i < g->nglobs; i++)
+        if (n && sp_streq(g->globs[i], n)) { gi = i; break; }
+      if (gi >= 0 && op && g->glob_types[gi] != TY_POLY && id != g->tail_value) {
+        buf_printf(b, "SpGlob.%s = SpGlob.%s.not_nil! %s ", n + 1, n + 1, op);
+        cr_emit_expr(g, nt_ref(g->nt, id, "value"), b);
+        return;
+      }
+      /* A method's TAIL op-assign is refused: `test_gvar_opassign_value` answers
+         10 where Ruby says 8 when it is emitted as the method's value (the
+         tail/return path needs its own investigation). */
+      (void)gi; (void)op;
+      cr_mark_unsupportedf(g, id, "an assignment to the global variable '%s'",
+                           n ? n : "?");
+      buf_puts(b, "nil");
+      return;
+    }
+    case NK_GlobalVariableAndWriteNode: {
+      /* `$x &&= …` is not modelled yet; name the global. */
+      const char *n = nt_str(g->nt, id, "name");
+      cr_mark_unsupportedf(g, id, "an assignment to the global variable '%s'",
                            n ? n : "?");
       buf_puts(b, "nil");
       return;
@@ -14192,6 +14302,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   /* Pre-pass over the whole program for `$!`: its slot and the save/restore
      around each rescue clause are emitted only when it is actually mentioned. */
   g.uses_last_error = cr_mentions_last_error(&g, c->scopes[0].body);
+  cr_scan_globals(&g, c->scopes[0].body);
 
   Buf b; memset(&b, 0, sizeof b);
   buf_puts(&b, "# Generated by Spinel (Crystal proof-of-concept backend)\n");
@@ -14214,6 +14325,27 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    @@last = v\n"
     "  end\n"
     "end\n\n");
+  /* User globals: one class property each, typed from the analyzer (a poly
+     global holds the boxed value). Ruby's unset global is nil, so a concrete
+     slot is `T?` and the read site decides whether to assert it. */
+  if (g.nglobs > 0) {
+    buf_puts(&b, "module SpGlob\n");
+    for (int i = 0; i < g.nglobs; i++) {
+      const char *idn = g.globs[i] + 1;
+      Buf tb; memset(&tb, 0, sizeof tb);
+      if (g.glob_types[i] != TY_POLY && cr_map_type(&g, g.glob_types[i], &tb)) {
+        buf_printf(&b, "  @@%s : %s? = nil\n", idn, tb.p);
+        buf_printf(&b, "  def self.%s : %s?\n    @@%s\n  end\n", idn, tb.p, idn);
+        buf_printf(&b, "  def self.%s=(v : %s?)\n    @@%s = v\n  end\n", idn, tb.p, idn);
+        free(tb.p);
+      } else {
+        buf_printf(&b, "  @@%s : SpValue = SpValue.new(nil)\n", idn);
+        buf_printf(&b, "  def self.%s : SpValue\n    @@%s\n  end\n", idn, idn);
+        buf_printf(&b, "  def self.%s=(v : SpValue)\n    @@%s = v\n  end\n", idn, idn);
+      }
+    }
+    buf_puts(&b, "end\n\n");
+  }
   /* ---- Ruby-semantics helpers for the per-name method rung ----
      Each helper spells what Ruby answers where Crystal's own method has a
      different static shape. They are emitted once per program; a program that

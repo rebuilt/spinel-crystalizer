@@ -5347,6 +5347,25 @@ Ruby-compatible float renderer at the renderer/`SpValue` level, a value-model
 piece. Counts unchanged (PASS 1,042 adopted / 1,047 expected at HEAD, DIFF 71,
 BUILDFAIL 317, REFUSED 6,502).
 
+### M3 iteration 204: user globals as one class property each (+5 PASS) (2026-10-29)
+
+Ruby globals (`$count`, …) were a blanket refusal ("`$!` is the only global in
+the subset"). A whole-tree pre-pass (`cr_scan_globals`, mirroring
+`cr_mentions_last_error`) now collects every spellable global with its first
+concrete analyzer type, and an emitted `module SpGlob` carries one class property
+each: a concrete type gives `T?` (Ruby's unset global is nil) with the read site
+appending `.not_nil!` where the use is not nil-tolerant (the `$!` rule), a poly
+type gives `SpValue` and writes box. Reads, writes and `||=` are emitted; `$x
+op= v` is emitted as a **statement** but **refused as a method tail** — emitting
+it there made `test_gvar_opassign_value` answer 10 where Ruby says 8 — and
+`&&=`/poly op-assign stay refused. Only identifier-shaped names are claimed
+(`$_`, `$1`, `$-w` stay refused). The 180 programs mentioning a global:
+**5 PASS / 4 BUILDFAIL / 171 REFUSED, 0 DIFF**; the four baselined-PASS programs
+mentioning a `$global` all still PASS. Two honesty canaries that asserted the old
+blanket refusal now assert `$x &&= 1` (a capability update, not a weakening).
+Expected adopted-relative counts: **PASS 1,052**, DIFF 71, BUILDFAIL 319,
+REFUSED 6,497.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

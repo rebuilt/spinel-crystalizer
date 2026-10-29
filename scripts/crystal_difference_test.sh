@@ -824,7 +824,9 @@ puts Derived.new.m'
 # P23: only `$!` is in the global subset. Another global read is refused by name
 # (Ruby would answer nil), and `$!` is read-only in Ruby, so even a write to it
 # is refused rather than emitted with different semantics.
-expect_refuse "the global variable '\$x' (\$! is the only global in the subset)" 'p $x'
+# `$x` reads/writes now translate (one SpGlob class property each); the shapes
+# still outside the subset are the compound assignments other than `||=`.
+expect_refuse "an assignment to the global variable '\$x'" '$x &&= 1'
 expect_refuse "an assignment to \$! (it is read-only in Ruby)" '$! = nil'
 
 # ---- DIVERGE: emitted, but differs from CRuby on a known edge ---------------
