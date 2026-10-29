@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 236: masgn over a union of array types)
-Base commit: `6eed54214` (iteration 235)
+Last updated: 2026-10-29 (iteration 237: user classes under the case-op dispatch)
+Base commit: `453b9a172` (iteration 236)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,099** adopted (run `20261029-064815`); DIFF 69 (0 fixable);
 BUILDFAIL 342; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,427
@@ -18,11 +18,19 @@ regressions). The driver and gate now cap jobs by `MemAvailable` (5 here), and
 the stale inventory row for `test_int_elem_operand_order` (DIFF→REFUSED) is
 removed. **Adopt 1,099 on the next run**; the baseline is still 1,090 so the
 gate accepts the gain.
-Status: **a masgn over a union of array types no longer loses its elements
-(+1 PASS).** `a, b = cond ? [0, s] : [1, nil]` makes Crystal type the RHS as a
-union of array types, which matched neither generic `sp_masgn_at` overload, so
-the scalar fallback answered nil for every index past 0; it now dispatches on
-`is_a?(Indexable)`. The target's `.not_nil!` is also skipped when the only read
+Status: **a user class keeps its own `upcase`/`downcase`/`capitalize`/`swapcase`
+under a poly receiver (+1 PASS).** The zero-argument case-op dispatch had only
+a `String` arm, so `either(Shout.new)` raised where the program defines
+`Shout#upcase`; one overload per user class is now appended with arms for the
+names that class defines. Manifest delta is exactly one program
+(`test_toplevel_def_private_on_object` BUILDFAIL→PASS). Expected at HEAD:
+**PASS 1,112**, DIFF 73, BUILDFAIL 335, REFUSED 6,417.
+Status (iteration 236): a masgn over a union of array types no longer loses its
+elements (+1 PASS). `a, b = cond ? [0, s] : [1, nil]` makes Crystal type the
+RHS as a union of array types, which matched neither generic `sp_masgn_at`
+overload, so the scalar fallback answered nil for every index past 0; it now
+dispatches on `is_a?(Indexable)`. The target's `.not_nil!` is also skipped when
+the only read
 is the value of a `next` under a predicate iterator (truthiness). Manifest
 delta 22 programs (1 NEW-EMIT, 21 CHANGED); +1 PASS
 (`test_ewi_map_next_boxed_value`), 0 lost, no DIFF. Expected at HEAD:
@@ -1088,21 +1096,23 @@ load; every regressed program passes on a quiet re-run -- see the experiment
 note).
 
 HEAD adds iteration 233 (strftime + Time#inspect), 234 (nil-argument parameter
-widening), 235 (fixed Time renderings) and 236 (masgn over a union of array
-types). **At the next full run the baseline
-must gain twelve PASSes (`test_time_strftime_epoch_zone`,
+widening), 235 (fixed Time renderings), 236 (masgn over a union of array types)
+and 237 (user classes under the case-op dispatch). **At the next full run the
+baseline
+must gain thirteen PASSes (`test_time_strftime_epoch_zone`,
 `test_nil_guard_param_narrow`, five `test_nil_time_return_narrow_*`,
 `test_case_when_nullable_string_class`, `test_hash_eq_nullable_value`,
 `test_tools_diff_classify`, `test_time_asctime`, `test_time_xmlschema`,
-`test_ewi_map_next_boxed_value`), gain four DIFFs
+`test_ewi_map_next_boxed_value`, `test_toplevel_def_private_on_object`), gain
+three DIFFs
 (`test_time_year_zero_padded`, `test_string_to_s_store_boxed_local`,
-`test_toplevel_def_private_on_object`, `test_user_eq_on_nil_slot` — all
+`test_user_eq_on_nil_slot` — all
 structural, inventoried then), and accept every
 REFUSED→BUILDFAIL conversion in the list above (`test_nil_time_return_narrow_logic`,
 `test_boxed_time_round_ctime`, and `test_bundle_misc_c_34`, which now stops on
 `Time#utc`'s returned type rather than on `iso8601`)**; the inventory rows for
 the five new DIFFs and the stale `test_time_year_zero_padded` note are part of
-that adoption. Expected on the next clean run: **1,111 PASS**, 73 DIFF, 336
+that adoption. Expected on the next clean run: **1,112 PASS**, 73 DIFF, 335
 BUILDFAIL, 6,417 REFUSED.
 ## Tree note (other writer)
 
@@ -1184,14 +1194,16 @@ or a nilable-call receiver first).
 ## Next item
 
 0. ~~**The nil-argument parameter widening**~~ — **landed at iteration 234**
-   (+9 PASS, 0 lost). Its four BUILDFAIL→DIFF conversions name the next
-   obstacles, each a small honesty/translation rung of its own: `sp_send_any`
-   has no `frozen?` for a String (`test_string_to_s_store_boxed_local`), a
-   boxed `map { next … }` answers `NilAssertionError`
-   (`test_ewi_map_next_boxed_value`), `sp_case_op0` is handed a user object
-   whose `===` it does not model (`test_toplevel_def_private_on_object`), and
-   one program dies inside Crystal's own `time.cr` at startup
-   (`test_user_eq_on_nil_slot`, probably ENV/TZ handling — probe first).
+   (+9 PASS, 0 lost). Of its four BUILDFAIL→DIFF conversions, two are now
+   PASSes: a boxed `map { next … }` (iteration 236 — the RHS of a masgn is often
+   a union of array types, and a `next` under a predicate iterator is
+   truthiness, not an element type) and `sp_case_op0` on a user class that
+   defines the name (iteration 237). Two remain: `sp_send_any` has no `frozen?`
+   for a String (`test_string_to_s_store_boxed_local` — it needs a real frozen
+   flag: `nil.to_s` is frozen, a String's `to_s` is not) and
+   `test_user_eq_on_nil_slot` crashes on the ARRAY GAP STORE `a[2] = x` on a
+   one-element object array (Crystal's `[]=` raises; the scalar half is a named
+   refusal from iteration 227).
 1. **The boxed-parameter / union-receiver path** (`CR_POLY_BOXED` +
    `CR_POLY_DISPATCH`): declare a widened parameter/slot as `SpValue`, box the
    call-site arguments, and dispatch through `sp_send` in the body. Measured at

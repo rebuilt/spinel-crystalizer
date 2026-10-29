@@ -5921,6 +5921,23 @@ the helper sees the new text). Measured over all 22: **+1 PASS**
 (`test_ewi_map_next_boxed_value`), 0 PASS lost, no DIFF.
 Expected: **PASS 1,111**, DIFF 73, BUILDFAIL 336, REFUSED 6,417.
 
+### M3 iteration 237: a user class keeps its `upcase` under a poly receiver (+1 PASS) (2026-10-29)
+
+A zero-argument case-mapping call on a poly/union receiver dispatches through
+`sp_case_op0`, which had only a `String` arm and a raising fallback — so
+`def either(v) = v.upcase; either(Shout.new)` raised `NoMethodError` even though
+the program defines `Shout#upcase`. The prelude now appends one `sp_case_op0`
+overload per user class that defines `upcase`/`downcase`/`capitalize`/`swapcase`
+as an instance method, with `case name` arms for exactly the names that class
+defines and the same NoMethodError text otherwise (class methods and modules
+skipped; the class name comes from `cr_emitted_class_name`, the spelling
+`class X` writes). Crystal monomorphizes an unannotated parameter per call site,
+so a union receiver still reaches the class overload.
+
+Manifest delta is exactly one program (CHANGED): `test_toplevel_def_private_on_object`
+BUILDFAIL→PASS, output byte-identical to CRuby.
+Expected: **PASS 1,112**, DIFF 73, BUILDFAIL 335, REFUSED 6,417.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

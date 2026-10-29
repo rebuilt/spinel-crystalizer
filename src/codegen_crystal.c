@@ -15893,7 +15893,8 @@ char *codegen_program_crystal(const NodeTable *nt) {
 
   /* A case-mapping call with arguments on a poly/union receiver. Appended only
      when used. */
-  if (g.uses_case_op) buf_puts(&b,
+  if (g.uses_case_op) {
+    buf_puts(&b,
     "def sp_case_op0(x : String, name : String) : String\n"
     "  case name\n"
     "  when \"upcase\" then x.upcase\n"
@@ -15902,10 +15903,40 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  when \"swapcase\" then x.chars.map { |c| c.uppercase? ? c.downcase : c.upcase }.join\n"
     "  else raise NoMethodError.new(\"undefined method '#{name}' for an instance of String\")\n"
     "  end\n"
-    "end\n"
+    "end\n");
+    /* A user class that defines one of these names must keep it: the generic
+       fallback below raises for every non-String receiver, so the class answers
+       through its own overload. Crystal monomorphizes an unannotated parameter
+       per call site, so even a union receiver reaches this overload with its
+       concrete class. Only names the class itself defines get an arm; anything
+       else raises exactly as the String arm's miss does. */
+    for (int ci2 = 0; ci2 < g.c->nclasses; ci2++) {
+      ClassInfo *cl = &g.c->classes[ci2];
+      if (!cl->name || comp_class_is_module(g.c, cl)) continue;
+      int has[4] = { 0, 0, 0, 0 };
+      for (int si = 1; si < g.c->nscopes; si++) {
+        Scope *sc = &g.c->scopes[si];
+        if (sc->class_id != ci2 || !sc->name || sc->def_node < 0 || sc->is_cmethod) continue;
+        if (sp_streq(sc->name, "upcase")) has[0] = 1;
+        else if (sp_streq(sc->name, "downcase")) has[1] = 1;
+        else if (sp_streq(sc->name, "capitalize")) has[2] = 1;
+        else if (sp_streq(sc->name, "swapcase")) has[3] = 1;
+      }
+      if (!(has[0] | has[1] | has[2] | has[3])) continue;
+      char cname[256];
+      if (!cr_emitted_class_name(g.c, ci2, cname, sizeof cname) || !cname[0]) continue;
+      buf_printf(&b, "def sp_case_op0(x : %s, name : String) : String\n  case name\n", cname);
+      if (has[0]) buf_puts(&b, "  when \"upcase\" then x.upcase\n");
+      if (has[1]) buf_puts(&b, "  when \"downcase\" then x.downcase\n");
+      if (has[2]) buf_puts(&b, "  when \"capitalize\" then x.capitalize\n");
+      if (has[3]) buf_puts(&b, "  when \"swapcase\" then x.swapcase\n");
+      buf_printf(&b, "  else raise NoMethodError.new(\"undefined method '#{name}' for an instance of %s\")\n  end\nend\n", cname);
+    }
+    buf_puts(&b,
     "def sp_case_op0(x, name : String)\n"
     "  raise NoMethodError.new(\"undefined method '#{name}' for an instance of #{x.class}\")\n"
     "end\n");
+  }
   if (g.uses_case_op) buf_puts(&b,
     "def sp_case_op(x : String, name : String, *opts)\n"
     "  raise ArgumentError.new(\"invalid option\")\n"
