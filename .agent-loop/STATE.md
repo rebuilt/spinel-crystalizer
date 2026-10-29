@@ -1,14 +1,27 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 263: zero-argument Array set operations)
-Base commit: `14b37fe04` (iteration 262)
+Last updated: 2026-10-29 (iteration 264: global slot type consistency)
+Base commit: `b8b3e6b66` (iteration 263)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,121** adopted (run `20261029-125834`); DIFF 68 (0 fixable);
 BUILDFAIL 323; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,425
-(expected at HEAD after iteration 263: PASS 1,126, DIFF 64, REFUSED 6,424)
+(expected at HEAD after iteration 264: PASS 1,130, DIFF 64, BUILDFAIL 319,
+REFUSED 6,424)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, and `20261029-125834` 1,121. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **Zero-argument Array set operations (2 REFUSED→PASS).** Ruby's
+Status: **Global slots pick one type for declaration and write (4
+BUILDFAIL→PASS).** The SpGlob declaration fell back to `SpValue` when
+`cr_map_type` declined a kind while the write boxed only for `TY_POLY`, so a
+poly array/hash or nil slot shipped a raw value into an `SpValue` setter.
+`cr_glob_slot_type` now decides in one place (a poly container keeps a concrete
+`Array(SpValue)`/`Hash(K, SpValue)`), `cr_scan_globals` unifies every observed
+kind, a concrete global read in a condition no longer asserts, and `sp_ident`
+unboxes one boxed operand. Manifest delta is 31 programs (16 global ones plus
+15 that re-emit `sp_ident`); a targeted run over exactly those keeps all 10
+baselined PASSes and adds 4 (`test_global_nil_guard`, `test_global_nil_slot`,
+`test_issue_3227_deep_return`, `test_issue_3263`). Expected at HEAD:
+**PASS 1,130**, DIFF 64, BUILDFAIL 319, REFUSED 6,424.
+Status (iteration 263): **Zero-argument Array set operations (2 REFUSED→PASS).** Ruby's
 `Array#difference`/`#intersection` with no other array answer a shallow copy
 (duplicates preserved), `#fetch_values` with no keys an empty Array, and
 `#union` with no argument a deduped copy. Crystal has none of the four names, so
@@ -1579,6 +1592,16 @@ or a nilable-call receiver first).
     The larger buckets are still the value models (`proc` 68 sole, pattern
     matching 64, 64-bit overflow 53, mutable String 45, kwarg hash 45,
     class objects 33) and the `__enum_*` Enumerator shim (10 DIFFs).
+24. ~~**Global slot type consistency**~~ — **landed at iteration 264** (+4
+    BUILDFAIL→PASS). The follow-ups among the 14 SpGlob programs are now
+    different seams, each measured: a boxed container element `<<`
+    (`test_string_array_global_push`, `test_string_global_array_each_mutation`:
+    `$a[0] << "!"` needs the boxed shovel arm), a String/SpStr slot
+    (`test_string_lent_global_rebound`, `test_string_yield_poly_param_global`:
+    `$g = +"g"` writes an SpStr into a `String?` slot, so the slot should follow
+    the analyzer's STRBUF), a class-object union box (`sp_box(A.class |
+    B.class)`), and a nullable ivar read. The `nil?`/`equal?` fixes are in the
+    runtime seams, not the globals.
 
 ## History pointer
 

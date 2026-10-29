@@ -72,9 +72,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       run is at HEAD; iteration 259 adds one more (Hash#count entries),
       iteration 261 one more (`Dir.glob` negated classes), iteration 262 one
       more (Float runtime-ndigits rounding) and iteration 263 two more (the
-      zero-argument Array set operations and the empty `[].sample`), so the next
-      adoption should read
-      **1,126**. The previous adoptions were 1,090 from
+      zero-argument Array set operations and the empty `[].sample`), and
+      iteration 264 four more (the global slot type consistency and the boxed
+      `equal?` operand), so the next adoption should read
+      **1,130**. The previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
       (iteration 218), 1,077 from `20261028-223623` (iteration 213) and 1,047

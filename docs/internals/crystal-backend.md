@@ -6279,6 +6279,25 @@ exactly those two programs, both REFUSED→PASS; an 87-program subset over every
 corpus file naming these methods loses no PASS.
 Expected: **PASS 1,126**, DIFF 64, BUILDFAIL 323, REFUSED 6,424.
 
+### M3 iteration 264: global slots pick one type for declaration and write (4 BUILDFAIL→PASS) (2026-10-29)
+
+The SpGlob declaration falls back to `SpValue` whenever `cr_map_type` declines a
+kind (a poly array/hash, nil, unknown), but the read/write sites boxed only when
+`glob_types[gi] == TY_POLY`; for those kinds the write emitted a raw
+`Array(SpValue)`/`nil` into an `SpValue` setter. `cr_glob_slot_type` now makes
+the decision in one place, and a poly CONTAINER keeps a concrete
+`Array(SpValue)`/`Hash(K, SpValue)` spelling so a push or index needs no unbox.
+`cr_scan_globals` also unifies every observed kind instead of keeping the first
+(`$n = nil; $n = 5` is a nullable Integer, not a nil slot), a concrete global
+read in a condition no longer asserts (`$pgid ? -$pgid : ...` took the truthy
+branch on an unset global), and `sp_ident` unboxes one boxed operand so
+`r.equal?($store[0])` sees the same object. That last one also fixes
+`test_issue_3227_deep_return`. Manifest delta is 31 programs (16 global ones
+plus 15 that re-emit `sp_ident` unchanged in behaviour); a targeted run over
+exactly those 31 keeps all 10 baselined PASSes and adds 4. The stray
+`DBG cond` fprintf committed with iteration 249 is removed.
+Expected: **PASS 1,130**, DIFF 64, BUILDFAIL 319, REFUSED 6,424.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

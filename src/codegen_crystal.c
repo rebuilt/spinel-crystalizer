@@ -1964,28 +1964,64 @@ static const char *cr_unbox_fn(TyKind t) {
   }
 }
 
+/* The Crystal spelling of a global's slot. A poly CONTAINER has a real Crystal
+   type (Array(SpValue) / Hash(K, SpValue)), so the slot keeps it rather than
+   boxing the whole container into SpValue -- a boxed array would need an unbox
+   at every push/index/`nil?` use. `cr_map_type` declines these kinds for
+   EXPRESSIONS on purpose (a read is unboxed at its use), so the container
+   spellings are written here, for the slot only. Returns 0 when the slot has no
+   concrete type and so holds the boxed SpValue. */
+static int cr_glob_slot_type(CrGen *g, int gi, Buf *b) {
+  if (!g || gi < 0 || gi >= g->nglobs) return 0;
+  switch (g->glob_types[gi]) {
+    case TY_POLY_ARRAY:      buf_puts(b, "Array(SpValue)"); return 1;
+    case TY_POLY_POLY_HASH:  buf_puts(b, "Hash(SpValue, SpValue)"); return 1;
+    case TY_STR_POLY_HASH:   buf_puts(b, "Hash(String, SpValue)"); return 1;
+    case TY_SYM_POLY_HASH:   buf_puts(b, "Hash(Symbol, SpValue)"); return 1;
+    default: break;
+  }
+  return cr_map_type(g, g->glob_types[gi], b);
+}
+
+/* True when a global's SpGlob slot holds the boxed SpValue: the analyzer saw a
+   poly value, or the recorded kind has no concrete Crystal type at all (nil,
+   unknown). The declaration and every read/write must agree on this test -- the
+   declaration already falls back to SpValue when `cr_glob_slot_type` declines,
+   and a write that did not box for such a kind shipped a raw `nil`/value into
+   an `SpValue` setter (a build error). */
+static int cr_glob_poly(CrGen *g, int gi) {
+  if (!g || gi < 0 || gi >= g->nglobs) return 0;
+  if (g->glob_types[gi] == TY_POLY) return 1;
+  Buf tb; memset(&tb, 0, sizeof tb);
+  int concrete = cr_glob_slot_type(g, gi, &tb);
+  free(tb.p);
+  return !concrete;
+}
+
 /* Emit a predicate in a boolean context. Crystal requires a Bool where Ruby
    accepts any value (only nil and false are falsy), so a widened predicate
    asks its SpValue for truthiness. Used for if/unless/while/until only -- `a ||
    b` is NOT a condition: Ruby's `||` answers the operand VALUE, so rewriting it
    to a boolean would change the result. */
+/* True when `id` is a read of a global whose SpGlob slot is the boxed SpValue. */
+static int cr_recv_boxed_global(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_GlobalVariableReadNode) return 0;
+  const char *gn = nt_str(g->nt, id, "name");
+  for (int i = 0; gn && i < g->nglobs; i++)
+    if (g->globs[i] && sp_streq(g->globs[i], gn)) return cr_glob_poly(g, i);
+  return 0;
+}
+
 /* True when `id` evaluates to an SpValue whose Ruby truthiness Crystal's own
    conditions cannot see: a boxed local read, or a POLY global (its SpGlob slot
    is an SpValue, and a boxed nil is truthy in Crystal). */
 static int cr_cond_boxed(CrGen *g, int id) {
   if (id < 0) return 0;
   if (cr_recv_boxed(g, id)) return 1;
-  if (nt_kind(g->nt, id) == NK_GlobalVariableReadNode) {
-    const char *gn = nt_str(g->nt, id, "name");
-    for (int i = 0; gn && i < g->nglobs; i++)
-      if (g->globs[i] && sp_streq(g->globs[i], gn))
-        return g->glob_types[i] == TY_POLY;
-  }
-  return 0;
+  return cr_recv_boxed_global(g, id);
 }
 
 static void cr_emit_cond(CrGen *g, int id, Buf *b) {
-  fprintf(stderr, "DBG cond id=%d kind=%d type=%s body=%d bodykind=%d bodytype=%s\n", id, (int)nt_kind(g->nt,id), nt_type(g->nt,id)?nt_type(g->nt,id):"-", nt_ref(g->nt,id,"body"), nt_ref(g->nt,id,"body")>=0?(int)nt_kind(g->nt,nt_ref(g->nt,id,"body")):-1, nt_ref(g->nt,id,"body")>=0&&nt_type(g->nt,nt_ref(g->nt,id,"body"))?nt_type(g->nt,nt_ref(g->nt,id,"body")):"-");
   /* Only a boxed SpValue needs the runtime truthiness: `if x` on a boxed poly
      local. A poly-typed `&&`/comparison emits a `Bool | Nil` union, and Crystal
      accepts that directly AS A CONDITION while narrowing its operands; boxing it
@@ -1994,6 +2030,15 @@ static void cr_emit_cond(CrGen *g, int id, Buf *b) {
   if (cr_cond_boxed(g, id)) {
     cr_emit_recv(g, id, b);
     buf_puts(b, ".truthy?");
+    return;
+  }
+  /* A concrete global slot is `T?` and an unset global is nil, which Ruby reads
+     as falsy: the condition must NOT assert the read (`$pgid ? -$pgid : ...`
+     would raise NilAssertionError instead of taking the else branch). */
+  if (nt_kind(g->nt, id) == NK_GlobalVariableReadNode) {
+    int sav = g->nil_ok; g->nil_ok = 1;
+    cr_emit_expr(g, id, b);
+    g->nil_ok = sav;
     return;
   }
   NodeKind ck = nt_kind(g->nt, id);
@@ -3256,7 +3301,15 @@ static void cr_scan_globals(CrGen *g, int id) {
       for (int i = 0; i < g->nglobs; i++)
         if (sp_streq(g->globs[i], n)) { found = i; break; }
       if (found >= 0) {
-        if (cr_is_poly(t)) g->glob_types[found] = TY_POLY;
+        /* Unify every observed write/read kind, not just "first write wins":
+           `$n = nil` then `$n = 5` used to keep TY_NIL, so the slot was declared
+           SpValue (nil has no concrete Crystal type) while the writes emitted a
+           raw `nil`/`5` into it. ty_unify keeps the nullable scalar instead
+           (Int64?), which both writes fit. A poly observation still pins the
+           slot to SpValue for good. */
+        TyKind old = g->glob_types[found];
+        if (cr_is_poly(t) || cr_is_poly(old)) g->glob_types[found] = TY_POLY;
+        else g->glob_types[found] = ty_unify(old, t);
       } else if (g->nglobs < 24) {
         g->globs[g->nglobs] = (char *)n;
         g->glob_types[g->nglobs] = t;
@@ -5881,7 +5934,7 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
          where the analyzer's concrete use needs it (the same rule `$!` uses). */
       buf_puts(b, "SpGlob.");
       cr_glob_member(n + 1, b);
-      if (!saved_nil_ok && g->glob_types[gi] != TY_POLY)
+      if (!saved_nil_ok && !cr_glob_poly(g, gi))
         buf_puts(b, ".not_nil!");
       return;
     }
@@ -5915,9 +5968,9 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       buf_puts(b, "SpGlob.");
       cr_glob_member(n + 1, b);
       buf_puts(b, " = ");
-      if (g->glob_types[gi] == TY_POLY) { buf_puts(b, "sp_box("); }
+      if (cr_glob_poly(g, gi)) { buf_puts(b, "sp_box("); }
       cr_emit_expr(g, nt_ref(g->nt, id, "value"), b);
-      if (g->glob_types[gi] == TY_POLY) { buf_puts(b, ")"); }
+      if (cr_glob_poly(g, gi)) { buf_puts(b, ")"); }
       return;
     }
     case NK_GlobalVariableOrWriteNode: {
@@ -5925,7 +5978,7 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       int gi = -1;
       for (int i = 0; i < g->nglobs; i++)
         if (n && sp_streq(g->globs[i], n)) { gi = i; break; }
-      if (gi >= 0 && g->glob_types[gi] != TY_POLY) {
+      if (gi >= 0 && !cr_glob_poly(g, gi)) {
         buf_puts(b, "(SpGlob.");
         cr_glob_member(n + 1, b);
         buf_puts(b, " || (SpGlob.");
@@ -5946,7 +5999,7 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       int gi = -1;
       for (int i = 0; i < g->nglobs; i++)
         if (n && sp_streq(g->globs[i], n)) { gi = i; break; }
-      if (gi >= 0 && op && g->glob_types[gi] != TY_POLY) {
+      if (gi >= 0 && op && !cr_glob_poly(g, gi)) {
         /* Parenthesised: `y = ($n += 3) + 2` must not fold the `+ 2` into the
            assignment's right-hand side (it answered 10 where Ruby says 8). */
         buf_puts(b, "(SpGlob.");
@@ -7533,9 +7586,14 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
   if (CR_POLY_CONTAINERS && recv >= 0)
     container_holder = cr_recv_pin_kind(g, recv) != 0;
   /* Crystal's `nil?` is a pseudo-method that cannot be redefined, so a widened
-     value answers through the runtime's sp_nil? instead. */
-  if ((CR_POLY_DISPATCH || (cr_recv_boxed(g, recv) && !container_holder)) && recv >= 0 && argc == 0 &&
-      sp_streq(name, "nil?") && cr_is_poly(comp_ntype(g->c, recv))) {
+     value answers through the runtime's sp_nil? instead. A boxed global is an
+     SpValue even when its analyzer kind is a concrete nil/unknown, so it needs
+     the runtime test too (`SpValue#nil?` is Object#nil? and answers false). */
+  int boxed_recv = (cr_recv_boxed(g, recv) && !container_holder) ||
+                   cr_recv_boxed_global(g, recv);
+  if ((CR_POLY_DISPATCH || boxed_recv) && recv >= 0 && argc == 0 &&
+      sp_streq(name, "nil?") &&
+      (cr_is_poly(comp_ntype(g->c, recv)) || cr_recv_boxed_global(g, recv))) {
     cr_emit_recv(g, recv, b);
     buf_puts(b, ".sp_nil?");
     return 1;
@@ -15642,7 +15700,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
       /* Ruby's own $DEBUG and $VERBOSE start as FALSE, not nil (an unset
          user global starts nil); `p(false || $VERBOSE)` answers false. */
       int builtin_false = sp_streq(idn, "DEBUG") || sp_streq(idn, "VERBOSE");
-      if (g.glob_types[i] != TY_POLY && cr_map_type(&g, g.glob_types[i], &tb)) {
+      if (!cr_glob_poly(&g, i) && cr_glob_slot_type(&g, i, &tb)) {
         buf_printf(&b, "  @@%s : %s? = %s\n", idn, tb.p,
                    builtin_false ? "false" : "nil");
         buf_puts(&b, "  def self."); cr_glob_member(idn, &b);
@@ -17792,6 +17850,13 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n\n");
   if (g.uses_ident) buf_puts(&b,
     "def sp_ident(a, b) : Bool\n"
+    "  # A boxed operand carries the value; Ruby's equal? sees through the box\n"
+    "  # (a global Array(SpValue) element read back is the same object).\n"
+    "  if a.is_a?(SpValue) && !b.is_a?(SpValue)\n"
+    "    return sp_ident(a.raw, b)\n"
+    "  elsif b.is_a?(SpValue) && !a.is_a?(SpValue)\n"
+    "    return sp_ident(a, b.raw)\n"
+    "  end\n"
     "  if a.is_a?(Reference)\n"
     "    b.is_a?(Reference) ? a.same?(b) : false\n"
     "  else\n"
