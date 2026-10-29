@@ -1,15 +1,24 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 250: three tail probes, none landed)
-Base commit: `39c03cfca` (iteration 249, unchanged)
+Last updated: 2026-10-29 (iteration 251: Hash#slice/#except translate)
+Base commit: `c24268324` (iteration 250, no source change)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,114** adopted (run `20261029-104723`); DIFF 70 (0 fixable);
 BUILDFAIL 323; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,430
-(expected at HEAD after iteration 249: PASS 1,115, REFUSED 6,429)
+(expected at HEAD after iteration 251: PASS 1,117, BUILDFAIL 324, REFUSED 6,426)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **no source change; three BUILDFAIL-tail probes were measured and
-reverted.** (1) Block auto-splat for `reject { |a, b| }` has no narrow predicate
+Status: **`Hash#slice`/`#except` translate (+2 PASS).** Found by re-surveying
+the refusal frontier (2,097 sole-obstacle programs) after the build-fail tail was
+exhausted: both hash methods had no Crystal form. They lower to
+`sp_hash_slice`/`sp_hash_except`, which pick with `sp_eql` (Ruby's eql?+hash, so
+`{1 => "i"}.slice(1.0)` is empty), slice in ARGUMENT order with missing keys
+skipped, except in the receiver's order. Manifest delta is three baselined
+REFUSED programs: `test_hash_slice` and `test_hash_except` PASS,
+`test_hash_simple_returns` becomes a BUILDFAIL (it also needs `Hash#to_hash`).
+Expected at HEAD: **PASS 1,117**, DIFF 70, BUILDFAIL 324, REFUSED 6,426.
+Status (iteration 250): no source change; three BUILDFAIL-tail probes were measured and
+reverted. (1) Block auto-splat for `reject { |a, b| }` has no narrow predicate
 (the receiver is a poly block parameter, so the element type is unknown; the
 general form regressed six PASSes at 183). (2) A refusal for an index store into
 a String element (`rows[r][c] = v`) refused FOUR baselined PASSes. (3) A refusal

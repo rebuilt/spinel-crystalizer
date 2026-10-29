@@ -314,6 +314,8 @@ typedef struct {
                            are appended then. */
   int uses_time_inspect;/* Time#inspect was emitted; the CRuby-spelling helper
                            is appended only then. */
+  int uses_hash_slice;  /* Hash#slice was emitted; sp_hash_slice is appended. */
+  int uses_hash_except; /* Hash#except was emitted; sp_hash_except is appended. */
   int uses_time_iso;    /* Time#iso8601/#xmlschema/#rfc2822 was emitted; the
                            rendering helpers are appended only then. */
   int uses_time_cmp;    /* a Time comparison with a non-Time operand was
@@ -12178,6 +12180,27 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ".dup");
     return 1;
   }
+  /* Ruby's Hash#slice / #except build a new hash from a key list (slice keeps
+     the listed keys in ARGUMENT order, except keeps the receiver's order without
+     them; both compare keys with eql?+hash, so `{1 => "i"}.slice(1.0)` is empty).
+     Crystal has neither, so the helpers below do the pick. */
+  if (recv >= 0 && block < 0 &&
+      (sp_streq(name, "slice") || sp_streq(name, "except")) &&
+      ty_is_hash(comp_ntype(g->c, recv)) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    int keep = sp_streq(name, "slice");
+    g->uses_hash_slice |= keep;
+    g->uses_hash_except |= !keep;
+    g->uses_eql = 1;
+    buf_printf(b, "%s(", keep ? "sp_hash_slice" : "sp_hash_except");
+    cr_emit_recv(g, recv, b);
+    for (int i = 0; i < argc; i++) {
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[i], b);
+    }
+    buf_puts(b, ")");
+    return 1;
+  }
   /* A receiver whose class is not statically known can be an Integer (chr is
      that codepoint) or a String (its first character); the two Crystal forms
      differ, and a union has neither, so name the refusal rather than ship the
@@ -17521,6 +17544,24 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "end\n\n");
 
+  /* Ruby's Hash#slice / #except (see cr_emit_call_special). Keys are compared
+     with sp_eql, Ruby's eql?+hash lookup, so a Float does not match an Integer
+     key; slice answers the keys in ARGUMENT order (a repeated key lands once),
+     except keeps the receiver's order. */
+  if (g.uses_hash_slice) buf_puts(&b,
+    "def sp_hash_slice(h : Hash(K, V), *keys) : Hash(K, V) forall K, V\n"
+    "  r = Hash(K, V).new\n"
+    "  keys.each do |k|\n"
+    "    h.each { |hk, hv| r[hk] = hv if sp_eql(hk, k) }\n"
+    "  end\n"
+    "  r\n"
+    "end\n\n");
+  if (g.uses_hash_except) buf_puts(&b,
+    "def sp_hash_except(h : Hash(K, V), *keys) : Hash(K, V) forall K, V\n"
+    "  r = Hash(K, V).new\n"
+    "  h.each { |hk, hv| r[hk] = hv unless keys.any? { |k| sp_eql(hk, k) } }\n"
+    "  r\n"
+    "end\n\n");
   if (g.uses_ident) buf_puts(&b,
     "def sp_ident(a, b) : Bool\n"
     "  if a.is_a?(Reference)\n"

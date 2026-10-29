@@ -6134,6 +6134,19 @@ Manifest delta is two programs: `test_unassigned_global_in_and_or` REFUSED→PAS
 and `test_and_nullable_container_poly` CHANGED but still BUILDFAIL.
 Expected: **PASS 1,115**, DIFF 70, BUILDFAIL 323, REFUSED 6,429.
 
+### M3 iteration 251: `Hash#slice` / `#except` translate (+2 PASS) (2026-10-29)
+
+Found by re-surveying the REFUSAL frontier (2,097 sole-obstacle programs) once
+the build-fail tail was exhausted: `Hash#slice` and `#except` had no Crystal
+form. Both now lower to helpers. Probed CRuby semantics: slice answers the keys
+in ARGUMENT order with missing keys skipped and a repeated key landing once,
+except keeps the receiver's order without the listed keys, and both look up with
+`eql?`+hash (`{1 => "i"}.slice(1.0)` is empty), so the pick compares with
+`sp_eql`. Manifest delta is three baselined REFUSED programs:
+`test_hash_slice` and `test_hash_except` PASS, `test_hash_simple_returns` becomes
+a BUILDFAIL (it also calls `Hash#to_hash`).
+Expected: **PASS 1,117**, DIFF 70, BUILDFAIL 324, REFUSED 6,426.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
