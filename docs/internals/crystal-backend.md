@@ -5782,6 +5782,20 @@ a dynamic-symbol interning table is a value model. The remaining rungs are
 value-model work: boxed parameters/union receivers, a string encoding model or
 dynamic symbols.
 
+### M3 iteration 231: the `end[...]` trap becomes a named refusal (4 BUILDFAIL→REFUSED) (2026-10-29)
+
+An index read on a `do … end` block call emits `... end[0]`, which Crystal
+cannot parse; parenthesizing parses but was measured to build divergent programs
+(Float#round's sign, a hang), so the shape is a named refusal. Iteration 219's
+attempt keyed on `cr_node_is_blockcall` at the top of `cr_emit_index_call` and
+wrongly matched 56 emitted programs (four baselined PASS) because that entry
+point also serves the poly-slice/`at`/`slice`/string paths that never emit
+brackets. The refusal now sits immediately before the bracket is written, so it
+fires only where the invalid text would appear. Manifest delta: exactly four
+NOW-REFUSED and nothing else (`test_bundle_hash`, `test_issue_3235`,
+`test_string_range_walk_upto`, `test_block_local_widens_map_result`), no PASS
+change. Expected: **PASS 1,099**, DIFF 69, BUILDFAIL 345, REFUSED 6,424.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

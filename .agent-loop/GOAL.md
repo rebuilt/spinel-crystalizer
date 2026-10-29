@@ -117,7 +117,8 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `Struct#display`, and iteration 227 a further **+3 PASS** (1,098 expected)
       from `Enumerable#chunk` materialized with `.to_a`, and iteration 229 a
       further **+1 PASS** (1,099 expected) from `Array#delete_at` and the
-      no-value `Array#insert`. The
+      no-value `Array#insert`, and iteration 231 converts the `end[...]` trap
+      (4 BUILDFAIL→REFUSED, no PASS change). The
       remaining PASSes come from the M3 frontier: the remaining DIFFs are mostly
       structural, and the residual refusals cluster around representation rungs
       (Proc/lambda, Method and class objects, Rational/Complex, poly dispatch,
@@ -137,8 +138,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       representation change.
 
 - [ ] **M3 — zero BUILDFAIL rows (393 at M3 start; 304 at the 969 baseline;
-      349 at the 1,090 adoption (iteration 223) — unchanged across the last
-      five iterations, all type-model boundaries; 353 expected at iteration 215 (1,082 PASS) — 38 of
+      345 expected at iteration 231 (1,099 PASS) — the tail is type-model
+      work, and iteration 231 converted the four `end[...]` build errors into
+      named refusals; 353 expected at iteration 215 (1,082 PASS) — 38 of
       them were programs a
       recent rung unblocked into a build error; iterations 214–215 turned five
       of those into PASSes and three into named refusals;

@@ -1,11 +1,22 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 230: three probes, all blocked; no source change)
+Last updated: 2026-10-29 (iteration 231: end[ refuses by name)
 Base commit: `7a5451013` (iteration 222, the last code step before the run)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,090** adopted (run `20261029-014342`); DIFF 70 (0 fixable);
 BUILDFAIL 349; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,428
-Status: **no source change; three cheap-tail probes are blocked by deeper
+Status: **`end[...]` (an index read on a `do ... end` block call) is now a
+named refusal (4 BUILDFAIL->REFUSED, 0 regressions).** The trap is the
+`expecting token ')'` cluster: Crystal cannot parse `end[`, and parenthesizing
+was measured to build divergent programs (Float#round's sign, a hang).
+Iteration 219's attempt keyed on `cr_node_is_blockcall` at the top of
+`cr_emit_index_call` and matched 56 emitted programs (four baselined PASS),
+because that entry point also serves the poly-slice/at/slice/string paths that
+never emit brackets; the refusal now sits immediately before the bracket is
+written. Manifest delta is exactly four NOW-REFUSED (the three trap programs +
+`test_block_local_widens_map_result`), no CHANGED, no NEW-EMIT. Expected at
+HEAD: **PASS 1,099**, DIFF 69, BUILDFAIL 345, REFUSED 6,424.
+Status (iteration 230): no source change; three cheap-tail probes are blocked by deeper
 gaps.** (1) `String#codepoints` (block form via `tap` + `each_codepoint`, and a
 `.to_s` bridge for SpStr) is blocked by `"é".b` -- it needs `String#b`/the
 encoding model -- and by the `.bytes` element type. (2) `String#bytes` ->
@@ -14,7 +25,8 @@ the one program it looked aimed at refuses earlier on an Int32/Int64 yield.
 (3) `String#to_sym`/`#intern` (67 REFUSED programs) has no Crystal spelling at
 all -- a dynamic-symbol interning table is a value model. All reverted; the
 tree is at the iteration-229 state. Expected at HEAD: **PASS 1,099**, DIFF 69,
-BUILDFAIL 349, REFUSED 6,420. The next rungs are value-model work: the
+BUILDFAIL 345, REFUSED 6,424 (after this iteration's four conversions). The
+next rungs are value-model work: the
 boxed-parameter/union-receiver path, a string encoding model, or dynamic
 symbols.
 Status (iteration 229): `Array#delete_at` answers nil past the end; `insert(i)` with no

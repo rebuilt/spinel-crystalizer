@@ -8250,6 +8250,18 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
        Crystal's raising `[]`: coalesce the miss to the BOXED nil. The result
        stays SpValue, so no downstream type widens. */
     int nilmiss = box_key && !nilable;
+    /* A `do ... end` block call used as the index receiver would emit
+       `... end[0]`, which Crystal cannot parse. Parenthesizing parses but was
+       measured to BUILD programs whose answer then diverges
+       (test_issue_3235's Float#round sign, test_string_range_walk_upto's hang),
+       so this shape is a named refusal at the one place that emits brackets. */
+    if (cr_node_is_blockcall(g, recv)) {
+      cr_mark_unsupported(g, id, "an index read on a `do ... end` block call "
+                                "(Crystal cannot parse `end[0]`, and "
+                                "parenthesizing builds a divergent program)");
+      buf_puts(b, "nil");
+      return 1;
+    }
     if (nilmiss) buf_puts(b, "(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, "[");
