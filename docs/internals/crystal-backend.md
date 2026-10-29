@@ -6056,6 +6056,22 @@ converted three; the last cut reaches the two programs that define `sub`.
 
 Expected: **PASS 1,114**, DIFF 70, BUILDFAIL 328, REFUSED 6,425.
 
+### M3 iteration 245: method and global names Crystal cannot spell (2 BUILDFAIL→REFUSED) (2026-10-29)
+
+Crystal's method names must start lowercase — an uppercase name is a CONSTANT and
+`def Foo` is a parse error ("expecting any of these tokens … (not 'Foo')") —
+while Ruby allows `def Integer(m)` and globals like `$DEBUG`. `cr_emit_method`
+now refuses an uppercase method name, and `cr_glob_spellable` refuses an
+uppercase first letter in a global, so `$DEBUG` takes the existing "the global
+variable '$DEBUG'" refusal at its use site. The alternative for `$DEBUG` —
+mangling the accessor to `def self.g_DEBUG` — was measured and reverted: it
+builds but DIVERGES (`backtrace && $DEBUG` answers "bt" where Ruby answers
+"plain", because a boxed nil is truthy in Crystal), which also uncovered that a
+poly global read's Ruby truthiness never reaches the `&&` lowering
+(`cr_node_is_spvalue` does not yet route it through `sp_or`/`sp_and`). Manifest
+delta is exactly two baselined BUILDFAILs → REFUSED.
+Expected: **PASS 1,114**, DIFF 70, BUILDFAIL 326, REFUSED 6,427.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

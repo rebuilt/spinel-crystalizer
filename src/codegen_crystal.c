@@ -3151,11 +3151,16 @@ static void cr_scan_nil_uses(CrGen *g, int id, NilUseTally *out, int safe) {
    spells `$!` keeps byte-identical output. */
 /* `$name` shapes this backend can model: a plain identifier after the `$`
    (Ruby also allows `$_`, `$1..$9`, `$-w` and punctuation globals -- those stay
-   refused, since Crystal identifiers cannot spell them). */
+   refused, since Crystal identifiers cannot spell them). An UPPERCASE first
+   letter is refused too: the SpGlob accessor would be `def self.DEBUG`, and
+   Crystal reads an uppercase name as a constant and rejects the `def`
+   ("expecting any of these tokens ... (not 'DEBUG')"). `$DEBUG` then takes the
+   ordinary "the global variable '$DEBUG'" refusal at its use site. */
 static int cr_glob_spellable(const char *n) {
   if (!n || n[0] != '$' || !n[1]) return 0;
   const char *p = n + 1;
-  if (!((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') || *p == '_')) return 0;
+  if (*p >= 'A' && *p <= 'Z') return 0;
+  if (!((*p >= 'a' && *p <= 'z') || *p == '_')) return 0;
   for (p++; *p; p++)
     if (!((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') ||
           (*p >= '0' && *p <= '9') || *p == '_'))
@@ -14081,6 +14086,16 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
   if (s->name && sp_streq(s->name, "!")) {
     cr_mark_unsupported(g, s->def_node,
       "a user-defined `!` (Crystal's ! is a pseudo-method that cannot be redefined)");
+    return;
+  }
+  /* Crystal's method names are lowercase: an uppercase name is a CONSTANT
+     there, and `def Foo` is a parse error ("expecting any of these tokens ...
+     (not 'Foo')"). Ruby has no such restriction (`def Integer(m)`), so name the
+     refusal rather than ship the parse error. */
+  if (s->name && s->name[0] >= 'A' && s->name[0] <= 'Z') {
+    cr_mark_unsupportedf(g, s->def_node,
+      "a method named `%s` (Crystal reads an uppercase name as a constant and "
+      "rejects `def %s`)", s->name, s->name);
     return;
   }
   if (s->name && (sp_streq(s->name, "is_a?") || sp_streq(s->name, "kind_of?") ||

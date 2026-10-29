@@ -1,15 +1,25 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 244: union-receiver sub/gsub/slice refusal)
-Base commit: `3200d0b69` (iteration 243)
+Last updated: 2026-10-29 (iteration 245: uppercase method/global names refused)
+Base commit: `b0e47a3e8` (iteration 244)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,114** adopted (run `20261029-094407`); DIFF 70 (0 fixable);
 BUILDFAIL 335; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,418
-(expected at HEAD after iteration 244: BUILDFAIL 328, REFUSED 6,425)
+(expected at HEAD after iteration 245: BUILDFAIL 326, REFUSED 6,427)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, and `20261029-094407` 1,114. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **`sub`/`gsub`/`slice` on a union receiver are named refusals
-(7 BUILDFAIL→REFUSED, no PASS change).** `cr_value_emitted_union` misses call
+Status: **method and global names Crystal cannot spell are refused
+(2 BUILDFAIL→REFUSED, no PASS change).** An uppercase `def` is a Crystal parse
+error (the name is a CONSTANT there), and an uppercase global would need a
+`def self.DEBUG` accessor — so `cr_emit_method` refuses the former and
+`cr_glob_spellable` the latter (`$DEBUG` then takes the ordinary "the global
+variable" refusal). Mangling the accessor to `g_DEBUG` was measured and
+reverted: it builds but DIVERGES on `backtrace && $DEBUG` (a boxed nil is
+truthy in Crystal), which also exposed that a poly global read's truthiness never
+reaches the `&&` lowering — recorded as the next thread. Expected at HEAD:
+**PASS 1,114**, DIFF 70, BUILDFAIL 326, REFUSED 6,427.
+Status (iteration 244): `sub`/`gsub`/`slice` on a union receiver are named refusals
+(7 BUILDFAIL→REFUSED, no PASS change). `cr_value_emitted_union` misses call
 results the analyzer types poly, which is where these build errors live: a hash
 read (`options.fetch(:protocol, "http")`, whose Crystal result is the hash's
 value union) and `Exception#message` (`String?` in Crystal). The refusal family
@@ -1239,9 +1249,16 @@ or a nilable-call receiver first).
    refused too (7 BUILDFAIL→REFUSED), including the call-result shapes
    (`fetch`/`[]`/`dig` of a poly hash, `message` on an exception) that
    `cr_value_emitted_union` does not recognise. The next build-fail clusters are
-   the typed `Hash#[]=` stores (3) and `sp_send_any` given an Array (3, which
-   needs the dispatch to learn `transpose`: boxing builds but raises
-   ArgumentError — measured at 241).
+   the typed `Hash#[]=` stores (3, probed at 245: the analyzers says TY_POLY
+   while the emitted type is a concrete Hash, or the poly-hash param is emitted
+   concretely — it needs the boxed-container model, not a store-site guard) and
+   `sp_send_any` given an Array (3, which needs a `transpose` arm AND Crystal's
+   NoMethodError class, parked on the exception model — measured at 241).
+   A fresh thread from 245: **poly global truthiness** — a poly global read is an
+   SpValue whose Ruby truthiness Crystal's `&&`/`||`/`if` cannot see; the accessor
+   mangling (`def self.g_DEBUG`) plus routing those conditions through
+   `sp_or`/`sp_and` is one small rung (`test_unassigned_global_in_and_or` is the
+   canary, currently refused).
    `test_user_eq_on_nil_slot`'s object-array gap store was refused at iteration
    239 and then WIDENED at 240 (+1 PASS): the gap scan and the declaration fall
    back to the LOCAL's `TY_OBJ_ARRAY`, `cr_gap_read_ok` accepts equality operands
