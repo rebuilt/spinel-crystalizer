@@ -1,13 +1,24 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 238: adopted run 20261029-083528)
-Base commit: `a0211b9a0` (iteration 237)
+Last updated: 2026-10-29 (iteration 239: object-array gap store refusal)
+Base commit: `efe767195` (iteration 238)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,113** adopted (run `20261029-083528`); DIFF 72 (0 fixable);
 BUILDFAIL 338; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,414
+(expected at HEAD after iteration 239: DIFF 71, REFUSED 6,415)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, then `20261029-083528` adopts 1,113. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **run `20261029-083528` adopted: 1,113 PASS, 0 regressions.** The run
+Status: **an object-array gap store is a named refusal (DIFF→REFUSED, no PASS
+change).** `a = [Tag.new(1)]; a[2] = Tag.new(4)` compiled and then raised
+Crystal's `IndexError` where Ruby pads the hole; the widening pre-pass skipped
+the local because it reads the LITERAL's `TY_POLY_ARRAY` type rather than the
+local's `TY_OBJ_ARRAY`, so the element type was never widened. The scalar rule
+from iteration 227 now covers object arrays too (pinned/boxed arrays excluded —
+their store already grows through `sp_arr_idx_store`), so the program is refused
+at the line. Manifest delta is exactly that one program; the inventory row goes
+stale and must be removed at the next adoption. Expected at HEAD: **PASS
+1,113**, DIFF 71, BUILDFAIL 338, REFUSED 6,415.
+Status (iteration 238): run `20261029-083528` adopted: 1,113 PASS, 0 regressions. The run
 over iterations 233–237 gains exactly the measured rungs: 14 PASS (9
 REFUSED→PASS, 5 BUILDFAIL→PASS), no losses, three REFUSED→BUILDFAIL
 (`test_boxed_time_round_ctime`, `test_bundle_misc_c_34`,
@@ -1088,7 +1099,9 @@ in `BLOCKERS.md`, and then left the M2 count.
 ## Corpus re-baseline debt
 
 None. Run `20261029-083528` is adopted (PASS 1,113, 0 regressions,
-72 DIFFs classified, inventory clean; re-baselined in this commit). The three
+72 DIFFs classified, inventory clean; re-baselined at `efe767195`). **At the
+next adoption, remove the `test_user_eq_on_nil_slot` inventory row** (iteration
+239 turned it into a named refusal) and expect DIFF 71 / REFUSED 6,415. The three
 DIFFs the run added are inventoried as structural (`test_time_year_zero_padded`
 time-range, `test_string_to_s_store_boxed_local` frozen-state,
 `test_user_eq_on_nil_slot` nil-extension).
@@ -1177,12 +1190,15 @@ or a nilable-call receiver first).
    PASSes: a boxed `map { next … }` (iteration 236 — the RHS of a masgn is often
    a union of array types, and a `next` under a predicate iterator is
    truthiness, not an element type) and `sp_case_op0` on a user class that
-   defines the name (iteration 237). Two remain: `sp_send_any` has no `frozen?`
-   for a String (`test_string_to_s_store_boxed_local` — it needs a real frozen
-   flag: `nil.to_s` is frozen, a String's `to_s` is not) and
-   `test_user_eq_on_nil_slot` crashes on the ARRAY GAP STORE `a[2] = x` on a
-   one-element object array (Crystal's `[]=` raises; the scalar half is a named
-   refusal from iteration 227).
+   defines the name (iteration 237). One remains: `sp_send_any` has no
+   `frozen?` for a String (`test_string_to_s_store_boxed_local` — it needs a real
+   frozen flag: `nil.to_s` is frozen, a String's `to_s` is not).
+   `test_user_eq_on_nil_slot`'s object-array gap store became a NAMED REFUSAL at
+   iteration 239; its PASS version needs three pieces together — the gap scan and
+   the declaration must fall back to the LOCAL's `TY_OBJ_ARRAY` when the literal
+   is `TY_POLY_ARRAY`, and `cr_gap_read_ok` must accept the comparison
+   (`==`/`!=`/`===`/`nil?`) and `case ... when a[i]` read shapes (both measured,
+   see the experiment note).
 1. **The boxed-parameter / union-receiver path** (`CR_POLY_BOXED` +
    `CR_POLY_DISPATCH`): declare a widened parameter/slot as `SpValue`, box the
    call-site arguments, and dispatch through `sp_send` in the body. Measured at

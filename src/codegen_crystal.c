@@ -8547,12 +8547,20 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
     }
     /* A gap store the pre-pass did NOT mark as nil-tolerant: Ruby pads the hole
        with nils, but some read of this local cannot carry one, so the element
-       type cannot widen and Crystal's []= would raise IndexError. Name it. */
+       type cannot widen and Crystal's []= would raise IndexError. Name it. The
+       same holds for an OBJECT array: `[Tag.new(1)]` leaves the local typed
+       TY_OBJ_ARRAY, whose element class the analyzer knows but whose hole the
+       emitter cannot pad (the widening pre-pass keys on the literal's boxed
+       TY_POLY_ARRAY type), so a store past the length crashed at run time
+       (`test_user_eq_on_nil_slot`, the inventoried nil-extension DIFF). A
+       PINNED (boxed) array is excluded: its store goes through sp_arr_idx_store,
+       which already grows and pads. */
+    TyKind srt5 = comp_ntype(g->c, recv);
     if (nt_kind(g->nt, recv) == NK_LocalVariableReadNode &&
         nt_kind(g->nt, argv[0]) == NK_IntegerNode &&
-        (comp_ntype(g->c, recv) == TY_INT_ARRAY ||
-         comp_ntype(g->c, recv) == TY_FLOAT_ARRAY ||
-         comp_ntype(g->c, recv) == TY_STR_ARRAY)) {
+        cr_recv_pin_kind(g, recv) == 0 &&
+        (srt5 == TY_INT_ARRAY || srt5 == TY_FLOAT_ARRAY ||
+         srt5 == TY_STR_ARRAY || ty_is_obj_array(srt5))) {
       const char *rn = nt_str(g->nt, recv, "name");
       Scope *sc = rn ? comp_scope_of(g->c, recv) : NULL;
       int lit = -1, writes = 0;

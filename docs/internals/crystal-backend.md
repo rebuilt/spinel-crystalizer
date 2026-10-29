@@ -5959,6 +5959,23 @@ the latter are now inventoried as structural — `test_time_year_zero_padded`
 `test_user_eq_on_nil_slot` (nil-extension: an object-array gap store). The
 inventory check against the run and the agent gate are green.
 
+### M3 iteration 239: an object-array gap store is a named refusal (DIFF→REFUSED) (2026-10-29)
+
+`a = [Tag.new(1)]; a[2] = Tag.new(4)` crashed at run time: Crystal's `Array#[]=`
+raises where Ruby pads the hole with nil, and the widening pre-pass
+(`cr_scan_gap_arrays`) skipped the local because it derives the element type
+from the LITERAL's `TY_POLY_ARRAY` type, for which there is no concrete element
+(the LOCAL is `TY_OBJ_ARRAY` and names the class, but the declaration site reads
+the literal's type too). The scalar-array rule from iteration 227 — a gap store
+the pre-pass did not mark is refused by name — now covers object arrays as well,
+excluding PINNED (boxed) arrays whose store already grows and pads through
+`sp_arr_idx_store`. Manifest delta is exactly one program,
+`test_user_eq_on_nil_slot`: DIFF→REFUSED with the line-anchored reason. The
+three pieces a PASS would need (local-type fallback in the scan and in the
+declaration, plus the comparison/`case when` read arms) are recorded in the
+experiment note; the inventory row for this program goes stale and must be
+removed at the next adoption.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
