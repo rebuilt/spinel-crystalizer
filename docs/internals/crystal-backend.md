@@ -5527,6 +5527,24 @@ measurement caught the ones inside its family; the rest sit behind a later
 obstacle). M3's row count therefore rose 322→358, and converting (or fixing)
 those is now the largest single M3 block — the next item.
 
+### M3 iteration 214: `$stdout`/`$stderr`/`$stdin` map to Crystal's IO constants (+3 PASS) (2026-10-29)
+
+The previous run's largest build-error cluster (5 programs) was
+`SpGlob.stdout.not_nil!.puts(...)`: iteration 204's globals rung typed every
+identifier-shaped `$name` as an `SpGlob` property, so the three IO globals became
+`SpValue`s. They are now skipped by the global scan (no dead property), read as
+`STDOUT`/`STDERR`/`STDIN` (the same streams, with the `puts`/`print`/`write`/
+`flush`/`gets` surface the programs use), and an *assignment* to one keeps a
+named refusal (Ruby redirects the IO global; Crystal's constants cannot be
+reassigned — the programs that assign are the redirection tests). Measured over
+all 74 programs mentioning the three globals: **+3 PASS**
+(`test_if_else_void_branch_value`, `test_kernel_puts_nul`,
+`test_std_streams_not_reassigned`), 2 BUILDFAIL→REFUSED
+(`test_stderr_reassigned_to_stdout`, `test_std_stream_singleton_gc`), 0 lost, 0
+new DIFF. This repairs a regression the globals rung introduced rather than
+chasing a new gap. Expected: **PASS 1,080**, DIFF 70, BUILDFAIL 356, REFUSED
+6,431.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

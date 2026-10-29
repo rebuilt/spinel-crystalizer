@@ -3024,7 +3024,11 @@ static void cr_scan_globals(CrGen *g, int id) {
       k == NK_GlobalVariableOrWriteNode || k == NK_GlobalVariableAndWriteNode ||
       k == NK_GlobalVariableOperatorWriteNode || k == NK_GlobalVariableTargetNode) {
     const char *n = nt_str(g->nt, id, "name");
-    if (n && !sp_streq(n, "$!") && cr_glob_spellable(n)) {
+    /* The three IO globals are Crystal's STDOUT/STDERR/STDIN, not user
+       globals: they are constant IO values, not slots in the emitted module. */
+    if (n && !sp_streq(n, "$!") && !sp_streq(n, "$stdout") &&
+        !sp_streq(n, "$stderr") && !sp_streq(n, "$stdin") &&
+        cr_glob_spellable(n)) {
       TyKind t = comp_ntype(g->c, id);
       if (k == NK_GlobalVariableWriteNode || k == NK_GlobalVariableOrWriteNode ||
           k == NK_GlobalVariableAndWriteNode ||
@@ -5536,6 +5540,12 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
         buf_puts(b, saved_nil_ok ? "SpErr.last" : "SpErr.last.not_nil!");
         return;
       }
+      /* `$stdout` / `$stderr` / `$stdin` are Ruby's IO globals; Crystal's
+         STDOUT/STDERR/STDIN are the same streams, and the method surface below
+         (puts/print/write/flush/getc/gets/...) is what the programs use. */
+      if (n && sp_streq(n, "$stdout")) { buf_puts(b, "STDOUT"); return; }
+      if (n && sp_streq(n, "$stderr")) { buf_puts(b, "STDERR"); return; }
+      if (n && sp_streq(n, "$stdin"))  { buf_puts(b, "STDIN");  return; }
       int gi = -1;
       for (int i = 0; i < g->nglobs; i++)
         if (n && sp_streq(g->globs[i], n)) { gi = i; break; }
@@ -5559,6 +5569,14 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       const char *n = nt_str(g->nt, id, "name");
       if (n && sp_streq(n, "$!")) {
         cr_mark_unsupported(g, id, "an assignment to $! (it is read-only in Ruby)");
+        buf_puts(b, "nil");
+        return;
+      }
+      if (n && (sp_streq(n, "$stdout") || sp_streq(n, "$stderr") ||
+                sp_streq(n, "$stdin"))) {
+        cr_mark_unsupportedf(g, id, "an assignment to '%s' (Ruby redirects the "
+                             "IO global; Crystal's STDOUT/STDERR/STDIN are "
+                             "constants, so the redirection has no form)", n);
         buf_puts(b, "nil");
         return;
       }

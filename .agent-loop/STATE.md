@@ -1,11 +1,23 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 213: full run 20261028-223623 adopted)
-Base commit: `758df27ab` (iteration 212, the last code step before the run)
+Last updated: 2026-10-29 (iteration 214: IO globals)
+Base commit: `61e7c92e7` (iteration 213: run `20261028-223623` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,077** adopted (run `20261028-223623`); DIFF 70 (0 fixable);
 BUILDFAIL 358; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,432
-Status: **full run `20261028-223623` adopted: 1,077 PASS, 0 regressions.**
+Status: **`$stdout`/`$stderr`/`$stdin` are Crystal's IO constants (+3 PASS).**
+The 204 globals rung typed every identifier-shaped `$name` as an `SpGlob`
+property, so the three IO globals became `SpValue`s and every method on them
+was a build error (`SpGlob.stdout.not_nil!.puts(...)` — the previous run's
+largest cluster). They are now skipped by the global scan (no dead property),
+read as `STDOUT`/`STDERR`/`STDIN`, and an assignment to one keeps a named
+refusal (Ruby redirects the IO global; Crystal's constants cannot). Measured
+over all 74 programs mentioning them: **+3 PASS**
+(`test_if_else_void_branch_value`, `test_kernel_puts_nul`,
+`test_std_streams_not_reassigned`), 2 BUILDFAIL->REFUSED, 0 lost, 0 new DIFF.
+Expected at HEAD: **PASS 1,080**, DIFF 70, BUILDFAIL 356, REFUSED 6,431.
+Status (iteration 213): full run `20261028-223623` adopted: 1,077 PASS,
+0 regressions.
 The driver's run over iterations 207–212 gains 29 PASS over the 1,047 baseline
 (28 REFUSED→PASS, 1 DIFF→PASS `test_poly_is_a`) and loses none. It also shows
 the cost of unblocking: **38 REFUSED→BUILDFAIL** conversions whose next obstacle
@@ -882,14 +894,13 @@ or a nilable-call receiver first).
 
 ## Next item
 
-1. **`$stdout`/`$stderr`/`$stdin` are IO, not SpValue globals** — the largest
-   cluster of the new run (5 programs, e.g. `test_if_else_void_branch_value`):
-   `$stdout.puts(line)` emits `SpGlob.stdout.not_nil!.puts(line)` because the
-   globals rung (204) types every user global as `SpValue`. 68 corpus programs
-   mention `$stdout`/`$stderr` (10 BUILDFAIL, 58 REFUSED), so mapping the three
-   IO globals to Crystal's `STDOUT`/`STDERR`/`STDIN` (and leaving `$!` and real
-   user globals alone) is the cheapest next rung — and it repairs a regression
-   the globals rung introduced rather than a new gap.
+1. **The rest of the IO surface on the IO constants** (iteration 214 mapped the
+   three globals; 5 programs still BUILDFAIL on it): `reopen`, `fileno`,
+   `sync=`, `dup`, `respond_to?`, `timeout`, `putc` on `STDOUT`. `reopen` is a
+   redirection (Ruby's `$stdout.reopen(f)` changes the target), so it needs a
+   named refusal or a real redirected-IO model; `fileno` maps to Crystal's
+   `fd`; `sync=` exists on `IO::FileDescriptor`. Pick the largest sub-shape from
+   `scripts/crystal_buildfail_survey.sh .agent-loop/corpus/20261028-223623`.
 2. **Work the remaining REFUSED→BUILDFAIL programs** (38 in the run): after the
    IO globals, the clusters are 3 each — `undefined method 'sub' for Nil`
    (`e.message` is `String?` in Crystal), `split` on an Int, `too many block
