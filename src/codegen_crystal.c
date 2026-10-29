@@ -4888,7 +4888,7 @@ static int cr_builtin_ok(const char *n) {
        for exactly this (Ruby's Enumerable#collect IS #map), and `collect!` is
        translated to `map!`. */
     "sort!", "uniq!", "sort_by!", "replace", "product", "reverse_each",
-    "lines", "each_char", "zero?", "===", "collect", "collect!",
+    "lines", "each_char", "zero?", "===", "collect", "collect!", "!~",
   };
   for (size_t i = 0; i < sizeof ok / sizeof ok[0]; i++)
     if (sp_streq(n, ok[i])) return 1;

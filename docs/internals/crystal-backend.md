@@ -5449,6 +5449,22 @@ is `sum` on an `Array(Int64 | Nil)`, a separate nilable-fold gap). Manifest: 4
 NEW-EMIT + 1 CHANGED (`test_map_bang_widens_element_type`, BUILDFAIL either way).
 Expected: **PASS 1,059**, DIFF 71, BUILDFAIL 319, REFUSED 6,492.
 
+### M3 iteration 210: `!~` is Crystal's own (+3 PASS) (2026-10-29)
+
+`!~` was a stale half of the `=~` pair in the name allowlist: Crystal 1.21 has
+`String#!~`, `Regexp#!~` and `Object#!~` (which answers `!(self =~ other)`, so a
+program's own `=~` is used), all with Ruby's `Bool` answer. Adding the name to
+`cr_builtin_ok` is enough to emit `recv.!~(arg)` (valid Crystal, no precedence
+trap). Measured over all 22 corpus programs mentioning `!~`: **+3 PASS**
+(`test_issue_3019`, `test_not_match_op`, `test_poly_default_reads_param`), 0
+DIFF, 0 BUILDFAIL, 2/2 baselined PASS kept; manifest exactly those three
+NEW-EMIT. `String#byteslice` was measured in the same iteration and *dropped*:
+Crystal's `byte_slice?` matches Ruby except a negative count, but the one-arg
+form is missing, and `test_slice_length_overflow` turns REFUSED→DIFF on the
+unchecked `ARGV[0]` dynamic index (an open question of its own) — a hidden
+divergence is never worth two PASSes. Expected: **PASS 1,062**, DIFF 71,
+BUILDFAIL 319, REFUSED 6,489.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
