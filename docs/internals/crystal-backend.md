@@ -5811,6 +5811,40 @@ missing object — which retires the "too many block parameters" cluster (no
 status change at HEAD: its program is already refused at an array-gap store).
 Expected: **PASS 1,099**, DIFF 69, BUILDFAIL 342, REFUSED 6,427.
 
+### M3 iteration 233: `Time#strftime` for probe-verified formats and CRuby's `Time#inspect` (2026-10-29)
+
+Ruby's `Time#strftime` was one blanket refusal, although Crystal's
+`Time#to_s(format)` is close to CRuby's directive language. A probe over UTC,
+fixed-offset (`+09:00`, `-05:00`, `+05:30`) and single-digit-day instants pins
+exactly where the two agree: the plain directives (`%Y %y %C %m %B %b %h %d %e
+%j %H %k %I %l %M %S %L %N %z %a %A %s %u %w %G %g %V %D %F %T %R %r %n %t %x
+%X %c`) are byte-identical, Crystal spells `%p`/`%P` the *other* way round, its
+only flags are `-` on `%m`/`%d` and `^` on `%B/%b/%a/%A`, its only widths are
+`3`/`6`/`9` on `%N`, and `%Z %U %W %v %Q %+ %:::z` are not implemented at all
+(`%Z` also differs on a fixed-offset Time, where CRuby answers `""`). The
+emitter now rewrites a **literal** format whose every directive is in the
+verified set — `%p`/`%P` swapped, `%:z`/`%::z` kept — and emits
+`(recv).to_s("…")`; any other literal format, and any non-literal one, keeps the
+named refusal. A first cut dropped the `%` of a flagged directive (`%^B` became
+`^B`); the directive-matrix probe caught it before the corpus run, and the
+matrix now agrees byte for byte with CRuby.
+
+`Time#inspect` was latent: Crystal renders `…:20Z` / `…:20+09:00` and all nine
+subsecond digits where CRuby writes `…:20 UTC` / `…:20 +0900` and trims trailing
+zeros. A conditional `sp_time_inspect` renders CRuby's form (probed over utc,
+`+09:00`, `-05:00`, `+05:30`, `+00:00` and 1ns…123456789ns). No emitted program
+outside the ones below calls `.inspect` on a `Time` today.
+
+Measured over all 206 programs that mention `Time`: **+1 PASS**
+(`test_time_strftime_epoch_zone`), 0 PASS lost, 8 REFUSED→BUILDFAIL (the
+nil-argument parameter-widening gap behind the nil-time family, `expected
+argument #1 to 'up' to be String, not Nil`, and `Time#iso8601` for
+`test_bundle_misc_c_34`) and 1 REFUSED→DIFF (`test_time_year_zero_padded`,
+whose loop constructs `Time.utc(10000, 1, 1)`; Crystal's `Time` stops at
+9,999 — structural, to be inventoried at the next full run). Manifest delta is
+exactly those ten programs (refused→emitted), no changed hashes.
+Expected: **PASS 1,100**, DIFF 70, BUILDFAIL 350, REFUSED 6,417.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

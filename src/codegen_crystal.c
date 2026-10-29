@@ -309,6 +309,8 @@ typedef struct {
                            nanosecond-literal parser is only code-side. */
   int uses_time_surface;/* a Time field/rounding method was emitted; the helpers
                            are appended then. */
+  int uses_time_inspect;/* Time#inspect was emitted; the CRuby-spelling helper
+                           is appended only then. */
   int uses_time_cmp;    /* a Time comparison with a non-Time operand was
                            emitted; the comparison helpers are appended. */
   int uses_time_ctor;   /* Time.utc/local/new with numeric fields was emitted;
@@ -3152,6 +3154,70 @@ static void cr_emit_escaped_high(Buf *b, const char *s, size_t len, int esc_high
 static void cr_emit_escaped(Buf *b, const char *s, size_t len) {
   cr_emit_escaped_high(b, s, len,
                        !cr_utf8_slice_ok((const unsigned char *)(s ? s : ""), len));
+}
+
+/* CRuby's Time#strftime answers a formatted string; Crystal's
+   Time#to_s(format) has almost the same directive language, but not the same
+   one. Probed against CRuby 4.0 on UTC, fixed-offset (+09:00, -05:00) and
+   single-digit-day instants: the plain directives below agree byte for byte,
+   Crystal spells %p/%P the OTHER way round (its %P is CRuby's %p), it has no
+   flag but '-' on %m/%d and '^' on %B/%b/%a/%A, no width but 3/6/9 on %N, and
+   %Z/%U/%W/%v/%Q/%+ are not implemented at all (Crystal prints the directive
+   back). %Z also differs on a fixed-offset Time (CRuby answers "", Crystal the
+   offset text), so it stays refused rather than guessed.
+   A LITERAL format is rewritten only when every directive in it is one probed
+   identical (%p/%P swapped, ':'-prefixed %z kept); any other byte sequence
+   answers 0 and the caller keeps the named refusal. That way no format can
+   reach Crystal's own formatter unless the two agree on every directive in it. */
+static int cr_strftime_rewrite(const char *f, size_t len, Buf *out) {
+  for (size_t i = 0; i < len; i++) {
+    if (f[i] != '%') { buf_putn(out, f + i, 1); continue; }
+    if (i + 1 >= len) return 0;              /* trailing '%' */
+    char d = f[++i];
+    if (d == '%') { buf_putn(out, "%%", 2); continue; }
+    if (d == '-' || d == '^') {
+      if (i + 1 >= len) return 0;
+      char e = f[++i];
+      if (d == '-' ? (e != 'm' && e != 'd')
+                   : (e != 'B' && e != 'b' && e != 'a' && e != 'A'))
+        return 0;
+      buf_putn(out, f + i - 2, 3);
+      continue;
+    }
+    if (d == ':') {                          /* %:z and %::z, but not %:::z */
+      size_t j = i;
+      while (j < len && f[j] == ':') j++;
+      if (j - i > 2 || j >= len || f[j] != 'z') return 0;
+      buf_putn(out, f + i - 1, (j - i) + 2);
+      i = j;
+      continue;
+    }
+    if (d >= '0' && d <= '9') {              /* only the %N precisions Crystal has */
+      size_t j = i;
+      while (j < len && f[j] >= '0' && f[j] <= '9') j++;
+      if (j != i + 1 || j >= len || f[j] != 'N' ||
+          (d != '3' && d != '6' && d != '9')) return 0;
+      buf_putn(out, f + i - 1, 3);
+      i = j;
+      continue;
+    }
+    switch (d) {
+      case 'p': buf_putn(out, "%P", 2); break;   /* Crystal's %p is lowercase */
+      case 'P': buf_putn(out, "%p", 2); break;
+      case 'Y': case 'y': case 'C': case 'm': case 'B': case 'b': case 'h':
+      case 'd': case 'e': case 'j': case 'H': case 'k': case 'I': case 'l':
+      case 'M': case 'S': case 'L': case 'N': case 'z': case 'a': case 'A':
+      case 's': case 'u': case 'w': case 'G': case 'g': case 'V': case 'D':
+      case 'F': case 'T': case 'R': case 'r': case 'n': case 't': case 'x':
+      case 'X': case 'c':
+        buf_putn(out, "%", 1);
+        buf_putn(out, &d, 1);
+        break;
+      default:
+        return 0;
+    }
+  }
+  return 1;
 }
 
 /* Emit a Crystal string literal for a Ruby charset argument (the argument of
@@ -8704,6 +8770,37 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      in whole nanoseconds so Ruby's decimal places are exact. */
   if (recv >= 0 && block < 0 && comp_ntype(g->c, recv) == TY_TIME &&
       !cr_user_method_ok(g, name, TY_TIME, 0)) {
+    /* Time#strftime: Crystal's Time#to_s(format) is the only spelling, and its
+       directive language is close to CRuby's but not identical (see
+       cr_strftime_rewrite). A literal format whose every directive was probed
+       identical is rewritten; anything else falls through to the table's named
+       refusal below, so a differing directive can never be emitted. */
+    if (argc == 1 && sp_streq(name, "strftime") &&
+        nt_kind(g->nt, argv[0]) == NK_StringNode) {
+      Buf rf; memset(&rf, 0, sizeof rf);
+      if (cr_strftime_rewrite(nt_str(g->nt, argv[0], "content"),
+                              nt_str_len(g->nt, argv[0], "content"), &rf)) {
+        buf_puts(b, "(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ").to_s(\"");
+        cr_emit_escaped(b, rf.p ? rf.p : "", rf.len);
+        buf_puts(b, "\")");
+        free(rf.p);
+        return 1;
+      }
+      free(rf.p);
+    }
+    /* Time#inspect: Crystal's spelling is "…:20Z" / "…:20+09:00" (no space, a
+       colon in the offset) and keeps all nine subsecond digits; CRuby writes
+       " UTC" for a UTC instant, " +0900" otherwise, and trims trailing zeros
+       from the fraction. The helper renders CRuby's form (see the prelude). */
+    if (argc == 0 && sp_streq(name, "inspect")) {
+      g->uses_time_inspect = 1;
+      buf_puts(b, "sp_time_inspect(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")");
+      return 1;
+    }
     if (argc == 0 && sp_streq(name, "nsec")) {
       buf_puts(b, "(");
       cr_emit_recv(g, recv, b);
@@ -17134,6 +17231,28 @@ char *codegen_program_crystal(const NodeTable *nt) {
 
   /* Time#round/floor/ceil to n decimal places of the second, in whole
      nanoseconds (Ruby rounds half away from zero). */
+  /* CRuby's Time#inspect (see cr_emit_call_special). Crystal's inspect ends a
+     UTC instant with "Z" and a local one with "+09:00" and always prints nine
+     subsecond digits; CRuby writes " UTC", " +0900", and trims trailing zeros.
+     Probed against CRuby over utc / +09:00 / -05:00 / +05:30 / +00:00 instants
+     and subsecond values from 1ns to 123456789ns. */
+  if (g.uses_time_inspect) buf_puts(&b,
+    "def sp_time_inspect(t : Time) : String\n"
+    "  s = t.to_s(\"%Y-%m-%d %H:%M:%S\")\n"
+    "  ns = t.nanosecond\n"
+    "  if ns != 0\n"
+    "    s += \".\" + ns.to_s.rjust(9, '0').rstrip('0')\n"
+    "  end\n"
+    "  if t.utc?\n"
+    "    s += \" UTC\"\n"
+    "  else\n"
+    "    off = t.offset\n"
+    "    a = off.abs\n"
+    "    s += \" \" + (off < 0 ? \"-\" : \"+\") + (a // 3600).to_s.rjust(2, '0') + ((a % 3600) // 60).to_s.rjust(2, '0')\n"
+    "  end\n"
+    "  s\n"
+    "end\n\n");
+
   if (g.uses_time_surface) buf_puts(&b,
     "def sp_time_round(t : Time, n : Int, mode : Int) : Time\n"
     "  nd = n.to_i64\n"

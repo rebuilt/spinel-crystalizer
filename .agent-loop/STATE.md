@@ -1,10 +1,10 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 232: widened-hash merge refusal)
-Base commit: `7a5451013` (iteration 222, the last code step before the run)
+Last updated: 2026-10-29 (iteration 233: strftime for verified formats + Time#inspect)
+Base commit: `ce5447dfa` (iteration 232's adoption commit)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,090** adopted (run `20261029-014342`); DIFF 70 (0 fixable);
-BUILDFAIL 349; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,428
+PASS **1,099** adopted (run `20261029-064815`); DIFF 69 (0 fixable);
+BUILDFAIL 342; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,427
 
 **Corpus recovery (2026-10-29):** the 03:43/06:04 rows with 21/24
 `BUILDTIMEOUT` were OOM artifacts, not regressions: the host's local model
@@ -18,8 +18,23 @@ regressions). The driver and gate now cap jobs by `MemAvailable` (5 here), and
 the stale inventory row for `test_int_elem_operand_order` (DIFF→REFUSED) is
 removed. **Adopt 1,099 on the next run**; the baseline is still 1,090 so the
 gate accepts the gain.
-Status: **widened-hash `merge!`/`update` is a named refusal (3 BUILDFAIL->
-REFUSED); `sp_arr_delete` now yields its object.** Ruby widens a Hash on merge,
+Status: **`Time#strftime` rewrites a literal format whose every directive is
+probe-verified; `Time#inspect` renders CRuby's spelling (+1 PASS).** Crystal's
+`Time#to_s(format)` agrees byte for byte on the plain directives, but it inverts
+`%p`/`%P`, has no `%U %W %v %Q %+ %:::z`, only `-`/`^` flags on a few letters and
+only `3/6/9` on `%N`; a literal format with any other directive (or a
+non-literal one) keeps the named refusal, so no differing directive can be
+emitted. A conditional `sp_time_inspect` fixes the latent `…Z`/`+09:00`/nine-digit
+fraction spelling. Measured over all 206 `Time` programs: **+1 PASS**
+(`test_time_strftime_epoch_zone`), 0 lost, 8 REFUSED→BUILDFAIL (the
+nil-argument parameter-widening gap behind the nil-time family, plus
+`Time#iso8601`) and 1 REFUSED→DIFF (`test_time_year_zero_padded`, which builds
+`Time.utc(10000, …)`; Crystal's `Time` stops at 9,999 — structural, inventory it
+at the next full run). Manifest delta is exactly those ten programs, no changed
+hashes. Expected at HEAD: **PASS 1,100**, DIFF 70, BUILDFAIL 350, REFUSED 6,417.
+Status (iteration 232): widened-hash `merge!`/`update` is a named refusal
+(3 BUILDFAIL->REFUSED); `sp_arr_delete` now yields its object.** Ruby widens a
+Hash on merge,
 while Crystal's `Hash(K, V)` is invariant, so merging a non-empty literal into a
 widened hash (a poly-hash parameter or any `TY_POLY_POLY_HASH` receiver) cannot
 type check; the empty-literal `sp_merge_empty` path and the block form are
@@ -1031,15 +1046,21 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-None. Run `20261029-014342` is adopted (PASS 1,090, 0 regressions, 70 DIFFs
-classified, inventory clean). Run `20261029-034353` was **rejected** as
-environmental (21 build timeouts under load; every regressed program passes on
-a quiet re-run -- see the experiment note). HEAD (`2bfa4b709`) is five rungs
-ahead: partition (+2), between?/clamp (+2), struct rendering (+1) and chunk
-(+3), plus one DIFF→REFUSED (`test_int_elem_operand_order`, whose inventory row
-must be removed at the next adoption). Expected on the next clean run: **1,099
-PASS** (1,098 + this iteration's delete_at), 69 DIFF, 349 BUILDFAIL, 6,420
-REFUSED.
+Run `20261029-064815` is adopted (PASS 1,099, 0 regressions, 69 DIFFs
+classified, inventory clean; re-baselined at commit `ce5447dfa`). Run
+`20261029-034353` was **rejected** as environmental (21 build timeouts under
+load; every regressed program passes on a quiet re-run -- see the experiment
+note).
+
+HEAD adds iteration 233 (strftime + Time#inspect). **At the next full run the
+baseline must gain `test_time_strftime_epoch_zone` as PASS and gain
+`test_time_year_zero_padded` as a DIFF — that program needs an inventory row
+(`structural`: Crystal's `Time` range is 1..9999, the program builds
+`Time.utc(10000, …)`) — and the eight nil-time programs must be accepted as
+REFUSED→BUILDFAIL conversions** (they now stop on the nil-argument parameter
+widening, not on strftime; `test_bundle_misc_c_34` stops on `Time#iso8601`).
+Expected on the next clean run: **1,100 PASS**, 70 DIFF, 350 BUILDFAIL,
+6,417 REFUSED.
 ## Tree note (other writer)
 
 `docs/internals/crystal-corpus-delta.md` is an untracked spec written by another
@@ -1119,6 +1140,15 @@ or a nilable-call receiver first).
 
 ## Next item
 
+0. **The nil-argument parameter widening** (new at 233): a method whose
+   parameter is inferred `String` but whose call site passes a literal `nil`
+   (`def up(s); return "nil" if s.nil?; s.upcase; end; up(nil)`) now stops the
+   eight nil-time `strftime` programs with `expected argument #1 to 'up' to be
+   String, not Nil`. Measured on the 206-program `Time` family: 8 REFUSED
+   →BUILDFAIL in this iteration. The cheap probe is a `String?` parameter when
+   any call site passes nil (and the body's guard), measured on those eight; it
+   is the same widening family as `CR_POLY_BOXED`, so take it only with a
+   regression sweep over the baselined PASS set.
 1. **The boxed-parameter / union-receiver path** (`CR_POLY_BOXED` +
    `CR_POLY_DISPATCH`): declare a widened parameter/slot as `SpValue`, box the
    call-site arguments, and dispatch through `sp_send` in the body. Measured at
@@ -1238,6 +1268,12 @@ or a nilable-call receiver first).
    canary and prototype the VALUE MODEL in `/tmp` before touching the emitter.
    Pattern matching (`case ... in ...`, 65 sole) is the largest single feature
    that is not a value model and has not been attempted.
+21. **`Time#iso8601` / `#xmlschema` / `#asctime` / `#ctime`** (found at 233):
+    each is a fixed rendering Crystal lacks (`iso8601` is the first build error
+    of `test_bundle_misc_c_34`). `iso8601`/`xmlschema` are close to Crystal's
+    `to_rfc3339` but must be probed for the fractional-second and offset form;
+    `asctime`/`ctime` are one `to_s` format. Only claim them after the same
+    directive-level probe the strftime rung used (see iteration 233's note).
 
 ## History pointer
 
