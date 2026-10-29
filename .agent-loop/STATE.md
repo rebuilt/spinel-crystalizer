@@ -1,13 +1,24 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 243: adopted run 20261029-094407)
-Base commit: `d9c1e0629` (iteration 242)
+Last updated: 2026-10-29 (iteration 244: union-receiver sub/gsub/slice refusal)
+Base commit: `3200d0b69` (iteration 243)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,114** adopted (run `20261029-094407`); DIFF 70 (0 fixable);
 BUILDFAIL 335; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,418
+(expected at HEAD after iteration 244: BUILDFAIL 328, REFUSED 6,425)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, and `20261029-094407` 1,114. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **run `20261029-094407` adopted: 1,114 PASS, 0 regressions.** The run
+Status: **`sub`/`gsub`/`slice` on a union receiver are named refusals
+(7 BUILDFAIL→REFUSED, no PASS change).** `cr_value_emitted_union` misses call
+results the analyzer types poly, which is where these build errors live: a hash
+read (`options.fetch(:protocol, "http")`, whose Crystal result is the hash's
+value union) and `Exception#message` (`String?` in Crystal). The refusal family
+now also covers `fetch`/`[]`/`dig` of a poly hash and `message` on an exception,
+and drops `cr_any_method_named` for these arms (a program may define
+`def self.sub` beside an unrelated String receiver). Measured in three cuts (1 →
+3 → 7 programs); manifest delta is exactly seven programs, all BUILDFAIL→REFUSED.
+Expected at HEAD: **PASS 1,114**, DIFF 70, BUILDFAIL 328, REFUSED 6,425.
+Status (iteration 243): run `20261029-094407` adopted: 1,114 PASS, 0 regressions. The run
 over iterations 239–242 gains exactly the measured sets — +1 PASS (the widened
 object-array gap store, `test_user_eq_on_nil_slot`) and four named refusals
 (`test_string_to_s_store_boxed_local` frozen-state, plus the three
@@ -1224,12 +1235,13 @@ or a nilable-call receiver first).
    truthiness, not an element type) and `sp_case_op0` on a user class that
    defines the name (iteration 237), and `frozen?` on a boxed value became a
    named refusal at 242. All four are now PASSes or refusals. Next candidates in
-   this family: `sub`/`gsub` on `(Int64 | String)` or `(String | Nil)` (4
-   programs) and `slice` on `(Array | Hash)` (2) still build-fail; a
-   `cr_value_emitted_union`-style refusal does NOT fire for them because their
-   receivers are CALL results (`options.fetch(...)`), which that predicate does
-   not recognise — extending the predicate (or the missing-method table) is the
-   measured next step.
+   this family landed at 244: `sub`/`gsub`/`slice` on a union receiver are
+   refused too (7 BUILDFAIL→REFUSED), including the call-result shapes
+   (`fetch`/`[]`/`dig` of a poly hash, `message` on an exception) that
+   `cr_value_emitted_union` does not recognise. The next build-fail clusters are
+   the typed `Hash#[]=` stores (3) and `sp_send_any` given an Array (3, which
+   needs the dispatch to learn `transpose`: boxing builds but raises
+   ArgumentError — measured at 241).
    `test_user_eq_on_nil_slot`'s object-array gap store was refused at iteration
    239 and then WIDENED at 240 (+1 PASS): the gap scan and the declaration fall
    back to the LOCAL's `TY_OBJ_ARRAY`, `cr_gap_read_ok` accepts equality operands

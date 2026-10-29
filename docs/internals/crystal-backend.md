@@ -6039,6 +6039,23 @@ four DIFF/BUILDFAIL→REFUSED conversions (the boxed `frozen?` and the three
 rows are removed; the inventory check against the run and the agent gate are
 green.
 
+### M3 iteration 244: union-receiver `sub`/`gsub`/`slice` are refused (7 BUILDFAIL→REFUSED) (2026-10-29)
+
+`cr_value_emitted_union` answers for a local pinned to a union, a paren and a
+mixed array literal, but not for a CALL result the analyzer types poly — and the
+build-failing `sub`/`slice` receivers are call results: a hash read
+(`options.fetch(:protocol, "http")`, whose Crystal result is the hash's value
+union) and `Exception#message` (`String?` in Crystal, `String` in Ruby). The
+strings-only refusal family now also covers a `fetch`/`[]`/`dig` of a poly hash
+and `message` on an exception, and drops `cr_any_method_named` for these arms
+(a program may define `def self.sub` while an unrelated String receiver still
+needs the refusal; the receiver-class question is `cr_user_method_ok`). Manifest
+delta is exactly seven programs, all BUILDFAIL→REFUSED. Measured twice on the
+way: the call-result rule alone converted one, and adding the hash/message shapes
+converted three; the last cut reaches the two programs that define `sub`.
+
+Expected: **PASS 1,114**, DIFF 70, BUILDFAIL 328, REFUSED 6,425.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

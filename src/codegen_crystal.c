@@ -11299,6 +11299,45 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* `cr_value_emitted_union` recognises a local pinned to a union, a paren and
+     a mixed array literal, but not a CALL result the analyzer types poly — and
+     that is where most of the union-receiver build errors come from
+     (`options.fetch(:protocol, "http").sub(...)`, whose Crystal result is a
+     union of the hash's value kinds). For the strings-only methods below, a
+     poly-typed call result is the same hazard: one arm has no such method. */
+  int recv_unionish = 0;
+  if (recv >= 0) {
+    recv_unionish = cr_value_emitted_union(g, recv);
+    if (!recv_unionish && nt_kind(g->nt, recv) == NK_CallNode) {
+      const char *rn2 = nt_str(g->nt, recv, "name");
+      int rrecv = nt_ref(g->nt, recv, "receiver");
+      TyKind rrt = rrecv >= 0 ? comp_ntype(g->c, rrecv) : TY_UNKNOWN;
+      /* A read of a hash whose VALUE kind is a union answers a union in
+         Crystal whatever the analyzer pinned (`options.fetch(:k, "d")` is
+         typed by its default, but the stored value may be an Integer), and
+         `Exception#message` is `String?` in Crystal where Ruby's is a String. */
+      int hash_generic = rn2 && (sp_streq(rn2, "fetch") || sp_streq(rn2, "[]") ||
+                                 sp_streq(rn2, "dig")) &&
+                         (rrt == TY_SYM_POLY_HASH || rrt == TY_STR_POLY_HASH ||
+                          rrt == TY_POLY_POLY_HASH);
+      int msg = rn2 && sp_streq(rn2, "message") && rrt == TY_EXCEPTION;
+      recv_unionish = hash_generic || msg || srt == TY_POLY || srt == TY_UNKNOWN;
+    }
+  }
+  /* The same shape for the other String methods whose union arm has no Crystal
+     form: `sub`/`gsub` on `(Int64 | String)` or `(String | Nil)` (Ruby raises
+     NoMethodError on the non-String arm), and `slice` on `(Array | Hash)` (an
+     Array slice is an index read, a Hash slice is a key subset, and Crystal has
+     no single method for both). */
+  if (recv >= 0 && recv_unionish &&
+      (sp_streq(name, "sub") || sp_streq(name, "gsub") || sp_streq(name, "slice")) &&
+      !cr_user_method_ok(g, name, TY_STRING, 0)) {
+    cr_mark_unsupportedf(g, id, "%s on a union receiver whose other arm has no "
+                              "Crystal form (Crystal has no single method for "
+                              "both arms)", name);
+    buf_puts(b, "nil");
+    return 1;
+  }
   /* A `split` on a union/poly receiver has no single Crystal form: String's
      split does not exist on the other arm (the analyzer's union here is
      `Int64 | String`), and Ruby would raise NoMethodError there at run time.
