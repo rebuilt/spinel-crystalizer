@@ -2153,6 +2153,32 @@ static int cr_gap_read_ok(CrGen *g, const int *par, int read) {
     }
     return 0;
   }
+  /* The value of a `next` inside a block handed to a PREDICATE iterator is
+     consumed for its truthiness (Ruby's select/reject/any?/all?/none?/one?/
+     find/detect/count), so a nil there is the answer "false", not a missing
+     value: `next v if i.zero?` with `v = nil` must not assert. A `next` under
+     map/collect feeds the element type instead and stays unsafe. */
+  if (k1 == NK_NextNode || (t1 && sp_streq(t1, "ArgumentsNode"))) {
+    int nx = -1;
+    if (k1 == NK_NextNode) nx = p1;
+    else {
+      int pa = par ? par[p1] : -1;
+      if (pa >= 0 && nt_kind(nt, pa) == NK_NextNode) nx = pa;
+    }
+    if (nx >= 0) {
+      int b = nx;
+      while (b >= 0 && nt_kind(nt, b) != NK_BlockNode) b = par ? par[b] : -1;
+      int cb = b >= 0 && par ? par[b] : -1;
+      const char *cn = (cb >= 0 && nt_kind(nt, cb) == NK_CallNode) ? nt_str(nt, cb, "name") : NULL;
+      if (cn && (sp_streq(cn, "select") || sp_streq(cn, "reject") ||
+                 sp_streq(cn, "filter") || sp_streq(cn, "any?") ||
+                 sp_streq(cn, "all?") || sp_streq(cn, "none?") ||
+                 sp_streq(cn, "one?") || sp_streq(cn, "find") ||
+                 sp_streq(cn, "detect") || sp_streq(cn, "count")))
+        return 1;
+      return 0;
+    }
+  }
   if (t1 && sp_streq(t1, "ArgumentsNode")) {
     int p2 = par[p1];
     const char *n2 = (p2 >= 0 && nt_kind(nt, p2) == NK_CallNode) ? nt_str(nt, p2, "name") : NULL;
@@ -16002,7 +16028,14 @@ char *codegen_program_crystal(const NodeTable *nt) {
 
   /* A multiple assignment from a non-literal value (see the MultiWriteNode
      arm). Ruby destructures an Array and treats anything else as one scalar;
-     this pair keeps both answers, with `[i]?` nil-fill for an Array. */
+     this pair keeps both answers, with `[i]?` nil-fill for an Array. The RHS is
+     often an `if`/`case` whose branches are array literals of DIFFERENT element
+     types; Crystal then types it as a union of array types, which matches
+     neither generic overload, so the scalar fallback answered nil for every
+     index but 0 (test ewi_map_next_boxed_value lost its whole tuple). An
+     Indexable is still an Array at run time; String/Hash/Range are not
+     Indexable in Crystal, so Ruby's "anything else is one scalar" half is
+     unchanged (probed). */
   if (g.uses_masgn_at) buf_puts(&b,
     "def sp_masgn_at(x : Tuple(*T), i : Int32) forall T\n"
     "  x[i]?\n"
@@ -16011,6 +16044,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  x[i]?\n"
     "end\n"
     "def sp_masgn_at(x, i : Int32)\n"
+    "  return x[i]? if x.is_a?(Indexable)\n"
     "  i == 0 ? x : nil\n"
     "end\n\n");
 

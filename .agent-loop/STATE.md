@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 235: fixed Time renderings)
-Base commit: `5a9e21670` (iteration 234)
+Last updated: 2026-10-29 (iteration 236: masgn over a union of array types)
+Base commit: `6eed54214` (iteration 235)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,099** adopted (run `20261029-064815`); DIFF 69 (0 fixable);
 BUILDFAIL 342; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,427
@@ -18,8 +18,17 @@ regressions). The driver and gate now cap jobs by `MemAvailable` (5 here), and
 the stale inventory row for `test_int_elem_operand_order` (DIFF→REFUSED) is
 removed. **Adopt 1,099 on the next run**; the baseline is still 1,090 so the
 gate accepts the gain.
-Status: **the fixed Time renderings translate: `iso8601`/`xmlschema`/`asctime`/
-`ctime`/`httpdate`/`rfc2822` (+2 PASS).** Each is one probe-verified rendering;
+Status: **a masgn over a union of array types no longer loses its elements
+(+1 PASS).** `a, b = cond ? [0, s] : [1, nil]` makes Crystal type the RHS as a
+union of array types, which matched neither generic `sp_masgn_at` overload, so
+the scalar fallback answered nil for every index past 0; it now dispatches on
+`is_a?(Indexable)`. The target's `.not_nil!` is also skipped when the only read
+is the value of a `next` under a predicate iterator (truthiness). Manifest
+delta 22 programs (1 NEW-EMIT, 21 CHANGED); +1 PASS
+(`test_ewi_map_next_boxed_value`), 0 lost, no DIFF. Expected at HEAD:
+**PASS 1,111**, DIFF 73, BUILDFAIL 336, REFUSED 6,417.
+Status (iteration 235): the fixed Time renderings translate: `iso8601`/`xmlschema`/`asctime`/
+`ctime`/`httpdate`/`rfc2822` (+2 PASS). Each is one probe-verified rendering;
 `to_rfc3339` was rejected because it converts the instant to UTC, and
 `rfc2822` needs `-0000` for a UTC instant where `%z` says `+0000`. A non-Integer
 fraction count and an argument to the zero-argument forms are named refusals.
@@ -1079,20 +1088,21 @@ load; every regressed program passes on a quiet re-run -- see the experiment
 note).
 
 HEAD adds iteration 233 (strftime + Time#inspect), 234 (nil-argument parameter
-widening) and 235 (fixed Time renderings). **At the next full run the baseline
-must gain eleven PASSes (`test_time_strftime_epoch_zone`,
+widening), 235 (fixed Time renderings) and 236 (masgn over a union of array
+types). **At the next full run the baseline
+must gain twelve PASSes (`test_time_strftime_epoch_zone`,
 `test_nil_guard_param_narrow`, five `test_nil_time_return_narrow_*`,
 `test_case_when_nullable_string_class`, `test_hash_eq_nullable_value`,
-`test_tools_diff_classify`, `test_time_asctime`, `test_time_xmlschema`), gain
-five DIFFs
-(`test_time_year_zero_padded` plus `test_ewi_map_next_boxed_value`,
-`test_string_to_s_store_boxed_local`, `test_toplevel_def_private_on_object`,
-`test_user_eq_on_nil_slot` — all structural, inventoried then), and accept every
+`test_tools_diff_classify`, `test_time_asctime`, `test_time_xmlschema`,
+`test_ewi_map_next_boxed_value`), gain four DIFFs
+(`test_time_year_zero_padded`, `test_string_to_s_store_boxed_local`,
+`test_toplevel_def_private_on_object`, `test_user_eq_on_nil_slot` — all
+structural, inventoried then), and accept every
 REFUSED→BUILDFAIL conversion in the list above (`test_nil_time_return_narrow_logic`,
 `test_boxed_time_round_ctime`, and `test_bundle_misc_c_34`, which now stops on
 `Time#utc`'s returned type rather than on `iso8601`)**; the inventory rows for
 the five new DIFFs and the stale `test_time_year_zero_padded` note are part of
-that adoption. Expected on the next clean run: **1,110 PASS**, 73 DIFF, 337
+that adoption. Expected on the next clean run: **1,111 PASS**, 73 DIFF, 336
 BUILDFAIL, 6,417 REFUSED.
 ## Tree note (other writer)
 

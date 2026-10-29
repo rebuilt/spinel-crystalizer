@@ -5898,6 +5898,29 @@ Manifest delta is three programs, all NEW-EMIT: `test_time_asctime` and
 REFUSED→BUILDFAIL (its next obstacle is unrelated).
 Expected: **PASS 1,110**, DIFF 73, BUILDFAIL 337, REFUSED 6,417.
 
+### M3 iteration 236: a masgn over a union of array types (+1 PASS) (2026-10-29)
+
+`a, b = cond ? [0, s] : [1, nil]` emits `sp_masgn_at` per target. The two
+branches are array literals of different element types, so Crystal types the
+`if` as a UNION of array types, which matches neither generic overload
+(`Tuple(*T)`, `Array(T)`) — the scalar fallback then answered nil for every
+index past 0, whatever the value. The fallback now dispatches on
+`x.is_a?(Indexable)` (probed: Crystal's `String`, `Hash` and `Range` are not
+`Indexable`, so Ruby's "anything else is one scalar" half is unchanged).
+
+The same program then asserted on `v = sp_masgn_at(...).not_nil!`: `v` is read
+only as the value of `next v` in a `select` block, and `cr_gap_read_ok` had no
+arm for that (the read's parent is an `ArgumentsNode` whose parent is the
+`NextNode`). A `next` value under a PREDICATE iterator (`select`, `reject`,
+`filter`, `any?`, `all?`, `none?`, `one?`, `find`, `detect`, `count`) is
+consumed for its truthiness, so nil is the answer "false"; a `next` under
+map/collect still feeds the element type and stays unsafe.
+
+Manifest delta is 22 programs (one NEW-EMIT, 21 CHANGED — every program emitting
+the helper sees the new text). Measured over all 22: **+1 PASS**
+(`test_ewi_map_next_boxed_value`), 0 PASS lost, no DIFF.
+Expected: **PASS 1,111**, DIFF 73, BUILDFAIL 336, REFUSED 6,417.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
