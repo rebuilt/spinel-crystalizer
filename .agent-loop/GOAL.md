@@ -54,12 +54,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       continues below.
       Requires a loop-owned full corpus run and a deliberate re-baseline of
       `test/crystal_corpus_baseline.txt`. Record the new count here.
-      Progress: **1,099 PASS** re-baselined from run `20261029-064815`
-      (iteration 232, commit `ce5447dfa`; 0 regressions, 69 DIFFs classified).
-      Iterations 233–237 add +14 measured PASSes at HEAD (strftime +1,
-      nil-argument parameter widening +9, fixed Time renderings +2, masgn over a
-      union of array types +1, user classes under the case-op dispatch +1), so
-      the next adoption should read **1,112**. The previous adoptions were 1,090 from
+      Progress: **1,113 PASS** re-baselined from run `20261029-083528`
+      (iteration 238; 0 regressions, 72 DIFFs classified, inventory clean). The
+      previous re-baseline was 1,099 from `20261029-064815`
+      (iteration 232, commit `ce5447dfa`).
+      The run covers iterations 233–237: +14 PASS (strftime +1, nil-argument
+      parameter widening +9, fixed Time renderings +2, masgn over a union of
+      array types +1, user classes under the case-op dispatch +1) over the 1,099
+      baseline, with no regressions. The previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
       (iteration 218), 1,077 from `20261028-223623` (iteration 213) and 1,047

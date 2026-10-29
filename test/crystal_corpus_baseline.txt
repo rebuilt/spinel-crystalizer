@@ -809,7 +809,7 @@ REFUSED     test_boxed_sym_proc_user_map
 REFUSED     test_boxed_systemexit_status
 REFUSED     test_boxed_time_asctime_to_a
 REFUSED     test_boxed_time_deconstruct_keys
-REFUSED     test_boxed_time_round_ctime
+BUILDFAIL   test_boxed_time_round_ctime
 REFUSED     test_boxed_tms_times
 REFUSED     test_boxed_to_a_reverse_each
 REFUSED     test_boxed_to_h_block
@@ -1016,7 +1016,7 @@ REFUSED     test_bundle_misc_c_26
 PASS        test_bundle_misc_c_30
 PASS        test_bundle_misc_c_31
 REFUSED     test_bundle_misc_c_33
-REFUSED     test_bundle_misc_c_34
+BUILDFAIL   test_bundle_misc_c_34
 REFUSED     test_bundle_misc_c_35
 REFUSED     test_bundle_misc_c_36
 REFUSED     test_bundle_misc_c_37
@@ -1147,7 +1147,7 @@ REFUSED     test_case_when_dynamic_regexp
 REFUSED     test_case_when_encoding_const
 REFUSED     test_case_when_lambda_predicate
 BUILDFAIL   test_case_when_matcher_any_subject
-BUILDFAIL   test_case_when_nullable_string_class
+PASS        test_case_when_nullable_string_class
 REFUSED     test_case_when_object_value_eq
 PASS        test_case_when_poly_scrutinee_bound_to_local
 REFUSED     test_case_when_proc_param_type
@@ -2181,7 +2181,7 @@ REFUSED     test_escaping_block_captures_self
 REFUSED     test_escaping_proc_captures_value_self
 PASS        test_eval_block_wide_body
 REFUSED     test_eval_with_method_block
-BUILDFAIL   test_ewi_map_next_boxed_value
+PASS        test_ewi_map_next_boxed_value
 REFUSED     test_ewi_terminal_poly_name
 REFUSED     test_ewo_empty_memo_mixed_push
 REFUSED     test_exc_accessor_name_object_method
@@ -2802,7 +2802,7 @@ PASS        test_hash_enum_with_index_chain
 PASS        test_hash_eq_boxed
 BUILDFAIL   test_hash_eq_empty_literal
 REFUSED     test_hash_eql_values
-BUILDFAIL   test_hash_eq_nullable_value
+PASS        test_hash_eq_nullable_value
 REFUSED     test_hash_except
 REFUSED     test_hash_fetch_block_int_min
 PASS        test_hash_fetch_block_key
@@ -4663,7 +4663,7 @@ REFUSED     test_nil_free_method_version
 REFUSED     test_nilfree_operand_nil_recv
 REFUSED     test_nil_from_int_container_arithmetic
 PASS        test_nil_guard_narrows_int_or_nil
-REFUSED     test_nil_guard_param_narrow
+PASS        test_nil_guard_param_narrow
 REFUSED     test_nil_guard_post_test_loop
 REFUSED     test_nil_handle_eq_class
 REFUSED     test_nil_hashdefault_complex_followups
@@ -4709,13 +4709,13 @@ REFUSED     test_nil_string_join
 REFUSED     test_nil_string_receiver_raises
 REFUSED     test_nil_string_slot_reads
 REFUSED     test_nil_tested_once_guards
-REFUSED     test_nil_time_return_guard_narrow
-REFUSED     test_nil_time_return_narrow_arms
-REFUSED     test_nil_time_return_narrow_begin
+PASS        test_nil_time_return_guard_narrow
+PASS        test_nil_time_return_narrow_arms
+PASS        test_nil_time_return_narrow_begin
 REFUSED     test_nil_time_return_narrow_case_in
-REFUSED     test_nil_time_return_narrow_case
-REFUSED     test_nil_time_return_narrow_logic
-REFUSED     test_nil_time_return_narrow_rescue_mod
+PASS        test_nil_time_return_narrow_case
+BUILDFAIL   test_nil_time_return_narrow_logic
+PASS        test_nil_time_return_narrow_rescue_mod
 REFUSED     test_nil_to_h_beside_user_to_h
 REFUSED     test_nil_to_r_rational
 BUILDFAIL   test_nil_typed_arg_object_param
@@ -7133,7 +7133,7 @@ REFUSED     test_string_to_i_overflow_raises
 PASS        test_string_to_i_signed_minimum
 REFUSED     test_string_to_r_forms
 REFUSED     test_string_to_s_receiver_rebind
-BUILDFAIL   test_string_to_s_store_boxed_local
+DIFF        test_string_to_s_store_boxed_local
 REFUSED     test_string_to_s_store_shares
 REFUSED     test_string_unary_minus_poly
 REFUSED     test_string_unary_plus_frozen_receiver
@@ -7486,7 +7486,7 @@ REFUSED     test_thread_yield_handle_and_ensure
 REFUSED     test_three_level_array_outer_index
 REFUSED     test_throw_boxed_symbol_tag
 PASS        test_throw_method_block_value
-REFUSED     test_time_asctime
+PASS        test_time_asctime
 REFUSED     test_time_at_in_offset
 REFUSED     test_time_at_kinds_string_ctor
 REFUSED     test_time_at_splat
@@ -7536,7 +7536,7 @@ REFUSED     test_time_shift_typeerror
 REFUSED     test_time_singleton_bare_ctor
 REFUSED     test_time_strftime_boxed_receiver_and_format
 REFUSED     test_time_strftime_directives
-REFUSED     test_time_strftime_epoch_zone
+PASS        test_time_strftime_epoch_zone
 REFUSED     test_time_strftime_long_format
 REFUSED     test_time_strftime_z_minimal
 REFUSED     test_time_subsec_offset_family
@@ -7547,9 +7547,9 @@ REFUSED     test_time_to_a_to_r
 BUILDFAIL   test_time_to_f_nanosecond_count
 PASS        test_time_to_s
 REFUSED     test_time_utc_boxed_usec
-REFUSED     test_time_xmlschema
+PASS        test_time_xmlschema
 REFUSED     test_time_year_format
-REFUSED     test_time_year_zero_padded
+DIFF        test_time_year_zero_padded
 REFUSED     test_time_zone_argument_validation
 REFUSED     test_time_zone_inplace
 REFUSED     test_to_enum_builtin_reopen
@@ -7575,7 +7575,7 @@ REFUSED     test_tools_c_costs
 REFUSED     test_tools_cident_abandoned
 REFUSED     test_tools_cident_cache
 REFUSED     test_tools_cident_concurrent
-BUILDFAIL   test_tools_diff_classify
+PASS        test_tools_diff_classify
 REFUSED     test_tools_diff_normalize
 REFUSED     test_tools_repr_diff
 REFUSED     test_tools_repr_dump
@@ -7583,7 +7583,7 @@ REFUSED     test_tools_share_verify
 REFUSED     test_toplevel_alias
 REFUSED     test_toplevel_begin_ensure
 REFUSED     test_toplevel_def_beats_kernel
-BUILDFAIL   test_toplevel_def_private_on_object
+PASS        test_toplevel_def_private_on_object
 REFUSED     test_toplevel_def_redefined_body
 REFUSED     test_toplevel_def_redefined
 REFUSED     test_toplevel_extend_block_param
@@ -7720,7 +7720,7 @@ REFUSED     test_user_enumerable_first_boxed
 REFUSED     test_user_enumerable_reach
 PASS        test_user_eq_dispatch_fills_default
 REFUSED     test_user_eq_hash_operand
-BUILDFAIL   test_user_eq_on_nil_slot
+DIFF        test_user_eq_on_nil_slot
 REFUSED     test_user_hook_self_rooted
 REFUSED     test_user_inject_forwarded_block
 REFUSED     test_user_join_on_block_param

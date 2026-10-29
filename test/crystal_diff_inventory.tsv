@@ -68,6 +68,9 @@ test_string_index_multibyte_offsets	string-faces	structural
 test_string_inspect_nonprint_unicode	string-faces	structural
 test_string_multiply_overflow	error-message-text	environmental
 test_string_scan_literal	regexp	environmental
+test_string_to_s_store_boxed_local	frozen-state	structural
 test_struct_index_dynamic	error-class-diverge	environmental
 test_tail_ivar_write_nullable_number	nil-flow	structural
+test_time_year_zero_padded	time-range	structural
 test_times_chain_boxed_receiver	enumerator-values	structural
+test_user_eq_on_nil_slot	nil-extension	structural

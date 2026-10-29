@@ -5938,6 +5938,27 @@ Manifest delta is exactly one program (CHANGED): `test_toplevel_def_private_on_o
 BUILDFAIL→PASS, output byte-identical to CRuby.
 Expected: **PASS 1,112**, DIFF 73, BUILDFAIL 335, REFUSED 6,417.
 
+### M3 iteration 238: run `20261029-083528` adopted (1,113 PASS) (2026-10-29)
+
+The driver's full run over iterations 233–237 is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,113 /
+DIFF 72 / EXITDIFF 2 / BUILDFAIL 338 / BUILDTIMEOUT 0 / REFUSED 6,414** over
+7,939 programs. `crystal_corpus_gate.sh` against the previous 1,099 baseline
+reports **0 regressions**; the 14 gains are the five rungs' measured sets —
+strftime (`test_time_strftime_epoch_zone`), the nil-argument parameter widening
+(nine: `test_nil_guard_param_narrow`, six `test_nil_time_return_narrow_*`,
+`test_case_when_nullable_string_class`, `test_hash_eq_nullable_value`,
+`test_tools_diff_classify`), the fixed Time renderings (`test_time_asctime`,
+`test_time_xmlschema`), the masgn fix (`test_ewi_map_next_boxed_value`) and the
+case-op overload (`test_toplevel_def_private_on_object`).
+
+The run also lands three REFUSED→BUILDFAIL conversions and three new DIFFs;
+the latter are now inventoried as structural — `test_time_year_zero_padded`
+(time-range: Crystal's `Time` stops at year 9999), `test_string_to_s_store_boxed_local`
+(frozen-state: `nil.to_s` is frozen, a String's `to_s` is not) and
+`test_user_eq_on_nil_slot` (nil-extension: an object-array gap store). The
+inventory check against the run and the agent gate are green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

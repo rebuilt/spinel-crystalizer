@@ -1,24 +1,22 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 237: user classes under the case-op dispatch)
-Base commit: `453b9a172` (iteration 236)
+Last updated: 2026-10-29 (iteration 238: adopted run 20261029-083528)
+Base commit: `a0211b9a0` (iteration 237)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,099** adopted (run `20261029-064815`); DIFF 69 (0 fixable);
-BUILDFAIL 342; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,427
+PASS **1,113** adopted (run `20261029-083528`); DIFF 72 (0 fixable);
+BUILDFAIL 338; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,414
 
-**Corpus recovery (2026-10-29):** the 03:43/06:04 rows with 21/24
-`BUILDTIMEOUT` were OOM artifacts, not regressions: the host's local model
-server held 77 GiB and 24 parallel `crystal build --release` jobs were
-OOM/timeout-killed (the emitted `.cr` of a "regressed" program is byte-similar
-to its 01:43 PASS run). At 5 jobs the same 24 programs rebuild as 23 PASS + 1
-pre-existing DIFF, including **7 REFUSED→PASS** gains. A clean full result is
-archived at `.agent-loop/corpus/20261029-064815`: **PASS 1,099, DIFF 69,
-BUILDFAIL 342, BUILDTIMEOUT 0**, corpus gate PASS (1,090 baselined, 0
-regressions). The driver and gate now cap jobs by `MemAvailable` (5 here), and
-the stale inventory row for `test_int_elem_operand_order` (DIFF→REFUSED) is
-removed. **Adopt 1,099 on the next run**; the baseline is still 1,090 so the
-gate accepts the gain.
-Status: **a user class keeps its own `upcase`/`downcase`/`capitalize`/`swapcase`
+**Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, then `20261029-083528` adopts 1,113. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status: **run `20261029-083528` adopted: 1,113 PASS, 0 regressions.** The run
+over iterations 233–237 gains exactly the measured rungs: 14 PASS (9
+REFUSED→PASS, 5 BUILDFAIL→PASS), no losses, three REFUSED→BUILDFAIL
+(`test_boxed_time_round_ctime`, `test_bundle_misc_c_34`,
+`test_nil_time_return_narrow_logic`) and three new DIFFs, now inventoried
+(`test_time_year_zero_padded` time-range, `test_string_to_s_store_boxed_local`
+frozen-state, `test_user_eq_on_nil_slot` nil-extension — all structural).
+`test/crystal_corpus_baseline.txt` is re-baselined (7,939 rows); the corpus
+gate, the inventory check against the run and the agent gate are all green.
+Status (iteration 237): a user class keeps its own `upcase`/`downcase`/`capitalize`/`swapcase`
 under a poly receiver (+1 PASS).** The zero-argument case-op dispatch had only
 a `String` arm, so `either(Shout.new)` raised where the program defines
 `Shout#upcase`; one overload per user class is now appended with arms for the
@@ -26,7 +24,7 @@ names that class defines. Manifest delta is exactly one program
 (`test_toplevel_def_private_on_object` BUILDFAIL→PASS). Expected at HEAD:
 **PASS 1,112**, DIFF 73, BUILDFAIL 335, REFUSED 6,417.
 Status (iteration 236): a masgn over a union of array types no longer loses its
-elements (+1 PASS). `a, b = cond ? [0, s] : [1, nil]` makes Crystal type the
+elements (+1 PASS).** `a, b = cond ? [0, s] : [1, nil]` makes Crystal type the
 RHS as a union of array types, which matched neither generic `sp_masgn_at`
 overload, so the scalar fallback answered nil for every index past 0; it now
 dispatches on `is_a?(Indexable)`. The target's `.not_nil!` is also skipped when
@@ -1089,31 +1087,12 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-Run `20261029-064815` is adopted (PASS 1,099, 0 regressions, 69 DIFFs
-classified, inventory clean; re-baselined at commit `ce5447dfa`). Run
-`20261029-034353` was **rejected** as environmental (21 build timeouts under
-load; every regressed program passes on a quiet re-run -- see the experiment
-note).
+None. Run `20261029-083528` is adopted (PASS 1,113, 0 regressions,
+72 DIFFs classified, inventory clean; re-baselined in this commit). The three
+DIFFs the run added are inventoried as structural (`test_time_year_zero_padded`
+time-range, `test_string_to_s_store_boxed_local` frozen-state,
+`test_user_eq_on_nil_slot` nil-extension).
 
-HEAD adds iteration 233 (strftime + Time#inspect), 234 (nil-argument parameter
-widening), 235 (fixed Time renderings), 236 (masgn over a union of array types)
-and 237 (user classes under the case-op dispatch). **At the next full run the
-baseline
-must gain thirteen PASSes (`test_time_strftime_epoch_zone`,
-`test_nil_guard_param_narrow`, five `test_nil_time_return_narrow_*`,
-`test_case_when_nullable_string_class`, `test_hash_eq_nullable_value`,
-`test_tools_diff_classify`, `test_time_asctime`, `test_time_xmlschema`,
-`test_ewi_map_next_boxed_value`, `test_toplevel_def_private_on_object`), gain
-three DIFFs
-(`test_time_year_zero_padded`, `test_string_to_s_store_boxed_local`,
-`test_user_eq_on_nil_slot` — all
-structural, inventoried then), and accept every
-REFUSED→BUILDFAIL conversion in the list above (`test_nil_time_return_narrow_logic`,
-`test_boxed_time_round_ctime`, and `test_bundle_misc_c_34`, which now stops on
-`Time#utc`'s returned type rather than on `iso8601`)**; the inventory rows for
-the five new DIFFs and the stale `test_time_year_zero_padded` note are part of
-that adoption. Expected on the next clean run: **1,112 PASS**, 73 DIFF, 335
-BUILDFAIL, 6,417 REFUSED.
 ## Tree note (other writer)
 
 `docs/internals/crystal-corpus-delta.md` is an untracked spec written by another
