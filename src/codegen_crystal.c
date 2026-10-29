@@ -289,6 +289,8 @@ typedef struct {
   char *globs[24];
   TyKind glob_types[24];
   int nglobs;
+  int uses_arr_delete_at; /* Array#delete_at was emitted; the nil-for-out-of-
+                            range helper is appended only then. */
   int uses_chunk;       /* Enumerable#chunk materialized with .to_a was emitted;
                            the CRuby-conformant grouping helper is appended. */
   int uses_display;     /* Kernel#display was emitted; the to_s-writer helper is
@@ -12414,6 +12416,30 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
       buf_puts(b, ")");
       return;
     }
+    /* Ruby's Array#insert with NO values is a no-op that answers the receiver
+       (it does not even validate the index); Crystal's insert requires a value.
+       The padding form (`insert(i, v)` past the end) needs nil elements and
+       keeps its refusal. */
+    if (block < 0 && argc == 1 && recv >= 0 && !user_meth &&
+        sp_streq(name, "insert") && ty_is_array(comp_ntype(g->c, recv)) &&
+        comp_ntype(g->c, argv[0]) == TY_INT) {
+      cr_emit_recv(g, recv, b);
+      return;
+    }
+    /* Ruby's Array#delete_at answers nil for an out-of-range index; Crystal's
+       raises IndexError and has no nil form, so the helper clamps to nil. A use
+       that needs the element (never nil-tolerant) keeps the build error. */
+    if (block < 0 && argc == 1 && recv >= 0 && !user_meth &&
+        sp_streq(name, "delete_at") && ty_is_array(comp_ntype(g->c, recv)) &&
+        comp_ntype(g->c, argv[0]) == TY_INT) {
+      g->uses_arr_delete_at = 1;
+      buf_puts(b, "sp_arr_delete_at(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      return;
+    }
     /* Ruby's Kernel#display writes the receiver's `to_s` to stdout and answers
        nil; Crystal has no display. A user-defined `display` keeps its own path
        (the user-method guard). */
@@ -16512,6 +16538,14 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  n = 0_i64\n"
     "  args.each { |a| n += sp_io_write(io, a.to_s) }\n"
     "  n\n"
+    "end\n\n");
+
+  /* Ruby's Array#delete_at (see the delete_at arm): nil past either end. */
+  if (g.uses_arr_delete_at) buf_puts(&b,
+    "def sp_arr_delete_at(a : Array(T), i : Int) : T? forall T\n"
+    "  j = i < 0 ? a.size + i : i\n"
+    "  return nil if j < 0 || j >= a.size\n"
+    "  a.delete_at(j)\n"
     "end\n\n");
 
   /* Ruby's Enumerable#chunk (see the chunk/.to_a arm): consecutive elements

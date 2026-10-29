@@ -5753,6 +5753,20 @@ stands; the next clean run should read **1,098 PASS / 69 DIFF / 2 EXITDIFF / 348
 BUILDFAIL / 6,422 REFUSED**. Loop subset runs stay at 2–3 jobs while a driver
 run may be in flight.
 
+### M3 iteration 229: `Array#delete_at` and the no-value `Array#insert` (+1 PASS) (2026-10-29)
+
+Crystal's `delete_at` raises `IndexError` past either end where Ruby answers nil,
+and Crystal has no `delete_at?`, so a gated `sp_arr_delete_at` clamps to nil
+(negative index counts from the end, as in both languages). Ruby's
+`Array#insert(i)` with **no values** answers the receiver unchanged and does not
+validate the index (probed: `[1,2].insert(-9)` → `[1,2]`), while Crystal's
+`insert` requires a value, so the arm emits the receiver. The padding form
+(`insert(i, v)` past the end) still needs nil elements and keeps its refusal.
+Measured over all 118 programs mentioning either: **+1 PASS**
+(`test_class_name_collision_across_modules`), one REFUSED→BUILDFAIL
+(`test_issue_3298`, which advances to an unrelated SpStr-in-array gap), 0 lost,
+0 new DIFF. Expected: **PASS 1,099**, DIFF 69, BUILDFAIL 349, REFUSED 6,420.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

@@ -1,11 +1,21 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 228: timeout run rejected, baseline stands)
+Last updated: 2026-10-29 (iteration 229: delete_at + insert no-values)
 Base commit: `7a5451013` (iteration 222, the last code step before the run)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,090** adopted (run `20261029-014342`); DIFF 70 (0 fixable);
 BUILDFAIL 349; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,428
-Status: **run `20261029-034353` rejected -- its 21 BUILDTIMEOUTs are load,
+Status: **`Array#delete_at` answers nil past the end; `insert(i)` with no
+values is a no-op (+1 PASS).** Crystal's `delete_at` raises IndexError for an
+out-of-range index (Ruby answers nil) and has no `delete_at?`, so a gated
+`sp_arr_delete_at` clamps to nil; Ruby's `insert(i)` with no values answers the
+receiver unchanged and does not validate the index (probed: `[1,2].insert(-9)`
+-> `[1,2]`), so the arm emits the receiver. Measured over all 118 programs
+mentioning either: **+1 PASS** (`test_class_name_collision_across_modules`),
+one REFUSED->BUILDFAIL (`test_issue_3298` advances to an unrelated SpStr-in-
+array gap), 0 lost, 0 new DIFF. Expected at HEAD: **PASS 1,099**, DIFF 69,
+BUILDFAIL 349, REFUSED 6,420.
+Status (iteration 228): run `20261029-034353` rejected -- its 21 BUILDTIMEOUTs are load,
 not code.** The run reported 1,078 PASS with 14 `PASS -> BUILDTIMEOUT`
 regressions. Built the same programs with the pre-224 worktree and the current
 emitter: 11.7/15.1/11.3/13.9 s vs 12.6/16.3/12.1/13.9 s, against a 300 s
@@ -978,8 +988,9 @@ environmental (21 build timeouts under load; every regressed program passes on
 a quiet re-run -- see the experiment note). HEAD (`2bfa4b709`) is five rungs
 ahead: partition (+2), between?/clamp (+2), struct rendering (+1) and chunk
 (+3), plus one DIFF→REFUSED (`test_int_elem_operand_order`, whose inventory row
-must be removed at the next adoption). Expected on the next clean run: **1,098
-PASS**, 69 DIFF, 348 BUILDFAIL, 6,422 REFUSED.
+must be removed at the next adoption). Expected on the next clean run: **1,099
+PASS** (1,098 + this iteration's delete_at), 69 DIFF, 349 BUILDFAIL, 6,420
+REFUSED.
 ## Tree note (other writer)
 
 `docs/internals/crystal-corpus-delta.md` is an untracked spec written by another
