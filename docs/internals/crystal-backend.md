@@ -6210,6 +6210,18 @@ measured at 255 and 256 (`test_array_fill_range`, `test_next_value_each_slice`);
 BUILDFAIL and REFUSED are unchanged. Both stale inventory rows are removed; the
 inventory check against the run and the agent gate are green.
 
+### M3 iteration 259: `Hash#count(item)` counts entries (DIFF→PASS) (2026-10-29)
+
+`Enumerable#count(item)` compares with `==`, and on a Hash the elements are
+ENTRIES that Ruby exposes as `[key, value]` Arrays: `{a: 1}.count([:a, 1])` is 1.
+Crystal's Hash yields a Tuple, which never equals an Array, so the native call
+answered 0. An arm for `count(item)` (no block) on a hash receiver now emits
+`sp_hash_count(h, x)`, which counts entries whose `[key, value]` Array equals the
+argument (`Array` vs `Array` compares element-wise; anything else is false, as in
+Ruby). The `===` predicates (`any?`/`none?`/`one?`) were already exact.
+Manifest delta is one program: `test_count_uses_equality` DIFF→PASS.
+Expected: **PASS 1,122**, DIFF 67, BUILDFAIL 323, REFUSED 6,425.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

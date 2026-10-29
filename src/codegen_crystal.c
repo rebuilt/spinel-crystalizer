@@ -314,6 +314,8 @@ typedef struct {
                            are appended then. */
   int uses_time_inspect;/* Time#inspect was emitted; the CRuby-spelling helper
                            is appended only then. */
+  int uses_hash_count;  /* Hash#count(item) was emitted; the entry-counting
+                           helper is appended only then. */
   int uses_hash_slice;  /* Hash#slice was emitted; sp_hash_slice is appended. */
   int uses_hash_except; /* Hash#except was emitted; sp_hash_except is appended. */
   int uses_time_iso;    /* Time#iso8601/#xmlschema/#rfc2822 was emitted; the
@@ -12222,6 +12224,20 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ".dup");
     return 1;
   }
+  /* Enumerable#count(item) on a HASH counts ENTRIES: Ruby compares each
+     `[key, value]` Array with `==`, while Crystal yields a Tuple, so
+     `{a: 1}.count([:a, 1])` answered 0 where Ruby answers 1. */
+  if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "count") &&
+      ty_is_hash(comp_ntype(g->c, recv)) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 1)) {
+    g->uses_hash_count = 1;
+    buf_puts(b, "sp_hash_count(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* Ruby's Hash#slice / #except build a new hash from a key list (slice keeps
      the listed keys in ARGUMENT order, except keeps the receiver's order without
      them; both compare keys with eql?+hash, so `{1 => "i"}.slice(1.0)` is empty).
@@ -17584,6 +17600,22 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  else\n"
     "    a == b\n"
     "  end\n"
+    "end\n\n");
+
+  /* Hash#count(item) (see cr_emit_call_special): Ruby counts entries whose
+     [key, value] Array == the argument; Crystal's own count compares its
+     Tuple entries, which never equal an Array. */
+  if (g.uses_hash_count) buf_puts(&b,
+    "def sp_array_eq(a : Array, x : Array) : Bool\n"
+    "  a == x\n"
+    "end\n"
+    "def sp_array_eq(a : Array, x) : Bool\n"
+    "  false\n"
+    "end\n"
+    "def sp_hash_count(h : Hash(K, V), x) : Int64 forall K, V\n"
+    "  n = 0_i64\n"
+    "  h.each { |k, v| n += 1 if sp_array_eq([k, v], x) }\n"
+    "  n\n"
     "end\n\n");
 
   /* Ruby's Hash#slice / #except (see cr_emit_call_special). Keys are compared

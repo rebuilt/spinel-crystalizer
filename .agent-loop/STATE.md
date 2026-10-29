@@ -1,13 +1,22 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 258: adopted run 20261029-125834)
-Base commit: `8e8234307` (iteration 257, no source change)
+Last updated: 2026-10-29 (iteration 259: Hash#count(item) counts entries)
+Base commit: `544864028` (iteration 258)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,121** adopted (run `20261029-125834`); DIFF 68 (0 fixable);
 BUILDFAIL 323; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,425
+(expected at HEAD after iteration 259: PASS 1,122, DIFF 67)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, and `20261029-125834` 1,121. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **run `20261029-125834` adopted: 1,121 PASS, 0 regressions.** The run
+Status: **`Hash#count(item)` counts entries (DIFF→PASS).** Ruby's
+`Enumerable#count(item)` compares with `==` and a Hash's elements are `[key,
+value]` Arrays (`{a: 1}.count([:a, 1])` is 1), while Crystal yields Tuples, which
+never equal an Array. `count(item)` (no block) on a hash receiver now emits
+`sp_hash_count`, which counts entries whose `[key, value]` Array equals the
+argument; the `===` predicates were already exact. Manifest delta is one program:
+`test_count_uses_equality` DIFF→PASS. Expected at HEAD: **PASS 1,122**, DIFF 67,
+BUILDFAIL 323, REFUSED 6,425.
+Status (iteration 258): run `20261029-125834` adopted: 1,121 PASS, 0 regressions. The run
 over iterations 255–257 gains exactly the two DIFF→PASS conversions measured
 there (`test_array_fill_range` for the growing range fill and
 `test_next_value_each_slice` for the each_slice short tail), with no losses and
