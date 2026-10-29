@@ -5845,6 +5845,32 @@ whose loop constructs `Time.utc(10000, 1, 1)`; Crystal's `Time` stops at
 exactly those ten programs (refused→emitted), no changed hashes.
 Expected: **PASS 1,100**, DIFF 70, BUILDFAIL 350, REFUSED 6,417.
 
+### M3 iteration 234: nil-argument parameter widening (+9 PASS) (2026-10-29)
+
+A Ruby method parameter accepts nil, but the Crystal annotation comes from the
+analyzer's inferred type and only the Int/Float nil bit makes a parameter
+nilable, so a call site passing a literal `nil` to a `String`/user-class
+parameter emitted Crystal that could not compile (`expected argument #1 to 'up'
+to be String, not Nil`). A pre-pass now mirrors the SpStr parameter scanner's
+call-site resolution (`cr_callee_scope`, `cr_constructor_scope`,
+`Scope->pnames`) and marks every parameter a visible call site passes a literal
+`nil` to; `cr_emit_param_ann` emits `T?`, or `(A | B)?` for a union (`X?` binds
+to the last member), and the SpStr spelling becomes `(String | SpStr)?`. A
+class/module-method call needed a constant-receiver match as well (`M.maybe(nil)`
+does not resolve through a constant's inferred type).
+
+The emission manifest is the exact affected set: 23 programs, all CHANGED, none
+new. Measured over those 23 vs the adopted baseline: **+9 PASS**
+(`test_nil_guard_param_narrow`, five `test_nil_time_return_narrow_*`, and
+`test_case_when_nullable_string_class`, `test_hash_eq_nullable_value`,
+`test_tools_diff_classify`), 0 PASS lost, and four BUILDFAIL→DIFF conversions
+whose crashes are unrelated runtime gaps the build error had hidden
+(`sp_send_any` `frozen?`, a boxed `next`, `sp_case_op0` on a user object,
+Crystal's own `time.cr` startup) — structural, to inventory at the next full
+run — plus one REFUSED→BUILDFAIL (`test_nil_time_return_narrow_logic`, read
+before assignment).
+Expected: **PASS 1,108**, DIFF 73, BUILDFAIL 336, REFUSED 6,420.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

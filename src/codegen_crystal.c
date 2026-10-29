@@ -133,6 +133,9 @@ typedef struct {
                          `[]?` (which bypasses the default). *//* locals whose hash values are SpStr. */
   NameSet spstr_params;/* "scope@name" keys for user-method parameters that a
                           call site passes an SpStr to; emitted as String | SpStr. */
+  NameSet nilable_params;/* "scope@name" keys for user-method parameters that a
+                            call site passes a literal nil to; emitted as T? so
+                            the call compiles (Ruby accepts nil there). */
   NameSet spstr_returns;/* "scope@name" keys for user methods whose value is an SpStr
                            (a parameter pass-through or a `+`/dup of one). */
   NameSet spstr_maybe; /* locals/block params that may hold an SpStr in a union
@@ -544,7 +547,9 @@ static void cr_pop_scope(CrGen *g, ScopeMark m) {
 /* ---- forward declarations ---- */
 static void cr_emit_expr(CrGen *g, int id, Buf *b);
 static int cr_param_is_spstr(CrGen *g, Scope *s, const char *name);
+static int cr_param_is_nilable(CrGen *g, Scope *s, const char *name);
 static void cr_scan_spstr_params(CrGen *g);
+static void cr_scan_nilable_params(CrGen *g);
 static int cr_program_defines_method(CrGen *g, const char *name);
 static TyKind cr_ivar_type(CrGen *g, const char *name);
 static int cr_user_method_ok(CrGen *g, const char *name, TyKind rt, int bare);
@@ -1143,14 +1148,22 @@ static void cr_emit_type_ann(CrGen *g, TyKind t, Buf *b) {
    already a hard build error as a plain `Int64`. */
 static void cr_emit_param_ann(CrGen *g, Scope *s, const char *name,
                               LocalVar *lv, TyKind t, Buf *b) {
+  /* A parameter a call site passes a literal nil to must accept nil, or the
+     emitted call cannot compile ("expected argument #1 to 'up' to be String,
+     not Nil"); Ruby's body decides what nil means from there (a guard narrows
+     it, an unguarded use raises at run time exactly as in Ruby). The
+     analyzer's own nil marker only exists for the Int/Float nil bit. */
+  int nilable = (lv && lv->nullable_int) || cr_param_is_nilable(g, s, name);
   if (cr_param_is_spstr(g, s, name)) {
-    buf_puts(b, " : String | SpStr");
+    buf_puts(b, nilable ? " : (String | SpStr)?" : " : String | SpStr");
     return;
   }
   Buf tmp; memset(&tmp, 0, sizeof tmp);
   if (cr_map_type(g, t, &tmp)) {
-    buf_printf(b, " : %s", tmp.p);
-    if (lv && lv->nullable_int) buf_puts(b, "?");
+    /* `X?` binds to the last member of a union, so parenthesize a union. */
+    if (nilable && tmp.p && strchr(tmp.p, '|')) buf_printf(b, " : (%s)?", tmp.p);
+    else if (nilable) buf_printf(b, " : %s?", tmp.p);
+    else buf_printf(b, " : %s", tmp.p);
   }
   free(tmp.p);
 }
@@ -1825,6 +1838,61 @@ static int cr_param_is_spstr(CrGen *g, Scope *s, const char *name) {
   char key[192];
   cr_pin_scope_key(key, sizeof key, s, name);
   return nameset_has(&g->spstr_params, key);
+}
+
+static int cr_param_is_nilable(CrGen *g, Scope *s, const char *name) {
+  if (!s || !name) return 0;
+  char key[192];
+  cr_pin_scope_key(key, sizeof key, s, name);
+  return nameset_has(&g->nilable_params, key);
+}
+
+/* A Ruby method parameter accepts nil. The Crystal annotation comes from the
+   analyzer's inferred parameter type, which is nilable only for the Int/Float
+   nil bit (the C backend's representation), so a visible call site that passes
+   a literal nil used to emit Crystal that cannot compile ("expected argument #1
+   to 'up' to be String, not Nil"). Mark that parameter so its annotation
+   becomes `T?`; the Ruby body still decides what nil means there. Only a
+   literal nil is a trigger -- a nilable local's flow is the analyzer's
+   business, and widening every parameter that could be nil would make the
+   Crystal dispatch dynamic for no measured gain. */
+static void cr_scan_nilable_params(CrGen *g) {
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm || (nm[0] == '_' && nm[1] == '_')) continue;
+    int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+    if (!argv || argc <= 0) continue;
+    int any_nil = 0;
+    for (int a = 0; a < argc && !any_nil; a++)
+      if (nt_kind(g->nt, argv[a]) == NK_NilNode) any_nil = 1;
+    if (!any_nil) continue;
+    int recv = nt_ref(g->nt, id, "receiver");
+    TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+    Scope *callee = cr_callee_scope(g, nm, rt, recv < 0);
+    if (!callee) callee = cr_constructor_scope(g, nm, recv);
+    /* A class/module-method call (`M.maybe(nil)`) does not resolve through the
+       receiver's inferred type (a constant has no object class), so match the
+       scope by the class the constant names. */
+    if (!callee && recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode) {
+      const char *cn = nt_str(g->nt, recv, "name");
+      int ci = cn ? comp_class_index(g->c, cn) : -1;
+      for (int si = 1; ci >= 0 && si < g->c->nscopes && !callee; si++) {
+        Scope *c2 = &g->c->scopes[si];
+        if (c2->class_id == ci && c2->def_node >= 0 && c2->name &&
+            sp_streq(c2->name, nm)) callee = c2;
+      }
+    }
+    if (!callee || !callee->pnames) continue;
+    for (int a = 0; a < argc && a < callee->nparams; a++) {
+      if (nt_kind(g->nt, argv[a]) != NK_NilNode) continue;
+      const char *cpn = callee->pnames[a];
+      if (!cpn) continue;
+      char ck[192];
+      cr_pin_scope_key(ck, sizeof ck, callee, cpn);
+      cr_ns_add_key(&g->nilable_params, ck, NULL);
+    }
+  }
 }
 
 static int cr_ivar_is_spstr(CrGen *g, ClassInfo *ci, const char *name) {
@@ -15545,6 +15613,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_pin_flow(&g);
   cr_scan_gap_arrays(&g);
   cr_scan_spstr_params(&g);
+  cr_scan_nilable_params(&g);
 
   /* Pass 1: declarations (classes, modules and top-level defs), so they are
      available to the executable statements that follow -- matching Ruby, where a

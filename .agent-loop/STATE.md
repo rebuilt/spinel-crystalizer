@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 233: strftime for verified formats + Time#inspect)
-Base commit: `ce5447dfa` (iteration 232's adoption commit)
+Last updated: 2026-10-29 (iteration 234: nil-argument parameter widening)
+Base commit: `ef96cbf6f` (iteration 233)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,099** adopted (run `20261029-064815`); DIFF 69 (0 fixable);
 BUILDFAIL 342; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,427
@@ -18,7 +18,20 @@ regressions). The driver and gate now cap jobs by `MemAvailable` (5 here), and
 the stale inventory row for `test_int_elem_operand_order` (DIFF→REFUSED) is
 removed. **Adopt 1,099 on the next run**; the baseline is still 1,090 so the
 gate accepts the gain.
-Status: **`Time#strftime` rewrites a literal format whose every directive is
+Status: **nil-argument parameter widening: a parameter a call site passes a
+literal `nil` to is annotated `T?` (+9 PASS).** The analyzer marks only the
+Int/Float nil bit, so a `String`/user-class parameter stayed `String` and the
+`up(nil)` call could not compile. A pre-pass (same call-site resolution as the
+SpStr parameter scanner, plus a constant-receiver match for `M.maybe(nil)`)
+marks those parameters; `cr_emit_param_ann` emits `T?` (`(A | B)?` for a
+union). The 23-program affected set measures **+9 PASS**, 0 lost, 4
+BUILDFAIL→DIFF (each crashes on an unrelated runtime gap the build error hid —
+`sp_send_any` `frozen?`, a boxed `next`, `sp_case_op0` on a user object,
+Crystal's `time.cr` startup; inventory them at the next full run) and 1
+REFUSED→BUILDFAIL (read before assignment). Expected at HEAD: **PASS 1,108**,
+DIFF 73, BUILDFAIL 336, REFUSED 6,420.
+Status (iteration 233): `Time#strftime` rewrites a literal format whose every
+directive is
 probe-verified; `Time#inspect` renders CRuby's spelling (+1 PASS).** Crystal's
 `Time#to_s(format)` agrees byte for byte on the plain directives, but it inverts
 `%p`/`%P`, has no `%U %W %v %Q %+ %:::z`, only `-`/`^` flags on a few letters and
@@ -1052,15 +1065,19 @@ classified, inventory clean; re-baselined at commit `ce5447dfa`). Run
 load; every regressed program passes on a quiet re-run -- see the experiment
 note).
 
-HEAD adds iteration 233 (strftime + Time#inspect). **At the next full run the
-baseline must gain `test_time_strftime_epoch_zone` as PASS and gain
-`test_time_year_zero_padded` as a DIFF — that program needs an inventory row
-(`structural`: Crystal's `Time` range is 1..9999, the program builds
-`Time.utc(10000, …)`) — and the eight nil-time programs must be accepted as
-REFUSED→BUILDFAIL conversions** (they now stop on the nil-argument parameter
-widening, not on strftime; `test_bundle_misc_c_34` stops on `Time#iso8601`).
-Expected on the next clean run: **1,100 PASS**, 70 DIFF, 350 BUILDFAIL,
-6,417 REFUSED.
+HEAD adds iteration 233 (strftime + Time#inspect) and 234 (nil-argument
+parameter widening). **At the next full run the baseline must gain nine PASSes
+(`test_time_strftime_epoch_zone`, `test_nil_guard_param_narrow`, five
+`test_nil_time_return_narrow_*`, `test_case_when_nullable_string_class`,
+`test_hash_eq_nullable_value`, `test_tools_diff_classify`), gain five DIFFs
+(`test_time_year_zero_padded` plus `test_ewi_map_next_boxed_value`,
+`test_string_to_s_store_boxed_local`, `test_toplevel_def_private_on_object`,
+`test_user_eq_on_nil_slot` — all structural, inventoried then), and accept the
+REFUSED→BUILDFAIL conversions (eight nil-time + `test_nil_time_return_narrow_logic`,
+plus `Time#iso8601` for `test_bundle_misc_c_34`)**; the inventory rows for the
+five new DIFFs and the stale `test_time_year_zero_padded` note are part of that
+adoption. Expected on the next clean run: **1,108 PASS**, 73 DIFF, 336
+BUILDFAIL, 6,420 REFUSED.
 ## Tree note (other writer)
 
 `docs/internals/crystal-corpus-delta.md` is an untracked spec written by another
@@ -1140,15 +1157,15 @@ or a nilable-call receiver first).
 
 ## Next item
 
-0. **The nil-argument parameter widening** (new at 233): a method whose
-   parameter is inferred `String` but whose call site passes a literal `nil`
-   (`def up(s); return "nil" if s.nil?; s.upcase; end; up(nil)`) now stops the
-   eight nil-time `strftime` programs with `expected argument #1 to 'up' to be
-   String, not Nil`. Measured on the 206-program `Time` family: 8 REFUSED
-   →BUILDFAIL in this iteration. The cheap probe is a `String?` parameter when
-   any call site passes nil (and the body's guard), measured on those eight; it
-   is the same widening family as `CR_POLY_BOXED`, so take it only with a
-   regression sweep over the baselined PASS set.
+0. ~~**The nil-argument parameter widening**~~ — **landed at iteration 234**
+   (+9 PASS, 0 lost). Its four BUILDFAIL→DIFF conversions name the next
+   obstacles, each a small honesty/translation rung of its own: `sp_send_any`
+   has no `frozen?` for a String (`test_string_to_s_store_boxed_local`), a
+   boxed `map { next … }` answers `NilAssertionError`
+   (`test_ewi_map_next_boxed_value`), `sp_case_op0` is handed a user object
+   whose `===` it does not model (`test_toplevel_def_private_on_object`), and
+   one program dies inside Crystal's own `time.cr` at startup
+   (`test_user_eq_on_nil_slot`, probably ENV/TZ handling — probe first).
 1. **The boxed-parameter / union-receiver path** (`CR_POLY_BOXED` +
    `CR_POLY_DISPATCH`): declare a widened parameter/slot as `SpValue`, box the
    call-site arguments, and dispatch through `sp_send` in the body. Measured at
