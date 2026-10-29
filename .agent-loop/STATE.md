@@ -1,11 +1,21 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 224: partition/rpartition)
+Last updated: 2026-10-29 (iteration 225: between? + Symbol#clamp)
 Base commit: `7a5451013` (iteration 222, the last code step before the run)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,090** adopted (run `20261029-014342`); DIFF 70 (0 fixable);
 BUILDFAIL 349; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,428
-Status: **`String#partition`/`#rpartition` translate (+2 PASS).**
+Status: **`between?` (String/Symbol) and `Symbol#clamp` translate (+2 PASS).**
+Crystal has no `between?` at all, and its `Comparable#clamp` does not raise
+when min > max (Ruby raises "min argument must be less than or equal to max
+argument"). Gated helpers reproduce both, including Ruby's exact
+"comparison of String with 99 failed" text; a bound whose static type is a
+union keeps the refusal (it may be a comparable String at run time). Measured
+over all 75 programs mentioning between?/clamp: **+2 PASS**
+(`test_matchdata_value_varargs_symstr`, `test_symbol_clamp`), 0 lost, 0 new
+DIFF; manifest exactly two NEW-EMIT. Expected at HEAD: **PASS 1,094**,
+DIFF 70, BUILDFAIL 351, REFUSED 6,422.
+Status (iteration 224): `String#partition`/`#rpartition` translate (+2 PASS).
 Crystal answers the same values as a Tuple; Ruby answers an Array, which
 matters for `.inspect`, `puts` and `.class` (a plain allowlist measured 1
 REFUSED->DIFF). The arm emits `recv.partition(...).to_a` for String/StrBuf with

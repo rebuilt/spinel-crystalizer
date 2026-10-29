@@ -5690,6 +5690,21 @@ lost, 0 new DIFF. An early poly refusal was tried and reverted because it
 refused a baselined-PASS program. Expected: **PASS 1,092**, DIFF 70,
 BUILDFAIL 351, REFUSED 6,424.
 
+### M3 iteration 225: `between?` and `Symbol#clamp` (+2 PASS) (2026-10-29)
+
+Crystal has no `between?` on anything, and its `Comparable#clamp(min, max)`
+returns a bound silently where Ruby raises `ArgumentError.new("min argument
+must be less than or equal to max argument")` (verified in the stdlib source).
+Gated helpers reproduce Ruby's short-circuit `(self <=> min) >= 0 && (self <=>
+max) <= 0`, the exact `"comparison of String with 99 failed"` text for a
+wrong-class bound, and Symbol clamp's min>max error. `between?` fires for a
+String/StrBuf receiver with String/nil bounds and a Symbol receiver with
+Symbol/nil bounds; a bound whose static type is a union keeps the refusal (it
+may be a comparable String at run time). Measured over all 75 programs
+mentioning `between?`/`clamp`: **+2 PASS** (`test_matchdata_value_varargs_symstr`,
+`test_symbol_clamp`), 0 lost, 0 new DIFF; manifest exactly two NEW-EMIT.
+Expected: **PASS 1,094**, DIFF 70, BUILDFAIL 351, REFUSED 6,422.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

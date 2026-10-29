@@ -289,6 +289,8 @@ typedef struct {
   char *globs[24];
   TyKind glob_types[24];
   int nglobs;
+  int uses_between;      /* Comparable#between? was emitted for String/Symbol;
+                            the CRuby-conformant helpers are appended then. */
   int uses_str_oct;      /* String#oct was emitted; the CRuby-conformant
                             prefix-detecting parser is appended only then. */
   int uses_object_id;    /* Object#object_id was emitted; the per-kind id
@@ -12349,6 +12351,53 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
       buf_puts(b, ")");
       return;
     }
+    /* Ruby's Comparable#clamp RAISES when min > max ("min argument must be less
+       than or equal to max argument"); Crystal's returns a bound silently. A
+       Symbol receiver with Symbol bounds is the comparable, non-numeric shape
+       the corpus exercises, so it gets a helper; anything else keeps the
+       existing path. */
+    if (recv >= 0 && block < 0 && argc == 2 && !user_meth &&
+        sp_streq(name, "clamp") && comp_ntype(g->c, recv) == TY_SYMBOL &&
+        comp_ntype(g->c, argv[0]) == TY_SYMBOL &&
+        comp_ntype(g->c, argv[1]) == TY_SYMBOL) {
+      g->uses_between = 1;
+      buf_puts(b, "sp_sym_clamp(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[1], b);
+      buf_puts(b, ")");
+      return;
+    }
+    /* Ruby's Comparable#between? is `(self <=> min) >= 0 && (self <=> max) <= 0`
+       with a short circuit, and a bound of the wrong class raises CRuby's
+       "comparison of X with Y failed". Crystal has no between? at all, so String
+       and Symbol get a gated helper; a bound whose static type is a union (it
+       may be a comparable String at run time) keeps the refusal rather than
+       raise for it. */
+    if (recv >= 0 && block < 0 && argc == 2 && !user_meth &&
+        sp_streq(name, "between?")) {
+      TyKind rt = comp_ntype(g->c, recv);
+      TyKind lo = comp_ntype(g->c, argv[0]), hi = comp_ntype(g->c, argv[1]);
+      int s_recv = rt == TY_STRING || rt == TY_STRBUF;
+      int sym_recv = rt == TY_SYMBOL;
+      int s_bounds = (lo == TY_STRING || lo == TY_STRBUF || lo == TY_NIL) &&
+                     (hi == TY_STRING || hi == TY_STRBUF || hi == TY_NIL);
+      int sym_bounds = (lo == TY_SYMBOL || lo == TY_NIL) &&
+                       (hi == TY_SYMBOL || hi == TY_NIL);
+      if ((s_recv && s_bounds) || (sym_recv && sym_bounds)) {
+        g->uses_between = 1;
+        buf_puts(b, s_recv ? "sp_str_between(" : "sp_sym_between(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[1], b);
+        buf_puts(b, ")");
+        return;
+      }
+    }
     /* Ruby's String#partition/#rpartition answer a THREE-element ARRAY;
        Crystal's answer the same values as a Tuple, which is enough for
        destructuring and `p` but not for `.inspect`, `puts` (Ruby's puts flattens
@@ -16361,6 +16410,43 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  n = 0_i64\n"
     "  args.each { |a| n += sp_io_write(io, a.to_s) }\n"
     "  n\n"
+    "end\n\n");
+
+  /* Ruby's Comparable#between? for String and Symbol (see the between? arm):
+     the comparison short-circuits and a wrong-class bound raises CRuby's
+     "comparison of String with 99 failed". */
+  if (g.uses_between) buf_puts(&b,
+    "def sp_str_cmp_bound(s : String, o : String) : Int32; s <=> o; end\n"
+    "def sp_str_cmp_bound(s : String, o : Nil) : Int32\n"
+    "  raise ArgumentError.new(\"comparison of String with nil failed\")\n"
+    "end\n"
+    "def sp_str_cmp_bound(s : String, o) : Int32\n"
+    "  raise ArgumentError.new(\"comparison of String with #{o.inspect} failed\")\n"
+    "end\n"
+    "def sp_str_between(s : String?, lo : String?, hi : String?) : Bool\n"
+    "  s = s.not_nil!\n"
+    "  return false if sp_str_cmp_bound(s, lo) < 0\n"
+    "  sp_str_cmp_bound(s, hi) <= 0\n"
+    "end\n"
+    "def sp_sym_cmp_bound(s : Symbol, o : Symbol) : Int32; s <=> o; end\n"
+    "def sp_sym_cmp_bound(s : Symbol, o : Nil) : Int32\n"
+    "  raise ArgumentError.new(\"comparison of Symbol with nil failed\")\n"
+    "end\n"
+    "def sp_sym_cmp_bound(s : Symbol, o) : Int32\n"
+    "  raise ArgumentError.new(\"comparison of Symbol with #{o.inspect} failed\")\n"
+    "end\n"
+    "def sp_sym_between(s : Symbol, lo : Symbol?, hi : Symbol?) : Bool\n"
+    "  return false if sp_sym_cmp_bound(s, lo) < 0\n"
+    "  sp_sym_cmp_bound(s, hi) <= 0\n"
+    "end\n"
+    "def sp_sym_clamp(s : Symbol, lo : Symbol, hi : Symbol) : Symbol\n"
+    "  if (lo <=> hi) > 0\n"
+    "    raise ArgumentError.new(\"min argument must be less than or equal to \" +\n"
+    "                            \"max argument\")\n"
+    "  end\n"
+    "  return lo if (s <=> lo) < 0\n"
+    "  return hi if (s <=> hi) > 0\n"
+    "  s\n"
     "end\n\n");
 
   /* Ruby's String#oct (see the oct arm): lenient base-8 with prefix
