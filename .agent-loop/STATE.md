@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 202: `frozen?` fold measured, reverted; STATE trimmed)
-Base commit: `113650f0d` (iteration 201: Float exponent pad measured, reverted)
+Last updated: 2026-10-28 (iteration 203: frontier re-surveyed after the Time work)
+Base commit: `46000d227` (iteration 202: `frozen?` fold reverted; STATE trimmed)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,042 PASS)
 PASS **1,042** adopted (run `20261028-163146`, at `c4f1fab9c`); DIFF 71
 (0 fixable); BUILDFAIL 319; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,505
@@ -706,6 +706,28 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
   compute the parameter type as the join of call-site argument types and emit
   `String?` when every use is nil-tolerant; full P22 boundary boxing is the
   fallback.
+
+## Frontier queue v4 (re-surveyed at iteration 203, after the Time rung)
+
+`bash scripts/crystal_obstacle_survey.sh` over the whole corpus: **6,497 refused,
+2,083 sole-obstacle**. The sole-obstacle buckets, largest first (a fix's real
+upper bound):
+
+| bucket | programs | status |
+|---|---|---|
+| method 'X' is not in the Crystal subset | 511 | long tail; top names measured at 168 |
+| exception class has no Crystal equivalent | 132 | **measured dead** (168): needs raise-site fidelity |
+| a side-effecting statement in a class/module body | 128 | grab-bag (aliases, bare calls, `p self::C`) |
+| an ivar with a poly/unknown type | 122 | **measured dead** (169–170): needs container widening |
+| lambda/proc | 67 | needs a Proc value model |
+| pattern matching (`case ... in`) | 62 | unmodelled |
+| integer overflows 64 bits | 53 | needs Bignum |
+| Object has no such method | 43 | long tail |
+| String immutable, no `<<` | 42 | mutable-string model (partly landed via SpStr) |
+| keyword-argument hash in a positional position | 39 | unmodelled |
+| a class named X (stdlib generic) | 38 | naming collisions |
+| class-object reflection | 33 | needs class objects |
+| **the global variable 'X'** | **19** | **next candidate**: one class property per global in an emitted module, typed from the analyzer (poly → SpValue), reads `.not_nil!` where the analyzer has a concrete type; also the largest *first*-obstacle bucket after the big three (102 reads + 99 writes) |
 
 ## Frontier queue v3 (rebuilt at iteration 159)
 
