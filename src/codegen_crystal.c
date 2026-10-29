@@ -4543,6 +4543,28 @@ static int cr_call_remap(CrGen *g, int id, int recv, const char *name, Buf *b) {
       buf_puts(b, " * 1000000000.0).to_i64).to_local");
       return 1;
     }
+    /* Time.at(sec, num, :unit): the third argument scales the second. Only a
+       literal unit is taken (a variable Symbol would need a run-time table). */
+    if (argc == 3 && nt_kind(g->nt, argv[2]) == NK_SymbolNode) {
+      const char *u = nt_str(g->nt, argv[2], "value");
+      long long mult = 0;
+      if (u) {
+        if (sp_streq(u, "millisecond") || sp_streq(u, "msec")) mult = 1000000LL;
+        else if (sp_streq(u, "microsecond") || sp_streq(u, "usec")) mult = 1000LL;
+        else if (sp_streq(u, "nanosecond") || sp_streq(u, "nsec")) mult = 1LL;
+        else if (sp_streq(u, "second") || sp_streq(u, "sec")) mult = 1000000000LL;
+      }
+      if (mult) {
+        g->uses_time_at = 1;
+        buf_puts(b, "Time.unix_ns((");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ").to_i64 * 1000000000_i64 + (");
+        cr_emit_expr(g, argv[1], b);
+        buf_printf(b, ").to_i64 * %lld_i64).to_local", mult);
+        return 1;
+      }
+
+    }
     if (argc == 2 && comp_ntype(g->c, argv[0]) == TY_INT &&
         comp_ntype(g->c, argv[1]) == TY_INT) {
       g->uses_time_at = 1;
@@ -4555,7 +4577,11 @@ static int cr_call_remap(CrGen *g, int id, int recv, const char *name, Buf *b) {
       buf_puts(b, ").to_i64 * 1000_i64).to_local");
       return 1;
     }
-    return 0;
+    cr_mark_unsupported(g, id,
+      "Time.at in a form this backend does not model (a keyword/in: offset, a "
+      "Rational, or a non-literal unit)");
+    buf_puts(b, "nil");
+    return 1;
   }
   /* Time.now is "the current time in local zone", which is Crystal's
      Time.local with no arguments. Crystal has no Time.now. */

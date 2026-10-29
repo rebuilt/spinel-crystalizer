@@ -5313,6 +5313,24 @@ The refusal canary now uses `Time.at(0, in: "+09:00")` (refused as a keyword has
 in a positional position) since `Time.at(1.5)` translates. Expected
 adopted-relative counts: **PASS 1,046**, DIFF 71, BUILDFAIL 317, REFUSED 6,503.
 
+### M3 iteration 200: `Time.at` unit form, and the rest of the surface (2026-10-28)
+
+`Time.at(sec, num, :unit)` scales the second argument by a literal unit
+(`millisecond`/`msec` 1e6 ns, `microsecond`/`usec` 1e3, `nanosecond`/`nsec` 1,
+`second`/`sec` 1e9) and emits `Time.unix_ns((sec).to_i64 * 1e9 + (num).to_i64 *
+mult).to_local`; a non-literal unit and every uncovered shape are refused (which
+restored `time_at_unit_form`/`time_to_f_nanosecond_count` to REFUSED rather than
+BUILDFAIL). An **unknown literal unit** is `ArgumentError` with Ruby's exact text
+(`unexpected unit: milliseconds`), but emitting that raise makes
+`time_at_unit_form` a DIFF because the program also prints `to_f` values and
+Crystal renders small floats as `5.0e-7` where Ruby prints `5.0e-07` — the Float
+renderer, recorded for a future rung, so the raise is not emitted. The 11
+sole-obstacle programs: **5 PASS / 3 BUILDFAIL / 3 REFUSED, 0 DIFF**; the one
+baselined-PASS `Time.at` caller still PASSes; manifest diff 3 programs, all
+baselined REFUSED. The rejection canary now asserts the arm's own Time-shaped
+refusal for `p Time.at(0, in: "+09:00")`. Expected adopted-relative counts:
+**PASS 1,047**, DIFF 71, BUILDFAIL 317, REFUSED 6,502.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

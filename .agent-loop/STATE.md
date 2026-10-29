@@ -1,11 +1,26 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 199: Time rung landed, +4 PASS)
-Base commit: `ee8ff1f36` (iteration 198: full run adopted, 1,042 PASS)
+Last updated: 2026-10-28 (iteration 200: Time.at unit form, +1 PASS)
+Base commit: `f65397415` (iteration 199: Time rung landed, +4 PASS)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,042 PASS)
 PASS **1,042** adopted (run `20261028-163146`, at `c4f1fab9c`); DIFF 71
 (0 fixable); BUILDFAIL 319; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,505
-Status: **the Time rung landed: +4 PASS, 0 DIFF.**
+Status: **Time.at's unit form landed: +1 PASS, 0 DIFF.**
+`Time.at(sec, num, :unit)` scales the second argument by a literal unit
+(`millisecond`/`msec` 1e6 ns, `microsecond`/`usec` 1e3, `nanosecond`/`nsec` 1,
+`second`/`sec` 1e9) and emits `Time.unix_ns((sec).to_i64 * 1e9 + (num).to_i64 *
+mult).to_local`; a non-literal unit and every uncovered shape are refused (which
+restored `time_at_unit_form`/`time_to_f_nanosecond_count` to REFUSED rather than
+BUILDFAIL). An unknown literal unit is `ArgumentError` with Ruby's text
+(`unexpected unit: milliseconds`), but emitting it makes `time_at_unit_form` a
+DIFF because the program also prints `to_f` and Crystal renders small floats as
+`5.0e-7` where Ruby prints `5.0e-07` — a Float-renderer rung, recorded. 11
+sole-obstacle programs: **5 PASS / 3 BUILDFAIL / 3 REFUSED, 0 DIFF**; the one
+baselined-PASS `Time.at` caller still PASSes; manifest diff 3 programs, all
+baselined REFUSED. The rejection canary now asserts the arm's own Time-shaped
+refusal for `p Time.at(0, in: "+09:00")`. Expected adopted-relative counts:
+**PASS 1,047**, DIFF 71, BUILDFAIL 317, REFUSED 6,502.
+Status (iteration 199): the Time rung landed: +4 PASS, 0 DIFF.
 Both halves together (iteration 191 had shown the constructor alone is
 net-negative). `Time.at` sub-second forms: a Float literal's own decimal text
 parsed to whole nanoseconds at compile time (a Float64 cannot round-trip

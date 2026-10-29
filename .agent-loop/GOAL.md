@@ -46,7 +46,8 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `20261028-154659`: **1,039 PASS, 0 regressions**, and iteration 198
       `20261028-163146`: **1,042 PASS, 0 regressions** (DIFF 71, EXITDIFF 2,
       BUILDFAIL 319, REFUSED 6,505), 3 gained, 0 lost, and iteration 199 a further
-      **+4 PASS** (1,046 expected) from the Time rung. The count continues
+      **+4 PASS** (1,046 expected) from the Time rung, and iteration 200 a further
+      **+1 PASS** (1,047 expected) from its unit form. The count continues
       below.
       Requires a loop-owned full corpus run and a deliberate re-baseline of
       `test/crystal_corpus_baseline.txt`. Record the new count here.
