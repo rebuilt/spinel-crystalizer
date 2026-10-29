@@ -5432,6 +5432,23 @@ family is blocked by `chomp!`/`strip!` (mutable strings), `Integer#chr`,
 `ARGF#filename` and nilable-call receivers. Expected: **PASS 1,056**, DIFF 71,
 BUILDFAIL 318, REFUSED 6,494.
 
+### M3 iteration 209: `collect`/`collect!` are `map`/`map!` (+3 PASS) (2026-10-29)
+
+Ruby's `Enumerable#collect`/`#collect!` are `#map`/`#map!` under another name;
+Crystal spells only the latter, and the emitter's Array shim had `collect` for
+the window-chain path but the flat name gate still refused it. `collect` is now
+allowlisted (an Array receiver's exact `map` through that shim) and `collect!`
+is translated to `map!` for an Array-family receiver that does not define its
+own. Two refusals keep the gate honest: a blockless `collect` answers a *labelled
+Enumerator*, which Crystal does not reproduce, and `Hash#collect` yields
+`[key, value]` Arrays where Crystal has no Hash form. Measured over all 42
+corpus programs mentioning the aliases: **+3 PASS** (`test_array_map_bang`,
+`test_block_forward_map`, `test_reader_shadows_inherited_def`), 0 DIFF, 0 PASS
+lost, and one REFUSED→BUILDFAIL (`test_map_bang_nil_elem`, whose next obstacle
+is `sum` on an `Array(Int64 | Nil)`, a separate nilable-fold gap). Manifest: 4
+NEW-EMIT + 1 CHANGED (`test_map_bang_widens_element_type`, BUILDFAIL either way).
+Expected: **PASS 1,059**, DIFF 71, BUILDFAIL 319, REFUSED 6,492.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

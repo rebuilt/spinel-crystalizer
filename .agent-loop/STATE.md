@@ -1,13 +1,25 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 208: String#chomp/#ord/#chop)
+Last updated: 2026-10-29 (iteration 209: `collect`/`collect!` aliases)
 Base commit: `cde373d01` (iteration 206: full run adopted, 1,047 PASS)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,047** adopted (run `20261028-174235`, at `f65397415`); DIFF 71
 (0 fixable); BUILDFAIL 322; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,497
-Status: **String#chomp/#ord/#chop now translate through CRuby-conformant
-helpers (+3 PASS, 0 DIFF).**
-Ruby's `chomp` keeps a lone trailing `"\r"` in Crystal, has no paragraph mode
+Status: **`collect`/`collect!` now translate as `map`/`map!` (+3 PASS).**
+Ruby's `Enumerable#collect`/`#collect!` ARE `#map`/`#map!`; Crystal spells only
+the latter, and the emitted prelude already reopens `Array` with a `collect`
+alias for the window-chain path, so an Array receiver needs no translation.
+`collect` is allowlisted and `collect!` maps to `map!` (Array-family receiver,
+not a user method). Two refusals keep the gate honest: a blockless `collect`
+answers a labelled Enumerator Crystal does not reproduce, and a `Hash` receiver
+(Ruby yields `[key, value]` Arrays; Crystal has no Hash#collect). Measured over
+all 42 corpus programs mentioning the aliases: +3 PASS (`test_array_map_bang`,
+`test_block_forward_map`, `test_reader_shadows_inherited_def`), 0 DIFF, 0 PASS
+lost; one REFUSED→BUILDFAIL (`test_map_bang_nil_elem`, blocked further on `sum`
+over an `Array(Int64 | Nil)`, a separate gap). Expected at HEAD: **PASS 1,059**,
+DIFF 71, BUILDFAIL 319, REFUSED 6,492.
+Status (iteration 208): String#chomp/#ord/#chop through CRuby-conformant
+helpers (+3 PASS). Ruby's `chomp` keeps a lone trailing `"\r"` in Crystal, has no paragraph mode
 and disagrees on `chomp("\n")`; `String#ord`/`#chop` do not exist in Crystal
 1.21. Three runtime helpers (verified against CRuby over a 95-case matrix:
 NUL bytes, multi-byte characters, every separator form) are emitted for a
@@ -735,9 +747,10 @@ in `BLOCKERS.md`, and then left the M2 count.
 ## Corpus re-baseline debt
 
 None. Run `20261028-174235` is adopted (PASS 1,047, 0 regressions, 71 DIFFs
-classified); HEAD is four commits ahead (the globals rung +6, the global `op=`
-tail +1, push/`<<` value position +0, and the chomp/ord/chop rung +3, all
-measured) and the next full run will confirm **1,056**.
+classified); HEAD is five commits ahead (the globals rung +6, the global `op=`
+tail +1, push/`<<` value position +0, the chomp/ord/chop rung +3, and the
+`collect`/`collect!` aliases +3, all measured) and the next full run will
+confirm **1,059**.
 ## Tree note (other writer)
 
 `docs/internals/crystal-corpus-delta.md` is an untracked spec written by another
@@ -818,42 +831,46 @@ or a nilable-call receiver first).
 ## Next item
 
 1. **The next loop-owned full corpus run** (the driver's turn; iteration 206 was
-   the last one, so ~211) — it will verify **1,056** PASS / 71 DIFF / 318
-   BUILDFAIL / 6,494 REFUSED and re-baseline. Do not re-baseline from a subset.
-2. **`chomp!`/`strip!`/`chomp`-with-call-receiver tail** (measured this
-   iteration): the mutable-string mutators (`chomp!`/`strip!`, 5+6 sole) need
-   the SpStr mutator path on an immutable literal receiver, i.e. the same
-   mutable-string model as `<<`; and `gets().chomp` / `s[i].ord` /
-   `s.lines.first.chomp` need a **nilable-call fact** the emitter does not
-   carry (it knows only nilable locals/ivars/readers and a name list). A
-   `cr_recv_definite_str`-style predicate for calls would widen the chomp/ord/
-   chop arm by ~4 programs and is the cheapest next rung in this family.
-3. **`Integer#chr` on a byte > 0x7f** (found by the chomp work,
+   the last one, so ~211) — it will verify **1,059** PASS / 71 DIFF / 319
+   BUILDFAIL / 6,492 REFUSED and re-baseline. Do not re-baseline from a subset.
+2. **`sum`/fold over an `Array(T | Nil)`** (found at iteration 209): Crystal's
+   `Enumerable#sum` refuses a union element type ("use sum(initial)"), so
+   `a = [1, 2]; a[3] = 5; a.map! { ... }.sum` is a BUILDFAIL where Ruby folds.
+   One helper or an initial-value rewrite; `test_map_bang_nil_elem` is the
+   canary and it also unblocks the boxed-nil element family.
+3. **`chomp!`/`strip!`/`chomp`-with-call-receiver tail** (measured at 208): the
+   mutable-string mutators (`chomp!`/`strip!`, 5+6 sole) need the SpStr mutator
+   path on an immutable literal receiver, i.e. the same mutable-string model as
+   `<<`; and `gets().chomp` / `s[i].ord` / `s.lines.first.chomp` need a
+   **nilable-call fact** the emitter does not carry (it knows only nilable
+   locals/ivars/readers and a name list). A `cr_recv_definite_str`-style
+   predicate for calls would widen the chomp/ord/chop arm by ~4 programs.
+4. **`Integer#chr` on a byte > 0x7f** (found by the chomp work,
    `test_string_with_embedded_nul`): `0xc8.chr` emits a 2-byte UTF-8 `Char`
    where Ruby's `Integer#chr` (no argument, 0..255) builds 1 byte; the test then
    reads 3 bytes where CRuby reads 2. One helper, and it unblocks the
    NUL/`ord` family.
-4. ~~**Boxed-ivar per-operator read-safety table**~~ — **measured and disproved at
+5. ~~**Boxed-ivar per-operator read-safety table**~~ — **measured and disproved at
    iteration 169**. The 70 single-reason poly-ivar programs are 40 scalar-poly /
    30 container-poly; the scalar blockers are writers (11), `[]=` (7), `<<` (2)
    and a one-each method tail, never an operator. Forcing the predicate safe
    answers 5 PASS / 5 DIFF / 30 BUILDFAIL, so no table can land. See BLOCKERS #27
    and the experiment note.
-5. ~~**Boxed-container ivar declaration**~~ — **measured and reverted at
+6. ~~**Boxed-container ivar declaration**~~ — **measured and reverted at
    iteration 170**. The 23 container-poly programs answer 2 PASS / 2 DIFF /
    19 BUILDFAIL with an ivar-only boxed declaration, and 0 PASS / 1 DIFF /
    9 BUILDFAIL when gated to literal writes. The DIFFs are reference identity
    (`@log = log` then `@log << x` must be visible through `log`), so the rung
    needs container-wide widening of locals, parameters and call-site types.
    See BLOCKERS #32 and the experiment note.
-5. ~~**`equal?`**~~ — **landed at iteration 172**: +6 PASS, 0 DIFF, 14
+7. ~~**`equal?`**~~ — **landed at iteration 172**: +6 PASS, 0 DIFF, 14
    REFUSED→BUILDFAIL via `sp_ident` (identity). Follow-up: the 14 BUILDFAILs are
    a container-method cluster (`Array#fill` with an SpStr start, `Array(T).new`
    given an Array, `<<` on a typed array with a boxed element, `combinations`,
    blockless `map`, `RuntimeError#exception`, `Hash#update` without a block,
    `File#sysread`, `.size` on a union, `unshift` with a converted element,
    `equal?` on a union receiver, read-before-assignment) — see next item.
-6. **The container-method cluster** — **worked at iteration 173**: +1 PASS
+8. **The container-method cluster** — **worked at iteration 173**: +1 PASS
    (`Hash#update` multi-arg / `Array.new(array)` / `Array.new(n)` arms) and 2
    BUILDFAIL→REFUSED (`Array#fill` with a foreign-kind value, `Array.new` with an
    unknown-kind argument). The 11 remaining BUILDFAILs, cheapest first:
@@ -863,41 +880,39 @@ or a nilable-call receiver first).
    `Int64 | SpStr | String`, `combinations` on a union, and `equal?` on
    `Int64 | Random::PCG32` / `SpStr` (needs the emitted-union fact; a
    receiver-side SpStr guard was measured at -2 PASS).
-7. **`.class` inside a block over a mixed container** (`p w.map { |x| x.class }`
+9. **`.class` inside a block over a mixed container** (`p w.map { |x| x.class }`
    renders Crystal's `Random::PCG32`; routing through `sp_class_of` fixed that
    but exposed Crystal's `IO::ARGF` rendering, so it needs the ARGF render seam
    too). One program today (`test_box_random_argf`), 1-2 with the ARGF fix.
-8. **`return` inside `ensure`** (`test_else_runs_ensure`, and any program whose
+10. **`return` inside `ensure`** (`test_else_runs_ensure`, and any program whose
    first obstacle hides it) — Crystal rejects `return` in an `ensure` block
    ("can't return from ensure") while Ruby returns from the method, discarding
    the pending return/exception. The Crystal form is to assign the value to a
    slot and return it after the begin/ensure, so the unwinding still happens
    first.
-9. **Mixed-literal widening to the boxed carrier** — `arr = [1, "two"]` emits
+11. **Mixed-literal widening to the boxed carrier** — `arr = [1, "two"]` emits
    `Array(Int64 | String)`, so a foreign store has no overload
    (`test_polyarray_insert_delete_at` is the canary). Note iteration 170's
    measurement: the ivar half of this family is sound only if the *source*
    container widens too.
-10. ~~**Exception-class names**~~ — **measured and reverted at iteration 168**:
+12. ~~**Exception-class names**~~ — **measured and reverted at iteration 168**:
    166 sole-obstacle programs, +2 PASS but 20 DIFF and 100 BUILDFAIL. The
    classes exist only to catch operation errors (every mention is in a `rescue`
    clause), so the unblock is raise-site fidelity plus non-shadowing emission,
    not a name table. Note the backend already conditionally emits `TypeError`,
    `NoMethodError`, `NameError`, `RangeError`, `FloatDomainError` for its own
    raise sites — extend that set, not a blanket prelude.
-11. **`e.message` on a rescue variable** (`bundle_file_a`, and the two parked
+13. **`e.message` on a rescue variable** (`bundle_file_a`, and the two parked
    programs from iteration 119) — parked because the assert makes three
    BUILDFAILs build and then DIFF.
-12. **The refusal frontier is value-model work**: `Rational` 30 / `proc` 30 /
-   `<<` on an immutable String 38 / `class` 21 / `Complex` 15 / `lambda` 10
+14. **The refusal frontier is value-model work**: `method` 38 / `proc` 31 /
+   `Rational` 30 / `class` 22 / `Complex` 17 / `lambda` 10
    sole-obstacle programs each need a new representation (Method/Class objects,
    Proc, Rational/Complex, mutable strings, poly dispatch), plus the
    nilable-ivar ternary (159). Pick the one with a measurable single-program
    canary and prototype the VALUE MODEL in `/tmp` before touching the emitter.
-13. Otherwise the next loop-owned full corpus run re-baselines 988 / 71 / 304 /
-   6,570, and its survey decides the following rung.
-
-
+   Pattern matching (`case ... in ...`, 65 sole) is the largest single feature
+   that is not a value model and has not been attempted.
 
 ## History pointer
 

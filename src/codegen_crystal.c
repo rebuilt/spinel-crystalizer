@@ -4096,6 +4096,14 @@ static int cr_any_method_named(CrGen *g, const char *n) {
 }
 
 static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) {
+  /* Ruby's Array#collect! IS #map! (the same in-place transform returning the
+     array); Crystal spells only map!. Guarded on the receiver being an Array
+     family and not a user method, so a class's own `collect!` keeps its name. */
+  if (sp_streq(n, "collect!") && recv >= 0) {
+    TyKind rt = comp_ntype(g->c, recv);
+    if ((ty_is_array(rt) || ty_is_obj_array(rt)) && !cr_user_method_ok(g, n, rt, 0))
+      return "map!";
+  }
   /* Ruby's Hash#key? IS has_key? (same key comparison, same answer); Crystal
      spells only the latter. */
   if (sp_streq(n, "key?") && recv >= 0 && ty_is_hash(comp_ntype(g->c, recv)))
@@ -4512,6 +4520,20 @@ static const char *cr_missing_method(CrGen *g, int id, int recv, const char *nam
     if (sp_streq(name, "append")) return "Crystal spells Array#append `push`";
     if (sp_streq(name, "prepend")) return "Crystal spells Array#prepend `unshift`";
   }
+  /* Ruby's Enumerable#collect IS #map under another name. Crystal spells only
+     `map`, but the emitted prelude reopens Array with a `collect` alias, so an
+     Array receiver is exact. A Hash receiver is not: Ruby's collect yields
+     [key, value] Arrays and answers an Array, and Crystal has no Hash#collect
+     at all. A BLOCKLESS collect is an Enumerator whose inspect carries the
+     method label ("#<Enumerator: [1, 2]:collect>"), which Crystal's Iterator
+     does not reproduce, so it keeps its refusal. */
+  if ((sp_streq(name, "collect") || sp_streq(name, "collect!")) &&
+      nt_ref(g->nt, id, "block") < 0)
+    return "a blockless collect answers a labelled Enumerator, which Crystal "
+           "does not model";
+  if (sp_streq(name, "collect") && ty_is_hash(rt))
+    return "Crystal has no Hash#collect; Ruby's collect answers an Array of "
+           "[key, value] Arrays, so collect the pairs and map those";
   if (ty_is_hash(rt)) {
     if (sp_streq(name, "freeze"))   return "Crystal has no freeze; a Hash is not frozen at runtime";
     if (sp_streq(name, "frozen?"))  return "Crystal has no frozen?";
@@ -4859,11 +4881,14 @@ static int cr_builtin_ok(const char *n) {
                     both; only foreign operands against a Range or Regexp
                     are refused, as compile errors there)
        Deliberately NOT added from the same survey, each verified against
-       Crystal 1.21: to_sym, between?, oct, ord, collect, collect!, printf
+       Crystal 1.21: to_sym, between?, oct, ord, printf
        (%b formats a Bool there), pp, same_object? -- absent or wrong -- and
-       to_h/chomp, kept out for the net-negative reasons above. */
+       to_h/chomp, kept out for the net-negative reasons above. `collect` is
+       present because the emitted prelude reopens Array with a `collect` alias
+       for exactly this (Ruby's Enumerable#collect IS #map), and `collect!` is
+       translated to `map!`. */
     "sort!", "uniq!", "sort_by!", "replace", "product", "reverse_each",
-    "lines", "each_char", "zero?", "===",
+    "lines", "each_char", "zero?", "===", "collect", "collect!",
   };
   for (size_t i = 0; i < sizeof ok / sizeof ok[0]; i++)
     if (sp_streq(n, ok[i])) return 1;
