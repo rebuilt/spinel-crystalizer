@@ -12171,6 +12171,15 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     cr_emit_recv(g, recv, b);
     return 1;
   }
+  /* Ruby's Hash#to_hash answers the RECEIVER itself (`h.to_hash.equal?(h)` is
+     true, and a write through the answer is visible in `h`), so it is the
+     receiver, not a copy. Crystal has no Hash#to_hash at all. */
+  if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "to_hash") &&
+      ty_is_hash(comp_ntype(g->c, recv)) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    cr_emit_recv(g, recv, b);
+    return 1;
+  }
   /* Ruby's Hash#merge with NO argument answers a shallow copy of the hash;
      Crystal's merge requires the other hash ("given 0, expected 1"). */
   if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "merge") &&

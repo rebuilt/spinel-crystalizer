@@ -6147,6 +6147,17 @@ except keeps the receiver's order without the listed keys, and both look up with
 a BUILDFAIL (it also calls `Hash#to_hash`).
 Expected: **PASS 1,117**, DIFF 70, BUILDFAIL 324, REFUSED 6,426.
 
+### M3 iteration 252: `Hash#to_hash` is the receiver (+2 PASS) (2026-10-29)
+
+`Hash#to_hash` answers the RECEIVER, not a copy (`h.to_hash.equal?(h)` is true
+and a write through the answer is visible in `h`); Crystal has no
+`Hash#to_hash`. It now takes the same identity rule as `Hash#to_h` (iteration
+212), which `to_hash` was simply missing. Manifest delta is two baselined
+REFUSED programs: `test_hash_to_hash_answers_receiver` and
+`test_hash_simple_returns` (which had become a BUILDFAIL on this call at 251)
+both PASS, byte-identical to CRuby.
+Expected: **PASS 1,119**, DIFF 70, BUILDFAIL 323, REFUSED 6,425.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

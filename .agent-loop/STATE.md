@@ -1,14 +1,21 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 251: Hash#slice/#except translate)
-Base commit: `c24268324` (iteration 250, no source change)
+Last updated: 2026-10-29 (iteration 252: Hash#to_hash identity)
+Base commit: `9b28acf9a` (iteration 251)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,114** adopted (run `20261029-104723`); DIFF 70 (0 fixable);
 BUILDFAIL 323; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,430
-(expected at HEAD after iteration 251: PASS 1,117, BUILDFAIL 324, REFUSED 6,426)
+(expected at HEAD after iteration 252: PASS 1,119, BUILDFAIL 323, REFUSED 6,425)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **`Hash#slice`/`#except` translate (+2 PASS).** Found by re-surveying
+Status: **`Hash#to_hash` answers the receiver (+2 PASS).** Ruby's `to_hash` is
+the identity (`h.to_hash.equal?(h)`, and a write through the answer is visible),
+and Crystal has no `Hash#to_hash`; it now takes the same identity rule as
+`Hash#to_h` (iteration 212). Manifest delta is two baselined REFUSED programs —
+`test_hash_to_hash_answers_receiver` and `test_hash_simple_returns` (which had
+become a BUILDFAIL on this call) — both PASS. Expected at HEAD: **PASS 1,119**,
+DIFF 70, BUILDFAIL 323, REFUSED 6,425.
+Status (iteration 251): `Hash#slice`/`#except` translate (+2 PASS). Found by re-surveying
 the refusal frontier (2,097 sole-obstacle programs) after the build-fail tail was
 exhausted: both hash methods had no Crystal form. They lower to
 `sp_hash_slice`/`sp_hash_except`, which pick with `sp_eql` (Ruby's eql?+hash, so
