@@ -1,14 +1,25 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 256: each_slice short tail)
-Base commit: `86fc0a2aa` (iteration 255)
+Last updated: 2026-10-29 (iteration 257: poly index probe, no source change)
+Base commit: `3a2aced18` (iteration 256, unchanged)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,119** adopted (run `20261029-120806`); DIFF 70 (0 fixable);
 BUILDFAIL 323; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,425
 (expected at HEAD after iteration 256: PASS 1,121, DIFF 68)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, and `20261029-120806` 1,119. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **`each_slice` short tails nil-fill their block parameters (DIFF→PASS).**
+Status: **no source change; the poly-index MatchData heuristic was probed and
+reverted.** `test_poly_recv_hash_dup` reads `m[:path_params]` where `m` comes from
+the program's own `Router.match`; `cr_expr_may_matchdata` treats any call named
+`match` as Regexp#match and emitted `sp_matchdata_get`, which raises at run time.
+Teaching it to consult `cr_callee_scope_of_node` (so a program-defined `match`
+declines) changed exactly that program, but DIFF→BUILDFAIL: the read then falls
+to the ordinary poly index path, whose emitted type is
+`(Hash(String, String) | Symbol)` and `Symbol#[]` does not exist. The honest fix
+is a boxed index READ dispatcher (hash key / array index / MatchData group), the
+mirror of `sp_send_any`; the three narrow heuristics are today's only poly index
+forms. Tree unchanged at `3a2aced18`; gate (--fast) green.
+Status (iteration 256): `each_slice` short tails nil-fill their block parameters (DIFF→PASS).
 The last slice of `each_slice(2)` may be short, and Crystal's `a, b = [5]` raises
 IndexError where Ruby gives `b = nil`. The splat row now takes each parameter via
 `sp_masgn_at` + `cr_target_all_nil_safe`, but ONLY for the `each_slice` row (the
