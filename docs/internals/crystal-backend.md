@@ -5392,6 +5392,22 @@ REFUSED→BUILDFAIL conversions from the unit-form narrowing). HEAD
 (`194f6880a`) adds the globals work (+6 measured), so the next run should read
 **1,053 / 71 / 2 / 319 / 0 / 6,496**.
 
+### M3 iteration 207: push/`<<` answer the receiver (2026-10-29)
+
+Following iteration 205's lesson (an assignment-shaped emission must be
+parenthesised when used as an operand), the same sweep found a *statement helper*
+used in value position: on a boxed carrier `a.push(3)` emitted
+`sp_store_any(recv, x)`, which returns `Nil`, so `b = a.push(3)` was nil where
+Ruby answers the array (and the appended element was the only effect). The arm
+now emits `recv.tap { |__spz0| sp_store_any(__spz0, x); }` — `tap` evaluates the
+receiver once and answers it, the arguments store in order — which also restores
+the multi-argument `push(a, b)` form the old code had regressed to a three-argument
+call. Measured: the probe matches CRuby; the 172 baselined-PASS programs using
+`push(`/`<<` all still PASS, and the 13 baselined-PASS programs among the 46 whose
+emission changed all still PASS. No new PASS was measured (the affected programs
+were already passing or stop earlier), so the counts are unchanged: **PASS
+1,053**, DIFF 71, BUILDFAIL 319, REFUSED 6,496.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

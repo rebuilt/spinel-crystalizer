@@ -1,12 +1,23 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 206: full run adopted, 1,047 PASS)
-Base commit: `194f6880a` (iteration 205: global op= parenthesised, +1 PASS)
+Last updated: 2026-10-29 (iteration 207: push answers the receiver)
+Base commit: `cde373d01` (iteration 206: full run adopted, 1,047 PASS)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,047** adopted (run `20261028-174235`, at `f65397415`); DIFF 71
 (0 fixable); BUILDFAIL 322; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,497
-Status: **full run `20261028-174235` adopted and re-baselined: 1,047 PASS, 0
-regressions.** PASS 1,047 / DIFF 71 / EXITDIFF 2 / BUILDFAIL 322 /
+Status: **push/`<<` now answer the receiver (value position fixed).**
+The assignment-as-operand sweep (iteration 205's lesson) found a statement helper
+used as a value: on a boxed carrier `a.push(3)` emitted `sp_store_any(...)`, which
+returns `Nil`, so `b = a.push(3)` was nil where Ruby answers the array. The arm
+now emits `recv.tap { |t| sp_store_any(t, x); }` (receiver evaluated once, answers
+it, arguments stored in order), which also restores the multi-argument
+`push(a, b)` form. Measured: the probe matches CRuby; the 172 baselined-PASS
+programs using `push(`/`<<` all still PASS and the 13 baselined-PASS programs
+among the 46 whose emission changed all still PASS. No new PASS was measured, so
+the counts are unchanged: **PASS 1,053** expected at HEAD (1,047 adopted),
+DIFF 71, BUILDFAIL 319, REFUSED 6,496.
+Status (iteration 206): full run `20261028-174235` adopted and re-baselined:
+1,047 PASS, 0 regressions. PASS 1,047 / DIFF 71 / EXITDIFF 2 / BUILDFAIL 322 /
 BUILDTIMEOUT 0 / REFUSED 6,497 over 7,939 programs; the corpus gate against the
 1,042 baseline reports 0 regressions and the inventory classifies all 71 DIFFs.
 **5 gained PASS** (the Time rung: `issue_2865`, `issue_3089`,

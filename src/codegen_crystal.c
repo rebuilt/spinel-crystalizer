@@ -7414,13 +7414,19 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
         (pt == TY_POLY_ARRAY || poly_arrayish ||
          cr_value_emitted_union(g, recv))) {
       g->uses_store_any = 1;
-      buf_puts(b, "sp_store_any(");
+      /* `sp_store_any` answers Nil; Ruby's push/`<<` answer the receiver, so
+         `b = a.push(x)` must be the array. `tap` evaluates the receiver once and
+         answers it, and each argument is stored in order. */
+      char tz1[32];
+      snprintf(tz1, sizeof tz1, "__spz%d", g->tmp_seq++);
       cr_emit_recv(g, recv, b);
+      buf_printf(b, ".tap { |%s| ", tz1);
       for (int i = 0; i < argc; i++) {
-        buf_puts(b, ", ");
+        buf_printf(b, "sp_store_any(%s, ", tz1);
         cr_emit_expr(g, argv[i], b);
+        buf_puts(b, "); ");
       }
-      buf_puts(b, ")");
+      buf_puts(b, " }");
       return 1;
     }
   }
