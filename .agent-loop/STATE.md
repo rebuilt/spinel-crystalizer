@@ -1,16 +1,23 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 242: frozen? on a boxed value is refused)
-Base commit: `ace637aef` (iteration 241)
+Last updated: 2026-10-29 (iteration 243: adopted run 20261029-094407)
+Base commit: `d9c1e0629` (iteration 242)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,113** adopted (run `20261029-083528`); DIFF 72 (0 fixable);
-BUILDFAIL 338; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,414
-(expected at HEAD after iteration 242: PASS 1,114, DIFF 70, BUILDFAIL 335,
-REFUSED 6,418)
+PASS **1,114** adopted (run `20261029-094407`); DIFF 70 (0 fixable);
+BUILDFAIL 335; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,418
 
-**Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, then `20261029-083528` adopts 1,113. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **`frozen?`/`freeze` on a boxed value is a named refusal (DIFF→REFUSED,
-no PASS change).** `h["k"].frozen?` on a hash of SpValues lowered to
+**Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, and `20261029-094407` 1,114. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status: **run `20261029-094407` adopted: 1,114 PASS, 0 regressions.** The run
+over iterations 239–242 gains exactly the measured sets — +1 PASS (the widened
+object-array gap store, `test_user_eq_on_nil_slot`) and four named refusals
+(`test_string_to_s_store_boxed_local` frozen-state, plus the three
+`String#split`-on-a-union programs) — with no DIFF or BUILDFAIL left over. Both
+stale inventory rows (`test_user_eq_on_nil_slot`,
+`test_string_to_s_store_boxed_local`) are removed; the corpus gate, the
+inventory check against the run and the agent gate are green.
+`test/crystal_corpus_baseline.txt` is re-baselined (7,939 rows).
+Status (iteration 242): `frozen?`/`freeze` on a boxed value is a named refusal (DIFF→REFUSED,
+no PASS change). `h["k"].frozen?` on a hash of SpValues lowered to
 `sp_send_any(..., "frozen?")`, whose arm table has no `frozen?`, so the program
 raised ArgumentError at run time. Ruby's frozen state (`nil.to_s` frozen, a
 String's `to_s` not) is the parked value model, and folding it to false would be
@@ -1126,15 +1133,10 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-None. Run `20261029-083528` is adopted (PASS 1,113, 0 regressions,
-72 DIFFs classified, inventory clean; re-baselined at `efe767195`). **At the
-next adoption, remove the `test_user_eq_on_nil_slot` inventory row** (iteration
-240 turned it into a PASS) **and the `test_string_to_s_store_boxed_local` row**
-(iteration 242 turned it into a named refusal); expect PASS 1,114 / DIFF 70 /
-BUILDFAIL 335 / REFUSED 6,418. The three
-DIFFs the run added are inventoried as structural (`test_time_year_zero_padded`
-time-range, `test_string_to_s_store_boxed_local` frozen-state,
-`test_user_eq_on_nil_slot` nil-extension).
+None. Run `20261029-094407` is adopted (PASS 1,114, 0 regressions, 70 DIFFs
+classified, inventory clean; re-baselined in this commit). The run's delta over
+the previous baseline is exactly the four measured steps: +1 PASS and four
+DEFECT→REFUSED conversions, nothing else.
 
 ## Tree note (other writer)
 

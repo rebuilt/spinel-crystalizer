@@ -6026,6 +6026,19 @@ PASS change. Its inventory row goes stale and must be removed at the next
 adoption.
 Expected: **PASS 1,114**, DIFF 70, BUILDFAIL 335, REFUSED 6,418.
 
+### M3 iteration 243: run `20261029-094407` adopted (1,114 PASS) (2026-10-29)
+
+The driver's full run over iterations 239–242 is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,114 /
+DIFF 70 / EXITDIFF 2 / BUILDFAIL 335 / BUILDTIMEOUT 0 / REFUSED 6,418** over
+7,939 programs, with `crystal_corpus_gate.sh` reporting 0 regressions against
+the previous 1,113 baseline. Its delta is exactly the four measured steps —
+`test_user_eq_on_nil_slot` DIFF→PASS (the widened object-array gap store) and
+four DIFF/BUILDFAIL→REFUSED conversions (the boxed `frozen?` and the three
+`String#split`-on-a-union programs) — and nothing else. Both now-stale inventory
+rows are removed; the inventory check against the run and the agent gate are
+green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
