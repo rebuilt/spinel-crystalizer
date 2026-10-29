@@ -1,15 +1,24 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 249: poly global truthiness)
-Base commit: `9359d9e04` (iteration 248)
+Last updated: 2026-10-29 (iteration 250: three tail probes, none landed)
+Base commit: `39c03cfca` (iteration 249, unchanged)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,114** adopted (run `20261029-104723`); DIFF 70 (0 fixable);
 BUILDFAIL 323; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,430
 (expected at HEAD after iteration 249: PASS 1,115, REFUSED 6,429)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **poly global truthiness landed: `test_unassigned_global_in_and_or` is a
-PASS (+1).** Three measured fixes: the SpGlob accessor for an uppercase global
+Status: **no source change; three BUILDFAIL-tail probes were measured and
+reverted.** (1) Block auto-splat for `reject { |a, b| }` has no narrow predicate
+(the receiver is a poly block parameter, so the element type is unknown; the
+general form regressed six PASSes at 183). (2) A refusal for an index store into
+a String element (`rows[r][c] = v`) refused FOUR baselined PASSes. (3) A refusal
+for `sp_send_any` given an Array (the boxing pin and the analyzer disagree)
+refused TEN baselined PASSes; those programs also need Ruby's error classes.
+The tree stays at iteration 249's green commit (`39c03cfca`); no PASS/DIFF/
+BUILDFAIL row moved.
+Status (iteration 249): poly global truthiness landed: `test_unassigned_global_in_and_or` is a
+PASS (+1). Three measured fixes: the SpGlob accessor for an uppercase global
 goes through `cr_glob_member` (`g_DEBUG`), so Crystal no longer rejects
 `def self.DEBUG`; `cr_emit_cond` unwraps a single-statement parenthesised
 condition body and asks `.truthy?` when an operand is a boxed local or a POLY
