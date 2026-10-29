@@ -9729,6 +9729,29 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     }
   }
 
+  /* A poly-hash PARAMETER's key/value kinds are a union: Ruby widens the hash
+     on `merge!`, while Crystal's Hash(K, V) is invariant, so merging a literal
+     of a different kind cannot type check. Name it (the empty literal case is
+     handled above by sp_merge_empty). */
+  if (recv >= 0 && block < 0 && argc >= 1 &&
+      (sp_streq(name, "merge!") || sp_streq(name, "update")) &&
+      (cr_recv_poly_hash_param(g, recv) ||
+       comp_ntype(g->c, recv) == TY_POLY_POLY_HASH)) {
+    int any_lit = 0;
+    for (int i = 0; i < argc && !any_lit; i++) {
+      if (nt_kind(g->nt, argv[i]) != NK_HashNode) continue;
+      int en = 0;
+      nt_arr(g->nt, argv[i], "elements", &en);
+      if (en > 0) any_lit = 1;
+    }
+    if (any_lit) {
+      cr_mark_unsupported(g, id, "a merge!/update of a hash literal into a "
+                                "widened hash parameter (Ruby widens the kinds; "
+                                "Crystal's Hash(K, V) is invariant)");
+      buf_puts(b, "nil");
+      return 1;
+    }
+  }
   /* Ruby's Hash#update without a block is merge! (both answer self and merge
      the argument's entries in argument order). The block form's callback is
      Ruby's |key, old, new| while Crystal's update yields only the old value, so
@@ -17295,7 +17318,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "      i += 1\n"
     "    end\n"
     "  end\n"
-    "  found ? last : yield\n"
+    "  found ? last : yield obj\n"
     "end\n\n");
 
   /* Range#size with an infinite/endless end answers Float::INFINITY (see

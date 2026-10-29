@@ -1,11 +1,23 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 231: end[ refuses by name)
+Last updated: 2026-10-29 (iteration 232: widened-hash merge refusal)
 Base commit: `7a5451013` (iteration 222, the last code step before the run)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,090** adopted (run `20261029-014342`); DIFF 70 (0 fixable);
 BUILDFAIL 349; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,428
-Status: **`end[...]` (an index read on a `do ... end` block call) is now a
+Status: **widened-hash `merge!`/`update` is a named refusal (3 BUILDFAIL->
+REFUSED); `sp_arr_delete` now yields its object.** Ruby widens a Hash on merge,
+while Crystal's `Hash(K, V)` is invariant, so merging a non-empty literal into a
+widened hash (a poly-hash parameter or any `TY_POLY_POLY_HASH` receiver) cannot
+type check; the empty-literal `sp_merge_empty` path and the block form are
+untouched. Measured over all 60 merge programs: exactly the three cluster
+programs convert, no PASS change (a first cut keyed only on parameters caught
+one of the three). `found ? last : yield obj` fixes the delete-block helper
+(Ruby yields the missing object); it changes no status at HEAD because the one
+program it aims at is already refused at its array-gap store, but it retires
+the "too many block parameters" cluster. Expected at HEAD: **PASS 1,099**,
+DIFF 69, BUILDFAIL 342, REFUSED 6,427.
+Status (iteration 231): `end[...]` (an index read on a `do ... end` block call) is now a
 named refusal (4 BUILDFAIL->REFUSED, 0 regressions).** The trap is the
 `expecting token ')'` cluster: Crystal cannot parse `end[`, and parenthesizing
 was measured to build divergent programs (Float#round's sign, a hang).
@@ -25,7 +37,7 @@ the one program it looked aimed at refuses earlier on an Int32/Int64 yield.
 (3) `String#to_sym`/`#intern` (67 REFUSED programs) has no Crystal spelling at
 all -- a dynamic-symbol interning table is a value model. All reverted; the
 tree is at the iteration-229 state. Expected at HEAD: **PASS 1,099**, DIFF 69,
-BUILDFAIL 345, REFUSED 6,424 (after this iteration's four conversions). The
+BUILDFAIL 342, REFUSED 6,427 (after the end[ and merge conversions). The
 next rungs are value-model work: the
 boxed-parameter/union-receiver path, a string encoding model, or dynamic
 symbols.

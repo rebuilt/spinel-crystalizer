@@ -5796,6 +5796,21 @@ NOW-REFUSED and nothing else (`test_bundle_hash`, `test_issue_3235`,
 `test_string_range_walk_upto`, `test_block_local_widens_map_result`), no PASS
 change. Expected: **PASS 1,099**, DIFF 69, BUILDFAIL 345, REFUSED 6,424.
 
+### M3 iteration 232: widened-hash merge and the delete-block yield (3 BUILDFAIL→REFUSED) (2026-10-29)
+
+Ruby widens a Hash when `merge!`/`update` brings a different key/value kind;
+Crystal's `Hash(K, V)` is invariant, so a non-empty literal merged into a
+widened hash (a poly-hash parameter, or any receiver the analyzer typed
+`TY_POLY_POLY_HASH`) cannot type check. That shape is now a named refusal
+(the empty-literal `sp_merge_empty` path and the block-form `update` are
+untouched): `test_merge_poly_hash_through_param`, `test_polypoly_hash_update`
+and `test_rindex_regexp_polypoly_merge` become REFUSED with no PASS change (a
+first cut keyed only on parameters caught one of the three). `sp_arr_delete`
+now ends `found ? last : yield obj` — Ruby's `delete(obj) { |v| }` yields the
+missing object — which retires the "too many block parameters" cluster (no
+status change at HEAD: its program is already refused at an array-gap store).
+Expected: **PASS 1,099**, DIFF 69, BUILDFAIL 342, REFUSED 6,427.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
