@@ -83,7 +83,9 @@ if ! "$SPINEL" --target crystal -e 'a = [1]; a << 2' -S >/dev/null 2>&1; then
   ok=0
 fi
 # Time.at only translates for the one shape it matches.
-expect_refuse "method 'at' is not available on this receiver" 'p Time.at(1.5)'
+# Time.at's sub-second forms translate now (Time.unix_ns); the keyword offset is
+# the shape that still has no Crystal form.
+expect_refuse "a keyword-argument hash in a positional position" 'p Time.at(0, in: "+09:00")'
 
 if [ "$ok" = 1 ]; then
   echo "crystal-reject-test: PASS"

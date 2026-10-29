@@ -1,12 +1,29 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 198: full run adopted, 1,042 PASS)
-Base commit: `c4f1fab9c` (iteration 197: eql? rung built, not landable)
+Last updated: 2026-10-28 (iteration 199: Time rung landed, +4 PASS)
+Base commit: `ee8ff1f36` (iteration 198: full run adopted, 1,042 PASS)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,042 PASS)
 PASS **1,042** adopted (run `20261028-163146`, at `c4f1fab9c`); DIFF 71
 (0 fixable); BUILDFAIL 319; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,505
-Status: **full run `20261028-163146` adopted and re-baselined: 1,042 PASS, 0
-regressions.** PASS 1,042 / DIFF 71 / EXITDIFF 2 / BUILDFAIL 319 /
+Status: **the Time rung landed: +4 PASS, 0 DIFF.**
+Both halves together (iteration 191 had shown the constructor alone is
+net-negative). `Time.at` sub-second forms: a Float literal's own decimal text
+parsed to whole nanoseconds at compile time (a Float64 cannot round-trip
+`1234567890.123456789`), a Float expression via `(f * 1e9).to_i64`, and
+`Time.at(sec, usec)` with `.to_i64` casts (an Int32 times an Int64 literal stays
+Int32 in Crystal and overflows); the keyword-offset form stays refused. The
+surface adds `nsec`, `usec`, `sec`, `to_f`, and `round`/`floor`/`ceil` through
+`sp_time_round` (whole-nanosecond arithmetic, Ruby's half-away-from-zero,
+rebuilt with `Time.unix_ns(v).in(t.location)`), plus a `Time` arm in `sp_cmp_any`.
+11 sole-obstacle programs: **4 PASS / 5 BUILDFAIL / 2 REFUSED, 0 DIFF**
+(`issue_2865`, `issue_3089`, `sort_by_time_key`, `time_round_floor_ceil`). The 13
+baselined-PASS programs mentioning `Time` and the 7 whose manifest entry changed
+all still PASS. The rejection canary now asserts `Time.at(0, in: "+09:00")` (a
+keyword hash in a positional position) since `Time.at(1.5)` translates — a
+capability update, not a weakening. Expected adopted-relative counts:
+**PASS 1,046**, DIFF 71, BUILDFAIL 317, REFUSED 6,503.
+Status (iteration 198): full run `20261028-163146` adopted and re-baselined:
+1,042 PASS, 0 regressions. PASS 1,042 / DIFF 71 / EXITDIFF 2 / BUILDFAIL 319 /
 BUILDTIMEOUT 0 / REFUSED 6,505 over 7,939 programs; the corpus gate against the
 1,039 baseline reports 0 regressions and the inventory classifies all 71 DIFFs.
 **3 gained PASS** (`issue_3084`, `string_slice_bang_value`,

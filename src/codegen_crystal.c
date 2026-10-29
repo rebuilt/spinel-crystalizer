@@ -284,6 +284,10 @@ typedef struct {
                            emitted; the Symbol/String dispatch is appended. */
   int uses_values_at;   /* Array#values_at was emitted; Ruby's index coercion
                            (Float truncation, Range, nil padding) is appended. */
+  int uses_time_at;     /* Time.at with a sub-second argument was emitted; the
+                           nanosecond-literal parser is only code-side. */
+  int uses_time_surface;/* a Time field/rounding method was emitted; the helpers
+                           are appended then. */
   int uses_time_cmp;    /* a Time comparison with a non-Time operand was
                            emitted; the comparison helpers are appended. */
   int uses_time_ctor;   /* Time.utc/local/new with numeric fields was emitted;
@@ -4333,12 +4337,6 @@ static const char *cr_missing_method(CrGen *g, int id, int recv, const char *nam
        argument, which is the one shape Crystal's Time.unix matches. Any other
        argument has no equivalent, and saying so is better than emitting the
        rewrite and letting it fail as "expected Int, not Float64". */
-    if (sp_streq(mod, "Time") && sp_streq(name, "at")) {
-      int ac = 0; const int *av = call_args(g->nt, id, &ac);
-      if (ac != 1 || comp_ntype(g->c, av[0]) != TY_INT)
-        return "Crystal's Time.unix takes one Int; Time.at with a fractional or "
-               "sub-second argument has no Crystal form";
-    }
     /* Time.utc / Time.gm take at most 6 arguments in Crystal; Ruby's 7th is
        microseconds, for which there is no slot. */
     if (sp_streq(mod, "Time") && (sp_streq(name, "utc") || sp_streq(name, "gm"))) {
@@ -4476,6 +4474,35 @@ static const char *cr_missing_method(CrGen *g, int id, int recv, const char *nam
    the instant, but Ruby's Time.at is in LOCAL time while Crystal's Time.unix is
    UTC, so the rewrite carries `.to_local`; without it the value's zone would
    silently differ. `Dir.rmdir` and `Dir.delete` are the same operation. */
+/* Ruby's `Time.at(1_600_000_000.123456789)` carries the decimal the programmer
+   wrote; a Float64 cannot, so the literal's own text is converted to whole
+   nanoseconds at emission time. Returns 1 and fills *ns for a plain decimal
+   literal (optionally signed, no exponent). */
+static int cr_at_ns_literal(const char *txt, long long *ns) {
+  if (!txt || !*txt) return 0;
+  const char *p = txt;
+  int neg = 0;
+  if (*p == '-' || *p == '+') { neg = (*p == '-'); p++; }
+  long long ip = 0, fp = 0;
+  int nd = 0, digits = 0;
+  while (*p >= '0' && *p <= '9') {
+    if (ip > 9000000000000000LL) return 0;
+    ip = ip * 10 + (*p - '0'); p++; digits++;
+  }
+  if (*p == '.') {
+    p++;
+    while (*p >= '0' && *p <= '9') {
+      if (nd < 9) { fp = fp * 10 + (*p - '0'); nd++; }
+      p++; digits++;
+    }
+  }
+  if (!digits || *p) return 0;                 /* exponent / junk: not claimed */
+  while (nd < 9) { fp *= 10; nd++; }
+  long long v = ip * 1000000000LL + fp;
+  *ns = neg ? -v : v;
+  return 1;
+}
+
 static int cr_call_remap(CrGen *g, int id, int recv, const char *name, Buf *b) {
   if (!name || recv < 0) return 0;
   if (nt_kind(g->nt, recv) != NK_ConstantReadNode) return 0;
@@ -4485,19 +4512,50 @@ static int cr_call_remap(CrGen *g, int id, int recv, const char *name, Buf *b) {
     if (sp_streq(g->c->classes[i].name, mod)) return 0;  /* a user class wins */
   int argc = 0; const int *argv = call_args(g->nt, id, &argc);
   if (sp_streq(mod, "Time") && sp_streq(name, "at")) {
-    /* Crystal's Time.unix takes an Int, and Ruby has no sub-argument form. So the
-       rewrite only holds for a single integer-valued argument. `Time.at(1.5)`
-       and `Time.at(secs, usec)` are refused rather than rewritten, because
-       emitting the rewrite anyway would only move the failure to a Crystal
-       "expected Int, not Float64" -- the same build error with less of a clue. */
-    if (argc != 1 || comp_ntype(g->c, argv[0]) != TY_INT) return 0;
-    buf_puts(b, "Time.unix(");
-    for (int i = 0; i < argc; i++) {
-      if (i) buf_puts(b, ", ");
-      cr_emit_expr(g, argv[i], b);
+    /* Ruby's Time.at is LOCAL time; Crystal's Time.unix/unix_ns are UTC, so the
+       rewrite carries `.to_local`. Crystal's Time.unix takes only an Int, but
+       Time.unix_ns covers the sub-second forms:
+         - one Integer            -> Time.unix(s)
+         - one Float LITERAL      -> exact nanoseconds from the written decimal
+         - one Float expression   -> (f * 1e9) nanoseconds
+         - (Integer, Integer)     -> seconds + microseconds
+       Anything else (a keyword offset, a Rational, a fractional second argument)
+       is refused by name. */
+    if (argc == 1 && comp_ntype(g->c, argv[0]) == TY_INT) {
+      buf_puts(b, "Time.unix(");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ").to_local");
+      return 1;
     }
-    buf_puts(b, ").to_local");
-    return 1;
+    if (argc == 1 && nt_kind(g->nt, argv[0]) == NK_FloatNode) {
+      long long ns = 0;
+      if (cr_at_ns_literal(nt_content(g->nt, argv[0]), &ns)) {
+        g->uses_time_at = 1;
+        buf_printf(b, "Time.unix_ns(%lld_i64).to_local", ns);
+        return 1;
+      }
+      return 0;
+    }
+    if (argc == 1 && comp_ntype(g->c, argv[0]) == TY_FLOAT) {
+      g->uses_time_at = 1;
+      buf_puts(b, "Time.unix_ns((");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, " * 1000000000.0).to_i64).to_local");
+      return 1;
+    }
+    if (argc == 2 && comp_ntype(g->c, argv[0]) == TY_INT &&
+        comp_ntype(g->c, argv[1]) == TY_INT) {
+      g->uses_time_at = 1;
+      /* The .to_i64 is required: an Int32 operand times an Int64 literal stays
+         Int32 in Crystal and overflows (Time.at(s.size, 5) did). */
+      buf_puts(b, "Time.unix_ns((");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ").to_i64 * 1000000000_i64 + (");
+      cr_emit_expr(g, argv[1], b);
+      buf_puts(b, ").to_i64 * 1000_i64).to_local");
+      return 1;
+    }
+    return 0;
   }
   /* Time.now is "the current time in local zone", which is Crystal's
      Time.local with no arguments. Crystal has no Time.now. */
@@ -8286,6 +8344,62 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     g->nil_ok = sv4;
     if (!sv4) buf_puts(b, ".not_nil!");
     return 1;
+  }
+
+  /* Time fields and rounding. Crystal's Time has `nanosecond`, `to_unix` and
+     `location` but no `usec`/`nsec`/`to_f`/`round`/`floor`/`ceil`; the sub-second
+     answers are derived from the nanosecond field, and the rounding helpers work
+     in whole nanoseconds so Ruby's decimal places are exact. */
+  if (recv >= 0 && block < 0 && comp_ntype(g->c, recv) == TY_TIME &&
+      !cr_user_method_ok(g, name, TY_TIME, 0)) {
+    if (argc == 0 && sp_streq(name, "nsec")) {
+      buf_puts(b, "(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ").nanosecond.to_i64");
+      return 1;
+    }
+    if (argc == 0 && sp_streq(name, "usec")) {
+      buf_puts(b, "(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ").nanosecond.to_i64 // 1000");
+      return 1;
+    }
+    if (argc == 0 && sp_streq(name, "to_f")) {
+      buf_puts(b, "((");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ").to_unix.to_f + (");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ").nanosecond / 1000000000.0)");
+      return 1;
+    }
+    if (argc == 0 && sp_streq(name, "sec")) {
+      buf_puts(b, "(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ").second.to_i64");
+      return 1;
+    }
+    if (argc == 0 && (sp_streq(name, "round") || sp_streq(name, "floor") ||
+                      sp_streq(name, "ceil"))) {
+      g->uses_time_surface = 1;
+      buf_puts(b, "sp_time_round(");
+      cr_emit_recv(g, recv, b);
+      buf_printf(b, ", 0_i64, %d)", sp_streq(name, "round") ? 0 :
+                             sp_streq(name, "floor") ? 1 : 2);
+      return 1;
+    }
+    if (argc >= 1 && (sp_streq(name, "round") || sp_streq(name, "floor") ||
+                      sp_streq(name, "ceil")) &&
+        (comp_ntype(g->c, argv[0]) == TY_INT ||
+         comp_ntype(g->c, argv[0]) == TY_BIGINT)) {
+      g->uses_time_surface = 1;
+      buf_puts(b, "sp_time_round(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_printf(b, ", %d)", sp_streq(name, "round") ? 0 :
+                             sp_streq(name, "floor") ? 1 : 2);
+      return 1;
+    }
   }
 
   /* Ruby's Array#slice!(start, len) / (range) removes the slice in place and
@@ -15674,6 +15788,9 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "      i += 1\n"
     "    end\n"
     "    return x.size <=> y.size\n"
+    "  elsif x.is_a?(Time) && y.is_a?(Time)\n"
+    "    # Ruby's Time#<=> is the instant comparison; Crystal's is the same.\n"
+    "    return x <=> y\n"
     "  elsif x.is_a?(String) && y.is_a?(String)\n"
     "    return x <=> y\n"
     "  elsif x.is_a?(Symbol) && y.is_a?(Symbol)\n"
@@ -15937,6 +16054,25 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  acc = Array(T?).new\n"
     "  idx.each { |v| sp_values_at_one(a, v, acc) }\n"
     "  acc\n"
+    "end\n\n");
+
+  /* Time#round/floor/ceil to n decimal places of the second, in whole
+     nanoseconds (Ruby rounds half away from zero). */
+  if (g.uses_time_surface) buf_puts(&b,
+    "def sp_time_round(t : Time, n : Int, mode : Int) : Time\n"
+    "  nd = n.to_i64\n"
+    "  return t if nd >= 9\n"
+    "  unit = 10_i64 ** (9_i64 - nd)\n"
+    "  total = t.to_unix * 1000000000_i64 + t.nanosecond\n"
+    "  q = total // unit\n"
+    "  r = total - q * unit\n"
+    "  v = q * unit\n"
+    "  if mode == 0\n"
+    "    v += unit if r * 2 >= unit\n"
+    "  elsif mode == 2\n"
+    "    v += unit if r > 0\n"
+    "  end\n"
+    "  Time.unix_ns(v).in(t.location)\n"
     "end\n\n");
 
   /* Time compared with a non-Time object (see cr_emit_call_special). */

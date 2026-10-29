@@ -5295,6 +5295,24 @@ BUILDFAIL count held at 319 (`test_int_hash_nil_key_lookup`'s conversion to a
 refusal offset the four new seams). HEAD is at this run's commit (`c4f1fab9c`),
 so no lag is recorded.
 
+### M3 iteration 199: the Time rung — `Time.at` sub-second forms and the surface (+4 PASS) (2026-10-28)
+
+Iteration 191 showed that translating `Time.at` alone is net-negative because the
+programs then stop on the Time *method surface*; both halves landed together.
+`Time.at(1_600_000_000.5)` parses the literal's **own decimal text** into whole
+nanoseconds (a Float64 cannot round-trip `1234567890.123456789`),
+`Time.at(sec, usec)` casts both operands with `.to_i64` (an Int32 operand times an
+Int64 literal stays Int32 in Crystal and overflows), and the keyword-offset form
+stays refused. The surface adds `nsec`, `usec`, `sec`, `to_f`, and
+`round`/`floor`/`ceil` through `sp_time_round` (whole-nanosecond arithmetic with
+Ruby's half-away-from-zero rule, rebuilt via `Time.unix_ns(v).in(t.location)`),
+plus a `Time` arm in `sp_cmp_any` for the sort_by lowering. The 11 sole-obstacle
+programs: **4 PASS / 5 BUILDFAIL / 2 REFUSED, 0 DIFF**. The 13 baselined-PASS
+programs mentioning `Time` and the 7 whose manifest entry changed all still PASS.
+The refusal canary now uses `Time.at(0, in: "+09:00")` (refused as a keyword hash
+in a positional position) since `Time.at(1.5)` translates. Expected
+adopted-relative counts: **PASS 1,046**, DIFF 71, BUILDFAIL 317, REFUSED 6,503.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
