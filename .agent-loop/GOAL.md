@@ -54,9 +54,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       continues below.
       Requires a loop-owned full corpus run and a deliberate re-baseline of
       `test/crystal_corpus_baseline.txt`. Record the new count here.
-      Progress: **1,077 PASS** adopted from run `20261028-223623`
-      (iteration 213); the previous adoption was 1,047 from `20261028-174235`
-      (iteration 206). History: 969 adopted from run `20261027-184129` (16th loop-owned re-baseline; 0 real regressions: four
+      Progress: **1,083 PASS** adopted from run `20261029-001644`
+      (iteration 218); the previous adoptions were 1,077 from `20261028-223623`
+      (iteration 213) and 1,047 from `20261028-174235` (iteration 206). History: 969 adopted from run `20261027-184129` (16th loop-owned re-baseline; 0 real regressions: four
       build timeouts were re-run PASS). Iteration 159 measured **+16 PASS**
       (985 expected, 0 PASS regressions) from the Kernel#Integer/#Float and
       `to_i(base)` rung, and iteration 160 a further **+2 PASS** (987 expected)
@@ -102,7 +102,8 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       a further **+2 PASS** (1,082 expected) from the IO method surface
       (`write` coercion/multi-arg, `fileno`, `sync`/`sync=`, an `eof?`
       refusal), and iteration 216 a further **+1 PASS** (1,083 expected) from
-      `nil.to_h`/`nil.to_a`. The
+      `nil.to_h`/`nil.to_a`, and run `20261029-001644` then re-baselined
+      **1,083 PASS** (0 regressions, DIFF 70, BUILDFAIL 349). The
       remaining PASSes come from the M3 frontier: the remaining DIFFs are mostly
       structural, and the residual refusals cluster around representation rungs
       (Proc/lambda, Method and class objects, Rational/Complex, poly dispatch,
@@ -122,7 +123,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       representation change.
 
 - [ ] **M3 — zero BUILDFAIL rows (393 at M3 start; 304 at the 969 baseline;
-      353 expected at iteration 215 (1,082 PASS) — 38 of them were programs a
+      349 at the 1,083 adoption (iteration 218) — the rungs of 214-216 turned
+      nine of the converted programs into PASSes or refusals and the tail is
+      now type-model work; 353 expected at iteration 215 (1,082 PASS) — 38 of
+      them were programs a
       recent rung unblocked into a build error; iterations 214–215 turned five
       of those into PASSes and three into named refusals;
       309 expected after iteration 154 (975 PASS) — one-class hash value unbox (83), the

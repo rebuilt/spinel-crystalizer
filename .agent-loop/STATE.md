@@ -1,11 +1,20 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 217: three rungs measured, all reverted)
-Base commit: `61e7c92e7` (iteration 213: run `20261028-223623` adopted)
+Last updated: 2026-10-29 (iteration 218: full run 20261029-001644 adopted)
+Base commit: `afa767958` (iteration 217, the last code step before the run)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,077** adopted (run `20261028-223623`); DIFF 70 (0 fixable);
-BUILDFAIL 358; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,432
-Status: **no source change; three candidates measured and reverted.**
+PASS **1,083** adopted (run `20261029-001644`); DIFF 70 (0 fixable);
+BUILDFAIL 349; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,435
+Status: **full run `20261029-001644` adopted: 1,083 PASS, 0 regressions.**
+The run over iterations 214-217 gains exactly the measured rungs: 6
+BUILDFAIL->PASS (three IO globals, two IO surface, one `nil.to_h`) and 3
+BUILDFAIL->REFUSED (`$stdin.eof?` and the two IO-global reassignment tests).
+No new DIFF; the 70 DIFFs stay classified and the inventory has no stale row.
+The build-error tail is now nine clusters of 3 plus singletons, all type-model
+boundaries (boxed stores, unions, `sp_send_any` boxing, `e.message`'s
+`String?`), so the next rung must be a type-model change, not a name table.
+Status (iteration 217): no source change; three candidates measured and
+reverted.
 (1) `Regexp` -> `Regex`: `x.is_a?(Regexp)` and a CRuby-conformant
 `Regexp.escape` helper were implemented (Crystal's Regex.escape differs on a
 literal newline and `#`), but over all 177 programs mentioning `Regexp` there
@@ -845,10 +854,10 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-None. Run `20261028-223623` is adopted (PASS 1,077, 0 regressions, 70 DIFFs
-classified, inventory clean); HEAD is `758df27ab`, the same tree the run
-measured. The run's own delta vs the 1,047 baseline: 28 REFUSED→PASS, 1
-DIFF→PASS, 1 BUILDFAIL→REFUSED, **38 REFUSED→BUILDFAIL** (the next item).
+None. Run `20261029-001644` is adopted (PASS 1,083, 0 regressions, 70 DIFFs
+classified, inventory clean); HEAD is `afa767958`, the same tree the run
+measured. Delta vs the previous baseline: 6 BUILDFAIL→PASS, 3
+BUILDFAIL→REFUSED, no new DIFF.
 ## Tree note (other writer)
 
 `docs/internals/crystal-corpus-delta.md` is an untracked spec written by another

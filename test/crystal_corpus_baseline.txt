@@ -3034,7 +3034,7 @@ REFUSED test_i997
 REFUSED test_idless_exception_subclass_ancestry
 REFUSED test_ie_forwarded_block_bare_call
 REFUSED test_if_arm_boxes_nullable_number
-BUILDFAIL test_if_else_void_branch_value
+PASS test_if_else_void_branch_value
 PASS test_if_elsif_raise_no_else_value
 REFUSED test_if_empty_container_arm
 PASS test_if_expr_multi_stmt_body
@@ -3421,7 +3421,7 @@ REFUSED test_io_for_fd_autoclose
 REFUSED test_io_getc_binary_handle
 PASS test_io_gets_long_line
 REFUSED test_io_gets_splat_sep_and_limit
-BUILDFAIL test_io_handle_value_surface
+PASS test_io_handle_value_surface
 REFUSED test_io_instance_read_surface
 REFUSED test_io_line_read_boxed_splat
 REFUSED test_io_lines_chomp_paragraph
@@ -3486,7 +3486,7 @@ REFUSED test_io_winsize_set_poly_handle
 REFUSED test_io_winsize_set
 REFUSED test_io_write_print_splat
 REFUSED test_io_write_receiver_once
-BUILDFAIL test_io_write_stdout_stderr
+PASS test_io_write_stdout_stderr
 REFUSED test_ipsocket_getaddress
 REFUSED test_is_a_builtin_classes
 REFUSED test_is_a_builtin_module_of_boxed_object
@@ -3677,7 +3677,7 @@ REFUSED test_issue_3036
 REFUSED test_issue_3037
 REFUSED test_issue_3038
 REFUSED test_issue_3039
-BUILDFAIL test_issue_3040
+PASS test_issue_3040
 REFUSED test_issue_3041
 REFUSED test_issue_3042b
 REFUSED test_issue_3042
@@ -4050,7 +4050,7 @@ REFUSED test_kernel_integer_true_message
 PASS test_kernel_integer_with_base
 REFUSED test_kernel_method_obj
 REFUSED test_kernel_module_receiver
-BUILDFAIL test_kernel_puts_nul
+PASS test_kernel_puts_nul
 REFUSED test_kernel_rational_strict
 REFUSED test_kernel_rational_string_zerodenom
 REFUSED test_kernel_readline_bare
@@ -6632,13 +6632,13 @@ REFUSED test_start_with_regexp_value
 REFUSED test_stat_handle_root
 REFUSED test_static_class_building_names
 REFUSED test_static_error_runs_receiver_first
-BUILDFAIL test_stderr_reassigned_to_stdout
-BUILDFAIL test_stdin_io
+REFUSED test_stderr_reassigned_to_stdout
+REFUSED test_stdin_io
 REFUSED test_stdlib_class_in_ivar
 REFUSED test_stdout_reassigned_own_puts
 REFUSED test_stdout_reassigned_stringio
-BUILDFAIL test_std_stream_singleton_gc
-BUILDFAIL test_std_streams_not_reassigned
+REFUSED test_std_stream_singleton_gc
+PASS test_std_streams_not_reassigned
 REFUSED test_std_stream_stat
 REFUSED test_step_boxed_nil_limit_endless
 BUILDFAIL test_step_boxed_operands

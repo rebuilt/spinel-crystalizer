@@ -5594,6 +5594,19 @@ no status over 149 programs while churning ~15 passing emissions. (3)
 `Struct#to_h { |k, v| }` needs a generated block-taking overload in the Struct
 emitter, not a call arm. All reverted; the counts are unchanged.
 
+### M3 iteration 218: full run `20261029-001644` adopted (1,083 PASS) (2026-10-29)
+
+The driver's run over iterations 214–217 reports **1,083 PASS, DIFF 70,
+EXITDIFF 2, BUILDFAIL 349, REFUSED 6,435** (7,939 programs), 0 regressions
+against the 1,077 baseline. The delta is exactly the measured rungs: 6
+BUILDFAIL→PASS (three from the IO globals, two from the IO surface, one from
+`nil.to_h`) and 3 BUILDFAIL→REFUSED (`$stdin.eof?` and the two IO-global
+reassignment tests). No new DIFF; the 70 DIFFs are all classified and the
+inventory has no stale row. The build-error tail is unchanged in shape — nine
+clusters of 3 and the rest singletons, all type-model boundaries (boxed stores,
+unions, `sp_send_any` boxing, `e.message`'s `String?`), so the next rung has to
+be a type-model change rather than a name table.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
