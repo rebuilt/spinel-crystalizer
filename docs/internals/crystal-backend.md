@@ -5663,6 +5663,17 @@ caught it before the gate. Measured over all 6 programs mentioning `.oct`:
 **+2 PASS** (`test_string_oct_parse`, `test_str_oct_prefix`), 0 lost, 0 new
 DIFF. Expected: **PASS 1,090**, DIFF 70, BUILDFAIL 349, REFUSED 6,428.
 
+### M3 iteration 223: full run `20261029-014342` adopted (1,090 PASS) (2026-10-29)
+
+The driver's run over iterations 218–222 reports **1,090 PASS, DIFF 70,
+EXITDIFF 2, BUILDFAIL 349, REFUSED 6,428** (7,939 programs), 0 regressions
+against the 1,083 baseline. All 7 gained PASSes are the three measured rungs:
+`String#swapcase`/`delete_prefix`/`delete_suffix` (+2), `Object#object_id`
+(+3) and `String#oct` (+2). No new DIFF, no new BUILDFAIL; the 70 DIFFs stay
+classified and the inventory has no stale row. The build-error tail is
+unchanged at 349 (nine clusters of 3 plus singletons, all type-model), so the
+boxed-parameter/union-receiver path remains the next structural rung.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

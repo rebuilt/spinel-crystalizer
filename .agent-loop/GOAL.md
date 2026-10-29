@@ -54,9 +54,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       continues below.
       Requires a loop-owned full corpus run and a deliberate re-baseline of
       `test/crystal_corpus_baseline.txt`. Record the new count here.
-      Progress: **1,083 PASS** adopted from run `20261029-001644`
-      (iteration 218); the previous adoptions were 1,077 from `20261028-223623`
-      (iteration 213) and 1,047 from `20261028-174235` (iteration 206). History: 969 adopted from run `20261027-184129` (16th loop-owned re-baseline; 0 real regressions: four
+      Progress: **1,090 PASS** adopted from run `20261029-014342`
+      (iteration 223); the previous adoptions were 1,083 from `20261029-001644`
+      (iteration 218), 1,077 from `20261028-223623` (iteration 213) and 1,047
+      from `20261028-174235` (iteration 206). History: 969 adopted from run `20261027-184129` (16th loop-owned re-baseline; 0 real regressions: four
       build timeouts were re-run PASS). Iteration 159 measured **+16 PASS**
       (985 expected, 0 PASS regressions) from the Kernel#Integer/#Float and
       `to_i(base)` rung, and iteration 160 a further **+2 PASS** (987 expected)
@@ -107,7 +108,8 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       a further **+2 PASS** (1,085 expected) from `String#swapcase` and
       `delete_prefix`/`delete_suffix`, iteration 221 a further **+3 PASS**
       (1,088 expected) from `Object#object_id`, and iteration 222 a further
-      **+2 PASS** (1,090 expected) from `String#oct`. The
+      **+2 PASS** (1,090 expected) from `String#oct`, and run `20261029-014342`
+      then re-baselined **1,090 PASS** (0 regressions, DIFF 70, BUILDFAIL 349). The
       remaining PASSes come from the M3 frontier: the remaining DIFFs are mostly
       structural, and the residual refusals cluster around representation rungs
       (Proc/lambda, Method and class objects, Rational/Complex, poly dispatch,
@@ -127,9 +129,8 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       representation change.
 
 - [ ] **M3 — zero BUILDFAIL rows (393 at M3 start; 304 at the 969 baseline;
-      349 at the 1,083 adoption (iteration 218) — the rungs of 214-216 turned
-      nine of the converted programs into PASSes or refusals and the tail is
-      now type-model work; 353 expected at iteration 215 (1,082 PASS) — 38 of
+      349 at the 1,090 adoption (iteration 223) — unchanged across the last
+      five iterations, all type-model boundaries; 353 expected at iteration 215 (1,082 PASS) — 38 of
       them were programs a
       recent rung unblocked into a build error; iterations 214–215 turned five
       of those into PASSes and three into named refusals;

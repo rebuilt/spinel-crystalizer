@@ -1,11 +1,17 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 222: String#oct)
-Base commit: `afa767958` (iteration 217, the last code step before the run)
+Last updated: 2026-10-29 (iteration 223: full run 20261029-014342 adopted)
+Base commit: `7a5451013` (iteration 222, the last code step before the run)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,083** adopted (run `20261029-001644`); DIFF 70 (0 fixable);
-BUILDFAIL 349; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,435
-Status: **`String#oct` translates (+2 PASS).**
+PASS **1,090** adopted (run `20261029-014342`); DIFF 70 (0 fixable);
+BUILDFAIL 349; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,428
+Status: **full run `20261029-014342` adopted: 1,090 PASS, 0 regressions.**
+The run over iterations 218-222 gains exactly the three measured rungs:
+`String#swapcase`/`delete_prefix`/`delete_suffix` (+2), `Object#object_id`
+(+3) and `String#oct` (+2). No new DIFF and no new BUILDFAIL (still 349: nine
+clusters of 3 plus singletons, all type-model), so the boxed-parameter /
+union-receiver path is still the next structural rung.
+Status (iteration 222): `String#oct` translates (+2 PASS).
 CRuby's oct is a lenient base-8 parse with prefix auto-detection (0x/0b/0o/0d,
 or a leading 0 staying octal), a sign before the prefix, underscore separators
 between digits, and 0 when no digits parse -- probed exhaustively. The gated
@@ -902,10 +908,10 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-None. Run `20261029-001644` is adopted (PASS 1,083, 0 regressions, 70 DIFFs
-classified, inventory clean); HEAD is `afa767958`, the same tree the run
-measured. Delta vs the previous baseline: 6 BUILDFAIL→PASS, 3
-BUILDFAIL→REFUSED, no new DIFF.
+None. Run `20261029-014342` is adopted (PASS 1,090, 0 regressions, 70 DIFFs
+classified, inventory clean); HEAD is `7a5451013`, the same tree the run
+measured. Delta vs the previous baseline: 7 REFUSED→PASS, no new DIFF, no new
+BUILDFAIL.
 ## Tree note (other writer)
 
 `docs/internals/crystal-corpus-delta.md` is an untracked spec written by another

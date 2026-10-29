@@ -207,7 +207,7 @@ PASS test_array_new_poly_size
 BUILDFAIL test_array_nil_bit_after_shift_and_backtrack
 REFUSED test_array_nil_flag_intersect_offset
 REFUSED test_array_nil_flag
-REFUSED test_array_object_id
+PASS test_array_object_id
 PASS test_array_op_assign_concat
 REFUSED test_array_op_assign_reads_slot_first
 REFUSED test_array_op_assign_untyped_rhs
@@ -4805,11 +4805,11 @@ REFUSED test_object_dup_initialize_copy
 REFUSED test_object_eq_array_is_false
 REFUSED test_object_freeze_flag
 REFUSED test_object_freeze_module_isa
-REFUSED test_object_id_basic
+PASS test_object_id_basic
 REFUSED test_object_identity_cluster
 PASS test_object_identity_eq
 REFUSED test_object_identity_predicates
-REFUSED test_object_id_nil_true
+PASS test_object_id_nil_true
 REFUSED test_object_local_boxed_write
 REFUSED test_object_lowered_yield_block_arg
 REFUSED test_object_method_builtin_hash_dispatch
@@ -6767,7 +6767,7 @@ REFUSED test_string_byte_mutators_call_receiver
 REFUSED test_string_byteslice
 REFUSED test_string_callee_reader_store
 REFUSED test_string_casecmp
-REFUSED test_string_case_delete_affix
+PASS test_string_case_delete_affix
 REFUSED test_string_case_map_options_ascii_text
 REFUSED test_string_case_map_options_break
 REFUSED test_string_case_map_options
@@ -7008,7 +7008,7 @@ REFUSED test_string_nil_conditional_assignment
 REFUSED test_string_nil_float_batch
 REFUSED test_string_nul_bytes
 REFUSED test_string_nul_regexp
-REFUSED test_string_oct_parse
+PASS test_string_oct_parse
 REFUSED test_string_op_assign_nil_handle
 PASS test_string_op_assign_rhs_order
 REFUSED test_string_op_assign_untyped_rhs
@@ -7163,7 +7163,7 @@ REFUSED test_str_mutate_gvar_cvar_const
 REFUSED test_str_mutator_chain_writeback
 REFUSED test_str_mutator_paren_boxed_recv
 REFUSED test_str_nul_bytes
-REFUSED test_str_oct_prefix
+PASS test_str_oct_prefix
 REFUSED test_str_opassign_poly_gvar_cvar
 PASS test_str_ord_empty
 REFUSED test_str_param_borrow_beside
@@ -7671,7 +7671,7 @@ REFUSED test_undefined_name_operand_typed_chain
 REFUSED test_undef_method_literal_in_class_body
 REFUSED test_undef_method_raises
 REFUSED test_undef_respond_to
-REFUSED test_unicode_case_latin1
+PASS test_unicode_case_latin1
 REFUSED test_uninit_const_raises_nameerror
 PASS test_uninit_ivar_returns_nil
 REFUSED test_uniq_bang_block_result
