@@ -6116,6 +6116,24 @@ the run and the agent gate are green. One gate invocation reported three ledger
 cases as "does not compile" and the next passed on the same tree: a transient
 parallel-build flake, worth a re-run before any revert.
 
+### M3 iteration 249: poly global truthiness (+1 PASS) (2026-10-29)
+
+`(backtrace && $DEBUG) ? ...` needed three fixes, each measured. (1) An uppercase
+global's SpGlob accessor was `def self.DEBUG`, which Crystal parses as a
+constant and rejects; every name now goes through `cr_glob_member`, which
+prefixes an uppercase-first name (`g_DEBUG`) at the definition and every
+read/write. (2) `(a && b)` parses as a ParenthesesNode whose BODY is a
+StatementsNode, so the condition lowering never saw the operands:
+`cr_emit_cond` now unwraps a single-statement parenthesised body and, when an
+operand is a boxed local or a POLY global (an SpValue whose Ruby truthiness
+Crystal cannot see), emits `(a && b)` with `.truthy?` on that side. (3) Ruby's
+own `$DEBUG`/`$VERBOSE` start **false**, not nil (an unset user global starts
+nil), so those two slots initialize to false instead of `SpValue.new(nil)`.
+
+Manifest delta is two programs: `test_unassigned_global_in_and_or` REFUSED→PASS
+and `test_and_nullable_container_poly` CHANGED but still BUILDFAIL.
+Expected: **PASS 1,115**, DIFF 70, BUILDFAIL 323, REFUSED 6,429.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

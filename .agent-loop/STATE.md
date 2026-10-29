@@ -1,13 +1,23 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 248: adopted run 20261029-104723)
-Base commit: `d270cd62f` (iteration 247)
+Last updated: 2026-10-29 (iteration 249: poly global truthiness)
+Base commit: `9359d9e04` (iteration 248)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,114** adopted (run `20261029-104723`); DIFF 70 (0 fixable);
 BUILDFAIL 323; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,430
+(expected at HEAD after iteration 249: PASS 1,115, REFUSED 6,429)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **run `20261029-104723` adopted: 1,114 PASS, 0 regressions.** The run
+Status: **poly global truthiness landed: `test_unassigned_global_in_and_or` is a
+PASS (+1).** Three measured fixes: the SpGlob accessor for an uppercase global
+goes through `cr_glob_member` (`g_DEBUG`), so Crystal no longer rejects
+`def self.DEBUG`; `cr_emit_cond` unwraps a single-statement parenthesised
+condition body and asks `.truthy?` when an operand is a boxed local or a POLY
+global (a boxed nil is truthy in Crystal); and Ruby's `$DEBUG`/`$VERBOSE` slots
+initialize to **false** (not nil — an unset *user* global stays nil). Manifest
+delta is two programs (one REFUSED→PASS, one CHANGED with no status change).
+Expected at HEAD: **PASS 1,115**, DIFF 70, BUILDFAIL 323, REFUSED 6,429.
+Status (iteration 248): run `20261029-104723` adopted: 1,114 PASS, 0 regressions. The run
 over iterations 244–247 moves exactly the measured set — twelve
 BUILDFAIL→REFUSED conversions (the union-receiver `sub`/`gsub`/`slice` and
 `eql?`/`equal?` families, the uppercase method/global names, and the boxed
@@ -1287,12 +1297,9 @@ or a nilable-call receiver first).
    translating it needs Ruby's `eql?`+hash container semantics (`uniq`, Hash
    keys), which is the parked iteration-197 rung, and refusing it would not gain
    a PASS.
-   **Poly global truthiness** (probed at 247): the `g_DEBUG` accessor rename
-   builds, but the blocker is the SLOT TYPE — a global that is only ever read is
-   recorded as concrete `Nil?`, not poly, so no truthiness question arises. The
-   next step is to derive a global's slot type from its uses (writes and reads)
-   in the analyzer's global scan, then re-run the `g_DEBUG` + `cr_cond_boxed`
-   probe (`test_unassigned_global_in_and_or` is the canary, now refused).
+   ~~**Poly global truthiness**~~ — **landed at iteration 249** (+1 PASS): the
+   accessor rename, the parenthesised-condition unwrap with `.truthy?` on a boxed
+   or poly-global operand, and `$DEBUG`/`$VERBOSE` defaulting to false.
    `test_user_eq_on_nil_slot`'s object-array gap store was refused at iteration
    239 and then WIDENED at 240 (+1 PASS): the gap scan and the declaration fall
    back to the LOCAL's `TY_OBJ_ARRAY`, `cr_gap_read_ok` accepts equality operands

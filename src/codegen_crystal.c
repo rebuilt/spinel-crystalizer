@@ -631,6 +631,16 @@ static int cr_tail_stmt(CrGen *g, int body);
 static void cr_scan_nil_uses(CrGen *g, int id, NilUseTally *out, int safe);
 static void cr_emit_recv(CrGen *g, int recv, Buf *b);
 
+/* The SpGlob member that carries a Ruby global. Crystal method names must start
+   lowercase (an uppercase name is read as a CONSTANT and `def Foo` is a parse
+   error), while Ruby globals may be `$DEBUG`; those get a `g_` prefix. The
+   prefix is applied by every emission site through this one helper, so the
+   definition and the reads/writes always agree. */
+static void cr_glob_member(const char *idn, Buf *b) {
+  if (idn && idn[0] >= 'A' && idn[0] <= 'Z') buf_puts(b, "g_");
+  buf_puts(b, idn ? idn : "");
+}
+
 /* A widened (poly) value: the boxed runtime type, never `untyped`. */
 static int cr_is_poly(TyKind t) { return t == TY_POLY; }
 
@@ -1950,16 +1960,63 @@ static const char *cr_unbox_fn(TyKind t) {
    asks its SpValue for truthiness. Used for if/unless/while/until only -- `a ||
    b` is NOT a condition: Ruby's `||` answers the operand VALUE, so rewriting it
    to a boolean would change the result. */
+/* True when `id` evaluates to an SpValue whose Ruby truthiness Crystal's own
+   conditions cannot see: a boxed local read, or a POLY global (its SpGlob slot
+   is an SpValue, and a boxed nil is truthy in Crystal). */
+static int cr_cond_boxed(CrGen *g, int id) {
+  if (id < 0) return 0;
+  if (cr_recv_boxed(g, id)) return 1;
+  if (nt_kind(g->nt, id) == NK_GlobalVariableReadNode) {
+    const char *gn = nt_str(g->nt, id, "name");
+    for (int i = 0; gn && i < g->nglobs; i++)
+      if (g->globs[i] && sp_streq(g->globs[i], gn))
+        return g->glob_types[i] == TY_POLY;
+  }
+  return 0;
+}
+
 static void cr_emit_cond(CrGen *g, int id, Buf *b) {
+  fprintf(stderr, "DBG cond id=%d kind=%d type=%s body=%d bodykind=%d bodytype=%s\n", id, (int)nt_kind(g->nt,id), nt_type(g->nt,id)?nt_type(g->nt,id):"-", nt_ref(g->nt,id,"body"), nt_ref(g->nt,id,"body")>=0?(int)nt_kind(g->nt,nt_ref(g->nt,id,"body")):-1, nt_ref(g->nt,id,"body")>=0&&nt_type(g->nt,nt_ref(g->nt,id,"body"))?nt_type(g->nt,nt_ref(g->nt,id,"body")):"-");
   /* Only a boxed SpValue needs the runtime truthiness: `if x` on a boxed poly
      local. A poly-typed `&&`/comparison emits a `Bool | Nil` union, and Crystal
      accepts that directly AS A CONDITION while narrowing its operands; boxing it
      (`sp_box((m && m[1]...)).truthy?`) both mis-called truthy? on a Bool union
      and lost the nil-narrowing of `m` in the then-branch. */
-  if (cr_recv_boxed(g, id)) {
+  if (cr_cond_boxed(g, id)) {
     cr_emit_recv(g, id, b);
     buf_puts(b, ".truthy?");
     return;
+  }
+  NodeKind ck = nt_kind(g->nt, id);
+  /* `(a && b)` parses as a parenthesised STATEMENT list; unwrap a single one so
+     the &&/|| arms below see the operands. */
+  if (ck == NK_ParenthesesNode) {
+    int body = nt_ref(g->nt, id, "body");
+    if (body >= 0 && nt_kind(g->nt, body) == NK_StatementsNode) {
+      int bn = 0; const int *bst = nt_arr(g->nt, body, "body", &bn);
+      body = (bn == 1 && bst) ? bst[0] : -1;
+    }
+    if (body >= 0 && (nt_kind(g->nt, body) == NK_AndNode ||
+                      nt_kind(g->nt, body) == NK_OrNode)) {
+      buf_puts(b, "(");
+      cr_emit_cond(g, body, b);
+      buf_puts(b, ")");
+      return;
+    }
+  }
+  /* `a && b` / `a || b` whose VALUE can be one of those boxes: the answer is
+     Ruby truthiness, so ask each side. Both sides keep their own spelling (a
+     plain local still narrows through Crystal's own condition). */
+  if (ck == NK_AndNode || ck == NK_OrNode) {
+    int l = nt_ref(g->nt, id, "left"), r = nt_ref(g->nt, id, "right");
+    if (cr_cond_boxed(g, l) || cr_cond_boxed(g, r)) {
+      buf_puts(b, "(");
+      cr_emit_cond(g, l, b);
+      buf_puts(b, ck == NK_AndNode ? " && " : " || ");
+      cr_emit_cond(g, r, b);
+      buf_puts(b, ")");
+      return;
+    }
   }
   cr_emit_expr(g, id, b);
 }
@@ -3152,15 +3209,12 @@ static void cr_scan_nil_uses(CrGen *g, int id, NilUseTally *out, int safe) {
 /* `$name` shapes this backend can model: a plain identifier after the `$`
    (Ruby also allows `$_`, `$1..$9`, `$-w` and punctuation globals -- those stay
    refused, since Crystal identifiers cannot spell them). An UPPERCASE first
-   letter is refused too: the SpGlob accessor would be `def self.DEBUG`, and
-   Crystal reads an uppercase name as a constant and rejects the `def`
-   ("expecting any of these tokens ... (not 'DEBUG')"). `$DEBUG` then takes the
-   ordinary "the global variable '$DEBUG'" refusal at its use site. */
+   letter is claimed: the accessor is renamed with a `g_` prefix by
+   cr_glob_member, because `def self.DEBUG` would be a parse error there. */
 static int cr_glob_spellable(const char *n) {
   if (!n || n[0] != '$' || !n[1]) return 0;
   const char *p = n + 1;
-  if (*p >= 'A' && *p <= 'Z') return 0;
-  if (!((*p >= 'a' && *p <= 'z') || *p == '_')) return 0;
+  if (!((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') || *p == '_')) return 0;
   for (p++; *p; p++)
     if (!((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') ||
           (*p >= '0' && *p <= '9') || *p == '_'))
@@ -5801,7 +5855,8 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       /* One class property per global in the emitted SpGlob module. Ruby's
          unset global is nil, so a concrete slot is read as `T?` and asserted
          where the analyzer's concrete use needs it (the same rule `$!` uses). */
-      buf_printf(b, "SpGlob.%s", n + 1);
+      buf_puts(b, "SpGlob.");
+      cr_glob_member(n + 1, b);
       if (!saved_nil_ok && g->glob_types[gi] != TY_POLY)
         buf_puts(b, ".not_nil!");
       return;
@@ -5833,7 +5888,9 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
         buf_puts(b, "nil");
         return;
       }
-      buf_printf(b, "SpGlob.%s = ", n + 1);
+      buf_puts(b, "SpGlob.");
+      cr_glob_member(n + 1, b);
+      buf_puts(b, " = ");
       if (g->glob_types[gi] == TY_POLY) { buf_puts(b, "sp_box("); }
       cr_emit_expr(g, nt_ref(g->nt, id, "value"), b);
       if (g->glob_types[gi] == TY_POLY) { buf_puts(b, ")"); }
@@ -5845,7 +5902,11 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       for (int i = 0; i < g->nglobs; i++)
         if (n && sp_streq(g->globs[i], n)) { gi = i; break; }
       if (gi >= 0 && g->glob_types[gi] != TY_POLY) {
-        buf_printf(b, "(SpGlob.%s || (SpGlob.%s = ", n + 1, n + 1);
+        buf_puts(b, "(SpGlob.");
+        cr_glob_member(n + 1, b);
+        buf_puts(b, " || (SpGlob.");
+        cr_glob_member(n + 1, b);
+        buf_puts(b, " = ");
         cr_emit_expr(g, nt_ref(g->nt, id, "value"), b);
         buf_puts(b, "))");
         return;
@@ -5864,7 +5925,11 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       if (gi >= 0 && op && g->glob_types[gi] != TY_POLY) {
         /* Parenthesised: `y = ($n += 3) + 2` must not fold the `+ 2` into the
            assignment's right-hand side (it answered 10 where Ruby says 8). */
-        buf_printf(b, "(SpGlob.%s = SpGlob.%s.not_nil! %s ", n + 1, n + 1, op);
+        buf_puts(b, "(SpGlob.");
+        cr_glob_member(n + 1, b);
+        buf_puts(b, " = SpGlob.");
+        cr_glob_member(n + 1, b);
+        buf_printf(b, ".not_nil! %s ", op);
         cr_emit_expr(g, nt_ref(g->nt, id, "value"), b);
         buf_puts(b, ")");
         return;
@@ -15413,15 +15478,24 @@ char *codegen_program_crystal(const NodeTable *nt) {
     for (int i = 0; i < g.nglobs; i++) {
       const char *idn = g.globs[i] + 1;
       Buf tb; memset(&tb, 0, sizeof tb);
+      /* Ruby's own $DEBUG and $VERBOSE start as FALSE, not nil (an unset
+         user global starts nil); `p(false || $VERBOSE)` answers false. */
+      int builtin_false = sp_streq(idn, "DEBUG") || sp_streq(idn, "VERBOSE");
       if (g.glob_types[i] != TY_POLY && cr_map_type(&g, g.glob_types[i], &tb)) {
-        buf_printf(&b, "  @@%s : %s? = nil\n", idn, tb.p);
-        buf_printf(&b, "  def self.%s : %s?\n    @@%s\n  end\n", idn, tb.p, idn);
-        buf_printf(&b, "  def self.%s=(v : %s?)\n    @@%s = v\n  end\n", idn, tb.p, idn);
+        buf_printf(&b, "  @@%s : %s? = %s\n", idn, tb.p,
+                   builtin_false ? "false" : "nil");
+        buf_puts(&b, "  def self."); cr_glob_member(idn, &b);
+        buf_printf(&b, " : %s?\n    @@%s\n  end\n", tb.p, idn);
+        buf_puts(&b, "  def self."); cr_glob_member(idn, &b);
+        buf_printf(&b, "=(v : %s?)\n    @@%s = v\n  end\n", tb.p, idn);
         free(tb.p);
       } else {
-        buf_printf(&b, "  @@%s : SpValue = SpValue.new(nil)\n", idn);
-        buf_printf(&b, "  def self.%s : SpValue\n    @@%s\n  end\n", idn, idn);
-        buf_printf(&b, "  def self.%s=(v : SpValue)\n    @@%s = v\n  end\n", idn, idn);
+        buf_printf(&b, "  @@%s : SpValue = SpValue.new(%s)\n", idn,
+                   builtin_false ? "false" : "nil");
+        buf_puts(&b, "  def self."); cr_glob_member(idn, &b);
+        buf_printf(&b, " : SpValue\n    @@%s\n  end\n", idn);
+        buf_puts(&b, "  def self."); cr_glob_member(idn, &b);
+        buf_printf(&b, "=(v : SpValue)\n    @@%s = v\n  end\n", idn);
       }
     }
     buf_puts(&b, "end\n\n");
