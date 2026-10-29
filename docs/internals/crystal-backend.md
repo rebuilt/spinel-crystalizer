@@ -5705,6 +5705,22 @@ mentioning `between?`/`clamp`: **+2 PASS** (`test_matchdata_value_varargs_symstr
 `test_symbol_clamp`), 0 lost, 0 new DIFF; manifest exactly two NEW-EMIT.
 Expected: **PASS 1,094**, DIFF 70, BUILDFAIL 351, REFUSED 6,422.
 
+### M3 iteration 226: Struct rendering and `Struct#display` (+1 PASS) (2026-10-29)
+
+A generated Struct printed through Crystal's default `Object#inspect`
+(`#<Point:0x… @x=1, @y=2>`) where CRuby prints `#<struct Point x=1, y=2>`, so
+every `p`/`puts`/`to_s`/`inspect` of a struct was wrong — a latent divergence
+(no currently-emitted struct program prints one, so no status moved). The Struct
+emitter now generates `inspect(io)`/`to_s(io)` in Ruby's spelling with each
+member's `inspect` (nested names print `::` for the `A__B` mangling).
+`Kernel#display` (to_s to stdout, answering nil) lands beside it through a gated
+helper, for receivers whose `to_s` this backend renders faithfully: the
+non-object kinds and generated Struct classes. An arbitrary user object keeps
+its refusal (Ruby's default `Object#to_s` embeds an address). Measured over all
+402 programs mentioning `Struct.new` or `display`: **+1 PASS**
+(`test_struct_display_to_s`), 0 lost, 0 new DIFF; manifest 39 CHANGED + one
+NEW-EMIT. Expected: **PASS 1,095**, DIFF 70, BUILDFAIL 351, REFUSED 6,421.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

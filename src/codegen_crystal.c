@@ -289,6 +289,8 @@ typedef struct {
   char *globs[24];
   TyKind glob_types[24];
   int nglobs;
+  int uses_display;     /* Kernel#display was emitted; the to_s-writer helper is
+                           appended only then. */
   int uses_between;      /* Comparable#between? was emitted for String/Symbol;
                             the CRuby-conformant helpers are appended then. */
   int uses_str_oct;      /* String#oct was emitted; the CRuby-conformant
@@ -3573,6 +3575,14 @@ static int cr_recv_definite_str(CrGen *g, int recv) {
   if (id < 0 || nt_kind(g->nt, id) == NK_CallNode) return 0;
   TyKind t = comp_ntype(g->c, recv);
   return t == TY_STRING || t == TY_STRBUF;
+}
+
+/* Is this user-object type a generated Struct class (whose to_s this backend
+   emits with Ruby's `#<struct ...>` rendering)? */
+static int cr_ty_is_struct_class(CrGen *g, TyKind t) {
+  if (!ty_is_object(t)) return 0;
+  int cid = ty_object_class(t);
+  return cid >= 0 && cid < g->c->nclasses && g->c->classes[cid].is_struct;
 }
 
 /* Is this receiver one of the three IO streams? `STDOUT`/`STDERR`/`STDIN` are
@@ -12370,6 +12380,19 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
       buf_puts(b, ")");
       return;
     }
+    /* Ruby's Kernel#display writes the receiver's `to_s` to stdout and answers
+       nil; Crystal has no display. A user-defined `display` keeps its own path
+       (the user-method guard). */
+    if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "display") &&
+        !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0) &&
+        (!ty_is_object(comp_ntype(g->c, recv)) ||
+         cr_ty_is_struct_class(g, comp_ntype(g->c, recv)))) {
+      g->uses_display = 1;
+      buf_puts(b, "sp_display(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")");
+      return;
+    }
     /* Ruby's Comparable#between? is `(self <=> min) >= 0 && (self <=> max) <= 0`
        with a short circuit, and a bound of the wrong class raises CRuby's
        "comparison of X with Y failed". Crystal has no between? at all, so String
@@ -14399,6 +14422,26 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
         buf_printf(b, "%s:%s => %s", i ? ", " : "", ci->ivars[i] + 1, ci->ivars[i]);
       buf_puts(b, " }\n  end\n");
 
+      /* Ruby renders a Struct as `#<struct Point x=1, y=2>`, with each member
+         through its own inspect; Crystal's default is `#<Point:0x... @x=1>`,
+         which every `p`, `puts`, `to_s` and `inspect` of a struct would print.
+         The anonymous and subclass cases use the same textual class name Ruby
+         does (the receiver's class). */
+      {
+        buf_puts(b, "  def inspect(io : IO) : Nil\n    io << \"#<struct ");
+        for (const char *q = ci->name; q && *q; q++) {
+          if (q[0] == '_' && q[1] == '_') { buf_puts(b, "::"); q++; }
+          else { char ch[2] = { *q, 0 }; buf_puts(b, ch); }
+        }
+        buf_puts(b, "\"\n");
+        for (int i = 0; i < ci->nivars; i++) {
+          buf_printf(b, "    io << \"%s%s=\"\n", i ? ", " : " ", ci->ivars[i] + 1);
+          buf_printf(b, "    %s.inspect(io)\n", ci->ivars[i]);
+        }
+        buf_puts(b, "    io << \">\"\n  end\n");
+        buf_puts(b, "  def to_s(io : IO) : Nil\n    inspect(io)\n  end\n");
+      }
+
       /* == is member-wise (Ruby Struct equality), not Crystal's default identity.
          Typed to the class so `a == b` dispatches here while `a == nil` / a foreign
          type still falls through to Object#== (identity) -- matching Ruby's answer. */
@@ -16410,6 +16453,13 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  n = 0_i64\n"
     "  args.each { |a| n += sp_io_write(io, a.to_s) }\n"
     "  n\n"
+    "end\n\n");
+
+  /* Kernel#display (see the display arm): to_s to stdout, answering nil. */
+  if (g.uses_display) buf_puts(&b,
+    "def sp_display(x) : Nil\n"
+    "  print x.to_s\n"
+    "  nil\n"
     "end\n\n");
 
   /* Ruby's Comparable#between? for String and Symbol (see the between? arm):

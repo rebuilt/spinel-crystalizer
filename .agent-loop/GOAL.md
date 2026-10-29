@@ -111,8 +111,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       **+2 PASS** (1,090 expected) from `String#oct`, and run `20261029-014342`
       then re-baselined **1,090 PASS** (0 regressions, DIFF 70, BUILDFAIL 349),
       and iteration 224 a further **+2 PASS** (1,092 expected) from
-      `String#partition`/`#rpartition`, and iteration 225 a further **+2 PASS**
-      (1,094 expected) from `between?` and `Symbol#clamp`. The
+      `String#partition`/`#rpartition`, iteration 225 a further **+2 PASS**
+      (1,094 expected) from `between?` and `Symbol#clamp`, and iteration 226 a
+      further **+1 PASS** (1,095 expected) from the Struct rendering and
+      `Struct#display`. The
       remaining PASSes come from the M3 frontier: the remaining DIFFs are mostly
       structural, and the residual refusals cluster around representation rungs
       (Proc/lambda, Method and class objects, Rational/Complex, poly dispatch,

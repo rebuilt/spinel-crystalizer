@@ -1,11 +1,25 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 225: between? + Symbol#clamp)
+Last updated: 2026-10-29 (iteration 226: Struct rendering + display)
 Base commit: `7a5451013` (iteration 222, the last code step before the run)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,090** adopted (run `20261029-014342`); DIFF 70 (0 fixable);
 BUILDFAIL 349; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,428
-Status: **`between?` (String/Symbol) and `Symbol#clamp` translate (+2 PASS).**
+Status: **Structs render as Ruby's `#<struct ...>` (+1 PASS).**
+A generated Struct printed through Crystal's default `Object#inspect`
+(`#<Point:0x... @x=1, @y=2>`) where Ruby prints `#<struct Point x=1, y=2>`, so
+every `p`/`puts`/`to_s`/`inspect` of a struct was wrong (latent: no currently
+emitted struct program prints one). The Struct emitter now generates
+`inspect(io)`/`to_s(io)` in Ruby's spelling with each member's inspect, and
+`Kernel#display` (to_s to stdout, nil) is emitted for non-object receivers and
+generated Struct classes only -- an arbitrary user object keeps its refusal,
+since Ruby's default `Object#to_s` embeds an address. Measured over all 402
+programs mentioning Struct.new or display: **+1 PASS**
+(`test_struct_display_to_s`), 0 lost, 0 new DIFF; manifest 39 CHANGED (every
+emitted struct program gains the rendering) + one NEW-EMIT. Expected at HEAD:
+**PASS 1,095**, DIFF 70, BUILDFAIL 351, REFUSED 6,421.
+Status (iteration 225): `between?` (String/Symbol) and `Symbol#clamp`
+translate (+2 PASS).
 Crystal has no `between?` at all, and its `Comparable#clamp` does not raise
 when min > max (Ruby raises "min argument must be less than or equal to max
 argument"). Gated helpers reproduce both, including Ruby's exact
