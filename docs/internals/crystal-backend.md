@@ -6222,6 +6222,17 @@ Ruby). The `===` predicates (`any?`/`none?`/`one?`) were already exact.
 Manifest delta is one program: `test_count_uses_equality` DIFF→PASS.
 Expected: **PASS 1,122**, DIFF 67, BUILDFAIL 323, REFUSED 6,425.
 
+### M3 iteration 260: `class X < BasicObject` is refused (DIFF→REFUSED) (2026-10-29)
+
+The emitter drops a builtin superclass from the header, so a BasicObject subclass
+inherits Crystal's `Reference`/`Object` and `a.dup` answers where Ruby's blank
+slate raises NoMethodError (the canary printed `1` instead of `NoMethodError`).
+Crystal has no blank-slate root, so the shape cannot be reproduced
+method-for-method; it is now a named refusal at the class header. Eleven corpus
+programs mention `< BasicObject`; ten were already REFUSED and are unchanged, and
+the manifest delta is exactly `test_basicobject_dup_rescued` DIFF→REFUSED.
+Expected: **PASS 1,122**, DIFF 66, BUILDFAIL 323, REFUSED 6,426.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

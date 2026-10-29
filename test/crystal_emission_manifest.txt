@@ -398,7 +398,7 @@ b260b75199a66d55f0c6f03c917ca55b37dde27b15d8c51577dc5cbac2cf754b	test_bare_call_
 -	test_bareword_freeze
 -	test_basic_object_class_match
 -	test_basicobject_blank_slate
-86fadce387c97fcf0e2a019c23ae9f03d39c7dc641fbc3cc8f545a768edd16c7	test_basicobject_dup_rescued
+-	test_basicobject_dup_rescued
 -	test_basicobject_new
 -	test_basicobject_send_missing
 -	test_basicobject_toplevel_include_class_method

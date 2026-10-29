@@ -1,14 +1,21 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 259: Hash#count(item) counts entries)
-Base commit: `544864028` (iteration 258)
+Last updated: 2026-10-29 (iteration 260: BasicObject subclass refused)
+Base commit: `2ae2f6394` (iteration 259)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,121** adopted (run `20261029-125834`); DIFF 68 (0 fixable);
 BUILDFAIL 323; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,425
-(expected at HEAD after iteration 259: PASS 1,122, DIFF 67)
+(expected at HEAD after iteration 260: PASS 1,122, DIFF 66)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, and `20261029-125834` 1,121. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **`Hash#count(item)` counts entries (DIFF→PASS).** Ruby's
+Status: **`class X < BasicObject` is a named refusal (DIFF→REFUSED).** The
+emitter drops a builtin superclass, so a BasicObject subclass inherits Crystal's
+`Object`/`Reference` and `dup`/`object_id`/`is_a?` answer where Ruby's blank
+slate raises; Crystal has no blank-slate root, so the shape is refused at the
+class header. Eleven programs mention `< BasicObject` (ten already REFUSED);
+manifest delta is exactly `test_basicobject_dup_rescued`. Expected at HEAD:
+**PASS 1,122**, DIFF 66, BUILDFAIL 323, REFUSED 6,426.
+Status (iteration 259): `Hash#count(item)` counts entries (DIFF→PASS). Ruby's
 `Enumerable#count(item)` compares with `==` and a Hash's elements are `[key,
 value]` Arrays (`{a: 1}.count([:a, 1])` is 1), while Crystal yields Tuples, which
 never equal an Array. `count(item)` (no block) on a hash receiver now emits

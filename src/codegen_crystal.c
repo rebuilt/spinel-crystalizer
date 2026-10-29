@@ -14927,6 +14927,20 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
      itself an emitted user class is carried: a builtin/native parent is left off,
      since `< Object` would drag in a superclass the emitter does not model. */
   {
+    /* A BasicObject subclass cannot be reproduced: Crystal's root is
+       Object/Reference, so `dup`, `object_id`, `is_a?` answer on the instance
+       where Ruby's blank slate raises NoMethodError. Name the refusal at the
+       class header rather than ship a program whose blank-slate answers differ. */
+    if (!is_module && node >= 0) {
+      int supn = nt_ref(g->nt, node, "superclass");
+      const char *supname = (supn >= 0 && nt_kind(g->nt, supn) == NK_ConstantReadNode)
+                              ? nt_str(g->nt, supn, "name") : NULL;
+      if (supname && sp_streq(supname, "BasicObject"))
+        cr_mark_unsupported(g, node,
+          "a BasicObject subclass (Crystal's root is Object/Reference, whose "
+          "dup/object_id/is_a? answer where Ruby's blank slate raises "
+          "NoMethodError)");
+    }
     int par = is_module ? -1 : cr_emitted_parent(g, ci);
     const char *sup = NULL;
     if (par >= 0) sup = g->c->classes[par].name;
