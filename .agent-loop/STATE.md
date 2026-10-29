@@ -1,15 +1,21 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 257: poly index probe, no source change)
-Base commit: `3a2aced18` (iteration 256, unchanged)
+Last updated: 2026-10-29 (iteration 258: adopted run 20261029-125834)
+Base commit: `8e8234307` (iteration 257, no source change)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,119** adopted (run `20261029-120806`); DIFF 70 (0 fixable);
+PASS **1,121** adopted (run `20261029-125834`); DIFF 68 (0 fixable);
 BUILDFAIL 323; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,425
-(expected at HEAD after iteration 256: PASS 1,121, DIFF 68)
 
-**Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, and `20261029-120806` 1,119. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **no source change; the poly-index MatchData heuristic was probed and
-reverted.** `test_poly_recv_hash_dup` reads `m[:path_params]` where `m` comes from
+**Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, and `20261029-125834` 1,121. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status: **run `20261029-125834` adopted: 1,121 PASS, 0 regressions.** The run
+over iterations 255–257 gains exactly the two DIFF→PASS conversions measured
+there (`test_array_fill_range` for the growing range fill and
+`test_next_value_each_slice` for the each_slice short tail), with no losses and
+BUILDFAIL/REFUSED unchanged. Both now-stale inventory rows are removed;
+`test/crystal_corpus_baseline.txt` is re-baselined; the corpus gate, the
+inventory check against the run and the agent gate are green.
+Status (iteration 257): no source change; the poly-index MatchData heuristic was probed and
+reverted. `test_poly_recv_hash_dup` reads `m[:path_params]` where `m` comes from
 the program's own `Router.match`; `cr_expr_may_matchdata` treats any call named
 `match` as Regexp#match and emitted `sp_matchdata_get`, which raises at run time.
 Teaching it to consult `cr_callee_scope_of_node` (so a program-defined `match`
@@ -1267,10 +1273,11 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-None. Run `20261029-120806` is adopted (PASS 1,119, 0 regressions, 70 DIFFs
+None. Run `20261029-125834` is adopted (PASS 1,121, 0 regressions, 68 DIFFs
 classified, inventory clean; re-baselined in this commit). Its delta over the
-previous baseline is exactly five REFUSED→PASS conversions measured in
-iterations 249–252; DIFF and BUILDFAIL are unchanged.
+previous baseline is exactly two DIFF→PASS conversions (the growing
+`Array#fill` range and the `each_slice` short tail); BUILDFAIL and REFUSED are
+unchanged.
 
 ## Tree note (other writer)
 

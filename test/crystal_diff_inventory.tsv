@@ -2,7 +2,6 @@
 # Columns: key<TAB>family<TAB>disposition
 # disposition: fixable | structural | environmental
 # Check with scripts/crystal_diff_inventory.sh.
-test_array_fill_range	container-fill	structural
 test_array_sum_kahan	float-math	environmental
 test_basicobject_dup_rescued	exception-control-flow	structural
 test_block_autosplat	core-semantics	structural
@@ -45,7 +44,6 @@ test_ivar_hash_literal_shared_string_values	string-faces	structural
 test_loop_bounded_index_read	nil-extension	structural
 test_modifier_rescue_standard_error	exception-control-flow	structural
 test_nested_while_shared_header	analysis-hoisting	structural
-test_next_value_each_slice	window-semantics	structural
 test_or_default_never_nil	nil-flow	structural
 test_poly_array_readers	poly-container	structural
 test_poly_enumerator_size	enumerator-values	structural

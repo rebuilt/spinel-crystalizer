@@ -140,7 +140,7 @@ BUILDFAIL   test_array_fill_incompatible
 BUILDFAIL   test_array_fill_offset_check
 PASS        test_array_fill_poly
 PASS        test_array_fill_range_arity
-DIFF        test_array_fill_range
+PASS        test_array_fill_range
 REFUSED     test_array_fill_string_alias
 REFUSED     test_array_fill_value_kinds
 REFUSED     test_array_fill_widen
@@ -4632,7 +4632,7 @@ PASS        test_next_runs_ensure
 REFUSED     test_next_splat_typed_map
 PASS        test_next_through_rescue_ensure
 REFUSED     test_next_value_each_index
-DIFF        test_next_value_each_slice
+PASS        test_next_value_each_slice
 REFUSED     test_next_value_flat_map
 PASS        test_next_value_hash
 PASS        test_next_value_map

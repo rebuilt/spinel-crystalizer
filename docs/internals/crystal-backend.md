@@ -6199,6 +6199,17 @@ Manifest delta is four programs: `test_next_value_each_slice` DIFF→PASS,
 each_slice splat still PASS.
 Expected: **PASS 1,121**, DIFF 68, BUILDFAIL 323, REFUSED 6,425.
 
+### M3 iteration 258: run `20261029-125834` adopted (1,121 PASS) (2026-10-29)
+
+The driver's full run over iterations 255–257 is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,121 /
+DIFF 68 / EXITDIFF 2 / BUILDFAIL 323 / BUILDTIMEOUT 0 / REFUSED 6,425** over
+7,939 programs, with `crystal_corpus_gate.sh` reporting 0 regressions against the
+previous 1,119 baseline. Its delta is exactly the two DIFF→PASS conversions
+measured at 255 and 256 (`test_array_fill_range`, `test_next_value_each_slice`);
+BUILDFAIL and REFUSED are unchanged. Both stale inventory rows are removed; the
+inventory check against the run and the agent gate are green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

@@ -54,9 +54,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       continues below.
       Requires a loop-owned full corpus run and a deliberate re-baseline of
       `test/crystal_corpus_baseline.txt`. Record the new count here.
-      Progress: **1,119 PASS** re-baselined from run `20261029-120806`
-      (iteration 253; 0 regressions, 70 DIFFs classified, inventory clean). The
-      previous re-baselines were 1,114 from `20261029-104723` (iteration 248),
+      Progress: **1,121 PASS** re-baselined from run `20261029-125834`
+      (iteration 258; 0 regressions, 68 DIFFs classified, inventory clean). The
+      previous re-baselines were 1,119 from `20261029-120806` (iteration 253),
+      1,114 from `20261029-104723` (iteration 248),
       1,114 from `20261029-094407` (iteration 243), 1,113 from
       `20261029-083528` (iteration 238) and 1,099 from `20261029-064815`
       (iteration 232, commit `ce5447dfa`).
@@ -68,7 +69,7 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       run (BUILDFAIL 323) is at HEAD; iteration 249 adds one PASS (poly global
       truthiness +1), and iteration 251 two more (`Hash#slice`/`#except`), so the
       run is at HEAD; iteration 255 adds one more (Array#fill range, +1), so the
-      next adoption should read **1,121**. The previous adoptions were 1,090 from
+      run is at HEAD (1,121). The previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
       (iteration 218), 1,077 from `20261028-223623` (iteration 213) and 1,047
