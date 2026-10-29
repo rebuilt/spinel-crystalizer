@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 234: nil-argument parameter widening)
-Base commit: `ef96cbf6f` (iteration 233)
+Last updated: 2026-10-29 (iteration 235: fixed Time renderings)
+Base commit: `5a9e21670` (iteration 234)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,099** adopted (run `20261029-064815`); DIFF 69 (0 fixable);
 BUILDFAIL 342; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,427
@@ -18,9 +18,22 @@ regressions). The driver and gate now cap jobs by `MemAvailable` (5 here), and
 the stale inventory row for `test_int_elem_operand_order` (DIFF→REFUSED) is
 removed. **Adopt 1,099 on the next run**; the baseline is still 1,090 so the
 gate accepts the gain.
-Status: **nil-argument parameter widening: a parameter a call site passes a
-literal `nil` to is annotated `T?` (+9 PASS).** The analyzer marks only the
-Int/Float nil bit, so a `String`/user-class parameter stayed `String` and the
+Status: **the fixed Time renderings translate: `iso8601`/`xmlschema`/`asctime`/
+`ctime`/`httpdate`/`rfc2822` (+2 PASS).** Each is one probe-verified rendering;
+`to_rfc3339` was rejected because it converts the instant to UTC, and
+`rfc2822` needs `-0000` for a UTC instant where `%z` says `+0000`. A non-Integer
+fraction count and an argument to the zero-argument forms are named refusals.
+Manifest delta is three programs, all NEW-EMIT: `test_time_asctime` and
+`test_time_xmlschema` REFUSED→PASS, `test_boxed_time_round_ctime`
+REFUSED→BUILDFAIL. Open edge: under `TZ=UTC` a *local* Time answers `+00:00`
+in CRuby (not `utc?`) where the helper's `t.utc?` says `Z`; Crystal's
+`to_local` under `TZ=UTC` is `Time::Location::UTC`, so the distinction needs a
+construction-site fact (the corpus host is PDT, `tz=-`). Expected at HEAD:
+**PASS 1,110**, DIFF 73, BUILDFAIL 337, REFUSED 6,417.
+Status (iteration 234): nil-argument parameter widening: a parameter a call
+site passes a literal `nil` to is annotated `T?` (+9 PASS).** The analyzer
+marks only the Int/Float nil bit, so a `String`/user-class parameter stayed
+`String` and the
 `up(nil)` call could not compile. A pre-pass (same call-site resolution as the
 SpStr parameter scanner, plus a constant-receiver match for `M.maybe(nil)`)
 marks those parameters; `cr_emit_param_ann` emits `T?` (`(A | B)?` for a
@@ -1065,19 +1078,22 @@ classified, inventory clean; re-baselined at commit `ce5447dfa`). Run
 load; every regressed program passes on a quiet re-run -- see the experiment
 note).
 
-HEAD adds iteration 233 (strftime + Time#inspect) and 234 (nil-argument
-parameter widening). **At the next full run the baseline must gain nine PASSes
-(`test_time_strftime_epoch_zone`, `test_nil_guard_param_narrow`, five
-`test_nil_time_return_narrow_*`, `test_case_when_nullable_string_class`,
-`test_hash_eq_nullable_value`, `test_tools_diff_classify`), gain five DIFFs
+HEAD adds iteration 233 (strftime + Time#inspect), 234 (nil-argument parameter
+widening) and 235 (fixed Time renderings). **At the next full run the baseline
+must gain eleven PASSes (`test_time_strftime_epoch_zone`,
+`test_nil_guard_param_narrow`, five `test_nil_time_return_narrow_*`,
+`test_case_when_nullable_string_class`, `test_hash_eq_nullable_value`,
+`test_tools_diff_classify`, `test_time_asctime`, `test_time_xmlschema`), gain
+five DIFFs
 (`test_time_year_zero_padded` plus `test_ewi_map_next_boxed_value`,
 `test_string_to_s_store_boxed_local`, `test_toplevel_def_private_on_object`,
-`test_user_eq_on_nil_slot` — all structural, inventoried then), and accept the
-REFUSED→BUILDFAIL conversions (eight nil-time + `test_nil_time_return_narrow_logic`,
-plus `Time#iso8601` for `test_bundle_misc_c_34`)**; the inventory rows for the
-five new DIFFs and the stale `test_time_year_zero_padded` note are part of that
-adoption. Expected on the next clean run: **1,108 PASS**, 73 DIFF, 336
-BUILDFAIL, 6,420 REFUSED.
+`test_user_eq_on_nil_slot` — all structural, inventoried then), and accept every
+REFUSED→BUILDFAIL conversion in the list above (`test_nil_time_return_narrow_logic`,
+`test_boxed_time_round_ctime`, and `test_bundle_misc_c_34`, which now stops on
+`Time#utc`'s returned type rather than on `iso8601`)**; the inventory rows for
+the five new DIFFs and the stale `test_time_year_zero_padded` note are part of
+that adoption. Expected on the next clean run: **1,110 PASS**, 73 DIFF, 337
+BUILDFAIL, 6,417 REFUSED.
 ## Tree note (other writer)
 
 `docs/internals/crystal-corpus-delta.md` is an untracked spec written by another
@@ -1285,12 +1301,16 @@ or a nilable-call receiver first).
    canary and prototype the VALUE MODEL in `/tmp` before touching the emitter.
    Pattern matching (`case ... in ...`, 65 sole) is the largest single feature
    that is not a value model and has not been attempted.
-21. **`Time#iso8601` / `#xmlschema` / `#asctime` / `#ctime`** (found at 233):
-    each is a fixed rendering Crystal lacks (`iso8601` is the first build error
-    of `test_bundle_misc_c_34`). `iso8601`/`xmlschema` are close to Crystal's
-    `to_rfc3339` but must be probed for the fractional-second and offset form;
-    `asctime`/`ctime` are one `to_s` format. Only claim them after the same
-    directive-level probe the strftime rung used (see iteration 233's note).
+21. ~~**`Time#iso8601` / `#xmlschema` / `#asctime` / `#ctime`**~~ — **landed at
+    iteration 235** (+2 PASS), with `httpdate`/`rfc2822` alongside. Follow-up
+    threads: (a) **`Time#utc`'s returned type** — `t = Time.now; t.utc` in Ruby
+    MUTATES `t` and returns it as `utc?`; Crystal's `to_utc` is a copy, and the
+    emitter does not type the result as UTC, which is what still stops
+    `test_bundle_misc_c_34` (`Time#utc` then `iso8601`); (b) **local-UTC
+    ambiguity** — under `TZ=UTC` a *local* Time answers `+00:00` in CRuby where
+    the runtime `t.utc?` answers `Z`; Crystal's `to_local` under `TZ=UTC` is
+    `Time::Location::UTC`, so this needs a construction-site "is UTC" fact.
+    The corpus host is PDT (`tz=-`), so no corpus program reaches it today.
 
 ## History pointer
 

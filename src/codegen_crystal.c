@@ -314,6 +314,8 @@ typedef struct {
                            are appended then. */
   int uses_time_inspect;/* Time#inspect was emitted; the CRuby-spelling helper
                            is appended only then. */
+  int uses_time_iso;    /* Time#iso8601/#xmlschema/#rfc2822 was emitted; the
+                           rendering helpers are appended only then. */
   int uses_time_cmp;    /* a Time comparison with a non-Time operand was
                            emitted; the comparison helpers are appended. */
   int uses_time_ctor;   /* Time.utc/local/new with numeric fields was emitted;
@@ -8869,6 +8871,63 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, ")");
       return 1;
     }
+    /* Ruby's Time#iso8601 / #xmlschema (the same text, `time`-gated in CRuby):
+       "YYYY-MM-DDTHH:MM:SS" + the requested fraction digits + "Z" for a UTC
+       instant or the "±HH:MM" offset. Crystal's to_rfc3339 *converts* the
+       instant to UTC, so it cannot render a non-UTC Time; the helper builds the
+       text from the probe-verified directives instead. A negative digit count
+       means "no fraction" (probed). The argument must be an Integer: Ruby runs
+       to_i on anything else, which a String would not survive here. */
+    if (!cr_user_method_ok(g, name, TY_TIME, 0) &&
+        (sp_streq(name, "iso8601") || sp_streq(name, "xmlschema")) &&
+        (argc == 0 || (argc == 1 && (comp_ntype(g->c, argv[0]) == TY_INT ||
+                                    comp_ntype(g->c, argv[0]) == TY_BIGINT)))) {
+      g->uses_time_iso = 1;
+      buf_puts(b, "sp_time_iso(");
+      cr_emit_recv(g, recv, b);
+      if (argc == 1) { buf_puts(b, ", "); cr_emit_expr(g, argv[0], b); }
+      else buf_puts(b, ", 0");
+      buf_puts(b, ")");
+      return 1;
+    }
+    /* asctime/ctime are one fixed CRuby layout; every directive in it is in the
+       verified set (probed against UTC and +09:00 instants, including the
+       space-padded single-digit day). */
+    if (argc == 0 && (sp_streq(name, "asctime") || sp_streq(name, "ctime"))) {
+      buf_puts(b, "(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ").to_s(\"%a %b %e %H:%M:%S %Y\")");
+      return 1;
+    }
+    /* HTTP-date is always GMT: Crystal's format is right but it does not
+       convert the instant, so `.to_utc` is required (probed on a +09:00
+       instance, where Ruby renders the UTC day/hour). */
+    if (argc == 0 && sp_streq(name, "httpdate")) {
+      buf_puts(b, "(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ").to_utc.to_s(\"%a, %d %b %Y %H:%M:%S GMT\")");
+      return 1;
+    }
+    /* RFC 2822 says "-0000" for a UTC instant where Crystal's %z answers
+       "+0000"; every other offset is the same text. */
+    if (argc == 0 && sp_streq(name, "rfc2822")) {
+      g->uses_time_iso = 1;
+      buf_puts(b, "sp_time_rfc2822(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")");
+      return 1;
+    }
+    /* The shapes above cover every CRuby form of these six names that has a
+       fixed text. Anything else (a non-Integer fraction count, an argument to
+       the zero-argument forms) is a named refusal rather than a Crystal call
+       Crystal does not have. */
+    if (sp_streq(name, "iso8601") || sp_streq(name, "xmlschema") ||
+        sp_streq(name, "rfc2822")) {
+      cr_mark_unsupportedf(g, id, "Time#%s with an argument that is not a "
+                                 "statically Integer fraction count", name);
+      buf_puts(b, "nil");
+      return 1;
+    }
     if (argc == 0 && sp_streq(name, "nsec")) {
       buf_puts(b, "(");
       cr_emit_recv(g, recv, b);
@@ -17300,6 +17359,29 @@ char *codegen_program_crystal(const NodeTable *nt) {
 
   /* Time#round/floor/ceil to n decimal places of the second, in whole
      nanoseconds (Ruby rounds half away from zero). */
+  /* CRuby's Time#iso8601 / #xmlschema / #rfc2822 (see cr_emit_call_special).
+     Crystal's to_rfc3339 converts the instant to UTC and its %z answers
+     "+0000" where RFC 2822 wants "-0000"; these build the CRuby text from the
+     directives the strftime probe verified. Fraction digits truncate
+     ("…123456789" with 3 → "123") and a count above nine appends zeros, as
+     CRuby does (both probed). */
+  if (g.uses_time_iso) buf_puts(&b,
+    "def sp_time_iso(t : Time, digits : Int) : String\n"
+    "  s = t.to_s(\"%Y-%m-%dT%H:%M:%S\")\n"
+    "  n = digits.to_i\n"
+    "  if n > 0\n"
+    "    f = t.nanosecond.to_s.rjust(9, '0')\n"
+    "    f += \"0\" * (n - 9) if n > 9\n"
+    "    s += \".\" + f[0, n]\n"
+    "  end\n"
+    "  s += t.utc? ? \"Z\" : t.to_s(\"%:z\")\n"
+    "  s\n"
+    "end\n"
+    "def sp_time_rfc2822(t : Time) : String\n"
+    "  s = t.to_s(\"%a, %d %b %Y %H:%M:%S \")\n"
+    "  s + (t.utc? ? \"-0000\" : t.to_s(\"%z\"))\n"
+    "end\n\n");
+
   /* CRuby's Time#inspect (see cr_emit_call_special). Crystal's inspect ends a
      UTC instant with "Z" and a local one with "+09:00" and always prints nine
      subsecond digits; CRuby writes " UTC", " +0900", and trims trailing zeros.

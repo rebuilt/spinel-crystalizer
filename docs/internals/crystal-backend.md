@@ -5871,6 +5871,33 @@ run — plus one REFUSED→BUILDFAIL (`test_nil_time_return_narrow_logic`, read
 before assignment).
 Expected: **PASS 1,108**, DIFF 73, BUILDFAIL 336, REFUSED 6,420.
 
+### M3 iteration 235: the fixed Time renderings (+2 PASS) (2026-10-29)
+
+`Time#iso8601`/`#xmlschema`/`#asctime`/`#ctime`/`#httpdate`/`#rfc2822` were
+blanket refusals (iso8601 merely built-failed). A probe over UTC, `+09:00`,
+`+05:30` and 1ns instants pins each to one rendering: `ctime`/`asctime` are
+`to_s("%a %b %e %H:%M:%S %Y")`; `httpdate` is the same format with `.to_utc`
+first (Crystal's format is right but does not convert); `iso8601`/`xmlschema`
+are `"%Y-%m-%dT%H:%M:%S"` + the requested fraction + `Z` (a UTC instant) or
+`%:z` — **`to_rfc3339` is unusable because it converts the instant to UTC**;
+`rfc2822` spells a UTC instant `-0000` where `%z` says `+0000`. Fraction digits
+truncate, a count above nine appends zeros, a negative count means none
+(probed). An argument that is not a statically Integer count is a named
+refusal, as is an argument to the zero-argument forms.
+
+End-to-end over local / UTC / `Time.at` instants the 24-line matrix is
+byte-identical on the host zone (America/Los_Angeles). Under `TZ=UTC` a *local*
+Time differs: CRuby prints `+00:00` (a `Time.at` is not `utc?` even at offset
+zero) while the helper's `t.utc?` prints `Z`, and Crystal's `to_local` under
+`TZ=UTC` IS `Time::Location::UTC`, so the distinction is not recoverable at run
+time — it needs a construction-site "this Time is UTC" fact (open question; the
+corpus host is PDT and runs with `tz=-`).
+
+Manifest delta is three programs, all NEW-EMIT: `test_time_asctime` and
+`test_time_xmlschema` REFUSED→PASS, `test_boxed_time_round_ctime`
+REFUSED→BUILDFAIL (its next obstacle is unrelated).
+Expected: **PASS 1,110**, DIFF 73, BUILDFAIL 337, REFUSED 6,417.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
