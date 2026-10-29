@@ -1,11 +1,23 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 223: full run 20261029-014342 adopted)
+Last updated: 2026-10-29 (iteration 224: partition/rpartition)
 Base commit: `7a5451013` (iteration 222, the last code step before the run)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,090** adopted (run `20261029-014342`); DIFF 70 (0 fixable);
 BUILDFAIL 349; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,428
-Status: **full run `20261029-014342` adopted: 1,090 PASS, 0 regressions.**
+Status: **`String#partition`/`#rpartition` translate (+2 PASS).**
+Crystal answers the same values as a Tuple; Ruby answers an Array, which
+matters for `.inspect`, `puts` and `.class` (a plain allowlist measured 1
+REFUSED->DIFF). The arm emits `recv.partition(...).to_a` for String/StrBuf with
+a String/Regexp separator and for an Array with a block; a non-static receiver
+keeps the refusal. Measured over all 31 programs mentioning them: **+2 PASS**
+(`test_string_partition_regex_and_puts`, `test_string_rpartition_regex`), 2
+REFUSED->BUILDFAIL (unrelated next gaps: an Int32/Int64 yield and a poly
+`(Int64 | String)` receiver), 0 lost, 0 new DIFF. An early poly refusal was
+reverted: it refused a baselined-PASS program. Expected at HEAD: **PASS
+1,092**, DIFF 70, BUILDFAIL 351, REFUSED 6,424.
+Status (iteration 223): full run `20261029-014342` adopted: 1,090 PASS,
+0 regressions.
 The run over iterations 218-222 gains exactly the three measured rungs:
 `String#swapcase`/`delete_prefix`/`delete_suffix` (+2), `Object#object_id`
 (+3) and `String#oct` (+2). No new DIFF and no new BUILDFAIL (still 349: nine

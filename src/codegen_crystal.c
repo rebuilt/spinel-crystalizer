@@ -8523,7 +8523,6 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
   TyKind srt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
-
   /* Ruby's catch/throw: a tag-scoped non-local exit. Crystal has no throw
      primitive, so the tag and the value ride a dedicated exception that
      `catch` rescues; a tag that does not match is re-raised, exactly as Ruby
@@ -12349,6 +12348,38 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
       cr_emit_recv(g, recv, b);
       buf_puts(b, ")");
       return;
+    }
+    /* Ruby's String#partition/#rpartition answer a THREE-element ARRAY;
+       Crystal's answer the same values as a Tuple, which is enough for
+       destructuring and `p` but not for `.inspect`, `puts` (Ruby's puts flattens
+       an Array) or `.class`. `.to_a` restores Ruby's container. String receivers
+       take a String or Regexp separator; an Array receiver takes a block and
+       answers the [truthy, falsy] pair. A receiver whose class is not statically
+       known keeps its refusal. */
+    if (recv >= 0 && !user_meth &&
+        (sp_streq(name, "partition") || sp_streq(name, "rpartition")) &&
+        !(comp_ntype(g->c, recv) == TY_POLY ||
+          comp_ntype(g->c, recv) == TY_UNKNOWN)) {
+      int is_str = comp_ntype(g->c, recv) == TY_STRING ||
+                   comp_ntype(g->c, recv) == TY_STRBUF;
+      int ok = (is_str && block < 0 && argc == 1 &&
+                (comp_ntype(g->c, argv[0]) == TY_STRING ||
+                 comp_ntype(g->c, argv[0]) == TY_STRBUF ||
+                 comp_ntype(g->c, argv[0]) == TY_REGEX)) ||
+               (!is_str && ty_is_array(comp_ntype(g->c, recv)) &&
+                block >= 0 && argc == 0 && sp_streq(name, "partition"));
+      if (ok) {
+        cr_emit_recv(g, recv, b);
+        buf_printf(b, ".%s(", name);
+        for (int i = 0; i < argc; i++) {
+          if (i) buf_puts(b, ", ");
+          cr_emit_expr(g, argv[i], b);
+        }
+        buf_puts(b, ")");
+        if (block >= 0) cr_emit_block(b, g, block, 0, recv, name);
+        buf_puts(b, ".to_a");
+        return;
+      }
     }
     /* Ruby's String#swapcase flips each character's case and leaves everything
        else alone; Crystal has no swapcase (its Char case predicates are

@@ -5674,6 +5674,22 @@ classified and the inventory has no stale row. The build-error tail is
 unchanged at 349 (nine clusters of 3 plus singletons, all type-model), so the
 boxed-parameter/union-receiver path remains the next structural rung.
 
+### M3 iteration 224: `String#partition`/`#rpartition` (+2 PASS) (2026-10-29)
+
+Crystal's `partition`/`rpartition` answer the same values as CRuby but as a
+`Tuple`; Ruby answers an Array, and the difference shows in `.inspect` (the
+no-argument method is Object's), `puts` (Ruby's puts flattens an Array and the
+backend's `sp_puts` takes one) and `.class` — a plain allowlist entry measured
+0 PASS, 1 REFUSED→DIFF and 3 REFUSED→BUILDFAIL. The arm emits
+`recv.partition(...).to_a` for a String/StrBuf receiver with a String or Regexp
+separator, and for an Array receiver with a block (`Array#partition`); a
+non-static receiver keeps the refusal. Measured over all 31 programs mentioning
+them: **+2 PASS** (`test_string_partition_regex_and_puts`,
+`test_string_rpartition_regex`), 2 REFUSED→BUILDFAIL on unrelated next gaps, 0
+lost, 0 new DIFF. An early poly refusal was tried and reverted because it
+refused a baselined-PASS program. Expected: **PASS 1,092**, DIFF 70,
+BUILDFAIL 351, REFUSED 6,424.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

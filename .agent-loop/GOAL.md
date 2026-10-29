@@ -109,7 +109,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `delete_prefix`/`delete_suffix`, iteration 221 a further **+3 PASS**
       (1,088 expected) from `Object#object_id`, and iteration 222 a further
       **+2 PASS** (1,090 expected) from `String#oct`, and run `20261029-014342`
-      then re-baselined **1,090 PASS** (0 regressions, DIFF 70, BUILDFAIL 349). The
+      then re-baselined **1,090 PASS** (0 regressions, DIFF 70, BUILDFAIL 349),
+      and iteration 224 a further **+2 PASS** (1,092 expected) from
+      `String#partition`/`#rpartition`. The
       remaining PASSes come from the M3 frontier: the remaining DIFFs are mostly
       structural, and the residual refusals cluster around representation rungs
       (Proc/lambda, Method and class objects, Rational/Complex, poly dispatch,
