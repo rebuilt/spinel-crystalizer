@@ -5581,6 +5581,19 @@ yield `obj`** is a correct one-line fix, but the only program it unblocks then
 hits the array-gap family, so it stays reverted until that lands. Expected:
 **PASS 1,083**, DIFF 70, BUILDFAIL 352, REFUSED 6,432.
 
+### M3 iteration 217: three candidates measured, none landable (2026-10-29)
+
+No source change. (1) The `Regexp` constant family (27 sole-obstacle programs)
+is dominated by `Regexp.new`; `x.is_a?(Regexp)` → `is_a?(Regex)` and a
+CRuby-conformant `Regexp.escape` were implemented and measured over all 177
+programs mentioning `Regexp` — no status and no emission change, because the
+programs refuse earlier at the constant. Crystal's `Regex.escape` is not Ruby's
+(probed: Ruby also escapes a literal newline, `#`, and the 17 printable
+specials). (2) `String#bytes` → `.map(&.to_i64)` is exact (probed) but changed
+no status over 149 programs while churning ~15 passing emissions. (3)
+`Struct#to_h { |k, v| }` needs a generated block-taking overload in the Struct
+emitter, not a call arm. All reverted; the counts are unchanged.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

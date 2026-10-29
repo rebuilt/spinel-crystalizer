@@ -1,11 +1,21 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 216: nil.to_h/to_a)
+Last updated: 2026-10-29 (iteration 217: three rungs measured, all reverted)
 Base commit: `61e7c92e7` (iteration 213: run `20261028-223623` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,077** adopted (run `20261028-223623`); DIFF 70 (0 fixable);
 BUILDFAIL 358; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,432
-Status: **`nil.to_h`/`nil.to_a` answer empty containers (+1 PASS).**
+Status: **no source change; three candidates measured and reverted.**
+(1) `Regexp` -> `Regex`: `x.is_a?(Regexp)` and a CRuby-conformant
+`Regexp.escape` helper were implemented (Crystal's Regex.escape differs on a
+literal newline and `#`), but over all 177 programs mentioning `Regexp` there
+was no status and no emission change -- they refuse earlier at `Regexp.new`.
+(2) `String#bytes` -> `.map(&.to_i64)` is exact (probed) but over 149 programs
+changed no status and churned ~15 passing emissions. (3) `Struct#to_h { }`
+needs a generated block-taking overload, not a call arm. Expected counts
+unchanged: **PASS 1,083**, DIFF 70, BUILDFAIL 352, REFUSED 6,432.
+Status (iteration 216): `nil.to_h`/`nil.to_a` answer empty containers
+(+1 PASS).
 Ruby's NilClass answers `{}`/`[]`; Crystal's Nil has neither. The arm emits the
 backend's boxed empty container (the untyped `{}`/`[]` spelling). Measured over
 the 9 programs using them: +1 PASS (`test_issue_3040`), 0 lost, no new DIFF.
