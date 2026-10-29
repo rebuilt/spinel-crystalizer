@@ -3668,6 +3668,7 @@ static const char *cr_core_class_name(CrGen *g, const char *n) {
   for (int i = 0; i < g->c->nclasses; i++)
     if (sp_streq(g->c->classes[i].name, n)) return NULL;   /* a user class wins */
   if (sp_streq(n, "Integer"))       return "Int";
+  if (sp_streq(n, "Numeric"))       return "Number";
   if (sp_streq(n, "NilClass"))      return "Nil";
   if (sp_streq(n, "TrueClass"))     return "Bool";
   if (sp_streq(n, "FalseClass"))    return "Bool";
@@ -4096,6 +4097,13 @@ static int cr_any_method_named(CrGen *g, const char *n) {
 }
 
 static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) {
+  /* Ruby's kind_of? IS is_a? (the same method; the exact-class question is
+     instance_of?), and Crystal spells only is_a?. A program's own kind_of?
+     keeps its name. */
+  if (sp_streq(n, "kind_of?")) {
+    TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+    if (!cr_user_method_ok(g, n, rt, recv < 0)) return "is_a?";
+  }
   /* Ruby's Array#collect! IS #map! (the same in-place transform returning the
      array); Crystal spells only map!. Guarded on the receiver being an Array
      family and not a user method, so a class's own `collect!` keeps its name. */
@@ -4535,6 +4543,7 @@ static const char *cr_missing_method(CrGen *g, int id, int recv, const char *nam
     return "Crystal has no Hash#collect; Ruby's collect answers an Array of "
            "[key, value] Arrays, so collect the pairs and map those";
   if (ty_is_hash(rt)) {
+    if (sp_streq(name, "slice"))    return "Crystal's Hash has no slice; Ruby answers a sub-hash of the given keys";
     if (sp_streq(name, "freeze"))   return "Crystal has no freeze; a Hash is not frozen at runtime";
     if (sp_streq(name, "frozen?"))  return "Crystal has no frozen?";
     if (sp_streq(name, "sort"))     return "Hash has no sort; collect the pairs and sort those";
@@ -4888,7 +4897,7 @@ static int cr_builtin_ok(const char *n) {
        for exactly this (Ruby's Enumerable#collect IS #map), and `collect!` is
        translated to `map!`. */
     "sort!", "uniq!", "sort_by!", "replace", "product", "reverse_each",
-    "lines", "each_char", "zero?", "===", "collect", "collect!", "!~",
+    "lines", "each_char", "zero?", "===", "collect", "collect!", "!~", "one?",
   };
   for (size_t i = 0; i < sizeof ok / sizeof ok[0]; i++)
     if (sp_streq(n, ok[i])) return 1;
@@ -10293,6 +10302,27 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, "nil");
       return 1;
     }
+    /* Crystal has one Bool for Ruby's two classes and no Object superclass for
+       its value types, so the type test would answer the wrong Bool. Ruby's
+       answers are exact folds: every value is an Object, and TrueClass /
+       FalseClass ask the value itself. The receiver may be nil without Ruby
+       complaining (`nil.is_a?(TrueClass)` is false), so it is not asserted. */
+    if (is_const_arg && argc == 1) {
+      const char *fn = nt_str(g->nt, argv[0], "name");
+      if (fn && (sp_streq(fn, "Object") || sp_streq(fn, "BasicObject"))) {
+        buf_puts(b, "true");
+        return 1;
+      }
+      if (fn && (sp_streq(fn, "TrueClass") || sp_streq(fn, "FalseClass"))) {
+        int sv = g->nil_ok;
+        g->nil_ok = 1;
+        buf_puts(b, "(");
+        cr_emit_recv(g, recv, b);
+        buf_printf(b, " == %s)", sp_streq(fn, "TrueClass") ? "true" : "false");
+        g->nil_ok = sv;
+        return 1;
+      }
+    }
   }
 
   /* Ruby's bare `Hash.new` / `Array.new` answer an empty container. A
@@ -11429,6 +11459,28 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
+  /* Ruby's Hash#merge with NO argument answers a shallow copy of the hash;
+     Crystal's merge requires the other hash ("given 0, expected 1"). */
+  if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "merge") &&
+      ty_is_hash(comp_ntype(g->c, recv)) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".dup");
+    return 1;
+  }
+  /* A receiver whose class is not statically known can be an Integer (chr is
+     that codepoint) or a String (its first character); the two Crystal forms
+     differ, and a union has neither, so name the refusal rather than ship the
+     build error. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "chr") &&
+      (comp_ntype(g->c, recv) == TY_POLY ||
+       comp_ntype(g->c, recv) == TY_UNKNOWN)) {
+    cr_mark_unsupported(g, id, "String#chr/Integer#chr on a receiver whose class "
+                              "is not statically known (the two Crystal forms "
+                              "differ)");
+    buf_puts(b, "nil");
+    return 1;
+  }
   /* Ruby's String#chr is a different construct: the first CHARACTER of the
      string ("あいう".chr is "あ", "".chr is ""). Crystal has no String#chr, but
      the spelling s[0, 1] is exact -- String#[] counts characters in both
@@ -11875,6 +11927,12 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
     cr_setter_val_active = -1;
     return;
   }
+  /* Ruby's `fail` IS Kernel#raise under another name, with the same three
+     shapes (`fail`, `fail "msg"`, `fail Class, "msg"`); normalise the name
+     before the call is built so every raise arm -- and the generic spelling --
+     applies unchanged. A receiverless call only: `x.fail` is a user method. */
+  if (recv < 0 && sp_streq(name, "fail") &&
+      !cr_user_method_ok(g, name, TY_UNKNOWN, 1)) name = "raise";
   CrCall c = { id, name, recv, argc, argv, block };
   if (cr_emit_call_special(g, &c, b)) return;
   /* Ruby's self-returning element iterators (each, times, upto, ...) answer the
@@ -11971,7 +12029,8 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
     /* is_a?(Const): Crystal's is_a? takes a TYPE, so a constant argument (a
        builtin or user class name) is valid and emitted as-is. A non-constant
        argument (a variable holding a class) has no Crystal form -- refused. */
-    int isa_const = sp_streq(name, "is_a?") && argc == 1 &&
+    int isa_const = (sp_streq(name, "is_a?") || sp_streq(name, "kind_of?")) &&
+                    argc == 1 &&
                     nt_kind(g->nt, argv[0]) == NK_ConstantReadNode;
     int user_meth = cr_user_method_ok(g, name, rt, bare);
     /* The callee's scope, so an argument at a widened parameter position can be

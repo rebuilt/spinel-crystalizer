@@ -87,9 +87,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       expected) from SpStr reads and widened-hash `dig`/`values_at`, and
       iteration 208 a further **+3 PASS** (1,056 expected) from
       `String#chomp`/`#ord`/`#chop`, and iteration 209 a further **+3 PASS**
-      (1,059 expected) from the `collect`/`collect!` aliases, and iteration 210
-      a further **+3 PASS** (1,062 expected) from `!~`; the DIFF
-      count is unchanged at 71. The
+      (1,059 expected) from the `collect`/`collect!` aliases, iteration 210
+      a further **+3 PASS** (1,062 expected) from `!~`, and iteration 211 a
+      further **+6 PASS** (1,068 expected, DIFF 70) from `kind_of?`/`fail`/
+      `one?` and the `is_a?` constant folds (which also turns the
+      `test_poly_is_a` DIFF into a PASS, so 70 DIFFs remain). The
       remaining PASSes come from the M3 frontier: the remaining DIFFs are mostly
       structural, and the residual refusals cluster around representation rungs
       (Proc/lambda, Method and class objects, Rational/Complex, poly dispatch,

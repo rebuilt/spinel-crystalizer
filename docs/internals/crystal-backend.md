@@ -5465,6 +5465,26 @@ unchecked `ARGV[0]` dynamic index (an open question of its own) — a hidden
 divergence is never worth two PASSes. Expected: **PASS 1,062**, DIFF 71,
 BUILDFAIL 319, REFUSED 6,489.
 
+### M3 iteration 211: `kind_of?`, `fail`, `one?` and the `is_a?` folds (+6 PASS) (2026-10-29)
+
+`kind_of?` is `is_a?` under another name, `fail` is `raise` under another name,
+and `one?` was simply missing from the allowlist; adding all three exposed a
+pre-existing `is_a?` bug family. `cr_core_class_name` mapped both `TrueClass`
+and `FalseClass` to `Bool` (so `true.is_a?(FalseClass)` answered true), mapped
+`Object` to Crystal's `Object` (false for every value type, where Ruby says
+true), and left `Numeric` unmapped (Crystal has no `Numeric`, so
+`is_a?(Numeric)` was a build error). The is_a?/kind_of? arm now folds
+`Object`/`BasicObject` to `true`, `TrueClass`/`FalseClass` to `== true`/`false`,
+and `Numeric` to Crystal's `Number`. Also: `Hash#merge` with no argument emits
+`.dup` (Ruby answers a copy, Crystal's merge needs an argument), and two named
+refusals replace guaranteed build errors — `Hash#slice` and `chr` on a receiver
+whose class is not statically known. Measured: family subset (212 programs)
+**+5 PASS**; wide subset (816 programs mentioning the affected names) 3 more
+REFUSED→PASS and **DIFF→PASS `test_poly_is_a`**, 0 PASS lost, 0 new DIFF.
+**+6 PASS total, DIFF 71→70.** `String#getbyte` was measured in the same pass
+and dropped (no PASS; both programs stop on unrelated gaps). Expected:
+**PASS 1,068**, DIFF 70, BUILDFAIL 319, REFUSED 6,484.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

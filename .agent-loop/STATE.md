@@ -1,11 +1,25 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 210: `!~` allowlist)
+Last updated: 2026-10-29 (iteration 211: kind_of?/fail/one? + is_a? folds)
 Base commit: `cde373d01` (iteration 206: full run adopted, 1,047 PASS)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,047** adopted (run `20261028-174235`, at `f65397415`); DIFF 71
 (0 fixable); BUILDFAIL 322; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,497
-Status: **`!~` now translates (+3 PASS).**
+Status: **`kind_of?`/`fail`/`one?` + `is_a?` constant folds (+6 PASS).**
+`kind_of?` is `is_a?` and `fail` is `raise` under other names; `one?` was
+missing from the allowlist. Adding them exposed a pre-existing `is_a?` bug
+family, now fixed by folding the constant: `Object`/`BasicObject` -> `true`,
+`TrueClass`/`FalseClass` -> `== true`/`false`, `Numeric` -> Crystal's
+`Number` (Crystal has no `Numeric`). `Hash#merge` with no argument emits
+`.dup`; `Hash#slice` and `chr` on a receiver whose class is not static get
+named refusals instead of build errors. Measured: 212-program family subset
++5 PASS; 816-program wide subset 3 more REFUSED->PASS and DIFF->PASS
+`test_poly_is_a`, 0 PASS lost, 0 new DIFF. **+6 PASS total, DIFF 71 -> 70.**
+`String#getbyte` was measured and dropped (no PASS, both programs stop on
+unrelated gaps). Expected at HEAD: **PASS 1,068**, DIFF 70, BUILDFAIL 319,
+REFUSED 6,484. `test_poly_is_a`'s inventory row must be removed at the next
+re-baseline.
+Status (iteration 210): `!~` allowlist (+3 PASS).
 It was a stale half of the `=~` allowlist entry: Crystal 1.21 has `String#!~`,
 `Regexp#!~` and `Object#!~` (`!(self =~ other)`, honouring a program's own
 `=~`), all answering Ruby's `Bool`. One allowlist entry emits `recv.!~(arg)`.
@@ -760,10 +774,11 @@ in `BLOCKERS.md`, and then left the M2 count.
 ## Corpus re-baseline debt
 
 None. Run `20261028-174235` is adopted (PASS 1,047, 0 regressions, 71 DIFFs
-classified); HEAD is six commits ahead (the globals rung +6, the global `op=`
+classified); HEAD is seven commits ahead (the globals rung +6, the global `op=`
 tail +1, push/`<<` value position +0, the chomp/ord/chop rung +3, the
-`collect`/`collect!` aliases +3, and `!~` +3, all measured) and the next full
-run will confirm **1,062**.
+`collect`/`collect!` aliases +3, `!~` +3, and the kind_of?/fail/one? + is_a?
+folds +6, all measured) and the next full run will confirm **1,068** / 70
+DIFF.
 ## Tree note (other writer)
 
 `docs/internals/crystal-corpus-delta.md` is an untracked spec written by another
@@ -844,8 +859,10 @@ or a nilable-call receiver first).
 ## Next item
 
 1. **The next loop-owned full corpus run** (the driver's turn; iteration 206 was
-   the last one, so ~211) — it will verify **1,062** PASS / 71 DIFF / 319
-   BUILDFAIL / 6,489 REFUSED and re-baseline. Do not re-baseline from a subset.
+   the last one) — it will verify **1,068** PASS / 70 DIFF / 319 BUILDFAIL /
+   6,484 REFUSED and re-baseline. At the adoption it must also remove
+   `test_poly_is_a`'s row from `test/crystal_diff_inventory.tsv` (the program is
+   PASS now). Do not re-baseline from a subset.
 2. **A dynamic Array index answers nil (Ruby) but raises (Crystal)** — measured
    at 210 on `test_slice_length_overflow`: `n = ARGV[0].to_i` with no arguments
    is Ruby's `nil.to_i` (0), while the emitted `ARGV[0_i64]` raises `IndexError`.
