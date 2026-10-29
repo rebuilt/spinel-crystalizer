@@ -1,11 +1,22 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 204: user globals landed, +5 PASS)
-Base commit: `1ebd1b387` (iteration 203: frontier re-surveyed)
+Last updated: 2026-10-29 (iteration 205: global op= parenthesised, +1 PASS)
+Base commit: `3f0ff526f` (iteration 204: user globals landed, +5 PASS)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,042 PASS)
 PASS **1,042** adopted (run `20261028-163146`, at `c4f1fab9c`); DIFF 71
 (0 fixable); BUILDFAIL 319; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,505
-Status: **user globals landed: +5 PASS, 0 DIFF.**
+Status: **a global `op=` is parenthesised and its tail form lands: +1 PASS.**
+Iteration 204 refused `$x op= v` as a method tail because it answered 10 where
+Ruby says 8; the emitted code showed the cause — `y = ($n += 3) + 2` became
+`y = SpGlob.n = SpGlob.n.not_nil! + 3 + 2`, the unparenthesised assignment
+absorbing the surrounding operator. With
+`(SpGlob.n = SpGlob.n.not_nil! + 3)` the tail and inline forms both agree, so the
+tail restriction is removed and `test_gvar_opassign_value` PASSes. The 180
+programs mentioning a global are now **6 PASS / 4 BUILDFAIL / 170 REFUSED,
+0 DIFF**; `$x &&= v` and poly op-assign stay refused (the canary uses the
+former). Expected adopted-relative counts: **PASS 1,053**, DIFF 71, BUILDFAIL
+319, REFUSED 6,496.
+Status (iteration 204): user globals landed: +5 PASS, 0 DIFF.
 One class property per global in an emitted `module SpGlob`, typed from the
 analyzer (concrete → `T?` with the `$!` read rule, poly → `SpValue`). Reads,
 writes and `||=` are emitted; `$x op= v` only as a **statement** (as a method

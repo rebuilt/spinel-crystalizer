@@ -48,8 +48,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       BUILDFAIL 319, REFUSED 6,505), 3 gained, 0 lost, and iteration 199 a further
       **+4 PASS** (1,046 expected) from the Time rung, and iteration 200 a further
       **+1 PASS** (1,047 expected) from its unit form, and iteration 204 a further
-      **+5 PASS** (1,052 expected) from user globals. The count continues
-      below.
+      **+5 PASS** (1,052 expected) from user globals, and iteration 205 a further
+      **+1 PASS** (1,053 expected) from parenthesising a global `op=`. The count
+      continues below.
       Requires a loop-owned full corpus run and a deliberate re-baseline of
       `test/crystal_corpus_baseline.txt`. Record the new count here.
       Progress: **1,042 PASS** adopted from run `20261028-163146`

@@ -5366,6 +5366,19 @@ blanket refusal now assert `$x &&= 1` (a capability update, not a weakening).
 Expected adopted-relative counts: **PASS 1,052**, DIFF 71, BUILDFAIL 319,
 REFUSED 6,497.
 
+### M3 iteration 205: a global `op=` is parenthesised, and the tail form lands (+1 PASS) (2026-10-29)
+
+Iteration 204 refused `$x op= v` as a method tail because it answered 10 where
+Ruby says 8. The emitted code showed why: `y = ($n += 3) + 2` became
+`y = SpGlob.n = SpGlob.n.not_nil! + 3 + 2` — the assignment was not parenthesised,
+so the surrounding operator folded into its right-hand side. With
+`(SpGlob.n = SpGlob.n.not_nil! + 3)` the tail and inline forms both agree, so the
+tail restriction is removed. `test_gvar_opassign_value` PASSes; the 180 programs
+mentioning a global are now **6 PASS / 4 BUILDFAIL / 170 REFUSED, 0 DIFF**.
+`$x &&= v` and poly op-assign stay refused (the honesty canaries use the former).
+Expected adopted-relative counts: **PASS 1,053**, DIFF 71, BUILDFAIL 319,
+REFUSED 6,496.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

@@ -5496,9 +5496,12 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       int gi = -1;
       for (int i = 0; i < g->nglobs; i++)
         if (n && sp_streq(g->globs[i], n)) { gi = i; break; }
-      if (gi >= 0 && op && g->glob_types[gi] != TY_POLY && id != g->tail_value) {
-        buf_printf(b, "SpGlob.%s = SpGlob.%s.not_nil! %s ", n + 1, n + 1, op);
+      if (gi >= 0 && op && g->glob_types[gi] != TY_POLY) {
+        /* Parenthesised: `y = ($n += 3) + 2` must not fold the `+ 2` into the
+           assignment's right-hand side (it answered 10 where Ruby says 8). */
+        buf_printf(b, "(SpGlob.%s = SpGlob.%s.not_nil! %s ", n + 1, n + 1, op);
         cr_emit_expr(g, nt_ref(g->nt, id, "value"), b);
+        buf_puts(b, ")");
         return;
       }
       /* A method's TAIL op-assign is refused: `test_gvar_opassign_value` answers
