@@ -1,13 +1,24 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 253: adopted run 20261029-120806)
-Base commit: `21e83e2fd` (iteration 252)
+Last updated: 2026-10-29 (iteration 254: prepend probe, no source change)
+Base commit: `a1f76c20d` (iteration 253, unchanged)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,119** adopted (run `20261029-120806`); DIFF 70 (0 fixable);
 BUILDFAIL 323; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,425
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, and `20261029-120806` 1,119. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **run `20261029-120806` adopted: 1,119 PASS, 0 regressions.** The run
+Status: **no source change; the `String#prepend` multi-arg rung was measured and
+reverted.** The probe (prepend in the SpStr mutator set, paren-transparent
+`cr_read_is_spstr`, and a conditionally emitted variadic `SpStr#prepend` reopen)
+matched CRuby standalone, but its only manifest delta was one REFUSED→BUILDFAIL
+with no PASS (`test_yield_string_mutator_tail`); the other three `prepend`
+programs need the frozen-literal model (`"hello".prepend` must raise
+FrozenError), an operator-write lowering, or are an Array `prepend` (already
+`unshift`). The neighbours were checked too: `include` (4) is top-level
+`include M`, which Crystal cannot express by including a `self.`-method module
+into Object, and `strip!` (5) is `split`-element mutation, needing the mutable
+element (Array(SpStr)) model. Tree unchanged at `a1f76c20d`; gate (--fast) green.
+Status (iteration 253): run `20261029-120806` adopted: 1,119 PASS, 0 regressions. The run
 over iterations 249–252 gains exactly the five measured PASSes
 (`test_unassigned_global_in_and_or` poly-global truthiness;
 `test_hash_slice`/`test_hash_except`; `test_hash_to_hash_answers_receiver` and
