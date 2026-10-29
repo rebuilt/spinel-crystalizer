@@ -6102,6 +6102,20 @@ own truthiness); a `size`/`length` refusal keyed on the boxed flag (it refused
 two failing programs never reach it). Manifest delta is the one BUILDFAIL.
 Expected: **PASS 1,114**, DIFF 70, BUILDFAIL 323, REFUSED 6,430.
 
+### M3 iteration 248: run `20261029-104723` adopted (1,114 PASS, BUILDFAIL 323) (2026-10-29)
+
+The driver's full run over iterations 244–247 is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,114 /
+DIFF 70 / EXITDIFF 2 / BUILDFAIL 323 / BUILDTIMEOUT 0 / REFUSED 6,430** over
+7,939 programs, with `crystal_corpus_gate.sh` reporting 0 regressions against the
+previous 1,114 baseline. Its delta is exactly the twelve BUILDFAIL→REFUSED
+conversions measured in those iterations — the union-receiver `sub`/`gsub`/`slice`
+family, the union `eql?`/`equal?` family, the uppercase method/global names and
+the boxed `Hash#key?` — with PASS and DIFF unchanged. The inventory check against
+the run and the agent gate are green. One gate invocation reported three ledger
+cases as "does not compile" and the next passed on the same tree: a transient
+parallel-build flake, worth a re-run before any revert.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

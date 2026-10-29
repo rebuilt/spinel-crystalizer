@@ -1,15 +1,26 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 247: key? on a boxed value refused)
-Base commit: `ad80135f9` (iteration 246)
+Last updated: 2026-10-29 (iteration 248: adopted run 20261029-104723)
+Base commit: `d270cd62f` (iteration 247)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,114** adopted (run `20261029-094407`); DIFF 70 (0 fixable);
-BUILDFAIL 335; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,418
-(expected at HEAD after iteration 247: BUILDFAIL 323, REFUSED 6,430)
+PASS **1,114** adopted (run `20261029-104723`); DIFF 70 (0 fixable);
+BUILDFAIL 323; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,430
 
-**Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, and `20261029-094407` 1,114. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **`Hash#key?` on a boxed value is refused (1 BUILDFAIL→REFUSED, no PASS
-change).** Crystal spells only `has_key?`, and the dispatch seam has no `key?`
+**Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status: **run `20261029-104723` adopted: 1,114 PASS, 0 regressions.** The run
+over iterations 244–247 moves exactly the measured set — twelve
+BUILDFAIL→REFUSED conversions (the union-receiver `sub`/`gsub`/`slice` and
+`eql?`/`equal?` families, the uppercase method/global names, and the boxed
+`Hash#key?`) and nothing else, so PASS/DIFF hold at 1,114/70 and BUILDFAIL falls
+338→323. `test/crystal_corpus_baseline.txt` is re-baselined; the corpus gate, the
+inventory check against the run and the agent gate are green.
+**Tooling note:** one `crystal_agent_gate.sh` run reported three ledger cases as
+"emitted Crystal does not compile" (`safe_nav_nilable_ivar`,
+`conditional_ivar_is_nilable`, `exist_to_exists`) and the very next run passed
+with the same tree — a transient parallel-build/cache flake, not a code
+regression. Re-run before reverting on a ledger failure.
+Status (iteration 247): `Hash#key?` on a boxed value is refused (1 BUILDFAIL→REFUSED, no PASS
+change). Crystal spells only `has_key?`, and the dispatch seam has no `key?`
 arm, so `g = options[group]; g.key?(key)` shipped a build error. Three probes
 were measured and reverted this iteration: the poly-global truthiness rung (the
 `g_DEBUG` rename builds, but `$DEBUG` is only READ, so the analyzer records a
@@ -1172,10 +1183,10 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-None. Run `20261029-094407` is adopted (PASS 1,114, 0 regressions, 70 DIFFs
-classified, inventory clean; re-baselined in this commit). The run's delta over
-the previous baseline is exactly the four measured steps: +1 PASS and four
-DEFECT→REFUSED conversions, nothing else.
+None. Run `20261029-104723` is adopted (PASS 1,114, 0 regressions, 70 DIFFs
+classified, inventory clean; re-baselined in this commit). Its delta over the
+previous baseline is exactly the twelve BUILDFAIL→REFUSED conversions measured in
+iterations 244–247, with PASS and DIFF unchanged.
 
 ## Tree note (other writer)
 

@@ -740,8 +740,8 @@ REFUSED     test_boxed_proc_parameters_lambda
 REFUSED     test_boxed_push_statement
 REFUSED     test_boxed_quantifier_pattern
 REFUSED     test_boxed_random_methods
-BUILDFAIL   test_boxed_range_eq_float_range
-BUILDFAIL   test_boxed_range_eql
+REFUSED     test_boxed_range_eq_float_range
+REFUSED     test_boxed_range_eql
 BUILDFAIL   test_boxed_range_iterators
 BUILDFAIL   test_boxed_range_percent
 PASS        test_boxed_range_step
@@ -1826,7 +1826,7 @@ REFUSED     test_dig_recv_hold_rest
 REFUSED     test_dig_with_splat_keys
 REFUSED     test_dir_block_forms_answer_nil
 REFUSED     test_dir_chdir_forwarded_block
-BUILDFAIL   test_dir_entries_children
+REFUSED     test_dir_entries_children
 REFUSED     test_dir_entries_encoding
 PASS        test_dir_exist
 REFUSED     test_dir_for_fd_and_enumerable
@@ -1983,7 +1983,7 @@ REFUSED     test_empty_hash_key_through_tap
 REFUSED     test_empty_hash_literal_kwsplat
 REFUSED     test_empty_hash_method_return
 REFUSED     test_empty_hash_nonscalar_key
-BUILDFAIL   test_empty_hash_param_default
+REFUSED     test_empty_hash_param_default
 BUILDFAIL   test_empty_hash_poly_keys
 PASS        test_empty_hash_receiver_call
 PASS        test_empty_hash_takes_return_type
@@ -4489,7 +4489,7 @@ REFUSED     test_module_function_includer_self
 REFUSED     test_module_function_in_reopened_body
 REFUSED     test_module_function_namespace
 REFUSED     test_module_function_of_alias
-BUILDFAIL   test_module_function_shadows_kernel
+REFUSED     test_module_function_shadows_kernel
 PASS        test_module_function_str_method_param
 REFUSED     test_module_included_class_and_toplevel
 REFUSED     test_module_include_p
@@ -5204,7 +5204,7 @@ REFUSED     test_poly_hash_is_int_with_user_hash
 BUILDFAIL   test_poly_hash_key_p_kinds
 REFUSED     test_poly_hash_merge_beside_user_method
 REFUSED     test_poly_hash_merge_long_keywords
-BUILDFAIL   test_poly_hash_slice_recv_from_dispatch
+REFUSED     test_poly_hash_slice_recv_from_dispatch
 REFUSED     test_poly_hash_slice_splat_keys
 REFUSED     test_poly_hash_slice_under_poly_user_slice
 REFUSED     test_poly_hash_surface
@@ -5380,7 +5380,7 @@ PASS        test_poly_recv_map_join
 PASS        test_poly_recv_range_sym_hash_dispatch
 REFUSED     test_poly_recv_repeated_each_index
 REFUSED     test_poly_recv_runtime_regex_scan
-BUILDFAIL   test_poly_recv_string_shortcut_beside_class_method
+REFUSED     test_poly_recv_string_shortcut_beside_class_method
 BUILDFAIL   test_poly_recv_str_transform_class_method
 REFUSED     test_poly_recv_to_i_user
 REFUSED     test_poly_recv_two_arg_slice
@@ -5407,7 +5407,7 @@ REFUSED     test_poly_size_user_return
 REFUSED     test_poly_slice_assign
 REFUSED     test_poly_slice_bang_recv_root
 REFUSED     test_poly_slice_non_object_receiver
-BUILDFAIL   test_poly_slice_three_keys_compare
+REFUSED     test_poly_slice_three_keys_compare
 REFUSED     test_poly_slot_op_assign
 PASS        test_poly_slot_typed_array_read
 REFUSED     test_poly_splat_anonymous_rest
@@ -5454,7 +5454,7 @@ REFUSED     test_poly_string_transforms
 REFUSED     test_poly_str_search_oint_beside_user_method
 BUILDFAIL   test_poly_struct_long_class_name_aset
 REFUSED     test_poly_struct_member_write
-BUILDFAIL   test_poly_sub_regexp_user_method_name
+REFUSED     test_poly_sub_regexp_user_method_name
 REFUSED     test_poly_sub_runtime_regexp
 REFUSED     test_poly_sum_non_numeric_elements
 PASS        test_poly_symbol_range_slice
@@ -6258,7 +6258,7 @@ REFUSED     test_safe_nav_builtin_scalar
 REFUSED     test_safe_nav_chain_receiver_once
 BUILDFAIL   test_safe_nav_chunk_family
 REFUSED     test_safe_nav_class_value_hoisted_arg
-BUILDFAIL   test_safe_nav_hash_face_boxed
+REFUSED     test_safe_nav_hash_face_boxed
 PASS        test_safe_navigation_returns_nil
 REFUSED     test_safe_nav_int_into_nullable_slot
 REFUSED     test_safe_nav_iter_stmt
@@ -6537,7 +6537,7 @@ REFUSED     test_socket_tcp_server_sockets_for_fd
 REFUSED     test_socket_tcp_thread
 REFUSED     test_socket_udp_unix_options
 REFUSED     test_socket_unpack_sockaddr_un_edges
-BUILDFAIL   test_sort_block_nil_answer
+REFUSED     test_sort_block_nil_answer
 BUILDFAIL   test_sort_block_nil_compare
 REFUSED     test_sort_block_poly_receiver
 PASS        test_sort_by_array_key
@@ -7658,7 +7658,7 @@ REFUSED     test_unary_minus_on_negative_literal
 PASS        test_unary_operator_methods
 REFUSED     test_unary_op_method_obj
 REFUSED     test_unary_sign_no_method
-BUILDFAIL   test_unassigned_global_in_and_or
+REFUSED     test_unassigned_global_in_and_or
 REFUSED     test_unassigned_ivar_reads_nil
 REFUSED     test_unbound_method_bind_call
 REFUSED     test_unbound_method_identity
