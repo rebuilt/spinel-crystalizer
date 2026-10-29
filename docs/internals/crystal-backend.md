@@ -6262,6 +6262,23 @@ raises instead of answering a wrong 0. Manifest delta is three programs:
 re-emit the helper unchanged. A 79-program targeted run shows no regressions.
 Expected: **PASS 1,124**, DIFF 64, BUILDFAIL 323, REFUSED 6,426.
 
+### M3 iteration 263: zero-argument Array set operations (2 REFUSED→PASS) (2026-10-29)
+
+Ruby's `Array#difference`/`#intersection` with no other array answer a shallow
+copy of the receiver (duplicates preserved: `[1, 1, 2].intersection` is
+`[1, 1, 2]`), `Array#fetch_values` with no keys answers an empty Array, and
+`Array#union` with no argument dedupes. Crystal has none of the four names. The
+no-argument forms now emit `.dup`, `Array(SpValue).new` and `.uniq`; `union` is
+gated to the homogeneous scalar array kinds, because Ruby dedupes with
+hash/eql? while Crystal's `uniq` compares with `==` (2 and 2.0 are distinct to
+`eql?` and equal to `==`). `test_array_zero_arg_set_ops` PASSes. Landing it
+exposed a hidden wrong arm: `[].sample` emitted `.sample` and raised
+`IndexError` where CRuby answers nil, so an empty array LITERAL now answers
+`nil` (a constant) and `test_crashers_536` PASSes as well. Manifest delta is
+exactly those two programs, both REFUSED→PASS; an 87-program subset over every
+corpus file naming these methods loses no PASS.
+Expected: **PASS 1,126**, DIFF 64, BUILDFAIL 323, REFUSED 6,424.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

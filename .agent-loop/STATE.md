@@ -1,14 +1,25 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 262: Float runtime-ndigits rounding)
-Base commit: `fd32c370f` (iteration 261)
+Last updated: 2026-10-29 (iteration 263: zero-argument Array set operations)
+Base commit: `14b37fe04` (iteration 262)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,121** adopted (run `20261029-125834`); DIFF 68 (0 fixable);
 BUILDFAIL 323; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,425
-(expected at HEAD after iteration 262: PASS 1,124, DIFF 64)
+(expected at HEAD after iteration 263: PASS 1,126, DIFF 64, REFUSED 6,424)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, and `20261029-125834` 1,121. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **Float rounding with a runtime ndigits picks the class by value
+Status: **Zero-argument Array set operations (2 REFUSED→PASS).** Ruby's
+`Array#difference`/`#intersection` with no other array answer a shallow copy
+(duplicates preserved), `#fetch_values` with no keys an empty Array, and
+`#union` with no argument a deduped copy. Crystal has none of the four names, so
+the no-argument forms now emit `.dup`, `Array(SpValue).new` and `.uniq`, with
+`union` gated to the homogeneous scalar kinds (Ruby dedupes with hash/eql?,
+Crystal's `uniq` with `==`). Landing it exposed a hidden wrong arm:
+`[].sample` raised IndexError where CRuby answers nil, so an empty array
+LITERAL now answers `nil`, and `test_crashers_536` passes too. Manifest delta is
+exactly the two programs (both REFUSED→PASS); an 87-program subset loses no
+PASS. Expected at HEAD: **PASS 1,126**, DIFF 64, BUILDFAIL 323, REFUSED 6,424.
+Status (iteration 262): **Float rounding with a runtime ndigits picks the class by value
 (DIFF→PASS).** CRuby answers an Integer when ndigits <= 0 and a Float when
 > 0, even when the ndigits is a value. A literal was already handled (`.to_i`),
 but a non-literal stayed `Float64`, so `round(0)` printed `3.0` and the
@@ -1559,6 +1570,15 @@ or a nilable-call receiver first).
     path now returns `Float64 | Int64` (Integer when ndigits <= 0), clamps the
     scale past `10.0 ** 308`, and raises for an unrepresentable `ceil` Bignum.
     Its inventory row goes stale at the next adoption.
+23. ~~**Zero-argument Array set operations**~~ — **landed at iteration 263**
+    (+2 PASS: `test_array_zero_arg_set_ops`, `test_crashers_536`). The same
+    survey pass showed the remaining single-name tail is 1–4 programs per name:
+    `strip!` 4, `include` 4, `lazy` 3, `instance_variable_set` 3, `sub!` 2,
+    `sample` 2 (non-empty: RNG fidelity), `ord` 2, `[]=` 2, `intersect?` 2
+    (Crystal 1.21 has no `intersects?`), `chunk` 2, `chomp!` 2, `lambda` 2.
+    The larger buckets are still the value models (`proc` 68 sole, pattern
+    matching 64, 64-bit overflow 53, mutable String 45, kwarg hash 45,
+    class objects 33) and the `__enum_*` Enumerator shim (10 DIFFs).
 
 ## History pointer
 

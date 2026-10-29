@@ -13026,6 +13026,49 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
       cr_emit_recv(g, recv, b);
       return;
     }
+    /* Ruby's Array#sample with no argument on an EMPTY array answers nil;
+       Crystal's `sample` raises IndexError ("Can't sample empty collection").
+       Only a literal empty receiver is decided here (the answer is a constant);
+       a non-empty sample stays on its existing path. This arm is what lets a
+       program with `[].sample` through the set-operation refusal below without
+       turning into a crash. */
+    if (block < 0 && argc == 0 && recv >= 0 && !user_meth &&
+        sp_streq(name, "sample") && nt_kind(g->nt, recv) == NK_ArrayNode) {
+      int sn = 0;
+      nt_arr(g->nt, recv, "elements", &sn);
+      if (sn == 0) {
+        buf_puts(b, "nil");
+        return;
+      }
+    }
+    /* Ruby's ZERO-ARGUMENT Array set operations. `difference` and
+       `intersection` with no other array answer a shallow copy of the receiver
+       (duplicates preserved -- `[1, 1, 2].intersection` is `[1, 1, 2]`), and
+       `fetch_values` with no keys answers an empty Array. Crystal has no such
+       names. `union` with no argument DEDUPES, and Ruby dedupes with hash/eql?
+       where Crystal's `uniq` compares with `==`: 2 and 2.0 are the same element
+       to `==` but different to `eql?`, so only a homogeneous scalar receiver
+       (whose `==` and `eql?` agree) takes the `uniq` spelling; a poly or nested
+       receiver keeps its refusal. */
+    if (block < 0 && argc == 0 && recv >= 0 && !user_meth) {
+      TyKind zt = comp_ntype(g->c, recv);
+      if ((sp_streq(name, "difference") || sp_streq(name, "intersection")) &&
+          ty_is_array(zt)) {
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ".dup");
+        return;
+      }
+      if (sp_streq(name, "union") &&
+          (zt == TY_INT_ARRAY || zt == TY_FLOAT_ARRAY || zt == TY_STR_ARRAY)) {
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ".uniq");
+        return;
+      }
+      if (sp_streq(name, "fetch_values") && ty_is_array(zt)) {
+        buf_puts(b, "Array(SpValue).new");
+        return;
+      }
+    }
     /* Ruby's Array#delete_at answers nil for an out-of-range index; Crystal's
        raises IndexError and has no nil form, so the helper clamps to nil. A use
        that needs the element (never nil-tolerant) keeps the build error. */
