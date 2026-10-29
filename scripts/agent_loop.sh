@@ -61,6 +61,16 @@ SESSION="${LOOP_SESSION:-ses_crystalizerloop_$(date +%Y%m%d_%H%M%S)}"
 MAX_ITERS="${LOOP_MAX_ITERS:-40}"
 CORPUS_EVERY="${LOOP_CORPUS_EVERY:-5}"
 CORPUS_JOBS="${LOOP_CORPUS_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 8)}"
+# A `crystal build --release` peaks around 1 GiB. The host can be busy with a
+# local model server (77 GiB RSS observed), and 24 parallel builds then become
+# OOM-killed BUILDTIMEOUTs that look like PASS regressions. Cap by what is
+# actually available; LOOP_CORPUS_JOBS is an upper bound, not a guarantee.
+if [ -r /proc/meminfo ]; then
+  avail_mb=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)
+  mem_jobs=$((avail_mb / 1024))
+  [ "$mem_jobs" -lt 1 ] && mem_jobs=1
+  [ "$mem_jobs" -lt "$CORPUS_JOBS" ] && CORPUS_JOBS=$mem_jobs
+fi
 RUN_TIMEOUT="${LOOP_RUN_TIMEOUT:-4h}"
 STALL_LIMIT="${LOOP_STALL_LIMIT:-3}"
 FAIL_LIMIT="${LOOP_FAIL_LIMIT:-3}"

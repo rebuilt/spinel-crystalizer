@@ -288,6 +288,7 @@ unchanged; the run adds `meta.tsv`, `env.txt`, `emit.tsv`, `partition.tsv`, and
 | `env_fp` mismatch | Full run, name the changed line(s) |
 | Emission fails for a program | Recorded as `-` by the manifest pass and `REFUSED` by the corpus runner. The current tooling cannot tell a clean refusal from a `spinel` crash, so it treats both as refused; the per-turn refusal gate is the guard against a regression there |
 | `crystal build` crash/timeout | Recorded as `BUILDFAIL`/`BUILDTIMEOUT` by the runner; `BUILDTIMEOUT` and `CRASH` are never reused |
+| Parallel builds OOM-killed on a busy host | A killed build is `BUILDTIMEOUT` (exit 137), which looks exactly like a PASS regression. `agent_loop.sh` and `crystal_agent_gate.sh` cap jobs at `MemAvailable / 1 GiB`; the timed-out keys are then re-run at the lower count. Do not re-baseline a run with timeouts |
 | Merge key mismatch | Exit 3, leave `results.txt` for inspection |
 | Previous run was itself a delta | Reuse chains correctly: meta carries the original `emit`/`ref` hashes forward |
 | Emitter nondeterminism | The affected emit hashes change → those keys rerun; step 10's hash assertion catches a mismatch between the manifest pass and the corpus pass |

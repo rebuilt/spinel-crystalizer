@@ -27,6 +27,15 @@ case "${1:-}" in
 esac
 
 JOBS="${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}"
+# The ledger runs one crystal build per AGREE/DIVERGE case. Cap by available
+# memory for the same reason the corpus driver does; a busy host otherwise turns
+# parallel builds into OOM kills.
+if [ -r /proc/meminfo ]; then
+  avail_mb=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)
+  mem_jobs=$((avail_mb / 1024))
+  [ "$mem_jobs" -lt 1 ] && mem_jobs=1
+  [ "$mem_jobs" -lt "$JOBS" ] && JOBS=$mem_jobs
+fi
 fail=0
 
 run() {

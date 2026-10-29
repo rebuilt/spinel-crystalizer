@@ -5,6 +5,19 @@ Base commit: `7a5451013` (iteration 222, the last code step before the run)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,090** adopted (run `20261029-014342`); DIFF 70 (0 fixable);
 BUILDFAIL 349; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,428
+
+**Corpus recovery (2026-10-29):** the 03:43/06:04 rows with 21/24
+`BUILDTIMEOUT` were OOM artifacts, not regressions: the host's local model
+server held 77 GiB and 24 parallel `crystal build --release` jobs were
+OOM/timeout-killed (the emitted `.cr` of a "regressed" program is byte-similar
+to its 01:43 PASS run). At 5 jobs the same 24 programs rebuild as 23 PASS + 1
+pre-existing DIFF, including **7 REFUSED→PASS** gains. A clean full result is
+archived at `.agent-loop/corpus/20261029-064815`: **PASS 1,099, DIFF 69,
+BUILDFAIL 342, BUILDTIMEOUT 0**, corpus gate PASS (1,090 baselined, 0
+regressions). The driver and gate now cap jobs by `MemAvailable` (5 here), and
+the stale inventory row for `test_int_elem_operand_order` (DIFF→REFUSED) is
+removed. **Adopt 1,099 on the next run**; the baseline is still 1,090 so the
+gate accepts the gain.
 Status: **widened-hash `merge!`/`update` is a named refusal (3 BUILDFAIL->
 REFUSED); `sp_arr_delete` now yields its object.** Ruby widens a Hash on merge,
 while Crystal's `Hash(K, V)` is invariant, so merging a non-empty literal into a
