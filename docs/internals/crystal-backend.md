@@ -5636,6 +5636,19 @@ are translated for a String receiver with a String argument. Measured over all
 DIFF; manifest exactly two NEW-EMIT. Expected: **PASS 1,085**, DIFF 70,
 BUILDFAIL 349, REFUSED 6,433.
 
+### M3 iteration 221: `Object#object_id` (+3 PASS) (2026-10-29)
+
+Crystal defines `object_id` only for reference types, so the scalar ids need a
+per-kind helper: CRuby's fixed `nil`/`true`/`false` ids (4/20/0), the tagged
+`2n+1` for an Integer (`42.object_id == 85`), a wrapping hash for Float and
+Symbol (a plain `.to_i64` raised `OverflowError` for a symbol whose `UInt64`
+hash exceeds `Int64::MAX` — caught by the first measurement), and the object
+identity for reference types. The arm fires for statically-known receiver kinds
+and leaves a poly receiver refused. Measured over all 27 programs mentioning
+`object_id`: **+3 PASS** (`test_array_object_id`, `test_object_id_basic`,
+`test_object_id_nil_true`), 0 lost, 0 new DIFF. Expected: **PASS 1,088**,
+DIFF 70, BUILDFAIL 349, REFUSED 6,430.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

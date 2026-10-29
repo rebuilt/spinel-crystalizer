@@ -1,11 +1,22 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 220: swapcase + delete_prefix/suffix)
+Last updated: 2026-10-29 (iteration 221: Object#object_id)
 Base commit: `afa767958` (iteration 217, the last code step before the run)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,083** adopted (run `20261029-001644`); DIFF 70 (0 fixable);
 BUILDFAIL 349; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,435
-Status: **`String#swapcase` and `delete_prefix`/`delete_suffix` translate
+Status: **`Object#object_id` translates (+3 PASS).**
+Crystal defines `object_id` only for reference types, so the scalars need a
+per-kind helper: CRuby's fixed nil/true/false ids (4/20/0), the tagged 2n+1 for
+an Integer (42 -> 85), a wrapping hash for Float/Symbol (a plain `.to_i64`
+raised OverflowError on a symbol whose hash exceeds Int64::MAX -- caught in the
+first measurement) and the object identity for reference types. Measured over
+all 27 programs mentioning it: **+3 PASS** (`test_array_object_id`,
+`test_object_id_basic`, `test_object_id_nil_true`), 0 lost, 0 new DIFF; the
+one baselined-PASS program still passes. Manifest: three NEW-EMIT. Expected at
+HEAD: **PASS 1,088**, DIFF 70, BUILDFAIL 349, REFUSED 6,430.
+Status (iteration 220): `String#swapcase` and `delete_prefix`/`delete_suffix`
+translate
 (+2 PASS).**
 Crystal's Char case predicates are Unicode-aware and match Ruby on the corpus's
 cases (probed, including the Latin-1/Latin-Extended ranges and the `ss`

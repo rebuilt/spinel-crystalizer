@@ -289,6 +289,8 @@ typedef struct {
   char *globs[24];
   TyKind glob_types[24];
   int nglobs;
+  int uses_object_id;    /* Object#object_id was emitted; the per-kind id
+                            helper is appended only then. */
   int uses_str_swapcase;  /* String#swapcase was emitted; the case-flipping
                             helper is appended only then. */
   int uses_io_write_many; /* IO#write with more than one argument was emitted;
@@ -12318,6 +12320,20 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
       buf_puts(b, ")");
       return;
     }
+    /* Ruby's Object#object_id: a stable Integer per value. Crystal defines
+       `object_id` only for reference types, so the scalars need the helper
+       (CRuby's tagged formula for an Integer, its fixed ids for nil/true/false).
+       A receiver whose class is not statically known keeps its refusal. */
+    if (block < 0 && argc == 0 && recv >= 0 && !user_meth &&
+        sp_streq(name, "object_id") &&
+        !(comp_ntype(g->c, recv) == TY_POLY ||
+          comp_ntype(g->c, recv) == TY_UNKNOWN)) {
+      g->uses_object_id = 1;
+      buf_puts(b, "sp_object_id(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")");
+      return;
+    }
     /* Ruby's String#swapcase flips each character's case and leaves everything
        else alone; Crystal has no swapcase (its Char case predicates are
        Unicode-aware, so the helper matches Ruby for ASCII, Latin-1 and Latin
@@ -16299,6 +16315,19 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  args.each { |a| n += sp_io_write(io, a.to_s) }\n"
     "  n\n"
     "end\n\n");
+
+  /* Ruby's Object#object_id (see the object_id arm). CRuby's ids: nil/true/
+     false are the fixed 4/20/0, an Integer is the tagged 2n+1, and every other
+     value is its object's identity; a Symbol and a Float answer a stable hash
+     (CRuby's own values are interned/bit-derived, and only stability and
+     distinctness are observable). */
+  if (g.uses_object_id) buf_puts(&b,
+    "def sp_object_id(x : Nil) : Int64; 4_i64; end\n"
+    "def sp_object_id(x : Bool) : Int64; x ? 20_i64 : 0_i64; end\n"
+    "def sp_object_id(x : Int) : Int64; 2_i64 * x.to_i64 + 1; end\n"
+    "def sp_object_id(x : Float) : Int64; x.hash.to_i64!; end\n"
+    "def sp_object_id(x : Symbol) : Int64; x.hash.to_i64!; end\n"
+    "def sp_object_id(x) : Int64; x.object_id.to_i64; end\n\n");
 
   /* Ruby's String#swapcase (see the swapcase arm). */
   if (g.uses_str_swapcase) buf_puts(&b,
