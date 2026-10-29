@@ -5607,6 +5607,20 @@ clusters of 3 and the rest singletons, all type-model boundaries (boxed stores,
 unions, `sp_send_any` boxing, `e.message`'s `String?`), so the next rung has to
 be a type-model change rather than a name table.
 
+### M3 iteration 219: boxed-parameter probes, no source change (2026-10-29)
+
+The 349 BUILDFAILs are all type-model boundaries. Two cheap probes were run and
+reverted. (1) A named refusal for an index read on a `do ... end` block call
+(the `expecting token ')'` cluster, 3 programs) using `cr_node_is_blockcall`
+matched 56 emitted programs — four baselined PASS among them — because that
+predicate is not the emitter's actual do/end decision; reverted. (2)
+Annotating a boxed poly parameter as `SpValue` (the `sp_send_any` cluster) is
+the staged `CR_POLY_BOXED` + `CR_POLY_DISPATCH` callee-body work, not a branch
+in `cr_emit_param_ann`; reverted. Both clusters, and the Hash-merge,
+split-on-union, boxed-store clusters and the poly-boundary IO trio, are rooted
+in the same missing **boxed-parameter / union-receiver path** — the next rung,
+to be built behind the existing feature switches and measured with a full run.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
