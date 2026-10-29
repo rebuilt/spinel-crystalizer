@@ -1,15 +1,25 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 246: eql?/equal? on a union receiver refused)
-Base commit: `8eae5ee4c` (iteration 245)
+Last updated: 2026-10-29 (iteration 247: key? on a boxed value refused)
+Base commit: `ad80135f9` (iteration 246)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,114** adopted (run `20261029-094407`); DIFF 70 (0 fixable);
 BUILDFAIL 335; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,418
-(expected at HEAD after iteration 246: BUILDFAIL 324, REFUSED 6,429)
+(expected at HEAD after iteration 247: BUILDFAIL 323, REFUSED 6,430)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, and `20261029-094407` 1,114. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **`eql?`/`equal?` on a union receiver are refused (2 BUILDFAIL→REFUSED,
-no PASS change).** `sp_eql` is generic and would answer for a union — widening
+Status: **`Hash#key?` on a boxed value is refused (1 BUILDFAIL→REFUSED, no PASS
+change).** Crystal spells only `has_key?`, and the dispatch seam has no `key?`
+arm, so `g = options[group]; g.key?(key)` shipped a build error. Three probes
+were measured and reverted this iteration: the poly-global truthiness rung (the
+`g_DEBUG` rename builds, but `$DEBUG` is only READ, so the analyzer records a
+concrete `Nil?` slot — not poly — and the condition is already Crystal's own
+truthiness; it needs the slot type to come from the uses), a `size`/`length`
+refusal keyed on the boxed flag (refused 13 baselined PASSes), and an
+`Array#eql?` refusal behind the `sp_eql` arm (the failing programs never reach
+it). Expected at HEAD: **PASS 1,114**, DIFF 70, BUILDFAIL 323, REFUSED 6,430.
+Status (iteration 246): `eql?`/`equal?` on a union receiver are refused (2 BUILDFAIL→REFUSED,
+no PASS change). `sp_eql` is generic and would answer for a union — widening
 the arm builds `test_boxed_range_eq_float_range`, but it then DIVERGES on
 `[r, f].uniq.size` and `h[(1.0..10.0)]` (Ruby compares container elements and
 hash keys with `eql?`+hash, Crystal's containers with `==`; the same wall
@@ -1266,11 +1276,12 @@ or a nilable-call receiver first).
    translating it needs Ruby's `eql?`+hash container semantics (`uniq`, Hash
    keys), which is the parked iteration-197 rung, and refusing it would not gain
    a PASS.
-   A fresh thread from 245: **poly global truthiness** — a poly global read is an
-   SpValue whose Ruby truthiness Crystal's `&&`/`||`/`if` cannot see; the accessor
-   mangling (`def self.g_DEBUG`) plus routing those conditions through
-   `sp_or`/`sp_and` is one small rung (`test_unassigned_global_in_and_or` is the
-   canary, currently refused).
+   **Poly global truthiness** (probed at 247): the `g_DEBUG` accessor rename
+   builds, but the blocker is the SLOT TYPE — a global that is only ever read is
+   recorded as concrete `Nil?`, not poly, so no truthiness question arises. The
+   next step is to derive a global's slot type from its uses (writes and reads)
+   in the analyzer's global scan, then re-run the `g_DEBUG` + `cr_cond_boxed`
+   probe (`test_unassigned_global_in_and_or` is the canary, now refused).
    `test_user_eq_on_nil_slot`'s object-array gap store was refused at iteration
    239 and then WIDENED at 240 (+1 PASS): the gap scan and the declaration fall
    back to the LOCAL's `TY_OBJ_ARRAY`, `cr_gap_read_ok` accepts equality operands

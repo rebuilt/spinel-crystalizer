@@ -8848,6 +8848,17 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, "nil");
     return 1;
   }
+  /* `key?` on a BOXED value: Crystal spells Hash#key? as has_key? and defines
+     `key?` on nothing, and the dispatch seam has no arm for it, so the call
+     shipped a build error (`g = options[group]; g.key?(key)`). Refused by name;
+     a typed (unboxed) hash still takes the has_key? remap. */
+  if (recv >= 0 && sp_streq(name, "key?") && argc == 1 &&
+      cr_node_is_spvalue(g, recv) && !cr_user_method_ok(g, name, TY_POLY, 0)) {
+    cr_mark_unsupported(g, id, "Hash#key? on a boxed value (Crystal defines only "
+                              "has_key?, and the dispatch seam has no arm for it)");
+    buf_puts(b, "nil");
+    return 1;
+  }
   /* A no-argument call on a BOXED value whose class is unknown: dispatch through
      the runtime seam (SpBox#sp_send reaches the per-class arms). */
   if (recv >= 0 && block < 0 && argc == 0 && cr_node_is_spvalue(g, recv) &&

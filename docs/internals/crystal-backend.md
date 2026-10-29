@@ -6087,6 +6087,21 @@ two `Array`-receiver programs stay build errors (a concrete receiver, and their
 answer depends on the same container semantics).
 Expected: **PASS 1,114**, DIFF 70, BUILDFAIL 324, REFUSED 6,429.
 
+### M3 iteration 247: `Hash#key?` on a boxed value is refused (1 BUILDFAIL→REFUSED) (2026-10-29)
+
+`g = options[group]; g.key?(key)` reads a hash out of a nested literal and calls
+`key?` on the boxed value; Crystal spells only `has_key?` and the dispatch seam
+has no arm for it, so the program shipped a build error. `key?` on a boxed
+receiver (and not a user method) is now refused by name; a typed, unboxed hash
+keeps the existing `key?` → `has_key?` remap. Three probes were measured and
+reverted: the poly-global truthiness rung (the `g_DEBUG` accessor rename works,
+but `$DEBUG` is only ever READ there, so the analyzer records a concrete
+`Nil?` slot rather than a poly one — the condition over it is already Crystal's
+own truthiness); a `size`/`length` refusal keyed on the boxed flag (it refused
+13 baselined PASSes); and an `Array#eql?` refusal behind the `sp_eql` arm (the
+two failing programs never reach it). Manifest delta is the one BUILDFAIL.
+Expected: **PASS 1,114**, DIFF 70, BUILDFAIL 323, REFUSED 6,430.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
