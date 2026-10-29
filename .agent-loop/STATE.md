@@ -1,11 +1,21 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 205: global op= parenthesised, +1 PASS)
-Base commit: `3f0ff526f` (iteration 204: user globals landed, +5 PASS)
-Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,042 PASS)
-PASS **1,042** adopted (run `20261028-163146`, at `c4f1fab9c`); DIFF 71
-(0 fixable); BUILDFAIL 319; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,505
-Status: **a global `op=` is parenthesised and its tail form lands: +1 PASS.**
+Last updated: 2026-10-29 (iteration 206: full run adopted, 1,047 PASS)
+Base commit: `194f6880a` (iteration 205: global op= parenthesised, +1 PASS)
+Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
+PASS **1,047** adopted (run `20261028-174235`, at `f65397415`); DIFF 71
+(0 fixable); BUILDFAIL 322; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,497
+Status: **full run `20261028-174235` adopted and re-baselined: 1,047 PASS, 0
+regressions.** PASS 1,047 / DIFF 71 / EXITDIFF 2 / BUILDFAIL 322 /
+BUILDTIMEOUT 0 / REFUSED 6,497 over 7,939 programs; the corpus gate against the
+1,042 baseline reports 0 regressions and the inventory classifies all 71 DIFFs.
+**5 gained PASS** (the Time rung: `issue_2865`, `issue_3089`,
+`sort_by_time_key`, `time_round_floor_ceil`, `time_at_subsecond_carry`), none
+lost; BUILDFAIL 319 → 322 (three REFUSED→BUILDFAIL conversions from the
+unit-form narrowing). HEAD (`194f6880a`) adds the globals work (+6 measured), so
+the next run should read **1,053 / 71 / 2 / 319 / 0 / 6,496**.
+Status (iteration 205): a global `op=` is parenthesised and its tail form lands:
++1 PASS.
 Iteration 204 refused `$x op= v` as a method tail because it answered 10 where
 Ruby says 8; the emitted code showed the cause — `y = ($n += 3) + 2` became
 `y = SpGlob.n = SpGlob.n.not_nil! + 3 + 2`, the unparenthesised assignment
@@ -697,8 +707,9 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-None. Run `20261028-163146` is adopted (PASS 1,042, 0 regressions, 71 DIFFs
-classified) and it is at HEAD, so the baseline is exact.
+None. Run `20261028-174235` is adopted (PASS 1,047, 0 regressions, 71 DIFFs
+classified); HEAD is two commits ahead (the globals rung, +6 measured) and the
+next run will confirm 1,053.
 ## Tree note (other writer)
 
 `docs/internals/crystal-corpus-delta.md` is an untracked spec written by another

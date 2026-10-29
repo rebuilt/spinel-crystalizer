@@ -5379,6 +5379,19 @@ mentioning a global are now **6 PASS / 4 BUILDFAIL / 170 REFUSED, 0 DIFF**.
 Expected adopted-relative counts: **PASS 1,053**, DIFF 71, BUILDFAIL 319,
 REFUSED 6,496.
 
+### M3 iteration 206: full run `20261028-174235` adopted (1,047 PASS) (2026-10-29)
+
+The loop-owned full run `20261028-174235` (at `f65397415`) reports **PASS 1,047
+/ DIFF 71 / EXITDIFF 2 / BUILDFAIL 322 / BUILDTIMEOUT 0 / REFUSED 6,497** over
+7,939 programs. Against the 1,042 baseline the corpus gate reports **0
+regressions** and the difference inventory classifies all 71 DIFFs, so
+`test/crystal_corpus_baseline.txt` was re-baselined: **5 gained PASS** — the Time
+rung (`issue_2865`, `issue_3089`, `sort_by_time_key`, `time_round_floor_ceil`,
+`time_at_subsecond_carry`) — none lost. BUILDFAIL rose 319 → 322 (three
+REFUSED→BUILDFAIL conversions from the unit-form narrowing). HEAD
+(`194f6880a`) adds the globals work (+6 measured), so the next run should read
+**1,053 / 71 / 2 / 319 / 0 / 6,496**.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

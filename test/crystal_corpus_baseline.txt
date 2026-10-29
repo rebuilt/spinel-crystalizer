@@ -3518,7 +3518,7 @@ PASS test_issue239_cls_method_default_args
 REFUSED test_issue_266_def_length_inference
 REFUSED test_issue_2863
 PASS test_issue_2864
-REFUSED test_issue_2865
+PASS test_issue_2865
 REFUSED test_issue_2866
 PASS test_issue_2868
 REFUSED test_issue_2869
@@ -3726,7 +3726,7 @@ REFUSED test_issue_3085
 REFUSED test_issue_3086
 REFUSED test_issue_3087
 REFUSED test_issue_3088
-REFUSED test_issue_3089
+PASS test_issue_3089
 REFUSED test_issue_3090
 REFUSED test_issue_3091
 REFUSED test_issue_3092
@@ -6544,7 +6544,7 @@ PASS test_sort_by_array_key
 BUILDFAIL test_sort_by_bool_key
 REFUSED test_sort_by_incomparable_keys
 REFUSED test_sort_by_rational_key
-REFUSED test_sort_by_time_key
+PASS test_sort_by_time_key
 PASS test_sort_by_with_index
 BUILDFAIL test_sort_by_with_index_offset
 DIFF test_sort_min_max_block_comparator
@@ -7490,8 +7490,8 @@ REFUSED test_time_asctime
 REFUSED test_time_at_in_offset
 REFUSED test_time_at_kinds_string_ctor
 REFUSED test_time_at_splat
-REFUSED test_time_at_subsec
-REFUSED test_time_at_subsecond_carry
+BUILDFAIL test_time_at_subsec
+PASS test_time_at_subsecond_carry
 REFUSED test_time_at_unit_form
 REFUSED test_time_at_zone_argument
 REFUSED test_time_between_clamp
@@ -7504,7 +7504,7 @@ REFUSED test_time_fixed_offset_zone
 REFUSED test_time_fractional_seconds
 REFUSED test_time_hash_pattern
 REFUSED test_time_httpdate_rfc2822
-REFUSED test_time_in_container
+BUILDFAIL test_time_in_container
 REFUSED test_time_in_container_accessors
 PASS test_time_interpolation
 REFUSED test_time_local_before_1900
@@ -7529,7 +7529,7 @@ BUILDFAIL test_time_predicates_getgm
 REFUSED test_time_reopen_boxed_cmp
 REFUSED test_time_reopen_boxed_operator
 REFUSED test_time_respond_to
-REFUSED test_time_round_floor_ceil
+PASS test_time_round_floor_ceil
 REFUSED test_time_round_negative_digits
 DIFF test_times_chain_boxed_receiver
 REFUSED test_time_shift_typeerror
@@ -7544,7 +7544,7 @@ REFUSED test_time_subsec_utc
 REFUSED test_times_upto_boxed_nil_recv
 REFUSED test_time_threaded_conversion
 REFUSED test_time_to_a_to_r
-REFUSED test_time_to_f_nanosecond_count
+BUILDFAIL test_time_to_f_nanosecond_count
 PASS test_time_to_s
 REFUSED test_time_utc_boxed_usec
 REFUSED test_time_xmlschema
