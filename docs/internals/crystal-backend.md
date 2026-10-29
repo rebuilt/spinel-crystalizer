@@ -5503,6 +5503,30 @@ poly arm's nil branch was tried and reverted). `codepoints` and `cycle` were
 measured and dropped (they only convert REFUSED→BUILDFAIL on other gaps).
 Expected: **PASS 1,071**, DIFF 70, BUILDFAIL 320, REFUSED 6,481.
 
+### M3 iteration 213: full run `20261028-223623` adopted (1,077 PASS) (2026-10-29)
+
+The driver's full corpus run over the six rungs of iterations 207–212 reports
+**1,077 PASS, 0 regressions** against the 1,047 baseline, DIFF 70, EXITDIFF 2,
+BUILDFAIL 358, REFUSED 6,432 (7,939 programs). The corpus gate is green and
+`crystal_diff_inventory.sh` classifies all 70 DIFFs; the one stale row
+(`test_poly_is_a`, DIFF→PASS at iteration 211) was removed.
+
+The delta against the previous baseline is honest about what the rungs bought
+and what they exposed:
+
+| old → new | programs |
+|---|---|
+| REFUSED → PASS | 28 |
+| DIFF → PASS | 1 |
+| BUILDFAIL → REFUSED | 1 |
+| REFUSED → BUILDFAIL | 38 |
+
+The 38 REFUSED→BUILDFAIL conversions are the programs whose first obstacle each
+rung removed and whose *next* obstacle is a build error (the rung's own
+measurement caught the ones inside its family; the rest sit behind a later
+obstacle). M3's row count therefore rose 322→358, and converting (or fixing)
+those is now the largest single M3 block — the next item.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

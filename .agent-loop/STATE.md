@@ -1,11 +1,20 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 212: literal escaping + scrub/to_h/prepend)
-Base commit: `cde373d01` (iteration 206: full run adopted, 1,047 PASS)
+Last updated: 2026-10-29 (iteration 213: full run 20261028-223623 adopted)
+Base commit: `758df27ab` (iteration 212, the last code step before the run)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,047** adopted (run `20261028-174235`, at `f65397415`); DIFF 71
-(0 fixable); BUILDFAIL 322; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,497
-Status: **non-UTF-8 string literals now emit valid Crystal (+3 PASS).**
+PASS **1,077** adopted (run `20261028-223623`); DIFF 70 (0 fixable);
+BUILDFAIL 358; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,432
+Status: **full run `20261028-223623` adopted: 1,077 PASS, 0 regressions.**
+The driver's run over iterations 207–212 gains 29 PASS over the 1,047 baseline
+(28 REFUSED→PASS, 1 DIFF→PASS `test_poly_is_a`) and loses none. It also shows
+the cost of unblocking: **38 REFUSED→BUILDFAIL** conversions whose next obstacle
+is a build error, so M3's row count rose 322→358; they are the next block of
+work. `test/crystal_corpus_baseline.txt` was re-baselined from the run (7,939
+rows) and `test_poly_is_a`'s stale inventory row removed (70 DIFFs, all
+classified). `crystal_corpus_gate.sh` PASS, `crystal_diff_inventory.sh` PASS.
+Status (iteration 212): non-UTF-8 string literals now emit valid Crystal
+(+3 PASS).
 A Ruby literal holding a byte that is not valid UTF-8 (`"\xff"`) was written
 into the `.cr` verbatim, so Crystal rejected the whole file before compiling.
 `cr_emit_escaped` now validates the slice and escapes every high byte as
@@ -790,12 +799,10 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-None. Run `20261028-174235` is adopted (PASS 1,047, 0 regressions, 71 DIFFs
-classified); HEAD is eight commits ahead (the globals rung +6, the global `op=`
-tail +1, push/`<<` value position +0, the chomp/ord/chop rung +3, the
-`collect`/`collect!` aliases +3, `!~` +3, the kind_of?/fail/one? + is_a? folds
-+6, and the literal/scrub/to_h rung +3, all measured) and the next full run
-will confirm **1,071** / 70 DIFF.
+None. Run `20261028-223623` is adopted (PASS 1,077, 0 regressions, 70 DIFFs
+classified, inventory clean); HEAD is `758df27ab`, the same tree the run
+measured. The run's own delta vs the 1,047 baseline: 28 REFUSED→PASS, 1
+DIFF→PASS, 1 BUILDFAIL→REFUSED, **38 REFUSED→BUILDFAIL** (the next item).
 ## Tree note (other writer)
 
 `docs/internals/crystal-corpus-delta.md` is an untracked spec written by another
@@ -875,11 +882,12 @@ or a nilable-call receiver first).
 
 ## Next item
 
-1. **The next loop-owned full corpus run** (the driver's turn; iteration 206 was
-   the last one) — it will verify **1,071** PASS / 70 DIFF / 320 BUILDFAIL /
-   6,481 REFUSED and re-baseline. At the adoption it must also remove
-   `test_poly_is_a`'s row from `test/crystal_diff_inventory.tsv` (the program is
-   PASS now). Do not re-baseline from a subset.
+1. **Work the 38 REFUSED→BUILDFAIL programs the rungs exposed** (run
+   `20261028-223623`): M3 rose 322→358 because each rung removed its own first
+   obstacle and revealed a build error behind it. Run
+   `scripts/crystal_buildfail_survey.sh .agent-loop/corpus/20261028-223623`
+   and take the largest shared first-error cluster; every one is either a
+   translation or a named refusal, which is exactly M3's mandate.
 2. **`String#bytes` returns `Array(UInt8)` in Crystal, `Array(Integer)` in
    Ruby** (found at 212: `keep << b` where `b = "row".bytes` is
    `Array(Array(Int64))#<<` given `Array(UInt8)`). Also blocks
