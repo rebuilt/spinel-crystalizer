@@ -88,10 +88,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       iteration 208 a further **+3 PASS** (1,056 expected) from
       `String#chomp`/`#ord`/`#chop`, and iteration 209 a further **+3 PASS**
       (1,059 expected) from the `collect`/`collect!` aliases, iteration 210
-      a further **+3 PASS** (1,062 expected) from `!~`, and iteration 211 a
+      a further **+3 PASS** (1,062 expected) from `!~`, iteration 211 a
       further **+6 PASS** (1,068 expected, DIFF 70) from `kind_of?`/`fail`/
       `one?` and the `is_a?` constant folds (which also turns the
-      `test_poly_is_a` DIFF into a PASS, so 70 DIFFs remain). The
+      `test_poly_is_a` DIFF into a PASS, so 70 DIFFs remain), and iteration 212
+      a further **+3 PASS** (1,071 expected) from emitting non-UTF-8 string
+      literals as valid Crystal plus `scrub`/`Hash#to_h`/`Array#prepend`. The
       remaining PASSes come from the M3 frontier: the remaining DIFFs are mostly
       structural, and the residual refusals cluster around representation rungs
       (Proc/lambda, Method and class objects, Rational/Complex, poly dispatch,
@@ -124,7 +126,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       refusal (107) and the `Regexp.union` refusal (108), the `ARGF#filename`
       refusal (208, which converts a BUILDFAIL to an honest refusal) and the
       `collect`/`collect!` aliases (209, one REFUSED→BUILDFAIL whose next
-      obstacle is `sum` over an `Array(T | Nil)`)).**
+      obstacle is `sum` over an `Array(T | Nil)`), the `ARGF#filename`-style
+      honesty fixes of 210–211, and the non-UTF-8 literal escaping of 212 (one
+      REFUSED→BUILDFAIL on a poly `to_h`/`merge` union)).**
       Each one is translated correctly, or refused by name at the Ruby line.
       Use `scripts/crystal_buildfail_survey.sh <corpus-run-dir>` to work the
       clusters from largest to smallest; a cluster's size is an upper bound on

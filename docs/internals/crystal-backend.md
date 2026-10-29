@@ -5485,6 +5485,24 @@ REFUSED→PASS and **DIFF→PASS `test_poly_is_a`**, 0 PASS lost, 0 new DIFF.
 and dropped (no PASS; both programs stop on unrelated gaps). Expected:
 **PASS 1,068**, DIFF 70, BUILDFAIL 319, REFUSED 6,484.
 
+### M3 iteration 212: non-UTF-8 literals emit valid Crystal; `to_h` identity (+3 PASS) (2026-10-29)
+
+Chasing `String#scrub` found an emitter bug, not a method gap: a Ruby literal
+with a byte that is not valid UTF-8 (`"\xff"`) was written into the `.cr`
+verbatim, and Crystal rejected the whole file ("not a valid Crystal source file:
+Unexpected byte 0xff"). `cr_emit_escaped` now validates the slice and, when it
+is not valid UTF-8, escapes every high byte as `\xNN` (Crystal decodes it back to
+the same byte); a valid slice is copied exactly as before, so no emitted program
+changes text. `scrub` (probed byte for byte against CRuby, including the default
+U+FFFD), `Hash#to_h` (identity) and `Array#prepend` → `unshift` landed with it.
+Measured over all 180 programs mentioning `.codepoints`/`.scrub`/`.prepend`/
+`.to_h`: **+3 PASS** (`test_string_scrub`, `test_regexp_sub_gsub_realloc`,
+`test_hash_to_h_identity`), 0 lost, 0 new DIFF, one REFUSED→BUILDFAIL
+(`test_to_h_on_boxed_hash`, which stops on the poly `to_h`/`merge` union — the
+poly arm's nil branch was tried and reverted). `codepoints` and `cycle` were
+measured and dropped (they only convert REFUSED→BUILDFAIL on other gaps).
+Expected: **PASS 1,071**, DIFF 70, BUILDFAIL 320, REFUSED 6,481.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

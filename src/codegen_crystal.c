@@ -3072,7 +3072,34 @@ static int cr_mentions_last_error(CrGen *g, int id) {
 }
 
 /* ---- string escaping (Crystal double-quoted literal body) ---- */
-static void cr_emit_escaped(Buf *b, const char *s, size_t len) {
+/* Is this slice valid UTF-8? Crystal SOURCE must be valid UTF-8, so a string
+   literal whose bytes are not (a Ruby "\xff", a binary constant) cannot be
+   copied through: those bytes are emitted as \xNN escapes instead, which
+   Crystal decodes back to the same bytes. */
+static int cr_utf8_slice_ok(const unsigned char *p, size_t len) {
+  const unsigned char *end = p + len;
+  while (p < end) {
+    unsigned char c = *p;
+    if (c < 0x80) { p++; continue; }
+    size_t need;
+    if (c >= 0xC2 && c <= 0xDF) need = 1;
+    else if (c >= 0xE0 && c <= 0xEF) need = 2;
+    else if (c >= 0xF0 && c <= 0xF4) need = 3;
+    else return 0;
+    if ((size_t)(end - p) < need + 1) return 0;
+    for (size_t i = 1; i <= need; i++)
+      if ((p[i] & 0xC0) != 0x80) return 0;
+    /* overlong / surrogate / out-of-range lead+continuation pairs */
+    if (c == 0xE0 && p[1] < 0xA0) return 0;
+    if (c == 0xED && p[1] > 0x9F) return 0;
+    if (c == 0xF0 && p[1] < 0x90) return 0;
+    if (c == 0xF4 && p[1] > 0x8F) return 0;
+    p += need + 1;
+  }
+  return 1;
+}
+
+static void cr_emit_escaped_high(Buf *b, const char *s, size_t len, int esc_high) {
   /* The node table stores string values length-preservingly (nt_put_str takes
      pm_string_length, so a literal like "a\0b" carries a NUL inside val with
      val_len > strlen). Walk the explicit length, never strlen: a literal stopped
@@ -3092,10 +3119,19 @@ static void cr_emit_escaped(Buf *b, const char *s, size_t len) {
       case '\t': buf_puts(b, "\\t"); break;
       case '\r': buf_puts(b, "\\r"); break;
       default:
-        if (*p < 0x20) buf_printf(b, "\\x%02x", (int)*p);
+        if (*p < 0x20 || (esc_high && *p >= 0x80))
+          buf_printf(b, "\\x%02x", (int)*p);
         else buf_putn(b, (const char *)p, 1);
     }
   }
+}
+
+/* The escape used by the callers that copy a whole value: a slice that is not
+   valid UTF-8 has every high byte escaped (source validity), a valid one is
+   copied exactly as before (so the emitted text does not churn). */
+static void cr_emit_escaped(Buf *b, const char *s, size_t len) {
+  cr_emit_escaped_high(b, s, len,
+                       !cr_utf8_slice_ok((const unsigned char *)(s ? s : ""), len));
 }
 
 /* Emit a Crystal string literal for a Ruby charset argument (the argument of
@@ -4097,6 +4133,14 @@ static int cr_any_method_named(CrGen *g, const char *n) {
 }
 
 static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) {
+  /* Ruby's Array#prepend IS #unshift (same variadic prepend-and-return-self);
+     Crystal spells only unshift. A String receiver keeps `prepend` (a Ruby
+     mutator with no Crystal form), so the rewrite is keyed on the receiver. */
+  if (sp_streq(n, "prepend")) {
+    TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+    if ((ty_is_array(rt) || ty_is_obj_array(rt)) && !cr_user_method_ok(g, n, rt, 0))
+      return "unshift";
+  }
   /* Ruby's kind_of? IS is_a? (the same method; the exact-class question is
      instance_of?), and Crystal spells only is_a?. A program's own kind_of?
      keeps its name. */
@@ -4526,7 +4570,6 @@ static const char *cr_missing_method(CrGen *g, int id, int recv, const char *nam
      element type is covered without listing each TyKind). */
   if (ty_is_array(rt)) {
     if (sp_streq(name, "append")) return "Crystal spells Array#append `push`";
-    if (sp_streq(name, "prepend")) return "Crystal spells Array#prepend `unshift`";
   }
   /* Ruby's Enumerable#collect IS #map under another name. Crystal spells only
      `map`, but the emitted prelude reopens Array with a `collect` alias, so an
@@ -4823,7 +4866,7 @@ static int cr_builtin_ok(const char *n) {
        allowed on a nilable receiver (`gets.chomp`), where Crystal fails. */
     "upcase", "downcase", "capitalize", "strip", "lstrip", "rstrip", "gsub",
     "sub", "split", "chars", "to_s", "to_i", "to_f", "start_with?", "end_with?",
-    "bytes", "bytesize", "squeeze",
+    "bytes", "bytesize", "squeeze", "scrub",
     /* Each verified present in Crystal 1.21 AND verified to produce the same
        output as Ruby on a build-and-run comparison, not just to compile:
          String#match      -> Regex::MatchData, same indexing and pre_match
@@ -11457,6 +11500,15 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, "sp_int_chr(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ")");
+    return 1;
+  }
+  /* Ruby's Hash#to_h with no block is the identity (a Hash answers itself, a
+     defaulted Hash keeps its default); Crystal has no Hash#to_h. Emit the
+     receiver, which is the same object Ruby answers. */
+  if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "to_h") &&
+      ty_is_hash(comp_ntype(g->c, recv)) && !cr_recv_boxed(g, recv) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    cr_emit_recv(g, recv, b);
     return 1;
   }
   /* Ruby's Hash#merge with NO argument answers a shallow copy of the hash;

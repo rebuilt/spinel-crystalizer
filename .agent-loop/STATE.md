@@ -1,11 +1,28 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 211: kind_of?/fail/one? + is_a? folds)
+Last updated: 2026-10-29 (iteration 212: literal escaping + scrub/to_h/prepend)
 Base commit: `cde373d01` (iteration 206: full run adopted, 1,047 PASS)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,047** adopted (run `20261028-174235`, at `f65397415`); DIFF 71
 (0 fixable); BUILDFAIL 322; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,497
-Status: **`kind_of?`/`fail`/`one?` + `is_a?` constant folds (+6 PASS).**
+Status: **non-UTF-8 string literals now emit valid Crystal (+3 PASS).**
+A Ruby literal holding a byte that is not valid UTF-8 (`"\xff"`) was written
+into the `.cr` verbatim, so Crystal rejected the whole file before compiling.
+`cr_emit_escaped` now validates the slice and escapes every high byte as
+`\xNN` when it is not valid UTF-8 (Crystal decodes it back to the same byte);
+a valid slice is copied exactly as before, so no emitted program changes text
+(the manifest shows only the 4 affected programs, no CHANGED rows). `scrub`
+(probed against CRuby over invalid bytes and the default U+FFFD),
+`Hash#to_h` (identity) and `Array#prepend` -> `unshift` landed with it.
+Measured over all 180 programs mentioning `.codepoints`/`.scrub`/`.prepend`/
+`.to_h`: **+3 PASS** (`test_string_scrub`, `test_regexp_sub_gsub_realloc`,
+`test_hash_to_h_identity`), 0 lost, 0 new DIFF, one REFUSED->BUILDFAIL
+(`test_to_h_on_boxed_hash`, which stops on the poly `to_h`/`merge` union; the
+nil branch was tried and reverted). `codepoints` and `cycle` were measured and
+dropped (they only convert REFUSED->BUILDFAIL on other gaps). Expected at HEAD:
+**PASS 1,071**, DIFF 70, BUILDFAIL 320, REFUSED 6,481.
+Status (iteration 211): `kind_of?`/`fail`/`one?` + `is_a?` constant folds
+(+6 PASS).
 `kind_of?` is `is_a?` and `fail` is `raise` under other names; `one?` was
 missing from the allowlist. Adding them exposed a pre-existing `is_a?` bug
 family, now fixed by folding the constant: `Object`/`BasicObject` -> `true`,
@@ -774,11 +791,11 @@ in `BLOCKERS.md`, and then left the M2 count.
 ## Corpus re-baseline debt
 
 None. Run `20261028-174235` is adopted (PASS 1,047, 0 regressions, 71 DIFFs
-classified); HEAD is seven commits ahead (the globals rung +6, the global `op=`
+classified); HEAD is eight commits ahead (the globals rung +6, the global `op=`
 tail +1, push/`<<` value position +0, the chomp/ord/chop rung +3, the
-`collect`/`collect!` aliases +3, `!~` +3, and the kind_of?/fail/one? + is_a?
-folds +6, all measured) and the next full run will confirm **1,068** / 70
-DIFF.
+`collect`/`collect!` aliases +3, `!~` +3, the kind_of?/fail/one? + is_a? folds
++6, and the literal/scrub/to_h rung +3, all measured) and the next full run
+will confirm **1,071** / 70 DIFF.
 ## Tree note (other writer)
 
 `docs/internals/crystal-corpus-delta.md` is an untracked spec written by another
@@ -859,55 +876,60 @@ or a nilable-call receiver first).
 ## Next item
 
 1. **The next loop-owned full corpus run** (the driver's turn; iteration 206 was
-   the last one) — it will verify **1,068** PASS / 70 DIFF / 319 BUILDFAIL /
-   6,484 REFUSED and re-baseline. At the adoption it must also remove
+   the last one) — it will verify **1,071** PASS / 70 DIFF / 320 BUILDFAIL /
+   6,481 REFUSED and re-baseline. At the adoption it must also remove
    `test_poly_is_a`'s row from `test/crystal_diff_inventory.tsv` (the program is
    PASS now). Do not re-baseline from a subset.
-2. **A dynamic Array index answers nil (Ruby) but raises (Crystal)** — measured
+2. **`String#bytes` returns `Array(UInt8)` in Crystal, `Array(Integer)` in
+   Ruby** (found at 212: `keep << b` where `b = "row".bytes` is
+   `Array(Array(Int64))#<<` given `Array(UInt8)`). Also blocks
+   `test_gc_str_arg_rooted` and the `codepoints` rung. A `.map(&.to_i64)` or a
+   widened return type at the `bytes` arm is the cheap probe.
+3. **A dynamic Array index answers nil (Ruby) but raises (Crystal)** — measured
    at 210 on `test_slice_length_overflow`: `n = ARGV[0].to_i` with no arguments
    is Ruby's `nil.to_i` (0), while the emitted `ARGV[0_i64]` raises `IndexError`.
    The emitter already emits `[]?` where `g->nil_ok` is set, so the missing
    piece is knowing which reads need it (Ruby's Array#[] never raises for a
    start past the end). This is the same open question as the constant-array
    note above; it blocks `byteslice` and any rung that unblocks that program.
-3. **`sum`/fold over an `Array(T | Nil)`** (found at iteration 209): Crystal's
+4. **`sum`/fold over an `Array(T | Nil)`** (found at iteration 209): Crystal's
    `Enumerable#sum` refuses a union element type ("use sum(initial)"), so
    `a = [1, 2]; a[3] = 5; a.map! { ... }.sum` is a BUILDFAIL where Ruby folds.
    One helper or an initial-value rewrite; `test_map_bang_nil_elem` is the
    canary and it also unblocks the boxed-nil element family.
-4. **`chomp!`/`strip!`/`chomp`-with-call-receiver tail** (measured at 208): the
+5. **`chomp!`/`strip!`/`chomp`-with-call-receiver tail** (measured at 208): the
    mutable-string mutators (`chomp!`/`strip!`, 5+6 sole) need the SpStr mutator
    path on an immutable literal receiver, i.e. the same mutable-string model as
    `<<`; and `gets().chomp` / `s[i].ord` / `s.lines.first.chomp` need a
    **nilable-call fact** the emitter does not carry (it knows only nilable
    locals/ivars/readers and a name list). A `cr_recv_definite_str`-style
    predicate for calls would widen the chomp/ord/chop arm by ~4 programs.
-5. **`Integer#chr` on a byte > 0x7f** (found by the chomp work,
+6. **`Integer#chr` on a byte > 0x7f** (found by the chomp work,
    `test_string_with_embedded_nul`): `0xc8.chr` emits a 2-byte UTF-8 `Char`
    where Ruby's `Integer#chr` (no argument, 0..255) builds 1 byte; the test then
    reads 3 bytes where CRuby reads 2. One helper, and it unblocks the
    NUL/`ord` family.
-6. ~~**Boxed-ivar per-operator read-safety table**~~ — **measured and disproved at
+7. ~~**Boxed-ivar per-operator read-safety table**~~ — **measured and disproved at
    iteration 169**. The 70 single-reason poly-ivar programs are 40 scalar-poly /
    30 container-poly; the scalar blockers are writers (11), `[]=` (7), `<<` (2)
    and a one-each method tail, never an operator. Forcing the predicate safe
    answers 5 PASS / 5 DIFF / 30 BUILDFAIL, so no table can land. See BLOCKERS #27
    and the experiment note.
-7. ~~**Boxed-container ivar declaration**~~ — **measured and reverted at
+8. ~~**Boxed-container ivar declaration**~~ — **measured and reverted at
    iteration 170**. The 23 container-poly programs answer 2 PASS / 2 DIFF /
    19 BUILDFAIL with an ivar-only boxed declaration, and 0 PASS / 1 DIFF /
    9 BUILDFAIL when gated to literal writes. The DIFFs are reference identity
    (`@log = log` then `@log << x` must be visible through `log`), so the rung
    needs container-wide widening of locals, parameters and call-site types.
    See BLOCKERS #32 and the experiment note.
-8. ~~**`equal?`**~~ — **landed at iteration 172**: +6 PASS, 0 DIFF, 14
+9. ~~**`equal?`**~~ — **landed at iteration 172**: +6 PASS, 0 DIFF, 14
    REFUSED→BUILDFAIL via `sp_ident` (identity). Follow-up: the 14 BUILDFAILs are
    a container-method cluster (`Array#fill` with an SpStr start, `Array(T).new`
    given an Array, `<<` on a typed array with a boxed element, `combinations`,
    blockless `map`, `RuntimeError#exception`, `Hash#update` without a block,
    `File#sysread`, `.size` on a union, `unshift` with a converted element,
    `equal?` on a union receiver, read-before-assignment) — see next item.
-9. **The container-method cluster** — **worked at iteration 173**: +1 PASS
+10. **The container-method cluster** — **worked at iteration 173**: +1 PASS
    (`Hash#update` multi-arg / `Array.new(array)` / `Array.new(n)` arms) and 2
    BUILDFAIL→REFUSED (`Array#fill` with a foreign-kind value, `Array.new` with an
    unknown-kind argument). The 11 remaining BUILDFAILs, cheapest first:
@@ -917,32 +939,32 @@ or a nilable-call receiver first).
    `Int64 | SpStr | String`, `combinations` on a union, and `equal?` on
    `Int64 | Random::PCG32` / `SpStr` (needs the emitted-union fact; a
    receiver-side SpStr guard was measured at -2 PASS).
-10. **`.class` inside a block over a mixed container** (`p w.map { |x| x.class }`
+11. **`.class` inside a block over a mixed container** (`p w.map { |x| x.class }`
    renders Crystal's `Random::PCG32`; routing through `sp_class_of` fixed that
    but exposed Crystal's `IO::ARGF` rendering, so it needs the ARGF render seam
    too). One program today (`test_box_random_argf`), 1-2 with the ARGF fix.
-11. **`return` inside `ensure`** (`test_else_runs_ensure`, and any program whose
+12. **`return` inside `ensure`** (`test_else_runs_ensure`, and any program whose
    first obstacle hides it) — Crystal rejects `return` in an `ensure` block
    ("can't return from ensure") while Ruby returns from the method, discarding
    the pending return/exception. The Crystal form is to assign the value to a
    slot and return it after the begin/ensure, so the unwinding still happens
    first.
-12. **Mixed-literal widening to the boxed carrier** — `arr = [1, "two"]` emits
+13. **Mixed-literal widening to the boxed carrier** — `arr = [1, "two"]` emits
    `Array(Int64 | String)`, so a foreign store has no overload
    (`test_polyarray_insert_delete_at` is the canary). Note iteration 170's
    measurement: the ivar half of this family is sound only if the *source*
    container widens too.
-13. ~~**Exception-class names**~~ — **measured and reverted at iteration 168**:
+14. ~~**Exception-class names**~~ — **measured and reverted at iteration 168**:
    166 sole-obstacle programs, +2 PASS but 20 DIFF and 100 BUILDFAIL. The
    classes exist only to catch operation errors (every mention is in a `rescue`
    clause), so the unblock is raise-site fidelity plus non-shadowing emission,
    not a name table. Note the backend already conditionally emits `TypeError`,
    `NoMethodError`, `NameError`, `RangeError`, `FloatDomainError` for its own
    raise sites — extend that set, not a blanket prelude.
-14. **`e.message` on a rescue variable** (`bundle_file_a`, and the two parked
+15. **`e.message` on a rescue variable** (`bundle_file_a`, and the two parked
    programs from iteration 119) — parked because the assert makes three
    BUILDFAILs build and then DIFF.
-15. **The refusal frontier is value-model work**: `method` 38 / `proc` 31 /
+16. **The refusal frontier is value-model work**: `method` 38 / `proc` 31 /
    `Rational` 30 / `class` 22 / `Complex` 17 / `lambda` 10
    sole-obstacle programs each need a new representation (Method/Class objects,
    Proc, Rational/Complex, mutable strings, poly dispatch), plus the
