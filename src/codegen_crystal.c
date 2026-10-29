@@ -314,6 +314,8 @@ typedef struct {
                            are appended then. */
   int uses_time_inspect;/* Time#inspect was emitted; the CRuby-spelling helper
                            is appended only then. */
+  int uses_glob;        /* Dir.glob was emitted; the `[!`-fixing wrapper is
+                           appended only then. */
   int uses_hash_count;  /* Hash#count(item) was emitted; the entry-counting
                            helper is appended only then. */
   int uses_hash_slice;  /* Hash#slice was emitted; sp_hash_slice is appended. */
@@ -5119,10 +5121,15 @@ static int cr_call_remap(CrGen *g, int id, int recv, const char *name, Buf *b) {
   /* Ruby's Dir.glob sorts its matches (since 3.0); Crystal's keeps the readdir
      order. Only the bare single-pattern form maps -- Ruby's flag arguments
      (File::FNM_* and base:) have no Crystal shape, so those fall through. */
+  /* Ruby's `[!...]` character class is a NEGATION (as is `[^...]`), while
+     Crystal's Dir.glob reads `!` as a literal member of the set: `a/[!x]/mid.rs`
+     answered the x directory. The helper rewrites a class-opening `[!` to `[^`
+     (skipping escaped characters) before delegating, so both languages agree. */
   if (sp_streq(mod, "Dir") && sp_streq(name, "glob") && argc == 1) {
-    buf_puts(b, "Dir.glob(");
+    g->uses_glob = 1;
+    buf_puts(b, "sp_glob(");
     cr_emit_expr(g, argv[0], b);
-    buf_puts(b, ").sort");
+    buf_puts(b, ")");
     return 1;
   }
   return 0;
@@ -17614,6 +17621,29 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  else\n"
     "    a == b\n"
     "  end\n"
+    "end\n\n");
+
+  /* Dir.glob (see the Dir arm): Ruby's `[!...]` is a negated class, Crystal's
+     glob reads `!` literally. Rewrite the class opener, keeping escapes. */
+  if (g.uses_glob) buf_puts(&b,
+    "def sp_glob_fix(p : String) : String\n"
+    "  out = String::Builder.new\n"
+    "  cs = p.chars\n"
+    "  i = 0\n"
+    "  while i < cs.size\n"
+    "    c = cs[i]\n"
+    "    if c == '\\\\' && i + 1 < cs.size\n"
+    "      out << c << cs[i + 1]; i += 2; next\n"
+    "    end\n"
+    "    if c == '[' && i + 1 < cs.size && cs[i + 1] == '!'\n"
+    "      out << \"[^\"; i += 2; next\n"
+    "    end\n"
+    "    out << c; i += 1\n"
+    "  end\n"
+    "  out.to_s\n"
+    "end\n"
+    "def sp_glob(pattern : String) : Array(String)\n"
+    "  Dir.glob(sp_glob_fix(pattern)).sort\n"
     "end\n\n");
 
   /* Hash#count(item) (see cr_emit_call_special): Ruby counts entries whose

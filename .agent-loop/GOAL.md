@@ -70,7 +70,7 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       truthiness +1), and iteration 251 two more (`Hash#slice`/`#except`), so the
       run is at HEAD; iteration 255 adds one more (Array#fill range, +1), so the
       run is at HEAD; iteration 259 adds one more (Hash#count entries), so the
-      next adoption should read **1,122**. The previous adoptions were 1,090 from
+      next adoption should read **1,123**. The previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
       (iteration 218), 1,077 from `20261028-223623` (iteration 213) and 1,047

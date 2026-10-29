@@ -1,14 +1,22 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 260: BasicObject subclass refused)
-Base commit: `2ae2f6394` (iteration 259)
+Last updated: 2026-10-29 (iteration 261: Dir.glob negated classes)
+Base commit: `9ac2e1576` (iteration 260)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,121** adopted (run `20261029-125834`); DIFF 68 (0 fixable);
 BUILDFAIL 323; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,425
-(expected at HEAD after iteration 260: PASS 1,122, DIFF 66)
+(expected at HEAD after iteration 261: PASS 1,123, DIFF 65)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, and `20261029-125834` 1,121. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **`class X < BasicObject` is a named refusal (DIFF→REFUSED).** The
+Status: **`Dir.glob` `[!...]` classes are negations (DIFF→PASS).** CRuby reads
+both `[!...]` and `[^...]` as negated classes; Crystal's `Dir.glob` reads `[!x]`
+as the SET {`!`, `x`}. The pattern arrives as a value (a method parameter), so
+the arm now calls a conditional `sp_glob(pattern)` helper that rewrites a
+class-opening `[!` to `[^` (escapes preserved) and then `Dir.glob(...).sort`.
+Manifest delta seven programs: `test_dir_glob_patterns` DIFF→PASS, three
+baselined PASSes that call `Dir.glob` intact, one DIFF/two BUILDFAILs unchanged.
+Expected at HEAD: **PASS 1,123**, DIFF 65, BUILDFAIL 323, REFUSED 6,426.
+Status (iteration 260): `class X < BasicObject` is a named refusal (DIFF→REFUSED). The
 emitter drops a builtin superclass, so a BasicObject subclass inherits Crystal's
 `Object`/`Reference` and `dup`/`object_id`/`is_a?` answer where Ruby's blank
 slate raises; Crystal has no blank-slate root, so the shape is refused at the

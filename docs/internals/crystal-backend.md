@@ -6233,6 +6233,19 @@ programs mention `< BasicObject`; ten were already REFUSED and are unchanged, an
 the manifest delta is exactly `test_basicobject_dup_rescued` DIFF→REFUSED.
 Expected: **PASS 1,122**, DIFF 66, BUILDFAIL 323, REFUSED 6,426.
 
+### M3 iteration 261: `Dir.glob` `[!...]` classes are negations (DIFF→PASS) (2026-10-29)
+
+CRuby reads both `[!...]` and `[^...]` as a negated character class; Crystal's
+`Dir.glob` reads `[!x]` as the SET {`!`, `x`}, so `a/[!x]/mid.rs` answered the x
+directory. The pattern arrives as a value (routed through a method parameter), so
+a literal-only rewrite cannot fire: the `Dir.glob` arm now calls a conditional
+`sp_glob(pattern)` helper that rewrites a class-opening `[!` to `[^` (skipping
+escaped characters) and then calls `Dir.glob(...).sort`. Ruby answers the same for
+both spellings, so the rewrite is exact. Manifest delta is seven programs:
+`test_dir_glob_patterns` DIFF→PASS, the three baselined PASSes that call
+`Dir.glob` still PASS, the other DIFF and two BUILDFAILs unchanged.
+Expected: **PASS 1,123**, DIFF 65, BUILDFAIL 323, REFUSED 6,426.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
