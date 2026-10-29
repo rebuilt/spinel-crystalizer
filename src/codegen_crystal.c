@@ -9162,6 +9162,23 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* `eql?`/`equal?` on a receiver whose emitted value is a UNION has no single
+     Crystal form (Crystal defines neither on a union of unrelated kinds, e.g.
+     `Int64 | Range`), and the arm above only claims a concrete receiver. Name
+     the refusal: the sp_eql/sp_ident helpers would answer, but a program that
+     then uses `uniq`/a Hash key depends on Ruby's eql?-and-hash semantics,
+     which the container model does not reproduce (measured: the range program
+     diverges on `[r, f].uniq.size` and `h[(1.0..10.0)]`). */
+  if (recv >= 0 && argc == 1 && block < 0 &&
+      (sp_streq(name, "eql?") || sp_streq(name, "equal?")) &&
+      cr_value_emitted_union(g, recv) &&
+      !cr_node_is_spvalue(g, recv) && !cr_node_is_spvalue(g, argv[0]) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    cr_mark_unsupportedf(g, id, "%s on a union receiver (Crystal defines no "
+                              "such method on a union of unrelated kinds)", name);
+    buf_puts(b, "nil");
+    return 1;
+  }
   /* Ruby's `equal?` is object identity: `same?` for references, class and value
      for immediates (so `1.equal?(1.0)` is false, and `1.equal?("a")` cannot
      raise). A BOXED receiver or operand keeps the old refusal: the SpValue

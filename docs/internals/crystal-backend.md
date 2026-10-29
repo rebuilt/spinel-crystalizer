@@ -6072,6 +6072,21 @@ poly global read's Ruby truthiness never reaches the `&&` lowering
 delta is exactly two baselined BUILDFAILs → REFUSED.
 Expected: **PASS 1,114**, DIFF 70, BUILDFAIL 326, REFUSED 6,427.
 
+### M3 iteration 246: `eql?`/`equal?` on a union receiver are refused (2 BUILDFAIL→REFUSED) (2026-10-29)
+
+The union-receiver family continues. `sp_eql(a, b)` is generic and would answer
+for a union, and widening the `eql?` arm to an emitted union makes
+`test_boxed_range_eq_float_range` build — but it then DIVERGES on
+`[r, f].uniq.size` and `h[(1.0..10.0)]`: Ruby compares container elements and
+hash keys with `eql?`+hash, Crystal's containers with `==`, which is the same
+conclusion iteration 197 reached. That translation was reverted. Instead
+`eql?`/`equal?` on a receiver whose emitted value is a union (and neither side a
+boxed SpValue, and not a user method) is refused by name. Manifest delta is
+exactly the two `Int64 | Range` programs, both baselined BUILDFAIL → REFUSED; the
+two `Array`-receiver programs stay build errors (a concrete receiver, and their
+answer depends on the same container semantics).
+Expected: **PASS 1,114**, DIFF 70, BUILDFAIL 324, REFUSED 6,429.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

@@ -1,15 +1,23 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 245: uppercase method/global names refused)
-Base commit: `b0e47a3e8` (iteration 244)
+Last updated: 2026-10-29 (iteration 246: eql?/equal? on a union receiver refused)
+Base commit: `8eae5ee4c` (iteration 245)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,114** adopted (run `20261029-094407`); DIFF 70 (0 fixable);
 BUILDFAIL 335; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,418
-(expected at HEAD after iteration 245: BUILDFAIL 326, REFUSED 6,427)
+(expected at HEAD after iteration 246: BUILDFAIL 324, REFUSED 6,429)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, and `20261029-094407` 1,114. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **method and global names Crystal cannot spell are refused
-(2 BUILDFAIL→REFUSED, no PASS change).** An uppercase `def` is a Crystal parse
+Status: **`eql?`/`equal?` on a union receiver are refused (2 BUILDFAIL→REFUSED,
+no PASS change).** `sp_eql` is generic and would answer for a union — widening
+the arm builds `test_boxed_range_eq_float_range`, but it then DIVERGES on
+`[r, f].uniq.size` and `h[(1.0..10.0)]` (Ruby compares container elements and
+hash keys with `eql?`+hash, Crystal's containers with `==`; the same wall
+iteration 197 hit). That translation was reverted; the union shape is refused by
+name instead. Manifest delta is exactly the two `Int64 | Range` programs.
+Expected at HEAD: **PASS 1,114**, DIFF 70, BUILDFAIL 324, REFUSED 6,429.
+Status (iteration 245): method and global names Crystal cannot spell are refused
+(2 BUILDFAIL→REFUSED, no PASS change). An uppercase `def` is a Crystal parse
 error (the name is a CONSTANT there), and an uppercase global would need a
 `def self.DEBUG` accessor — so `cr_emit_method` refuses the former and
 `cr_glob_spellable` the latter (`$DEBUG` then takes the ordinary "the global
@@ -1254,6 +1262,10 @@ or a nilable-call receiver first).
    concretely — it needs the boxed-container model, not a store-site guard) and
    `sp_send_any` given an Array (3, which needs a `transpose` arm AND Crystal's
    NoMethodError class, parked on the exception model — measured at 241).
+   From 246: `eql?` on a CONCRETE Array receiver (2 programs) still build-fails;
+   translating it needs Ruby's `eql?`+hash container semantics (`uniq`, Hash
+   keys), which is the parked iteration-197 rung, and refusing it would not gain
+   a PASS.
    A fresh thread from 245: **poly global truthiness** — a poly global read is an
    SpValue whose Ruby truthiness Crystal's `&&`/`||`/`if` cannot see; the accessor
    mangling (`def self.g_DEBUG`) plus routing those conditions through
