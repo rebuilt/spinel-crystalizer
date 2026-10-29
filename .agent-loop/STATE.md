@@ -1,15 +1,25 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 241: split on a union receiver is refused)
-Base commit: `3ba961be9` (iteration 240)
+Last updated: 2026-10-29 (iteration 242: frozen? on a boxed value is refused)
+Base commit: `ace637aef` (iteration 241)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,113** adopted (run `20261029-083528`); DIFF 72 (0 fixable);
 BUILDFAIL 338; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,414
-(expected at HEAD after iteration 241: PASS 1,114, BUILDFAIL 335, REFUSED 6,417)
+(expected at HEAD after iteration 242: PASS 1,114, DIFF 70, BUILDFAIL 335,
+REFUSED 6,418)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, then `20261029-083528` adopts 1,113. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **`String#split` on an emitted union receiver is a named refusal
-(3 BUILDFAIL→REFUSED, no PASS change).** The largest build-fail cluster
+Status: **`frozen?`/`freeze` on a boxed value is a named refusal (DIFF→REFUSED,
+no PASS change).** `h["k"].frozen?` on a hash of SpValues lowered to
+`sp_send_any(..., "frozen?")`, whose arm table has no `frozen?`, so the program
+raised ArgumentError at run time. Ruby's frozen state (`nil.to_s` frozen, a
+String's `to_s` not) is the parked value model, and folding it to false would be
+wrong for exactly what the program pins; the per-type table already refuses it
+for a concrete receiver, so the boxed-dispatch seam now refuses too. Manifest
+delta is exactly `test_string_to_s_store_boxed_local`; its inventory row goes
+stale. Expected at HEAD: **PASS 1,114**, DIFF 70, BUILDFAIL 335, REFUSED 6,418.
+Status (iteration 241): `String#split` on an emitted union receiver is a named refusal
+(3 BUILDFAIL→REFUSED, no PASS change). The largest build-fail cluster
 (`undefined method 'split' for Int64` on `(Int64 | String)`) has no Crystal form
 — the arm without a String has no `split`, and Ruby raises `NoMethodError` there.
 The predicate is `cr_value_emitted_union` plus `!cr_any_method_named("split")`:
@@ -1119,7 +1129,9 @@ in `BLOCKERS.md`, and then left the M2 count.
 None. Run `20261029-083528` is adopted (PASS 1,113, 0 regressions,
 72 DIFFs classified, inventory clean; re-baselined at `efe767195`). **At the
 next adoption, remove the `test_user_eq_on_nil_slot` inventory row** (iteration
-240 turned it into a PASS) and expect PASS 1,114 / DIFF 71 / REFUSED 6,414. The three
+240 turned it into a PASS) **and the `test_string_to_s_store_boxed_local` row**
+(iteration 242 turned it into a named refusal); expect PASS 1,114 / DIFF 70 /
+BUILDFAIL 335 / REFUSED 6,418. The three
 DIFFs the run added are inventoried as structural (`test_time_year_zero_padded`
 time-range, `test_string_to_s_store_boxed_local` frozen-state,
 `test_user_eq_on_nil_slot` nil-extension).
@@ -1208,9 +1220,14 @@ or a nilable-call receiver first).
    PASSes: a boxed `map { next … }` (iteration 236 — the RHS of a masgn is often
    a union of array types, and a `next` under a predicate iterator is
    truthiness, not an element type) and `sp_case_op0` on a user class that
-   defines the name (iteration 237). One remains: `sp_send_any` has no
-   `frozen?` for a String (`test_string_to_s_store_boxed_local` — it needs a real
-   frozen flag: `nil.to_s` is frozen, a String's `to_s` is not).
+   defines the name (iteration 237), and `frozen?` on a boxed value became a
+   named refusal at 242. All four are now PASSes or refusals. Next candidates in
+   this family: `sub`/`gsub` on `(Int64 | String)` or `(String | Nil)` (4
+   programs) and `slice` on `(Array | Hash)` (2) still build-fail; a
+   `cr_value_emitted_union`-style refusal does NOT fire for them because their
+   receivers are CALL results (`options.fetch(...)`), which that predicate does
+   not recognise — extending the predicate (or the missing-method table) is the
+   measured next step.
    `test_user_eq_on_nil_slot`'s object-array gap store was refused at iteration
    239 and then WIDENED at 240 (+1 PASS): the gap scan and the declaration fall
    back to the LOCAL's `TY_OBJ_ARRAY`, `cr_gap_read_ok` accepts equality operands

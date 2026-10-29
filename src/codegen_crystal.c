@@ -8831,6 +8831,18 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
+  /* Ruby's frozen state has no Crystal counterpart, and the boxed dispatch has
+     no `frozen?` arm: the call reached sp_send_any and raised ArgumentError at
+     run time (`h["k"].frozen?` where the hash holds SpValues). Name it, the same
+     way the per-type table already refuses it for a concrete receiver. */
+  if (recv >= 0 && argc == 0 && block < 0 &&
+      (sp_streq(name, "frozen?") || sp_streq(name, "freeze")) &&
+      cr_node_is_spvalue(g, recv)) {
+    cr_mark_unsupportedf(g, id, "%s on a boxed value (Crystal has no frozen "
+                               "state to ask about)", name);
+    buf_puts(b, "nil");
+    return 1;
+  }
   /* A no-argument call on a BOXED value whose class is unknown: dispatch through
      the runtime seam (SpBox#sp_send reaches the per-class arms). */
   if (recv >= 0 && block < 0 && argc == 0 && cr_node_is_spvalue(g, recv) &&

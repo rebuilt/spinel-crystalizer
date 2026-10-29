@@ -6011,6 +6011,21 @@ programs, all BUILDFAIL→REFUSED; `test_split_nil_poly_receiver` shares the err
 text but its receiver is not an emitted union and stays a BUILDFAIL.
 Expected: **PASS 1,114**, DIFF 71, BUILDFAIL 335, REFUSED 6,417.
 
+### M3 iteration 242: `frozen?` on a boxed value is refused (DIFF→REFUSED) (2026-10-29)
+
+`h["k"].frozen?` on a hash of `SpValue`s lowered to
+`sp_send_any(..., "frozen?")`, whose arm table has no `frozen?`, so the program
+raised `ArgumentError` at run time (the inventoried `frozen-state` DIFF). Ruby's
+frozen state (`nil.to_s` frozen, a String's `to_s` not, literals frozen unless
+`+""`) is the model that keeps `freeze`/`frozen?` parked since iterations 168 and
+203; folding it to `false` would be wrong for exactly the values that program
+pins. The per-type table already refuses `frozen?` for a concrete receiver, and
+the boxed-dispatch seam now gets the same line-anchored refusal.
+Manifest delta is exactly `test_string_to_s_store_boxed_local`: DIFF→REFUSED, no
+PASS change. Its inventory row goes stale and must be removed at the next
+adoption.
+Expected: **PASS 1,114**, DIFF 70, BUILDFAIL 335, REFUSED 6,418.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
