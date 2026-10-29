@@ -1,11 +1,21 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 221: Object#object_id)
+Last updated: 2026-10-29 (iteration 222: String#oct)
 Base commit: `afa767958` (iteration 217, the last code step before the run)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,083** adopted (run `20261029-001644`); DIFF 70 (0 fixable);
 BUILDFAIL 349; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,435
-Status: **`Object#object_id` translates (+3 PASS).**
+Status: **`String#oct` translates (+2 PASS).**
+CRuby's oct is a lenient base-8 parse with prefix auto-detection (0x/0b/0o/0d,
+or a leading 0 staying octal), a sign before the prefix, underscore separators
+between digits, and 0 when no digits parse -- probed exhaustively. The gated
+`sp_str_oct` helper accumulates in Int128 and uses a `case` range (Crystal
+rejects `if ... then` in expression position; caught by building the two
+programs first). Measured over all 6 programs mentioning `.oct`: **+2 PASS**
+(`test_string_oct_parse`, `test_str_oct_prefix`), 0 lost, 0 new DIFF.
+Manifest: two NEW-EMIT. Expected at HEAD: **PASS 1,090**, DIFF 70,
+BUILDFAIL 349, REFUSED 6,428.
+Status (iteration 221): `Object#object_id` translates (+3 PASS).
 Crystal defines `object_id` only for reference types, so the scalars need a
 per-kind helper: CRuby's fixed nil/true/false ids (4/20/0), the tagged 2n+1 for
 an Integer (42 -> 85), a wrapping hash for Float/Symbol (a plain `.to_i64`

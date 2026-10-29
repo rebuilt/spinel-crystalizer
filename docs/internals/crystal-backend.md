@@ -5649,6 +5649,20 @@ and leaves a poly receiver refused. Measured over all 27 programs mentioning
 `test_object_id_nil_true`), 0 lost, 0 new DIFF. Expected: **PASS 1,088**,
 DIFF 70, BUILDFAIL 349, REFUSED 6,430.
 
+### M3 iteration 222: `String#oct` (+2 PASS) (2026-10-29)
+
+CRuby's `String#oct` is a lenient base-8 parse with prefix auto-detection: a
+leading `0x`/`0b`/`0o`/`0d` (case-insensitive) selects hex/binary/octal/decimal
+while a leading `0` stays octal, a sign may precede the prefix, single
+underscores separate digits, a double or trailing underscore ends the number,
+and no digits answer 0. Probed over all of those cases. The gated `sp_str_oct`
+helper accumulates in `Int128` and converts with `to_i64!` (past-64-bit values
+are the analyzer's bignum gap). The first emission used `if … then` in
+expression position, which Crystal rejects; building the two target programs
+caught it before the gate. Measured over all 6 programs mentioning `.oct`:
+**+2 PASS** (`test_string_oct_parse`, `test_str_oct_prefix`), 0 lost, 0 new
+DIFF. Expected: **PASS 1,090**, DIFF 70, BUILDFAIL 349, REFUSED 6,428.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

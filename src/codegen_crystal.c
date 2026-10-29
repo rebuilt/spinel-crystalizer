@@ -289,6 +289,8 @@ typedef struct {
   char *globs[24];
   TyKind glob_types[24];
   int nglobs;
+  int uses_str_oct;      /* String#oct was emitted; the CRuby-conformant
+                            prefix-detecting parser is appended only then. */
   int uses_object_id;    /* Object#object_id was emitted; the per-kind id
                             helper is appended only then. */
   int uses_str_swapcase;  /* String#swapcase was emitted; the case-flipping
@@ -12334,6 +12336,20 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
       buf_puts(b, ")");
       return;
     }
+    /* Ruby's String#oct: a lenient Integer(str, 8) parse with prefix
+       auto-detection (0x/0b/0o/0d, or a leading 0 = octal), an optional sign
+       before the prefix, underscore separators between digits, and 0 for no
+       digits. Crystal has no String#oct. */
+    if (block < 0 && argc == 0 && recv >= 0 && !user_meth &&
+        sp_streq(name, "oct") &&
+        (comp_ntype(g->c, recv) == TY_STRING ||
+         comp_ntype(g->c, recv) == TY_STRBUF)) {
+      g->uses_str_oct = 1;
+      buf_puts(b, "sp_str_oct(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")");
+      return;
+    }
     /* Ruby's String#swapcase flips each character's case and leaves everything
        else alone; Crystal has no swapcase (its Char case predicates are
        Unicode-aware, so the helper matches Ruby for ASCII, Latin-1 and Latin
@@ -16315,6 +16331,61 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  args.each { |a| n += sp_io_write(io, a.to_s) }\n"
     "  n\n"
     "end\n\n");
+
+  /* Ruby's String#oct (see the oct arm): lenient base-8 with prefix
+     auto-detection, sign, and underscore separators. Probed against CRuby over
+     "08"/"09" (0), "010" (8), "0X1F" (31), "0D9" (9), "1_000" (512), "1__0"
+     (1), "1_" (1), "_7" (0), "0x" (0) and " 12 " (10). */
+  if (g.uses_str_oct) buf_puts(&b,
+    "def sp_oct_digit(b : UInt8, base : Int32) : Int32\n"
+    "  d = case b\n"
+    "      when 0x30_u8..0x39_u8 then (b - 0x30).to_i\n"
+    "      when 0x61_u8..0x7a_u8 then (b - 0x61 + 10).to_i\n"
+    "      when 0x41_u8..0x5a_u8 then (b - 0x41 + 10).to_i\n"
+    "      else -1\n"
+    "      end\n"
+    "  d < base ? d : -1\n"
+    "end\n"
+    "def sp_str_oct(s : String?) : Int64\n"
+    "  s = s.not_nil!\n"
+    "  n = s.bytesize\n"
+    "  i = 0\n"
+    "  while i < n && (s.byte_at(i) <= 0x20_u8)\n"
+    "    i += 1\n"
+    "  end\n"
+    "  neg = false\n"
+    "  if i < n && (s.byte_at(i) == 0x2b_u8 || s.byte_at(i) == 0x2d_u8)\n"
+    "    neg = s.byte_at(i) == 0x2d_u8\n"
+    "    i += 1\n"
+    "  end\n"
+    "  base = 8\n"
+    "  if i + 1 < n && s.byte_at(i) == 0x30_u8\n"
+    "    case s.byte_at(i + 1)\n"
+    "    when 0x78_u8, 0x58_u8 then base = 16; i += 2\n"
+    "    when 0x62_u8, 0x42_u8 then base = 2; i += 2\n"
+    "    when 0x6f_u8, 0x4f_u8 then base = 8; i += 2\n"
+    "    when 0x64_u8, 0x44_u8 then base = 10; i += 2\n"
+    "    end\n"
+    "  end\n"
+    "  v = 0_i128\n"
+    "  digits = 0\n"
+    "  while i < n\n"
+    "    b = s.byte_at(i)\n"
+    "    if b == 0x5f_u8\n"
+    "      break if digits == 0\n"
+    "      i += 1\n"
+    "      break if i >= n || sp_oct_digit(s.byte_at(i), base) < 0\n"
+    "      next\n"
+    "    end\n"
+    "    d = sp_oct_digit(b, base)\n"
+    "    break if d < 0\n"
+    "    v = v * base + d\n"
+    "    digits += 1\n"
+    "    i += 1\n"
+    "  end\n"
+    "  neg ? -v.to_i64! : v.to_i64!\n"
+    "end\n"
+    "def sp_str_oct(s : SpStr) : Int64; sp_str_oct(s.to_s); end\n\n");
 
   /* Ruby's Object#object_id (see the object_id arm). CRuby's ids: nil/true/
      false are the fixed 4/20/0, an Integer is the tagged 2n+1, and every other
