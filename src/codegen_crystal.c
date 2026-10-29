@@ -12301,6 +12301,16 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
         return;
       }
     }
+    /* Ruby's NilClass#to_a / #to_h answer an empty container; Crystal's Nil
+       has neither. The boxed empty container is what a bare `[]`/`{}` emits in
+       a position whose element types are unknown. */
+    if (block < 0 && argc == 0 && recv >= 0 && !user_meth &&
+        comp_ntype(g->c, recv) == TY_NIL &&
+        (sp_streq(name, "to_a") || sp_streq(name, "to_h"))) {
+      buf_puts(b, sp_streq(name, "to_h") ? "Hash(SpValue, SpValue).new"
+                                         : "Array(SpValue).new");
+      return;
+    }
     /* Ruby's NilClass#to_i / #to_f answer 0 / 0.0; Crystal's Nil has neither,
        so a literal `nil.to_i` in a rescue-checked conversion was a build error. */
     if (block < 0 && argc == 0 && recv >= 0 &&

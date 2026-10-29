@@ -101,7 +101,8 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `$stdout`/`$stderr`/`$stdin` to Crystal's IO constants, and iteration 215
       a further **+2 PASS** (1,082 expected) from the IO method surface
       (`write` coercion/multi-arg, `fileno`, `sync`/`sync=`, an `eof?`
-      refusal). The
+      refusal), and iteration 216 a further **+1 PASS** (1,083 expected) from
+      `nil.to_h`/`nil.to_a`. The
       remaining PASSes come from the M3 frontier: the remaining DIFFs are mostly
       structural, and the residual refusals cluster around representation rungs
       (Proc/lambda, Method and class objects, Rational/Complex, poly dispatch,

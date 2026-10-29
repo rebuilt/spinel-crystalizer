@@ -5564,6 +5564,23 @@ the poly boundary (a local holding `[io, counter][i]` needs per-arm dispatch).
 it built 3 programs that then all diverged on error-message text (BUILDFAIL→DIFF,
 no PASS). Expected: **PASS 1,082**, DIFF 70, BUILDFAIL 353, REFUSED 6,432.
 
+### M3 iteration 216: `nil.to_h`/`nil.to_a` (+1 PASS); `include Comparable` and a `delete` yield measured and reverted (2026-10-29)
+
+Ruby's `nil.to_h`/`nil.to_a` answer the empty container; Crystal's `Nil` has
+neither, so `nil.to_h == {}` was a build error. The arm emits the backend's
+boxed empty container, matching the untyped `{}`/`[]` spelling. Measured over
+the 9 programs using them: **+1 PASS** (`test_issue_3040`), 0 lost, no new DIFF.
+
+Two larger rungs were measured and reverted. **`include Comparable` → Crystal's
+`Comparable(T)`** (the largest class-body refusal family: 39 of 58 such
+programs) gave +6 PASS but 3 REFUSED→DIFF — Crystal's typed `==`/`<=>` cannot
+compare against `nil` or a sibling class the way Ruby's dynamic comparison does
+(the backend's `sp_cmp_any` exists for exactly that), and `Enumerable` needs an
+element type the class body does not carry. **`Array#delete(obj) { |v| }` must
+yield `obj`** is a correct one-line fix, but the only program it unblocks then
+hits the array-gap family, so it stays reverted until that lands. Expected:
+**PASS 1,083**, DIFF 70, BUILDFAIL 352, REFUSED 6,432.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
