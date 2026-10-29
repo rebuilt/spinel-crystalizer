@@ -6246,6 +6246,22 @@ both spellings, so the rewrite is exact. Manifest delta is seven programs:
 `Dir.glob` still PASS, the other DIFF and two BUILDFAILs unchanged.
 Expected: **PASS 1,123**, DIFF 65, BUILDFAIL 323, REFUSED 6,426.
 
+### M3 iteration 262: Float rounding with a runtime ndigits picks the class by value (DIFF→PASS) (2026-10-29)
+
+`Float#round/truncate/floor/ceil` answer an Integer when the ndigits is <= 0 and
+a Float when it is > 0. The emitter already did that for a *literal* ndigits
+(appending `.to_i`), but a non-literal argument stayed `Float64`, so
+`round(0)`/`truncate(0)` printed `3.0` where CRuby prints `3`; the scaling form
+also hit `10.0 ** 400 == Inf` and answered `NaN` (then `Arithmetic overflow`).
+A non-literal ndigits now routes through conditional `sp_flt_nd_*` helpers
+returning `Float64 | Int64`; the scale is clamped (`n > 308` leaves the value,
+`n < -308` answers 0), and a `ceil` whose Bignum result cannot be represented
+raises instead of answering a wrong 0. Manifest delta is three programs:
+`test_float_round_truncate_ndigits` DIFF→PASS, and two baselined PASSes
+(`test_float_round_nonliteral`, `test_user_eq_dispatch_fills_default`) that
+re-emit the helper unchanged. A 79-program targeted run shows no regressions.
+Expected: **PASS 1,124**, DIFF 64, BUILDFAIL 323, REFUSED 6,426.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

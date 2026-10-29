@@ -396,6 +396,9 @@ typedef struct {
                            indexing) is appended only then. */
   int uses_round_neg;   /* a poly `.round(<=0)` was emitted; the tag-dispatching
                            sp_round_neg helper is appended only then. */
+  int uses_flt_nd;      /* a Float rounding call with a runtime ndigits was
+                           emitted; the union-returning sp_flt_nd_* helpers are
+                           appended only then. */
   int uses_bsearch_float; /* a Float Range#bsearch was emitted; the bit-level
                            sp_bsearch_float helpers are appended only then. */
   int uses_at_exit_proc; /* Kernel#at_exit was emitted; the Proc-returning
@@ -11333,6 +11336,19 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     int lit = nt_kind(g->nt, argv[0]) == NK_IntegerNode;
     long long n = lit ? nt_int(g->nt, argv[0], "value", 0) : 0;
     int want_int = lit && n <= 0;
+    if (!lit) {
+      /* A runtime ndigits still picks the class by value (Integer when <= 0,
+         Float when > 0), so the answer is a union. The helper also clamps the
+         scale: 10.0 ** 400 is Inf, which would turn the scaling form into NaN
+         where CRuby leaves the value alone (n > 0) or answers 0 (n < 0). */
+      buf_printf(b, "sp_flt_nd_%s(", name);
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      g->uses_flt_nd = 1;
+      return 1;
+    }
     if (sp_streq(name, "round")) {
       cr_emit_recv(g, recv, b);
       buf_puts(b, ".round(");
@@ -16590,6 +16606,57 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  when Int64   then sp_int_round(v, n)\n"
     "  when Float64 then v.round(n, mode: :ties_away).to_i64\n"
     "  else raise ArgumentError.new(\"undefined method 'round'\")\n"
+    "  end\n"
+    "end\n\n");
+
+  /* A Float rounding call with a runtime ndigits answers Integer when the
+     value is <= 0 and Float when > 0, exactly like CRuby, so the helpers
+     return a union. The scale is clamped because 10.0 ** 400 is Inf; Ruby
+     leaves the value alone for a huge positive ndigits and answers 0 for a
+     huge negative one. A nonzero ceil at a scale past Int64 is a Bignum in
+     Ruby, which this backend cannot represent, so it raises rather than
+     answering a wrong 0. Appended only when used. */
+  if (g.uses_flt_nd) buf_puts(&b,
+    "def sp_flt_nd_round(x : Float64, n : Int64) : Float64 | Int64\n"
+    "  return x if n > 308\n"
+    "  return 0_i64 if n < -308\n"
+    "  return x.round(n, mode: :ties_away).to_i64 if n <= 0\n"
+    "  x.round(n, mode: :ties_away)\n"
+    "end\n"
+    "def sp_flt_nd_ceil(x : Float64, n : Int64) : Float64 | Int64\n"
+    "  return x if n > 308\n"
+    "  if n < -308\n"
+    "    return 0_i64 if x <= 0\n"
+    "    raise OverflowError.new(\"Float#ceil result exceeds 64 bits\")\n"
+    "  end\n"
+    "  if n > 0\n"
+    "    f = 10.0 ** n\n"
+    "    (x * f).ceil / f\n"
+    "  else\n"
+    "    f = 10.0 ** (-n)\n"
+    "    ((x / f).ceil * f).to_i64\n"
+    "  end\n"
+    "end\n"
+    "def sp_flt_nd_floor(x : Float64, n : Int64) : Float64 | Int64\n"
+    "  return x if n > 308\n"
+    "  return 0_i64 if n < -308\n"
+    "  if n > 0\n"
+    "    f = 10.0 ** n\n"
+    "    (x * f).floor / f\n"
+    "  else\n"
+    "    f = 10.0 ** (-n)\n"
+    "    ((x / f).floor * f).to_i64\n"
+    "  end\n"
+    "end\n"
+    "def sp_flt_nd_truncate(x : Float64, n : Int64) : Float64 | Int64\n"
+    "  return x if n > 308\n"
+    "  return 0_i64 if n < -308\n"
+    "  if n > 0\n"
+    "    f = 10.0 ** n\n"
+    "    (x * f).trunc / f\n"
+    "  else\n"
+    "    f = 10.0 ** (-n)\n"
+    "    ((x / f).trunc * f).to_i64\n"
     "  end\n"
     "end\n\n");
 

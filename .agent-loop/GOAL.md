@@ -69,8 +69,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       run (BUILDFAIL 323) is at HEAD; iteration 249 adds one PASS (poly global
       truthiness +1), and iteration 251 two more (`Hash#slice`/`#except`), so the
       run is at HEAD; iteration 255 adds one more (Array#fill range, +1), so the
-      run is at HEAD; iteration 259 adds one more (Hash#count entries), so the
-      next adoption should read **1,123**. The previous adoptions were 1,090 from
+      run is at HEAD; iteration 259 adds one more (Hash#count entries),
+      iteration 261 one more (`Dir.glob` negated classes) and iteration 262 one
+      more (Float runtime-ndigits rounding), so the next adoption should read
+      **1,124**. The previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
       (iteration 218), 1,077 from `20261028-223623` (iteration 213) and 1,047

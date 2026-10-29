@@ -1,14 +1,25 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 261: Dir.glob negated classes)
-Base commit: `9ac2e1576` (iteration 260)
+Last updated: 2026-10-29 (iteration 262: Float runtime-ndigits rounding)
+Base commit: `fd32c370f` (iteration 261)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,121** adopted (run `20261029-125834`); DIFF 68 (0 fixable);
 BUILDFAIL 323; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,425
-(expected at HEAD after iteration 261: PASS 1,123, DIFF 65)
+(expected at HEAD after iteration 262: PASS 1,124, DIFF 64)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, and `20261029-125834` 1,121. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **`Dir.glob` `[!...]` classes are negations (DIFF→PASS).** CRuby reads
+Status: **Float rounding with a runtime ndigits picks the class by value
+(DIFF→PASS).** CRuby answers an Integer when ndigits <= 0 and a Float when
+> 0, even when the ndigits is a value. A literal was already handled (`.to_i`),
+but a non-literal stayed `Float64`, so `round(0)` printed `3.0` and the
+scaling form answered `NaN` at `10.0 ** 400 == Inf`. Non-literal calls now
+route through conditional `sp_flt_nd_round/ceil/floor/truncate` helpers
+returning `Float64 | Int64`; the scale is clamped and an unrepresentable
+`ceil` Bignum raises rather than answering 0. Manifest delta three programs:
+`test_float_round_truncate_ndigits` DIFF→PASS plus two baselined PASSes that
+re-emit the helper unchanged. A 79-program targeted run shows no regressions.
+Expected at HEAD: **PASS 1,124**, DIFF 64, BUILDFAIL 323, REFUSED 6,426.
+Status (iteration 261): `Dir.glob` `[!...]` classes are negations (DIFF→PASS). CRuby reads
 both `[!...]` and `[^...]` as negated classes; Crystal's `Dir.glob` reads `[!x]`
 as the SET {`!`, `x`}. The pattern arrives as a value (a method parameter), so
 the arm now calls a conditional `sp_glob(pattern)` helper that rewrites a
@@ -1539,6 +1550,15 @@ or a nilable-call receiver first).
     the runtime `t.utc?` answers `Z`; Crystal's `to_local` under `TZ=UTC` is
     `Time::Location::UTC`, so this needs a construction-site "is UTC" fact.
     The corpus host is PDT (`tz=-`), so no corpus program reaches it today.
+    **Correction (iteration 262):** `test_bundle_misc_c_34` is not stopped by
+    `Time#utc` — its first build error is `can't use instance variables at the
+    top level` (`t_toplevel_ivar_array`), a separate top-level-`def` ivar
+    limitation.
+22. ~~**Float rounding with a runtime ndigits**~~ — **landed at iteration 262**
+    (+1 PASS, `test_float_round_truncate_ndigits` DIFF→PASS). The non-literal
+    path now returns `Float64 | Int64` (Integer when ndigits <= 0), clamps the
+    scale past `10.0 ** 308`, and raises for an unrepresentable `ceil` Bignum.
+    Its inventory row goes stale at the next adoption.
 
 ## History pointer
 
