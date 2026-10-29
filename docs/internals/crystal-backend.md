@@ -5739,6 +5739,20 @@ array kinds. Net: 3 BUILDFAIL→REFUSED, 1 DIFF→REFUSED
 (`test_int_elem_operand_order`, whose inventory row goes stale at the next
 re-baseline). Expected: **PASS 1,098**, DIFF 69, BUILDFAIL 348, REFUSED 6,422.
 
+### M3 iteration 228: run `20261029-034353` rejected as load-induced (2026-10-29)
+
+The run reported 1,078 PASS with 14 `PASS -> BUILDTIMEOUT` regressions (21
+timeouts in all) and was rejected. Evidence: the regressed programs build in
+11.7–16.3 s with the current emitter and with the pre-224 worktree (the chunk
+helper adds ~2 s to its own three programs), an order of magnitude below the
+runner's 300 s budget; and a quiet re-run of all 21 timed-out programs (3 jobs)
+gives 20 PASS + 1 DIFF, the DIFF being a baseline DIFF. The run overlapped with
+this loop's own parallel subset builds on a host holding a 76 GB process, which
+starved the 16-way runner. The baseline is **not** re-baselined — the 1,090 set
+stands; the next clean run should read **1,098 PASS / 69 DIFF / 2 EXITDIFF / 348
+BUILDFAIL / 6,422 REFUSED**. Loop subset runs stay at 2–3 jobs while a driver
+run may be in flight.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

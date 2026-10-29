@@ -1,11 +1,24 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 227: chunk + gap-store refusal)
+Last updated: 2026-10-29 (iteration 228: timeout run rejected, baseline stands)
 Base commit: `7a5451013` (iteration 222, the last code step before the run)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,090** adopted (run `20261029-014342`); DIFF 70 (0 fixable);
 BUILDFAIL 349; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,428
-Status: **`Enumerable#chunk` materialized with `.to_a` translates (+3 PASS).**
+Status: **run `20261029-034353` rejected -- its 21 BUILDTIMEOUTs are load,
+not code.** The run reported 1,078 PASS with 14 `PASS -> BUILDTIMEOUT`
+regressions. Built the same programs with the pre-224 worktree and the current
+emitter: 11.7/15.1/11.3/13.9 s vs 12.6/16.3/12.1/13.9 s, against a 300 s
+runner budget, and the chunk helper adds ~2 s to its own three programs. A
+quiet re-run of all 21 timed-out programs (3 jobs, 600 s budget) gives 20 PASS
++ 1 DIFF, and that DIFF is a baseline DIFF -- all 14 regressions pass. The run
+overlapped with this loop's own parallel subset builds on a host already
+holding a 76 GB process. **The baseline is NOT re-baselined**: the 1,090 set
+from `20261029-014342` stands; expected at the next clean run is **1,098
+PASS**, 69 DIFF, 2 EXITDIFF, 348 BUILDFAIL, 6,422 REFUSED. Keep loop subset
+runs at 2-3 jobs while a driver run may be in flight.
+Status (iteration 227): `Enumerable#chunk` materialized with `.to_a`
+translates (+3 PASS).
 Ruby's chunk groups consecutive elements under the block's key and DROPS
 elements whose key is nil; the gated `sp_chunk` helper builds an Array of
 {key, members} Tuples (the runtime renders a Tuple like Ruby's Array). Only the
@@ -960,9 +973,13 @@ in `BLOCKERS.md`, and then left the M2 count.
 ## Corpus re-baseline debt
 
 None. Run `20261029-014342` is adopted (PASS 1,090, 0 regressions, 70 DIFFs
-classified, inventory clean); HEAD is `7a5451013`, the same tree the run
-measured. Delta vs the previous baseline: 7 REFUSED→PASS, no new DIFF, no new
-BUILDFAIL.
+classified, inventory clean). Run `20261029-034353` was **rejected** as
+environmental (21 build timeouts under load; every regressed program passes on
+a quiet re-run -- see the experiment note). HEAD (`2bfa4b709`) is five rungs
+ahead: partition (+2), between?/clamp (+2), struct rendering (+1) and chunk
+(+3), plus one DIFF→REFUSED (`test_int_elem_operand_order`, whose inventory row
+must be removed at the next adoption). Expected on the next clean run: **1,098
+PASS**, 69 DIFF, 348 BUILDFAIL, 6,422 REFUSED.
 ## Tree note (other writer)
 
 `docs/internals/crystal-corpus-delta.md` is an untracked spec written by another
