@@ -5621,6 +5621,21 @@ split-on-union, boxed-store clusters and the poly-boundary IO trio, are rooted
 in the same missing **boxed-parameter / union-receiver path** — the next rung,
 to be built behind the existing feature switches and measured with a full run.
 
+### M3 iteration 220: `String#swapcase` and `delete_prefix`/`delete_suffix` (+2 PASS) (2026-10-29)
+
+Crystal's `Char` case predicates are Unicode-aware and were probed against CRuby
+over the corpus's inputs (`"MixedÄcase"`, `"àÉ"`, `"aßet".upcase -> "ASSET"`,
+`"ĉĝĥ".upcase -> "ĈĜĤ"`, `"äöü".capitalize -> "Äöü"`), so `swapcase` is a gated
+`sp_str_swapcase` helper (`each_char` with `uppercase?`); the option forms
+(`swapcase(:turkic, ...)`) keep their refusal. Ruby's
+`delete_prefix`/`delete_suffix` are Crystal's `lchop`/`rchop`, probed for the
+matching affix, a non-matching one, an empty affix and an empty receiver, and
+are translated for a String receiver with a String argument. Measured over all
+42 programs mentioning the three names: **+2 PASS**
+(`test_unicode_case_latin1`, `test_string_case_delete_affix`), 0 lost, 0 new
+DIFF; manifest exactly two NEW-EMIT. Expected: **PASS 1,085**, DIFF 70,
+BUILDFAIL 349, REFUSED 6,433.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

@@ -289,6 +289,8 @@ typedef struct {
   char *globs[24];
   TyKind glob_types[24];
   int nglobs;
+  int uses_str_swapcase;  /* String#swapcase was emitted; the case-flipping
+                            helper is appended only then. */
   int uses_io_write_many; /* IO#write with more than one argument was emitted;
                            the variadic wrapper is appended only then. */
   int uses_time_at;     /* Time.at with a sub-second argument was emitted; the
@@ -12301,6 +12303,35 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
         return;
       }
     }
+    /* Ruby's String#delete_prefix/#delete_suffix are Crystal's lchop/rchop
+       (probed: a non-matching affix, an empty affix and an empty receiver all
+       agree). The argument must be a String in Ruby too. */
+    if (block < 0 && argc == 1 && recv >= 0 && !user_meth &&
+        (sp_streq(name, "delete_prefix") || sp_streq(name, "delete_suffix")) &&
+        (comp_ntype(g->c, recv) == TY_STRING ||
+         comp_ntype(g->c, recv) == TY_STRBUF) &&
+        (comp_ntype(g->c, argv[0]) == TY_STRING ||
+         comp_ntype(g->c, argv[0]) == TY_STRBUF)) {
+      cr_emit_recv(g, recv, b);
+      buf_printf(b, ".%s(", sp_streq(name, "delete_prefix") ? "lchop" : "rchop");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      return;
+    }
+    /* Ruby's String#swapcase flips each character's case and leaves everything
+       else alone; Crystal has no swapcase (its Char case predicates are
+       Unicode-aware, so the helper matches Ruby for ASCII, Latin-1 and Latin
+       Extended-A). The option forms (`swapcase(:turkic, ...)`) stay refused. */
+    if (block < 0 && argc == 0 && recv >= 0 && !user_meth &&
+        sp_streq(name, "swapcase") &&
+        (comp_ntype(g->c, recv) == TY_STRING ||
+         comp_ntype(g->c, recv) == TY_STRBUF)) {
+      g->uses_str_swapcase = 1;
+      buf_puts(b, "sp_str_swapcase(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")");
+      return;
+    }
     /* Ruby's NilClass#to_a / #to_h answer an empty container; Crystal's Nil
        has neither. The boxed empty container is what a bare `[]`/`{}` emits in
        a position whose element types are unknown. */
@@ -16268,6 +16299,16 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  args.each { |a| n += sp_io_write(io, a.to_s) }\n"
     "  n\n"
     "end\n\n");
+
+  /* Ruby's String#swapcase (see the swapcase arm). */
+  if (g.uses_str_swapcase) buf_puts(&b,
+    "def sp_str_swapcase(s : String?) : String\n"
+    "  s = s.not_nil!\n"
+    "  String.build do |io|\n"
+    "    s.each_char { |c| io << (c.uppercase? ? c.downcase : c.upcase) }\n"
+    "  end\n"
+    "end\n"
+    "def sp_str_swapcase(s : SpStr) : String; sp_str_swapcase(s.to_s); end\n\n");
 
   /* Ruby-conformant String#chomp (see the chomp/ord/chop arm in cr_emit_call).
      Crystal's own chomp keeps a lone trailing "\r", has no paragraph mode and

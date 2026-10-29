@@ -1,11 +1,25 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 219: boxed-param probes, no source change)
+Last updated: 2026-10-29 (iteration 220: swapcase + delete_prefix/suffix)
 Base commit: `afa767958` (iteration 217, the last code step before the run)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,083** adopted (run `20261029-001644`); DIFF 70 (0 fixable);
 BUILDFAIL 349; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,435
-Status: **no source change; two boxed-parameter probes reverted.**
+Status: **`String#swapcase` and `delete_prefix`/`delete_suffix` translate
+(+2 PASS).**
+Crystal's Char case predicates are Unicode-aware and match Ruby on the corpus's
+cases (probed, including the Latin-1/Latin-Extended ranges and the `ss`
+behaviour), so `swapcase` is a gated `sp_str_swapcase` helper; the option
+forms (`swapcase(:turkic, ...)`) stay refused. Ruby's
+`delete_prefix`/`delete_suffix` are Crystal's `lchop`/`rchop` (probed: a
+non-matching affix, an empty affix and an empty receiver all agree) and are
+translated for a String receiver with a String argument. Measured over all 42
+programs mentioning them: **+2 PASS** (`test_unicode_case_latin1`,
+`test_string_case_delete_affix`), 0 lost, 0 new DIFF; manifest: exactly those
+two NEW-EMIT. Expected at HEAD: **PASS 1,085**, DIFF 70, BUILDFAIL 349,
+REFUSED 6,433.
+Status (iteration 219): no source change; two boxed-parameter probes
+reverted.
 The 349 BUILDFAILs are all type-model boundaries now. (1) A named refusal for
 an index read on a `do ... end` block call (3 programs, the
 `expecting token ')'` cluster) matched 56 emitted programs including FOUR
