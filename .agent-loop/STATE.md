@@ -1,11 +1,22 @@
 # Loop state
 
-Last updated: 2026-10-28 (iteration 200: Time.at unit form, +1 PASS)
-Base commit: `f65397415` (iteration 199: Time rung landed, +4 PASS)
+Last updated: 2026-10-28 (iteration 201: Float exponent pad measured, reverted)
+Base commit: `da01054f1` (iteration 200: Time.at unit form, +1 PASS)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,042 PASS)
 PASS **1,042** adopted (run `20261028-163146`, at `c4f1fab9c`); DIFF 71
 (0 fixable); BUILDFAIL 319; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,505
-Status: **Time.at's unit form landed: +1 PASS, 0 DIFF.**
+Status: **no source change; the Float exponent pad was measured and reverted.**
+The only CRuby/Crystal float-rendering difference in a nine-float probe is the
+one-digit exponent (`5.0e-07` vs `5.0e-7`). A `SpFlt` wrapper at the
+`p`/`puts`/`print`/`pp` argument sites made the probe match, but the analyzer
+types an expression `TY_FLOAT` even when its emitted type is `Float64 | Nil`
+(so `SpFlt.new(nilable)` does not compile) and **10 baselined-PASS programs
+regressed to BUILDFAIL** after the nilable field was added; it also cannot reach
+a float nested in a container. Reverted; the honest fix is a Ruby-compatible
+float renderer at the renderer/`SpValue` level (a value-model piece). Counts
+unchanged: PASS 1,042 adopted (1,047 expected at HEAD), DIFF 71, BUILDFAIL 317,
+REFUSED 6,502. **Stop retrying the call-site wrapper.**
+Status (iteration 200): Time.at's unit form landed: +1 PASS, 0 DIFF.
 `Time.at(sec, num, :unit)` scales the second argument by a literal unit
 (`millisecond`/`msec` 1e6 ns, `microsecond`/`usec` 1e3, `nanosecond`/`nsec` 1,
 `second`/`sec` 1e9) and emits `Time.unix_ns((sec).to_i64 * 1e9 + (num).to_i64 *

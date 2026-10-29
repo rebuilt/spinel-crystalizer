@@ -5331,6 +5331,22 @@ baselined REFUSED. The rejection canary now asserts the arm's own Time-shaped
 refusal for `p Time.at(0, in: "+09:00")`. Expected adopted-relative counts:
 **PASS 1,047**, DIFF 71, BUILDFAIL 317, REFUSED 6,502.
 
+### M3 iteration 201: the Float exponent pad measured, reverted (2026-10-28)
+
+A nine-float probe shows exactly one CRuby/Crystal rendering difference: Ruby
+pads a one-digit exponent (`5.0e-07`), Crystal does not (`5.0e-7`); the shortest
+digits, `1.0e+20` and `-0.0` already agree. A `SpFlt` wrapper (pads the exponent
+in `to_s`/`inspect`) applied at the `p`/`puts`/`print`/`pp` argument sites made
+the probe match byte-for-byte, but it cannot land: the analyzer types an
+expression `TY_FLOAT` even when its emitted type is `Float64 | Nil`
+(`SpFlt.new(nilable)` does not compile), and the 47 baselined-PASS programs whose
+emission the change touched still showed **10 BUILDFAIL regressions** after the
+nilable field was added. It also cannot reach a float nested in a container
+(`p [1.5]` goes through `Array#inspect`). Reverted; the honest fix is a
+Ruby-compatible float renderer at the renderer/`SpValue` level, a value-model
+piece. Counts unchanged (PASS 1,042 adopted / 1,047 expected at HEAD, DIFF 71,
+BUILDFAIL 317, REFUSED 6,502).
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
