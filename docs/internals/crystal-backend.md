@@ -5996,6 +5996,21 @@ already BUILDFAIL, and `test_matchdata_index_eq`, PASS and still PASS) and one
 NEW-EMIT — `test_user_eq_on_nil_slot` **DIFF→PASS**, byte-identical to CRuby.
 Expected: **PASS 1,114**, DIFF 71, BUILDFAIL 338, REFUSED 6,414.
 
+### M3 iteration 241: `String#split` on a union receiver is refused (3 BUILDFAIL→REFUSED) (2026-10-29)
+
+The largest build-fail cluster was `undefined method 'split' for Int64` on a
+`(Int64 | String)` receiver. A union with a non-String arm has no Crystal
+`String#split`, and Ruby would raise `NoMethodError` there, so the shape is now a
+named refusal. The first cut keyed on `TY_POLY`/`TY_UNKNOWN` and refused FOUR
+baselined PASSes — a block parameter the analyzer calls poly but whose emitted
+value is a `String` (`"a=b".each_line.each_with_object({}) { |raw, cfg|
+raw.split("=", 2) }`, `test_issue_3164`). The predicate is
+`cr_value_emitted_union` (a real emitted Crystal union) plus
+`!cr_any_method_named("split")`. Manifest delta is exactly the three cluster
+programs, all BUILDFAIL→REFUSED; `test_split_nil_poly_receiver` shares the error
+text but its receiver is not an emitted union and stays a BUILDFAIL.
+Expected: **PASS 1,114**, DIFF 71, BUILDFAIL 335, REFUSED 6,417.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

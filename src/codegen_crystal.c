@@ -11287,6 +11287,20 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* A `split` on a union/poly receiver has no single Crystal form: String's
+     split does not exist on the other arm (the analyzer's union here is
+     `Int64 | String`), and Ruby would raise NoMethodError there at run time.
+     Name it instead of shipping the Crystal build error. */
+  if (recv >= 0 && sp_streq(name, "split") &&
+      cr_value_emitted_union(g, recv) &&
+      !cr_any_method_named(g, "split") && !cr_user_method_ok(g, name, srt, 0)) {
+    cr_mark_unsupported(g, id, "String#split on a union receiver that can hold a "
+                              "non-String value (Crystal's String#split has no "
+                              "form on that arm)");
+    buf_puts(b, "nil");
+    return 1;
+  }
+
   /* Ruby's zip pads every argument with nil to the RECEIVER's length, and its
      block sees the whole pair as an ARRAY; Crystal's zip raises when an Array
      argument is shorter than the receiver and its block sees a Tuple. With a

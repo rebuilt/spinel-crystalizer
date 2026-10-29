@@ -1,15 +1,24 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 240: object-array gap stores widen)
-Base commit: `255b6c097` (iteration 239)
+Last updated: 2026-10-29 (iteration 241: split on a union receiver is refused)
+Base commit: `3ba961be9` (iteration 240)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,113** adopted (run `20261029-083528`); DIFF 72 (0 fixable);
 BUILDFAIL 338; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,414
-(expected at HEAD after iteration 240: PASS 1,114, REFUSED 6,414)
+(expected at HEAD after iteration 241: PASS 1,114, BUILDFAIL 335, REFUSED 6,417)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, then `20261029-083528` adopts 1,113. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **object-array gap stores now widen, so `test_user_eq_on_nil_slot` is a
-PASS (DIFF→PASS).** Three pieces: the gap scan and the declaration fall back to
+Status: **`String#split` on an emitted union receiver is a named refusal
+(3 BUILDFAIL→REFUSED, no PASS change).** The largest build-fail cluster
+(`undefined method 'split' for Int64` on `(Int64 | String)`) has no Crystal form
+— the arm without a String has no `split`, and Ruby raises `NoMethodError` there.
+The predicate is `cr_value_emitted_union` plus `!cr_any_method_named("split")`:
+keying on `TY_POLY` alone refused FOUR baselined PASSes, because a block
+parameter the analyzer calls poly is emitted as a plain `String`
+(`test_issue_3164`). Manifest delta is exactly the three cluster programs.
+Expected at HEAD: **PASS 1,114**, DIFF 71, BUILDFAIL 335, REFUSED 6,417.
+Status (iteration 240): object-array gap stores now widen, so `test_user_eq_on_nil_slot` is a
+PASS (DIFF→PASS). Three pieces: the gap scan and the declaration fall back to
 the LOCAL's `TY_OBJ_ARRAY` when the literal is `TY_POLY_ARRAY` (so `[Tag.new(1)]
 of Tag?` + `sp_arr_gap_store`); `cr_gap_read_ok` accepts equality operands
 (`==`/`!=`/`===`) and a `case ... when a[i]` (the `[]` node's parent is a
