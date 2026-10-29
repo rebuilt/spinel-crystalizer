@@ -5545,6 +5545,25 @@ new DIFF. This repairs a regression the globals rung introduced rather than
 chasing a new gap. Expected: **PASS 1,080**, DIFF 70, BUILDFAIL 356, REFUSED
 6,431.
 
+### M3 iteration 215: the IO surface on STDOUT/STDERR/STDIN (+2 PASS) (2026-10-29)
+
+After the globals mapped to the three IO constants, the remaining IO build errors
+were all method-shape differences: `IO#write` takes any object (Ruby runs `to_s`)
+and several arguments (Crystal takes one Slice and answers Nil), `fileno` is
+Crystal's `fd`, `sync` is Crystal's `sync?`, `sync=` takes a Bool where Ruby
+takes any value's truthiness, and `eof?` has no non-consuming Crystal form. The
+`write` arm now accepts the constants/globals (`cr_recv_is_io_const`), coerces a
+non-String argument with `.to_s` and routes the multi-argument form through a
+gated `sp_io_write_many`; `fileno`/`sync`/`sync=` are translated; `eof?` is a
+named refusal. Measured over the 74 programs mentioning the three globals:
+**+2 PASS** this rung (`test_io_handle_value_surface`,
+`test_io_write_stdout_stderr`; 5 total including 214's three), 3
+BUILDFAIL→REFUSED, 0 lost, 0 new DIFF. The three remaining IO BUILDFAILs are at
+the poly boundary (a local holding `[io, counter][i]` needs per-arm dispatch).
+`Exception#message` → `.not_nil!` was measured in the same pass and *reverted*:
+it built 3 programs that then all diverged on error-message text (BUILDFAIL→DIFF,
+no PASS). Expected: **PASS 1,082**, DIFF 70, BUILDFAIL 353, REFUSED 6,432.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

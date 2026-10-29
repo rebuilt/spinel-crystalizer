@@ -289,6 +289,8 @@ typedef struct {
   char *globs[24];
   TyKind glob_types[24];
   int nglobs;
+  int uses_io_write_many; /* IO#write with more than one argument was emitted;
+                           the variadic wrapper is appended only then. */
   int uses_time_at;     /* Time.at with a sub-second argument was emitted; the
                            nanosecond-literal parser is only code-side. */
   int uses_time_surface;/* a Time field/rounding method was emitted; the helpers
@@ -3563,6 +3565,25 @@ static int cr_recv_definite_str(CrGen *g, int recv) {
   if (id < 0 || nt_kind(g->nt, id) == NK_CallNode) return 0;
   TyKind t = comp_ntype(g->c, recv);
   return t == TY_STRING || t == TY_STRBUF;
+}
+
+/* Is this receiver one of the three IO streams? `STDOUT`/`STDERR`/`STDIN` are
+   Crystal's IO::FileDescriptor constants, and the three Ruby globals map to
+   them (see the `$stdout` read case), so their method surface is known even
+   where the analyzer's TyKind is poly. */
+static int cr_recv_is_io_const(CrGen *g, int recv) {
+  if (recv < 0) return 0;
+  int id = recv;
+  while (id >= 0 && nt_kind(g->nt, id) == NK_ParenthesesNode)
+    id = cr_single_expr(g->nt, nt_ref(g->nt, id, "body"));
+  if (id < 0) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  const char *n = NULL;
+  if (k == NK_ConstantReadNode) n = nt_str(g->nt, id, "name");
+  else if (k == NK_GlobalVariableReadNode) n = nt_str(g->nt, id, "name");
+  if (!n) return 0;
+  return sp_streq(n, "STDOUT") || sp_streq(n, "STDERR") || sp_streq(n, "STDIN") ||
+         sp_streq(n, "$stdout") || sp_streq(n, "$stderr") || sp_streq(n, "$stdin");
 }
 
 static int cr_value_maybe_nil(CrGen *g, int id) {
@@ -9988,15 +10009,85 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   /* Ruby's IO#write(String) answers the number of bytes written; Crystal's
      IO#write takes a Slice and answers Nil. sp_io_write bridges both. */
   if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "write") &&
-      srt == TY_IO &&
-      (comp_ntype(g->c, argv[0]) == TY_STRING ||
-       comp_ntype(g->c, argv[0]) == TY_STRBUF) &&
+      (srt == TY_IO || cr_recv_is_io_const(g, recv)) &&
       !cr_user_method_ok(g, name, srt, 0)) {
+    /* Ruby's IO#write takes ANY object and writes its to_s (`$stdout.write(99)`
+       writes "99"); Crystal's takes a Slice or our SpStr, so a non-String
+       argument goes through to_s first. */
     buf_puts(b, "sp_io_write(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ", ");
-    cr_emit_expr(g, argv[0], b);
+    TyKind wat = comp_ntype(g->c, argv[0]);
+    if (wat == TY_STRING || wat == TY_STRBUF) {
+      cr_emit_expr(g, argv[0], b);
+    } else {
+      buf_puts(b, "(");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ").to_s");
+    }
     buf_puts(b, ")");
+    return 1;
+  }
+  /* Ruby's IO#write accepts SEVERAL arguments, writing each in order and
+     answering the total byte count; Crystal's takes exactly one. */
+  if (recv >= 0 && argc >= 2 && block < 0 && sp_streq(name, "write") &&
+      (srt == TY_IO || cr_recv_is_io_const(g, recv)) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_io_write_many = 1;
+    buf_puts(b, "sp_io_write_many(");
+    cr_emit_recv(g, recv, b);
+    for (int i = 0; i < argc; i++) {
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[i], b);
+    }
+    buf_puts(b, ")");
+    return 1;
+  }
+  /* Ruby's IO#fileno answers the descriptor number; Crystal spells it `fd`. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "fileno") &&
+      (srt == TY_IO || cr_recv_is_io_const(g, recv)) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".fd.to_i64");
+    return 1;
+  }
+  /* Ruby's IO#sync reads the mode; Crystal spells the getter `sync?`. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "sync") &&
+      (srt == TY_IO || cr_recv_is_io_const(g, recv)) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".sync?");
+    return 1;
+  }
+  /* Ruby's IO#sync= takes ANY value: only its truthiness sets the mode, and
+     Crystal's setter takes a Bool. A statically known non-nil, non-false kind
+     is always true; nil is false; a Bool (or nilable Bool) compares to true. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "sync=") &&
+      (srt == TY_IO || cr_recv_is_io_const(g, recv)) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".sync = ");
+    TyKind sat = comp_ntype(g->c, argv[0]);
+    if (sat == TY_BOOL) {
+      buf_puts(b, "(");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, " == true)");
+    } else if (sat == TY_NIL) {
+      buf_puts(b, "false");
+    } else {
+      buf_puts(b, "true");
+    }
+    return 1;
+  }
+  /* Ruby's IO#eof? answers whether the next read would hit EOF. Crystal's
+     IO::FileDescriptor has no eof? (a peek-based test would consume or block on
+     a pipe), so name the refusal rather than ship a build error. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "eof?") &&
+      (srt == TY_IO || cr_recv_is_io_const(g, recv)) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    cr_mark_unsupported(g, id, "IO#eof? (Crystal's IO has no non-consuming EOF "
+                              "test for a pipe or terminal)");
+    buf_puts(b, "nil");
     return 1;
   }
 
@@ -12154,7 +12245,7 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
       buf_puts(b, ")");
       return;
     }
-    /* Ruby's String#chomp/ord/chop have no Crystal form that answers the same
+  /* Ruby's String#chomp/ord/chop have no Crystal form that answers the same
        values. Crystal's own `chomp` leaves a lone trailing "\r" in place where
        Ruby removes it, has no paragraph mode (`chomp("")` removes ALL trailing
        "\n"/"\r\n") and disagrees on `chomp("\n")`; String#ord and String#chop
@@ -16159,6 +16250,14 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_str_strip(s : SpStr) : String; sp_str_strip(s.to_s); end\n"
     "def sp_str_lstrip(s : SpStr) : String; sp_str_lstrip(s.to_s); end\n"
     "def sp_str_rstrip(s : SpStr) : String; sp_str_rstrip(s.to_s); end\n\n");
+
+  /* IO#write with several arguments (see the multi-arg write arm). */
+  if (g.uses_io_write_many) buf_puts(&b,
+    "def sp_io_write_many(io : IO, *args) : Int64\n"
+    "  n = 0_i64\n"
+    "  args.each { |a| n += sp_io_write(io, a.to_s) }\n"
+    "  n\n"
+    "end\n\n");
 
   /* Ruby-conformant String#chomp (see the chomp/ord/chop arm in cr_emit_call).
      Crystal's own chomp keeps a lone trailing "\r", has no paragraph mode and

@@ -98,7 +98,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       run `20261028-223623` then re-baselined **1,077 PASS** (0 regressions,
       DIFF 70; 38 REFUSED→BUILDFAIL conversions, so BUILDFAIL 358), and
       iteration 214 a further **+3 PASS** (1,080 expected) from mapping
-      `$stdout`/`$stderr`/`$stdin` to Crystal's IO constants. The
+      `$stdout`/`$stderr`/`$stdin` to Crystal's IO constants, and iteration 215
+      a further **+2 PASS** (1,082 expected) from the IO method surface
+      (`write` coercion/multi-arg, `fileno`, `sync`/`sync=`, an `eof?`
+      refusal). The
       remaining PASSes come from the M3 frontier: the remaining DIFFs are mostly
       structural, and the residual refusals cluster around representation rungs
       (Proc/lambda, Method and class objects, Rational/Complex, poly dispatch,
@@ -118,9 +121,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       representation change.
 
 - [ ] **M3 — zero BUILDFAIL rows (393 at M3 start; 304 at the 969 baseline;
-      356 expected at iteration 214 (1,080 PASS) — 38 of them were programs a
-      recent rung unblocked into a build error, and iteration 214 repaired two
-      of those and three PASSes;
+      353 expected at iteration 215 (1,082 PASS) — 38 of them were programs a
+      recent rung unblocked into a build error; iterations 214–215 turned five
+      of those into PASSes and three into named refusals;
       309 expected after iteration 154 (975 PASS) — one-class hash value unbox (83), the
       File class surface (84), `Hash#sum` (85), the sum block fold (86), name
       spellings (87), Range#take/infinite size (88), one-sided Range queries
