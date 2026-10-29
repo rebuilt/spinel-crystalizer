@@ -17882,15 +17882,28 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "  a\n"
     "end\n"
+    /* Ruby's fill(value, range) fills every index IN the range, growing the
+       array when the end is past it (`[1,2,3].fill(9, 0..9)` is ten 9s). A
+       start past the end pads the gap with nil, which only a nilable element
+       type can hold -- that overload is below; the general one raises rather
+       than silently truncate. */
     "def sp_arr_fill(a : Array, value, start : Range) : Array\n"
     "  from = start.begin.nil? ? 0_i64 : sp_arr_fill_start(start.begin)\n"
     "  to = start.end.nil? ? (a.size - 1).to_i64 : sp_arr_fill_start(start.end)\n"
     "  to -= 1 if start.excludes_end? && !start.end.nil?\n"
     "  from += a.size if from < 0\n"
     "  to += a.size if to < 0\n"
+    "  return a if to < 0 || from > to\n"
+    "  if from > a.size\n"
+    "    raise IndexError.new(\"fill start #{from} past the end of a #{a.size}-element array (Ruby pads the gap with nil)\") if from > a.size\n"
+    "  end\n"
     "  i = from\n"
     "  while i <= to\n"
-    "    a[i] = sp_fill_elem(a, value) if i >= 0 && i < a.size\n"
+    "    if i < a.size\n"
+    "      a[i] = sp_fill_elem(a, value)\n"
+    "    else\n"
+    "      a << sp_fill_elem(a, value)\n"
+    "    end\n"
     "    i += 1\n"
     "  end\n"
     "  a\n"

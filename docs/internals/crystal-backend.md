@@ -6169,6 +6169,20 @@ global truthiness, `Hash#slice`/`#except`, and the two `Hash#to_hash` programs �
 with no losses, and DIFF/BUILDFAIL unchanged. The inventory check against the run
 and the agent gate are green.
 
+### M3 iteration 255: `Array#fill(value, range)` grows the array (DIFF→PASS) (2026-10-29)
+
+`[1,2,3].fill(9, 0..9)` answers ten 9s in CRuby; the helper clamped every index
+to the existing elements, so the array never grew and the program diverged on one
+line. `sp_arr_fill(a, value, start : Range)` now grows contiguously (an index at
+or past the end appends the fill value, exactly Ruby's `from <= size` behaviour);
+a start past the END, which Ruby pads with nil and so needs a nilable element
+type, raises rather than silently truncating. An `Array(T?)` overload that pads
+nil was measured first: Crystal unified `T?` with the concrete element type, so it
+did not typecheck. Manifest delta is eight programs — `test_array_fill_range`
+DIFF→PASS, three baselined PASSes that emit the helper still PASS, four unchanged
+BUILDFAILs.
+Expected: **PASS 1,120**, DIFF 69, BUILDFAIL 323, REFUSED 6,425.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

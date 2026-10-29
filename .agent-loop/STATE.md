@@ -1,14 +1,25 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 254: prepend probe, no source change)
-Base commit: `a1f76c20d` (iteration 253, unchanged)
+Last updated: 2026-10-29 (iteration 255: Array#fill range grows)
+Base commit: `4b934e9ee` (iteration 254, no source change)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,119** adopted (run `20261029-120806`); DIFF 70 (0 fixable);
 BUILDFAIL 323; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,425
+(expected at HEAD after iteration 255: PASS 1,120, DIFF 69)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, and `20261029-120806` 1,119. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **no source change; the `String#prepend` multi-arg rung was measured and
-reverted.** The probe (prepend in the SpStr mutator set, paren-transparent
+Status: **`Array#fill(value, range)` grows the array (DIFF→PASS).**
+`[1,2,3].fill(9, 0..9)` answers ten 9s in CRuby; the helper clamped every index
+to the existing elements, so the array never grew (a one-line DIFF). It now grows
+contiguously; a start past the END — which Ruby pads with nil and so needs a
+nilable element type — raises instead of silently truncating (the `Array(T?)`
+overload that would pad was measured first and does not typecheck: Crystal
+unified `T?` with the concrete element type). Manifest delta is eight programs:
+`test_array_fill_range` DIFF→PASS, three baselined PASSes that emit the helper
+still PASS, four unchanged BUILDFAILs. Its inventory row goes stale.
+Expected at HEAD: **PASS 1,120**, DIFF 69, BUILDFAIL 323, REFUSED 6,425.
+Status (iteration 254): no source change; the `String#prepend` multi-arg rung was measured and
+reverted. The probe (prepend in the SpStr mutator set, paren-transparent
 `cr_read_is_spstr`, and a conditionally emitted variadic `SpStr#prepend` reopen)
 matched CRuby standalone, but its only manifest delta was one REFUSED→BUILDFAIL
 with no PASS (`test_yield_string_mutator_tail`); the other three `prepend`
