@@ -1,11 +1,23 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 229: delete_at + insert no-values)
+Last updated: 2026-10-29 (iteration 230: three probes, all blocked; no source change)
 Base commit: `7a5451013` (iteration 222, the last code step before the run)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,090** adopted (run `20261029-014342`); DIFF 70 (0 fixable);
 BUILDFAIL 349; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,428
-Status: **`Array#delete_at` answers nil past the end; `insert(i)` with no
+Status: **no source change; three cheap-tail probes are blocked by deeper
+gaps.** (1) `String#codepoints` (block form via `tap` + `each_codepoint`, and a
+`.to_s` bridge for SpStr) is blocked by `"é".b` -- it needs `String#b`/the
+encoding model -- and by the `.bytes` element type. (2) `String#bytes` ->
+`.map(&.to_i64)` is exact (probed) but status-neutral over all 149 users, and
+the one program it looked aimed at refuses earlier on an Int32/Int64 yield.
+(3) `String#to_sym`/`#intern` (67 REFUSED programs) has no Crystal spelling at
+all -- a dynamic-symbol interning table is a value model. All reverted; the
+tree is at the iteration-229 state. Expected at HEAD: **PASS 1,099**, DIFF 69,
+BUILDFAIL 349, REFUSED 6,420. The next rungs are value-model work: the
+boxed-parameter/union-receiver path, a string encoding model, or dynamic
+symbols.
+Status (iteration 229): `Array#delete_at` answers nil past the end; `insert(i)` with no
 values is a no-op (+1 PASS).** Crystal's `delete_at` raises IndexError for an
 out-of-range index (Ruby answers nil) and has no `delete_at?`, so a gated
 `sp_arr_delete_at` clamps to nil; Ruby's `insert(i)` with no values answers the

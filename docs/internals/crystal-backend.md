@@ -5767,6 +5767,21 @@ Measured over all 118 programs mentioning either: **+1 PASS**
 (`test_issue_3298`, which advances to an unrelated SpStr-in-array gap), 0 lost,
 0 new DIFF. Expected: **PASS 1,099**, DIFF 69, BUILDFAIL 349, REFUSED 6,420.
 
+### M3 iteration 230: three cheap-tail probes, all blocked (2026-10-29)
+
+No source change. (1) A `String#codepoints` arm (blockless `codepoints`, and
+the block form as `(recv).tap { |t| t.each_codepoint { … } }` because Crystal's
+`each_codepoint` answers nil where Ruby answers the receiver) was implemented;
+`test_string_codepoints_block` still refuses at `"é".b` — it needs `String#b`
+and the encoding model — and the other codepoints program rejects the `.bytes`
+element type. (2) `String#bytes` → `.map(&.to_i64)` is exact (probed: `"hi".bytes.sum`
+is 209 in both) but status-neutral over all 149 programs using `.bytes`, so it
+was reverted rather than churn them. (3) `String#to_sym`/`#intern` (67 REFUSED
+programs) has no Crystal spelling at all — Crystal symbols are compile-time, so
+a dynamic-symbol interning table is a value model. The remaining rungs are
+value-model work: boxed parameters/union receivers, a string encoding model or
+dynamic symbols.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
