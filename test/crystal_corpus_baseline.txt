@@ -2803,7 +2803,7 @@ PASS        test_hash_eq_boxed
 BUILDFAIL   test_hash_eq_empty_literal
 REFUSED     test_hash_eql_values
 PASS        test_hash_eq_nullable_value
-REFUSED     test_hash_except
+PASS        test_hash_except
 REFUSED     test_hash_fetch_block_int_min
 PASS        test_hash_fetch_block_key
 PASS        test_hash_fetch_block_key_type
@@ -2931,8 +2931,8 @@ REFUSED     test_hash_reverse_each_answers_receiver
 REFUSED     test_hash_select_reject_integer_block_value
 PASS        test_hash_shorthand
 PASS        test_hash_shorthand_str
-REFUSED     test_hash_simple_returns
-REFUSED     test_hash_slice
+PASS        test_hash_simple_returns
+PASS        test_hash_slice
 REFUSED     test_hash_solo_block_pair
 REFUSED     test_hash_sort_by_key_rooted
 REFUSED     test_hash_sort_by
@@ -2966,7 +2966,7 @@ REFUSED     test_hash_symbol_key_vs_string_keyed
 REFUSED     test_hash_tail_inline_result_slot
 PASS        test_hash_temp_gc_root
 PASS        test_hash_to_a_entries
-REFUSED     test_hash_to_hash_answers_receiver
+PASS        test_hash_to_hash_answers_receiver
 PASS        test_hash_to_h_block_one_param
 PASS        test_hash_to_h_identity
 REFUSED     test_hash_to_proc_foreign_key
@@ -7658,7 +7658,7 @@ REFUSED     test_unary_minus_on_negative_literal
 PASS        test_unary_operator_methods
 REFUSED     test_unary_op_method_obj
 REFUSED     test_unary_sign_no_method
-REFUSED     test_unassigned_global_in_and_or
+PASS        test_unassigned_global_in_and_or
 REFUSED     test_unassigned_ivar_reads_nil
 REFUSED     test_unbound_method_bind_call
 REFUSED     test_unbound_method_identity

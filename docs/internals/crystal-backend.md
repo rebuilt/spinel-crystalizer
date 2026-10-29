@@ -6158,6 +6158,17 @@ REFUSED programs: `test_hash_to_hash_answers_receiver` and
 both PASS, byte-identical to CRuby.
 Expected: **PASS 1,119**, DIFF 70, BUILDFAIL 323, REFUSED 6,425.
 
+### M3 iteration 253: run `20261029-120806` adopted (1,119 PASS) (2026-10-29)
+
+The driver's full run over iterations 249–252 is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,119 /
+DIFF 70 / EXITDIFF 2 / BUILDFAIL 323 / BUILDTIMEOUT 0 / REFUSED 6,425** over
+7,939 programs, with `crystal_corpus_gate.sh` reporting 0 regressions against the
+previous 1,114 baseline. Its delta is exactly the five measured PASSes — poly
+global truthiness, `Hash#slice`/`#except`, and the two `Hash#to_hash` programs —
+with no losses, and DIFF/BUILDFAIL unchanged. The inventory check against the run
+and the agent gate are green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
