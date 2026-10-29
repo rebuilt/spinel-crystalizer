@@ -1,11 +1,26 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 226: Struct rendering + display)
+Last updated: 2026-10-29 (iteration 227: chunk + gap-store refusal)
 Base commit: `7a5451013` (iteration 222, the last code step before the run)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,090** adopted (run `20261029-014342`); DIFF 70 (0 fixable);
 BUILDFAIL 349; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,428
-Status: **Structs render as Ruby's `#<struct ...>` (+1 PASS).**
+Status: **`Enumerable#chunk` materialized with `.to_a` translates (+3 PASS).**
+Ruby's chunk groups consecutive elements under the block's key and DROPS
+elements whose key is nil; the gated `sp_chunk` helper builds an Array of
+{key, members} Tuples (the runtime renders a Tuple like Ruby's Array). Only the
+`.to_a` shape is translated; a bare chunk keeps its Enumerator refusal.
+Measured over all 17 programs mentioning .chunk: +3 PASS
+(`test_array_slice_when_chunk`, `test_chunk_first_class`,
+`test_chunk_slice_float`), 0 lost, 0 new DIFF. The same iteration refuses an
+Array gap store (`a[3] = 5` on a 2-element scalar array) whose reads cannot
+carry the nil Ruby pads with -- the `cr_scan_gap_arrays` pre-pass only widens
+nil-tolerant locals, and the raw store crashed. That converts 3 BUILDFAILs to
+named refusals and one DIFF (`test_int_elem_operand_order`; its inventory row
+goes stale at the next re-baseline). The first cut was too broad and refused
+two baselined-PASS object-array programs; narrowed to scalar array kinds.
+Expected at HEAD: **PASS 1,098**, DIFF 69, BUILDFAIL 348, REFUSED 6,422.
+Status (iteration 226): Structs render as Ruby's `#<struct ...>` (+1 PASS).
 A generated Struct printed through Crystal's default `Object#inspect`
 (`#<Point:0x... @x=1, @y=2>`) where Ruby prints `#<struct Point x=1, y=2>`, so
 every `p`/`puts`/`to_s`/`inspect` of a struct was wrong (latent: no currently

@@ -114,7 +114,8 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `String#partition`/`#rpartition`, iteration 225 a further **+2 PASS**
       (1,094 expected) from `between?` and `Symbol#clamp`, and iteration 226 a
       further **+1 PASS** (1,095 expected) from the Struct rendering and
-      `Struct#display`. The
+      `Struct#display`, and iteration 227 a further **+3 PASS** (1,098 expected)
+      from `Enumerable#chunk` materialized with `.to_a`. The
       remaining PASSes come from the M3 frontier: the remaining DIFFs are mostly
       structural, and the residual refusals cluster around representation rungs
       (Proc/lambda, Method and class objects, Rational/Complex, poly dispatch,

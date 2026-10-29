@@ -289,6 +289,8 @@ typedef struct {
   char *globs[24];
   TyKind glob_types[24];
   int nglobs;
+  int uses_chunk;       /* Enumerable#chunk materialized with .to_a was emitted;
+                           the CRuby-conformant grouping helper is appended. */
   int uses_display;     /* Kernel#display was emitted; the to_s-writer helper is
                            appended only then. */
   int uses_between;      /* Comparable#between? was emitted for String/Symbol;
@@ -8367,6 +8369,38 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, ")");
       return 1;
     }
+    /* A gap store the pre-pass did NOT mark as nil-tolerant: Ruby pads the hole
+       with nils, but some read of this local cannot carry one, so the element
+       type cannot widen and Crystal's []= would raise IndexError. Name it. */
+    if (nt_kind(g->nt, recv) == NK_LocalVariableReadNode &&
+        nt_kind(g->nt, argv[0]) == NK_IntegerNode &&
+        (comp_ntype(g->c, recv) == TY_INT_ARRAY ||
+         comp_ntype(g->c, recv) == TY_FLOAT_ARRAY ||
+         comp_ntype(g->c, recv) == TY_STR_ARRAY)) {
+      const char *rn = nt_str(g->nt, recv, "name");
+      Scope *sc = rn ? comp_scope_of(g->c, recv) : NULL;
+      int lit = -1, writes = 0;
+      for (int w = 0; rn && sc && w < g->nt->count; w++) {
+        if (nt_kind(g->nt, w) != NK_LocalVariableWriteNode) continue;
+        if (comp_scope_of(g->c, w) != sc) continue;
+        const char *wn = nt_str(g->nt, w, "name");
+        if (!wn || !sp_streq(wn, rn)) continue;
+        writes++;
+        int v = nt_ref(g->nt, w, "value");
+        if (v >= 0 && nt_kind(g->nt, v) == NK_ArrayNode) {
+          int n = 0; nt_arr(g->nt, v, "elements", &n);
+          lit = n;
+        }
+      }
+      long long idx = nt_int(g->nt, argv[0], "value", 0);
+      if (writes == 1 && lit >= 0 && idx > lit) {
+        cr_mark_unsupported(g, id, "an Array store past the end (`a[i] = v` "
+                                  "with i > the literal's length) whose reads "
+                                  "cannot carry the nil Ruby pads the gap with");
+        buf_puts(b, "nil");
+        return 1;
+      }
+    }
     /* Crystal's String is immutable; Ruby's String#[]= mutates in place. (`[]=`
        is special-cased before the missing-method table, so guard it here.) */
     if (comp_ntype(g->c, recv) == TY_STRING) {
@@ -12393,7 +12427,32 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
       buf_puts(b, ")");
       return;
     }
-    /* Ruby's Comparable#between? is `(self <=> min) >= 0 && (self <=> max) <= 0`
+    /* Ruby's Enumerable#chunk answers an Enumerator of [key, members] Arrays,
+     omitting elements whose block answer is nil; the corpus materializes it
+     with `.to_a`. Crystal has no chunk (chunk_while differs), so the gated
+     helper builds the Array of {key, members} Tuples -- the runtime renders a
+     Tuple like Ruby's Array, so printing and |k, members| destructuring both
+     agree. Only the `.to_a` shape is translated; a bare chunk keeps its
+     Enumerator refusal. */
+  if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "to_a") &&
+      nt_kind(g->nt, recv) == NK_CallNode) {
+    const char *cn = nt_str(g->nt, recv, "name");
+    int crecv = nt_ref(g->nt, recv, "receiver");
+    int cblk = nt_ref(g->nt, recv, "block");
+    int cargc = 0;
+    call_args(g->nt, recv, &cargc);
+    if (cn && sp_streq(cn, "chunk") && crecv >= 0 && cblk >= 0 && cargc == 0 &&
+        ty_is_array(comp_ntype(g->c, crecv)) &&
+        !cr_user_method_ok(g, cn, comp_ntype(g->c, crecv), 0)) {
+      g->uses_chunk = 1;
+      buf_puts(b, "sp_chunk(");
+      cr_emit_recv(g, crecv, b);
+      buf_puts(b, ")");
+      cr_emit_block(b, g, cblk, 0, crecv, cn);
+      return;
+    }
+  }
+  /* Ruby's Comparable#between? is `(self <=> min) >= 0 && (self <=> max) <= 0`
        with a short circuit, and a bound of the wrong class raises CRuby's
        "comparison of X with Y failed". Crystal has no between? at all, so String
        and Symbol get a gated helper; a bound whose static type is a union (it
@@ -16453,6 +16512,32 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  n = 0_i64\n"
     "  args.each { |a| n += sp_io_write(io, a.to_s) }\n"
     "  n\n"
+    "end\n\n");
+
+  /* Ruby's Enumerable#chunk (see the chunk/.to_a arm): consecutive elements
+     under the same block answer group together, a nil answer drops the element,
+     and each group is a {key, members} Tuple (rendered like Ruby's Array). */
+  if (g.uses_chunk) buf_puts(&b,
+    "def sp_chunk(a : Array(T), &block : T -> U) : Array(Tuple(U, Array(T))) forall T, U\n"
+    "  out = Array(Tuple(U, Array(T))).new\n"
+    "  cur = nil.as(U?)\n"
+    "  bucket = [] of T\n"
+    "  a.each do |x|\n"
+    "    k = yield x\n"
+    "    if cur.nil?\n"
+    "      next if k.nil?\n"
+    "      cur = k\n"
+    "      bucket = [x]\n"
+    "    elsif k == cur\n"
+    "      bucket << x\n"
+    "    else\n"
+    "      out << {cur.not_nil!, bucket}\n"
+    "      cur = k\n"
+    "      bucket = k.nil? ? ([] of T) : [x]\n"
+    "    end\n"
+    "  end\n"
+    "  out << {cur.not_nil!, bucket} unless cur.nil?\n"
+    "  out\n"
     "end\n\n");
 
   /* Kernel#display (see the display arm): to_s to stdout, answering nil. */

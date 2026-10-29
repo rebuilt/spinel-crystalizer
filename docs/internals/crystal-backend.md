@@ -5721,6 +5721,24 @@ its refusal (Ruby's default `Object#to_s` embeds an address). Measured over all
 (`test_struct_display_to_s`), 0 lost, 0 new DIFF; manifest 39 CHANGED + one
 NEW-EMIT. Expected: **PASS 1,095**, DIFF 70, BUILDFAIL 351, REFUSED 6,421.
 
+### M3 iteration 227: `Enumerable#chunk` and the gap-store refusal (+3 PASS) (2026-10-29)
+
+Crystal has no `chunk` (its `chunk_while` is a different algorithm). Ruby's
+`chunk { |x| key }` answers an Enumerator of `[key, members]` Arrays and drops
+elements whose key is nil; the corpus materializes it with `.to_a`. A gated
+`sp_chunk` helper builds `Array(Tuple(U, Array(T)))` (a Tuple renders like
+Ruby's Array, so printing and destructuring agree) with the nil-drop rule; only
+the `.to_a` shape is translated. Measured over all 17 programs mentioning
+`.chunk`: **+3 PASS** (`test_array_slice_when_chunk`, `test_chunk_first_class`,
+`test_chunk_slice_float`), 0 lost, 0 new DIFF. The same iteration refuses an
+Array gap store (`a[3] = 5` past a 2-element scalar literal) whose reads cannot
+carry the padded nil — the existing `cr_scan_gap_arrays` pre-pass widens only
+nil-tolerant locals and the raw store crashed with IndexError. The first cut
+refused two baselined-PASS object-array programs and was narrowed to the scalar
+array kinds. Net: 3 BUILDFAIL→REFUSED, 1 DIFF→REFUSED
+(`test_int_elem_operand_order`, whose inventory row goes stale at the next
+re-baseline). Expected: **PASS 1,098**, DIFF 69, BUILDFAIL 348, REFUSED 6,422.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
