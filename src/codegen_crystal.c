@@ -2208,11 +2208,33 @@ static int cr_gap_read_ok(CrGen *g, const int *par, int read) {
     NodeKind k2 = nt_kind(nt, p2);
     if (k2 == NK_StatementsNode) return 1;        /* value discarded */
     const char *t2 = nt_type(nt, p2);
+    /* the condition of a `case ... when a[i]`: the subject is compared with
+       `===`, so a nil hole is an ordinary value there. */
+    if (t2 && sp_streq(t2, "WhenNode")) return 1;
     if (t2 && sp_streq(t2, "ArgumentsNode")) {
       int p3 = par[p2];
       const char *n3 = (p3 >= 0 && nt_kind(nt, p3) == NK_CallNode) ? nt_str(nt, p3, "name") : NULL;
-      return n3 && (sp_streq(n3, "p") || sp_streq(n3, "puts") || sp_streq(n3, "print") ||
-                    sp_streq(n3, "pp") || sp_streq(n3, "inspect"));
+      if (n3 && (sp_streq(n3, "p") || sp_streq(n3, "puts") || sp_streq(n3, "print") ||
+                 sp_streq(n3, "pp") || sp_streq(n3, "inspect")))
+        return 1;
+      /* an OPERAND of a comparison (`nil == a[1]`, and the `===` a case's
+         `when a[1]` lowers to): the nil arm is an ordinary value there. */
+      if (n3 && (sp_streq(n3, "==") || sp_streq(n3, "!=") || sp_streq(n3, "===") ||
+                 sp_streq(n3, "equal?") || sp_streq(n3, "eql?")))
+        return 1;
+      /* the condition of a `case ... when a[i]`: the subject is compared with
+         `===`, so a nil hole is an ordinary value there. */
+      return p3 >= 0 && nt_kind(nt, p3) == NK_CaseNode;
+    }
+    /* A nil hole read into a COMPARISON or a nil test is tolerated: Ruby's
+       `a[1] == nil` / `a[1] === Tag.new(1)` answer from the nil arm, and
+       Crystal's union `==`/`===` do the same. `a[1].v` is NOT in this set (a
+       method call on the element needs the concrete type) and stays unsafe. */
+    if (k2 == NK_CallNode) {
+      const char *n2b = nt_str(nt, p2, "name");
+      if (n2b && (sp_streq(n2b, "==") || sp_streq(n2b, "!=") || sp_streq(n2b, "===") ||
+                  sp_streq(n2b, "equal?") || sp_streq(n2b, "eql?") || sp_streq(n2b, "nil?")))
+        return 1;
     }
     return 0;
   }
@@ -2265,6 +2287,18 @@ static void cr_scan_gap_arrays(CrGen *g) {
     Buf el; memset(&el, 0, sizeof el);
     int conc = cr_array_elem_type(g, vt0, &el);
     free(el.p);
+    /* A literal of user-class objects is typed TY_POLY_ARRAY at the NODE while
+       the LOCAL carries the narrowed TY_OBJ_ARRAY that names the element class
+       (`[Tag.new(1)]` -> Array(Tag)); ask the local when the node has no
+       concrete element. */
+    if (!conc && lit) {
+      TyKind lt = cr_local_type(g, w, nm);
+      if (lt != vt0) {
+        Buf el2; memset(&el2, 0, sizeof el2);
+        if (cr_array_elem_type(g, lt, &el2)) { conc = 1; vt0 = lt; }
+        free(el2.p);
+      }
+    }
     if (!conc) continue;
     int spstr = 0;
     for (int i = 0; lit && i < en && !spstr; i++)
@@ -7336,6 +7370,12 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
     int cmp_nil = (sp_streq(name, "==") || sp_streq(name, "!=") || sp_streq(name, "<=>")) &&
                   ((recv >= 0 && nt_kind(g->nt, recv) == NK_NilNode) ||
                    (argv[0] >= 0 && nt_kind(g->nt, argv[0]) == NK_NilNode));
+    /* Equality never raises on a nil operand in Ruby (`nil == x` is false, and
+       a nil hole in an array is exactly such an operand), so a nilable slot on
+       either side is an ordinary value rather than an asserted one. Only the
+       ORDERING operators fail on nil, and they keep the assertion. */
+    if (sp_streq(name, "==") || sp_streq(name, "!=") || sp_streq(name, "==="))
+      cmp_nil = 1;
     if (recv_box) {
       buf_puts(b, "sp_box(");
       cr_emit_recv(g, recv, b);
@@ -13664,7 +13704,15 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
         if (name && cr_pin_has(g, &g->gap_arrays, id, name) &&
             nt_kind(g->nt, val) == NK_ArrayNode) {
           Buf gel; memset(&gel, 0, sizeof gel);
-          if (cr_array_elem_type(g, comp_ntype(g->c, val), &gel)) {
+          TyKind gelt = comp_ntype(g->c, val);
+          int gok = cr_array_elem_type(g, gelt, &gel);
+          if (!gok) {
+            TyKind lt2 = cr_local_type(g, id, name);
+            free(gel.p);
+            memset(&gel, 0, sizeof gel);
+            gok = lt2 != gelt && cr_array_elem_type(g, lt2, &gel);
+          }
+          if (gok) {
             int gen = 0; const int *gels = nt_arr(g->nt, val, "elements", &gen);
             buf_printf(b, "%s = ", cr_local(name));
             buf_puts(b, "[");

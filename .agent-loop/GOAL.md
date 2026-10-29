@@ -61,7 +61,8 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       The run covers iterations 233–237: +14 PASS (strftime +1, nil-argument
       parameter widening +9, fixed Time renderings +2, masgn over a union of
       array types +1, user classes under the case-op dispatch +1) over the 1,099
-      baseline, with no regressions. The previous adoptions were 1,090 from
+      baseline, with no regressions. Iterations 238–240 add one more (the
+      object-array gap store, +1), so the next adoption should read **1,114**. The previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
       (iteration 218), 1,077 from `20261028-223623` (iteration 213) and 1,047

@@ -5976,6 +5976,26 @@ declaration, plus the comparison/`case when` read arms) are recorded in the
 experiment note; the inventory row for this program goes stale and must be
 removed at the next adoption.
 
+### M3 iteration 240: object-array gap stores widen (+1 PASS) (2026-10-29)
+
+The PASS version of iteration 239's refusal, in three pieces. (1) The widening
+pre-pass and the declaration both derived the element type from the array
+LITERAL node, which is `TY_POLY_ARRAY` for `[Tag.new(1)]`; the LOCAL carries the
+narrowed `TY_OBJ_ARRAY` that names `Tag`, so both now fall back to
+`cr_local_type` and emit `[Tag.new(1)] of Tag?` + `sp_arr_gap_store`. (2)
+`cr_gap_read_ok` accepts the read shapes a nil hole is actually used in: an
+equality operand or receiver (`==`/`!=`/`===`), and a `case ... when a[i]`
+(whose `[]` node's parent is a `WhenNode`); a method call on the element stays
+unsafe. (3) `cr_emit_operand_nn` asserted a nilable operand for EVERY operator;
+Ruby raises only for the ordering ones (`nil < 1`), while `nil == x` is false, so
+`==`/`!=`/`===` now emit their operands without `.not_nil!` (the literal-nil
+exemption is generalized).
+
+Manifest delta is three programs: two CHANGED (`test_hash_eq_empty_literal`,
+already BUILDFAIL, and `test_matchdata_index_eq`, PASS and still PASS) and one
+NEW-EMIT — `test_user_eq_on_nil_slot` **DIFF→PASS**, byte-identical to CRuby.
+Expected: **PASS 1,114**, DIFF 71, BUILDFAIL 338, REFUSED 6,414.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

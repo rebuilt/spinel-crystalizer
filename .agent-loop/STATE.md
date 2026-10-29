@@ -1,15 +1,24 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 239: object-array gap store refusal)
-Base commit: `efe767195` (iteration 238)
+Last updated: 2026-10-29 (iteration 240: object-array gap stores widen)
+Base commit: `255b6c097` (iteration 239)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,113** adopted (run `20261029-083528`); DIFF 72 (0 fixable);
 BUILDFAIL 338; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,414
-(expected at HEAD after iteration 239: DIFF 71, REFUSED 6,415)
+(expected at HEAD after iteration 240: PASS 1,114, REFUSED 6,414)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, then `20261029-083528` adopts 1,113. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **an object-array gap store is a named refusal (DIFF→REFUSED, no PASS
-change).** `a = [Tag.new(1)]; a[2] = Tag.new(4)` compiled and then raised
+Status: **object-array gap stores now widen, so `test_user_eq_on_nil_slot` is a
+PASS (DIFF→PASS).** Three pieces: the gap scan and the declaration fall back to
+the LOCAL's `TY_OBJ_ARRAY` when the literal is `TY_POLY_ARRAY` (so `[Tag.new(1)]
+of Tag?` + `sp_arr_gap_store`); `cr_gap_read_ok` accepts equality operands
+(`==`/`!=`/`===`) and a `case ... when a[i]` (the `[]` node's parent is a
+`WhenNode`); and `cr_emit_operand_nn` no longer asserts a nilable operand for
+`==`/`!=`/`===` (Ruby raises only for ordering — `nil == x` is false). Manifest
+delta is three programs (two changed, one new); measured **+1 PASS**, 0 lost, no
+DIFF. Expected at HEAD: **PASS 1,114**, DIFF 71, BUILDFAIL 338, REFUSED 6,414.
+Status (iteration 239): an object-array gap store is a named refusal (DIFF→REFUSED, no PASS
+change). `a = [Tag.new(1)]; a[2] = Tag.new(4)` compiled and then raised
 Crystal's `IndexError` where Ruby pads the hole; the widening pre-pass skipped
 the local because it reads the LITERAL's `TY_POLY_ARRAY` type rather than the
 local's `TY_OBJ_ARRAY`, so the element type was never widened. The scalar rule
@@ -1101,7 +1110,7 @@ in `BLOCKERS.md`, and then left the M2 count.
 None. Run `20261029-083528` is adopted (PASS 1,113, 0 regressions,
 72 DIFFs classified, inventory clean; re-baselined at `efe767195`). **At the
 next adoption, remove the `test_user_eq_on_nil_slot` inventory row** (iteration
-239 turned it into a named refusal) and expect DIFF 71 / REFUSED 6,415. The three
+240 turned it into a PASS) and expect PASS 1,114 / DIFF 71 / REFUSED 6,414. The three
 DIFFs the run added are inventoried as structural (`test_time_year_zero_padded`
 time-range, `test_string_to_s_store_boxed_local` frozen-state,
 `test_user_eq_on_nil_slot` nil-extension).
@@ -1193,12 +1202,11 @@ or a nilable-call receiver first).
    defines the name (iteration 237). One remains: `sp_send_any` has no
    `frozen?` for a String (`test_string_to_s_store_boxed_local` — it needs a real
    frozen flag: `nil.to_s` is frozen, a String's `to_s` is not).
-   `test_user_eq_on_nil_slot`'s object-array gap store became a NAMED REFUSAL at
-   iteration 239; its PASS version needs three pieces together — the gap scan and
-   the declaration must fall back to the LOCAL's `TY_OBJ_ARRAY` when the literal
-   is `TY_POLY_ARRAY`, and `cr_gap_read_ok` must accept the comparison
-   (`==`/`!=`/`===`/`nil?`) and `case ... when a[i]` read shapes (both measured,
-   see the experiment note).
+   `test_user_eq_on_nil_slot`'s object-array gap store was refused at iteration
+   239 and then WIDENED at 240 (+1 PASS): the gap scan and the declaration fall
+   back to the LOCAL's `TY_OBJ_ARRAY`, `cr_gap_read_ok` accepts equality operands
+   and `case ... when a[i]`, and `==`/`!=`/`===` no longer assert a nilable
+   operand.
 1. **The boxed-parameter / union-receiver path** (`CR_POLY_BOXED` +
    `CR_POLY_DISPATCH`): declare a widened parameter/slot as `SpValue`, box the
    call-site arguments, and dispatch through `sp_send` in the body. Measured at
