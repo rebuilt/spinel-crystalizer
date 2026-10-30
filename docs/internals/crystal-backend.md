@@ -6755,6 +6755,21 @@ walks the grandparent as well as the parent). Measured over the 2 programs whose
 emission changed: `test_return_in_begin_value_poly_method` BUILDFAIL→PASS, no
 PASS lost. Expected: **PASS 1,169**, DIFF 56, BUILDFAIL 313, REFUSED 6,399.
 
+### M3 iteration 292: a user class named `Box` (21 PASS) (2026-10-30)
+
+The largest mechanical refusal bucket is `a class named 'X' (a Crystal stdlib
+type of the same name is a generic and cannot be reopened)` — 42 sole-obstacle
+programs, 37 naming `Box` (Crystal has `Box(T)`). The `Value` → `Sp_Value`
+mangling already solved the same problem, so `Box` now takes the same spelling
+in the class header, a constant read, a `Box::CONST` path prefix and the type
+position (`is_a?(Box)` / `rescue Box`), and leaves the stdlib-generic refusal
+list. The ledger's `class Box` case pinned the old refusal and now pins the
+behavior instead (`expect_agree` on a Box-named class answering its attr);
+measured over the 40 changed programs: 20 REFUSED→PASS, one BUILDFAIL→PASS,
+15 REFUSED→BUILDFAIL (the next gap behind the class) and 2 REFUSED→DIFF
+(the boxed-dispatch seam: `sp_case_op0` lacks an `upcase`/`object_id` arm for an
+SpStr). Expected: **PASS 1,190**, DIFF 58, BUILDFAIL 327, REFUSED 6,362.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

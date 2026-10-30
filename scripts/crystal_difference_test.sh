@@ -726,11 +726,15 @@ expect_agree "module_function" 'module M
   def twice(n); n * 2; end
 end
 p M.twice(3)'
-# P22f: a user class named like a Crystal stdlib generic cannot be reopened there.
-expect_refuse "a class named 'Box' (a Crystal stdlib type" 'class Box
+# P22f: a user class named like a Crystal stdlib generic (`Box`) is emitted
+# under the collision-free spelling (`Sp_Box`) instead of being refused; the
+# program's own values are what the pin checks (printing a bare object embeds
+# an address, which no comparison can match).
+expect_agree "class_named_box" 'class Box
   def initialize(n); @n = n; end
+  def n; @n; end
 end
-p Box.new(1)'
+p Box.new(41).n + 1'
 # P22g: a method that `yield`s is translated -- the signature declares `(&)` and
 # `yield` stays `yield`. A method whose `yield` calls disagree on arity is
 # refused (Ruby nil-fills the block params, Crystal infers one arity).

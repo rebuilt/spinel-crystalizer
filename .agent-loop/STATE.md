@@ -1,15 +1,27 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 291: masgn union + sp_len_any)
-Base commit: `b2c31cee0` (iteration 290)
+Last updated: 2026-10-30 (iteration 292: Box class mangling)
+Base commit: `4c26ed23b` (iteration 291)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,168** adopted (run `20261030-140648`, 0 regressions); DIFF 56
 (0 fixable); BUILDFAIL 314; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,399
-(expected at HEAD after iteration 291: PASS 1,169, DIFF 56, BUILDFAIL 313,
-REFUSED 6,399)
+(expected at HEAD after iterations 291-292: PASS 1,190, DIFF 58, BUILDFAIL 327,
+REFUSED 6,362)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **masgn union targets, truthiness/return reads and `sp_len_any` (1
+Status: **a user class named `Box` is emitted under `Sp_Box` (21 PASS).** The
+largest mechanical refusal bucket (`a class named 'X' ... cannot be reopened`,
+42 sole-obstacle programs, 37 naming `Box`) now takes the same mangling the
+`Value` class already had: the class header, a constant read, a `Box::CONST`
+path prefix and the type position (`is_a?(Box)`) all spell `Sp_Box`, and `Box`
+left the stdlib-generic refusal list. The ledger's `class Box` case pinned the
+old refusal; it now pins the behavior (`expect_agree`), and the gate is green
+(agree=105 refuse=19). Measured over the 40 changed programs: 20 REFUSED→PASS,
+one BUILDFAIL→PASS, 15 REFUSED→BUILDFAIL (the next gap behind the class) and 2
+REFUSED→DIFF (the boxed-dispatch seam: `sp_case_op0` lacks `upcase`/`object_id`
+arms for an SpStr). Expected at HEAD: **PASS 1,190**, DIFF 58, BUILDFAIL 327,
+REFUSED 6,362.
+Status (iteration 291): **masgn union targets, truthiness/return reads and `sp_len_any` (1
 PASS).** `h, err = pair(x)` binds union-typed targets, but only a mixed array
 LITERAL registered them as union locals, so `h.size` emitted `String?#size`; the
 MultiWriteNode arm now registers them for a TY_POLY_ARRAY call too. Behind it,
@@ -1658,9 +1670,12 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 Run `20261030-140648` is adopted (PASS 1,168, 0 regressions, 56 DIFFs
 classified, inventory clean; re-baselined at iteration 290), covering iterations
-285–289. Iteration 291 (`test_return_in_begin_value_poly_method` BUILDFAIL→PASS)
-is not yet in a run: the next loop-owned full run should read **1,169 PASS, DIFF
-56, BUILDFAIL 313, REFUSED 6,399** with no inventory change. The older runs `20261029-185031` (1,144) and
+285–289. Iterations 291–292 are not yet in a run: the next loop-owned full run
+should read **1,190 PASS, DIFF 58, BUILDFAIL 327, REFUSED 6,362**, and its
+inventory needs two new rows (`test_poly_dispatch_mutated_string` and
+`test_strbuf_object_id`, both `poly-container<TAB>structural`: the boxed
+dispatch reaches `sp_case_op0` with an SpStr that has no `upcase`/`object_id`
+arm). The older runs `20261029-185031` (1,144) and
 `20261029-180038` (1,136) are superseded.
 
 ## Tree note (other writer)

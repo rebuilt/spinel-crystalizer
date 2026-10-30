@@ -115,8 +115,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       **1,168 PASS, 0 regressions** (DIFF 56, EXITDIFF 2, BUILDFAIL 314,
       REFUSED 6,399); `test/crystal_corpus_baseline.txt` is re-baselined from
       it. Iteration 291 adds one more (masgn union targets plus the
-      `sp_len_any`/truthiness-read fixes: +1 PASS), so the next adoption should
-      read **1,169**. The
+      `sp_len_any`/truthiness-read fixes: +1 PASS) and iteration 292 twenty-one
+      more (a user class named `Box` is emitted under `Sp_Box` instead of being
+      refused: +21 PASS, +14 BUILDFAIL, +2 DIFF), so the next adoption should
+      read **1,190**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

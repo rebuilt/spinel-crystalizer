@@ -4307,6 +4307,8 @@ static const char *cr_missing_const(const char *path, const char *leaf) {
    backend's class_ruby_name only for a qualify_colliding_classes rename
    ("Mod__Leaf"), which this emitter does not apply to a class header either, so
    the two agree on every class a rescue can actually name. */
+static void cr_class_type_name(const char *qname, int nested, char *out, size_t cap);
+
 static const char *cr_emitted_class_name(Compiler *c, int ci, char *buf, size_t n) {
   int chain[16], depth = 0;
   for (int k = ci; k >= 0 && depth < 16; k = c->classes[k].enclosing_class)
@@ -4316,7 +4318,14 @@ static const char *cr_emitted_class_name(Compiler *c, int ci, char *buf, size_t 
     const char *seg = c->classes[chain[i]].name;
     if (!seg) continue;
     if (buf[0]) strncat(buf, "::", n - strlen(buf) - 1);
-    strncat(buf, seg, n - strlen(buf) - 1);
+    /* A class emitted under the stdlib-collision spelling (`Box` -> `Sp_Box`)
+       is named by its Crystal spelling in a type position (`is_a?(Box)`). */
+    if (depth == 1 && (sp_streq(seg, "Value") || sp_streq(seg, "Box"))) {
+      char cb[160];
+      cr_class_type_name(seg, 1, cb, sizeof cb);
+      strncat(buf, cb, n - strlen(buf) - 1);
+    } else
+      strncat(buf, seg, n - strlen(buf) - 1);
   }
   return buf;
 }
@@ -4636,7 +4645,13 @@ static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) 
   }
   /* Ruby's Hash#key? IS has_key? (same key comparison, same answer); Crystal
      spells only the latter. */
-  if (sp_streq(n, "key?") && recv >= 0 && ty_is_hash(comp_ntype(g->c, recv)))
+  /* A receiver the analyzer leaves unknown is a generic parameter; Ruby's
+     key? IS has_key?, and Crystal defines key? on nothing, so the rename can
+     only help (a non-Hash receiver answers the same NoMethodError either way). */
+  if (sp_streq(n, "key?") && recv >= 0 &&
+      (ty_is_hash(comp_ntype(g->c, recv)) ||
+       comp_ntype(g->c, recv) == TY_UNKNOWN ||
+       comp_ntype(g->c, recv) == TY_POLY))
     return "has_key?";
   if (sp_streq(n, "include?")) {
     TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
@@ -5530,7 +5545,13 @@ static void cr_class_type_name(const char *qname, int nested, char *out, size_t 
      Crystal class to open: `class Value` is "Value is not a class, it's a
      struct". Emit it under the underscore-prefixed spelling instead, with the
      same prefix the `_`-named classes already get. */
-  if (sp_streq(qname, "Value")) { snprintf(out, cap, "Sp_Value"); return; }
+  /* A user class named exactly like a Crystal stdlib STRUCT/generic (`Value`,
+     `Box`) has no Crystal class to open: `class Box` collides with the stdlib
+     `Box(T)` and Crystal rejects it. Emit it under an underscore spelling. */
+  if (sp_streq(qname, "Value") || sp_streq(qname, "Box")) {
+    snprintf(out, cap, "Sp_%s", qname);
+    return;
+  }
   if (qname[0] != '_') { snprintf(out, cap, "%s", qname); return; }
   const char *base = qname;
   while (*base == '_') base++;
@@ -5591,7 +5612,14 @@ static void cr_emit_const_path(CrGen *g, int id, Buf *b) {
   }
   if (parent >= 0) {
     if (nt_kind(g->nt, parent) == NK_ConstantPathNode) cr_emit_const_path(g, parent, b);
-    else { const char *n = nt_str(g->nt, parent, "name"); buf_puts(b, n ? n : ""); }
+    else {
+      const char *n = nt_str(g->nt, parent, "name");
+      if (n && (sp_streq(n, "Value") || sp_streq(n, "Box"))) {
+        char cbuf[512];
+        cr_class_type_name(n, 1, cbuf, sizeof cbuf);
+        buf_puts(b, cbuf);
+      } else buf_puts(b, n ? n : "");
+    }
   }
   buf_puts(b, "::");
   const char *nm = nt_str(g->nt, id, "name");
@@ -6234,7 +6262,7 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
            wins, so this only fires for the names Crystal actually has. */
         const char *m = cr_core_class_name(g, n);
         if (m) buf_puts(b, m);
-        else if (n[0] == '_' || sp_streq(n, "Value")) {
+        else if (n[0] == '_' || sp_streq(n, "Value") || sp_streq(n, "Box")) {
           char cbuf[512];
           cr_class_type_name(n, 1, cbuf, sizeof cbuf);
           buf_puts(b, cbuf);
@@ -15839,7 +15867,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
      module name is safe (`module Box` is a plain module). */
   if (!is_module) {
     static const char *const CR_STDLIB_GENERICS[] = {
-      "Box", "Tuple", "StaticArray", "Pointer", "Slice", "Array", "Hash",
+      "Tuple", "StaticArray", "Pointer", "Slice", "Array", "Hash",
       "Set", "Deque", "Channel", "Proc", "Iterator", "Range", "Comparable",
       "Enumerable", "Indexable", "Iterable", "Union", "NamedTuple", "Regex",
       "Time", "Mutex", "Fiber", "Thread", "Exception", NULL };
