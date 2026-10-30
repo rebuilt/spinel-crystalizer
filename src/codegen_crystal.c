@@ -2299,6 +2299,28 @@ static int cr_gap_read_ok(CrGen *g, const int *par, int read) {
   if (p1 < 0) return 0;
   NodeKind k1 = nt_kind(nt, p1);
   const char *t1 = nt_type(nt, p1);
+  /* A read consumed for its TRUTHINESS (an if/unless/while/until predicate, an
+     `&&`/`||` operand) or handed back by `return` is nil-tolerant: Ruby's nil
+     is falsy there and a returned nil is a legal value. */
+  if (k1 == NK_IfNode || k1 == NK_UnlessNode || k1 == NK_WhileNode ||
+      k1 == NK_UntilNode) {
+    if (nt_ref(nt, p1, "predicate") == read) return 1;
+  }
+  if (k1 == NK_AndNode || k1 == NK_OrNode) {
+    if (nt_ref(nt, p1, "left") == read || nt_ref(nt, p1, "right") == read)
+      return 1;
+  }
+  if (k1 == NK_ReturnNode) return 1;
+  /* Prism wraps a call's/return's value in an ArgumentsNode: a read there is
+     the value of a `return`, or the predicate/operand of a condition. */
+  if (t1 && sp_streq(t1, "ArgumentsNode")) {
+    int gp = par ? par[p1] : -1;
+    NodeKind gk = gp >= 0 ? nt_kind(nt, gp) : NK_NONE;
+    if (gk == NK_ReturnNode || gk == NK_IfNode || gk == NK_UnlessNode ||
+        gk == NK_WhileNode || gk == NK_UntilNode || gk == NK_AndNode ||
+        gk == NK_OrNode)
+      return 1;
+  }
   /* A read that is an element of an array LITERAL handed straight to a print or
      inspect is only rendered, so nil is tolerated there too. */
   if (k1 == NK_ArrayNode) {
@@ -14322,7 +14344,15 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
       /* A multiple assignment from a MIXED array literal binds each target to a
          union element type (`i, text = [0, "hello"]`); record the targets so a
          receiver use (`text.each_char`) takes the union dispatch. */
-      if (val >= 0 && cr_array_literal_mixed(g, val)) {
+      /* The same for a call whose analyzer type is the heterogeneous array
+         (`h, err = pair(x)` where pair answers [nil, 3] / ["ab", nil]): each
+         target is bound to the union element type, so a receiver use takes the
+         union dispatch (`h.size` is sp_len_any, not String?#size). */
+      int mixed_src = val >= 0 &&
+                      (cr_array_literal_mixed(g, val) ||
+                       (nt_kind(g->nt, val) == NK_CallNode &&
+                        comp_ntype(g->c, val) == TY_POLY_ARRAY));
+      if (mixed_src) {
         for (int i = 0; i < tn; i++) {
           const char *nm = nt_str(g->nt, targets[i], "name");
           if (nm) cr_pin_add_local(g, &g->union_locals, id, nm);
@@ -17217,7 +17247,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
 
   /* step on a poly/union receiver. Appended only when used. */
   if (g.uses_step || g.uses_step_iter || g.uses_to_i_any || g.uses_case_op ||
-      g.uses_no_method_error) buf_puts(&b,
+      g.uses_len_any || g.uses_no_method_error) buf_puts(&b,
     "class NoMethodError < Exception\n"
     "end\n");
   if (g.uses_step) buf_puts(&b,

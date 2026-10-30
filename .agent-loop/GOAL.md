@@ -114,7 +114,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `[]?` read: +1 PASS). Iteration 290 adopted run `20261030-140648` at HEAD:
       **1,168 PASS, 0 regressions** (DIFF 56, EXITDIFF 2, BUILDFAIL 314,
       REFUSED 6,399); `test/crystal_corpus_baseline.txt` is re-baselined from
-      it, so the next adoption should read **1,168**. The
+      it. Iteration 291 adds one more (masgn union targets plus the
+      `sp_len_any`/truthiness-read fixes: +1 PASS), so the next adoption should
+      read **1,169**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

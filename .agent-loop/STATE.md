@@ -1,14 +1,26 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 290: run `20261030-140648` adopted)
-Base commit: `119170305` (iteration 289)
+Last updated: 2026-10-30 (iteration 291: masgn union + sp_len_any)
+Base commit: `b2c31cee0` (iteration 290)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,168** adopted (run `20261030-140648`, 0 regressions); DIFF 56
 (0 fixable); BUILDFAIL 314; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,399
-(expected at HEAD: PASS 1,168, DIFF 56, BUILDFAIL 314, REFUSED 6,399)
+(expected at HEAD after iteration 291: PASS 1,169, DIFF 56, BUILDFAIL 313,
+REFUSED 6,399)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **run `20261030-140648` adopted (1,168 PASS, 0 regressions).** The
+Status: **masgn union targets, truthiness/return reads and `sp_len_any` (1
+PASS).** `h, err = pair(x)` binds union-typed targets, but only a mixed array
+LITERAL registered them as union locals, so `h.size` emitted `String?#size`; the
+MultiWriteNode arm now registers them for a TY_POLY_ARRAY call too. Behind it,
+`sp_len_any`'s Int arm raises `NoMethodError` without the declaration ever being
+emitted (`uses_len_any` now declares it), and the masgn target's `.not_nil!` is
+skipped for reads consumed as an if/while predicate, an `&&`/`||` operand or a
+`return` value (Prism wraps them in an ArgumentsNode, so the check walks the
+grandparent too). Measured over the 2 changed programs:
+`test_return_in_begin_value_poly_method` BUILDFAIL→PASS, no PASS lost. Expected
+at HEAD: **PASS 1,169**, DIFF 56, BUILDFAIL 313, REFUSED 6,399.
+Status (iteration 290): **run `20261030-140648` adopted (1,168 PASS, 0 regressions).** The
 driver's delta run at HEAD `119170305` (7,852 reused, 87 rebuilt) reports PASS
 1,168 / DIFF 56 / EXITDIFF 2 / BUILDFAIL 314 / BUILDTIMEOUT 0 / REFUSED 6,399
 over 7,939 programs, with the corpus gate 0 regressions against the 1,164
@@ -1644,10 +1656,11 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-None. Run `20261030-140648` is adopted (PASS 1,168, 0 regressions, 56 DIFFs
-classified, inventory clean; re-baselined in this commit). It covers iterations
-285–289, so HEAD and the baseline agree for the first time since iteration 278.
-The older runs `20261029-185031` (1,144) and
+Run `20261030-140648` is adopted (PASS 1,168, 0 regressions, 56 DIFFs
+classified, inventory clean; re-baselined at iteration 290), covering iterations
+285–289. Iteration 291 (`test_return_in_begin_value_poly_method` BUILDFAIL→PASS)
+is not yet in a run: the next loop-owned full run should read **1,169 PASS, DIFF
+56, BUILDFAIL 313, REFUSED 6,399** with no inventory change. The older runs `20261029-185031` (1,144) and
 `20261029-180038` (1,136) are superseded.
 
 ## Tree note (other writer)

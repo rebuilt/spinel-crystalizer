@@ -6740,6 +6740,21 @@ fix and the nil-tolerant `&&`/`||` read). The inventory drops the
 `test_qualified_class_ruby_name` row, so its 56 DIFFs are all classified; the
 inventory check against the run and the agent gate are green.
 
+### M3 iteration 291: masgn union targets, truthiness/return reads, `sp_len_any` (1 PASS) (2026-10-30)
+
+`h, err = pair(x)` binds its targets to a union element type, but the union-local
+registration only knew a mixed array LITERAL, so `h.size` emitted
+`String?#size`. The MultiWriteNode arm now registers the targets when the RHS is
+a call typed TY_POLY_ARRAY. Behind it sat two more bugs: `sp_len_any`'s Int arm
+raises `NoMethodError`, but a program emitting the helper without another
+NoMethodError user had no `class NoMethodError` declaration (the helper did not
+compile — `uses_len_any` now declares it), and the masgn target's `.not_nil!`
+is now skipped for reads consumed as an if/while predicate, an `&&`/`||`
+operand or a `return` value (Prism wraps them in an ArgumentsNode, so the check
+walks the grandparent as well as the parent). Measured over the 2 programs whose
+emission changed: `test_return_in_begin_value_poly_method` BUILDFAIL→PASS, no
+PASS lost. Expected: **PASS 1,169**, DIFF 56, BUILDFAIL 313, REFUSED 6,399.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
