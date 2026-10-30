@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 286: run `20261030-124333` adopted)
-Base commit: `c39be7b65` (iteration 285)
+Last updated: 2026-10-30 (iteration 287: exception-class rung disproved)
+Base commit: `973d989e0` (iteration 286)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,164** adopted (run `20261030-124333`, 0 regressions); DIFF 57
 (0 fixable); BUILDFAIL 317; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,399
@@ -9,7 +9,20 @@ PASS **1,164** adopted (run `20261030-124333`, 0 regressions); DIFF 57
 REFUSED 6,399)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **run `20261030-124333` adopted (1,164 PASS, 0 regressions).** The
+Status: **no source change; the exception-class declaration rung is measured
+and disproved.** Mapping `rescue TypeError/NoMethodError/NameError/RangeError/
+FloatDomainError` onto the five classes the emitter already declares and raises
+(five exact names in `cr_exception_name`, a conditional declaration after the
+body) compiles and un-refuses all 105 sole-obstacle programs, but the measured
+result is **+1 PASS, 85 REFUSED→BUILDFAIL and 18 REFUSED→DIFF**: the rescue
+refusal was hiding the body's real gaps (a boxed method with no Crystal form,
+an untyped receiver), and the DIFFs are new divergences. The rung depends on the
+dynamic-dispatch seam (an unknown method on a poly/boxed receiver must raise
+Ruby's NoMethodError instead of shipping invalid Crystal), so it is parked
+behind the boxed-parameter rung. Reverted; the tree is at `973d989e0` and the
+gate is green with the counts unchanged (PASS 1,165, DIFF 56, BUILDFAIL 317,
+REFUSED 6,399).
+Status (iteration 286): **run `20261030-124333` adopted (1,164 PASS, 0 regressions).** The
 driver's full run at HEAD `316f38828` reports PASS 1,164 / DIFF 57 / EXITDIFF 2
 / BUILDFAIL 317 / BUILDTIMEOUT 0 / REFUSED 6,399 over 7,939 programs, with the
 corpus gate 0 regressions against the 1,151 baseline. Its +13 PASS delta is
@@ -2007,9 +2020,11 @@ Candidate order for the next iteration, cheapest first:
    nested-class name rendering at iteration 285 (1 PASS, retiring the 283
    DIFF). The next candidates: the 46 `String#<<` mutator programs (the
    shared-mutable-String model — the largest remaining family), the
-   boxed-parameter/union-receiver rung below, and the 118 sole-obstacle
-   "exception class has no Crystal equivalent" programs (a declaration rung
-   whose runtime error model is unverified).
+   boxed-parameter/union-receiver rung below, and the `String#[]=`/`String#<<`
+   mutator surface. The 118 sole-obstacle "exception class has no Crystal
+   equivalent" programs were **measured and disproved at iteration 287**
+   (`+1 PASS, +85 BUILDFAIL, +18 DIFF` — the rescue refusal was hiding the
+   body's gaps); they are now a downstream target of the boxed-dispatch seam.
 5. The boxed-parameter / union-receiver path (item 1): still the root of the
    `sp_send_any`/typed-store clusters and the alleged `CR_POLY_BOXED` rung; it
    needs a full-run validation, so it is the fallback when (4) stalls.

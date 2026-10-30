@@ -6681,6 +6681,21 @@ rows are swapped to match (its `class-display-name` row replaces
 the agent gate are green. Expected at HEAD after iteration 285: **PASS 1,165**,
 DIFF 56, BUILDFAIL 317, REFUSED 6,399.
 
+### M3 iteration 287: exception-class declarations measured and reverted (2026-10-30)
+
+The largest untouched refusal bucket is "the exception class 'X' has no Crystal
+equivalent" (118 sole-obstacle programs, 105 naming TypeError, NoMethodError,
+NameError, RangeError or FloatDomainError). The emitter already declares and
+raises those five classes in its own helpers, so mapping a `rescue` clause onto
+them is exact in principle: five names in `cr_exception_name`, a bitmask, and a
+conditional declaration after the body. Measured over exactly those 105
+programs: **+1 PASS, 85 REFUSED→BUILDFAIL, 18 REFUSED→DIFF**. The build
+failures are the finding — the rescue refusal was hiding the body's real gaps
+(a boxed method with no Crystal form, an untyped receiver) — and the DIFFs are
+new divergences. The rung is therefore parked behind the dynamic-dispatch seam
+(an unknown method on a poly/boxed receiver raising Ruby's NoMethodError). No
+source change; the manifest and counts are unchanged.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
