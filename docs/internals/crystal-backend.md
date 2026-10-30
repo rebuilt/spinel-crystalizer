@@ -6502,6 +6502,24 @@ lost; manifest delta is exactly that program. The `String#bytes` projection
 as status-neutral. Expected: **PASS 1,149**, DIFF 57, BUILDFAIL 318, REFUSED
 6,413.
 
+### M3 iteration 277: Array#fetch_values and the boxed empty-literal prepend (2 REFUSED→PASS) (2026-10-30)
+
+Ruby's `Array#fetch_values(*indexes) { |missing| }` answers the values at the
+present indexes, the block's answer (called afresh with the ORIGINAL index,
+negative included) for a missing one, and `IndexError` without a block; Crystal
+has no such name. The arm emits a boxed helper pair
+(`sp_arr_fetch_values`, with and without the block), so the array's element kind
+and the block's return kind may differ as in Ruby; it requires every index to
+be `TY_INT` and is appended only when used. `test_array_fetch_values_block_literals`
+PASSes immediately. `test_array_conformance_batch5` then exposed a hidden build
+error: `[].prepend(2, 3)` emitted raw arguments into the boxed
+`Array(SpValue).new.unshift(...)`. The boxed-push arm now recognizes an empty
+untyped literal as the boxed carrier and knows `prepend` (emitted as
+`.unshift`). Measured over all 103 programs mentioning `.fetch_values(`,
+`.prepend(` or `.unshift(`: two REFUSED→PASS, no other transition, no PASS lost;
+manifest delta is exactly those two programs. Expected: **PASS 1,151**, DIFF 57,
+BUILDFAIL 318, REFUSED 6,411.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

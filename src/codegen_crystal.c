@@ -292,6 +292,8 @@ typedef struct {
   char *globs[24];
   TyKind glob_types[24];
   int nglobs;
+  int uses_arr_fetch_values; /* Array#fetch_values(indexes) was emitted; the
+                                boxed pair (block/missing-index) is appended. */
   int uses_arr_delete_at; /* Array#delete_at was emitted; the nil-for-out-of-
                             range helper is appended only then. */
   int uses_chunk;       /* Enumerable#chunk materialized with .to_a was emitted;
@@ -8089,16 +8091,28 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
      been pinned to the boxed form, and boxing a concrete container's write is
      the read/write coupling that P22 (read-side unboxing) resolves. */
   if (CR_POLY_CONTAINERS && recv >= 0 &&
-      (sp_streq(name, "<<") || sp_streq(name, "push") || sp_streq(name, "unshift"))) {
+      (sp_streq(name, "<<") || sp_streq(name, "push") ||
+       sp_streq(name, "unshift") || sp_streq(name, "prepend"))) {
     /* Box only when the receiver IS the boxed carrier -- a registered local or
-       ivar pin, or a constant whose initializer emitted Array(SpValue) (see
-       cr_recv_pin_kind). A concrete array (including one the analyzer calls
-       TY_POLY_ARRAY before object-array narrowing) keeps its own element type
-       and must not receive a boxed value. */
+       ivar pin, a constant whose initializer emitted Array(SpValue) (see
+       cr_recv_pin_kind), or an EMPTY literal whose spelling is the boxed
+       Array(SpValue).new (the analyzer left it untyped). A concrete array
+       (including one the analyzer calls TY_POLY_ARRAY before object-array
+       narrowing) keeps its own element type and must not receive a boxed
+       value. Ruby's `prepend` is `unshift`. */
     int box_push = cr_recv_pin_kind(g, recv) == 1;
+    if (!box_push && nt_kind(g->nt, recv) == NK_ArrayNode) {
+      int en = 0;
+      nt_arr(g->nt, recv, "elements", &en);
+      Buf probe; memset(&probe, 0, sizeof probe);
+      int concrete = cr_map_type(g, comp_ntype(g->c, recv), &probe);
+      free(probe.p);
+      if (en == 0 && !concrete) box_push = 1;
+    }
     if (box_push) {
+      const char *bm = sp_streq(name, "prepend") ? "unshift" : name;
       cr_emit_recv(g, recv, b);
-      buf_printf(b, ".%s(", name);
+      buf_printf(b, ".%s(", bm);
       cr_emit_boxed_args(g, argv, argc, b);
       buf_puts(b, ")");
       return 1;
@@ -13421,6 +13435,33 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
         return;
       }
     }
+    /* Ruby's Array#fetch_values(*indexes) answers the values at those indexes;
+       a missing index raises IndexError unless a block is given, in which case
+       the block is called afresh with the ORIGINAL index (negative included).
+       Crystal has no such name. The result is boxed (Array(SpValue)) so the
+       array's element kind and the block's return kind may differ, exactly as
+       Ruby's Array holds them; every element is integer-indexed. */
+    if (argc >= 1 && recv >= 0 && !user_meth &&
+        sp_streq(name, "fetch_values") && ty_is_array(comp_ntype(g->c, recv)) &&
+        !cr_user_method_ok(g, name, comp_ntype(g->c, recv), argc)) {
+      int all_int = 1;
+      for (int i = 0; i < argc; i++)
+        if (comp_ntype(g->c, argv[i]) != TY_INT) all_int = 0;
+      if (all_int) {
+        g->uses_arr_fetch_values = 1;
+        buf_puts(b, "(sp_arr_fetch_values(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ", [");
+        for (int i = 0; i < argc; i++) {
+          if (i) buf_puts(b, ", ");
+          cr_emit_expr(g, argv[i], b);
+        }
+        buf_puts(b, "])");
+        if (block >= 0) cr_emit_block(b, g, block, 0, recv, "fetch_values");
+        buf_puts(b, ")");
+        return;
+      }
+    }
     /* Ruby's Array#delete_at answers nil for an out-of-range index; Crystal's
        raises IndexError and has no nil form, so the helper clamps to nil. A use
        that needs the element (never nil-tolerant) keeps the build error. */
@@ -17679,6 +17720,29 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n\n");
 
   /* Ruby's Array#delete_at (see the delete_at arm): nil past either end. */
+  /* Array#fetch_values. A negative index counts from the end; a missing index
+     is the block's answer (called with the ORIGINAL index) or IndexError. The
+     result is boxed so the block and the array may answer different kinds. */
+  if (g.uses_arr_fetch_values) buf_puts(&b,
+    "def sp_arr_fetch_values(a : Array(T), idxs : Array(Int64)) : Array(SpValue) forall T\n"
+    "  out = Array(SpValue).new\n"
+    "  idxs.each do |i|\n"
+    "    j = i\n"
+    "    j += a.size if j < 0\n"
+    "    raise IndexError.new(\"index #{i} outside of array bounds: #{-a.size}...#{a.size}\") if j < 0 || j >= a.size\n"
+    "    out << sp_box(a[j])\n"
+    "  end\n"
+    "  out\n"
+    "end\n"
+    "def sp_arr_fetch_values(a : Array(T), idxs : Array(Int64), &block : Int64 -> U) : Array(SpValue) forall T, U\n"
+    "  out = Array(SpValue).new\n"
+    "  idxs.each do |i|\n"
+    "    j = i\n"
+    "    j += a.size if j < 0\n"
+    "    out << (j >= 0 && j < a.size ? sp_box(a[j]) : sp_box(block.call(i)))\n"
+    "  end\n"
+    "  out\n"
+    "end\n\n");
   if (g.uses_arr_delete_at) buf_puts(&b,
     "def sp_arr_delete_at(a : Array(T), i : Int) : T? forall T\n"
     "  j = i < 0 ? a.size + i : i\n"

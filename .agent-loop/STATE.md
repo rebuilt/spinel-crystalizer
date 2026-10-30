@@ -1,15 +1,28 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 276: Array#insert on a literal receiver)
-Base commit: `35ed64787` (iteration 275)
+Last updated: 2026-10-30 (iteration 277: Array#fetch_values; boxed empty-literal prepend)
+Base commit: `d3482419a` (iteration 276)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,144** adopted (run `20261029-185031`); DIFF 57 (0 fixable);
 BUILDFAIL 313; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,423
-(expected at HEAD after iteration 276: PASS 1,149, DIFF 57, BUILDFAIL 318,
-REFUSED 6,413)
+(expected at HEAD after iteration 277: PASS 1,151, DIFF 57, BUILDFAIL 318,
+REFUSED 6,411)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **Array#insert on a literal receiver (REFUSED→PASS).** `insert` is
+Status: **Array#fetch_values and the boxed empty-literal prepend (2 REFUSED→PASS).**
+`Array#fetch_values(*indexes) { |missing| }` had no Crystal form; a boxed helper
+pair answers the present values, calls the block afresh with the original index
+for a missing one, and raises IndexError without a block. The arm requires every
+index to be `TY_INT`; the helper is appended only when used.
+`test_array_fetch_values_block_literals` PASSes at once, and
+`test_array_conformance_batch5` then exposed a hidden build error in
+`[].prepend(2, 3)`: the boxed-push arm did not recognize an empty untyped
+literal as the `Array(SpValue)` carrier and did not know `prepend` (Ruby's
+`unshift`). Both are fixed. Measured over all 103 programs mentioning
+`.fetch_values(`, `.prepend(` or `.unshift(`: +2 PASS, no other transition, no
+PASS lost; manifest delta is exactly those two programs. Expected at HEAD:
+**PASS 1,151**, DIFF 57, BUILDFAIL 318, REFUSED 6,411.
+Status (iteration 276): **Array#insert on a literal receiver (REFUSED→PASS).** `insert` is
 refused wholesale by the generic name gate because Crystal raises past the end
 where Ruby pads with nil, except the no-value and boxed-value arms. For a
 LITERAL receiver with a LITERAL index in range, Crystal's insert is exact
@@ -1479,8 +1492,8 @@ None. Run `20261029-185031` is adopted (PASS 1,144, 0 regressions, 57 DIFFs
 classified, inventory clean; re-baselined in iteration 273). Its +23 delta over
 the 1,121 baseline is exactly the iterations 259–272 conversions; DIFF falls
 68→57 and BUILDFAIL 323→313. The older run `20261029-180038` (1,136) is
-superseded by it. Iterations 274–276 are not yet in a run: the next loop-owned
-full run should read **1,149 PASS, DIFF 57, BUILDFAIL 318, REFUSED 6,413** and
+superseded by it. Iterations 274–277 are not yet in a run: the next loop-owned
+full run should read **1,151 PASS, DIFF 57, BUILDFAIL 318, REFUSED 6,411** and
 no new inventory rows are owed (all conversions are REFUSED→BUILDFAIL or
 REFUSED→PASS, not DIFF).
 
@@ -1843,14 +1856,15 @@ Candidate order for the next iteration, cheapest first:
    iteration 276**: status-neutral over its 149 users (the only transition was
    275's `io_nul_bytes`), so it is not a PASS rung by itself. `Array#insert` on a
    literal landed instead (+1, `test_array_insert_no_values`).
-4. **The next measured candidates**: `Array#fetch_values` with a block
-   fallback (2 sole programs: `test_array_conformance_batch5`,
-   `test_array_fetch_values_block_literals`; the zero-key form already landed at
-   263), the `strip!`/`chomp!` mutator tail on a split/lines element (7 sole,
-   needs the `Array(SpStr)` element model), or `Integer#divmod`'s Array shape
-   (2 sole, but Crystal's Float#divmod rounding differs, so only the integer
-   form is likely exact). Prefer a rung with a measured PASS canary over a name
-   table.
+4. ~~**`Array#fetch_values` with a block fallback**~~ — **landed at iteration
+   277** (+2 PASS: `test_array_conformance_batch5`,
+   `test_array_fetch_values_block_literals`, plus the boxed empty-literal
+   `prepend` that the first exposed). The next measured candidates are the
+   `strip!`/`chomp!` mutator tail on a split/lines element (7 sole, needs the
+   `Array(SpStr)` element model), `Integer#divmod`'s Array shape (2 sole, but
+   Crystal's Float#divmod rounding differs, so only the integer form is likely
+   exact), or `Array#fetch_values`' sibling `Hash#fetch_values` (refused by name;
+   a Hash element is a [k,v] Array in Ruby).
 5. The boxed-parameter / union-receiver path (item 1): still the root of the
    `sp_send_any`/typed-store clusters and the alleged `CR_POLY_BOXED` rung; it
    needs a full-run validation, so it is the fallback when (4) stalls.
