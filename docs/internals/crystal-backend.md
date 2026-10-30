@@ -6811,6 +6811,17 @@ from the masgn/union work; sixteen programs moved REFUSED→BUILDFAIL on the nex
 gap behind the `Box` class. The inventory needed no change (the two 292 DIFFs
 became PASSes) and the gate is green.
 
+### M3 iteration 296: `include Math` at the top level (1 PASS) (2026-10-30)
+
+A top-level `include Math` was refused as an unknown method, so the bare
+`sqrt`/`hypot` calls and the `PI`/`E` constants it exposes never translated
+(Crystal has no such mixin; `cr_include_decl` already skips it inside a class
+body). A pre-scan records the marker, the statement emits nothing, a bare call
+to one of Math's module functions maps to `Math.<fn>(...)`, and a bare `PI`/`E`
+maps to `Math::PI`/`Math::E` — each with the user-method / user-constant guard
+first. The manifest delta is exactly `test_include_math_bare_names`
+(REFUSED→PASS). Expected: **PASS 1,196**, DIFF 56, BUILDFAIL 328, REFUSED 6,357.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

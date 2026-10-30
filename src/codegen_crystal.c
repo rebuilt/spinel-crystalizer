@@ -296,6 +296,8 @@ typedef struct {
                            (signed-zero) helper is appended. */
   int uses_object_id_boxed; /* object_id on a boxed value; the unwrapper is
                                appended. */
+  int includes_math;    /* a top-level `include Math`: bare Math functions and
+                           PI/E resolve to Crystal's Math module. */
   int uses_class_of_exc; /* a rendered `.class` was emitted; the shim mapping
                             Crystal's DivisionByZeroError to ZeroDivisionError
                             is appended. */
@@ -6239,6 +6241,13 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
     case NK_ConstantReadNode: {
       const char *n = nt_str(g->nt, id, "name");
       if (n) {
+        /* `include Math` exposes PI and E as top-level constants. */
+        if (g->includes_math && (sp_streq(n, "PI") || sp_streq(n, "E"))) {
+          int user = 0;
+          for (int ci = 0; ci < g->c->nclasses && !user; ci++)
+            if (sp_streq(g->c->classes[ci].name, n)) user = 1;
+          if (!user) { buf_printf(b, "Math::%s", n); return; }
+        }
         /* A name Crystal has with the same value, under a different spelling:
            translate it rather than refuse it. Checked first, because a remap is
            the better answer when one exists. */
@@ -11341,6 +11350,26 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     }
     buf_puts(b, ")");
     return 1;
+  }
+  /* `include Math` at the top level: a bare module function maps to Crystal's
+     Math.<fn> (a user method of the name wins). */
+  if (g->includes_math && recv < 0 && block < 0 && argc >= 1 &&
+      !cr_user_method_ok(g, name, TY_UNKNOWN, 1)) {
+    static const char *const math_fns[] = {
+      "acos", "acosh", "asin", "asinh", "atan", "atan2", "atanh", "cbrt",
+      "cos", "cosh", "erf", "erfc", "exp", "frexp", "gamma", "hypot",
+      "ldexp", "lgamma", "log", "log10", "log2", "sin", "sinh", "sqrt",
+      "tan", "tanh", NULL };
+    for (int i = 0; math_fns[i]; i++)
+      if (sp_streq(name, math_fns[i])) {
+        buf_printf(b, "Math.%s(", name);
+        for (int a = 0; a < argc; a++) {
+          if (a) buf_puts(b, ", ");
+          cr_emit_expr(g, argv[a], b);
+        }
+        buf_puts(b, ")");
+        return 1;
+      }
   }
   /* Ruby's Math.lgamma answers [log|Gamma(x)|, sign]; Crystal's answers the log
      alone. The sign helper is always emitted, so pair them, evaluating the
@@ -17029,6 +17058,23 @@ char *codegen_program_crystal(const NodeTable *nt) {
   if (top_body >= 0 && nt_kind(nt, top_body) == NK_StatementsNode)
     tstmts = nt_arr(nt, top_body, "body", &tn);
 
+  /* A top-level `include Math` makes Math's module functions and constants
+     visible as bare names. Crystal has no such mixin, so record the marker and
+     map the bare forms to Math.<fn> / Math::PI / Math::E. */
+  if (top_body >= 0 && nt_kind(nt, top_body) == NK_StatementsNode) {
+    int sn = 0; const int *sb = nt_arr(nt, top_body, "body", &sn);
+    for (int i = 0; i < sn; i++) {
+      if (nt_kind(nt, sb[i]) != NK_CallNode) continue;
+      const char *cn = nt_str(nt, sb[i], "name");
+      if (!cn || !sp_streq(cn, "include") || nt_ref(nt, sb[i], "receiver") >= 0) continue;
+      int an = 0; const int *av = call_args(nt, sb[i], &an);
+      if (an != 1 || !av) continue;
+      if (nt_kind(nt, av[0]) == NK_ConstantReadNode &&
+          sp_streq(nt_str(nt, av[0], "name") ? nt_str(nt, av[0], "name") : "", "Math"))
+        g.includes_math = 1;
+    }
+  }
+
   /* The pin-flow pre-pass must run before ANY declaration body is emitted: a
      call site whose argument is a bare empty literal pins that callee's
      parameter, and the def's pushes onto the parameter box in response. */
@@ -17077,6 +17123,18 @@ char *codegen_program_crystal(const NodeTable *nt) {
     for (int k = 0; k < tn; k++) {
       NodeKind kk = nt_kind(nt, tstmts[k]);
       if (kk == NK_ClassNode || kk == NK_ModuleNode || kk == NK_DefNode) continue;
+      /* A top-level `include Math` is a marker (see the pre-scan); Crystal has
+         no top-level mixin, and the bare calls are mapped at their sites. */
+      if (kk == NK_CallNode && g.includes_math) {
+        const char *incn = nt_str(nt, tstmts[k], "name");
+        if (incn && sp_streq(incn, "include") &&
+            nt_ref(nt, tstmts[k], "receiver") < 0) {
+          int ian = 0; const int *iav = call_args(nt, tstmts[k], &ian);
+          if (ian == 1 && iav && nt_kind(nt, iav[0]) == NK_ConstantReadNode &&
+              sp_streq(nt_str(nt, iav[0], "name") ? nt_str(nt, iav[0], "name") : "", "Math"))
+            continue;
+        }
+      }
       if (cr_struct_def_ci(c, tstmts[k]) >= 0) continue;   /* emitted as a class in Pass 1 */
       cr_emit_stmt(&g, tstmts[k], &b, 0);
     }

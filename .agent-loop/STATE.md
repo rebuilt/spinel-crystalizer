@@ -1,14 +1,24 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 295: run `20261030-151729` adopted)
-Base commit: `5bb0d9e8e` (iteration 294)
+Last updated: 2026-10-30 (iteration 296: top-level include Math)
+Base commit: `014f7d2dc` (iteration 295)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,195** adopted (run `20261030-151729`, 0 regressions); DIFF 56
 (0 fixable); BUILDFAIL 328; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,358
-(expected at HEAD: PASS 1,195, DIFF 56, BUILDFAIL 328, REFUSED 6,358)
+(expected at HEAD after iteration 296: PASS 1,196, DIFF 56, BUILDFAIL 328,
+REFUSED 6,357)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **run `20261030-151729` adopted (1,195 PASS, 0 regressions).** The
+Status: **top-level `include Math` (1 PASS).** A top-level `include Math` was
+refused as an unknown method, so the bare `sqrt`/`hypot` calls and the `PI`/`E`
+constants it exposes never translated (Crystal has no such mixin;
+`cr_include_decl` already skips it inside a class body). A pre-scan records the
+marker, the statement emits nothing, a bare Math module function maps to
+`Math.<fn>(...)` and a bare `PI`/`E` to `Math::PI`/`Math::E` (user methods and
+constants win first). The manifest delta is exactly
+`test_include_math_bare_names` (REFUSED→PASS). Expected at HEAD: **PASS 1,196**,
+DIFF 56, BUILDFAIL 328, REFUSED 6,357.
+Status (iteration 295): **run `20261030-151729` adopted (1,195 PASS, 0 regressions).** The
 driver's delta run at HEAD `5bb0d9e8e` (7,877 reused, 62 rebuilt) reports PASS
 1,195 / DIFF 56 / EXITDIFF 2 / BUILDFAIL 328 / BUILDTIMEOUT 0 / REFUSED 6,358
 over 7,939 programs, with the corpus gate 0 regressions against the 1,168
@@ -1698,8 +1708,10 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 Run `20261030-140648` is adopted (PASS 1,168, 0 regressions, 56 DIFFs
 classified, inventory clean; re-baselined at iteration 290), covering iterations
-285–289 and iterations 291–294. HEAD and the baseline agree again (PASS 1,195,
-DIFF 56, BUILDFAIL 328, REFUSED 6,358). The older runs `20261029-185031` (1,144) and
+285–289 and iterations 291–294. Iteration 296 (`test_include_math_bare_names`
+REFUSED→PASS) is not yet in a run: the next loop-owned full run should read
+**1,196 PASS, DIFF 56, BUILDFAIL 328, REFUSED 6,357** with no inventory change.
+The older runs `20261029-185031` (1,144) and
 `20261029-180038` (1,136) are superseded.
 
 ## Tree note (other writer)
