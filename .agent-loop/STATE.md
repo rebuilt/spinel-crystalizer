@@ -1,15 +1,25 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 270: nested read on a poly container element)
-Base commit: `99dbbcaa5` (iteration 269)
+Last updated: 2026-10-29 (iteration 271: a boxed Array(SpValue) appends in place through the shovel)
+Base commit: `e40f26e07` (iteration 270)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,121** adopted (run `20261029-125834`); DIFF 68 (0 fixable);
 BUILDFAIL 323; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,425
-(expected at HEAD after iteration 270: PASS 1,142, DIFF 59, BUILDFAIL 313,
+(expected at HEAD after iteration 271: PASS 1,143, DIFF 58, BUILDFAIL 313,
 REFUSED 6,423)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, and `20261029-125834` 1,121. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **A nested read on a poly container element takes the `?` form
+Status: **A boxed Array(SpValue) appends in place through the shovel
+(DIFF→PASS).** `h[5] = []` then `h[5] << "a"` reads an `SpValue` holding an
+`SpBox(Array(SpValue))`; `sp_shovel_boxed`'s fallback had no `<<` for it.
+The box now appends to the array it CARRIES (a copy would not be visible through
+the hash), narrowing with `case av = r.val` (an `&&` condition does not narrow
+the method result and regressed `test_strbuf_object_return_boxed`). Manifest
+delta is 8 programs; a targeted run over exactly those gains
+`test_empty_hash_int_key_narrowing` DIFF→PASS with all baselined PASSes intact
+and `test_ivar_hash_literal_shared_string_values` still DIFF. Expected at HEAD:
+**PASS 1,143**, DIFF 58, BUILDFAIL 313, REFUSED 6,423.
+Status (iteration 270): **A nested read on a poly container element takes the `?` form
 (DIFF→PASS).** `q["a"][9]` diverged because the inner read is typed poly but
 emits a concrete `Hash(Int64, String)`, so the outer read compiled as Crystal's
 raising `[]`. A nil-tolerant read on an index-read receiver the inference left
@@ -1721,6 +1731,13 @@ or a nilable-call receiver first).
     The conditional `sp_autosplat` helper for `test_block_autosplat` was
     measured and reverted (nine baselined PASSes broke on nilable parameters);
     a retry must gate on the body's nil tolerance.
+31. ~~**A boxed Array(SpValue) appends in place through the shovel**~~ —
+    **landed at iteration 271** (+1 DIFF→PASS,
+    `test_empty_hash_int_key_narrowing`). The `SpBox` arm uses
+    `case av = r.val` (an `&&` condition does not narrow the method result and
+    regressed `test_strbuf_object_return_boxed`). The `string-faces` DIFF
+    `test_ivar_hash_literal_shared_string_values` still emits the boxed shovel
+    and stays DIFF for its own reason.
 
 ## History pointer
 

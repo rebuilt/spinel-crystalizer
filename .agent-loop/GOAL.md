@@ -79,10 +79,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `.class` shim), iteration 266 one more (the bare `Hash.new` in a typed
       global slot), iteration 267 one more (the `uniq` block row), iteration 268
       one more (the each_cons short window), iteration 269 four more (the
-      self-returning Range/Hash iterators) and iteration 270 one more (the
-      nested poly index read), so the
+      self-returning Range/Hash iterators), iteration 270 one more (the
+      nested poly index read) and iteration 271 one more (the boxed array
+      shovel), so the
       next adoption should read
-      **1,142**. The previous adoptions were 1,090 from
+      **1,143**. The previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
       (iteration 218), 1,077 from `20261028-223623` (iteration 213) and 1,047

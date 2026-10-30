@@ -6402,6 +6402,21 @@ made the parameters nilable and broke nine baselined PASSes whose bodies need a
 non-nil value, so the next attempt must narrow on the body's nil tolerance.
 Expected: **PASS 1,142**, DIFF 59, BUILDFAIL 313, REFUSED 6,423.
 
+### M3 iteration 271: a boxed Array(SpValue) appends in place through the shovel (DIFF→PASS) (2026-10-29)
+
+`test_empty_hash_int_key_narrowing` stores an empty array into a boxed hash
+(`h[5] = []`) and appends through the element (`h[5] << "a"`). The element is an
+`SpValue` holding an `SpBox(Array(SpValue))`; `sp_shovel_boxed`'s fallback went
+to `sp_scalar_send`, which has no `<<` for a boxed array. The box now appends to
+the array it CARRIES (a copy would not be visible through the hash slot), with a
+`case av = r.val` / `when Array(SpValue)` narrow; any other boxed value keeps the
+scalar dispatch. A first cut used `r.val << x` behind an `&&` condition, which
+does not narrow the method result and regressed `test_strbuf_object_return_boxed`,
+so the `case` form is required. Manifest delta is 8 programs; a targeted run over
+exactly those gains `test_empty_hash_int_key_narrowing` (DIFF→PASS) with all
+baselined PASSes intact and `test_ivar_hash_literal_shared_string_values` still
+DIFF. Expected: **PASS 1,143**, DIFF 58, BUILDFAIL 313, REFUSED 6,423.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
