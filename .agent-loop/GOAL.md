@@ -100,8 +100,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       iteration 281 three more (`instance_of?`'s exact-class arm plus the
       `is_a?(Kernel)` fold: +3 PASS, one REFUSED→BUILDFAIL, no new DIFF), and
       iteration 282 two more (Float modulo's signed zero plus `modulo`/`div`/
-      integer `/=`: +2 PASS, no new DIFF), so the
-      next adoption should read **1,160**. The
+      integer `/=`: +2 PASS, no new DIFF), and iteration 283 three more
+      (`.class.to_s`/`.name` rendering through the class shim, including the
+      DivisionByZeroError name: +3 PASS, one REFUSED→DIFF that swaps an
+      inventory row), so the
+      next adoption should read **1,163**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

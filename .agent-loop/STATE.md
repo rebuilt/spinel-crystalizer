@@ -1,15 +1,30 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 282: Float modulo / div)
-Base commit: `4874d554a` (iteration 281)
+Last updated: 2026-10-30 (iteration 283: class render)
+Base commit: `508747bea` (iteration 282)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,151** adopted (run `20261030-081452`); DIFF 57 (0 fixable);
 BUILDFAIL 318; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,411
-(expected at HEAD after iterations 279-282: PASS 1,160, DIFF 57, BUILDFAIL 318,
-REFUSED 6,402)
+(expected at HEAD after iterations 279-283: PASS 1,163, DIFF 57, BUILDFAIL 318,
+REFUSED 6,399)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **Float modulo's signed zero, `modulo`, `div`, integer `/=` (2 PASS).**
+Status: **`.class.to_s`/`.name` rendering and the exception name (3 PASS).** The
+`.class` shim only fired inside a `p`/`puts`/`print`/`pp` argument, so
+`e.class.to_s` inside a method body emitted raw Crystal and printed
+`DivisionByZeroError` where Ruby answers `ZeroDivisionError`. The arm now also
+takes a `.class` rendered by a `to_s`/`name`/`inspect` parent and emits a
+conditional `sp_class_of_exc` mapping that one Crystal-only exception name (the
+unconditional prelude is untouched, so only programs using the arm re-emit).
+Measured over the 71 programs whose emission changed:
+`test_error_protocol_edges` DIFF→PASS, `test_initialize_override_param_inference`
+and `test_yield_value_per_site` REFUSED→PASS, and
+`test_qualified_class_ruby_name` REFUSED→DIFF (structural: a nested class's
+flattened Crystal name leaks through `.class.name`; the inventory row swap is
+recorded in the re-baseline debt). No PASS lost; the manifest delta is exactly
+those 71 programs. Expected at HEAD: **PASS 1,163**, DIFF 57, BUILDFAIL 318,
+REFUSED 6,399.
+Status (iteration 282): **Float modulo's signed zero, `modulo`, `div`, integer `/=` (2 PASS).**
 Crystal's `Float#%` is floored but loses CRuby's signed zero (`-2.0 % 2.0` is
 0.0, Ruby -0.0), a mixed Integer/Float `%` does not compile, and
 `Numeric#modulo` was refused by name. `sp_flt_mod` reproduces CRuby's flodivmod
@@ -1550,14 +1565,16 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-None. Run `20261030-081452` is adopted (PASS 1,151, 0 regressions, 57 DIFFs
-classified, inventory clean; re-baselined in this commit). Its +7 delta over
-the 1,144 baseline is exactly iterations 274–277 (seven REFUSED→PASS plus five
-REFUSED→BUILDFAIL on unrelated next errors); DIFF holds at 57. Iteration 279 is
-not yet in a run: the next loop-owned full run should read **1,152 PASS, DIFF
-57, BUILDFAIL 318, REFUSED 6,410** with no new inventory row (REFUSED→PASS, not
-DIFF). The older runs `20261029-185031` (1,144) and `20261029-180038` (1,136)
-are superseded.
+Run `20261030-081452` is adopted (PASS 1,151, 0 regressions, 57 DIFFs
+classified, inventory clean; re-baselined in iteration 278). Iterations 279–283
+are not yet in a run: the next loop-owned full run should read **1,163 PASS,
+DIFF 57, BUILDFAIL 318, REFUSED 6,399** (EXITDIFF 2). That run must also swap
+one inventory row: `test_error_protocol_edges` is now a PASS (remove its
+`class-display-name` row) and `test_qualified_class_ruby_name` is a new DIFF
+(add `class-display-name<TAB>structural` — a nested class's flattened Crystal
+name `Brainfuck::Brainfuck__Array` leaks through `.class.name` where Ruby
+answers `Brainfuck::Array`). The older runs `20261029-185031` (1,144) and
+`20261029-180038` (1,136) are superseded.
 
 ## Tree note (other writer)
 
@@ -1947,7 +1964,12 @@ Candidate order for the next iteration, cheapest first:
    Its exposed next step is cheap: `e.class.to_s` on an exception renders
    Crystal's class name (`DivisionByZeroError`) where Ruby answers
    `ZeroDivisionError`, which is exactly what keeps `test_error_protocol_edges`
-   a DIFF (a class-name map at the `.class` site, +1 PASS).
+   a DIFF (a class-name map at the `.class` site, +1 PASS). **Landed at
+   iteration 283** (+3 PASS: the `.to_s`/`.name`/`.inspect` parent now takes the
+   class shim, which also maps `DivisionByZeroError`; the new
+   `test_qualified_class_ruby_name` DIFF is structural — a nested class's
+   flattened Crystal name leaks through `.class.name`). The next candidates are
+   `Array#[]=` slice assignment (5 sole) and the nested-class name rendering.
 5. The boxed-parameter / union-receiver path (item 1): still the root of the
    `sp_send_any`/typed-store clusters and the alleged `CR_POLY_BOXED` rung; it
    needs a full-run validation, so it is the fallback when (4) stalls.

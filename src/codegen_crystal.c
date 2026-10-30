@@ -294,6 +294,9 @@ typedef struct {
                                  block helpers are appended. */
   int uses_flt_mod;     /* a Float `%`/`modulo` was emitted; CRuby's flodivmod
                            (signed-zero) helper is appended. */
+  int uses_class_of_exc; /* a rendered `.class` was emitted; the shim mapping
+                            Crystal's DivisionByZeroError to ZeroDivisionError
+                            is appended. */
   /* The user globals the program mentions (everything but `$!`): one class
      property each in the emitted SpGlob module. */
   char *globs[24];
@@ -12553,14 +12556,33 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      Integer / Float / TrueClass / FalseClass); Crystal's carries the generic
      type arguments (Range(Int64, Int64)) and spells Int64 / Float64 / Bool.
      Route it through the runtime name shim so `p x.class` and `x.class.name`
-     match CRuby. A user-defined `class` method is kept. */
-  if (g->cur_ctx.class_render && recv >= 0 && argc == 0 && block < 0 &&
-      sp_streq(name, "class") &&
+     match CRuby. A user-defined `class` method is kept. The same shim answers a
+     `.class` whose value is then rendered through `to_s`/`name`/`inspect`; it
+     also maps Crystal's DivisionByZeroError to Ruby's ZeroDivisionError, the
+     one exception class whose name the two runtimes spell differently. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "class") &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
-    buf_puts(b, "sp_class_of(");
-    cr_emit_recv(g, recv, b);
-    buf_puts(b, ")");
-    return 1;
+    int render = g->cur_ctx.class_render;
+    if (!render && g->parent) {
+      int par = g->parent[id];
+      if (par >= 0 && nt_kind(g->nt, par) == NK_CallNode &&
+          nt_ref(g->nt, par, "receiver") == id) {
+        const char *pn = nt_str(g->nt, par, "name");
+        int pn_argc = 0;
+        call_args(g->nt, par, &pn_argc);
+        if (pn && pn_argc == 0 && nt_ref(g->nt, par, "block") < 0 &&
+            (sp_streq(pn, "to_s") || sp_streq(pn, "name") ||
+             sp_streq(pn, "inspect")))
+          render = 1;
+      }
+    }
+    if (render) {
+      g->uses_class_of_exc = 1;
+      buf_puts(b, "sp_class_of_exc(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")");
+      return 1;
+    }
   }
   /* Ruby's Integer#div is floor division under another name; Crystal has no
      `div` (its `//` floors). Only the all-Integer pair is claimed: a Float
@@ -17280,6 +17302,11 @@ char *codegen_program_crystal(const NodeTable *nt) {
      huge negative one. A nonzero ceil at a scale past Int64 is a Bignum in
      Ruby, which this backend cannot represent, so it raises rather than
      answering a wrong 0. Appended only when used. */
+  if (g.uses_class_of_exc) buf_puts(&b,
+    "def sp_class_of_exc(x) : SpClassName\n"
+    "  n = sp_ruby_class_name(x)\n"
+    "  SpClassName.new(n == \"DivisionByZeroError\" ? \"ZeroDivisionError\" : n)\n"
+    "end\n\n");
   if (g.uses_flt_mod) buf_puts(&b,
     "def sp_flt_mod(x : Float64, y : Float64) : Float64\n"
     "  if y.infinite? && x.finite?\n"

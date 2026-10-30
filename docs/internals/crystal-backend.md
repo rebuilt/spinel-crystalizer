@@ -6606,6 +6606,22 @@ DIFF (its `5.0 % 0` now raises like Ruby, but Crystal's exception class renders
 those three programs. Expected: **PASS 1,160**, DIFF 57, BUILDFAIL 318,
 REFUSED 6,402.
 
+### M3 iteration 283: `.class.to_s`/`.name` rendering maps the exception name (3 PASS) (2026-10-30)
+
+The `.class` shim only fired inside a `p`/`puts`/`print`/`pp` argument, so
+`e.class.to_s` in a method body emitted raw Crystal and printed
+`DivisionByZeroError` where Ruby answers `ZeroDivisionError`. The arm now also
+takes a `.class` whose value is rendered by a `to_s`/`name`/`inspect` parent and
+emits a conditional `sp_class_of_exc` that maps that one Crystal-only exception
+name (the unconditional prelude stays untouched). Measured over the 71 programs
+whose emission changed: `test_error_protocol_edges` DIFF→PASS,
+`test_initialize_override_param_inference` and `test_yield_value_per_site`
+REFUSED→PASS, and `test_qualified_class_ruby_name` REFUSED→DIFF (structural: a
+nested class's flattened Crystal name leaks through `.class.name`; the
+inventory row swap is recorded in the re-baseline debt). No PASS lost; the
+manifest delta is exactly those 71 programs. Expected: **PASS 1,163**, DIFF 57,
+BUILDFAIL 318, REFUSED 6,399.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
