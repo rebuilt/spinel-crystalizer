@@ -6658,6 +6658,29 @@ PASS depends on it). Measured over the 78 programs whose emission changed:
 iteration-283 inventory row. Expected: **PASS 1,165**, DIFF 56, BUILDFAIL 317,
 REFUSED 6,399.
 
+### M3 iteration 286: run `20261030-124333` adopted (1,164 PASS) (2026-10-30)
+
+The driver's full run at HEAD (`316f38828`, iteration 284) is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,164 /
+DIFF 57 / EXITDIFF 2 / BUILDFAIL 317 / BUILDTIMEOUT 0 / REFUSED 6,399** over
+7,939 programs, with `crystal_corpus_gate.sh` reporting 0 regressions against
+the previous 1,151 baseline. Its +13 PASS delta is exactly iterations 279–284:
+ten REFUSED→PASS (`test_tuple_inspect`, `test_hash_fetch_keyerror_message`,
+`test_hash_values_at_appending_block`, `test_hash_values_at_fetch_values`,
+`test_bundle_poly`, `test_instance_of_in_inherited_method`,
+`test_float_modulo`, `test_int_div_mod_pow2_const`,
+`test_initialize_override_param_inference`, `test_yield_value_per_site`), one
+BUILDFAIL→PASS (`test_is_a_descendant_runtime`), one DIFF→PASS
+(`test_error_protocol_edges`) and `test_array_splice_kinds` REFUSED→PASS; one
+REFUSED→BUILDFAIL (`test_nilable_container_class_tests`, an unrelated nilable
+ivar behind the instance_of? fix), one BUILDFAIL→REFUSED
+(`test_poly_splice_param_widens_caller`) and one REFUSED→DIFF
+(`test_qualified_class_ruby_name`, since fixed at iteration 285). The inventory
+rows are swapped to match (its `class-display-name` row replaces
+`test_error_protocol_edges`), and both the inventory check against the run and
+the agent gate are green. Expected at HEAD after iteration 285: **PASS 1,165**,
+DIFF 56, BUILDFAIL 317, REFUSED 6,399.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

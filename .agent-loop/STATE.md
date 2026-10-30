@@ -1,15 +1,27 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 285: nested-class names)
-Base commit: `316f38828` (iteration 284)
+Last updated: 2026-10-30 (iteration 286: run `20261030-124333` adopted)
+Base commit: `c39be7b65` (iteration 285)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,151** adopted (run `20261030-081452`); DIFF 57 (0 fixable);
-BUILDFAIL 318; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,411
-(expected at HEAD after iterations 279-285: PASS 1,165, DIFF 56, BUILDFAIL 317,
+PASS **1,164** adopted (run `20261030-124333`, 0 regressions); DIFF 57
+(0 fixable); BUILDFAIL 317; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,399
+(expected at HEAD after iteration 285: PASS 1,165, DIFF 56, BUILDFAIL 317,
 REFUSED 6,399)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **Nested-class name rendering (1 PASS).** The emitter flattens a nested
+Status: **run `20261030-124333` adopted (1,164 PASS, 0 regressions).** The
+driver's full run at HEAD `316f38828` reports PASS 1,164 / DIFF 57 / EXITDIFF 2
+/ BUILDFAIL 317 / BUILDTIMEOUT 0 / REFUSED 6,399 over 7,939 programs, with the
+corpus gate 0 regressions against the 1,151 baseline. Its +13 PASS delta is
+exactly iterations 279–284 (ten REFUSED→PASS, one BUILDFAIL→PASS
+`test_is_a_descendant_runtime`, one DIFF→PASS `test_error_protocol_edges`,
+`test_array_splice_kinds`), plus one REFUSED→BUILDFAIL, one BUILDFAIL→REFUSED
+and one REFUSED→DIFF (`test_qualified_class_ruby_name`, fixed at 285). The
+inventory rows are swapped to match; `test/crystal_corpus_baseline.txt` is
+re-baselined (7,939 rows) and both the inventory check against the run and the
+agent gate are green. Expected at HEAD after 285: **PASS 1,165**, DIFF 56,
+BUILDFAIL 317, REFUSED 6,399.
+Status (iteration 285): **Nested-class name rendering (1 PASS).** The emitter flattens a nested
 class to one Crystal identifier (`Brainfuck::Array` is declared
 `Brainfuck__Array` inside `module Brainfuck`), so printed class names carried
 `Brainfuck::Brainfuck__Array`. A conditional `sp_demangle_class_name` recovers
@@ -1589,13 +1601,11 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-Run `20261030-081452` is adopted (PASS 1,151, 0 regressions, 57 DIFFs
-classified, inventory clean; re-baselined in iteration 278). Iterations 279–283
-are not yet in a run: the next loop-owned full run should read **1,165 PASS,
-DIFF 56, BUILDFAIL 317, REFUSED 6,399** (EXITDIFF 2). That run must also remove
-one inventory row: `test_error_protocol_edges` is now a PASS. (No row is needed
-for `test_qualified_class_ruby_name`: it was a 283 DIFF and is now a PASS.) The
-older runs `20261029-185031` (1,144) and
+None. Run `20261030-124333` is adopted (PASS 1,164, 0 regressions, 57 DIFFs
+classified, inventory clean; re-baselined in this commit). It covers iterations
+279–284; iteration 285 (`test_qualified_class_ruby_name` DIFF→PASS) is not yet
+in a run, so the next loop-owned full run should read **1,165 PASS, DIFF 56,
+BUILDFAIL 317, REFUSED 6,399** and drop that program's inventory row. The older runs `20261029-185031` (1,144) and
 `20261029-180038` (1,136) are superseded.
 
 ## Tree note (other writer)

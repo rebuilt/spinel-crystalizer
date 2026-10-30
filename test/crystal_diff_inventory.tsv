@@ -15,7 +15,6 @@ test_enum_with_index_value	enumerator-values	structural
 test_enumerator_block_returns_self	blockless-enumerator-value	structural
 test_enumerator_each_entry_receiver	enumerator-values	structural
 test_enumerator_with_index_gc	inspect:iterator-name	structural
-test_error_protocol_edges	class-display-name	structural
 test_exception_backtrace_empty	exception-render	environmental
 test_exception_nonstring_message	exception-render	structural
 test_float_pow_negative_fractional	float-math	environmental
@@ -41,6 +40,7 @@ test_poly_array_readers	poly-container	structural
 test_poly_enumerator_size	enumerator-values	structural
 test_poly_filter_bang_stmt_block	poly-container	structural
 test_poly_recv_hash_dup	poly-container	structural
+test_qualified_class_ruby_name	class-display-name	structural
 test_raise_reraise_in_def	exception-control-flow	structural
 test_random_float_seed	random	environmental
 test_random_inspect	random	environmental

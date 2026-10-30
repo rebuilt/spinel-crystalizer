@@ -269,7 +269,7 @@ BUILDFAIL   test_array_sort_by_schwartzian
 REFUSED     test_array_spaceship
 REFUSED     test_array_splat_basicobject_to_a
 REFUSED     test_array_splice_exceptions
-REFUSED     test_array_splice_kinds
+PASS        test_array_splice_kinds
 REFUSED     test_array_splice_nilable_number
 REFUSED     test_array_splice_poly_source
 REFUSED     test_array_splice
@@ -1021,7 +1021,7 @@ REFUSED     test_bundle_misc_c_35
 REFUSED     test_bundle_misc_c_36
 REFUSED     test_bundle_misc_c_37
 BUILDFAIL   test_bundle_poly_b1
-REFUSED     test_bundle_poly
+PASS        test_bundle_poly
 REFUSED     test_bundle_string_a
 REFUSED     test_bundle_string_b
 REFUSED     test_bundle_string_c
@@ -2176,7 +2176,7 @@ PASS        test_equal_p_boxed_argument
 REFUSED     test_errno_class_values
 REFUSED     test_errno_number
 REFUSED     test_errno_shared_number
-DIFF        test_error_protocol_edges
+PASS        test_error_protocol_edges
 REFUSED     test_escaping_block_captures_self
 REFUSED     test_escaping_proc_captures_value_self
 PASS        test_eval_block_wide_body
@@ -2481,7 +2481,7 @@ REFUSED     test_float_ivar_unset_by_ctor_reads_nil
 REFUSED     test_float_limit_constants
 REFUSED     test_float_method_obj
 REFUSED     test_float_mod_pow_op_assign
-REFUSED     test_float_modulo
+PASS        test_float_modulo
 REFUSED     test_float_nan_identity
 REFUSED     test_float_nan_payload_reads
 REFUSED     test_float_nan_payload_slots
@@ -2809,7 +2809,7 @@ PASS        test_hash_fetch_block_key
 PASS        test_hash_fetch_block_key_type
 PASS        test_hash_fetch_block
 REFUSED     test_hash_fetch_forwarded_block
-REFUSED     test_hash_fetch_keyerror_message
+PASS        test_hash_fetch_keyerror_message
 PASS        test_hash_fetch_keyerror
 REFUSED     test_hash_fetch_values_delete_block_subset
 REFUSED     test_hash_filter_bang_return
@@ -2987,8 +2987,8 @@ REFUSED     test_hash_value_into_appended_ivar
 REFUSED     test_hash_value_method_answer_appending_writer
 PASS        test_hash_value_poly_appending_writer
 REFUSED     test_hash_value_p
-REFUSED     test_hash_values_at_appending_block
-REFUSED     test_hash_values_at_fetch_values
+PASS        test_hash_values_at_appending_block
+PASS        test_hash_values_at_fetch_values
 PASS        test_hash_values_inject_sym
 PASS        test_hash_value_split_widen
 PASS        test_hash_variant_call_boundary_sym
@@ -3128,7 +3128,7 @@ REFUSED     test_initialize_block_param
 REFUSED     test_initialize_copy_super_object
 REFUSED     test_initialize_family_visibility
 REFUSED     test_initialize_forwarding_params
-REFUSED     test_initialize_override_param_inference
+PASS        test_initialize_override_param_inference
 PASS        test_initialize_yield
 REFUSED     test_inject_block_fewer_params
 REFUSED     test_inject_forwarded_own_block
@@ -3259,7 +3259,7 @@ REFUSED     test_instance_method_parameters_dynamic
 REFUSED     test_instance_methods_false_chain
 REFUSED     test_instance_methods_false
 REFUSED     test_instance_methods_prepended_own
-REFUSED     test_instance_of_in_inherited_method
+PASS        test_instance_of_in_inherited_method
 REFUSED     test_instance_variable_get_computed_name
 REFUSED     test_instance_variable_get_poly_recv
 REFUSED     test_instance_variable_set_computed_name
@@ -3286,7 +3286,7 @@ REFUSED     test_int_case_eq_rational
 PASS        test_int_ceil_floor_round
 PASS        test_int_ceil_floor_round_truncate_ndigits
 REFUSED     test_int_chr_high_byte_is_binary
-REFUSED     test_int_div_mod_pow2_const
+PASS        test_int_div_mod_pow2_const
 PASS        test_integer_0d_prefix
 PASS        test_integer_argument_error
 REFUSED     test_integer_bignum_batch2
@@ -3492,7 +3492,7 @@ REFUSED     test_is_a_builtin_classes
 REFUSED     test_is_a_builtin_module_of_boxed_object
 REFUSED     test_is_a_builtin_module_of_subclass_in_inherited_method
 REFUSED     test_is_a_cond_nil_object_slot
-BUILDFAIL   test_is_a_descendant_runtime
+PASS        test_is_a_descendant_runtime
 REFUSED     test_isa_fold_leading_statements
 PASS        test_isa_guarded_return_narrow
 REFUSED     test_is_a_included_module
@@ -4639,7 +4639,7 @@ PASS        test_next_value_map
 PASS        test_next_value_select
 REFUSED     test_next_value_side_effect
 REFUSED     test_next_value_types_a_yield_call
-REFUSED     test_nilable_container_class_tests
+BUILDFAIL   test_nilable_container_class_tests
 REFUSED     test_nilable_int_constant_default_and_return
 BUILDFAIL   test_nilable_int_slot_boxed_nil
 REFUSED     test_nilable_poly_array
@@ -5412,7 +5412,7 @@ REFUSED     test_poly_slot_op_assign
 PASS        test_poly_slot_typed_array_read
 REFUSED     test_poly_splat_anonymous_rest
 BUILDFAIL   test_poly_splice_float_array_keeps_integer
-BUILDFAIL   test_poly_splice_param_widens_caller
+REFUSED     test_poly_splice_param_widens_caller
 REFUSED     test_poly_splice_typed_array_in_place
 REFUSED     test_poly_splice_typed_recv_boxed_src
 REFUSED     test_poly_splice_value_rooted
@@ -5726,7 +5726,7 @@ PASS        test_puts_nil
 PASS        test_puts_object_nested_new_arg
 PASS        test_puts_object_to_s_poly
 REFUSED     test_p_value_with_splat_argument
-REFUSED     test_qualified_class_ruby_name
+DIFF        test_qualified_class_ruby_name
 REFUSED     test_qualified_missing_constant_value
 REFUSED     test_quantifier_splat_args
 REFUSED     test_queue_boxed_close
@@ -7621,7 +7621,7 @@ REFUSED     test_trap_throw_pending
 REFUSED     test_truncate_module_method
 REFUSED     test_try_convert_boxed_argument
 BUILDFAIL   test_tuple_elem_local
-REFUSED     test_tuple_inspect
+PASS        test_tuple_inspect
 REFUSED     test_typed_array_adapter_method_ret
 REFUSED     test_typed_array_assoc_nil
 REFUSED     test_typed_array_boxed_source_held
@@ -7911,7 +7911,7 @@ PASS        test_yield_value_break_only_block
 REFUSED     test_yield_value_diverges_into_ivar
 REFUSED     test_yield_value_mixed_block_types
 REFUSED     test_yield_value_nil_site_diverges
-REFUSED     test_yield_value_per_site
+PASS        test_yield_value_per_site
 PASS        test_yield_value_return
 PASS        test_yield_value_returns_from_method
 REFUSED     test_yield_value_slot_types
