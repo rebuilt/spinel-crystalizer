@@ -39,7 +39,7 @@ REFUSED     test_alias_visibility
 REFUSED     test_allocate_through_self
 PASS        test_amp_sym_in_string_literals
 BUILDFAIL   test_and_arm_returns_nil
-BUILDFAIL   test_and_nullable_container_poly
+PASS        test_and_nullable_container_poly
 PASS        test_and_or_empty_literal
 REFUSED     test_and_short_circuit_nil
 REFUSED     test_and_write_value_nil_into_number
@@ -1555,7 +1555,7 @@ REFUSED     test_concurrency_class_constants
 REFUSED     test_concurrency_freeze
 REFUSED     test_concurrency_handle_nil
 REFUSED     test_concurrency_logical_operands
-BUILDFAIL   test_cond_and_or_unboxed
+PASS        test_cond_and_or_unboxed
 REFUSED     test_conditional_class_receiver_new
 REFUSED     test_conditional_def_private_arm
 REFUSED     test_conditional_def_runtime_arm
@@ -5726,7 +5726,7 @@ PASS        test_puts_nil
 PASS        test_puts_object_nested_new_arg
 PASS        test_puts_object_to_s_poly
 REFUSED     test_p_value_with_splat_argument
-DIFF        test_qualified_class_ruby_name
+PASS        test_qualified_class_ruby_name
 REFUSED     test_qualified_missing_constant_value
 REFUSED     test_quantifier_splat_args
 REFUSED     test_queue_boxed_close
@@ -6263,7 +6263,7 @@ PASS        test_safe_navigation_returns_nil
 REFUSED     test_safe_nav_int_into_nullable_slot
 REFUSED     test_safe_nav_iter_stmt
 REFUSED     test_safe_nav_no_c_nil_result
-BUILDFAIL   test_safe_nav_or_nil
+PASS        test_safe_nav_or_nil
 REFUSED     test_safe_nav_poly_builtin_surface
 REFUSED     test_safe_nav_poly_dispatch
 REFUSED     test_safe_nav_poly_each_nil_class

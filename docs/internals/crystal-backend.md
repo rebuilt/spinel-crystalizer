@@ -6726,6 +6726,20 @@ this for its LEFT operand. Measured: the manifest delta is exactly
 lost, ledger green. Expected: **PASS 1,168**, DIFF 56, BUILDFAIL 314,
 REFUSED 6,399.
 
+### M3 iteration 290: run `20261030-140648` adopted (1,168 PASS) (2026-10-30)
+
+The driver's delta run at HEAD (`119170305`) is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,168 /
+DIFF 56 / EXITDIFF 2 / BUILDFAIL 314 / BUILDTIMEOUT 0 / REFUSED 6,399** over
+7,939 programs (7,852 reused, 87 rebuilt), with `crystal_corpus_gate.sh`
+reporting 0 regressions against the 1,164 baseline. Its +4 PASS delta is
+iterations 285–289: `test_qualified_class_ruby_name` DIFF→PASS (the nested-class
+name rendering) and `test_cond_and_or_unboxed`, `test_safe_nav_or_nil`,
+`test_and_nullable_container_poly` BUILDFAIL→PASS (the nil-boundary truthiness
+fix and the nil-tolerant `&&`/`||` read). The inventory drops the
+`test_qualified_class_ruby_name` row, so its 56 DIFFs are all classified; the
+inventory check against the run and the agent gate are green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

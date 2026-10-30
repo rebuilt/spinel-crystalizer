@@ -111,7 +111,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test/crystal_corpus_baseline.txt` is re-baselined from it. Iteration 288
       adds two more (two nil-boundary bugs: +2 PASS and one BUILDFAIL→DIFF), and
       iteration 289 one more (`&&`/`||` right operands take the nil-tolerant
-      `[]?` read: +1 PASS), so the next adoption should read **1,168**. The
+      `[]?` read: +1 PASS). Iteration 290 adopted run `20261030-140648` at HEAD:
+      **1,168 PASS, 0 regressions** (DIFF 56, EXITDIFF 2, BUILDFAIL 314,
+      REFUSED 6,399); `test/crystal_corpus_baseline.txt` is re-baselined from
+      it, so the next adoption should read **1,168**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

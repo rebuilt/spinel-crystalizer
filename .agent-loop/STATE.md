@@ -1,15 +1,25 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 289: &&/|| right operands)
-Base commit: `1e5cebcaf` (iteration 288)
+Last updated: 2026-10-30 (iteration 290: run `20261030-140648` adopted)
+Base commit: `119170305` (iteration 289)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,164** adopted (run `20261030-124333`, 0 regressions); DIFF 57
-(0 fixable); BUILDFAIL 317; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,399
-(expected at HEAD after iteration 289: PASS 1,168, DIFF 56, BUILDFAIL 314,
-REFUSED 6,399)
+PASS **1,168** adopted (run `20261030-140648`, 0 regressions); DIFF 56
+(0 fixable); BUILDFAIL 314; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,399
+(expected at HEAD: PASS 1,168, DIFF 56, BUILDFAIL 314, REFUSED 6,399)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **`&&`/`||` right operands are nil-tolerant reads (1 PASS).** Ruby's
+Status: **run `20261030-140648` adopted (1,168 PASS, 0 regressions).** The
+driver's delta run at HEAD `119170305` (7,852 reused, 87 rebuilt) reports PASS
+1,168 / DIFF 56 / EXITDIFF 2 / BUILDFAIL 314 / BUILDTIMEOUT 0 / REFUSED 6,399
+over 7,939 programs, with the corpus gate 0 regressions against the 1,164
+baseline and exactly my expected counts. Its +4 PASS delta is iterations
+285–289: `test_qualified_class_ruby_name` DIFF→PASS and
+`test_cond_and_or_unboxed`, `test_safe_nav_or_nil`,
+`test_and_nullable_container_poly` BUILDFAIL→PASS. The inventory loses the
+`test_qualified_class_ruby_name` row (now a PASS), so the baseline's 56 DIFFs
+are all classified; `test/crystal_corpus_baseline.txt` is re-baselined (7,939
+rows) and the corpus gate, inventory check and agent gate are green.
+Status (iteration 289): **`&&`/`||` right operands are nil-tolerant reads (1 PASS).** Ruby's
 `&&`/`||` answer the right operand's value, so a read there may be nil; the
 AndNode/OrNode arms now emit the right operand with `g->nil_ok = 1`, so
 `items && items[idx]` on a nullable poly array takes `[]?` and answers nil out
@@ -1634,13 +1644,10 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-None. Run `20261030-124333` is adopted (PASS 1,164, 0 regressions, 57 DIFFs
+None. Run `20261030-140648` is adopted (PASS 1,168, 0 regressions, 56 DIFFs
 classified, inventory clean; re-baselined in this commit). It covers iterations
-279–284; iterations 285–289 are not yet in a run, so the next loop-owned full run
-should read **1,168 PASS, DIFF 56, BUILDFAIL 314, REFUSED 6,399**. It must also
-remove one inventory row: `test_error_protocol_edges` is now a PASS.
-`test_qualified_class_ruby_name` and `test_and_nullable_container_poly` need no
-rows (both were DIFFs on the way and are PASSes now). The older runs `20261029-185031` (1,144) and
+285–289, so HEAD and the baseline agree for the first time since iteration 278.
+The older runs `20261029-185031` (1,144) and
 `20261029-180038` (1,136) are superseded.
 
 ## Tree note (other writer)
