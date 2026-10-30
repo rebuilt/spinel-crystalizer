@@ -6352,7 +6352,19 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
          needed. Only an empty `[]` that a later heterogeneous push widens is
          pinned to Array(SpValue) -- see the local-write path. */
       buf_puts(b, "[");
-      for (int i = 0; i < n; i++) { if (i) buf_puts(b, ", "); cr_emit_operand(g, els[i], b); }
+      for (int i = 0; i < n; i++) {
+        if (i) buf_puts(b, ", ");
+        /* Ruby's array-literal splat (`[7, *xs]`) is Crystal's own `[7, *xs]`
+           (the element types must unify, as they must in Ruby's widening). */
+        if (nt_kind(g->nt, els[i]) == NK_SplatNode) {
+          int ex = nt_ref(g->nt, els[i], "expression");
+          buf_puts(b, "*(");
+          if (ex >= 0) cr_emit_expr(g, ex, b);
+          buf_puts(b, ")");
+          continue;
+        }
+        cr_emit_operand(g, els[i], b);
+      }
       buf_puts(b, "]");
       return;
     }

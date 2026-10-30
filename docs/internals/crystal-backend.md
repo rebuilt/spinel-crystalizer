@@ -6888,6 +6888,18 @@ non-literal format, a `*` width, a count mismatch or a String argument keeps
 the existing path. The manifest delta is exactly `test_format_binary`
 (DIFF→PASS). Expected: **PASS 1,198**, DIFF 56, BUILDFAIL 329, REFUSED 6,354.
 
+### M3 iteration 302: array-literal splats (2 PASS) (2026-10-30)
+
+The fresh sole-obstacle survey lists `SplatNode` for 23 programs, many of them
+`[7, *xs].max` style array literals; Crystal's own array literal accepts the
+same splat with the same element-type unification (probed), so the emitter now
+writes `*(<expr>)` for a splat element. A CALL splat is left alone: Crystal
+rejects an Array for a fixed-arity callee ("argument to splat must be a
+tuple"), so only a variadic target could take it. Measured over the 6 changed
+programs: `test_array_literal_splat_keeps_nil` and `test_multi_break_values`
+REFUSED→PASS, four REFUSED→BUILDFAIL on the next gap behind the splat. Expected:
+**PASS 1,200**, DIFF 56, BUILDFAIL 333, REFUSED 6,348.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

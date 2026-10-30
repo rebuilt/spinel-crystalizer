@@ -1,15 +1,24 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 301: Ruby %b/%B conversion)
-Base commit: `ee0d2fabc` (iteration 300)
+Last updated: 2026-10-30 (iteration 302: array-literal splats)
+Base commit: `bd56c0d96` (iteration 301)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,197** adopted (run `20261030-160515`, 0 regressions); DIFF 57
 (0 fixable); BUILDFAIL 329; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,354
-(expected at HEAD after iteration 301: PASS 1,198, DIFF 56, BUILDFAIL 329,
-REFUSED 6,354)
+(expected at HEAD after iteration 302: PASS 1,200, DIFF 56, BUILDFAIL 333,
+REFUSED 6,348)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **Ruby's `%b`/`%B` binary conversion (1 PASS).** `test_format_binary`,
+Status: **array-literal splats (2 PASS).** The sole-obstacle survey lists
+`SplatNode` for 23 programs, many of them `[7, *xs]` array literals; Crystal's
+literal accepts the same splat with the same element-type unification (probed),
+so the emitter writes `*(<expr>)` for a splat element. A CALL splat is left
+alone (Crystal rejects an Array for a fixed-arity callee). Measured over the 6
+changed programs: `test_array_literal_splat_keeps_nil` and
+`test_multi_break_values` REFUSED→PASS, four REFUSED→BUILDFAIL on the next gap
+behind the splat; no PASS lost. Expected at HEAD: **PASS 1,200**, DIFF 56,
+BUILDFAIL 333, REFUSED 6,348.
+Status (iteration 301): **Ruby's `%b`/`%B` binary conversion (1 PASS).** `test_format_binary`,
 a DIFF, pins `%B` (Crystal's sprintf rejects it) and the two's-complement `..`
 notation for negatives (Crystal prints `-101`). A conditional `sp_fmt_bin(v,
 flags, width, prec, upper)` reproduces CRuby (validated standalone on all 49 of
@@ -1766,9 +1775,10 @@ in `BLOCKERS.md`, and then left the M2 count.
 Run `20261030-160515` is adopted (PASS 1,197, 0 regressions, 57 DIFFs
 classified — including the new `test_array_literal_range_past_end`
 `nil-boundary` row — inventory clean; re-baselined at iteration 300). Iteration
-301 (`test_format_binary` DIFF→PASS) is not yet in a run: the next loop-owned
-full run should read **1,198 PASS, DIFF 56, BUILDFAIL 329, REFUSED 6,354** and
-must remove `test_format_binary`'s `printf-unsupported` inventory row. The older runs `20261029-185031` (1,144) and
+301 (`test_format_binary` DIFF→PASS) and 302 (array-literal splats: 2 PASS,
+4 REFUSED→BUILDFAIL) are not yet in a run: the next loop-owned full run should
+read **1,200 PASS, DIFF 56, BUILDFAIL 333, REFUSED 6,348** and must remove
+`test_format_binary`'s `printf-unsupported` inventory row. The older runs `20261029-185031` (1,144) and
 `20261029-180038` (1,136) are superseded.
 
 ## Tree note (other writer)

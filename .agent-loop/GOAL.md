@@ -129,8 +129,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `20261030-160515` at HEAD: **1,197 PASS, 0 regressions** (DIFF 57,
       EXITDIFF 2, BUILDFAIL 329, REFUSED 6,354); the baseline is re-baselined
       from it. Iteration 301 adds one more (`test_format_binary`: Ruby's
-      %b/%B binary conversion, DIFF→PASS), so the next adoption should read
-      **1,198**. The
+      %b/%B binary conversion, DIFF→PASS) and iteration 302 two more
+      (array-literal splats: +2 PASS, +4 REFUSED→BUILDFAIL), so the next
+      adoption should read **1,200**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
