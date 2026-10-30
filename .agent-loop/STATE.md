@@ -1,15 +1,25 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 299: class-value new arity)
-Base commit: `84174e735` (iteration 298)
+Last updated: 2026-10-30 (iteration 300: run `20261030-160515` adopted)
+Base commit: `4130f54a6` (iteration 299)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,195** adopted (run `20261030-151729`, 0 regressions); DIFF 56
-(0 fixable); BUILDFAIL 328; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,358
-(expected at HEAD after iteration 297: PASS 1,197, DIFF 57, BUILDFAIL 329,
-REFUSED 6,356)
+PASS **1,197** adopted (run `20261030-160515`, 0 regressions); DIFF 57
+(0 fixable); BUILDFAIL 329; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,354
+(expected at HEAD: PASS 1,197, DIFF 57, BUILDFAIL 329, REFUSED 6,354)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **no source change; the class-value `new` arity gap is recorded.** Three
+Status: **run `20261030-160515` adopted (1,197 PASS, 0 regressions).** The
+driver's delta run at HEAD `4130f54a6` (7,930 reused, 9 rebuilt) reports PASS
+1,197 / DIFF 57 / EXITDIFF 2 / BUILDFAIL 329 / BUILDTIMEOUT 0 / REFUSED 6,354
+over 7,939 programs, with the corpus gate 0 regressions against the 1,195
+baseline. Its delta is exactly iterations 296–297:
+`test_include_math_bare_names` and `test_array_slice_start_oob_nil`
+REFUSED→PASS, `test_array_literal_range_past_end` REFUSED→DIFF (now inventoried
+as `nil-boundary`/`structural`) and one REFUSED→BUILDFAIL. The baseline is
+re-baselined (7,939 rows) and the corpus gate, both inventory checks and the
+agent gate are green. (The REFUSED arithmetic in the iteration-297 status was
+off by two; 6,354 is the run's count.)
+Status (iteration 299): **no source change; the class-value `new` arity gap is recorded.** Three
 of the sixteen REFUSED→BUILDFAIL programs behind the `Box` mangling fail on
 `wrong number of arguments for 'Sp_Box.new'`: a class with no `initialize`
 called with arguments must raise Ruby's ArgumentError at run time, but the
@@ -1741,13 +1751,10 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-Run `20261030-140648` is adopted (PASS 1,168, 0 regressions, 56 DIFFs
-classified, inventory clean; re-baselined at iteration 290), covering iterations
-285–289 and iterations 291–294. Iterations 296–297 are not yet in a run: the
-next loop-owned full run should read **1,197 PASS, DIFF 57, BUILDFAIL 329,
-REFUSED 6,356**, and its inventory needs one new row for
-`test_array_literal_range_past_end` (`nil-boundary<TAB>structural`: a second
-write from a variable range read is not nil-tolerant). The older runs `20261029-185031` (1,144) and
+None. Run `20261030-160515` is adopted (PASS 1,197, 0 regressions, 57 DIFFs
+classified — including the new `test_array_literal_range_past_end`
+`nil-boundary` row — inventory clean; re-baselined in this commit). It covers
+iterations 296–297, so HEAD and the baseline agree. The older runs `20261029-185031` (1,144) and
 `20261029-180038` (1,136) are superseded.
 
 ## Tree note (other writer)

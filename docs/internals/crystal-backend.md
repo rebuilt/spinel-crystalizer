@@ -6861,6 +6861,19 @@ c.new(3) }`) needs a per-class arm in a class-value `new` dispatch that does not
 exist, and the analyzer's TY_CLASS carries no class id for a block parameter.
 The item is parked with its measurement.
 
+### M3 iteration 300: run `20261030-160515` adopted (1,197 PASS) (2026-10-30)
+
+The driver's delta run at HEAD (`4130f54a6`) is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,197 /
+DIFF 57 / EXITDIFF 2 / BUILDFAIL 329 / BUILDTIMEOUT 0 / REFUSED 6,354** over
+7,939 programs (7,930 reused, 9 rebuilt), with `crystal_corpus_gate.sh`
+reporting 0 regressions against the 1,195 baseline. Its delta is exactly
+iterations 296–297: `test_include_math_bare_names` and
+`test_array_slice_start_oob_nil` REFUSED→PASS,
+`test_array_literal_range_past_end` REFUSED→DIFF (inventoried as
+`nil-boundary`/`structural`) and one REFUSED→BUILDFAIL. The inventory gains that
+row, so all 57 DIFFs are classified, and the gate is green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

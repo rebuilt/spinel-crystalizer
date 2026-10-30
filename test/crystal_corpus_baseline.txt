@@ -179,7 +179,7 @@ REFUSED     test_array_lazy_each_block
 PASS        test_array_literal_empty_elem
 REFUSED     test_array_literal_minmax_inline
 REFUSED     test_array_literal_minmax_splat
-REFUSED     test_array_literal_range_past_end
+DIFF        test_array_literal_range_past_end
 REFUSED     test_array_literal_splat_keeps_nil
 REFUSED     test_array_local_append_prepend_widen
 PASS        test_array_map_bang
@@ -261,7 +261,7 @@ PASS        test_array_slice_bang_out_of_range
 PASS        test_array_slice_bang
 PASS        test_array_slice_before_after
 REFUSED     test_array_slice_sample_methods
-REFUSED     test_array_slice_start_oob_nil
+PASS        test_array_slice_start_oob_nil
 REFUSED     test_array_slice_unused_block
 PASS        test_array_slice_when_chunk
 PASS        test_array_sort_by_bang
@@ -3079,7 +3079,7 @@ REFUSED     test_included_module_super_reaches_ancestor
 REFUSED     test_included_module_super_to_object_from_builtin
 REFUSED     test_include_enumerable_block_each
 REFUSED     test_include_hook_namesake_module
-REFUSED     test_include_math_bare_names
+PASS        test_include_math_bare_names
 PASS        test_include_method_body_locals
 REFUSED     test_include_module_alias_const
 REFUSED     test_include_module_held_by_local
@@ -6574,7 +6574,7 @@ REFUSED     test_splat_gsub_runtime_length
 REFUSED     test_splat_heterogeneous_call
 REFUSED     test_splat_index_runtime_length
 REFUSED     test_splat_into_builtin_name_user_method
-REFUSED     test_splat_into_fixed_arity_builtin
+BUILDFAIL   test_splat_into_fixed_arity_builtin
 REFUSED     test_splat_into_p_puts_print
 REFUSED     test_splat_into_unlisted_builtin
 REFUSED     test_splat_into_zero_arity_builtin
