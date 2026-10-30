@@ -6714,6 +6714,18 @@ BUILDFAIL→DIFF (its `items[idx]` on a nullable poly array raises where Ruby
 answers nil — the `nil-boundary` family, recorded for the next re-baseline). No
 PASS lost. Expected: **PASS 1,167**, DIFF 57, BUILDFAIL 314, REFUSED 6,399.
 
+### M3 iteration 289: `&&`/`||` right operands are nil-tolerant reads (1 PASS) (2026-10-30)
+
+Ruby's `&&`/`||` answer the right operand's VALUE, so a read there is a
+nil-tolerant consumption site: `v = items && items[idx]` on a nullable poly
+array must answer nil out of range, not raise. The AndNode/OrNode arms now emit
+their right operand with `g->nil_ok = 1`, so an index read there takes the
+`[]?` form (a call on such a read still asserts). The OrNode arm already did
+this for its LEFT operand. Measured: the manifest delta is exactly
+`test_and_nullable_container_poly` (the 288 DIFF), which is now a PASS; no PASS
+lost, ledger green. Expected: **PASS 1,168**, DIFF 56, BUILDFAIL 314,
+REFUSED 6,399.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

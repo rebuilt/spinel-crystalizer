@@ -6354,7 +6354,11 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       }
       buf_puts(b, "("); cr_emit_expr(g, l, b); buf_puts(b, " && ");
       int wrap = cr_is_assign_expr(g, r); if (wrap) buf_puts(b, "(");
+      /* Ruby's `&&` answers the right operand's VALUE, so a read there may be
+         nil (an out-of-range index) and must not assert. */
+      int savn = g->nil_ok; g->nil_ok = 1;
       cr_emit_expr(g, r, b);
+      g->nil_ok = savn;
       if (wrap) buf_puts(b, ")");
       buf_puts(b, ")");
       return;
@@ -6383,7 +6387,10 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       g->nil_ok = sav;
       buf_puts(b, " || ");
       int wrap = cr_is_assign_expr(g, r); if (wrap) buf_puts(b, "(");
+      /* The right operand is the answer's value: a read there may be nil. */
+      int savr2 = g->nil_ok; g->nil_ok = 1;
       cr_emit_expr(g, r, b);
+      g->nil_ok = savr2;
       if (wrap) buf_puts(b, ")");
       buf_puts(b, ")");
       return;

@@ -1,15 +1,23 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 288: nil-boundary truthiness/ivar)
-Base commit: `ff247c010` (iteration 287)
+Last updated: 2026-10-30 (iteration 289: &&/|| right operands)
+Base commit: `1e5cebcaf` (iteration 288)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,164** adopted (run `20261030-124333`, 0 regressions); DIFF 57
 (0 fixable); BUILDFAIL 317; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,399
-(expected at HEAD after iteration 285: PASS 1,165, DIFF 56, BUILDFAIL 317,
+(expected at HEAD after iteration 289: PASS 1,168, DIFF 56, BUILDFAIL 314,
 REFUSED 6,399)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **two nil-boundary bugs fixed (2 PASS).** `cr_cond_boxed` treated a
+Status: **`&&`/`||` right operands are nil-tolerant reads (1 PASS).** Ruby's
+`&&`/`||` answer the right operand's value, so a read there may be nil; the
+AndNode/OrNode arms now emit the right operand with `g->nil_ok = 1`, so
+`items && items[idx]` on a nullable poly array takes `[]?` and answers nil out
+of range (a call on the read still asserts). The OrNode arm already did this for
+its left operand. The manifest delta is exactly `test_and_nullable_container_poly`
+(the 288 DIFF), now a PASS; no PASS lost, gate green. Expected at HEAD:
+**PASS 1,168**, DIFF 56, BUILDFAIL 314, REFUSED 6,399.
+Status (iteration 288): **two nil-boundary bugs fixed (2 PASS).** `cr_cond_boxed` treated a
 pinned-container read as an SpValue, so `picked && picked[i]` on a nullable Hash
 emitted `picked.truthy?` and did not compile; a read with a pin kind now keeps
 Crystal's own nil/truthiness. The same program also showed an ivar assigned from
@@ -1628,12 +1636,11 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 None. Run `20261030-124333` is adopted (PASS 1,164, 0 regressions, 57 DIFFs
 classified, inventory clean; re-baselined in this commit). It covers iterations
-279–284; iterations 285–288 are not yet in a run, so the next loop-owned full run
-should read **1,167 PASS, DIFF 57, BUILDFAIL 314, REFUSED 6,399**. It must also
-fix the inventory: remove `test_error_protocol_edges` (now a PASS) and add
-`test_and_nullable_container_poly` (`nil-boundary<TAB>structural` — an
-out-of-range read on a nullable poly array raises IndexError where Ruby answers
-nil). `test_qualified_class_ruby_name` needs no row (283 DIFF, now a PASS). The older runs `20261029-185031` (1,144) and
+279–284; iterations 285–289 are not yet in a run, so the next loop-owned full run
+should read **1,168 PASS, DIFF 56, BUILDFAIL 314, REFUSED 6,399**. It must also
+remove one inventory row: `test_error_protocol_edges` is now a PASS.
+`test_qualified_class_ruby_name` and `test_and_nullable_container_poly` need no
+rows (both were DIFFs on the way and are PASSes now). The older runs `20261029-185031` (1,144) and
 `20261029-180038` (1,136) are superseded.
 
 ## Tree note (other writer)
