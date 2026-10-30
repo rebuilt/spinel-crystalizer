@@ -6874,6 +6874,20 @@ iterations 296–297: `test_include_math_bare_names` and
 `nil-boundary`/`structural`) and one REFUSED→BUILDFAIL. The inventory gains that
 row, so all 57 DIFFs are classified, and the gate is green.
 
+### M3 iteration 301: Ruby's `%b`/`%B` binary conversion (1 PASS) (2026-10-30)
+
+`test_format_binary`, a DIFF, pins CRuby's binary conversion: `%B` uppercase
+(Crystal's sprintf rejects it outright) and the two's-complement `..` notation
+for negatives (Crystal prints `-101`). A conditional `sp_fmt_bin(v, flags,
+width, prec, upper)` reproduces CRuby's answers — validated standalone against
+all 49 of the test's cases, which exposed one rule: with `#` the zero-pad width
+excludes the `0b` prefix. The emitter rewrites a LITERAL format's binary
+directives to `%s` and passes the pre-rendered value in `format`/`sprintf` and
+in `String#%` (including a literal-array argument, one value per directive); a
+non-literal format, a `*` width, a count mismatch or a String argument keeps
+the existing path. The manifest delta is exactly `test_format_binary`
+(DIFF→PASS). Expected: **PASS 1,198**, DIFF 56, BUILDFAIL 329, REFUSED 6,354.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

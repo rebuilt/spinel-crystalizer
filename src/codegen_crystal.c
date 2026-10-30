@@ -300,6 +300,8 @@ typedef struct {
                            PI/E resolve to Crystal's Math module. */
   int uses_arr_slice2;  /* Array#[start, len] in a nil-tolerant read; the
                            negative-count-aware helper is appended. */
+  int uses_fmt_bin;     /* a literal format with %b/%B was emitted; the Ruby
+                           binary formatter is appended. */
   int uses_class_of_exc; /* a rendered `.class` was emitted; the shim mapping
                             Crystal's DivisionByZeroError to ZeroDivisionError
                             is appended. */
@@ -597,6 +599,9 @@ static int cr_user_method_ok(CrGen *g, const char *name, TyKind rt, int bare);
 static int cr_empty_literal_kind(CrGen *g, int id);
 static int cr_bare_empty_value(CrGen *g, int id);
 static int cr_cond_empty_literal_kind(CrGen *g, int id);
+/* Ruby's %b/%B binary formatter rewrite (see the definition). */
+static int cr_emit_bin_fmt(CrGen *g, int id, int fmt_node, const int *argv,
+                           int argc, Buf *b);
 static int cr_recv_pin_kind(CrGen *g, int recv);
 static int cr_node_is_spvalue(CrGen *g, int id);
 static int cr_pin_has(CrGen *g, NameSet *s, int node, const char *name);
@@ -7685,6 +7690,18 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
        KeyError on the first name. Rename the keys back to Strings. Restricted to
        a literal format, as on the C side: a computed format hides its references,
        and a positional format needs no rewrite at all. */
+    /* A literal format with a %b/%B directive: Ruby's binary conversion (the
+       two's-complement negative form, and %B) has no Crystal equivalent, so it
+       is pre-rendered (see cr_emit_bin_fmt). A literal-array argument supplies
+       one value per directive. */
+    if (sp_streq(name, "%") && block < 0 && nt_kind(g->nt, recv) == NK_StringNode) {
+      if (argc == 1 && nt_kind(g->nt, argv[0]) == NK_ArrayNode) {
+        int an = 0; const int *av = nt_arr(g->nt, argv[0], "elements", &an);
+        if (av && an > 0 && cr_emit_bin_fmt(g, id, recv, av, an, b)) return 1;
+      } else if (argc == 1 && cr_emit_bin_fmt(g, id, recv, argv, argc, b)) {
+        return 1;
+      }
+    }
     if (sp_streq(name, "%") && nt_kind(g->nt, recv) == NK_StringNode &&
         ty_is_hash(comp_ntype(g->c, argv[0])) &&
         cr_str_has_named_format(nt_str(g->nt, recv, "content"))) {
@@ -9544,6 +9561,95 @@ static int cr_numeric_str_range(CrGen *g, int rng) {
   return cr_digits_string_node(g, nt_ref(g->nt, rng, "left")) &&
          cr_digits_string_node(g, nt_ref(g->nt, rng, "right"));
 }
+
+/* Rewrite a literal format whose directives include %b/%B. Ruby's binary
+   conversion has no Crystal equivalent (Crystal's sprintf rejects %B outright
+   and prints a negative as "-101" where Ruby writes the two's-complement form
+   "..1011"), so each binary directive becomes %s and its argument is
+   pre-rendered by sp_fmt_bin. Every directive must consume exactly one
+   positional argument; otherwise nothing is emitted and the caller keeps its
+   own path. Returns 1 when the call was written. */
+static int cr_emit_bin_fmt(CrGen *g, int id, int fmt_node, const int *argv,
+                           int argc, Buf *b) {
+  if (fmt_node < 0 || nt_kind(g->nt, fmt_node) != NK_StringNode) return 0;
+  const char *fmt = nt_str(g->nt, fmt_node, "content");
+  int len = nt_str_len(g->nt, fmt_node, "content");
+  if (!fmt) return 0;
+  int ndir = 0, nbin = 0, star = 0;
+  for (int i = 0; i < len; i++) {
+    if (fmt[i] != '%') continue;
+    i++;
+    if (i >= len) break;
+    if (fmt[i] == '%') continue;
+    ndir++;
+    while (i < len && strchr("-+ 0#", fmt[i])) i++;
+    if (i < len && fmt[i] == '*') star = 1;
+    while (i < len && (fmt[i] == '*' || (fmt[i] >= '0' && fmt[i] <= '9'))) i++;
+    if (i < len && fmt[i] == '.') {
+      i++;
+      if (i < len && fmt[i] == '*') { star = 1; i++; }
+      while (i < len && fmt[i] >= '0' && fmt[i] <= '9') i++;
+    }
+    if (i >= len) break;
+    if (fmt[i] == 'b' || fmt[i] == 'B') nbin++;
+  }
+  if (nbin == 0) return 0;
+  if (star || ndir != argc) return 0;
+  for (int i = 0; i < argc; i++)
+    if (nt_kind(g->nt, argv[i]) == NK_StringNode) return 0;
+  g->uses_fmt_bin = 1;
+  buf_puts(b, "sprintf(\"");
+  int ai = 0;
+  Buf args;
+  memset(&args, 0, sizeof args);
+  for (int i = 0; i < len; i++) {
+    if (fmt[i] != '%') {
+      cr_emit_escaped(b, fmt + i, 1);
+      continue;
+    }
+    int dstart = i;
+    i++;
+    if (i >= len) { cr_emit_escaped(b, "%", 1); break; }
+    if (fmt[i] == '%') { buf_puts(b, "%%"); continue; }
+    const char *flags = fmt + i;
+    int flen = 0;
+    while (i < len && strchr("-+ 0#", fmt[i])) { i++; flen++; }
+    long long width = 0;
+    while (i < len && fmt[i] >= '0' && fmt[i] <= '9') { width = width * 10 + (fmt[i] - '0'); i++; }
+    long long prec = -1;
+    if (i < len && fmt[i] == '.') {
+      i++; prec = 0;
+      while (i < len && fmt[i] >= '0' && fmt[i] <= '9') { prec = prec * 10 + (fmt[i] - '0'); i++; }
+    }
+    if (i >= len) break;
+    char conv = fmt[i];
+    if (conv == 'b' || conv == 'B') {
+      buf_puts(b, "%s");
+      char fl[8];
+      int fn = flen < 7 ? flen : 7;
+      memcpy(fl, flags, fn);
+      fl[fn] = 0;
+      if (ai) buf_puts(&args, ", ");
+      buf_printf(&args, "sp_fmt_bin(sp_to_i(");
+      cr_emit_expr(g, argv[ai], &args);
+      buf_printf(&args, "), \"%s\", %lld_i64, %lld_i64, %s)", fl, width, prec,
+                 conv == 'B' ? "true" : "false");
+      ai++;
+    } else {
+      for (int k = dstart; k <= i; k++) cr_emit_escaped(b, fmt + k, 1);
+      if (ai) buf_puts(&args, ", ");
+      cr_emit_expr(g, argv[ai], &args);
+      ai++;
+    }
+  }
+  buf_puts(b, "\"");
+  if (args.p && args.p[0]) { buf_puts(b, ", "); buf_puts(b, args.p); }
+  buf_puts(b, ")");
+  free(args.p);
+  return 1;
+}
+
+static int cr_emit_bin_fmt(CrGen *g, int id, int fmt_node, const int *argv, int argc, Buf *b);
 
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
@@ -13004,6 +13110,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      cannot be screened for those, so it is refused the same way. */
   if (recv < 0 && argc >= 1 &&
       (sp_streq(name, "format") || sp_streq(name, "sprintf"))) {
+    if (cr_emit_bin_fmt(g, id, argv[0], argc > 1 ? argv + 1 : argv, argc - 1, b))
+      return 1;
     if (nt_kind(g->nt, argv[0]) != NK_StringNode) {
       cr_mark_unsupported(g, id, "a format string that is not a literal (the "
                                  "Ruby-only named/positional directives cannot "
@@ -18426,6 +18534,59 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    out << (j >= 0 && j < a.size ? sp_box(a[j]) : sp_box(block.call(i)))\n"
     "  end\n"
     "  out\n"
+    "end\n\n");
+  if (g.uses_fmt_bin) buf_puts(&b,
+    "def sp_fmt_bin(v : Int64, flags : String, width : Int64, prec : Int64, upper : Bool) : String\n"
+    "  neg = v < 0\n"
+    "  plus = flags.includes?('+')\n"
+    "  space = flags.includes?(' ')\n"
+    "  alt = flags.includes?('#')\n"
+    "  zero = flags.includes?('0') && prec < 0\n"
+    "  left = flags.includes?('-')\n"
+    "  body = \"\"\n"
+    "  if neg && (plus || space)\n"
+    "    mag = v == Int64::MIN ? 9223372036854775808_u64 : (-v).to_u64\n"
+    "    digits = mag.to_s(2)\n"
+    "    digits = \"0\" * (prec - digits.size) + digits if prec > digits.size\n"
+    "    pre = alt ? \"0b\" : \"\"\n"
+    "    if zero && !left && width > (digits.size + 1 + pre.size)\n"
+    "      digits = \"0\" * (width - digits.size - 1 - pre.size) + digits\n"
+    "    end\n"
+    "    body = \"-\" + pre + digits\n"
+    "  elsif neg\n"
+    "    w = 1\n"
+    "    while w < 64 && v < -(1_i64 << (w - 1))\n"
+    "      w += 1\n"
+    "    end\n"
+    "    pat = if w >= 64\n"
+    "            v.to_u64.to_s(2)\n"
+    "          else\n"
+    "            u = (v + (1_i64 << w)) & ((1_i64 << w) - 1)\n"
+    "            u.to_s(2)\n"
+    "          end\n"
+    "    pat = \"0\" * (w - pat.size) + pat\n"
+    "    if prec > 0 && prec > pat.size + 2\n"
+    "      pat = \"1\" * (prec - 2 - pat.size) + pat\n"
+    "    end\n"
+    "    if zero && !left && width > pat.size + 2 + (alt ? 2 : 0)\n"
+    "      pat = \"1\" * (width - 2 - (alt ? 2 : 0) - pat.size) + pat\n"
+    "    end\n"
+    "    body = (alt ? \"0b\" : \"\") + \"..\" + pat\n"
+    "  else\n"
+    "    digits = v.to_s(2)\n"
+    "    digits = \"0\" * (prec - digits.size) + digits if prec > digits.size\n"
+    "    digits = \"\" if v == 0 && prec == 0\n"
+    "    pre = (alt && v != 0) ? \"0b\" : \"\"\n"
+    "    sign = plus ? \"+\" : (space ? \" \" : \"\")\n"
+    "    if zero && !left && width > (sign.size + pre.size + digits.size)\n"
+    "      digits = \"0\" * (width - sign.size - pre.size - digits.size) + digits\n"
+    "    end\n"
+    "    body = sign + pre + digits\n"
+    "  end\n"
+    "  if width > body.size\n"
+    "    body = left ? body + \" \" * (width - body.size) : \" \" * (width - body.size) + body\n"
+    "  end\n"
+    "  upper ? body.upcase : body\n"
     "end\n\n");
   if (g.uses_arr_slice2) buf_puts(&b,
     "def sp_arr_slice2(a : Array(T), start : Int, len : Int) : Array(T)? forall T\n"

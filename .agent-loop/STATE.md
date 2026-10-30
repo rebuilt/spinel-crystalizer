@@ -1,14 +1,26 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 300: run `20261030-160515` adopted)
-Base commit: `4130f54a6` (iteration 299)
+Last updated: 2026-10-30 (iteration 301: Ruby %b/%B conversion)
+Base commit: `ee0d2fabc` (iteration 300)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,197** adopted (run `20261030-160515`, 0 regressions); DIFF 57
 (0 fixable); BUILDFAIL 329; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,354
-(expected at HEAD: PASS 1,197, DIFF 57, BUILDFAIL 329, REFUSED 6,354)
+(expected at HEAD after iteration 301: PASS 1,198, DIFF 56, BUILDFAIL 329,
+REFUSED 6,354)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **run `20261030-160515` adopted (1,197 PASS, 0 regressions).** The
+Status: **Ruby's `%b`/`%B` binary conversion (1 PASS).** `test_format_binary`,
+a DIFF, pins `%B` (Crystal's sprintf rejects it) and the two's-complement `..`
+notation for negatives (Crystal prints `-101`). A conditional `sp_fmt_bin(v,
+flags, width, prec, upper)` reproduces CRuby (validated standalone on all 49 of
+the test's cases; the one rule the diff exposed is that `#`'s zero-pad width
+excludes the `0b` prefix), and the emitter rewrites a LITERAL format's binary
+directives to `%s` with the pre-rendered value in `format`/`sprintf` and in
+`String#%` (a literal-array argument supplies one value per directive); a
+non-literal format, a `*` width, a count mismatch or a String argument keeps the
+old path. Manifest delta is exactly that program (DIFF→PASS). Expected at HEAD:
+**PASS 1,198**, DIFF 56, BUILDFAIL 329, REFUSED 6,354.
+Status (iteration 300): **run `20261030-160515` adopted (1,197 PASS, 0 regressions).** The
 driver's delta run at HEAD `4130f54a6` (7,930 reused, 9 rebuilt) reports PASS
 1,197 / DIFF 57 / EXITDIFF 2 / BUILDFAIL 329 / BUILDTIMEOUT 0 / REFUSED 6,354
 over 7,939 programs, with the corpus gate 0 regressions against the 1,195
@@ -1751,10 +1763,12 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-None. Run `20261030-160515` is adopted (PASS 1,197, 0 regressions, 57 DIFFs
+Run `20261030-160515` is adopted (PASS 1,197, 0 regressions, 57 DIFFs
 classified — including the new `test_array_literal_range_past_end`
-`nil-boundary` row — inventory clean; re-baselined in this commit). It covers
-iterations 296–297, so HEAD and the baseline agree. The older runs `20261029-185031` (1,144) and
+`nil-boundary` row — inventory clean; re-baselined at iteration 300). Iteration
+301 (`test_format_binary` DIFF→PASS) is not yet in a run: the next loop-owned
+full run should read **1,198 PASS, DIFF 56, BUILDFAIL 329, REFUSED 6,354** and
+must remove `test_format_binary`'s `printf-unsupported` inventory row. The older runs `20261029-185031` (1,144) and
 `20261029-180038` (1,136) are superseded.
 
 ## Tree note (other writer)
