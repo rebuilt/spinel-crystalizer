@@ -6922,6 +6922,19 @@ re-emits all 1,591 emitted programs and broke a program that emits the helper
 without the comparator. Reverted; it needs the min/max helpers and the
 comparator behind one conditional flag.
 
+### M3 iteration 305: run `20261030-164439` adopted (1,200 PASS) (2026-10-30)
+
+The driver's delta run at HEAD (`5e377a8c1`) is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,200 /
+DIFF 56 / EXITDIFF 2 / BUILDFAIL 333 / BUILDTIMEOUT 0 / REFUSED 6,348** over
+7,939 programs (7,932 reused, 7 rebuilt), with `crystal_corpus_gate.sh`
+reporting 0 regressions against the 1,197 baseline. Its delta is exactly
+iterations 301–302: `test_format_binary` DIFF→PASS and
+`test_array_literal_splat_keeps_nil`, `test_multi_break_values` REFUSED→PASS,
+plus four REFUSED→BUILDFAIL on the tail behind the splat. The inventory loses
+`test_format_binary`'s row (now a PASS), so all 56 DIFFs are classified and the
+gate is green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

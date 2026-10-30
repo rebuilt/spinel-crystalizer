@@ -1,15 +1,23 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 304: boxed-union min/max)
-Base commit: `ad446818f` (iteration 303)
+Last updated: 2026-10-30 (iteration 305: run `20261030-164439` adopted)
+Base commit: `5e377a8c1` (iteration 304)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,197** adopted (run `20261030-160515`, 0 regressions); DIFF 57
-(0 fixable); BUILDFAIL 329; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,354
-(expected at HEAD after iteration 302: PASS 1,200, DIFF 56, BUILDFAIL 333,
-REFUSED 6,348)
+PASS **1,200** adopted (run `20261030-164439`, 0 regressions); DIFF 56
+(0 fixable); BUILDFAIL 333; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,348
+(expected at HEAD: PASS 1,200, DIFF 56, BUILDFAIL 333, REFUSED 6,348)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **no source change; min/max over a boxed-union array measured and not
+Status: **run `20261030-164439` adopted (1,200 PASS, 0 regressions).** The
+driver's delta run at HEAD `5e377a8c1` (7,932 reused, 7 rebuilt) reports PASS
+1,200 / DIFF 56 / EXITDIFF 2 / BUILDFAIL 333 / BUILDTIMEOUT 0 / REFUSED 6,348
+over 7,939 programs, with the corpus gate 0 regressions against the 1,197
+baseline. Its delta is exactly iterations 301–302: `test_format_binary`
+DIFF→PASS and `test_array_literal_splat_keeps_nil`, `test_multi_break_values`
+REFUSED→PASS, plus four REFUSED→BUILDFAIL on the tail behind the splat. The
+inventory loses `test_format_binary`'s row; the baseline is re-baselined (7,939
+rows) and every gate is green.
+Status (iteration 304): **no source change; min/max over a boxed-union array measured and not
 landed.** The splat rung exposed `[7, *[]].max`: the literal unifies to
 `Array(Int64 | SpValue)` and the runtime's `sp_arr_max` cannot compare such an
 element. The fix is to compare through `sp_cmp_any` (with an SpValue unboxing),
@@ -1793,14 +1801,10 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-Run `20261030-160515` is adopted (PASS 1,197, 0 regressions, 57 DIFFs
-classified — including the new `test_array_literal_range_past_end`
-`nil-boundary` row — inventory clean; re-baselined at iteration 300). Iteration
-301 (`test_format_binary` DIFF→PASS) and 302 (array-literal splats: 2 PASS,
-4 REFUSED→BUILDFAIL) are not yet in a run: the next loop-owned full run should
-read **1,200 PASS, DIFF 56, BUILDFAIL 333, REFUSED 6,348** and must remove
-`test_format_binary`'s `printf-unsupported` inventory row. The older runs `20261029-185031` (1,144) and
-`20261029-180038` (1,136) are superseded.
+None. Run `20261030-164439` is adopted (PASS 1,200, 0 regressions, 56 DIFFs
+classified, inventory clean; re-baselined in this commit). It covers iterations
+301–302, so HEAD and the baseline agree. The older runs `20261029-185031`
+(1,144) and `20261029-180038` (1,136) are superseded.
 
 ## Tree note (other writer)
 

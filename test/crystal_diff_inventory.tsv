@@ -20,7 +20,6 @@ test_exception_backtrace_empty	exception-render	environmental
 test_exception_nonstring_message	exception-render	structural
 test_float_pow_negative_fractional	float-math	environmental
 test_float_to_s_fixed_1e15	float-format	environmental
-test_format_binary	printf-unsupported	structural
 test_gc_roots_beyond_array	oracle-drift	environmental
 test_hoisted_arg_keeps_nil	analysis-hoisting	structural
 test_hoisted_store_clears_nil_bit	analysis-hoisting	structural

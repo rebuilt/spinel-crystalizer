@@ -114,7 +114,7 @@ REFUSED     test_array_constructor_splat
 REFUSED     test_array_cycle_bounded
 PASS        test_array_cycle_enumerator
 REFUSED     test_array_delete_block_float_past_int
-REFUSED     test_array_delete_user_eq_return
+BUILDFAIL   test_array_delete_user_eq_return
 REFUSED     test_array_dig_nested_index_conversion
 REFUSED     test_array_dig_splat_trailing_keys
 PASS        test_array_dup_sort_gc
@@ -178,9 +178,9 @@ PASS        test_array_join_poly_separator
 REFUSED     test_array_lazy_each_block
 PASS        test_array_literal_empty_elem
 REFUSED     test_array_literal_minmax_inline
-REFUSED     test_array_literal_minmax_splat
+BUILDFAIL   test_array_literal_minmax_splat
 DIFF        test_array_literal_range_past_end
-REFUSED     test_array_literal_splat_keeps_nil
+PASS        test_array_literal_splat_keeps_nil
 REFUSED     test_array_local_append_prepend_widen
 PASS        test_array_map_bang
 BUILDFAIL   test_array_member_empty_var
@@ -2544,7 +2544,7 @@ REFUSED     test_for_index_other_writes
 REFUSED     test_for_loop_target_kinds
 REFUSED     test_for_loop_value
 PASS        test_format_arg_rooting
-DIFF        test_format_binary
+PASS        test_format_binary
 REFUSED     test_format_dynamic_named
 REFUSED     test_format_fixed_precision_rounding
 REFUSED     test_format_flags_mro_errinfo
@@ -3703,7 +3703,7 @@ REFUSED     test_issue_3060
 PASS        test_issue_3061
 BUILDFAIL   test_issue_3062
 REFUSED     test_issue_3063
-REFUSED     test_issue_3064
+BUILDFAIL   test_issue_3064
 REFUSED     test_issue_3065
 REFUSED     test_issue_3066
 PASS        test_issue_3067
@@ -4532,7 +4532,7 @@ REFUSED     test_multi_assign_runtime_array_targets
 REFUSED     test_multi_assign_splat_then_elements
 REFUSED     test_multi_assign_string_element_appended
 REFUSED     test_multi_assign_string_element_holder_unless
-REFUSED     test_multi_break_values
+PASS        test_multi_break_values
 REFUSED     test_multi_return_bare
 PASS        test_multi_return
 REFUSED     test_multi_value_return_splat
@@ -6584,7 +6584,7 @@ REFUSED     test_splat_nil_scalar_into_rest
 REFUSED     test_splat_nil_scalar_rest
 REFUSED     test_splat_params_instance
 REFUSED     test_splat_param_with_block
-REFUSED     test_splat_poly_in_array_literal
+BUILDFAIL   test_splat_poly_in_array_literal
 REFUSED     test_splat_print_builtins
 REFUSED     test_splat_range_and_enumerator_into_array_literal
 REFUSED     test_splat_range_into_method_arguments
