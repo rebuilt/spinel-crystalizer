@@ -1,14 +1,29 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 273: run `20261029-185031` adopted)
-Base commit: `7ca125435` (iteration 272)
+Last updated: 2026-10-30 (iteration 274: local assignment in value position)
+Base commit: `6ad806811` (iteration 273)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,144** adopted (run `20261029-185031`); DIFF 57 (0 fixable);
 BUILDFAIL 313; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,423
-(expected at HEAD: the same counts — the run is at HEAD)
+(expected at HEAD after iteration 274: PASS 1,147, DIFF 57, BUILDFAIL 316,
+REFUSED 6,417)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **run `20261029-185031` adopted (1,144 PASS, 0 regressions).** The
+Status: **local assignment in value position (3 REFUSED→PASS).** `cr_emit_expr`
+had no `LocalVariableWriteNode` case, so `x = (y = v)`, `f(k = v)` and a
+parenthesised assignment as a body value were the expression fallback. They now
+emit the parenthesised rebinding, gated to the two shapes measured to translate
+cleanly (a call ARGUMENT, and a parenthesised assignment enclosed by a statement
+sequence/body); the broad form also moved `if (m = ...)` predicates, `&&`/`||`
+operands, chained writes and `tap`/`then` receivers, whose programs expose five
+unrelated DIFFs plus an EXITDIFF. Measured over all 148 programs whose why-set
+names the kind: +3 PASS (`test_array_new_block_discarded_if`,
+`test_implicit_reader_push_user_shift`, `test_lvar_reassigned_in_operand`) and
+three REFUSED→BUILDFAIL on unrelated next errors; no new DIFF/EXITDIFF and no
+baselined-PASS exposure (every such program was already REFUSED). Manifest delta
+is exactly those six programs. Expected at HEAD: **PASS 1,147**, DIFF 57,
+BUILDFAIL 316, REFUSED 6,417.
+Status (iteration 273): **run `20261029-185031` adopted (1,144 PASS, 0 regressions).** The
 driver's full run at HEAD `7ca125435` reports PASS 1,144 / DIFF 57 / EXITDIFF 2 /
 BUILDFAIL 313 / BUILDTIMEOUT 0 / REFUSED 6,423 over 7,939 programs. The +23
 delta over the 1,121 baseline is exactly the measured iterations 259–272
@@ -1433,10 +1448,13 @@ in `BLOCKERS.md`, and then left the M2 count.
 ## Corpus re-baseline debt
 
 None. Run `20261029-185031` is adopted (PASS 1,144, 0 regressions, 57 DIFFs
-classified, inventory clean; re-baselined in this commit). Its +23 delta over
+classified, inventory clean; re-baselined in iteration 273). Its +23 delta over
 the 1,121 baseline is exactly the iterations 259–272 conversions; DIFF falls
 68→57 and BUILDFAIL 323→313. The older run `20261029-180038` (1,136) is
-superseded by it.
+superseded by it. Iteration 274's +3 PASS / +3 BUILDFAIL is not yet in a run;
+the next loop-owned full run should read **1,147 PASS, DIFF 57, BUILDFAIL 316,
+REFUSED 6,417** and no new inventory rows are owed (the three conversions are
+REFUSED→BUILDFAIL, not DIFF).
 
 ## Tree note (other writer)
 
@@ -1778,15 +1796,24 @@ class/module body (127), poly/unknown ivars (126, measured dead at 169–170),
 `Hash.new(default)` in value position (14) and `LocalVariableWriteNode` (19).
 
 Candidate order for the next iteration, cheapest first:
-1. `Hash.new(default)` in a value position (14 sole) — the key-type pin exists
-   for a first-binding local and for the typed global slot (iteration 266); the
-   value-position form needs the same pin from the first key store.
-2. A `String#bytes`/`Integer#chr` byte-model pair (items 6 and 10 below): one
-   `.map(&.to_i64)` return-type probe and one `Integer#chr` byte helper, with
-   `test_string_with_embedded_nul` and `test_gc_str_arg_rooted` as canaries.
+1. ~~`Hash.new(default)` in a value position (14 sole)~~ — **measured and
+   disproved at iteration 274** (experiment note
+   `2026-10-30-hashnew-default-value-position.md`). A concrete-spelling arm in
+   the local-write wedge changes two of the 79 referring programs: one DIFF (the
+   program then exposes Crystal's default-less sub/gsub hash replacement) and
+   one BUILDFAIL; the other twelve are method returns, class-constant
+   receivers, ternary arms, `.default(...)` arguments or poly symbol-keyed
+   hashes. The bucket is four seams, not one pin. Reverted.
+2. **A `String#bytes`/`Integer#chr` byte-model pair** (items 6 and 10 below):
+   `sp_int_chr` currently returns `n.chr.to_s`, which UTF-8-encodes 0x80..0xFF
+   into two bytes where Ruby answers one binary byte; `String.new(Bytes[n])`
+   was probed and Crystal keeps `.size`/`.byte_at`/`s[i,1]?` exact on invalid
+   bytes. The canary `test_string_with_embedded_nul` also needs the
+   call-receiver definite-String fact for `.ord` (`0.chr.ord`), so take the
+   `sp_int_chr` helper first and measure its own users.
 3. The boxed-parameter / union-receiver path (item 1): still the root of the
    `sp_send_any`/typed-store clusters and the alleged `CR_POLY_BOXED` rung; it
-   needs a full-run validation, so it is the fallback when (1) and (2) stall.
+   needs a full-run validation, so it is the fallback when (2) stalls.
 
 ## History pointer
 

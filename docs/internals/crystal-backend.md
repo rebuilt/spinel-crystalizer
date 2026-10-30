@@ -6448,6 +6448,25 @@ BUILDFAIL 323→313; the 11 inventory rows whose programs are no longer DIFF
 (`test_basicobject_dup_rescued` is now a named refusal, the rest are PASSes) are
 removed, and the inventory check against the run is clean.
 
+### M3 iteration 274: local assignment in value position (3 REFUSED→PASS) (2026-10-30)
+
+`cr_emit_stmt` owns local assignments, but `cr_emit_expr` had no case for one,
+so `x = (y = v)`, `f(k = v)` and a parenthesised assignment as a body value hit
+the expression fallback ("LocalVariableWriteNode"). Ruby's answer is the
+assigned value, so the expression now emits the parenthesised rebinding
+(`(name = value)`) and runs the mutable-string/default-hash trackers. The arm is
+gated to the two shapes measured to translate cleanly: an assignment in a call
+ARGUMENT position, and a parenthesised one enclosed by a statement sequence (or
+a body). The broad form was measured first: it also moved `if (m = ...)`
+predicates, `&&`/`||` operands, chained writes and `tap`/`then` receivers, whose
+programs then exposed unrelated gaps (five DIFFs plus an EXITDIFF), so those
+shapes keep the named refusal. Measured over all 148 programs whose why-set
+names the kind: three PASSes (`test_array_new_block_discarded_if`,
+`test_implicit_reader_push_user_shift`, `test_lvar_reassigned_in_operand`) and
+three REFUSED→BUILDFAIL conversions on unrelated next errors; no new DIFF or
+EXITDIFF. Manifest delta is exactly those six programs. Expected: **PASS 1,147**,
+DIFF 57, BUILDFAIL 316, REFUSED 6,417.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

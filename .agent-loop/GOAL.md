@@ -84,8 +84,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       shovel) and iteration 272 one more (the min/max comparator block).
       Iteration 273 adopted run `20261029-185031` at HEAD: **1,144 PASS,
       0 regressions** (DIFF 57, EXITDIFF 2, BUILDFAIL 313, REFUSED 6,423);
-      `test/crystal_corpus_baseline.txt` is re-baselined from it. The previous
-      adoptions were 1,090 from
+      `test/crystal_corpus_baseline.txt` is re-baselined from it. Iteration 274
+      adds three more (a local assignment in value position: +3 PASS, +3
+      BUILDFAIL, no new DIFF), so the next adoption should read **1,147**.
+      The previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
       (iteration 218), 1,077 from `20261028-223623` (iteration 213) and 1,047

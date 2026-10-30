@@ -6364,6 +6364,70 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       g->rescue_var = save;
       return;
     }
+    case NK_LocalVariableWriteNode: {
+      /* A local assignment in VALUE position (`x = (y = v)`, `p(x = v)`,
+         `(v = recv) && ...`): Ruby's answer is the assigned value, so emit the
+         parenthesised rebinding. The statement emitter owns declarations and
+         the empty-container pins; a value-position binding is a rebind or a
+         first binding whose type Crystal infers from the value. The
+         mutable-string/default-hash trackers still run so a later read takes
+         the right representation. */
+      const char *name = nt_str(g->nt, id, "name");
+      int val = nt_ref(g->nt, id, "value");
+      if (!name) {
+        cr_mark_unsupported(g, id, cr_kind_why(k, nt_type(g->nt, id)));
+        buf_puts(b, "nil");
+        return;
+      }
+      /* Only the shapes measured to translate cleanly: an assignment as a
+         call ARGUMENT, or one directly wrapped in parentheses that is itself
+         the value of an outer assignment. Everything else (a control
+         predicate, a `&&`/`||` operand, a chain) stays the named refusal: those
+         are the shapes whose programs expose unrelated gaps behind this one.
+         Arguments are their own node kind in the parser but have no enum here,
+         so the walk uses the Prism type strings the fallback diagnostic does. */
+      int *par = an_parent_map(g->nt);
+      int shape_ok = 0;
+      if (par && id >= 0) {
+        int pk = par[id];
+        const char *pt = pk >= 0 ? nt_type(g->nt, pk) : NULL;
+        if (pt && sp_streq(pt, "ArgumentsNode")) {
+          shape_ok = 1;
+        } else if (pt && sp_streq(pt, "StatementsNode")) {
+          int pp = par[pk];
+          const char *ppt = pp >= 0 ? nt_type(g->nt, pp) : NULL;
+          if (ppt && sp_streq(ppt, "ParenthesesNode")) {
+            int gp = par[pp];
+            const char *gpt = gp >= 0 ? nt_type(g->nt, gp) : NULL;
+            if (!gpt || sp_streq(gpt, "StatementsNode") ||
+                sp_streq(gpt, "LocalVariableWriteNode"))
+              shape_ok = 1;
+          }
+        }
+      }
+      free(par);
+      if (!shape_ok) {
+        cr_mark_unsupported(g, id, cr_kind_why(k, nt_type(g->nt, id)));
+        buf_puts(b, "nil");
+        return;
+      }
+      if (cr_value_is_spstr(g, val)) nameset_add(&g->spstr_locals, name);
+      if (cr_value_default_hash_preserve(g, val)) nameset_add(&g->default_hashes, name);
+      int mk = cr_value_mut_container(g, val);
+      if (mk == 1) nameset_add(&g->spstr_arrays, name);
+      else if (mk == 2) nameset_add(&g->spstr_hashes, name);
+      else if (cr_value_may_spstr(g, val)) nameset_add(&g->spstr_maybe, name);
+      buf_puts(b, "(");
+      buf_puts(b, cr_local(name));
+      buf_puts(b, " = ");
+      if (CR_POLY_LOCALS && nameset_has(&g->boxed_locals, name))
+        cr_emit_boxed(g, val, b);
+      else
+        cr_emit_expr(g, val, b);
+      buf_puts(b, ")");
+      nameset_add(&g->locals, name);
+      return;
+    }
     case NK_BeginNode: {
       /* A begin/rescue used as a VALUE (`v = begin ... rescue ... end`), which
          is the same node the statement form uses. Emitted at indent 0 inside
