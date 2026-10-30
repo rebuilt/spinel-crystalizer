@@ -294,6 +294,8 @@ typedef struct {
                                  block helpers are appended. */
   int uses_flt_mod;     /* a Float `%`/`modulo` was emitted; CRuby's flodivmod
                            (signed-zero) helper is appended. */
+  int uses_object_id_boxed; /* object_id on a boxed value; the unwrapper is
+                               appended. */
   int uses_class_of_exc; /* a rendered `.class` was emitted; the shim mapping
                             Crystal's DivisionByZeroError to ZeroDivisionError
                             is appended. */
@@ -7866,6 +7868,17 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
      the runtime test too (`SpValue#nil?` is Object#nil? and answers false). */
   int boxed_recv = (cr_recv_boxed(g, recv) && !container_holder) ||
                    cr_recv_boxed_global(g, recv);
+  /* Ruby's Object#object_id is universal and the SpValue dispatch seam has no
+     arm for it: unwrap the box here (an SpStr answers its own handle). */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "object_id") &&
+      (boxed_recv || cr_node_is_spvalue(g, recv))) {
+    g->uses_object_id = 1;
+    g->uses_object_id_boxed = 1;
+    buf_puts(b, "sp_object_id_boxed(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
   if ((CR_POLY_DISPATCH || boxed_recv) && recv >= 0 && argc == 0 &&
       sp_streq(name, "nil?") &&
       (cr_is_poly(comp_ntype(g->c, recv)) || cr_recv_boxed_global(g, recv))) {
@@ -13760,6 +13773,18 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
        `object_id` only for reference types, so the scalars need the helper
        (CRuby's tagged formula for an Integer, its fixed ids for nil/true/false).
        A receiver whose class is not statically known keeps its refusal. */
+    /* A BOXED receiver: Ruby's object_id is universal, and the boxed dispatch
+       seam has no arm for it, so the read is unwrapped here (an SpStr answers
+       its own handle, the carrier's identity is the value's). */
+    if (block < 0 && argc == 0 && recv >= 0 && !user_meth &&
+        sp_streq(name, "object_id") && cr_node_is_spvalue(g, recv)) {
+      g->uses_object_id = 1;
+      g->uses_object_id_boxed = 1;
+      buf_puts(b, "sp_object_id_boxed(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")");
+      return;
+    }
     if (block < 0 && argc == 0 && recv >= 0 && !user_meth &&
         sp_streq(name, "object_id") &&
         !(comp_ntype(g->c, recv) == TY_POLY ||
@@ -17200,6 +17225,9 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  when \"swapcase\" then x.chars.map { |c| c.uppercase? ? c.downcase : c.upcase }.join\n"
     "  else raise NoMethodError.new(\"undefined method '#{name}' for an instance of String\")\n"
     "  end\n"
+    "end\n"
+    "def sp_case_op0(x : SpStr, name : String) : String\n"
+    "  sp_case_op0(x.to_s, name)\n"
     "end\n");
     /* A user class that defines one of these names must keep it: the generic
        fallback below raises for every non-String receiver, so the class answers
@@ -18420,6 +18448,17 @@ char *codegen_program_crystal(const NodeTable *nt) {
      value is its object's identity; a Symbol and a Float answer a stable hash
      (CRuby's own values are interned/bit-derived, and only stability and
      distinctness are observable). */
+  if (g.uses_object_id_boxed) buf_puts(&b,
+    "def sp_object_id_boxed(v : SpStr) : Int64; v.object_id.to_i64; end\n"
+    "def sp_object_id_boxed(v : String) : Int64; v.object_id.to_i64; end\n"
+    "def sp_object_id_boxed(v : SpValue) : Int64\n"
+    "  r = v.raw\n"
+    "  case r\n"
+    "  when SpStr then r.object_id.to_i64\n"
+    "  when SpBox then r.val.object_id.to_i64\n"
+    "  else sp_object_id(r)\n"
+    "  end\n"
+    "end\n\n");
   if (g.uses_object_id) buf_puts(&b,
     "def sp_object_id(x : Nil) : Int64; 4_i64; end\n"
     "def sp_object_id(x : Bool) : Int64; x ? 20_i64 : 0_i64; end\n"

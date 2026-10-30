@@ -1,15 +1,24 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 292: Box class mangling)
-Base commit: `4c26ed23b` (iteration 291)
+Last updated: 2026-10-30 (iteration 293: dispatch SpStr arms)
+Base commit: `402e14d88` (iteration 292)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,168** adopted (run `20261030-140648`, 0 regressions); DIFF 56
 (0 fixable); BUILDFAIL 314; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,399
-(expected at HEAD after iterations 291-292: PASS 1,190, DIFF 58, BUILDFAIL 327,
+(expected at HEAD after iterations 291-293: PASS 1,192, DIFF 56, BUILDFAIL 327,
 REFUSED 6,362)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **a user class named `Box` is emitted under `Sp_Box` (21 PASS).** The
+Status: **the dispatch seam's SpStr arms (2 PASS).** Both DIFFs iteration 292
+exposed come from the dispatch seam reaching the mutable String wrapper with no
+arm: `sp_case_op0` gained an SpStr overload (formats the wrapper's String), and
+the boxed path now claims `object_id` before the generic `.sp_send` through a
+conditional `sp_object_id_boxed` (SpStr/String handle overloads, SpValue
+unwrap). Both are conditional helper blocks, so the shared runtime prelude is
+untouched and the manifest delta is exactly the 19 programs using these shapes:
+both DIFFs become PASS, no other transition, no PASS lost. Expected at HEAD:
+**PASS 1,192**, DIFF 56, BUILDFAIL 327, REFUSED 6,362.
+Status (iteration 292): **a user class named `Box` is emitted under `Sp_Box` (21 PASS).** The
 largest mechanical refusal bucket (`a class named 'X' ... cannot be reopened`,
 42 sole-obstacle programs, 37 naming `Box`) now takes the same mangling the
 `Value` class already had: the class header, a constant read, a `Box::CONST`
@@ -1670,12 +1679,10 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 Run `20261030-140648` is adopted (PASS 1,168, 0 regressions, 56 DIFFs
 classified, inventory clean; re-baselined at iteration 290), covering iterations
-285–289. Iterations 291–292 are not yet in a run: the next loop-owned full run
-should read **1,190 PASS, DIFF 58, BUILDFAIL 327, REFUSED 6,362**, and its
-inventory needs two new rows (`test_poly_dispatch_mutated_string` and
-`test_strbuf_object_id`, both `poly-container<TAB>structural`: the boxed
-dispatch reaches `sp_case_op0` with an SpStr that has no `upcase`/`object_id`
-arm). The older runs `20261029-185031` (1,144) and
+285–289. Iterations 291–293 are not yet in a run: the next loop-owned full run
+should read **1,192 PASS, DIFF 56, BUILDFAIL 327, REFUSED 6,362**. Its only
+inventory change is removing `test_error_protocol_edges` (now a PASS); the two
+DIFFs of iteration 292 became PASSes at 293, so they need no rows. The older runs `20261029-185031` (1,144) and
 `20261029-180038` (1,136) are superseded.
 
 ## Tree note (other writer)

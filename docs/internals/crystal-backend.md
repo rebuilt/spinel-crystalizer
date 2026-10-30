@@ -6770,6 +6770,19 @@ measured over the 40 changed programs: 20 REFUSED→PASS, one BUILDFAIL→PASS,
 (the boxed-dispatch seam: `sp_case_op0` lacks an `upcase`/`object_id` arm for an
 SpStr). Expected: **PASS 1,190**, DIFF 58, BUILDFAIL 327, REFUSED 6,362.
 
+### M3 iteration 293: the dispatch seam's SpStr arms (2 PASS) (2026-10-30)
+
+The two DIFFs iteration 292 exposed both come from the dispatch seam reaching
+the mutable String wrapper with no arm: `x.upcase` on a poly SpStr emitted
+`sp_case_op0`, whose fallback raised (an `SpStr` overload now formats the
+wrapper's String), and `h[:k].object_id` emitted the boxed
+`.sp_send("object_id", ...)`, which has no arm (the seam now claims `object_id`
+first, through a conditional `sp_object_id_boxed` with SpStr/String overloads
+for the handle and an SpValue overload that unwraps the raw value). Both live
+in conditional helper blocks, so the shared runtime prelude and the manifest
+stay at the 19 programs that use these shapes: both DIFFs become PASS, no other
+transition. Expected: **PASS 1,192**, DIFF 56, BUILDFAIL 327, REFUSED 6,362.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

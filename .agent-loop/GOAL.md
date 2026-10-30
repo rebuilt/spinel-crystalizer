@@ -117,8 +117,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       it. Iteration 291 adds one more (masgn union targets plus the
       `sp_len_any`/truthiness-read fixes: +1 PASS) and iteration 292 twenty-one
       more (a user class named `Box` is emitted under `Sp_Box` instead of being
-      refused: +21 PASS, +14 BUILDFAIL, +2 DIFF), so the next adoption should
-      read **1,190**. The
+      refused: +21 PASS, +14 BUILDFAIL, +2 DIFF) and iteration 293 two more (the
+      dispatch seam's SpStr arms: +2 PASS, the 292 DIFFs closed), so the next
+      adoption should read **1,192**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
