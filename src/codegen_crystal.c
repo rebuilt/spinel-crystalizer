@@ -298,6 +298,8 @@ typedef struct {
                                appended. */
   int includes_math;    /* a top-level `include Math`: bare Math functions and
                            PI/E resolve to Crystal's Math module. */
+  int uses_arr_slice2;  /* Array#[start, len] in a nil-tolerant read; the
+                           negative-count-aware helper is appended. */
   int uses_class_of_exc; /* a rendered `.class` was emitted; the shim mapping
                             Crystal's DivisionByZeroError to ZeroDivisionError
                             is appended. */
@@ -8886,6 +8888,17 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
         if (nt_kind(g->nt, argv[0]) == NK_IntegerNode) {
           long long v = nt_int(g->nt, argv[0], "value", 0);
           out = (v < -clen || v >= clen);
+        } else if (nt_kind(g->nt, argv[0]) == NK_RangeNode) {
+          /* Ruby's range read answers nil when its START is outside
+             [-size, size] (`a[3..]` on three elements is the empty slice, not
+             nil); a literal start on a constant-length array proves it. */
+          out = 0;
+          int rb = nt_ref(g->nt, argv[0], "left");
+          if (rb >= 0 && nt_kind(g->nt, rb) == NK_IntegerNode) {
+            long long v = nt_int(g->nt, rb, "value", 0);
+            long long st = v < 0 ? v + clen : v;
+            out = (st < 0 || st > clen);
+          }
         } else {
           out = cr_index_upper_bound(g, argv[0]) >= clen;
         }
@@ -8903,6 +8916,24 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
     int nilable = g->nil_ok && argc == 1 &&
                   nt_kind(g->nt, argv[0]) != NK_RangeNode &&
                   (ty_is_hash(rt) || ty_is_array(rt));
+    /* Ruby's Array#[range] answers nil when the range starts past the end, and
+       Crystal's Array#[]? with a Range does exactly that (probed: [4..], [-9..],
+       [4..6], [2..0], [..1], [3..] all agree). */
+    if (g->nil_ok && argc == 1 && ty_is_array(rt) &&
+        (nt_kind(g->nt, argv[0]) == NK_RangeNode ||
+         comp_ntype(g->c, argv[0]) == TY_RANGE ||
+         comp_ntype(g->c, argv[0]) == TY_STR_RANGE))
+      nilable = 1;
+    /* Ruby's Array#[start, len] answers nil when the start is past the end or
+       the length is negative; Crystal's []? matches it except for the negative
+       count (ArgumentError), so the pair takes a helper. */
+    int slice2 = 0;
+    if (g->nil_ok && argc == 2 && ty_is_array(rt)) {
+      TyKind s0 = comp_ntype(g->c, argv[0]);
+      TyKind s1 = comp_ntype(g->c, argv[1]);
+      slice2 = (s0 == TY_INT || s0 == TY_BIGINT) &&
+               (s1 == TY_INT || s1 == TY_BIGINT);
+    }
     /* A nested read on a container ELEMENT the inference left poly: the value
        is a concrete Hash/Array/String at run time and Ruby answers nil for a
        miss, so a nil-tolerant context takes the `?` form. Restricted to an
@@ -9048,6 +9079,16 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
                                 "(Crystal cannot parse `end[0]`, and "
                                 "parenthesizing builds a divergent program)");
       buf_puts(b, "nil");
+      return 1;
+    }
+    if (slice2) {
+      g->uses_arr_slice2 = 1;
+      buf_puts(b, "sp_arr_slice2(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_args(g, argv, argc, b);
+      buf_puts(b, ")");
+      g->nil_ok = savr;
       return 1;
     }
     if (nilmiss) buf_puts(b, "(");
@@ -9596,7 +9637,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      Crystal where Ruby answers nil -- that belongs to the index path, not to
      `slice`. `slice!` stays refused. */
   if (recv >= 0 && block < 0 && argc >= 1 && sp_streq(name, "slice") &&
-      (srt == TY_STRING || srt == TY_STRBUF) &&
+      (srt == TY_STRING || srt == TY_STRBUF || ty_is_array(srt) ||
+       ty_is_obj_array(srt)) &&
       !cr_user_method_ok(g, name, srt, 0)) {
     CrCall ic = { id, "[]", recv, argc, argv, block };
     if (cr_emit_index_call(g, &ic, b)) return 1;
@@ -18384,6 +18426,11 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    out << (j >= 0 && j < a.size ? sp_box(a[j]) : sp_box(block.call(i)))\n"
     "  end\n"
     "  out\n"
+    "end\n\n");
+  if (g.uses_arr_slice2) buf_puts(&b,
+    "def sp_arr_slice2(a : Array(T), start : Int, len : Int) : Array(T)? forall T\n"
+    "  return nil if len < 0\n"
+    "  a[start, len]?\n"
     "end\n\n");
   if (g.uses_arr_delete_at) buf_puts(&b,
     "def sp_arr_delete_at(a : Array(T), i : Int) : T? forall T\n"

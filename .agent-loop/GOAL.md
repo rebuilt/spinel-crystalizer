@@ -123,8 +123,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       REFUSED→BUILDFAIL). Iteration 295 adopted run `20261030-151729` at HEAD:
       **1,195 PASS, 0 regressions** (DIFF 56, EXITDIFF 2, BUILDFAIL 328,
       REFUSED 6,358); `test/crystal_corpus_baseline.txt` is re-baselined from
-      it. Iteration 296 adds one more (top-level `include Math`: +1 PASS), so
-      the next adoption should read **1,196**. The
+      it. Iteration 296 adds one more (top-level `include Math`: +1 PASS) and
+      iteration 297 one more (Array range/slice nil reads: +1 PASS, one
+      REFUSED→DIFF, one REFUSED→BUILDFAIL), so the next adoption should read
+      **1,197**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

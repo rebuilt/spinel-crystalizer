@@ -1,15 +1,28 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 296: top-level include Math)
-Base commit: `014f7d2dc` (iteration 295)
+Last updated: 2026-10-30 (iteration 297: Array range/slice nil reads)
+Base commit: `9994b54df` (iteration 296)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,195** adopted (run `20261030-151729`, 0 regressions); DIFF 56
 (0 fixable); BUILDFAIL 328; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,358
-(expected at HEAD after iteration 296: PASS 1,196, DIFF 56, BUILDFAIL 328,
-REFUSED 6,357)
+(expected at HEAD after iteration 297: PASS 1,197, DIFF 57, BUILDFAIL 329,
+REFUSED 6,356)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **top-level `include Math` (1 PASS).** A top-level `include Math` was
+Status: **Array range/start-len reads answer nil (1 PASS).** Ruby's Array read
+answers nil when a range starts outside [-size, size], when a `[start, len]`
+start is out of range, or when the length is negative; the fresh reads used
+Crystal's raising `[]`. Crystal's `a[range]?` agrees on every probed case and
+`a[start, len]?` agrees except the negative count, so a Range index (literal or
+variable) takes `[]?` in a nil-tolerant position, a two-Integer pair takes the
+new `sp_arr_slice2`, a constant-length array with a provably out-of-range
+literal start takes `[]?`, and `Array#slice` routes through the index read.
+Measured over the 8 changed programs: `test_array_slice_start_oob_nil`
+REFUSED→PASS, `test_array_literal_range_past_end` REFUSED→DIFF (its second
+write from a variable range is not nil-tolerant yet) and one
+REFUSED→BUILDFAIL; no PASS lost. Expected at HEAD: **PASS 1,197**, DIFF 57,
+BUILDFAIL 329, REFUSED 6,356.
+Status (iteration 296): **top-level `include Math` (1 PASS).** A top-level `include Math` was
 refused as an unknown method, so the bare `sqrt`/`hypot` calls and the `PI`/`E`
 constants it exposes never translated (Crystal has no such mixin;
 `cr_include_decl` already skips it inside a class body). A pre-scan records the
@@ -1708,10 +1721,11 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 Run `20261030-140648` is adopted (PASS 1,168, 0 regressions, 56 DIFFs
 classified, inventory clean; re-baselined at iteration 290), covering iterations
-285–289 and iterations 291–294. Iteration 296 (`test_include_math_bare_names`
-REFUSED→PASS) is not yet in a run: the next loop-owned full run should read
-**1,196 PASS, DIFF 56, BUILDFAIL 328, REFUSED 6,357** with no inventory change.
-The older runs `20261029-185031` (1,144) and
+285–289 and iterations 291–294. Iterations 296–297 are not yet in a run: the
+next loop-owned full run should read **1,197 PASS, DIFF 57, BUILDFAIL 329,
+REFUSED 6,356**, and its inventory needs one new row for
+`test_array_literal_range_past_end` (`nil-boundary<TAB>structural`: a second
+write from a variable range read is not nil-tolerant). The older runs `20261029-185031` (1,144) and
 `20261029-180038` (1,136) are superseded.
 
 ## Tree note (other writer)

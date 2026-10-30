@@ -6822,6 +6822,22 @@ maps to `Math::PI`/`Math::E` — each with the user-method / user-constant guard
 first. The manifest delta is exactly `test_include_math_bare_names`
 (REFUSED→PASS). Expected: **PASS 1,196**, DIFF 56, BUILDFAIL 328, REFUSED 6,357.
 
+### M3 iteration 297: Array range/start-len reads answer nil (1 PASS) (2026-10-30)
+
+Ruby's Array read answers nil when a range starts outside [-size, size], when a
+`[start, len]` start is out of range, or when the length is negative; the
+emitter's fresh reads used Crystal's raising `[]`. Crystal's `a[range]?` matches
+Ruby on every probed case and `a[start, len]?` matches except the negative count
+(ArgumentError there), so: a Range index (literal or variable) takes `[]?` in a
+nil-tolerant position, a two-Integer `[start, len]` pair takes the new
+`sp_arr_slice2` (nil for a negative length, else `[]?`), a constant-length array
+with a literal range whose start is provably outside [-size, size] takes `[]?`,
+and `Array#slice` routes through the index read like `String#slice`. Measured
+over the 8 changed programs: `test_array_slice_start_oob_nil` REFUSED→PASS,
+`test_array_literal_range_past_end` REFUSED→DIFF (its second write from a
+variable range is not nil-tolerant yet) and one REFUSED→BUILDFAIL; no PASS lost.
+Expected: **PASS 1,197**, DIFF 57, BUILDFAIL 329, REFUSED 6,356.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
