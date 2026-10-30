@@ -6520,6 +6520,21 @@ untyped literal as the boxed carrier and knows `prepend` (emitted as
 manifest delta is exactly those two programs. Expected: **PASS 1,151**, DIFF 57,
 BUILDFAIL 318, REFUSED 6,411.
 
+### M3 iteration 278: run `20261030-081452` adopted (1,151 PASS) (2026-10-30)
+
+The driver's full run at HEAD (`23eee49cf`) is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,151 /
+DIFF 57 / EXITDIFF 2 / BUILDFAIL 318 / BUILDTIMEOUT 0 / REFUSED 6,411** over
+7,939 programs, with `crystal_corpus_gate.sh` reporting 0 regressions against
+the previous 1,144 baseline. Its delta is exactly iterations 274–277: seven
+REFUSED→PASS (`test_array_new_block_discarded_if`,
+`test_implicit_reader_push_user_shift`, `test_lvar_reassigned_in_operand`,
+`test_string_with_embedded_nul`, `test_array_insert_no_values`,
+`test_array_conformance_batch5`, `test_array_fetch_values_block_literals`) and
+five REFUSED→BUILDFAIL on unrelated next errors; DIFF holds at 57, so no
+inventory row changes. The inventory check against the run and the agent gate
+are green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

@@ -91,8 +91,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       +1 PASS, +2 BUILDFAIL, no new DIFF), and iteration 276 one more
       (`Array#insert` on a literal receiver: +1 PASS, no new DIFF), and
       iteration 277 two more (`Array#fetch_values` plus the boxed empty-literal
-      `prepend`: +2 PASS, no new DIFF), so the next adoption should read
-      **1,151**. The previous adoptions were 1,090 from
+      `prepend`: +2 PASS, no new DIFF). Iteration 278 adopted run
+      `20261030-081452` at HEAD: **1,151 PASS, 0 regressions** (DIFF 57,
+      EXITDIFF 2, BUILDFAIL 318, REFUSED 6,411); the baseline is re-baselined
+      from it. The previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
       (iteration 218), 1,077 from `20261028-223623` (iteration 213) and 1,047

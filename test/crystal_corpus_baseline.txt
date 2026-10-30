@@ -107,7 +107,7 @@ REFUSED     test_array_concat_bad_argument
 BUILDFAIL   test_array_concat_boxed_into_nilable_number
 PASS        test_array_concat_raising_arg
 REFUSED     test_array_concat_several_classes
-REFUSED     test_array_conformance_batch5
+PASS        test_array_conformance_batch5
 REFUSED     test_array_conformance_batch
 REFUSED     test_array_const_aset_reaches_no_user_aset
 REFUSED     test_array_constructor_splat
@@ -129,7 +129,7 @@ REFUSED     test_array_fetch_block_next
 REFUSED     test_array_fetch_block_value_setup
 PASS        test_array_fetch_nil_default_block
 REFUSED     test_array_fetch_recv_root
-REFUSED     test_array_fetch_values_block_literals
+PASS        test_array_fetch_values_block_literals
 REFUSED     test_array_fill_block_form
 REFUSED     test_array_fill_block_poly_value_setup
 REFUSED     test_array_fill_boxed_numeric_offsets
@@ -170,7 +170,7 @@ PASS        test_array_index_range_variable
 REFUSED     test_array_index_string_typeerror
 REFUSED     test_array_index_sum_overflow
 REFUSED     test_array_index_type_errors
-REFUSED     test_array_insert_no_values
+PASS        test_array_insert_no_values
 REFUSED     test_array_insert_pads_nil
 REFUSED     test_array_iter_with_index
 PASS        test_array_join_nested
@@ -192,7 +192,7 @@ PASS        test_array_negative_index_too_small
 REFUSED     test_array_negative_size_validation
 REFUSED     test_array_new_bare_receiver
 REFUSED     test_array_new_block_argument
-REFUSED     test_array_new_block_discarded_if
+PASS        test_array_new_block_discarded_if
 REFUSED     test_array_new_block_fresh_binding
 PASS        test_array_new_block_nested_int_table
 PASS        test_array_new_block_next_ptr
@@ -995,7 +995,7 @@ PASS        test_bundle_classd_46
 REFUSED     test_bundle_classd_48
 REFUSED     test_bundle_classd_49
 PASS        test_bundle_classd_50
-REFUSED     test_bundle_classd_51
+BUILDFAIL   test_bundle_classd_51
 REFUSED     test_bundled_lib_name_in_path
 BUILDFAIL   test_bundle_file_a
 PASS        test_bundle_hash_b1
@@ -3055,7 +3055,7 @@ REFUSED     test_implicit_new_local_method_scope
 REFUSED     test_implicit_reader_array_push
 REFUSED     test_implicit_reader_push_descendant
 REFUSED     test_implicit_reader_push_user_shift_def_getter
-REFUSED     test_implicit_reader_push_user_shift
+PASS        test_implicit_reader_push_user_shift
 REFUSED     test_implicit_reader_shared_string_copy
 REFUSED     test_implicit_reader_string_append
 REFUSED     test_implicit_self_block_override_captures
@@ -3426,7 +3426,7 @@ REFUSED     test_io_instance_read_surface
 REFUSED     test_io_line_read_boxed_splat
 REFUSED     test_io_lines_chomp_paragraph
 REFUSED     test_io_nil_inspect
-REFUSED     test_io_nul_bytes
+BUILDFAIL   test_io_nul_bytes
 REFUSED     test_io_object_protocol
 REFUSED     test_io_offset_nil_wording
 REFUSED     test_io_outbuf_eof_boxed
@@ -3902,7 +3902,7 @@ BUILDFAIL   test_issue_3298
 PASS        test_issue_3299_integer_base_poly
 REFUSED     test_issue_3300_forwardable
 REFUSED     test_issue_3301_case_regex_last_match
-REFUSED     test_issue_3303_paren_write_poly_shift
+BUILDFAIL   test_issue_3303_paren_write_poly_shift
 REFUSED     test_issue_3304_method_reflection
 REFUSED     test_issue_3305_int_enum_with_index
 REFUSED     test_issue_3306_shared_strarray_insert_delete_at
@@ -4215,7 +4215,7 @@ REFUSED     test_lowered_yield_block_value_types
 REFUSED     test_lowered_yield_lends_param
 REFUSED     test_lowered_yield_never_given_block
 REFUSED     test_lrama_features
-REFUSED     test_lvar_reassigned_in_operand
+PASS        test_lvar_reassigned_in_operand
 PASS        test_lv_widen_from_callee_arg_slot
 REFUSED     test_macro_inspect_runtime
 REFUSED     test_main_body_split
@@ -5432,7 +5432,7 @@ PASS        test_poly_string_at_path_slot
 REFUSED     test_poly_string_bang_non_string_receiver
 REFUSED     test_poly_string_binary_methods
 REFUSED     test_poly_string_builtin_under_user_name
-REFUSED     test_poly_string_char_index
+BUILDFAIL   test_poly_string_char_index
 REFUSED     test_poly_string_dump_case_options
 REFUSED     test_poly_string_dup_unfrozen
 REFUSED     test_poly_string_element_aset_non_string
@@ -6786,7 +6786,7 @@ REFUSED     test_string_clone_frozen
 REFUSED     test_string_cmp_object_operand
 REFUSED     test_string_codepoints_block
 REFUSED     test_string_comparison_to_str
-REFUSED     test_string_concat_chain_long
+BUILDFAIL   test_string_concat_chain_long
 REFUSED     test_string_concat_multi_handle
 REFUSED     test_string_concat_rebound_receiver
 REFUSED     test_string_concat_value_snapshot
@@ -7145,7 +7145,7 @@ REFUSED     test_string_unpack_block
 REFUSED     test_string_unpack_directives
 PASS        test_string_upto_and_range
 PASS        test_string_upto
-REFUSED     test_string_with_embedded_nul
+PASS        test_string_with_embedded_nul
 REFUSED     test_string_yield_block_param_captured
 REFUSED     test_string_yield_captured_param
 REFUSED     test_string_yield_line_read_after

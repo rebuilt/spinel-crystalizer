@@ -1,15 +1,22 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 277: Array#fetch_values; boxed empty-literal prepend)
-Base commit: `d3482419a` (iteration 276)
+Last updated: 2026-10-30 (iteration 278: run `20261030-081452` adopted)
+Base commit: `23eee49cf` (iteration 277)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,144** adopted (run `20261029-185031`); DIFF 57 (0 fixable);
-BUILDFAIL 313; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,423
-(expected at HEAD after iteration 277: PASS 1,151, DIFF 57, BUILDFAIL 318,
-REFUSED 6,411)
+PASS **1,151** adopted (run `20261030-081452`); DIFF 57 (0 fixable);
+BUILDFAIL 318; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,411
+(expected at HEAD: the same counts — the run is at HEAD)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **Array#fetch_values and the boxed empty-literal prepend (2 REFUSED→PASS).**
+Status: **run `20261030-081452` adopted (1,151 PASS, 0 regressions).** The
+driver's full run at HEAD `23eee49cf` reports PASS 1,151 / DIFF 57 / EXITDIFF 2 /
+BUILDFAIL 318 / BUILDTIMEOUT 0 / REFUSED 6,411 over 7,939 programs. The +7
+delta over the 1,144 baseline is exactly iterations 274–277 (three value-position
+local assignments, the chr binary byte, the literal `Array#insert`, and the
+`fetch_values` pair); five programs moved REFUSED→BUILDFAIL on unrelated next
+errors. DIFF holds at 57, the inventory rows are unchanged, and
+`test/crystal_corpus_baseline.txt` is re-baselined (7,939 rows).
+Status (iteration 277): **Array#fetch_values and the boxed empty-literal prepend (2 REFUSED→PASS).**
 `Array#fetch_values(*indexes) { |missing| }` had no Crystal form; a boxed helper
 pair answers the present values, calls the block afresh with the original index
 for a missing one, and raises IndexError without a block. The arm requires every
@@ -1488,14 +1495,11 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-None. Run `20261029-185031` is adopted (PASS 1,144, 0 regressions, 57 DIFFs
-classified, inventory clean; re-baselined in iteration 273). Its +23 delta over
-the 1,121 baseline is exactly the iterations 259–272 conversions; DIFF falls
-68→57 and BUILDFAIL 323→313. The older run `20261029-180038` (1,136) is
-superseded by it. Iterations 274–277 are not yet in a run: the next loop-owned
-full run should read **1,151 PASS, DIFF 57, BUILDFAIL 318, REFUSED 6,411** and
-no new inventory rows are owed (all conversions are REFUSED→BUILDFAIL or
-REFUSED→PASS, not DIFF).
+None. Run `20261030-081452` is adopted (PASS 1,151, 0 regressions, 57 DIFFs
+classified, inventory clean; re-baselined in this commit). Its +7 delta over
+the 1,144 baseline is exactly iterations 274–277 (seven REFUSED→PASS plus five
+REFUSED→BUILDFAIL on unrelated next errors); DIFF holds at 57. The older runs
+`20261029-185031` (1,144) and `20261029-180038` (1,136) are superseded.
 
 ## Tree note (other writer)
 
