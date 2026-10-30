@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 303: alias forwarding probe)
-Base commit: `c7655d48f` (iteration 302)
+Last updated: 2026-10-30 (iteration 304: boxed-union min/max)
+Base commit: `ad446818f` (iteration 303)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,197** adopted (run `20261030-160515`, 0 regressions); DIFF 57
 (0 fixable); BUILDFAIL 329; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,354
@@ -9,7 +9,18 @@ PASS **1,197** adopted (run `20261030-160515`, 0 regressions); DIFF 57
 REFUSED 6,348)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **no source change; Ruby `alias` as a forwarding method measured and
+Status: **no source change; min/max over a boxed-union array measured and not
+landed.** The splat rung exposed `[7, *[]].max`: the literal unifies to
+`Array(Int64 | SpValue)` and the runtime's `sp_arr_max` cannot compare such an
+element. The fix is to compare through `sp_cmp_any` (with an SpValue unboxing),
+but `sp_arr_max`/`sp_arr_min` sit in the UNCONDITIONAL runtime block while the
+comparator is a conditional helper, so the change re-emits all 1,591 emitted
+programs (unverifiable by subset) and left a program without the comparator
+failing to build. Reverted; it needs the min/max helpers + comparator moved
+behind one conditional flag as its own step. Recorded in
+`experiments/2026-10-30-minmax-boxed-union.md`; counts hold (PASS 1,200, DIFF 56,
+BUILDFAIL 333, REFUSED 6,348).
+Status (iteration 303): **no source change; Ruby `alias` as a forwarding method measured and
 reverted.** Crystal's `alias` is a TYPE alias, so `alias new old` in a class
 body was emitted as `def new; old; end` (the zero-argument shape, e.g. `alias
 to_s wrapped_string`). It un-refused the four alias programs but gained no

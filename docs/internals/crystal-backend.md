@@ -6910,6 +6910,18 @@ method's block/parameter shape and `test_alias_to_reader_call` answers
 differently. Reverted; a correct alias needs the aliased method's parameter
 shape, which is parked.
 
+### M3 iteration 304: min/max over a boxed-union array (measured, not landed) (2026-10-30)
+
+The splat rung exposed `[7, *[]].max`: the literal unifies to
+`Array(Int64 | SpValue)` (an empty literal is the boxed `Array(SpValue)`) and
+the runtime's `sp_arr_max(a : Array(T))`, whose `a.max` cannot compare such an
+element, fails to build. Comparing through `sp_cmp_any` (plus an SpValue
+unboxing it lacks) is the fix, but `sp_arr_max`/`sp_arr_min` are in the
+UNCONDITIONAL runtime block while the comparator is conditional, so the change
+re-emits all 1,591 emitted programs and broke a program that emits the helper
+without the comparator. Reverted; it needs the min/max helpers and the
+comparator behind one conditional flag.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
