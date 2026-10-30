@@ -1,15 +1,26 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 284: Array slice store)
-Base commit: `520638842` (iteration 283)
+Last updated: 2026-10-30 (iteration 285: nested-class names)
+Base commit: `316f38828` (iteration 284)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,151** adopted (run `20261030-081452`); DIFF 57 (0 fixable);
 BUILDFAIL 318; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,411
-(expected at HEAD after iterations 279-284: PASS 1,164, DIFF 57, BUILDFAIL 317,
+(expected at HEAD after iterations 279-285: PASS 1,165, DIFF 56, BUILDFAIL 317,
 REFUSED 6,399)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **Array slice assignment `a[start, len] = value` (1 PASS).** The
+Status: **Nested-class name rendering (1 PASS).** The emitter flattens a nested
+class to one Crystal identifier (`Brainfuck::Array` is declared
+`Brainfuck__Array` inside `module Brainfuck`), so printed class names carried
+`Brainfuck::Brainfuck__Array`. A conditional `sp_demangle_class_name` recovers
+the Ruby path and is used by the rendered `.class` shim plus two new arms
+(`.name`/`.to_s`/`.inspect` on a `TY_CLASS` constant, and a bare `name` in a
+`def self.` body), each guarded so the class's own `def self.name` wins as in
+Ruby. Measured over the 78 programs whose emission changed:
+`test_qualified_class_ruby_name` DIFF→PASS, no PASS lost; the iteration-283
+inventory row is retired. Expected at HEAD: **PASS 1,165**, DIFF 56,
+BUILDFAIL 317, REFUSED 6,399.
+Status (iteration 284): **Array slice assignment `a[start, len] = value` (1 PASS).** The
 three-argument `[]=` (a slice store) was refused by the generic name gate;
 Crystal's `Array#[]=` has the same splice overloads and answers the value, so
 the arm now emits it natively with the count through `sp_splice_count` (Ruby's
@@ -1580,13 +1591,11 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 Run `20261030-081452` is adopted (PASS 1,151, 0 regressions, 57 DIFFs
 classified, inventory clean; re-baselined in iteration 278). Iterations 279–283
-are not yet in a run: the next loop-owned full run should read **1,164 PASS,
-DIFF 57, BUILDFAIL 317, REFUSED 6,399** (EXITDIFF 2). That run must also swap
-one inventory row: `test_error_protocol_edges` is now a PASS (remove its
-`class-display-name` row) and `test_qualified_class_ruby_name` is a new DIFF
-(add `class-display-name<TAB>structural` — a nested class's flattened Crystal
-name `Brainfuck::Brainfuck__Array` leaks through `.class.name` where Ruby
-answers `Brainfuck::Array`). The older runs `20261029-185031` (1,144) and
+are not yet in a run: the next loop-owned full run should read **1,165 PASS,
+DIFF 56, BUILDFAIL 317, REFUSED 6,399** (EXITDIFF 2). That run must also remove
+one inventory row: `test_error_protocol_edges` is now a PASS. (No row is needed
+for `test_qualified_class_ruby_name`: it was a 283 DIFF and is now a PASS.) The
+older runs `20261029-185031` (1,144) and
 `20261029-180038` (1,136) are superseded.
 
 ## Tree note (other writer)
@@ -1984,11 +1993,13 @@ Candidate order for the next iteration, cheapest first:
    flattened Crystal name leaks through `.class.name`). **The three-argument
    `Array#[]=` slice store landed at iteration 284** (1 PASS:
    `test_array_splice_kinds`; the remaining four sole splice programs need the
-   `to_ary` coercion, a widened receiver, or a nilable value). The next
-   candidates are the nested-class name rendering (the 283 DIFF, +1 PASS), the
-   `String#[]=` slice forms (2 PASS programs use them today), and the 46
-   `String#<<` mutator programs, all of which need the shared-mutable-String
-   model.
+   `to_ary` coercion, a widened receiver, or a nilable value), and the
+   nested-class name rendering at iteration 285 (1 PASS, retiring the 283
+   DIFF). The next candidates: the 46 `String#<<` mutator programs (the
+   shared-mutable-String model — the largest remaining family), the
+   boxed-parameter/union-receiver rung below, and the 118 sole-obstacle
+   "exception class has no Crystal equivalent" programs (a declaration rung
+   whose runtime error model is unverified).
 5. The boxed-parameter / union-receiver path (item 1): still the root of the
    `sp_send_any`/typed-store clusters and the alleged `CR_POLY_BOXED` rung; it
    needs a full-run validation, so it is the fallback when (4) stalls.

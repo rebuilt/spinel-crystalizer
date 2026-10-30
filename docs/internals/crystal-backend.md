@@ -6642,6 +6642,22 @@ nilable value). No PASS lost; manifest delta is that NEW-EMIT, three CHANGED
 poly-splice programs and one NOW-REFUSED. Expected: **PASS 1,164**, DIFF 57,
 BUILDFAIL 317, REFUSED 6,399.
 
+### M3 iteration 285: nested-class name rendering (1 PASS) (2026-10-30)
+
+The emitter flattens a nested class to one Crystal identifier
+(`Brainfuck::Array` is declared `Brainfuck__Array` inside `module Brainfuck`),
+so every class name printed was `Brainfuck::Brainfuck__Array` where Ruby answers
+`Brainfuck::Array`. A conditional `sp_demangle_class_name` recovers the Ruby
+path (a segment starting with `<previous segment>__` loses that prefix), used by
+the rendered `.class` shim and by two new arms: `.name`/`.to_s`/`.inspect` on a
+`TY_CLASS` constant, and a bare `name` inside a `def self.` body. Both check the
+class's own singleton method first (`comp_cmethod_in_chain`) so `def self.name`
+wins, as it does in Ruby (the baselined `test_issue_3285_singleton_name_override`
+PASS depends on it). Measured over the 78 programs whose emission changed:
+`test_qualified_class_ruby_name` DIFF→PASS, no PASS lost. This retires the
+iteration-283 inventory row. Expected: **PASS 1,165**, DIFF 56, BUILDFAIL 317,
+REFUSED 6,399.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

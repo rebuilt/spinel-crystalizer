@@ -297,6 +297,9 @@ typedef struct {
   int uses_class_of_exc; /* a rendered `.class` was emitted; the shim mapping
                             Crystal's DivisionByZeroError to ZeroDivisionError
                             is appended. */
+  int uses_demangle_class; /* a class VALUE's name was emitted; the de-mangler
+                              that turns the emitter's flattened `A__B` back
+                              into `A::B` is appended. */
   int uses_splice_count; /* an Array slice store was emitted; Ruby's IndexError
                             for a negative length is appended. */
   /* The user globals the program mentions (everything but `$!`): one class
@@ -12670,6 +12673,44 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's Class#name / #to_s / #inspect on a class VALUE is the constant's
+     Ruby path; Crystal's metaclass carries the emitter's flattened name
+     (`Brainfuck::Brainfuck__Array`), so route it through the de-mangler. Only a
+     constant (a statically known class) is claimed; a class read from a
+     variable keeps its existing path. */
+  if (recv >= 0 && block < 0 && argc == 0 &&
+      (sp_streq(name, "name") || sp_streq(name, "to_s") ||
+       sp_streq(name, "inspect")) &&
+      comp_ntype(g->c, recv) == TY_CLASS &&
+      (nt_kind(g->nt, recv) == NK_ConstantReadNode ||
+       nt_kind(g->nt, recv) == NK_ConstantPathNode)) {
+    /* The constant's own singleton method wins (`def self.name` on a module
+       answers its custom string), exactly as the Ruby call would. */
+    int ci = comp_class_index(g->c, nt_str(g->nt, recv, "name"));
+    if (ci < 0 || comp_cmethod_in_chain(g->c, ci, name, NULL) >= 0) {
+      /* not a user class with its own spelling -- keep the native path */
+    } else {
+    g->uses_demangle_class = 1;
+    buf_puts(b, "sp_demangle_class_name((");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ").name)");
+    return 1;
+    }
+  }
+  /* The same for a bare `name` inside a `def self.` body: self is the class
+     (a subclass calling it answers its own name, exactly as Crystal's `name`
+     does); only the mangled spelling needs repairing. The enclosing class's
+     own `def self.name` wins, as it does in Ruby. */
+  if (recv < 0 && block < 0 && argc == 0 && sp_streq(name, "name") &&
+      g->cur_meth && g->cur_meth->is_cmethod) {
+    int iscm = 0;
+    int cc = comp_scope_own_class(g->c, (int)(g->cur_meth - g->c->scopes), &iscm);
+    if (cc >= 0 && iscm && comp_cmethod_in_chain(g->c, cc, "name", NULL) < 0) {
+      g->uses_demangle_class = 1;
+      buf_puts(b, "sp_demangle_class_name(name)");
+      return 1;
+    }
+  }
   /* Ruby's `x.class` renders the bare class name (and Ruby's scalar names
      Integer / Float / TrueClass / FalseClass); Crystal's carries the generic
      type arguments (Range(Int64, Int64)) and spells Int64 / Float64 / Bool.
@@ -17425,9 +17466,23 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  raise IndexError.new(\"negative length (#{n})\") if n < 0\n"
     "  n.to_i64\n"
     "end\n\n");
+  if (g.uses_class_of_exc || g.uses_demangle_class) buf_puts(&b,
+    "def sp_demangle_class_name(n : String) : String\n"
+    "  return n unless n.includes?(\"__\")\n"
+    "  parts = n.split(\"::\")\n"
+    "  out = [] of String\n"
+    "  parts.each_with_index do |seg, i|\n"
+    "    if i > 0 && seg.starts_with?(parts[i - 1] + \"__\")\n"
+    "      out << seg[(parts[i - 1].size + 2)..]\n"
+    "    else\n"
+    "      out << seg\n"
+    "    end\n"
+    "  end\n"
+    "  out.join(\"::\")\n"
+    "end\n\n");
   if (g.uses_class_of_exc) buf_puts(&b,
     "def sp_class_of_exc(x) : SpClassName\n"
-    "  n = sp_ruby_class_name(x)\n"
+    "  n = sp_demangle_class_name(sp_ruby_class_name(x))\n"
     "  SpClassName.new(n == \"DivisionByZeroError\" ? \"ZeroDivisionError\" : n)\n"
     "end\n\n");
   if (g.uses_flt_mod) buf_puts(&b,
