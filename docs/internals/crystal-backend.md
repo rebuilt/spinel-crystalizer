@@ -6589,6 +6589,23 @@ over all 65 programs mentioning `instance_of?`, `is_a?(Kernel)` or
 nilable-ivar gap. No PASS lost, no new DIFF; the manifest delta is exactly those
 four programs. Expected: **PASS 1,158**, DIFF 57, BUILDFAIL 318, REFUSED 6,404.
 
+### M3 iteration 282: Float modulo's signed zero, `modulo`, `div`, `/=` (2 PASS) (2026-10-30)
+
+Crystal's `Float#%` is floored but answers `+0.0` where CRuby keeps the
+dividend's sign (`-2.0 % 2.0` is `-0.0`), a mixed Integer/Float `%` has no
+Crystal overload at all, and `Numeric#modulo` was refused by name. A new
+`sp_flt_mod` reproduces CRuby's flodivmod (including an infinite divisor, where
+a finite dividend with the opposite sign answers the divisor) and a Float or
+mixed `%` routes through it; an all-Integer pair keeps Crystal's already-floored
+`%`. `modulo` takes the same path, `Integer#div` emits `//`, and an integer
+local's `/=` emits `//=` so floor division keeps the Integer type. Measured over
+all 276 programs mentioning `%`, `.modulo(` or `.div(`: `test_float_modulo` and
+`test_int_div_mod_pow2_const` REFUSED→PASS; `test_error_protocol_edges` keeps its
+DIFF (its `5.0 % 0` now raises like Ruby, but Crystal's exception class renders
+`DivisionByZeroError`). No PASS lost, no new DIFF; manifest delta is exactly
+those three programs. Expected: **PASS 1,160**, DIFF 57, BUILDFAIL 318,
+REFUSED 6,402.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

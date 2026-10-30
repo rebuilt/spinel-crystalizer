@@ -292,6 +292,8 @@ typedef struct {
                               raises on a miss). */
   int uses_hash_fetch_values; /* Hash#fetch_values was emitted; the KeyError and
                                  block helpers are appended. */
+  int uses_flt_mod;     /* a Float `%`/`modulo` was emitted; CRuby's flodivmod
+                           (signed-zero) helper is appended. */
   /* The user globals the program mentions (everything but `$!`): one class
      property each in the emitted SpGlob module. */
   char *globs[24];
@@ -7560,6 +7562,26 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
       int ai = (at == TY_INT || at == TY_BIGINT);
       if (ri && ai) op = "//";
     }
+    /* Ruby's Float#% is floored and keeps the DIVIDEND's sign on a zero result
+       (-2.0 % 2.0 is -0.0), where Crystal's Float#% answers +0.0; a mixed
+       Integer/Float pair has no Crystal overload at all. Crystal's Int#% is
+       already floored, so an all-Integer pair keeps the operator. */
+    if (sp_streq(name, "%") && block < 0) {
+      TyKind rt = comp_ntype(g->c, recv);
+      TyKind at = comp_ntype(g->c, argv[0]);
+      int ri = (rt == TY_INT || rt == TY_BIGINT), rf = (rt == TY_FLOAT);
+      int ai = (at == TY_INT || at == TY_BIGINT), af = (at == TY_FLOAT);
+      if ((ri || rf) && (ai || af) && (rf || af) &&
+          !cr_user_method_ok(g, name, rt, 1)) {
+        g->uses_flt_mod = 1;
+        buf_puts(b, "sp_flt_mod((");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ").to_f64, (");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ").to_f64)");
+        return 1;
+      }
+    }
     /* Crystal's String#% is sprintf, and its named references ("%<name>spec" /
        "%{name}") index the hash with a STRING key (formatter.cr: `arg[index]`).
        Ruby's format reads the symbol-keyed hash we emit, so a plain `%` raises
@@ -12540,6 +12562,51 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
+  /* Ruby's Integer#div is floor division under another name; Crystal has no
+     `div` (its `//` floors). Only the all-Integer pair is claimed: a Float
+     receiver answers an Integer from Ruby's floored division, which needs the
+     divmod model. */
+  if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "div")) {
+    TyKind rt = comp_ntype(g->c, recv);
+    TyKind at = comp_ntype(g->c, argv[0]);
+    int ri = (rt == TY_INT || rt == TY_BIGINT);
+    int ai = (at == TY_INT || at == TY_BIGINT);
+    if (ri && ai && !cr_user_method_ok(g, name, rt, 1)) {
+      buf_puts(b, "((");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ") // (");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, "))");
+      return 1;
+    }
+  }
+  /* Ruby's Numeric#modulo is the `%` algorithm under another name: Crystal's
+     Int#modulo already floors, but Float#modulo answers +0.0 for a zero result
+     where Ruby keeps the DIVIDEND's sign, and a mixed Integer/Float pair needs
+     the float helper (see the `%` arm above). */
+  if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "modulo")) {
+    TyKind rt = comp_ntype(g->c, recv);
+    TyKind at = comp_ntype(g->c, argv[0]);
+    int ri = (rt == TY_INT || rt == TY_BIGINT), rf = (rt == TY_FLOAT);
+    int ai = (at == TY_INT || at == TY_BIGINT), af = (at == TY_FLOAT);
+    if ((ri || rf) && (ai || af) && !cr_user_method_ok(g, name, rt, 1)) {
+      if (ri && ai) {
+        buf_puts(b, "((");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ") % (");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, "))");
+      } else {
+        g->uses_flt_mod = 1;
+        buf_puts(b, "sp_flt_mod((");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ").to_f64, (");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ").to_f64)");
+      }
+      return 1;
+    }
+  }
   /* Ruby's Range#% is an alias for Range#step (`(1..10) % 3`); Crystal's Range
      has no `%`, so emit the step call. */
   if (recv >= 0 && argc == 1 && sp_streq(name, "%") &&
@@ -14750,7 +14817,17 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
       cr_indent(b, indent);
       if (op && (sp_streq(op, "+") || sp_streq(op, "-") || sp_streq(op, "*") ||
                  sp_streq(op, "/") || sp_streq(op, "%"))) {
-        buf_printf(b, "%s %s= ", cr_local(name), op);
+        /* Ruby's Integer#/ is floor division, so `x = -13; x /= 4` stays an
+           Integer (-4); Crystal's `/` yields a Float. `//` floors. */
+        const char *sp = op;
+        if (sp_streq(op, "/") && val >= 0) {
+          TyKind lt = cr_local_type(g, id, name);
+          TyKind vt = comp_ntype(g->c, val);
+          if ((lt == TY_INT || lt == TY_BIGINT) &&
+              (vt == TY_INT || vt == TY_BIGINT))
+            sp = "//";
+        }
+        buf_printf(b, "%s %s= ", cr_local(name), sp);
         cr_emit_expr(g, val, b);
       } else {
         /* no compound form in Crystal (e.g. **=): expand to a plain assignment */
@@ -17203,6 +17280,15 @@ char *codegen_program_crystal(const NodeTable *nt) {
      huge negative one. A nonzero ceil at a scale past Int64 is a Bignum in
      Ruby, which this backend cannot represent, so it raises rather than
      answering a wrong 0. Appended only when used. */
+  if (g.uses_flt_mod) buf_puts(&b,
+    "def sp_flt_mod(x : Float64, y : Float64) : Float64\n"
+    "  if y.infinite? && x.finite?\n"
+    "    return x if x == 0.0 || ((y < 0) == (x < 0))\n"
+    "    return y\n"
+    "  end\n"
+    "  m = x % y\n"
+    "  m == 0.0 ? ((1.0 / x) < 0 ? -0.0 : 0.0) : m\n"
+    "end\n\n");
   if (g.uses_flt_nd) buf_puts(&b,
     "def sp_flt_nd_round(x : Float64, n : Int64) : Float64 | Int64\n"
     "  return x if n > 308\n"

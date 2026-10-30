@@ -1,15 +1,29 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 281: instance_of? / is_a?(Kernel))
-Base commit: `f9128753c` (iteration 280)
+Last updated: 2026-10-30 (iteration 282: Float modulo / div)
+Base commit: `4874d554a` (iteration 281)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,151** adopted (run `20261030-081452`); DIFF 57 (0 fixable);
 BUILDFAIL 318; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,411
-(expected at HEAD after iterations 279-281: PASS 1,158, DIFF 57, BUILDFAIL 318,
-REFUSED 6,404)
+(expected at HEAD after iterations 279-282: PASS 1,160, DIFF 57, BUILDFAIL 318,
+REFUSED 6,402)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **`instance_of?` and `is_a?(Kernel)` (3 PASS).** Ruby's `instance_of?`
+Status: **Float modulo's signed zero, `modulo`, `div`, integer `/=` (2 PASS).**
+Crystal's `Float#%` is floored but loses CRuby's signed zero (`-2.0 % 2.0` is
+0.0, Ruby -0.0), a mixed Integer/Float `%` does not compile, and
+`Numeric#modulo` was refused by name. `sp_flt_mod` reproduces CRuby's flodivmod
+(infinite divisor included) and a Float/mixed `%` routes through it; all-Integer
+`%` keeps Crystal's already-floored operator. `modulo` takes the same path,
+`Integer#div` emits `//`, and an integer local's `/=` emits `//=` so Ruby's
+floor division keeps the Integer type. Measured over all 276 programs mentioning
+`%`, `.modulo(` or `.div(`: `test_float_modulo` and
+`test_int_div_mod_pow2_const` REFUSED→PASS; `test_error_protocol_edges` keeps its
+DIFF (the `5.0 % 0` raise now matches Ruby, but the class renders
+`DivisionByZeroError`). No PASS lost, no new DIFF; manifest delta is exactly
+those three programs. Expected at HEAD: **PASS 1,160**, DIFF 57, BUILDFAIL 318,
+REFUSED 6,402.
+Status (iteration 281): **`instance_of?` and `is_a?(Kernel)` (3 PASS).** Ruby's `instance_of?`
 is the exact-class question, so Crystal's hierarchy-aware `is_a?` is not a
 drop-in. The is_a?/kind_of?/instance_of? arm now takes a bare receiver for
 `instance_of?` only: a user class takes a runtime `recv.class == C` (an
@@ -1928,6 +1942,12 @@ Candidate order for the next iteration, cheapest first:
    typed concretely, which emits invalid Crystal and turned
    `test_nilable_container_class_tests` REFUSED→BUILDFAIL at 281) is a named
    refusal candidate with the `nil-boundary` inventory.
+   **Float modulo landed at iteration 282** (+2 PASS: `test_float_modulo`,
+   `test_int_div_mod_pow2_const`, via `sp_flt_mod`, `modulo`, `div` and `//=`).
+   Its exposed next step is cheap: `e.class.to_s` on an exception renders
+   Crystal's class name (`DivisionByZeroError`) where Ruby answers
+   `ZeroDivisionError`, which is exactly what keeps `test_error_protocol_edges`
+   a DIFF (a class-name map at the `.class` site, +1 PASS).
 5. The boxed-parameter / union-receiver path (item 1): still the root of the
    `sp_send_any`/typed-store clusters and the alleged `CR_POLY_BOXED` rung; it
    needs a full-run validation, so it is the fallback when (4) stalls.
