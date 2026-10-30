@@ -1,15 +1,26 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 293: dispatch SpStr arms)
-Base commit: `402e14d88` (iteration 292)
+Last updated: 2026-10-30 (iteration 294: Array rotate!/reverse!)
+Base commit: `a561a49e0` (iteration 293)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,168** adopted (run `20261030-140648`, 0 regressions); DIFF 56
 (0 fixable); BUILDFAIL 314; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,399
-(expected at HEAD after iterations 291-293: PASS 1,192, DIFF 56, BUILDFAIL 327,
-REFUSED 6,362)
+(expected at HEAD after iterations 291-294: PASS 1,195, DIFF 56, BUILDFAIL 328,
+REFUSED 6,358)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **the dispatch seam's SpStr arms (2 PASS).** Both DIFFs iteration 292
+Status: **`Array#rotate!`/`#reverse!` are native (3 PASS).** The fresh
+sole-obstacle survey lists both as refused names, but Crystal's in-place
+mutators answer the receiver exactly as Ruby's do (probed on the negative,
+out-of-range, empty, single-element and per-element-kind cases), so an arm now
+claims them on an Array receiver (object arrays and widened `Array(SpValue)`
+carriers included); a user method of the name keeps its own path. Measured over
+the 4 changed programs: `test_array_rotate_bang_kinds`, `test_bundle_array_b`
+and `test_int_array_rotate_window` REFUSED→PASS and
+`test_local_rebind_after_self_returning_mutator` REFUSED→BUILDFAIL on an
+unrelated `sp_store_any` gap. Expected at HEAD: **PASS 1,195**, DIFF 56,
+BUILDFAIL 328, REFUSED 6,358.
+Status (iteration 293): **the dispatch seam's SpStr arms (2 PASS).** Both DIFFs iteration 292
 exposed come from the dispatch seam reaching the mutable String wrapper with no
 arm: `sp_case_op0` gained an SpStr overload (formats the wrapper's String), and
 the boxed path now claims `object_id` before the generic `.sp_send` through a
@@ -1679,8 +1690,8 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 Run `20261030-140648` is adopted (PASS 1,168, 0 regressions, 56 DIFFs
 classified, inventory clean; re-baselined at iteration 290), covering iterations
-285–289. Iterations 291–293 are not yet in a run: the next loop-owned full run
-should read **1,192 PASS, DIFF 56, BUILDFAIL 327, REFUSED 6,362**. Its only
+285–289. Iterations 291–294 are not yet in a run: the next loop-owned full run
+should read **1,195 PASS, DIFF 56, BUILDFAIL 328, REFUSED 6,358**. Its only
 inventory change is removing `test_error_protocol_edges` (now a PASS); the two
 DIFFs of iteration 292 became PASSes at 293, so they need no rows. The older runs `20261029-185031` (1,144) and
 `20261029-180038` (1,136) are superseded.

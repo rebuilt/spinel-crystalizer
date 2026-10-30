@@ -13937,6 +13937,22 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
         return;
       }
     }
+    /* Ruby's Array#rotate!/#reverse! mutate the receiver and answer it; Crystal's
+       own rotate!/reverse! do exactly that (probed for the negative,
+       out-of-range, empty and per-element-kind cases), so the call is native. */
+    if (recv >= 0 && block < 0 && !user_meth &&
+        (sp_streq(name, "rotate!") || sp_streq(name, "reverse!")) &&
+        (ty_is_array(comp_ntype(g->c, recv)) ||
+         ty_is_obj_array(comp_ntype(g->c, recv)) ||
+         cr_recv_pin_kind(g, recv) == 1) &&
+        (sp_streq(name, "reverse!") ? argc == 0 : argc <= 1) &&
+        !cr_user_method_ok(g, name, comp_ntype(g->c, recv), argc)) {
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, sp_streq(name, "rotate!") ? ".rotate!(" : ".reverse!(");
+      if (argc == 1) cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      return;
+    }
     /* Ruby's Array#delete_at answers nil for an out-of-range index; Crystal's
        raises IndexError and has no nil form, so the helper clamps to nil. A use
        that needs the element (never nil-tolerant) keeps the build error. */

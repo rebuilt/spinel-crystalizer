@@ -6783,6 +6783,20 @@ in conditional helper blocks, so the shared runtime prelude and the manifest
 stay at the 19 programs that use these shapes: both DIFFs become PASS, no other
 transition. Expected: **PASS 1,192**, DIFF 56, BUILDFAIL 327, REFUSED 6,362.
 
+### M3 iteration 294: Array#rotate! / #reverse! are native (3 PASS) (2026-10-30)
+
+The fresh sole-obstacle survey lists `rotate!` and `reverse!` as refused names;
+Crystal's `Array#rotate!`/`#reverse!` are the same in-place mutators that answer
+the receiver (probed on the negative, out-of-range, empty, single-element and
+per-element-kind cases), so the refusal was only a missing arm. The arm claims
+both on an Array receiver (object arrays and widened `Array(SpValue)` carriers
+included); a user method of the name keeps its own path. Measured over the 4
+changed programs: `test_array_rotate_bang_kinds`, `test_bundle_array_b` and
+`test_int_array_rotate_window` REFUSED→PASS, and
+`test_local_rebind_after_self_returning_mutator` REFUSED→BUILDFAIL on an
+unrelated `sp_store_any` gap. Expected: **PASS 1,195**, DIFF 56, BUILDFAIL 328,
+REFUSED 6,358.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
