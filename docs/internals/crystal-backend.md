@@ -6354,6 +6354,21 @@ errors, so it was a REFUSED→BUILDFAIL with no PASS) and a poly `SpStr` global
 write (stops on the poly boundary). Expected: **PASS 1,136**, DIFF 64,
 BUILDFAIL 313, REFUSED 6,424.
 
+### M3 iteration 268: `each_cons` with a short window nil-fills its block parameters (DIFF→PASS) (2026-10-29)
+
+`c.each_cons(n) { |q, qr| p [q, qr] }` with `n == 1` yields a one-element window;
+Ruby auto-splats it and nil-fills `qr`, while the emitter's plain destructure
+`q, qr = __cr_elem` raised IndexError. Iteration 256 restricted the nil-safe
+`sp_masgn_at` row to `each_slice` because applying it to every splat row
+regressed four baselined PASSes whose element is a Tuple. The each_cons element
+is always a window ARRAY (never a Tuple), so the row now takes the nil-safe form
+for `each_cons` on an array/Range/pinned receiver when the window size is not a
+literal at least as large as the block's arity; a literal `n >= pn` keeps the
+plain destructure. Manifest delta is four programs:
+`test_each_row_boxed_params` DIFF→PASS plus the three baselined PASSes that emit
+an each_cons splat, all verified PASS in a targeted run. Expected:
+**PASS 1,137**, DIFF 63, BUILDFAIL 313, REFUSED 6,424.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

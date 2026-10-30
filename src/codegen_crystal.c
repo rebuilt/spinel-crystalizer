@@ -6991,6 +6991,23 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
                        : (window_yield && recv >= 0) ? cr_window_chain_name(g, recv, 0)
                        : NULL;
     int slice_row = wrow != NULL && sp_streq(wrow, "each_slice");
+    /* `each_cons(n)` yields a window of n elements. When n is a VALUE (or a
+       literal below the block's arity), a 2+ parameter block asks for more than
+       the window carries and Ruby nil-fills the rest -- `each_cons(1) { |q, r| }`
+       is `q = e, r = nil` -- while the plain destructure raises IndexError. The
+       element here is a window ARRAY (never a Tuple row), so sp_masgn_at's `[i]?`
+       keeps its element type; a literal n >= the arity keeps the plain form. */
+    if (!slice_row && meth && sp_streq(meth, "each_cons") && recv >= 0 &&
+        g->parent >= 0 &&
+        (ty_is_array(recv_ty) || recv_ty == TY_RANGE ||
+         recv_ty == TY_INT_ARRAY_ARRAY || recv_ty == TY_FLOAT_ARRAY_ARRAY ||
+         cr_recv_pin_kind(g, recv) == 1)) {
+      int na = 0;
+      const int *aa = call_args(g->nt, g->parent, &na);
+      int nlit = (na == 1 && aa && nt_kind(g->nt, aa[0]) == NK_IntegerNode)
+                     ? nt_int(g->nt, aa[0], "value", 0) : -1;
+      if (nlit < pn) slice_row = 1;
+    }
     if (slice_row) {
       g->uses_masgn_at = 1;
       Scope *bsc = comp_scope_of(g->c, body);

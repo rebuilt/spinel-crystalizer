@@ -1,15 +1,24 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 267: the uniq block row is no longer shape-gapped)
-Base commit: `b0f6e03b9` (iteration 266)
+Last updated: 2026-10-29 (iteration 268: each_cons short window nil-fills its block params)
+Base commit: `712d0554a` (iteration 267)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,121** adopted (run `20261029-125834`); DIFF 68 (0 fixable);
 BUILDFAIL 323; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,425
-(expected at HEAD after iteration 267: PASS 1,136, DIFF 64, BUILDFAIL 313,
+(expected at HEAD after iteration 268: PASS 1,137, DIFF 63, BUILDFAIL 313,
 REFUSED 6,424)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, and `20261029-125834` 1,121. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **The `uniq` block row is no longer shape-gapped (BUILDFAIL→PASS).**
+Status: **`each_cons` with a short window nil-fills its block parameters
+(DIFF→PASS).** `c.each_cons(n) { |q, qr| }` with `n == 1` yields a one-element
+window; Ruby nil-fills `qr`, while the plain destructure raised IndexError. The
+nil-safe `sp_masgn_at` row (iteration 256) now also covers each_cons when the
+window size is not a literal at least as large as the block's arity; the element
+is a window Array (never a Tuple), so the helper keeps its element type. Manifest
+delta is four programs: `test_each_row_boxed_params` DIFF→PASS plus the three
+baselined PASSes that emit an each_cons splat, all verified PASS in a targeted
+run. Expected at HEAD: **PASS 1,137**, DIFF 63, BUILDFAIL 313, REFUSED 6,424.
+Status (iteration 267): **The `uniq` block row is no longer shape-gapped (BUILDFAIL→PASS).**
 `a.uniq { |x, y| x }` over an array of pairs raised "too many block
 parameters": Ruby auto-splats each pair, but the `uniq`/`uniq!` array rows
 carried the legacy `IRF_GAP_FWD` flag, so `ty_block_yield` hid their
@@ -1666,6 +1675,14 @@ or a nilable-call receiver first).
     run (8,240 pass). The remaining 2-parameter-block program
     (`test_issue_2930`) needs the poly-receiver autosplat instead (a poly
     `reject { |a, b| }` on an array-of-pairs element).
+28. ~~**`each_cons` with a short window**~~ — **landed at iteration 268**
+    (+1 DIFF→PASS, `test_each_row_boxed_params`). The nil-safe `sp_masgn_at`
+    row now covers each_cons when the window size is not a literal >= the
+    block arity (the element is a window Array, so the helper keeps its type);
+    a literal `n >= pn` keeps the plain destructure. The remaining
+    `window-semantics` DIFF is `test_range_each_slice_returns_receiver`
+    (Range receivers are materialized by the analyzer's desugar, so the
+    receiver identity needs an analyzer-side change).
 
 ## History pointer
 
