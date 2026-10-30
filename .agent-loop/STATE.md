@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 302: array-literal splats)
-Base commit: `bd56c0d96` (iteration 301)
+Last updated: 2026-10-30 (iteration 303: alias forwarding probe)
+Base commit: `c7655d48f` (iteration 302)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,197** adopted (run `20261030-160515`, 0 regressions); DIFF 57
 (0 fixable); BUILDFAIL 329; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,354
@@ -9,7 +9,17 @@ PASS **1,197** adopted (run `20261030-160515`, 0 regressions); DIFF 57
 REFUSED 6,348)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **array-literal splats (2 PASS).** The sole-obstacle survey lists
+Status: **no source change; Ruby `alias` as a forwarding method measured and
+reverted.** Crystal's `alias` is a TYPE alias, so `alias new old` in a class
+body was emitted as `def new; old; end` (the zero-argument shape, e.g. `alias
+to_s wrapped_string`). It un-refused the four alias programs but gained no
+PASS: three hit the aliased method's block/parameter shape (a call with a block
+or arguments) and `test_alias_to_reader_call` answers differently. Four metric
+slots for nothing, so it is reverted; a correct alias needs the aliased method's
+parameter shape wired into the class-body statement. Recorded in
+`experiments/2026-10-30-alias-forwarding.md`; counts hold (PASS 1,200, DIFF 56,
+BUILDFAIL 333, REFUSED 6,348).
+Status (iteration 302): **array-literal splats (2 PASS).** The sole-obstacle survey lists
 `SplatNode` for 23 programs, many of them `[7, *xs]` array literals; Crystal's
 literal accepts the same splat with the same element-type unification (probed),
 so the emitter writes `*(<expr>)` for a splat element. A CALL splat is left

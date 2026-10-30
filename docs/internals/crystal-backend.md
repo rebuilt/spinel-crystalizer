@@ -6900,6 +6900,16 @@ programs: `test_array_literal_splat_keeps_nil` and `test_multi_break_values`
 REFUSED→PASS, four REFUSED→BUILDFAIL on the next gap behind the splat. Expected:
 **PASS 1,200**, DIFF 56, BUILDFAIL 333, REFUSED 6,348.
 
+### M3 iteration 303: Ruby `alias` as a forwarding method (measured, reverted) (2026-10-30)
+
+`alias new old` in a class body is one of the "side-effecting statement" refusals
+(129 sole-obstacle programs, 9 with an `alias`). Crystal's `alias` is a TYPE
+alias, so the copy was emitted as a zero-argument forwarding method. It
+un-refused the four alias programs but gained no PASS: three need the aliased
+method's block/parameter shape and `test_alias_to_reader_call` answers
+differently. Reverted; a correct alias needs the aliased method's parameter
+shape, which is parked.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
