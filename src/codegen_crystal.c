@@ -12541,6 +12541,22 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
+  /* Ruby's Integer#divmod answers [quotient, modulus] with floor division;
+     Crystal's Int#divmod answers the same pair as a Tuple, whose inspect is
+     `{q, r}` rather than Ruby's `[q, r]` (and whose masgn would be a tuple
+     target). `.to_a` restores Ruby's Array shape. Only an Integer divisor:
+     Float#divmod is CRuby's flodivmod pair (a different rounding rule) and
+     keeps its refusal. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "divmod") &&
+      (comp_ntype(g->c, recv) == TY_INT || comp_ntype(g->c, recv) == TY_BIGINT) &&
+      comp_ntype(g->c, argv[0]) == TY_INT &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 1)) {
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".divmod(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ").to_a");
+    return 1;
+  }
   /* Ruby's Integer#chr answers a String; Crystal's Int#chr answers a Char, so
      `.to_s` restores Ruby's value shape. Ruby's bare form admits 0..255 and
      raises RangeError for anything larger; Crystal's accepts the whole

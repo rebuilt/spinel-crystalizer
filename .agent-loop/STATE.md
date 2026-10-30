@@ -1,14 +1,24 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 278: run `20261030-081452` adopted)
-Base commit: `23eee49cf` (iteration 277)
+Last updated: 2026-10-30 (iteration 279: Integer#divmod's Array shape)
+Base commit: `42a0e37e3` (iteration 278)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,151** adopted (run `20261030-081452`); DIFF 57 (0 fixable);
 BUILDFAIL 318; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,411
-(expected at HEAD: the same counts — the run is at HEAD)
+(expected at HEAD after iteration 279: PASS 1,152, DIFF 57, BUILDFAIL 318,
+REFUSED 6,410)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **run `20261030-081452` adopted (1,151 PASS, 0 regressions).** The
+Status: **Integer#divmod's Array shape (REFUSED→PASS).** Ruby answers `[q, r]`
+with floor division; Crystal's `Int#divmod` answers the same pair as a Tuple
+(`{q, r}` on inspect, a tuple masgn target). The arm emits
+`recv.divmod(arg).to_a` for an Integer receiver and Integer argument (probed
+against CRuby for positive/negative pairs); a user-defined `divmod` keeps its
+own path and `Float#divmod` (CRuby's flodivmod rounding) stays refused. Measured
+over all 32 programs mentioning `.divmod(`: `test_tuple_inspect` REFUSED→PASS,
+no other transition and no PASS lost; manifest delta is exactly that program.
+Expected at HEAD: **PASS 1,152**, DIFF 57, BUILDFAIL 318, REFUSED 6,410.
+Status (iteration 278): **run `20261030-081452` adopted (1,151 PASS, 0 regressions).** The
 driver's full run at HEAD `23eee49cf` reports PASS 1,151 / DIFF 57 / EXITDIFF 2 /
 BUILDFAIL 318 / BUILDTIMEOUT 0 / REFUSED 6,411 over 7,939 programs. The +7
 delta over the 1,144 baseline is exactly iterations 274–277 (three value-position
@@ -1498,8 +1508,11 @@ in `BLOCKERS.md`, and then left the M2 count.
 None. Run `20261030-081452` is adopted (PASS 1,151, 0 regressions, 57 DIFFs
 classified, inventory clean; re-baselined in this commit). Its +7 delta over
 the 1,144 baseline is exactly iterations 274–277 (seven REFUSED→PASS plus five
-REFUSED→BUILDFAIL on unrelated next errors); DIFF holds at 57. The older runs
-`20261029-185031` (1,144) and `20261029-180038` (1,136) are superseded.
+REFUSED→BUILDFAIL on unrelated next errors); DIFF holds at 57. Iteration 279 is
+not yet in a run: the next loop-owned full run should read **1,152 PASS, DIFF
+57, BUILDFAIL 318, REFUSED 6,410** with no new inventory row (REFUSED→PASS, not
+DIFF). The older runs `20261029-185031` (1,144) and `20261029-180038` (1,136)
+are superseded.
 
 ## Tree note (other writer)
 

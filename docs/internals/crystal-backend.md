@@ -6535,6 +6535,18 @@ five REFUSED→BUILDFAIL on unrelated next errors; DIFF holds at 57, so no
 inventory row changes. The inventory check against the run and the agent gate
 are green.
 
+### M3 iteration 279: Integer#divmod's Array shape (REFUSED→PASS) (2026-10-30)
+
+Ruby's `Integer#divmod` answers an Array `[q, r]` with floor division; Crystal's
+`Int#divmod` answers the same pair as a Tuple, whose `inspect` is `{q, r}` and
+whose masgn is a tuple target. The arm emits `recv.divmod(arg).to_a` for an
+Integer receiver and an Integer argument (probed: `7.divmod(3)`, `-7.divmod(3)`
+and `7.divmod(-3)` all match CRuby's pair); a user-defined `divmod` keeps its
+own path and `Float#divmod` (CRuby's flodivmod rounding) stays refused. Measured
+over all 32 programs mentioning `.divmod(`: `test_tuple_inspect` REFUSED→PASS,
+no other transition and no PASS lost; manifest delta is exactly that program.
+Expected: **PASS 1,152**, DIFF 57, BUILDFAIL 318, REFUSED 6,410.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

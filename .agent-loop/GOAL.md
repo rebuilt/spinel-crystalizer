@@ -94,7 +94,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `prepend`: +2 PASS, no new DIFF). Iteration 278 adopted run
       `20261030-081452` at HEAD: **1,151 PASS, 0 regressions** (DIFF 57,
       EXITDIFF 2, BUILDFAIL 318, REFUSED 6,411); the baseline is re-baselined
-      from it. The previous adoptions were 1,090 from
+      from it. Iteration 279 adds one more (`Integer#divmod`'s Array shape:
+      +1 PASS, no new DIFF), so the next adoption should read **1,152**. The
+      previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
       (iteration 218), 1,077 from `20261028-223623` (iteration 213) and 1,047
