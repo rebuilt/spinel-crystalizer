@@ -1,15 +1,28 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 266: bare Array.new/Hash.new in a typed global slot)
-Base commit: `444f25245` (iteration 265)
+Last updated: 2026-10-29 (iteration 267: the uniq block row is no longer shape-gapped)
+Base commit: `b0f6e03b9` (iteration 266)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,121** adopted (run `20261029-125834`); DIFF 68 (0 fixable);
 BUILDFAIL 323; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,425
-(expected at HEAD after iteration 266: PASS 1,135, DIFF 64, BUILDFAIL 314,
+(expected at HEAD after iteration 267: PASS 1,136, DIFF 64, BUILDFAIL 313,
 REFUSED 6,424)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, and `20261029-125834` 1,121. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **Bare `Array.new`/`Hash.new` in a typed global slot (BUILDFAIL→PASS).**
+Status: **The `uniq` block row is no longer shape-gapped (BUILDFAIL→PASS).**
+`a.uniq { |x, y| x }` over an array of pairs raised "too many block
+parameters": Ruby auto-splats each pair, but the `uniq`/`uniq!` array rows
+carried the legacy `IRF_GAP_FWD` flag, so `ty_block_yield` hid their
+single-element yield and the emitter's splat desugar never fired. Clearing the
+flag on the two rows takes the `|__cr_elem| x, y = __cr_elem` row. The flag also
+gates the analyzer's boxed-element widening, so `make test` was run (8,240 pass,
+0 fail). Manifest delta is two programs: `test_uniq_block_pair_splat`
+BUILDFAIL→PASS and `test_uniq_block` (a baselined PASS) re-emitted intact. Two
+probes were measured and reverted: `s[i].ord` on a String index read (the two
+programs then stop on unrelated build errors — a REFUSED→BUILDFAIL with no PASS)
+and a poly `SpStr` global write (stops on the poly boundary). Expected at HEAD:
+**PASS 1,136**, DIFF 64, BUILDFAIL 313, REFUSED 6,424.
+Status (iteration 266): **Bare `Array.new`/`Hash.new` in a typed global slot (BUILDFAIL→PASS).**
 `$wifis = Hash.new` emitted the value-position boxed empty hash
 (`Hash(SpValue, SpValue).new`) into a slot the analyzer typed
 `Hash(String, String)?`, so the following store could not typecheck. The
@@ -1646,6 +1659,13 @@ or a nilable-call receiver first).
     class-object union `sp_box(A.class | B.class)`, a nilable ivar assignment,
     a `sp_store_any` element type on a safe-nav push, and `to_f` on a nil step
     limit.
+27. ~~**The `uniq` block row is shape-gapped**~~ — **landed at iteration 267**
+    (+1 BUILDFAIL→PASS, `test_uniq_block_pair_splat`). Clearing `IRF_GAP_FWD`
+    on `uniq`/`uniq!` made `ty_block_yield` visible to the splat desugar; the
+    same flag gates the analyzer's boxed-element widening, so `make test` was
+    run (8,240 pass). The remaining 2-parameter-block program
+    (`test_issue_2930`) needs the poly-receiver autosplat instead (a poly
+    `reject { |a, b| }` on an array-of-pairs element).
 
 ## History pointer
 

@@ -6337,6 +6337,23 @@ and a yielded boxed block parameter does not reach the boxed shovel arm), which
 is the `CR_POLY_BOXED`/`CR_POLY_DISPATCH` rung. Expected: **PASS 1,135**,
 DIFF 64, BUILDFAIL 314, REFUSED 6,424.
 
+### M3 iteration 267: the `uniq` block row is no longer shape-gapped (BUILDFAIL→PASS) (2026-10-29)
+
+`a.uniq { |x, y| x }` over an array of pairs raised "too many block parameters
+(given 2, expected maximum 1)": Ruby auto-splats each pair, and the emitter's
+splat desugar asks `ty_block_yield`, whose `uniq`/`uniq!` array rows carried the
+legacy `IRF_GAP_FWD` flag ("ty_block_yield does not read the row"). Clearing it
+on the two rows makes the single-element yield visible, so a 2-parameter block
+takes the `|__cr_elem| x, y = __cr_elem` row. The flag also gates the analyzer's
+boxed-element widening, so the shared analyzer was measured with `make test`
+(8,240 pass, 0 fail). Manifest delta is two programs: `test_uniq_block_pair_splat`
+BUILDFAIL→PASS and `test_uniq_block` (a baselined PASS) that re-emits the same
+call and still PASSes. Two other probes were measured and reverted: `s[i].ord`
+on a String index read (correct, but both programs then stop on unrelated build
+errors, so it was a REFUSED→BUILDFAIL with no PASS) and a poly `SpStr` global
+write (stops on the poly boundary). Expected: **PASS 1,136**, DIFF 64,
+BUILDFAIL 313, REFUSED 6,424.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
