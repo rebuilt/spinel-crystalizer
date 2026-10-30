@@ -1,15 +1,27 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 265: global containers are pinned carriers)
-Base commit: `b297402a1` (iteration 264)
+Last updated: 2026-10-29 (iteration 266: bare Array.new/Hash.new in a typed global slot)
+Base commit: `444f25245` (iteration 265)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,121** adopted (run `20261029-125834`); DIFF 68 (0 fixable);
 BUILDFAIL 323; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,425
-(expected at HEAD after iteration 265: PASS 1,134, DIFF 64, BUILDFAIL 315,
+(expected at HEAD after iteration 266: PASS 1,135, DIFF 64, BUILDFAIL 314,
 REFUSED 6,424)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, and `20261029-125834` 1,121. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **Global containers are pinned carriers (4 BUILDFAIL→PASS).** A global
+Status: **Bare `Array.new`/`Hash.new` in a typed global slot (BUILDFAIL→PASS).**
+`$wifis = Hash.new` emitted the value-position boxed empty hash
+(`Hash(SpValue, SpValue).new`) into a slot the analyzer typed
+`Hash(String, String)?`, so the following store could not typecheck. The
+empty-container write arm now recognises a no-argument `new` on the `Array`/
+`Hash` constant and emits the slot's spelling. Manifest delta is exactly
+`test_issue_3205` (BUILDFAIL→PASS); a targeted run over all 16 global programs
+reports 9 PASS, 7 BUILDFAIL, no DIFF, no PASS lost. The `$g = +"g"` SpStr-slot
+probe was measured and reverted (it stops on the poly boundary: an `SpValue`
+argument to a `(SpStr | String)` parameter, and a yielded boxed block parameter
+missing the boxed shovel arm). Expected at HEAD: **PASS 1,135**, DIFF 64,
+BUILDFAIL 314, REFUSED 6,424.
+Status (iteration 265): **Global containers are pinned carriers (4 BUILDFAIL→PASS).** A global
 whose slot is a poly container is a naked `Array(SpValue)`/`Hash(String,
 SpValue)`, but `cr_recv_pin_kind` did not know it, so an element read of it was
 not an SpValue: `$a[0] << "!"` emitted `<<` on an SpValue and a hash store went
@@ -1626,6 +1638,14 @@ or a nilable-call receiver first).
     class-object union box, a nullable ivar read, and a `sp_store_any` element
     type. The boxed `class` shim (`sp_class_of_boxed`) is conditional so it does
     not churn the unconditional `SpClassName` block.
+26. ~~**Bare `Array.new`/`Hash.new` in a typed global slot**~~ — **landed at
+    iteration 266** (+1 BUILDFAIL→PASS, `test_issue_3205`). The remaining 7
+    global programs: the two `$g = +"g"` SpStr writes need the poly boundary
+    (measured: an `SpValue` argument to a `(SpStr | String)` parameter, and a
+    yielded boxed block parameter missing the boxed shovel arm), the
+    class-object union `sp_box(A.class | B.class)`, a nilable ivar assignment,
+    a `sp_store_any` element type on a safe-nav push, and `to_f` on a nil step
+    limit.
 
 ## History pointer
 

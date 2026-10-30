@@ -6322,6 +6322,21 @@ programs are ones the C backend refuses (it cannot share a mutable String
 through a global); the boxed carrier keeps the identity, so they match CRuby.
 Expected: **PASS 1,134**, DIFF 64, BUILDFAIL 315, REFUSED 6,424.
 
+### M3 iteration 266: bare `Array.new`/`Hash.new` in a typed global slot (BUILDFAIL→PASS) (2026-10-29)
+
+`$wifis = Hash.new` in `test_issue_3205` emitted the value-position boxed empty
+hash (`Hash(SpValue, SpValue).new`) into a slot the analyzer had typed
+`Hash(String, String)?`, so the store that follows could not typecheck. The
+empty-container write arm added at iteration 265 covered `{}`/`[]` literals but
+not a bare no-argument `new` on the `Array`/`Hash` constant; it now recognises
+that shape and emits the slot's own spelling. Manifest delta is exactly the one
+program. A probe that made an `SpStr` write (`$g = +"g"`) pin the global poly
+was measured and reverted: the write then fits, but the programs stop on the
+poly boundary (`gr2($g)` passes an `SpValue` to a `(SpStr | String)` parameter,
+and a yielded boxed block parameter does not reach the boxed shovel arm), which
+is the `CR_POLY_BOXED`/`CR_POLY_DISPATCH` rung. Expected: **PASS 1,135**,
+DIFF 64, BUILDFAIL 314, REFUSED 6,424.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

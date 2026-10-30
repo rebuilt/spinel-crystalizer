@@ -76,8 +76,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       iteration 264 four more (the global slot type consistency and the boxed
       `equal?` operand) and iteration 265 four more (the pinned global
       containers, the three string-global mutation programs and the boxed
-      `.class` shim), so the next adoption should read
-      **1,134**. The previous adoptions were 1,090 from
+      `.class` shim) and iteration 266 one more (the bare `Hash.new` in a typed
+      global slot), so the next adoption should read
+      **1,135**. The previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
       (iteration 218), 1,077 from `20261028-223623` (iteration 213) and 1,047

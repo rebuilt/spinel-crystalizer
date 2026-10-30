@@ -5992,25 +5992,39 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       buf_puts(b, "SpGlob.");
       cr_glob_member(n + 1, b);
       buf_puts(b, " = ");
-      /* A BARE empty container literal written into a concrete container slot
-         takes the slot's element spelling. In value position `{}`/`[]` emit
-         their boxed fallback (Hash(SpValue, SpValue)/Array(SpValue)), which does
-         not fit a slot the analyzer typed Hash(String, SpValue) or Array(Int64). */
+      /* A BARE empty container written into a concrete container slot takes
+         the slot's element spelling. In value position `{}`/`[]`/`Array.new`/
+         `Hash.new` emit their boxed fallback (Hash(SpValue, SpValue)/
+         Array(SpValue)), which does not fit a slot the analyzer typed
+         Hash(String, SpValue) or Array(Int64). */
       if (!cr_glob_poly(g, gi)) {
         int vn = nt_ref(g->nt, id, "value");
         NodeKind vk = vn >= 0 ? nt_kind(g->nt, vn) : NK_NONE;
+        int empty = 0;
         if (vk == NK_ArrayNode || vk == NK_HashNode) {
           int en = 0;
           nt_arr(g->nt, vn, "elements", &en);
-          if (en == 0) {
-            Buf tb; memset(&tb, 0, sizeof tb);
-            if (cr_glob_slot_type(g, gi, &tb)) {
-              buf_printf(b, "%s.new", tb.p);
-              free(tb.p);
-              return;
-            }
-            free(tb.p);
+          empty = (en == 0);
+        } else if (vk == NK_CallNode) {
+          const char *cn = nt_str(g->nt, vn, "name");
+          int cr = nt_ref(g->nt, vn, "receiver");
+          int na = 0;
+          call_args(g->nt, vn, &na);
+          int blk = nt_ref(g->nt, vn, "block");
+          if (cn && sp_streq(cn, "new") && na == 0 && blk < 0 && cr >= 0 &&
+              nt_kind(g->nt, cr) == NK_ConstantReadNode) {
+            const char *rn = nt_str(g->nt, cr, "name");
+            empty = rn && (sp_streq(rn, "Array") || sp_streq(rn, "Hash"));
           }
+        }
+        if (empty) {
+          Buf tb; memset(&tb, 0, sizeof tb);
+          if (cr_glob_slot_type(g, gi, &tb)) {
+            buf_printf(b, "%s.new", tb.p);
+            free(tb.p);
+            return;
+          }
+          free(tb.p);
         }
       }
       if (cr_glob_poly(g, gi)) { buf_puts(b, "sp_box("); }
