@@ -81,9 +81,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       one more (the each_cons short window), iteration 269 four more (the
       self-returning Range/Hash iterators), iteration 270 one more (the
       nested poly index read), iteration 271 one more (the boxed array
-      shovel) and iteration 272 one more (the min/max comparator block), so the
-      next adoption should read
-      **1,144**. The previous adoptions were 1,090 from
+      shovel) and iteration 272 one more (the min/max comparator block).
+      Iteration 273 adopted run `20261029-185031` at HEAD: **1,144 PASS,
+      0 regressions** (DIFF 57, EXITDIFF 2, BUILDFAIL 313, REFUSED 6,423);
+      `test/crystal_corpus_baseline.txt` is re-baselined from it. The previous
+      adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
       (iteration 218), 1,077 from `20261028-223623` (iteration 213) and 1,047

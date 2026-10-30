@@ -3,19 +3,13 @@
 # disposition: fixable | structural | environmental
 # Check with scripts/crystal_diff_inventory.sh.
 test_array_sum_kahan	float-math	environmental
-test_basicobject_dup_rescued	exception-control-flow	structural
 test_block_autosplat	core-semantics	structural
-test_boxed_container_read_at	crash:hash-key	structural
 test_byref_param_name_group	string-faces	structural
 test_class_in_collection	class-display-name	structural
 test_class_named_like_builtin_module_path	class-display-name	structural
 test_cmethod_yield_method_object_block	core-semantics	structural
-test_count_uses_equality	core-semantics	structural
-test_dir_glob_patterns	fs-engine	environmental
 test_dir_glob_slash_and_dedup	fs-engine	environmental
 test_dir_handle_objects	fs-engine	environmental
-test_each_row_boxed_params	window-semantics	structural
-test_empty_hash_int_key_narrowing	crash:hash-key	structural
 test_enum_reverse_each_answer	enumerator-values	structural
 test_enum_with_index_value	enumerator-values	structural
 test_enumerator_block_returns_self	blockless-enumerator-value	structural
@@ -25,11 +19,9 @@ test_error_protocol_edges	class-display-name	structural
 test_exception_backtrace_empty	exception-render	environmental
 test_exception_nonstring_message	exception-render	structural
 test_float_pow_negative_fractional	float-math	environmental
-test_float_round_truncate_ndigits	crash:overflow	structural
 test_float_to_s_fixed_1e15	float-format	environmental
 test_format_binary	printf-unsupported	structural
 test_gc_roots_beyond_array	oracle-drift	environmental
-test_hash_each_entry_literal	inspect:tuple-as-pair	structural
 test_hoisted_arg_keeps_nil	analysis-hoisting	structural
 test_hoisted_store_clears_nil_bit	analysis-hoisting	structural
 test_inject_symbol_root	nil-boundary	structural
@@ -52,8 +44,6 @@ test_poly_recv_hash_dup	poly-container	structural
 test_raise_reraise_in_def	exception-control-flow	structural
 test_random_float_seed	random	environmental
 test_random_inspect	random	environmental
-test_range_each_slice_answers_receiver	enumerator-values	structural
-test_range_each_slice_returns_receiver	window-semantics	structural
 test_regexp_pike_capture_and_bol	regexp	structural
 test_regexp_split_compat	regexp	environmental
 test_require_engine_branch	fs-engine	environmental
@@ -61,7 +51,6 @@ test_root_constant_shadowed_by_module	class-display-name	structural
 test_ruby_engine_dead_branch	fs-engine	environmental
 test_safe_nav_arg_iterators	blockless-enumerator-value	structural
 test_safe_nav_blockless_enumerator	blockless-enumerator-value	structural
-test_sort_min_max_block_comparator	sort-comparator	structural
 test_string_index_multibyte_offsets	string-faces	structural
 test_string_inspect_nonprint_unicode	string-faces	structural
 test_string_multiply_overflow	error-message-text	environmental

@@ -1,15 +1,25 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 272: min/max with a comparator block)
-Base commit: `ba8bb7e08` (iteration 271)
+Last updated: 2026-10-30 (iteration 273: run `20261029-185031` adopted)
+Base commit: `7ca125435` (iteration 272)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,121** adopted (run `20261029-125834`); DIFF 68 (0 fixable);
-BUILDFAIL 323; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,425
-(expected at HEAD after iteration 272: PASS 1,144, DIFF 57, BUILDFAIL 313,
-REFUSED 6,423)
+PASS **1,144** adopted (run `20261029-185031`); DIFF 57 (0 fixable);
+BUILDFAIL 313; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,423
+(expected at HEAD: the same counts — the run is at HEAD)
 
-**Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, and `20261029-125834` 1,121. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **min/max with a comparator block (DIFF→PASS).**
+**Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status: **run `20261029-185031` adopted (1,144 PASS, 0 regressions).** The
+driver's full run at HEAD `7ca125435` reports PASS 1,144 / DIFF 57 / EXITDIFF 2 /
+BUILDFAIL 313 / BUILDTIMEOUT 0 / REFUSED 6,423 over 7,939 programs. The +23
+delta over the 1,121 baseline is exactly the measured iterations 259–272
+(`Hash#count` +1, `Dir.glob` +1, Float ndigits +1, zero-arg Array set ops +2,
+global slots +4, pinned global containers +4, bare `Array.new`/`Hash.new` +1,
+`uniq` +1, `each_cons` +1, self-returning iterators +4, nested poly read +1,
+boxed shovel +1, min/max comparator +1); DIFF 68→57 and BUILDFAIL 323→313. The
+11 stale inventory rows (`test_basicobject_dup_rescued` now a named refusal,
+the other ten now PASS) are removed; the inventory check against the run is
+clean. `test/crystal_corpus_baseline.txt` is re-baselined (7,939 rows).
+Status (iteration 272): **min/max with a comparator block (DIFF→PASS).**
 `[3,1,4,1,5].min { |a,b| b <=> a }` printed `1` where CRuby prints `5`: the
 pop/shift/first/last/min/max arm claimed every no-argument array call without
 checking `block`, so the comparator form took the blockless `sp_arr_min` and the
@@ -1422,11 +1432,11 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-None. Run `20261029-125834` is adopted (PASS 1,121, 0 regressions, 68 DIFFs
-classified, inventory clean; re-baselined in this commit). Its delta over the
-previous baseline is exactly two DIFF→PASS conversions (the growing
-`Array#fill` range and the `each_slice` short tail); BUILDFAIL and REFUSED are
-unchanged.
+None. Run `20261029-185031` is adopted (PASS 1,144, 0 regressions, 57 DIFFs
+classified, inventory clean; re-baselined in this commit). Its +23 delta over
+the 1,121 baseline is exactly the iterations 259–272 conversions; DIFF falls
+68→57 and BUILDFAIL 323→313. The older run `20261029-180038` (1,136) is
+superseded by it.
 
 ## Tree note (other writer)
 
@@ -1753,6 +1763,30 @@ or a nilable-call receiver first).
     folds through `sp_min_cmp`/`sp_max_cmp`. The two other comparator-block
     programs (`test_comparator_block_arity`, `test_sort_block_nil_compare`)
     still BUILDFAIL on their own first errors.
+
+## Next item (after iteration 273)
+
+The build-fail survey of the adopted run (`crystal_buildfail_survey.sh
+.agent-loop/corpus/20261029-185031 2`) reports **313 BUILDFAILs, 285 of them
+singletons and a largest cluster of 3**, so the next unit is a family rung, not
+a single test. The largest clusters are the known boxed/typed store family:
+Hash/Array `[]=` given the wrong element type (3+2+2+2), `sp_send_any` given an
+Array (3), `key?`/`eql?` on a nilable or concrete receiver (2+2), and the
+`SpStr` global slot (2). The refusal survey at this HEAD reports 2,088
+sole-obstacle programs; largest non-value-model buckets are a side-effecting
+class/module body (127), poly/unknown ivars (126, measured dead at 169–170),
+`Hash.new(default)` in value position (14) and `LocalVariableWriteNode` (19).
+
+Candidate order for the next iteration, cheapest first:
+1. `Hash.new(default)` in a value position (14 sole) — the key-type pin exists
+   for a first-binding local and for the typed global slot (iteration 266); the
+   value-position form needs the same pin from the first key store.
+2. A `String#bytes`/`Integer#chr` byte-model pair (items 6 and 10 below): one
+   `.map(&.to_i64)` return-type probe and one `Integer#chr` byte helper, with
+   `test_string_with_embedded_nul` and `test_gc_str_arg_rooted` as canaries.
+3. The boxed-parameter / union-receiver path (item 1): still the root of the
+   `sp_send_any`/typed-store clusters and the alleged `CR_POLY_BOXED` rung; it
+   needs a full-run validation, so it is the fallback when (1) and (2) stall.
 
 ## History pointer
 

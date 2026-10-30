@@ -317,7 +317,7 @@ REFUSED     test_array_unshift_recv_root
 REFUSED     test_array_unshift_return
 PASS        test_array_values_at_float_index
 PASS        test_array_values_at_open_range
-REFUSED     test_array_zero_arg_set_ops
+PASS        test_array_zero_arg_set_ops
 PASS        test_array_zip_no_args
 REFUSED     test_at_exit_hook_nonlocal_jump
 EXITDIFF    test_at_exit_hook_raises_and_exits
@@ -397,7 +397,7 @@ PASS        test_bare_sibling_cls_method_call
 REFUSED     test_bareword_freeze
 REFUSED     test_basicobject_blank_slate
 REFUSED     test_basic_object_class_match
-DIFF        test_basicobject_dup_rescued
+REFUSED     test_basicobject_dup_rescued
 REFUSED     test_basicobject_new
 REFUSED     test_basicobject_send_missing
 REFUSED     test_basicobject_toplevel_include_class_method
@@ -655,7 +655,7 @@ REFUSED     test_boxed_class_name_survives_gc
 REFUSED     test_boxed_class_try_convert
 REFUSED     test_boxed_complex_arg_rect
 REFUSED     test_boxed_complex_finite
-DIFF        test_boxed_container_read_at
+PASS        test_boxed_container_read_at
 REFUSED     test_boxed_conv_nomethod_wording
 REFUSED     test_boxed_count_sum_no_enum_raise
 BUILDFAIL   test_boxed_count_value
@@ -1666,8 +1666,8 @@ REFUSED     test_conversion_keyword_hash_argument_errors
 REFUSED     test_conv_typeerror_names_the_right_class
 REFUSED     test_core_class_respond_to_private
 PASS        test_count_block_poly_pred
-DIFF        test_count_uses_equality
-REFUSED     test_crashers_536
+PASS        test_count_uses_equality
+PASS        test_crashers_536
 PASS        test_crystal_block_auto_splat
 PASS        test_crystal_keyword_local_names
 PASS        test_crystal_regex_literal
@@ -1832,7 +1832,7 @@ PASS        test_dir_exist
 REFUSED     test_dir_for_fd_and_enumerable
 BUILDFAIL   test_dir_full_surface
 REFUSED     test_dir_glob_base
-DIFF        test_dir_glob_patterns
+PASS        test_dir_glob_patterns
 PASS        test_dir_glob_recursive
 DIFF        test_dir_glob_slash_and_dedup
 REFUSED     test_dir_glob_splat_patterns
@@ -1916,7 +1916,7 @@ REFUSED     test_each_line_separator_with_chomp
 REFUSED     test_each_pair_boxed_receiver_key
 REFUSED     test_each_params_literal_empty_row
 REFUSED     test_each_return_value
-DIFF        test_each_row_boxed_params
+PASS        test_each_row_boxed_params
 PASS        test_each_slice_cons_enumerator
 REFUSED     test_each_slice_cons_shapes
 PASS        test_each_slice_cons_to_a
@@ -1977,7 +1977,7 @@ REFUSED     test_empty_hash_const_value
 REFUSED     test_empty_hash_enumerable
 PASS        test_empty_hash_int_int_no_widen
 PASS        test_empty_hash_int_int_promote
-DIFF        test_empty_hash_int_key_narrowing
+PASS        test_empty_hash_int_key_narrowing
 PASS        test_empty_hash_key_context
 REFUSED     test_empty_hash_key_through_tap
 REFUSED     test_empty_hash_literal_kwsplat
@@ -2511,7 +2511,7 @@ REFUSED     test_float_round_half_mode
 REFUSED     test_float_round_half
 PASS        test_float_round_ndigits_return_type
 PASS        test_float_round_nonliteral
-DIFF        test_float_round_truncate_ndigits
+PASS        test_float_round_truncate_ndigits
 PASS        test_float_round_value_based_type
 PASS        test_float_round_zero
 REFUSED     test_float_spaceship
@@ -2714,8 +2714,8 @@ REFUSED     test_getter_push_with_user_shift
 REFUSED     test_global_from_boxed_ivar
 REFUSED     test_global_hash_new_default
 REFUSED     test_global_multi_assign
-BUILDFAIL   test_global_nil_guard
-BUILDFAIL   test_global_nil_slot
+PASS        test_global_nil_guard
+PASS        test_global_nil_slot
 REFUSED     test_global_or_write_value
 REFUSED     test_global_unset_reads_nil
 REFUSED     test_global_var_punct
@@ -2780,7 +2780,7 @@ REFUSED     test_hash_dispatch_missing_cells
 PASS        test_hash_double_splat
 PASS        test_hash_double_splat_update_kinds
 REFUSED     test_hash_dup_recursive_poly_param
-DIFF        test_hash_each_entry_literal
+PASS        test_hash_each_entry_literal
 REFUSED     test_hash_each_enumerator
 PASS        test_hash_each_key_value
 PASS        test_hash_each_next
@@ -3122,7 +3122,7 @@ REFUSED     test_inherited_initialize_default_arg
 REFUSED     test_inherited_ivar_late_widen_layout
 REFUSED     test_inherited_kwarg_nil_default_string_ivar
 PASS        test_inherited_method_kwarg_block_self
-BUILDFAIL   test_inherited_self_boxed_class
+PASS        test_inherited_self_boxed_class
 PASS        test_inherited_setter_two_paths_alias
 REFUSED     test_initialize_block_param
 REFUSED     test_initialize_copy_super_object
@@ -3830,7 +3830,7 @@ PASS        test_issue_3199
 REFUSED     test_issue_3200
 REFUSED     test_issue_3201
 REFUSED     test_issue_3204
-BUILDFAIL   test_issue_3205
+PASS        test_issue_3205
 REFUSED     test_issue_3207
 REFUSED     test_issue_3208
 REFUSED     test_issue_3209
@@ -3855,7 +3855,7 @@ BUILDFAIL   test_issue_3227_container
 PASS        test_issue_3227_container_read_mutation
 REFUSED     test_issue_3227_corners
 REFUSED     test_issue_3227_cross_method
-BUILDFAIL   test_issue_3227_deep_return
+PASS        test_issue_3227_deep_return
 REFUSED     test_issue_3227_full_mutators
 REFUSED     test_issue_3227_iteration_var
 REFUSED     test_issue_3227_ivar_shared
@@ -3884,7 +3884,7 @@ PASS        test_issue_3253
 PASS        test_issue_3254
 REFUSED     test_issue_3258
 REFUSED     test_issue_3262
-BUILDFAIL   test_issue_3263
+PASS        test_issue_3263
 REFUSED     test_issue_3270
 REFUSED     test_issue_3272
 REFUSED     test_issue_3273
@@ -5817,9 +5817,9 @@ REFUSED     test_range_dup_unfrozen
 PASS        test_range_each_fusion
 PASS        test_range_each_no_block_param
 PASS        test_range_each_no_block
-DIFF        test_range_each_slice_answers_receiver
+PASS        test_range_each_slice_answers_receiver
 PASS        test_range_each_slice_cons
-DIFF        test_range_each_slice_returns_receiver
+PASS        test_range_each_slice_returns_receiver
 REFUSED     test_range_endless_to_set
 REFUSED     test_range_endpoint_arg_changed
 REFUSED     test_range_endpoint_arg_identity
@@ -5866,7 +5866,7 @@ REFUSED     test_range_respond_to_empty
 PASS        test_range_select_with_index
 PASS        test_range_size_infinite_local
 REFUSED     test_range_step_bad_stride
-REFUSED     test_range_step_block_value
+PASS        test_range_step_block_value
 REFUSED     test_range_step_empty_literal_stride
 PASS        test_range_step_endless_block
 PASS        test_range_step_endless
@@ -6547,7 +6547,7 @@ REFUSED     test_sort_by_rational_key
 PASS        test_sort_by_time_key
 BUILDFAIL   test_sort_by_with_index_offset
 PASS        test_sort_by_with_index
-DIFF        test_sort_min_max_block_comparator
+PASS        test_sort_min_max_block_comparator
 PASS        test_sort_mixed_type_raises
 REFUSED     test_sort_with_comparator
 REFUSED     test_source_encoding
@@ -6735,7 +6735,7 @@ BUILDFAIL   test_string_aref_regexp_value
 REFUSED     test_string_arg_conformance
 REFUSED     test_string_array_append_value
 PASS        test_string_array_chained_push
-BUILDFAIL   test_string_array_global_push
+PASS        test_string_array_global_push
 PASS        test_string_array_insert_element
 REFUSED     test_string_array_reader_value
 PASS        test_string_array_rebound_iterator_alias
@@ -6849,10 +6849,10 @@ REFUSED     test_string_gather_optional_post
 REFUSED     test_string_gather_short_splat_lead
 REFUSED     test_string_global_after_mutations
 REFUSED     test_string_global_alias_mutation
-BUILDFAIL   test_string_global_array_each_mutation
+PASS        test_string_global_array_each_mutation
 REFUSED     test_string_global_cvar_shared
 BUILDFAIL   test_string_global_handle_param
-BUILDFAIL   test_string_global_hash_element_mutation
+PASS        test_string_global_hash_element_mutation
 REFUSED     test_string_global_identity_after_mutations
 REFUSED     test_string_gsub_block_arg
 PASS        test_string_gsub_block
@@ -7676,7 +7676,7 @@ REFUSED     test_uninit_const_raises_nameerror
 PASS        test_uninit_ivar_returns_nil
 REFUSED     test_uniq_bang_block_result
 REFUSED     test_uniq_block_boxed_receiver
-BUILDFAIL   test_uniq_block_pair_splat
+PASS        test_uniq_block_pair_splat
 PASS        test_uniq_block
 REFUSED     test_uniq_user_eql_hash
 REFUSED     test_unknown_typed_enum_value

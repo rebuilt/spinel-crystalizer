@@ -6431,6 +6431,23 @@ element (nil on empty) like `sp_arr_min/max`. Manifest delta is 3 programs:
 whose first error is elsewhere. Expected: **PASS 1,144**, DIFF 57, BUILDFAIL 313,
 REFUSED 6,423.
 
+### M3 iteration 273: run `20261029-185031` adopted (1,144 PASS) (2026-10-30)
+
+The driver's full run at HEAD (`7ca125435`) is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,144 /
+DIFF 57 / EXITDIFF 2 / BUILDFAIL 313 / BUILDTIMEOUT 0 / REFUSED 6,423** over
+7,939 programs, with `crystal_corpus_gate.sh` reporting 0 regressions against the
+previous 1,121 baseline. The +23 PASS delta covers iterations 259–272 exactly:
+`Hash#count` (+1), `Dir.glob` negated classes (+1), runtime-ndigits Float
+rounding (+1), the zero-argument Array set operations (+2), global slot type
+consistency (+4), pinned global containers (+4), the bare `Array.new`/`Hash.new`
+global slot (+1), the `uniq` block row (+1), `each_cons` short windows (+1), the
+self-returning Range/Hash iterators (+4), the nested poly read (+1), the boxed
+array shovel (+1) and the min/max comparator block (+1). DIFF falls 68→57 and
+BUILDFAIL 323→313; the 11 inventory rows whose programs are no longer DIFF
+(`test_basicobject_dup_rescued` is now a named refusal, the rest are PASSes) are
+removed, and the inventory check against the run is clean.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
