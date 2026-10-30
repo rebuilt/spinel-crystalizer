@@ -6838,6 +6838,17 @@ over the 8 changed programs: `test_array_slice_start_oob_nil` REFUSED→PASS,
 variable range is not nil-tolerant yet) and one REFUSED→BUILDFAIL; no PASS lost.
 Expected: **PASS 1,197**, DIFF 57, BUILDFAIL 329, REFUSED 6,356.
 
+### M3 iteration 298: three probes measured and reverted (2026-10-30)
+
+No source change. (1) Counting an `if x` predicate read as nil-safe in the
+nil-use tally changed one unrelated emission and left
+`test_array_literal_range_past_end`'s nilable declaration unfixed (the unsafe
+read is in the `&.` desugar). (2) A guarded-read parent-chain helper was dead on
+arrival (the scan already narrows reads). (3) `Array#intersect?` over `sp_eql`
+un-refused both targets, but they fail on the `end,` parse trap and on
+`Array#difference` over a union — 0 PASS, 2 REFUSED→BUILDFAIL. All three were
+reverted; the manifest and the counts are unchanged.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 297: Array range/slice nil reads)
-Base commit: `9994b54df` (iteration 296)
+Last updated: 2026-10-30 (iteration 298: guard tally / intersect? probes)
+Base commit: `6c987c5a7` (iteration 297)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,195** adopted (run `20261030-151729`, 0 regressions); DIFF 56
 (0 fixable); BUILDFAIL 328; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,358
@@ -9,7 +9,18 @@ PASS **1,195** adopted (run `20261030-151729`, 0 regressions); DIFF 56
 REFUSED 6,356)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **Array range/start-len reads answer nil (1 PASS).** Ruby's Array read
+Status: **no source change; three probes measured and reverted.** (1) The
+`if x`-guarded read in the nil-use tally: counting the predicate read as safe
+changed one unrelated emission (`test_tuple_elem_local`, still BUILDFAIL) and
+left `test_array_literal_range_past_end`'s nilable declaration unfixed (another
+read in the `&.` desugar is the unsafe one). (2) A guarded-read parent-chain
+helper was written and turned out dead (the scan already has
+`cr_mark_narrowed_reads`). (3) `Array#intersect?` over `sp_eql` un-refused both
+target programs but they fail on unrelated gaps (the `end,` parse trap and
+`Array#difference` on a union) — 0 PASS, 2 REFUSED→BUILDFAIL. Reverted; the tree
+is at `6c987c5a7` with the manifest unchanged and the counts held (PASS 1,197,
+DIFF 57, BUILDFAIL 329, REFUSED 6,356).
+Status (iteration 297): **Array range/start-len reads answer nil (1 PASS).** Ruby's Array read
 answers nil when a range starts outside [-size, size], when a `[start, len]`
 start is out of range, or when the length is negative; the fresh reads used
 Crystal's raising `[]`. Crystal's `a[range]?` agrees on every probed case and
