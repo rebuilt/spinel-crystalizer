@@ -6849,6 +6849,18 @@ un-refused both targets, but they fail on the `end,` parse trap and on
 `Array#difference` over a union — 0 PASS, 2 REFUSED→BUILDFAIL. All three were
 reverted; the manifest and the counts are unchanged.
 
+### M3 iteration 299: the class-value `new` arity gap (2026-10-30)
+
+No source change. Three of the sixteen REFUSED→BUILDFAIL programs behind the
+`Box` mangling fail on `wrong number of arguments for 'Sp_Box.new' (given 1,
+expected 0)`: a class with no `initialize` called with arguments must raise
+Ruby's ArgumentError at run time, but the synthesized zero-argument
+`initialize` makes it a compile error. The constant-receiver case is a small
+guard on `cr_class_init_in_body`; the class-value case (`[Box].map { |c|
+c.new(3) }`) needs a per-class arm in a class-value `new` dispatch that does not
+exist, and the analyzer's TY_CLASS carries no class id for a block parameter.
+The item is parked with its measurement.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
