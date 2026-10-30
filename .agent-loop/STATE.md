@@ -1,15 +1,31 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 274: local assignment in value position)
-Base commit: `6ad806811` (iteration 273)
+Last updated: 2026-10-30 (iteration 275: Integer#chr binary byte; definite-String calls)
+Base commit: `7a158b188` (iteration 274)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,144** adopted (run `20261029-185031`); DIFF 57 (0 fixable);
 BUILDFAIL 313; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,423
-(expected at HEAD after iteration 274: PASS 1,147, DIFF 57, BUILDFAIL 316,
-REFUSED 6,417)
+(expected at HEAD after iteration 275: PASS 1,148, DIFF 57, BUILDFAIL 318,
+REFUSED 6,414)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **local assignment in value position (3 REFUSED→PASS).** `cr_emit_expr`
+Status: **Integer#chr answers a binary byte; definite-String calls (REFUSED→PASS).**
+`sp_int_chr` was `n.chr.to_s`, so Crystal UTF-8-encoded 0x80..0xFF into two
+bytes where CRuby answers one binary byte, and >255 printed a character where
+Ruby raises RangeError. A conditional `sp_int_chr_b` now answers
+`String.new(Bytes[n.to_u8])` for 0..255 and raises; it is emitted in the
+POST-body prelude beside the per-program `RangeError` class (a pre-body
+placement compiled no helper and regressed four PASSes). The old helper text is
+left byte-identical so non-chr programs keep their manifest hash.
+`cr_recv_definite_str` now accepts a call whose analyzer type is a definite
+String for chomp/ord/chop, denying `gets`/`lines`/`first`/`last` and non-String
+index receivers (their programs hide unrelated ARGF/line gaps). Measured over
+the 101 programs mentioning `.ord`/`.chomp`/`.chop`/`.chr`:
+`test_string_with_embedded_nul` REFUSED→PASS, `test_io_nul_bytes` and
+`test_poly_string_char_index` REFUSED→BUILDFAIL, no new DIFF/EXITDIFF and no
+PASS lost. Manifest delta is exactly the nine chr emitters. Expected at HEAD:
+**PASS 1,148**, DIFF 57, BUILDFAIL 318, REFUSED 6,414.
+Status (iteration 274): **local assignment in value position (3 REFUSED→PASS).** `cr_emit_expr`
 had no `LocalVariableWriteNode` case, so `x = (y = v)`, `f(k = v)` and a
 parenthesised assignment as a body value were the expression fallback. They now
 emit the parenthesised rebinding, gated to the two shapes measured to translate
@@ -1451,10 +1467,10 @@ None. Run `20261029-185031` is adopted (PASS 1,144, 0 regressions, 57 DIFFs
 classified, inventory clean; re-baselined in iteration 273). Its +23 delta over
 the 1,121 baseline is exactly the iterations 259–272 conversions; DIFF falls
 68→57 and BUILDFAIL 323→313. The older run `20261029-180038` (1,136) is
-superseded by it. Iteration 274's +3 PASS / +3 BUILDFAIL is not yet in a run;
-the next loop-owned full run should read **1,147 PASS, DIFF 57, BUILDFAIL 316,
-REFUSED 6,417** and no new inventory rows are owed (the three conversions are
-REFUSED→BUILDFAIL, not DIFF).
+superseded by it. Iterations 274–275 are not yet in a run: the next loop-owned
+full run should read **1,148 PASS, DIFF 57, BUILDFAIL 318, REFUSED 6,414** and
+no new inventory rows are owed (all five conversions are REFUSED→BUILDFAIL or
+REFUSED→PASS, not DIFF).
 
 ## Tree note (other writer)
 
@@ -1804,16 +1820,21 @@ Candidate order for the next iteration, cheapest first:
    one BUILDFAIL; the other twelve are method returns, class-constant
    receivers, ternary arms, `.default(...)` arguments or poly symbol-keyed
    hashes. The bucket is four seams, not one pin. Reverted.
-2. **A `String#bytes`/`Integer#chr` byte-model pair** (items 6 and 10 below):
-   `sp_int_chr` currently returns `n.chr.to_s`, which UTF-8-encodes 0x80..0xFF
-   into two bytes where Ruby answers one binary byte; `String.new(Bytes[n])`
-   was probed and Crystal keeps `.size`/`.byte_at`/`s[i,1]?` exact on invalid
-   bytes. The canary `test_string_with_embedded_nul` also needs the
-   call-receiver definite-String fact for `.ord` (`0.chr.ord`), so take the
-   `sp_int_chr` helper first and measure its own users.
-3. The boxed-parameter / union-receiver path (item 1): still the root of the
+2. ~~**A `String#bytes`/`Integer#chr` byte-model pair**~~ — **the chr half landed
+   at iteration 275** (+1 PASS, `test_string_with_embedded_nul`, plus two
+   REFUSED→BUILDFAIL). `sp_int_chr_b` is the exact binary-byte helper and
+   `cr_recv_definite_str` now takes definite-String calls for chomp/ord/chop.
+   The `String#bytes` half is still open (Crystal answers `Array(UInt8)` where
+   Ruby answers `Array(Integer)`); it was not needed for the canary and was
+   not measured this iteration.
+3. **The next measured candidates**: `String#bytes` -> `.map(&.to_i64)` (item
+   6; measured status-neutral at 217, re-measure after the byte/chr rung), the
+   `strip!`/`chomp!` mutator tail on a literal receiver (item 9), or the
+   `e.message` assert (item 19, parked on M2's zero-fixable criterion). Prefer
+   a rung with a measured PASS canary over a name table.
+4. The boxed-parameter / union-receiver path (item 1): still the root of the
    `sp_send_any`/typed-store clusters and the alleged `CR_POLY_BOXED` rung; it
-   needs a full-run validation, so it is the fallback when (2) stalls.
+   needs a full-run validation, so it is the fallback when (3) stalls.
 
 ## History pointer
 

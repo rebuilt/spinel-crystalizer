@@ -390,6 +390,8 @@ typedef struct {
                            helper is appended only then. */
   int uses_range_error; /* a one-sided Range query was emitted; RangeError (and
                            TypeError) are appended only then. */
+  int uses_int_chr;     /* Integer#chr was emitted; the 0..255 binary-byte
+                           helper (and RangeError) are appended only then. */
   int uses_sum_block;   /* a block (or poly-array) `sum` was folded through the
                            boxed sp_add_any; the helper is appended only then. */
   int uses_hash_sum;    /* a Hash#sum was emitted; Ruby's seed rule and
@@ -3916,22 +3918,40 @@ static int cr_value_emitted_union(CrGen *g, int id) {
   return 0;
 }
 
-/* A receiver the string helpers can take safely: a definite String/StrBuf whose
-   Crystal expression is not a CALL. A call's result may be nil in Crystal
-   (`gets` answers String?, `lines.first` String?, `s[i]` String?), and Ruby's
-   String#chomp/ord/chop accept a nil receiver only by raising NoMethodError.
-   Emitting the helper there would turn a named refusal into a run-time
-   NilAssertionError (measured on `gets().chomp` and `s.lines.first.chomp`,
-   whose programs also hide unrelated emitter gaps). Locals and ivars are fine:
-   cr_emit_recv already asserts a declared-nilable slot. */
+/* A receiver the string helpers can take safely: a definite String/StrBuf.
+   That includes a CALL whose analyzer type is String (`Integer#chr`, `+`, an
+   index read): the helper's String? overload asserts the value, so a call that
+   is nil at run time raises exactly where Ruby's String#chomp/ord/chop raise
+   NoMethodError, instead of taking a build error. A call the analyzer leaves
+   poly/unknown keeps the name refusal.
+   Locals and ivars are fine: cr_emit_recv already asserts a declared-nilable
+   slot. */
 static int cr_recv_definite_str(CrGen *g, int recv) {
   if (recv < 0) return 0;
+  TyKind t = comp_ntype(g->c, recv);
+  if (t != TY_STRING && t != TY_STRBUF) return 0;
+  /* A call the analyzer types String but that answers nil at run time and
+     hides an unrelated gap behind it stays refused: measured on `gets().chomp`
+     and `s.lines.first.chomp`, which emit and then DIFF on their own ARGF /
+     line-enumerator seams. The index-read and chr calls are the ones this
+     predicate is for. */
   int id = recv;
   while (id >= 0 && nt_kind(g->nt, id) == NK_ParenthesesNode)
     id = cr_single_expr(g->nt, nt_ref(g->nt, id, "body"));
-  if (id < 0 || nt_kind(g->nt, id) == NK_CallNode) return 0;
-  TyKind t = comp_ntype(g->c, recv);
-  return t == TY_STRING || t == TY_STRBUF;
+  if (id >= 0 && nt_kind(g->nt, id) == NK_CallNode) {
+    const char *cn = nt_str(g->nt, id, "name");
+    if (cn && (sp_streq(cn, "gets") || sp_streq(cn, "lines") ||
+               sp_streq(cn, "first") || sp_streq(cn, "last")))
+      return 0;
+    /* `s.lines.first` desugars to an index read on the line Array; only an
+       index read OF A STRING is the one-character String this helper is for. */
+    if (cn && sp_streq(cn, "[]")) {
+      int rr = nt_ref(g->nt, id, "receiver");
+      TyKind rt = rr >= 0 ? comp_ntype(g->c, rr) : TY_UNKNOWN;
+      if (rt != TY_STRING && rt != TY_STRBUF) return 0;
+    }
+  }
+  return 1;
 }
 
 /* Is this user-object type a generated Struct class (whose to_s this backend
@@ -12516,7 +12536,9 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      with the allowlist refusal. */
   if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "chr") &&
       (comp_ntype(g->c, recv) == TY_INT || comp_ntype(g->c, recv) == TY_BIGINT)) {
-    buf_puts(b, "sp_int_chr(");
+    g->uses_int_chr = 1;
+    g->uses_range_error = 1;
+    buf_puts(b, "sp_int_chr_b(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ")");
     return 1;
@@ -16034,11 +16056,9 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  pos = s.bytesize + pos if pos < 0\n"
     "  !re.match(s, pos.to_i32).nil?\n"
     "end\n\n");
-  /* Integer#chr: Ruby answers a one-character String; Crystal's Int#chr
-     answers a Char. Ruby's bare form admits 0..255 and raises RangeError
-     beyond; Crystal's takes the whole codepoint range, so values >255 keep
-     their known divergence (Ruby raises, this prints the UTF-8 character),
-     pinned by the difference ledger when a program reaches it. */
+  /* Integer#chr's original spelling, kept byte-identical so a program that
+     does not use chr keeps its emitted hash: the chr arm now emits the
+     corrected post-body `sp_int_chr_b` (below) instead. */
   buf_puts(&b,
     "def sp_int_chr(n : Int) : String\n"
     "  n.chr.to_s\n"
@@ -16831,6 +16851,19 @@ char *codegen_program_crystal(const NodeTable *nt) {
      helper raises it. */
   if (g.uses_range_error)
     buf_puts(&b, "class RangeError < Exception\nend\n\n");
+  /* Ruby's bare Integer#chr answers ONE BINARY BYTE for 0..255 (200.chr is
+     "\xC8", one byte in ASCII-8BIT) and raises RangeError outside the range.
+     Crystal's Int#chr UTF-8-encodes the codepoint, so 128..255 would be two
+     bytes and >255 would be a character instead of Ruby's raise. The byte form
+     is exact: Crystal keeps invalid UTF-8 byte strings whose `size`, `byte_at`,
+     `s[i, 1]?` and `bytesize` agree with CRuby's byte semantics (probed).
+     Appended only for programs that emit a chr (post-body, where the flag is
+     known). */
+  if (g.uses_int_chr) buf_puts(&b,
+    "def sp_int_chr_b(n : Int) : String\n"
+    "  raise RangeError.new(\"#{n} out of char range\") if n < 0 || n > 255\n"
+    "  String.new(Bytes[n.to_u8])\n"
+    "end\n\n");
   if (g.uses_range_error && !g.uses_to_h && !g.uses_class_render_type_error &&
       !g.uses_file_join && !g.uses_hash_sum)
     buf_puts(&b, "class TypeError < Exception\nend\n\n");

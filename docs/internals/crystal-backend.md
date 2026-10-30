@@ -6467,6 +6467,26 @@ three REFUSED→BUILDFAIL conversions on unrelated next errors; no new DIFF or
 EXITDIFF. Manifest delta is exactly those six programs. Expected: **PASS 1,147**,
 DIFF 57, BUILDFAIL 316, REFUSED 6,417.
 
+### M3 iteration 275: Integer#chr answers a binary byte; definite-String calls (REFUSED→PASS) (2026-10-30)
+
+`sp_int_chr` was `n.chr.to_s`: Crystal's `Int#chr` UTF-8-encodes the codepoint,
+so `200.chr` was two bytes where CRuby answers the single binary byte `\xC8`,
+and >255 was a character where Ruby raises `RangeError`. A conditional
+`sp_int_chr_b` now answers `String.new(Bytes[n.to_u8])` for 0..255 and raises
+Ruby's `RangeError` outside; it is emitted in the POST-body prelude next to the
+per-program `RangeError` class (a pre-body placement compiled no helper and
+regressed four PASSes), and the old `sp_int_chr` text is left byte-identical so
+non-chr programs keep their manifest hash. `cr_recv_definite_str` now accepts a
+CallNode whose analyzer type is String/StrBuf for the `chomp`/`ord`/`chop`
+helpers, with `gets`/`lines`/`first`/`last` and non-String index receivers
+denied (their programs hide unrelated ARGF/line-enumerator gaps). Measured over
+the 101 programs mentioning `.ord`/`.chomp`/`.chop`/`.chr`:
+`test_string_with_embedded_nul` REFUSED→PASS, `test_io_nul_bytes` and
+`test_poly_string_char_index` REFUSED→BUILDFAIL (nilable `data.size`, a
+top-level ivar), no new DIFF/EXITDIFF and no PASS lost. Manifest delta is
+exactly the nine chr emitters. Expected: **PASS 1,148**, DIFF 57, BUILDFAIL 318,
+REFUSED 6,414.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
