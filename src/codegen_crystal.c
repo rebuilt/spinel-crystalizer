@@ -366,6 +366,9 @@ typedef struct {
                            helper is appended then. */
   int uses_ident;      /* `equal?` was translated; the identity helper (same?
                            for references, class+value for scalars) is appended. */
+  int uses_class_of_boxed; /* `.class` on a boxed value; the unboxing name
+                           shim is appended then (SpClassName itself is
+                           unconditional, this wrapper is not). */
   int uses_catch;      /* catch/throw was emitted; the SpThrow exception and the
                            tag-matching sp_catch helper are appended only then. */
   int catch_depth;     /* lexically inside a `catch` block: a `throw` outside one
@@ -2003,13 +2006,19 @@ static int cr_glob_poly(CrGen *g, int gi) {
    asks its SpValue for truthiness. Used for if/unless/while/until only -- `a ||
    b` is NOT a condition: Ruby's `||` answers the operand VALUE, so rewriting it
    to a boolean would change the result. */
+/* The index of a global in the emitted SpGlob module, or -1. */
+static int cr_glob_index(CrGen *g, const char *n) {
+  if (!n) return -1;
+  for (int i = 0; i < g->nglobs; i++)
+    if (g->globs[i] && sp_streq(g->globs[i], n)) return i;
+  return -1;
+}
+
 /* True when `id` is a read of a global whose SpGlob slot is the boxed SpValue. */
 static int cr_recv_boxed_global(CrGen *g, int id) {
   if (id < 0 || nt_kind(g->nt, id) != NK_GlobalVariableReadNode) return 0;
-  const char *gn = nt_str(g->nt, id, "name");
-  for (int i = 0; gn && i < g->nglobs; i++)
-    if (g->globs[i] && sp_streq(g->globs[i], gn)) return cr_glob_poly(g, i);
-  return 0;
+  int gi = cr_glob_index(g, nt_str(g->nt, id, "name"));
+  return gi >= 0 ? cr_glob_poly(g, gi) : 0;
 }
 
 /* True when `id` evaluates to an SpValue whose Ruby truthiness Crystal's own
@@ -2638,6 +2647,21 @@ static int cr_recv_pin_kind(CrGen *g, int recv) {
     if (cr_pin_has_ivar(g, &g->poly_arrays, recv)) return 1;
     if (cr_pin_has_ivar(g, &g->poly_hashes, recv)) return 2;
     return 0;
+  }
+  /* A global whose SpGlob slot is a poly container holds the naked
+     Array(SpValue)/Hash(K, SpValue) spelling (see cr_glob_slot_type), so it is
+     the same carrier a pinned local is: an element read of it is an SpValue and
+     a store through it boxes. */
+  if (k == NK_GlobalVariableReadNode) {
+    int gi = cr_glob_index(g, nt_str(g->nt, recv, "name"));
+    if (gi < 0) return 0;
+    switch (g->glob_types[gi]) {
+      case TY_POLY_ARRAY: return 1;
+      case TY_POLY_POLY_HASH:
+      case TY_STR_POLY_HASH:
+      case TY_SYM_POLY_HASH: return 2;
+      default: return 0;
+    }
   }
   if (CR_POLY_CONTAINERS && k == NK_CallNode) {
     const char *cn = nt_str(g->nt, recv, "name");
@@ -5968,6 +5992,27 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       buf_puts(b, "SpGlob.");
       cr_glob_member(n + 1, b);
       buf_puts(b, " = ");
+      /* A BARE empty container literal written into a concrete container slot
+         takes the slot's element spelling. In value position `{}`/`[]` emit
+         their boxed fallback (Hash(SpValue, SpValue)/Array(SpValue)), which does
+         not fit a slot the analyzer typed Hash(String, SpValue) or Array(Int64). */
+      if (!cr_glob_poly(g, gi)) {
+        int vn = nt_ref(g->nt, id, "value");
+        NodeKind vk = vn >= 0 ? nt_kind(g->nt, vn) : NK_NONE;
+        if (vk == NK_ArrayNode || vk == NK_HashNode) {
+          int en = 0;
+          nt_arr(g->nt, vn, "elements", &en);
+          if (en == 0) {
+            Buf tb; memset(&tb, 0, sizeof tb);
+            if (cr_glob_slot_type(g, gi, &tb)) {
+              buf_printf(b, "%s.new", tb.p);
+              free(tb.p);
+              return;
+            }
+            free(tb.p);
+          }
+        }
+      }
       if (cr_glob_poly(g, gi)) { buf_puts(b, "sp_box("); }
       cr_emit_expr(g, nt_ref(g->nt, id, "value"), b);
       if (cr_glob_poly(g, gi)) { buf_puts(b, ")"); }
@@ -7623,6 +7668,21 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's `x.class` on a boxed value: the runtime name shim answers it. The
+     dispatch seam has no "class" arm (SpBox knows no such method), so
+     `x.class.to_s` on a boxed element raised where the class-render arm already
+     answered the `p`-position spelling. The wrapper unboxes the box (and keeps a
+     boxed scalar's own name) because SpClassName's renderer sees SpBox otherwise. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "class") &&
+      (cr_recv_boxed(g, recv) || cr_recv_boxed_global(g, recv)) &&
+      !cr_user_method_ok(g, name, TY_POLY, 0)) {
+    g->uses_class_of_boxed = 1;
+    buf_puts(b, "sp_class_of_boxed(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
   /* A call on a widened receiver: the run-time value's own kind decides what
      answers, so it goes through the boxed dispatch. This is the seam that lets
      `x.m` work when x is a poly slot -- an Integer, a String, an Array, a user
@@ -8619,8 +8679,14 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
     int savr = g->nil_ok; g->nil_ok = 0;
     /* A widened hash's keys are SpValue, so a read on it boxes the key. The
        array case reads with a concrete index and needs none. A pinned ivar or
-       constant hash consults the same pin cr_recv_pin_kind answers. */
+       constant hash consults the same pin cr_recv_pin_kind answers. A global's
+       slot is K-V typed, so only the fully poly Hash(SpValue, SpValue) boxes its
+       keys (a Hash(String, SpValue) takes the String as-is). */
     int box_key = cr_recv_pin_kind(g, recv) == 2;
+    if (box_key && nt_kind(g->nt, recv) == NK_GlobalVariableReadNode) {
+      int gi = cr_glob_index(g, nt_str(g->nt, recv, "name"));
+      box_key = gi >= 0 && g->glob_types[gi] == TY_POLY_POLY_HASH;
+    }
     /* Ruby's Hash#[] answers nil for a missing key. A widened hash holds
        SpValue, so a nil-intolerant read -- one whose surrounding context would
        not take a nilable answer -- still has to answer Ruby's nil rather than
@@ -8731,6 +8797,33 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
         buf_puts(b, "nil");
         return 1;
       }
+    }
+  }
+  /* A global whose SpGlob slot is a KNOWN K-V hash (Hash(String, SpValue) etc.)
+     takes a typed bracket store: the dispatcher's generic else branch stores the
+     raw value into an SpValue slot. Only the statement form is taken -- in value
+     position the bracket assignment answers the boxed value, where Ruby's
+     assignment answers the raw one. */
+  if (!g->cur_ctx.value && recv >= 0 && argc == 2 && poly_store &&
+      sp_streq(name, "[]=") && nt_kind(g->nt, recv) == NK_GlobalVariableReadNode) {
+    int gi = cr_glob_index(g, nt_str(g->nt, recv, "name"));
+    int pk = 0;
+    if (gi >= 0 && !cr_glob_poly(g, gi)) {
+      switch (g->glob_types[gi]) {
+        case TY_STR_POLY_HASH: case TY_SYM_POLY_HASH: pk = 1; break;
+        case TY_POLY_POLY_HASH: pk = 2; break;
+        default: break;
+      }
+    }
+    if (pk) {
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, "[");
+      if (pk == 2) { buf_puts(b, "sp_box("); cr_emit_expr(g, argv[0], b); buf_puts(b, ")"); }
+      else cr_emit_expr(g, argv[0], b);
+      buf_puts(b, "] = sp_box(");
+      cr_emit_expr(g, argv[1], b);
+      buf_puts(b, ")");
+      return 1;
     }
   }
   if (recv >= 0 && sp_streq(name, "[]=") && argc == 2 && poly_store &&
@@ -9362,13 +9455,13 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   }
   /* Ruby's `equal?` is object identity: `same?` for references, class and value
      for immediates (so `1.equal?(1.0)` is false, and `1.equal?("a")` cannot
-     raise). A BOXED receiver or operand keeps the old refusal: the SpValue
-     wrapper's identity is the box's, not the wrapped object's, so a shared
-     object reaching two poly slots would answer false where Ruby says true. */
+     raise). A BOXED OPERAND is allowed: sp_ident unboxes one boxed side, so a
+     shared object read back out of a global container still answers true. A
+     boxed RECEIVER keeps the refusal (its static type is poly, excluded above). */
   if (recv >= 0 && sp_streq(name, "equal?") && argc == 1 && block < 0 &&
       srt != TY_POLY && srt != TY_UNKNOWN &&
       !(cr_str_literal_value(g, recv) && cr_str_literal_value(g, argv[0])) &&
-      !cr_node_is_spvalue(g, recv) && !cr_node_is_spvalue(g, argv[0]) &&
+      !cr_node_is_spvalue(g, recv) &&
       !cr_user_method_ok(g, name, srt, 0)) {
     g->uses_ident = 1;
     buf_puts(b, "sp_ident(");
@@ -17847,6 +17940,11 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  r = Hash(K, V).new\n"
     "  h.each { |hk, hv| r[hk] = hv unless keys.any? { |k| sp_eql(hk, k) } }\n"
     "  r\n"
+    "end\n\n");
+  if (g.uses_class_of_boxed) buf_puts(&b,
+    "def sp_class_of_boxed(v : SpValue) : SpClassName\n"
+    "  r = v.raw\n"
+    "  r.is_a?(SpBox) ? sp_class_of(r.val) : sp_class_of(r)\n"
     "end\n\n");
   if (g.uses_ident) buf_puts(&b,
     "def sp_ident(a, b) : Bool\n"

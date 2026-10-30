@@ -1,15 +1,31 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 264: global slot type consistency)
-Base commit: `b8b3e6b66` (iteration 263)
+Last updated: 2026-10-29 (iteration 265: global containers are pinned carriers)
+Base commit: `b297402a1` (iteration 264)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,121** adopted (run `20261029-125834`); DIFF 68 (0 fixable);
 BUILDFAIL 323; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,425
-(expected at HEAD after iteration 264: PASS 1,130, DIFF 64, BUILDFAIL 319,
+(expected at HEAD after iteration 265: PASS 1,134, DIFF 64, BUILDFAIL 315,
 REFUSED 6,424)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, and `20261029-125834` 1,121. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **Global slots pick one type for declaration and write (4
+Status: **Global containers are pinned carriers (4 BUILDFAIL→PASS).** A global
+whose slot is a poly container is a naked `Array(SpValue)`/`Hash(String,
+SpValue)`, but `cr_recv_pin_kind` did not know it, so an element read of it was
+not an SpValue: `$a[0] << "!"` emitted `<<` on an SpValue and a hash store went
+through the dispatcher's raw else branch. The pin now answers from the slot
+kind, so the boxed shovel (in-place through the SpStr) and the boxed store
+apply; a bare empty container written into a concrete slot takes the slot's
+spelling, a statement-position K-V hash store is typed, and only a fully poly
+hash boxes its keys. `x.class` on a boxed value now goes through a conditional
+`sp_class_of_boxed` (the dispatch seam has no `class` arm). Manifest delta is 11
+programs; a targeted run over all 16 global programs reports 8 PASS (the four
+iteration-264 conversions plus `test_string_array_global_push`,
+`test_string_global_array_each_mutation`,
+`test_string_global_hash_element_mutation`,
+`test_inherited_self_boxed_class`) and 8 BUILDFAIL, no DIFF. Expected at HEAD:
+**PASS 1,134**, DIFF 64, BUILDFAIL 315, REFUSED 6,424.
+Status (iteration 264): **Global slots pick one type for declaration and write (4
 BUILDFAIL→PASS).** The SpGlob declaration fell back to `SpValue` when
 `cr_map_type` declined a kind while the write boxed only for `TY_POLY`, so a
 poly array/hash or nil slot shipped a raw value into an `SpValue` setter.
@@ -1602,6 +1618,14 @@ or a nilable-call receiver first).
     the analyzer's STRBUF), a class-object union box (`sp_box(A.class |
     B.class)`), and a nullable ivar read. The `nil?`/`equal?` fixes are in the
     runtime seams, not the globals.
+25. ~~**Global containers are pinned carriers**~~ — **landed at iteration 265**
+    (+4 BUILDFAIL→PASS: the three string-global mutation programs and
+    `test_inherited_self_boxed_class`). The remaining 8 global programs still
+    fail on different seams: a String/SpStr slot (`$g = +"g"` writes an SpStr
+    into a `String?` slot — the slot should follow the analyzer's STRBUF), a
+    class-object union box, a nullable ivar read, and a `sp_store_any` element
+    type. The boxed `class` shim (`sp_class_of_boxed`) is conditional so it does
+    not churn the unconditional `SpClassName` block.
 
 ## History pointer
 

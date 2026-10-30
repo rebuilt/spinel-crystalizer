@@ -6298,6 +6298,30 @@ exactly those 31 keeps all 10 baselined PASSes and adds 4. The stray
 `DBG cond` fprintf committed with iteration 249 is removed.
 Expected: **PASS 1,130**, DIFF 64, BUILDFAIL 319, REFUSED 6,424.
 
+### M3 iteration 265: global containers are pinned carriers (4 BUILDFAIL→PASS) (2026-10-29)
+
+A global whose slot is a poly container is a naked `Array(SpValue)` /
+`Hash(String, SpValue)`, but `cr_recv_pin_kind` did not know that, so an element
+read of it was not recognised as an `SpValue`: `$a[0] << "!"` emitted a
+`<<` on an `SpValue` (a build error) and a hash store on the global went through
+the dispatcher's generic branch, which stores a raw value into an `SpValue`
+slot. The pin now answers 1/2 from the slot kind, so the boxed shovel arm
+(`sp_shovel_boxed`, which appends in place through the SpStr) and the boxed
+store apply. A bare empty container written into a concrete slot takes the
+slot's spelling (`$fields = {}` is `Hash(String, SpValue).new`), a
+statement-position hash store on a K-V global is a typed `h[k] = sp_box(v)`, and
+only `Hash(SpValue, SpValue)` boxes its keys on a read. `x.class` on a boxed
+value then raised in the dispatch seam, which has no `class` arm, so it now goes
+through a conditional `sp_class_of_boxed` (unboxing before the unconditional
+name shim). Manifest delta is 11 programs (the global ones); a targeted run over
+all 16 global programs reports 8 PASS (the four iteration-264 conversions plus
+`test_string_array_global_push`, `test_string_global_array_each_mutation`,
+`test_string_global_hash_element_mutation` and
+`test_inherited_self_boxed_class`) and 8 BUILDFAIL, no DIFF. The three string
+programs are ones the C backend refuses (it cannot share a mutable String
+through a global); the boxed carrier keeps the identity, so they match CRuby.
+Expected: **PASS 1,134**, DIFF 64, BUILDFAIL 315, REFUSED 6,424.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
