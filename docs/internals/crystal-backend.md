@@ -6547,6 +6547,27 @@ over all 32 programs mentioning `.divmod(`: `test_tuple_inspect` REFUSED→PASS,
 no other transition and no PASS lost; manifest delta is exactly that program.
 Expected: **PASS 1,152**, DIFF 57, BUILDFAIL 318, REFUSED 6,410.
 
+### M3 iteration 280: Hash#values_at / Hash#fetch_values (3 REFUSED→PASS) (2026-10-30)
+
+Ruby's `Hash#values_at` answers an Array and pads a missing key with nil;
+Crystal's answers a **Tuple** and raises KeyError. `Hash#fetch_values` had no
+Crystal form at all: Ruby answers the values in argument order, raises KeyError
+carrying the first missing key (`key not found: <inspect>`, unless a block
+answers it), and answers `[]` with no keys. One arm in `cr_emit_call_special`
+now routes both names through `sp_hash_values_at` (Array, nil padding) and
+`sp_hash_fetch_values` (reusing `sp_hash_fetch`, plus a block overload that
+boxes its answer). A widened `Hash(SpValue, SpValue)` boxes its keys; a key of
+another kind than a concrete hash's keeps a named refusal (the typed Hash cannot
+take it), and so does a default hash (Ruby's `values_at` answers the default,
+which the plain helper cannot see). When every requested key is a literal key of
+the receiver's only hash literal, `sp_hash_values_at_present` keeps the element
+non-nilable, so `values_at(k).each { |v| v << "@" }` binds a concrete `SpStr`.
+Measured over all 84 programs mentioning either name:
+`test_hash_fetch_keyerror_message`, `test_hash_values_at_appending_block` and
+`test_hash_values_at_fetch_values` are REFUSED→PASS, with no other transition,
+no PASS lost and no new DIFF; the manifest delta is exactly those three.
+Expected: **PASS 1,155**, DIFF 57, BUILDFAIL 318, REFUSED 6,407.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

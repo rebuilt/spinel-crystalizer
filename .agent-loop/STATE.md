@@ -1,15 +1,30 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 279: Integer#divmod's Array shape)
-Base commit: `42a0e37e3` (iteration 278)
+Last updated: 2026-10-30 (iteration 280: Hash#values_at / Hash#fetch_values)
+Base commit: `f3355bff6` (iteration 279)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,151** adopted (run `20261030-081452`); DIFF 57 (0 fixable);
 BUILDFAIL 318; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,411
-(expected at HEAD after iteration 279: PASS 1,152, DIFF 57, BUILDFAIL 318,
-REFUSED 6,410)
+(expected at HEAD after iterations 279-280: PASS 1,155, DIFF 57, BUILDFAIL 318,
+REFUSED 6,407)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **Integer#divmod's Array shape (REFUSED→PASS).** Ruby answers `[q, r]`
+Status: **Hash#values_at / Hash#fetch_values (3 REFUSED→PASS).** Crystal's
+`Hash#values_at` answers a Tuple and raises on a missing key; Ruby answers an
+Array and pads nil, and `Hash#fetch_values` (no Crystal form) raises KeyError on
+the first missing key unless a block answers it. Both now route through a
+generic helper pair (`sp_hash_values_at` / `sp_hash_fetch_values`, the latter
+reusing `sp_hash_fetch` so the message is `key not found: <inspect>`); keys of a
+widened hash are boxed, a key of another kind than a concrete hash's and a
+default-hash receiver stay named refusals, and a literal-key call whose keys are
+all in the receiver's only hash literal takes the non-nilable helper so an
+element mutation still binds the concrete `SpStr`. Measured over all 84 programs
+mentioning either name: `test_hash_fetch_keyerror_message`,
+`test_hash_values_at_appending_block` and `test_hash_values_at_fetch_values`
+REFUSED→PASS, no other transition and no PASS lost; manifest delta is exactly
+those three. Expected at HEAD: **PASS 1,155**, DIFF 57, BUILDFAIL 318,
+REFUSED 6,407.
+Status (iteration 279): **Integer#divmod's Array shape (REFUSED→PASS).** Ruby answers `[q, r]`
 with floor division; Crystal's `Int#divmod` answers the same pair as a Tuple
 (`{q, r}` on inspect, a tuple masgn target). The arm emits
 `recv.divmod(arg).to_a` for an Integer receiver and Integer argument (probed
@@ -1882,6 +1897,17 @@ Candidate order for the next iteration, cheapest first:
    Crystal's Float#divmod rounding differs, so only the integer form is likely
    exact), or `Array#fetch_values`' sibling `Hash#fetch_values` (refused by name;
    a Hash element is a [k,v] Array in Ruby).
+   ~~`Hash#fetch_values` (and `Hash#values_at`)~~ — **landed at iteration 280**
+   (3 REFUSED→PASS: `test_hash_fetch_keyerror_message`,
+   `test_hash_values_at_appending_block`, `test_hash_values_at_fetch_values`).
+   The measured next candidates from the re-surveyed refusal frontier (2,080
+   sole-obstacle programs at iteration 280) are: the `instance_of?` trio (3
+   sole, a bare/self receiver and nilable containers), `Array#[]=` slice
+   assignment (`a[start, len] = rhs` / `a[range] = rhs`, 5 sole, the largest
+   coherent method bucket after `method`/`proc`/`Rational`/`Complex`), and the
+   boxed-parameter path below. `String#b` (3 sole) and `byteslice` (3 sole) are
+   blocked behind the byte/encoding model; `String#bytes` remains
+   status-neutral.
 5. The boxed-parameter / union-receiver path (item 1): still the root of the
    `sp_send_any`/typed-store clusters and the alleged `CR_POLY_BOXED` rung; it
    needs a full-run validation, so it is the fallback when (4) stalls.

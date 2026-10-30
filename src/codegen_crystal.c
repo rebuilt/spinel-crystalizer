@@ -287,6 +287,11 @@ typedef struct {
                            emitted; the Symbol/String dispatch is appended. */
   int uses_values_at;   /* Array#values_at was emitted; Ruby's index coercion
                            (Float truncation, Range, nil padding) is appended. */
+  int uses_hash_values_at; /* Hash#values_at was emitted; the Array/nil-padding
+                              helper is appended (Crystal answers a Tuple and
+                              raises on a miss). */
+  int uses_hash_fetch_values; /* Hash#fetch_values was emitted; the KeyError and
+                                 block helpers are appended. */
   /* The user globals the program mentions (everything but `$!`): one class
      property each in the emitted SpGlob module. */
   char *globs[24];
@@ -8564,6 +8569,34 @@ static long long cr_index_upper_bound(CrGen *g, int idx) {
   return -1;
 }
 
+/* True when hash literal `hlit` has a literal key equal to `key` (the three
+   key families an assoc list carries here: Integer, Symbol, String). Used to
+   take the non-nilable values_at helper when every requested key is statically
+   present, so an element read (`values_at(k).each { |v| v << ... }`) keeps the
+   concrete element type Ruby's nil-free answer has. */
+static int cr_hash_literal_has_key(CrGen *g, int hlit, int key) {
+  NodeKind kk = nt_kind(g->nt, key);
+  if (kk != NK_IntegerNode && kk != NK_SymbolNode && kk != NK_StringNode)
+    return 0;
+  int n = 0;
+  const int *els = nt_arr(g->nt, hlit, "elements", &n);
+  for (int i = 0; i < n; i++) {
+    if (nt_kind(g->nt, els[i]) != NK_AssocNode) continue;
+    int lk = nt_ref(g->nt, els[i], "key");
+    if (lk < 0 || nt_kind(g->nt, lk) != kk) continue;
+    if (kk == NK_IntegerNode) {
+      if (nt_int(g->nt, lk, "value", 0) == nt_int(g->nt, key, "value", 0))
+        return 1;
+    } else {
+      const char *field = (kk == NK_StringNode) ? "content" : "value";
+      const char *a = nt_str(g->nt, lk, field);
+      const char *b2 = nt_str(g->nt, key, field);
+      if (a && b2 && sp_streq(a, b2)) return 1;
+    }
+  }
+  return 0;
+}
+
 /* The HashNode literal a local is FIRST bound to, when that is its only write
    in the scope, or -1. Used to recover the literal's key/value families at a
    store the analyzer widened to a poly kind. */
@@ -10135,42 +10168,87 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
-  /* The same for Hash#values_at on a widened hash: box every key. */
-  if (recv >= 0 && block < 0 && argc >= 1 && sp_streq(name, "values_at") &&
-      ty_is_hash(comp_ntype(g->c, recv)) && cr_recv_pin_kind(g, recv) == 2 &&
-      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
-    cr_emit_recv(g, recv, b);
-    buf_puts(b, ".values_at(");
-    for (int i = 0; i < argc; i++) {
-      if (i) buf_puts(b, ", ");
-      buf_puts(b, "sp_box(");
-      cr_emit_expr(g, argv[i], b);
-      buf_puts(b, ")");
-    }
-    buf_puts(b, ")");
-    return 1;
-  }
-
-  /* Hash#values_at on a CONCRETE hash whose key kind cannot take one of the
-     arguments (`h.values_at(nil)` on a Hash(Int64, Int64)): Ruby answers nil for
-     the missing entry, Crystal's typed Hash rejects the key. Name it. */
-  if (recv >= 0 && block < 0 && argc >= 1 && sp_streq(name, "values_at") &&
-      ty_is_hash(comp_ntype(g->c, recv)) && cr_recv_pin_kind(g, recv) != 2 &&
-      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+  /* Ruby's Hash#values_at answers an Array -- nil for a missing key -- where
+     Crystal's answers a Tuple and RAISES on a miss; Hash#fetch_values has no
+     Crystal form at all, and its missing key raises KeyError carrying that key
+     unless a block answers it. Both go through a helper that keeps Ruby's
+     shape (values_at pads nil, fetch_values fetches or calls the block).
+     The keys must have the receiver's key kind: `h.values_at(nil)` on a
+     Hash(Int64, Int64) cannot typecheck, and Ruby's miss there is nil (or a
+     KeyError for fetch_values) at run time, so that shape keeps a named
+     refusal. A default hash is refused too: Ruby's values_at answers the
+     default, which a plain Hash(K, V) helper cannot see. A widened
+     (SpValue-keyed) hash boxes each key, like the read path does. */
+  if (recv >= 0 && (block < 0 || sp_streq(name, "fetch_values")) &&
+      (sp_streq(name, "values_at") || sp_streq(name, "fetch_values")) &&
+      ty_is_hash(comp_ntype(g->c, recv)) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), argc)) {
+    int boxed = cr_recv_pin_kind(g, recv) == 2;
     TyKind hk, hv;
-    if (cr_hash_kv(comp_ntype(g->c, recv), &hk, &hv)) {
+    int kv = cr_hash_kv(comp_ntype(g->c, recv), &hk, &hv);
+    if (cr_local_default_hash(g, recv)) {
+      char why[200];
+      snprintf(why, sizeof why,
+        "Hash#%s on a hash with a default (Ruby answers the default for a "
+        "missing key)", name);
+      cr_mark_unsupported(g, id, why);
+      buf_puts(b, "nil");
+      return 1;
+    }
+    if (argc == 0) {
+      /* `h.values_at` / `h.fetch_values` with no keys answers `[]`; the
+         receiver is still evaluated (it may have side effects). */
+      buf_puts(b, "(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, "; Array(SpValue).new)");
+      return 1;
+    }
+    if (!boxed && kv) {
       for (int i = 0; i < argc; i++) {
         TyKind kt = comp_ntype(g->c, argv[i]);
-        if (kt == TY_NIL || (kt != hk && !(hk == TY_STRING &&
-                             (kt == TY_STRBUF || kt == TY_STRING)))) {
-          cr_mark_unsupported(g, id,
-            "Hash#values_at with a key of a different kind than the receiver's "
-            "typed Hash (Ruby answers nil for the missing entry)");
+        int ok = (kt == hk) ||
+                 (hk == TY_STRING && (kt == TY_STRBUF || kt == TY_STRING));
+        if (!ok) {
+          char why[220];
+          snprintf(why, sizeof why,
+            "Hash#%s with a key of a different kind than the receiver's typed "
+            "Hash (Ruby answers %s for the missing entry)", name,
+            sp_streq(name, "values_at") ? "nil" : "a KeyError");
+          cr_mark_unsupported(g, id, why);
           buf_puts(b, "nil");
           return 1;
         }
       }
     }
+    const char *helper = sp_streq(name, "values_at") ? "sp_hash_values_at"
+                                                     : "sp_hash_fetch_values";
+    if (sp_streq(name, "values_at")) {
+      g->uses_hash_values_at = 1;
+      /* Every requested key is a literal key of the receiver's only hash
+         literal, so Ruby's answer has no nil: taking the non-nilable helper
+         keeps the element type an element read can bind (`values_at(k).each {
+         |v| v << ... }`). */
+      int hlit = cr_local_hash_literal(g, recv), present = hlit >= 0;
+      for (int i = 0; present && i < argc; i++)
+        if (!cr_hash_literal_has_key(g, hlit, argv[i])) present = 0;
+      if (present) helper = "sp_hash_values_at_present";
+    } else {
+      g->uses_hash_fetch_values = 1;
+      g->uses_key_error_key = 1;
+    }
+    buf_printf(b, "(%s(", helper);
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", [");
+    for (int i = 0; i < argc; i++) {
+      if (i) buf_puts(b, ", ");
+      if (boxed) buf_puts(b, "sp_box(");
+      cr_emit_expr(g, argv[i], b);
+      if (boxed) buf_puts(b, ")");
+    }
+    buf_puts(b, "])");
+    if (block >= 0) cr_emit_block(b, g, block, 0, recv, "fetch_values");
+    buf_puts(b, ")");
+    return 1;
   }
 
   if (recv >= 0 && block < 0 && argc >= 1 && sp_streq(name, "dig")) {
@@ -18405,6 +18483,31 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_arr_values_at(a : Array(T), *idx) : Array(T?) forall T\n"
     "  acc = Array(T?).new\n"
     "  idx.each { |v| sp_values_at_one(a, v, acc) }\n"
+    "  acc\n"
+    "end\n\n");
+
+  /* Hash#values_at pads a missing key with nil (Crystal's answers a Tuple and
+     raises), and Hash#fetch_values has no Crystal form: a missing key raises
+     KeyError carrying that key unless a block answers it. Appended only when
+     emitted (see cr_emit_call_special). */
+  if (g.uses_hash_values_at) buf_puts(&b,
+    "def sp_hash_values_at(h : Hash(K, V), ks : Array(K)) : Array(V?) forall K, V\n"
+    "  acc = Array(V?).new\n"
+    "  ks.each { |k| acc << (h.has_key?(k) ? h[k] : nil) }\n"
+    "  acc\n"
+    "end\n"
+    "def sp_hash_values_at_present(h : Hash(K, V), ks : Array(K)) : Array(V) forall K, V\n"
+    "  ks.map { |k| h[k] }\n"
+    "end\n\n");
+  if (g.uses_hash_fetch_values) buf_puts(&b,
+    "def sp_hash_fetch_values(h : Hash(K, V), ks : Array(K)) : Array(V) forall K, V\n"
+    "  acc = Array(V).new\n"
+    "  ks.each { |k| acc << sp_hash_fetch(h, k) }\n"
+    "  acc\n"
+    "end\n"
+    "def sp_hash_fetch_values(h : Hash(K, V), ks : Array(K), &block : K -> U) : Array(SpValue) forall K, V, U\n"
+    "  acc = Array(SpValue).new\n"
+    "  ks.each { |k| acc << (h.has_key?(k) ? sp_box(h[k]) : sp_box(block.call(k))) }\n"
     "  acc\n"
     "end\n\n");
 
