@@ -8319,6 +8319,11 @@ static int cr_emit_self_return_wrap(CrGen *g, const CrCall *c, Buf *b) {
      Integer iterators (`times`/`upto`/`downto`) are emitted on the receiver
      verbatim too, so `tap` answers the same Integer Ruby does. */
   int range_step = (rt == TY_RANGE || rt == TY_STR_RANGE) && sp_streq(name, "step");
+  /* A Range receiver that stayed a Range (the analyzer's native path for the
+     endless/endpoint-safe walks) answers the same iterators Crystal's Range
+     does, so `tap` answers the Range exactly as Ruby does. */
+  int range_iter = (rt == TY_RANGE || rt == TY_STR_RANGE || rt == TY_FLOAT_RANGE) &&
+                   cr_iter_returns_self(name);
   int int_iter = (rt == TY_INT || rt == TY_BIGINT) &&
                  (sp_streq(name, "downto") || sp_streq(name, "upto") ||
                   sp_streq(name, "times"));
@@ -8331,7 +8336,7 @@ static int cr_emit_self_return_wrap(CrGen *g, const CrCall *c, Buf *b) {
                    cr_empty_literal_kind(g, recv) != 0 ||
                    cr_cond_empty_literal_kind(g, recv) != 0;
   if (!ty_is_array(rt) && !ty_is_hash(rt) && !naked_cont &&
-      !range_step && !int_iter && !str_line)
+      !range_step && !range_iter && !int_iter && !str_line)
     return 0;
   /* A poly receiver is normally skipped: its spelling may be a BOXED SpValue,
      on which `tap` is not the container's. A pinned container or a bare empty
@@ -8342,10 +8347,31 @@ static int cr_emit_self_return_wrap(CrGen *g, const CrCall *c, Buf *b) {
   if (cr_user_method_ok(g, name, rt, 0)) return 0;
   if (nt_safe_nav(g->nt, id)) return 0;       /* safe-nav has its own path */
   if (cr_subtree_has_kind(g, block, NK_BreakNode)) return 0;
+  /* The analyzer rewrites a block iterator on a Range or Hash to
+     `recv.to_a.<iter>`, but Ruby's answer is the RECEIVER, and Crystal's Range
+     and Hash answer the same window iterators directly (the element shape is
+     the same Array-of-windows either way). Tap the INNER receiver: tapping the
+     materialized array answers the Array, which is the divergence. The block is
+     still typed from `recv`, the materialized array. */
+  int tap_recv = recv;
+  if (nt_kind(g->nt, recv) == NK_CallNode) {
+    const char *tn = nt_str(g->nt, recv, "name");
+    if (tn && sp_streq(tn, "to_a")) {
+      int na = 0;
+      call_args(g->nt, recv, &na);
+      int inner = nt_ref(g->nt, recv, "receiver");
+      TyKind it = inner >= 0 ? comp_ntype(g->c, inner) : TY_UNKNOWN;
+      if (na == 0 && nt_ref(g->nt, recv, "block") < 0 && inner >= 0 &&
+          nt_int(g->nt, recv, "made_to_a", 0) &&
+          (it == TY_RANGE || it == TY_FLOAT_RANGE || it == TY_STR_RANGE ||
+           ty_is_hash(it)))
+        tap_recv = inner;
+    }
+  }
   const char *mname = cr_translate_name(g, id, recv, name);
   char tmp[48];
   snprintf(tmp, sizeof tmp, "__cr_ret%d", g->tmp_seq++);
-  cr_emit_recv(g, recv, b);
+  cr_emit_recv(g, tap_recv, b);
   buf_printf(b, ".tap { |%s| %s.%s(", tmp, tmp, mname);
   cr_emit_args(g, argv, argc, b);
   buf_puts(b, ")");

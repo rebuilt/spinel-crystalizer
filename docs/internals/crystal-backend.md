@@ -6369,6 +6369,23 @@ plain destructure. Manifest delta is four programs:
 an each_cons splat, all verified PASS in a targeted run. Expected:
 **PASS 1,137**, DIFF 63, BUILDFAIL 313, REFUSED 6,424.
 
+### M3 iteration 269: self-returning iterators on a Range/Hash answer the receiver (4 PASS) (2026-10-29)
+
+Ruby's element iterators answer their RECEIVER from a block call. The emitter's
+`tap` wrap claimed only an Array/Hash receiver, so a Range block iterator
+answered either Crystal's nil (the analyzer's native path) or the materialized
+member Array (the synthesized `recv.to_a.<iter>` path). The wrap now also claims
+a Range receiver, and for the synthesized `to_a` hop (marked `made_to_a`) it taps
+the INNER Range/Hash receiver -- Crystal's Range and Hash answer the same window
+iterators, and the block is still typed from the materialized array. A
+user-written `(1..5).to_a.each_slice(2) { }` keeps answering the Array because
+the unwrap requires the analyzer's marker. Manifest delta is 8 programs; a
+targeted run over exactly those gains four: the two `range_each_slice` DIFFs and
+`test_hash_each_entry_literal` become PASS and `test_range_step_block_value` is
+REFUSED→PASS, while three baselined PASSes stay PASS and
+`test_enumerator_each_entry_receiver` keeps its own Enumerator DIFF.
+Expected: **PASS 1,141**, DIFF 60, BUILDFAIL 313, REFUSED 6,423.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

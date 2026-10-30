@@ -77,10 +77,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `equal?` operand) and iteration 265 four more (the pinned global
       containers, the three string-global mutation programs and the boxed
       `.class` shim), iteration 266 one more (the bare `Hash.new` in a typed
-      global slot), iteration 267 one more (the `uniq` block row) and iteration
-      268 one more (the each_cons short window), so the
+      global slot), iteration 267 one more (the `uniq` block row), iteration 268
+      one more (the each_cons short window) and iteration 269 four more (the
+      self-returning Range/Hash iterators), so the
       next adoption should read
-      **1,137**. The previous adoptions were 1,090 from
+      **1,141**. The previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
       (iteration 218), 1,077 from `20261028-223623` (iteration 213) and 1,047

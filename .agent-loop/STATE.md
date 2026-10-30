@@ -1,15 +1,26 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 268: each_cons short window nil-fills its block params)
-Base commit: `712d0554a` (iteration 267)
+Last updated: 2026-10-29 (iteration 269: self-returning Range/Hash iterators)
+Base commit: `8e9a72cd4` (iteration 268)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,121** adopted (run `20261029-125834`); DIFF 68 (0 fixable);
 BUILDFAIL 323; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,425
-(expected at HEAD after iteration 268: PASS 1,137, DIFF 63, BUILDFAIL 313,
-REFUSED 6,424)
+(expected at HEAD after iteration 269: PASS 1,141, DIFF 60, BUILDFAIL 313,
+REFUSED 6,423)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, and `20261029-125834` 1,121. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **`each_cons` with a short window nil-fills its block parameters
+Status: **Self-returning iterators on a Range/Hash answer the receiver (4 PASS).**
+The emitter's `tap` wrap claimed only an Array/Hash receiver, so a Range block
+iterator answered Crystal's nil (the analyzer's native path) or the materialized
+member Array (the synthesized `recv.to_a.<iter>` path). The wrap now claims a
+Range receiver, and for the synthesized `to_a` hop (marked `made_to_a`) taps the
+INNER Range/Hash receiver. Manifest delta is 8 programs; a targeted run over
+exactly those gains four (`test_range_each_slice_returns_receiver`,
+`test_range_each_slice_answers_receiver`, `test_hash_each_entry_literal`
+DIFF→PASS and `test_range_step_block_value` REFUSED→PASS) with three baselined
+PASSes intact and one unchanged DIFF. Expected at HEAD: **PASS 1,141**, DIFF 60,
+BUILDFAIL 313, REFUSED 6,423.
+Status (iteration 268): **`each_cons` with a short window nil-fills its block parameters
 (DIFF→PASS).** `c.each_cons(n) { |q, qr| }` with `n == 1` yields a one-element
 window; Ruby nil-fills `qr`, while the plain destructure raised IndexError. The
 nil-safe `sp_masgn_at` row (iteration 256) now also covers each_cons when the
@@ -1683,6 +1694,14 @@ or a nilable-call receiver first).
     `window-semantics` DIFF is `test_range_each_slice_returns_receiver`
     (Range receivers are materialized by the analyzer's desugar, so the
     receiver identity needs an analyzer-side change).
+29. ~~**Self-returning Range/Hash iterators**~~ — **landed at iteration 269**
+    (+4 PASS: the two `range_each_slice` DIFFs and
+    `test_hash_each_entry_literal` DIFF→PASS, `test_range_step_block_value`
+    REFUSED→PASS). The wrap now claims a Range receiver and unwraps the
+    analyzer's marked `to_a` hop (a user-written `.to_a` keeps its Array). The
+    one remaining program in that set, `test_enumerator_each_entry_receiver`,
+    is the `__enum_*` Enumerator value seam (a blockless `each` in receiver
+    position), still DIFF.
 
 ## History pointer
 
