@@ -1,15 +1,25 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 269: self-returning Range/Hash iterators)
-Base commit: `8e9a72cd4` (iteration 268)
+Last updated: 2026-10-29 (iteration 270: nested read on a poly container element)
+Base commit: `99dbbcaa5` (iteration 269)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,121** adopted (run `20261029-125834`); DIFF 68 (0 fixable);
 BUILDFAIL 323; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,425
-(expected at HEAD after iteration 269: PASS 1,141, DIFF 60, BUILDFAIL 313,
+(expected at HEAD after iteration 270: PASS 1,142, DIFF 59, BUILDFAIL 313,
 REFUSED 6,423)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, and `20261029-125834` 1,121. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **Self-returning iterators on a Range/Hash answer the receiver (4 PASS).**
+Status: **A nested read on a poly container element takes the `?` form
+(DIFF→PASS).** `q["a"][9]` diverged because the inner read is typed poly but
+emits a concrete `Hash(Int64, String)`, so the outer read compiled as Crystal's
+raising `[]`. A nil-tolerant read on an index-read receiver the inference left
+poly now takes `[]?`, excluding a boxed receiver (whose `[]?` does not exist).
+Manifest delta is 6 programs: `test_boxed_container_read_at` DIFF→PASS, four
+baselined PASSes intact, one BUILDFAIL unchanged. A conditional `sp_autosplat`
+helper for `test_block_autosplat` was measured and reverted (it made the params
+nilable and broke nine baselined PASSes). Expected at HEAD: **PASS 1,142**,
+DIFF 59, BUILDFAIL 313, REFUSED 6,423.
+Status (iteration 269): **Self-returning iterators on a Range/Hash answer the receiver (4 PASS).**
 The emitter's `tap` wrap claimed only an Array/Hash receiver, so a Range block
 iterator answered Crystal's nil (the analyzer's native path) or the materialized
 member Array (the synthesized `recv.to_a.<iter>` path). The wrap now claims a
@@ -1702,6 +1712,15 @@ or a nilable-call receiver first).
     one remaining program in that set, `test_enumerator_each_entry_receiver`,
     is the `__enum_*` Enumerator value seam (a blockless `each` in receiver
     position), still DIFF.
+30. ~~**Nested read on a poly container element**~~ — **landed at iteration
+    270** (+1 DIFF→PASS, `test_boxed_container_read_at`). A nil-tolerant read on
+    an index-read receiver the inference left poly now takes `[]?` (excluding a
+    boxed receiver, whose `[]?` does not exist). The other `crash:hash-key`
+    program (`test_empty_hash_int_key_narrowing`) is a different seam: an empty
+    array stored through a boxed hash element, whose `<<` reaches `SpBox`.
+    The conditional `sp_autosplat` helper for `test_block_autosplat` was
+    measured and reverted (nine baselined PASSes broke on nilable parameters);
+    a retry must gate on the body's nil tolerance.
 
 ## History pointer
 

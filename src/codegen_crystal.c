@@ -8626,6 +8626,17 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
     int nilable = g->nil_ok && argc == 1 &&
                   nt_kind(g->nt, argv[0]) != NK_RangeNode &&
                   (ty_is_hash(rt) || ty_is_array(rt));
+    /* A nested read on a container ELEMENT the inference left poly: the value
+       is a concrete Hash/Array/String at run time and Ruby answers nil for a
+       miss, so a nil-tolerant context takes the `?` form. Restricted to an
+       index-read receiver (a container element), where the value cannot be a
+       user object with its own `[]`. */
+    if (!nilable && rt == TY_POLY && g->nil_ok && argc == 1 &&
+        nt_kind(g->nt, argv[0]) != NK_RangeNode &&
+        nt_kind(g->nt, recv) == NK_CallNode && !cr_node_is_spvalue(g, recv)) {
+      const char *rn2 = nt_str(g->nt, recv, "name");
+      if (rn2 && sp_streq(rn2, "[]")) nilable = 1;
+    }
     /* A Hash.new default block answers a missing key itself; `[]?` would
        bypass it and return nil. */
     if (cr_local_default_hash(g, recv)) nilable = 0;

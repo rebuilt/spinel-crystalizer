@@ -6386,6 +6386,22 @@ REFUSED→PASS, while three baselined PASSes stay PASS and
 `test_enumerator_each_entry_receiver` keeps its own Enumerator DIFF.
 Expected: **PASS 1,141**, DIFF 60, BUILDFAIL 313, REFUSED 6,423.
 
+### M3 iteration 270: a nested read on a poly container element takes the `?` form (DIFF→PASS) (2026-10-29)
+
+`q["a"][9]` with `q = { "a" => { 1 => "x", 2 => "y" } }` diverged: the inner
+`q["a"]` is typed poly by the analyzer but EMITS a concrete
+`Hash(Int64, String)`, so the outer read compiled as Crystal's raising `[]`
+where CRuby answers nil. A nil-tolerant read (`p`, `puts`, `inspect`, ...) on an
+index-read receiver the inference left poly now takes `[]?`; the gate excludes a
+BOXED receiver (`cr_node_is_spvalue`), whose `[]?` does not exist (a first cut
+regressed `test_poly_slot_typed_array_read`). Manifest delta is 6 programs:
+`test_boxed_container_read_at` DIFF→PASS, four baselined PASSes intact, and
+`test_nil_hash_param_boxed_as_nil` still BUILDFAIL. A conditional
+`sp_autosplat` helper for `test_block_autosplat` was measured and reverted: it
+made the parameters nilable and broke nine baselined PASSes whose bodies need a
+non-nil value, so the next attempt must narrow on the body's nil tolerance.
+Expected: **PASS 1,142**, DIFF 59, BUILDFAIL 313, REFUSED 6,423.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
