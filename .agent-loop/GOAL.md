@@ -103,8 +103,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       integer `/=`: +2 PASS, no new DIFF), and iteration 283 three more
       (`.class.to_s`/`.name` rendering through the class shim, including the
       DivisionByZeroError name: +3 PASS, one REFUSED→DIFF that swaps an
-      inventory row), so the
-      next adoption should read **1,163**. The
+      inventory row), and iteration 284 one more (the three-argument Array
+      slice store: +1 PASS and one BUILDFAIL→REFUSED), so the
+      next adoption should read **1,164**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

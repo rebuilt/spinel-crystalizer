@@ -1,15 +1,28 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 283: class render)
-Base commit: `508747bea` (iteration 282)
+Last updated: 2026-10-30 (iteration 284: Array slice store)
+Base commit: `520638842` (iteration 283)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,151** adopted (run `20261030-081452`); DIFF 57 (0 fixable);
 BUILDFAIL 318; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,411
-(expected at HEAD after iterations 279-283: PASS 1,163, DIFF 57, BUILDFAIL 318,
+(expected at HEAD after iterations 279-284: PASS 1,164, DIFF 57, BUILDFAIL 317,
 REFUSED 6,399)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **`.class.to_s`/`.name` rendering and the exception name (3 PASS).** The
+Status: **Array slice assignment `a[start, len] = value` (1 PASS).** The
+three-argument `[]=` (a slice store) was refused by the generic name gate;
+Crystal's `Array#[]=` has the same splice overloads and answers the value, so
+the arm now emits it natively with the count through `sp_splice_count` (Ruby's
+IndexError for a negative length; Crystal raises ArgumentError) when the
+receiver is a concrete Array and the value fits its element kind, spelling an
+empty `[]` value as `Array(<elem>).new`. A widened `Array(SpValue)` receiver,
+an element-kind mismatch, a possibly-nil value, and an array-valued splice on a
+statically unknown receiver are named refusals; the two-argument store with a
+possibly-nil value is refused too. Measured over the 56 programs with a
+three-argument store: `test_array_splice_kinds` REFUSED→PASS and
+`test_poly_splice_param_widens_caller` BUILDFAIL→REFUSED, with no PASS lost.
+Expected at HEAD: **PASS 1,164**, DIFF 57, BUILDFAIL 317, REFUSED 6,399.
+Status (iteration 283): **`.class.to_s`/`.name` rendering and the exception name (3 PASS).** The
 `.class` shim only fired inside a `p`/`puts`/`print`/`pp` argument, so
 `e.class.to_s` inside a method body emitted raw Crystal and printed
 `DivisionByZeroError` where Ruby answers `ZeroDivisionError`. The arm now also
@@ -1567,8 +1580,8 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 Run `20261030-081452` is adopted (PASS 1,151, 0 regressions, 57 DIFFs
 classified, inventory clean; re-baselined in iteration 278). Iterations 279–283
-are not yet in a run: the next loop-owned full run should read **1,163 PASS,
-DIFF 57, BUILDFAIL 318, REFUSED 6,399** (EXITDIFF 2). That run must also swap
+are not yet in a run: the next loop-owned full run should read **1,164 PASS,
+DIFF 57, BUILDFAIL 317, REFUSED 6,399** (EXITDIFF 2). That run must also swap
 one inventory row: `test_error_protocol_edges` is now a PASS (remove its
 `class-display-name` row) and `test_qualified_class_ruby_name` is a new DIFF
 (add `class-display-name<TAB>structural` — a nested class's flattened Crystal
@@ -1968,8 +1981,14 @@ Candidate order for the next iteration, cheapest first:
    iteration 283** (+3 PASS: the `.to_s`/`.name`/`.inspect` parent now takes the
    class shim, which also maps `DivisionByZeroError`; the new
    `test_qualified_class_ruby_name` DIFF is structural — a nested class's
-   flattened Crystal name leaks through `.class.name`). The next candidates are
-   `Array#[]=` slice assignment (5 sole) and the nested-class name rendering.
+   flattened Crystal name leaks through `.class.name`). **The three-argument
+   `Array#[]=` slice store landed at iteration 284** (1 PASS:
+   `test_array_splice_kinds`; the remaining four sole splice programs need the
+   `to_ary` coercion, a widened receiver, or a nilable value). The next
+   candidates are the nested-class name rendering (the 283 DIFF, +1 PASS), the
+   `String#[]=` slice forms (2 PASS programs use them today), and the 46
+   `String#<<` mutator programs, all of which need the shared-mutable-String
+   model.
 5. The boxed-parameter / union-receiver path (item 1): still the root of the
    `sp_send_any`/typed-store clusters and the alleged `CR_POLY_BOXED` rung; it
    needs a full-run validation, so it is the fallback when (4) stalls.

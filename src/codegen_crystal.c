@@ -297,6 +297,8 @@ typedef struct {
   int uses_class_of_exc; /* a rendered `.class` was emitted; the shim mapping
                             Crystal's DivisionByZeroError to ZeroDivisionError
                             is appended. */
+  int uses_splice_count; /* an Array slice store was emitted; Ruby's IndexError
+                            for a negative length is appended. */
   /* The user globals the program mentions (everything but `$!`): one class
      property each in the emitted SpGlob module. */
   char *globs[24];
@@ -776,6 +778,20 @@ static const char *cr_local(const char *n) {
   char *out = bufs[turn++ & 3];
   snprintf(out, 96, "_cr_%s", n);
   return out;
+}
+
+/* True when the value of `node` may be nil although the analyzer's kind is a
+   concrete scalar: a nil literal, or a local whose Int/Float slot carries the
+   analyzer's nil bit (`n = nv > 0 ? nv : nil`). Ruby stores that nil as an
+   element; a typed Array(T) cannot hold it. */
+static int cr_node_maybe_nil(CrGen *g, int node) {
+  if (node < 0) return 0;
+  if (nt_kind(g->nt, node) == NK_NilNode) return 1;
+  if (nt_kind(g->nt, node) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, node, "name");
+  Scope *sc = comp_scope_of(g->c, node);
+  LocalVar *lv = (n && sc) ? scope_local(sc, n) : NULL;
+  return lv && lv->nullable_int;
 }
 
 /* The ELEMENT Crystal type of an array kind (for empty array literals).
@@ -9080,6 +9096,96 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's slice store `a[start, len] = value` (a THREE-argument []=) replaces
+     the len elements at start with value -- or with value's elements when it
+     is an Array. Crystal's Array#[]= has exactly those overloads (probed, both
+     forms and their answer, which is the value), so the store is emitted
+     natively. Ruby raises IndexError for a negative length where Crystal
+     raises ArgumentError, so the count goes through sp_splice_count. A start
+     past the length pads nils in Ruby, which a typed Array cannot hold
+     (Crystal raises IndexError); a value of another element kind widens the
+     Ruby array, so it is refused here rather than shipped as a build error. */
+  if (recv >= 0 && sp_streq(name, "[]=") && argc == 3) {
+    TyKind rt = comp_ntype(g->c, recv);
+    int pin = cr_recv_pin_kind(g, recv);
+    /* A receiver whose type is not statically known may still be an Array: a
+       splice with an ARRAY value is Ruby's widening splice (a String would
+       raise TypeError), so name it rather than ship the raw []= form. A scalar
+       value keeps its path (String#[]= and an in-range Array store both
+       compile as spelled). */
+    if ((rt == TY_POLY || rt == TY_UNKNOWN)) {
+      TyKind vt0 = comp_ntype(g->c, argv[2]);
+      if (ty_is_array(vt0) || ty_is_obj_array(vt0)) {
+        cr_mark_unsupported(g, id,
+          "an Array slice store on a receiver whose element type is not "
+          "statically known (Ruby's splice would widen the array)");
+        buf_puts(b, "nil");
+        return 1;
+      }
+    }
+    if (ty_is_array(rt) || ty_is_obj_array(rt) || pin == 1) {
+      /* A boxed Array(SpValue) receiver cannot splice a raw Array(T) value;
+         Ruby's splice would widen a typed array. Name it. */
+      if (pin == 1) {
+        cr_mark_unsupported(g, id,
+          "an Array slice store on a widened Array(SpValue) receiver (its "
+          "elements are boxed, and Ruby's splice would widen the array)");
+        buf_puts(b, "nil");
+        return 1;
+      }
+      TyKind vt = comp_ntype(g->c, argv[2]);
+      TyKind et = ty_array_elem(rt);
+      int ok;
+      int rhs_empty = 0;
+      if (nt_kind(g->nt, argv[2]) == NK_ArrayNode) {
+        int en = 0;
+        nt_arr(g->nt, argv[2], "elements", &en);
+        rhs_empty = en == 0;
+      }
+      if (!cr_node_maybe_nil(g, argv[2])) {
+        if (rhs_empty) {
+          ok = (rt == TY_POLY_ARRAY) || (et != TY_POLY);
+        } else if (ty_is_array(vt) || ty_is_obj_array(vt)) {
+          TyKind vet = ty_array_elem(vt);
+          ok = (rt == TY_POLY_ARRAY) || (et != TY_POLY && et == vet);
+        } else {
+          ok = (rt == TY_POLY_ARRAY) ||
+               (et != TY_POLY &&
+                (vt == et || (et == TY_STRING && vt == TY_STRBUF)));
+        }
+      } else {
+        ok = 0;
+      }
+      if (ok) {
+        g->uses_splice_count = 1;
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, "[");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ", sp_splice_count(");
+        cr_emit_expr(g, argv[1], b);
+        buf_puts(b, ")] = ");
+        if (rhs_empty) {
+          /* Ruby's `a[start, len] = []` is a delete: the native store needs an
+             empty array of the RECEIVER's element type, not the boxed literal. */
+          Buf eb;
+          memset(&eb, 0, sizeof eb);
+          if (rt != TY_POLY_ARRAY && cr_array_elem_type(g, et, &eb))
+            buf_printf(b, "Array(%s).new", eb.p);
+          else
+            buf_puts(b, "Array(SpValue).new");
+          free(eb.p);
+        } else {
+          cr_emit_expr(g, argv[2], b);
+        }
+        return 1;
+      }
+      cr_mark_unsupported(g, id,
+        "an Array slice store whose value would widen the receiver (Crystal's "
+        "Array has one element type; Ruby grows the array instead)");
+      buf_puts(b, "nil");
+      return 1;
+    }
+  }
   /* index write: `a[i] = v` reaches the analyzer as a .[]= call. Crystal's
      bracket assignment is an expression that evaluates to the stored value,
      the same as Ruby's, so this holds in statement and value position alike. */
@@ -9166,6 +9272,18 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, ", sp_box(");
       cr_emit_expr(g, argv[1], b);
       buf_puts(b, "))");
+      return 1;
+    }
+    /* A store whose value may be nil widens the Ruby array (nil becomes an
+       element); a typed Array(T) cannot hold it, and Crystal would reject the
+       store. A pinned (boxed) array stores nil as an SpValue and is excluded. */
+    if (!box_val && !box_key && cr_node_maybe_nil(g, argv[1]) &&
+        (ty_is_array(comp_ntype(g->c, recv)) ||
+         ty_is_obj_array(comp_ntype(g->c, recv)))) {
+      cr_mark_unsupported(g, id, "an Array store of a value that may be nil "
+                                "(Ruby stores nil as an element; a typed Array "
+                                "cannot hold it)");
+      buf_puts(b, "nil");
       return 1;
     }
     /* A CONCRETE array store at a negative LITERAL index can be too small:
@@ -17302,6 +17420,11 @@ char *codegen_program_crystal(const NodeTable *nt) {
      huge negative one. A nonzero ceil at a scale past Int64 is a Bignum in
      Ruby, which this backend cannot represent, so it raises rather than
      answering a wrong 0. Appended only when used. */
+  if (g.uses_splice_count) buf_puts(&b,
+    "def sp_splice_count(n : Int) : Int64\n"
+    "  raise IndexError.new(\"negative length (#{n})\") if n < 0\n"
+    "  n.to_i64\n"
+    "end\n\n");
   if (g.uses_class_of_exc) buf_puts(&b,
     "def sp_class_of_exc(x) : SpClassName\n"
     "  n = sp_ruby_class_name(x)\n"

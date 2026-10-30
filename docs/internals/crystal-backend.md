@@ -6622,6 +6622,26 @@ inventory row swap is recorded in the re-baseline debt). No PASS lost; the
 manifest delta is exactly those 71 programs. Expected: **PASS 1,163**, DIFF 57,
 BUILDFAIL 318, REFUSED 6,399.
 
+### M3 iteration 284: Array slice assignment `a[start, len] = value` (1 PASS) (2026-10-30)
+
+The emitter claimed only the two-argument `[]=` (single index / range); the
+three-argument slice store was refused by the generic name gate. Crystal's
+`Array#[]=` already has both splice overloads and answers the stored value, so
+the arm emits it natively with the count through `sp_splice_count` (Ruby raises
+IndexError for a negative length where Crystal raises ArgumentError) when the
+receiver is a concrete Array and the value fits its element type; an empty `[]`
+value is spelled `Array(<elem>).new`. A widened `Array(SpValue)` receiver, an
+element-kind mismatch, a value that may be nil, and an array-valued splice on a
+statically unknown receiver are named refusals, and the two-argument store with
+a possibly-nil value is now refused too (a typed Array cannot hold the nil Ruby
+splices in). Measured over the 56 programs with a three-argument store:
+`test_array_splice_kinds` REFUSED→PASS and
+`test_poly_splice_param_widens_caller` BUILDFAIL→REFUSED; the other three
+sole-obstacle programs keep their refusal (to_ary RHS, widened receiver,
+nilable value). No PASS lost; manifest delta is that NEW-EMIT, three CHANGED
+poly-splice programs and one NOW-REFUSED. Expected: **PASS 1,164**, DIFF 57,
+BUILDFAIL 317, REFUSED 6,399.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
