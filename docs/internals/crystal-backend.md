@@ -6696,6 +6696,24 @@ new divergences. The rung is therefore parked behind the dynamic-dispatch seam
 (an unknown method on a poly/boxed receiver raising Ruby's NoMethodError). No
 source change; the manifest and counts are unchanged.
 
+### M3 iteration 288: two nil-boundary bugs (2 PASS) (2026-10-30)
+
+`and_nullable_container_poly`'s `undefined method 'truthy?' for Hash` was a wrong
+emission, not a gap: `cr_cond_boxed` treated a pinned-container read as an
+SpValue, but that carrier is the naked `Hash(SpValue, SpValue)?`, so the
+condition asked `truthy?` on a Hash. A read with a pin kind now keeps Crystal's
+own nil/truthiness (an element read still asks `truthy?`). The same program then
+exposed a second bug: an ivar assigned straight from a parameter a call site
+passes nil to kept its non-nilable declaration, so `@item_pickup = pickup`
+(`Pickup?`) could not compile; `cr_ivar_gets_nilable_param` declares such a
+concrete-type ivar `T?` (a poly ivar keeps its boxed SpValue spelling — widening
+it regressed `test_exception_nonstring_message_typed`). Measured over the 9
+programs whose emission changed: `test_cond_and_or_unboxed` and
+`test_safe_nav_or_nil` BUILDFAIL→PASS, `test_and_nullable_container_poly`
+BUILDFAIL→DIFF (its `items[idx]` on a nullable poly array raises where Ruby
+answers nil — the `nil-boundary` family, recorded for the next re-baseline). No
+PASS lost. Expected: **PASS 1,167**, DIFF 57, BUILDFAIL 314, REFUSED 6,399.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

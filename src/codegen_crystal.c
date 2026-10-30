@@ -2061,8 +2061,13 @@ static int cr_recv_boxed_global(CrGen *g, int id) {
    is an SpValue, and a boxed nil is truthy in Crystal). */
 static int cr_cond_boxed(CrGen *g, int id) {
   if (id < 0) return 0;
-  if (cr_recv_boxed(g, id)) return 1;
-  return cr_recv_boxed_global(g, id);
+  if (cr_recv_boxed_global(g, id)) return 1;
+  /* A pinned container read is the NAKED Array(SpValue)/Hash(SpValue,SpValue)
+     carrier, not an SpValue: `cr_recv_boxed` calls it a boxed carrier because
+     its ELEMENTS are boxed, but Crystal's own nil/truthiness already answers
+     for the container itself (`picked && picked[idx]` on a nilable Hash). */
+  if (cr_recv_pin_kind(g, id)) return 0;
+  return cr_recv_boxed(g, id);
 }
 
 static void cr_emit_cond(CrGen *g, int id, Buf *b) {
@@ -15612,6 +15617,40 @@ static int cr_ivar_assigned_in_init(CrGen *g, ClassInfo *ci, const char *name) {
   return 0;
 }
 
+/* True when `initialize` assigns `@name` straight from a parameter a call site
+   passes a literal nil to (the parameter is emitted `T?`), so the ivar itself
+   can hold nil: `def initialize(pickup) = @item_pickup = pickup` with
+   `Game.new(nil)` must declare `@item_pickup : Pickup?`. */
+static int cr_ivar_gets_nilable_param(CrGen *g, ClassInfo *ci, const char *name) {
+  if (!ci || !name || ci->def_node < 0) return 0;
+  int cbody = nt_ref(g->nt, ci->def_node, "body");
+  if (cbody < 0) return 0;
+  int nn = 0; const int *aa = nt_arr(g->nt, cbody, "body", &nn);
+  int init = -1;
+  for (int i = 0; i < nn; i++)
+    if (nt_kind(g->nt, aa[i]) == NK_DefNode &&
+        sp_streq(nt_str(g->nt, aa[i], "name") ? nt_str(g->nt, aa[i], "name") : "",
+                 "initialize"))
+      init = aa[i];
+  if (init < 0) return 0;
+  Scope *s = cr_scope_for_def(g->c, init);
+  if (!s) return 0;
+  int body = nt_ref(g->nt, init, "body");
+  if (body < 0) return 0;
+  int bn = 0; const int *bb = nt_arr(g->nt, body, "body", &bn);
+  for (int i = 0; i < bn; i++) {
+    if (nt_kind(g->nt, bb[i]) != NK_InstanceVariableWriteNode) continue;
+    const char *w = nt_str(g->nt, bb[i], "name");
+    if (!w || !sp_streq(w, name)) continue;
+    int val = nt_ref(g->nt, bb[i], "value");
+    if (val >= 0 && nt_kind(g->nt, val) == NK_LocalVariableReadNode) {
+      const char *pn = nt_str(g->nt, val, "name");
+      if (pn && cr_param_is_nilable(g, s, pn)) return 1;
+    }
+  }
+  return 0;
+}
+
 /* True when some visible call site of scope `s` OMITS positional parameter `pi`,
    so a `= nil` default there is really instantiated. `initialize` is reached
    through `K.new` on a constant naming the class or a subclass under it -- the
@@ -15865,7 +15904,12 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
          body count: a write nested in an if/unless/while/case/rescue does not
          cover every path. */
       int inherited = cr_class_inherits_ivar(g, ci, ci->ivars[i]);
-      int nilable = synth_init ||
+      /* A poly ivar is the boxed SpValue slot; its nil handling belongs to the
+         boxing path (`sp_or(@msg)` requires an SpValue), so the nil-argument
+         widening applies only to a concrete-type ivar. */
+      int nilparam = !cr_is_poly(ci->ivar_types[i]) &&
+                     cr_ivar_gets_nilable_param(g, ci, ci->ivars[i]);
+      int nilable = synth_init || nilparam ||
                     (!ci->is_struct && !inherited &&
                      !cr_ivar_assigned_in_init(g, ci, ci->ivars[i]));
       /* The empty-literal pin overrides the narrowing-based annotation: the

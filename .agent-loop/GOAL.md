@@ -108,8 +108,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       more (nested-class name rendering: +1 PASS, retiring a 283 DIFF).
       Iteration 286 adopted run `20261030-124333` at HEAD: **1,164 PASS,
       0 regressions** (DIFF 57, EXITDIFF 2, BUILDFAIL 317, REFUSED 6,399);
-      `test/crystal_corpus_baseline.txt` is re-baselined from it, so the next
-      adoption should read **1,165**. The
+      `test/crystal_corpus_baseline.txt` is re-baselined from it. Iteration 288
+      adds two more (two nil-boundary bugs: +2 PASS and one BUILDFAIL→DIFF), so
+      the next adoption should read **1,167**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
