@@ -120,7 +120,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       refused: +21 PASS, +14 BUILDFAIL, +2 DIFF) and iteration 293 two more (the
       dispatch seam's SpStr arms: +2 PASS, the 292 DIFFs closed), and iteration
       294 three more (`Array#rotate!`/`#reverse!`: +3 PASS, one
-      REFUSED→BUILDFAIL), so the next adoption should read **1,195**. The
+      REFUSED→BUILDFAIL). Iteration 295 adopted run `20261030-151729` at HEAD:
+      **1,195 PASS, 0 regressions** (DIFF 56, EXITDIFF 2, BUILDFAIL 328,
+      REFUSED 6,358); `test/crystal_corpus_baseline.txt` is re-baselined from
+      it, so the next adoption should read **1,195**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

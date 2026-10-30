@@ -6797,6 +6797,20 @@ changed programs: `test_array_rotate_bang_kinds`, `test_bundle_array_b` and
 unrelated `sp_store_any` gap. Expected: **PASS 1,195**, DIFF 56, BUILDFAIL 328,
 REFUSED 6,358.
 
+### M3 iteration 295: run `20261030-151729` adopted (1,195 PASS) (2026-10-30)
+
+The driver's delta run at HEAD (`5bb0d9e8e`) is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,195 /
+DIFF 56 / EXITDIFF 2 / BUILDFAIL 328 / BUILDTIMEOUT 0 / REFUSED 6,358** over
+7,939 programs (7,877 reused, 62 rebuilt), with `crystal_corpus_gate.sh`
+reporting 0 regressions against the 1,168 baseline. Its +27 PASS delta is
+iterations 292–294: twenty-one from the `Box` class mangling, two from the
+`SpStr` dispatch arms, three from `Array#rotate!`/`#reverse!`, and
+`test_param_ptr_from_callee_slot` / `test_return_in_begin_value_poly_method`
+from the masgn/union work; sixteen programs moved REFUSED→BUILDFAIL on the next
+gap behind the `Box` class. The inventory needed no change (the two 292 DIFFs
+became PASSes) and the gate is green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

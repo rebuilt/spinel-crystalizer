@@ -1,15 +1,23 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 294: Array rotate!/reverse!)
-Base commit: `a561a49e0` (iteration 293)
+Last updated: 2026-10-30 (iteration 295: run `20261030-151729` adopted)
+Base commit: `5bb0d9e8e` (iteration 294)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,168** adopted (run `20261030-140648`, 0 regressions); DIFF 56
-(0 fixable); BUILDFAIL 314; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,399
-(expected at HEAD after iterations 291-294: PASS 1,195, DIFF 56, BUILDFAIL 328,
-REFUSED 6,358)
+PASS **1,195** adopted (run `20261030-151729`, 0 regressions); DIFF 56
+(0 fixable); BUILDFAIL 328; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,358
+(expected at HEAD: PASS 1,195, DIFF 56, BUILDFAIL 328, REFUSED 6,358)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **`Array#rotate!`/`#reverse!` are native (3 PASS).** The fresh
+Status: **run `20261030-151729` adopted (1,195 PASS, 0 regressions).** The
+driver's delta run at HEAD `5bb0d9e8e` (7,877 reused, 62 rebuilt) reports PASS
+1,195 / DIFF 56 / EXITDIFF 2 / BUILDFAIL 328 / BUILDTIMEOUT 0 / REFUSED 6,358
+over 7,939 programs, with the corpus gate 0 regressions against the 1,168
+baseline and exactly my expected counts. Its +27 PASS delta is iterations
+292–294 (21 `Box` mangling, 2 SpStr dispatch arms, 3 `Array#rotate!`/
+`#reverse!`, 2 from the masgn/union work), plus 16 REFUSED→BUILDFAIL on the next
+gap behind the `Box` class. The inventory needed no change; the baseline is
+re-baselined (7,939 rows) and the gate is green.
+Status (iteration 294): **`Array#rotate!`/`#reverse!` are native (3 PASS).** The fresh
 sole-obstacle survey lists both as refused names, but Crystal's in-place
 mutators answer the receiver exactly as Ruby's do (probed on the negative,
 out-of-range, empty, single-element and per-element-kind cases), so an arm now
@@ -1690,10 +1698,8 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 Run `20261030-140648` is adopted (PASS 1,168, 0 regressions, 56 DIFFs
 classified, inventory clean; re-baselined at iteration 290), covering iterations
-285–289. Iterations 291–294 are not yet in a run: the next loop-owned full run
-should read **1,195 PASS, DIFF 56, BUILDFAIL 328, REFUSED 6,358**. Its only
-inventory change is removing `test_error_protocol_edges` (now a PASS); the two
-DIFFs of iteration 292 became PASSes at 293, so they need no rows. The older runs `20261029-185031` (1,144) and
+285–289 and iterations 291–294. HEAD and the baseline agree again (PASS 1,195,
+DIFF 56, BUILDFAIL 328, REFUSED 6,358). The older runs `20261029-185031` (1,144) and
 `20261029-180038` (1,136) are superseded.
 
 ## Tree note (other writer)
