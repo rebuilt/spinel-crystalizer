@@ -11367,7 +11367,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      a MODULE is also refused: Crystal's `is_a?` against a mixin is not Ruby's
      `is_a?` against the module (a value whose class merely includes it answers
      false), so the two are not interchangeable. */
-  if (recv >= 0 &&
+  if ((recv >= 0 || sp_streq(name, "instance_of?")) &&
       (sp_streq(name, "is_a?") || sp_streq(name, "kind_of?") || sp_streq(name, "instance_of?"))) {
     int is_const_arg = argc == 1 &&
                        (nt_kind(g->nt, argv[0]) == NK_ConstantReadNode ||
@@ -11375,7 +11375,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     int bad = !is_const_arg;   /* a runtime class value has no type form */
     if (is_const_arg) {
       const char *cn = nt_str(g->nt, argv[0], "name");
-      if (cn && sp_streq(cn, "String") && comp_class_index(g->c, cn) < 0 &&
+      if (recv >= 0 && cn && sp_streq(cn, "String") &&
+          comp_class_index(g->c, cn) < 0 &&
           (cr_read_is_spstr(g, recv) || cr_read_may_spstr(g, recv))) {
         if (nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
           cr_emit_recv(g, recv, b);
@@ -11393,6 +11394,50 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         cr_emit_recv(g, recv, b);
         buf_printf(b, "; %s.is_a?(String) || %s.is_a?(SpStr) end)", t, t);
         return 1;
+      }
+      /* Ruby's instance_of? is the EXACT-class question, while Crystal's is_a?
+         follows the hierarchy. It is exact for the value types (the subset has
+         no subclasses of them) but not for a user class: an inherited method
+         still sees `self` as the base class while the object is a subclass
+         instance, so a user class takes a runtime `.class == C`. A module and
+         an ancestor class are never an instance's exact class, and a boxed
+         scalar keeps its refusal (`.class` is the wrapper's). */
+      if (sp_streq(name, "instance_of?")) {
+        int ici = cn ? comp_class_index(g->c, cn) : -1;
+        if (ici >= 0) {
+          if (comp_class_is_module(g->c, &g->c->classes[ici])) {
+            buf_puts(b, "false");
+            return 1;
+          }
+          if (recv < 0 || !cr_node_is_spvalue(g, recv)) {
+            char cbuf[256];
+            cr_emitted_class_name(g->c, ici, cbuf, sizeof cbuf);
+            buf_puts(b, "(");
+            if (recv < 0) buf_puts(b, "self");
+            else cr_emit_recv(g, recv, b);
+            buf_printf(b, ".class == %s)", cbuf);
+            return 1;
+          }
+        } else if (recv >= 0 && cn) {
+          static const char *const ancestors[] = {
+            "Object", "BasicObject", "Numeric", "Comparable", "Kernel", NULL };
+          for (int i = 0; ancestors[i]; i++)
+            if (sp_streq(cn, ancestors[i])) { buf_puts(b, "false"); return 1; }
+          static const char *const exact[][2] = {
+            { "Integer", "Int" }, { "Float", "Float64" },
+            { "String", "String" }, { "Symbol", "Symbol" },
+            { "Array", "Array" }, { "Hash", "Hash" },
+            { "Range", "Range" }, { "NilClass", "Nil" },
+            { "Time", "Time" },
+          };
+          for (size_t i = 0; i < sizeof exact / sizeof exact[0]; i++)
+            if (sp_streq(cn, exact[i][0])) {
+              if (cr_node_is_spvalue(g, recv)) break;  /* boxed: refuse */
+              cr_emit_recv(g, recv, b);
+              buf_printf(b, ".is_a?(%s)", exact[i][1]);
+              return 1;
+            }
+        }
       }
       int ci = cn ? comp_class_index(g->c, cn) : -1;
       if (ci >= 0 && comp_class_is_module(g->c, &g->c->classes[ci])) bad = 1;
@@ -11417,7 +11462,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
        complaining (`nil.is_a?(TrueClass)` is false), so it is not asserted. */
     if (is_const_arg && argc == 1) {
       const char *fn = nt_str(g->nt, argv[0], "name");
-      if (fn && (sp_streq(fn, "Object") || sp_streq(fn, "BasicObject"))) {
+      if (fn && (sp_streq(fn, "Object") || sp_streq(fn, "BasicObject") ||
+                 sp_streq(fn, "Kernel"))) {
         buf_puts(b, "true");
         return 1;
       }

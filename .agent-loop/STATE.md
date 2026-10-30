@@ -1,15 +1,31 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 280: Hash#values_at / Hash#fetch_values)
-Base commit: `f3355bff6` (iteration 279)
+Last updated: 2026-10-30 (iteration 281: instance_of? / is_a?(Kernel))
+Base commit: `f9128753c` (iteration 280)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,151** adopted (run `20261030-081452`); DIFF 57 (0 fixable);
 BUILDFAIL 318; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,411
-(expected at HEAD after iterations 279-280: PASS 1,155, DIFF 57, BUILDFAIL 318,
-REFUSED 6,407)
+(expected at HEAD after iterations 279-281: PASS 1,158, DIFF 57, BUILDFAIL 318,
+REFUSED 6,404)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **Hash#values_at / Hash#fetch_values (3 REFUSED→PASS).** Crystal's
+Status: **`instance_of?` and `is_a?(Kernel)` (3 PASS).** Ruby's `instance_of?`
+is the exact-class question, so Crystal's hierarchy-aware `is_a?` is not a
+drop-in. The is_a?/kind_of?/instance_of? arm now takes a bare receiver for
+`instance_of?` only: a user class takes a runtime `recv.class == C` (an
+inherited method still sees `self` as the base class), a user module and the
+ancestors Object/BasicObject/Numeric/Comparable/Kernel answer false, and the
+exact builtin classes map to `recv.is_a?(Int | Float64 | String | Symbol |
+Array | Hash | Range | Nil | Time)`; a boxed scalar keeps its refusal. The same
+arm also emitted `is_a?(Kernel)` for Ruby's Kernel module, which Crystal has no
+constant for, so the Object/BasicObject true fold now includes Kernel. Measured
+over all 65 programs mentioning any of them: `test_bundle_poly` and
+`test_instance_of_in_inherited_method` REFUSED→PASS,
+`test_is_a_descendant_runtime` BUILDFAIL→PASS, and
+`test_nilable_container_class_tests` REFUSED→BUILDFAIL on an unrelated
+nilable-ivar gap; no PASS lost, no new DIFF, manifest delta exactly those four.
+Expected at HEAD: **PASS 1,158**, DIFF 57, BUILDFAIL 318, REFUSED 6,404.
+Status (iteration 280): **Hash#values_at / Hash#fetch_values (3 REFUSED→PASS).** Crystal's
 `Hash#values_at` answers a Tuple and raises on a missing key; Ruby answers an
 Array and pads nil, and `Hash#fetch_values` (no Crystal form) raises KeyError on
 the first missing key unless a block answers it. Both now route through a
@@ -1902,12 +1918,16 @@ Candidate order for the next iteration, cheapest first:
    `test_hash_values_at_appending_block`, `test_hash_values_at_fetch_values`).
    The measured next candidates from the re-surveyed refusal frontier (2,080
    sole-obstacle programs at iteration 280) are: the `instance_of?` trio (3
-   sole, a bare/self receiver and nilable containers), `Array#[]=` slice
-   assignment (`a[start, len] = rhs` / `a[range] = rhs`, 5 sole, the largest
-   coherent method bucket after `method`/`proc`/`Rational`/`Complex`), and the
-   boxed-parameter path below. `String#b` (3 sole) and `byteslice` (3 sole) are
-   blocked behind the byte/encoding model; `String#bytes` remains
-   status-neutral.
+   sole — **landed at iteration 281**, 3 PASS: a user class takes a runtime
+   `.class == C`, builtins an exact `is_a?`, ancestors false), `Array#[]=`
+   slice assignment (`a[start, len] = rhs` / `a[range] = rhs`, 5 sole, the
+   largest coherent method bucket after `method`/`proc`/`Rational`/`Complex`),
+   and the boxed-parameter path below. `String#b` (3 sole) and `byteslice` (3
+   sole) are blocked behind the byte/encoding model; `String#bytes` remains
+   status-neutral. The nilable-ivar gap (`@h = nil` on an ivar the analyzer
+   typed concretely, which emits invalid Crystal and turned
+   `test_nilable_container_class_tests` REFUSED→BUILDFAIL at 281) is a named
+   refusal candidate with the `nil-boundary` inventory.
 5. The boxed-parameter / union-receiver path (item 1): still the root of the
    `sp_send_any`/typed-store clusters and the alleged `CR_POLY_BOXED` rung; it
    needs a full-run validation, so it is the fallback when (4) stalls.

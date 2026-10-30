@@ -96,8 +96,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       EXITDIFF 2, BUILDFAIL 318, REFUSED 6,411); the baseline is re-baselined
       from it. Iteration 279 adds one more (`Integer#divmod`'s Array shape:
       +1 PASS, no new DIFF), and iteration 280 three more (`Hash#values_at`
-      Array/nil shape and `Hash#fetch_values`: +3 PASS, no new DIFF), so the
-      next adoption should read **1,155**. The
+      Array/nil shape and `Hash#fetch_values`: +3 PASS, no new DIFF), and
+      iteration 281 three more (`instance_of?`'s exact-class arm plus the
+      `is_a?(Kernel)` fold: +3 PASS, one REFUSED→BUILDFAIL, no new DIFF), so the
+      next adoption should read **1,158**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

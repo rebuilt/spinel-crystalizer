@@ -6568,6 +6568,27 @@ Measured over all 84 programs mentioning either name:
 no PASS lost and no new DIFF; the manifest delta is exactly those three.
 Expected: **PASS 1,155**, DIFF 57, BUILDFAIL 318, REFUSED 6,407.
 
+### M3 iteration 281: `instance_of?` and `is_a?(Kernel)` (3 PASS) (2026-10-30)
+
+Ruby's `instance_of?` is the exact-class question, so Crystal's hierarchy-aware
+`is_a?` is not a drop-in. The is_a?/kind_of?/instance_of? arm now takes a bare
+receiver for `instance_of?` only: a user class (or Struct) takes a runtime
+`recv.class == C` (an inherited method still sees `self` as the base class, so a
+subclass instance must answer false), a user module and the ancestor names
+Object/BasicObject/Numeric/Comparable/Kernel answer `false`, and the exact
+builtin classes map to `recv.is_a?(Int | Float64 | String | Symbol | Array |
+Hash | Range | Nil | Time)` — exact because the subset has no subclasses of
+them, with nil answering false; a boxed scalar keeps its refusal. The same arm
+had emitted `is_a?(Kernel)` for Ruby's Kernel module, which Crystal has no
+constant for; the Object/BasicObject true fold now includes Kernel. Measured
+over all 65 programs mentioning `instance_of?`, `is_a?(Kernel)` or
+`kind_of?(Kernel)`: `test_bundle_poly` and
+`test_instance_of_in_inherited_method` REFUSED→PASS,
+`test_is_a_descendant_runtime` BUILDFAIL→PASS (the Kernel fold), and
+`test_nilable_container_class_tests` REFUSED→BUILDFAIL on an unrelated
+nilable-ivar gap. No PASS lost, no new DIFF; the manifest delta is exactly those
+four programs. Expected: **PASS 1,158**, DIFF 57, BUILDFAIL 318, REFUSED 6,404.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
