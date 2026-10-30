@@ -1,15 +1,24 @@
 # Loop state
 
-Last updated: 2026-10-29 (iteration 271: a boxed Array(SpValue) appends in place through the shovel)
-Base commit: `e40f26e07` (iteration 270)
+Last updated: 2026-10-29 (iteration 272: min/max with a comparator block)
+Base commit: `ba8bb7e08` (iteration 271)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,121** adopted (run `20261029-125834`); DIFF 68 (0 fixable);
 BUILDFAIL 323; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,425
-(expected at HEAD after iteration 271: PASS 1,143, DIFF 58, BUILDFAIL 313,
+(expected at HEAD after iteration 272: PASS 1,144, DIFF 57, BUILDFAIL 313,
 REFUSED 6,423)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, and `20261029-125834` 1,121. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **A boxed Array(SpValue) appends in place through the shovel
+Status: **min/max with a comparator block (DIFF→PASS).**
+`[3,1,4,1,5].min { |a,b| b <=> a }` printed `1` where CRuby prints `5`: the
+pop/shift/first/last/min/max arm claimed every no-argument array call without
+checking `block`, so the comparator form took the blockless `sp_arr_min` and the
+block was dropped. Crystal's min/max take no block, so the arm now claims min/max
+only without a block and a comparator form folds through
+`sp_min_cmp`/`sp_max_cmp`. Manifest delta is 3 programs:
+`test_sort_min_max_block_comparator` DIFF→PASS and two still-BUILDFAIL programs.
+Expected at HEAD: **PASS 1,144**, DIFF 57, BUILDFAIL 313, REFUSED 6,423.
+Status (iteration 271): **A boxed Array(SpValue) appends in place through the shovel
 (DIFF→PASS).** `h[5] = []` then `h[5] << "a"` reads an `SpValue` holding an
 `SpBox(Array(SpValue))`; `sp_shovel_boxed`'s fallback had no `<<` for it.
 The box now appends to the array it CARRIES (a copy would not be visible through
@@ -1738,6 +1747,12 @@ or a nilable-call receiver first).
     regressed `test_strbuf_object_return_boxed`). The `string-faces` DIFF
     `test_ivar_hash_literal_shared_string_values` still emits the boxed shovel
     and stays DIFF for its own reason.
+32. ~~**min/max with a comparator block**~~ — **landed at iteration 272**
+    (+1 DIFF→PASS, `test_sort_min_max_block_comparator`). The block was silently
+    dropped by the pop/shift/first/last/min/max arm; the comparator form now
+    folds through `sp_min_cmp`/`sp_max_cmp`. The two other comparator-block
+    programs (`test_comparator_block_arity`, `test_sort_block_nil_compare`)
+    still BUILDFAIL on their own first errors.
 
 ## History pointer
 

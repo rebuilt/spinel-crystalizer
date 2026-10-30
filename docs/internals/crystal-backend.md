@@ -6417,6 +6417,20 @@ exactly those gains `test_empty_hash_int_key_narrowing` (DIFF→PASS) with all
 baselined PASSes intact and `test_ivar_hash_literal_shared_string_values` still
 DIFF. Expected: **PASS 1,143**, DIFF 58, BUILDFAIL 313, REFUSED 6,423.
 
+### M3 iteration 272: min/max with a comparator block (DIFF→PASS) (2026-10-29)
+
+`[3,1,4,1,5].min { |a,b| b <=> a }` printed `1` where CRuby prints `5`: the
+pop/shift/first/last/min/max arm claimed every no-argument array call without
+checking `block`, so the comparator form took the blockless `sp_arr_min` and the
+block was silently dropped. Crystal's `min`/`max` take no block at all
+(`Array(Int32)#min is not expected to be invoked with a block`), so the arm now
+claims min/max only without a block and a comparator form folds through
+`sp_min_cmp`/`sp_max_cmp` (`yield(x, m) < 0` / `> 0`), answering the boxed
+element (nil on empty) like `sp_arr_min/max`. Manifest delta is 3 programs:
+`test_sort_min_max_block_comparator` DIFF→PASS and two still-BUILDFAIL programs
+whose first error is elsewhere. Expected: **PASS 1,144**, DIFF 57, BUILDFAIL 313,
+REFUSED 6,423.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

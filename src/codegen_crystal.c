@@ -364,6 +364,8 @@ typedef struct {
                            yields the receiver to the block is appended then. */
   int uses_eql;        /* `eql?` was translated; the class-strict equality
                            helper is appended then. */
+  int uses_min_cmp;    /* min/max with a comparator block; the fold helper is
+                           appended then (Crystal's min/max take no block). */
   int uses_ident;      /* `equal?` was translated; the identity helper (same?
                            for references, class+value for scalars) is appended. */
   int uses_class_of_boxed; /* `.class` on a boxed value; the unboxing name
@@ -8104,7 +8106,7 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
   if (CR_POLY_CONTAINERS && recv >= 0 && argc == 0 && ty_is_array(comp_ntype(g->c, recv)) &&
       (sp_streq(name, "pop") || sp_streq(name, "shift") ||
        sp_streq(name, "first") || sp_streq(name, "last") ||
-       sp_streq(name, "min") || sp_streq(name, "max"))) {
+       ((sp_streq(name, "min") || sp_streq(name, "max")) && block < 0))) {
     if (sp_streq(name, "first") || sp_streq(name, "last")) {
       cr_emit_recv(g, recv, b);
       buf_printf(b, ".%s?", name);
@@ -8113,6 +8115,22 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
     buf_printf(b, "sp_arr_%s(", name);
     cr_emit_recv(g, recv, b);
     buf_puts(b, ")");
+    return 1;
+  }
+  /* Ruby's min/max take a COMPARATOR block (a <=> answer: -1/0/1); Crystal's
+     min/max take no block at all, and the arm above would silently drop it (the
+     answer then came from the default ordering -- measured on
+     test_sort_min_max_block_comparator). Fold with the runtime helper, which
+     answers the boxed element (nil on empty), the same shape sp_arr_min/max do. */
+  if (recv >= 0 && block >= 0 && argc == 0 &&
+      (sp_streq(name, "min") || sp_streq(name, "max")) &&
+      ty_is_array(comp_ntype(g->c, recv)) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    g->uses_min_cmp = 1;
+    buf_printf(b, "sp_%s_cmp(", name);
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    cr_emit_block(b, g, block, 0, recv, name);
     return 1;
   }
   return 0;
@@ -18019,6 +18037,19 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  r = Hash(K, V).new\n"
     "  h.each { |hk, hv| r[hk] = hv unless keys.any? { |k| sp_eql(hk, k) } }\n"
     "  r\n"
+    "end\n\n");
+  if (g.uses_min_cmp) buf_puts(&b,
+    "def sp_min_cmp(a : Array(T), &block : (T, T) -> Int32) : SpValue forall T\n"
+    "  return SpValue.new(nil) if a.empty?\n"
+    "  m = a[0]\n"
+    "  a.each { |x| m = x if yield(x, m) < 0 }\n"
+    "  sp_box(m)\n"
+    "end\n"
+    "def sp_max_cmp(a : Array(T), &block : (T, T) -> Int32) : SpValue forall T\n"
+    "  return SpValue.new(nil) if a.empty?\n"
+    "  m = a[0]\n"
+    "  a.each { |x| m = x if yield(x, m) > 0 }\n"
+    "  sp_box(m)\n"
     "end\n\n");
   if (g.uses_class_of_boxed) buf_puts(&b,
     "def sp_class_of_boxed(v : SpValue) : SpClassName\n"
