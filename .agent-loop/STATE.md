@@ -1,15 +1,27 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 275: Integer#chr binary byte; definite-String calls)
-Base commit: `7a158b188` (iteration 274)
+Last updated: 2026-10-30 (iteration 276: Array#insert on a literal receiver)
+Base commit: `35ed64787` (iteration 275)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,144** adopted (run `20261029-185031`); DIFF 57 (0 fixable);
 BUILDFAIL 313; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,423
-(expected at HEAD after iteration 275: PASS 1,148, DIFF 57, BUILDFAIL 318,
-REFUSED 6,414)
+(expected at HEAD after iteration 276: PASS 1,149, DIFF 57, BUILDFAIL 318,
+REFUSED 6,413)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **Integer#chr answers a binary byte; definite-String calls (REFUSED→PASS).**
+Status: **Array#insert on a literal receiver (REFUSED→PASS).** `insert` is
+refused wholesale by the generic name gate because Crystal raises past the end
+where Ruby pads with nil, except the no-value and boxed-value arms. For a
+LITERAL receiver with a LITERAL index in range, Crystal's insert is exact
+(probed for every negative index down to `-len-1` and `index == len`); the new
+arm requires a homogeneous, splat-free literal array and a value of its element
+kind (or a poly array) so the store type-checks. Measured over all 106 programs
+mentioning `.insert(`: `test_array_insert_no_values` REFUSED→PASS, no other
+transition, no PASS lost; manifest delta is exactly that program. The
+`String#bytes` `.map(&.to_i64)` projection was measured over its 149 users in
+the same pass and reverted as status-neutral. Expected at HEAD: **PASS 1,149**,
+DIFF 57, BUILDFAIL 318, REFUSED 6,413.
+Status (iteration 275): **Integer#chr answers a binary byte; definite-String calls (REFUSED→PASS).**
 `sp_int_chr` was `n.chr.to_s`, so Crystal UTF-8-encoded 0x80..0xFF into two
 bytes where CRuby answers one binary byte, and >255 printed a character where
 Ruby raises RangeError. A conditional `sp_int_chr_b` now answers
@@ -1467,9 +1479,9 @@ None. Run `20261029-185031` is adopted (PASS 1,144, 0 regressions, 57 DIFFs
 classified, inventory clean; re-baselined in iteration 273). Its +23 delta over
 the 1,121 baseline is exactly the iterations 259–272 conversions; DIFF falls
 68→57 and BUILDFAIL 323→313. The older run `20261029-180038` (1,136) is
-superseded by it. Iterations 274–275 are not yet in a run: the next loop-owned
-full run should read **1,148 PASS, DIFF 57, BUILDFAIL 318, REFUSED 6,414** and
-no new inventory rows are owed (all five conversions are REFUSED→BUILDFAIL or
+superseded by it. Iterations 274–276 are not yet in a run: the next loop-owned
+full run should read **1,149 PASS, DIFF 57, BUILDFAIL 318, REFUSED 6,413** and
+no new inventory rows are owed (all conversions are REFUSED→BUILDFAIL or
 REFUSED→PASS, not DIFF).
 
 ## Tree note (other writer)
@@ -1827,14 +1839,21 @@ Candidate order for the next iteration, cheapest first:
    The `String#bytes` half is still open (Crystal answers `Array(UInt8)` where
    Ruby answers `Array(Integer)`); it was not needed for the canary and was
    not measured this iteration.
-3. **The next measured candidates**: `String#bytes` -> `.map(&.to_i64)` (item
-   6; measured status-neutral at 217, re-measure after the byte/chr rung), the
-   `strip!`/`chomp!` mutator tail on a literal receiver (item 9), or the
-   `e.message` assert (item 19, parked on M2's zero-fixable criterion). Prefer
-   a rung with a measured PASS canary over a name table.
-4. The boxed-parameter / union-receiver path (item 1): still the root of the
+3. ~~**`String#bytes` -> `.map(&.to_i64)`**~~ — **measured and reverted at
+   iteration 276**: status-neutral over its 149 users (the only transition was
+   275's `io_nul_bytes`), so it is not a PASS rung by itself. `Array#insert` on a
+   literal landed instead (+1, `test_array_insert_no_values`).
+4. **The next measured candidates**: `Array#fetch_values` with a block
+   fallback (2 sole programs: `test_array_conformance_batch5`,
+   `test_array_fetch_values_block_literals`; the zero-key form already landed at
+   263), the `strip!`/`chomp!` mutator tail on a split/lines element (7 sole,
+   needs the `Array(SpStr)` element model), or `Integer#divmod`'s Array shape
+   (2 sole, but Crystal's Float#divmod rounding differs, so only the integer
+   form is likely exact). Prefer a rung with a measured PASS canary over a name
+   table.
+5. The boxed-parameter / union-receiver path (item 1): still the root of the
    `sp_send_any`/typed-store clusters and the alleged `CR_POLY_BOXED` rung; it
-   needs a full-run validation, so it is the fallback when (3) stalls.
+   needs a full-run validation, so it is the fallback when (4) stalls.
 
 ## History pointer
 

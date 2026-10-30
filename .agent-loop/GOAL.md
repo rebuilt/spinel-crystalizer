@@ -88,8 +88,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       adds three more (a local assignment in value position: +3 PASS, +3
       BUILDFAIL, no new DIFF), and iteration 275 one more (`Integer#chr`'s
       binary byte plus definite-String call receivers for chomp/ord/chop:
-      +1 PASS, +2 BUILDFAIL, no new DIFF), so the next adoption should read
-      **1,148**. The previous adoptions were 1,090 from
+      +1 PASS, +2 BUILDFAIL, no new DIFF), and iteration 276 one more
+      (`Array#insert` on a literal receiver: +1 PASS, no new DIFF), so the next
+      adoption should read **1,149**. The previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
       (iteration 218), 1,077 from `20261028-223623` (iteration 213) and 1,047

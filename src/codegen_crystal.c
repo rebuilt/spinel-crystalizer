@@ -13349,6 +13349,35 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
       cr_emit_recv(g, recv, b);
       return;
     }
+    /* Ruby's Array#insert(i, v) on a LITERAL receiver with a LITERAL index in
+       range is exactly Crystal's insert (probed for every negative index down
+       to -len-1 and for index == len). Past the end Ruby pads with nil, which a
+       typed Array cannot hold, and a dynamic index is undecidable, so both stay
+       refused. The value kind must match the literal's (homogeneous) element
+       kind or the store would be a build error. */
+    if (block < 0 && argc == 2 && recv >= 0 && !user_meth &&
+        sp_streq(name, "insert") && nt_kind(g->nt, recv) == NK_ArrayNode &&
+        nt_kind(g->nt, argv[0]) == NK_IntegerNode) {
+      int n = 0; const int *els = nt_arr(g->nt, recv, "elements", &n);
+      int static_len = 1;
+      TyKind et = n > 0 ? comp_ntype(g->c, els[0]) : TY_UNKNOWN;
+      for (int i = 0; i < n; i++) {
+        if (nt_kind(g->nt, els[i]) == NK_SplatNode) static_len = 0;
+        if (comp_ntype(g->c, els[i]) != et) static_len = 0;
+      }
+      long long idx = nt_int(g->nt, argv[0], "value", 0);
+      TyKind vt = comp_ntype(g->c, argv[1]);
+      if (static_len && n > 0 && idx >= -(long long)n - 1 &&
+          idx <= (long long)n && (et == TY_POLY || vt == et)) {
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ".insert(");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[1], b);
+        buf_puts(b, ")");
+        return;
+      }
+    }
     /* Ruby's Array#sample with no argument on an EMPTY array answers nil;
        Crystal's `sample` raises IndexError ("Can't sample empty collection").
        Only a literal empty receiver is decided here (the answer is a constant);

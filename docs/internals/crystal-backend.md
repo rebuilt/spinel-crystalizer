@@ -6487,6 +6487,21 @@ top-level ivar), no new DIFF/EXITDIFF and no PASS lost. Manifest delta is
 exactly the nine chr emitters. Expected: **PASS 1,148**, DIFF 57, BUILDFAIL 318,
 REFUSED 6,414.
 
+### M3 iteration 276: Array#insert on a literal receiver (REFUSED→PASS) (2026-10-30)
+
+`insert` is refused by the generic name gate (Crystal's insert raises past the
+end where Ruby pads with nil), except for the no-value and boxed-value arms.
+For a LITERAL receiver with a LITERAL index in range, Crystal's insert is
+byte-exact with Ruby, including every negative index down to `-len-1` and
+`index == len` (probed). The new arm requires a homogeneous, splat-free literal
+array and a value of its element kind (or a poly array) so the store
+type-checks. Measured over all 106 programs mentioning `.insert(`:
+`test_array_insert_no_values` REFUSED→PASS, no other transition and no PASS
+lost; manifest delta is exactly that program. The `String#bytes` projection
+(`.map(&.to_i64)`) was measured over its 149 users in the same pass and reverted
+as status-neutral. Expected: **PASS 1,149**, DIFF 57, BUILDFAIL 318, REFUSED
+6,413.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
