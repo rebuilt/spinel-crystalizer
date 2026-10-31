@@ -7633,6 +7633,22 @@ BUILDFAIL→DIFF: no PASS and a new DIFF, so it is reverted and belongs with the
 eql?-Hash rung. Recorded in
 `experiments/2026-10-31-nilable-hash-reader.md`.
 
+### M3 iteration 353: the boxed-pop `T?` probe, no source change (2026-10-31)
+
+`sum += items.pop` on a concrete `Array(Int64)` fails because `sp_arr_pop` always
+answers a boxed `SpValue`. The measured plan is a conditional
+`sp_arr_pop2(a : Array(T)) : T?` (`a.pop?`) for a CONCRETE typed array, with the
+boxed carrier keeping the unconditional helper and the nil-use tally asserting
+the operand. The helper and the call-site switch were measured working (the
+program emits `item = sp_arr_pop2(items)` and the helper is appended), but
+`sum += item` still failed on `Int64 | Nil`: the local was not registered in
+`nilable_locals` because `item = items.pop` inside the loop is a DECLARATION and
+the declaration wedge returns before the block that consults
+`cr_value_maybe_nil`. The rung therefore needs both halves — the helper (measured
+working) and the declaration-path nilable registration — so the probe is
+reverted rather than landed half-done. Recorded in
+`experiments/2026-10-31-boxed-pop-tq.md`.
+
 ### M3 iteration 351: run `20261031-022811` adopted (1,243 PASS) (2026-10-31)
 
 The driver's run at HEAD (`634720d3f`) is adopted and
