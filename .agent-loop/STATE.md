@@ -1,14 +1,25 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 343: two probes, no source change)
-Base commit: `76196b351` (iteration 342)
+Last updated: 2026-10-31 (iteration 344: nilable poly `to_h` refused)
+Base commit: `6538434cd` (iteration 343)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,242** adopted (run `20261031-005151`, 0 regressions); **1,243 expected
 at HEAD** after iteration 341. DIFF 66 (0 fixable, 46 structural / 20
-environmental); BUILDFAIL **323 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **6,305 expected at HEAD**.
+environmental); BUILDFAIL **322 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **6,306 expected at HEAD**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 344): **`to_h` on a nilable poly receiver is refused by name
+(1 BUILDFAIL→REFUSED).** The poly `to_h` dispatch has no nil arm, so a nilable
+parameter (`opts = {}` with a call site that omits it) hits `undefined method
+'to_h' for Nil`. Adding `when Nil then Hash(SpValue, SpValue).new` compiles the
+dispatch but the arms already answer two different Hash types (`sp_to_h` boxes;
+a Hash receiver keeps its own), so the nil arm widens the result past the
+following `.merge` — unifying the arms is the parked poly-hash model. The shape
+is named instead. Manifest delta is exactly one program:
+`test_to_h_on_boxed_hash` BUILDFAIL→**REFUSED**. PASS/DIFF unchanged. Recorded
+in `experiments/2026-10-31-poly-to-h-nilable.md`. Expected at HEAD: **PASS
+1,243**, DIFF 66, BUILDFAIL 322, REFUSED 6,306.
 Status (iteration 343): **no source change; two probes.** (1) A bare
 `select()` is Crystal's channel keyword, so `p([self.to_s(), select(), pick()])`
 does not parse; emitting `self.select()` fixes the parse (probed) but changes

@@ -10742,6 +10742,23 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "to_h") &&
       comp_ntype(g->c, recv) == TY_POLY &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    /* A NILABLE poly receiver needs a `when Nil` arm (Ruby's nil.to_h is an
+       empty Hash), but the dispatch's arms already answer two different Hash
+       types (`sp_to_h` boxes, a Hash receiver keeps its own), so adding the nil
+       answer widens the result past what a following `.merge` accepts. Name the
+       shape: the boxed/poly-hash model is the parked rung. */
+    if (nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
+      const char *pn0 = nt_str(g->nt, recv, "name");
+      Scope *ps0 = comp_scope_of(g->c, recv);
+      if (pn0 && ps0 && cr_param_is_nilable(g, ps0, pn0)) {
+        cr_mark_unsupported(g, id,
+          "Hash#to_h on a nilable poly receiver (Ruby's nil.to_h is an empty "
+          "Hash; the boxed dispatch answers two Hash types and a nil arm "
+          "widens the result past its use)");
+        buf_puts(b, "nil");
+        return 1;
+      }
+    }
     char tv[48];
     snprintf(tv, sizeof tv, "__sp_th%d", g->tmp_seq++);
     buf_printf(b, "(case %s = ", tv);
