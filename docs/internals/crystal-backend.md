@@ -7742,6 +7742,18 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 390: run `20261031-121604` adopted (1,264 PASS) (2026-10-31)
+
+The driver's full run at HEAD (`577052bb8`, iteration 389) is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,264 /
+DIFF 66 / EXITDIFF 2 / BUILDFAIL 288 / BUILDTIMEOUT 0 / REFUSED 6,319** over
+7,939 programs, with `crystal_corpus_gate.sh` reporting 0 regressions against the
+1,262 baseline. Its two transitions are exactly iterations 386 and 389:
+`test_file_pid_closed` and `test_issue_2968` BUILDFAIL→PASS (iterations 387–388
+changed no status: 387 is the neutral `$!.class` shim, 388 a reverted probe).
+DIFF holds at 66 with every row classified, so the inventory is unchanged; the
+baseline diff is those two rows and every gate is green.
+
 ### M3 iteration 389: `Dir#pos = 0` rewinds and answers 0 (1 BUILDFAIL→PASS) (2026-10-31)
 
 `test/issue_2968.rb` failed on `undefined method 'pos=' for Dir`. Ruby's

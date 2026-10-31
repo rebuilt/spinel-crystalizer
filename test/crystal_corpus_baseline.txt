@@ -2417,7 +2417,7 @@ REFUSED     test_file_open_flag_constants
 REFUSED     test_file_open_param_captured_by_proc
 REFUSED     test_file_open_poly_mode
 PASS        test_file_path_predicates
-BUILDFAIL   test_file_pid_closed
+PASS        test_file_pid_closed
 PASS        test_file_read_count
 REFUSED     test_file_read_length_at_run_time
 REFUSED     test_file_readlines_long_line
@@ -3608,7 +3608,7 @@ REFUSED     test_issue_2964
 REFUSED     test_issue_2965
 DIFF        test_issue_2966
 REFUSED     test_issue_2967
-BUILDFAIL   test_issue_2968
+PASS        test_issue_2968
 PASS        test_issue_2969
 REFUSED     test_issue_2970
 REFUSED     test_issue_2971

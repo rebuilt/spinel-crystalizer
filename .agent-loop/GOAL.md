@@ -267,7 +267,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       nil after its closed-stream check: 1 BUILDFAIL→PASS), so the next adoption
       should read **1,263 PASS, BUILDFAIL 289, REFUSED 6,319**. Iteration 389
       adds one more (`Dir#pos = 0`: 1 BUILDFAIL→PASS), so the next adoption
-      should read **1,264 PASS, BUILDFAIL 288, REFUSED 6,319**. The
+      should read **1,264 PASS, BUILDFAIL 288, REFUSED 6,319**. Iteration 390
+      adopts run `20261031-121604` at HEAD `577052bb8`: **1,264 PASS, 0
+      regressions** (DIFF 66, EXITDIFF 2, BUILDFAIL 288, REFUSED 6,319); its two
+      transitions are iterations 386 and 389 and the baseline is re-baselined
+      from it. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

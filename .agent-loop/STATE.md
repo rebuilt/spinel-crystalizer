@@ -1,14 +1,21 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 389: Dir#pos = 0)
-Base commit: `fe2ada092` (iteration 388)
+Last updated: 2026-10-31 (iteration 390: run `20261031-121604` adopted)
+Base commit: `577052bb8` (iteration 389)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,262** adopted (run `20261031-100955`, 0 regressions); **1,264 expected
-at HEAD** after iterations 386 and 389. DIFF 66 (0 fixable, 46 structural / 20
-environmental); BUILDFAIL **288 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **6,319 expected at HEAD**.
+PASS **1,264** adopted (run `20261031-121604`, 0 regressions). DIFF 66 (0
+fixable, 46 structural / 20 environmental); BUILDFAIL **288**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **6,319**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 390): **run `20261031-121604` adopted (1,264 PASS, 0
+regressions).** The driver's full run at HEAD `577052bb8` reports PASS 1,264 /
+DIFF 66 / EXITDIFF 2 / BUILDFAIL 288 / BUILDTIMEOUT 0 / REFUSED 6,319 over 7,939
+programs, with the corpus gate 0 regressions against the 1,262 baseline. Its two
+transitions are exactly iterations 386 and 389 (`test_file_pid_closed` and
+`test_issue_2968` BUILDFAIL→PASS); iterations 387–388 changed no status. DIFF
+holds at 66 with every row classified, so the inventory is unchanged; the
+baseline is re-baselined (7,939 rows, two changed rows) and every gate is green.
 Status (iteration 389): **`Dir#pos = 0` rewinds and answers 0 (1
 BUILDFAIL→PASS).** Ruby's `Dir#pos = 0` rewinds and answers 0, raising
 `IOError "closed directory"` on a closed Dir; Crystal's Dir has `rewind` but no
@@ -2863,10 +2870,12 @@ remains parked.
 
 ## Corpus re-baseline debt
 
-None. Run `20261031-100955` (iteration 385) is adopted: PASS 1,262, 0
-regressions, 66 DIFFs classified, baseline re-baselined (7,939 rows, one changed
-row). Its only transition is iteration 384 and the tree at HEAD matches it. The
-previous adoption was run `20261031-090731`
+None. Run `20261031-121604` (iteration 390) is adopted: PASS 1,264, 0
+regressions, 66 DIFFs classified, baseline re-baselined (7,939 rows, two changed
+rows). Its two transitions are iterations 386 and 389 and the tree at HEAD
+matches it. The previous adoption was run `20261031-100955`
+(iteration 385: PASS 1,262, 66 DIFFs, baseline re-baselined); before that
+`20261031-090731`
 (iteration 380: PASS 1,262, 66 DIFFs, baseline re-baselined); before that
 `20261031-075347`
 (iteration 376: PASS 1,260, 66 DIFFs, baseline re-baselined); before that
