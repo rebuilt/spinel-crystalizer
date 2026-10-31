@@ -5033,6 +5033,22 @@ static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) 
        comp_ntype(g->c, recv) == TY_UNKNOWN ||
        comp_ntype(g->c, recv) == TY_POLY))
     return "has_key?";
+  /* Ruby's Array#member? and Hash#member? are exact aliases of include? and
+     key?. (Range#member? is the String#upto walk, NOT this alias, so a Range
+     receiver keeps the Ruby name and its own path.) */
+  if (sp_streq(n, "member?") && recv >= 0 &&
+      !cr_user_method_ok(g, n, comp_ntype(g->c, recv), 0)) {
+    TyKind rt = comp_ntype(g->c, recv);
+    if (ty_is_hash(rt)) return "has_key?";
+    if (ty_is_array(rt) || ty_is_obj_array(rt)) return "includes?";
+    /* A receiver whose class is not statically known can be a Hash (has_key?)
+       or an Array (includes?); the union's arms spell it two ways, so no single
+       name resolves it. Name the shape instead of shipping a build error. */
+    if ((rt == TY_POLY || rt == TY_UNKNOWN) && !cr_any_method_named(g, n))
+      cr_mark_unsupported(g, id, "a call to `member?` on a receiver whose class "
+                                 "is not statically known (a Hash spells it "
+                                 "has_key?, an Array includes?)");
+  }
   if (sp_streq(n, "include?")) {
     TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
     /* Hash#include? checks keys; Crystal's Hash answers that as has_key?. */

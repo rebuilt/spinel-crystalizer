@@ -7742,6 +7742,21 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 374: `member?` is the include?/key? alias (1 PASS, 1 refusal) (2026-10-31)
+
+Ruby's Array#member? is an exact alias of include?, and Hash#member? of
+key?/include?; the rename table handled `include?` but not the alias, so three
+programs failed on `undefined method 'member?'`. `member?` now translates for a
+CONCRETE container receiver (`Hash` → `has_key?`, `Array` → `includes?`); a
+receiver the analyzer leaves poly is refused by name — its union may hold a Hash
+(has_key?) or an Array (includes?), and no single name resolves both (the same
+rule the `include?` arm follows). `Range#member?` is deliberately NOT covered:
+on a String range Ruby's member? is the `String#upto` walk, not `cover?`, so
+mapping it to Crystal's `includes?` would silently diverge. Manifest delta is
+two programs: `test_array_member_empty_var` BUILDFAIL→**PASS** and
+`test_poly_hash_key_p_kinds` BUILDFAIL→**REFUSED**. No regression, no new DIFF.
+Recorded in `experiments/2026-10-31-member-alias.md`.
+
 ### M3 iteration 373: Hash#sort/#min/#max/#sort_by materialize their pairs (3 PASS) (2026-10-31)
 
 Ruby's `Hash#sort`/`#min`/`#max`/`#sort_by` answer the hash's PAIRS as

@@ -1,14 +1,26 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 373: Hash pair methods)
-Base commit: `92dbf6693` (iteration 372)
+Last updated: 2026-10-31 (iteration 374: `member?` alias)
+Base commit: `7d9fef489` (iteration 373)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,253** adopted (run `20261031-063957`, 0 regressions); **1,259 expected
-at HEAD** after iterations 371 and 373. DIFF 66 (0 fixable, 46 structural / 20
-environmental); BUILDFAIL **295 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **6,317 expected at HEAD**.
+PASS **1,253** adopted (run `20261031-063957`, 0 regressions); **1,260 expected
+at HEAD** after iterations 371, 373 and 374. DIFF 66 (0 fixable, 46 structural /
+20 environmental); BUILDFAIL **293 expected at HEAD**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **6,318 expected at HEAD**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 374): **`member?` is the include?/key? alias (1 PASS, 1
+refusal).** Ruby's Array#member? is exactly include?, Hash#member? exactly
+key?; the rename table handled `include?` but not the alias. `member?` now
+translates for a concrete container receiver (`Hash`→`has_key?`,
+`Array`→`includes?`), and a poly receiver is refused by name (a union may hold a
+Hash or an Array — no single name resolves both). `Range#member?` is
+deliberately not covered: on a String range it is the `String#upto` walk, not
+`cover?`, so the Crystal spelling would silently diverge. Manifest delta is
+`test_array_member_empty_var` BUILDFAIL→**PASS** and
+`test_poly_hash_key_p_kinds` BUILDFAIL→**REFUSED**. No regression, no new DIFF.
+Gate green. Recorded in `experiments/2026-10-31-member-alias.md`. Next full run
+should read **PASS 1,260**, BUILDFAIL 293, REFUSED 6,318.
 Status (iteration 373): **Hash#sort/#min/#max/#sort_by materialize their pairs
 (3 PASS).** Ruby answers the hash's PAIRS as two-element Arrays; Crystal's Hash
 has none of these methods and enumerates Tuples (`{k, v}`). The pairs are
@@ -2691,7 +2703,9 @@ next loop-owned full run should read PASS 1,256 / BUILDFAIL 297. Iteration 372
 converts one build error into a named refusal (Struct#values_at), so it should
 read PASS 1,256 / BUILDFAIL 296 / REFUSED 6,319. Iteration 373 adds three
 PASSes (Hash pair methods materialize their pairs; two of them were previously
-REFUSED), so it should read PASS 1,259 / BUILDFAIL 295 / REFUSED 6,317. The
+REFUSED), so it should read PASS 1,259 / BUILDFAIL 295 / REFUSED 6,317.
+Iteration 374 adds one PASS (`member?` is the include?/key? alias) and one named
+refusal, so it should read PASS 1,260 / BUILDFAIL 293 / REFUSED 6,318. The
 previous
 adoption was run `20261031-052522` (iteration 365:
 PASS 1,251, 66 DIFFs, baseline re-baselined); before that

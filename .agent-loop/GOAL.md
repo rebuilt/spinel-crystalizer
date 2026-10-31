@@ -241,7 +241,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       BUILDFAIL→REFUSED), so the run should read **1,256 PASS, BUILDFAIL 296,
       REFUSED 6,319**. Iteration 373 adds three PASSes (Hash pair methods
       materialize their pairs: 1 BUILDFAIL→PASS and two REFUSED→PASS), so the
-      run should read **1,259 PASS, BUILDFAIL 295, REFUSED 6,317**. The
+      run should read **1,259 PASS, BUILDFAIL 295, REFUSED 6,317**. Iteration
+      374 adds one PASS (`member?` is the include?/key? alias) and one named
+      refusal, so the run should read **1,260 PASS, BUILDFAIL 293, REFUSED
+      6,318**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
