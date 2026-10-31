@@ -11112,6 +11112,25 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     }
   }
 
+  /* A Struct constructor that does not pass every member: Ruby leaves the
+     omitted ones nil (`Rec.new` on `Struct.new(:id, :name)` answers a Rec whose
+     members are nil), which needs every member declared `T?` -- a change to the
+     struct value model. Name the shape instead of shipping Crystal's
+     "wrong number of arguments". */
+  if (recv >= 0 && block < 0 && sp_streq(name, "new") &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode) {
+    const char *rn = nt_str(g->nt, recv, "name");
+    int sci = rn ? comp_class_index(g->c, rn) : -1;
+    if (sci >= 0 && sci < g->c->nclasses && g->c->classes[sci].is_struct &&
+        !g->c->classes[sci].is_data && argc != g->c->classes[sci].nivars) {
+      cr_mark_unsupported(g, id,
+        "a Struct constructor that does not pass every member (Ruby leaves the "
+        "omitted ones nil; Crystal's synthesized constructor requires them)");
+      buf_puts(b, "nil");
+      return 1;
+    }
+  }
+
   /* A SETTER on a POLY receiver: only some classes in the union have the
      writer, and Ruby raises NoMethodError on the others (`obj.x = v` with
      `obj : Foo | Bar`, Bar having no `x`). A bare call is a build error in

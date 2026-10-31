@@ -7502,6 +7502,21 @@ programs (7 baselined PASS, 2 BUILDFAIL): all 7 PASSes hold and
 `experiments/2026-10-31-poly-setter.md`. Expected: **PASS 1,243**, DIFF 66,
 BUILDFAIL 324, REFUSED 6,304.
 
+### M3 iteration 342: a Struct constructor that omits members is refused by name (1 BUILDFAIL→REFUSED) (2026-10-31)
+
+`Rec = Struct.new(:id, :name)` then `Rec.new` (no arguments) answers a Rec whose
+members are nil in Ruby, while the synthesized Crystal constructor is
+`def initialize(@id : Int64, @name : String)` and Crystal rejects the call
+("wrong number of arguments for 'Rec.new' (given 0, expected 2)"). Probed:
+declaring every member `T?` and defaulting the constructor arguments to nil
+makes the program byte-identical to CRuby, but it changes the struct VALUE MODEL
+for every struct program (member reads become nilable, so member arithmetic would
+need the nil-use tally) — not a tail fix. A call-site refusal names the shape
+instead. Manifest delta is exactly one program:
+`test_struct_int_member_unboxed` BUILDFAIL→REFUSED. BUILDFAIL 324→323,
+REFUSED 6,304→6,305, PASS/DIFF unchanged. Recorded in
+`experiments/2026-10-31-struct-ctor-arity.md`.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

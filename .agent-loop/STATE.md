@@ -1,14 +1,26 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 341: a setter on a poly receiver, +1 PASS)
-Base commit: `955df20f8` (iteration 340)
+Last updated: 2026-10-31 (iteration 342: a Struct constructor arity refused)
+Base commit: `c8bb5e2c6` (iteration 341)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,242** adopted (run `20261031-005151`, 0 regressions); **1,243 expected
 at HEAD** after iteration 341. DIFF 66 (0 fixable, 46 structural / 20
-environmental); BUILDFAIL **324 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED 6,304.
+environmental); BUILDFAIL **323 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **6,305 expected at HEAD**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 342): **a Struct constructor that omits members is refused by
+name (1 BUILDFAIL→REFUSED).** `Rec = Struct.new(:id, :name)` then `Rec.new`
+answers a Rec whose members are nil in Ruby, while the synthesized Crystal
+constructor is `def initialize(@id : Int64, @name : String)` and Crystal rejects
+the call. Probed: declaring every member `T?` with defaulted constructor
+arguments makes the program byte-identical to CRuby, but that changes the struct
+value model for every struct program (member reads become nilable), so it is not
+a tail fix. A call-site refusal names the shape instead. Manifest delta is
+exactly one program: `test_struct_int_member_unboxed` BUILDFAIL→**REFUSED**.
+PASS/DIFF unchanged. Recorded in
+`experiments/2026-10-31-struct-ctor-arity.md`. Expected at HEAD: **PASS 1,243**,
+DIFF 66, BUILDFAIL 323, REFUSED 6,305.
 Status (iteration 341): **a setter on a poly receiver (1 BUILDFAIL→PASS).**
 `def set_x(obj, v); obj.x = v; end` called with `Foo` (`attr_accessor :x`) and
 `Bar` (no `x`) emitted `(obj.x=(v))` and did not build; Ruby stores on the Foo
