@@ -6979,6 +6979,20 @@ changed programs: `test_hash_compound_assign_more` and
 the next gap and one REFUSED→DIFF. Expected: **PASS 1,208**, DIFF 58,
 BUILDFAIL 348, REFUSED 6,323.
 
+### M3 iteration 310: run `20261030-174855` adopted (1,208 PASS) (2026-10-30)
+
+The driver's delta run at HEAD (`0f6443735`) is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,208 /
+DIFF 58 / EXITDIFF 2 / BUILDFAIL 348 / BUILDTIMEOUT 0 / REFUSED 6,323** over
+7,939 programs (7,914 reused, 25 rebuilt), with `crystal_corpus_gate.sh`
+reporting 0 regressions against the 1,200 baseline. Its 25 transitions are
+iterations 306–309: eight PASS gains (the ivar write in value position ×4, the
+allowlist fix ×2, index compound assignment ×2), fifteen REFUSED→BUILDFAIL on
+the tails behind them, and two REFUSED→DIFF. The inventory gains both rows —
+`test_str_index_cmp_multibyte` (`time-env`/`environmental`: Crystal's local-zone
+load asserts) and `test_string_array_uplus_param` (`string-faces`/`structural`)
+— so all 58 DIFFs are classified and the gate is green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

@@ -50,6 +50,8 @@ test_root_constant_shadowed_by_module	class-display-name	structural
 test_ruby_engine_dead_branch	fs-engine	environmental
 test_safe_nav_arg_iterators	blockless-enumerator-value	structural
 test_safe_nav_blockless_enumerator	blockless-enumerator-value	structural
+test_str_index_cmp_multibyte	time-env	environmental
+test_string_array_uplus_param	string-faces	structural
 test_string_index_multibyte_offsets	string-faces	structural
 test_string_inspect_nonprint_unicode	string-faces	structural
 test_string_multiply_overflow	error-message-text	environmental
