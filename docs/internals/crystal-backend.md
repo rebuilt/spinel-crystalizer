@@ -7468,6 +7468,21 @@ Manifest delta is exactly one program: `test_symbol_inspect_nonascii`
 BUILDFAIL→REFUSED. BUILDFAIL 326→325, REFUSED 6,303→6,304, PASS/DIFF unchanged.
 Recorded in `experiments/2026-10-31-symbol-case-mapping.md`.
 
+### M3 iteration 340: run `20261031-005151` adopted (1,242 PASS) (2026-10-31)
+
+The driver's delta run at HEAD (`0e33212e4`) is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,242 /
+DIFF 66 / EXITDIFF 2 / BUILDFAIL 325 / BUILDTIMEOUT 0 / REFUSED 6,304** over
+7,939 programs, with `crystal_corpus_gate.sh` reporting 0 regressions against
+the 1,227 baseline. Its transitions are exactly iterations 331–339: fifteen PASS
+gains (thirteen BUILDFAIL→PASS — the `===` narrowing, the nilable-ivar rule and
+its nine programs, the SpStr global slot's two, the combinatorics count, the
+multi-argument `concat` and the literal-receiver widening — plus two
+REFUSED→PASS), two REFUSED→BUILDFAIL (the concat rung's next gap: an
+element-type mismatch inside Crystal's `Array#concat`) and one
+BUILDFAIL→REFUSED (`test_symbol_inspect_nonascii`). DIFF holds at 66 with every
+row classified; the inventory is unchanged and every gate is green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

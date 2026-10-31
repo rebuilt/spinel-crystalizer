@@ -192,7 +192,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       arguments through `sp_concat_n`: 1 DIFF→PASS), so the next adoption should
       read **1,241**. Iteration 336 adds one more (a literal `concat` receiver
       is widened with `of T?` when the argument may hold nil: 1 BUILDFAIL→PASS,
-      no new DIFF), so the next adoption should read **1,242**. The
+      no new DIFF), so the next adoption should read **1,242**. Iteration 340
+      adopted run `20261031-005151` at HEAD: **1,242 PASS, 0 regressions**
+      (DIFF 66, EXITDIFF 2, BUILDFAIL 325, REFUSED 6,304); its transitions are
+      exactly iterations 331–339 (15 PASS gains, 2 REFUSED→BUILDFAIL, 1
+      BUILDFAIL→REFUSED) and the baseline is re-baselined from it. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
