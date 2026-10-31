@@ -1250,8 +1250,11 @@ p [10, 20, 30].each_cons(2).with_index.map { |pair, i| pair[1] }'
 expect_agree "window_hash_pair_elements" \
   'p({ :a => 1, :b => 2 }.each_slice(2).to_a)'
 
-expect_diverge "window_short_last_slice" \
-  "no nil for a slice element that is not there; Crystal raises IndexError" \
+# Ruby nil-fills a block parameter a short last slice does not provide; the
+# emitter's nil-safe `sp_masgn_at` row (iteration 268) covers each_slice, so the
+# case now agrees -- the old divergence pin was stale and the gate asked for it
+# to be promoted on every run.
+expect_agree "window_short_last_slice" \
   'p [1, 2, 3, 4, 5].each_slice(2).map { |a, b| a }'
 
 # Upstream's counting-iterator desugar splices a block-on-with_index over a

@@ -7424,6 +7424,17 @@ nil-extension rung). Manifest delta is exactly one program:
 `experiments/2026-10-31-concat-literal-widen.md`. Expected: **PASS 1,242**,
 DIFF 66, BUILDFAIL 326, REFUSED 6,303.
 
+### M3 iteration 337: a stale divergence pin promoted (no source change) (2026-10-31)
+
+The difference ledger had been printing `NOTE [diverge window_short_last_slice]:
+now AGREES with CRuby -- promote to expect_agree?` on every run.
+`p [1, 2, 3, 4, 5].each_slice(2).map { |a, b| a }` answers `[1, 3, 5]` in both
+CRuby and the emitted program (the nil-safe `sp_masgn_at` each_slice row of
+iteration 268 covers the short last window), so the pin was stale. It moved from
+`expect_diverge` to `expect_agree`; the ledger now reads agree=107 refuse=19
+diverge=2 and the recurring NOTE is gone. Counts unchanged. Recorded in
+`experiments/2026-10-31-stale-ledger-pin.md`.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

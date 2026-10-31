@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 336: a literal concat receiver is widened)
-Base commit: `57f6b5986` (iteration 335)
+Last updated: 2026-10-31 (iteration 337: a stale divergence pin promoted)
+Base commit: `a04992fcb` (iteration 336)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,227** adopted (run `20261030-222506`, 0 regressions); **1,242 expected
 at HEAD** after iterations 331–336. DIFF 66 (0 fixable, 45 structural / 21
@@ -11,6 +11,15 @@ REFUSED 6,303. (The driver's run `20261030-235837` reports 1,240 / 67 / 327 /
 DIFF and add the literal-receiver widening.)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 337): **a stale divergence pin is promoted (no source
+change).** The difference ledger asked on every run for
+`window_short_last_slice` to be promoted: `p [1, 2, 3, 4, 5].each_slice(2).map {
+|a, b| a }` answers `[1, 3, 5]` in CRuby and in the emitted program (the
+nil-safe `sp_masgn_at` each_slice row of iteration 268 covers it), so the
+`expect_diverge` pin was stale. It is now `expect_agree`, and the ledger reads
+**agree=107 refuse=19 diverge=2**. No emitter change; counts hold (PASS 1,242
+expected, DIFF 66, BUILDFAIL 326, REFUSED 6,303). Recorded in
+`experiments/2026-10-31-stale-ledger-pin.md`.
 Status (iteration 336): **a literal receiver concatenated with a nilable array
 is widened (1 BUILDFAIL→PASS).** `[2].concat([1, nil])` answers `[2, 1, nil]` in
 Ruby, while Crystal's `Array(Int64)#concat(Array(Int64?))` does not build. A
