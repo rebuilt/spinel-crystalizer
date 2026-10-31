@@ -7028,6 +7028,15 @@ class variable and a rest/post split keep the named refusal. Manifest delta:
 `test_issue_3273` REFUSED→PASS. Expected: **PASS 1,209**, DIFF 58,
 BUILDFAIL 347, REFUSED 6,323.
 
+### M3 iteration 314: `while (x = expr)` measured and reverted (2026-10-30)
+
+`while (l = ARGF.gets)` (the first of 13 `LocalVariableWriteNode` sole-obstacle
+programs) can be rewritten as `while true; l = ...; break unless l; ...; end`,
+which matches CRuby byte for byte on a probe, but its only corpus effect is
+`test_argf_line_with_nul` REFUSED→EXITDIFF (an independent ARGF/stdin
+divergence), so it gains no PASS and worsens the status. Reverted. Crystal 1.21
+also has `until` (probed), so that emission is not a latent gap.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

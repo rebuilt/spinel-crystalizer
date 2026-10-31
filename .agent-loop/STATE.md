@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 313: ivar multi-assign)
-Base commit: `751c99628` (iteration 312)
+Last updated: 2026-10-30 (iteration 314: while assignment predicate)
+Base commit: `e0a03290b` (iteration 313)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,208** adopted (run `20261030-174855`, 0 regressions); DIFF 58
 (0 fixable); BUILDFAIL 348; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,323
@@ -9,7 +9,16 @@ PASS **1,208** adopted (run `20261030-174855`, 0 regressions); DIFF 58
 BUILDFAIL 347, REFUSED 6,323)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **a multi-assign to instance variables (1 PASS).** The survey lists
+Status: **no source change; the `while (x = expr)` assignment predicate
+measured and reverted.** The rewrite (`while true; x = ...; break unless x; ...;
+end`, the local declared in the enclosing scope) matches CRuby byte for byte on
+a probe, but its only corpus effect is `test_argf_line_with_nul`
+REFUSED→EXITDIFF — an ARGF/stdin model divergence where our binary exits
+non-zero — so it gains no PASS and worsens the status. Also probed: Crystal
+1.21 DOES have `until`, so that emission is not a latent gap. Counts hold (PASS
+1,209, DIFF 58, BUILDFAIL 347, REFUSED 6,323). Recorded in
+`experiments/2026-10-30-while-assign-predicate.md`.
+Status (iteration 313): **a multi-assign to instance variables (1 PASS).** The survey lists
 `a multi-assign with a non-local target` for 16 programs; the common shape
 `@a, @b = rhs` is Crystal's own multi-assignment (ivar targets, Array RHS
 indexed), which the emitter refused for requiring LOCAL targets. A MultiWriteNode
