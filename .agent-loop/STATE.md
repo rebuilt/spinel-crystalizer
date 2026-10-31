@@ -1,12 +1,12 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 320: run `20261030-194323` adopted)
-Base commit: `40401842a` (iteration 319)
+Last updated: 2026-10-30 (iteration 321: `String#match` with a block, +3 PASS)
+Base commit: `d04a49149` (iteration 320)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,218** adopted (run `20261030-194323`, 0 regressions); DIFF 64
-(0 fixable, 44 structural / 20 environmental); BUILDFAIL 350; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED 6,305. This is the expected HEAD count (iterations
-316–317), now baselined.
+PASS **1,218** adopted (run `20261030-194323`, 0 regressions); **1,221 expected
+at HEAD** after iteration 321. DIFF 64 (0 fixable, 44 structural / 20
+environmental); BUILDFAIL 347 at HEAD (350 at the run); EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED 6,305.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
 Status (iteration 320): **run `20261030-194323` adopted (1,218 PASS, 0 regressions).**
@@ -18,12 +18,24 @@ REFUSED→DIFF (regexp dialect) and three REFUSED→BUILDFAIL. The six new DIFFs
 inventoried as family `regexp` (five `structural`, one `environmental`), so all
 64 DIFFs are classified; the baseline is re-baselined (7,939 rows) and every
 gate is green.
+Status (iteration 321): **`String#match` with a block (3 BUILDFAIL→PASS).**
+Ruby's `str.match(re) { |m| … }` / `re.match(str) { |m| … }` yields the
+MatchData and answers the BLOCK's value, or nil when the pattern misses (the
+block never runs); Crystal's `match` takes no block at all, but its answer is
+already `MatchData?`, so `(<recv>).match(<arg>).try do |m| … end` is the exact
+rewrite. The receiver is parenthesised because Crystal binds `do … end` to the
+LEFTMOST call, which otherwise hands the block back to `match` (probed:
+`/tmp/exp/matchblock/t1.cr`). The manifest delta is exactly three programs, all
+BUILDFAIL→PASS: `test_string_match_block`, `test_match_block_builds_value` and
+`test_regexp_match_block` (targeted run 3/3 PASS). No new DIFF, no inventory
+change. Recorded in `experiments/2026-10-30-match-block.md`. Expected at HEAD:
+**PASS 1,221**, DIFF 64, BUILDFAIL 347, REFUSED 6,305.
 **Next frontier (surveyed from the adopted run):** the build-fail survey reports
 350 BUILDFAILs in a long tail (largest cluster 3), so the unit is a family rung.
-Cheapest named candidates, in order: (a) `String#match` with a block (2:
-`'String#match' is not expected to be invoked with a block`, e.g.
-`test_match_block_builds_value` — Ruby answers the block's value or nil, which
-is Crystal's `match(...).try { |m| … }`); (b) a user class redefining `nil?`
+Cheapest named candidates, in order: (a) ~~`String#match` with a block~~ —
+**landed at iteration 321** (3 BUILDFAIL→PASS; `(recv).match(re).try do |m|` —
+the receiver's parentheses keep Crystal's `do` bound to `try`); (b) a user
+class redefining `nil?`
 (2: `'nil?' is a pseudo-method and can't be redefined`, e.g.
 `test_nil_answer_user_object`); (c) `class Sub < Box` where the superclass is
 Crystal's stdlib `Box` (2: `generic type arguments must be specified when

@@ -7110,6 +7110,25 @@ The six new DIFFs are inventoried as family `regexp` (five `structural`, one
 `environmental` for the POSIX-class error wording), so all 64 DIFFs are
 classified. No source change; every gate is green.
 
+### M3 iteration 321: `String#match` with a block (3 BUILDFAIL→PASS) (2026-10-30)
+
+Ruby's `str.match(re) { |m| … }` and `re.match(str) { |m| … }` yield the
+MatchData to the block and answer the BLOCK's value, or nil when the pattern
+does not match (the block never runs). Crystal's `match` accepts no block at
+all — the three programs failed to build with `'String#match' is not expected
+to be invoked with a block` — but its answer is already `MatchData?`, so
+`(<recv>).match(<arg>).try do |m| … end` is the exact rewrite: `try` skips the
+block on a miss and answers nil. The receiver is parenthesised because Crystal
+binds `do … end` to the LEFTMOST call in the expression, which would otherwise
+hand the block back to `match` (the probe in
+`experiments/2026-10-30-match-block.md` pins both the failure and the fix). The
+block parameter's existing `.not_nil!` reads are the identity inside `try`.
+Manifest delta is exactly three programs, all BUILDFAIL→PASS —
+`test_string_match_block`, `test_match_block_builds_value`,
+`test_regexp_match_block` — with a 3/3 PASS targeted run, no new DIFF and no
+inventory change. Expected: **PASS 1,221**, DIFF 64, BUILDFAIL 347, REFUSED
+6,305.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

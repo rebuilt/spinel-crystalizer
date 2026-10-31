@@ -14486,6 +14486,26 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
      before the generic receiver/method/argument form below. */
   if (block < 0 && cr_call_remap(g, id, recv, name, b)) return;
   const char *mname = cr_translate_name(g, id, recv, name);
+  /* Ruby's `str.match(re) { |m| ... }` / `re.match(str) { |m| ... }` yields the
+     MatchData to the block and answers the BLOCK's value, or nil when the
+     pattern does not match (the block never runs). Crystal's `match` takes no
+     block at all ("'String#match' is not expected to be invoked with a block"),
+     but its answer is already the `MatchData?`, so `.try` is the exact rewrite:
+     it skips the block on a miss and answers nil. The receiver is
+     parenthesised because Crystal binds `do ... end` to the LEFTMOST call in
+     the expression, which would hand the block back to `match`. */
+  if (block >= 0 && recv >= 0 && argc == 1 && sp_streq(name, "match") &&
+      (comp_ntype(g->c, recv) == TY_STRING || comp_ntype(g->c, recv) == TY_REGEX) &&
+      !nt_safe_nav(g->nt, id) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    buf_puts(b, "(");
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, ").%s(", mname);
+    cr_emit_args(g, argv, argc, b);
+    buf_puts(b, ").try");
+    cr_emit_block(b, g, block, 0, recv, name);
+    return;
+  }
   if (recv >= 0) {
     /* `x.nil?` asks whether x is nil, and `x.inspect` / `x.to_s` are defined on
        Nil in Crystal, so all three want Ruby's nilable read rather than one that
