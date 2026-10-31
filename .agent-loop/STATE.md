@@ -1,13 +1,25 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 380: run `20261031-090731` adopted)
-Base commit: `666354fa3` (iteration 379)
+Last updated: 2026-10-31 (iteration 381: one-sided Range spelling)
+Base commit: `30c01daa1` (iteration 380)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,262** adopted (run `20261031-090731`, 0 regressions). DIFF 66 (0
 fixable, 46 structural / 20 environmental); BUILDFAIL **291**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **6,318**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 381): **a one-sided Range keeps Crystal's spelling (neutral,
+correctness).** A beginless range's missing bound was written as a literal `nil`
+(`nil..1_i64`), giving the Range a nilable begin that Crystal's own
+`Range#includes?` asserts on. The RangeNode arm now omits a missing bound
+(`..1_i64`, `9_i64..`). 37 programs change and a targeted run over exactly those
+shows no status change (30 PASS, 2 DIFF, 5 BUILDFAIL unchanged) — a correctness
+fix, not a gain. The program that exposed it still fails one layer deeper: a
+`case` over a NILABLE subject with a Range label emits `when (..1_i64)` on
+`Int64?`, which `Range#===` cannot take; the nil-guard lowering is the recorded
+follow-up. No regression, no new DIFF. Gate green. Recorded in
+`experiments/2026-10-31-one-sided-range-spelling.md`. Counts hold (PASS 1,262,
+DIFF 66, BUILDFAIL 291, REFUSED 6,318).
 Status (iteration 380): **run `20261031-090731` adopted (1,262 PASS, 0
 regressions).** The driver's full run at HEAD `666354fa3` reports PASS 1,262 /
 DIFF 66 / EXITDIFF 2 / BUILDFAIL 291 / BUILDTIMEOUT 0 / REFUSED 6,318 over 7,939

@@ -7742,6 +7742,20 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 381: a one-sided Range keeps Crystal's spelling (neutral) (2026-10-31)
+
+A beginless range's missing bound was written as a literal `nil`
+(`nil..1_i64`), giving the Range a nilable begin that Crystal's own
+`Range#includes?` asserts on (`range.cr:280`). The RangeNode arm now omits a
+missing bound (`..1_i64`, `9_i64..`), the spelling Crystal 1.21 types natively.
+37 programs change (every one with a one-sided range) and a targeted run over
+exactly those shows no status change at all (30 PASS held, 2 DIFF, 5 BUILDFAIL
+unchanged). The case that exposed it still fails one layer deeper: a `case` over
+a NILABLE subject with a Range label emits `when (..1_i64)` on `Int64?`, and
+`Range#===`/`includes?` cannot take a nilable value — the nil-guard lowering is
+the recorded follow-up. No regression, no new DIFF. Recorded in
+`experiments/2026-10-31-one-sided-range-spelling.md`.
+
 ### M3 iteration 380: run `20261031-090731` adopted (1,262 PASS) (2026-10-31)
 
 The driver's full run at HEAD (`666354fa3`, iteration 379) is adopted and

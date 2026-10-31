@@ -7106,11 +7106,14 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       int l = nt_ref(g->nt, id, "left"), r = nt_ref(g->nt, id, "right");
       long long flags = nt_int(g->nt, id, "flags", 0);
       /* parenthesised: `..` binds looser than a method call, so `a..b.each()`
-         would otherwise parse as `a .. (b.each())`. */
+         would otherwise parse as `a .. (b.each())`. A MISSING bound is
+         Crystal's own one-sided spelling (`..1`, `9..`): emitting a literal
+         `nil` there gave the Range a nilable begin that Crystal's own
+         `includes?` asserts on. */
       buf_puts(b, "(");
-      cr_emit_expr(g, l, b);
+      if (l >= 0) cr_emit_expr(g, l, b);
       buf_puts(b, (flags & 4) ? "..." : "..");   /* bit 2 = exclusive end */
-      cr_emit_expr(g, r, b);
+      if (r >= 0) cr_emit_expr(g, r, b);
       buf_puts(b, ")");
       return;
     }
