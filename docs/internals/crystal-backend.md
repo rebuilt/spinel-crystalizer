@@ -7483,6 +7483,25 @@ element-type mismatch inside Crystal's `Array#concat`) and one
 BUILDFAIL→REFUSED (`test_symbol_inspect_nonascii`). DIFF holds at 66 with every
 row classified; the inventory is unchanged and every gate is green.
 
+### M3 iteration 341: a setter on a poly receiver (1 BUILDFAIL→PASS) (2026-10-31)
+
+`def set_x(obj, v); obj.x = v; end` called with `Foo` (which has
+`attr_accessor :x`) and `Bar` (which has no `x`) emitted `(obj.x=(v))` and did
+not build (`undefined method 'x=' for Bar`); Ruby stores on the Foo call and
+raises NoMethodError on the Bar call, which the program rescues. The setter now
+dispatches per class over the program's classes — `attr_writer`/`attr_accessor`
+entries and a class's own `def x=(v)` alike — with an
+`else raise NoMethodError.new("undefined method 'x=' for an instance of …")`
+arm, the same shape the boxed dispatch seam uses for readers. The arm requires a
+side-effect-free local receiver (it is emitted once per arm) and must not match
+a comparison operator: the first cut accepted any name ending in `=` and thereby
+matched `==`/`===`/`!=`/`<=`/`>=`, turning three baselined PASSes into
+BUILDFAILs, so the character before the `=` is checked. Manifest delta is 9
+programs (7 baselined PASS, 2 BUILDFAIL): all 7 PASSes hold and
+`test_poly_attr_writer` BUILDFAIL→PASS. No new DIFF. Recorded in
+`experiments/2026-10-31-poly-setter.md`. Expected: **PASS 1,243**, DIFF 66,
+BUILDFAIL 324, REFUSED 6,304.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

@@ -1,14 +1,29 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 340: run `20261031-005151` adopted)
-Base commit: `0e33212e4` (iteration 339)
+Last updated: 2026-10-31 (iteration 341: a setter on a poly receiver, +1 PASS)
+Base commit: `955df20f8` (iteration 340)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,242** adopted (run `20261031-005151`, 0 regressions); DIFF 66 (0
-fixable, 46 structural / 20 environmental); BUILDFAIL 325; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED 6,304. This is the expected HEAD count after iterations
-331–339, now baselined.
+PASS **1,242** adopted (run `20261031-005151`, 0 regressions); **1,243 expected
+at HEAD** after iteration 341. DIFF 66 (0 fixable, 46 structural / 20
+environmental); BUILDFAIL **324 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED 6,304.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 341): **a setter on a poly receiver (1 BUILDFAIL→PASS).**
+`def set_x(obj, v); obj.x = v; end` called with `Foo` (`attr_accessor :x`) and
+`Bar` (no `x`) emitted `(obj.x=(v))` and did not build; Ruby stores on the Foo
+call and raises NoMethodError on the Bar call (which the program rescues). The
+setter now dispatches per class over the program's classes — `attr_writer`
+entries and a class's own `def x=(v)` alike — with an `else raise
+NoMethodError.new("undefined method 'x=' for an instance of …")` arm. The arm
+needs a side-effect-free local receiver (it is emitted once per arm) and must
+not match a comparison operator: the first cut matched any name ending in `=`
+(`==`, `===`, `!=`, `<=`, `>=`) and turned three baselined PASSes into
+BUILDFAILs, so the character before the `=` is checked. Manifest delta is 9
+programs (7 baselined PASS, 2 BUILDFAIL): all 7 PASSes hold and
+`test_poly_attr_writer` BUILDFAIL→**PASS**. No new DIFF. Recorded in
+`experiments/2026-10-31-poly-setter.md`. Expected at HEAD: **PASS 1,243**,
+DIFF 66, BUILDFAIL 324, REFUSED 6,304.
 Status (iteration 340): **run `20261031-005151` adopted (1,242 PASS, 0
 regressions).** The driver's delta run at HEAD `0e33212e4` reports PASS 1,242 /
 DIFF 66 / EXITDIFF 2 / BUILDFAIL 325 / BUILDTIMEOUT 0 / REFUSED 6,304 over 7,939

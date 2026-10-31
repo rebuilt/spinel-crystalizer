@@ -11112,6 +11112,65 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     }
   }
 
+  /* A SETTER on a POLY receiver: only some classes in the union have the
+     writer, and Ruby raises NoMethodError on the others (`obj.x = v` with
+     `obj : Foo | Bar`, Bar having no `x`). A bare call is a build error in
+     Crystal, so dispatch per class; the else arm raises Ruby's error. The
+     receiver must be a side-effect-free read (it is emitted more than once). */
+  if (recv >= 0 && argc == 1 && block < 0 && srt == TY_POLY &&
+      name && strlen(name) > 1 && name[strlen(name) - 1] == '=' &&
+      /* a comparison operator (`==`, `===`, `!=`, `<=`, `>=`) is not a setter */
+      strchr("=!<>", name[strlen(name) - 2]) == NULL &&
+      nt_kind(g->nt, recv) == NK_LocalVariableReadNode &&
+      !cr_node_is_spvalue(g, recv)) {
+    char wn[128];
+    snprintf(wn, sizeof wn, "%s", name);
+    wn[strlen(wn) - 1] = 0;
+    /* A class answers the writer either through `attr_writer`/`attr_accessor`
+       (recorded in writers[]) or through its own `def x=(v)`. */
+    char wf[136];
+    snprintf(wf, sizeof wf, "%s=", wn);
+    int any = 0;
+    for (int i = 0; i < g->c->nclasses && !any; i++) {
+      ClassInfo *cl = &g->c->classes[i];
+      for (int k = 0; k < cl->nwriters; k++)
+        if (cl->writers[k] && sp_streq(cl->writers[k], wn)) { any = 1; break; }
+      for (int q = 1; !any && q < g->c->nscopes; q++) {
+        Scope *qs = &g->c->scopes[q];
+        if (qs->class_id == i && !qs->is_cmethod && qs->name && sp_streq(qs->name, wf))
+          any = 1;
+      }
+    }
+    if (any) {
+      g->uses_no_method_error = 1;
+      buf_puts(b, "(case ");
+      cr_emit_recv(g, recv, b);
+      for (int i = 0; i < g->c->nclasses; i++) {
+        ClassInfo *cl = &g->c->classes[i];
+        int has = 0;
+        for (int k = 0; k < cl->nwriters; k++)
+          if (cl->writers[k] && sp_streq(cl->writers[k], wn)) { has = 1; break; }
+        for (int q = 1; !has && q < g->c->nscopes; q++) {
+          Scope *qs = &g->c->scopes[q];
+          if (qs->class_id == i && !qs->is_cmethod && qs->name && sp_streq(qs->name, wf))
+            has = 1;
+        }
+        if (!has) continue;
+        char cb[256];
+        cr_class_type_name(cl->name, 0, cb, sizeof cb);
+        buf_printf(b, " when %s then ", cb);
+        cr_emit_recv(g, recv, b);
+        buf_printf(b, ".%s = ", wn);
+        cr_emit_expr(g, argv[0], b);
+      }
+      buf_printf(b, " else raise NoMethodError.new(\"undefined method '%s=' for an "
+                    "instance of \" + ", wn);
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ".class.to_s) end)");
+      return 1;
+    }
+  }
+
   /* Ruby's `concat` takes any number of arguments (String#concat appends each,
      Array#concat appends each array) and answers the receiver; Crystal's
      SpStr#concat and Array#concat take ONE. Fold the multi-argument form into a
