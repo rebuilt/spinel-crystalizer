@@ -1,16 +1,28 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 328: three frontier probes, no source change)
-Base commit: `5e009bf3f` (iteration 327)
+Last updated: 2026-10-30 (iteration 329: top-level ivar refused by name)
+Base commit: `b6e6cb5bd` (iteration 328)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,225** adopted (run `20261030-211416`, 0 regressions); **1,227 expected
 at HEAD** after iterations 326–327. DIFF 64 baselined (**66 expected at HEAD**:
 `test_array_eql_to_ary_operand` and
 `test_array_nil_bit_after_shift_and_backtrack` rows are owed at the next
-re-baseline); BUILDFAIL 341 at HEAD (343 at the run); EXITDIFF 2; BUILDTIMEOUT
-0; REFUSED 6,305.
+re-baseline); BUILDFAIL **339 expected at HEAD** (343 at the run, minus the four
+conversions of iterations 326–329); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **6,307
+expected at HEAD**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 329): **a top-level instance variable in a free function is
+refused by name (2 BUILDFAIL→REFUSED).** `cr_refuse_ivar_context` named "a
+top-level instance variable" only for the top-level scope, so `@c` inside a
+top-level `def` (Ruby's private Object method, still main's ivar) was emitted as
+a Crystal top-level ivar and the build failed with "can't use instance variables
+at the top level". The predicate now keys on the free-function scope
+(`class_id == -1`), covering both spellings; the read and write arms already
+call it. Manifest delta is exactly two programs, both NOW-REFUSED
+(`test_bundle_misc_c_34`, `test_poly_string_char_index`); no baselined PASS is
+affected. Recorded in `experiments/2026-10-30-top-level-ivar.md`. Expected at
+HEAD: PASS 1,227, DIFF 66, BUILDFAIL 339, REFUSED 6,307.
 Status (iteration 328): **no source change; three frontier probes measured and
 reverted.** (1) `Hash.new { |h,k| … }` with a default block: an arm spelling the
 analyzer's hash type on the constructor fires for only one call in one program

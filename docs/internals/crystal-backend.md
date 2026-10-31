@@ -7272,6 +7272,22 @@ statements 594, keyword/rest parameters 475, poly-receiver yielding 272,
 stdlib-generic class names 152, `Object` has no such method 148, lambda 140.
 Recorded in `experiments/2026-10-30-frontier-probes.md`. Counts hold.
 
+### M3 iteration 329: a top-level instance variable in a free function is refused by name (2 BUILDFAIL→REFUSED) (2026-10-30)
+
+`cr_refuse_ivar_context` named "a top-level instance variable" only when the
+enclosing scope was the top-level one (`sc == &scopes[0] && !g->cur_meth`), so
+`@c` inside a top-level `def` — Ruby's top-level `def` is a private method on
+`Object`, so the ivar is still main's — was emitted as a Crystal top-level ivar
+and the build failed with `can't use instance variables at the top level`. The
+predicate's real condition is the FREE-FUNCTION scope (`class_id == -1`), which
+covers both spellings; the ivar read and write arms already call it. Manifest
+delta is exactly two programs, both `NOW-REFUSED` (`test_bundle_misc_c_34`,
+`test_poly_string_char_index`); no baselined PASS can be affected, since a
+Crystal top-level ivar never builds. BUILDFAIL 341→339, REFUSED 6,305→6,307,
+PASS unchanged. Mapping the slot onto a global is the PASS-producing version,
+but the read/write sites span the whole ivar surface, so it is a rung of its
+own. Recorded in `experiments/2026-10-30-top-level-ivar.md`.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

@@ -1396,7 +1396,12 @@ static int cr_refuse_ivar_context(CrGen *g, int id) {
       "an instance variable in a class method (`def self.…`): Crystal has no metaclass instance storage");
     return 1;
   }
-  if (sc == &g->c->scopes[0] && !g->cur_meth) {
+  /* Ruby's top-level `def` is a private method on Object, so an `@x` inside one
+     is still main's ivar -- Crystal has no object to hold it, and a top-level
+     method cannot declare one ("can't use instance variables at the top
+     level"). `class_id == -1` is exactly the free-function/top-level scope, so
+     both spellings are named here rather than shipped as invalid Crystal. */
+  if (sc && sc->class_id == -1) {
     cr_mark_unsupported(g, id,
       "a top-level instance variable: Crystal's main has no object to hold it");
     return 1;
