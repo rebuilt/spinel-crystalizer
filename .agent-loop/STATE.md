@@ -1,14 +1,27 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 332: a literal nil in initialize makes the ivar nilable, +9 PASS)
-Base commit: `2ffbf0b24` (iteration 331)
+Last updated: 2026-10-30 (iteration 333: an SpStr global slot, +2 PASS)
+Base commit: `caf8fe415` (iteration 332)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,227** adopted (run `20261030-222506`, 0 regressions); **1,236 expected
-at HEAD** after iterations 331–332. DIFF 66 (0 fixable, 45 structural / 21
-environmental); BUILDFAIL **328 expected at HEAD** (337 at the run); EXITDIFF 2;
+PASS **1,227** adopted (run `20261030-222506`, 0 regressions); **1,238 expected
+at HEAD** after iterations 331–333. DIFF 66 (0 fixable, 45 structural / 21
+environmental); BUILDFAIL **326 expected at HEAD** (337 at the run); EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED 6,307.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 333): **a global written a mutable SpStr gets a
+`String | SpStr` slot (2 BUILDFAIL→PASS).** `$g = +"g"` is an SpStr, but the
+SpGlob slot was spelled from the analyzer's kind (`String?`), so the emitted
+setter rejected it (`expected argument #1 to 'SpGlob.g=' to be (String | Nil),
+not SpStr`). `cr_scan_globals` now records a global whose write value is (or may
+be) an SpStr and the module spells that slot `(String | SpStr)?` in the
+declaration, getter and setter — the ivar path's existing union. Manifest delta
+is exactly 3 programs, all BUILDFAIL: `test_string_append_through_new_global`
+and `test_string_lent_global_rebound` BUILDFAIL→**PASS**,
+`test_string_yield_poly_param_global` stays BUILDFAIL on its next gap (a `yield`
+through a poly parameter). No new DIFF. Recorded in
+`experiments/2026-10-30-spstr-global-slot.md`. Expected at HEAD: **PASS 1,238**,
+DIFF 66, BUILDFAIL 326, REFUSED 6,307.
 Status (iteration 332): **a literal nil in `initialize` makes the ivar nilable
 (9 BUILDFAIL→PASS).** `def initialize = @v = nil` on an ivar the inference typed
 `String` declared `@v : String` and the class did not build;

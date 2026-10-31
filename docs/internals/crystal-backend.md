@@ -7352,6 +7352,24 @@ NINE BUILDFAILs to PASS: `test_boxed_writer_arm_nilable_int_param`,
 `experiments/2026-10-30-nilable-ivar-literal-nil.md`. Expected: **PASS 1,236**,
 DIFF 66, BUILDFAIL 328, REFUSED 6,307.
 
+### M3 iteration 333: a global written a mutable SpStr gets a `String | SpStr` slot (2 BUILDFAIL→PASS) (2026-10-30)
+
+`$g = +"g"` is a Ruby mutable String, which the backend represents as `SpStr`,
+but the SpGlob slot was spelled from the analyzer's kind (`String?`), so the
+emitted setter rejected the value (`expected argument #1 to 'SpGlob.g=' to be
+(String | Nil), not SpStr`). The ivar path already spells that union
+(`@x : String | SpStr`); a global had no equivalent. `cr_scan_globals` now
+records a global whose WRITE value is (or may be) an SpStr in `spstr_globs` (the
+module is emitted before the body, so the fact must be collected in the
+pre-scan) and the SpGlob emission spells that slot `(String | SpStr)?` in the
+declaration, getter and setter. Manifest delta is exactly 3 programs, all
+BUILDFAIL: `test_string_append_through_new_global` and
+`test_string_lent_global_rebound` BUILDFAIL→PASS;
+`test_string_yield_poly_param_global` stays BUILDFAIL on its own next gap (a
+`yield` through a poly parameter). No new DIFF. Recorded in
+`experiments/2026-10-30-spstr-global-slot.md`. Expected: **PASS 1,238**,
+DIFF 66, BUILDFAIL 326, REFUSED 6,307.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

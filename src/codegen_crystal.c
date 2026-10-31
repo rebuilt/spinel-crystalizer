@@ -120,6 +120,8 @@ typedef struct {
   NameSet nilable_ivars; /* "<class index>@<ivar>" keys for ivars whose
                          DECLARATION is nilable while the analyzer type is
                          concrete (no initialize assigns them). */
+  NameSet spstr_globs; /* user globals written a mutable SpStr (`$g = +"a"`):
+                          their SpGlob slot is spelled `String | SpStr`. */
   NameSet spstr_locals;/* locals holding a mutable SpStr: `s = +"a"`, an alias of
                           one, or a block parameter bound to an SpStr element.
                           Mutating methods on such a read bypass the String
@@ -3452,6 +3454,12 @@ static void cr_scan_globals(CrGen *g, int id) {
           k == NK_GlobalVariableOperatorWriteNode) {
         int v = nt_ref(g->nt, id, "value");
         if (v >= 0) t = comp_ntype(g->c, v);
+        /* A mutable-String value makes the SLOT a String-or-SpStr union: the
+           declaration is emitted before the body, so the fact has to be
+           collected here (`$g = +"a"` writes an SpStr into a `String?` slot and
+           the emitted setter rejects it). */
+        if (v >= 0 && (cr_value_is_spstr(g, v) || cr_value_may_spstr(g, v)))
+          nameset_add_copy(&g->spstr_globs, n);
       }
       int found = -1;
       for (int i = 0; i < g->nglobs; i++)
@@ -17346,7 +17354,13 @@ char *codegen_program_crystal(const NodeTable *nt) {
       /* Ruby's own $DEBUG and $VERBOSE start as FALSE, not nil (an unset
          user global starts nil); `p(false || $VERBOSE)` answers false. */
       int builtin_false = sp_streq(idn, "DEBUG") || sp_streq(idn, "VERBOSE");
+      int glob_spstr = nameset_has(&g.spstr_globs, g.globs[i]);
       if (!cr_glob_poly(&g, i) && cr_glob_slot_type(&g, i, &tb)) {
+        if (glob_spstr && tb.p && sp_streq(tb.p, "String")) {
+          free(tb.p);
+          memset(&tb, 0, sizeof tb);
+          buf_puts(&tb, "(String | SpStr)");
+        }
         buf_printf(&b, "  @@%s : %s? = %s\n", idn, tb.p,
                    builtin_false ? "false" : "nil");
         buf_puts(&b, "  def self."); cr_glob_member(idn, &b);

@@ -182,7 +182,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       new DIFF), so the next adoption should read **1,228**. Iteration 332 adds
       nine more (a literal nil in `initialize` makes the ivar nilable, plus the
       nil-tolerant class/identity test reads: 9 BUILDFAIL→PASS, no new DIFF), so
-      the next adoption should read **1,236**. The
+      the next adoption should read **1,236**. Iteration 333 adds two more (a
+      global written a mutable SpStr gets a `String | SpStr` slot: 2
+      BUILDFAIL→PASS, no new DIFF), so the next adoption should read **1,238**.
+      The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
