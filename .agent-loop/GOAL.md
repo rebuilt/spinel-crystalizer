@@ -146,7 +146,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       adopted run `20261030-185147` at HEAD: **1,209 PASS, 0 regressions**
       (DIFF 58, EXITDIFF 2, BUILDFAIL 347, REFUSED 6,323); the baseline is
       re-baselined from it. Iteration 316 adds four more (a qualified class in
-      `is_a?`: +4 PASS), so the next adoption should read **1,213**. The
+      `is_a?`: +4 PASS) and iteration 317 five more (`Regexp.new`/`compile`:
+      +5 PASS, +3 REFUSED→BUILDFAIL, +6 REFUSED→DIFF in the regexp dialect),
+      so the next adoption should read **1,218**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

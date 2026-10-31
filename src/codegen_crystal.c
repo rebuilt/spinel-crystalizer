@@ -11896,6 +11896,14 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
             }
         }
       }
+      /* Ruby's Regexp IS Crystal's Regex (the class names differ); the type
+         test takes Crystal's spelling. */
+      if (cn && sp_streq(cn, "Regexp") && comp_class_index(g->c, "Regexp") < 0) {
+        buf_puts(b, "(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ".is_a?(Regex))");
+        return 1;
+      }
       int ci = cn ? comp_class_index(g->c, cn) : -1;
       if (ci >= 0 && comp_class_is_module(g->c, &g->c->classes[ci])) bad = 1;
       const char *why = (ci < 0 && cn) ? cr_missing_const(NULL, cn) : NULL;
@@ -11979,6 +11987,19 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
 
   if (cr_emit_poly_call(g, c, b)) return 1;
 
+  /* Ruby's `Regexp.new(pattern)` / `Regexp.compile(pattern)` build a regexp
+     from a String; Crystal spells the class Regex (there is no Regexp). The
+     one-argument String forms are the same construction. */
+  if (recv >= 0 && block < 0 && argc == 1 &&
+      (sp_streq(name, "new") || sp_streq(name, "compile")) &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "", "Regexp") &&
+      comp_class_index(g->c, "Regexp") < 0) {
+    buf_puts(b, "Regex.new(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* Ruby's Array#at is `[]` with a nil sentinel out of range; Crystal's `at`
      raises IndexError, so it maps onto the `[]?` form. */
   if (recv >= 0 && sp_streq(name, "at") && argc == 1 && ty_is_array(comp_ntype(g->c, recv))) {

@@ -1,15 +1,25 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 316: qualified is_a?)
-Base commit: `161cc9fdf` (iteration 315)
+Last updated: 2026-10-30 (iteration 317: Regexp.new/compile)
+Base commit: `7d5e389e7` (iteration 316)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,209** adopted (run `20261030-185147`, 0 regressions); DIFF 58
 (0 fixable); BUILDFAIL 347; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,323
-(expected at HEAD after iteration 316: PASS 1,213, DIFF 58, BUILDFAIL 347,
-REFUSED 6,319)
+(expected at HEAD after iteration 317: PASS 1,218, DIFF 64, BUILDFAIL 350,
+REFUSED 6,305)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **a qualified class in `is_a?` (4 PASS).** The `is_a?` bucket's real
+Status: **`Regexp.new`/`Regexp.compile` (5 PASS).** 28 sole-obstacle programs
+name the constant `Regexp`, mostly `Regexp.new(pattern)`/`Regexp.compile(
+pattern)`. An arm maps the one-argument forms to `Regex.new(...)` and
+`x.is_a?(Regexp)` to `x.is_a?(Regex)`; the construction equals the regexp
+literal the emitter already writes, so the same documented dialect differences
+surface. Measured over the 14 changed programs: five REFUSED→PASS, three
+REFUSED→BUILDFAIL and six REFUSED→DIFF (regexp dialect: control escapes,
+empty-group quantifiers, catchable RegexpError, POSIX classes, unsupported
+escapes) — all to be inventoried as `regexp`/`structural` at the next run.
+Expected at HEAD: **PASS 1,218**, DIFF 64, BUILDFAIL 350, REFUSED 6,305.
+Status (iteration 316): **a qualified class in `is_a?` (4 PASS).** The `is_a?` bucket's real
 obstacle is the allowlist gate's `isa_const` test, which accepted only a
 `ConstantReadNode`: a QUALIFIED class name (`e.is_a?(App::HelpRequested)`) is a
 `ConstantPathNode`, fell through the is_a? arm (which does resolve the path's
@@ -1905,10 +1915,15 @@ in `BLOCKERS.md`, and then left the M2 count.
 ## Corpus re-baseline debt
 
 Run `20261030-164439` is adopted (PASS 1,200, 0 regressions, 56 DIFFs
-classified, inventory clean; re-baselined at iteration 305). Iterations 306–309, so HEAD matched it at adoption time. Iterations 311 and 313, so HEAD matched it at adoption time. Iteration 316 (a
-qualified class in `is_a?`: +4 PASS) is not yet in a run: the next loop-owned
-full run should read **1,213 PASS, DIFF 58, BUILDFAIL 347, REFUSED 6,319** with
-no inventory change. The older runs `20261029-185031` (1,144) and
+classified, inventory clean; re-baselined at iteration 305). Iterations 306–309, so HEAD matched it at adoption time. Iterations 311 and 313, so HEAD matched it at adoption time. Iterations 316 (a
+qualified class in `is_a?`: +4 PASS) and 317 (`Regexp.new`: 5 PASS, 3
+REFUSED→BUILDFAIL, 6 REFUSED→DIFF) are not yet in a run: the next loop-owned
+full run should read **1,218 PASS, DIFF 64, BUILDFAIL 350, REFUSED 6,305**, and
+its inventory needs rows for the six regexp-dialect DIFFs
+(`regexp`/`structural`): test_regexp_class_open_bracket,
+test_regexp_control_escape, test_regexp_empty_group_quantified,
+test_regexp_error_catchable, test_regex_posix_class,
+test_regexp_unsupported_escapes. The older runs `20261029-185031` (1,144) and
 `20261029-180038` (1,136) are superseded.
 
 ## Tree note (other writer)

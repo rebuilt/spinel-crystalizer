@@ -7060,6 +7060,20 @@ arm. Manifest delta: four programs, all PASS —
 `test_isa_self_in_base_method` and `test_issue_3258`. Expected: **PASS 1,213**,
 DIFF 58, BUILDFAIL 347, REFUSED 6,319.
 
+### M3 iteration 317: `Regexp.new` / `Regexp.compile` (5 PASS) (2026-10-30)
+
+28 sole-obstacle programs name the constant `Regexp` (Crystal spells the class
+`Regex`), mostly `Regexp.new(pattern)` / `Regexp.compile(pattern)`. An arm maps
+the one-argument forms to `Regex.new(...)` and `x.is_a?(Regexp)` to
+`x.is_a?(Regex)`. The construction is identical to the regexp LITERAL the
+emitter already writes, so the same documented dialect differences surface:
+measured over the 14 changed programs, five REFUSED→PASS, three
+REFUSED→BUILDFAIL and six REFUSED→DIFF (control escapes, empty-group
+quantifiers, catchable RegexpError, POSIX classes, unsupported escapes) — the
+regexp-dialect family, now visible for string-built regexps and recorded for the
+next re-baseline. Expected: **PASS 1,218**, DIFF 64, BUILDFAIL 350,
+REFUSED 6,305.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
