@@ -199,7 +199,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       BUILDFAIL→REFUSED) and the baseline is re-baselined from it. Iteration
       341 adds one more (a setter on a poly receiver dispatches per class with
       a NoMethodError else arm: 1 BUILDFAIL→PASS, no new DIFF), so the next
-      adoption should read **1,243**. The
+      adoption should read **1,243**. Iteration 347 adopted run
+      `20261031-013619` at HEAD: **1,243 PASS, 0 regressions** (DIFF 66,
+      EXITDIFF 2, BUILDFAIL 322, REFUSED 6,306); its transitions are exactly
+      iterations 341–344 and the baseline is re-baselined from it. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

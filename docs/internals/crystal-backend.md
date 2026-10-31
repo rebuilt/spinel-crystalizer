@@ -7577,6 +7577,19 @@ delta is 6 programs, all BUILDFAIL→REFUSED: `test_array_subclass_long_local_na
 `test_poly_dispatch_out_of_line_array_subclass`. No baselined PASS regressed and
 no new DIFF. Recorded in `experiments/2026-10-31-class-value-call.md`.
 
+### M3 iteration 347: run `20261031-013619` adopted (1,243 PASS) (2026-10-31)
+
+The driver's delta run at HEAD (`ed1ec667f`) is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,243 /
+DIFF 66 / EXITDIFF 2 / BUILDFAIL 322 / BUILDTIMEOUT 0 / REFUSED 6,306** over
+7,939 programs, with `crystal_corpus_gate.sh` reporting 0 regressions against
+the 1,242 baseline. Its transitions are exactly iterations 341–344:
+`test_poly_attr_writer` BUILDFAIL→PASS and
+`test_struct_int_member_unboxed`/`test_to_h_on_boxed_hash` BUILDFAIL→REFUSED.
+DIFF holds at 66 with every row classified; the inventory is unchanged and
+every gate is green. Iteration 346's six class-value refusals landed after this
+run and are un-adopted (expected at HEAD: 1,243 / 66 / 316 / 6,312).
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

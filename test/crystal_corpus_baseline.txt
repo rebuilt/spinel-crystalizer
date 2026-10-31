@@ -5022,7 +5022,7 @@ REFUSED     test_poly_aset_nullable_string_value
 REFUSED     test_poly_attr_reader_box_dispatch
 BUILDFAIL   test_poly_attr_reader_shadows_builtin
 REFUSED     test_poly_attr_writer_distinct_family_override
-BUILDFAIL   test_poly_attr_writer
+PASS        test_poly_attr_writer
 REFUSED     test_poly_between_clamp_user_method
 REFUSED     test_poly_bignum_bits_predicates
 REFUSED     test_poly_bignum_integer_surface
@@ -7225,7 +7225,7 @@ DIFF        test_struct_index_dynamic
 REFUSED     test_struct_index_takes_a_float
 REFUSED     test_struct_inherit
 REFUSED     test_struct_initialize_forwarding_super
-BUILDFAIL   test_struct_int_member_unboxed
+REFUSED     test_struct_int_member_unboxed
 REFUSED     test_struct_keyword_init_false_keywords
 REFUSED     test_struct_keyword_init_inspect
 REFUSED     test_struct_keyword_integer_key
@@ -7566,7 +7566,7 @@ REFUSED     test_to_enum_toplevel_method
 REFUSED     test_to_enum_value_tail
 REFUSED     test_to_enum_with_size_block
 REFUSED     test_to_hash_conversions
-BUILDFAIL   test_to_h_on_boxed_hash
+REFUSED     test_to_h_on_boxed_hash
 PASS        test_to_h_with_block
 REFUSED     test_tools_alloc_diff
 REFUSED     test_tools_bisect_search

@@ -1,14 +1,24 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 346: a call on a class value refused)
-Base commit: `ed1ec667f` (iteration 345)
+Last updated: 2026-10-31 (iteration 347: run `20261031-013619` adopted)
+Base commit: `8efd6f84c` (iteration 346)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,242** adopted (run `20261031-005151`, 0 regressions); **1,243 expected
-at HEAD** after iteration 341. DIFF 66 (0 fixable, 46 structural / 20
-environmental); BUILDFAIL **316 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **6,312 expected at HEAD**.
+PASS **1,243** adopted (run `20261031-013619`, 0 regressions); DIFF 66 (0
+fixable, 46 structural / 20 environmental); BUILDFAIL **316 expected at HEAD**
+(322 at the run, minus iteration 346's six refusals); EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **6,312 expected at HEAD** (6,306 at the run).
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 347): **run `20261031-013619` adopted (1,243 PASS, 0
+regressions).** The driver's delta run at HEAD `ed1ec667f` reports PASS 1,243 /
+DIFF 66 / EXITDIFF 2 / BUILDFAIL 322 / BUILDTIMEOUT 0 / REFUSED 6,306 over 7,939
+programs, with the corpus gate 0 regressions against the 1,242 baseline. Its
+transitions are exactly iterations 341–344: `test_poly_attr_writer`
+BUILDFAIL→PASS, `test_struct_int_member_unboxed` and
+`test_to_h_on_boxed_hash` BUILDFAIL→REFUSED. DIFF holds at 66 with every row
+classified, so the inventory is unchanged; the baseline is re-baselined (7,939
+rows) and every gate is green. Iteration 346's six class-value refusals are not
+in this run (they landed after it).
 Status (iteration 346): **a call on a class value is refused by name (6
 BUILDFAIL→REFUSED).** `AddTest.select()` / `Point.allocate` have no Crystal
 form — a class is a TYPE, not a value — so the emitted call fails with
