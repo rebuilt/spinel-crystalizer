@@ -1,15 +1,38 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 319: byteslice)
-Base commit: `b1681c3b2` (iteration 318)
+Last updated: 2026-10-30 (iteration 320: run `20261030-194323` adopted)
+Base commit: `40401842a` (iteration 319)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,209** adopted (run `20261030-185147`, 0 regressions); DIFF 58
-(0 fixable); BUILDFAIL 347; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,323
-(expected at HEAD after iteration 317: PASS 1,218, DIFF 64, BUILDFAIL 350,
-REFUSED 6,305)
+PASS **1,218** adopted (run `20261030-194323`, 0 regressions); DIFF 64
+(0 fixable, 44 structural / 20 environmental); BUILDFAIL 350; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED 6,305. This is the expected HEAD count (iterations
+316–317), now baselined.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **no source change; `String#byteslice` validated and not landed.**
+Status (iteration 320): **run `20261030-194323` adopted (1,218 PASS, 0 regressions).**
+The driver's delta run at HEAD `b1681c3b2` (7,921 reused, 18 rebuilt) reports
+PASS 1,218 / DIFF 64 / EXITDIFF 2 / BUILDFAIL 350 / BUILDTIMEOUT 0 / REFUSED
+6,305 over 7,939 programs, with the corpus gate 0 regressions against the 1,209
+baseline. Its delta is exactly iterations 316–317: nine REFUSED→PASS, six
+REFUSED→DIFF (regexp dialect) and three REFUSED→BUILDFAIL. The six new DIFFs are
+inventoried as family `regexp` (five `structural`, one `environmental`), so all
+64 DIFFs are classified; the baseline is re-baselined (7,939 rows) and every
+gate is green.
+**Next frontier (surveyed from the adopted run):** the build-fail survey reports
+350 BUILDFAILs in a long tail (largest cluster 3), so the unit is a family rung.
+Cheapest named candidates, in order: (a) `String#match` with a block (2:
+`'String#match' is not expected to be invoked with a block`, e.g.
+`test_match_block_builds_value` — Ruby answers the block's value or nil, which
+is Crystal's `match(...).try { |m| … }`); (b) a user class redefining `nil?`
+(2: `'nil?' is a pseudo-method and can't be redefined`, e.g.
+`test_nil_answer_user_object`); (c) `class Sub < Box` where the superclass is
+Crystal's stdlib `Box` (2: `generic type arguments must be specified when
+inheriting Box(…)`, e.g. `test_implicit_reader_push_user_shift_def_getter` —
+the iteration-292 `Sp_Box` mangling covers the class NAME but not the
+superclass position). Each needs a measured manifest delta and a targeted
+subset; the typed-store/`sp_store_any` clusters (3+3+2+2) remain the
+boxed-container family parked in `BLOCKERS.md`.
+Status (iteration 319): **no source change; `String#byteslice` validated and not landed.**
 Ruby's `byteslice(start, len)`/`(range)` answers nil out of range and for a
 NEGATIVE length; Crystal's `byte_slice?` matches every probed case (byte
 offsets, negative start, clamping, ranges) except the negative count

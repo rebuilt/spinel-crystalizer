@@ -7092,6 +7092,24 @@ only affected program becomes REFUSED→DIFF for an unrelated reason — it star
 with `n = ARGV[0].to_i`, which CRuby reads as `nil.to_i == 0` and Crystal as an
 `ARGV[0]` IndexError (a pre-existing ARGV model gap) — so it is reverted.
 
+### M3 iteration 320: run `20261030-194323` adopted (1,218 PASS) (2026-10-30)
+
+The driver's delta run at HEAD (`b1681c3b2`) is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,218 /
+DIFF 64 / EXITDIFF 2 / BUILDFAIL 350 / BUILDTIMEOUT 0 / REFUSED 6,305** over
+7,939 programs (7,921 reused, 18 rebuilt), with `crystal_corpus_gate.sh`
+reporting 0 regressions against the 1,209 baseline. Its 18 transitions are
+exactly iterations 316 and 317: nine REFUSED→PASS (the four qualified-class
+`is_a?` programs, the five `Regexp.new`/`compile` programs), six REFUSED→DIFF
+(the regexp dialect: `\C-a`-style control escapes, an unsupported `\K`,
+quantified empty groups, nested char-class brackets, the catchable
+`RegexpError` class and the POSIX-class error text) and three REFUSED→BUILDFAIL
+(`test_match_block_builds_value`, `test_regexp_compile_regexp`,
+`test_regexp_unicode_escape` — the next gap behind the regexp construction).
+The six new DIFFs are inventoried as family `regexp` (five `structural`, one
+`environmental` for the POSIX-class error wording), so all 64 DIFFs are
+classified. No source change; every gate is green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
