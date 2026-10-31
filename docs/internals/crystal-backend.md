@@ -7742,6 +7742,21 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 393: the `select` keyword parse error probed (reverted) (2026-10-31)
+
+`test/inherited_cmethod_self_call_override.rb` is a BUILDFAIL whose error is a
+SYNTAX error in the emitted program: `p([self.to_s(), select(), pick()])` —
+Crystal's `select` is the channel keyword. An arm in `cr_emit_call` for a bare
+`select()` inside a method (`self.select(args)`) does NOT fire: a debug print
+shows the arm is never reached — the call sits inside an ARRAY LITERAL argument,
+and that path reaches `cr_emit_call_special` directly without passing
+`cr_emit_call`'s default branch, so the rewrite must live at the expression
+emission site (or in `cr_emit_call_special`). With the parse fixed the program
+would reach `AddTest.select()`, which iteration 346 already refuses by name, so
+the gain is BUILDFAIL→REFUSED. Reverted; no source change, no regression.
+Recorded in `experiments/2026-10-31-select-keyword-path.md`. Counts hold
+(PASS 1,265, DIFF 66, BUILDFAIL 286, REFUSED 6,320).
+
 ### M3 iteration 392: a String bang mutator on an untracked array element is refused (1 BUILDFAIL→REFUSED) (2026-10-31)
 
 `a = "x,y".split(","); a[0].upcase!` fails with `undefined method 'upcase!' for

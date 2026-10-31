@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 392: array-element bang refusal)
-Base commit: `9684322a6` (iteration 391)
+Last updated: 2026-10-31 (iteration 393: select keyword probe, no source change)
+Base commit: `1d88755a2` (iteration 392)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,264** adopted (run `20261031-121604`, 0 regressions); **1,265 expected
 at HEAD** after iteration 391. DIFF 66 (0 fixable, 46 structural / 20
@@ -9,6 +9,18 @@ environmental); BUILDFAIL **286 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **6,320 expected at HEAD**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 393): **the `select` keyword parse error probed (reverted, no
+source change).** `test/inherited_cmethod_self_call_override.rb` emits
+`p([self.to_s(), select(), pick()])` and Crystal's `select` is the channel
+keyword, so the program is a BUILDFAIL whose error is a syntax error. An arm in
+`cr_emit_call` for a bare `select()` inside a method does not fire: the call sits
+inside an ARRAY LITERAL argument, and that path reaches `cr_emit_call_special`
+directly (a debug print shows the arm never runs), so the `self.` rewrite must
+live at the expression emission site. With the parse fixed the program reaches
+`AddTest.select()`, refused by name since iteration 346, so the gain is
+BUILDFAIL→REFUSED. Reverted; recorded in
+`experiments/2026-10-31-select-keyword-path.md`. Counts hold (PASS 1,265,
+DIFF 66, BUILDFAIL 286, REFUSED 6,320).
 Status (iteration 392): **a String bang mutator on an untracked array element is
 refused (1 BUILDFAIL→REFUSED).** `a = "x,y".split(","); a[0].upcase!` mutates the
 element in place in Ruby, while the emitted element is an immutable String (the
