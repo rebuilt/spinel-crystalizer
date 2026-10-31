@@ -7435,6 +7435,25 @@ iteration 268 covers the short last window), so the pin was stale. It moved from
 diverge=2 and the recurring NOTE is gone. Counts unchanged. Recorded in
 `experiments/2026-10-31-stale-ledger-pin.md`.
 
+### M3 iteration 338: two clusters probed, no source change (2026-10-31)
+
+The largest BUILDFAIL cluster in the survey (5 programs) is `Array#concat`
+element-type mismatches raised INSIDE Crystal's stdlib
+(`(@buffer + index).copy_from(other.to_unsafe, other.size)`,
+`Array(Int64).concat(Array(Int64 | Nil))`). Iteration 336 fixed the literal
+receiver by widening the literal; the other four reach `concat` through
+parameters (`def feed(into, bytes); into.concat(bytes)`), so the element types
+exist only under Crystal's monomorphization — a `comp_ntype` refusal arm fires
+for none of them, and widening the receiver's declaration is the parked
+nil-extension rung. The second probe, `box[1]["k"]?` on a nilable hash element,
+looks like a missing `.not_nil!` on the receiver, but measured over its
+100-program manifest delta it regresses two baselined PASSes
+(`test_int_hash_missing_nil_check`, `test_typed_hash_missing_returns_nil`):
+those reads are nil-tolerant because Ruby answers nil there, and telling the
+two apart needs the nil-flow-through-methods model. Both probes reverted; no
+source change. Recorded in
+`experiments/2026-10-31-nested-hash-element.md`.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

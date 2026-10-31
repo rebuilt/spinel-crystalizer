@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 337: a stale divergence pin promoted)
-Base commit: `a04992fcb` (iteration 336)
+Last updated: 2026-10-31 (iteration 338: two clusters probed, no source change)
+Base commit: `52661d2fd` (iteration 337)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,227** adopted (run `20261030-222506`, 0 regressions); **1,242 expected
 at HEAD** after iterations 331–336. DIFF 66 (0 fixable, 45 structural / 21
@@ -11,6 +11,21 @@ REFUSED 6,303. (The driver's run `20261030-235837` reports 1,240 / 67 / 327 /
 DIFF and add the literal-receiver widening.)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 338): **no source change; two clusters probed and
+disproved.** (1) The largest BUILDFAIL cluster (5 programs) is `Array#concat`
+element-type mismatches inside Crystal's stdlib (`(@buffer + index).copy_from
+(other.to_unsafe, other.size)`, `Array(Int64).concat(Array(Int64 | Nil))`);
+iteration 336 fixed the LITERAL receiver, but the other four reach concat
+through PARAMETERS, so the element types are known only to Crystal's
+monomorphization — a `comp_ntype` refusal arm does not fire (probed: zero
+refusal reasons) and widening the receiver is the parked nil-extension rung.
+(2) `box[1]["k"]?` on a nilable hash element: asserting the receiver compiles,
+but over its 100-program manifest delta it REGRESSES two baselined PASSes
+(`test_int_hash_missing_nil_check`, `test_typed_hash_missing_returns_nil`) —
+those reads are nil-tolerant because Ruby answers nil there, so the assert
+changes an answer; the distinction needs the nil-flow-through-methods model.
+Reverted. Recorded in `experiments/2026-10-31-nested-hash-element.md`. Counts
+hold (PASS 1,242 expected, DIFF 66, BUILDFAIL 326, REFUSED 6,303).
 Status (iteration 337): **a stale divergence pin is promoted (no source
 change).** The difference ledger asked on every run for
 `window_short_last_slice` to be promoted: `p [1, 2, 3, 4, 5].each_slice(2).map {
