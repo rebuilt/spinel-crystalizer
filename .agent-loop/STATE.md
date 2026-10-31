@@ -1,14 +1,25 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 305: run `20261030-164439` adopted)
-Base commit: `5e377a8c1` (iteration 304)
+Last updated: 2026-10-30 (iteration 306: ivar write value position)
+Base commit: `a575d9737` (iteration 305)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,200** adopted (run `20261030-164439`, 0 regressions); DIFF 56
 (0 fixable); BUILDFAIL 333; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,348
-(expected at HEAD: PASS 1,200, DIFF 56, BUILDFAIL 333, REFUSED 6,348)
+(expected at HEAD after iteration 306: PASS 1,204, DIFF 57, BUILDFAIL 347,
+REFUSED 6,331)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **run `20261030-164439` adopted (1,200 PASS, 0 regressions).** The
+Status: **an ivar assignment in value position (4 PASS).** The sole-obstacle
+survey lists `InstanceVariableWriteNode` for 19 programs; the first is
+`def initialize(x) = (@x = x)`, which `cr_emit_expr` had no case for (only the
+statement emitter did). The arm emits `(@x = value)` for the two shapes the
+local-write arm measured (a parenthesised body value, a call argument) and keeps
+`cr_refuse_ivar_context` for a class-method/top-level ivar. Measured over the 19
+changed programs: four REFUSED→PASS, fourteen REFUSED→BUILDFAIL on the next gap
+behind the idiom, one REFUSED→DIFF (`+"..."` parameter shape, row pending at the
+next re-baseline); no PASS lost. Expected at HEAD: **PASS 1,204**, DIFF 57,
+BUILDFAIL 347, REFUSED 6,331.
+Status (iteration 305): **run `20261030-164439` adopted (1,200 PASS, 0 regressions).** The
 driver's delta run at HEAD `5e377a8c1` (7,932 reused, 7 rebuilt) reports PASS
 1,200 / DIFF 56 / EXITDIFF 2 / BUILDFAIL 333 / BUILDTIMEOUT 0 / REFUSED 6,348
 over 7,939 programs, with the corpus gate 0 regressions against the 1,197
@@ -1801,10 +1812,13 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-None. Run `20261030-164439` is adopted (PASS 1,200, 0 regressions, 56 DIFFs
-classified, inventory clean; re-baselined in this commit). It covers iterations
-301–302, so HEAD and the baseline agree. The older runs `20261029-185031`
-(1,144) and `20261029-180038` (1,136) are superseded.
+Run `20261030-164439` is adopted (PASS 1,200, 0 regressions, 56 DIFFs
+classified, inventory clean; re-baselined at iteration 305). Iteration 306 (the
+ivar write in value position: 4 PASS, 14 REFUSED→BUILDFAIL, one REFUSED→DIFF) is
+not yet in a run: the next loop-owned full run should read **1,204 PASS, DIFF
+57, BUILDFAIL 347, REFUSED 6,331**, and its inventory needs a row for
+`test_string_array_uplus_param` (the `+"..."` parameter shape). The older runs
+`20261029-185031` (1,144) and `20261029-180038` (1,136) are superseded.
 
 ## Tree note (other writer)
 

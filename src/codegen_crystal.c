@@ -6507,6 +6507,42 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       g->rescue_var = save;
       return;
     }
+    case NK_InstanceVariableWriteNode: {
+      /* An ivar assignment in VALUE position (`def initialize(x) = (@x = x)`,
+         `f(@x = v)`): Ruby's answer is the assigned value, as for a local. Only
+         the two shapes the local arm measured are claimed (a parenthesised body
+         value, or a call argument); anything else keeps the named refusal. */
+      const char *inm = nt_str(g->nt, id, "name");
+      int ival = nt_ref(g->nt, id, "value");
+      if (!inm || ival < 0) break;
+      int *par = an_parent_map(g->nt);
+      int shape_ok = 0;
+      if (par) {
+        int pk = par[id];
+        const char *pt = pk >= 0 ? nt_type(g->nt, pk) : NULL;
+        if (pt && sp_streq(pt, "ArgumentsNode")) {
+          shape_ok = 1;
+        } else if (pt && sp_streq(pt, "StatementsNode")) {
+          int pp = par[pk];
+          const char *ppt = pp >= 0 ? nt_type(g->nt, pp) : NULL;
+          if (ppt && sp_streq(ppt, "ParenthesesNode")) {
+            int gp = par[pp];
+            const char *gpt = gp >= 0 ? nt_type(g->nt, gp) : NULL;
+            if (!gpt || sp_streq(gpt, "StatementsNode") ||
+                sp_streq(gpt, "LocalVariableWriteNode"))
+              shape_ok = 1;
+          }
+        }
+      }
+      free(par);
+      if (!shape_ok || cr_refuse_ivar_context(g, id)) break;
+      buf_puts(b, "(");
+      buf_puts(b, inm);
+      buf_puts(b, " = ");
+      cr_emit_expr(g, ival, b);
+      buf_puts(b, ")");
+      return;
+    }
     case NK_LocalVariableWriteNode: {
       /* A local assignment in VALUE position (`x = (y = v)`, `p(x = v)`,
          `(v = recv) && ...`): Ruby's answer is the assigned value, so emit the

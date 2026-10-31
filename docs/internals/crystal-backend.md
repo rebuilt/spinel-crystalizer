@@ -6935,6 +6935,20 @@ plus four REFUSED→BUILDFAIL on the tail behind the splat. The inventory loses
 `test_format_binary`'s row (now a PASS), so all 56 DIFFs are classified and the
 gate is green.
 
+### M3 iteration 306: an ivar assignment in value position (4 PASS) (2026-10-30)
+
+The sole-obstacle survey lists `InstanceVariableWriteNode` for 19 programs; the
+first is the endless-method idiom `def initialize(x) = (@x = x)`, which
+`cr_emit_expr` had no case for (only the statement emitter did). The arm emits
+`(@x = value)` for the two shapes the local-write arm measured — a parenthesised
+body value and a call argument — and keeps `cr_refuse_ivar_context` for a
+class-method/top-level ivar. Measured over the 19 changed programs: four
+REFUSED→PASS (`test_array_new_fill_rooted`, `test_kernel_integer_true_message`,
+`test_nested_ensure_self`, `test_scalar_builtin_call_receiver_widens`), fourteen
+REFUSED→BUILDFAIL on the next gap behind the idiom and one REFUSED→DIFF (a
+`+"..."` parameter shape). Expected: **PASS 1,204**, DIFF 57, BUILDFAIL 347,
+REFUSED 6,331.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
