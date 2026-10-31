@@ -9912,6 +9912,17 @@ static int cr_emit_bin_fmt(CrGen *g, int id, int fmt_node, const int *argv,
 
 static int cr_emit_bin_fmt(CrGen *g, int id, int fmt_node, const int *argv, int argc, Buf *b);
 
+/* A nil-tolerant receiver read: Ruby's class tests (`is_a?`, `kind_of?`,
+   `instance_of?`) and the identity tests (`equal?`, `eql?`) all answer for a nil
+   receiver (false, or NilClass's own), so a nilable slot read there must not
+   assert `.not_nil!` -- `@h.is_a?(Hash)` on an ivar still nil answers false. */
+static void cr_emit_recv_nilok(CrGen *g, int recv, Buf *b) {
+  int sav = g->nil_ok;
+  g->nil_ok = 1;
+  cr_emit_recv(g, recv, b);
+  g->nil_ok = sav;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -10285,7 +10296,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       !cr_user_method_ok(g, name, srt, 0)) {
     g->uses_eql = 1;
     buf_puts(b, "sp_eql(");
-    cr_emit_recv(g, recv, b);
+    cr_emit_recv_nilok(g, recv, b);
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ")");
@@ -10307,7 +10318,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       !cr_user_method_ok(g, name, srt, 0)) {
     g->uses_eql = 1;
     buf_puts(b, "sp_eql(");
-    cr_emit_recv(g, recv, b);
+    cr_emit_recv_nilok(g, recv, b);
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ")");
@@ -10342,7 +10353,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       !cr_user_method_ok(g, name, srt, 0)) {
     g->uses_ident = 1;
     buf_puts(b, "sp_ident(");
-    cr_emit_recv(g, recv, b);
+    cr_emit_recv_nilok(g, recv, b);
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ")");
@@ -12059,9 +12070,9 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
           comp_class_index(g->c, cn) < 0 &&
           (cr_read_is_spstr(g, recv) || cr_read_may_spstr(g, recv))) {
         if (nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
-          cr_emit_recv(g, recv, b);
+          cr_emit_recv_nilok(g, recv, b);
           buf_puts(b, ".is_a?(String) || ");
-          cr_emit_recv(g, recv, b);
+          cr_emit_recv_nilok(g, recv, b);
           buf_puts(b, ".is_a?(SpStr)");
           /* Parenthesized by the caller's condition context; the direct spelling
              lets Crystal narrow the union in the then-arm. */
@@ -12071,7 +12082,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         snprintf(t, sizeof t, "__cr_s%d", g->tmp_seq++);
         buf_puts(b, "(begin ");
         buf_printf(b, "%s = ", t);
-        cr_emit_recv(g, recv, b);
+        cr_emit_recv_nilok(g, recv, b);
         buf_printf(b, "; %s.is_a?(String) || %s.is_a?(SpStr) end)", t, t);
         return 1;
       }
@@ -12094,7 +12105,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
             cr_emitted_class_name(g->c, ici, cbuf, sizeof cbuf);
             buf_puts(b, "(");
             if (recv < 0) buf_puts(b, "self");
-            else cr_emit_recv(g, recv, b);
+            else cr_emit_recv_nilok(g, recv, b);
             buf_printf(b, ".class == %s)", cbuf);
             return 1;
           }
@@ -12113,7 +12124,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
           for (size_t i = 0; i < sizeof exact / sizeof exact[0]; i++)
             if (sp_streq(cn, exact[i][0])) {
               if (cr_node_is_spvalue(g, recv)) break;  /* boxed: refuse */
-              cr_emit_recv(g, recv, b);
+              cr_emit_recv_nilok(g, recv, b);
               buf_printf(b, ".is_a?(%s)", exact[i][1]);
               return 1;
             }
@@ -12123,7 +12134,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
          test takes Crystal's spelling. */
       if (cn && sp_streq(cn, "Regexp") && comp_class_index(g->c, "Regexp") < 0) {
         buf_puts(b, "(");
-        cr_emit_recv(g, recv, b);
+        cr_emit_recv_nilok(g, recv, b);
         buf_puts(b, ".is_a?(Regex))");
         return 1;
       }
@@ -12159,7 +12170,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         int sv = g->nil_ok;
         g->nil_ok = 1;
         buf_puts(b, "(");
-        cr_emit_recv(g, recv, b);
+        cr_emit_recv_nilok(g, recv, b);
         buf_printf(b, " == %s)", sp_streq(fn, "TrueClass") ? "true" : "false");
         g->nil_ok = sv;
         return 1;
@@ -13986,6 +13997,11 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       nt_kind(g->nt, recv) == NK_ConstantReadNode &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
     const char *cn = nt_str(g->nt, recv, "name");
+    /* `===` never raises on a nil operand (Ruby answers false, and the module
+       folds answer true), so the operand is a nil-tolerant read: `String ===
+       h[:b]` on a missing key must answer false, not raise KeyError. */
+    int sav_nok = g->nil_ok;
+    g->nil_ok = 1;
     static const char *const cr_eqq_exact[][2] = {
       { "Integer", "Int" }, { "Float", "Float64" }, { "String", "String" },
       { "Symbol", "Symbol" }, { "Array", "Array" }, { "Hash", "Hash" },
@@ -14004,12 +14020,14 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, "(begin ");
       cr_emit_expr(g, argv[0], b);
       buf_puts(b, "; true end)");
+      g->nil_ok = sav_nok;
       return 1;
     }
     if (cn && sp_streq(cn, "Numeric") && !cr_node_is_spvalue(g, argv[0])) {
       buf_puts(b, "(");
       cr_emit_expr(g, argv[0], b);
       buf_puts(b, ".is_a?(Number))");
+      g->nil_ok = sav_nok;
       return 1;
     }
     if (cn && sp_streq(cn, "Comparable") && !cr_node_is_spvalue(g, argv[0]) &&
@@ -14018,6 +14036,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, "(");
       cr_emit_expr(g, argv[0], b);
       buf_puts(b, ".is_a?(Comparable))");
+      g->nil_ok = sav_nok;
       return 1;
     }
     if (cn) {
@@ -14040,6 +14059,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, "(");
       cr_emit_expr(g, argv[0], b);
       buf_printf(b, ".is_a?(%s))", dst);
+      g->nil_ok = sav_nok;
       return 1;
     }
   }
@@ -14877,11 +14897,17 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
   if (recv >= 0) {
     /* `x.nil?` asks whether x is nil, and `x.inspect` / `x.to_s` are defined on
        Nil in Crystal, so all three want Ruby's nilable read rather than one that
-       raises before the question can be asked. */
+       raises before the question can be asked. The CLASS TESTS and the identity
+       tests are the same: Ruby's nil answers false to `is_a?`/`kind_of?`/
+       `instance_of?` and `Klass === nil`, and NilClass defines `equal?`/`eql?`,
+       so a nilable slot read there must not assert. */
     int sav = g->nil_ok;
     if (sp_streq(name, "nil?") || sp_streq(name, "inspect") || sp_streq(name, "to_s") ||
-        sp_streq(name, "=~") || sp_streq(name, "!~"))
-      g->nil_ok = 1;   /* NilClass defines all five: a nil receiver is valid */
+        sp_streq(name, "=~") || sp_streq(name, "!~") ||
+        sp_streq(name, "is_a?") || sp_streq(name, "kind_of?") ||
+        sp_streq(name, "instance_of?") || sp_streq(name, "equal?") ||
+        sp_streq(name, "eql?"))
+      g->nil_ok = 1;   /* a nil receiver is valid for every one of these */
     int safe_nav = 0;
     {
       /* Safe navigation is a node FLAG (`nt_safe_nav`), not the call operator
@@ -16467,6 +16493,11 @@ static int cr_ivar_gets_nilable_param(CrGen *g, ClassInfo *ci, const char *name)
     const char *w = nt_str(g->nt, bb[i], "name");
     if (!w || !sp_streq(w, name)) continue;
     int val = nt_ref(g->nt, bb[i], "value");
+    /* A literal nil written in `initialize` is the same fact as a nil-passed
+       parameter: the slot holds nil, so the declaration must say `T?`
+       (`def initialize = @v = nil` on an ivar the inference typed String
+       otherwise declares `@v : String` and the class does not build). */
+    if (val >= 0 && nt_kind(g->nt, val) == NK_NilNode) return 1;
     if (val >= 0 && nt_kind(g->nt, val) == NK_LocalVariableReadNode) {
       const char *pn = nt_str(g->nt, val, "name");
       if (pn && cr_param_is_nilable(g, s, pn)) return 1;

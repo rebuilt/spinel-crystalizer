@@ -179,7 +179,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       iterations 326–329 (2 PASS, 2 DIFF, 2 REFUSED) and the baseline is
       re-baselined from it with both owed inventory rows. Iteration 331 adds one
       more (`Klass === x` narrows like `x.is_a?(Klass)`: 1 BUILDFAIL→PASS, no
-      new DIFF), so the next adoption should read **1,228**. The
+      new DIFF), so the next adoption should read **1,228**. Iteration 332 adds
+      nine more (a literal nil in `initialize` makes the ivar nilable, plus the
+      nil-tolerant class/identity test reads: 9 BUILDFAIL→PASS, no new DIFF), so
+      the next adoption should read **1,236**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

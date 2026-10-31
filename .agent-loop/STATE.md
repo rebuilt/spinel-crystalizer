@@ -1,14 +1,33 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 331: `Klass === x` narrowing, +1 PASS)
-Base commit: `668c66cd7` (iteration 330)
+Last updated: 2026-10-30 (iteration 332: a literal nil in initialize makes the ivar nilable, +9 PASS)
+Base commit: `2ffbf0b24` (iteration 331)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,227** adopted (run `20261030-222506`, 0 regressions); **1,228 expected
-at HEAD** after iteration 331. DIFF 66 (0 fixable, 45 structural / 21
-environmental); BUILDFAIL **336 expected at HEAD** (337 at the run); EXITDIFF 2;
+PASS **1,227** adopted (run `20261030-222506`, 0 regressions); **1,236 expected
+at HEAD** after iterations 331–332. DIFF 66 (0 fixable, 45 structural / 21
+environmental); BUILDFAIL **328 expected at HEAD** (337 at the run); EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED 6,307.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 332): **a literal nil in `initialize` makes the ivar nilable
+(9 BUILDFAIL→PASS).** `def initialize = @v = nil` on an ivar the inference typed
+`String` declared `@v : String` and the class did not build;
+`cr_ivar_gets_nilable_param` (which already widened for a nil-passed parameter)
+now also answers for a literal `nil` write. Behind it, the class and identity
+tests had to read a nilable slot without asserting — Ruby's nil answers false to
+`is_a?`/`kind_of?`/`instance_of?` and `Klass === nil`, and NilClass defines
+`equal?`/`eql?` — so `cr_emit_recv_nilok` wraps the receiver read in those arms
+(and the `===` operand is nil-tolerant, so `String === h[:b]` on a missing key
+is false, not KeyError). Manifest delta is 17 programs (2 baselined PASS, 1
+baselined DIFF, 14 BUILDFAIL); a targeted run over exactly those keeps all of
+them and converts NINE BUILDFAILs to PASS:
+`test_boxed_writer_arm_nilable_int_param`, `test_class_eqq_nullable_string`,
+`test_inline_rbs_signatures`, `test_int_min_nullable_slot_holds`,
+`test_local_empty_array_push_promotion_propagates`, `test_logical_pointer_guard`,
+`test_nilable_container_class_tests`, `test_nil_ivar`,
+`test_poly_reader_nilable_int`. No new DIFF, no inventory change. Recorded in
+`experiments/2026-10-30-nilable-ivar-literal-nil.md`. Expected at HEAD: **PASS
+1,236**, DIFF 66, BUILDFAIL 328, REFUSED 6,307.
 Status (iteration 331): **`Klass === x` narrows like `x.is_a?(Klass)` (1
 BUILDFAIL→PASS).** `unless String === s; return; end; s.size` shipped
 `String.===(s)`: Crystal's `Class#===` answers the same at run time but a method

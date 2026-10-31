@@ -7327,6 +7327,31 @@ BUILDFAIL→PASS. The other two stay BUILDFAIL on their own next gaps
 `experiments/2026-10-30-case-eq-narrowing.md`. Expected: **PASS 1,228**,
 DIFF 66, BUILDFAIL 336, REFUSED 6,307.
 
+### M3 iteration 332: a literal nil in `initialize` makes the ivar nilable (9 BUILDFAIL→PASS) (2026-10-30)
+
+`def initialize = @v = nil` on an ivar the inference typed `String` declared
+`@v : String` and the class did not build (`instance variable '@v' of Sp_Box
+must be String, not Nil`). `cr_ivar_gets_nilable_param` — which already widened
+the declaration when `initialize` assigns straight from a parameter a call site
+passes literal nil to — now also answers for a literal `nil` write. The
+widening exposed the second half: the CLASS and IDENTITY tests must read a
+nilable slot WITHOUT asserting, because Ruby's nil answers false to `is_a?`,
+`kind_of?` and `instance_of?` and to `Klass === nil`, and NilClass defines
+`equal?`/`eql?`. `cr_emit_recv_nilok` sets the generator's `nil_ok` around the
+receiver read in those arms (`sp_eql`/`sp_ident` already handle a nil operand),
+and the iteration-331 `===` arm emits its operand nil-tolerantly, so
+`String === h[:b]` on a missing key answers false instead of raising KeyError.
+Manifest delta is 17 programs (2 baselined PASS, 1 baselined DIFF, 14
+BUILDFAIL); a targeted run over exactly those keeps all of them and converts
+NINE BUILDFAILs to PASS: `test_boxed_writer_arm_nilable_int_param`,
+`test_class_eqq_nullable_string`, `test_inline_rbs_signatures`,
+`test_int_min_nullable_slot_holds`,
+`test_local_empty_array_push_promotion_propagates`, `test_logical_pointer_guard`,
+`test_nilable_container_class_tests`, `test_nil_ivar`,
+`test_poly_reader_nilable_int`. No new DIFF, no inventory change. Recorded in
+`experiments/2026-10-30-nilable-ivar-literal-nil.md`. Expected: **PASS 1,236**,
+DIFF 66, BUILDFAIL 328, REFUSED 6,307.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
