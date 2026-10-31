@@ -7742,6 +7742,20 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 384: `succ` on a yield whose blocks answer a Symbol is refused (1 BUILDFAIL→REFUSED) (2026-10-31)
+
+`def succ_of = yield.succ; p succ_of { 5 }; p succ_of { :a }` fails with
+`undefined method 'succ' for Symbol`: Crystal specializes the unannotated method
+per call site, so the `:a` block builds a `Symbol#succ` specialization, and
+Crystal cannot mint symbols at run time. The existing Symbol#succ refusal only
+fires for a `TY_SYMBOL` receiver; a `yield` receiver is poly. A new
+`cr_yield_answers_symbol` scans the blocks passed to a call of the enclosing
+method (a `SymbolNode` or `TY_SYMBOL` tail) and the `succ` arm refuses by name.
+Manifest delta is exactly `test_yield_receiver_builtin_succ_symbol`
+BUILDFAIL→**REFUSED**; an Integer/String-only `yield.succ` keeps its existing
+emission. No PASS change, no regression, no new DIFF. Recorded in
+`experiments/2026-10-31-yield-succ-symbol.md`.
+
 ### M3 iteration 383: the tail `[]?` rule regresses four PASSes (reverted) (2026-10-31)
 
 Following iteration 382, a method whose TAIL is an array index read was made to

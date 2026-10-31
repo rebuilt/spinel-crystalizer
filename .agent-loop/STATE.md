@@ -1,13 +1,23 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 383: tail `[]?` rule measured, reverted)
-Base commit: `c4baa21cd` (iteration 382)
+Last updated: 2026-10-31 (iteration 384: yield succ Symbol refusal)
+Base commit: `d5f0a525d` (iteration 383)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,262** adopted (run `20261031-090731`, 0 regressions). DIFF 66 (0
-fixable, 46 structural / 20 environmental); BUILDFAIL **291**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **6,318**.
-
+fixable, 46 structural / 20 environmental); BUILDFAIL **290 expected at HEAD**
+(291 in the adopted run: iteration 384's refusal landed after it); EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **6,319 expected at HEAD**.
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 384): **`succ` on a yield whose blocks answer a Symbol is
+refused (1 BUILDFAIL→REFUSED).** `def succ_of = yield.succ` with a `{ :a }`
+block builds a `Symbol#succ` specialization in Crystal, which cannot mint
+symbols; the existing refusal only fired for a `TY_SYMBOL` receiver. A new
+`cr_yield_answers_symbol` scan finds a Symbol-answering block at any call site
+and the `succ` arm refuses by name (an Integer/String-only `yield.succ` keeps its
+emission). Manifest delta is exactly `test_yield_receiver_builtin_succ_symbol`
+BUILDFAIL→**REFUSED**. No PASS change, no regression, no new DIFF. Gate green.
+Recorded in `experiments/2026-10-31-yield-succ-symbol.md`. Next full run should
+read **PASS 1,262**, BUILDFAIL 290, REFUSED 6,319.
 Status (iteration 383): **the tail `[]?` rule regresses four PASSes (reverted).**
 A method whose tail is an array index read was made to emit `[]?` so the
 nilable-case subject would carry Ruby's out-of-range nil. Manifest delta 18

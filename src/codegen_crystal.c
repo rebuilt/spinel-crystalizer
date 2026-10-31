@@ -4461,6 +4461,29 @@ static int cr_all_calls_nonempty_hash(CrGen *g, Scope *sc, int pi) {
   return calls > 0;
 }
 
+/* Does some block passed to a call of `sc` answer a Symbol? A method with a
+   `yield` receiver is specialized per call site in Crystal, so one Symbol
+   answer is enough to require a Symbol arm (which the runtime cannot mint). */
+static int cr_yield_answers_symbol(CrGen *g, Scope *sc) {
+  if (!sc) return 0;
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm) continue;
+    int blk = nt_ref(g->nt, id, "block");
+    if (blk < 0) continue;
+    int recv = nt_ref(g->nt, id, "receiver");
+    TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+    Scope *callee = cr_callee_scope(g, nm, rt, recv < 0);
+    if (callee != sc) continue;
+    int tail = cr_tail_stmt(g, nt_ref(g->nt, blk, "body"));
+    if (tail < 0) continue;
+    if (nt_kind(g->nt, tail) == NK_SymbolNode) return 1;
+    if (comp_ntype(g->c, tail) == TY_SYMBOL) return 1;
+  }
+  return 0;
+}
+
 static int cr_recv_is_poly_param(CrGen *g, int recv) {
   if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
   const char *rn = nt_str(g->nt, recv, "name");
@@ -11118,10 +11141,21 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
                            ? nt_str(g->nt, recv, "name") : NULL;
 
   /* Symbol#succ mints a NEW symbol (:a -> :b), which Crystal cannot do at run
-     time ("You can't dynamically create symbols"). Refuse by name. */
+     time ("You can't dynamically create symbols"). Refuse by name. A `yield`
+     receiver is monomorphized per call site, so the refusal follows the BLOCKS
+     passed to the enclosing method: one that answers a Symbol makes the whole
+     method untranslatable (Crystal would build a Symbol#succ specialization). */
   if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "succ") &&
       comp_ntype(g->c, recv) == TY_SYMBOL) {
     cr_mark_unsupported(g, id, "Symbol#succ (Crystal cannot create symbols at run time)");
+    buf_puts(b, "nil");
+    return 1;
+  }
+  if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "succ") &&
+      nt_kind(g->nt, recv) == NK_YieldNode && g->cur_meth &&
+      cr_yield_answers_symbol(g, g->cur_meth)) {
+    cr_mark_unsupported(g, id, "succ on a `yield` whose blocks answer a Symbol "
+                              "(Crystal cannot create symbols at run time)");
     buf_puts(b, "nil");
     return 1;
   }
