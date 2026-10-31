@@ -7742,6 +7742,21 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 382: the nilable-subject case lowering builds but still diverges (reverted) (2026-10-31)
+
+A `case` over a nilable subject with Range labels emitted `when (..1_i64)` on
+`Int64?`, which Crystal's `Range#===`/`includes?` cannot take. A lowering that
+guards the subject (`if v.nil? then <nil label body> else case v.not_nil! … end
+end`) was written and measured: the first cut lost the inner `else` (it is the
+NON-NIL case's else and must always be emitted), and with that fixed the program
+BUILDS and matches every line except its last two — `fetch` emits `@code[i]`,
+and the loop reads past the 7-element array, where Crystal raises IndexError and
+Ruby answers nil (the index-read `[]?` rule). The lowering alone turns the
+program BUILDFAIL→DIFF (a NEW divergent DIFF needing an inventory row), so it is
+reverted; it lands together with the index-read piece or not at all. No PASS
+change, no regression. Recorded in
+`experiments/2026-10-31-nilable-case-lowering.md`.
+
 ### M3 iteration 381: a one-sided Range keeps Crystal's spelling (neutral) (2026-10-31)
 
 A beginless range's missing bound was written as a literal `nil`

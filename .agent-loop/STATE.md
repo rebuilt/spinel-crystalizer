@@ -1,13 +1,25 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 381: one-sided Range spelling)
-Base commit: `30c01daa1` (iteration 380)
+Last updated: 2026-10-31 (iteration 382: nilable-case lowering probed)
+Base commit: `11a9ce7d0` (iteration 381)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,262** adopted (run `20261031-090731`, 0 regressions). DIFF 66 (0
 fixable, 46 structural / 20 environmental); BUILDFAIL **291**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **6,318**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 382): **the nilable-subject case lowering builds but still
+diverges (reverted).** A `case` over a nilable subject with Range labels emits
+`when (..1_i64)` on `Int64?`, which Crystal's `Range#===` cannot take. The guard
+lowering (`if v.nil? … else case v.not_nil! … end end`) was written and
+measured: the inner `else` (the non-nil case's) must always be emitted, and with
+that fixed the program builds and matches every line except the last two, where
+`fetch` emits `@code[i]` and the loop reads past the array (Crystal IndexError,
+Ruby nil — the index-read `[]?` rule). Alone it turns BUILDFAIL into a NEW DIFF,
+so it is reverted; it lands with the index-read piece or not at all. No PASS
+change, no regression. Recorded in
+`experiments/2026-10-31-nilable-case-lowering.md`. Counts hold (PASS 1,262,
+DIFF 66, BUILDFAIL 291, REFUSED 6,318).
 Status (iteration 381): **a one-sided Range keeps Crystal's spelling (neutral,
 correctness).** A beginless range's missing bound was written as a literal `nil`
 (`nil..1_i64`), giving the Range a nilable begin that Crystal's own
