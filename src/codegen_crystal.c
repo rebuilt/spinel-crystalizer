@@ -13883,7 +13883,8 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
        argument (a variable holding a class) has no Crystal form -- refused. */
     int isa_const = (sp_streq(name, "is_a?") || sp_streq(name, "kind_of?")) &&
                     argc == 1 &&
-                    nt_kind(g->nt, argv[0]) == NK_ConstantReadNode;
+                    (nt_kind(g->nt, argv[0]) == NK_ConstantReadNode ||
+                     nt_kind(g->nt, argv[0]) == NK_ConstantPathNode);
     int user_meth = cr_user_method_ok(g, name, rt, bare);
     /* The callee's scope, so an argument at a widened parameter position can be
        boxed to match its SpValue parameter type. */

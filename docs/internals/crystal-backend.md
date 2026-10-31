@@ -7048,6 +7048,18 @@ iterations 311 and 313: `test_issue_3273` REFUSED→PASS (the ivar multi-assign)
 and `test_splat_into_fixed_arity_builtin` BUILDFAIL→REFUSED (the splat arity
 fix). No inventory change; every gate is green.
 
+### M3 iteration 316: a qualified class in `is_a?` (4 PASS) (2026-10-30)
+
+The `is_a?` bucket's real obstacle is the allowlist gate's `isa_const` test,
+which accepted only a `ConstantReadNode`: a QUALIFIED class name
+(`e.is_a?(App::HelpRequested)`) is a `ConstantPathNode`, fell through the is_a?
+arm and was refused as `method 'is_a?' is not in the Crystal subset` even
+though the arm resolves the path's leaf. Accepting the path node takes the same
+arm. Manifest delta: four programs, all PASS —
+`test_case_when_qualified_exception`, `test_introspection_constant_path`,
+`test_isa_self_in_base_method` and `test_issue_3258`. Expected: **PASS 1,213**,
+DIFF 58, BUILDFAIL 347, REFUSED 6,319.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
