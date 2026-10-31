@@ -7249,6 +7249,29 @@ Crystal), not the count. The other three stay BUILDFAIL on their own next gaps.
 Recorded in `experiments/2026-10-30-combinatorics-int32.md`. Expected:
 **PASS 1,227**, DIFF 66, BUILDFAIL 341, REFUSED 6,305.
 
+### M3 iteration 328: three frontier probes, no source change (2026-10-30)
+
+The post-327 frontier named the generic-inference cluster and the boxed/nilable
+leftovers of the combinatorics sweep. Three probes were measured and reverted,
+each because its program stops on a PARKED rung behind the bug it fixes.
+(1) `Hash.new { |h, k| … }` cannot infer `K`/`V` in Crystal; an arm spelling the
+analyzer's hash type on the constructor fires for one call in one program (the
+others are `TY_SYM_POLY_HASH`/`TY_STR_POLY_HASH`, which `cr_map_type` declines),
+and spelling the poly case `Hash(SpValue, SpValue)` builds the constructor but
+breaks every read (`words["a"]` needs `words[sp_box("a")]`) — the poly-hash key
+model, parked. (2) A value-position ivar write into a poly ivar did not box
+(`def each = (@got = yield)` into `@got : SpValue?`, while the statement arm
+does); applying the same `cr_emit_boxed` rule changes exactly one program,
+BUILDFAIL→BUILDFAIL, because it then needs the boxed-value dispatch seam — no
+PASS, reverted. (3) A combinatorics block answers the receiver in Ruby and nil
+in Crystal (`c = all; c[c.size + 1] = 9`); a `tap` wrap would fix the value, but
+the program then hits the nil-extension rung (write past the end). The obstacle
+re-survey (2,107 sole-obstacle programs) confirms every bucket large enough to
+be a rung is parked: method-not-in-subset 883, poly ivars 738, class-body
+statements 594, keyword/rest parameters 475, poly-receiver yielding 272,
+stdlib-generic class names 152, `Object` has no such method 148, lambda 140.
+Recorded in `experiments/2026-10-30-frontier-probes.md`. Counts hold.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 327: combinatorics size as Int32, +1 PASS)
-Base commit: `ad3aa5f11` (iteration 326)
+Last updated: 2026-10-30 (iteration 328: three frontier probes, no source change)
+Base commit: `5e009bf3f` (iteration 327)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,225** adopted (run `20261030-211416`, 0 regressions); **1,227 expected
 at HEAD** after iterations 326–327. DIFF 64 baselined (**66 expected at HEAD**:
@@ -11,6 +11,25 @@ re-baseline); BUILDFAIL 341 at HEAD (343 at the run); EXITDIFF 2; BUILDTIMEOUT
 0; REFUSED 6,305.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 328): **no source change; three frontier probes measured and
+reverted.** (1) `Hash.new { |h,k| … }` with a default block: an arm spelling the
+analyzer's hash type on the constructor fires for only one call in one program
+(the rest are `TY_SYM_POLY_HASH`/`TY_STR_POLY_HASH`, which `cr_map_type`
+declines) and spelling the poly case `Hash(SpValue, SpValue)` breaks the reads
+(`words["a"]` needs `words[sp_box("a")]`) — the poly-hash key model, parked.
+(2) A value-position ivar write into a poly ivar did not box
+(`def each = (@got = yield)` into `@got : SpValue?`); applying the statement
+arm's `cr_emit_boxed` rule fixes the emission but the program then stops on the
+boxed-value dispatch seam, manifest delta exactly one program,
+BUILDFAIL→BUILDFAIL — no PASS, reverted. (3) A combinatorics block answers the
+receiver in Ruby and nil in Crystal (`c = all; c[c.size + 1] = 9`); a `tap` wrap
+would fix it, but the program then hits the parked nil-extension rung.
+The obstacle re-survey (2,107 sole-obstacle programs) shows every bucket big
+enough to be a rung is parked: method-not-in-subset 883, poly ivars 738,
+class-body statements 594, keyword/rest parameters 475, poly-receiver yielding
+272, stdlib-generic class names 152, `Object` has no such method 148, lambda
+140. Recorded in `experiments/2026-10-30-frontier-probes.md`. Counts hold (PASS
+1,227 expected, DIFF 66 expected, BUILDFAIL 341, REFUSED 6,305).
 Status (iteration 327): **Crystal's combinatorics size is narrowed to Int32 (1
 BUILDFAIL→PASS).** Three BUILDFAILs shared `argument #1 of yield expected to be
 Int32, not Int64` from Crystal's own `indexable/mutable.cr`: the combinatorics
@@ -119,8 +138,21 @@ element is boxed. Manifest delta is 3 programs:
 DIFF, no inventory change. Recorded in
 `experiments/2026-10-30-nilable-getter.md`. Expected at HEAD: **PASS 1,225**,
 DIFF 64, BUILDFAIL 343, REFUSED 6,305.
-**Next frontier (re-surveyed from run `20261030-211416`):** the build-fail
-survey reports 343 BUILDFAILs, still a long tail (largest cluster 3). Largest
+**Next frontier (re-surveyed at iteration 328):** the obstacle survey reports
+2,107 sole-obstacle programs and every bucket large enough to be a rung is
+parked (method-not-in-subset 883 — a per-name tail; poly ivars 738 — measured
+dead; class-body statements 594 — needs ordered two-pass emission; keyword/rest
+parameters 475; poly-receiver yielding 272; stdlib-generic class names 152;
+`Object` has no such method 148; lambda 140 — needs a Proc value model). The
+productive unit is therefore the BUILD-FAIL tail (341 rows, largest first-error
+cluster 3), one or two programs per step, and the parked rungs below are what
+blocks the programs each step un-refuses: nil-extension (write past the end),
+poly-hash keys (`Hash.new { }` + boxed reads), boxed-value dispatch
+(`sp_send_any`), poly ivars. A candidate that clears a whole parked rung is
+worth more than any single tail item; the cheapest measured entry point is the
+poly-hash key model, whose first seam is `words[sp_box("a")]` on a
+`Hash(SpValue, SpValue)`.
+**Next frontier (from run `20261030-211416`):** the build-fail survey reports 343 BUILDFAILs, still a long tail (largest cluster 3). Largest
 coherent rungs, cheapest first: (d) `Array#eql?` on a CONCRETE array receiver
 (2: `undefined method 'eql?' for Array(…)`, e.g. `test_array_eql_strict`) —
 Ruby's `eql?` on two Arrays compares elements with `eql?` and is already the
