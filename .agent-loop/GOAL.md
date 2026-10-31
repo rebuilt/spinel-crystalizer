@@ -173,7 +173,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       the next adoption should read **1,226**. Iteration 327 adds one more
       (Crystal's combinatorics index with Int32 internally, so an integer count
       is narrowed: 1 BUILDFAIL→PASS and one BUILDFAIL→DIFF owed), so the next
-      adoption should read **1,227**. The
+      adoption should read **1,227**. Iteration 330 adopted run
+      `20261030-222506` at HEAD: **1,227 PASS, 0 regressions** (DIFF 66,
+      EXITDIFF 2, BUILDFAIL 337, REFUSED 6,307); its 6 transitions are exactly
+      iterations 326–329 (2 PASS, 2 DIFF, 2 REFUSED) and the baseline is
+      re-baselined from it with both owed inventory rows. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

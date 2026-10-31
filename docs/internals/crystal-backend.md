@@ -7288,6 +7288,23 @@ PASS unchanged. Mapping the slot onto a global is the PASS-producing version,
 but the read/write sites span the whole ivar surface, so it is a rung of its
 own. Recorded in `experiments/2026-10-30-top-level-ivar.md`.
 
+### M3 iteration 330: run `20261030-222506` adopted (1,227 PASS) (2026-10-30)
+
+The driver's delta run at HEAD (`e8bd07f02`) is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,227 /
+DIFF 66 / EXITDIFF 2 / BUILDFAIL 337 / BUILDTIMEOUT 0 / REFUSED 6,307** over
+7,939 programs (7,905 reused, 34 rebuilt), with `crystal_corpus_gate.sh`
+reporting 0 regressions against the 1,225 baseline. Its 6 transitions are
+exactly iterations 326–329: two BUILDFAIL→PASS (`test_array_eql_strict`,
+`test_gc_rooted_builders`), two BUILDFAIL→DIFF (`test_array_eql_to_ary_operand`
+and `test_array_nil_bit_after_shift_and_backtrack`) and two BUILDFAIL→REFUSED
+(`test_bundle_misc_c_34`, `test_poly_string_char_index`). Both new DIFFs get
+their inventory row (`coercion`/`structural` and `nil-extension`/`structural`),
+so all 66 are classified and the re-baseline debt is cleared. The re-surveyed
+frontier (337 BUILDFAILs, largest cluster 3) names the nilable-receiver `size`
+(2), the boxed arithmetic operand (2) and `SpStr#concat` (1) as the non-parked
+tail items.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

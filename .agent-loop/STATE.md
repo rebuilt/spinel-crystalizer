@@ -1,17 +1,26 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 329: top-level ivar refused by name)
-Base commit: `b6e6cb5bd` (iteration 328)
+Last updated: 2026-10-30 (iteration 330: run `20261030-222506` adopted)
+Base commit: `e8bd07f02` (iteration 329)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,225** adopted (run `20261030-211416`, 0 regressions); **1,227 expected
-at HEAD** after iterations 326–327. DIFF 64 baselined (**66 expected at HEAD**:
-`test_array_eql_to_ary_operand` and
-`test_array_nil_bit_after_shift_and_backtrack` rows are owed at the next
-re-baseline); BUILDFAIL **339 expected at HEAD** (343 at the run, minus the four
-conversions of iterations 326–329); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **6,307
-expected at HEAD**.
+PASS **1,227** adopted (run `20261030-222506`, 0 regressions); DIFF 66 (0
+fixable, 45 structural / 21 environmental); BUILDFAIL 337; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED 6,307. This is the expected HEAD count after
+iterations 326–329, now baselined, with both owed inventory rows written.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 330): **run `20261030-222506` adopted (1,227 PASS, 0 regressions).**
+The driver's delta run at HEAD `e8bd07f02` (7,905 reused, 34 rebuilt) reports
+PASS 1,227 / DIFF 66 / EXITDIFF 2 / BUILDFAIL 337 / BUILDTIMEOUT 0 / REFUSED
+6,307 over 7,939 programs, with the corpus gate 0 regressions against the 1,225
+baseline. Its 6 transitions are exactly iterations 326–329: two
+BUILDFAIL→PASS (`test_array_eql_strict`, `test_gc_rooted_builders`), two
+BUILDFAIL→DIFF (`test_array_eql_to_ary_operand` and
+`test_array_nil_bit_after_shift_and_backtrack`) and two BUILDFAIL→REFUSED
+(`test_bundle_misc_c_34`, `test_poly_string_char_index`). The two new DIFFs are
+inventoried (`coercion`/`structural` and `nil-extension`/`structural`), so all
+66 are classified; the baseline is re-baselined (7,939 rows) and every gate is
+green.
 Status (iteration 329): **a top-level instance variable in a free function is
 refused by name (2 BUILDFAIL→REFUSED).** `cr_refuse_ivar_context` named "a
 top-level instance variable" only for the top-level scope, so `@c` inside a
@@ -150,6 +159,18 @@ element is boxed. Manifest delta is 3 programs:
 DIFF, no inventory change. Recorded in
 `experiments/2026-10-30-nilable-getter.md`. Expected at HEAD: **PASS 1,225**,
 DIFF 64, BUILDFAIL 343, REFUSED 6,305.
+**Next frontier (re-surveyed from run `20261030-222506`):** 337 BUILDFAILs, a
+long tail (largest cluster 3). The non-parked clusters: (g) `undefined method
+'size' for Nil` (2, e.g. `test_class_eqq_nullable_string`: `s.size()` on a
+nilable String — the nilable-getter/assert rule of iteration 324, now for a
+local/param); (h) the boxed operand in arithmetic (`expected argument #1 to
+'Int64#+' to be Int64, not SpValue`, 2, e.g. `sum += item`) — route through the
+existing `sp_add_any`; (i) `wrong number of arguments for 'SpStr#concat'`
+(singleton, a String#concat arm). The typed-store clusters
+(`sp_store_any`, `Hash(…)#[]=`, `Hash.new { }` inference, 3+3+2+2+3) are the
+poly-hash/boxed-container family parked in `BLOCKERS.md`, and the parked rungs
+(nil-extension, poly-hash keys, boxed dispatch, poly ivars) are what block the
+programs each tail item un-refuses.
 **Next frontier (re-surveyed at iteration 328):** the obstacle survey reports
 2,107 sole-obstacle programs and every bucket large enough to be a rung is
 parked (method-not-in-subset 883 — a per-name tail; poly ivars 738 — measured
@@ -2119,15 +2140,12 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-Iterations 326–327 are not yet in a run: the next loop-owned run should read
-**1,227 PASS, DIFF 66, BUILDFAIL 341, REFUSED 6,305**, and its inventory needs
-TWO rows: `test_array_eql_to_ary_operand` (`coercion`/`structural` — `Array#==`
-must defer to an operand's `to_ary`, a coercion the value model does not carry)
-and `test_array_nil_bit_after_shift_and_backtrack` (`nil-extension`/`structural`
-— a write past the end pads nil in Ruby and raises in Crystal; the same parked
-rung as `test_int_elem_operand_order`). Both were exposed by un-refusing a
-BUILDFAIL, and both programs' remaining gap is unrelated to the change that
-un-refused them.
+None: run `20261030-222506` (iteration 330) is adopted, its baseline is
+re-baselined (7,939 rows) and both owed inventory rows are written
+(`test_array_eql_to_ary_operand` `coercion`/`structural`,
+`test_array_nil_bit_after_shift_and_backtrack` `nil-extension`/`structural`).
+Iterations 326–329 are all in that run. The older runs `20261030-211416` (1,225)
+and `20261030-194323` (1,218) are superseded.
 
 Run `20261030-164439` is adopted (PASS 1,200, 0 regressions, 56 DIFFs
 classified, inventory clean; re-baselined at iteration 305). Iterations 306–309, so HEAD matched it at adoption time. Iterations 311 and 313, so HEAD matched it at adoption time. Iterations 316 (a

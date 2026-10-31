@@ -122,8 +122,8 @@ REFUSED     test_array_element_set_bad_index
 REFUSED     test_array_empty_and_pattern
 PASS        test_array_enum_materialize
 REFUSED     test_array_eq_cross_kind
-BUILDFAIL   test_array_eql_strict
-BUILDFAIL   test_array_eql_to_ary_operand
+PASS        test_array_eql_strict
+DIFF        test_array_eql_to_ary_operand
 REFUSED     test_array_eq_to_ary_operand
 REFUSED     test_array_fetch_block_next
 REFUSED     test_array_fetch_block_value_setup
@@ -204,7 +204,7 @@ REFUSED     test_array_new_empty_literal
 PASS        test_array_new_fill_rooted
 REFUSED     test_array_new_fill_sized
 PASS        test_array_new_poly_size
-BUILDFAIL   test_array_nil_bit_after_shift_and_backtrack
+DIFF        test_array_nil_bit_after_shift_and_backtrack
 REFUSED     test_array_nil_flag_intersect_offset
 REFUSED     test_array_nil_flag
 PASS        test_array_object_id
@@ -1016,7 +1016,7 @@ REFUSED     test_bundle_misc_c_26
 PASS        test_bundle_misc_c_30
 PASS        test_bundle_misc_c_31
 REFUSED     test_bundle_misc_c_33
-BUILDFAIL   test_bundle_misc_c_34
+REFUSED     test_bundle_misc_c_34
 REFUSED     test_bundle_misc_c_35
 REFUSED     test_bundle_misc_c_36
 REFUSED     test_bundle_misc_c_37
@@ -2678,7 +2678,7 @@ PASS        test_gc_poly_local_int
 PASS        test_gc_poly_local_root
 PASS        test_gc_poly_local_setjmp
 PASS        test_gc_root_call_args
-BUILDFAIL   test_gc_rooted_builders
+PASS        test_gc_rooted_builders
 REFUSED     test_gc_root_elided_array_slot
 REFUSED     test_gc_root_fixed_param_arg
 REFUSED     test_gc_root_frame_slots
@@ -5432,7 +5432,7 @@ PASS        test_poly_string_at_path_slot
 REFUSED     test_poly_string_bang_non_string_receiver
 REFUSED     test_poly_string_binary_methods
 REFUSED     test_poly_string_builtin_under_user_name
-BUILDFAIL   test_poly_string_char_index
+REFUSED     test_poly_string_char_index
 REFUSED     test_poly_string_dump_case_options
 REFUSED     test_poly_string_dup_unfrozen
 REFUSED     test_poly_string_element_aset_non_string

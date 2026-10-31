@@ -2,7 +2,9 @@
 # Columns: key<TAB>family<TAB>disposition
 # disposition: fixable | structural | environmental
 # Check with scripts/crystal_diff_inventory.sh.
+test_array_eql_to_ary_operand	coercion	structural
 test_array_literal_range_past_end	nil-boundary	structural
+test_array_nil_bit_after_shift_and_backtrack	nil-extension	structural
 test_array_sum_kahan	float-math	environmental
 test_block_autosplat	core-semantics	structural
 test_byref_param_name_group	string-faces	structural
