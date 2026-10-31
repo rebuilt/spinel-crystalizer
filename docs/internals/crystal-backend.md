@@ -7559,6 +7559,24 @@ the lowering must remember the enumerator's own stored filter (the
 `stored_filter` model), a rung rather than a one-call mapping. No source change;
 recorded in `experiments/2026-10-31-stored-enumerator-with-index.md`.
 
+### M3 iteration 346: a call on a class value refused by name (6 BUILDFAIL→REFUSED) (2026-10-31)
+
+`AddTest.select()` and `Point.allocate` have no Crystal form: a class is a TYPE,
+not a value, so the emitted call fails with "undefined method 'select' for
+AddTest.class". A refusal arm at the END of `cr_emit_call_special` — after every
+specific remap (`new`, `===`, `name`, the ordering operators) — names the shape
+when the receiver is a constant naming a user class that has no CLASS method of
+that name in its emitted ancestors. Two refinements were measured and are
+required: a MODULE constant keeps the `===` arm's path (otherwise
+`test_module_case_eq_mixin`, a baselined PASS, was refused), and a STRUCT's
+synthesized class surface (`S.members`, `S.keyword_init?`) is excluded
+(otherwise the difference ledger's `struct_full` case was refused). Manifest
+delta is 6 programs, all BUILDFAIL→REFUSED: `test_array_subclass_long_local_name`,
+`test_class_allocate`, `test_hash_subclass_class_new_block`,
+`test_hash_subclass_store`, `test_issue_2953`,
+`test_poly_dispatch_out_of_line_array_subclass`. No baselined PASS regressed and
+no new DIFF. Recorded in `experiments/2026-10-31-class-value-call.md`.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

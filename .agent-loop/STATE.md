@@ -1,14 +1,27 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 345: stored-enumerator probe, no source change)
-Base commit: `a7c3fe752` (iteration 344)
+Last updated: 2026-10-31 (iteration 346: a call on a class value refused)
+Base commit: `ed1ec667f` (iteration 345)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,242** adopted (run `20261031-005151`, 0 regressions); **1,243 expected
 at HEAD** after iteration 341. DIFF 66 (0 fixable, 46 structural / 20
-environmental); BUILDFAIL **322 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **6,306 expected at HEAD**.
+environmental); BUILDFAIL **316 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **6,312 expected at HEAD**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 346): **a call on a class value is refused by name (6
+BUILDFAIL→REFUSED).** `AddTest.select()` / `Point.allocate` have no Crystal
+form — a class is a TYPE, not a value — so the emitted call fails with
+"undefined method 'select' for AddTest.class". A refusal arm at the END of
+`cr_emit_call_special` (every specific remap runs first) names it when the
+constant names a user class with no CLASS method of that name in its emitted
+ancestors. Two refinements were measured: a MODULE constant keeps the `===`
+arm's path (otherwise `test_module_case_eq_mixin`, a baselined PASS, was
+refused) and a STRUCT's synthesized class surface is excluded (otherwise the
+ledger's `struct_full` case was refused). Manifest delta is 6 programs, all
+BUILDFAIL→**REFUSED**. No baselined PASS regressed, no new DIFF. Recorded in
+`experiments/2026-10-31-class-value-call.md`. Expected at HEAD: **PASS 1,243**,
+DIFF 66, BUILDFAIL 316, REFUSED 6,312.
 Status (iteration 345): **no source change; the stored-enumerator probe.** `e =
 h.select; e.with_index { |kv, i| … }` has no Crystal form (`cr_emit_with_index`
 handles a stored enumerator only with an OFFSET argument). Probed in CRuby: the

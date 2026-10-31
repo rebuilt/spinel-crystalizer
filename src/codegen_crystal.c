@@ -14236,6 +14236,41 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   if (cr_emit_binop_call(g, c, b)) return 1;
 
   if (cr_emit_index_call(g, c, b)) return 1;
+  /* A call on a CLASS VALUE (`AddTest.select()`, `Foo.bar`) has no Crystal
+     form: a class is a type, not a value, so the emitted `AddTest.select()` is
+     "undefined method 'select' for AddTest.class". When the program's own class
+     has no class method of that name (walked through its emitted ancestors) the
+     shape is named; `new` and the builtin remaps are handled elsewhere. */
+  if (recv >= 0 && block < 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode) {
+    const char *cn0 = nt_str(g->nt, recv, "name");
+    int ci0 = cn0 ? comp_class_index(g->c, cn0) : -1;
+    /* A MODULE constant keeps its own path: `Mod === x` and the mixin tests
+       are handled by the `===` arm, and Crystal spells a module test through
+       `is_a?`. */
+    /* A Struct's class surface (`S.members`, `S.keyword_init?`) is SYNTHESIZED,
+       not a DefNode scope, so it never reaches this arm. */
+    if (ci0 >= 0 && ci0 < g->c->nclasses && !sp_streq(name, "new") &&
+        !g->c->classes[ci0].is_struct &&
+        !comp_class_is_module(g->c, &g->c->classes[ci0]) &&
+        !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+      int has = 0;
+      for (int c = ci0; c >= 0 && c < g->c->nclasses && !has;
+           c = cr_emitted_parent(g, &g->c->classes[c]))
+        for (int q = 1; q < g->c->nscopes; q++) {
+          Scope *qs = &g->c->scopes[q];
+          if (qs->class_id == c && qs->is_cmethod && qs->name &&
+              sp_streq(qs->name, name)) { has = 1; break; }
+        }
+      if (!has) {
+        cr_mark_unsupportedf(g, id,
+          "a call on a class value ('%s.%s'): Crystal has no class objects",
+          cn0, name);
+        buf_puts(b, "nil");
+        return 1;
+      }
+    }
+  }
+
   return 0;
 }
 
