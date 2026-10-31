@@ -7742,6 +7742,22 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 373: Hash#sort/#min/#max/#sort_by materialize their pairs (3 PASS) (2026-10-31)
+
+Ruby's `Hash#sort`/`#min`/`#max`/`#sort_by` answer the hash's PAIRS as
+two-element Arrays, sorted/compared element-wise; Crystal's Hash has none of
+them and enumerates Tuples (rendering `{k, v}`). The pairs are materialized
+through `.to_a.map { |kv| [kv[0], kv[1]] }` (then `.sort`, or `.min?`/`.max?`
+so an empty hash answers Ruby's nil); `sort_by` runs on the Tuple array, whose
+two-parameter block auto-splats a Tuple, and maps to Arrays afterwards. The
+receiver's analyzer type is often poly (`[{20 => 2, 3 => 1}].first` reads
+`poly_array`), so the arm also follows a LOCAL bound to a constant-index read of
+an array literal — the same fresh-literal fact iterations 364/371 use. Manifest
+delta is three programs, all gains, no regression, no new DIFF:
+`test_hash_int_int_nested` and `test_hash_sort_by` REFUSED→**PASS** (the old
+Hash#sort refusal arm no longer applies) and `test_issue_2935`
+BUILDFAIL→**PASS**. Recorded in `experiments/2026-10-31-hash-pairs-sort.md`.
+
 ### M3 iteration 372: Struct#values_at is refused by name (1 BUILDFAIL→REFUSED) (2026-10-31)
 
 `test_struct_values_at_float_offset` calls `s.values_at(...)` with Float offsets,

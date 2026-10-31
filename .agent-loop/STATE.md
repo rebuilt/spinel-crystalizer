@@ -1,14 +1,28 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 372: Struct#values_at refused)
-Base commit: `26e31fb1c` (iteration 371)
+Last updated: 2026-10-31 (iteration 373: Hash pair methods)
+Base commit: `92dbf6693` (iteration 372)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,253** adopted (run `20261031-063957`, 0 regressions); **1,256 expected
-at HEAD** after iteration 371. DIFF 66 (0 fixable, 46 structural / 20
-environmental); BUILDFAIL **296 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **6,319 expected at HEAD**.
+PASS **1,253** adopted (run `20261031-063957`, 0 regressions); **1,259 expected
+at HEAD** after iterations 371 and 373. DIFF 66 (0 fixable, 46 structural / 20
+environmental); BUILDFAIL **295 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **6,317 expected at HEAD**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 373): **Hash#sort/#min/#max/#sort_by materialize their pairs
+(3 PASS).** Ruby answers the hash's PAIRS as two-element Arrays; Crystal's Hash
+has none of these methods and enumerates Tuples (`{k, v}`). The pairs are
+materialized through `.to_a.map { |kv| [kv[0], kv[1]] }` (then `.sort`, or
+`.min?`/`.max?` so an empty hash answers Ruby's nil); `sort_by` runs on the
+Tuple array (a two-parameter block auto-splats a Tuple) and maps afterwards. The
+receiver's analyzer type is often poly (`[{20 => 2, 3 => 1}].first` is
+`poly_array`), so the arm also follows a LOCAL bound to a constant-index read of
+an array literal — the fresh-literal fact of iterations 364/371. Manifest delta
+is three programs, all gains: `test_hash_int_int_nested` and
+`test_hash_sort_by` REFUSED→**PASS**, `test_issue_2935` BUILDFAIL→**PASS**. No
+regression, no new DIFF. Gate green. Recorded in
+`experiments/2026-10-31-hash-pairs-sort.md`. Next full run should read **PASS
+1,259**, BUILDFAIL 295, REFUSED 6,317.
 Status (iteration 372): **Struct#values_at is refused by name (1
 BUILDFAIL→REFUSED).** `s.values_at(0.5)` needs Ruby's member-index surface —
 Float offsets truncated toward zero, Range expansion, exact
@@ -2675,7 +2689,10 @@ rows). Its six transitions are exactly iterations 366–369. Iteration 371 adds
 three PASSes (a mixed array literal's constant-index read is narrowed), so the
 next loop-owned full run should read PASS 1,256 / BUILDFAIL 297. Iteration 372
 converts one build error into a named refusal (Struct#values_at), so it should
-read PASS 1,256 / BUILDFAIL 296 / REFUSED 6,319. The previous
+read PASS 1,256 / BUILDFAIL 296 / REFUSED 6,319. Iteration 373 adds three
+PASSes (Hash pair methods materialize their pairs; two of them were previously
+REFUSED), so it should read PASS 1,259 / BUILDFAIL 295 / REFUSED 6,317. The
+previous
 adoption was run `20261031-052522` (iteration 365:
 PASS 1,251, 66 DIFFs, baseline re-baselined); before that
 `20261031-035023` (iteration

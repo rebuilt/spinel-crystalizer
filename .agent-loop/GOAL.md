@@ -239,7 +239,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       DIFF), so the next adoption should read **1,256**. Iteration 372 converts
       one more build error into a named refusal (Struct#values_at: 1
       BUILDFAIL→REFUSED), so the run should read **1,256 PASS, BUILDFAIL 296,
-      REFUSED 6,319**. The
+      REFUSED 6,319**. Iteration 373 adds three PASSes (Hash pair methods
+      materialize their pairs: 1 BUILDFAIL→PASS and two REFUSED→PASS), so the
+      run should read **1,259 PASS, BUILDFAIL 295, REFUSED 6,317**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

@@ -11771,6 +11771,70 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, "nil");
     return 1;
   }
+  /* Hash#sort / #min / #max / #sort_by answer the hash's PAIRS as two-element
+     Arrays (sorted/compared element-wise), while Crystal's Hash has none of
+     them and enumerates Tuples (which render as `{k, v}`). The pairs are
+     materialized as Arrays. The RECEIVER's analyzer type is often poly (a hash
+     read out of a container), so the arm also asks the fresh-literal probe: a
+     constant-index read of an array literal whose element is a hash IS a hash.
+     `min?`/`max?` match Ruby's nil on an empty hash; `sort_by` must run on the
+     Tuple array (a two-parameter block auto-splats a Tuple) and maps to Arrays
+     afterwards. */
+  {
+    int hashish = ty_is_hash(srt);
+    /* Follow a local bound to a constant-index read of an array literal: the
+       analyzer types such a binding poly (the literal's elements differ), but
+       the element at that index IS the hash this call runs on. */
+    int probe = recv;
+    for (int hop = 0; !hashish && probe >= 0 && hop < 2; hop++) {
+      if (nt_kind(g->nt, probe) == NK_LocalVariableReadNode) {
+        const char *ln = nt_str(g->nt, probe, "name");
+        Scope *ls = comp_scope_of(g->c, probe);
+        int next = -1;
+        for (int w = 0; ln && w < g->nt->count && next < 0; w++) {
+          if (nt_kind(g->nt, w) != NK_LocalVariableWriteNode) continue;
+          const char *wn = nt_str(g->nt, w, "name");
+          if (!wn || !sp_streq(wn, ln)) continue;
+          if (ls && comp_scope_of(g->c, w) != ls) continue;
+          next = nt_ref(g->nt, w, "value");
+        }
+        probe = next;
+        continue;
+      }
+      const char *rn0 = nt_kind(g->nt, probe) == NK_CallNode
+                            ? nt_str(g->nt, probe, "name") : NULL;
+      int arecv = rn0 && sp_streq(rn0, "[]") ? nt_ref(g->nt, probe, "receiver") : -1;
+      int ai = 0;
+      const int *aargs = arecv >= 0 ? call_args(g->nt, probe, &ai) : NULL;
+      if (arecv < 0 || ai != 1 || nt_kind(g->nt, arecv) != NK_ArrayNode ||
+          nt_kind(g->nt, aargs[0]) != NK_IntegerNode) break;
+      int n0 = 0; const int *els0 = nt_arr(g->nt, arecv, "elements", &n0);
+      long long v0 = nt_int(g->nt, aargs[0], "value", 0);
+      if (v0 < 0) v0 += n0;
+      if (v0 < 0 || v0 >= n0 || nt_kind(g->nt, els0[v0]) != NK_HashNode) break;
+      hashish = 1;
+    }
+    if (hashish && recv >= 0 && !cr_user_method_ok(g, name, srt, 0) && argc == 0 &&
+        (block < 0 ? (sp_streq(name, "sort") || sp_streq(name, "min") ||
+                      sp_streq(name, "max"))
+                   : sp_streq(name, "sort_by"))) {
+      char tz[32];
+      snprintf(tz, sizeof tz, "__spkv%d", g->tmp_seq++);
+      buf_puts(b, "(");
+      cr_emit_recv(g, recv, b);
+      if (sp_streq(name, "sort_by")) {
+        buf_puts(b, ").to_a.sort_by");
+        cr_emit_block(b, g, block, 0, recv, "sort_by");
+        buf_printf(b, ".map { |%s| [%s[0], %s[1]] }", tz, tz, tz);
+        return 1;
+      }
+      buf_printf(b, ").to_a.map { |%s| [%s[0], %s[1]] }", tz, tz, tz);
+      if (sp_streq(name, "min")) buf_puts(b, ".min?");
+      else if (sp_streq(name, "max")) buf_puts(b, ".max?");
+      else buf_puts(b, ".sort");
+      return 1;
+    }
+  }
   if (recv >= 0 && !cr_user_method_ok(g, name, srt, 0) &&
       ty_is_array(srt) && sp_streq(name, "concat") && argc > 1) {
     cr_mark_unsupported(g, id,
