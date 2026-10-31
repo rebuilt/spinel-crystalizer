@@ -1,14 +1,28 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 363: boxed multi-argument concat)
-Base commit: `33b6e482d` (iteration 362)
+Last updated: 2026-10-31 (iteration 364: fresh mixed-literal tuple read)
+Base commit: `560375d64` (iteration 363)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,244** adopted (run `20261031-035023`, 0 regressions); **1,250 expected
-at HEAD** after iteration 363. DIFF 66 (0 fixable, 46 structural / 20
-environmental); BUILDFAIL **307 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+PASS **1,244** adopted (run `20261031-035023`, 0 regressions); **1,251 expected
+at HEAD** after iteration 364. DIFF 66 (0 fixable, 46 structural / 20
+environmental); BUILDFAIL **306 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **6,314 expected at HEAD**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 364): **a fresh mixed-literal tuple read is narrowed (1
+BUILDFAIL→PASS).** `def two = ["a", 7]` answers Crystal's `Array(Int64 |
+String)`, so `two[0].upcase` did not build and `@v = two[0]` could not fill a
+`String?` slot. A call whose body is a single ArrayNode literal creates the
+array and is read immediately, so a constant index (negative counted from the
+end, proven in range) has exactly the literal's element kind; the read is
+emitted with `.as(T)` (also on the nilable `[]?` form, where an in-range index
+can only answer the element). A homogeneous literal and a LOCAL/constant
+receiver are deliberately excluded — a callee could mutate such an array
+between creation and read. Manifest delta is one program:
+`test_tuple_elem_local` BUILDFAIL→**PASS**, byte-identical to CRuby on all 20
+lines. No regressions, no new DIFF. Gate green. Recorded in
+`experiments/2026-10-31-fresh-tuple-read.md`. Next full run should read **PASS
+1,251**, BUILDFAIL 306, REFUSED 6,314.
 Status (iteration 363): **multi-argument `concat` onto the boxed carrier (1
 BUILDFAIL→PASS).** `b = []; b.concat(src, src)` folds to
 `sp_concat_n(b, src(), src())`, whose `r.concat(x)` is
@@ -2549,7 +2563,9 @@ foreign-store literal widening), so the next loop-owned full run should read
 PASS 1,248 / BUILDFAIL 309 / REFUSED 6,314. Iteration 362 adds one PASS (the
 index-store widening), so the run at HEAD should read PASS 1,249 / BUILDFAIL
 308, and iteration 363 one more (the boxed multi-argument `concat`), so it
-should read PASS 1,250 / BUILDFAIL 307. Run `20261030-222506` (iteration 330)
+should read PASS 1,250 / BUILDFAIL 307, and iteration 364 one more (the fresh
+mixed-literal tuple read), so it should read PASS 1,251 / BUILDFAIL 306. Run
+`20261030-222506` (iteration 330)
 was the
 previous adoption, its baseline re-baselined (7,939 rows) and both owed inventory
 rows written

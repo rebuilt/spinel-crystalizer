@@ -7742,6 +7742,22 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 364: a fresh mixed-literal tuple read is narrowed (1 BUILDFAIL→PASS) (2026-10-31)
+
+`def two = ["a", 7]` answers Crystal's `Array(Int64 | String)`, so every read is
+the element union: `two[0].upcase` did not build and `@v = two[0]` could not be
+stored into the `String?` slot the analyzer derived. A call whose body is a
+single ArrayNode literal creates the array and is read immediately, so a
+constant index (negative counted from the end, proven in range) has exactly the
+literal's element kind; the read is emitted with `.as(T)`. A homogeneous
+literal needs nothing and is left alone, and a LOCAL or constant receiver is
+deliberately not covered — a callee could mutate that array between its
+creation and the read. The nilable `[]?` form takes the cast too (an in-range
+index of a fresh literal can only answer the element). Manifest delta is one
+program: `test_tuple_elem_local` BUILDFAIL→**PASS**, byte-identical to CRuby on
+all 20 lines. No regressions, no new DIFF. Recorded in
+`experiments/2026-10-31-fresh-tuple-read.md`.
+
 ### M3 iteration 363: multi-argument `concat` onto the boxed carrier (1 BUILDFAIL→PASS) (2026-10-31)
 
 The largest surviving BUILDFAIL cluster (four programs) is `Pointer#copy_from`

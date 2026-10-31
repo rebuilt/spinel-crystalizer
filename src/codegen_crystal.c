@@ -9104,6 +9104,46 @@ static int cr_const_array_len(CrGen *g, int recv) {
   return (writes == 1) ? len : -1;
 }
 
+/* A CONSTANT-index read of a call that returns a FRESH mixed array literal:
+   `def two = ["a", 7]; two[0]` is a String in Ruby, while Crystal types every
+   read of the array as the element union `Int64 | String`. The literal fixes
+   the element at that index, and the array is created by the call and read
+   immediately, so no write can intervene -- `.as(T)` states the type Ruby's
+   answer has. A homogeneous literal already answers the right type and is left
+   alone. Returns 1 and fills `out` with the Crystal type name. */
+static int cr_fresh_literal_elem_ty(CrGen *g, int recv, int arg, Buf *out) {
+  if (recv < 0 || arg < 0) return 0;
+  if (nt_kind(g->nt, recv) != NK_CallNode) return 0;
+  if (nt_ref(g->nt, recv, "block") >= 0) return 0;
+  const char *nm = nt_str(g->nt, recv, "name");
+  if (!nm) return 0;
+  int rrecv = nt_ref(g->nt, recv, "receiver");
+  if (rrecv >= 0 && nt_kind(g->nt, rrecv) != NK_SelfNode) return 0;
+  int argc = 0; call_args(g->nt, recv, &argc);
+  if (argc != 0) return 0;
+  Scope *callee = cr_callee_scope(g, nm, comp_ntype(g->c, recv), rrecv < 0);
+  if (!callee) return 0;
+  int arr = cr_single_expr(g->nt, callee->body);
+  if (arr < 0 || nt_kind(g->nt, arr) != NK_ArrayNode) return 0;
+  int n = 0; const int *els = nt_arr(g->nt, arr, "elements", &n);
+  if (n == 0) return 0;
+  if (nt_kind(g->nt, arg) != NK_IntegerNode) return 0;
+  long long v = nt_int(g->nt, arg, "value", 0);
+  if (v < 0) v += n;                      /* Ruby counts from the end */
+  if (v < 0 || v >= n) return 0;
+  int vi = (int)v;
+  int mixed = 0;
+  for (int i = 0; i < n; i++) {
+    if (nt_kind(g->nt, els[i]) == NK_SplatNode) return 0;
+    if (i != vi && comp_ntype(g->c, els[i]) != comp_ntype(g->c, els[vi]))
+      mixed = 1;
+  }
+  if (!mixed) return 0;
+  TyKind et = comp_ntype(g->c, els[vi]);
+  if (!cr_is_scalar_elem(et)) return 0;
+  return cr_map_type(g, et, out);
+}
+
 /* The inclusive upper bound of a non-negative index expression, or -1 when the
    shape proves nothing. A literal is its own value; `x & k` with a non-negative
    literal mask k is at most k (two's complement: any bit above k is cleared, and
@@ -9531,6 +9571,16 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
     g->nil_ok = savr;
     buf_puts(b, (nilable || nilmiss) ? "]?" : "]");
     if (nilmiss) buf_puts(b, " || SpValue.new(nil))");
+    /* A fresh mixed literal read at a constant index has a statically known
+       element type in Ruby; Crystal sees the array's element union. The index
+       is proven in range, so the nilable `[]?` form can only answer the
+       element and the cast is exact. */
+    if (!nilmiss && argc == 1) {
+      Buf etb; memset(&etb, 0, sizeof etb);
+      if (cr_fresh_literal_elem_ty(g, recv, argv[0], &etb))
+        buf_printf(b, ".as(%s)", etb.p);
+      free(etb.p);
+    }
     return 1;
   }
 

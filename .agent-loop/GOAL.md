@@ -215,7 +215,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       single-index store widens the same carrier: 1 BUILDFAIL→PASS), so the next
       adoption should read **1,249**. Iteration 363 adds one more (the boxed
       multi-argument `concat` and the `Array(UInt8)` source overload: 1
-      BUILDFAIL→PASS, no new DIFF), so the next adoption should read **1,250**. The
+      BUILDFAIL→PASS, no new DIFF), so the next adoption should read **1,250**.
+      Iteration 364 adds one more (a fresh mixed-literal tuple read is narrowed:
+      1 BUILDFAIL→PASS, no new DIFF), so the next adoption should read
+      **1,251**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
