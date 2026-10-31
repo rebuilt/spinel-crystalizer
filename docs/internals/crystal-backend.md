@@ -6954,6 +6954,17 @@ which turns `test_issue236_chain_empty_literal` and
 `test_chained_ivar_write_call_rhs` back into refusals (BUILDFAIL→REFUSED).
 Expected: **PASS 1,204**, DIFF 57, BUILDFAIL 345, REFUSED 6,331.
 
+### M3 iteration 308: translated names pass the allowlist gate (2 PASS) (2026-10-30)
+
+`Array#prepend` (Ruby's `unshift`) has a translation in `cr_translate_name`, yet
+`["x"].prepend("a")` was refused: the allowlist gate in `cr_emit_call` runs
+BEFORE the translation, so a name whose Crystal spelling differs was refused
+when the Ruby spelling was not allowlisted — the translation was unreachable for
+exactly those names. The gate now computes the translated name first and asks
+the allowlist about the Crystal spelling. Measured over the 2 changed programs:
+`test_typed_unshift_arg_order` and `test_hash_select_reject_integer_block_value`
+REFUSED→PASS. Expected: **PASS 1,206**, DIFF 57, BUILDFAIL 345, REFUSED 6,329.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

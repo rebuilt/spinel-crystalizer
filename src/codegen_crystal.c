@@ -4636,6 +4636,7 @@ static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) 
      mutator with no Crystal form), so the rewrite is keyed on the receiver. */
   if (sp_streq(n, "prepend")) {
     TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+
     if ((ty_is_array(rt) || ty_is_obj_array(rt)) && !cr_user_method_ok(g, n, rt, 0))
       return "unshift";
   }
@@ -14422,7 +14423,12 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
       buf_puts(b, "nil");
       return;
     }
-    if (!cr_builtin_ok(name) && !isa_const && !user_meth &&
+    /* A name Crystal spells differently (`prepend` is `unshift`, `kind_of?` is
+       `is_a?`, ...) is a KNOWN method: the translation below rewrites it, so the
+       allowlist asks about the Crystal spelling. */
+    const char *tname0 = cr_translate_name(g, id, recv, name);
+    int translated = tname0 && !sp_streq(tname0, name);
+    if (!cr_builtin_ok(name) && !translated && !isa_const && !user_meth &&
         !(recv >= 0 && cr_read_is_spstr(g, recv) && cr_spstr_mutator(name))) {
       /* A receiverless call, or a call on a CONCRETE type, is verifiable: an
          unknown method there would be a Crystal build error, so refuse it. A call
