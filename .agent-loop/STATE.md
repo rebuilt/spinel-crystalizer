@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 393: select keyword probe, no source change)
-Base commit: `1d88755a2` (iteration 392)
+Last updated: 2026-10-31 (iteration 394: select rewrite unreachable, no source change)
+Base commit: `6bbcfee0d` (iteration 393)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,264** adopted (run `20261031-121604`, 0 regressions); **1,265 expected
 at HEAD** after iteration 391. DIFF 66 (0 fixable, 46 structural / 20
@@ -9,6 +9,15 @@ environmental); BUILDFAIL **286 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **6,320 expected at HEAD**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 394): **the `self.select` rewrite cannot be placed yet
+(reverted, no source change).** The arm at the top of `cr_emit_call_special`
+does not fire either, and a debug print at the top of `cr_emit_call` shows ZERO
+calls for that node: the `select()` inside `p([…])` is emitted by the
+`p`/argument path's own element emitter (the one that renders `self.to_s()` for
+the sibling), which bypasses both call emitters. The next attempt must find that
+path or refuse the bare `select` at its source. Reverted; recorded in
+`experiments/2026-10-31-select-keyword-unreachable.md`. Counts hold (PASS 1,265,
+DIFF 66, BUILDFAIL 286, REFUSED 6,320).
 Status (iteration 393): **the `select` keyword parse error probed (reverted, no
 source change).** `test/inherited_cmethod_self_call_override.rb` emits
 `p([self.to_s(), select(), pick()])` and Crystal's `select` is the channel

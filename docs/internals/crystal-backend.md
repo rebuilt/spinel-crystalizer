@@ -7742,6 +7742,20 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 394: the `self.select` rewrite cannot be placed yet (reverted) (2026-10-31)
+
+Continuing iteration 393: the `self.select` arm placed at the TOP of
+`cr_emit_call_special` does not fire either, and a debug print at the very top of
+`cr_emit_call` shows ZERO calls for that node — the `select()` inside `p([…])` is
+not emitted through `cr_emit_call` at all. The `p`/argument path has its own
+emitter for the literal's elements (the same one that renders `self.to_s()` for
+the sibling bare call), so a rewrite in either call emitter cannot reach it. The
+next attempt must identify that path (the array-literal emission used by `p`) or
+refuse the bare `select` at its source. Reverted; no source change, no
+regression. Recorded in
+`experiments/2026-10-31-select-keyword-unreachable.md`. Counts hold (PASS 1,265,
+DIFF 66, BUILDFAIL 286, REFUSED 6,320).
+
 ### M3 iteration 393: the `select` keyword parse error probed (reverted) (2026-10-31)
 
 `test/inherited_cmethod_self_call_override.rb` is a BUILDFAIL whose error is a
