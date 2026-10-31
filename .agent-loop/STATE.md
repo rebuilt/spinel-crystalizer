@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 358: boxed index compound assign probe)
-Base commit: `5262066b0` (iteration 357)
+Last updated: 2026-10-31 (iteration 359: boxed-hash seams mapped)
+Base commit: `f121fb007` (iteration 358)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,243** adopted (run `20261031-022811`, 0 regressions); **1,244 expected
 at HEAD** after iteration 356. DIFF 66 (0 fixable, 46 structural / 20
@@ -9,6 +9,17 @@ environmental); BUILDFAIL **313 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **6,314 expected at HEAD**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 359): **no source change; the boxed-hash model's remaining
+seams mapped by hand-patching the emitted program.** `test_hash_new_block_container`
+now emits its carrier (iteration 357) and its compound assign is expressible
+(iteration 358); a hand-patched `sp_hash_store_any(h : SpValue, k, v)` unboxing
+overload plus boxed nested keys still fails on the boxed element's own method
+surface (`<<` for NilClass). The model therefore needs three coordinated pieces —
+boxed-key read, boxed-element store, and the boxed element method surface (the
+parked boxed-dispatch seam) — and the store overload lives in the UNCONDITIONAL
+runtime, so it re-emits all 1,625 programs and needs a full loop-owned run.
+Recorded in `experiments/2026-10-31-boxed-hash-seams.md` and in BLOCKERS. Counts
+hold (PASS 1,244 expected, DIFF 66, BUILDFAIL 313, REFUSED 6,314).
 Status (iteration 358): **no source change; the boxed index-compound-assign
 probe.** `counts["x"] += 1` on the `Hash(SpValue, SpValue)` carrier is
 expressible as `sp_hash_store_any(counts, sp_box("x"),

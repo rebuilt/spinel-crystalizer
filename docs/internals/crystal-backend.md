@@ -7671,6 +7671,19 @@ is clean (66/66), so no re-baseline was needed. (`.agent-loop/STATE.md` had been
 overwritten with the phase-log text in the iteration-354 step and was restored
 from `8a56dc766` in the same iteration.)
 
+### M3 iteration 359: the boxed-hash model's seams mapped (no source change) (2026-10-31)
+
+`test_hash_new_block_container` was hand-patched (no runtime edit) to measure what
+the boxed-hash model still needs. Its carrier now emits (iteration 357) and its
+compound assign is expressible (iteration 358); a hand-patched
+`sp_hash_store_any(h : SpValue, k, v)` unboxing overload plus boxed nested keys
+still fails on the boxed element's own method surface (`<<` for NilClass). The
+model therefore needs three coordinated pieces — boxed-key read, boxed-element
+store, and the boxed element method surface (the parked boxed-dispatch seam) —
+and the store overload lives in the UNCONDITIONAL runtime, so it re-emits all
+1,625 programs and needs a full loop-owned run. Recorded in
+`experiments/2026-10-31-boxed-hash-seams.md` and in `BLOCKERS.md`.
+
 ### M3 iteration 358: the boxed index-compound-assign probe (no source change) (2026-10-31)
 
 `counts["x"] += 1` on the `Hash(SpValue, SpValue)` carrier is expressible as
