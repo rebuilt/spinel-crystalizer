@@ -9274,17 +9274,24 @@ static int cr_const_array_len(CrGen *g, int recv) {
    alone. Returns 1 and fills `out` with the Crystal type name. */
 static int cr_fresh_literal_elem_ty(CrGen *g, int recv, int arg, Buf *out) {
   if (recv < 0 || arg < 0) return 0;
-  if (nt_kind(g->nt, recv) != NK_CallNode) return 0;
-  if (nt_ref(g->nt, recv, "block") >= 0) return 0;
-  const char *nm = nt_str(g->nt, recv, "name");
-  if (!nm) return 0;
-  int rrecv = nt_ref(g->nt, recv, "receiver");
-  if (rrecv >= 0 && nt_kind(g->nt, rrecv) != NK_SelfNode) return 0;
-  int argc = 0; call_args(g->nt, recv, &argc);
-  if (argc != 0) return 0;
-  Scope *callee = cr_callee_scope(g, nm, comp_ntype(g->c, recv), rrecv < 0);
-  if (!callee) return 0;
-  int arr = cr_single_expr(g->nt, callee->body);
+  int arr = -1;
+  if (nt_kind(g->nt, recv) == NK_ArrayNode) {
+    /* A literal receiver is read the instant it is created, so the same
+       reasoning holds: `[s, 0][0]` is exactly `s`'s type. */
+    arr = recv;
+  } else {
+    if (nt_kind(g->nt, recv) != NK_CallNode) return 0;
+    if (nt_ref(g->nt, recv, "block") >= 0) return 0;
+    const char *nm = nt_str(g->nt, recv, "name");
+    if (!nm) return 0;
+    int rrecv = nt_ref(g->nt, recv, "receiver");
+    if (rrecv >= 0 && nt_kind(g->nt, rrecv) != NK_SelfNode) return 0;
+    int argc = 0; call_args(g->nt, recv, &argc);
+    if (argc != 0) return 0;
+    Scope *callee = cr_callee_scope(g, nm, comp_ntype(g->c, recv), rrecv < 0);
+    if (!callee) return 0;
+    arr = cr_single_expr(g->nt, callee->body);
+  }
   if (arr < 0 || nt_kind(g->nt, arr) != NK_ArrayNode) return 0;
   int n = 0; const int *els = nt_arr(g->nt, arr, "elements", &n);
   if (n == 0) return 0;

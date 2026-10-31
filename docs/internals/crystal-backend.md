@@ -7742,6 +7742,21 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 371: a mixed array literal's constant-index read is narrowed (3 BUILDFAIL→PASS) (2026-10-31)
+
+Iteration 364 narrowed a constant-index read of a CALL that returns a fresh
+mixed array literal; an array LITERAL receiver is the same case one step
+shorter — `[s, 0][0]` creates the array and reads it immediately, so the
+element's kind is exactly the literal's. `cr_fresh_literal_elem_ty` now accepts
+an `ArrayNode` receiver (same homogeneous/mixed and in-range checks, `.as(T)` at
+the read), which the emitter previously only used to choose union dispatch. The
+manifest delta is 19 programs, all mixed-literal constant-index reads; a targeted
+run over exactly those gives three BUILDFAIL→**PASS**
+(`test_each_codepoint_with_index_boxed`, `test_string_index_negative_start`,
+`test_string_rpartition_empty_separator`) and holds every other status (10 PASS,
+9 still BUILDFAIL on their own next seams). No regression, no new DIFF.
+Recorded in `experiments/2026-10-31-literal-index-narrow.md`.
+
 ### M3 iteration 370: run `20261031-063957` adopted (1,253 PASS) (2026-10-31)
 
 The driver's full run at HEAD (`08390abbf`) is adopted and

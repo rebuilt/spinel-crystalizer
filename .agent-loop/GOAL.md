@@ -234,7 +234,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       BUILDFAIL 300**. Iteration 370 adopts run `20261031-063957` at HEAD:
       **1,253 PASS, 0 regressions** (DIFF 66, EXITDIFF 2, BUILDFAIL 300,
       REFUSED 6,318); its six transitions are exactly iterations 366–369 and the
-      baseline is re-baselined from it. The
+      baseline is re-baselined from it. Iteration 371 adds three more (a mixed
+      array literal's constant-index read is narrowed: 3 BUILDFAIL→PASS, no new
+      DIFF), so the next adoption should read **1,256**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
