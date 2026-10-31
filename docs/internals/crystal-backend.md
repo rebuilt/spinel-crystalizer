@@ -7649,6 +7649,46 @@ working) and the declaration-path nilable registration — so the probe is
 reverted rather than landed half-done. Recorded in
 `experiments/2026-10-31-boxed-pop-tq.md`.
 
+### M3 iteration 354: the pop/shift `T?` rung with both halves, 8 PASS regressions (2026-10-31)
+
+All five planned pieces were built: a conditional `sp_arr_pop2`/`sp_arr_shift2`
+(`T?`) for a concrete typed array, `pop`/`shift` in `cr_value_maybe_nil`, the
+nilable registration in the DECLARATION wedge, `cr_emit_operand_nn` in the
+compound-assign arm, and `cr_value_maybe_nil` asserted there. Together they got
+`test_bundle_classd_51` past its pop/shift arithmetic to a parked boxed-dispatch
+gap, but the manifest delta was 38 programs and the targeted run gave 1
+BUILDFAIL→PASS against EIGHT baselined PASS→BUILDFAIL — the blanket nilability
+widening re-types locals and arrays those programs keep using non-nil. Reverted;
+the rung needs a per-program nil-use decision (see iteration 356).
+
+### M3 iteration 355: run `20261031-030450` confirms HEAD (2026-10-31)
+
+The driver's run reports PASS 1,243 / DIFF 66 / EXITDIFF 2 / BUILDFAIL 316 /
+REFUSED 6,312 and its results file is BYTE-IDENTICAL to the adopted baseline:
+iterations 346–354 moved nothing beyond the six class-value refusals adopted at
+iteration 351, and the probes of iterations 348–354 were reverted. The inventory
+is clean (66/66), so no re-baseline was needed. (`.agent-loop/STATE.md` had been
+overwritten with the phase-log text in the iteration-354 step and was restored
+from `8a56dc766` in the same iteration.)
+
+### M3 iteration 356: guarded pop/shift `T?` helpers (1 BUILDFAIL→PASS) (2026-10-31)
+
+Iteration 354's blanket form of this rung regressed eight baselined PASSes; it is
+re-applied with two guards that remove them. (1) An EMPTY-literal receiver keeps
+the boxed helper — `[].pop` has no element type to infer — and only a non-empty
+concrete `Array(T)` without `SpValue` takes `sp_arr_pop2`/`sp_arr_shift2`
+(`a.pop?`, which answers Ruby's nil on empty and keeps the element type). (2) The
+nilable registration in the declaration wedge is gated on the nil-use tally
+(`cr_all_reads_nil_safe`), so a program that only prints the value or asks `nil?`
+keeps its plain binding. Only `pop`/`shift` take the `2` helper (the arm also
+covers min/max), and `cr_call_named` unwraps a parenthesized operand so
+`(r.shift) - (r.shift)` asserts both operands. Manifest delta is 25 programs (19
+baselined PASS, 2 baselined DIFF, 4 BUILDFAIL); the targeted run keeps all 19
+PASSes and both DIFFs and converts `test_call_arg_eval_order_scalar`
+BUILDFAIL→PASS. `test_bundle_classd_51` now gets past its pop/shift arithmetic and
+stops on the parked boxed-dispatch gap (`poly().n()`). No regressions. Recorded in
+`experiments/2026-10-31-pop-tq-guarded.md`.
+
 ### M3 iteration 351: run `20261031-022811` adopted (1,243 PASS) (2026-10-31)
 
 The driver's run at HEAD (`634720d3f`) is adopted and
