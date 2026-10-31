@@ -7671,6 +7671,20 @@ is clean (66/66), so no re-baseline was needed. (`.agent-loop/STATE.md` had been
 overwritten with the phase-log text in the iteration-354 step and was restored
 from `8a56dc766` in the same iteration.)
 
+### M3 iteration 357: a block-only `Hash.new` spells the boxed carrier when the hash is poly (2 BUILDFAIL→REFUSED) (2026-10-31)
+
+Crystal cannot infer `K`/`V` from a block-only `Hash.new` ("can't infer the type
+parameter K"), and the boxed spelling `Hash(SpValue, SpValue)` only works if the
+READS box the key — which they do for a PINNED poly hash, but the local bound to
+`Hash.new { |h, k| }` was never pinned. `cr_empty_literal_kind` now answers 2 for
+that shape, so the local-write arm registers the pin and the constructor spells
+`Hash(SpValue, SpValue).new` (a concrete hash keeps its own type). Manifest delta
+is 3 programs: `test_hash_new_block_container` and
+`test_hash_new_block_key_type` BUILDFAIL→REFUSED (their next construct is named:
+`counts["x"] += 1` on a boxed hash — the index compound assignment), one
+unchanged BUILDFAIL. No PASS, no regression, no new DIFF. Recorded in
+`experiments/2026-10-31-hash-new-block-boxed.md`.
+
 ### M3 iteration 356: guarded pop/shift `T?` helpers (1 BUILDFAIL→PASS) (2026-10-31)
 
 Iteration 354's blanket form of this rung regressed eight baselined PASSes; it is

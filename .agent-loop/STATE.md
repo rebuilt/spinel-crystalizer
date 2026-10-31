@@ -1,14 +1,26 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 356: guarded pop/shift `T?` helpers, +1 PASS)
-Base commit: `4cb89befc` (iteration 355)
+Last updated: 2026-10-31 (iteration 357: boxed `Hash.new { }` carrier)
+Base commit: `433627185` (iteration 356)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,243** adopted (run `20261031-022811`, 0 regressions); **1,244 expected
 at HEAD** after iteration 356. DIFF 66 (0 fixable, 46 structural / 20
-environmental); BUILDFAIL **315 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED 6,312.
+environmental); BUILDFAIL **313 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **6,314 expected at HEAD**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 357): **a block-only `Hash.new` spells the boxed carrier when
+the hash is poly (2 BUILDFAIL→REFUSED).** Crystal cannot infer K/V from a block,
+and the boxed spelling only works if the READS box the key — which they do for a
+PINNED poly hash, but the local bound to `Hash.new { |h, k| }` was never pinned.
+`cr_empty_literal_kind` now answers 2 for that shape, so the local-write arm
+registers the pin and the constructor spells `Hash(SpValue, SpValue).new`
+(a concrete hash keeps its own type). Manifest delta is 3 programs:
+`test_hash_new_block_container` and `test_hash_new_block_key_type`
+BUILDFAIL→**REFUSED** (the next construct is named: `counts["x"] += 1` on a
+boxed hash), one unchanged. No PASS, no regression, no new DIFF. Recorded in
+`experiments/2026-10-31-hash-new-block-boxed.md`. Expected at HEAD: **PASS
+1,244**, DIFF 66, BUILDFAIL 313, REFUSED 6,314.
 Status (iteration 356): **guarded pop/shift `T?` helpers (1 BUILDFAIL→PASS).**
 The iteration-354 rung was re-applied with two guards that remove its eight
 regressions: (1) an EMPTY-literal receiver keeps the boxed helper (`[].pop` has

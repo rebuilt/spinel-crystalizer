@@ -2627,6 +2627,23 @@ static int cr_empty_literal_kind(CrGen *g, int id) {
     free(ht.p);
     return c ? 0 : 2;
   }
+  /* `Hash.new { |h, k| ... }` whose analyzer type is poly is the same boxed
+     carrier: the constructor has to spell Hash(SpValue, SpValue) (Crystal cannot
+     infer K/V from a block), and its reads box the key. */
+  if (k == NK_CallNode && nt_ref(g->nt, id, "block") >= 0) {
+    const char *nm = nt_str(g->nt, id, "name");
+    int r = nt_ref(g->nt, id, "receiver");
+    int na = 0;
+    call_args(g->nt, id, &na);
+    if (nm && sp_streq(nm, "new") && na == 0 && r >= 0 &&
+        nt_kind(g->nt, r) == NK_ConstantReadNode) {
+      const char *rn = nt_str(g->nt, r, "name");
+      Buf ht2; memset(&ht2, 0, sizeof ht2);
+      int c2 = cr_map_type(g, comp_ntype(g->c, id), &ht2);
+      free(ht2.p);
+      if (rn && sp_streq(rn, "Hash") && !c2) return 2;
+    }
+  }
   return 0;
 }
 
@@ -11188,6 +11205,26 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, "nil");
       return 1;
     }
+  }
+
+  /* Crystal's `Hash.new` with a default BLOCK cannot infer K/V. For a hash the
+     analyzer left poly the boxed carrier is the honest spelling (its reads box
+     the key, its stores go through sp_hash_store_any); a concrete hash spells
+     its own type. */
+  if (block >= 0 && recv >= 0 && argc == 0 && sp_streq(name, "new") &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "", "Hash") &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    Buf ht; memset(&ht, 0, sizeof ht);
+    if (cr_map_type(g, comp_ntype(g->c, id), &ht) && ht.p &&
+        strncmp(ht.p, "Hash(", 5) == 0) {
+      buf_printf(b, "%s.new", ht.p);
+    } else {
+      buf_puts(b, "Hash(SpValue, SpValue).new");
+    }
+    free(ht.p);
+    cr_emit_block(b, g, block, 0, recv, name);
+    return 1;
   }
 
   /* A SETTER on a POLY receiver: only some classes in the union have the
