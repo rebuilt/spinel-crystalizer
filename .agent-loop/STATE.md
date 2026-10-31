@@ -1,13 +1,26 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 385: run `20261031-100955` adopted)
-Base commit: `29cb3ad8d` (iteration 384)
+Last updated: 2026-10-31 (iteration 386: IO#pid)
+Base commit: `d9dc86168` (iteration 385)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,262** adopted (run `20261031-100955`, 0 regressions). DIFF 66 (0
-fixable, 46 structural / 20 environmental); BUILDFAIL **290**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **6,319**.
+PASS **1,262** adopted (run `20261031-100955`, 0 regressions); **1,263 expected
+at HEAD** after iteration 386. DIFF 66 (0 fixable, 46 structural / 20
+environmental); BUILDFAIL **289 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **6,319 expected at HEAD**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 386): **IO#pid answers Ruby's nil after its closed-stream check
+(1 BUILDFAIL→PASS).** Ruby's `IO#pid` answers nil for a regular file and raises
+`IOError "closed stream"` on a closed one; Crystal has no `pid` and the model
+carries no child pids, so a conditional helper raises when `io.closed?` and
+otherwise answers nil. `$!.class` prints the RAW Crystal class name, so a
+program-local `class IOError < IO::Error` rides with the helper (it prints
+`IOError` and still catches as `IO::Error`); routing `$!.class` through
+`sp_class_of` is recorded as the later seam. Manifest delta is exactly
+`test_file_pid_closed` BUILDFAIL→**PASS**, byte-identical to CRuby. No
+regression, no new DIFF. Gate green. Recorded in
+`experiments/2026-10-31-io-pid.md`. Next full run should read **PASS 1,263**,
+BUILDFAIL 289, REFUSED 6,319.
 Status (iteration 385): **run `20261031-100955` adopted (1,262 PASS, 0
 regressions).** The driver's full run at HEAD `29cb3ad8d` reports PASS 1,262 /
 DIFF 66 / EXITDIFF 2 / BUILDFAIL 290 / BUILDTIMEOUT 0 / REFUSED 6,319 over 7,939

@@ -400,6 +400,8 @@ typedef struct {
                           snapshots each argument before appending, as Ruby does). */
   int uses_concat_any; /* `concat` onto the boxed carrier went through
                           sp_concat_any (it boxes a concrete argument's elements). */
+  int uses_io_pid;     /* IO#pid was emitted; the closed-stream-checking helper
+                          is appended then. */
   int uses_concat_n_any; /* a MULTI-argument `concat` onto the boxed carrier:
                           sp_concat_n_any snapshots and boxes each argument. */
   int uses_uniq_eql;   /* uniq/uniq! on a poly receiver: the eql?-comparing
@@ -12438,6 +12440,19 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
+  /* Ruby's IO#pid answers the child's pid for a pipe opened by popen and nil
+     for a regular file; on a CLOSED stream it raises IOError "closed stream".
+     Crystal has no `pid`, and the model carries no child pids, so the answer is
+     Ruby's nil — after Ruby's own closed-stream check. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "pid") &&
+      (srt == TY_IO || cr_recv_is_io_const(g, recv)) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_io_pid = 1;
+    buf_puts(b, "sp_io_pid(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* Ruby's IO#fileno answers the descriptor number; Crystal spells it `fd`. */
   if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "fileno") &&
       (srt == TY_IO || cr_recv_is_io_const(g, recv)) &&
@@ -20602,6 +20617,19 @@ char *codegen_program_crystal(const NodeTable *nt) {
 
   /* `concat` onto the boxed carrier: the argument's elements are boxed into
      the Array(SpValue) the receiver already is. Ruby answers the receiver. */
+  /* IO#pid: Ruby raises IOError on a closed stream and answers nil for a
+     regular file (child pids are not modelled). */
+  if (g.uses_io_pid) buf_puts(&b,
+    "# Ruby's IOError: Crystal spells the class IO::Error, which RENDERS as\n"
+    "# \"IO::Error\" where Ruby prints \"IOError\" (a `$!.class` read prints the\n"
+    "# Crystal name directly). A program-local subclass keeps the Ruby name.\n"
+    "class IOError < IO::Error\n"
+    "end\n"
+    "def sp_io_pid(io) : Int64?\n"
+    "  raise IOError.new(\"closed stream\") if io.closed?\n"
+    "  nil\n"
+    "end\n\n");
+
   if (g.uses_concat_any) buf_puts(&b,
     "def sp_concat_any(a : Array(SpValue), other : Array(T)) : Array(SpValue) forall T\n"
     "  other.each { |x| a << sp_box(x) }\n"

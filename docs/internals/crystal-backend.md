@@ -7742,6 +7742,21 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 386: IO#pid answers Ruby's nil (after its closed-stream check) (1 BUILDFAIL→PASS) (2026-10-31)
+
+`test/file_pid_closed.rb` failed on `undefined method 'pid' for File`. Ruby's
+`IO#pid` answers the child's pid for a popen pipe and nil for a regular file,
+and raises `IOError "closed stream"` on a closed stream; the model carries no
+child pids, so the answer is nil after Ruby's own closed-stream check —
+`sp_io_pid(io)` raises when `io.closed?` and otherwise answers nil. The
+program's `$!.class` prints the RAW Crystal class name (`SpErr.last…class()`),
+so a program-local `class IOError < IO::Error` is emitted with the helper; it
+prints `IOError` and still catches as an `IO::Error`. Manifest delta is exactly
+`test_file_pid_closed` BUILDFAIL→**PASS** (byte-identical to CRuby). The seam —
+`$!.class` should route through `sp_class_of` like every other `.class` read —
+is recorded for a later rung. No regression, no new DIFF. Recorded in
+`experiments/2026-10-31-io-pid.md`.
+
 ### M3 iteration 385: run `20261031-100955` adopted (1,262 PASS) (2026-10-31)
 
 The driver's full run at HEAD (`29cb3ad8d`, iteration 384) is adopted and
