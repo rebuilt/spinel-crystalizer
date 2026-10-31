@@ -3054,7 +3054,7 @@ REFUSED     test_implicit_conversion_protocol
 REFUSED     test_implicit_new_local_method_scope
 REFUSED     test_implicit_reader_array_push
 REFUSED     test_implicit_reader_push_descendant
-BUILDFAIL   test_implicit_reader_push_user_shift_def_getter
+PASS        test_implicit_reader_push_user_shift_def_getter
 PASS        test_implicit_reader_push_user_shift
 REFUSED     test_implicit_reader_shared_string_copy
 REFUSED     test_implicit_reader_string_append
@@ -4298,7 +4298,7 @@ REFUSED     test_massign_poly_scalar_target
 REFUSED     test_massign_proc_cell_nil
 REFUSED     test_massign_splat_rhs
 PASS        test_massign_underfill_nil
-BUILDFAIL   test_match_block_builds_value
+PASS        test_match_block_builds_value
 REFUSED     test_matchdata_array_pattern
 REFUSED     test_matchdata_constant
 BUILDFAIL   test_matchdata_deconstruct_keys_type
@@ -5490,7 +5490,7 @@ REFUSED     test_poly_user_exception_methods
 REFUSED     test_poly_user_include_value
 PASS        test_poly_user_join_dispatch
 REFUSED     test_poly_user_method_builtin_fallback
-BUILDFAIL   test_poly_user_nil_predicate
+PASS        test_poly_user_nil_predicate
 REFUSED     test_poly_user_pack_unpack
 BUILDFAIL   test_poly_user_relop_no_coerce
 BUILDFAIL   test_poly_user_relop_object_result
@@ -6018,7 +6018,7 @@ REFUSED     test_regexp_local_per_scope
 PASS        test_regexp_lookbehind_alternation
 PASS        test_regexp_lookbehind_characters
 REFUSED     test_regexp_many_character_classes
-BUILDFAIL   test_regexp_match_block
+PASS        test_regexp_match_block
 REFUSED     test_regexp_matchdata_caps
 PASS        test_regexp_match_data
 PASS        test_regexp_match_p_position
@@ -6273,7 +6273,7 @@ REFUSED     test_safe_nav_reopened_builtin
 REFUSED     test_safe_nav_specialized_miss
 REFUSED     test_safe_nav_tap_then_nil
 PASS        test_safe_nav_typed_receiver
-BUILDFAIL   test_safe_nav_void_method
+PASS        test_safe_nav_void_method
 PASS        test_same_named_attr_no_widen
 REFUSED     test_same_name_forwarder_union_receiver
 REFUSED     test_sample_random_boxed
@@ -6987,7 +6987,7 @@ REFUSED     test_string_lines_paragraph_mode
 PASS        test_string_literal_element_alias
 REFUSED     test_string_literal_mutator_frozen
 REFUSED     test_string_lshift_int_codepoint
-BUILDFAIL   test_string_match_block
+PASS        test_string_match_block
 REFUSED     test_string_match_p_poly_pattern_beside_user_match_p
 REFUSED     test_string_method_unread_value_linear
 DIFF        test_string_multiply_overflow
@@ -7278,7 +7278,7 @@ REFUSED     test_struct_yield_initialize
 REFUSED     test_str_unpack_gc_root
 REFUSED     test_sub_bang_answers_by_its_own_match
 REFUSED     test_subclass_ctor_local_beside_path_new
-BUILDFAIL   test_subclass_def_overrides_reader
+PASS        test_subclass_def_overrides_reader
 REFUSED     test_subclasses_skip_singleton
 REFUSED     test_subclass_inherited_string_slot
 PASS        test_subclass_inherits_module_parent

@@ -1,14 +1,26 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 324: nilable getters, +2 PASS)
-Base commit: `f07f6cdac` (iteration 323)
+Last updated: 2026-10-30 (iteration 325: run `20261030-211416` adopted)
+Base commit: `2c816a9b0` (iteration 324)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,218** adopted (run `20261030-194323`, 0 regressions); **1,225 expected
-at HEAD** after iterations 321–324. DIFF 64 (0 fixable, 44 structural / 20
-environmental); BUILDFAIL 343 at HEAD (350 at the run); EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED 6,305.
+PASS **1,225** adopted (run `20261030-211416`, 0 regressions); DIFF 64
+(0 fixable, 44 structural / 20 environmental); BUILDFAIL 343; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED 6,305. This is the expected HEAD count after
+iterations 321–324, now baselined.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 325): **run `20261030-211416` adopted (1,225 PASS, 0 regressions).**
+The driver's delta run at HEAD `2c816a9b0` (7,916 reused, 23 rebuilt) reports
+PASS 1,225 / DIFF 64 / EXITDIFF 2 / BUILDFAIL 343 / BUILDTIMEOUT 0 / REFUSED
+6,305 over 7,939 programs, with the corpus gate 0 regressions against the 1,218
+baseline. Its 7 transitions are exactly iterations 321–324, all
+BUILDFAIL→PASS (`test_string_match_block`, `test_match_block_builds_value`,
+`test_regexp_match_block`, `test_poly_user_nil_predicate`,
+`test_subclass_def_overrides_reader`,
+`test_implicit_reader_push_user_shift_def_getter`,
+`test_safe_nav_void_method`); the other 16 rebuilt programs are unchanged. No
+DIFF change, so the inventory is untouched (64 rows, all classified); the
+baseline is re-baselined (7,939 rows) and every gate is green.
 Status (iteration 320): **run `20261030-194323` adopted (1,218 PASS, 0 regressions).**
 The driver's delta run at HEAD `b1681c3b2` (7,921 reused, 18 rebuilt) reports
 PASS 1,218 / DIFF 64 / EXITDIFF 2 / BUILDFAIL 350 / BUILDTIMEOUT 0 / REFUSED
@@ -75,7 +87,21 @@ element is boxed. Manifest delta is 3 programs:
 DIFF, no inventory change. Recorded in
 `experiments/2026-10-30-nilable-getter.md`. Expected at HEAD: **PASS 1,225**,
 DIFF 64, BUILDFAIL 343, REFUSED 6,305.
-**Next frontier (surveyed from the adopted run):** the build-fail survey reports
+**Next frontier (re-surveyed from run `20261030-211416`):** the build-fail
+survey reports 343 BUILDFAILs, still a long tail (largest cluster 3). Largest
+coherent rungs, cheapest first: (d) `Array#eql?` on a CONCRETE array receiver
+(2: `undefined method 'eql?' for Array(…)`, e.g. `test_array_eql_strict`) —
+Ruby's `eql?` on two Arrays compares elements with `eql?` and is already the
+parked iteration-197 container-semantics rung, so probe it before planning;
+(e) the `yield` arity spelling (`argument #1 of yield expected to be Int32, not
+Int64`, 3: the block parameter's emitted type is `Int32` where the yield passes
+an `Int64`, e.g. `test_array_nil_bit_after_shift_and_backtrack`); (f) the
+generic-class inference failures (`can't infer the type parameter K for the
+generic class Hash(…)`, 3, e.g. `test_hash_new_block_container` — a
+`def self.new(…, &block : (Hash(K, V), K -> V))` in a user class shadowing
+`Hash.new`). The typed-store/`sp_store_any` clusters (3+3+2+2) remain the
+boxed-container family parked in `BLOCKERS.md`.
+**Next frontier (previous, from run `20261030-194323`):** the build-fail survey reports
 350 BUILDFAILs in a long tail (largest cluster 3), so the unit is a family rung.
 Cheapest named candidates, in order: (a) ~~`String#match` with a block~~ —
 **landed at iteration 321** (3 BUILDFAIL→PASS; `(recv).match(re).try do |m|` —

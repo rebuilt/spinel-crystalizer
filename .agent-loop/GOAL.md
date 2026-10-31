@@ -164,7 +164,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       hand-written getter over a nilable ivar asserts like a generated reader,
       and its ivar's empty-literal pin is found through the chain: 2
       BUILDFAIL→PASS, no new DIFF), so the next adoption should read **1,225**.
-      The
+      Iteration 325 adopted run `20261030-211416` at HEAD: **1,225 PASS,
+      0 regressions** (DIFF 64, EXITDIFF 2, BUILDFAIL 343, REFUSED 6,305); its
+      7 transitions are exactly iterations 321–324 (all BUILDFAIL→PASS) and the
+      baseline is re-baselined from it. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

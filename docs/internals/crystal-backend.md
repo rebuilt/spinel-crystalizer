@@ -7193,6 +7193,20 @@ DIFF, no inventory change. Recorded in
 `experiments/2026-10-30-nilable-getter.md`. Expected: **PASS 1,225**, DIFF 64,
 BUILDFAIL 343, REFUSED 6,305.
 
+### M3 iteration 325: run `20261030-211416` adopted (1,225 PASS) (2026-10-30)
+
+The driver's delta run at HEAD (`2c816a9b0`) is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,225 /
+DIFF 64 / EXITDIFF 2 / BUILDFAIL 343 / BUILDTIMEOUT 0 / REFUSED 6,305** over
+7,939 programs (7,916 reused, 23 rebuilt), with `crystal_corpus_gate.sh`
+reporting 0 regressions against the 1,218 baseline. Its 7 transitions are
+exactly iterations 321–324, all BUILDFAIL→PASS — the three `match`-block
+programs, `test_poly_user_nil_predicate`, `test_subclass_def_overrides_reader`
+and the two nilable-getter programs — and the other 16 rebuilt programs are
+unchanged. DIFF holds at 64, so the inventory is untouched; every gate is green.
+The re-surveyed frontier names `Array#eql?` on a concrete receiver (2), the
+`yield` arity spelling (3) and the generic-class inference failures (3).
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
