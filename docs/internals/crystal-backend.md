@@ -6993,6 +6993,18 @@ the tails behind them, and two REFUSED→DIFF. The inventory gains both rows —
 load asserts) and `test_string_array_uplus_param` (`string-faces`/`structural`)
 — so all 58 DIFFs are classified and the gate is green.
 
+### M3 iteration 311: a splat argument is not an omitted argument (2026-10-30)
+
+`f(*[1, 2])` on a two-parameter method emitted Ruby's omission raise
+(`wrong number of arguments (given 1, expected 2)`) — the wrong answer, because
+the arity fold counted the splat node as one argument. The fold now skips a
+call with any splat argument, so the call takes its own path (a runtime Array
+splat remains the named `SplatNode` refusal; Crystal accepts a splat only as a
+tuple, probed). A literal-array `*{...}` arm was measured and not shipped: it
+turned one program into a DIFF and gained no PASS. Manifest delta: one program,
+`test_splat_into_fixed_arity_builtin` BUILDFAIL→REFUSED. Expected: **PASS
+1,208**, DIFF 58, BUILDFAIL 347, REFUSED 6,324.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

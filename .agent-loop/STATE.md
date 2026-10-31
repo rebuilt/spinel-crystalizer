@@ -1,14 +1,24 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 310: run `20261030-174855` adopted)
-Base commit: `0f6443735` (iteration 309)
+Last updated: 2026-10-30 (iteration 311: splat not an omitted arg)
+Base commit: `2674f6a74` (iteration 310)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,208** adopted (run `20261030-174855`, 0 regressions); DIFF 58
 (0 fixable); BUILDFAIL 348; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,323
-(expected at HEAD: PASS 1,208, DIFF 58, BUILDFAIL 348, REFUSED 6,323)
+(expected at HEAD after iteration 311: PASS 1,208, DIFF 58, BUILDFAIL 347,
+REFUSED 6,324)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **run `20261030-174855` adopted (1,208 PASS, 0 regressions).** The
+Status: **a splat argument is not an omitted argument (correctness fix).**
+`f(*[1, 2])` on a two-parameter method folded to Ruby's omission raise
+(`wrong number of arguments (given 1, expected 2)`) because the arity fold
+counted the splat node as one argument. The fold now skips a call with any
+splat argument (Crystal accepts a splat only as a tuple, and a runtime Array
+splat keeps the named refusal). A literal-array `*{...}` arm was measured and
+rejected: no PASS and one new DIFF. Manifest delta: one program,
+`test_splat_into_fixed_arity_builtin` BUILDFAIL→REFUSED. Expected at HEAD:
+**PASS 1,208**, DIFF 58, BUILDFAIL 347, REFUSED 6,324.
+Status (iteration 310): **run `20261030-174855` adopted (1,208 PASS, 0 regressions).** The
 driver's delta run at HEAD `0f6443735` (7,914 reused, 25 rebuilt) reports PASS
 1,208 / DIFF 58 / EXITDIFF 2 / BUILDFAIL 348 / BUILDTIMEOUT 0 / REFUSED 6,323
 over 7,939 programs, with the corpus gate 0 regressions against the 1,200
@@ -1848,9 +1858,10 @@ in `BLOCKERS.md`, and then left the M2 count.
 ## Corpus re-baseline debt
 
 Run `20261030-164439` is adopted (PASS 1,200, 0 regressions, 56 DIFFs
-classified, inventory clean; re-baselined at iteration 305). Iterations 306–309. HEAD and the
-baseline agree again (PASS 1,208, DIFF 58, BUILDFAIL 348, REFUSED 6,323). The
-older runs `20261029-185031` (1,144) and
+classified, inventory clean; re-baselined at iteration 305). Iterations 306–309, so HEAD matched it at adoption time. Iteration 311 (the
+splat arity fix: one BUILDFAIL→REFUSED) is not yet in a run: the next loop-owned
+full run should read **1,208 PASS, DIFF 58, BUILDFAIL 347, REFUSED 6,324** with
+no inventory change. The older runs `20261029-185031` (1,144) and
 `20261029-180038` (1,136) are superseded.
 
 ## Tree note (other writer)

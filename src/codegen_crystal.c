@@ -13902,7 +13902,14 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
           kw = kn > 0;
         }
       }
-      if (acal && acal->body >= 0 && !kw && acal->nparams == acal->nrequired &&
+      /* A splat argument can supply the missing ones, so it is not an
+         omission: without this a fixed-arity callee called as `f(*[1, 2])`
+         folded to Ruby's ArgumentError raise. */
+      int any_splat = 0;
+      for (int i = 0; i < argc; i++)
+        if (nt_kind(g->nt, argv[i]) == NK_SplatNode) any_splat = 1;
+      if (acal && acal->body >= 0 && !kw && !any_splat &&
+          acal->nparams == acal->nrequired &&
           acal->nrequired > 0 && argc < acal->nrequired &&
           acal->rest_idx < 0 && acal->npost_rest == 0) {
         buf_printf(b, "raise ArgumentError.new(\"wrong number of arguments "

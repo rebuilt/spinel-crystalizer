@@ -140,7 +140,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       assignment: +2 PASS, +3 REFUSED→BUILDFAIL, one REFUSED→DIFF). Iteration
       310 adopted run `20261030-174855` at HEAD: **1,208 PASS, 0 regressions**
       (DIFF 58, EXITDIFF 2, BUILDFAIL 348, REFUSED 6,323); the baseline is
-      re-baselined from it, so the next adoption should read **1,208**. The
+      re-baselined from it. Iteration 311 is a correctness fix (a splat
+      argument is not an omitted one: one BUILDFAIL→REFUSED), so the next
+      adoption should still read **1,208**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
