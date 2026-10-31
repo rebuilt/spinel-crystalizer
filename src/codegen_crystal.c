@@ -400,6 +400,8 @@ typedef struct {
                           snapshots each argument before appending, as Ruby does). */
   int uses_concat_any; /* `concat` onto the boxed carrier went through
                           sp_concat_any (it boxes a concrete argument's elements). */
+  int uses_concat_n_any; /* a MULTI-argument `concat` onto the boxed carrier:
+                          sp_concat_n_any snapshots and boxes each argument. */
   int uses_uniq_eql;   /* uniq/uniq! on a poly receiver: the eql?-comparing
                            dedupe helper is appended then. */
   int uses_min_cmp;    /* min/max with a comparator block; the fold helper is
@@ -11391,9 +11393,13 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
     /* Each argument is snapshotted BEFORE any append: `a.concat(a, a)` appends
        the receiver's contents twice (6 elements), while a plain chain would
-       append the grown receiver (8). sp_concat_n dups every argument first. */
-    g->uses_concat_n = 1;
-    buf_puts(b, "sp_concat_n(");
+       append the grown receiver (8). sp_concat_n dups every argument first.
+       A PINNED (boxed) array receiver needs the boxing overload: its declared
+       element is SpValue, so a concrete argument's elements must be boxed. */
+    int pinned = cr_recv_pin_kind(g, recv) == 1;
+    if (pinned) g->uses_concat_n_any = 1;
+    else g->uses_concat_n = 1;
+    buf_puts(b, pinned ? "sp_concat_n_any(" : "sp_concat_n(");
     cr_emit_recv(g, recv, b);
     for (int i = 0; i < argc; i++) {
       buf_puts(b, ", ");
@@ -20096,6 +20102,23 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_concat_any(a : Array(SpValue), other : Array(T)) : Array(SpValue) forall T\n"
     "  other.each { |x| a << sp_box(x) }\n"
     "  a\n"
+    "end\n"
+    "# A byte source (String#bytes is Array(UInt8)) has no exact sp_box overload:\n"
+    "# UInt8 implicitly casts to BOTH Int64 and Float64, which Crystal rejects as\n"
+    "# ambiguous. The exact overload wins, and Ruby renders the byte as an\n"
+    "# Integer, so it boxes through Int64.\n"
+    "def sp_concat_any(a : Array(SpValue), other : Array(UInt8)) : Array(SpValue)\n"
+    "  other.each { |x| a << sp_box(x.to_i64) }\n"
+    "  a\n"
+    "end\n\n");
+
+  /* The multi-argument form onto the boxed carrier: same snapshot rule as
+     sp_concat_n, and each source's elements are boxed. */
+  if (g.uses_concat_n_any) buf_puts(&b,
+    "def sp_concat_n_any(r : Array(SpValue), *args)\n"
+    "  d = args.map { |x| x.dup }\n"
+    "  d.each { |x| x.each { |e| r << sp_box(e) } }\n"
+    "  r\n"
     "end\n\n");
 
   /* Ruby's Array#uniq/uniq! dedupe with hash+eql? (see the uniq arm). */

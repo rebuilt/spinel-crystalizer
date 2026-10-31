@@ -7742,6 +7742,26 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 363: multi-argument `concat` onto the boxed carrier (1 BUILDFAIL→PASS) (2026-10-31)
+
+The largest surviving BUILDFAIL cluster (four programs) is `Pointer#copy_from`
+inside Crystal's `Array#concat`. `test_concat_source_evaluated_once` does not
+reach `concat` through a bare parameter — `b = []; b.concat(src, src)` has a
+PINNED receiver, so the multi-argument fold called
+`sp_concat_n(b, src(), src())` and then `Array(SpValue)#concat(Array(Int64))`
+did not build. A boxed multi-argument helper now keeps the snapshot rule and
+boxes each element (`sp_concat_n_any`), and an exact `Array(UInt8)` overload of
+`sp_concat_any` closes the `ambiguous call, implicit cast of UInt8 matches all of
+Float64, Int64, Int32` gap for `String#bytes` sources (it boxes `x.to_i64`,
+which renders as Ruby's Integer). Manifest delta is four programs — the helpers
+are emitted only by programs already using `sp_concat_any`/`sp_concat_n` — and a
+targeted run over exactly those turns
+`test_concat_source_evaluated_once` BUILDFAIL→**PASS** with every other status
+held. The other three `Pointer#copy_from` programs reach `concat` through
+parameters (`Array(Int64)#concat(Array(Float64))`, the union-to-union and the
+nilable forms), which is the parked poly/nil boundary rung. No new DIFF.
+Recorded in `experiments/2026-10-31-concat-boxed-multi.md`.
+
 ### M3 iteration 362: an index store widens a non-empty array literal (1 BUILDFAIL→PASS) (2026-10-31)
 
 The iteration-361 scan covered `push`/`<<`/`unshift`/`insert`/`concat`, not a

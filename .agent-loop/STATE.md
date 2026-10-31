@@ -1,14 +1,29 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 362: index-store literal widening)
-Base commit: `e9e096f1e` (iteration 361)
+Last updated: 2026-10-31 (iteration 363: boxed multi-argument concat)
+Base commit: `33b6e482d` (iteration 362)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,244** adopted (run `20261031-035023`, 0 regressions); **1,249 expected
-at HEAD** after iteration 362. DIFF 66 (0 fixable, 46 structural / 20
-environmental); BUILDFAIL **308 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+PASS **1,244** adopted (run `20261031-035023`, 0 regressions); **1,250 expected
+at HEAD** after iteration 363. DIFF 66 (0 fixable, 46 structural / 20
+environmental); BUILDFAIL **307 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **6,314 expected at HEAD**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 363): **multi-argument `concat` onto the boxed carrier (1
+BUILDFAIL→PASS).** `b = []; b.concat(src, src)` folds to
+`sp_concat_n(b, src(), src())`, whose `r.concat(x)` is
+`Array(SpValue)#concat(Array(Int64))` and does not build. A boxed multi-argument
+helper (`sp_concat_n_any`) keeps the snapshot rule (dup every source first) and
+boxes each element; `sp_concat_any` gains an exact `Array(UInt8)` overload
+because `String#bytes` elements otherwise give `ambiguous call, implicit cast of
+UInt8 matches all of Float64, Int64, Int32` (it boxes `x.to_i64`, Ruby's Integer
+rendering). Manifest delta is four programs (the helpers are emitted only by
+programs already using `sp_concat_any`/`sp_concat_n`); a targeted run over
+exactly those turns `test_concat_source_evaluated_once` BUILDFAIL→**PASS** and
+holds every other status. The other three `Pointer#copy_from` programs reach
+`concat` through parameters — the parked poly/nil boundary rung. No new DIFF.
+Gate green. Recorded in `experiments/2026-10-31-concat-boxed-multi.md`. Next full
+run should read **PASS 1,250**, BUILDFAIL 307, REFUSED 6,314.
 Status (iteration 362): **an index store widens a non-empty array literal (1
 BUILDFAIL→PASS).** The iteration-361 scan covered pushes but not `b[1] = x`, so
 a foreign element stored at a single index left the array `Array(Int64)` while
@@ -2533,7 +2548,8 @@ transitions are iterations 356–357. Iteration 361 adds four PASSes (the
 foreign-store literal widening), so the next loop-owned full run should read
 PASS 1,248 / BUILDFAIL 309 / REFUSED 6,314. Iteration 362 adds one PASS (the
 index-store widening), so the run at HEAD should read PASS 1,249 / BUILDFAIL
-308. Run `20261030-222506` (iteration 330)
+308, and iteration 363 one more (the boxed multi-argument `concat`), so it
+should read PASS 1,250 / BUILDFAIL 307. Run `20261030-222506` (iteration 330)
 was the
 previous adoption, its baseline re-baselined (7,939 rows) and both owed inventory
 rows written
