@@ -1,13 +1,26 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 365: run `20261031-052522` adopted)
-Base commit: `02d18cd20` (iteration 364)
+Last updated: 2026-10-31 (iteration 366: constant hash block-store pin)
+Base commit: `b9a7b5547` (iteration 365)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,251** adopted (run `20261031-052522`, 0 regressions). DIFF 66 (0
-fixable, 46 structural / 20 environmental); BUILDFAIL **306**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **6,314**.
+PASS **1,251** adopted (run `20261031-052522`, 0 regressions); **1,252 expected
+at HEAD** after iteration 366. DIFF 66 (0 fixable, 46 structural / 20
+environmental); BUILDFAIL **305 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **6,314 expected at HEAD**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 366): **a constant hash filled inside a block pins K/V from
+its first store (1 BUILDFAIL→PASS).** `TBL = {}` filled by
+`each_char.with_index { |ch, i| TBL[ch] = i }` emitted the boxed carrier, so
+reads answered `SpValue` and `acc * base + TBL[ch]` did not build — the analyzer
+types a constant's empty-hash literal only from stores in the SAME scope. The
+constant-write arm pins K/V from the first `C[k] = v` store found anywhere and
+spells `TBL = Hash(String, Int64).new` (Crystal constants take no annotation),
+and `cr_bare_empty_value` follows the same pin so reads/stores stop boxing the
+key. Manifest delta is one program: `test_issue_2879` BUILDFAIL→**PASS**,
+byte-identical to CRuby on all 24 lines. No regressions, no new DIFF. Gate
+green. Recorded in `experiments/2026-10-31-const-hash-block-store.md`. Next full
+run should read **PASS 1,252**, BUILDFAIL 305, REFUSED 6,314.
 Status (iteration 365): **run `20261031-052522` adopted (1,251 PASS, 0
 regressions).** The driver's full run at HEAD `02d18cd20` reports PASS 1,251 /
 DIFF 66 / EXITDIFF 2 / BUILDFAIL 306 / BUILDTIMEOUT 0 / REFUSED 6,314 over 7,939
@@ -2583,8 +2596,10 @@ validate on a subset.
 
 None. Run `20261031-052522` (iteration 365) is adopted: PASS 1,251, 0
 regressions, 66 DIFFs classified, baseline re-baselined (7,939 rows, seven
-changed rows). Its seven transitions are exactly iterations 361–364 and the tree
-at HEAD matches it. The previous adoption was run `20261031-035023` (iteration
+changed rows). Its seven transitions are exactly iterations 361–364. Iteration
+366 adds one PASS (the constant hash block-store pin), so the next loop-owned
+full run should read PASS 1,252 / BUILDFAIL 305. The previous adoption was run
+`20261031-035023` (iteration
 360: PASS 1,244, 66 DIFFs, baseline re-baselined); before that
 `20261030-222506` (iteration 330), whose
 baseline was re-baselined (7,939 rows) and both owed inventory

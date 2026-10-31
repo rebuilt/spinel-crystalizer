@@ -2646,6 +2646,32 @@ static int cr_receiver_is_pinned(CrGen *g, int recv) {
    and its stores stay native. A constant whose initializer is not resolvable
    (`ENV["X"] || []`) is left unpinned: the pin has to mean the emitted spelling,
    and here nothing pins the analyzer type that chooses it. */
+/* The K/V a CONSTANT's first `C[k] = v` store names, or 0 when no store pins
+   both. Name-keyed and whole-program (constants are global), matching
+   cr_find_stored_kv's rule for locals; the difference is the receiver: here it
+   is a constant READ, and the store may sit inside a block, where the analyzer
+   does not propagate it to the constant's type. */
+static int cr_const_stored_kv(CrGen *g, const char *name, TyKind *k, TyKind *v) {
+  if (!name) return 0;
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm || !sp_streq(nm, "[]=")) continue;
+    int recv = nt_ref(g->nt, id, "receiver");
+    if (recv < 0 || nt_kind(g->nt, recv) != NK_ConstantReadNode) continue;
+    const char *rn = nt_str(g->nt, recv, "name");
+    if (!rn || !sp_streq(rn, name)) continue;
+    int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+    if (argc != 2) continue;
+    TyKind kt = comp_ntype(g->c, argv[0]);
+    TyKind vt = comp_ntype(g->c, argv[1]);
+    if (kt == TY_UNKNOWN || vt == TY_UNKNOWN) continue;
+    *k = kt; *v = vt;
+    return 1;
+  }
+  return 0;
+}
+
 static int cr_bare_empty_value(CrGen *g, int id) {
   if (id < 0 || g->pin_depth >= 3) return 0;
   if (nt_kind(g->nt, id) != NK_ConstantReadNode) return 0;
@@ -2658,6 +2684,18 @@ static int cr_bare_empty_value(CrGen *g, int id) {
     const char *wn = nt_str(g->nt, w, "name");
     if (!wn || !sp_streq(wn, nm)) continue;
     found = cr_empty_literal_kind(g, nt_ref(g->nt, w, "value"));
+    if (found == 2) {
+      /* A hash constant whose stores live inside a block gets no analyzer K/V,
+         but its first store still names them: the constant-write arm declares
+         it `Hash(K, V)`, so the read must NOT box its key either. */
+      TyKind kk, vv;
+      if (cr_const_stored_kv(g, nm, &kk, &vv)) {
+        Buf kb, vb; memset(&kb, 0, sizeof kb); memset(&vb, 0, sizeof vb);
+        int ok = cr_map_type(g, kk, &kb) && cr_map_type(g, vv, &vb);
+        free(kb.p); free(vb.p);
+        if (ok) found = 0;
+      }
+    }
     if (found) break;
   }
   g->pin_depth--;
@@ -15522,6 +15560,33 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
       const char *name = nt_str(g->nt, id, "name");
       int val = nt_ref(g->nt, id, "value");
       cr_indent(b, indent);
+      /* An empty hash constant whose stores all live inside a BLOCK (a memo /
+         lookup table filled by `each_char { |ch| TBL[ch] = i }`) gets no
+         analyzer K/V from the literal, so it would emit the boxed carrier and
+         every read would answer SpValue. Pin K/V from the first store, exactly
+         as the local first-binding wedge does; the read side follows through
+         cr_bare_empty_value, so the declaration and the accesses agree. */
+      if (name && val >= 0 && nt_kind(g->nt, val) == NK_HashNode) {
+        int hn = 0; nt_arr(g->nt, val, "elements", &hn);
+        Buf probe; memset(&probe, 0, sizeof probe);
+        int conc = hn == 0 && cr_map_type(g, comp_ntype(g->c, val), &probe);
+        free(probe.p);
+        if (!conc && hn == 0) {
+          TyKind kk, vv;
+          if (cr_const_stored_kv(g, name, &kk, &vv)) {
+            Buf kb, vb; memset(&kb, 0, sizeof kb); memset(&vb, 0, sizeof vb);
+            if (cr_map_type(g, kk, &kb) && cr_map_type(g, vv, &vb)) {
+              /* Crystal constants take no type annotation; the constructor
+                 spells K/V, which is the same declaration. */
+              buf_printf(b, "%s = Hash(%s, %s).new\n",
+                         name, kb.p, vb.p);
+              free(kb.p); free(vb.p);
+              return;
+            }
+            free(kb.p); free(vb.p);
+          }
+        }
+      }
       buf_printf(b, "%s = ", name ? name : "");
       cr_emit_expr(g, val, b);
       buf_puts(b, "\n");

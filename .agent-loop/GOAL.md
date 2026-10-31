@@ -221,7 +221,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       **1,251**. Iteration 365 adopts run `20261031-052522` at HEAD: **1,251
       PASS, 0 regressions** (DIFF 66, EXITDIFF 2, BUILDFAIL 306, REFUSED 6,314);
       its seven transitions are exactly iterations 361–364 and the baseline is
-      re-baselined from it. The
+      re-baselined from it. Iteration 366 adds one more (a constant hash filled
+      inside a block pins K/V from its first store: 1 BUILDFAIL→PASS, no new
+      DIFF), so the next adoption should read **1,252**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

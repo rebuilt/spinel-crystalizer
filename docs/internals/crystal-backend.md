@@ -7742,6 +7742,22 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 366: a constant hash filled inside a block pins K/V from its first store (1 BUILDFAIL→PASS) (2026-10-31)
+
+`TBL = {}` filled by `each_char.with_index { |ch, i| TBL[ch] = i }` emitted the
+boxed carrier, so every read answered `SpValue` and `acc * base + TBL[ch]` did
+not build. The analyzer types a constant's empty-hash literal from stores in the
+SAME scope (`T2 = {}; T2["a"] = 1` already emits `Hash(String, Int64).new`), but
+a store inside a BLOCK is not propagated. The constant-write arm now pins K/V
+from the first `C[k] = v` store found anywhere (`cr_const_stored_kv`) and spells
+`TBL = Hash(String, Int64).new` (a Crystal constant takes no type annotation;
+the constructor spells it), and `cr_bare_empty_value` follows the same pin so
+reads and stores stop boxing their key. A sibling probe showed the boxed ARRAY
+carrier already answers arithmetic through `sp_add_any`, so only the hash key
+boxing needed the pin. Manifest delta is one program: `test_issue_2879`
+BUILDFAIL→**PASS**, byte-identical to CRuby on all 24 lines. No regressions, no
+new DIFF. Recorded in `experiments/2026-10-31-const-hash-block-store.md`.
+
 ### M3 iteration 365: run `20261031-052522` adopted (1,251 PASS) (2026-10-31)
 
 The driver's full run at HEAD (`02d18cd20`) is adopted and
