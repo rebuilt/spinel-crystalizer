@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 357: boxed `Hash.new { }` carrier)
-Base commit: `433627185` (iteration 356)
+Last updated: 2026-10-31 (iteration 358: boxed index compound assign probe)
+Base commit: `5262066b0` (iteration 357)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,243** adopted (run `20261031-022811`, 0 regressions); **1,244 expected
 at HEAD** after iteration 356. DIFF 66 (0 fixable, 46 structural / 20
@@ -9,6 +9,18 @@ environmental); BUILDFAIL **313 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **6,314 expected at HEAD**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 358): **no source change; the boxed index-compound-assign
+probe.** `counts["x"] += 1` on the `Hash(SpValue, SpValue)` carrier is
+expressible as `sp_hash_store_any(counts, sp_box("x"),
+sp_add_any(counts[sp_box("x")], sp_box(1)))` (literal key, so the double
+evaluation is safe; the read runs the default block on a miss as Ruby's `h[k]`
+does) and the arm emits exactly that — but the program still does not build: the
+next line, `nested["a"]["b"] = 1`, reaches the prelude's generic store helper
+with a String index ("expected argument #1 to 'Array(SpValue)#[]=' to be Int or
+Range, not String"). That nested boxed-element store is a separate seam, and no
+program gains a PASS from the compound-assign form alone, so it is reverted.
+Recorded in `experiments/2026-10-31-boxed-index-opassign.md`. Counts hold (PASS
+1,244 expected, DIFF 66, BUILDFAIL 313, REFUSED 6,314).
 Status (iteration 357): **a block-only `Hash.new` spells the boxed carrier when
 the hash is poly (2 BUILDFAIL→REFUSED).** Crystal cannot infer K/V from a block,
 and the boxed spelling only works if the READS box the key — which they do for a

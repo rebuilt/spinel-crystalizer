@@ -7671,6 +7671,19 @@ is clean (66/66), so no re-baseline was needed. (`.agent-loop/STATE.md` had been
 overwritten with the phase-log text in the iteration-354 step and was restored
 from `8a56dc766` in the same iteration.)
 
+### M3 iteration 358: the boxed index-compound-assign probe (no source change) (2026-10-31)
+
+`counts["x"] += 1` on the `Hash(SpValue, SpValue)` carrier is expressible as
+`sp_hash_store_any(counts, sp_box("x"), sp_add_any(counts[sp_box("x")],
+sp_box(1)))` — a literal key makes the double evaluation safe, and the read runs
+the default block on a miss exactly as Ruby's `h[k]` does. The arm emits exactly
+that, but the program still does not build: the next line,
+`nested["a"]["b"] = 1`, reaches the prelude's generic store helper with a String
+index ("expected argument #1 to 'Array(SpValue)#[]=' to be Int or Range, not
+String"). That nested boxed-element store is a separate seam of the boxed-hash
+model, and no program gains a PASS from the compound-assign form alone, so it is
+reverted. Recorded in `experiments/2026-10-31-boxed-index-opassign.md`.
+
 ### M3 iteration 357: a block-only `Hash.new` spells the boxed carrier when the hash is poly (2 BUILDFAIL→REFUSED) (2026-10-31)
 
 Crystal cannot infer `K`/`V` from a block-only `Hash.new` ("can't infer the type
