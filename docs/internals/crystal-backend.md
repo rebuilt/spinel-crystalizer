@@ -7742,6 +7742,18 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 385: run `20261031-100955` adopted (1,262 PASS) (2026-10-31)
+
+The driver's full run at HEAD (`29cb3ad8d`, iteration 384) is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,262 /
+DIFF 66 / EXITDIFF 2 / BUILDFAIL 290 / BUILDTIMEOUT 0 / REFUSED 6,319** over
+7,939 programs, with `crystal_corpus_gate.sh` reporting 0 regressions against the
+1,262 baseline. Its only transition is iteration 384:
+`test_yield_receiver_builtin_succ_symbol` BUILDFAIL→REFUSED (all other programs
+are byte-identical to the previous run — iterations 381–383 changed no status).
+DIFF holds at 66 with every row classified, so the inventory is unchanged; the
+baseline diff is that one row and every gate is green.
+
 ### M3 iteration 384: `succ` on a yield whose blocks answer a Symbol is refused (1 BUILDFAIL→REFUSED) (2026-10-31)
 
 `def succ_of = yield.succ; p succ_of { 5 }; p succ_of { :a }` fails with

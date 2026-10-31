@@ -7880,7 +7880,7 @@ PASS        test_yield_receiver_builtin_sort_bang
 REFUSED     test_yield_receiver_builtin_sort_by_blockless_declines
 PASS        test_yield_receiver_builtin_sort_still_hand_written
 PASS        test_yield_receiver_builtin_succ
-BUILDFAIL   test_yield_receiver_builtin_succ_symbol
+REFUSED     test_yield_receiver_builtin_succ_symbol
 PASS        test_yield_receiver_builtin_sum
 REFUSED     test_yield_receiver_builtin_sum_succ_dig_reopened
 PASS        test_yield_receiver_builtin_take_drop

@@ -260,7 +260,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       379 and the baseline is re-baselined from it. Iteration 384 converts one
       build error into a named refusal (`succ` on a yield whose blocks answer a
       Symbol), so the run at HEAD should read **1,262 PASS, BUILDFAIL 290,
-      REFUSED 6,319**. The
+      REFUSED 6,319**. Iteration 385 adopts run `20261031-100955` at HEAD
+      `29cb3ad8d`: **1,262 PASS, 0 regressions** (DIFF 66, EXITDIFF 2, BUILDFAIL
+      290, REFUSED 6,319); its only transition is iteration 384 and the baseline
+      is re-baselined from it. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
