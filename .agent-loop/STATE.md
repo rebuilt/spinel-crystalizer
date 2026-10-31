@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 348: four tail singletons examined, no source change)
-Base commit: `38014048d` (iteration 347)
+Last updated: 2026-10-31 (iteration 349: endless-def ivar probe, no source change)
+Base commit: `3bf376fa0` (iteration 348)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,243** adopted (run `20261031-013619`, 0 regressions); DIFF 66 (0
 fixable, 46 structural / 20 environmental); BUILDFAIL **316 expected at HEAD**
@@ -9,6 +9,19 @@ fixable, 46 structural / 20 environmental); BUILDFAIL **316 expected at HEAD**
 BUILDTIMEOUT 0; REFUSED **6,312 expected at HEAD** (6,306 at the run).
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 349): **no source change; the endless-def ivar probe.** A
+class with `attr_reader :hash` and `def initialize(h) = @hash = h` failed inside
+Crystal's own `Hash#hash` (`key.hash.to_u32!`). `cr_ivar_assigned_in_init` scans
+only the `StatementsNode` array of the initializer, so an ENDLESS definition
+(whose body IS the write) read as "not assigned" and the slot went nilable; the
+fix that also reads the single write node changed **zero** programs — class `R`
+was already concrete through another path, and class `N`'s nilable slot is
+correct (the program passes literal nil, so `cr_ivar_gets_nilable_param` marks
+it). The remaining error is Ruby's own contract (`N#hash` answering nil makes
+CRuby raise TypeError at key use, Crystal rejects it at compile time inside its
+stdlib) — the nilable-`hash` rung. Reverted. Recorded in
+`experiments/2026-10-31-endless-def-ivar.md`. Counts hold (PASS 1,243 expected,
+DIFF 66, BUILDFAIL 316, REFUSED 6,312).
 Status (iteration 348): **no source change; four tail singletons traced to
 parked rungs.** (1) `box[0].sum` on `Array(Float64) | Int64` needs the union
 method-name split; (2) `v.to_i` with `v = yield(e)` nilable needs the

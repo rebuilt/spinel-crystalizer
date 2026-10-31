@@ -7602,6 +7602,22 @@ nil-flow rung); and `Struct#values_at` with Float offsets/Ranges needs Ruby's
 truncation rule and the exact IndexError text. No source change; recorded in
 `experiments/2026-10-31-tail-singletons.md`.
 
+### M3 iteration 349: the endless-def ivar probe, no source change (2026-10-31)
+
+A class with `attr_reader :hash` and `def initialize(h) = @hash = h` failed
+inside Crystal's own `Hash#hash` (`key.hash.to_u32!`, "undefined method
+'to_u32!' for Nil"). `cr_ivar_assigned_in_init` reads only the `StatementsNode`
+array of the initializer body, and an ENDLESS definition has the write as its
+body, so the scan said "not assigned" and the declaration went nilable. Reading
+the single write node too changed ZERO programs over the whole manifest: class
+`R` in that program was already concrete through another path, and class `N`'s
+nilable slot is correct — the program passes literal nil, so
+`cr_ivar_gets_nilable_param` marks it on purpose. The remaining error is Ruby's
+own contract: `N#hash` answering nil makes CRuby raise TypeError when the object
+is used as a Hash key, while Crystal rejects it at COMPILE time inside its
+stdlib (the nilable-`hash` rung). Reverted; recorded in
+`experiments/2026-10-31-endless-def-ivar.md`.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
