@@ -424,6 +424,9 @@ typedef struct {
                            was emitted; the helper is appended only then. */
   int uses_map_bang;    /* map!/collect! on a boxed array was emitted; the
                            boxing helper is appended only then. */
+  int map_bang_mask;    /* which TYPED variants of the fold are needed: 1 =
+                           Int64 receiver element (unbox_i), 2 = String
+                           (unbox_s), 4 = Float64 (unbox_f). */
   int uses_arr_delete;  /* Array#delete with a not-found block was emitted; the
                            helper is appended only then. */
   int uses_range_size;  /* Range#size was emitted; the infinite/endless-end
@@ -1075,7 +1078,8 @@ static int cr_literal_store_widens(CrGen *g, int val, const char *name, int decl
     if (!nm || !(sp_streq(nm, "push") || sp_streq(nm, "<<") ||
                  sp_streq(nm, "unshift") || sp_streq(nm, "prepend") ||
                  sp_streq(nm, "insert") || sp_streq(nm, "concat") ||
-                 sp_streq(nm, "[]="))) continue;
+                 sp_streq(nm, "[]=") || sp_streq(nm, "map!") ||
+                 sp_streq(nm, "collect!"))) continue;
     int recv = nt_ref(g->nt, id, "receiver");
     if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) continue;
     const char *rn = nt_str(g->nt, recv, "name");
@@ -1090,6 +1094,19 @@ static int cr_literal_store_widens(CrGen *g, int val, const char *name, int decl
     int is_concat = sp_streq(nm, "concat");
     int is_insert = sp_streq(nm, "insert");
     int is_aset = sp_streq(nm, "[]=");
+    /* `map!`/`collect!` REPLACE every element with the block's answer: like a
+       push, a block answering a foreign kind widens the receiver (the pinned
+       carrier's arm boxes each result, unboxing the element the block reads). */
+    if (sp_streq(nm, "map!") || sp_streq(nm, "collect!")) {
+      int blk = nt_ref(g->nt, id, "block");
+      if (blk < 0) continue;
+      int tail = cr_tail_stmt(g, nt_ref(g->nt, blk, "body"));
+      if (tail < 0) continue;
+      TyKind bt = comp_ntype(g->c, tail);
+      if (bt != TY_UNKNOWN && bt != TY_POLY && bt != lit &&
+          cr_boxable_elem(bt)) return 1;
+      continue;
+    }
     for (int a = 0; a < argc; a++) {
       if ((is_insert || is_aset) && a == 0) continue;  /* the INDEX, not a value */
       TyKind at = comp_ntype(g->c, argv[a]);
@@ -1112,6 +1129,31 @@ static int cr_literal_store_widens(CrGen *g, int val, const char *name, int decl
       }
       if (at != lit && cr_boxable_elem(at)) return 1;
     }
+  }
+  return 0;
+}
+
+/* The Crystal element spelling of a local's homogeneous array-literal
+   initializer, or 0. The ANALYZER type of such a local is the post-mutation
+   one (`c.map! { |s| s.length }` reads back as Int), so the element the block
+   reads has to come from the literal itself. */
+static int cr_literal_local_elem(CrGen *g, const char *name, int at_node, Buf *out) {
+  if (!name) return 0;
+  Scope *ds = comp_scope_of(g->c, at_node);
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_LocalVariableWriteNode) continue;
+    const char *n = nt_str(g->nt, id, "name");
+    if (!n || !sp_streq(n, name)) continue;
+    if (ds && comp_scope_of(g->c, id) != ds) continue;
+    int val = nt_ref(g->nt, id, "value");
+    if (val < 0 || nt_kind(g->nt, val) != NK_ArrayNode) continue;
+    int n2 = 0; const int *els = nt_arr(g->nt, val, "elements", &n2);
+    if (n2 == 0) return 0;
+    TyKind et = comp_ntype(g->c, els[0]);
+    if (!cr_boxable_elem(et)) return 0;
+    for (int i = 1; i < n2; i++)
+      if (comp_ntype(g->c, els[i]) != et) return 0;
+    return cr_map_type(g, et, out);
   }
   return 0;
 }
@@ -8605,7 +8647,26 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
       cr_recv_pin_kind(g, recv) == 1 &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
     g->uses_map_bang = 1;
-    buf_puts(b, "sp_map_bang_boxed(");
+    /* The block reads the receiver's ORIGINAL element type: the declaration was
+       widened to Array(SpValue) for a foreign block answer, so an element read
+       is an SpValue and the block's own uses (`s.size`) need the concrete type
+       back. The analyzer's array type still names it, so a scalar element kind
+       takes the typed fold, which unboxes before yielding and boxes the
+       answer. An element kind with no unbox helper keeps the plain fold. */
+    const char *suf = NULL;
+    Buf el; memset(&el, 0, sizeof el);
+    const char *lrn = nt_kind(g->nt, recv) == NK_LocalVariableReadNode
+                          ? nt_str(g->nt, recv, "name") : NULL;
+    int got = lrn && cr_literal_local_elem(g, lrn, recv, &el);
+    if (!got) got = cr_array_elem_type(g, comp_ntype(g->c, recv), &el);
+    if (got) {
+      if (sp_streq(el.p, "Int64")) { suf = "i"; g->map_bang_mask |= 1; }
+      else if (sp_streq(el.p, "String")) { suf = "s"; g->map_bang_mask |= 2; }
+      else if (sp_streq(el.p, "Float64")) { suf = "f"; g->map_bang_mask |= 4; }
+    }
+    free(el.p);
+    if (suf) buf_printf(b, "sp_map_bang_boxed_%s(", suf);
+    else buf_puts(b, "sp_map_bang_boxed(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ")");
     cr_emit_block(b, g, block, 0, recv, name);
@@ -20802,12 +20863,41 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n\n");
 
   /* map!/collect! writing back into an Array(SpValue) (see
-     cr_emit_call_special). */
+     cr_emit_call_special). The scalar-element variants unbox the element the
+     block reads (the declaration was widened for the block's foreign answer,
+     but the block's own uses still need the original type). */
   if (g.uses_map_bang) buf_puts(&b,
     "def sp_map_bang_boxed(a : Array(SpValue)) : Array(SpValue)\n"
     "  i = 0\n"
     "  while i < a.size\n"
     "    a[i] = sp_box(yield a[i])\n"
+    "    i += 1\n"
+    "  end\n"
+    "  a\n"
+    "end\n\n");
+  if (g.map_bang_mask & 1) buf_puts(&b,
+    "def sp_map_bang_boxed_i(a : Array(SpValue), &block : Int64 -> U) : Array(SpValue) forall U\n"
+    "  i = 0\n"
+    "  while i < a.size\n"
+    "    a[i] = sp_box(yield sp_unbox_i(a[i]))\n"
+    "    i += 1\n"
+    "  end\n"
+    "  a\n"
+    "end\n\n");
+  if (g.map_bang_mask & 2) buf_puts(&b,
+    "def sp_map_bang_boxed_s(a : Array(SpValue), &block : String -> U) : Array(SpValue) forall U\n"
+    "  i = 0\n"
+    "  while i < a.size\n"
+    "    a[i] = sp_box(yield sp_unbox_s(a[i]))\n"
+    "    i += 1\n"
+    "  end\n"
+    "  a\n"
+    "end\n\n");
+  if (g.map_bang_mask & 4) buf_puts(&b,
+    "def sp_map_bang_boxed_f(a : Array(SpValue), &block : Float64 -> U) : Array(SpValue) forall U\n"
+    "  i = 0\n"
+    "  while i < a.size\n"
+    "    a[i] = sp_box(yield sp_unbox_f(a[i]))\n"
     "    i += 1\n"
     "  end\n"
     "  a\n"

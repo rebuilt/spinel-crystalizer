@@ -1,14 +1,28 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 368: poly-parameter call refused)
-Base commit: `c6d3300e2` (iteration 367)
+Last updated: 2026-10-31 (iteration 369: map! widening)
+Base commit: `24fec97a5` (iteration 368)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,251** adopted (run `20261031-052522`, 0 regressions); **1,252 expected
-at HEAD** after iteration 366. DIFF 66 (0 fixable, 46 structural / 20
-environmental); BUILDFAIL **301 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+PASS **1,251** adopted (run `20261031-052522`, 0 regressions); **1,253 expected
+at HEAD** after iteration 369. DIFF 66 (0 fixable, 46 structural / 20
+environmental); BUILDFAIL **300 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **6,318 expected at HEAD**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 369): **`map!` with a foreign block answer widens the receiver
+(1 BUILDFAIL→PASS).** `a = [1, 2]; a.map! { |x| x.to_s }` stores Strings into
+`Array(Int64)`. The pinned-carrier arm (`sp_map_bang_boxed`) already boxed each
+answer, so `map!`/`collect!` joined the iteration-361 declaration scan; the
+block then reads the widened element, which broke
+`c.map! { |s| s.length }`, so the original element kind comes from the literal
+(`cr_literal_local_elem` — the analyzer's type is the post-mutation one) and the
+typed folds `sp_map_bang_boxed_i/_s/_f` unbox the element before yielding and
+box the answer, emitted only when used. Manifest delta is two programs:
+`test_map_bang_widens_element_type` BUILDFAIL→**PASS** (byte-identical to CRuby
+on all seven lines) and `test_map_bang_empty_receiver`, unchanged PASS. No
+regressions, no new DIFF. Gate green. Recorded in
+`experiments/2026-10-31-map-bang-widen.md`. Next full run should read **PASS
+1,253**, BUILDFAIL 300, REFUSED 6,318.
 Status (iteration 368): **a call on a polymorphic parameter is refused by name
 (2 BUILDFAIL→REFUSED).** `a.transpose` on a parameter used with `[1]`, `nil`
 and `[]` emitted `sp_send_any(a, "transpose")` because a poly local is treated
@@ -2631,7 +2645,9 @@ full run should read PASS 1,252 / BUILDFAIL 305. Iteration 367 converts two
 build errors into named refusals (a String-mutating parameter called with an
 object), so it should read PASS 1,252 / BUILDFAIL 303 / REFUSED 6,316. Iteration
 368 converts two more build errors into named refusals (a call on a polymorphic
-parameter), so it should read PASS 1,252 / BUILDFAIL 301 / REFUSED 6,318. The
+parameter), so it should read PASS 1,252 / BUILDFAIL 301 / REFUSED 6,318.
+Iteration 369 adds one PASS (a `map!` block answering a foreign kind widens the
+receiver), so it should read PASS 1,253 / BUILDFAIL 300. The
 previous adoption was run
 `20261031-035023` (iteration
 360: PASS 1,244, 66 DIFFs, baseline re-baselined); before that

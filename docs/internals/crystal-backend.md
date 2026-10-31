@@ -7742,6 +7742,24 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 369: `map!` with a foreign block answer widens the receiver (1 BUILDFAIL→PASS) (2026-10-31)
+
+`a = [1, 2]; a.map! { |x| x.to_s }` replaces every element with a String, but
+`Array(Int64)#map!` rejects the block's answer. The pinned-carrier arm for
+`map!`/`collect!` (`sp_map_bang_boxed`, which boxes each answer) already
+existed; only the declaration scan was missing, so `map!`/`collect!` now widen
+a homogeneous array literal whose block tail names a foreign boxable kind —
+the push/`[]=` rule of iterations 361–362. The block then reads the WIDENED
+element (SpValue), which broke `c.map! { |s| s.length }` on `s.size`; the
+analyzer's array type of the local is the POST-mutation one, so the original
+element kind comes from the literal (`cr_literal_local_elem`) and the map! arm
+picks `sp_map_bang_boxed_i/_s/_f`, which unbox the element before yielding and
+box the answer. Each typed fold is emitted only when used. Manifest delta is two
+programs: `test_map_bang_widens_element_type` BUILDFAIL→**PASS** (byte-identical
+to CRuby on all seven lines) and `test_map_bang_empty_receiver`, which stays
+PASS. No regressions, no new DIFF. Recorded in
+`experiments/2026-10-31-map-bang-widen.md`.
+
 ### M3 iteration 368: a call on a polymorphic parameter is refused by name (2 BUILDFAIL→REFUSED) (2026-10-31)
 
 `test_array_transpose_nil` calls `a.transpose` on a parameter used with `[1]`,

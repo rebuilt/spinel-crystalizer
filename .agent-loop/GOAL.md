@@ -228,7 +228,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       with an object: 2 BUILDFAIL→REFUSED), so the run should read **1,252
       PASS, BUILDFAIL 303, REFUSED 6,316**. Iteration 368 converts two more
       build errors into named refusals (a call on a polymorphic parameter), so
-      the run should read **1,252 PASS, BUILDFAIL 301, REFUSED 6,318**. The
+      the run should read **1,252 PASS, BUILDFAIL 301, REFUSED 6,318**. Iteration
+      369 adds one PASS (a `map!` block answering a foreign kind widens the
+      receiver: 1 BUILDFAIL→PASS), so the run should read **1,253 PASS,
+      BUILDFAIL 300**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
