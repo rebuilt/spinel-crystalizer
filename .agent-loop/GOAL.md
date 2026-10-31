@@ -156,7 +156,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       DIFF), so the next adoption should read **1,221**. Iteration 322 adds one
       more (a user class's own `nil?` via `sp_nil_pred_user` + the `sp_nil_pred`
       overload set and a split guard: 1 BUILDFAIL→PASS, no new DIFF), so the
-      next adoption should read **1,222**. The
+      next adoption should read **1,222**. Iteration 323 adds one more (the
+      emitted class header/body for an inheritance chain: the parent is spelled
+      through `cr_class_type_name` and an inherited attr reader is no longer
+      copied into the subclass; 1 BUILDFAIL→PASS, no new DIFF), so the next
+      adoption should read **1,223**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

@@ -5500,6 +5500,24 @@ static int cr_class_in_chain(CrGen *g, int cls, int target) {
   return 0;
 }
 
+/* True when an emitted ancestor of `ci` already answers `name` as an attr
+   reader. The analyzer records the inherited reader on every subclass, but
+   re-emitting it SHADOWS a module the subclass includes: `class E < A; include
+   Tweak; end` with `Tweak#start` and A's `attr_reader :start` must answer
+   Tweak's (Ruby inserts the module between the class and its superclass), while
+   a copied `def start; @start; end` in E wins over the module. The parent's
+   reader reads the same ivar, so inheriting it is exact. */
+static int cr_ancestor_has_reader(CrGen *g, ClassInfo *ci, const char *name) {
+  if (!ci || !name) return 0;
+  for (int anc = cr_emitted_parent(g, ci); anc >= 0 && anc < g->c->nclasses;
+       anc = cr_emitted_parent(g, &g->c->classes[anc])) {
+    ClassInfo *ac = &g->c->classes[anc];
+    for (int i = 0; i < ac->nreaders; i++)
+      if (ac->readers[i] && sp_streq(ac->readers[i], name)) return 1;
+  }
+  return 0;
+}
+
 /* True when `name` is a method the program itself defines and the call can reach:
    either a top-level def, a def on the receiver's user class or one of its
    emitted ancestors, or (for a receiverless call) a def on the enclosing class
@@ -16413,7 +16431,17 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
     }
     int par = is_module ? -1 : cr_emitted_parent(g, ci);
     const char *sup = NULL;
-    if (par >= 0) sup = g->c->classes[par].name;
+    char supbuf[512];
+    /* The parent's name is the one the DECLARATION used, not the Ruby one: a
+       user class named like a stdlib generic is emitted as `Sp_Box`, so
+       `class BigBox < Box` must read `class BigBox < Sp_Box` or Crystal
+       inherits the stdlib `Box(T)` ("generic type arguments must be
+       specified"). cr_emitted_parent only carries a parent in the same
+       nesting, so the bare spelling resolves here. */
+    if (par >= 0) {
+      cr_class_type_name(g->c->classes[par].name, depth > 0, supbuf, sizeof supbuf);
+      sup = supbuf;
+    }
     /* A user exception class whose Ruby base is not an emitted user class
        (StandardError, NoMethodError, FrozenError, ...) still needs a Crystal
        superclass that carries the message constructor; see
@@ -16800,6 +16828,10 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
   for (int i = 0; i < ci->nreaders; i++) {
     int win = cr_body_last_defines(g->nt, barr, bn, ci->readers[i]);
     if (win >= 0 && nt_kind(g->nt, barr[win]) == NK_DefNode) continue;
+    /* The analyzer repeats an inherited attr reader on the subclass; the
+       parent's own reader already answers it (and reads the same ivar), so
+       re-emitting it would shadow a module this class includes. */
+    if (cr_ancestor_has_reader(g, ci, ci->readers[i])) continue;
     buf_printf(b, "  def %s\n    @%s\n  end\n", ci->readers[i], ci->readers[i]);
   }
   for (int i = 0; i < ci->nwriters; i++) {

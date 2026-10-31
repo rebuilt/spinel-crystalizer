@@ -7150,6 +7150,28 @@ new DIFF, no inventory change. Recorded in
 `experiments/2026-10-30-user-nil-predicate.md`. Expected: **PASS 1,222**,
 DIFF 64, BUILDFAIL 346, REFUSED 6,305.
 
+### M3 iteration 323: the emitted class header/body for an inheritance chain (1 BUILDFAIL→PASS) (2026-10-30)
+
+Two bugs, both visible only on an inheritance chain. (1) The class header wrote
+the parent's RAW Ruby name, so a user `class Box` subclassed as `class BigBox <
+Box` inherited Crystal's stdlib `Box(T)` ("generic type arguments must be
+specified when inheriting Box(…)") even though the declaration itself is
+emitted as `Sp_Box` since iteration 292. The header now spells the parent
+through `cr_class_type_name` with the child's nesting, which resolves because
+`cr_emitted_parent` only carries a parent in the same nesting. (2) The analyzer
+records an inherited attr reader on the SUBCLASS, and the copied `def start;
+@start; end` shadowed a module the subclass includes — Ruby inserts the module
+between the class and its superclass, so `class E < A; include Tweak` with
+`Tweak#start` must answer 7, not A's reader. A reader that an emitted ancestor
+already answers is no longer re-emitted (the parent's reader reads the same
+ivar). Manifest delta is 16 programs (8 baselined PASS, 8 BUILDFAIL), all with a
+chain and a reader: the 8 PASSes hold under a targeted run and
+`test_subclass_def_overrides_reader` is BUILDFAIL→PASS; the other seven stay
+BUILDFAIL on the next gap (`items().<<(...)` on `Array(SpValue) | Nil`). No new
+DIFF, no inventory change. Recorded in
+`experiments/2026-10-30-inheritance-chain-header.md`. Expected: **PASS 1,223**,
+DIFF 64, BUILDFAIL 345, REFUSED 6,305.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

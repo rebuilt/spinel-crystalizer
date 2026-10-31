@@ -1,11 +1,11 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 322: a user class's own `nil?`, +1 PASS)
-Base commit: `f3c749d1b` (iteration 321)
+Last updated: 2026-10-30 (iteration 323: inheritance-chain header/body, +1 PASS)
+Base commit: `63841c6f9` (iteration 322)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,218** adopted (run `20261030-194323`, 0 regressions); **1,222 expected
-at HEAD** after iterations 321–322. DIFF 64 (0 fixable, 44 structural / 20
-environmental); BUILDFAIL 346 at HEAD (350 at the run); EXITDIFF 2;
+PASS **1,218** adopted (run `20261030-194323`, 0 regressions); **1,223 expected
+at HEAD** after iterations 321–323. DIFF 64 (0 fixable, 44 structural / 20
+environmental); BUILDFAIL 345 at HEAD (350 at the run); EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED 6,305.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
@@ -46,6 +46,21 @@ programs: `test_poly_user_nil_predicate` BUILDFAIL→**PASS**;
 `frozen?` on a nilable receiver). No new DIFF, no inventory change. Recorded in
 `experiments/2026-10-30-user-nil-predicate.md`. Expected at HEAD: **PASS 1,222**,
 DIFF 64, BUILDFAIL 346, REFUSED 6,305.
+Status (iteration 323): **the emitted class header/body for an inheritance
+chain (1 BUILDFAIL→PASS).** Two bugs, both visible only on a chain: (1) the
+class header wrote the parent's RAW Ruby name, so a user `class Box` subclassed
+as `class BigBox < Box` inherited Crystal's stdlib `Box(T)` — the header now
+spells the parent through `cr_class_type_name` (`Sp_Box`), which resolves
+because `cr_emitted_parent` only carries a parent in the same nesting; (2) the
+analyzer records an inherited attr reader on the SUBCLASS, and the copied
+`def start; @start; end` shadowed a module the subclass includes (Ruby inserts
+the module between the class and its superclass), so a reader an emitted
+ancestor already answers is no longer re-emitted. Manifest delta is 16 programs
+(8 baselined PASS, 8 BUILDFAIL): the 8 PASSes hold and
+`test_subclass_def_overrides_reader` is BUILDFAIL→**PASS**; the other seven stay
+BUILDFAIL on the next gap (nilable-container read / poly param). No new DIFF, no
+inventory change. Recorded in `experiments/2026-10-30-inheritance-chain-header.md`.
+Expected at HEAD: **PASS 1,223**, DIFF 64, BUILDFAIL 345, REFUSED 6,305.
 **Next frontier (surveyed from the adopted run):** the build-fail survey reports
 350 BUILDFAILs in a long tail (largest cluster 3), so the unit is a family rung.
 Cheapest named candidates, in order: (a) ~~`String#match` with a block~~ —
@@ -53,12 +68,15 @@ Cheapest named candidates, in order: (a) ~~`String#match` with a block~~ —
 the receiver's parentheses keep Crystal's `do` bound to `try`); (b) ~~a user
 class redefining `nil?`~~ — **landed at iteration 322** (1 BUILDFAIL→PASS:
 `sp_nil_pred_user` + the `sp_nil_pred` overload set, with a split guard so
-Crystal's flow typing survives); (c) `class Sub < Box` where the superclass is
-Crystal's stdlib `Box` (2: `generic type arguments must be specified when
-inheriting Box(…)`, e.g. `test_implicit_reader_push_user_shift_def_getter` —
-the iteration-292 `Sp_Box` mangling covers the class NAME but not the
-superclass position). Each needs a measured manifest delta and a targeted
-subset; the typed-store/`sp_store_any` clusters (3+3+2+2) remain the
+Crystal's flow typing survives); (c) ~~`class Sub < Box` where the superclass
+is Crystal's stdlib `Box`~~ — **landed at iteration 323** (1 BUILDFAIL→PASS:
+the header spells the parent through `cr_class_type_name`, and an inherited
+attr reader is no longer copied into the subclass, where it shadowed an
+included module). The measured next candidates from the 16-program sweep: the
+nilable-container read (`items().<<(...)` on `Array(SpValue) | Nil`, which holds
+`test_implicit_reader_push_user_shift_def_getter` and three more of the seven
+still-BUILDFAIL chain programs — a nilable-ivar/read family, not a chain bug),
+then the typed-store/`sp_store_any` clusters (3+3+2+2) of the
 boxed-container family parked in `BLOCKERS.md`.
 Status (iteration 319): **no source change; `String#byteslice` validated and not landed.**
 Ruby's `byteslice(start, len)`/`(range)` answers nil out of range and for a
