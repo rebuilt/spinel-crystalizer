@@ -1,14 +1,23 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 394: select rewrite unreachable, no source change)
-Base commit: `6bbcfee0d` (iteration 393)
+Last updated: 2026-10-31 (iteration 395: run `20261031-131033` adopted)
+Base commit: `5cbc0b0e2` (iteration 394)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,264** adopted (run `20261031-121604`, 0 regressions); **1,265 expected
-at HEAD** after iteration 391. DIFF 66 (0 fixable, 46 structural / 20
-environmental); BUILDFAIL **286 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **6,320 expected at HEAD**.
+PASS **1,265** adopted (run `20261031-131033`, 0 regressions). DIFF 66 (0
+fixable, 46 structural / 20 environmental); BUILDFAIL **286**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **6,320**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 395): **run `20261031-131033` adopted (1,265 PASS, 0
+regressions).** The driver's full run at HEAD `5cbc0b0e2` reports PASS 1,265 /
+DIFF 66 / EXITDIFF 2 / BUILDFAIL 286 / BUILDTIMEOUT 0 / REFUSED 6,320 over 7,939
+programs, with the corpus gate 0 regressions against the 1,264 baseline. Its two
+transitions are exactly iterations 391 and 392
+(`test_io_pwrite_binary_seek_errno` BUILDFAIL→PASS,
+`test_string_split_element_read_mutation` BUILDFAIL→REFUSED); iterations 393–394
+changed no status. DIFF holds at 66 with every row classified, so the inventory
+is unchanged; the baseline is re-baselined (7,939 rows, two changed rows) and
+every gate is green.
 Status (iteration 394): **the `self.select` rewrite cannot be placed yet
 (reverted, no source change).** The arm at the top of `cr_emit_call_special`
 does not fire either, and a debug print at the top of `cr_emit_call` shows ZERO
@@ -2916,10 +2925,12 @@ remains parked.
 
 ## Corpus re-baseline debt
 
-None. Run `20261031-121604` (iteration 390) is adopted: PASS 1,264, 0
+None. Run `20261031-131033` (iteration 395) is adopted: PASS 1,265, 0
 regressions, 66 DIFFs classified, baseline re-baselined (7,939 rows, two changed
-rows). Its two transitions are iterations 386 and 389 and the tree at HEAD
-matches it. The previous adoption was run `20261031-100955`
+rows). Its two transitions are iterations 391 and 392 and the tree at HEAD
+matches it. The previous adoption was run `20261031-121604`
+(iteration 390: PASS 1,264, 66 DIFFs, baseline re-baselined); before that
+`20261031-100955`
 (iteration 385: PASS 1,262, 66 DIFFs, baseline re-baselined); before that
 `20261031-090731`
 (iteration 380: PASS 1,262, 66 DIFFs, baseline re-baselined); before that

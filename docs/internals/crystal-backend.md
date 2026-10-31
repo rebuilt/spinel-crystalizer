@@ -7742,6 +7742,19 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 395: run `20261031-131033` adopted (1,265 PASS) (2026-10-31)
+
+The driver's full run at HEAD (`5cbc0b0e2`) is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,265 /
+DIFF 66 / EXITDIFF 2 / BUILDFAIL 286 / BUILDTIMEOUT 0 / REFUSED 6,320** over
+7,939 programs, with `crystal_corpus_gate.sh` reporting 0 regressions against the
+1,264 baseline. Its two transitions are exactly iterations 391 and 392:
+`test_io_pwrite_binary_seek_errno` BUILDFAIL→PASS and
+`test_string_split_element_read_mutation` BUILDFAIL→REFUSED (iterations 393–394
+changed no status: they are the reverted `select`-keyword probes). DIFF holds at
+66 with every row classified, so the inventory is unchanged; the baseline diff is
+those two rows and every gate is green.
+
 ### M3 iteration 394: the `self.select` rewrite cannot be placed yet (reverted) (2026-10-31)
 
 Continuing iteration 393: the `self.select` arm placed at the TOP of

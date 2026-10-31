@@ -275,7 +275,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       values: 1 BUILDFAIL→PASS), so the next adoption should read **1,265 PASS,
       BUILDFAIL 287, REFUSED 6,319**. Iteration 392 converts one build error into
       a named refusal (a bang mutator on an untracked array element), so it
-      should read **1,265 PASS, BUILDFAIL 286, REFUSED 6,320**. The
+      should read **1,265 PASS, BUILDFAIL 286, REFUSED 6,320**. Iteration 395
+      adopts run `20261031-131033` at HEAD `5cbc0b0e2`: **1,265 PASS, 0
+      regressions** (DIFF 66, EXITDIFF 2, BUILDFAIL 286, REFUSED 6,320); its two
+      transitions are iterations 391–392 and the baseline is re-baselined from
+      it. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

@@ -3444,7 +3444,7 @@ REFUSED     test_io_popen_text_not_a_call
 PASS        test_io_puts_compound_arg
 REFUSED     test_io_puts_nul_boxed
 BUILDFAIL   test_io_puts_print_binary
-BUILDFAIL   test_io_pwrite_binary_seek_errno
+PASS        test_io_pwrite_binary_seek_errno
 REFUSED     test_io_reader_forwards
 REFUSED     test_io_readiness_and_dir_fd
 REFUSED     test_io_readlines_limit_args
@@ -7097,7 +7097,7 @@ REFUSED     test_string_splice_family
 REFUSED     test_string_splice_repeated_gc
 PASS        test_string_split_block
 PASS        test_string_split_capture
-BUILDFAIL   test_string_split_element_read_mutation
+REFUSED     test_string_split_element_read_mutation
 REFUSED     test_string_split_empty_separator_limit
 REFUSED     test_string_split_inline_arg_gc_root
 REFUSED     test_string_split_local_each_in_loop
