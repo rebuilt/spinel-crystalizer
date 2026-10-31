@@ -394,6 +394,8 @@ typedef struct {
                            yields the receiver to the block is appended then. */
   int uses_eql;        /* `eql?` was translated; the class-strict equality
                            helper is appended then. */
+  int uses_arr_pop2;   /* pop/shift on a CONCRETE non-empty array went through
+                          the `T?` helpers (Ruby answers nil on empty). */
   int uses_concat_n;   /* a multi-argument `concat` went through sp_concat_n (it
                           snapshots each argument before appending, as Ruby does). */
   int uses_uniq_eql;   /* uniq/uniq! on a poly receiver: the eql?-comparing
@@ -3801,6 +3803,18 @@ static void cr_emit_operand(CrGen *g, int id, Buf *b) {
   if (paren) buf_puts(b, ")");
 }
 static int cr_recv_nilable_ivar(CrGen *g, int recv);
+static int cr_value_maybe_nil(CrGen *g, int id);
+static int cr_call_named(CrGen *g, int id, const char *n) {
+  if (id >= 0 && nt_kind(g->nt, id) == NK_ParenthesesNode)
+    id = nt_ref(g->nt, id, "body");
+  if (id >= 0 && nt_kind(g->nt, id) == NK_StatementsNode) {
+    int n = 0; const int *a = nt_arr(g->nt, id, "body", &n);
+    id = (n == 1) ? a[0] : -1;
+  }
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  return nm && sp_streq(nm, n);
+}
 
 /* An operator operand that is a nilable slot (an ivar declared `T?` or a local
    bound to a maybe-nil call) asserts `.not_nil!`: Ruby fails on a nil receiver
@@ -3815,6 +3829,10 @@ static void cr_emit_operand_nn(CrGen *g, int id, Buf *b) {
     const char *rn = nt_str(g->nt, id, "name");
     assert_nil = rn && cr_pin_has(g, &g->nilable_locals, id, rn);
   }
+  /* `sum += items.pop` on empty answers nil in Ruby (a raise at the operand), so
+     the pop/shift CALL asserts too. */
+  if (!assert_nil && (cr_call_named(g, id, "pop") || cr_call_named(g, id, "shift")))
+    assert_nil = 1;
   if (assert_nil) buf_puts(b, ".not_nil!");
 }
 
@@ -8640,7 +8658,31 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
       buf_printf(b, ".%s?", name);
       return 1;
     }
-    buf_printf(b, "sp_arr_%s(", name);
+    /* A CONCRETE, NON-EMPTY typed array takes the `T?` helper: Ruby's pop/shift
+       answer nil on empty, Crystal's `pop?`/`shift?` say exactly that, and the
+       result keeps the element type. An EMPTY literal has no element type to
+       infer (`[] of ?`), and a widened/boxed carrier keeps the unconditional
+       SpValue helper. */
+    int empty_lit = 0;
+    if (nt_kind(g->nt, recv) == NK_ArrayNode) {
+      int en0 = 0;
+      nt_arr(g->nt, recv, "elements", &en0);
+      empty_lit = (en0 == 0);
+    }
+    Buf at2; memset(&at2, 0, sizeof at2);
+    int concrete2 = !empty_lit && cr_map_type(g, comp_ntype(g->c, recv), &at2) &&
+                    at2.p && strncmp(at2.p, "Array(", 6) == 0 &&
+                    !strstr(at2.p, "SpValue");
+    free(at2.p);
+    /* Only pop/shift take the `T?` helper: the arm also covers min/max, whose
+       `sp_arr_max`/`sp_arr_min` have no `2` form. */
+    int pops = sp_streq(name, "pop") || sp_streq(name, "shift");
+    if (concrete2 && pops) {
+      g->uses_arr_pop2 = 1;
+      buf_printf(b, "sp_arr_%s2(", name);
+    } else {
+      buf_printf(b, "sp_arr_%s(", name);
+    }
     cr_emit_recv(g, recv, b);
     buf_puts(b, ")");
     return 1;
@@ -15876,6 +15918,12 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
         g->nil_ok = savv;
         if (name && cr_value_emitted_union(g, val))
           cr_pin_add_local(g, &g->union_locals, id, name);
+        /* A FIRST BINDING from a pop/shift is nilable exactly like a rebind, but
+           only when a later read needs the assertion: a program that only prints
+           the value (or asks `nil?`) keeps the plain binding. */
+        if (name && (cr_call_named(g, val, "pop") || cr_call_named(g, val, "shift")) &&
+            !cr_all_reads_nil_safe(&g->nil_uses, name))
+          cr_pin_add_local(g, &g->nilable_locals, id, name);
         if (name && cr_array_has_endless_range(g, val))
           cr_pin_add_local(g, &g->endless_sources, id, name);
         /* A local the analyzer typed as a user class but whose write emits a
@@ -16034,12 +16082,12 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
             sp = "//";
         }
         buf_printf(b, "%s %s= ", cr_local(name), sp);
-        cr_emit_expr(g, val, b);
+        cr_emit_operand_nn(g, val, b);
       } else {
         /* no compound form in Crystal (e.g. **=): expand to a plain assignment */
         buf_printf(b, "%s = %s", cr_local(name), cr_local(name));
         if (op) buf_printf(b, " %s ", op);
-        cr_emit_expr(g, val, b);
+        cr_emit_operand_nn(g, val, b);
       }
       buf_puts(b, "\n");
       return;
@@ -19864,6 +19912,16 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_eql(a : Array, b) : Bool\n"
     "  false\n"
+    "end\n\n");
+
+  /* pop/shift on a concrete non-empty array: Ruby answers nil on empty,
+     Crystal's `pop?`/`shift?` say the same with the element type kept. */
+  if (g.uses_arr_pop2) buf_puts(&b,
+    "def sp_arr_pop2(a : Array(T)) : T? forall T\n"
+    "  a.pop?\n"
+    "end\n"
+    "def sp_arr_shift2(a : Array(T)) : T? forall T\n"
+    "  a.shift?\n"
     "end\n\n");
 
   /* A multi-argument `concat`: Ruby snapshots every argument before appending,

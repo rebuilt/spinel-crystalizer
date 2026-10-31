@@ -1,13 +1,29 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 355: run `20261031-030450` confirms HEAD)
-Base commit: `a1a07f659` (iteration 354)
+Last updated: 2026-10-31 (iteration 356: guarded pop/shift `T?` helpers, +1 PASS)
+Base commit: `4cb89befc` (iteration 355)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,243** adopted (run `20261031-022811`, 0 regressions); DIFF 66 (0
-fixable, 46 structural / 20 environmental); BUILDFAIL 316; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED 6,312. This is HEAD's count, now baselined.
+PASS **1,243** adopted (run `20261031-022811`, 0 regressions); **1,244 expected
+at HEAD** after iteration 356. DIFF 66 (0 fixable, 46 structural / 20
+environmental); BUILDFAIL **315 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED 6,312.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 356): **guarded pop/shift `T?` helpers (1 BUILDFAIL→PASS).**
+The iteration-354 rung was re-applied with two guards that remove its eight
+regressions: (1) an EMPTY-literal receiver keeps the boxed helper (`[].pop` has
+no element type to infer) and only a non-empty concrete `Array(T)` without
+`SpValue` takes `sp_arr_pop2`/`sp_arr_shift2`; (2) the nilable registration in
+the declaration wedge is gated on the nil-use tally
+(`cr_all_reads_nil_safe`), so a program that only prints the value keeps its
+plain binding. Only `pop`/`shift` take the `2` helper (the arm also covers
+min/max), and `cr_call_named` unwraps a parenthesized operand so
+`(r.shift) - (r.shift)` asserts both. Manifest delta is 25 programs (19
+baselined PASS, 2 DIFF, 4 BUILDFAIL); the targeted run keeps all 19 PASSes and
+both DIFFs and converts `test_call_arg_eval_order_scalar` BUILDFAIL→**PASS**.
+`test_bundle_classd_51` now reaches the parked boxed-dispatch gap. No
+regressions. Recorded in `experiments/2026-10-31-pop-tq-guarded.md`. Expected at
+HEAD: **PASS 1,244**, DIFF 66, BUILDFAIL 315, REFUSED 6,312.
 Status (iteration 355): **run `20261031-030450` confirms HEAD (no transition).**
 The driver's run reports PASS 1,243 / DIFF 66 / EXITDIFF 2 / BUILDFAIL 316 /
 REFUSED 6,312 and its results file is BYTE-IDENTICAL to the adopted baseline:
