@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 396: namespaced superclass)
-Base commit: `bfb86764c` (iteration 395)
+Last updated: 2026-10-31 (iteration 397: nested-class boxing probe, no source change)
+Base commit: `513fbf47e` (iteration 396)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,265** adopted (run `20261031-131033`, 0 regressions); **1,267 expected
 at HEAD** after iteration 396. DIFF 66 (0 fixable, 46 structural / 20
@@ -9,6 +9,19 @@ environmental); BUILDFAIL **288 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **6,315 expected at HEAD**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 397): **nested-class `sp_box` overloads probed and reverted (no
+source change).** `@d = sp_box(d)` with `d : N::Doc` needs a boxing overload for
+a namespaced class; a namespaced class is emitted inside its module, where a body
+`def` is a module instance method, so the overload must be emitted at the top
+level (a post-pass after Pass 1, named `N::Doc` through `cr_emitted_class_name`).
+With that the program BUILDS but answers `SpValue` for `f.d.class` where CRuby
+answers `MyDoc` — a boxed GETTER-returned receiver needs the `sp_class_of_boxed`
+unbox, a second piece. A validity check also had to skip stdlib-collision-mangled
+names (`_Foo__Mutex` is not a constant), which otherwise regressed a PASS. Net
+over HEAD the only movement is the target BUILDFAIL→DIFF, a new silent
+divergence, so the change is reverted; it lands with the boxed-`.class` piece.
+Recorded in `experiments/2026-10-31-nested-class-boxing.md`. Counts hold (PASS
+1,267, DIFF 66, BUILDFAIL 288, REFUSED 6,315).
 Status (iteration 396): **a namespaced superclass is carried into the header (2
 PASS).** `class Fair < Jobs::Queue` emitted a bare `class Fair` (no parent) and
 synthesized its own `initialize`, so `f.push` did not build; the nesting guard

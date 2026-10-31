@@ -7742,6 +7742,25 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 397: nested-class `sp_box` overloads probed (reverted) (2026-10-31)
+
+`test/subclass_ctor_local_beside_path_new` fails on `@d = sp_box(d)` with
+`d : N::Doc`: `cr_emit_sp_box_overload` returns early for an enclosing module, so
+a namespaced class has no boxing overload. A namespaced class is emitted INSIDE
+its module, where a body `def` is a module instance method (probed), so the
+overload must be emitted at the TOP LEVEL (a post-pass after Pass 1, named
+through `cr_emitted_class_name`: `N::Doc`). With that the program BUILDS and then
+answers `SpValue` for `f.d.class` where CRuby answers `MyDoc` — the ivar is the
+boxed carrier and a `.class` on a boxed GETTER-returned value needs the
+`sp_class_of_boxed` unbox, which is a second piece. A first cut also emitted an
+overload for a stdlib-collision-mangled name (`_Foo__Mutex`, not a constant) and
+regressed `test_class_named_like_native_class` PASS→BUILDFAIL; a segment validity
+check fixed that. Net over HEAD the only movement is the target
+BUILDFAIL→**DIFF** (a new silent divergence), so the change is reverted: the
+overload lands together with the boxed-`.class` unbox. Recorded in
+`experiments/2026-10-31-nested-class-boxing.md`. Counts hold (PASS 1,267,
+DIFF 66, BUILDFAIL 288, REFUSED 6,315).
+
 ### M3 iteration 396: a namespaced superclass is carried into the header (2 PASS) (2026-10-31)
 
 `class Fair < Jobs::Queue; end` emitted a bare `class Fair` (no parent) and
