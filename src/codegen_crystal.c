@@ -398,6 +398,8 @@ typedef struct {
                           the `T?` helpers (Ruby answers nil on empty). */
   int uses_concat_n;   /* a multi-argument `concat` went through sp_concat_n (it
                           snapshots each argument before appending, as Ruby does). */
+  int uses_concat_any; /* `concat` onto the boxed carrier went through
+                          sp_concat_any (it boxes a concrete argument's elements). */
   int uses_uniq_eql;   /* uniq/uniq! on a poly receiver: the eql?-comparing
                            dedupe helper is appended then. */
   int uses_min_cmp;    /* min/max with a comparator block; the fold helper is
@@ -1041,6 +1043,68 @@ static void cr_find_pushed_elem(CrGen *g, const char *varname, Scope *decl_scope
     *refuse_id = aset_id; *refuse_kind = aset_kind;
     *refuse_why = "an index write whose value type disagrees with the array's element type";
   }
+}
+
+/* Does a NON-EMPTY array literal bound to `name` receive a store whose element
+   kind disagrees with the literal's own? Ruby widens the array in place; a
+   Crystal literal types itself, so the later store would not build. The
+   emitter answers it by boxing the carrier, the same Array(SpValue) the
+   empty-literal pin uses. Only a HOMOGENEOUS scalar literal is widened: a
+   literal that is already a union types itself, and a non-scalar element has
+   its own representation. Pushes and `<<` in the declaration's scope count; an
+   index write keeps cr_find_pushed_elem's refusal rule. */
+static int cr_literal_store_widens(CrGen *g, int val, const char *name, int decl_id) {
+  if (!name || val < 0) return 0;
+  int n = 0; const int *els = nt_arr(g->nt, val, "elements", &n);
+  if (n == 0) return 0;
+  TyKind lit = TY_UNKNOWN;
+  for (int i = 0; i < n; i++) {
+    if (nt_kind(g->nt, els[i]) == NK_SplatNode) return 0;
+    TyKind et = comp_ntype(g->c, els[i]);
+    if (!cr_is_scalar_elem(et)) return 0;
+    if (lit == TY_UNKNOWN) lit = et;
+    else if (et != lit) return 0;
+  }
+  if (lit == TY_UNKNOWN) return 0;
+  Scope *ds = comp_scope_of(g->c, decl_id);
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm || !(sp_streq(nm, "push") || sp_streq(nm, "<<") ||
+                 sp_streq(nm, "unshift") || sp_streq(nm, "prepend") ||
+                 sp_streq(nm, "insert") || sp_streq(nm, "concat"))) continue;
+    int recv = nt_ref(g->nt, id, "receiver");
+    if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, recv, "name");
+    if (!rn || !sp_streq(rn, name)) continue;
+    if (ds && comp_scope_of(g->c, id) != ds) continue;
+    int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+    int is_concat = sp_streq(nm, "concat");
+    int is_insert = sp_streq(nm, "insert");
+    for (int a = 0; a < argc; a++) {
+      if (is_insert && a == 0) continue;   /* the INDEX, not a stored value */
+      TyKind at = comp_ntype(g->c, argv[a]);
+      if (is_concat) {
+        /* `concat` takes an ARRAY: it widens the element only when the
+           source's own element kind differs. A literal argument's element is
+           read from the AST (the analyzer calls a one-element symbol/float
+           literal poly, which would hide the disagreement). A non-array
+           argument (Ruby raises TypeError) is left to its own path. */
+        TyKind ae = TY_UNKNOWN;
+        if (nt_kind(g->nt, argv[a]) == NK_ArrayNode) {
+          int an = 0; const int *aels = nt_arr(g->nt, argv[a], "elements", &an);
+          if (an > 0) ae = comp_ntype(g->c, aels[0]);
+        } else if (ty_is_array(at)) {
+          ae = ty_array_elem(at);
+        }
+        if (ae == TY_UNKNOWN || ae == TY_POLY || ae == TY_POLY_ARRAY) continue;
+        if (ae != lit && cr_boxable_elem(ae)) return 1;
+        continue;
+      }
+      if (at != lit && cr_boxable_elem(at)) return 1;
+    }
+  }
+  return 0;
 }
 
 /* Same idea for a bare `Hash.new` bound to a new local: Crystal cannot infer K
@@ -11188,6 +11252,24 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     }
   }
 
+  /* `concat` onto the BOXED carrier (a widened literal or pinned empty array):
+     Crystal's Array(SpValue)#concat needs an Array(SpValue), so a concrete
+     argument's elements are boxed through the helper. Ruby answers the
+     receiver, which the helper preserves. A multi-argument call keeps the
+     sp_concat_n path above (it takes tuples); this arm is the measured
+     one-argument widening shape. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "concat") &&
+      cr_recv_pin_kind(g, recv) == 1 &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    g->uses_concat_any = 1;
+    buf_puts(b, "sp_concat_any(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
   /* A Struct constructor that does not pass every member: Ruby leaves the
      omitted ones nil (`Rec.new` on `Struct.new(:id, :name)` answers a Rec whose
      members are nil), which needs every member declared `T?` -- a change to the
@@ -15845,6 +15927,24 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
                                           "Crystal 1.21 type (it has no untyped type)");
             }
           }
+        } else if (cr_literal_store_widens(g, val, name, id)) {
+          /* A NON-EMPTY literal that a later store widens (Ruby's in-place
+             widening): box the carrier exactly as the empty-literal P21 rule
+             does, so the store arm's `sp_store_any` has an Array(SpValue) to
+             hit. Each element is boxed explicitly -- Crystal does not widen a
+             literal to a union annotation ("type must be Array(SpValue), not
+             Array(Int64)"). */
+          int en2 = 0; const int *els2 = nt_arr(g->nt, val, "elements", &en2);
+          cr_indent(b, indent);
+          buf_printf(b, "%s : Array(SpValue) = [", cr_local(name));
+          for (int i = 0; i < en2; i++) {
+            if (i) buf_puts(b, ", ");
+            cr_emit_boxed(g, els2[i], b);
+          }
+          buf_puts(b, "] of SpValue\n");
+          nameset_add(&g->locals, name);
+          cr_pin_add_local(g, &g->poly_arrays, id, name);
+          return;
         }
       }
       cr_indent(b, indent);
@@ -19970,6 +20070,14 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  r\n"
     "end\n\n");
 
+  /* `concat` onto the boxed carrier: the argument's elements are boxed into
+     the Array(SpValue) the receiver already is. Ruby answers the receiver. */
+  if (g.uses_concat_any) buf_puts(&b,
+    "def sp_concat_any(a : Array(SpValue), other : Array(T)) : Array(SpValue) forall T\n"
+    "  other.each { |x| a << sp_box(x) }\n"
+    "  a\n"
+    "end\n\n");
+
   /* Ruby's Array#uniq/uniq! dedupe with hash+eql? (see the uniq arm). */
   if (g.uses_uniq_eql) buf_puts(&b,
     "def sp_uniq_eql(a : Array) : Array\n"
@@ -20105,11 +20213,13 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_store_any(a : Array(T), x : T) : Nil forall T\n"
     "  a << x\n"
     "end\n"
-    "def sp_store_insert_any(a : Array(SpValue), i, x) : Nil\n"
+    "def sp_store_insert_any(a : Array(SpValue), i, x)\n"
     "  a.insert(i, sp_box(x))\n"
+    "  a\n"
     "end\n"
-    "def sp_store_insert_any(a : Array(T), i, x : T) : Nil forall T\n"
+    "def sp_store_insert_any(a : Array(T), i, x : T) forall T\n"
     "  a.insert(i, x)\n"
+    "  a\n"
     "end\n\n");
 
   /* No-argument dispatch on a boxed value (see cr_emit_call_special). */

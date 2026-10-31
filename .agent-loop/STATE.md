@@ -1,13 +1,33 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 360: run `20261031-035023` adopted)
-Base commit: `5891e598e` (iteration 359)
+Last updated: 2026-10-31 (iteration 361: foreign-store literal widening)
+Base commit: `0964ab0dd` (iteration 360)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,244** adopted (run `20261031-035023`, 0 regressions). DIFF 66 (0
-fixable, 46 structural / 20 environmental); BUILDFAIL **313**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **6,314**.
+PASS **1,244** adopted (run `20261031-035023`, 0 regressions); **1,248 expected
+at HEAD** after iteration 361. DIFF 66 (0 fixable, 46 structural / 20
+environmental); BUILDFAIL **309 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **6,314 expected at HEAD**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 361): **a foreign store widens a non-empty array literal (4
+BUILDFAIL→PASS).** `a = [1, 2]; a.push(:x)` already emitted the boxed store
+(`sp_store_any(a, :x)`) because the analyzer widened the local, but the
+declaration wedge only pinned EMPTY literals, so the local stayed `Array(Int64)`
+and the store had no overload. A homogeneous scalar literal that receives a
+store of a different element kind now emits the boxed carrier
+(`a : Array(SpValue) = [sp_box(1_i64), sp_box(2_i64)] of SpValue`, Crystal does
+not widen a literal to a union annotation) and registers in `poly_arrays`;
+`concat` onto that carrier takes a conditional `sp_concat_any`, and
+`sp_store_insert_any` answers the array as Ruby's `Array#insert` does. The scan
+compares `concat`'s argument ELEMENT kind and skips `insert`'s index — a first
+cut compared whole argument kinds, widened `x.concat(y, x, y)` and regressed
+`test_concat_self_alias_snapshot`, which holds again now. Manifest delta is 47
+programs; a targeted run over exactly those gives four BUILDFAIL→PASS
+(`test_array_mutator_capture_widens`, `test_hash_eq_empty_literal`,
+`test_int_array_foreign_values`, `test_local_rebind_after_self_returning_mutator`)
+and zero regressions. No new DIFF. Gate green. Recorded in
+`experiments/2026-10-31-literal-widening-store.md`. Next full run should read
+**PASS 1,248**, BUILDFAIL 309, REFUSED 6,314.
 Status (iteration 360): **run `20261031-035023` adopted (1,244 PASS, 0
 regressions).** The driver's run at HEAD `5891e598e` reports PASS 1,244 / DIFF 66
 / EXITDIFF 2 / BUILDFAIL 313 / BUILDTIMEOUT 0 / REFUSED 6,314 over 7,939
@@ -2494,7 +2514,10 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 None. Run `20261031-035023` (iteration 360) is adopted: PASS 1,244, 0
 regressions, 66 DIFFs classified, baseline re-baselined (7,939 rows). Its three
-transitions are iterations 356–357. Run `20261030-222506` (iteration 330) was the
+transitions are iterations 356–357. Iteration 361 adds four PASSes (the
+foreign-store literal widening), so the next loop-owned full run should read
+PASS 1,248 / BUILDFAIL 309 / REFUSED 6,314. Run `20261030-222506` (iteration 330)
+was the
 previous adoption, its baseline re-baselined (7,939 rows) and both owed inventory
 rows written
 (`test_array_eql_to_ary_operand` `coercion`/`structural`,

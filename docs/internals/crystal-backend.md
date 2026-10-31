@@ -7742,6 +7742,29 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 361: a foreign store widens a non-empty array literal (4 BUILDFAIL→PASS) (2026-10-31)
+
+`a = [1, 2]; a.push(:x)` widened the ANALYZER type but not the emitted one: the
+push arm already emits the boxed store (`sp_store_any(a, :x)`), while the
+declaration wedge only pinned EMPTY literals, so the local stayed
+`Array(Int64)` and the store had no overload. A homogeneous scalar literal that
+receives a store of a different element kind is now emitted as the boxed
+carrier (`a : Array(SpValue) = [sp_box(1_i64), sp_box(2_i64)] of SpValue`) and
+registered in `poly_arrays`; Crystal does not widen a literal to a union
+annotation (`type must be Array(SpValue), not Array(Int64)`), so the elements are
+boxed explicitly. `concat` onto that carrier goes through a conditional
+`sp_concat_any(a : Array(SpValue), other : Array(T)) forall T` (it boxes a
+concrete source's elements), and `sp_store_insert_any` now answers the array, as
+Ruby's `Array#insert` does (a value-position insert answered nil). The scan
+compares `concat`'s argument ELEMENT kind (from the AST for a literal) and skips
+`insert`'s index; a first cut that compared whole argument kinds widened
+`x.concat(y, x, y)` and regressed `test_concat_self_alias_snapshot`. Manifest
+delta is 47 programs; a targeted run over exactly those gives four
+BUILDFAIL→PASS (`test_array_mutator_capture_widens`,
+`test_hash_eq_empty_literal`, `test_int_array_foreign_values`,
+`test_local_rebind_after_self_returning_mutator`) and zero regressions. No new
+DIFF. Recorded in `experiments/2026-10-31-literal-widening-store.md`.
+
 ### M3 iteration 360: run `20261031-035023` adopted (1,244 PASS) (2026-10-31)
 
 The driver's run at HEAD (`5891e598e`) is adopted and
