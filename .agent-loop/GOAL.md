@@ -282,7 +282,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       it. Iteration 396 adds two PASSes (a namespaced superclass is carried into
       the header: 1 BUILDFAIL→PASS and 1 REFUSED→PASS, with three
       REFUSED→BUILDFAIL exposures), so the next adoption should read **1,267
-      PASS, BUILDFAIL 288, REFUSED 6,315**. The
+      PASS, BUILDFAIL 288, REFUSED 6,315**. Iteration 399 lands the three-piece
+      nested-class boxing rung (1 BUILDFAIL→PASS), so the next adoption should
+      read **1,268 PASS, BUILDFAIL 287, REFUSED 6,315**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

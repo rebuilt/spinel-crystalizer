@@ -693,6 +693,7 @@ static int cr_has_unverified_poly_call(CrGen *g);
 static void cr_emit_if(CrGen *g, int id, Buf *b, int indent);
 static void cr_emit_case(CrGen *g, int id, Buf *b, int indent);
 static int cr_subtree_calls_next(CrGen *g, int id);
+static void cr_emit_sp_box_overload(Compiler *c, int ci, Buf *b, int is_module);
 static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
                           int depth, int node);
 static void cr_emit_method(CrGen *g, Scope *s, Buf *b);
@@ -1453,13 +1454,28 @@ static int cr_recv_boxed(CrGen *g, int recv) {
     const char *cn = nt_str(g->nt, recv, "name");
     if (cn) {
       int cr0 = nt_ref(g->nt, recv, "receiver");
-      Scope *cs = cr_callee_scope(g, cn,
-                                  cr0 >= 0 ? comp_ntype(g->c, cr0) : TY_UNKNOWN,
-                                  cr0 < 0);
+      TyKind rt0 = cr0 >= 0 ? comp_ntype(g->c, cr0) : TY_UNKNOWN;
+      Scope *cs = cr_callee_scope(g, cn, rt0, cr0 < 0);
       if (cs) {
         char k[160];
         cr_pin_scope_key(k, sizeof k, cs, cn);
         if (nameset_has(&g->returns_boxed, k)) return 1;
+      }
+      /* A method INHERITED from an emitted ancestor is not in the subclass's
+         scope, so the lookup above misses: walk the emitted parent chain for a
+         scope on that class answering the same name (`f.d` with `f : MyFrag`
+         answers `N::Frag#d`, which `cr_emit_class` carries as the header). */
+      int cid0 = (rt0 != TY_UNKNOWN && ty_is_object(rt0)) ? ty_object_class(rt0) : -1;
+      for (int anc = cid0; anc >= 0 && anc < g->c->nclasses;
+           anc = cr_emitted_parent(g, &g->c->classes[anc])) {
+        for (int si = 1; si < g->c->nscopes; si++) {
+          Scope *s2 = &g->c->scopes[si];
+          if (s2->class_id != anc || s2->is_cmethod || !s2->name ||
+              !sp_streq(s2->name, cn)) continue;
+          char k2[160];
+          cr_pin_scope_key(k2, sizeof k2, s2, cn);
+          if (nameset_has(&g->returns_boxed, k2)) return 1;
+        }
       }
     }
   }
@@ -3234,11 +3250,12 @@ static void cr_scan_returns_boxed(CrGen *g) {
       }
       /* the implicit tail: the method body's last statement */
       if (all_spv && s->body >= 0) {
-        int bn = 0;
-        const int *ba = nt_arr(g->nt, s->body, "body", &bn);
-        if (bn > 0) {
+        /* cr_tail_stmt handles an ENDLESS def, whose body is the value itself
+           rather than a StatementsNode (`def d = @d`). */
+        int tail = cr_tail_stmt(g, s->body);
+        if (tail >= 0) {
           any_path = 1;
-          if (!cr_returns_spvalue(g, ba[bn - 1])) all_spv = 0;
+          if (!cr_returns_spvalue(g, tail)) all_spv = 0;
         }
       }
       if (all_spv && any_path) {
@@ -8549,7 +8566,8 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
      answered the `p`-position spelling. The wrapper unboxes the box (and keeps a
      boxed scalar's own name) because SpClassName's renderer sees SpBox otherwise. */
   if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "class") &&
-      (cr_recv_boxed(g, recv) || cr_recv_boxed_global(g, recv)) &&
+      (cr_recv_boxed(g, recv) || cr_recv_boxed_global(g, recv) ||
+       cr_node_is_spvalue(g, recv)) &&
       !cr_user_method_ok(g, name, TY_POLY, 0)) {
     g->uses_class_of_boxed = 1;
     buf_puts(b, "sp_class_of_boxed(");
@@ -18208,11 +18226,20 @@ static int cr_struct_def_ci(Compiler *c, int node) {
    and only for a top-level one (a nested class's name is qualified); a module,
    native class or builtin reopen has no single Crystal type to name. Additive:
    nothing calls these until the boxing sites land. */
-static void cr_emit_sp_box_overload(ClassInfo *ci, Buf *b, int is_module) {
-  if (is_module || ci->enclosing_class != -1 || ci->is_native_class ||
-      is_builtin_reopen(ci->name)) return;
+static void cr_emit_sp_box_overload(Compiler *c, int ci, Buf *b, int is_module) {
+  ClassInfo *cls = &c->classes[ci];
+  if (is_module || ci < 0 || ci >= c->nclasses || cls->is_native_class ||
+      is_builtin_reopen(cls->name)) return;
+  /* A namespaced class is emitted inside its module under a flattened name, so
+     the overload names it through the emitted chain (`N::Doc`); a stdlib-mangled
+     name can start with `_` (`_Foo__Mutex`), which is not a Crystal type. */
   { char cb3[512];
-    cr_class_type_name(ci->name, 0, cb3, sizeof cb3);
+    cr_emitted_class_name(c, ci, cb3, sizeof cb3);
+    if (!cb3[0]) return;
+    for (int seg = 1, j = 0; cb3[j]; j++) {
+      if (seg) { if (cb3[j] < 'A' || cb3[j] > 'Z') return; seg = 0; }
+      if (cb3[j] == ':' && cb3[j + 1] == ':') { seg = 1; j++; }
+    }
     buf_printf(b, "def sp_box(v : %s) : SpValue\n  SpValue.new(SpBox.new(v))\nend\n\n", cb3); }
 }
 
@@ -18862,7 +18889,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
         int ci = nm ? comp_class_index(c, nm) : -1;
         if (ci >= 0) {
           cr_emit_class(&g, &c->classes[ci], &b, kk == NK_ModuleNode, 0, tstmts[k]);
-          cr_emit_sp_box_overload(&c->classes[ci], &b, kk == NK_ModuleNode);
+          cr_emit_sp_box_overload(c, ci, &b, kk == NK_ModuleNode);
           cr_emit_sp_box_send_overload(c, &c->classes[ci], &b, kk == NK_ModuleNode);
           if (c->classes[ci].name && sp_streq(c->classes[ci].name, "String"))
             cr_emit_spstr_string_reopen(&g, ci, &b);
@@ -18874,11 +18901,22 @@ char *codegen_program_crystal(const NodeTable *nt) {
         int sci = cr_struct_def_ci(c, tstmts[k]);
         if (sci >= 0) {
           cr_emit_class(&g, &c->classes[sci], &b, 0, 0, -1);
-          cr_emit_sp_box_overload(&c->classes[sci], &b, 0);
+          cr_emit_sp_box_overload(c, sci, &b, 0);
           cr_emit_sp_box_send_overload(c, &c->classes[sci], &b, 0);
         }
       }
     }
+  }
+
+  /* Nested classes were emitted INSIDE their module (a body `def` there is a
+     module instance method, not a top-level function), so their `sp_box`
+     overloads are emitted HERE, at the top level, where the boxing call sites
+     resolve them. */
+  for (int ci2 = 0; ci2 < c->nclasses; ci2++) {
+    ClassInfo *cl2 = &c->classes[ci2];
+    if (cl2->enclosing_class < 0 || cl2->is_native_class || cl2->def_node < 0)
+      continue;
+    cr_emit_sp_box_overload(c, ci2, &b, 0);
   }
 
   /* Pass 2: executable top-level statements, in source order. */

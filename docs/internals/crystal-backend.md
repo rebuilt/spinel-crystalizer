@@ -7742,6 +7742,22 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 399: the three-piece nested-class boxing rung lands (1 BUILDFAIL→PASS) (2026-10-31)
+
+All three pieces measured at 397–398 land together: (1) `sp_box` overloads for
+nested classes emitted in a TOP-LEVEL post-pass after Pass 1, named through
+`cr_emitted_class_name` (`N::Doc`), with a constant-segment validity check that
+skips stdlib-mangled names (`_Foo__Mutex`); (2) `cr_node_is_spvalue` on the
+`.class` boxed arm so a known-`SpValue` value reads through
+`sp_class_of_boxed`; (3) the `returns_boxed` lookup now walks the emitted parent
+chain — `cr_callee_scope` for `f.d` with `f : MyFrag` answers the subclass scope,
+while the marking lives on `N::Frag#d` — and the endless-def tail
+(`def d = @d`) is read through `cr_tail_stmt`. Manifest delta is 57 programs (the
+overloads touch every program with a nested class); the targeted run gives
+`test_subclass_ctor_local_beside_path_new` BUILDFAIL→**PASS** (byte-identical to
+CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
+stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
+
 ### M3 iteration 398: nested-class boxing plus boxed `.class` still needs a third piece (reverted) (2026-10-31)
 
 Implementing iteration 397's two pieces together (the top-level nested `sp_box`

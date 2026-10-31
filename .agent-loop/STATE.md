@@ -1,14 +1,26 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 398: nested boxing needs a third piece, no source change)
-Base commit: `d47a633bd` (iteration 397)
+Last updated: 2026-10-31 (iteration 399: nested-class boxing rung landed)
+Base commit: `e83d1c0d0` (iteration 398)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,265** adopted (run `20261031-131033`, 0 regressions); **1,267 expected
-at HEAD** after iteration 396. DIFF 66 (0 fixable, 46 structural / 20
-environmental); BUILDFAIL **288 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+PASS **1,265** adopted (run `20261031-131033`, 0 regressions); **1,268 expected
+at HEAD** after iterations 396 and 399. DIFF 66 (0 fixable, 46 structural / 20
+environmental); BUILDFAIL **287 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **6,315 expected at HEAD**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 399): **the three-piece nested-class boxing rung lands (1
+BUILDFAIL→PASS).** All three pieces land together: the TOP-LEVEL `sp_box`
+overload post-pass for nested classes (named `N::Doc` through
+`cr_emitted_class_name`, with a constant-segment validity check that skips
+`_Foo__Mutex`), `cr_node_is_spvalue` on the `.class` boxed arm, and the
+`returns_boxed` lookup walking the emitted parent chain (with the endless-def
+tail read through `cr_tail_stmt`). Manifest delta 57 programs; the targeted run
+gives `test_subclass_ctor_local_beside_path_new` BUILDFAIL→**PASS**
+(byte-identical to CRuby) with no PASS regression and no new DIFF; the two
+remaining 396 exposures stay BUILDFAIL. Recorded in
+`experiments/2026-10-31-nested-boxing-landed.md`. Next full run should read
+**PASS 1,268**, BUILDFAIL 287, REFUSED 6,315.
 Status (iteration 398): **nested-class boxing plus boxed `.class` still needs a
 third piece (reverted, no source change).** Implementing iteration 397's two
 pieces together (the top-level nested `sp_box` overload post-pass with the
