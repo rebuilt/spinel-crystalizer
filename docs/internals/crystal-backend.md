@@ -7590,6 +7590,18 @@ DIFF holds at 66 with every row classified; the inventory is unchanged and
 every gate is green. Iteration 346's six class-value refusals landed after this
 run and are un-adopted (expected at HEAD: 1,243 / 66 / 316 / 6,312).
 
+### M3 iteration 348: four tail singletons traced to parked rungs (no source change) (2026-10-31)
+
+The remaining singleton BUILDFAILs were each opened: `box[0].sum` on
+`Array(Float64) | Int64` needs the union method-name split; `v.to_i` with `v =
+yield(e)` nilable needs the nil-flow-through-yield model (Ruby's `nil.to_i` is
+0, but the emitter cannot see the yield's nilability); `key.hash.to_u32!` fails
+inside Crystal's own `Hash#hash` because a user `def hash` returns
+`Int64 | Nil` (a nilable-return rule for user `hash` methods, part of the same
+nil-flow rung); and `Struct#values_at` with Float offsets/Ranges needs Ruby's
+truncation rule and the exact IndexError text. No source change; recorded in
+`experiments/2026-10-31-tail-singletons.md`.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

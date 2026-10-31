@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 347: run `20261031-013619` adopted)
-Base commit: `8efd6f84c` (iteration 346)
+Last updated: 2026-10-31 (iteration 348: four tail singletons examined, no source change)
+Base commit: `38014048d` (iteration 347)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,243** adopted (run `20261031-013619`, 0 regressions); DIFF 66 (0
 fixable, 46 structural / 20 environmental); BUILDFAIL **316 expected at HEAD**
@@ -9,6 +9,16 @@ fixable, 46 structural / 20 environmental); BUILDFAIL **316 expected at HEAD**
 BUILDTIMEOUT 0; REFUSED **6,312 expected at HEAD** (6,306 at the run).
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 348): **no source change; four tail singletons traced to
+parked rungs.** (1) `box[0].sum` on `Array(Float64) | Int64` needs the union
+method-name split; (2) `v.to_i` with `v = yield(e)` nilable needs the
+nil-flow-through-yield model (Ruby's `nil.to_i` is 0); (3) `key.hash.to_u32!`
+fails inside Crystal's own `Hash#hash` because a user `def hash` returns
+`Int64 | Nil` — a nilable-return rule for user `hash` methods, part of the same
+nil-flow rung; (4) `Struct#values_at` with Float offsets/Ranges needs Ruby's
+truncation rule and the exact IndexError text. Recorded in
+`experiments/2026-10-31-tail-singletons.md`. Counts hold (PASS 1,243 expected,
+DIFF 66, BUILDFAIL 316, REFUSED 6,312).
 Status (iteration 347): **run `20261031-013619` adopted (1,243 PASS, 0
 regressions).** The driver's delta run at HEAD `ed1ec667f` reports PASS 1,243 /
 DIFF 66 / EXITDIFF 2 / BUILDFAIL 322 / BUILDTIMEOUT 0 / REFUSED 6,306 over 7,939
