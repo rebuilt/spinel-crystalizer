@@ -7633,6 +7633,19 @@ BUILDFAIL→DIFF: no PASS and a new DIFF, so it is reverted and belongs with the
 eql?-Hash rung. Recorded in
 `experiments/2026-10-31-nilable-hash-reader.md`.
 
+### M3 iteration 351: run `20261031-022811` adopted (1,243 PASS) (2026-10-31)
+
+The driver's run at HEAD (`634720d3f`) is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,243 /
+DIFF 66 / EXITDIFF 2 / BUILDFAIL 316 / BUILDTIMEOUT 0 / REFUSED 6,312** over
+7,939 programs, with `crystal_corpus_gate.sh` reporting 0 regressions against
+the 1,243 baseline. Its only transitions are iteration 346's six class-value
+refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
+`test_hash_subclass_class_new_block`, `test_hash_subclass_store`,
+`test_issue_2953`, `test_poly_dispatch_out_of_line_array_subclass`
+BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
+unchanged and every gate is green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

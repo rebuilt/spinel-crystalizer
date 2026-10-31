@@ -280,7 +280,7 @@ REFUSED     test_array_subclass_boxed_convert
 REFUSED     test_array_subclass_boxed_methods
 REFUSED     test_array_subclass_boxed_own
 REFUSED     test_array_subclass_boxed
-BUILDFAIL   test_array_subclass_long_local_name
+REFUSED     test_array_subclass_long_local_name
 REFUSED     test_array_subclass_marshal
 REFUSED     test_array_subclass_methods
 REFUSED     test_array_subclass_new_from_class_value
@@ -1197,7 +1197,7 @@ REFUSED     test_clamp_bounds
 REFUSED     test_clamp_nil_open_bounds
 PASS        test_clamp_string_and_range
 REFUSED     test_class_allocate_builtin_var
-BUILDFAIL   test_class_allocate
+REFUSED     test_class_allocate
 REFUSED     test_class_ancestors_superclass
 REFUSED     test_class_ancestor_tests_dynamic
 REFUSED     test_class_basicobject_superclass
@@ -2952,11 +2952,11 @@ REFUSED     test_hash_string_key_copied_on_insert
 REFUSED     test_hash_string_key_write_other_keys
 PASS        test_hash_strstr_merge
 REFUSED     test_hash_str_value_poly_coerce
-BUILDFAIL   test_hash_subclass_class_new_block
+REFUSED     test_hash_subclass_class_new_block
 REFUSED     test_hash_subclass_indifferent
 REFUSED     test_hash_subclass_methods
 REFUSED     test_hash_subclass_own_methods
-BUILDFAIL   test_hash_subclass_store
+REFUSED     test_hash_subclass_store
 REFUSED     test_hash_subclass_transform_bang_builtin
 REFUSED     test_hash_sum_array_init
 PASS        test_hash_sum_no_block
@@ -3595,7 +3595,7 @@ REFUSED     test_issue_2947
 BUILDFAIL   test_issue_2949
 PASS        test_issue_2951
 REFUSED     test_issue_2952
-BUILDFAIL   test_issue_2953
+REFUSED     test_issue_2953
 BUILDFAIL   test_issue_2956
 REFUSED     test_issue_2957
 REFUSED     test_issue_2958
@@ -5113,7 +5113,7 @@ PASS        test_poly_dispatch_multilevel_inheritance
 PASS        test_poly_dispatch_mutated_string
 REFUSED     test_poly_dispatch_narrow_return_type
 REFUSED     test_poly_dispatch_nil_scalar_arg
-BUILDFAIL   test_poly_dispatch_out_of_line_array_subclass
+REFUSED     test_poly_dispatch_out_of_line_array_subclass
 REFUSED     test_poly_dispatch_proc_form_reopened
 REFUSED     test_poly_dispatch_proc_form_untyped_param
 REFUSED     test_poly_dispatch_ptr_array

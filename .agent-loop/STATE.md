@@ -1,14 +1,23 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 350: nilable `hash` reader probe, no source change)
-Base commit: `7a5a6dcc8` (iteration 349)
+Last updated: 2026-10-31 (iteration 351: run `20261031-022811` adopted)
+Base commit: `634720d3f` (iteration 350)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,243** adopted (run `20261031-013619`, 0 regressions); DIFF 66 (0
-fixable, 46 structural / 20 environmental); BUILDFAIL **316 expected at HEAD**
-(322 at the run, minus iteration 346's six refusals); EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **6,312 expected at HEAD** (6,306 at the run).
+PASS **1,243** adopted (run `20261031-022811`, 0 regressions); DIFF 66 (0
+fixable, 46 structural / 20 environmental); BUILDFAIL 316; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED 6,312. This is HEAD's count, now baselined.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 351): **run `20261031-022811` adopted (1,243 PASS, 0
+regressions).** The driver's run at HEAD `634720d3f` reports PASS 1,243 / DIFF 66
+/ EXITDIFF 2 / BUILDFAIL 316 / BUILDTIMEOUT 0 / REFUSED 6,312 over 7,939
+programs, with the corpus gate 0 regressions against the 1,243 baseline. Its
+only transitions are iteration 346's six class-value refusals
+(`test_array_subclass_long_local_name`, `test_class_allocate`,
+`test_hash_subclass_class_new_block`, `test_hash_subclass_store`,
+`test_issue_2953`, `test_poly_dispatch_out_of_line_array_subclass`
+BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the baseline is
+re-baselined (7,939 rows) and every gate is green.
 Status (iteration 350): **no source change; the nilable-`hash`-reader probe.**
 A class with `attr_reader :hash` over a slot the program passes literal nil to
 makes Crystal's own `Hash#hash` fail to build (`key.hash.to_u32!`); CRuby raises
