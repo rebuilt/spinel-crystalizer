@@ -7742,6 +7742,23 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 391: IO#pwrite and IO#seek answer Ruby's values (1 BUILDFAIL→PASS) (2026-10-31)
+
+`test/io_pwrite_binary_seek_errno.rb` failed on `undefined method 'pwrite' for
+File`. Ruby's `IO#pwrite(s, off)` writes at an offset without moving the stream
+position and answers the byte count (embedded NULs are data); `IO#seek` answers 0
+and raises `Errno::EINVAL` for a refused offset. Crystal has no pwrite, its
+`write` answers nil (the count comes from the slice) and its `seek` answers the
+stream and raises `IO::Error`. `sp_io_pwrite` saves/restores `pos` and writes
+`s.to_s.to_slice`; `sp_io_seek` answers 0 and raises a program-local `SpEINVAL`
+that the class shim maps to `Errno::EINVAL` — the shim line is emitted **only**
+when the seek helper is emitted, so the other programs that read `e.class` keep
+a byte-identical prelude (the first cut changed all 118 of them textually and was
+narrowed). Manifest delta is two programs: the target BUILDFAIL→**PASS**
+(byte-identical to CRuby on all 36 values) and `test_file_seek_tell_rewind`,
+which stays PASS. No regression, no new DIFF. Recorded in
+`experiments/2026-10-31-io-pwrite-seek.md`.
+
 ### M3 iteration 390: run `20261031-121604` adopted (1,264 PASS) (2026-10-31)
 
 The driver's full run at HEAD (`577052bb8`, iteration 389) is adopted and

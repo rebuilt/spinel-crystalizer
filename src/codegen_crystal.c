@@ -402,6 +402,10 @@ typedef struct {
                           sp_concat_any (it boxes a concrete argument's elements). */
   int uses_io_pid;     /* IO#pid was emitted; the closed-stream-checking helper
                           is appended then. */
+  int uses_io_pwrite;  /* IO#pwrite was emitted; the save/seek/write/restore
+                          helper is appended then. */
+  int uses_io_seek;    /* IO#seek was emitted; Ruby's 0 answer and Errno::EINVAL
+                          mapping are appended then. */
   int uses_dir_pos_set;/* Dir#pos = 0 was emitted; the rewind helper is appended
                           then. */
   int uses_concat_n_any; /* a MULTI-argument `concat` onto the boxed carrier:
@@ -12446,6 +12450,38 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      for a regular file; on a CLOSED stream it raises IOError "closed stream".
      Crystal has no `pid`, and the model carries no child pids, so the answer is
      Ruby's nil — after Ruby's own closed-stream check. */
+  /* Ruby's IO#seek answers 0 on success and raises Errno::EINVAL for a refused
+     offset; Crystal's seek answers the stream and raises IO::Error. */
+  if (recv >= 0 && argc == 2 && block < 0 && sp_streq(name, "seek") &&
+      (srt == TY_IO || cr_recv_is_io_const(g, recv)) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_io_seek = 1;
+    buf_puts(b, "sp_io_seek(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[1], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+  /* Ruby's IO#pwrite writes at an offset WITHOUT moving the stream position and
+     answers the byte count; Crystal's File has no pwrite. The helper saves the
+     position, seeks, writes the String's BYTES (an embedded NUL is data, as
+     Ruby's header-sized write has it) and restores the position. */
+  if (recv >= 0 && argc == 2 && block < 0 && sp_streq(name, "pwrite") &&
+      (srt == TY_IO || cr_recv_is_io_const(g, recv)) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_io_pwrite = 1;
+    buf_puts(b, "sp_io_pwrite(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[1], b);
+    buf_puts(b, ")");
+    return 1;
+  }
   if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "pid") &&
       (srt == TY_IO || cr_recv_is_io_const(g, recv)) &&
       !cr_user_method_ok(g, name, srt, 0)) {
@@ -19412,11 +19448,16 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "  out.join(\"::\")\n"
     "end\n\n");
-  if (g.uses_class_of_exc) buf_puts(&b,
-    "def sp_class_of_exc(x) : SpClassName\n"
-    "  n = sp_demangle_class_name(sp_ruby_class_name(x))\n"
-    "  SpClassName.new(n == \"DivisionByZeroError\" ? \"ZeroDivisionError\" : n)\n"
-    "end\n\n");
+  if (g.uses_class_of_exc) {
+    buf_puts(&b,
+      "def sp_class_of_exc(x) : SpClassName\n"
+      "  n = sp_demangle_class_name(sp_ruby_class_name(x))\n");
+    if (g.uses_io_seek) buf_puts(&b,
+      "  n = \"Errno::EINVAL\" if n == \"SpEINVAL\"\n");
+    buf_puts(&b,
+      "  SpClassName.new(n == \"DivisionByZeroError\" ? \"ZeroDivisionError\" : n)\n"
+      "end\n\n");
+  }
   if (g.uses_flt_mod) buf_puts(&b,
     "def sp_flt_mod(x : Float64, y : Float64) : Float64\n"
     "  if y.infinite? && x.finite?\n"
@@ -20640,6 +20681,32 @@ char *codegen_program_crystal(const NodeTable *nt) {
 
   /* `concat` onto the boxed carrier: the argument's elements are boxed into
      the Array(SpValue) the receiver already is. Ruby answers the receiver. */
+  /* IO#seek: Ruby answers 0 and raises Errno::EINVAL for a refused offset.
+     Crystal answers the stream and raises IO::Error, so the helper names a
+     program-local class the class shim maps back to Ruby's Errno::EINVAL. */
+  if (g.uses_io_seek) buf_puts(&b,
+    "class SpEINVAL < IO::Error\n"
+    "end\n"
+    "def sp_io_seek(io, off, whence) : Int64\n"
+    "  begin\n"
+    "    io.seek(off.to_i64, whence)\n"
+    "  rescue\n"
+    "    raise SpEINVAL.new(\"Invalid argument\")\n"
+    "  end\n"
+    "  0_i64\n"
+    "end\n\n");
+  /* IO#pwrite: positional write that leaves the stream position alone, with
+     Ruby's byte-count answer. Crystal's write answers nil, so the count comes
+     from the slice. */
+  if (g.uses_io_pwrite) buf_puts(&b,
+    "def sp_io_pwrite(io, s, off) : Int64\n"
+    "  cur = io.pos\n"
+    "  io.seek(off.to_i64)\n"
+    "  sl = s.to_s.to_slice\n"
+    "  io.write(sl)\n"
+    "  io.pos = cur\n"
+    "  sl.size.to_i64\n"
+    "end\n\n");
   /* IO#pid: Ruby raises IOError on a closed stream and answers nil for a
      regular file (child pids are not modelled). */
   if (g.uses_io_pid || g.uses_dir_pos_set) buf_puts(&b,

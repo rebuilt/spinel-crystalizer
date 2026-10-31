@@ -1,13 +1,27 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 390: run `20261031-121604` adopted)
-Base commit: `577052bb8` (iteration 389)
+Last updated: 2026-10-31 (iteration 391: IO#pwrite and IO#seek)
+Base commit: `8afad7953` (iteration 390)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,264** adopted (run `20261031-121604`, 0 regressions). DIFF 66 (0
-fixable, 46 structural / 20 environmental); BUILDFAIL **288**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **6,319**.
+PASS **1,264** adopted (run `20261031-121604`, 0 regressions); **1,265 expected
+at HEAD** after iteration 391. DIFF 66 (0 fixable, 46 structural / 20
+environmental); BUILDFAIL **287 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **6,319 expected at HEAD**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 391): **IO#pwrite and IO#seek answer Ruby's values (1
+BUILDFAIL→PASS).** Ruby's `pwrite` writes at an offset without moving the stream
+and answers the byte count; `seek` answers 0 and raises `Errno::EINVAL` for a
+refused offset. Crystal has no pwrite, its `write` answers nil, and its `seek`
+answers the stream and raises `IO::Error`. `sp_io_pwrite` saves/restores `pos`
+and writes the String's bytes; `sp_io_seek` answers 0 and raises a program-local
+`SpEINVAL` that the class shim maps to `Errno::EINVAL` — the shim line is
+emitted only when the seek helper is emitted, so the other `e.class` programs
+keep a byte-identical prelude. Manifest delta is two programs: the target
+BUILDFAIL→**PASS** (byte-identical to CRuby on all 36 values) and
+`test_file_seek_tell_rewind`, unchanged PASS. No regression, no new DIFF. Gate
+green. Recorded in `experiments/2026-10-31-io-pwrite-seek.md`. Next full run
+should read **PASS 1,265**, BUILDFAIL 287, REFUSED 6,319.
 Status (iteration 390): **run `20261031-121604` adopted (1,264 PASS, 0
 regressions).** The driver's full run at HEAD `577052bb8` reports PASS 1,264 /
 DIFF 66 / EXITDIFF 2 / BUILDFAIL 288 / BUILDTIMEOUT 0 / REFUSED 6,319 over 7,939
