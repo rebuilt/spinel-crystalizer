@@ -1,15 +1,29 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 326: `Array#eql?` + uniq's eql? dedupe, +1 PASS)
-Base commit: `0c7b2c142` (iteration 325)
+Last updated: 2026-10-30 (iteration 327: combinatorics size as Int32, +1 PASS)
+Base commit: `ad3aa5f11` (iteration 326)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,225** adopted (run `20261030-211416`, 0 regressions); **1,226 expected
-at HEAD** after iteration 326. DIFF 64 baselined (**65 expected at HEAD**: the
-new `test_array_eql_to_ary_operand` row is owed at the next re-baseline);
-BUILDFAIL 342 at HEAD (343 at the run); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
-6,305.
+PASS **1,225** adopted (run `20261030-211416`, 0 regressions); **1,227 expected
+at HEAD** after iterations 326–327. DIFF 64 baselined (**66 expected at HEAD**:
+`test_array_eql_to_ary_operand` and
+`test_array_nil_bit_after_shift_and_backtrack` rows are owed at the next
+re-baseline); BUILDFAIL 341 at HEAD (343 at the run); EXITDIFF 2; BUILDTIMEOUT
+0; REFUSED 6,305.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 327): **Crystal's combinatorics size is narrowed to Int32 (1
+BUILDFAIL→PASS).** Three BUILDFAILs shared `argument #1 of yield expected to be
+Int32, not Int64` from Crystal's own `indexable/mutable.cr`: the combinatorics
+take an `Int` size but index with Int32 internally (`indices.fill(i, size - i)`),
+so an Int64 size does not build. The existing
+combination/permutation/repeated_* arm now appends `.to_i32` to an integer count.
+Manifest delta is 8 programs (3 baselined PASS, 5 BUILDFAIL); a targeted run
+keeps all 3 PASSes, turns `test_gc_rooted_builders` BUILDFAIL→**PASS** and
+exposes `test_array_nil_bit_after_shift_and_backtrack` BUILDFAIL→DIFF (the
+parked nil-extension rung: `a[2 + n] = 2.5` pads nil in Ruby, raises in Crystal;
+row owed at the next re-baseline, `nil-extension`/`structural`). Recorded in
+`experiments/2026-10-30-combinatorics-int32.md`. Expected at HEAD: **PASS
+1,227**, DIFF 66, BUILDFAIL 341, REFUSED 6,305.
 Status (iteration 326): **`Array#eql?` and uniq's eql? dedupe (1 BUILDFAIL→PASS).**
 Crystal has no `Array#eql?`; the emitter's arm claimed only a concrete receiver,
 and both target programs call it on a parameter the analyzer leaves poly. A
@@ -2061,11 +2075,15 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-Iteration 326 (`Array#eql?` + `sp_uniq_eql`) is not yet in a run: the next
-loop-owned run should read **1,226 PASS, DIFF 65, BUILDFAIL 342, REFUSED 6,305**,
-and its inventory needs ONE row: `test_array_eql_to_ary_operand`
-(`coercion`/`structural` — `Array#==` must defer to an operand's `to_ary`, a
-coercion the value model does not carry; the program's `eql?` lines now agree).
+Iterations 326–327 are not yet in a run: the next loop-owned run should read
+**1,227 PASS, DIFF 66, BUILDFAIL 341, REFUSED 6,305**, and its inventory needs
+TWO rows: `test_array_eql_to_ary_operand` (`coercion`/`structural` — `Array#==`
+must defer to an operand's `to_ary`, a coercion the value model does not carry)
+and `test_array_nil_bit_after_shift_and_backtrack` (`nil-extension`/`structural`
+— a write past the end pads nil in Ruby and raises in Crystal; the same parked
+rung as `test_int_elem_operand_order`). Both were exposed by un-refusing a
+BUILDFAIL, and both programs' remaining gap is unrelated to the change that
+un-refused them.
 
 Run `20261030-164439` is adopted (PASS 1,200, 0 regressions, 56 DIFFs
 classified, inventory clean; re-baselined at iteration 305). Iterations 306–309, so HEAD matched it at adoption time. Iterations 311 and 313, so HEAD matched it at adoption time. Iterations 316 (a

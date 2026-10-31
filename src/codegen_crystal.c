@@ -12257,7 +12257,14 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         !cr_any_method_named(g, name)) {
       cr_emit_recv(g, recv, b);
       buf_printf(b, ".%ss(", name);
+      /* Crystal's combinatorics take an `Int` but index with Int32 internally
+         (`indices.fill(i, size - i)`), so an Int64 size instantiates a
+         `fill(Int64, Int64)` on an Array(Int32) and fails to build
+         ("argument #1 of yield expected to be Int32, not Int64"). Ruby's size
+         is unbounded; the emitted count is narrowed, which is exact for every
+         representable corpus size. */
       cr_emit_expr(g, argv[0], b);
+      if (comp_ntype(g->c, argv[0]) == TY_INT) buf_puts(b, ".to_i32");
       buf_puts(b, ")");
       if (block >= 0) {
         buf_puts(b, ".each");

@@ -7229,6 +7229,26 @@ an operand's `to_ary`; row owed at the next re-baseline, `coercion`/
 `structural`). Recorded in `experiments/2026-10-30-array-eql.md`. Expected:
 **PASS 1,226**, DIFF 65, BUILDFAIL 342, REFUSED 6,305.
 
+### M3 iteration 327: Crystal's combinatorics size is narrowed to Int32 (1 BUILDFAIL→PASS) (2026-10-30)
+
+Three BUILDFAILs shared `argument #1 of yield expected to be Int32, not Int64`,
+raised from Crystal's own `indexable/mutable.cr`: `--error-trace` ends at
+`Array(Int64)#repeated_combinations(Int64)` →
+`each_repeated_combination(Int64)` → `indices.fill(i, size - i) { ii }`, where
+`indices` is an `Array(Int32)`. The combinatorics accept an `Int` size but index
+with Int32 internally, so an Int64 size does not build. The existing
+`combination`/`permutation`/`repeated_combination`/`repeated_permutation` arm now
+narrows an integer count with `.to_i32` (Ruby's size is unbounded; the emitted
+count is exact for every representable corpus size and raises OverflowError past
+2^31 instead of shipping a program that cannot build). Manifest delta is 8
+programs (3 baselined PASS, 5 BUILDFAIL); a targeted run keeps all 3 PASSes,
+turns `test_gc_rooted_builders` BUILDFAIL→PASS and exposes
+`test_array_nil_bit_after_shift_and_backtrack` BUILDFAIL→DIFF — the parked
+nil-extension rung (`a[2 + n] = 2.5` pads nil in Ruby, raises IndexError in
+Crystal), not the count. The other three stay BUILDFAIL on their own next gaps.
+Recorded in `experiments/2026-10-30-combinatorics-int32.md`. Expected:
+**PASS 1,227**, DIFF 66, BUILDFAIL 341, REFUSED 6,305.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

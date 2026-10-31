@@ -170,7 +170,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       baseline is re-baselined from it. Iteration 326 adds one more
       (`Array#eql?` on a monomorphized poly parameter plus uniq's eql? dedupe:
       1 BUILDFAIL→PASS and one BUILDFAIL→DIFF whose inventory row is owed), so
-      the next adoption should read **1,226**. The
+      the next adoption should read **1,226**. Iteration 327 adds one more
+      (Crystal's combinatorics index with Int32 internally, so an integer count
+      is narrowed: 1 BUILDFAIL→PASS and one BUILDFAIL→DIFF owed), so the next
+      adoption should read **1,227**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
