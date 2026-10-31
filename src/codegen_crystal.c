@@ -16547,6 +16547,13 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
         if (name && (cr_call_named(g, val, "pop") || cr_call_named(g, val, "shift")) &&
             !cr_all_reads_nil_safe(&g->nil_uses, name))
           cr_pin_add_local(g, &g->nilable_locals, id, name);
+        /* Ruby's IO#read answers nil at EOF while Crystal's `read(n)` is
+           `String?`: a use that would raise NoMethodError on nil (a receiver
+           read) asserts, exactly as Ruby does; a nil-safe use keeps the plain
+           binding. */
+        if (name && cr_call_named(g, val, "read") &&
+            !cr_all_reads_nil_safe(&g->nil_uses, name))
+          cr_pin_add_local(g, &g->nilable_locals, id, name);
         if (name && cr_array_has_endless_range(g, val))
           cr_pin_add_local(g, &g->endless_sources, id, name);
         /* A local the analyzer typed as a user class but whose write emits a

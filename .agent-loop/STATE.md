@@ -1,14 +1,26 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 378: Hash min_by/max_by non-empty fact)
-Base commit: `a8e76e4b7` (iteration 377)
+Last updated: 2026-10-31 (iteration 379: IO#read nilable use)
+Base commit: `9e54c8e21` (iteration 378)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,260** adopted (run `20261031-075347`, 0 regressions); **1,261 expected
+PASS **1,260** adopted (run `20261031-075347`, 0 regressions); **1,262 expected
 at HEAD**. DIFF 66 (0 fixable, 46 structural / 20 environmental); BUILDFAIL
-**292 expected at HEAD** (293 in the adopted run: iteration 375's refusal landed
+**291 expected at HEAD** (293 in the adopted run: iterations 375 and 379 landed
 after it); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **6,318 expected at HEAD**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 379): **a local bound from IO#read asserts at a nil-unsafe use
+(1 BUILDFAIL→PASS).** `data = r.read(100)` is Crystal's `String?` while Ruby
+answers a String (nil only at EOF), so `data.length` did not build. Ruby raises
+NoMethodError at exactly that use when the read hit EOF, so the read asserts
+(the `pop`/`shift` rule); the declaration wedge registers the local only when a
+later read is not nil-safe, so a nil-safe program keeps the plain binding.
+Manifest delta is two programs: `test_io_nul_bytes` BUILDFAIL→**PASS**
+(byte-identical to CRuby) and `test_string_embedded_nul_core`, unchanged PASS. A
+relaxation of the iteration-378 pair-find arm was probed and reverted (no gain).
+No regression, no new DIFF. Gate green. Recorded in
+`experiments/2026-10-31-io-read-nilable-use.md`. Next full run should read **PASS
+1,262**, BUILDFAIL 291, REFUSED 6,318.
 Status (iteration 378): **Hash#min_by/#max_by over a provably non-empty hash (1
 REFUSED→PASS).** Iteration 377's measurement showed the pair materialization is
 right but the `.try` answer is nilable; the arm is now taken only when the

@@ -7742,6 +7742,22 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 379: a local bound from IO#read asserts at a nil-unsafe use (1 BUILDFAIL→PASS) (2026-10-31)
+
+`data = r.read(100)` is Crystal's `String?` while Ruby answers a String (nil only
+at EOF), so `data.length` shipped `undefined method 'size' for Nil`. Ruby raises
+NoMethodError at exactly that use when the read hit EOF, so an asserting
+receiver read is the faithful translation — the `pop`/`shift` rule. The
+declaration wedge now registers such a local in `nilable_locals` only when a
+later read is not nil-safe (the existing `cr_all_reads_nil_safe` tally), so a
+program that only prints or nil-checks the value keeps the plain binding.
+Manifest delta is two programs: `test_io_nul_bytes` BUILDFAIL→**PASS**
+(byte-identical to CRuby, NUL bytes and the File round trip included) and
+`test_string_embedded_nul_core`, unchanged PASS. A relaxation of the
+iteration-378 Hash pair-find arm was also probed and reverted (no gain;
+`test_hash_solo_block_pair` then failed on a solo-parameter pair). Recorded in
+`experiments/2026-10-31-io-read-nilable-use.md`.
+
 ### M3 iteration 378: Hash#min_by/#max_by over a provably non-empty hash (1 REFUSED→PASS) (2026-10-31)
 
 Iteration 377 measured that the synthesized `__enum_min_by__N` /

@@ -251,7 +251,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       293, REFUSED 6,318); its nine transitions are exactly iterations 371–374
       and the baseline is re-baselined from it. Iteration 378 converts a REFUSED
       program into a PASS (Hash min_by/max_by over a provably non-empty hash: 1
-      REFUSED→PASS), so the next adoption should read **1,261**. The
+      REFUSED→PASS), so the next adoption should read **1,261**. Iteration 379
+      adds one more (a local bound from IO#read asserts at a nil-unsafe use: 1
+      BUILDFAIL→PASS), so it should read **1,262 PASS, BUILDFAIL 291, REFUSED
+      6,318**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
