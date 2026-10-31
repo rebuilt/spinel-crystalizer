@@ -1,16 +1,29 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 335: multi-arg concat snapshots its arguments)
-Base commit: `15f6b3231` (iteration 334)
+Last updated: 2026-10-31 (iteration 336: a literal concat receiver is widened)
+Base commit: `57f6b5986` (iteration 335)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,227** adopted (run `20261030-222506`, 0 regressions); **1,241 expected
-at HEAD** after iterations 331–335. DIFF 66 (0 fixable, 45 structural / 21
-environmental); BUILDFAIL **327 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+PASS **1,227** adopted (run `20261030-222506`, 0 regressions); **1,242 expected
+at HEAD** after iterations 331–336. DIFF 66 (0 fixable, 45 structural / 21
+environmental); BUILDFAIL **326 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED 6,303. (The driver's run `20261030-235837` reports 1,240 / 67 / 327 /
-6,303 and is NOT yet adopted: it carries the aliasing DIFF that iteration 335
-fixes.)
+6,303 and is NOT adopted: it predates iterations 335–336, which fix the aliasing
+DIFF and add the literal-receiver widening.)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 336): **a literal receiver concatenated with a nilable array
+is widened (1 BUILDFAIL→PASS).** `[2].concat([1, nil])` answers `[2, 1, nil]` in
+Ruby, while Crystal's `Array(Int64)#concat(Array(Int64?))` does not build. A
+LITERAL receiver has no declaration to widen, so the literal is spelled with the
+widened element type — `([2_i64] of Int64?).concat([1_i64, nil])` — probed
+against CRuby for `Int64?`, `String?` and `Float64?`, single- and multi-argument
+(the latter through `sp_concat_n`). The arm fires only for an `ArrayNode`
+literal of a known scalar kind whose argument's analyzer type differs; a
+non-literal receiver keeps the old spelling (widening a declared local is the
+nil-extension rung). Manifest delta is exactly one program:
+`test_typed_array_concat_poly_arg` BUILDFAIL→**PASS**. No new DIFF. Recorded in
+`experiments/2026-10-31-concat-literal-widen.md`. Expected at HEAD: **PASS
+1,242**, DIFF 66, BUILDFAIL 326, REFUSED 6,303.
 Status (iteration 335): **a multi-argument `concat` snapshots its arguments
 (1 DIFF→PASS).** The iteration-334 fold `(recv.concat(a0).concat(a1))` appended
 the GROWN receiver when an argument aliased it: `a.concat(a, a)` on `[1,2]`

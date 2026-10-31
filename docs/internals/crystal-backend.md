@@ -7407,6 +7407,23 @@ family). No baselined PASS regressed. Recorded in
 `experiments/2026-10-31-concat-snapshot.md`. Expected: **PASS 1,241**, DIFF 66,
 BUILDFAIL 327, REFUSED 6,303.
 
+### M3 iteration 336: a literal `concat` receiver is widened (1 BUILDFAIL→PASS) (2026-10-31)
+
+`[2].concat([1, nil])` answers `[2, 1, nil]` in Ruby — the receiver grows to
+hold the nil — while Crystal's `Array(Int64)#concat(Array(Int64?))` does not
+build (its `concat` copies through `(@buffer + index).copy_from(other.to_unsafe,
+…)` and the element types must match). A LITERAL receiver has no declaration to
+widen, so the literal itself is spelled with the widened element type:
+`([2_i64] of Int64?).concat([1_i64, nil])`, probed against CRuby for `Int64?`,
+`String?` and `Float64?`, single-argument and multi-argument (the latter through
+`sp_concat_n`). The arm fires only for an `ArrayNode` literal of a known scalar
+kind whose argument's analyzer type differs; a non-literal receiver keeps its
+declaration and the old spelling (widening a declared local is the
+nil-extension rung). Manifest delta is exactly one program:
+`test_typed_array_concat_poly_arg` BUILDFAIL→PASS. No new DIFF. Recorded in
+`experiments/2026-10-31-concat-literal-widen.md`. Expected: **PASS 1,242**,
+DIFF 66, BUILDFAIL 326, REFUSED 6,303.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

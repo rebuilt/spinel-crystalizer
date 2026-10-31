@@ -11068,6 +11068,43 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* A LITERAL receiver concatenated with an array that may hold nil (or a
+     foreign element kind) needs the widened element spelling: Crystal's
+     `Array(Int64)#concat(Array(Int64?))` does not build, while Ruby simply
+     grows the array. `([2] of Int64?).concat([1, nil])` is exact (probed for
+     Int64?, String? and Float64?, single- and multi-argument). A non-literal
+     receiver keeps its declaration and the old spelling. */
+  if (recv >= 0 && argc >= 1 && block < 0 && sp_streq(name, "concat") &&
+      nt_kind(g->nt, recv) == NK_ArrayNode &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    TyKind rt = comp_ntype(g->c, recv);
+    const char *el = NULL;
+    if (rt == TY_INT_ARRAY) el = "Int64";
+    else if (rt == TY_FLOAT_ARRAY) el = "Float64";
+    else if (rt == TY_STR_ARRAY) el = "String";
+    int widen = 0;
+    for (int i = 0; el && i < argc; i++) {
+      TyKind at = comp_ntype(g->c, argv[i]);
+      if (at != rt) widen = 1;
+    }
+    if (widen) {
+      if (argc >= 2) {
+        g->uses_concat_n = 1;
+        buf_puts(b, "sp_concat_n((");
+      } else {
+        buf_puts(b, "((");
+      }
+      cr_emit_recv(g, recv, b);
+      buf_printf(b, " of %s?)", el);
+      for (int i = 0; i < argc; i++) {
+        buf_puts(b, argc >= 2 ? ", " : ".concat(");
+        cr_emit_expr(g, argv[i], b);
+      }
+      buf_puts(b, argc >= 2 ? ")" : "))");
+      return 1;
+    }
+  }
+
   /* Ruby's `concat` takes any number of arguments (String#concat appends each,
      Array#concat appends each array) and answers the receiver; Crystal's
      SpStr#concat and Array#concat take ONE. Fold the multi-argument form into a
