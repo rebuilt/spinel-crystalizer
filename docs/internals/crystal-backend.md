@@ -7742,6 +7742,24 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 396: a namespaced superclass is carried into the header (2 PASS) (2026-10-31)
+
+`class Fair < Jobs::Queue; end` emitted a bare `class Fair` (no parent) and
+synthesized its own `initialize`, so `f.push` did not build.
+`cr_emitted_parent` declined any parent whose nesting differs from the child's
+because the header used the bare name — but the header spells the parent through
+its EMITTED name, so a cross-nesting parent is nameable: relaxing the guard gives
+`class Fair < Jobs__Queue` (undefined at the top level, because the class is
+emitted inside `module Jobs`), and spelling it through `cr_emitted_class_name`
+(the chain walk the type position already uses) gives
+`class Fair < Jobs::Jobs__Queue`, which builds and is byte-identical to CRuby.
+Manifest delta 12 programs; targeted: `test_subclass_namespaced_builtin_name`
+BUILDFAIL→**PASS** and `test_super_qualified_superclass` REFUSED→**PASS**, three
+REFUSED→BUILDFAIL (the refusal had hidden a downstream gap: same-name nesting, a
+ctor parameter box, a `superclass` call on a nested class), no PASS regression
+and no new DIFF. The trade follows iterations 309/317; the three exposed gaps are
+the next work items. Recorded in `experiments/2026-10-31-namespaced-superclass.md`.
+
 ### M3 iteration 395: run `20261031-131033` adopted (1,265 PASS) (2026-10-31)
 
 The driver's full run at HEAD (`5cbc0b0e2`) is adopted and

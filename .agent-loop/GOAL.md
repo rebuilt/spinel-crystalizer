@@ -279,7 +279,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       adopts run `20261031-131033` at HEAD `5cbc0b0e2`: **1,265 PASS, 0
       regressions** (DIFF 66, EXITDIFF 2, BUILDFAIL 286, REFUSED 6,320); its two
       transitions are iterations 391–392 and the baseline is re-baselined from
-      it. The
+      it. Iteration 396 adds two PASSes (a namespaced superclass is carried into
+      the header: 1 BUILDFAIL→PASS and 1 REFUSED→PASS, with three
+      REFUSED→BUILDFAIL exposures), so the next adoption should read **1,267
+      PASS, BUILDFAIL 288, REFUSED 6,315**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

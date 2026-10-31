@@ -5920,15 +5920,11 @@ static int cr_emitted_parent(CrGen *g, ClassInfo *ci) {
   if (!ci || ci->parent < 0 || ci->parent >= g->c->nclasses) return -1;
   ClassInfo *p = &g->c->classes[ci->parent];
   if (p->is_native_class || !p->name || p->def_node < 0) return -1;
-  /* The header spells the parent by its bare name, which only resolves where
-     the child is emitted when the parent sits in the same nesting or at the
-     top level. A parent nested in a module cannot be named from a top-level
-     child: `class Child < M::Sub` would emit `class Child < Sub` and Crystal
-     fails with "undefined constant Sub". Decline the carry there -- the chain
-     lookups must decline with it, or they accept calls the emitted program
-     cannot resolve. */
-  if (p->enclosing_class != -1 && p->enclosing_class != ci->enclosing_class)
-    return -1;
+  /* The header spells the parent through cr_class_type_name, i.e. the
+     FLATTENED Crystal name (`Jobs::Queue` is emitted `Jobs__Queue`), which is
+     globally unique — so a parent nested in a module is nameable from a
+     top-level child too (`class Fair < Jobs__Queue`). */
+  (void)ci;
   /* A class written at more than one site is emitted from ONE body: the other
      site's defs and nested classes are dropped, so a child that inherited from
      it could call methods that were never emitted. Decline the carry. */
@@ -17726,7 +17722,12 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
        specified"). cr_emitted_parent only carries a parent in the same
        nesting, so the bare spelling resolves here. */
     if (par >= 0) {
-      cr_class_type_name(g->c->classes[par].name, depth > 0, supbuf, sizeof supbuf);
+      /* Spell the parent through its EMITTED, module-qualified name: a class
+         nested in a module is emitted inside that module under its flattened
+         name (`Jobs::Queue` -> `module Jobs; class Jobs__Queue`), so a
+         top-level child must read `Jobs::Jobs__Queue` -- the bare flattened
+         name is undefined at the top level. */
+      cr_emitted_class_name(g->c, par, supbuf, sizeof supbuf);
       sup = supbuf;
     }
     /* A user exception class whose Ruby base is not an emitted user class

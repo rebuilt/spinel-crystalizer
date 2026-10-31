@@ -1,13 +1,27 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 395: run `20261031-131033` adopted)
-Base commit: `5cbc0b0e2` (iteration 394)
+Last updated: 2026-10-31 (iteration 396: namespaced superclass)
+Base commit: `bfb86764c` (iteration 395)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,265** adopted (run `20261031-131033`, 0 regressions). DIFF 66 (0
-fixable, 46 structural / 20 environmental); BUILDFAIL **286**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **6,320**.
+PASS **1,265** adopted (run `20261031-131033`, 0 regressions); **1,267 expected
+at HEAD** after iteration 396. DIFF 66 (0 fixable, 46 structural / 20
+environmental); BUILDFAIL **288 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **6,315 expected at HEAD**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 396): **a namespaced superclass is carried into the header (2
+PASS).** `class Fair < Jobs::Queue` emitted a bare `class Fair` (no parent) and
+synthesized its own `initialize`, so `f.push` did not build; the nesting guard
+declined the parent because the header used the bare name, but the header spells
+the parent through its emitted name, and a cross-nesting parent is nameable as
+`Jobs::Jobs__Queue` (the class is emitted inside `module Jobs` under its
+flattened name). Spelling the parent through `cr_emitted_class_name` fixes it.
+Manifest delta 12 programs; targeted:
+`test_subclass_namespaced_builtin_name` BUILDFAIL→**PASS**,
+`test_super_qualified_superclass` REFUSED→**PASS**, three REFUSED→BUILDFAIL (their
+refusal had hidden a downstream gap), no PASS regression, no new DIFF. Recorded
+in `experiments/2026-10-31-namespaced-superclass.md`. Next full run should read
+**PASS 1,267**, BUILDFAIL 288, REFUSED 6,315.
 Status (iteration 395): **run `20261031-131033` adopted (1,265 PASS, 0
 regressions).** The driver's full run at HEAD `5cbc0b0e2` reports PASS 1,265 /
 DIFF 66 / EXITDIFF 2 / BUILDFAIL 286 / BUILDTIMEOUT 0 / REFUSED 6,320 over 7,939
