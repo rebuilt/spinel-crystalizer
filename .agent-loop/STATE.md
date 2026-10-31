@@ -1,14 +1,29 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 366: constant hash block-store pin)
-Base commit: `b9a7b5547` (iteration 365)
+Last updated: 2026-10-31 (iteration 367: String-mutating parameter refused)
+Base commit: `b8f2d7b37` (iteration 366)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,251** adopted (run `20261031-052522`, 0 regressions); **1,252 expected
 at HEAD** after iteration 366. DIFF 66 (0 fixable, 46 structural / 20
-environmental); BUILDFAIL **305 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **6,314 expected at HEAD**.
+environmental); BUILDFAIL **303 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **6,316 expected at HEAD**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 367): **a String-mutating parameter called with an object is
+refused by name (2 BUILDFAIL→REFUSED).** `def tidy(str); str = str.to_s;
+str << "!"; end` called with a user object and with an SpStr emitted
+`def tidy(str : String | SpStr)` and the object call site did not build.
+Dropping the mark makes the signature generic but the body then fails
+(`str = str.to_s` reassigns the local, Crystal types it `T | String`, so
+`str << "!"` is `undefined method '<<' for String`), and wrapping the body's
+`to_s` in `SpStr.wrap` does not help because the local stays a union with `T`.
+The shape needs per-call-site specialization plus the mutable-String treatment,
+which the representation does not carry, so the call site is named instead.
+Manifest delta is exactly `test_string_boxed_reader_copied_too_late` and
+`test_string_boxed_reader_copy_reopened_dup`, both BUILDFAIL→**REFUSED**. No
+PASS change, no regression, no new DIFF. Gate green. Recorded in
+`experiments/2026-10-31-spstr-param-object-call.md`. Next full run should read
+**PASS 1,252**, BUILDFAIL 303, REFUSED 6,316.
 Status (iteration 366): **a constant hash filled inside a block pins K/V from
 its first store (1 BUILDFAIL→PASS).** `TBL = {}` filled by
 `each_char.with_index { |ch, i| TBL[ch] = i }` emitted the boxed carrier, so
@@ -2598,7 +2613,10 @@ None. Run `20261031-052522` (iteration 365) is adopted: PASS 1,251, 0
 regressions, 66 DIFFs classified, baseline re-baselined (7,939 rows, seven
 changed rows). Its seven transitions are exactly iterations 361–364. Iteration
 366 adds one PASS (the constant hash block-store pin), so the next loop-owned
-full run should read PASS 1,252 / BUILDFAIL 305. The previous adoption was run
+full run should read PASS 1,252 / BUILDFAIL 305. Iteration 367 converts two
+build errors into named refusals (a String-mutating parameter called with an
+object), so it should read PASS 1,252 / BUILDFAIL 303 / REFUSED 6,316. The
+previous adoption was run
 `20261031-035023` (iteration
 360: PASS 1,244, 66 DIFFs, baseline re-baselined); before that
 `20261030-222506` (iteration 330), whose

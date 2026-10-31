@@ -1835,6 +1835,65 @@ static Scope *cr_constructor_scope(CrGen *g, const char *name, int recv) {
   return NULL;
 }
 
+/* A String|SpStr parameter is ANNOTATED in the emitted signature, so every call
+   site has to pass a String-ish value. A call that passes a DEFINITE non-string
+   (a user object whose `to_s` the body calls, an Integer, ...) would not build;
+   dropping the mark lets the parameter monomorphize per call site, which is
+   what the Ruby body needs. An unknown/poly argument may still be a String at
+   run time and never unmarks. */
+static void cr_spstr_param_prune(CrGen *g) {
+  if (g->spstr_params.n == 0) return;
+  NameSet drop; memset(&drop, 0, sizeof drop);
+  for (int s = 1; s < g->c->nscopes; s++) {
+    Scope *sc = &g->c->scopes[s];
+    if (!sc->pnames || sc->nparams <= 0) continue;
+    for (int pi = 0; pi < sc->nparams; pi++) {
+      const char *pn = sc->pnames[pi];
+      if (!pn) continue;
+      char key[192];
+      cr_pin_scope_key(key, sizeof key, sc, pn);
+      if (!nameset_has(&g->spstr_params, key)) continue;
+      for (int id = 0; id < g->nt->count; id++) {
+        if (nt_kind(g->nt, id) != NK_CallNode) continue;
+        const char *nm = nt_str(g->nt, id, "name");
+        if (!nm) continue;
+        int recv = nt_ref(g->nt, id, "receiver");
+        int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+        if (pi >= argc) continue;
+        TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+        Scope *callee = cr_callee_scope(g, nm, rt, recv < 0);
+        if (!callee) callee = cr_constructor_scope(g, nm, recv);
+        if (callee != sc) continue;
+        TyKind at = comp_ntype(g->c, argv[pi]);
+        if (at == TY_STRING || at == TY_STRBUF) continue;
+        if (at == TY_UNKNOWN || at == TY_POLY || cr_is_poly(at)) continue;
+        if (!ty_is_object(at)) continue;
+        /* The parameter is mutated as a mutable String in the body (that is
+           what marked it), so its emitted signature is the
+           String | SpStr union — and that signature cannot take an object. The
+           body would need per-call-site specialization with the mutable-String
+           treatment on top, which the representation does not carry. */
+        cr_mark_unsupported(g, id,
+          "a String parameter that is mutated as a mutable String and also "
+          "called with a non-String value (the emitted String | SpStr signature "
+          "cannot take the object)");
+        nameset_add_copy(&drop, key);
+        break;
+      }
+    }
+  }
+  if (drop.n == 0) { free(drop.names); return; }
+  NameSet kept; memset(&kept, 0, sizeof kept);
+  for (int i = 0; i < g->spstr_params.n; i++) {
+    const char *k = g->spstr_params.names[i];
+    if (!nameset_has(&drop, k)) nameset_add(&kept, k);
+  }
+  free(g->spstr_params.names);
+  g->spstr_params = kept;
+  for (int j = 0; j < drop.n; j++) free(drop.names[j]);
+  free(drop.names);
+}
+
 static void cr_scan_spstr_params(CrGen *g) {
   NameSet locals; memset(&locals, 0, sizeof locals);
   for (int round = 0; round < 4; round++) {
@@ -1988,6 +2047,9 @@ static void cr_scan_spstr_params(CrGen *g) {
     snprintf(key, sizeof key, "c%d@%s", sc->class_id, iv);
     cr_ns_add_key(&g->spstr_ivars, key, NULL);
   }
+  /* Any mark whose call sites disagree with the annotation is dropped HERE,
+     after every marking source has run. */
+  cr_spstr_param_prune(g);
   for (int i = 0; i < locals.n; i++) free(locals.names[i]);
   free(locals.names);
 }

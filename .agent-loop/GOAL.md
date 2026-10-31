@@ -223,7 +223,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       its seven transitions are exactly iterations 361–364 and the baseline is
       re-baselined from it. Iteration 366 adds one more (a constant hash filled
       inside a block pins K/V from its first store: 1 BUILDFAIL→PASS, no new
-      DIFF), so the next adoption should read **1,252**. The
+      DIFF), so the next adoption should read **1,252**. Iteration 367 converts
+      two build errors into named refusals (a String-mutating parameter called
+      with an object: 2 BUILDFAIL→REFUSED), so the run should read **1,252
+      PASS, BUILDFAIL 303, REFUSED 6,316**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

@@ -7742,6 +7742,23 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 367: a String-mutating parameter called with an object is refused by name (2 BUILDFAIL→REFUSED) (2026-10-31)
+
+`def tidy(str); str = str.to_s; str << "!"; … end` is called with a user object
+and with an SpStr. The body mutates the parameter with `<<`, so the emitter
+marks it SpStr-carrying and emits `def tidy(str : String | SpStr)`, which the
+object call site cannot satisfy. Dropping the mark (the obvious fix) makes the
+signature generic but the body then fails — `str = str.to_s` reassigns the
+local, Crystal types it `T | String`, and `str << "!"` is
+`undefined method '<<' for String`; wrapping the body's `to_s` in `SpStr.wrap`
+does not help either because the local stays a union with `T`. The shape needs
+per-call-site specialization with the mutable-String treatment on top, which the
+representation does not carry, so the mark is dropped and the call site is named
+instead. Manifest delta is exactly the two measured programs, both
+BUILDFAIL→**REFUSED** (`test_string_boxed_reader_copied_too_late`,
+`test_string_boxed_reader_copy_reopened_dup`). No PASS change, no regression, no
+new DIFF. Recorded in `experiments/2026-10-31-spstr-param-object-call.md`.
+
 ### M3 iteration 366: a constant hash filled inside a block pins K/V from its first store (1 BUILDFAIL→PASS) (2026-10-31)
 
 `TBL = {}` filled by `each_char.with_index { |ch, i| TBL[ch] = i }` emitted the
