@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 311: splat not an omitted arg)
-Base commit: `2674f6a74` (iteration 310)
+Last updated: 2026-10-30 (iteration 312: min/max SpStr overload)
+Base commit: `1c9f8677d` (iteration 311)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,208** adopted (run `20261030-174855`, 0 regressions); DIFF 58
 (0 fixable); BUILDFAIL 348; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,323
@@ -9,7 +9,18 @@ PASS **1,208** adopted (run `20261030-174855`, 0 regressions); DIFF 58
 REFUSED 6,324)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **a splat argument is not an omitted argument (correctness fix).**
+Status: **no source change; the widened-array min/max routing measured and
+reverted.** Routing `min`/`max` on a widened array to an `sp_cmp_any`-comparing
+helper fixes the boxed-union case, but `comp_ntype == TY_POLY_ARRAY` does not
+identify it: an `Array(SpStr)` (`[String.new("u"), ...]`) is typed the same and
+has a dedicated SpStr-answering overload precisely because `b.min << "1"`
+mutates the Array's own String. The boxed helper answers an `SpValue`, so
+`test_array_sample_min_max_mutates_element` regressed PASS→BUILDFAIL, and
+neither `spstr_arrays` membership test excluded it. The arm needs the receiver's
+EMITTED element type, which the min/max site does not compute. Reverted; counts
+hold (PASS 1,208, DIFF 58, BUILDFAIL 347, REFUSED 6,324). Recorded in
+`experiments/2026-10-30-minmax-spstr-overload.md`.
+Status (iteration 311): **a splat argument is not an omitted argument (correctness fix).**
 `f(*[1, 2])` on a two-parameter method folded to Ruby's omission raise
 (`wrong number of arguments (given 1, expected 2)`) because the arity fold
 counted the splat node as one argument. The fold now skips a call with any

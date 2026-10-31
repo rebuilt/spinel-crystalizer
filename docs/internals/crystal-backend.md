@@ -7005,6 +7005,17 @@ turned one program into a DIFF and gained no PASS. Manifest delta: one program,
 `test_splat_into_fixed_arity_builtin` BUILDFAIL→REFUSED. Expected: **PASS
 1,208**, DIFF 58, BUILDFAIL 347, REFUSED 6,324.
 
+### M3 iteration 312: widened-array min/max measured and reverted (2026-10-30)
+
+Routing `min`/`max` on a widened array to an `sp_cmp_any`-comparing helper fixes
+the boxed-union case (`[7, *[]].max`), but `TY_POLY_ARRAY` does not identify it:
+an `Array(SpStr)` is typed the same and has a dedicated SpStr-answering overload
+because `b.min << "1"` mutates the Array's own String. Routing it to the boxed
+helper regressed `test_array_sample_min_max_mutates_element` PASS→BUILDFAIL
+(`undefined method '<<' for SpValue`), and neither `spstr_arrays` membership
+test excluded it. Reverted; the arm needs the receiver's emitted element type,
+which the site does not compute.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
