@@ -1,14 +1,22 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 379: IO#read nilable use)
-Base commit: `9e54c8e21` (iteration 378)
+Last updated: 2026-10-31 (iteration 380: run `20261031-090731` adopted)
+Base commit: `666354fa3` (iteration 379)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,260** adopted (run `20261031-075347`, 0 regressions); **1,262 expected
-at HEAD**. DIFF 66 (0 fixable, 46 structural / 20 environmental); BUILDFAIL
-**291 expected at HEAD** (293 in the adopted run: iterations 375 and 379 landed
-after it); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **6,318 expected at HEAD**.
+PASS **1,262** adopted (run `20261031-090731`, 0 regressions). DIFF 66 (0
+fixable, 46 structural / 20 environmental); BUILDFAIL **291**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **6,318**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 380): **run `20261031-090731` adopted (1,262 PASS, 0
+regressions).** The driver's full run at HEAD `666354fa3` reports PASS 1,262 /
+DIFF 66 / EXITDIFF 2 / BUILDFAIL 291 / BUILDTIMEOUT 0 / REFUSED 6,318 over 7,939
+programs, with the corpus gate 0 regressions against the 1,260 baseline. Its
+three transitions are exactly iterations 375, 378 and 379:
+`test_hash_min_max_find` REFUSED→PASS, `test_io_nul_bytes` BUILDFAIL→PASS and
+`test_string_range_include_walk` BUILDFAIL→REFUSED. DIFF holds at 66 with every
+row classified, so the inventory is unchanged; the baseline is re-baselined
+(7,939 rows, three changed rows) and every gate is green.
 Status (iteration 379): **a local bound from IO#read asserts at a nil-unsafe use
 (1 BUILDFAIL→PASS).** `data = r.read(100)` is Crystal's `String?` while Ruby
 answers a String (nil only at EOF), so `data.length` did not build. Ruby raises
@@ -2756,12 +2764,12 @@ remains parked.
 
 ## Corpus re-baseline debt
 
-None. Run `20261031-075347` (iteration 376) is adopted: PASS 1,260, 0
-regressions, 66 DIFFs classified, baseline re-baselined (7,939 rows, nine changed
-rows). Its nine transitions are exactly iterations 371–374; iteration 375's
-String-range `member?` refusal is not in it, so that one row still reads
-BUILDFAIL and the next run should show PASS 1,260 / BUILDFAIL 292 / REFUSED
-6,319. The previous adoption was run `20261031-063957` (iteration 370:
+None. Run `20261031-090731` (iteration 380) is adopted: PASS 1,262, 0
+regressions, 66 DIFFs classified, baseline re-baselined (7,939 rows, three
+changed rows). Its three transitions are exactly iterations 375, 378 and 379 and
+the tree at HEAD matches it. The previous adoption was run `20261031-075347`
+(iteration 376: PASS 1,260, 66 DIFFs, baseline re-baselined); before that
+`20261031-063957` (iteration 370:
 PASS 1,253, 66 DIFFs, baseline re-baselined); before that
 `20261031-052522` (iteration 365:
 PASS 1,251, 66 DIFFs, baseline re-baselined); before that

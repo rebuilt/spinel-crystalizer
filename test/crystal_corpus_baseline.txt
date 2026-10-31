@@ -2860,7 +2860,7 @@ REFUSED     test_hash_merge_unresolved_argument
 REFUSED     test_hash_merge_variants
 REFUSED     test_hash_merge_with_block_defaults
 PASS        test_hash_merge_with_block
-REFUSED     test_hash_min_max_find
+PASS        test_hash_min_max_find
 REFUSED     test_hash_mixed_key_writes
 REFUSED     test_hash_mutation_during_each
 REFUSED     test_hash_new_arguments
@@ -3426,7 +3426,7 @@ REFUSED     test_io_instance_read_surface
 REFUSED     test_io_line_read_boxed_splat
 REFUSED     test_io_lines_chomp_paragraph
 REFUSED     test_io_nil_inspect
-BUILDFAIL   test_io_nul_bytes
+PASS        test_io_nul_bytes
 REFUSED     test_io_object_protocol
 REFUSED     test_io_offset_nil_wording
 REFUSED     test_io_outbuf_eof_boxed
@@ -7038,7 +7038,7 @@ REFUSED     test_string_range_endless_beginless
 REFUSED     test_string_range_endless_iterate
 REFUSED     test_string_range_endless_local_for_step
 REFUSED     test_string_range_fresh_ends
-BUILDFAIL   test_string_range_include_walk
+REFUSED     test_string_range_include_walk
 REFUSED     test_string_range_min_max_block
 REFUSED     test_string_range_overlap_bsearch
 REFUSED     test_string_range_slice_start_before_nil

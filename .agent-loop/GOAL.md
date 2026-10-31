@@ -254,7 +254,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       REFUSED→PASS), so the next adoption should read **1,261**. Iteration 379
       adds one more (a local bound from IO#read asserts at a nil-unsafe use: 1
       BUILDFAIL→PASS), so it should read **1,262 PASS, BUILDFAIL 291, REFUSED
-      6,318**. The
+      6,318**. Iteration 380 adopts run `20261031-090731` at HEAD `666354fa3`:
+      **1,262 PASS, 0 regressions** (DIFF 66, EXITDIFF 2, BUILDFAIL 291,
+      REFUSED 6,318); its three transitions are exactly iterations 375, 378 and
+      379 and the baseline is re-baselined from it. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

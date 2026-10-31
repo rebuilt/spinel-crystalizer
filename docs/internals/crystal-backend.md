@@ -7742,6 +7742,19 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 380: run `20261031-090731` adopted (1,262 PASS) (2026-10-31)
+
+The driver's full run at HEAD (`666354fa3`, iteration 379) is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,262 /
+DIFF 66 / EXITDIFF 2 / BUILDFAIL 291 / BUILDTIMEOUT 0 / REFUSED 6,318** over
+7,939 programs, with `crystal_corpus_gate.sh` reporting 0 regressions against the
+1,260 baseline. Its three transitions are exactly iterations 375, 378 and 379:
+`test_hash_min_max_find` REFUSED→PASS (the non-empty-hash fact),
+`test_io_nul_bytes` BUILDFAIL→PASS (the IO#read nil-unsafe-use assert) and
+`test_string_range_include_walk` BUILDFAIL→REFUSED (the String-range `member?`
+refusal). DIFF holds at 66 with every row classified, so the inventory is
+unchanged; the baseline diff is those three rows only and every gate is green.
+
 ### M3 iteration 379: a local bound from IO#read asserts at a nil-unsafe use (1 BUILDFAIL→PASS) (2026-10-31)
 
 `data = r.read(100)` is Crystal's `String?` while Ruby answers a String (nil only
