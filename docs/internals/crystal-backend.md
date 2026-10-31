@@ -7074,6 +7074,15 @@ regexp-dialect family, now visible for string-built regexps and recorded for the
 next re-baseline. Expected: **PASS 1,218**, DIFF 64, BUILDFAIL 350,
 REFUSED 6,305.
 
+### M3 iteration 318: `Regexp.escape` validated, not landed (2026-10-30)
+
+CRuby's `Regexp.escape` escapes `#` and the whitespace controls besides the
+metacharacters (probed char by char); a `String.build` helper with that exact
+set matches CRuby, but its only reachable program builds, prints its `match`
+line and then dies at an unrelated `not_nil!` in its tail (REFUSED→EXITDIFF, no
+PASS), so it is reverted. `Regexp.last_match` cannot be mapped either: `$~` is
+a named refusal.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 317: Regexp.new/compile)
-Base commit: `7d5e389e7` (iteration 316)
+Last updated: 2026-10-30 (iteration 318: Regexp.escape)
+Base commit: `7fb9ab641` (iteration 317)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,209** adopted (run `20261030-185147`, 0 regressions); DIFF 58
 (0 fixable); BUILDFAIL 347; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,323
@@ -9,7 +9,17 @@ PASS **1,209** adopted (run `20261030-185147`, 0 regressions); DIFF 58
 REFUSED 6,305)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **`Regexp.new`/`Regexp.compile` (5 PASS).** 28 sole-obstacle programs
+Status: **no source change; `Regexp.escape` validated and not landed.** CRuby's
+`Regexp.escape` escapes `#` and the whitespace controls (`\t \n \v \f \r`)
+besides the metacharacters; a `String.build` helper with that exact set matches
+CRuby on a char-by-char probe, but its only reachable program
+(`test_poly_local_is_a_string_narrow_in_tail_if`) builds, prints its `match`
+line and then dies at an unrelated `not_nil!` in its tail — REFUSED→EXITDIFF, a
+worse status with no PASS. Reverted; the escaper awaits a program whose tail
+does not diverge. `Regexp.last_match` cannot be mapped either: `$~` itself is a
+named refusal. Recorded in `experiments/2026-10-30-regexp-escape.md`; counts
+hold (PASS 1,218, DIFF 64, BUILDFAIL 350, REFUSED 6,305).
+Status (iteration 317): **`Regexp.new`/`Regexp.compile` (5 PASS).** 28 sole-obstacle programs
 name the constant `Regexp`, mostly `Regexp.new(pattern)`/`Regexp.compile(
 pattern)`. An arm maps the one-argument forms to `Regex.new(...)` and
 `x.is_a?(Regexp)` to `x.is_a?(Regex)`; the construction equals the regexp
