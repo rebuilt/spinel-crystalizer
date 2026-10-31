@@ -7618,6 +7618,21 @@ is used as a Hash key, while Crystal rejects it at COMPILE time inside its
 stdlib (the nilable-`hash` rung). Reverted; recorded in
 `experiments/2026-10-31-endless-def-ivar.md`.
 
+### M3 iteration 350: the nilable-`hash`-reader probe, no source change (2026-10-31)
+
+A class with `attr_reader :hash` over an ivar the program passes literal nil to
+declares the slot `Int64?`, and Crystal's own `Hash#hash` cannot build on it
+(`key.hash.to_u32!`); CRuby instead raises TypeError at the key use. Emitting
+the reader as `@hash || raise TypeError.new("nil can't be coerced into
+Integer")` (with `uses_class_render_type_error` set so the class is declared in
+the post-body prelude) makes the program build and run, and its `rescue` prints
+the same class. It still diverges: `g[R.new(5)]` answers nil where CRuby answers
+`:b`, because Crystal's Hash looks a key up with `==` where Ruby uses `hash` +
+`eql?` — the parked container-semantics rung. Manifest delta is that one program
+BUILDFAIL→DIFF: no PASS and a new DIFF, so it is reverted and belongs with the
+eql?-Hash rung. Recorded in
+`experiments/2026-10-31-nilable-hash-reader.md`.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

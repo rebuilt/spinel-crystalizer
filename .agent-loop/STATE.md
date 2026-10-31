@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 349: endless-def ivar probe, no source change)
-Base commit: `3bf376fa0` (iteration 348)
+Last updated: 2026-10-31 (iteration 350: nilable `hash` reader probe, no source change)
+Base commit: `7a5a6dcc8` (iteration 349)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,243** adopted (run `20261031-013619`, 0 regressions); DIFF 66 (0
 fixable, 46 structural / 20 environmental); BUILDFAIL **316 expected at HEAD**
@@ -9,6 +9,17 @@ fixable, 46 structural / 20 environmental); BUILDFAIL **316 expected at HEAD**
 BUILDTIMEOUT 0; REFUSED **6,312 expected at HEAD** (6,306 at the run).
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 350): **no source change; the nilable-`hash`-reader probe.**
+A class with `attr_reader :hash` over a slot the program passes literal nil to
+makes Crystal's own `Hash#hash` fail to build (`key.hash.to_u32!`); CRuby raises
+TypeError at the key use. Emitting the reader as `@hash || raise TypeError.new(…)`
+(with the post-body TypeError class) makes the program build and run and answer
+the same class from its `rescue` — but it still diverges: `g[R.new(5)]` is nil
+where CRuby answers `:b`, because Crystal's Hash looks a key up with `==` where
+Ruby uses `hash` + `eql?` (the parked container-semantics rung). Manifest delta
+is that one program BUILDFAIL→DIFF: no PASS, a new DIFF, so reverted. Recorded
+in `experiments/2026-10-31-nilable-hash-reader.md`. Counts hold (PASS 1,243
+expected, DIFF 66, BUILDFAIL 316, REFUSED 6,312).
 Status (iteration 349): **no source change; the endless-def ivar probe.** A
 class with `attr_reader :hash` and `def initialize(h) = @hash = h` failed inside
 Crystal's own `Hash#hash` (`key.hash.to_u32!`). `cr_ivar_assigned_in_init` scans
