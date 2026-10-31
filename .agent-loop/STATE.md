@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 387: $!.class through the shim)
-Base commit: `4e246f644` (iteration 386)
+Last updated: 2026-10-31 (iteration 388: IO#putc poly probe, no source change)
+Base commit: `013a2302c` (iteration 387)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,262** adopted (run `20261031-100955`, 0 regressions); **1,263 expected
 at HEAD** after iteration 386. DIFF 66 (0 fixable, 46 structural / 20
@@ -9,6 +9,16 @@ environmental); BUILDFAIL **289 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **6,319 expected at HEAD**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 388): **IO#putc on a container-held stream probed and reverted
+(no source change).** `box[0].putc 51` needs an `sp_io_putc` mapping, but the
+receiver predicate never fires: the analyzer resolves `box = [$stdout,
+$stderr]` to a poly array, so the element read is `poly` and neither the
+fresh-literal follow nor an element-type check matched (a debug print showed the
+arm reached with `kind=poly`). The seam is the poly container element's EMITTED
+type (the same emitted-union tracking gap BLOCKERS records for `sub`/`split`);
+`print`/`puts` work only because Crystal's IO has them natively. Reverted; no
+regression. Recorded in `experiments/2026-10-31-io-putc-poly.md`. Counts hold
+(PASS 1,263, DIFF 66, BUILDFAIL 289, REFUSED 6,319).
 Status (iteration 387): **`$!.class` renders through the class shim (neutral,
 correctness).** A `.class` read on `$!` emitted the raw Crystal class name
 (`SpErr.last…class()`), while an exception local's `.class` routes through

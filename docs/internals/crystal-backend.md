@@ -7742,6 +7742,22 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 388: IO#putc on a container-held stream probed (reverted) (2026-10-31)
+
+`test/poly_io_handle_methods.rb` fails on `box[0].putc 51` (Crystal's IO has
+`print`/`puts` but no `putc`). A `sp_io_putc(io, x)` mapping (an Integer's low
+byte or a String's first character, answering the argument) plus an extension of
+`cr_recv_is_io_const` to follow a constant-index read of a fresh array of IO
+constants was measured: a debug print showed the arm is reached with
+`kind=poly` and the receiver predicate never true — `box = [$stdout, $stderr]`
+is resolved by the analyzer to a poly array whose element read is `poly`, and
+neither the literal-follow nor an element-type check matched. `print`/`puts`
+work on the same receiver only because Crystal's IO has them natively. Reverted;
+the seam is the poly container element's EMITTED type (the same emitted-union
+tracking gap BLOCKERS records for `sub`/`split`). No source change, no
+regression. Recorded in `experiments/2026-10-31-io-putc-poly.md`. Counts hold
+(PASS 1,263, DIFF 66, BUILDFAIL 289, REFUSED 6,319).
+
 ### M3 iteration 387: `$!.class` renders through the class shim (neutral) (2026-10-31)
 
 Iteration 386 exposed that `$!.class` prints the RAW Crystal class name
