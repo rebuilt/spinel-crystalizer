@@ -7547,6 +7547,18 @@ exactly one program: `test_to_h_on_boxed_hash` BUILDFAIL→REFUSED. BUILDFAIL
 323→322, REFUSED 6,305→6,306, PASS/DIFF unchanged. Recorded in
 `experiments/2026-10-31-poly-to-h-nilable.md`.
 
+### M3 iteration 345: the stored-enumerator probe, no source change (2026-10-31)
+
+`e = h.select; e.with_index { |kv, i| … }` has no Crystal form: the stored
+enumerator is the materialized Hash of kept pairs, and `cr_emit_with_index`
+handles a stored enumerator only when an OFFSET argument is present. Probed in
+CRuby, the answer is not `each_with_index`'s — `h.select.with_index { |kv, i|
+i.odd? }` answers `{"b" => 2}`, a Hash of the pairs whose block answered truthy,
+and `h.reject.with_index { |kv, i| i.zero? }` answers `{"b" => 2, "c" => 3}` — so
+the lowering must remember the enumerator's own stored filter (the
+`stored_filter` model), a rung rather than a one-call mapping. No source change;
+recorded in `experiments/2026-10-31-stored-enumerator-with-index.md`.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
