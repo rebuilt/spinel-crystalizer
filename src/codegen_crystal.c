@@ -14689,8 +14689,32 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
         }
       }
       int ok = (tn > 0);
-      for (int i = 0; i < tn && ok; i++)
+      int all_ivar = (tn > 0);
+      for (int i = 0; i < tn && (ok || all_ivar); i++) {
         if (nt_kind(g->nt, targets[i]) != NK_LocalVariableTargetNode) ok = 0;
+        if (nt_kind(g->nt, targets[i]) != NK_InstanceVariableTargetNode) all_ivar = 0;
+      }
+      /* Ruby's `@a, @b = rhs` destructures the same way: Crystal's own
+         multi-assignment takes ivar targets and, for an Array RHS, indexes it
+         (an underfull RHS answers nil in both languages for a nilable slot).
+         Only the plain positional shape is claimed -- a rest/post target or a
+         class variable keeps the refusal. */
+      int mrest = nt_ref(g->nt, id, "rest");
+      int mpost = 0; nt_arr(g->nt, id, "rights", &mpost);
+      int mkind_ok = val >= 0 && (nt_kind(g->nt, val) == NK_CallNode ||
+                                  nt_kind(g->nt, val) == NK_ArrayNode);
+      if (all_ivar && mrest < 0 && mpost == 0 && mkind_ok) {
+        cr_indent(b, indent);
+        for (int i = 0; i < tn; i++) {
+          if (i) buf_puts(b, ", ");
+          const char *nm = nt_str(g->nt, targets[i], "name");
+          buf_puts(b, nm ? nm : "@?");
+        }
+        buf_puts(b, " = ");
+        cr_emit_expr(g, val, b);
+        buf_puts(b, "\n");
+        return;
+      }
       if (!ok) { cr_mark_unsupported(g, id, "a multi-assign with a non-local target"); return; }
       /* `a, b = [], []` has no local-write node for either empty literal, so
          the general tuple path emits both as Array(SpValue).new and later

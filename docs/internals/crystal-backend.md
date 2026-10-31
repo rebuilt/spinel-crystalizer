@@ -7016,6 +7016,18 @@ helper regressed `test_array_sample_min_max_mutates_element` PASS→BUILDFAIL
 test excluded it. Reverted; the arm needs the receiver's emitted element type,
 which the site does not compute.
 
+### M3 iteration 313: a multi-assign to instance variables (1 PASS) (2026-10-30)
+
+The sole-obstacle survey lists `a multi-assign with a non-local target` for 16
+programs, and the common shape is `@a, @b = rhs`: Crystal's own multi-assignment
+accepts ivar targets and indexes an Array RHS, as Ruby does, while the emitter
+required LOCAL targets. A MultiWriteNode whose targets are all ivars, with no
+rest/post target and a call or array-literal RHS, is now emitted natively; a
+control-expression RHS (which raised IndexError at run time in the first cut), a
+class variable and a rest/post split keep the named refusal. Manifest delta:
+`test_issue_3273` REFUSED→PASS. Expected: **PASS 1,209**, DIFF 58,
+BUILDFAIL 347, REFUSED 6,323.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

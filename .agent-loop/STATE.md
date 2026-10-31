@@ -1,15 +1,24 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 312: min/max SpStr overload)
-Base commit: `1c9f8677d` (iteration 311)
+Last updated: 2026-10-30 (iteration 313: ivar multi-assign)
+Base commit: `751c99628` (iteration 312)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,208** adopted (run `20261030-174855`, 0 regressions); DIFF 58
 (0 fixable); BUILDFAIL 348; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,323
-(expected at HEAD after iteration 311: PASS 1,208, DIFF 58, BUILDFAIL 347,
-REFUSED 6,324)
+(expected at HEAD after iterations 311-313: PASS 1,209, DIFF 58,
+BUILDFAIL 347, REFUSED 6,323)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **no source change; the widened-array min/max routing measured and
+Status: **a multi-assign to instance variables (1 PASS).** The survey lists
+`a multi-assign with a non-local target` for 16 programs; the common shape
+`@a, @b = rhs` is Crystal's own multi-assignment (ivar targets, Array RHS
+indexed), which the emitter refused for requiring LOCAL targets. A MultiWriteNode
+with all-ivar targets, no rest/post and a call or array-literal RHS is emitted
+natively; a control-expression RHS (which raised IndexError in the first cut), a
+class variable and a rest/post split keep the named refusal. Manifest delta:
+`test_issue_3273` REFUSED→PASS. Expected at HEAD: **PASS 1,209**, DIFF 58,
+BUILDFAIL 347, REFUSED 6,323.
+Status (iteration 312): **no source change; the widened-array min/max routing measured and
 reverted.** Routing `min`/`max` on a widened array to an `sp_cmp_any`-comparing
 helper fixes the boxed-union case, but `comp_ntype == TY_POLY_ARRAY` does not
 identify it: an `Array(SpStr)` (`[String.new("u"), ...]`) is typed the same and
@@ -1869,10 +1878,10 @@ in `BLOCKERS.md`, and then left the M2 count.
 ## Corpus re-baseline debt
 
 Run `20261030-164439` is adopted (PASS 1,200, 0 regressions, 56 DIFFs
-classified, inventory clean; re-baselined at iteration 305). Iterations 306–309, so HEAD matched it at adoption time. Iteration 311 (the
-splat arity fix: one BUILDFAIL→REFUSED) is not yet in a run: the next loop-owned
-full run should read **1,208 PASS, DIFF 58, BUILDFAIL 347, REFUSED 6,324** with
-no inventory change. The older runs `20261029-185031` (1,144) and
+classified, inventory clean; re-baselined at iteration 305). Iterations 306–309, so HEAD matched it at adoption time. Iterations 311 (the
+splat arity fix: one BUILDFAIL→REFUSED) and 313 (ivar multi-assign: +1 PASS) are
+not yet in a run: the next loop-owned full run should read **1,209 PASS, DIFF
+58, BUILDFAIL 347, REFUSED 6,323** with no inventory change. The older runs `20261029-185031` (1,144) and
 `20261029-180038` (1,136) are superseded.
 
 ## Tree note (other writer)
