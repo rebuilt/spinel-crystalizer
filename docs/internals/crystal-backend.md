@@ -7742,6 +7742,25 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 362: an index store widens a non-empty array literal (1 BUILDFAIL→PASS) (2026-10-31)
+
+The iteration-361 scan covered `push`/`<<`/`unshift`/`insert`/`concat`, not a
+single-index store: `b = [0, 0]; b[1] = x` with `x` an `Int64 | String` read
+stayed `Array(Int64)` and did not build, though the pinned store arm already
+emits `sp_arr_idx_store(a, i, sp_box(v))`. `[]=` now counts, but ONLY the
+single-INTEGER-index form: adding slice stores widened four programs whose
+`a[1..2] = [...]` is deliberately refused on a boxed receiver, so the scan
+requires `argc == 2` and an integer index. The gap store then needed two more
+pieces: its value is boxed on a pinned carrier, and when the local is in
+`gap_arrays` the widening branch spells `Array(SpValue | Nil)` — `sp_arr_gap_store`
+pads with `nil`, which a plain `Array(SpValue)` rejects
+(`expected argument #1 to 'Array(SpValue)#<<' to be SpValue, not Nil`). Manifest
+delta is two programs: `test_array_index_gap` BUILDFAIL→**PASS** (byte-identical
+to CRuby, gap and negative index included) and `test_tuple_elem_local`, still
+BUILDFAIL on the next seam (`@v = two[0]` emits `Int64 | String` into a
+`String?` slot — the tuple literal-index read typing). No regressions, no new
+DIFF. Recorded in `experiments/2026-10-31-array-index-store-widening.md`.
+
 ### M3 iteration 361: a foreign store widens a non-empty array literal (4 BUILDFAIL→PASS) (2026-10-31)
 
 `a = [1, 2]; a.push(:x)` widened the ANALYZER type but not the emitted one: the

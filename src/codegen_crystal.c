@@ -1051,8 +1051,8 @@ static void cr_find_pushed_elem(CrGen *g, const char *varname, Scope *decl_scope
    emitter answers it by boxing the carrier, the same Array(SpValue) the
    empty-literal pin uses. Only a HOMOGENEOUS scalar literal is widened: a
    literal that is already a union types itself, and a non-scalar element has
-   its own representation. Pushes and `<<` in the declaration's scope count; an
-   index write keeps cr_find_pushed_elem's refusal rule. */
+   its own representation. Pushes, `<<`, `concat` and index writes in the
+   declaration's scope count (the pinned carrier's store arms box and grow). */
 static int cr_literal_store_widens(CrGen *g, int val, const char *name, int decl_id) {
   if (!name || val < 0) return 0;
   int n = 0; const int *els = nt_arr(g->nt, val, "elements", &n);
@@ -1072,17 +1072,24 @@ static int cr_literal_store_widens(CrGen *g, int val, const char *name, int decl
     const char *nm = nt_str(g->nt, id, "name");
     if (!nm || !(sp_streq(nm, "push") || sp_streq(nm, "<<") ||
                  sp_streq(nm, "unshift") || sp_streq(nm, "prepend") ||
-                 sp_streq(nm, "insert") || sp_streq(nm, "concat"))) continue;
+                 sp_streq(nm, "insert") || sp_streq(nm, "concat") ||
+                 sp_streq(nm, "[]="))) continue;
     int recv = nt_ref(g->nt, id, "receiver");
     if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) continue;
     const char *rn = nt_str(g->nt, recv, "name");
     if (!rn || !sp_streq(rn, name)) continue;
     if (ds && comp_scope_of(g->c, id) != ds) continue;
     int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+    /* Only a single-INDEX store widens; a slice store (`a[1..2] = [...]`, the
+       three-argument form) is refused on a widened receiver, so it must not
+       turn one into the boxed carrier. */
+    if (sp_streq(nm, "[]=") &&
+        (argc != 2 || comp_ntype(g->c, argv[0]) != TY_INT)) continue;
     int is_concat = sp_streq(nm, "concat");
     int is_insert = sp_streq(nm, "insert");
+    int is_aset = sp_streq(nm, "[]=");
     for (int a = 0; a < argc; a++) {
-      if (is_insert && a == 0) continue;   /* the INDEX, not a stored value */
+      if ((is_insert || is_aset) && a == 0) continue;  /* the INDEX, not a value */
       TyKind at = comp_ntype(g->c, argv[a]);
       if (is_concat) {
         /* `concat` takes an ARRAY: it widens the element only when the
@@ -9743,7 +9750,15 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, ", ");
       cr_emit_expr(g, argv[0], b);
       buf_puts(b, ", ");
-      cr_emit_expr(g, argv[1], b);
+      /* A pinned (boxed) array holds SpValues, so the gap store's value is
+         boxed like every other store onto it. */
+      if (cr_recv_pin_kind(g, recv) == 1) {
+        buf_puts(b, "sp_box(");
+        cr_emit_expr(g, argv[1], b);
+        buf_puts(b, ")");
+      } else {
+        cr_emit_expr(g, argv[1], b);
+      }
       buf_puts(b, ")");
       return 1;
     }
@@ -15935,13 +15950,18 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
              literal to a union annotation ("type must be Array(SpValue), not
              Array(Int64)"). */
           int en2 = 0; const int *els2 = nt_arr(g->nt, val, "elements", &en2);
+          /* A nil-GAP array (a store past the end pads with nil) additionally
+             needs the nil arm in its element type: `sp_arr_gap_store` pushes
+             nil into the holes, which a plain Array(SpValue) rejects. */
+          int gappin = cr_pin_has(g, &g->gap_arrays, id, name) != 0;
           cr_indent(b, indent);
-          buf_printf(b, "%s : Array(SpValue) = [", cr_local(name));
+          buf_printf(b, "%s : Array(SpValue%s) = [", cr_local(name),
+                     gappin ? " | Nil" : "");
           for (int i = 0; i < en2; i++) {
             if (i) buf_puts(b, ", ");
             cr_emit_boxed(g, els2[i], b);
           }
-          buf_puts(b, "] of SpValue\n");
+          buf_printf(b, "] of SpValue%s\n", gappin ? "?" : "");
           nameset_add(&g->locals, name);
           cr_pin_add_local(g, &g->poly_arrays, id, name);
           return;

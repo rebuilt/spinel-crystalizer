@@ -211,7 +211,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       iterations 356–357 (one BUILDFAIL→PASS, two BUILDFAIL→REFUSED) and the
       baseline is re-baselined from it. Iteration 361 adds four more (a foreign
       store widens a non-empty array literal: 4 BUILDFAIL→PASS, no new DIFF), so
-      the next adoption should read **1,248**. The
+      the next adoption should read **1,248**. Iteration 362 adds one more (a
+      single-index store widens the same carrier: 1 BUILDFAIL→PASS), so the next
+      adoption should read **1,249**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
