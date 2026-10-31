@@ -7742,6 +7742,22 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 370: run `20261031-063957` adopted (1,253 PASS) (2026-10-31)
+
+The driver's full run at HEAD (`08390abbf`) is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,253 /
+DIFF 66 / EXITDIFF 2 / BUILDFAIL 300 / BUILDTIMEOUT 0 / REFUSED 6,318** over
+7,939 programs, with `crystal_corpus_gate.sh` reporting 0 regressions against
+the 1,251 baseline. Its six transitions are exactly iterations 366–369:
+`test_issue_2879` BUILDFAIL→PASS (the constant hash block-store pin) and
+`test_map_bang_widens_element_type` BUILDFAIL→PASS (the `map!` widening), plus
+four BUILDFAIL→REFUSED from the two refusal rungs
+(`test_array_transpose_nil`, `test_dup_untyped_index_write_shape`,
+`test_string_boxed_reader_copied_too_late`,
+`test_string_boxed_reader_copy_reopened_dup`). DIFF holds at 66 with every row
+classified, so the inventory is unchanged; the baseline diff is those six rows
+only and every gate is green.
+
 ### M3 iteration 369: `map!` with a foreign block answer widens the receiver (1 BUILDFAIL→PASS) (2026-10-31)
 
 `a = [1, 2]; a.map! { |x| x.to_s }` replaces every element with a String, but

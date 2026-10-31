@@ -1,14 +1,22 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 369: map! widening)
-Base commit: `24fec97a5` (iteration 368)
+Last updated: 2026-10-31 (iteration 370: run `20261031-063957` adopted)
+Base commit: `08390abbf` (iteration 369)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,251** adopted (run `20261031-052522`, 0 regressions); **1,253 expected
-at HEAD** after iteration 369. DIFF 66 (0 fixable, 46 structural / 20
-environmental); BUILDFAIL **300 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **6,318 expected at HEAD**.
+PASS **1,253** adopted (run `20261031-063957`, 0 regressions). DIFF 66 (0
+fixable, 46 structural / 20 environmental); BUILDFAIL **300**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **6,318**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 370): **run `20261031-063957` adopted (1,253 PASS, 0
+regressions).** The driver's full run at HEAD `08390abbf` reports PASS 1,253 /
+DIFF 66 / EXITDIFF 2 / BUILDFAIL 300 / BUILDTIMEOUT 0 / REFUSED 6,318 over 7,939
+programs, with the corpus gate 0 regressions against the 1,251 baseline. Its six
+transitions are exactly iterations 366–369: two BUILDFAIL→PASS (the constant
+hash block-store pin, the `map!` widening) and four BUILDFAIL→REFUSED (the two
+refusal rungs). DIFF holds at 66 with every row classified, so the inventory is
+unchanged; the baseline is re-baselined (7,939 rows, six changed rows) and every
+gate is green.
 Status (iteration 369): **`map!` with a foreign block answer widens the receiver
 (1 BUILDFAIL→PASS).** `a = [1, 2]; a.map! { |x| x.to_s }` stores Strings into
 `Array(Int64)`. The pinned-carrier arm (`sp_map_bang_boxed`) already boxed each
@@ -2618,39 +2626,30 @@ closed. Experiment notes for each iteration are in `.agent-loop/experiments/`.
 A row that is genuinely structural was reclassified only with a written reason
 in `BLOCKERS.md`, and then left the M2 count.
 
-## Next frontier (iteration 365, from run `20261031-052522`)
+## Next frontier (iteration 370, from run `20261031-063957`)
 
-306 BUILDFAILs, still a long tail. The measured candidates, cheapest first:
-(a) the boxed push through a parameter (`test_array_push_value_poly_elem`:
-`add(x) = x << {}[3]` emits `Array(Int64)#<<(SpValue)` — the call boundary must
-carry the nil/boxed element, the parked nil-extension/boxed-boundary rung);
-(b) the three remaining `Pointer#copy_from` concat programs
-(`Array(Int64)#concat(Array(Float64))`, the union-to-union and the nilable
-forms — the same parameter-boundary rung); (c) the `eql?`-Hash / poly-hash key
-model (BLOCKERS: boxed-key read + boxed-element store + the boxed element method
-surface, needs a full run); (d) `Struct#values_at` with Float/Range offsets
-(Ruby's truncation rule and the exact IndexError text); (e) the stored-filter
-enumerator (`h.select.with_index` — the `stored_filter` model). Every bucket
-large enough to be a rung in the obstacle survey is parked; the productive unit
-remains the one-or-two-program tail plus any rung measured cheap enough to
-validate on a subset.
+300 BUILDFAILs, a long tail (largest first-error cluster 3). The measured
+candidates: (a) the typed `Hash#[]=` cluster (3, `test_hash_store_boxed_returns`
+and siblings) — the parked poly-hash/boxed-store model; (b) the parameter-boundary
+`Pointer#copy_from` concat shapes (3) — the parked poly/nil boundary rung; (c)
+`test_array_push_value_poly_elem` (`x << {}[3]` through a parameter — the same
+boundary rung); (d) `Struct#values_at` with Float/Range offsets (needs Ruby's
+truncation rule, the exact IndexError/TypeError texts and the boxed-struct arm);
+(e) the mutable-String container reads (`sp_mut_index` on a mixed container);
+(f) any new widening-family member — the iteration-361/369 declaration scan has
+paid a PASS per extension, so re-survey the `#[]=`, `map!`, `concat`, `push`
+family first. Every bucket large enough to be a rung in the obstacle survey
+remains parked.
 
 ## Corpus re-baseline debt
 
-None. Run `20261031-052522` (iteration 365) is adopted: PASS 1,251, 0
-regressions, 66 DIFFs classified, baseline re-baselined (7,939 rows, seven
-changed rows). Its seven transitions are exactly iterations 361–364. Iteration
-366 adds one PASS (the constant hash block-store pin), so the next loop-owned
-full run should read PASS 1,252 / BUILDFAIL 305. Iteration 367 converts two
-build errors into named refusals (a String-mutating parameter called with an
-object), so it should read PASS 1,252 / BUILDFAIL 303 / REFUSED 6,316. Iteration
-368 converts two more build errors into named refusals (a call on a polymorphic
-parameter), so it should read PASS 1,252 / BUILDFAIL 301 / REFUSED 6,318.
-Iteration 369 adds one PASS (a `map!` block answering a foreign kind widens the
-receiver), so it should read PASS 1,253 / BUILDFAIL 300. The
-previous adoption was run
+None. Run `20261031-063957` (iteration 370) is adopted: PASS 1,253, 0
+regressions, 66 DIFFs classified, baseline re-baselined (7,939 rows, six changed
+rows). Its six transitions are exactly iterations 366–369 and the tree at HEAD
+matches it. The previous adoption was run `20261031-052522` (iteration 365:
+PASS 1,251, 66 DIFFs, baseline re-baselined); before that
 `20261031-035023` (iteration
-360: PASS 1,244, 66 DIFFs, baseline re-baselined); before that
+360: PASS 1,244, 66 DIFFs, baseline re-baselined), and before that
 `20261030-222506` (iteration 330), whose
 baseline was re-baselined (7,939 rows) and both owed inventory
 rows written

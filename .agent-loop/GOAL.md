@@ -231,7 +231,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       the run should read **1,252 PASS, BUILDFAIL 301, REFUSED 6,318**. Iteration
       369 adds one PASS (a `map!` block answering a foreign kind widens the
       receiver: 1 BUILDFAIL→PASS), so the run should read **1,253 PASS,
-      BUILDFAIL 300**. The
+      BUILDFAIL 300**. Iteration 370 adopts run `20261031-063957` at HEAD:
+      **1,253 PASS, 0 regressions** (DIFF 66, EXITDIFF 2, BUILDFAIL 300,
+      REFUSED 6,318); its six transitions are exactly iterations 366–369 and the
+      baseline is re-baselined from it. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

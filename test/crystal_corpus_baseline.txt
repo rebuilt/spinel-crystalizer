@@ -309,7 +309,7 @@ PASS        test_array_to_h_pairs
 PASS        test_array_to_h_sort_bang_block
 PASS        test_array_to_h_user_class_slot
 PASS        test_array_transpose_mixed_rows
-BUILDFAIL   test_array_transpose_nil
+REFUSED     test_array_transpose_nil
 PASS        test_array_transpose_poly_elements
 PASS        test_array_transpose_typed_elements
 REFUSED     test_array_unresolved_inspect_no_segv
@@ -1871,7 +1871,7 @@ REFUSED     test_dup_in_base_method_subclass
 REFUSED     test_dup_in_proc_declares_pool
 REFUSED     test_dup_in_proc_subclass
 REFUSED     test_duplicate_underscore_params
-BUILDFAIL   test_dup_untyped_index_write_shape
+REFUSED     test_dup_untyped_index_write_shape
 PASS        test_dynamic_class_new_defaults
 REFUSED     test_dynamic_class_new_fed_back
 PASS        test_dynamic_class_new
@@ -3531,7 +3531,7 @@ PASS        test_issue_2875
 REFUSED     test_issue_2876
 REFUSED     test_issue_2877
 PASS        test_issue_2878
-BUILDFAIL   test_issue_2879
+PASS        test_issue_2879
 REFUSED     test_issue_2880
 REFUSED     test_issue_2881
 REFUSED     test_issue_2882
@@ -4227,7 +4227,7 @@ REFUSED     test_map_bang_element_kind
 PASS        test_map_bang_empty_receiver
 REFUSED     test_map_bang_fresh_receiver
 BUILDFAIL   test_map_bang_nil_elem
-BUILDFAIL   test_map_bang_widens_element_type
+PASS        test_map_bang_widens_element_type
 REFUSED     test_map_bang_with_index
 REFUSED     test_map_block_string_new_join
 PASS        test_map_each_cons_typed
@@ -6758,8 +6758,8 @@ REFUSED     test_string_binary_tag_sources
 REFUSED     test_string_block_param_store_unaffected
 BUILDFAIL   test_string_boxed_local_container_element
 BUILDFAIL   test_string_boxed_local_iterator_element
-BUILDFAIL   test_string_boxed_reader_copied_too_late
-BUILDFAIL   test_string_boxed_reader_copy_reopened_dup
+REFUSED     test_string_boxed_reader_copied_too_late
+REFUSED     test_string_boxed_reader_copy_reopened_dup
 REFUSED     test_string_boxed_reader_mutation
 REFUSED     test_string_boxed_reader_query_reopened
 REFUSED     test_string_byteindex
