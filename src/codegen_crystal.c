@@ -10296,7 +10296,29 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
   /* A no-argument call on a BOXED value whose class is unknown: dispatch through
-     the runtime seam (SpBox#sp_send reaches the per-class arms). */
+     the runtime seam (SpBox#sp_send reaches the per-class arms). A POLY
+     PARAMETER is NOT that value: Crystal emits the parameter unannotated and
+     specializes it per call site, so the receiver is the concrete call-site
+     type (an Array, a Nil, a user class) and `sp_send_any` takes only SpValue.
+     The dispatch seam has no container arm and Ruby's nil/TypeError answers
+     differ per kind, so the shape is named instead of shipped as a build
+     error. */
+  if (recv >= 0 && block < 0 && argc == 0 && cr_node_is_spvalue(g, recv) &&
+      (srt == TY_POLY || srt == TY_UNKNOWN) && cr_recv_is_poly_param(g, recv) &&
+      !nameset_has(&g->boxed_locals, nt_str(g->nt, recv, "name")) &&
+      !(sp_streq(name, "to_s") || sp_streq(name, "inspect") ||
+        sp_streq(name, "class") || sp_streq(name, "nil?") ||
+        sp_streq(name, "==") || sp_streq(name, "!=") ||
+        sp_streq(name, "is_a?") || sp_streq(name, "kind_of?") ||
+        sp_streq(name, "instance_of?") || sp_streq(name, "object_id") ||
+        sp_streq(name, "hash") || sp_streq(name, "equal?") ||
+        sp_streq(name, "respond_to?") || sp_streq(name, "!"))) {
+    cr_mark_unsupported(g, id, "a call on a polymorphic parameter (Crystal "
+                              "specializes the parameter per call site, so the "
+                              "boxed dispatch seam cannot take it)");
+    buf_puts(b, "nil");
+    return 1;
+  }
   if (recv >= 0 && block < 0 && argc == 0 && cr_node_is_spvalue(g, recv) &&
       (srt == TY_POLY || srt == TY_UNKNOWN) &&
       !(sp_streq(name, "to_s") || sp_streq(name, "inspect") ||

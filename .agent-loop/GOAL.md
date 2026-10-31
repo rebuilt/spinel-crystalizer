@@ -226,7 +226,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       DIFF), so the next adoption should read **1,252**. Iteration 367 converts
       two build errors into named refusals (a String-mutating parameter called
       with an object: 2 BUILDFAIL→REFUSED), so the run should read **1,252
-      PASS, BUILDFAIL 303, REFUSED 6,316**. The
+      PASS, BUILDFAIL 303, REFUSED 6,316**. Iteration 368 converts two more
+      build errors into named refusals (a call on a polymorphic parameter), so
+      the run should read **1,252 PASS, BUILDFAIL 301, REFUSED 6,318**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

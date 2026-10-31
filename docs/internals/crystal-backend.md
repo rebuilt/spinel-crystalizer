@@ -7742,6 +7742,23 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 368: a call on a polymorphic parameter is refused by name (2 BUILDFAIL→REFUSED) (2026-10-31)
+
+`test_array_transpose_nil` calls `a.transpose` on a parameter used with `[1]`,
+`nil` and `[]`. The emitter treats a poly local as a boxed `SpValue`, so the
+no-argument dispatch arm emitted `sp_send_any(a, "transpose")` — but a PARAMETER
+is emitted unannotated and Crystal specializes it per call site, so the receiver
+is `Array(Int64)`: `expected argument #1 to 'sp_send_any' to be SpValue, not
+Array(Int64)`. Dropping the arm only moves the error (`Array(Int64)#transpose`
+needs `Array(Array(T))`), and Ruby answers three different things here (TypeError
+for `[1]`, NoMethodError for nil, `[]` for the empty array), which one emitted
+body cannot give; the runtime seam has no container arm (that is the parked
+boxed-dispatch rung). The call is now refused by name, keeping the `SpValue`
+behaviour for a genuinely boxed local (`boxed_locals`). Manifest delta is two
+programs, both BUILDFAIL→**REFUSED**: `test_array_transpose_nil` and
+`test_dup_untyped_index_write_shape`. No PASS change, no regression, no new
+DIFF. Recorded in `experiments/2026-10-31-poly-param-send-refusal.md`.
+
 ### M3 iteration 367: a String-mutating parameter called with an object is refused by name (2 BUILDFAIL→REFUSED) (2026-10-31)
 
 `def tidy(str); str = str.to_s; str << "!"; … end` is called with a user object

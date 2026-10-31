@@ -1,14 +1,28 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 367: String-mutating parameter refused)
-Base commit: `b8f2d7b37` (iteration 366)
+Last updated: 2026-10-31 (iteration 368: poly-parameter call refused)
+Base commit: `c6d3300e2` (iteration 367)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,251** adopted (run `20261031-052522`, 0 regressions); **1,252 expected
 at HEAD** after iteration 366. DIFF 66 (0 fixable, 46 structural / 20
-environmental); BUILDFAIL **303 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **6,316 expected at HEAD**.
+environmental); BUILDFAIL **301 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **6,318 expected at HEAD**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 368): **a call on a polymorphic parameter is refused by name
+(2 BUILDFAIL→REFUSED).** `a.transpose` on a parameter used with `[1]`, `nil`
+and `[]` emitted `sp_send_any(a, "transpose")` because a poly local is treated
+as a boxed SpValue — but a parameter is emitted unannotated and Crystal
+specializes it per call site, so the receiver is `Array(Int64)`. Dropping the
+arm only moves the error (`Array(Int64)#transpose` needs `Array(Array(T))`), and
+Ruby answers three different things (TypeError, NoMethodError, `[]`) that one
+body cannot give; the runtime seam has no container arm (parked boxed-dispatch
+rung). The call is refused by name, keeping the `SpValue` path for a genuinely
+boxed local. Manifest delta is `test_array_transpose_nil` and
+`test_dup_untyped_index_write_shape`, both BUILDFAIL→**REFUSED**. No PASS
+change, no regression, no new DIFF. Gate green. Recorded in
+`experiments/2026-10-31-poly-param-send-refusal.md`. Next full run should read
+**PASS 1,252**, BUILDFAIL 301, REFUSED 6,318.
 Status (iteration 367): **a String-mutating parameter called with an object is
 refused by name (2 BUILDFAIL→REFUSED).** `def tidy(str); str = str.to_s;
 str << "!"; end` called with a user object and with an SpStr emitted
@@ -2615,7 +2629,9 @@ changed rows). Its seven transitions are exactly iterations 361–364. Iteration
 366 adds one PASS (the constant hash block-store pin), so the next loop-owned
 full run should read PASS 1,252 / BUILDFAIL 305. Iteration 367 converts two
 build errors into named refusals (a String-mutating parameter called with an
-object), so it should read PASS 1,252 / BUILDFAIL 303 / REFUSED 6,316. The
+object), so it should read PASS 1,252 / BUILDFAIL 303 / REFUSED 6,316. Iteration
+368 converts two more build errors into named refusals (a call on a polymorphic
+parameter), so it should read PASS 1,252 / BUILDFAIL 301 / REFUSED 6,318. The
 previous adoption was run
 `20261031-035023` (iteration
 360: PASS 1,244, 66 DIFFs, baseline re-baselined); before that
