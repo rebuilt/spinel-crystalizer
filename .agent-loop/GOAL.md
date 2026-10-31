@@ -185,7 +185,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       the next adoption should read **1,236**. Iteration 333 adds two more (a
       global written a mutable SpStr gets a `String | SpStr` slot: 2
       BUILDFAIL→PASS, no new DIFF), so the next adoption should read **1,238**.
-      The
+      Iteration 334 adds one more (Ruby's multi-argument `concat` folds into a
+      chain of one-argument calls: 1 BUILDFAIL→PASS, no new DIFF), so the next
+      adoption should read **1,239**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

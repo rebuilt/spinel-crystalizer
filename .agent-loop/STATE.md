@@ -1,14 +1,26 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 333: an SpStr global slot, +2 PASS)
-Base commit: `caf8fe415` (iteration 332)
+Last updated: 2026-10-30 (iteration 334: multi-argument concat, +1 PASS)
+Base commit: `9492d29e7` (iteration 333)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,227** adopted (run `20261030-222506`, 0 regressions); **1,238 expected
-at HEAD** after iterations 331–333. DIFF 66 (0 fixable, 45 structural / 21
-environmental); BUILDFAIL **326 expected at HEAD** (337 at the run); EXITDIFF 2;
+PASS **1,227** adopted (run `20261030-222506`, 0 regressions); **1,239 expected
+at HEAD** after iterations 331–334. DIFF 66 (0 fixable, 45 structural / 21
+environmental); BUILDFAIL **325 expected at HEAD** (337 at the run); EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED 6,307.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 334): **Ruby's multi-argument `concat` is a chain of
+one-argument calls (1 BUILDFAIL→PASS).** `s.concat("a", "b")` (and
+`[1].concat([2], [3])`) take any number of arguments in Ruby and answer the
+receiver, while Crystal's `SpStr#concat`/`Array#concat` take one. An arm folds
+the multi-argument form into `(recv.concat(a0).concat(a1))` — no runtime edit,
+so no other program's prelude moves. Manifest delta is 2 programs:
+`test_string_concat_chain_long` BUILDFAIL→**PASS**, one unchanged BUILDFAIL. The
+rejection gate's stale `expect_refuse "Array#concat with several arguments"` pin
+moved to the difference ledger as `expect_agree "concat_multi_argument"`
+(agree=106 refuse=19 diverge=3), since the shape now builds and agrees with
+CRuby. Recorded in `experiments/2026-10-30-concat-multi-arg.md`. Expected at
+HEAD: **PASS 1,239**, DIFF 66, BUILDFAIL 325, REFUSED 6,307.
 Status (iteration 333): **a global written a mutable SpStr gets a
 `String | SpStr` slot (2 BUILDFAIL→PASS).** `$g = +"g"` is an SpStr, but the
 SpGlob slot was spelled from the analyzer's kind (`String?`), so the emitted

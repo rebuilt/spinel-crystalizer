@@ -58,7 +58,6 @@ expect_refuse "a user-defined \`is_a?\`" \
 # The cheap-tail shapes whose Crystal surface has no exact equivalent.
 expect_refuse "Array#assoc" 'p [[1, 2]].assoc(1)'
 expect_refuse "Range#overlap?" 'p((1..2).overlap?(2..3))'
-expect_refuse "Array#concat with several arguments" 'p [1].concat([2], [3])'
 expect_refuse "Array#fetch with a Bool index" 'p [1].fetch(true)'
 expect_refuse "Range#last(n) on an endless" 'p((1..).last(2))'
 

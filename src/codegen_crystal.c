@@ -11066,6 +11066,23 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's `concat` takes any number of arguments (String#concat appends each,
+     Array#concat appends each array) and answers the receiver; Crystal's
+     SpStr#concat and Array#concat take ONE. Fold the multi-argument form into a
+     chain of one-argument calls, which is exact in both languages. */
+  if (recv >= 0 && argc >= 2 && block < 0 && sp_streq(name, "concat") &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    buf_puts(b, "(");
+    cr_emit_recv(g, recv, b);
+    for (int i = 0; i < argc; i++) {
+      buf_puts(b, ".concat(");
+      cr_emit_expr(g, argv[i], b);
+      buf_puts(b, ")");
+    }
+    buf_puts(b, ")");
+    return 1;
+  }
+
   /* A String|SpStr parameter's append dispatches on the runtime arm. */
   if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "<<") &&
       cr_read_is_spstr_param(g, recv)) {

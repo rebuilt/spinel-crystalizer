@@ -937,6 +937,11 @@ Rec.new.run'
 # inside the block boxes. The analyzer rewrites these builtins into synthesized
 # `__enum_...` helpers that move the receiver to argument 0, so the seed is
 # argument 1 there -- the pin pre-pass accounts for both spellings.
+# Ruby's `concat` takes any number of arguments and answers the receiver, while
+# Crystal's SpStr#concat and Array#concat take one: the multi-argument form is
+# folded into a chain of one-argument calls.
+expect_agree "concat_multi_argument" 'p [1].concat([2], [3])
+s = +"a"; p s.concat("b", "c"), s'
 expect_agree "each_with_object_accumulator" 'p({a: 1}.each_with_object([]) { |x, a| a << x })
 p({a: 1, b: 2}.each_with_object({}) { |x, a| a[x[0]] = x[1] })
 r = [2, 3].each_with_object([1]) { |e, acc| acc << e * 10 }

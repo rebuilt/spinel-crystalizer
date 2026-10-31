@@ -7370,6 +7370,24 @@ BUILDFAIL: `test_string_append_through_new_global` and
 `experiments/2026-10-30-spstr-global-slot.md`. Expected: **PASS 1,238**,
 DIFF 66, BUILDFAIL 326, REFUSED 6,307.
 
+### M3 iteration 334: Ruby's multi-argument `concat` folds into a chain (1 BUILDFAIL→PASS) (2026-10-30)
+
+Ruby's `String#concat` and `Array#concat` take any number of arguments and
+answer the receiver; Crystal's `SpStr#concat` and `Array#concat` take one, so
+the sixty-link chain in `test_string_concat_chain_long` stopped at
+`.concat("3", "4")` with `wrong number of arguments for 'SpStr#concat'`. An arm
+in `cr_emit_call_special` folds a multi-argument `concat` into
+`(recv.concat(a0).concat(a1)…)` — exact in both languages and no runtime edit,
+so no other program's prelude moves. Manifest delta is 2 programs:
+`test_string_concat_chain_long` BUILDFAIL→PASS, `test_safe_nav_push_nil_array`
+unchanged BUILDFAIL. The rejection gate's stale
+`expect_refuse "Array#concat with several arguments"` pin was replaced by a
+difference-ledger `expect_agree "concat_multi_argument"` case (the shape now
+builds and agrees with CRuby for both the Array and the mutable-String form), so
+the ledger reads agree=106 refuse=19 diverge=3. No new DIFF. Recorded in
+`experiments/2026-10-30-concat-multi-arg.md`. Expected: **PASS 1,239**, DIFF 66,
+BUILDFAIL 325, REFUSED 6,307.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
