@@ -7742,6 +7742,22 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 398: nested-class boxing plus boxed `.class` still needs a third piece (reverted) (2026-10-31)
+
+Implementing iteration 397's two pieces together (the top-level nested `sp_box`
+overload post-pass with the constant-segment validity check, and
+`cr_node_is_spvalue` on the `.class` boxed arm) makes the program build and makes
+the non-local spelling `N::Doc.new.frag.d.class` emit `sp_class_of_boxed(...)`,
+but the LOCAL-receiver spelling `f.d.class` still emits
+`sp_class_of_exc(f.d())` and answers `SpValue`. `cr_scan_returns_boxed` also
+missed an endless def (`def d = @d` has no StatementsNode; routed through
+`cr_tail_stmt` it now marks `N::Frag#d`), yet `cr_callee_scope` for `f.d` with
+`f : MyFrag` (a subclass) does not resolve to the `N::Frag#d` key. Three pieces
+are needed, not two — the third is inherited-getter callee-scope resolution for
+`returns_boxed`. Reverted; no source change, no regression. Recorded in
+`experiments/2026-10-31-nested-boxing-three-pieces.md`. Counts hold (PASS 1,267,
+DIFF 66, BUILDFAIL 288, REFUSED 6,315).
+
 ### M3 iteration 397: nested-class `sp_box` overloads probed (reverted) (2026-10-31)
 
 `test/subclass_ctor_local_beside_path_new` fails on `@d = sp_box(d)` with

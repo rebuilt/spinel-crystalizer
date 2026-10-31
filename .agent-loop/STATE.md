@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 397: nested-class boxing probe, no source change)
-Base commit: `513fbf47e` (iteration 396)
+Last updated: 2026-10-31 (iteration 398: nested boxing needs a third piece, no source change)
+Base commit: `d47a633bd` (iteration 397)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,265** adopted (run `20261031-131033`, 0 regressions); **1,267 expected
 at HEAD** after iteration 396. DIFF 66 (0 fixable, 46 structural / 20
@@ -9,6 +9,19 @@ environmental); BUILDFAIL **288 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **6,315 expected at HEAD**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 398): **nested-class boxing plus boxed `.class` still needs a
+third piece (reverted, no source change).** Implementing iteration 397's two
+pieces together (the top-level nested `sp_box` overload post-pass with the
+constant-segment validity check, and `cr_node_is_spvalue` on the `.class` boxed
+arm) makes the program build and the non-local spelling
+`N::Doc.new.frag.d.class` emit `sp_class_of_boxed`, but the local-receiver
+`f.d.class` still renders `sp_class_of_exc(f.d())` as `SpValue`.
+`cr_scan_returns_boxed` missed the endless def (`def d = @d`; routed through
+`cr_tail_stmt` it marks `N::Frag#d`), yet `cr_callee_scope` for `f.d` with
+`f : MyFrag` does not resolve to that key. Three pieces are needed — the third is
+inherited-getter callee-scope resolution for `returns_boxed`. Reverted; recorded
+in `experiments/2026-10-31-nested-boxing-three-pieces.md`. Counts hold (PASS
+1,267, DIFF 66, BUILDFAIL 288, REFUSED 6,315).
 Status (iteration 397): **nested-class `sp_box` overloads probed and reverted (no
 source change).** `@d = sp_box(d)` with `d : N::Doc` needs a boxing overload for
 a namespaced class; a namespaced class is emitted inside its module, where a body
