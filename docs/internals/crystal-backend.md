@@ -7742,6 +7742,20 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 360: run `20261031-035023` adopted (1,244 PASS) (2026-10-31)
+
+The driver's run at HEAD (`5891e598e`) is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,244 /
+DIFF 66 / EXITDIFF 2 / BUILDFAIL 313 / BUILDTIMEOUT 0 / REFUSED 6,314** over
+7,939 programs, with `crystal_corpus_gate.sh` reporting 0 regressions against
+the 1,243 baseline. Its three transitions are exactly iterations 356–357:
+`test_call_arg_eval_order_scalar` BUILDFAIL→PASS (the guarded pop/shift `T?`
+helpers) and `test_hash_new_block_container` plus
+`test_hash_new_block_key_type` BUILDFAIL→REFUSED (the block-only `Hash.new`
+carrier naming `counts["x"] += 1`). DIFF holds at 66 with every row classified,
+so the inventory is unchanged; the baseline diff is those three rows only and
+every gate is green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

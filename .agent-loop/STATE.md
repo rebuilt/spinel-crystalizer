@@ -1,14 +1,24 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 359: boxed-hash seams mapped)
-Base commit: `f121fb007` (iteration 358)
+Last updated: 2026-10-31 (iteration 360: run `20261031-035023` adopted)
+Base commit: `5891e598e` (iteration 359)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,243** adopted (run `20261031-022811`, 0 regressions); **1,244 expected
-at HEAD** after iteration 356. DIFF 66 (0 fixable, 46 structural / 20
-environmental); BUILDFAIL **313 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **6,314 expected at HEAD**.
+PASS **1,244** adopted (run `20261031-035023`, 0 regressions). DIFF 66 (0
+fixable, 46 structural / 20 environmental); BUILDFAIL **313**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **6,314**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 360): **run `20261031-035023` adopted (1,244 PASS, 0
+regressions).** The driver's run at HEAD `5891e598e` reports PASS 1,244 / DIFF 66
+/ EXITDIFF 2 / BUILDFAIL 313 / BUILDTIMEOUT 0 / REFUSED 6,314 over 7,939
+programs, with the corpus gate 0 regressions against the 1,243 baseline. Its
+three transitions are exactly iterations 356–357:
+`test_call_arg_eval_order_scalar` BUILDFAIL→PASS (the guarded pop/shift `T?`
+helpers) and `test_hash_new_block_container` plus
+`test_hash_new_block_key_type` BUILDFAIL→REFUSED (the block-only `Hash.new`
+carrier). DIFF holds at 66 with every row classified, so the inventory is
+unchanged; the baseline diff is those three rows only and every gate is green
+(manifest check included — no emission changed in this step).
 Status (iteration 359): **no source change; the boxed-hash model's remaining
 seams mapped by hand-patching the emitted program.** `test_hash_new_block_container`
 now emits its carrier (iteration 357) and its compound assign is expressible
@@ -2482,8 +2492,11 @@ in `BLOCKERS.md`, and then left the M2 count.
 
 ## Corpus re-baseline debt
 
-None: run `20261030-222506` (iteration 330) is adopted, its baseline is
-re-baselined (7,939 rows) and both owed inventory rows are written
+None. Run `20261031-035023` (iteration 360) is adopted: PASS 1,244, 0
+regressions, 66 DIFFs classified, baseline re-baselined (7,939 rows). Its three
+transitions are iterations 356–357. Run `20261030-222506` (iteration 330) was the
+previous adoption, its baseline re-baselined (7,939 rows) and both owed inventory
+rows written
 (`test_array_eql_to_ary_operand` `coercion`/`structural`,
 `test_array_nil_bit_after_shift_and_backtrack` `nil-extension`/`structural`).
 Iterations 326–329 are all in that run. The older runs `20261030-211416` (1,225)

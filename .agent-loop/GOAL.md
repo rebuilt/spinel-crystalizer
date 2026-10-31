@@ -205,7 +205,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       iterations 341–344 and the baseline is re-baselined from it. Iteration 351
       adopted run `20261031-022811` at HEAD: **1,243 PASS, 0 regressions**
       (DIFF 66, EXITDIFF 2, BUILDFAIL 316, REFUSED 6,312); its only transitions
-      are iteration 346's six class-value refusals. The
+      are iteration 346's six class-value refusals. Iteration 360 adopted run
+      `20261031-035023` at HEAD: **1,244 PASS, 0 regressions** (DIFF 66,
+      EXITDIFF 2, BUILDFAIL 313, REFUSED 6,314); its three transitions are
+      iterations 356–357 (one BUILDFAIL→PASS, two BUILDFAIL→REFUSED) and the
+      baseline is re-baselined from it. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

@@ -1052,7 +1052,7 @@ REFUSED     test_cached_index_nil_cold
 REFUSED     test_cached_store_nilable_value
 REFUSED     test_call_and_write
 PASS        test_call_arg_eval_order
-BUILDFAIL   test_call_arg_eval_order_scalar
+PASS        test_call_arg_eval_order_scalar
 BUILDFAIL   test_call_arg_int_to_obj_cast
 REFUSED     test_call_args_read_in_place
 REFUSED     test_call_arg_valueless
@@ -2865,9 +2865,9 @@ REFUSED     test_hash_mixed_key_writes
 REFUSED     test_hash_mutation_during_each
 REFUSED     test_hash_new_arguments
 REFUSED     test_hash_new_block_argument
-BUILDFAIL   test_hash_new_block_container
+REFUSED     test_hash_new_block_container
 REFUSED     test_hash_new_block_frame
-BUILDFAIL   test_hash_new_block_key_type
+REFUSED     test_hash_new_block_key_type
 REFUSED     test_hash_new_block_return
 REFUSED     test_hash_new_capacity_computed
 REFUSED     test_hash_new_container_elem
