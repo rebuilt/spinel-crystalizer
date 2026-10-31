@@ -14078,6 +14078,14 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "class") &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
     int render = g->cur_ctx.class_render;
+    /* `$!.class` is Ruby lands on the exception class, whose Crystal spelling
+       differs for several classes (`IO::Error` prints "IO::Error" where Ruby
+       prints "IOError"); it always renders, never compares. */
+    if (!render && recv >= 0 &&
+        nt_kind(g->nt, recv) == NK_GlobalVariableReadNode) {
+      const char *gn = nt_str(g->nt, recv, "name");
+      if (gn && (sp_streq(gn, "!") || sp_streq(gn, "$!"))) render = 1;
+    }
     if (!render && g->parent) {
       int par = g->parent[id];
       if (par >= 0 && nt_kind(g->nt, par) == NK_CallNode &&

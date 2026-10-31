@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 386: IO#pid)
-Base commit: `d9dc86168` (iteration 385)
+Last updated: 2026-10-31 (iteration 387: $!.class through the shim)
+Base commit: `4e246f644` (iteration 386)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,262** adopted (run `20261031-100955`, 0 regressions); **1,263 expected
 at HEAD** after iteration 386. DIFF 66 (0 fixable, 46 structural / 20
@@ -9,6 +9,17 @@ environmental); BUILDFAIL **289 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **6,319 expected at HEAD**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 387): **`$!.class` renders through the class shim (neutral,
+correctness).** A `.class` read on `$!` emitted the raw Crystal class name
+(`SpErr.last…class()`), while an exception local's `.class` routes through
+`sp_class_of_exc`; Crystal spells `DivisionByZeroError`, `IO::Error`,
+`File::NotFoundError` differently from Ruby. The `.class` arm's render flag now
+also fires for the `$!` global read (probe: `1/0` prints `ZeroDivisionError` for
+both `e.class` and `$!.class`, matching CRuby). Manifest delta 40 programs; a
+targeted run shows no status change (29 PASS held, 1 DIFF and 10 BUILDFAIL
+unchanged). No regression, no new DIFF. Gate green. Recorded in
+`experiments/2026-10-31-last-error-class.md`. Counts hold (PASS 1,263, DIFF 66,
+BUILDFAIL 289, REFUSED 6,319).
 Status (iteration 386): **IO#pid answers Ruby's nil after its closed-stream check
 (1 BUILDFAIL→PASS).** Ruby's `IO#pid` answers nil for a regular file and raises
 `IOError "closed stream"` on a closed one; Crystal has no `pid` and the model

@@ -7742,6 +7742,20 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 387: `$!.class` renders through the class shim (neutral) (2026-10-31)
+
+Iteration 386 exposed that `$!.class` prints the RAW Crystal class name
+(`SpErr.last.not_nil!.class()`), while a `.class` read on an exception LOCAL
+routes through `sp_class_of_exc`; Crystal spells several exception classes
+differently (`DivisionByZeroError`, `IO::Error`, `File::NotFoundError`), so the
+raw read diverges wherever the class is rendered. The `.class` arm's `render`
+flag now also fires for the `$!` global read. Probe: `begin; 1/0; rescue => e;
+p e.class, $!.class; end` printed `ZeroDivisionError` / `DivisionByZeroError`
+before and `ZeroDivisionError` twice after, matching CRuby. Manifest delta 40
+programs; a targeted run over exactly those shows no status change (29 PASS
+held, 1 DIFF and 10 BUILDFAIL unchanged). No regression, no new DIFF. Recorded
+in `experiments/2026-10-31-last-error-class.md`.
+
 ### M3 iteration 386: IO#pid answers Ruby's nil (after its closed-stream check) (1 BUILDFAIL→PASS) (2026-10-31)
 
 `test/file_pid_closed.rb` failed on `undefined method 'pid' for File`. Ruby's
