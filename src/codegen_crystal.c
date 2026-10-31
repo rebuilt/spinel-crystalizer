@@ -2708,6 +2708,40 @@ static int cr_recv_gap_array(CrGen *g, int recv) {
   return n && cr_pin_has(g, &g->gap_arrays, recv, n);
 }
 
+/* The ivar name (WITHOUT the `@`) that a zero-argument method answers when its
+   whole body is that one ivar read, or NULL. A hand-written getter
+   (`def items; @items; end`) has exactly the shape a generated attr_reader is
+   emitted in, so every place that asks "what does this reader answer" can ask
+   the same question of it. */
+static const char *cr_single_ivar_body(CrGen *g, Scope *sc) {
+  if (!sc || sc->is_cmethod || sc->body < 0) return NULL;
+  int stmt = sc->body;
+  const char *bt = nt_type(g->nt, sc->body);
+  if (bt && sp_streq(bt, "StatementsNode")) {
+    int n = 0; const int *arr = nt_arr(g->nt, sc->body, "body", &n);
+    if (n != 1) return NULL;
+    stmt = arr[0];
+  }
+  if (stmt < 0 || nt_kind(g->nt, stmt) != NK_InstanceVariableReadNode) return NULL;
+  return nt_str(g->nt, stmt, "name");
+}
+
+/* The instance-method scope for `name` on `cid` or an emitted ancestor, or
+   NULL. Crystal dispatches a bare call and a receiver call through the same
+   chain, so a getter a subclass inherits is found here. */
+static Scope *cr_method_scope_in_chain(CrGen *g, const char *name, int cid) {
+  if (!name || cid < 0 || cid >= g->c->nclasses) return NULL;
+  for (int c = cid; c >= 0 && c < g->c->nclasses;
+       c = cr_emitted_parent(g, &g->c->classes[c])) {
+    for (int s = 1; s < g->c->nscopes; s++) {
+      Scope *q = &g->c->scopes[s];
+      if (q->class_id == c && !q->is_cmethod && q->name && sp_streq(q->name, name))
+        return q;
+    }
+  }
+  return NULL;
+}
+
 static int cr_recv_pin_kind(CrGen *g, int recv) {
   if (recv < 0) return 0;
   NodeKind k = nt_kind(g->nt, recv);
@@ -2798,6 +2832,21 @@ static int cr_recv_pin_kind(CrGen *g, int recv) {
             int pk = cr_ivar_pin_kind_in(g, c, iv);
             if (pk) { g->pin_depth--; return pk; }
           }
+        }
+        /* A HAND-WRITTEN getter (`def items; @items; end`) answers the same
+           ivar, so a push through it stores into the carrier the ivar's pin
+           chose, exactly like an attr_reader -- and an inherited getter is
+           found through the chain. */
+        for (int c = tci; c >= 0 && c < g->c->nclasses;
+             c = cr_emitted_parent(g, &g->c->classes[c])) {
+          Scope *gs = cr_method_scope_in_chain(g, cn, c);
+          if (!gs || gs->class_id != c) continue;
+          const char *giv = cr_single_ivar_body(g, gs);
+          if (!giv) continue;
+          /* The node's ivar name already carries the `@` (the declaration
+             spells it `@items`), which is what cr_ivar_pin_kind_in keys on. */
+          int pk = cr_ivar_pin_kind_in(g, c, giv);
+          if (pk) { g->pin_depth--; return pk; }
         }
         g->pin_depth--;
       }
@@ -4110,6 +4159,39 @@ static int cr_recv_nilable_reader(CrGen *g, int recv) {
   return 0;
 }
 
+/* A HAND-WRITTEN getter (`def items; @items; end`) whose ivar declaration is
+   nilable answers `T?` exactly like a generated attr_reader, so a call on its
+   result must assert at the use site (Ruby raises NoMethodError on a nil
+   receiver). `c.items << x` through such a getter shipped `items().<<(x)` on
+   `Array(SpValue) | Nil` and did not build. */
+static int cr_recv_nilable_getter(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, recv, "name");
+  if (!nm || nt_ref(g->nt, recv, "block") >= 0) return 0;
+  int an = 0;
+  call_args(g->nt, recv, &an);
+  if (an != 0) return 0;
+  /* The getter may be INHERITED (`Sub#more` calls the `items` Box defines), so
+     the lookup walks the emitted parent chain from the receiver's class (or
+     from the enclosing class for a bare call). */
+  int r = nt_ref(g->nt, recv, "receiver");
+  int cid;
+  if (r >= 0) {
+    TyKind rt = comp_ntype(g->c, r);
+    cid = ty_is_object(rt) ? ty_object_class(rt) : -1;
+  } else {
+    cid = g->cur_class;
+  }
+  if (cid < 0 || cid >= g->c->nclasses) return 0;
+  Scope *sc = cr_method_scope_in_chain(g, nm, cid);
+  if (!sc || sc->class_id < 0) return 0;
+  const char *iv = cr_single_ivar_body(g, sc);
+  if (!iv) return 0;
+  char key[176];
+  snprintf(key, sizeof key, "c%d@%s", sc->class_id, iv);
+  return nameset_has(&g->nilable_ivars, key);
+}
+
 static void cr_emit_recv(CrGen *g, int recv, Buf *b) {
   /* The receiver position's nil-tolerance: 1 for a nil-safe read (`[]`, `min`,
      `max`, `gets`, `nil?`/`inspect`/`to_s`), 0 when the call itself would fail
@@ -4123,6 +4205,7 @@ static void cr_emit_recv(CrGen *g, int recv, Buf *b) {
   if (!nok) {
     int assert_nil = cr_recv_nilable_ivar(g, recv);
     if (!assert_nil) assert_nil = cr_recv_nilable_reader(g, recv);
+    if (!assert_nil) assert_nil = cr_recv_nilable_getter(g, recv);
     if (!assert_nil && recv >= 0 && nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
       const char *rn = nt_str(g->nt, recv, "name");
       assert_nil = rn && cr_pin_has(g, &g->nilable_locals, recv, rn);

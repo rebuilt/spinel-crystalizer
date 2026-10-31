@@ -1,11 +1,11 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 323: inheritance-chain header/body, +1 PASS)
-Base commit: `63841c6f9` (iteration 322)
+Last updated: 2026-10-30 (iteration 324: nilable getters, +2 PASS)
+Base commit: `f07f6cdac` (iteration 323)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,218** adopted (run `20261030-194323`, 0 regressions); **1,223 expected
-at HEAD** after iterations 321–323. DIFF 64 (0 fixable, 44 structural / 20
-environmental); BUILDFAIL 345 at HEAD (350 at the run); EXITDIFF 2;
+PASS **1,218** adopted (run `20261030-194323`, 0 regressions); **1,225 expected
+at HEAD** after iterations 321–324. DIFF 64 (0 fixable, 44 structural / 20
+environmental); BUILDFAIL 343 at HEAD (350 at the run); EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED 6,305.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
@@ -61,6 +61,20 @@ ancestor already answers is no longer re-emitted. Manifest delta is 16 programs
 BUILDFAIL on the next gap (nilable-container read / poly param). No new DIFF, no
 inventory change. Recorded in `experiments/2026-10-30-inheritance-chain-header.md`.
 Expected at HEAD: **PASS 1,223**, DIFF 64, BUILDFAIL 345, REFUSED 6,305.
+Status (iteration 324): **a hand-written getter over a nilable ivar (2
+BUILDFAIL→PASS).** `def items; @items; end` on a class with no `initialize`
+answers `Array(SpValue)?` (the ivar is nil before the first write, as in Ruby),
+but only a generated attr_reader asserted `.not_nil!` at the call site; a push
+through a hand-written getter shipped `items().<<(...)` on `| Nil` and did not
+build. `cr_recv_nilable_getter` now applies the same rule (walking the emitted
+parent chain, since a subclass inherits the getter), and `cr_recv_pin_kind`
+asks a hand-written getter for its ivar's empty-literal pin too, so the pushed
+element is boxed. Manifest delta is 3 programs:
+`test_implicit_reader_push_user_shift_def_getter` and
+`test_safe_nav_void_method` BUILDFAIL→**PASS**, one unchanged BUILDFAIL. No new
+DIFF, no inventory change. Recorded in
+`experiments/2026-10-30-nilable-getter.md`. Expected at HEAD: **PASS 1,225**,
+DIFF 64, BUILDFAIL 343, REFUSED 6,305.
 **Next frontier (surveyed from the adopted run):** the build-fail survey reports
 350 BUILDFAILs in a long tail (largest cluster 3), so the unit is a family rung.
 Cheapest named candidates, in order: (a) ~~`String#match` with a block~~ —
@@ -73,11 +87,11 @@ is Crystal's stdlib `Box`~~ — **landed at iteration 323** (1 BUILDFAIL→PASS:
 the header spells the parent through `cr_class_type_name`, and an inherited
 attr reader is no longer copied into the subclass, where it shadowed an
 included module). The measured next candidates from the 16-program sweep: the
-nilable-container read (`items().<<(...)` on `Array(SpValue) | Nil`, which holds
-`test_implicit_reader_push_user_shift_def_getter` and three more of the seven
-still-BUILDFAIL chain programs — a nilable-ivar/read family, not a chain bug),
-then the typed-store/`sp_store_any` clusters (3+3+2+2) of the
-boxed-container family parked in `BLOCKERS.md`.
+nilable-container read (`items().<<(...)` on `Array(SpValue) | Nil`) —
+**landed at iteration 324** (2 BUILDFAIL→PASS: a hand-written getter over a
+nilable ivar asserts like a generated reader, and its ivar's empty-literal pin
+is found through the chain), then the typed-store/`sp_store_any` clusters
+(3+3+2+2) of the boxed-container family parked in `BLOCKERS.md`.
 Status (iteration 319): **no source change; `String#byteslice` validated and not landed.**
 Ruby's `byteslice(start, len)`/`(range)` answers nil out of range and for a
 NEGATIVE length; Crystal's `byte_slice?` matches every probed case (byte

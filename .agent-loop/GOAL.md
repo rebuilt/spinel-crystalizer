@@ -160,7 +160,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       emitted class header/body for an inheritance chain: the parent is spelled
       through `cr_class_type_name` and an inherited attr reader is no longer
       copied into the subclass; 1 BUILDFAIL→PASS, no new DIFF), so the next
-      adoption should read **1,223**. The
+      adoption should read **1,223**. Iteration 324 adds two more (a
+      hand-written getter over a nilable ivar asserts like a generated reader,
+      and its ivar's empty-literal pin is found through the chain: 2
+      BUILDFAIL→PASS, no new DIFF), so the next adoption should read **1,225**.
+      The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

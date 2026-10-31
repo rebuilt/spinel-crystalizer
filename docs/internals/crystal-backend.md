@@ -7172,6 +7172,27 @@ DIFF, no inventory change. Recorded in
 `experiments/2026-10-30-inheritance-chain-header.md`. Expected: **PASS 1,223**,
 DIFF 64, BUILDFAIL 345, REFUSED 6,305.
 
+### M3 iteration 324: a hand-written getter over a nilable ivar (2 BUILDFAIL→PASS) (2026-10-30)
+
+`def items; @items; end` on a class with no `initialize` answers
+`Array(SpValue)?` — the ivar is nil before the first write, exactly as in Ruby,
+so the declaration stays nilable and a synthesized `initialize` seeds it. Only
+a GENERATED attr_reader asserted `.not_nil!` at the call site, so a push through
+a hand-written getter shipped `items().<<(...)` on `Array(SpValue) | Nil` and
+did not build. `cr_recv_nilable_getter` now applies the same rule to any
+zero-argument method whose whole body is one ivar read, walking the emitted
+parent chain (a subclass inherits the getter, `Sub#more` calls Box's `items`).
+Behind it, the push still did not typecheck: `cr_recv_pin_kind` asked the
+attr_reader list for the ivar's empty-literal pin, so an inherited getter's
+`Array(SpValue)` was unknown and the element stayed unboxed; the same
+`cr_single_ivar_body` shape is now asked of hand-written getters too (the node's
+ivar name already carries the `@`, which is the key the pin lookup expects).
+Manifest delta is 3 programs: `test_implicit_reader_push_user_shift_def_getter`
+and `test_safe_nav_void_method` BUILDFAIL→PASS, one unchanged BUILDFAIL. No new
+DIFF, no inventory change. Recorded in
+`experiments/2026-10-30-nilable-getter.md`. Expected: **PASS 1,225**, DIFF 64,
+BUILDFAIL 343, REFUSED 6,305.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
