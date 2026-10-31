@@ -1,16 +1,27 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 339: Symbol case mapping refused by name)
-Base commit: `a91e99d36` (iteration 338)
+Last updated: 2026-10-31 (iteration 340: run `20261031-005151` adopted)
+Base commit: `0e33212e4` (iteration 339)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,227** adopted (run `20261030-222506`, 0 regressions); **1,242 expected
-at HEAD** after iterations 331–336. DIFF 66 (0 fixable, 45 structural / 21
-environmental); BUILDFAIL **326 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED 6,303. (The driver's run `20261030-235837` reports 1,240 / 67 / 327 /
-6,303 and is NOT adopted: it predates iterations 335–336, which fix the aliasing
-DIFF and add the literal-receiver widening.)
+PASS **1,242** adopted (run `20261031-005151`, 0 regressions); DIFF 66 (0
+fixable, 46 structural / 20 environmental); BUILDFAIL 325; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED 6,304. This is the expected HEAD count after iterations
+331–339, now baselined.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 340): **run `20261031-005151` adopted (1,242 PASS, 0
+regressions).** The driver's delta run at HEAD `0e33212e4` reports PASS 1,242 /
+DIFF 66 / EXITDIFF 2 / BUILDFAIL 325 / BUILDTIMEOUT 0 / REFUSED 6,304 over 7,939
+programs, with the corpus gate 0 regressions against the 1,227 baseline. Its
+transitions are exactly iterations 331–339: fifteen PASS gains (thirteen
+BUILDFAIL→PASS and two REFUSED→PASS — `test_concat_self_alias_snapshot` and
+`test_typed_array_concat_poly_arg`), two REFUSED→BUILDFAIL
+(`test_concat_source_evaluated_once`, `test_poly_array_concat_unshift_rindex` —
+the multi-argument concat rung's next gap, an element-type mismatch inside
+Crystal's `Array#concat`) and one BUILDFAIL→REFUSED
+(`test_symbol_inspect_nonascii`). DIFF holds at 66 with every row classified, so
+the inventory is unchanged; the baseline is re-baselined (7,939 rows) and every
+gate is green.
 Status (iteration 339): **Symbol case mapping is refused by name (1
 BUILDFAIL→REFUSED).** `:café.upcase` BUILDFAILs on `undefined method 'upcase'
 for Symbol`; Ruby's `Symbol#upcase`/`downcase`/`capitalize`/`swapcase` answer a
