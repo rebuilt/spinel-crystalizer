@@ -183,7 +183,7 @@ DIFF        test_array_literal_range_past_end
 PASS        test_array_literal_splat_keeps_nil
 REFUSED     test_array_local_append_prepend_widen
 PASS        test_array_map_bang
-BUILDFAIL   test_array_member_empty_var
+PASS        test_array_member_empty_var
 REFUSED     test_array_minmax_block
 PASS        test_array_mul_negative_raises
 PASS        test_array_mutator_capture_widens
@@ -1901,7 +1901,7 @@ REFUSED     test_dyn_send_splat_builtin
 REFUSED     test_each_break_no_setjmp
 REFUSED     test_each_char_with_index_break_value
 REFUSED     test_each_codepoint_block
-BUILDFAIL   test_each_codepoint_with_index_boxed
+PASS        test_each_codepoint_with_index_boxed
 PASS        test_each_cons_block_destructure
 PASS        test_each_cons_map_types
 REFUSED     test_each_cons_slice_chain_nil_elem
@@ -2823,7 +2823,7 @@ REFUSED     test_hash_index_setop_poly_value
 PASS        test_hash_inspect_poly
 PASS        test_hash_inspect_symbol_key_label
 REFUSED     test_hash_int_and_or_assign
-REFUSED     test_hash_int_int_nested
+PASS        test_hash_int_int_nested
 REFUSED     test_hash_int_keyed_delete
 REFUSED     test_hash_int_keyed_none_one
 REFUSED     test_hash_int_key_nullable_nil
@@ -2935,7 +2935,7 @@ PASS        test_hash_simple_returns
 PASS        test_hash_slice
 REFUSED     test_hash_solo_block_pair
 REFUSED     test_hash_sort_by_key_rooted
-REFUSED     test_hash_sort_by
+PASS        test_hash_sort_by
 REFUSED     test_hash_sort_pairs
 REFUSED     test_hash_spaceship_equal
 REFUSED     test_hash_splat_to_a
@@ -3579,7 +3579,7 @@ REFUSED     test_issue_2931
 REFUSED     test_issue_2932
 REFUSED     test_issue_2933
 REFUSED     test_issue_2934
-BUILDFAIL   test_issue_2935
+PASS        test_issue_2935
 REFUSED     test_issue_2936
 REFUSED     test_issue_2937
 PASS        test_issue_2938
@@ -5201,7 +5201,7 @@ PASS        test_poly_hash_fetch_with_default
 BUILDFAIL   test_poly_hash_index_dispatch
 REFUSED     test_poly_hash_inspect
 REFUSED     test_poly_hash_is_int_with_user_hash
-BUILDFAIL   test_poly_hash_key_p_kinds
+REFUSED     test_poly_hash_key_p_kinds
 REFUSED     test_poly_hash_merge_beside_user_method
 REFUSED     test_poly_hash_merge_long_keywords
 REFUSED     test_poly_hash_slice_recv_from_dispatch
@@ -6936,7 +6936,7 @@ PASS        test_string_index_assign_forms
 PASS        test_string_index_assign_through_container
 REFUSED     test_string_index_assign_through_reader
 DIFF        test_string_index_multibyte_offsets
-BUILDFAIL   test_string_index_negative_start
+PASS        test_string_index_negative_start
 REFUSED     test_string_index_nil_typeerror
 REFUSED     test_string_index_poly_pattern
 REFUSED     test_string_index_regexp_param
@@ -7067,7 +7067,7 @@ REFUSED     test_string_returned_arg_stored_element
 PASS        test_string_returned_arg_stored_literal
 PASS        test_string_returned_arg_stored
 PASS        test_string_returned_arg_stored_unaffected
-BUILDFAIL   test_string_rpartition_empty_separator
+PASS        test_string_rpartition_empty_separator
 PASS        test_string_rpartition_regex
 REFUSED     test_string_scan_block_kept_mutation
 DIFF        test_string_scan_literal
@@ -7271,7 +7271,7 @@ BUILDFAIL   test_struct_to_h_block_key
 BUILDFAIL   test_struct_to_h_block
 PASS        test_struct_to_h
 PASS        test_struct_value_equality
-BUILDFAIL   test_struct_values_at_float_offset
+REFUSED     test_struct_values_at_float_offset
 REFUSED     test_struct_valuesat_hash_set_init_wave10
 REFUSED     test_struct_values_fresh_receiver_root
 REFUSED     test_struct_yield_initialize

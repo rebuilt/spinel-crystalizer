@@ -7742,6 +7742,23 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 376: run `20261031-075347` adopted (1,260 PASS) (2026-10-31)
+
+The driver's full run at HEAD (`784067377`, iteration 374) is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,260 /
+DIFF 66 / EXITDIFF 2 / BUILDFAIL 293 / BUILDTIMEOUT 0 / REFUSED 6,318** over
+7,939 programs, with `crystal_corpus_gate.sh` reporting 0 regressions against the
+1,253 baseline. Its nine transitions are exactly iterations 371–374: six PASS
+gains (`test_each_codepoint_with_index_boxed`, `test_string_index_negative_start`,
+`test_string_rpartition_empty_separator`, `test_issue_2935`,
+`test_array_member_empty_var` and the two REFUSED→PASS Hash pair programs
+`test_hash_int_int_nested`, `test_hash_sort_by`) plus two BUILDFAIL→REFUSED
+(`test_struct_values_at_float_offset`, `test_poly_hash_key_p_kinds`). Iteration
+375's String-range `member?` refusal landed AFTER the run, so the baseline still
+records that program as BUILDFAIL; the next run should read PASS 1,260 /
+BUILDFAIL 292 / REFUSED 6,319. DIFF holds at 66 with every row classified, so the
+inventory is unchanged; every gate is green.
+
 ### M3 iteration 375: String-range `member?` refused; the `upto` walk is not reproducible (1 BUILDFAIL→REFUSED) (2026-10-31)
 
 Ruby's `Range#include?`/`#member?` on a STRING range is the `String#upto` walk,

@@ -246,7 +246,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       refusal, so the run should read **1,260 PASS, BUILDFAIL 293, REFUSED
       6,318**. Iteration 375 converts one more build error into a named refusal
       (String-range `member?`), so the run should read **1,260 PASS, BUILDFAIL
-      292, REFUSED 6,319**. The
+      292, REFUSED 6,319**. Iteration 376 adopts run `20261031-075347` at HEAD
+      `784067377`: **1,260 PASS, 0 regressions** (DIFF 66, EXITDIFF 2, BUILDFAIL
+      293, REFUSED 6,318); its nine transitions are exactly iterations 371–374
+      and the baseline is re-baselined from it. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
