@@ -225,6 +225,9 @@ typedef struct {
                            TypeError otherwise). */
   int uses_len_any;     /* size/length on a union-emitted local went through
                            sp_len_any (String/SpStr/Array/Hash size, Int#size). */
+  int uses_nil_pred;    /* the program defines a user `nil?` (emitted as
+                           sp_nil_pred_user), so every `.nil?` went through the
+                           sp_nil_pred dispatch (user classes, then Nil/other). */
   int uses_chars_any;   /* `chars` on a poly/union receiver went through
                            sp_chars_any (String arm only). */
   int uses_each_byte;   /* each_byte/each_codepoint on a poly/union receiver went
@@ -5838,6 +5841,13 @@ static const char *cr_def_name(const char *name) {
   if (!name) return name;
   if (sp_streq(name, "-@")) return "-";
   if (sp_streq(name, "+@")) return "sp_pos";
+  /* `nil?` is a Crystal PSEUDO-method: `def nil?` is a hard build error
+     ("'nil?' is a pseudo-method and can't be redefined"). Ruby lets a class own
+     the name, so the definition is emitted under a private spelling and every
+     `.nil?` in such a program dispatches through sp_nil_pred (see
+     cr_emit_call), which answers the user method for its own class, true for
+     nil and false for everything else -- exactly Ruby's Object#nil? split. */
+  if (sp_streq(name, "nil?")) return "sp_nil_pred_user";
   return name;
 }
 
@@ -5852,6 +5862,25 @@ static int cr_program_defines_method(CrGen *g, const char *name) {
     if (sc->name && sp_streq(sc->name, name) && !sc->is_cmethod) return 1;
   }
   return 0;
+}
+
+/* The classes that define their OWN `nil?`. Ruby lets any object answer the
+   predicate, but Crystal's `nil?` is a pseudo-method that cannot be redefined,
+   so those definitions are emitted as `sp_nil_pred_user` and the call sites
+   dispatch through `sp_nil_pred` (see cr_emit_call). Fills `out` with class
+   ids and answers the count (capped at `cap`). */
+static int cr_nil_pred_classes(CrGen *g, int *out, int cap) {
+  int n = 0;
+  for (int i = 0; i < g->c->nclasses; i++) {
+    for (int s = 1; s < g->c->nscopes; s++) {
+      Scope *sc = &g->c->scopes[s];
+      if (sc->class_id != i || sc->is_cmethod || !sc->name) continue;
+      if (!sp_streq(sc->name, "nil?")) continue;
+      if (n < cap) out[n++] = i;
+      break;
+    }
+  }
+  return n;
 }
 
 /* ---- expressions ---- */
@@ -6798,6 +6827,56 @@ static void cr_emit_if(CrGen *g, int id, Buf *b, int indent) {
   int pred = nt_ref(g->nt, id, "predicate");
   int then = nt_ref(g->nt, id, "statements");
   int sub  = nt_ref(g->nt, id, "subsequent");
+
+  /* `return x if u.nil?` in a program that gives a class its own `nil?` (see
+     cr_def_name): Ruby's answer is the class's method for an instance and
+     NilClass#nil? for nil, but Crystal narrows a receiver only on `x.nil?`
+     itself, and the dispatch cannot be folded into that test (a helper call
+     narrows nothing). Split the guard instead: the tag test runs first and
+     keeps the flow typing, then the dispatch catches a null object whose own
+     `nil?` answers true. Only a body that transfers control is split, so the
+     duplicated statements can never run twice. */
+  if (sub < 0 && pred >= 0 && nt_kind(g->nt, pred) == NK_CallNode &&
+      sp_streq(nt_str(g->nt, pred, "name") ? nt_str(g->nt, pred, "name") : "", "nil?") &&
+      nt_ref(g->nt, pred, "block") < 0 && !nt_safe_nav(g->nt, pred)) {
+    int na = 0;
+    call_args(g->nt, pred, &na);
+    int r = nt_ref(g->nt, pred, "receiver");
+    NodeKind rk = r >= 0 ? nt_kind(g->nt, r) : NK_NONE;
+    int simple = (rk == NK_LocalVariableReadNode ||
+                  rk == NK_InstanceVariableReadNode ||
+                  rk == NK_GlobalVariableReadNode || rk == NK_SelfNode);
+    int jump = 0;
+    if (na == 0 && r >= 0 && simple && then >= 0) {
+      const char *tt = nt_type(g->nt, then);
+      if (tt && sp_streq(tt, "StatementsNode")) {
+        int tn = 0; const int *tb = nt_arr(g->nt, then, "body", &tn);
+        if (tn == 1) {
+          NodeKind tk = nt_kind(g->nt, tb[0]);
+          jump = (tk == NK_ReturnNode || tk == NK_NextNode || tk == NK_BreakNode);
+        }
+      }
+    }
+    int npc[64];
+    if (jump && cr_nil_pred_classes(g, npc, 64) > 0) {
+      g->uses_nil_pred = 1;
+      cr_indent(b, indent);
+      buf_puts(b, "if ");
+      cr_emit_recv(g, r, b);
+      buf_puts(b, ".nil?\n");
+      cr_emit_stmts(g, then, b, indent + 1);
+      cr_indent(b, indent);
+      buf_puts(b, "end\n");
+      cr_indent(b, indent);
+      buf_puts(b, "if sp_nil_pred(");
+      cr_emit_recv(g, r, b);
+      buf_puts(b, ")\n");
+      cr_emit_stmts(g, then, b, indent + 1);
+      cr_indent(b, indent);
+      buf_puts(b, "end\n");
+      return;
+    }
+  }
 
   cr_indent(b, indent);
   buf_puts(b, "if ");
@@ -14506,6 +14585,45 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
     cr_emit_block(b, g, block, 0, recv, name);
     return;
   }
+  /* A program that gives a class its own `nil?` (emitted as sp_nil_pred_user,
+     see cr_def_name) cannot use Crystal's pseudo-method at the call site: Ruby
+     answers the class's method for an instance of it and NilClass#nil? for nil,
+     which is the sp_nil_pred overload set. The boxed/poly receiver paths below
+     keep their own `sp_nil?` tag test, so a value the analyzer widened is not
+     routed here. */
+  if (block < 0 && argc == 0 && recv >= 0 && sp_streq(name, "nil?") &&
+      !nt_safe_nav(g->nt, id) &&
+      !cr_node_is_spvalue(g, recv) && !cr_recv_boxed(g, recv) &&
+      !cr_recv_boxed_global(g, recv)) {
+    int npc[64];
+    if (cr_nil_pred_classes(g, npc, 64) > 0) {
+      g->uses_nil_pred = 1;
+      /* A simple read is emitted twice as `sp_nil_pred(x) || x.nil?`: the
+         dispatch answers the user class's own method (or Nil/other), and the
+         trailing tag test keeps Crystal's FLOW typing, so `return if u.nil?`
+         still narrows `u` for the code after it (a bare helper call does not).
+         The helper comes FIRST because `x.nil? || sp_nil_pred(x)` with a
+         statically-Nil receiver crashes the Crystal compiler (a NoReturn
+         downcast in an unreachable short-circuit arm). A receiver with side
+         effects is emitted once, through the helper only. */
+      NodeKind rk = nt_kind(g->nt, recv);
+      int simple = (rk == NK_LocalVariableReadNode ||
+                    rk == NK_InstanceVariableReadNode ||
+                    rk == NK_GlobalVariableReadNode || rk == NK_SelfNode);
+      if (simple) {
+        buf_puts(b, "(sp_nil_pred(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ") || ");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ".nil?)");
+      } else {
+        buf_puts(b, "sp_nil_pred(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ")");
+      }
+      return;
+    }
+  }
   if (recv >= 0) {
     /* `x.nil?` asks whether x is nil, and `x.inspect` / `x.to_s` are defined on
        Nil in Crystal, so all three want Ruby's nilable read rather than one that
@@ -17568,6 +17686,30 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_len_any(x, name : String) : Int64\n"
     "  raise NoMethodError.new(\"undefined method '#{name}' for an instance of #{x.class}\")\n"
     "end\n\n");
+
+  /* A user class's own `nil?`. Crystal forbids redefining the pseudo-method, so
+     the definition is emitted as sp_nil_pred_user and each call dispatches
+     here: NilClass answers true, a class that owns the name answers its own
+     method, and everything else answers Ruby's Object#nil? (false). Crystal
+     resolves a union receiver across these overloads, so `x : A | Nil` reaches
+     the A arm for an instance and the Nil arm for nil. */
+  if (g.uses_nil_pred) {
+    int npc[64];
+    int npn = cr_nil_pred_classes(&g, npc, 64);
+    buf_puts(&b,
+      "def sp_nil_pred(x : Nil) : Bool\n"
+      "  true\n"
+      "end\n"
+      "def sp_nil_pred(x) : Bool\n"
+      "  false\n"
+      "end\n");
+    for (int i = 0; i < npn; i++) {
+      char cn[256];
+      cr_class_type_name(c->classes[npc[i]].name, 0, cn, sizeof cn);
+      buf_printf(&b, "def sp_nil_pred(x : %s) : Bool\n  x.sp_nil_pred_user()\nend\n", cn);
+    }
+    buf_puts(&b, "\n");
+  }
 
   /* chars on a poly/union receiver. Appended only when used. */
   if (g.uses_chars_any) buf_puts(&b,

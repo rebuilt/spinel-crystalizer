@@ -153,7 +153,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       baseline is re-baselined from it and the six new regexp-dialect DIFFs are
       inventoried (family `regexp`). Iteration 321 adds three more
       (`String#match`/`Regexp#match` with a block: 3 BUILDFAIL→PASS, no new
-      DIFF), so the next adoption should read **1,221**. The
+      DIFF), so the next adoption should read **1,221**. Iteration 322 adds one
+      more (a user class's own `nil?` via `sp_nil_pred_user` + the `sp_nil_pred`
+      overload set and a split guard: 1 BUILDFAIL→PASS, no new DIFF), so the
+      next adoption should read **1,222**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

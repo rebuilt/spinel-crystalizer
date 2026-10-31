@@ -7129,6 +7129,27 @@ Manifest delta is exactly three programs, all BUILDFAIL→PASS —
 inventory change. Expected: **PASS 1,221**, DIFF 64, BUILDFAIL 347, REFUSED
 6,305.
 
+### M3 iteration 322: a user class's own `nil?` (1 BUILDFAIL→PASS) (2026-10-30)
+
+Ruby lets a class answer `nil?` itself (a null object answers true); Crystal's
+`nil?` is a PSEUDO-method, so `def nil?` was a hard build error. The definition
+is now emitted as `sp_nil_pred_user` (`cr_def_name`, which also covers the
+class-method and boxed-dispatch arm spellings), and `.nil?` routes through an
+overload set — `sp_nil_pred(x : Nil)` true, one arm per owning class answering
+its own method, a generic arm false (Ruby's Object#nil?) — which Crystal
+resolves per union member (probed). Flow typing is the trap: a helper call
+narrows nothing, and `x.nil? || sp_nil_pred(x)` crashes the Crystal compiler
+(`NoReturn` downcast) for a statically-Nil specialization, so a guard whose body
+is a single `return`/`next`/`break` is split into two sequential guards (tag
+test first, dispatch second — a duplicated jump cannot run twice) while other
+positions keep `(sp_nil_pred(x) || x.nil?)` with the tag test last. Manifest
+delta is exactly two programs: `test_poly_user_nil_predicate` BUILDFAIL→PASS;
+`test_nil_answer_user_object` stays BUILDFAIL on the next gap (`eql?`, `hash`,
+`frozen?` on a nilable receiver — the "call on a nilable receiver" family). No
+new DIFF, no inventory change. Recorded in
+`experiments/2026-10-30-user-nil-predicate.md`. Expected: **PASS 1,222**,
+DIFF 64, BUILDFAIL 346, REFUSED 6,305.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

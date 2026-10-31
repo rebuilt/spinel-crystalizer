@@ -1,11 +1,11 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 321: `String#match` with a block, +3 PASS)
-Base commit: `d04a49149` (iteration 320)
+Last updated: 2026-10-30 (iteration 322: a user class's own `nil?`, +1 PASS)
+Base commit: `f3c749d1b` (iteration 321)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,218** adopted (run `20261030-194323`, 0 regressions); **1,221 expected
-at HEAD** after iteration 321. DIFF 64 (0 fixable, 44 structural / 20
-environmental); BUILDFAIL 347 at HEAD (350 at the run); EXITDIFF 2;
+PASS **1,218** adopted (run `20261030-194323`, 0 regressions); **1,222 expected
+at HEAD** after iterations 321–322. DIFF 64 (0 fixable, 44 structural / 20
+environmental); BUILDFAIL 346 at HEAD (350 at the run); EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED 6,305.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
@@ -30,14 +30,30 @@ BUILDFAIL→PASS: `test_string_match_block`, `test_match_block_builds_value` and
 `test_regexp_match_block` (targeted run 3/3 PASS). No new DIFF, no inventory
 change. Recorded in `experiments/2026-10-30-match-block.md`. Expected at HEAD:
 **PASS 1,221**, DIFF 64, BUILDFAIL 347, REFUSED 6,305.
+Status (iteration 322): **a user class that defines `nil?` (1 BUILDFAIL→PASS).**
+Crystal's `nil?` is a pseudo-method (`def nil?` is a build error), so a class's
+own `nil?` is emitted as `sp_nil_pred_user` (`cr_def_name`) and `.nil?` routes
+through an overload set `sp_nil_pred` (Nil → true, each owning class → its own
+method, everything else → false), which Crystal resolves per union member
+(probed). Narrowing is the trap: a helper call does not narrow, and
+`x.nil? || sp_nil_pred(x)` crashes the Crystal compiler for a statically-Nil
+specialization (`NoReturn` downcast). A guard whose body is a single
+`return`/`next`/`break` is therefore split into two sequential guards (tag test
+first, dispatch second — a duplicated jump cannot run twice); other positions
+use `(sp_nil_pred(x) || x.nil?)`, tag test last. Manifest delta is exactly two
+programs: `test_poly_user_nil_predicate` BUILDFAIL→**PASS**;
+`test_nil_answer_user_object` stays BUILDFAIL on the next gap (`eql?`/`hash`/
+`frozen?` on a nilable receiver). No new DIFF, no inventory change. Recorded in
+`experiments/2026-10-30-user-nil-predicate.md`. Expected at HEAD: **PASS 1,222**,
+DIFF 64, BUILDFAIL 346, REFUSED 6,305.
 **Next frontier (surveyed from the adopted run):** the build-fail survey reports
 350 BUILDFAILs in a long tail (largest cluster 3), so the unit is a family rung.
 Cheapest named candidates, in order: (a) ~~`String#match` with a block~~ —
 **landed at iteration 321** (3 BUILDFAIL→PASS; `(recv).match(re).try do |m|` —
-the receiver's parentheses keep Crystal's `do` bound to `try`); (b) a user
-class redefining `nil?`
-(2: `'nil?' is a pseudo-method and can't be redefined`, e.g.
-`test_nil_answer_user_object`); (c) `class Sub < Box` where the superclass is
+the receiver's parentheses keep Crystal's `do` bound to `try`); (b) ~~a user
+class redefining `nil?`~~ — **landed at iteration 322** (1 BUILDFAIL→PASS:
+`sp_nil_pred_user` + the `sp_nil_pred` overload set, with a split guard so
+Crystal's flow typing survives); (c) `class Sub < Box` where the superclass is
 Crystal's stdlib `Box` (2: `generic type arguments must be specified when
 inheriting Box(…)`, e.g. `test_implicit_reader_push_user_shift_def_getter` —
 the iteration-292 `Sp_Box` mangling covers the class NAME but not the
