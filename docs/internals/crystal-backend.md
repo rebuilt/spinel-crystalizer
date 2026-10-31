@@ -7742,6 +7742,23 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 383: the tail `[]?` rule regresses four PASSes (reverted) (2026-10-31)
+
+Following iteration 382, a method whose TAIL is an array index read was made to
+emit the `[]?` form (Ruby's nil for an out-of-range index) so the nilable-case
+subject would carry the nil. Manifest delta 18 programs and a targeted run over
+exactly those gives **four PASS regressions**
+(`test_array_index_range_variable`, `test_issue_2887`,
+`test_poly_int_bitops_auto_unify`, `test_range_index_unbounded_receiver`): those
+methods' answers are consumed concretely, so a nilable return type breaks them.
+The nil must be consumed at the CALLER (the parked nil-flow-through-returns
+rung), not by a blanket tail rule. Reverted; no source change. Both measured
+rules for `test_case_nilable_int_subject` are wrong alone (382's case lowering
+creates a new DIFF, 383's tail rule regresses four PASSes), so the program waits
+for the nil-flow model. Recorded in
+`experiments/2026-10-31-tail-index-nilable.md`. Counts hold (PASS 1,262, DIFF 66,
+BUILDFAIL 291, REFUSED 6,318).
+
 ### M3 iteration 382: the nilable-subject case lowering builds but still diverges (reverted) (2026-10-31)
 
 A `case` over a nilable subject with Range labels emitted `when (..1_i64)` on

@@ -1,13 +1,25 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 382: nilable-case lowering probed)
-Base commit: `11a9ce7d0` (iteration 381)
+Last updated: 2026-10-31 (iteration 383: tail `[]?` rule measured, reverted)
+Base commit: `c4baa21cd` (iteration 382)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,262** adopted (run `20261031-090731`, 0 regressions). DIFF 66 (0
 fixable, 46 structural / 20 environmental); BUILDFAIL **291**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **6,318**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 383): **the tail `[]?` rule regresses four PASSes (reverted).**
+A method whose tail is an array index read was made to emit `[]?` so the
+nilable-case subject would carry Ruby's out-of-range nil. Manifest delta 18
+programs; the targeted run gives four PASS regressions
+(`test_array_index_range_variable`, `test_issue_2887`,
+`test_poly_int_bitops_auto_unify`, `test_range_index_unbounded_receiver`) — those
+answers are consumed concretely, so the nil must be consumed at the CALLER (the
+parked nil-flow-through-returns rung). Reverted; no source change. Both measured
+rules for `test_case_nilable_int_subject` fail alone (382's case lowering creates
+a new DIFF, 383's tail rule regresses four PASSes), so it waits for the nil-flow
+model. Recorded in `experiments/2026-10-31-tail-index-nilable.md`. Counts hold
+(PASS 1,262, DIFF 66, BUILDFAIL 291, REFUSED 6,318).
 Status (iteration 382): **the nilable-subject case lowering builds but still
 diverges (reverted).** A `case` over a nilable subject with Range labels emits
 `when (..1_i64)` on `Int64?`, which Crystal's `Range#===` cannot take. The guard
