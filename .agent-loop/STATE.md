@@ -2265,6 +2265,17 @@ alone and do not `git add -A` over it. Our commits stage explicit paths.
 
 ## Open questions
 
+- **The boxed `pop`/`shift` answer is blocked by the runtime layout.** Two
+  BUILDFAILs fail on `sum += items.pop` because `sp_arr_pop`/`sp_arr_shift`
+  always answer a boxed `SpValue`, so the local is an `SpValue` and Crystal's
+  `Int64#+` rejects it. The right fix is a `T?` overload for a concrete array,
+  but both helpers live in the UNCONDITIONAL runtime block
+  (`src/crystal_runtime.h`), so editing them re-emits all 1,636 programs and
+  cannot be validated by a subset — it needs a full loop-owned run (the same
+  constraint recorded for `sp_arr_min`/`sp_arr_max` at iteration 304). Probed:
+  the emitter does not register such a local as nilable (`cr_node_is_spvalue`
+  is pin-based), so the `T?` overload also needs the nil-use tally to learn
+  about `sp_arr_pop`/`sp_arr_shift` results.
 - An **unbounded** dynamic index into a known-length constant array
   (`TABLE[i]` with i out of range) still raises instead of answering nil, since
   making every such read nilable (`T?`) would break in-range arithmetic. Next
