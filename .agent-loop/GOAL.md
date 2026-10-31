@@ -187,7 +187,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       BUILDFAIL→PASS, no new DIFF), so the next adoption should read **1,238**.
       Iteration 334 adds one more (Ruby's multi-argument `concat` folds into a
       chain of one-argument calls: 1 BUILDFAIL→PASS, no new DIFF), so the next
-      adoption should read **1,239**. The
+      adoption should read **1,239**. Iteration 335 fixes the aliasing
+      divergence that rung introduced (a multi-argument `concat` snapshots its
+      arguments through `sp_concat_n`: 1 DIFF→PASS), so the next adoption should
+      read **1,241**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

@@ -1,14 +1,30 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 334: multi-argument concat, +1 PASS)
-Base commit: `9492d29e7` (iteration 333)
+Last updated: 2026-10-31 (iteration 335: multi-arg concat snapshots its arguments)
+Base commit: `15f6b3231` (iteration 334)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,227** adopted (run `20261030-222506`, 0 regressions); **1,239 expected
-at HEAD** after iterations 331–334. DIFF 66 (0 fixable, 45 structural / 21
-environmental); BUILDFAIL **325 expected at HEAD** (337 at the run); EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED 6,307.
+PASS **1,227** adopted (run `20261030-222506`, 0 regressions); **1,241 expected
+at HEAD** after iterations 331–335. DIFF 66 (0 fixable, 45 structural / 21
+environmental); BUILDFAIL **327 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED 6,303. (The driver's run `20261030-235837` reports 1,240 / 67 / 327 /
+6,303 and is NOT yet adopted: it carries the aliasing DIFF that iteration 335
+fixes.)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 335): **a multi-argument `concat` snapshots its arguments
+(1 DIFF→PASS).** The iteration-334 fold `(recv.concat(a0).concat(a1))` appended
+the GROWN receiver when an argument aliased it: `a.concat(a, a)` on `[1,2]`
+gave 8 elements where CRuby gives 6 (the driver's run `20261030-235837` reports
+`test_concat_self_alias_snapshot` REFUSED→DIFF). Ruby evaluates every argument
+before any append, so the fold now calls a conditional helper `sp_concat_n(r,
+*args)` that `dup`s each argument first and then appends in order — probed
+byte-identical to CRuby on all seven aliasing shapes (arrays, mixed arrays,
+mutable strings). Manifest delta is 6 programs: `test_concat_self_alias_snapshot`
+DIFF→**PASS**, `test_string_concat_chain_long` stays PASS, four stay BUILDFAIL
+(three of them are REFUSED→BUILDFAIL conversions from iteration 334 whose next
+gap is an element-type mismatch inside Crystal's `Array#concat`, e.g.
+`[2].concat([1, nil])`). Recorded in `experiments/2026-10-31-concat-snapshot.md`.
+Expected at HEAD: **PASS 1,241**, DIFF 66, BUILDFAIL 327, REFUSED 6,303.
 Status (iteration 334): **Ruby's multi-argument `concat` is a chain of
 one-argument calls (1 BUILDFAIL→PASS).** `s.concat("a", "b")` (and
 `[1].concat([2], [3])`) take any number of arguments in Ruby and answer the

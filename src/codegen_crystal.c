@@ -394,6 +394,8 @@ typedef struct {
                            yields the receiver to the block is appended then. */
   int uses_eql;        /* `eql?` was translated; the class-strict equality
                            helper is appended then. */
+  int uses_concat_n;   /* a multi-argument `concat` went through sp_concat_n (it
+                          snapshots each argument before appending, as Ruby does). */
   int uses_uniq_eql;   /* uniq/uniq! on a poly receiver: the eql?-comparing
                            dedupe helper is appended then. */
   int uses_min_cmp;    /* min/max with a comparator block; the fold helper is
@@ -11072,12 +11074,15 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      chain of one-argument calls, which is exact in both languages. */
   if (recv >= 0 && argc >= 2 && block < 0 && sp_streq(name, "concat") &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
-    buf_puts(b, "(");
+    /* Each argument is snapshotted BEFORE any append: `a.concat(a, a)` appends
+       the receiver's contents twice (6 elements), while a plain chain would
+       append the grown receiver (8). sp_concat_n dups every argument first. */
+    g->uses_concat_n = 1;
+    buf_puts(b, "sp_concat_n(");
     cr_emit_recv(g, recv, b);
     for (int i = 0; i < argc; i++) {
-      buf_puts(b, ".concat(");
+      buf_puts(b, ", ");
       cr_emit_expr(g, argv[i], b);
-      buf_puts(b, ")");
     }
     buf_puts(b, ")");
     return 1;
@@ -19685,6 +19690,15 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_eql(a : Array, b) : Bool\n"
     "  false\n"
+    "end\n\n");
+
+  /* A multi-argument `concat`: Ruby snapshots every argument before appending,
+     so an argument that aliases the receiver contributes its OLD contents. */
+  if (g.uses_concat_n) buf_puts(&b,
+    "def sp_concat_n(r, *args)\n"
+    "  d = args.map { |x| x.dup }\n"
+    "  d.each { |x| r.concat(x) }\n"
+    "  r\n"
     "end\n\n");
 
   /* Ruby's Array#uniq/uniq! dedupe with hash+eql? (see the uniq arm). */

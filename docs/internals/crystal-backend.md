@@ -7388,6 +7388,25 @@ the ledger reads agree=106 refuse=19 diverge=3. No new DIFF. Recorded in
 `experiments/2026-10-30-concat-multi-arg.md`. Expected: **PASS 1,239**, DIFF 66,
 BUILDFAIL 325, REFUSED 6,307.
 
+### M3 iteration 335: a multi-argument `concat` snapshots its arguments (1 DIFF→PASS) (2026-10-31)
+
+Iteration 334's fold `(recv.concat(a0).concat(a1))` appended the GROWN receiver
+when an argument aliased it: Ruby evaluates every argument before appending any,
+so `a.concat(a, a)` on `[1, 2]` answers six elements while the chain answered
+eight. The driver's run `20261030-235837` caught it as
+`test_concat_self_alias_snapshot` REFUSED→DIFF. The multi-argument form now
+calls a conditional helper `sp_concat_n(r, *args)` that `dup`s every argument
+before appending (emitted only when used, so no other program's prelude moves);
+probed byte-identical to CRuby on all seven aliasing shapes (int arrays, mixed
+arrays, string arrays, mutable strings, `x.concat(y, x, y)`). Manifest delta is
+6 programs: `test_concat_self_alias_snapshot` DIFF→PASS,
+`test_string_concat_chain_long` stays PASS, and the three programs the rung
+un-refused stay BUILDFAIL on the next gap (an element-type mismatch inside
+Crystal's `Array#concat`, `[2].concat([1, nil])` — the nil-extension/typed-array
+family). No baselined PASS regressed. Recorded in
+`experiments/2026-10-31-concat-snapshot.md`. Expected: **PASS 1,241**, DIFF 66,
+BUILDFAIL 327, REFUSED 6,303.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
