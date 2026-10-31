@@ -7037,6 +7037,17 @@ which matches CRuby byte for byte on a probe, but its only corpus effect is
 divergence), so it gains no PASS and worsens the status. Reverted. Crystal 1.21
 also has `until` (probed), so that emission is not a latent gap.
 
+### M3 iteration 315: run `20261030-185147` adopted (1,209 PASS) (2026-10-30)
+
+The driver's delta run at HEAD (`c4d64f921`) is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,209 /
+DIFF 58 / EXITDIFF 2 / BUILDFAIL 347 / BUILDTIMEOUT 0 / REFUSED 6,323** over
+7,939 programs (7,937 reused, 2 rebuilt), with `crystal_corpus_gate.sh`
+reporting 0 regressions against the 1,208 baseline. Its delta is exactly
+iterations 311 and 313: `test_issue_3273` REFUSED→PASS (the ivar multi-assign)
+and `test_splat_into_fixed_arity_builtin` BUILDFAIL→REFUSED (the splat arity
+fix). No inventory change; every gate is green.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

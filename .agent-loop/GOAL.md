@@ -142,8 +142,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       (DIFF 58, EXITDIFF 2, BUILDFAIL 348, REFUSED 6,323); the baseline is
       re-baselined from it. Iteration 311 is a correctness fix (a splat
       argument is not an omitted one: one BUILDFAIL→REFUSED) and iteration 313
-      one more (a multi-assign to instance variables: +1 PASS), so the next
-      adoption should read **1,209**. The
+      one more (a multi-assign to instance variables: +1 PASS). Iteration 315
+      adopted run `20261030-185147` at HEAD: **1,209 PASS, 0 regressions**
+      (DIFF 58, EXITDIFF 2, BUILDFAIL 347, REFUSED 6,323); the baseline is
+      re-baselined from it, so the next adoption should read **1,209**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

@@ -1,15 +1,22 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 314: while assignment predicate)
-Base commit: `e0a03290b` (iteration 313)
+Last updated: 2026-10-30 (iteration 315: run `20261030-185147` adopted)
+Base commit: `c4d64f921` (iteration 314)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,208** adopted (run `20261030-174855`, 0 regressions); DIFF 58
-(0 fixable); BUILDFAIL 348; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,323
-(expected at HEAD after iterations 311-313: PASS 1,209, DIFF 58,
-BUILDFAIL 347, REFUSED 6,323)
+PASS **1,209** adopted (run `20261030-185147`, 0 regressions); DIFF 58
+(0 fixable); BUILDFAIL 347; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,323
+(expected at HEAD: PASS 1,209, DIFF 58, BUILDFAIL 347, REFUSED 6,323)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **no source change; the `while (x = expr)` assignment predicate
+Status: **run `20261030-185147` adopted (1,209 PASS, 0 regressions).** The
+driver's delta run at HEAD `c4d64f921` (7,937 reused, 2 rebuilt) reports PASS
+1,209 / DIFF 58 / EXITDIFF 2 / BUILDFAIL 347 / BUILDTIMEOUT 0 / REFUSED 6,323
+over 7,939 programs, with the corpus gate 0 regressions against the 1,208
+baseline. Its delta is exactly iterations 311 and 313: `test_issue_3273`
+REFUSED→PASS (ivar multi-assign) and `test_splat_into_fixed_arity_builtin`
+BUILDFAIL→REFUSED (splat arity fix). No inventory change; the baseline is
+re-baselined (7,939 rows) and every gate is green.
+Status (iteration 314): **no source change; the `while (x = expr)` assignment predicate
 measured and reverted.** The rewrite (`while true; x = ...; break unless x; ...;
 end`, the local declared in the enclosing scope) matches CRuby byte for byte on
 a probe, but its only corpus effect is `test_argf_line_with_nul`
@@ -1887,10 +1894,9 @@ in `BLOCKERS.md`, and then left the M2 count.
 ## Corpus re-baseline debt
 
 Run `20261030-164439` is adopted (PASS 1,200, 0 regressions, 56 DIFFs
-classified, inventory clean; re-baselined at iteration 305). Iterations 306–309, so HEAD matched it at adoption time. Iterations 311 (the
-splat arity fix: one BUILDFAIL→REFUSED) and 313 (ivar multi-assign: +1 PASS) are
-not yet in a run: the next loop-owned full run should read **1,209 PASS, DIFF
-58, BUILDFAIL 347, REFUSED 6,323** with no inventory change. The older runs `20261029-185031` (1,144) and
+classified, inventory clean; re-baselined at iteration 305). Iterations 306–309, so HEAD matched it at adoption time. Iterations 311 and 313. HEAD and the
+baseline agree again (PASS 1,209, DIFF 58, BUILDFAIL 347, REFUSED 6,323). The
+older runs `20261029-185031` (1,144) and
 `20261029-180038` (1,136) are superseded.
 
 ## Tree note (other writer)

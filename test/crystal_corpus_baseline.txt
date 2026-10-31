@@ -3887,7 +3887,7 @@ REFUSED     test_issue_3262
 PASS        test_issue_3263
 REFUSED     test_issue_3270
 REFUSED     test_issue_3272
-REFUSED     test_issue_3273
+PASS        test_issue_3273
 REFUSED     test_issue_3281
 BUILDFAIL   test_issue_3283
 REFUSED     test_issue_3284_loadpath_preamble
@@ -6574,7 +6574,7 @@ REFUSED     test_splat_gsub_runtime_length
 REFUSED     test_splat_heterogeneous_call
 REFUSED     test_splat_index_runtime_length
 REFUSED     test_splat_into_builtin_name_user_method
-BUILDFAIL   test_splat_into_fixed_arity_builtin
+REFUSED     test_splat_into_fixed_arity_builtin
 REFUSED     test_splat_into_p_puts_print
 REFUSED     test_splat_into_unlisted_builtin
 REFUSED     test_splat_into_zero_arity_builtin
