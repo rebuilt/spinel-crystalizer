@@ -4431,6 +4431,36 @@ static int cr_recv_nilable_reader(CrGen *g, int recv) {
    body per call site and the value is concrete at run time even when the
    analyzer left it poly -- unlike a poly LOCAL, whose emitted value may be a
    boxed SpValue (a Time read out of a container). */
+/* Every call to `sc` passes a NON-EMPTY hash literal at positional parameter
+   `pi` (and there is at least one). Used by the Hash pair minters: Ruby's
+   min_by/max_by/find answer the winning pair, and a non-empty receiver can
+   never answer nil, so the emitted answer may be non-nilable — which a caller's
+   `pair[0]` needs. A call we cannot resolve, or one that passes anything else,
+   answers 0 (the shape keeps its refusal). */
+static int cr_all_calls_nonempty_hash(CrGen *g, Scope *sc, int pi) {
+  if (!sc || pi < 0) return 0;
+  int calls = 0;
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm) continue;
+    int recv = nt_ref(g->nt, id, "receiver");
+    int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+    if (pi >= argc) continue;
+    TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+    Scope *callee = cr_callee_scope(g, nm, rt, recv < 0);
+    if (!callee) callee = cr_constructor_scope(g, nm, recv);
+    if (callee != sc) continue;
+    calls++;
+    int a = argv[pi];
+    if (a < 0 || nt_kind(g->nt, a) != NK_HashNode) return 0;
+    int n = 0;
+    nt_arr(g->nt, a, "elements", &n);
+    if (n <= 0) return 0;
+  }
+  return calls > 0;
+}
+
 static int cr_recv_is_poly_param(CrGen *g, int recv) {
   if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
   const char *rn = nt_str(g->nt, recv, "name");
@@ -14963,6 +14993,59 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
 
       char ruby[32];
       TyKind erty = argc >= 1 ? comp_ntype(g->c, argv[0]) : TY_UNKNOWN;
+      /* Ruby's Hash#min_by/#max_by/#find answer the winning [k, v] PAIR (or
+         nil); the analyzer lowers them to a synthesized helper whose argv[0] is
+         the hash and whose block yields |k, v|. Crystal's Hash has none of
+         them and enumerates Tuples, so the pairs are materialized (the block's
+         two parameters auto-splat a Tuple) and the Tuple answer is mapped back
+         to Ruby's two-element Array. The nil arm is dropped when the receiver
+         provably never answers one: a non-empty hash literal, or a parameter
+         every call site passes one of. */
+      if (recv < 0 && block >= 0 && argc >= 1 &&
+          ty_is_hash(comp_ntype(g->c, argv[0])) &&
+          (strncmp(name, "__enum_min_by__", 15) == 0 ||
+           strncmp(name, "__enum_max_by__", 15) == 0 ||
+           strncmp(name, "__enum_find__", 13) == 0 ||
+           strncmp(name, "__enum_detect__", 15) == 0)) {
+        int nonempty = 0;
+        if (nt_kind(g->nt, argv[0]) == NK_HashNode) {
+          int hn2 = 0;
+          nt_arr(g->nt, argv[0], "elements", &hn2);
+          nonempty = hn2 > 0;
+        } else if (nt_kind(g->nt, argv[0]) == NK_LocalVariableReadNode) {
+          const char *rn = nt_str(g->nt, argv[0], "name");
+          Scope *ps = comp_scope_of(g->c, argv[0]);
+          if (rn && ps) {
+            for (int pi2 = 0; pi2 < ps->nparams && !nonempty; pi2++)
+              if (ps->pnames[pi2] && sp_streq(ps->pnames[pi2], rn) &&
+                  cr_all_calls_nonempty_hash(g, ps, pi2))
+                nonempty = 1;
+          }
+        }
+        if (!nonempty) {
+          cr_mark_unsupportedf(g, id, "a compiler-synthesized helper call (`%s`)",
+                               name);
+          buf_puts(b, "nil");
+          return;
+        }
+        int is_min = strncmp(name, "__enum_min_by__", 15) == 0;
+        int is_max = strncmp(name, "__enum_max_by__", 15) == 0;
+        char tz[32];
+        snprintf(tz, sizeof tz, "__spkf%d", g->tmp_seq++);
+        buf_puts(b, "(");
+        cr_emit_recv(g, argv[0], b);
+        buf_puts(b, ").to_a.");
+        buf_puts(b, is_min ? "min_by" : is_max ? "max_by" : "find");
+        cr_emit_block(b, g, block, 0, argv[0],
+                      is_min ? "min_by" : is_max ? "max_by" : "find");
+        /* min_by/max_by over a non-empty hash ALWAYS answer a pair; find/detect
+           answer nil when nothing matches, which Ruby also does. */
+        if (is_min || is_max)
+          buf_printf(b, ".try { |%s| [%s[0], %s[1]] }.not_nil!", tz, tz, tz);
+        else
+          buf_printf(b, ".try { |%s| [%s[0], %s[1]] }", tz, tz, tz);
+        return;
+      }
       const char *real = cr_enum_passthrough(name, erty, ruby, sizeof ruby);
       int sym_op = 0;
       for (int i = 1; i < argc; i++)

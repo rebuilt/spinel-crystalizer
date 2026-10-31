@@ -7742,6 +7742,23 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 378: Hash#min_by/#max_by over a provably non-empty hash (1 REFUSED→PASS) (2026-10-31)
+
+Iteration 377 measured that the synthesized `__enum_min_by__N` /
+`__enum_max_by__N` helper can be materialized as the hash's pair Arrays, but the
+`.try` answer is nilable and a caller's `pair[0]` cannot compile. The arm is now
+taken only when the receiver provably never answers nil: a NON-EMPTY hash
+literal, or a PARAMETER whose every call site (resolved to the same scope)
+passes one — a new `cr_all_calls_nonempty_hash` scan; anything else keeps the
+refusal. `min_by`/`max_by` then use the non-`?` Crystal form and `.not_nil!`
+(exact for a non-empty receiver), while `find`/`detect` keep the `.try` form
+because "nothing matched" is a real nil Ruby also answers. Manifest delta is one
+program: `test_hash_min_max_find` REFUSED→**PASS**, byte-identical to CRuby on
+all ten lines (min/max by value, by String value, by `v.length`, by Integer key,
+plus find/detect including the no-match nil and the `pair[0]`/`pair[1]` reads).
+The other two programs of the family stay REFUSED. No regression, no new DIFF.
+Recorded in `experiments/2026-10-31-hash-pair-find-nonempty.md`.
+
 ### M3 iteration 377: Hash#min_by/#max_by/#find probed and reverted (no source change) (2026-10-31)
 
 The analyzer lowers Ruby's `h.min_by { |k, v| … }` / `max_by` / `find` to a

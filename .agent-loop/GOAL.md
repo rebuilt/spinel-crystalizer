@@ -249,7 +249,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       292, REFUSED 6,319**. Iteration 376 adopts run `20261031-075347` at HEAD
       `784067377`: **1,260 PASS, 0 regressions** (DIFF 66, EXITDIFF 2, BUILDFAIL
       293, REFUSED 6,318); its nine transitions are exactly iterations 371–374
-      and the baseline is re-baselined from it. The
+      and the baseline is re-baselined from it. Iteration 378 converts a REFUSED
+      program into a PASS (Hash min_by/max_by over a provably non-empty hash: 1
+      REFUSED→PASS), so the next adoption should read **1,261**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

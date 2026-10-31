@@ -1,14 +1,26 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 377: Hash pair-find probe, no source change)
-Base commit: `90500f763` (iteration 376)
+Last updated: 2026-10-31 (iteration 378: Hash min_by/max_by non-empty fact)
+Base commit: `a8e76e4b7` (iteration 377)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,260** adopted (run `20261031-075347`, 0 regressions). DIFF 66 (0
-fixable, 46 structural / 20 environmental); BUILDFAIL **293** (292 at HEAD:
-iteration 375's refusal landed after the run); EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **6,318**.
+PASS **1,260** adopted (run `20261031-075347`, 0 regressions); **1,261 expected
+at HEAD**. DIFF 66 (0 fixable, 46 structural / 20 environmental); BUILDFAIL
+**292 expected at HEAD** (293 in the adopted run: iteration 375's refusal landed
+after it); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **6,318 expected at HEAD**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 378): **Hash#min_by/#max_by over a provably non-empty hash (1
+REFUSED→PASS).** Iteration 377's measurement showed the pair materialization is
+right but the `.try` answer is nilable; the arm is now taken only when the
+receiver provably never answers nil — a non-empty hash literal, or a parameter
+whose every call site (resolved to the same scope) passes one
+(`cr_all_calls_nonempty_hash`). `min_by`/`max_by` use the non-`?` form plus
+`.not_nil!`; `find`/`detect` keep `.try` because "nothing matched" is a real
+nil. Manifest delta is `test_hash_min_max_find` REFUSED→**PASS**, byte-identical
+to CRuby on all ten lines. The other two family programs stay REFUSED. No
+regression, no new DIFF. Gate green. Recorded in
+`experiments/2026-10-31-hash-pair-find-nonempty.md`. Next full run should read
+**PASS 1,261**, BUILDFAIL 292, REFUSED 6,318.
 Status (iteration 377): **no source change; the Hash pair-find arm measured and
 reverted.** Routing the analyzer's synthesized `__enum_min_by__N` /
 `__enum_max_by__N` / `__enum_find__N` helper to
