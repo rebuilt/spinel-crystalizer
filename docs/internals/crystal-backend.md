@@ -7742,6 +7742,21 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 392: a String bang mutator on an untracked array element is refused (1 BUILDFAIL→REFUSED) (2026-10-31)
+
+`a = "x,y".split(","); a[0].upcase!` fails with `undefined method 'upcase!' for
+String`: Ruby mutates the element in place, while the emitted element is an
+immutable Crystal String (the test's own comment says the shape is "Refused").
+Iteration 367's broad bang-mutator refusal regressed seven PASSes because it
+could not see the mutable-String tracking; this one fires only when the receiver
+is an index read of a LOCAL array that is not registered SpStr-holding
+(`spstr_arrays`/`spstr_maybe`) and whose analyzer kind is a String or poly array.
+Manifest delta is exactly `test_string_split_element_read_mutation`
+BUILDFAIL→**REFUSED**; in particular `test_string_alias_out_of_container`, whose
+`rows[0].upcase!` runs on an SpStr array, keeps its PASS. No PASS change, no
+regression, no new DIFF. Recorded in
+`experiments/2026-10-31-array-element-bang-refusal.md`.
+
 ### M3 iteration 391: IO#pwrite and IO#seek answer Ruby's values (1 BUILDFAIL→PASS) (2026-10-31)
 
 `test/io_pwrite_binary_seek_errno.rb` failed on `undefined method 'pwrite' for

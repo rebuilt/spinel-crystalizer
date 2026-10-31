@@ -11791,6 +11791,37 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     }
   }
 
+  /* An in-place String mutator on an array ELEMENT whose array is not tracked
+     as SpStr-holding: Ruby mutates the element in place, while the emitted
+     element is an immutable String, so the mutation would be lost to a copy.
+     Name the shape (a tracked SpStr array keeps its own path below). */
+  if (recv >= 0 && block < 0 &&
+      (sp_streq(name, "upcase!") || sp_streq(name, "downcase!") ||
+       sp_streq(name, "capitalize!") || sp_streq(name, "swapcase!") ||
+       sp_streq(name, "strip!") || sp_streq(name, "lstrip!") ||
+       sp_streq(name, "rstrip!") || sp_streq(name, "chomp!") ||
+       sp_streq(name, "chop!") || sp_streq(name, "reverse!") ||
+       sp_streq(name, "squeeze!") || sp_streq(name, "succ!") ||
+       sp_streq(name, "sub!") || sp_streq(name, "gsub!")) &&
+      !cr_user_method_ok(g, name, srt, 0) && !cr_read_is_spstr(g, recv) &&
+      nt_kind(g->nt, recv) == NK_CallNode &&
+      sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "", "[]")) {
+    int arr = nt_ref(g->nt, recv, "receiver");
+    if (arr >= 0 && nt_kind(g->nt, arr) == NK_LocalVariableReadNode) {
+      const char *an = nt_str(g->nt, arr, "name");
+      TyKind at = comp_ntype(g->c, arr);
+      if (an && !nameset_has(&g->spstr_arrays, an) &&
+          (at == TY_STR_ARRAY || at == TY_POLY_ARRAY) &&
+          !nameset_has(&g->spstr_maybe, an)) {
+        cr_mark_unsupportedf(g, id,
+          "String#%s on an array element the mutable-String tracking does not "
+          "carry (Ruby mutates the element in place; the emitted element is an "
+          "immutable String, so the mutation would be lost to a copy)", name);
+        buf_puts(b, "nil");
+        return 1;
+      }
+    }
+  }
   /* A mutable SpStr local/block parameter answers the Ruby in-place mutators
      directly. This runs before the String immutability and index specials so
      `s << x`, `s[i] = x`, `s.upcase!` reach SpStr's methods. */

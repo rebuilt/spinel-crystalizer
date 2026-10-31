@@ -273,7 +273,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       transitions are iterations 386 and 389 and the baseline is re-baselined
       from it. Iteration 391 adds one PASS (IO#pwrite and IO#seek answer Ruby's
       values: 1 BUILDFAIL→PASS), so the next adoption should read **1,265 PASS,
-      BUILDFAIL 287, REFUSED 6,319**. The
+      BUILDFAIL 287, REFUSED 6,319**. Iteration 392 converts one build error into
+      a named refusal (a bang mutator on an untracked array element), so it
+      should read **1,265 PASS, BUILDFAIL 286, REFUSED 6,320**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

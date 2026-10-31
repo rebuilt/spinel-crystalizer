@@ -1,14 +1,25 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 391: IO#pwrite and IO#seek)
-Base commit: `8afad7953` (iteration 390)
+Last updated: 2026-10-31 (iteration 392: array-element bang refusal)
+Base commit: `9684322a6` (iteration 391)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,264** adopted (run `20261031-121604`, 0 regressions); **1,265 expected
 at HEAD** after iteration 391. DIFF 66 (0 fixable, 46 structural / 20
-environmental); BUILDFAIL **287 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **6,319 expected at HEAD**.
+environmental); BUILDFAIL **286 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **6,320 expected at HEAD**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 392): **a String bang mutator on an untracked array element is
+refused (1 BUILDFAIL→REFUSED).** `a = "x,y".split(","); a[0].upcase!` mutates the
+element in place in Ruby, while the emitted element is an immutable String (the
+test says "Refused"). Iteration 367's broad refusal regressed seven PASSes
+because it could not see the mutable-String tracking; this one fires only for an
+index read of a LOCAL array that is not registered SpStr-holding, with a String
+or poly element kind. Manifest delta is exactly
+`test_string_split_element_read_mutation` BUILDFAIL→**REFUSED**; the SpStr-array
+programs keep their PASSes. No PASS change, no regression, no new DIFF. Gate
+green. Recorded in `experiments/2026-10-31-array-element-bang-refusal.md`. Next
+full run should read **PASS 1,265**, BUILDFAIL 286, REFUSED 6,320.
 Status (iteration 391): **IO#pwrite and IO#seek answer Ruby's values (1
 BUILDFAIL→PASS).** Ruby's `pwrite` writes at an offset without moving the stream
 and answers the byte count; `seek` answers 0 and raises `Errno::EINVAL` for a
