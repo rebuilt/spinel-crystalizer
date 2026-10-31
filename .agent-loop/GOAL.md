@@ -218,7 +218,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       BUILDFAIL→PASS, no new DIFF), so the next adoption should read **1,250**.
       Iteration 364 adds one more (a fresh mixed-literal tuple read is narrowed:
       1 BUILDFAIL→PASS, no new DIFF), so the next adoption should read
-      **1,251**. The
+      **1,251**. Iteration 365 adopts run `20261031-052522` at HEAD: **1,251
+      PASS, 0 regressions** (DIFF 66, EXITDIFF 2, BUILDFAIL 306, REFUSED 6,314);
+      its seven transitions are exactly iterations 361–364 and the baseline is
+      re-baselined from it. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

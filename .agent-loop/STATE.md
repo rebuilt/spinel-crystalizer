@@ -1,14 +1,22 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 364: fresh mixed-literal tuple read)
-Base commit: `560375d64` (iteration 363)
+Last updated: 2026-10-31 (iteration 365: run `20261031-052522` adopted)
+Base commit: `02d18cd20` (iteration 364)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,244** adopted (run `20261031-035023`, 0 regressions); **1,251 expected
-at HEAD** after iteration 364. DIFF 66 (0 fixable, 46 structural / 20
-environmental); BUILDFAIL **306 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **6,314 expected at HEAD**.
+PASS **1,251** adopted (run `20261031-052522`, 0 regressions). DIFF 66 (0
+fixable, 46 structural / 20 environmental); BUILDFAIL **306**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **6,314**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 365): **run `20261031-052522` adopted (1,251 PASS, 0
+regressions).** The driver's full run at HEAD `02d18cd20` reports PASS 1,251 /
+DIFF 66 / EXITDIFF 2 / BUILDFAIL 306 / BUILDTIMEOUT 0 / REFUSED 6,314 over 7,939
+programs, with the corpus gate 0 regressions against the 1,244 baseline. Its
+seven transitions are exactly iterations 361–364, all BUILDFAIL→PASS (the four
+foreign-store literal widenings, the index-store widening, the boxed
+multi-argument `concat`, and the fresh mixed-literal tuple read). DIFF holds at
+66 with every row classified, so the inventory is unchanged; the baseline is
+re-baselined (7,939 rows, seven changed rows) and every gate is green.
 Status (iteration 364): **a fresh mixed-literal tuple read is narrowed (1
 BUILDFAIL→PASS).** `def two = ["a", 7]` answers Crystal's `Array(Int64 |
 String)`, so `two[0].upcase` did not build and `@v = two[0]` could not fill a
@@ -2554,20 +2562,32 @@ closed. Experiment notes for each iteration are in `.agent-loop/experiments/`.
 A row that is genuinely structural was reclassified only with a written reason
 in `BLOCKERS.md`, and then left the M2 count.
 
+## Next frontier (iteration 365, from run `20261031-052522`)
+
+306 BUILDFAILs, still a long tail. The measured candidates, cheapest first:
+(a) the boxed push through a parameter (`test_array_push_value_poly_elem`:
+`add(x) = x << {}[3]` emits `Array(Int64)#<<(SpValue)` — the call boundary must
+carry the nil/boxed element, the parked nil-extension/boxed-boundary rung);
+(b) the three remaining `Pointer#copy_from` concat programs
+(`Array(Int64)#concat(Array(Float64))`, the union-to-union and the nilable
+forms — the same parameter-boundary rung); (c) the `eql?`-Hash / poly-hash key
+model (BLOCKERS: boxed-key read + boxed-element store + the boxed element method
+surface, needs a full run); (d) `Struct#values_at` with Float/Range offsets
+(Ruby's truncation rule and the exact IndexError text); (e) the stored-filter
+enumerator (`h.select.with_index` — the `stored_filter` model). Every bucket
+large enough to be a rung in the obstacle survey is parked; the productive unit
+remains the one-or-two-program tail plus any rung measured cheap enough to
+validate on a subset.
+
 ## Corpus re-baseline debt
 
-None. Run `20261031-035023` (iteration 360) is adopted: PASS 1,244, 0
-regressions, 66 DIFFs classified, baseline re-baselined (7,939 rows). Its three
-transitions are iterations 356–357. Iteration 361 adds four PASSes (the
-foreign-store literal widening), so the next loop-owned full run should read
-PASS 1,248 / BUILDFAIL 309 / REFUSED 6,314. Iteration 362 adds one PASS (the
-index-store widening), so the run at HEAD should read PASS 1,249 / BUILDFAIL
-308, and iteration 363 one more (the boxed multi-argument `concat`), so it
-should read PASS 1,250 / BUILDFAIL 307, and iteration 364 one more (the fresh
-mixed-literal tuple read), so it should read PASS 1,251 / BUILDFAIL 306. Run
-`20261030-222506` (iteration 330)
-was the
-previous adoption, its baseline re-baselined (7,939 rows) and both owed inventory
+None. Run `20261031-052522` (iteration 365) is adopted: PASS 1,251, 0
+regressions, 66 DIFFs classified, baseline re-baselined (7,939 rows, seven
+changed rows). Its seven transitions are exactly iterations 361–364 and the tree
+at HEAD matches it. The previous adoption was run `20261031-035023` (iteration
+360: PASS 1,244, 66 DIFFs, baseline re-baselined); before that
+`20261030-222506` (iteration 330), whose
+baseline was re-baselined (7,939 rows) and both owed inventory
 rows written
 (`test_array_eql_to_ary_operand` `coercion`/`structural`,
 `test_array_nil_bit_after_shift_and_backtrack` `nil-extension`/`structural`).

@@ -162,7 +162,7 @@ REFUSED     test_array_grep_string_range
 REFUSED     test_array_index_and_write
 REFUSED     test_array_index_blockless_enum
 PASS        test_array_index_block
-BUILDFAIL   test_array_index_gap
+PASS        test_array_index_gap
 PASS        test_array_index_int_opt_narrow
 REFUSED     test_array_index_op_write_poly_rhs
 REFUSED     test_array_index_or_write
@@ -186,7 +186,7 @@ PASS        test_array_map_bang
 BUILDFAIL   test_array_member_empty_var
 REFUSED     test_array_minmax_block
 PASS        test_array_mul_negative_raises
-BUILDFAIL   test_array_mutator_capture_widens
+PASS        test_array_mutator_capture_widens
 REFUSED     test_array_mutator_rest_splat
 PASS        test_array_negative_index_too_small
 REFUSED     test_array_negative_size_validation
@@ -1550,7 +1550,7 @@ PASS        test_concat_boxed_source
 PASS        test_concat_chain_operand_gc_root
 PASS        test_concat_print_poly_unbox
 PASS        test_concat_self_alias_snapshot
-BUILDFAIL   test_concat_source_evaluated_once
+PASS        test_concat_source_evaluated_once
 REFUSED     test_concurrency_class_constants
 REFUSED     test_concurrency_freeze
 REFUSED     test_concurrency_handle_nil
@@ -2800,7 +2800,7 @@ REFUSED     test_hash_enumerable_batch
 REFUSED     test_hash_enumerable_eql_batch
 PASS        test_hash_enum_with_index_chain
 PASS        test_hash_eq_boxed
-BUILDFAIL   test_hash_eq_empty_literal
+PASS        test_hash_eq_empty_literal
 REFUSED     test_hash_eql_values
 PASS        test_hash_eq_nullable_value
 PASS        test_hash_except
@@ -3269,7 +3269,7 @@ REFUSED     test_int_arg_into_bigint_param
 PASS        test_int_array_array
 PASS        test_int_array_bracket_assign_expr
 REFUSED     test_int_array_concat_one
-BUILDFAIL   test_int_array_foreign_values
+PASS        test_int_array_foreign_values
 REFUSED     test_int_array_nil_cr2
 REFUSED     test_int_array_nil_elements
 PASS        test_int_array_rotate_window
@@ -4182,7 +4182,7 @@ PASS        test_local_empty_array_push_promotion_propagates
 REFUSED     test_local_op_assign_reads_slot_first
 REFUSED     test_local_or_write_first_assign
 REFUSED     test_local_read_before_widen
-BUILDFAIL   test_local_rebind_after_self_returning_mutator
+PASS        test_local_rebind_after_self_returning_mutator
 PASS        test_local_type_sees_arm_local
 PASS        test_logical_pointer_guard
 PASS        test_logical_value_return
@@ -7620,7 +7620,7 @@ REFUSED     test_trap_runs_outside_signal_handler
 REFUSED     test_trap_throw_pending
 REFUSED     test_truncate_module_method
 REFUSED     test_try_convert_boxed_argument
-BUILDFAIL   test_tuple_elem_local
+PASS        test_tuple_elem_local
 PASS        test_tuple_inspect
 REFUSED     test_typed_array_adapter_method_ret
 REFUSED     test_typed_array_assoc_nil

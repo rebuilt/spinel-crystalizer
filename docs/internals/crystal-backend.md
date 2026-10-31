@@ -7742,6 +7742,22 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 365: run `20261031-052522` adopted (1,251 PASS) (2026-10-31)
+
+The driver's full run at HEAD (`02d18cd20`) is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,251 /
+DIFF 66 / EXITDIFF 2 / BUILDFAIL 306 / BUILDTIMEOUT 0 / REFUSED 6,314** over
+7,939 programs, with `crystal_corpus_gate.sh` reporting 0 regressions against
+the 1,244 baseline. Its seven transitions are exactly iterations 361–364, all
+BUILDFAIL→PASS: `test_array_mutator_capture_widens`,
+`test_hash_eq_empty_literal`, `test_int_array_foreign_values`,
+`test_local_rebind_after_self_returning_mutator` (the foreign-store literal
+widening, iteration 361), `test_array_index_gap` (the index-store widening, 362),
+`test_concat_source_evaluated_once` (the boxed multi-argument `concat`, 363) and
+`test_tuple_elem_local` (the fresh mixed-literal tuple read, 364). DIFF holds at
+66 with every row classified, so the inventory is unchanged; the baseline diff is
+those seven rows only and every gate is green.
+
 ### M3 iteration 364: a fresh mixed-literal tuple read is narrowed (1 BUILDFAIL→PASS) (2026-10-31)
 
 `def two = ["a", 7]` answers Crystal's `Array(Int64 | String)`, so every read is
