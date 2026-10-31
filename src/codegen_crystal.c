@@ -392,6 +392,8 @@ typedef struct {
                            yields the receiver to the block is appended then. */
   int uses_eql;        /* `eql?` was translated; the class-strict equality
                            helper is appended then. */
+  int uses_uniq_eql;   /* uniq/uniq! on a poly receiver: the eql?-comparing
+                           dedupe helper is appended then. */
   int uses_min_cmp;    /* min/max with a comparator block; the fold helper is
                            appended then (Crystal's min/max take no block). */
   int uses_ident;      /* `equal?` was translated; the identity helper (same?
@@ -4156,6 +4158,21 @@ static int cr_recv_nilable_reader(CrGen *g, int recv) {
       return nameset_has(&g->nilable_ivars, key);
     }
   }
+  return 0;
+}
+
+/* True when `recv` is a read of one of the ENCLOSING method's own parameters.
+   Such a parameter is emitted with no annotation, so Crystal monomorphizes the
+   body per call site and the value is concrete at run time even when the
+   analyzer left it poly -- unlike a poly LOCAL, whose emitted value may be a
+   boxed SpValue (a Time read out of a container). */
+static int cr_recv_is_poly_param(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  const char *rn = nt_str(g->nt, recv, "name");
+  Scope *sc = comp_scope_of(g->c, recv);
+  if (!rn || !sc) return 0;
+  for (int i = 0; i < sc->nparams; i++)
+    if (sc->pnames[i] && sp_streq(sc->pnames[i], rn)) return 1;
   return 0;
 }
 
@@ -10270,6 +10287,27 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* A receiver the analyzer left poly but that is emitted as a GENERIC
+     parameter (no annotation, so Crystal monomorphizes it per call site) is a
+     concrete value at run time -- `def e(a, b); a.eql?(b); end` called with
+     arrays. Crystal has no Array#eql?, and sp_eql is exactly the per-kind
+     answer, so the poly-but-unboxed receiver takes the same helper. A boxed
+     value and a receiver whose emitted spelling IS a union keep their refusal
+     below. */
+  if (recv >= 0 && sp_streq(name, "eql?") && argc == 1 && block < 0 &&
+      (ty_is_array(srt) || srt == TY_UNKNOWN || cr_recv_is_poly_param(g, recv)) &&
+      !cr_node_is_spvalue(g, recv) && !cr_node_is_spvalue(g, argv[0]) &&
+      !cr_recv_boxed(g, recv) && !cr_recv_boxed(g, argv[0]) &&
+      !cr_value_emitted_union(g, recv) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_eql = 1;
+    buf_puts(b, "sp_eql(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* `eql?`/`equal?` on a receiver whose emitted value is a UNION has no single
      Crystal form (Crystal defines neither on a union of unrelated kinds, e.g.
      `Int64 | Range`), and the arm above only claims a concrete receiver. Name
@@ -13725,6 +13763,35 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, "nil");
       return 1;
     }
+  }
+  /* Ruby's uniq/uniq! dedupe with hash+eql?; Crystal's with ==, so `[2.0, 2]`
+     keeps both elements in Ruby and collapses to `[2.0]` in Crystal. A
+     receiver the analyzer left poly is monomorphized per call site, so its
+     element kinds are known only at Crystal's own compile time -- the eql?
+     helper pair answers Ruby's rule for any of them. A boxed/pinned carrier
+     keeps its own path (its elements are SpValues, whose eql? is the parked
+     container rung). */
+  if (recv >= 0 && block < 0 && argc == 0 &&
+      (sp_streq(name, "uniq") || sp_streq(name, "uniq!")) &&
+      (srt == TY_POLY || srt == TY_UNKNOWN || srt == TY_POLY_ARRAY) &&
+      !cr_node_is_spvalue(g, recv) && cr_recv_pin_kind(g, recv) == 0 &&
+      !cr_user_method_ok(g, name, srt, 0) &&
+      (sp_streq(name, "uniq") || !g->cur_ctx.value)) {
+    g->uses_eql = 1;
+    g->uses_uniq_eql = 1;
+    if (sp_streq(name, "uniq!")) {
+      /* In place: Ruby's uniq! mutates the receiver (its nil-when-unchanged
+         VALUE is refused in value position, so a statement is the only use). */
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ".replace(sp_uniq_eql(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, "))");
+    } else {
+      buf_puts(b, "sp_uniq_eql(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")");
+    }
+    return 1;
   }
   /* sort!/sort_by!/replace: Crystal's Array spells them identically, and all
      three answer the receiver in both languages (probed, with the block
@@ -19458,6 +19525,39 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  else\n"
     "    a == b\n"
     "  end\n"
+    "end\n"
+    /* Ruby's Array#eql? compares element-wise with eql? (class-strict: 1 is
+       == to 1.0 but not eql?), while Crystal's Array#== compares with ==. A
+       non-Array operand answers false -- Array#eql? does NOT defer to to_ary
+       the way Array#== does. */
+    "def sp_eql(a : Array, b : Array) : Bool\n"
+    "  return false unless a.size == b.size\n"
+    "  i = 0\n"
+    "  while i < a.size\n"
+    "    return false unless sp_eql(a[i], b[i])\n"
+    "    i += 1\n"
+    "  end\n"
+    "  true\n"
+    "end\n"
+    "def sp_eql(a : Array, b) : Bool\n"
+    "  false\n"
+    "end\n\n");
+
+  /* Ruby's Array#uniq/uniq! dedupe with hash+eql? (see the uniq arm). */
+  if (g.uses_uniq_eql) buf_puts(&b,
+    "def sp_uniq_eql(a : Array) : Array\n"
+    "  r = Array(typeof(a[0])).new\n"
+    "  a.each do |x|\n"
+    "    hit = false\n"
+    "    r.each do |y|\n"
+    "      if sp_eql(x, y)\n"
+    "        hit = true\n"
+    "        break\n"
+    "      end\n"
+    "    end\n"
+    "    r << x unless hit\n"
+    "  end\n"
+    "  r\n"
     "end\n\n");
 
   /* Dir.glob (see the Dir arm): Ruby's `[!...]` is a negated class, Crystal's

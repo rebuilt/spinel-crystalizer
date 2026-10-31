@@ -167,7 +167,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       Iteration 325 adopted run `20261030-211416` at HEAD: **1,225 PASS,
       0 regressions** (DIFF 64, EXITDIFF 2, BUILDFAIL 343, REFUSED 6,305); its
       7 transitions are exactly iterations 321–324 (all BUILDFAIL→PASS) and the
-      baseline is re-baselined from it. The
+      baseline is re-baselined from it. Iteration 326 adds one more
+      (`Array#eql?` on a monomorphized poly parameter plus uniq's eql? dedupe:
+      1 BUILDFAIL→PASS and one BUILDFAIL→DIFF whose inventory row is owed), so
+      the next adoption should read **1,226**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

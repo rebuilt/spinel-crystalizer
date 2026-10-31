@@ -7207,6 +7207,28 @@ unchanged. DIFF holds at 64, so the inventory is untouched; every gate is green.
 The re-surveyed frontier names `Array#eql?` on a concrete receiver (2), the
 `yield` arity spelling (3) and the generic-class inference failures (3).
 
+### M3 iteration 326: `Array#eql?` and uniq's eql? dedupe (1 BUILDFAIL→PASS) (2026-10-30)
+
+Crystal has no `Array#eql?`, and the emitter's `eql?` arm claimed only a
+CONCRETE receiver — but both target programs call it on a parameter the analyzer
+leaves poly (`def e(a, b); a.eql?(b); end`). A Crystal parameter is emitted
+without an annotation, so it is monomorphized per call site and its value is
+concrete at run time; `cr_recv_is_poly_param` admits exactly that shape and not
+a poly LOCAL, whose emitted value may be a boxed carrier
+(`test_time_in_container` reads a Time out of a container and was measured to
+un-refuse into an unrelated `sp_to_i_any(Time)` DIFF). `sp_eql` gains two Array
+overloads — element-wise, class-strict (`1` is `==` to `1.0` but not `eql?`) and
+`false` for a non-Array operand, since `Array#eql?` does not defer to `to_ary`
+the way `Array#==` does — and `sp_uniq_eql` reproduces Ruby's hash+eql? dedupe
+(`uniq!` at statement position takes `.replace(sp_uniq_eql(recv))`; its
+nil-when-unchanged value was already refused). Manifest delta is 24 programs (14
+baselined PASS, 3 DIFF, 7 BUILDFAIL); a targeted run over exactly those keeps
+every PASS and every DIFF, turns `test_array_eql_strict` BUILDFAIL→PASS and
+exposes `test_array_eql_to_ary_operand` BUILDFAIL→DIFF (`Array#==` must defer to
+an operand's `to_ary`; row owed at the next re-baseline, `coercion`/
+`structural`). Recorded in `experiments/2026-10-30-array-eql.md`. Expected:
+**PASS 1,226**, DIFF 65, BUILDFAIL 342, REFUSED 6,305.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
