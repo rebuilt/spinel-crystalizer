@@ -236,7 +236,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       REFUSED 6,318); its six transitions are exactly iterations 366–369 and the
       baseline is re-baselined from it. Iteration 371 adds three more (a mixed
       array literal's constant-index read is narrowed: 3 BUILDFAIL→PASS, no new
-      DIFF), so the next adoption should read **1,256**. The
+      DIFF), so the next adoption should read **1,256**. Iteration 372 converts
+      one more build error into a named refusal (Struct#values_at: 1
+      BUILDFAIL→REFUSED), so the run should read **1,256 PASS, BUILDFAIL 296,
+      REFUSED 6,319**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

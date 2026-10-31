@@ -11743,6 +11743,19 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, "nil");
     return 1;
   }
+  /* Struct#values_at is Ruby's member-index surface: Float offsets truncate
+     toward zero, a Range expands, an out-of-range offset raises IndexError with
+     Ruby's text ("offset 3 too large for struct(size:3)") and a non-integer
+     raises TypeError. The synthesized struct class has none of it and Crystal's
+     argument model cannot take a Float index, so name the shape. */
+  if (recv >= 0 && block < 0 && sp_streq(name, "values_at") &&
+      cr_ty_is_struct_class(g, srt) && !cr_user_method_ok(g, name, srt, 0)) {
+    cr_mark_unsupported(g, id, "Struct#values_at (Ruby's member-index surface — "
+                              "Float offsets truncated, Range expansion and its "
+                              "exact IndexError/TypeError text — is not modeled)");
+    buf_puts(b, "nil");
+    return 1;
+  }
   if (recv >= 0 && !cr_user_method_ok(g, name, srt, 0) &&
       (srt == TY_RANGE || srt == TY_STR_RANGE || srt == TY_FLOAT_RANGE) &&
       sp_streq(name, "overlap?")) {

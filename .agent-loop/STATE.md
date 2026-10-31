@@ -1,14 +1,27 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 371: literal index narrowing)
-Base commit: `f0378ea6a` (iteration 370)
+Last updated: 2026-10-31 (iteration 372: Struct#values_at refused)
+Base commit: `26e31fb1c` (iteration 371)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,253** adopted (run `20261031-063957`, 0 regressions); **1,256 expected
 at HEAD** after iteration 371. DIFF 66 (0 fixable, 46 structural / 20
-environmental); BUILDFAIL **297 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **6,318 expected at HEAD**.
+environmental); BUILDFAIL **296 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **6,319 expected at HEAD**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 372): **Struct#values_at is refused by name (1
+BUILDFAIL→REFUSED).** `s.values_at(0.5)` needs Ruby's member-index surface —
+Float offsets truncated toward zero, Range expansion, exact
+IndexError/TypeError text — which the synthesized struct class does not model
+and Crystal's argument model cannot even take (a Float index). The call is named
+instead of shipped as a build error. A first, broader attempt (String bang
+mutators on untracked receivers) was measured and **reverted**: it changed 11
+programs, 7 of them baselined PASSes whose receivers ARE emitted as SpStr (the
+predicate could not see the tracking). Manifest delta is exactly
+`test_struct_values_at_float_offset`, BUILDFAIL→**REFUSED**. No PASS change, no
+regression, no new DIFF. Gate green. Recorded in
+`experiments/2026-10-31-struct-values-at-refusal.md`. Next full run should read
+**PASS 1,256**, BUILDFAIL 296, REFUSED 6,319.
 Status (iteration 371): **a mixed array literal's constant-index read is
 narrowed (3 BUILDFAIL→PASS).** Iteration 364's fresh-literal rule now also
 accepts an `ArrayNode` receiver: `[s, 0][0]` creates the array and reads it
@@ -2660,7 +2673,9 @@ None. Run `20261031-063957` (iteration 370) is adopted: PASS 1,253, 0
 regressions, 66 DIFFs classified, baseline re-baselined (7,939 rows, six changed
 rows). Its six transitions are exactly iterations 366–369. Iteration 371 adds
 three PASSes (a mixed array literal's constant-index read is narrowed), so the
-next loop-owned full run should read PASS 1,256 / BUILDFAIL 297. The previous
+next loop-owned full run should read PASS 1,256 / BUILDFAIL 297. Iteration 372
+converts one build error into a named refusal (Struct#values_at), so it should
+read PASS 1,256 / BUILDFAIL 296 / REFUSED 6,319. The previous
 adoption was run `20261031-052522` (iteration 365:
 PASS 1,251, 66 DIFFs, baseline re-baselined); before that
 `20261031-035023` (iteration

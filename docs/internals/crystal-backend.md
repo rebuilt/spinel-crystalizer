@@ -7742,6 +7742,21 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 372: Struct#values_at is refused by name (1 BUILDFAIL→REFUSED) (2026-10-31)
+
+`test_struct_values_at_float_offset` calls `s.values_at(...)` with Float offsets,
+Ranges and non-integer arguments. Ruby truncates a Float toward zero, expands a
+Range and raises with exact texts (`offset 3 too large for struct(size:3)`,
+`no implicit conversion of String into Integer`); the synthesized Crystal struct
+has no such method and Crystal's argument model cannot take a Float index. The
+call is now refused by name with that surface. (A first, broader attempt — a
+refusal for String bang mutators on untracked receivers — was measured and
+reverted: it changed 11 programs, 7 of them baselined PASSes whose receivers ARE
+emitted as SpStr, which the predicate could not see.) Manifest delta is exactly
+`test_struct_values_at_float_offset`, BUILDFAIL→**REFUSED**. No PASS change, no
+regression, no new DIFF. Recorded in
+`experiments/2026-10-31-struct-values-at-refusal.md`.
+
 ### M3 iteration 371: a mixed array literal's constant-index read is narrowed (3 BUILDFAIL→PASS) (2026-10-31)
 
 Iteration 364 narrowed a constant-index read of a CALL that returns a fresh
