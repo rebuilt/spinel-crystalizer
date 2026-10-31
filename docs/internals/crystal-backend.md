@@ -7083,6 +7083,15 @@ line and then dies at an unrelated `not_nil!` in its tail (REFUSED→EXITDIFF, n
 PASS), so it is reverted. `Regexp.last_match` cannot be mapped either: `$~` is
 a named refusal.
 
+### M3 iteration 319: `String#byteslice` validated, not landed (2026-10-30)
+
+Ruby's `byteslice(start, len)`/`(range)` answers nil out of range and for a
+negative length; Crystal's `byte_slice?` matches every probed case except the
+negative count (ArgumentError), so a `sp_byteslice` helper closes the gap. Its
+only affected program becomes REFUSED→DIFF for an unrelated reason — it starts
+with `n = ARGV[0].to_i`, which CRuby reads as `nil.to_i == 0` and Crystal as an
+`ARGV[0]` IndexError (a pre-existing ARGV model gap) — so it is reverted.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
