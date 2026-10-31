@@ -5152,6 +5152,13 @@ static const char *cr_missing_method(CrGen *g, int id, int recv, const char *nam
     { TY_STRING, "sum",    "Crystal's String has no sum (Ruby's byte checksum)" },
     { TY_FLOAT,  "succ",   "Crystal's Float has no succ" },
     { TY_SYMBOL, "size",   "Crystal's Symbol has no size" },
+    /* Crystal's Symbols are compile-time only: there is no run-time interning
+       (`String#to_sym` does not exist), so a computed Symbol -- which is what
+       Ruby's Symbol case mapping answers -- cannot be produced at all. */
+    { TY_SYMBOL, "upcase",     "Crystal cannot create a Symbol at run time (symbols are compile-time)" },
+    { TY_SYMBOL, "downcase",   "Crystal cannot create a Symbol at run time (symbols are compile-time)" },
+    { TY_SYMBOL, "capitalize", "Crystal cannot create a Symbol at run time (symbols are compile-time)" },
+    { TY_SYMBOL, "swapcase",   "Crystal cannot create a Symbol at run time (symbols are compile-time)" },
     { TY_TIME,   "min",    "Crystal spells the minute of the hour `minute`" },
     { TY_TIME,   "to_a",   "Crystal's Time has no to_a" },
     { TY_TIME,   "asctime", "Crystal's Time has no asctime; format it" },

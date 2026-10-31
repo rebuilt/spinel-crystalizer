@@ -7454,6 +7454,20 @@ two apart needs the nil-flow-through-methods model. Both probes reverted; no
 source change. Recorded in
 `experiments/2026-10-31-nested-hash-element.md`.
 
+### M3 iteration 339: Symbol case mapping refused by name (1 BUILDFAIL→REFUSED) (2026-10-31)
+
+`test_symbol_inspect_nonascii` ends with `p :café.upcase` and failed to build
+on `undefined method 'upcase' for Symbol`. Ruby's `Symbol#upcase`, `downcase`,
+`capitalize` and `swapcase` answer a SYMBOL, and Crystal's symbols are
+compile-time only — probed, `"abc".to_sym` and `Symbol.new("abc")` are both
+undefined methods — so the obvious round trip `to_s.upcase.to_sym` does not
+exist. That is the same fact the emitter already states for `to_sym`/`intern` on
+a run-time String, so four `cr_missing_method` entries now name the construct
+("Crystal cannot create a Symbol at run time (symbols are compile-time)").
+Manifest delta is exactly one program: `test_symbol_inspect_nonascii`
+BUILDFAIL→REFUSED. BUILDFAIL 326→325, REFUSED 6,303→6,304, PASS/DIFF unchanged.
+Recorded in `experiments/2026-10-31-symbol-case-mapping.md`.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter

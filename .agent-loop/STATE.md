@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 338: two clusters probed, no source change)
-Base commit: `52661d2fd` (iteration 337)
+Last updated: 2026-10-31 (iteration 339: Symbol case mapping refused by name)
+Base commit: `a91e99d36` (iteration 338)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,227** adopted (run `20261030-222506`, 0 regressions); **1,242 expected
 at HEAD** after iterations 331–336. DIFF 66 (0 fixable, 45 structural / 21
@@ -11,6 +11,17 @@ REFUSED 6,303. (The driver's run `20261030-235837` reports 1,240 / 67 / 327 /
 DIFF and add the literal-receiver widening.)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 339): **Symbol case mapping is refused by name (1
+BUILDFAIL→REFUSED).** `:café.upcase` BUILDFAILs on `undefined method 'upcase'
+for Symbol`; Ruby's `Symbol#upcase`/`downcase`/`capitalize`/`swapcase` answer a
+SYMBOL, and Crystal's symbols are compile-time only (probed: `"abc".to_sym` and
+`Symbol.new("abc")` are both undefined), so the round trip `to_s.upcase.to_sym`
+does not exist — the same reason `to_sym`/`intern` on a run-time String is
+already refused. Four `cr_missing_method` entries now name it. Manifest delta is
+exactly one program: `test_symbol_inspect_nonascii` BUILDFAIL→**REFUSED**. No
+PASS or DIFF change. Recorded in
+`experiments/2026-10-31-symbol-case-mapping.md`. Expected at HEAD: **PASS
+1,242**, DIFF 66, BUILDFAIL 325, REFUSED 6,304.
 Status (iteration 338): **no source change; two clusters probed and
 disproved.** (1) The largest BUILDFAIL cluster (5 programs) is `Array#concat`
 element-type mismatches inside Crystal's stdlib (`(@buffer + index).copy_from
