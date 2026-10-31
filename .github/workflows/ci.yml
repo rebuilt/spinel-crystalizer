@@ -137,6 +137,19 @@ jobs:
       - name: Build (parse + regexp + spinelc)
         run: make -j$(getconf _NPROCESSORS_ONLN) all
 
+      # The result cache (tools/result_cache.sh), kept across runs as the
+      # overflow lanes keep it: a program whose C, runtime headers and flags
+      # match a run that passed is not compiled or run again. One entry per
+      # lane; the slices a lane rotates through share it. A push that edits
+      # a header under lib/ or packages/ misses every entry and runs its
+      # slice, as before.
+      - name: Restore the result cache
+        uses: actions/cache@v6
+        with:
+          path: build/result-cache
+          key: result-cache-${{ matrix.os }}-${{ matrix.cc }}-${{ github.run_id }}
+          restore-keys: result-cache-${{ matrix.os }}-${{ matrix.cc }}-
+
       - name: Run tests
         # Opt level is compiler-specific -- they behave oppositely on the
         # spinel_rt.h-heavy per-test TUs (800+ static fns):
@@ -298,18 +311,30 @@ jobs:
         with:
           ruby-version: "4.0"
 
+      # The runner's mirror has served these packages at about 40 kB/s some
+      # days (three timeouts on 2026-10-27 at 10 minutes): the step has room
+      # for that, and apt retries a fetch that stalls.
       - name: Install the 32-bit toolchain
-        timeout-minutes: 10
+        timeout-minutes: 20
         run: |
           sudo dpkg --add-architecture i386
-          sudo apt-get update
-          sudo apt-get install -y gcc-multilib libc6-dev-i386 libcrypt-dev:i386
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y gcc-multilib libc6-dev-i386 libcrypt-dev:i386
 
       - name: Fetch libprism sources
         run: make deps
 
       - name: Build (parse + regexp + spinelc), 32-bit
         run: make -j$(getconf _NPROCESSORS_ONLN) all
+
+      # The result cache, kept across runs as the other lanes keep it: one
+      # entry the rotating quarters share.
+      - name: Restore the result cache
+        uses: actions/cache@v6
+        with:
+          path: build/result-cache
+          key: result-cache-m32-${{ github.run_id }}
+          restore-keys: result-cache-m32-
 
       # clang -O0: the lane checks word-size assumptions, not what an
       # optimizer makes of them, and the corpus is all compile time. Nearly
@@ -338,7 +363,7 @@ jobs:
   # and a gap leaves its list with its fix. clang -O0, as the 32-bit lane:
   # the lane checks what the mode answers, not what an optimizer makes of it.
   int-overflow:
-    name: ubuntu-latest / --int-overflow=${{ matrix.mode }}
+    name: ubuntu-latest / --int-overflow=${{ matrix.mode }} (${{ matrix.shard }}/2)
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -346,6 +371,11 @@ jobs:
       fail-fast: false
       matrix:
         mode: [wrap, promote]
+        # Each mode's corpus in two halves: a push that edits a runtime
+        # header misses every result-cache entry and runs all of it, which
+        # took 57 minutes for wrap and passed the 60-minute limit for
+        # promote (run 41163306805).
+        shard: [1, 2]
     env:
       CC: sccache clang
       SCCACHE_DIR: ${{ github.workspace }}/.sccache
@@ -361,8 +391,8 @@ jobs:
         uses: actions/cache@v6
         with:
           path: .sccache
-          key: sccache-ubuntu-latest-clang-${{ matrix.mode }}-${{ github.run_id }}
-          restore-keys: sccache-ubuntu-latest-clang-${{ matrix.mode }}-
+          key: sccache-ubuntu-latest-clang-${{ matrix.mode }}-${{ matrix.shard }}-${{ github.run_id }}
+          restore-keys: sccache-ubuntu-latest-clang-${{ matrix.mode }}-${{ matrix.shard }}-
 
       - name: Pre-start sccache server
         run: sccache --start-server
@@ -378,8 +408,20 @@ jobs:
       - name: Build (parse + regexp + spinelc)
         run: make -j$(getconf _NPROCESSORS_ONLN) all
 
+      # The result cache (tools/result_cache.sh) skips the compile and run of
+      # a program whose C, runtime headers and flags match a run that
+      # passed. Kept across runs, a push recompiles only the programs whose C
+      # changed; one that edits a header under lib/ or packages/ misses every
+      # entry and runs the whole corpus, as before.
+      - name: Restore the result cache
+        uses: actions/cache@v6
+        with:
+          path: build/result-cache
+          key: result-cache-${{ matrix.mode }}-${{ matrix.shard }}-${{ github.run_id }}
+          restore-keys: result-cache-${{ matrix.mode }}-${{ matrix.shard }}-
+
       - name: Run the test corpus under --int-overflow=${{ matrix.mode }}
-        run: make -j$(getconf _NPROCESSORS_ONLN) test-corpus OPT=-O0 SPINEL_INT_OVERFLOW=${{ matrix.mode }}
+        run: make -j$(getconf _NPROCESSORS_ONLN) test-corpus OPT=-O0 SPINEL_INT_OVERFLOW=${{ matrix.mode }} TEST_SHARD=${{ matrix.shard }}/2
 
       - name: sccache stats
         if: always()

@@ -40,7 +40,6 @@ typedef struct {
   int cid, idx;            /* HK_IVAR / HK_CVAR: the class and its slot
                               index, -1 when the class has no entry */
   LocalVar *lv;            /* HK_LOCAL / HK_GVAR / HK_CONST: the slot */
-  int share_h;             /* the --share-strings holder (share.h), or -1 */
   Repr r;                  /* repr_of_holder */
 } HolderRef;
 
@@ -76,6 +75,7 @@ int holder_cvar_owner(const Compiler *c, int node, const char *nm, int body);
    class-level global, a top-level method's Toplevel global, nothing
    inside an instance_eval block. */
 int holder_of_node(const Compiler *c, int node, HolderRef *out);
+int holder_of_node_slot(const Compiler *c, int node, HolderRef *out);   /* no Repr */
 /* holder_of_node, in the class body `body` the caller says (codegen passes
    the body it is emitting, g_class_body_id); only a class variable's
    owner depends on it. */

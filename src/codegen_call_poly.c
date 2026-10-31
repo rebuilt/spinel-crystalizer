@@ -68,14 +68,25 @@ int emit_call_poly_builtin_arms(Compiler *c, int id, Buf *b, const NodeTable *nt
         Buf cb9; memset(&cb9, 0, sizeof cb9);
         /* a value that is no collection is the call's NoMethodError
            (sp_poly_enum_chk): nil.take(1) and its siblings answered [] */
-        buf_printf(&cb9, "%s(sp_poly_enum_chk(", pn9);
+        /* A count that can be nil, or a boxed one, is converted after that
+           check, which goes into a temp first: beside it in the helper's
+           arguments, the C compiler may convert first (x86-64 gcc does), and
+           nil's TypeError came ahead of the NoMethodError */
+        int late9 = argc == 1 && (node_has_oint_form(c, argv[0]) || repr_of(c, argv[0]).kind == RK_BOXED);
+        int tk9 = late9 ? ++g_tmp : -1;
+        if (late9) buf_printf(&cb9, "({ sp_RbVal _t%d = ", tk9);
+        else buf_printf(&cb9, "%s(", pn9);
+        buf_puts(&cb9, "sp_poly_enum_chk(");
         { Buf rb9; memset(&rb9, 0, sizeof rb9); emit_expr(c, recv, &rb9);
           buf_puts(&cb9, rb9.p ? rb9.p : "sp_box_nil()"); free(rb9.p); }
         buf_printf(&cb9, ", \"%s\")", name);
+        /* (rooted: for a user Enumerable the check answers a new Array, and
+           converting the count may run the program's to_int) */
+        if (late9) buf_printf(&cb9, "; SP_GC_ROOT_RBVAL(_t%d); %s(_t%d", tk9, pn9, tk9);
         if (argc == 1) { Buf nb9; memset(&nb9, 0, sizeof nb9); emit_int_expr(c, argv[0], &nb9);
                          buf_puts(&cb9, ", "); buf_puts(&cb9, nb9.p ? nb9.p : "0"); free(nb9.p); }
         else if (!sp_streq(name, "shuffle")) buf_puts(&cb9, ", 1");   /* rotate's default count */
-        buf_puts(&cb9, ")");
+        buf_puts(&cb9, late9 ? "); })" : ")");
         /* the helpers answer a boxed poly array; a slot typed as the array
            itself takes the pointer out of the box */
         emit_unbox_text(c, repr_of(c, id).as_ty, cb9.p ? cb9.p : "sp_box_nil()", b);
@@ -95,7 +106,7 @@ int emit_call_poly_builtin_arms(Compiler *c, int id, Buf *b, const NodeTable *nt
         /* a splatted index list contributes each of its elements, not itself:
            pushed whole it became one index and the call answered from that
            one alone (#4164) */
-        if (nt_type(nt, argv[k]) && sp_streq(nt_type(nt, argv[k]), "SplatNode")) {
+        if (nt_kind(nt, argv[k]) == NK_SplatNode) {
           int sx9 = nt_ref(nt, argv[k], "expression");
           int ts9 = ++g_tmp, tj9 = ++g_tmp;
           /* the list first: what it hoists belongs ahead of the line that
@@ -171,7 +182,8 @@ int emit_call_poly_builtin_arms(Compiler *c, int id, Buf *b, const NodeTable *nt
       return 1;
     }
   }
-  if (recv >= 0 && rt == TY_POLY && argc == 0 && nt_ref(nt, id, "block") < 0) {
+  if (recv >= 0 && rt == TY_POLY && argc == 0 && nt_ref(nt, id, "block") < 0 &&
+      !poly_ostruct_member_call(c, id, name, recv, argc)) {
     const char *pm = NULL;
     if (sp_streq(name, "sum")) pm = "sp_poly_sum";
     else if (sp_streq(name, "min")) pm = "sp_poly_min";
@@ -190,6 +202,9 @@ int emit_call_poly_builtin_arms(Compiler *c, int id, Buf *b, const NodeTable *nt
     /* and #kill, which a shutdown path reaches through the handle it kept in
        an Array or an ivar rather than a traceable local (#4619) */
     else if (sp_streq(name, "kill")) pm = "sp_poly_thread_kill";
+    /* and #kill's aliases, which a Fiber does not have */
+    else if (sp_streq(name, "exit")) pm = "sp_poly_thread_exit";
+    else if (sp_streq(name, "terminate")) pm = "sp_poly_thread_terminate_m";
     else if (sp_streq(name, "blocking?")) pm = "sp_poly_fiber_blocking";
     if (pm) {
       /* Attr readers count as user definitions too: `attr_accessor :value`
@@ -240,15 +255,15 @@ int emit_call_poly_builtin_arms(Compiler *c, int id, Buf *b, const NodeTable *nt
     }
   }
   /* The same for a boxed Mutex (one read back out of a Hash of locks):
-     #lock, #unlock, #try_lock and #locked?. #owned? is File::Stat's too
+     #lock, #unlock, #try_lock, #locked? and Monitor#mon_owned?. #owned? is File::Stat's too
      and goes through the boxed stream arm. */
   if (recv >= 0 && rt == TY_POLY && argc == 0 && nt_ref(nt, id, "block") < 0 &&
       (sp_streq(name, "lock") || sp_streq(name, "unlock") ||
-       sp_streq(name, "try_lock") || sp_streq(name, "locked?")) &&
+       sp_streq(name, "try_lock") || sp_streq(name, "locked?") || sp_streq(name, "mon_owned?")) &&
       !poly_name_user_claimed(c, name, argc)) {
-    int is_bool = sp_streq(name, "try_lock") || sp_streq(name, "locked?");
+    int is_bool = sp_streq(name, "try_lock") || sp_streq(name, "locked?") || sp_streq(name, "mon_owned?");
     Buf mv; memset(&mv, 0, sizeof mv);
-    buf_printf(&mv, "sp_poly_mutex_%s(", sp_streq(name, "locked?") ? "locked" : name);
+    buf_printf(&mv, "sp_poly_mutex_%s(", sp_streq(name, "locked?") ? "locked" : sp_streq(name, "mon_owned?") ? "mon_owned" : name);
     emit_boxed(c, recv, &mv);
     buf_puts(&mv, ")");
     Repr wr = repr_of(c, id);

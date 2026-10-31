@@ -17,6 +17,8 @@ void emit_cmethod_block_arg(Compiler *c, int id, Scope *cm, int blk_tmp, Buf *b)
 struct PolyPlan_s;
 void emit_poly_user_arms0(Compiler *c, int id, const char *name, int argc, TyKind ret, int tv, int tr,
                           int blk_tmp0, const struct PolyPlan_s *p, Buf *b);
+void emit_poly_enum_includer_arms0(Compiler *c, int id, const char *name, TyKind ret, int tv, int tr,
+                                   int blk_tmp0, const struct PolyPlan_s *p, Buf *b);
 /* The keywords of a call on a poly receiver, as its arms read them. */
 typedef struct {
   int kwh, kwn, kwall;
@@ -55,7 +57,6 @@ typedef struct {
   const struct PolyPlan_s *plan;   /* the dispatch's plan (cplan_poly_arms) */
 } PolyUserArgs;
 void emit_poly_user_arms_n(Compiler *c, int id, const char *name, const PolyUserArgs *U, Buf *b);
-unsigned poly_form_check(int id, const char *name, const char *site, int served, unsigned form, unsigned oform);
 void emit_poly_arm_args(Compiler *c, Scope *m, Scope *ms, const ArgLayout *L, const PolyArgs *A, const char *selfd, const char *lead, Buf *pre, Buf *cb);
 int poly_native_arm_call(Compiler *c, int k, const char *name, int n, const int *argv, const int *atmp, const TyKind *atmp_ty, int tv, Buf *cb, TyKind *mret);
 int emit_poly_native_arm_stmt(Compiler *c, const char *call, TyKind mret, TyKind ret, int so, int tr, int is_setter_val, Buf *b);
@@ -152,7 +153,7 @@ int  emit_poly_prearms0_blk(Compiler *c, int id, const char *name, const PolySpe
                             int tv, int tr, Buf *b);
 int  emit_poly_callable_prearm(Compiler *c, const char *name, int argc,
                                const int *atmp, const TyKind *atmp_ty, const char *guard,
-                               int tv, int tr, TyKind ret, int kwpos, Buf *b);
+                               int tv, int tr, TyKind ret, int kwpos, int tblk, Buf *b);
 int  emit_poly_cls_value_prearm(Compiler *c, int id, const char *name, int argc,
                                 const int *atmp, const TyKind *atmp_ty, const int *htmp,
                                 const PolyKw *kw, int tv, int tr, TyKind ret, int blk_tmp, Buf *b);
@@ -166,8 +167,8 @@ int  emit_poly_defaults0(Compiler *c, int id, int recv, const char *name, const 
                          TyKind ret, int tv, int tr, int obj_default_done, Buf *b);
 int  poly_cls_value_cands(Compiler *c, int id, const char *name, int argc, const PolyArgs *A, int diag,
                           int *ccls8, int *cmi8, char (*cexp8)[600], int *wants_blk);
-int  poly_key_cls0(Compiler *c, const char *name, int argc, int kwh, int pos_argc, int splat_a);
-int  poly_key_prim(Compiler *c, const char *name, int argc, int kwh, int pos_argc, int splat_a);
+int  poly_key_cls0(Compiler *c, int call, const char *name, int argc, int kwh, int pos_argc, int splat_a);
+int  poly_key_prim(Compiler *c, int call, const char *name, int argc, int kwh, int pos_argc, int splat_a);
 int  emit_poly_obj_default0(Compiler *c, int id, const char *name, int argc, TyKind ret, int tv, int tr,
                             int *blk_tmp0, Buf *b);
 

@@ -49,6 +49,8 @@ static char *op_recv_text(Compiler *c, const BopCtx *x) {
      $K   a Hash receiver's boxed class id (hash_box_cls)
      $A   an Array receiver's element-kind name, for sp_<A>Array_* ("Poly"
           for a poly array, else array_kind)
+     $Y   an Array receiver's boxed class id, for sp_raise_frozen_array_at
+          (array_frozen_cls)
      $eN  argument N by emit_expr
      $B / $E  a String Range's begin / end in _t$T, through its handle
           under --share-strings (sp_srange_first / sp_srange_last)
@@ -123,10 +125,18 @@ static int emit_op_template(Compiler *c, const BopCtx *x, Buf *b) {
   for (const char *p = tmpl; *p; p++) {
     const char *tk = p[0] == '$' && p[1] ? strchr(tnames, p[1]) : NULL;
     if (p[0] == '$' && p[1] == 'r') {
-      if (!r && x->rtext) { r = strdup(x->rtext); buf_puts(b, r); }
+      /* (one-String mode: a String row's receiver is its bytes face,
+         whichever face its text has -- an `a || b` of handles) */
+      int rface = x->rt == TY_STRING;
+      if (!r && x->rtext) {
+        if (rface) { Buf fb; memset(&fb, 0, sizeof fb); buf_printf(&fb, "SP_STR_B(%s)", x->rtext); r = fb.p; }
+        else r = strdup(x->rtext);
+        buf_puts(b, r);
+      }
       else if (!r) {
         size_t mark = b->len;
-        emit_expr(c, x->recv, b);
+        if (rface) emit_expr_face(c, x->recv, TY_STRING, b);
+        else emit_expr(c, x->recv, b);
         r = strndup(b->p ? b->p + mark : "", b->len - mark);
       }
       else buf_puts(b, r);
@@ -167,6 +177,11 @@ static int emit_op_template(Compiler *c, const BopCtx *x, Buf *b) {
       emit_recv_rooted(c, x->recv, tn[0], "SP_GC_ROOT", b);
       p++;
     }
+    else if (p[0] == '$' && p[1] == 'C') {
+      const char *sfx = case_map_suffix(c, argc, argv);
+      buf_printf(b, "%s%s", sfx, sp_streq(sfx, "_turkic") ? "_sym" : "");
+      p++;
+    }
     else if (p[0] == '$' && p[1] == 'H') {
       buf_puts(b, ty_hash_cname(x->rt));
       p++;
@@ -174,6 +189,11 @@ static int emit_op_template(Compiler *c, const BopCtx *x, Buf *b) {
     else if (p[0] == '$' && p[1] == 'A') {
       const char *ak = x->rt == TY_POLY_ARRAY ? "Poly" : array_kind(x->rt);
       buf_puts(b, ak ? ak : "");
+      p++;
+    }
+    else if (p[0] == '$' && p[1] == 'Y') {
+      const char *cls = array_frozen_cls(x->rt);
+      buf_puts(b, cls ? cls : "0");
       p++;
     }
     else if (p[0] == '$' && p[1] == 'O') {
@@ -210,10 +230,9 @@ static int emit_op_template(Compiler *c, const BopCtx *x, Buf *b) {
     else if (p[0] == '$' && (p[1] == 'B' || p[1] == 'E')) {
       int beg = p[1] == 'B';
       int chk = x->name && is_endpoint_query(x->name);
-      if (repr_share_rule(c) && chk)
+      if (chk)
         buf_printf(b, "sp_srange_%s(sp_srange_need_end(_t%d, %d))", beg ? "first" : "last", x->t0, !beg);
-      else if (repr_share_rule(c)) buf_printf(b, "sp_srange_%s(_t%d)", beg ? "first" : "last", x->t0);
-      else buf_printf(b, "_t%d.%s", x->t0, beg ? "first" : "last");
+      else buf_printf(b, "sp_srange_%s(_t%d)", beg ? "first" : "last", x->t0);
       p++;
     }
     else if (p[0] == '$' && p[1] == 'R') {
@@ -312,6 +331,12 @@ static TyKind bop_arg_ntype(const void *ud, int i) {
   return comp_ntype(a->c, a->argv[i]);
 }
 
+/* The same empty-literal seed kind that inference supplied to the row. */
+static TyKind bop_seed_ntype(const void *ud, int i) {
+  const BopArgs *a = ud;
+  return fold_seed_kind(bop_arg_ntype(ud, i), nt_type(a->c->nt, a->argv[i]));
+}
+
 /* --plan-check: the row codegen emitted the call with should be the row
    inference answered it with (the same receiver kind, name and result; a
    row guarded on its first argument stands for its unguarded sibling).
@@ -330,6 +355,16 @@ static TyKind bop_arg_ntype(const void *ud, int i) {
 static void plan_check_observe(Compiler *c, int id, TyKind rt, const BuiltinOp *op) {
   if (view_depth() > 0 || id < 0 || id >= c->node_cap) return;
   const BuiltinOp *inf = c->bop_inf[id];
+  /* A call on a yield's value is emitted once per site of the yield, its
+     receiver typed per site, and inference keeps the last site's row (or
+     none, when a later pass erased it). The copy is compared with the row
+     inference finds for its own site's kind; a copy whose site has no row,
+     or another, still reports below. */
+  if (!inf || inf->recv != op->recv) {
+    int yv = nt_ref(c->nt, id, "receiver");
+    TyKind sk;
+    if (yv >= 0 && sp_yield_site_type(c, yv, &sk)) inf = an_bop_row_for_kind(c, id, rt);
+  }
   /* A row flagged BOPF_INFERRED says inference types the call in a rule of
      its own; inference records no row for it (an_bop_find), so answering
      without one is what the row says. The call still has to have been
@@ -344,24 +379,35 @@ static void plan_check_observe(Compiler *c, int id, TyKind rt, const BuiltinOp *
   int argc = 0;
   const int *argv = call_args(c->nt, id, &argc);
   BopArgs ba = { c, argv };
+  BopArgKind arg_of = op->result == BOPR_ARRAY_SUM_SEED ? bop_seed_ntype : bop_arg_ntype;
+  int facts = an_bop_facts(c, op, id);
   if (inf && inf->recv == op->recv && sp_streq(inf->name, op->name) &&
-      bop_result_args(inf, rt, argc, bop_arg_ntype, &ba) == bop_result_args(op, rt, argc, bop_arg_ntype, &ba)) return;
+      bop_result_args(inf, rt, argc, arg_of, &ba, facts) == bop_result_args(op, rt, argc, arg_of, &ba, facts)) return;
   /* inference answered from a row that stands for a boxed receiver
      (BOPF_BOXED), and codegen emitted the call typed (the box respecialized,
      a face): the call answers the same whatever the box holds, so the row of
      the kind it was emitted with agrees when it states the same result */
   if (inf && (inf->flags & BOPF_BOXED) && inf->recv != op->recv &&
-      bop_result_args(inf, rt, argc, bop_arg_ntype, &ba) == bop_result_args(op, rt, argc, bop_arg_ntype, &ba)) return;
+      bop_result_args(inf, rt, argc, arg_of, &ba, facts) == bop_result_args(op, rt, argc, arg_of, &ba, facts)) return;
+  /* a call over a String Range that a pass reached through a `to_a` hop
+     (srange_member_hop): inference answered it on the hop's Array of
+     Strings, codegen emits the Range's own row. They agree when the two rows
+     state the same result */
+  if (inf && inf->recv != op->recv) {
+    int hv = nt_ref(c->nt, id, "receiver");
+    if (hv >= 0 && srange_member_hop(c, hv) >= 0 &&
+        bop_result_args(inf, TY_STR_ARRAY, argc, arg_of, &ba, facts) == bop_result_args(op, rt, argc, arg_of, &ba, facts)) return;
+  }
   if (inf && inf->recv != op->recv)
     fprintf(stderr, "plan-check: respecialized: node %d %s#%s: codegen row %s, inference row %s\n",
             id, ty_name(rt), op->name, ty_name(op->recv), ty_name(inf->recv));
   else if (inf)
     fprintf(stderr, "plan-check: conflict: node %d %s#%s: codegen row %d..%d -> %s, inference row %s#%s -> %s\n",
-            id, ty_name(rt), op->name, op->argc_min, op->argc_max, ty_name(bop_result_args(op, rt, argc, bop_arg_ntype, &ba)),
-            ty_name(inf->recv), inf->name, ty_name(bop_result_args(inf, rt, argc, bop_arg_ntype, &ba)));
+            id, ty_name(rt), op->name, op->argc_min, op->argc_max, ty_name(bop_result_args(op, rt, argc, arg_of, &ba, facts)),
+            ty_name(inf->recv), inf->name, ty_name(bop_result_args(inf, rt, argc, arg_of, &ba, facts)));
   else
     fprintf(stderr, "plan-check: unrecorded: node %d %s#%s: codegen row %d..%d -> %s, inference answered without a row\n",
-            id, ty_name(rt), op->name, op->argc_min, op->argc_max, ty_name(bop_result_args(op, rt, argc, bop_arg_ntype, &ba)));
+            id, ty_name(rt), op->name, op->argc_min, op->argc_max, ty_name(bop_result_args(op, rt, argc, arg_of, &ba, facts)));
 }
 
 static int (*const bop_emitters[BOPE__COUNT])(Compiler *, const BopCtx *, Buf *) = {
@@ -471,7 +517,7 @@ static int (*const bop_emitters[BOPE__COUNT])(Compiler *, const BopCtx *, Buf *)
 };
 
 static int emit_builtin_op_ex(Compiler *c, int id, int recv, TyKind rt, const char *name,
-                              const char *rtext, int t0, int stage, Buf *b) {
+                              const char *rtext, int t0, int stage, BopArgKind arg_of, int observe, Buf *b) {
   if (recv < 0) return 0;
   /* a Hash or Array receiver of any variant reads its family's rows */
   TyKind lk = bop_family_of(rt);
@@ -480,29 +526,70 @@ static int emit_builtin_op_ex(Compiler *c, int id, int recv, TyKind rt, const ch
   const int *argv = call_args(c->nt, id, &argc);
   BopArgs a = { c, argv };
   const BuiltinOp *op = bop_find_stage(lk, name, argc, nt_ref(c->nt, id, "block") >= 0,
-                                       bop_arg_ntype, &a, stage);
+                                       arg_of, &a, stage);
   if (!op || op->emit == BOPE_NONE || !bop_emitters[op->emit]) return 0;
   BopCtx x = { id, recv, argc, rt, name, op, rtext, t0 };
   if (!bop_emitters[op->emit](c, &x, b)) return 0;
-  if (g_plan_check) plan_check_observe(c, id, rt, op);
+  if (g_plan_check && observe) plan_check_observe(c, id, rt, op);
   return 1;
 }
 
 int emit_builtin_op_text(Compiler *c, int id, int recv, TyKind rt, const char *name,
                          const char *rtext, Buf *b) {
-  return emit_builtin_op_ex(c, id, recv, rt, name, rtext, 0, 0, b);
+  return emit_builtin_op_ex(c, id, recv, rt, name, rtext, 0, 0, bop_arg_ntype, 1, b);
+}
+
+/* A row rendered as one arm of a boxed dispatch: the node answers what the
+   dispatch answers, so the row is not compared with inference's for the
+   node (--plan-check). t0 is the dispatch's temp for the row's $T, or 0 */
+int emit_builtin_op_arm_text(Compiler *c, int id, int recv, TyKind rt, const char *name,
+                             const char *rtext, int t0, Buf *b) {
+  return emit_builtin_op_ex(c, id, recv, rt, name, rtext, t0, 0, bop_arg_ntype, 0, b);
+}
+
+/* A row rendered as one arm of a boxed dispatch whose answer is a boxed
+   value: the call through the row of kind rt (the receiver read as that
+   kind, by a view), its answer boxed by the row's result kind. 0 and
+   nothing written when no row has the call, its emitter declines, or its
+   answer is a kind with nothing to box it by. */
+int emit_builtin_op_arm_boxed(Compiler *c, int id, int recv, TyKind rt, const char *name, Buf *b) {
+  if (recv < 0) return 0;
+  int argc;
+  const int *argv = call_args(c->nt, id, &argc);
+  BopArgs a = { c, argv };
+  const BuiltinOp *op = bop_find_stage(bop_family_of(rt), name, argc, nt_ref(c->nt, id, "block") >= 0,
+                                       bop_arg_ntype, &a, 0);
+  if (!op || op->emit == BOPE_NONE) return 0;
+  TyKind res = bop_result_args(op, rt, argc, bop_arg_ntype, &a, an_bop_facts(c, op, id));
+  const TyTraits *tr = ty_traits_of(res);
+  if (res == TY_UNKNOWN || res == TY_VOID) return 0;   /* a kind inference types in a rule of its own */
+  if (res != TY_POLY && res != TY_STRING && !(tr && tr->box_text)) return 0;
+  Buf ab; memset(&ab, 0, sizeof ab);
+  if (!emit_builtin_op_arm_text(c, id, recv, rt, name, NULL, 0, &ab)) { free(ab.p); return 0; }
+  if (res == TY_POLY) buf_puts(b, ab.p ? ab.p : "sp_box_nil()");
+  else emit_boxed_text(c, res, ab.p ? ab.p : "", b);
+  free(ab.p);
+  return 1;
 }
 
 int emit_builtin_op_tmp(Compiler *c, int id, int recv, TyKind rt, const char *name,
                         int t0, Buf *b) {
-  return emit_builtin_op_ex(c, id, recv, rt, name, NULL, t0, 0, b);
+  return emit_builtin_op_ex(c, id, recv, rt, name, NULL, t0, 0, bop_arg_ntype, 1, b);
 }
 
 int emit_builtin_op(Compiler *c, int id, int recv, TyKind rt, const char *name, Buf *b) {
-  return emit_builtin_op_ex(c, id, recv, rt, name, NULL, 0, 0, b);
+  return emit_builtin_op_ex(c, id, recv, rt, name, NULL, 0, 0, bop_arg_ntype, 1, b);
 }
 
 int emit_builtin_op_stage(Compiler *c, int id, int recv, TyKind rt, const char *name,
                           int stage, Buf *b) {
-  return emit_builtin_op_ex(c, id, recv, rt, name, NULL, 0, stage, b);
+  return emit_builtin_op_ex(c, id, recv, rt, name, NULL, 0, stage, bop_arg_ntype, 1, b);
+}
+
+/* The call emitted through the row of its name that guards no argument kind,
+   whatever the arguments are read as: a boxed index that may be a Range is
+   viewed as an Integer to emit the element branch, and the row of an
+   Integer index would state a result the held branch does not take. */
+int emit_builtin_op_unguarded(Compiler *c, int id, int recv, TyKind rt, const char *name, Buf *b) {
+  return emit_builtin_op_ex(c, id, recv, rt, name, NULL, 0, -1, NULL, 1, b);
 }

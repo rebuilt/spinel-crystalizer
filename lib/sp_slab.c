@@ -132,7 +132,8 @@ typedef struct sp_slab_chunk {
   uint8_t on_avail;                   /* listed on the owner's available list */
   uint8_t in_use;                     /* holds a class; 0 = empty, on the global pool */
   uint8_t touched;                    /* has resident pages since the last release */
-  uint8_t _pad[64 - sizeof(void *) * 3 - 4 - 2 * 3 - 3];   /* a 64-byte header on any pointer width */
+  uint8_t reusable;                   /* released as MADV_FREE_REUSABLE (macOS): reuse it first */
+  uint8_t _pad[64 - sizeof(void *) * 3 - 4 - 2 * 3 - 4];   /* a 64-byte header on any pointer width */
 } sp_slab_chunk;
 typedef char sp_slab_chunk_is_one_line[sizeof(sp_slab_chunk) == 64 ? 1 : -1];
 
@@ -187,7 +188,17 @@ typedef struct {
 } sp_slab_worker;
 
 static sp_slab_worker sp_slab_wk[SP_SLAB_NWK];
-uintptr_t sp_slab_base = 0;   /* the reservation (read inline by sp_slab_owns) */
+/* the workers that cut a run since the last sp_slab_runs_release, the only
+   ones it walks: under SPINEL_GC_STRESS=1 a collection runs at every
+   allocation, and walking every class of all SP_SLAB_NWK workers was most
+   of its cost (gc_minor_thread_local_slot, 410k collections) */
+static uint64_t sp_slab_cut[(SP_SLAB_NWK + 63) / 64];
+/* the highest worker that has carved a chunk: only a worker that carved
+   one owns chunks (ch->wid), so no other has an avail list to release,
+   and a full collection's release walks no further (#10210: under
+   SP_THREADS it walked all SP_SLAB_NWK workers of a program that ran one) */
+static int sp_slab_wk_hi = -1;
+uintptr_t sp_slab_base = 0;  /* the reservation (read inline by sp_slab_owns) */
 static uintptr_t sp_slab_brk = 0;   /* how much of it is in use */
 size_t sp_slab_cap = 0;
 static sp_slab_chunk *sp_slab_empty = NULL;   /* chunks holding no class */
@@ -384,10 +395,17 @@ static void sp_slab_init(void) {
   for (int k = 0; k < SP_SLAB_NCLS; k++) {
     unsigned cs = sp_slab_csize[k];
     sp_slab_nslots_of[k] = (uint16_t)(SP_SLAB_CHUNK / cs);
-    /* the smallest reciprocal that divides every in-chunk offset exactly */
+    /* the smallest reciprocal that divides every in-chunk offset exactly.
+       r * cs is 2^32 + e with e < cs, so off * r >> 32 is off / cs plus
+       (rem + off * e / 2^32) / cs, exact while off * e < 2^32: true of the
+       chunk's last offset is true of all. Only a class it fails for walks
+       the offsets, which for every class was most of a small program's
+       run (a third of a million instructions at startup) */
     uint32_t r = (uint32_t)((((uint64_t)1 << 32) + cs - 1) / cs);
-    for (unsigned off = 0; off < SP_SLAB_CHUNK; off += 16)
-      if ((unsigned)(((uint64_t)off * r) >> 32) != off / cs) { r = 0; break; }
+    uint64_t e = (uint64_t)r * cs - ((uint64_t)1 << 32);
+    if ((uint64_t)(SP_SLAB_CHUNK - 16) * e >= ((uint64_t)1 << 32))
+      for (unsigned off = 0; off < SP_SLAB_CHUNK; off += 16)
+        if ((unsigned)(((uint64_t)off * r) >> 32) != off / cs) { r = 0; break; }
     sp_slab_recip[k] = r;   /* 0: divide (never, checked here) */
   }
 }
@@ -419,6 +437,32 @@ static inline void sp_slab_locate(const void *p, sp_slab_loc *l) {
   l->w = idx >> 6;
   l->bit = (uint64_t)1 << (idx & 63);
 }
+
+/* Handing a chunk's pages back to the kernel, and taking them again. Linux's
+   MADV_DONTNEED drops the pages at once. macOS's keeps them resident and
+   counted in the footprint -- and so does MADV_FREE -- until the system
+   needs the memory, so a process that came down from a peak still showed
+   it; MADV_FREE_REUSABLE takes the pages out of the footprint at once, and
+   the chunk is then marked reusable to the kernel again (MADV_FREE_REUSE)
+   when it is carved, before any slot of it is written, which is what keeps
+   the footprint's account of it right. A give-back the kernel refuses
+   answers 0: the pages are still resident, so the chunk stays touched (the
+   next release tries again) and is not reusable. A refused MADV_FREE_REUSE
+   leaves nothing to undo: the pages are the process's either way. The pages read as before or as
+   zero either way, which the carve does not depend on: each block is
+   zeroed as it is handed out. */
+#if defined(__APPLE__) && defined(MADV_FREE_REUSABLE) && defined(MADV_FREE_REUSE)
+#define SP_SLAB_REUSABLE 1
+static int sp_slab_give_back(char *lo, size_t len) { return madvise(lo, len, MADV_FREE_REUSABLE) == 0; }
+static void sp_slab_take_back(sp_slab_chunk *ch) {
+  madvise(sp_slab_chunk_base(ch), SP_SLAB_CHUNK, MADV_FREE_REUSE);
+  ch->reusable = 0;
+}
+#else
+#define SP_SLAB_REUSABLE 0
+static int sp_slab_give_back(char *lo, size_t len) { return madvise(lo, len, MADV_DONTNEED) == 0; }
+static void sp_slab_take_back(sp_slab_chunk *ch) { ch->reusable = 0; }
+#endif
 
 /* The next arena of the reservation: its header table and bitmaps are zero
    already (an untouched page reads as zero), so only the empty list needs
@@ -509,6 +553,11 @@ static inline void *sp_slab_take(sp_slab_worker *wk, int cls, sp_slab_chunk *ch,
     /* the word, for the fast path: its claim word (this epoch's parity,
        or pin for a payload), its free bits, its first slot */
     wk->wmask[cls] = ~used;
+    {
+      unsigned wi = (unsigned)(wk - sp_slab_wk);
+      uint64_t bit = (uint64_t)1 << (wi & 63);
+      if (!(bm_load(&sp_slab_cut[wi >> 6]) & bit)) bm_or(&sp_slab_cut[wi >> 6], bit);
+    }
     wk->wyoung[cls] = &bm->young[e][w];
     wk->wpin[cls] = &bm->pin[w];
     wk->wfin[cls] = &bm->fin[w];
@@ -561,10 +610,13 @@ static SP_NOINLINE void *sp_slab_refill(sp_slab_worker *wk, int cls, unsigned cs
     sp_slab_empty = ch->next_avail;
     SP_SLAB_UNLOCK();
     ch->next_avail = NULL;
+    if (ch->reusable) sp_slab_take_back(ch);
     ch->nslots = sp_slab_nslots_of[cls];
     ch->hint = 0;
     ch->cls = (uint16_t)cls;
     ch->wid = (uint16_t)(wk - sp_slab_wk);
+    { int wi = (int)(wk - sp_slab_wk), hi = SP_ATOMIC_LOAD(&sp_slab_wk_hi, __ATOMIC_RELAXED);
+      while (wi > hi && !SP_ATOMIC_CAS(&sp_slab_wk_hi, &hi, wi, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {} }
     ch->on_avail = 0;
     ch->in_use = 1;
     /* onto the owner's owned list: the sweep of this worker walks it */
@@ -737,6 +789,26 @@ void *sp_gc_alloc(size_t sz, void (*fin)(void *), void (*scn)(void *)) {
   sp_slab_zero_small(p, csize);
   sp_gc_hdr *h = (sp_gc_hdr *)p;
   h->finalize = fin; h->scan = scn; h->size = need;
+  sp_gc_bytes_add(need);
+  return p + sizeof(sp_gc_hdr);
+}
+/* The lean front for a String born in its handle (sp_str_alloc_born): the
+   caller writes every field of the handle and of the bytes' header, and the
+   bytes are written before anything reads them, so only the collector's
+   header is cleared, not the whole slot with the bytes' capacity in it:
+   that clearing made an interpolated String cost more than the string
+   slab's had (#10651). */
+void *sp_gc_alloc_born(size_t sz) {
+  size_t need = sizeof(sp_gc_hdr) + sz;
+  if (SP_EXPECT(!SP_GC_CTR_GET(sp_gc_alloc_fast_ok) || need > 256, 0)) return sp_gc_alloc_full(sz, NULL, NULL);
+  if (SP_EXPECT(SP_GC_CTR_GET(sp_gc_bytes) > SP_GC_CTR_GET(sp_gc_threshold), 0)) return sp_gc_alloc_full(sz, NULL, NULL);
+  int cls = sp_slab_cls_of[(need + 15) >> 4];
+  sp_slab_worker *wk = &sp_slab_wk[SP_SLAB_WID()];
+  char *p = wk->rnext[0][cls];
+  if (SP_EXPECT(p == wk->rend[0][cls], 0)) return sp_gc_alloc_full(sz, NULL, NULL);
+  wk->rnext[0][cls] = p + sp_slab_csize[cls];
+  memset(p, 0, sizeof(sp_gc_hdr));
+  ((sp_gc_hdr *)p)->size = need;
   sp_gc_bytes_add(need);
   return p + sizeof(sp_gc_hdr);
 }
@@ -1149,24 +1221,29 @@ void sp_slab_unmark(const void *p) {
 /* Under the barrier: every worker's claimed-and-not-handed-out run is
    unclaimed, and its cache dropped. Before the collector walks the young
    bits (they would name slots holding garbage) and before the epoch flips
-   (the claim words name the parity that is about to close). */
+   (the claim words name the parity that is about to close). A worker that
+   cut no run since the last release has none, and no cached word: only a
+   cut (sp_slab_take) gives it either. */
+static void sp_slab_runs_release_worker(sp_slab_worker *wk) {
+  for (int c = 0; c < SP_SLAB_NCLS; c++) {
+    for (int k = 0; k < 2; k++) {
+      char *p = wk->rnext[k][c], *end = wk->rend[k][c];
+      if (p && p < end) {
+        unsigned i = (unsigned)(((uint64_t)(size_t)(p - wk->rbase[k][c]) * sp_slab_recip[c]) >> 32);
+        unsigned n = (unsigned)(((uint64_t)(size_t)(end - p) * sp_slab_recip[c]) >> 32);
+        uint64_t mask = (n >= 64 ? ~(uint64_t)0 : (((uint64_t)1 << n) - 1)) << i;
+        bm_and(wk->rclaim[k][c], ~mask);
+      }
+      wk->rnext[k][c] = wk->rend[k][c] = NULL;
+    }
+    wk->wmask[c] = 0;
+  }
+}
 void sp_slab_runs_release(void) {
   if (sp_slab_on <= 0) return;
-  for (int w = 0; w < SP_SLAB_NWK; w++) {
-    sp_slab_worker *wk = &sp_slab_wk[w];
-    for (int c = 0; c < SP_SLAB_NCLS; c++) {
-      for (int k = 0; k < 2; k++) {
-        char *p = wk->rnext[k][c], *end = wk->rend[k][c];
-        if (p && p < end) {
-          unsigned i = (unsigned)(((uint64_t)(size_t)(p - wk->rbase[k][c]) * sp_slab_recip[c]) >> 32);
-          unsigned n = (unsigned)(((uint64_t)(size_t)(end - p) * sp_slab_recip[c]) >> 32);
-          uint64_t mask = (n >= 64 ? ~(uint64_t)0 : (((uint64_t)1 << n) - 1)) << i;
-          bm_and(wk->rclaim[k][c], ~mask);
-        }
-        wk->rnext[k][c] = wk->rend[k][c] = NULL;
-      }
-      wk->wmask[c] = 0;
-    }
+  for (int g = 0; g < (SP_SLAB_NWK + 63) / 64; g++) {
+    for (uint64_t cut = bm_and(&sp_slab_cut[g], 0); cut; cut &= cut - 1)
+      sp_slab_runs_release_worker(&sp_slab_wk[g * 64 + (int)SP_CTZ64(cut)]);
   }
 }
 /* Under the barrier, at the start of a collection, before any sweep or free
@@ -1451,9 +1528,10 @@ void sp_slab_release_worker(int wid) {
                run_end->next_avail->touched == touched) {
           run_end = run_end->next_avail; hi += SP_SLAB_CHUNK;
         }
+        int released = 0;
         if (touched) {
           double mt0 = sp_gc_ph_on ? sp_slab_now() : 0;
-          madvise(lo, (size_t)(hi - lo), MADV_DONTNEED);
+          released = sp_slab_give_back(lo, (size_t)(hi - lo));
           if (sp_gc_ph_on) { sp_slab_rel_madv++; sp_slab_rel_madv_t += sp_slab_now() - mt0; }
         }
         sp_slab_chunk *nx = run_end->next_avail;
@@ -1470,7 +1548,8 @@ void sp_slab_release_worker(int wid) {
           if (c2->own_next) c2->own_next->own_prev = c2->own_prev;
           c2->own_next = c2->own_prev = NULL;
           memset(sp_slab_bm_of(c2), 0, sizeof(sp_slab_bm));
-          c2->in_use = 0; c2->on_avail = 1; c2->touched = 0;
+          c2->in_use = 0; c2->on_avail = 1; c2->reusable = (uint8_t)(released && SP_SLAB_REUSABLE);
+          c2->touched = (uint8_t)(touched && !released);
           c2->nslots = 0; c2->hint = 0;
           if (c2 == run_end) break;
         }
@@ -1540,5 +1619,6 @@ void sp_slab_release(void) {
               live / 1048576.0, nuse * (SP_SLAB_CHUNK / 1048576.0));
     }
   }
-  for (int w = 0; w < SP_SLAB_NWK; w++) sp_slab_release_worker(w);
+  int hi = SP_ATOMIC_LOAD(&sp_slab_wk_hi, __ATOMIC_ACQUIRE);
+  for (int w = 0; w <= hi && w < SP_SLAB_NWK; w++) sp_slab_release_worker(w);
 }

@@ -22,7 +22,27 @@ type and share what the code holds (to be offered upstream):
   `__send__(sym)`;
 - each `StringScanner` scans a copy of its String, and a parsed zone is
   read as `String(...)`;
-- `deconstruct_keys`' `each` block ends in `nil`.
+- `deconstruct_keys`' `each` block ends in `nil`;
+- `+` and `-` are Date's for DateTime too, as CRuby's one method serves both
+  classes: they come down to private `_plus_days` / `_plus_fraction` hooks
+  DateTime defines for itself, and `Date - Date` is `ajd - other.ajd` for
+  both (the Date form read the day fractions and dropped a DateTime's
+  offset). An alias a program takes of `+` in Date (activesupport's
+  `plus_without_duration`) is then the method a DateTime runs as well, where
+  a `DateTime#+` of its own was another method the alias settling refused.
+
+One change fixes that commit's answer, also to be offered upstream: the
+parsers, `strptime` and `strftime` read a non-String argument through a
+private `string_value`, as CRuby's StringValue does (`to_str`, public or
+not, if it has one, else a TypeError naming `nil`, `true`, `false` or the
+class). The fixed-format parsers (`_iso8601`, `_rfc3339`, `_xmlschema`,
+`_rfc2822`, `_httpdate`, `_jisx0301`) still answer `{}` for `nil`.
+
+`date/constants.rb` loses its first line, `# encoding: US-ASCII`: Spinel
+reads every source file as UTF-8 and warns that another encoding's comment
+is ignored, so it warned in every program that required date. The file is
+ASCII, so its bytes read the same; its Strings report UTF-8 where CRuby's
+report US-ASCII, as they did with the comment.
 
 When the pull request is merged upstream, replace these files with the
 released gem's `lib/`, keep the changes upstream has not taken, and update

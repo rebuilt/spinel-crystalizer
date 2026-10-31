@@ -22,10 +22,12 @@ const char *sp_poly_to_s(sp_RbVal v);                   /* the runtime archive (
 
 /* Growable buffer, finalized into a right-sized GC string at the end.
 
-   It starts off the GC heap, and it has to: the escaper below reads an
-   unrooted source through it -- one that may be a rodata literal, whose [-1]
-   is not a marker byte for the collector to read -- and that is only safe
-   while nothing in here can collect.
+   It starts off the GC heap -- in the caller's stack array (JB_ON_STACK),
+   which holds a short document such as an object's own #to_json with no
+   allocation at all, and in a malloc'd block once it outgrows that -- and it
+   has to: the escaper below reads an unrooted source through it -- one that
+   may be a rodata literal, whose [-1] is not a marker byte for the collector
+   to read -- and that is only safe while nothing in here can collect.
 
    A document walk, though, does not always return through its frame. A user
    #to_json can raise, throw, or return from a proc, and every one of those
@@ -45,7 +47,13 @@ typedef struct {
      caller's (0: none) in place of generate's 100, and NaN / Infinity
      written out rather than refused */
   int dump, dump_limit;
+  int stk;      /* p is the caller's stack array: grown by a copy, never freed */
 } jbuf;
+#define JB_STACK_N 512
+#define JB_ON_STACK(b, arr) do { memset(&(b), 0, sizeof (b)); (b).p = (arr); (b).cap = sizeof (arr); (b).stk = 1; } while (0)
+/* what a walk that ends early, or the end of one, gives back: a malloc'd
+   block; the stack array is the caller's, and a moved one the collector's */
+static inline void jb_release(jbuf *b) { if (!b->heap && !b->stk) free(b->p); }
 /* A moved buffer's grow, out of line: jb_add is inlined into loops that append
    a byte at a time, and a second allocator inside its body stops that. With
    the grow written inline, nm gives jb_add a symbol of its own and the
@@ -60,7 +68,13 @@ static void jb_add(jbuf *b, const char *s, size_t n) {
   if (b->len + n + 1 > b->cap) {
     size_t cap = (b->len + n + 1) * 2;
     if (b->heap) jb_grow_heap(b, cap);
-    else {
+    else if (b->stk) {
+      char *q = (char *)malloc(cap);
+      if (!q) sp_oom_die();
+      if (b->len) memcpy(q, b->p, b->len);
+      b->p = q; b->stk = 0;
+      b->cap = cap;
+    } else {
       b->p = (char *)realloc(b->p, cap);
       if (!b->p) sp_oom_die();
       b->cap = cap;
@@ -69,7 +83,13 @@ static void jb_add(jbuf *b, const char *s, size_t n) {
   memcpy(b->p + b->len, s, n);
   b->len += n;
 }
-static void jb_c(jbuf *b, char c) { jb_add(b, &c, 1); }
+/* one byte, the walk's punctuation: stored directly while it fits (with
+   jb_add's room for a terminator), where a one-byte copy through jb_add was a
+   call and a memcpy per comma and colon */
+static inline void jb_c(jbuf *b, char c) {
+  if (b->len + 2 <= b->cap) { b->p[b->len++] = c; return; }
+  jb_add(b, &c, 1);
+}
 /* Hand the buffer to the collector before running code that may not come back.
    The allocation here can collect, and that is safe at exactly this moment:
    b->heap is still NULL, so the walk's root marks nothing, and what it is
@@ -79,7 +99,8 @@ static void jb_to_heap(jbuf *b) {
   size_t cap = b->cap ? b->cap : 1;
   char *q = sp_str_alloc(cap);
   if (b->len) memcpy(q, b->p, b->len);
-  free(b->p);
+  if (!b->stk) free(b->p);
+  b->stk = 0;
   b->p = b->heap = q;
   b->cap = cap;
 }
@@ -104,7 +125,7 @@ static const char *jb_finish(jbuf *b) {
   char *r = sp_str_alloc(b->len);
   if (b->len) memcpy(r, b->p, b->len);
   sp_str_set_len(r, b->len);
-  if (!b->heap) free(b->p);
+  jb_release(b);
   return r;
 }
 
@@ -125,41 +146,87 @@ static const char *sp_json_obj_to_s(sp_RbVal v) {
                     (unsigned long long)(uintptr_t)v.v.p);
 }
 
-const char *sp_json_str(const char *s) {
-  jbuf b; memset(&b, 0, sizeof b);
-  jb_c(&b, '"');
+/* The escape a byte takes in a JSON string: 0 for none, 'u' for \u00XX, and
+   otherwise the letter after the backslash. */
+static const char jb_esc[256] = {
+  'u','u','u','u','u','u','u','u','b','t','n','u','f','r','u','u',
+  'u','u','u','u','u','u','u','u','u','u','u','u','u','u','u','u',
+  0, 0, '"', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  ['\\'] = '\\',
+};
+/* A String quoted and escaped straight into the buffer, the bytes between two
+   escapes copied as one run. S is read while the buffer grows, and a moved
+   buffer's growth can collect: every caller's S is held by the document the
+   walk has rooted (a value, a key, a Symbol's name) or is not on the GC heap,
+   and the collector moves nothing, so it is still there to read. */
+static void jb_strn(jbuf *b, const char *s, size_t n) {
+  jb_c(b, '"');
   if (s) {
-    for (const char *p = s; *p; p++) {
-      unsigned char c = (unsigned char)*p;
-      if (c == '"') jb_add(&b, "\\\"", 2);
-      else if (c == '\\') jb_add(&b, "\\\\", 2);
-      else if (c == '\n') jb_add(&b, "\\n", 2);
-      else if (c == '\t') jb_add(&b, "\\t", 2);
-      else if (c == '\r') jb_add(&b, "\\r", 2);
-      else if (c == '\b') jb_add(&b, "\\b", 2);
-      else if (c == '\f') jb_add(&b, "\\f", 2);
-      else if (c < 0x20) { char u[8]; int n = snprintf(u, sizeof u, "\\u%04x", (unsigned)c); jb_add(&b, u, (size_t)n); }
-      else jb_c(&b, (char)c);
+    const char *run = s, *p = s, *end = s + n;
+    unsigned char c;
+    while (p < end) {
+      c = (unsigned char)*p;
+      char e = jb_esc[c];
+      if (!e) { p++; continue; }
+      if (p > run) jb_add(b, run, (size_t)(p - run));
+      if (e == 'u') {
+        char u[6] = { '\\', 'u', '0', '0', "0123456789abcdef"[c >> 4], "0123456789abcdef"[c & 15] };
+        jb_add(b, u, 6);
+      }
+      else { char t[2] = { '\\', e }; jb_add(b, t, 2); }
+      run = ++p;
     }
+    if (p > run) jb_add(b, run, (size_t)(p - run));
   }
-  jb_c(&b, '"');
+  jb_c(b, '"');
+}
+/* A C string with no header to read a length from: a Symbol's name, a bare
+   literal. It ends at its NUL. */
+static void jb_str(jbuf *b, const char *s) { jb_strn(b, s, s ? strlen(s) : 0); }
+/* A Spinel String, which may hold a NUL: its bytes run to its own length, and
+   a NUL among them is written as \u0000, as CRuby's json writes it. */
+static void jb_rstr(jbuf *b, const char *s) { jb_strn(b, s, sp_str_byte_len(s)); }
+const char *sp_json_str(const char *s) {
+  char stk[JB_STACK_N]; jbuf b; JB_ON_STACK(b, stk);
+  jb_str(&b, s);
   return jb_finish(&b);
+}
+static const char *sp_json_rstr(const char *s) {
+  char stk[JB_STACK_N]; jbuf b; JB_ON_STACK(b, stk);
+  jb_rstr(&b, s);
+  return jb_finish(&b);
+}
+/* An Integer's digits into the buffer, as sp_int_to_s writes them */
+static void jb_int(jbuf *b, sp_int n) {
+  uint64_t u = n < 0 ? (uint64_t)(-(n + 1)) + 1 : (uint64_t)n;
+  char t[24]; size_t len = (size_t)sp_u64_ndigits(u) + (n < 0);
+  sp_u64_write_back(t + len, u);
+  if (n < 0) t[0] = '-';
+  jb_add(b, t, len);
 }
 
 static const char *sp_json_key(sp_RbVal k) {
   k = sp_rbval_str(k);
-  if (k.tag == SP_TAG_STR)  return sp_json_str(k.v.s);
+  if (k.tag == SP_TAG_STR)  return sp_json_rstr(k.v.s);
   if (k.tag == SP_TAG_SYM)  return sp_json_str(sp_sym_name_fn ? sp_sym_name_fn((sp_sym)k.v.i) : "");
   if (k.tag == SP_TAG_INT)  return sp_json_str(sp_int_to_s(k.v.i));
   if (k.tag == SP_TAG_BOOL) return sp_json_str(k.v.b ? "true" : "false");
   /* any other key is its #to_s, as CRuby's json generates it: a Float, nil,
      an Array, an object of the program's own */
-  return sp_json_str(sp_poly_to_s_fn ? sp_poly_to_s_fn(k) : "");
+  return sp_poly_to_s_fn ? sp_json_rstr(sp_poly_to_s_fn(k)) : sp_json_str("");
 }
 /* A key that is an object may run a #to_s of the program's own, which may
    raise, throw, or return past the walk: the buffer moves to the heap first,
    as before any user code. */
 static void sp_json_key_b(jbuf *b, sp_RbVal k) {
+  /* the usual keys straight into the buffer, as sp_json_key would write them */
+  sp_RbVal ks = sp_rbval_str(k);
+  switch (ks.tag) {
+    case SP_TAG_STR: jb_rstr(b, ks.v.s); return;
+    case SP_TAG_SYM: jb_str(b, sp_sym_name_fn ? sp_sym_name_fn((sp_sym)ks.v.i) : ""); return;
+    case SP_TAG_INT: jb_c(b, '"'); jb_int(b, ks.v.i); jb_c(b, '"'); return;
+    default: break;
+  }
   if (k.tag == SP_TAG_OBJ) jb_to_heap(b);
   const char *jk = sp_json_key(k);
   jb_gcs(b, jk, (size_t)sp_str_byte_len(jk));
@@ -187,8 +254,8 @@ static sp_RbVal sp_json_user_view(sp_RbVal v) {
    json reads a String subclass instance's bytes, not its #to_s); any other
    object is its #to_s, as Object#to_json is. */
 static const char *sp_json_obj_text(sp_RbVal v) {
-  if (sp_json_is_strbuf(v)) return sp_json_str(sp_poly_to_s(v));
-  return sp_json_str(sp_json_obj_to_s(v));
+  if (sp_json_is_strbuf(v)) return sp_json_rstr(sp_poly_to_s(v));
+  return sp_json_rstr(sp_json_obj_to_s(v));
 }
 
 /* CRuby's json refuses to serialize past 100 levels of nesting, which is how
@@ -201,7 +268,7 @@ SP_COLD static SP_NOINLINE SP_NORETURN void sp_json_too_deep(jbuf *b) {
   /* The walk's own raise, so the walk can hand it the buffer to release (#4355).
      One it has already moved onto the GC heap needs nothing: the collector
      takes that with the root the landing frame drops. */
-  if (!b->heap) free(b->p);
+  jb_release(b);
   if (b->dump && b->dump_limit > 0) sp_raise_cls("ArgumentError", "exceed depth limit");
   if (b->dump) sp_raise_cls("SystemStackError", "stack level too deep");
   sp_raise_cls("JSON::NestingError",
@@ -221,26 +288,19 @@ static int sp_json_max_depth(const jbuf *b) {
    to 1e-7 (or one whose exponent is under 10), and scientific notation
    otherwise, the exponent unpadded -- "1e+20", "0.00000015", "1e-10".
    Float#to_s writes some of these differently ("1.0e+20", "1.5e-07"). */
-static const char *sp_json_float(double d) {
-  char tmp[40];
-  int p = 1;
-  for (; p <= 17; p++) {
-    snprintf(tmp, sizeof tmp, "%.*e", p - 1, d);
-    if (strtod(tmp, NULL) == d) break;
-  }
-  if (p > 17) p = 17;
-  snprintf(tmp, sizeof tmp, "%.*e", p - 1, d);
-  /* tmp is [-]D[.DDD]e[+-]XX: take the digits and the decimal exponent */
-  int neg = tmp[0] == '-';
-  const char *q = tmp + neg;
-  char digits[24]; int nd = 0;
-  for (; *q && *q != 'e'; q++) if (*q >= '0' && *q <= '9') digits[nd++] = *q;
-  int e10 = atoi(q + 1);
-  while (nd > 1 && digits[nd - 1] == '0') nd--;   /* "1.000e+20" -> "1" */
-  if (d == 0.0) { nd = 1; digits[0] = '0'; e10 = 0; }
+static int sp_json_float_fmt(double d, char out[64]) {
+  /* the shortest digits that read back as d (Float#to_s's), and the decimal
+     exponent of the first: one integer computation where probing
+     snprintf("%.*e") with strtod at each precision took up to 17 of each,
+     which was most of a float-heavy JSON.generate */
+  int neg = signbit(d) != 0;
+  char digits[32]; int nd = 1, e10 = 0;
+  digits[0] = '0';
+  if (d != 0.0) e10 = sp_float_shortest(neg ? -d : d, digits, &nd);
+  while (nd > 1 && digits[nd - 1] == '0') nd--;   /* "1000" at 1e20 -> "1" */
   int K = e10 - (nd - 1);              /* value = digits * 10^K */
   int ex = K + nd - 1; if (ex < 0) ex = -ex;
-  char out[64]; int o = 0;
+  int o = 0;
   if (neg) out[o++] = '-';
   if (K >= 0 && ex < 15) {
     memcpy(out + o, digits, nd); o += nd;
@@ -263,8 +323,12 @@ static const char *sp_json_float(double d) {
   else {
     out[o++] = digits[0];
     if (nd > 1) { out[o++] = '.'; memcpy(out + o, digits + 1, nd - 1); o += nd - 1; }
-    o += snprintf(out + o, sizeof out - o, "e%c%d", K + nd - 1 < 0 ? '-' : '+', ex);
+    o += snprintf(out + o, (size_t)(64 - o), "e%c%d", K + nd - 1 < 0 ? '-' : '+', ex);
   }
+  return o;
+}
+static const char *sp_json_float(double d) {
+  char out[64]; int o = sp_json_float_fmt(d, out);
   char *r = sp_str_alloc((size_t)o);
   memcpy(r, out, (size_t)o);
   sp_str_set_len(r, (size_t)o);
@@ -289,7 +353,7 @@ static const char *sp_json_scalar_o(sp_RbVal v, int allow_nan) {
       return sp_json_float(v.v.f);
     case SP_TAG_BOOL: return v.v.b ? JSPL("true") : JSPL("false");
     case SP_TAG_NIL:  return JSPL("null");
-    case SP_TAG_STR:  return sp_json_str(v.v.s);
+    case SP_TAG_STR:  return sp_json_rstr(v.v.s);
     case SP_TAG_SYM:  return sp_json_str(sp_sym_name_fn ? sp_sym_name_fn((sp_sym)v.v.i) : "");
     default: return JSPL("null");
   }
@@ -308,7 +372,7 @@ static void sp_json_val_b(jbuf *b, sp_RbVal v, int depth);
 const char *sp_json_val(sp_RbVal v) {
   if (v.tag != SP_TAG_OBJ) return sp_json_scalar(v);
   SP_GC_ROOT_RBVAL(v);   /* see sp_json_pretty below */
-  jbuf b; memset(&b, 0, sizeof b);
+  char stk[JB_STACK_N]; jbuf b; JB_ON_STACK(b, stk);
   SP_GC_ROOT_STR(b.heap);
   sp_json_val_b(&b, v, 0);
   return jb_finish(&b);
@@ -319,17 +383,37 @@ const char *sp_json_val(sp_RbVal v) {
 const char *sp_json_dump(sp_RbVal v, sp_int limit) {
   if (v.tag != SP_TAG_OBJ) return sp_json_scalar_o(v, 1);
   SP_GC_ROOT_RBVAL(v);
-  jbuf b; memset(&b, 0, sizeof b);
+  char stk[JB_STACK_N]; jbuf b; JB_ON_STACK(b, stk);
   b.dump = 1;
   b.dump_limit = limit > 0 ? (int)(limit > SP_JSON_DUMP_GUARD ? SP_JSON_DUMP_GUARD : limit) : 0;
   SP_GC_ROOT_STR(b.heap);
   sp_json_val_b(&b, v, 0);
   return jb_finish(&b);
 }
+/* A leaf in the walk: the common ones written into the buffer, where each
+   used to be a GC string of its own (sp_json_scalar_o's) copied in and left
+   for the collector -- a dozen per small object; the rest (a Bigint,
+   NaN and the Infinities, which raise or are dump's) as before. */
+static void sp_json_leaf_b(jbuf *b, sp_RbVal v) {
+  v = sp_rbval_str(v);
+  switch (v.tag) {
+    case SP_TAG_INT: jb_int(b, v.v.i); return;
+    case SP_TAG_FLT:
+      if (isfinite(v.v.f)) { char out[64]; jb_add(b, out, (size_t)sp_json_float_fmt(v.v.f, out)); return; }
+      break;
+    case SP_TAG_STR: jb_rstr(b, v.v.s); return;
+    case SP_TAG_SYM: jb_str(b, sp_sym_name_fn ? sp_sym_name_fn((sp_sym)v.v.i) : ""); return;
+    case SP_TAG_BOOL: if (v.v.b) jb_add(b, "true", 4); else jb_add(b, "false", 5); return;
+    case SP_TAG_NIL: jb_add(b, "null", 4); return;
+    default: break;
+  }
+  const char *sc = sp_json_scalar_o(v, b->dump);
+  jb_gcs(b, sc, strlen(sc));
+}
 /* `depth` counts the containers already entered, so a container reached at
    depth 100 would be the 101st level. */
 static void sp_json_val_b(jbuf *b, sp_RbVal v, int depth) {
-  if (v.tag != SP_TAG_OBJ) { const char *sc = sp_json_scalar_o(v, b->dump); jb_gcs(b, sc, strlen(sc)); return; }
+  if (v.tag != SP_TAG_OBJ) { sp_json_leaf_b(b, v); return; }
   int kind = sp_json_kind_fn ? sp_json_kind_fn(v) : 0;
   if (kind == 1) {  /* array */
     if (depth >= sp_json_max_depth(b)) sp_json_too_deep(b);
@@ -477,7 +561,7 @@ static void sp_json_pretty_val(jbuf *b, sp_RbVal v, int depth) {
    freed. */
 const char *sp_json_pretty(sp_RbVal v) {
   SP_GC_ROOT_RBVAL(v);
-  jbuf b; memset(&b, 0, sizeof b);
+  char stk[JB_STACK_N]; jbuf b; JB_ON_STACK(b, stk);
   SP_GC_ROOT_STR(b.heap);
   sp_json_pretty_val(&b, v, 0);
   return jb_finish(&b);
@@ -491,7 +575,26 @@ const char *sp_json_pretty(sp_RbVal v) {
 
 #define JP_MAX_DEPTH 200
 
-typedef struct { const char *p, *end; } jrd;
+/* An object's keys repeat across the objects of an array (`[{"x": ..}, {"x": ..}]`):
+   a key read inside an array is kept, as the frozen key a Hash stores as is
+   (sp_hash_key_from_bytes), and handed out again for the same bytes. It is
+   ruby/json's per-parse name cache: a sorted array searched by length and
+   bytes, for keys of at most JP_KEY_MAX bytes that begin with a letter (an
+   identifier, where an id or a number key would only fill it), with no
+   eviction once it is full. It lives for one parse, in the reader, and
+   nothing in the parse runs the program's code. A Hash need not keep a key
+   the cache hands it (one with the same bytes written with an escape came
+   first; symbolize_names: makes a Symbol of it), so the cache holds its keys
+   itself: `held`, an array the parse roots, made at the first key cached. */
+#define JP_KEYS 63
+#define JP_KEY_MAX 55
+typedef struct { const char *key; size_t len; } jkey;
+typedef struct {
+  const char *p, *end;
+  int in_array;                 /* arrays open around the read */
+  int nkeys; jkey keys[JP_KEYS];   /* by length, then bytes */
+  sp_RbVal *held;               /* the cached keys, kept alive for the parse */
+} jrd;
 
 static SP_NORETURN void jp_err(const char *msg) {
   sp_raise_cls("JSON::ParserError", msg);
@@ -528,6 +631,20 @@ static void jp_utf8(jbuf *b, unsigned cp) {
 static const char *jp_string(jrd *j) {
   if (j->p >= j->end || *j->p != '"') jp_err("expected a string");
   j->p++;
+  /* the common string has no escape: its bytes are the input's, copied once
+     into a string of their length, where a byte-at-a-time buffer grew by
+     realloc and was copied again. An escape or a control character leaves
+     the scan to the loop below, from the string's start. */
+  const char *q = j->p;
+  while (q < j->end && *q != '"' && *q != '\\' && (unsigned char)*q >= 0x20) q++;
+  if (q < j->end && *q == '"') {
+    size_t n = (size_t)(q - j->p);
+    char *r = sp_str_alloc(n);
+    memcpy(r, j->p, n);
+    sp_str_set_len(r, n);
+    j->p = q + 1;
+    return r;
+  }
   jbuf b; memset(&b, 0, sizeof b);
   while (j->p < j->end && *j->p != '"') {
     char c = *j->p++;
@@ -543,10 +660,14 @@ static const char *jp_string(jrd *j) {
       case 'b': jb_c(&b, '\b'); break;  case 'f': jb_c(&b, '\f'); break;
       case 'u': {
         unsigned cp; jp_hex4(j, &b, &cp);
-        if (cp >= 0xD800 && cp <= 0xDBFF && j->end - j->p >= 2 && j->p[0] == '\\' && j->p[1] == 'u') {
+        /* a high surrogate needs a low one after it, as CRuby's parser has
+           it ("\ud800x" and "\ud800A" raise); a lone low surrogate is
+           written as its bytes, as there */
+        if (cp >= 0xD800 && cp <= 0xDBFF) {
+          if (j->end - j->p < 2 || j->p[0] != '\\' || j->p[1] != 'u') { free(b.p); jp_err("incomplete surrogate pair"); }
           j->p += 2; unsigned lo; jp_hex4(j, &b, &lo);
-          if (lo >= 0xDC00 && lo <= 0xDFFF) cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
-          else jp_utf8(&b, cp), cp = lo;   /* lone high surrogate: emit both raw */
+          if (lo < 0xDC00 || lo > 0xDFFF) { free(b.p); jp_err("invalid surrogate pair"); }
+          cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
         }
         jp_utf8(&b, cp);
         break;
@@ -557,6 +678,40 @@ static const char *jp_string(jrd *j) {
   if (j->p >= j->end) { free(b.p); jp_err("unterminated string"); }
   j->p++;  /* closing quote */
   return jb_finish(&b);
+}
+/* An object's key: the frozen key the Hash stores as is, made from the
+   input's bytes in one allocation where a String read for it was copied
+   again by the Hash, and shared through the reader's cache (jrd) inside an
+   array. A key with an escape or a control character is read as a String,
+   which the Hash copies. */
+static const char *jp_key(jrd *j) {
+  if (j->p >= j->end || *j->p != '"') jp_err("expected a string");
+  const char *s = j->p + 1, *q = s;
+  while (q < j->end && *q != '"' && *q != '\\' && (unsigned char)*q >= 0x20) q++;
+  if (q >= j->end || *q != '"') return jp_string(j);
+  size_t n = (size_t)(q - s);
+  j->p = q + 1;
+  int lead = n ? (unsigned char)s[0] : 0;
+  if (!j->in_array || n > JP_KEY_MAX || !((lead >= 'a' && lead <= 'z') || (lead >= 'A' && lead <= 'Z')))
+    return sp_hash_key_from_bytes(s, n, 0);
+  int lo = 0, hi = j->nkeys;
+  while (lo < hi) {
+    int mid = (lo + hi) / 2;
+    const jkey *e = &j->keys[mid];
+    int c = e->len < n ? -1 : e->len > n ? 1 : memcmp(e->key, s, n);
+    if (c == 0) return e->key;
+    if (c < 0) lo = mid + 1; else hi = mid;
+  }
+  if (j->nkeys < JP_KEYS && j->held->tag == SP_TAG_NIL) *j->held = sp_box_poly_array(sp_PolyArray_new());
+  const char *k = sp_hash_key_from_bytes(s, n, 0);
+  if (j->nkeys < JP_KEYS) {
+    SP_GC_ROOT_STR(k);
+    sp_PolyArray_push((sp_PolyArray *)j->held->v.p, sp_box_str(k));
+    memmove(&j->keys[lo + 1], &j->keys[lo], sizeof(jkey) * (size_t)(j->nkeys - lo));
+    j->keys[lo].key = k; j->keys[lo].len = n;
+    j->nkeys++;
+  }
+  return k;
 }
 static sp_RbVal jp_number(jrd *j) {
   const char *start = j->p;
@@ -589,6 +744,13 @@ static sp_RbVal jp_number(jrd *j) {
   }
   size_t n = (size_t)(j->p - start);
   if (n == 0) jp_err("invalid number");
+  /* an Integer of at most 18 digits cannot pass int64: its value is read
+     straight off the input, with no copy for strtoll */
+  if (!is_float && n - (*start == '-') <= 18) {
+    long long v = 0;
+    for (const char *d = start + (*start == '-'); d < j->p; d++) v = v * 10 + (*d - '0');
+    return sp_box_i64((int64_t)(*start == '-' ? -v : v));
+  }
   /* the digits as a C string: a stack buffer for the usual width, the heap
      for an integer longer than that, which is a Bignum and has no limit */
   char stk[64];
@@ -616,7 +778,9 @@ static sp_RbVal jp_array(jrd *j, int depth) {
   jp_ws(j);
   if (j->p < j->end && *j->p == ']') { j->p++; return box; }
   for (;;) {
+    j->in_array++;
     sp_RbVal v = jp_value(j, depth + 1);
+    j->in_array--;
     sp_PolyArray_push((sp_PolyArray *)box.v.p, v);
     jp_ws(j);
     if (j->p >= j->end) jp_err("unterminated array");
@@ -634,7 +798,7 @@ static sp_RbVal jp_object(jrd *j, int depth) {
   if (j->p < j->end && *j->p == '}') { j->p++; return box; }
   for (;;) {
     jp_ws(j);
-    const char *key = jp_string(j);
+    const char *key = jp_key(j);
     SP_GC_ROOT_STR(key);   /* survive the value parse; the hash stores the ptr */
     jp_ws(j);
     if (j->p >= j->end || *j->p != ':') jp_err("expected ':' in object");
@@ -672,7 +836,10 @@ sp_RbVal sp_json_parse(const char *s) {
      the cursor reading freed memory -- a parse error whose message varies by
      run on a small document, a segfault on a large one. */
   SP_GC_ROOT_STR(s);
+  sp_RbVal held = sp_box_nil();
+  SP_GC_ROOT_RBVAL(held);
   jrd j;
+  j.in_array = 0; j.nkeys = 0; j.held = &held;
   j.p = s ? s : "";
   j.end = j.p + (s ? sp_str_byte_len(s) : 0);
   sp_RbVal v = jp_value(&j, 0);

@@ -34,7 +34,12 @@ packages/*/build/
 
 # Local config and machine-local Makefile overrides
 .claude/
+/CLAUDE.md
 CLAUDE.local.md
+.agents/
+/AGENTS.md
+AGENTS.local.md
+AGENTS.override.md
 /local.mk
 /config.mk
 
@@ -50,3 +55,6 @@ CLAUDE.local.md
 lib/win32/*.a
 
 /lib/libspinel_cext_rt_mt.a
+# a bundled extension's declarations, written by `make` beside its package
+packages/racc/racc/cparse.rb
+packages/sqlite3/sqlite3/sqlite3_native.rb

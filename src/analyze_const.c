@@ -21,8 +21,9 @@
        has not run before the assignment has. An assignment's own value is
        earlier than it.
 
-   The program has already spliced a required file in, so its top level is
-   one more run of that walk.
+   Program order is the order the load phase runs, as the load record has
+   it: a required file's top level runs at its load. Each read asks the
+   record's constant histories whether a write completes before its point.
 
    An assignment is a statement of a body when it is a plain `K = v`, a
    constant target of a multiple assignment, or `Mod::K = v`. Other
@@ -44,7 +45,6 @@
    counted so. The pass also names, for each flagged bare read, the class or
    module it is written in (`const_cref`), as the error shows it. */
 
-#include <limits.h>
 #include "analyze_internal.h"
 #include "builtin_names.h"
 
@@ -52,18 +52,12 @@ typedef struct {
   Compiler *c;
   const NodeTable *nt;
   char *settled;     /* per node: a ConstantWriteNode no code of the program's precedes */
-  char *direct;      /* per node: a ConstantWriteNode that is a statement of a body */
   char *seen;        /* per constant: a settled assignment has run */
   char *plain;       /* per constant: ... of a value built of literals alone */
   int clean;         /* nothing that has run so far can run the program's code */
-  int *wpost;        /* per node: where an assignment completes in program order */
-  int *pre;          /* per node: where it starts in program order */
-  int *cref_at;      /* per node: the class or module it is written in, as an index + 1 into crefs */
-  char **crefs;      /* the lexical names of those, as an error shows them */
+  const int *par;    /* the parent map */
+  char **crefs;      /* the lexical names of the classes and modules flagged reads are written in, as an error shows them */
   int ncrefs, ccrefs;
-  int *rd;           /* per constant: where it is first read in program order */
-  int listed;        /* where the first `constants` call is in program order */
-  int computed;      /* ... and the first const_get (or kin) of a computed name */
   int hooks;         /* a definition can run a hook of the program's */
   int cmissing;      /* the program defines const_missing, which spinel does not call */
   int reopened;      /* a builtin class is reopened: its operators may be the program's */
@@ -146,14 +140,14 @@ static int cw_value_walk(ConstWalk *w, int id, int depth) {
       if (r < 0) {
         if (blk >= 0) return 0;
         /* the declarations of a body; a mixin runs the module's hook, if any */
-        if (is_attr_reader_family(nm) || is_attr_writer_family(nm) || is_visibility_or_module_function(nm))
+        if (is_attr_reader_family(nm) || is_attr_writer_family(nm) || visibility_of_name(nm))
           return 1;
         return is_mixin_call(nm) && !w->hooks ? 1 : 0;
       }
       int rv = cw_value(w, r, depth + 1);
       if (rv == 0) return 0;
       const char *rn = nt_kind(nt, r) == NK_ConstantReadNode ? nt_str(nt, r, "name") : NULL;
-      /* Struct.new, Data.define, Class.new, Module.new: the body they take runs now */
+      /* Struct.new, Data.define, Class.new, Module.new run the body they take */
       if (rn && is_class_builder(rn, nm) && !w->hooks && !w->reopened) {
         if (blk < 0) return 1;
         if (nt_kind(nt, blk) != NK_BlockNode) return 0;
@@ -201,7 +195,6 @@ static void cw_stmt_walk(ConstWalk *w, int id, int depth) {
       if (!r) w->clean = 0;
       const char *nm = nt_str(nt, id, "name");
       LocalVar *lv = nm ? comp_const(w->c, nm) : NULL;
-      w->direct[id] = 1;
       if (was && (r || bi) && lv) {
         int i = cw_index(w, lv);
         w->settled[id] = 1;
@@ -223,7 +216,6 @@ static void cw_stmt_walk(ConstWalk *w, int id, int depth) {
           if (nt_kind(nt, ts[i]) != NK_ConstantTargetNode) continue;
           const char *nm = nt_str(nt, ts[i], "name");
           LocalVar *lv = nm ? comp_const(w->c, nm) : NULL;
-          w->direct[ts[i]] = 1;
           if (was && (r || bi) && lv) { w->settled[ts[i]] = 1; w->seen[cw_index(w, lv)] = 1; }
         }
       }
@@ -237,7 +229,6 @@ static void cw_stmt_walk(ConstWalk *w, int id, int depth) {
       int tgt = nt_ref(nt, id, "target");
       const char *nm = tgt >= 0 ? nt_str(nt, tgt, "name") : NULL;
       LocalVar *lv = nm ? comp_const(w->c, nm) : NULL;
-      w->direct[id] = 1;
       if (was && (r || bi) && lv) { w->settled[id] = 1; w->seen[cw_index(w, lv)] = 1; }
       return;
     }
@@ -257,6 +248,7 @@ static void cw_stmt(ConstWalk *w, int id, int depth) {
   cw_stmt_walk(w, id, depth);
   if (bi) w->clean = clean;
 }
+static void cw_top_stmt(void *w, int id) { cw_stmt(w, id, 0); }
 
 /* The constant a node reads by name: a bare or path constant, or the name
    const_get and its kin are given. */
@@ -277,155 +269,82 @@ static const char *cw_read_name(const NodeTable *nt, int id) {
   }
 }
 
-/* One entry of cw_order's work list: a node to visit, an assignment that
-   completes after its value, or a class body left (id: the cref outside). */
-typedef struct { int id, tag; } CwItem;
-enum { CW_VISIT, CW_DONE, CW_LEAVE };
+/* Whether node id belongs to a placed file and is outside the compiler's
+   constant-table methods. Reads in those tables enumerate the body's
+   constants; they are not reads the program executes. Deferred bodies
+   belong to the point of the statement that defines or makes them. */
+static int cw_placed(ConstWalk *w, int id) {
+  for (int a = id; a >= 0; a = w->par[a])
+    if (nt_kind(w->nt, a) == NK_DefNode && is_const_table_def_name(nt_str(w->nt, a, "name"))) return 0;
+  return elab_point_from(w->c, id).region >= 0;
+}
 
-/* The lexical name of the class or module a node is written in, an error
-   shows: -1 when the node opens none; else its index in w->crefs. */
-static int cw_cref_name(ConstWalk *w, int id, int cur) {
+/* The class or module a flagged read is written in, as an error names it:
+   an index + 1 into w->crefs, 0 at the top level. A Class.new block's body
+   is none (the code in it is written where the call is), and neither is a
+   `class << x` of anything but self or outside any class. */
+static int cw_cref_at(ConstWalk *w, int id) {
   const NodeTable *nt = w->nt;
-  char buf[512];
-  NodeKind k = nt_kind(nt, id);
-  if (k == NK_SingletonClassNode) {
-    int ex = nt_ref(nt, id, "expression");
-    if (cur < 0 || ex < 0 || nt_kind(nt, ex) != NK_SelfNode) return -1;
-    snprintf(buf, sizeof buf, "#<Class:%s>", w->crefs[cur]);
+  for (int a = w->par[id]; a >= 0; a = w->par[a]) {
+    NodeKind k = nt_kind(nt, a);
+    if (k != NK_ClassNode && k != NK_ModuleNode && k != NK_SingletonClassNode) continue;
+    char buf[512];
+    if (k == NK_SingletonClassNode) {
+      int ex = nt_ref(nt, a, "expression"), out = ex >= 0 && nt_kind(nt, ex) == NK_SelfNode ? cw_cref_at(w, a) : 0;
+      if (!out) continue;
+      snprintf(buf, sizeof buf, "#<Class:%s>", w->crefs[out - 1]);
+    }
+    else {
+      if (nt_int(nt, a, "class_new_anonymous", 0)) continue;
+      int cp = nt_ref(nt, a, "constant_path");
+      const char *nm = cp >= 0 ? nt_str(nt, cp, "name") : NULL;
+      int ci = elab_header_class(w->c, a, NULL, NULL);
+      const char *q = ci >= 0 ? class_ruby_name(w->c, ci) : nm;
+      if (!q) continue;
+      snprintf(buf, sizeof buf, "%s", q);
+    }
+    for (int i = 0; i < w->ncrefs; i++) if (sp_streq(w->crefs[i], buf)) return i + 1;
+    if (w->ncrefs == w->ccrefs) {
+      w->ccrefs = w->ccrefs ? w->ccrefs * 2 : 16;
+      w->crefs = realloc(w->crefs, sizeof(char *) * (size_t)w->ccrefs);
+      if (!w->crefs) { fprintf(stderr, "spinel: out of memory\n"); exit(1); }
+    }
+    w->crefs[w->ncrefs] = strdup(buf);
+    if (!w->crefs[w->ncrefs]) { fprintf(stderr, "spinel: out of memory\n"); exit(1); }
+    return ++w->ncrefs;
   }
-  else {
-    /* a Class.new block is no cref: the code in it is written where the call is */
-    if (nt_int(nt, id, "class_new_anonymous", 0)) return -1;
-    int cp = nt_ref(nt, id, "constant_path");
-    const char *nm = cp >= 0 ? nt_str(nt, cp, "name") : NULL;
-    int ci = nm ? comp_class_index(w->c, nm) : -1;
-    const char *q = ci >= 0 ? class_ruby_name(w->c, ci) : nm;
-    if (!q) return -1;
-    snprintf(buf, sizeof buf, "%s", q);
-  }
-  for (int i = 0; i < w->ncrefs; i++) if (sp_streq(w->crefs[i], buf)) return i;
-  if (w->ncrefs == w->ccrefs) {
-    w->ccrefs = w->ccrefs ? w->ccrefs * 2 : 16;
-    w->crefs = realloc(w->crefs, sizeof(char *) * (size_t)w->ccrefs);
-    if (!w->crefs) { fprintf(stderr, "spinel: out of memory\n"); exit(1); }
-  }
-  w->crefs[w->ncrefs] = strdup(buf);
-  if (!w->crefs[w->ncrefs]) { fprintf(stderr, "spinel: out of memory\n"); exit(1); }
-  return w->ncrefs++;
+  return 0;
 }
 
-/* Number the tree in program order (a node before its children, an
-   assignment after its value): where each node starts, where each assignment
-   completes, the first read of each constant, the first `constants` call, and
-   the class or module each constant read is written in. The tables a
-   const_get with a computed name is turned into are the compiler's, and
-   their reads of every constant of a body are not the program's. */
-static void cw_order(ConstWalk *w) {
-  const NodeTable *nt = w->nt;
-  int cap = 256, sp = 0, ord = 0, cur = -1;
-  CwItem *stk = malloc(sizeof(CwItem) * (size_t)cap);
-  if (!stk) { fprintf(stderr, "spinel: out of memory\n"); exit(1); }
-  stk[sp++] = (CwItem){ nt->root_id, CW_VISIT };
-  while (sp > 0) {
-    CwItem it = stk[--sp];
-    if (it.tag == CW_LEAVE) { cur = it.id; continue; }
-    if (it.tag == CW_DONE) {
-      /* an assignment completes: a multiple assignment's targets together */
-      static const char *const sides[] = { "lefts", "rights", NULL };
-      ++ord;
-      if (nt_kind(nt, it.id) != NK_MultiWriteNode) w->wpost[it.id] = ord;
-      else for (int k = 0; sides[k]; k++) {
-        int n = 0; const int *ts = nt_arr(nt, it.id, sides[k], &n);
-        for (int i = 0; i < n; i++) w->wpost[ts[i]] = ord;
-      }
-      continue;
-    }
-    int id = it.id;
-    NodeKind k = nt_kind(nt, id);
-    if (k == NK_DefNode && is_const_table_def_name(nt_str(nt, id, "name"))) continue;
-    w->pre[id] = ++ord;
-    const char *rn = cw_read_name(nt, id);
-    LocalVar *lv = rn ? comp_const(w->c, rn) : NULL;
-    if (lv && w->rd[cw_index(w, lv)] > ord) w->rd[cw_index(w, lv)] = ord;
-    if (k == NK_ConstantReadNode) w->cref_at[id] = cur + 1;
-    if (k == NK_CallNode) {
-      const char *cn = nt_str(nt, id, "name");
-      if (cn && is_constants_list_name(cn) && w->listed > ord) w->listed = ord;
-      if (cn && !rn && is_const_query_name(cn) && nt_ref(nt, id, "arguments") >= 0 && w->computed > ord)
-        w->computed = ord;
-    }
-    int nr = nt_num_refs(nt, id), na = nt_num_arrs(nt, id), room = nr + 3;
-    for (int i = 0; i < na; i++) { int m = 0; nt_arr_at(nt, id, i, &m); room += m; }
-    if (sp + room >= cap) {
-      while (sp + room >= cap) cap *= 2;
-      stk = realloc(stk, sizeof(CwItem) * (size_t)cap);
-      if (!stk) { fprintf(stderr, "spinel: out of memory\n"); exit(1); }
-    }
-    if (k == NK_ClassNode || k == NK_ModuleNode || k == NK_SingletonClassNode) {
-      int nc = cw_cref_name(w, id, cur);
-      if (nc >= 0) { stk[sp++] = (CwItem){ cur, CW_LEAVE }; cur = nc; }
-    }
-    if (k == NK_ConstantWriteNode || k == NK_ConstantPathWriteNode || k == NK_MultiWriteNode)
-      stk[sp++] = (CwItem){ id, CW_DONE };
-    for (int i = na - 1; i >= 0; i--) {
-      int m = 0; const int *ids = nt_arr_at(nt, id, i, &m);
-      for (int j = m - 1; j >= 0; j--) if (ids[j] >= 0) stk[sp++] = (CwItem){ ids[j], CW_VISIT };
-    }
-    int tgt = k == NK_ConstantPathWriteNode || k == NK_ConstantPathOrWriteNode || k == NK_ConstantPathAndWriteNode ||
-              k == NK_ConstantPathOperatorWriteNode ? nt_ref(nt, id, "target") : -1;
-    for (int i = nr - 1; i >= 0; i--) {
-      int ch = nt_ref_at(nt, id, i);
-      /* the target of a path assignment is no read of the constant, its receiver is one */
-      if (ch >= 0 && ch == tgt) ch = nt_ref(nt, ch, "parent");
-      if (ch >= 0) stk[sp++] = (CwItem){ ch, CW_VISIT };
-    }
-  }
-  free(stk);
+/* Is node id the target of a path assignment (`Mod::K = v`)? It is no read
+   of the constant; its receiver is one. */
+static int cw_path_target(const ConstWalk *w, int id) {
+  int p = w->par[id];
+  NodeKind k = p >= 0 ? nt_kind(w->nt, p) : NK_NilNode;
+  return (k == NK_ConstantPathWriteNode || k == NK_ConstantPathOrWriteNode || k == NK_ConstantPathAndWriteNode ||
+          k == NK_ConstantPathOperatorWriteNode) && nt_ref(w->nt, p, "target") == id;
 }
 
-/* The constant an assignment node writes, by name, and whether it is the
-   plain kind a body statement can be (ConstantWriteNode, a constant target
-   of a multiple assignment, a path write). NULL for a node that writes none. */
-static const char *cw_write_name(const NodeTable *nt, int id) {
-  switch (nt_kind(nt, id)) {
-    case NK_ConstantWriteNode: case NK_ConstantTargetNode: case NK_ConstantOrWriteNode:
-    case NK_ConstantAndWriteNode: case NK_ConstantOperatorWriteNode: case NK_ConstantPathTargetNode:
-      return nt_str(nt, id, "name");
-    case NK_ConstantPathWriteNode: case NK_ConstantPathOrWriteNode: case NK_ConstantPathAndWriteNode:
-    case NK_ConstantPathOperatorWriteNode: {
-      int tgt = nt_ref(nt, id, "target");
-      return tgt >= 0 ? nt_str(nt, tgt, "name") : NULL;
-    }
-    case NK_CallNode: {
-      const char *cn = nt_str(nt, id, "name");
-      return cn && is_const_set_name(cn) ? cw_read_name(nt, id) : NULL;
-    }
-    default:
-      return NULL;
-  }
+int an_const_read_finds(Compiler *c, int id, const char *name) {
+  return elab_const_slot_present_at(c, name, elab_point_from(c, id)) == ELAB_YES;
 }
+
+static int const_class_presence(Compiler *c, int id);
 
 /* Mark the constants some assignment can follow a read of: LocalVar.const_early
    (see the header comment). */
 void an_const_presence(Compiler *c) {
   const NodeTable *nt = c->nt;
-  ConstWalk w = { .c = c, .nt = nt, .clean = 1, .listed = INT_MAX, .computed = INT_MAX };
+  ConstWalk w = { .c = c, .nt = nt, .clean = 1, .par = comp_parent_map(c) };
   size_t nn = (size_t)(nt->count > 0 ? nt->count : 1), nc = (size_t)(c->nconsts > 0 ? c->nconsts : 1);
   w.settled = calloc(nn, 1);
-  w.direct = calloc(nn, 1);
-  w.wpost = calloc(nn, sizeof(int));
-  w.pre = calloc(nn, sizeof(int));
-  w.cref_at = calloc(nn, sizeof(int));
   w.seen = calloc(nc, 1);
   w.plain = calloc(nc, 1);
-  w.rd = malloc(nc * sizeof(int));
-  int *first = calloc(nc, sizeof(int));   /* per constant: its earliest plain assignment's node + 1 */
   char *listed_only = calloc(nc, 1);      /* per constant: early only to a `constants` listing */
-  if (!w.settled || !w.direct || !w.wpost || !w.pre || !w.cref_at || !w.seen || !w.plain || !w.rd || !first ||
+  if (!w.settled || !w.seen || !w.plain ||
       !listed_only) {
     fprintf(stderr, "spinel: out of memory\n"); exit(1);
   }
-  for (size_t i = 0; i < nc; i++) w.rd[i] = INT_MAX;
   for (int id = 0; id < nt->count; id++) {
     NodeKind k = nt_kind(nt, id);
     if (k == NK_DefNode) {
@@ -439,39 +358,35 @@ void an_const_presence(Compiler *c) {
       if (cn && (is_builtin_class_name(cn) || is_builtin_reopen_name(cn))) w.reopened = 1;
     }
   }
-  cw_stmts(&w, nt_ref(nt, nt->root_id, "statements"), 0);
-  cw_order(&w);
-  /* The first plain assignment of each constant, in program order. Any other
-     assignment of it (inside a branch or a method, the forms that read it
-     first, const_set) leaves it early only if it can come before that one. */
-  for (int id = 0; id < nt->count; id++) {
-    const char *nm = cw_write_name(nt, id);
-    LocalVar *lv = nm ? comp_const(c, nm) : NULL;
-    if (!lv || !w.direct[id]) continue;
-    int i = cw_index(&w, lv);
-    if (!first[i] || w.wpost[id] < w.wpost[first[i] - 1]) first[i] = id + 1;
+  prog_top_stmts(c, cw_top_stmt, &w);   /* the files' top levels, in load order */
+  char *first_settled = calloc(nc, 1), *early_reads = calloc(nc, 1);
+  if (!first_settled || !early_reads) { fprintf(stderr, "spinel: out of memory\n"); exit(1); }
+  for (int i = 0; i < c->nconsts; i++) {
+    int early, first = elab_const_first_write(c, c->consts[i].name, &early);
+    first_settled[i] = first >= 0 && w.settled[first];
+    if (early) c->consts[i].const_early = 1;
   }
+  /* Every read and listing asks at its statement's point, including the
+     defining statement of a body that may run later. */
   for (int id = 0; id < nt->count; id++) {
-    const char *nm = cw_write_name(nt, id);
-    LocalVar *lv = nm ? comp_const(c, nm) : NULL;
-    if (!lv || w.direct[id]) continue;
-    int i = cw_index(&w, lv);
-    if (!first[i] || w.pre[id] < w.wpost[first[i] - 1]) lv->const_early = 1;
+    const char *rn = cw_read_name(nt, id), *cn = nt_kind(nt, id) == NK_CallNode ? nt_str(nt, id, "name") : NULL;
+    LocalVar *lv = rn && !cw_path_target(&w, id) ? comp_const(c, rn) : NULL;
+    int listed = cn && is_constants_list_name(cn), computed = cn && !rn && is_const_query_name(cn) && nt_ref(nt, id, "arguments") >= 0;
+    if ((!lv && !listed && !computed) || !cw_placed(&w, id)) continue;
+    for (int i = lv ? cw_index(&w, lv) : 0, end = lv ? i + 1 : c->nconsts; i < end; i++)
+      if (!first_settled[i] && !an_const_read_finds(c, id, c->consts[i].name))
+        early_reads[i] |= listed ? 2 : computed ? 4 : 1;
   }
   for (int i = 0; i < c->nconsts; i++) {
-    if (!first[i] || c->consts[i].const_early) continue;
-    int wr = first[i] - 1;
-    if (!w.settled[wr] && (w.rd[i] < w.wpost[wr] || w.listed < w.wpost[wr])) {
-      c->consts[i].const_early = 1;
-      /* a const_get of a computed name may read it too */
-      listed_only[i] = w.rd[i] >= w.wpost[wr] && w.computed >= w.wpost[wr];
-    }
+    if (c->consts[i].const_early || !early_reads[i]) continue;
+    c->consts[i].const_early = 1;
+    listed_only[i] = early_reads[i] == 2;
   }
   /* A name that is also a class's (an alias `Key = Impl::Key`) is one slot of
      the flat table for the value and the class, and a read of the class must
-     not wait for the value. A program that defines const_missing gets the
-     answers master gave: spinel does not call it, so the NameError a flag
-     raises would be the wrong one. A constant no read can reach before its
+     not wait for the value. A program that defines const_missing keeps
+     these reads unguarded: spinel does not call it, so a flag would raise
+     the wrong NameError. A constant no read can reach before its
      assignment, only a `constants` listing, keeps its flag there: the
      listing leaves it out until it is assigned, as CRuby's does, and no
      read tests it early. */
@@ -479,15 +394,103 @@ void an_const_presence(Compiler *c) {
     if (c->consts[i].const_early &&
         ((w.cmissing && !listed_only[i]) || comp_class_index(c, c->consts[i].name) >= 0))
       c->consts[i].const_early = 0;
-  /* the name a flagged read shows ahead of the constant: "" at the top level */
+  /* the name a flagged read shows ahead of the constant: "" at the top
+     level; all found before any is set, which edits the tree the points
+     and the parent map are of */
+  int *cref = calloc(nn, sizeof(int));   /* per node: 1 + its cw_cref_at, 0 for no flagged read */
+  if (!cref) { fprintf(stderr, "spinel: out of memory\n"); exit(1); }
   for (int id = 0; id < nt->count; id++) {
-    if (nt_kind(nt, id) != NK_ConstantReadNode || !w.pre[id]) continue;
-    LocalVar *lv = comp_const(c, nt_str(nt, id, "name"));
-    if (lv && lv->const_early)
-      nt_node_set_str((NodeTable *)nt, id, "const_cref", w.cref_at[id] ? w.crefs[w.cref_at[id] - 1] : "");
+    LocalVar *lv = nt_kind(nt, id) == NK_ConstantReadNode ? comp_const(c, nt_str(nt, id, "name")) : NULL;
+    if (lv && lv->const_early && cw_placed(&w, id)) cref[id] = 1 + cw_cref_at(&w, id);
   }
+  for (int id = 0; id < nt->count; id++)
+    if (cref[id]) nt_node_set_str((NodeTable *)nt, id, "const_cref", cref[id] > 1 ? w.crefs[cref[id] - 2] : "");
+  /* Compute consumption once, while the constant pass visits reads. A
+     syntactic read may become reachable later in inference. */
+  for (int ci = 0; ci < c->nclasses; ci++) c->classes[ci].presence_read = 0;
+  NodeKind kinds[] = { NK_ConstantReadNode, NK_ConstantPathNode };
+  for (int k = 0; k < 2; k++) NT_FOREACH_KIND(nt, kinds[k], id) {
+    int parent = w.par[id];
+    NodeKind pk = nt_kind(nt, parent);
+    if (cw_path_target(&w, id) || ((pk == NK_ClassNode || pk == NK_ModuleNode) && nt_ref(nt, parent, "constant_path") == id)) continue;
+    int ci = const_class_presence(c, id);
+    if (ci) c->classes[ci - 1].presence_read = 1;
+  }
+  free(cref);
   for (int i = 0; i < w.ncrefs; i++) free(w.crefs[i]);
   free(w.crefs);
-  free(w.settled); free(w.direct); free(w.wpost); free(w.pre); free(w.cref_at);
-  free(w.seen); free(w.plain); free(w.rd); free(first); free(listed_only);
+  free(w.settled);
+  free(w.seen); free(w.plain); free(listed_only);
+  free(first_settled); free(early_reads);
+}
+
+int const_has_flag(const LocalVar *lv) {
+  return lv && lv->const_early && (lv->type == TY_NIL || is_scalar_ret(lv->type));
+}
+/* A header in an unplaced file has not made its class present merely by
+   being registered in the compiler's class table. */
+int an_class_needs_presence(Compiler *c, int ci) {
+  if (ci < 0 || ci >= c->nclasses || !prog_has_files(c)) return 0;
+  /* A builtin already exists; a later header only reopens it. */
+  if (c->classes[ci].is_builtin_const || builtin_class_id(c->classes[ci].name) ||
+      is_builtin_exception_name(c->classes[ci].name)) return 0;
+  int node = c->classes[ci].def_node;
+  return node >= 0 && elab_point_from(c, node).region > 0;
+}
+/* The lexical class and its enclosing classes already exist when their
+   bodies or methods run. The scope walk owns both of these facts. */
+static int const_class_presence(Compiler *c, int id) {
+  const char *nm = nt_str(c->nt, id, "name");
+  int ci = nm ? comp_class_index(c, nm) : -1;
+  if (!an_class_needs_presence(c, ci)) return 0;
+  Scope *scope = comp_scope_of(c, id);
+  int own = scope && scope->class_id >= 0 ? scope->class_id : id < c->node_cap ? c->node_cbody[id] : -1;
+  for (; own >= 0; own = c->classes[own].enclosing_class)
+    if (own == ci) return 0;
+  return ci + 1;
+}
+
+/* The creation that sets the flag is a header or a class-valued constant
+   assignment. Codegen renders the same store after either definition. */
+int an_class_presence_write(Compiler *c, int id) {
+  NodeKind k = nt_kind(c->nt, id);
+  int ci = -1;
+  if (k == NK_ClassNode || k == NK_ModuleNode) ci = elab_header_class(c, id, NULL, NULL);
+  else if (k == NK_ConstantWriteNode || k == NK_ConstantPathWriteNode) {
+    int target = k == NK_ConstantWriteNode ? id : nt_ref(c->nt, id, "target");
+    const char *nm = nt_str(c->nt, target, "name");
+    ci = nm ? comp_class_index(c, nm) : -1;
+    if (ci >= 0 && c->classes[ci].def_node != id) ci = -1;
+  }
+  return an_class_presence_is_read(c, ci) ? ci + 1 : 0;
+}
+
+/* The slot whose presence evaluating this constant node observes. Path
+   parents ask separately, before their child's value is used. */
+ConstReadEffect an_const_read_effect(Compiler *c, int id) {
+  NodeKind k = nt_kind(c->nt, id);
+  if (!nt_kind_is_constant(k)) return (ConstReadEffect){0};
+  const char *nm = nt_str(c->nt, id, "name");
+  LocalVar *lv = nm ? comp_const(c, nm) : NULL;
+  return (ConstReadEffect){ const_has_flag(lv) && (k != NK_ConstantPathNode || (!const_path_in_closed_builtin(c, id) && !const_path_misses_toplevel(c, id))) ? lv : NULL,
+                           elab_autoload_read(c, id), const_class_presence(c, id) };
+}
+
+/* A definition-only file still runs a header's presence store when a
+   constant read in this program consumes it. */
+int an_class_presence_is_read(const Compiler *c, int ci) {
+  return ci >= 0 && ci < c->nclasses && c->classes[ci].presence_read;
+}
+
+/* A constant whose class value a consumer may fold away must retain the
+   read. Inference has already resolved builtin values and class aliases. */
+int an_const_read_keeps_class(Compiler *c, int id) {
+  return nt_kind_is_constant(nt_kind(c->nt, id)) && comp_ntype(c, id) == TY_CLASS;
+}
+
+int an_const_read_is_value(Compiler *c, int id) {
+  NodeKind k = nt_kind(c->nt, id);
+  const char *nm = nt_str(c->nt, id, "name");
+  return (nt_kind_is_constant(k)) && nm &&
+         comp_class_index(c, nm) < 0 && !is_builtin_class_name(nm) && comp_const(c, nm);
 }

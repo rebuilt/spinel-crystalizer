@@ -448,13 +448,13 @@ int sp_net_udp_connect(int fd, const char *host, int port) {SP_GC_ROOT_STR(host)
     freeaddrinfo(head);
     return rc;
 }
-int sp_net_udp_send_to(int fd, const char *data, int len, const char *host, int port) {SP_GC_ROOT_STR(data);SP_GC_ROOT_STR(host);
+int sp_net_udp_send_to(int fd, const char *data, int len, int flags, const char *host, int port) {SP_GC_ROOT_STR(data);SP_GC_ROOT_STR(host);
     if (fd < 0) return -1;
-    if (!host || !*host) return (int)send(fd, data, (size_t)len, 0);
+    if (!host || !*host) return (int)send(fd, data, (size_t)len, flags);
     struct addrinfo *head = NULL;
     struct addrinfo *ai = sp_net_udp_resolve(fd, host, port, 0, &head);
     if (!ai) return -1;
-    int rc = (int)sendto(fd, data, (size_t)len, 0, ai->ai_addr, ai->ai_addrlen);
+    int rc = (int)sendto(fd, data, (size_t)len, flags, ai->ai_addr, ai->ai_addrlen);
     freeaddrinfo(head);
     return rc;
 }
@@ -698,6 +698,12 @@ int sp_net_connect(const char *host, int port) {
     int one = 1;
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
     return fd;
+}
+
+/* Socket#connect(sockaddr): an address already packed, connected as
+   sp_net_connect connects each one it resolves (parked with threads). */
+int sp_net_connect_sa(int fd, const void *sa, int len) {
+    return sp_net_connect_wait(fd, (const struct sockaddr *)sa, (socklen_t)len);
 }
 
 /* sp_net_connect_wait with a deadline (an sp_net_now() value). Returns 0 when
@@ -1247,8 +1253,10 @@ int sp_net_poll_event_mode(int i) {
 
 /* ---------- process (prefork) ---------- */
 
+int sp_sched_fork(void);   /* lib/sp_sched.c */
+
 int sp_net_fork(void) {
-    return (int)fork();
+    return sp_sched_fork();   /* the child's scheduler without the parent's threads */
 }
 
 int sp_net_exit(int status) {

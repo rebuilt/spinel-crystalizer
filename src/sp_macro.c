@@ -44,11 +44,9 @@
  * The macro's ivars are not followed: a macro that reads or writes one is not
  * evaluated, and its call stays as written. So does anything else the
  * evaluator does not understand. A replacement keeps the call's line count. */
-typedef enum { MV_UNDEF = 0, MV_NIL, MV_TRUE, MV_FALSE, MV_INT, MV_STR, MV_SYM, MV_ARR } MvKind;
-
-typedef struct Mv { MvKind k; long long i; char *s; struct Mv *a; int n; } Mv;
-
-typedef struct { char *name; Mv v; } MxVar;
+/* the values it computes with and their operations, which every
+   compile-time evaluator shares */
+#include "ct_value.h"
 
 typedef struct {
   char *module;           /* the path of the module that defines it */
@@ -64,27 +62,13 @@ typedef struct {
   const pm_node_t *sites[512]; /* (debug) the expanded calls */
 } MxMacro;
 
-typedef struct MxBuf { char *p; size_t len, cap; } MxBuf;
-
 static MxMacro *g_mx_macros; static int g_mx_nmacros, g_mx_cmacros;
 
-static void mxb_putn(MxBuf *b, const char *s, size_t n) {
-  if (b->len + n + 1 > b->cap) {
-    b->cap = (b->len + n + 1) * 2 + 64;
-    b->p = realloc(b->p, b->cap);
-  }
-  memcpy(b->p + b->len, s, n);
-  b->len += n;
-  b->p[b->len] = 0;
-}
-
-static void mxb_puts(MxBuf *b, const char *s) { mxb_putn(b, s, strlen(s)); }
-
 typedef struct {
-  MxVar loc[64]; int nloc;
-  MxVar *iv; int *niv;    /* the class's macro state: the ivars its macros keep */
+  PevCtx ev;              /* the evaluator's: the locals */
+  PevVar *iv; int *niv;    /* the class's macro state: the ivars its macros keep */
   int *unsure;            /* the class may have state the evaluator did not see */
-  MxBuf *out;             /* residual code, or NULL: evaluate only */
+  MvBuf *out;             /* residual code, or NULL: evaluate only */
   int returned; Mv ret;
   int stopped;            /* an unconditional raise was emitted */
   int in_ffi_rescue;      /* inside the rescue of a begin that attaches a function */
@@ -95,46 +79,12 @@ typedef struct {
   const char *clspath;    /* the name of the class it expands in, when `class X` spells it for certain */
 } MxCtx;
 
-static Mv mv_nil(void) { Mv v; memset(&v, 0, sizeof v); v.k = MV_NIL; return v; }
-
-static Mv mv_str(const char *s, size_t n, MvKind k) {
-  Mv v; memset(&v, 0, sizeof v); v.k = k;
-  v.s = malloc(n + 1); memcpy(v.s, s, n); v.s[n] = 0;
-  return v;
-}
-
-static int mv_truthy(Mv v) { return v.k != MV_NIL && v.k != MV_FALSE && v.k != MV_UNDEF; }
-
-static Mv mv_undef(void) { Mv v; memset(&v, 0, sizeof v); v.k = MV_UNDEF; return v; }
-
 static char *mx_name(pm_constant_id_t id) { return cstr(id); }
-
-static void mv_to_s(Mv v, MxBuf *b) {
-  char tmp[32];
-  switch (v.k) {
-  case MV_NIL: break;
-  case MV_TRUE: mxb_puts(b, "true"); break;
-  case MV_FALSE: mxb_puts(b, "false"); break;
-  case MV_INT: snprintf(tmp, sizeof tmp, "%lld", v.i); mxb_puts(b, tmp); break;
-  case MV_STR: case MV_SYM: mxb_puts(b, v.s); break;
-  default: break;
-  }
-}
-
-static int mx_sym_plain(const char *s) {
-  if (!*s) return 0;
-  if (!(isalpha((unsigned char)s[0]) || s[0] == '_')) return 0;
-  for (const char *p = s; *p; p++) {
-    if (isalnum((unsigned char)*p) || *p == '_') continue;
-    if ((*p == '?' || *p == '!' || *p == '=') && p[1] == 0) continue;
-    return 0;
-  }
-  return 1;
-}
 
 /* ---- may a string module_eval / class_eval be read as the body's own code?
    Text that a class body evaluates is spliced into it (a macro's module_eval
-   here, a literal class_eval by desugar_static_class_eval), but CRuby runs
+   here, written back as source with no scopes; desugar_static_class_eval
+   parses a literal class_eval's text in its frame instead), but CRuby runs
    it in a scope of its own, so a splice answers differently when the text
    - reads or writes a local, or names one Prism cannot tell from a call
      (`x`, `private`): the eval sees the caller's locals and keeps its own;
@@ -187,7 +137,7 @@ static bool sp_snippet_visit(const pm_node_t *n, void *data) {
 static int sp_snippet_graftable(const char *src) {
   if (!src) return 0;
   pm_parser_t parser;
-  pm_parser_init(&parser, (const uint8_t *)src, strlen(src), NULL);
+  sp_pm_parser_init(&parser, src, strlen(src), NULL);
   pm_node_t *root = pm_parse(&parser);
   int ok = parser.error_list.size == 0;
   if (ok) {
@@ -201,87 +151,6 @@ static int sp_snippet_graftable(const char *src) {
   pm_node_destroy(&parser, root);
   pm_parser_free(&parser);
   return ok;
-}
-
-static void mx_quote(const char *s, MxBuf *b) {
-  mxb_puts(b, "\"");
-  for (const char *p = s; *p; p++) {
-    char e[8];
-    unsigned char ch = (unsigned char)*p;
-    if (ch == '"' || ch == '\\' || ch == '#') { e[0] = '\\'; e[1] = (char)ch; e[2] = 0; }
-    else if (ch == '\n') strcpy(e, "\\n");
-    else if (ch == '\t') strcpy(e, "\\t");
-    else if (ch < 0x20) snprintf(e, sizeof e, "\\x%02x", ch);
-    else { e[0] = (char)ch; e[1] = 0; }
-    mxb_puts(b, e);
-  }
-  mxb_puts(b, "\"");
-}
-
-static void mv_inspect(Mv v, MxBuf *b) {
-  switch (v.k) {
-  case MV_NIL: mxb_puts(b, "nil"); break;
-  case MV_STR: mx_quote(v.s, b); break;
-  case MV_SYM:
-    mxb_puts(b, ":");
-    if (mx_sym_plain(v.s)) mxb_puts(b, v.s); else mx_quote(v.s, b);
-    break;
-  case MV_ARR:
-    mxb_puts(b, "[");
-    for (int i = 0; i < v.n; i++) { if (i) mxb_puts(b, ", "); mv_inspect(v.a[i], b); }
-    mxb_puts(b, "]");
-    break;
-  default: mv_to_s(v, b); break;
-  }
-}
-
-/* Does mv_inspect spell v exactly as CRuby's inspect does? It quotes for Ruby
-   source (`"\#"`, `"\x1b"`), which reads back as the same value but is not
-   the text CRuby prints, and quotes every operator Symbol (`:"+"`), so a
-   value whose inspect becomes program DATA (output, a constant) is followed
-   only when it is plain: printable ASCII Strings with nothing to escape,
-   Symbols spelled as identifiers, integers, nil, booleans and Arrays of them. */
-static int mv_inspect_exact(Mv v) {
-  switch (v.k) {
-  case MV_NIL: case MV_TRUE: case MV_FALSE: case MV_INT: return 1;
-  case MV_STR:
-    for (const char *p = v.s; *p; p++) {
-      unsigned char ch = (unsigned char)*p;
-      if (ch < 0x20 || ch > 0x7e || ch == '"' || ch == '\\' || ch == '#') return 0;
-    }
-    return 1;
-  case MV_SYM: return mx_sym_plain(v.s);
-  case MV_ARR:
-    for (int i = 0; i < v.n; i++) if (!mv_inspect_exact(v.a[i])) return 0;
-    return 1;
-  default: return 0;
-  }
-}
-
-static int mv_eq(Mv a, Mv b) {
-  if (a.k != b.k) return 0;
-  switch (a.k) {
-  case MV_INT: return a.i == b.i;
-  case MV_STR: case MV_SYM: return strcmp(a.s, b.s) == 0;
-  case MV_ARR:
-    if (a.n != b.n) return 0;
-    for (int i = 0; i < a.n; i++) if (!mv_eq(a.a[i], b.a[i])) return 0;
-    return 1;
-  default: return 1;
-  }
-}
-
-static Mv *mx_lookup(MxVar *vars, int n, const char *name) {
-  for (int i = n - 1; i >= 0; i--) if (strcmp(vars[i].name, name) == 0) return &vars[i].v;
-  return NULL;
-}
-
-static int g_mx_full;   /* a table was full: the evaluation cannot be trusted */
-static void mx_set(MxVar *vars, int *n, int cap, const char *name, Mv v) {
-  Mv *p = mx_lookup(vars, *n, name);
-  if (p) { *p = v; return; }
-  if (*n >= cap) { g_mx_full = 1; return; }
-  vars[*n].name = strdup(name); vars[*n].v = v; (*n)++;
 }
 
 /* A set of names (strdup'd), in the order added, with a table to find one. */
@@ -410,7 +279,7 @@ static int mx_writer_named(const char *name) {
 }
 
 /* what the evaluator cannot know: every value, and every ivar not seen yet */
-static void mx_forget(MxVar *iv, int niv, int *unsure) {
+static void mx_forget(PevVar *iv, int niv, int *unsure) {
   for (int i = 0; i < niv; i++) iv[i].v = mv_undef();
   if (unsure) *unsure = 1;
 }
@@ -432,16 +301,15 @@ static int mv_same(Mv a, Mv b) {
 /* After branches the evaluator cannot choose between: a value every branch
    left the same is kept, any other becomes unknown. Returns 0 when the table
    was too full to mark one: then nothing is known. */
-static int mx_merge_state(MxVar *acc, int *nacc, const MxVar *br, int nbr) {
+static int mx_merge_state(PevVar *acc, int *nacc, const PevVar *br, int nbr) {
   int ok = 1;
   for (int i = 0; i < *nacc; i++) {
-    Mv *b = mx_lookup((MxVar *)br, nbr, acc[i].name);
+    Mv *b = pev_lookup((PevVar *)br, nbr, acc[i].name);
     if (!b || !mv_same(acc[i].v, *b)) acc[i].v = mv_undef();
   }
   for (int j = 0; j < nbr; j++)
-    if (!mx_lookup(acc, *nacc, br[j].name)) {
-      mx_set(acc, nacc, 64, br[j].name, mv_undef());
-      if (!mx_lookup(acc, *nacc, br[j].name)) ok = 0;
+    if (!pev_lookup(acc, *nacc, br[j].name)) {
+      if (!pev_set(acc, nacc, 64, br[j].name, mv_undef())) ok = 0;
     }
   return ok;
 }
@@ -513,346 +381,53 @@ static int mx_attr_dyn(const pm_call_node_t *cn, int strict) {
   return 0;
 }
 
-static int mx_eval(MxCtx *c, pm_node_t *n, Mv *out);
-
 static int mx_exec_stmts(MxCtx *c, pm_statements_node_t *s);
 
-static int mx_residual(MxCtx *c, pm_node_t *n, MxBuf *b);
+static int mx_residual(MxCtx *c, pm_node_t *n, MvBuf *b);
 
 static int mx_call_macro(MxCtx *c, MxMacro *m, pm_arguments_node_t *args, Mv *ret);
 static int mx_template_writes(const char *code);
 static int mx_node_writes_ivar(const pm_node_t *n);
 static void mx_poison_writes_in(const pm_node_t *body);
 
-static int mx_eval_list(MxCtx *c, pm_node_list_t *l, Mv *out) {
-  Mv v; memset(&v, 0, sizeof v); v.k = MV_ARR;
-  v.a = calloc(l->size + 1, sizeof(Mv)); v.n = (int)l->size;
-  for (size_t i = 0; i < l->size; i++) {
-    if (PM_NODE_TYPE(l->nodes[i]) == PM_SPLAT_NODE) return 0;
-    if (!mx_eval(c, l->nodes[i], &v.a[i])) return 0;
-  }
-  *out = v;
-  return 1;
-}
-
-/* the value of a string-ish node's parts */
-static int mx_eval_parts(MxCtx *c, pm_node_list_t *parts, MxBuf *b) {
-  for (size_t i = 0; i < parts->size; i++) {
-    pm_node_t *p = parts->nodes[i];
-    if (PM_NODE_TYPE(p) == PM_STRING_NODE) {
-      pm_string_node_t *s = (pm_string_node_t *)p;
-      mxb_putn(b, (const char *)pm_string_source(&s->unescaped), pm_string_length(&s->unescaped));
-    }
-    else if (PM_NODE_TYPE(p) == PM_EMBEDDED_STATEMENTS_NODE) {
-      pm_embedded_statements_node_t *e = (pm_embedded_statements_node_t *)p;
-      if (!e->statements || e->statements->body.size != 1) return 0;
-      Mv v;
-      if (!mx_eval(c, e->statements->body.nodes[0], &v)) return 0;
-      if (v.k == MV_ARR) { if (!mv_inspect_exact(v)) return 0; mv_inspect(v, b); }
-      else mv_to_s(v, b);
-    }
-    else if (PM_NODE_TYPE(p) == PM_INTERPOLATED_STRING_NODE) {
-      if (!mx_eval_parts(c, &((pm_interpolated_string_node_t *)p)->parts, b)) return 0;
-    }
-    else return 0;
-  }
-  return 1;
-}
-
-static int mx_ascii(const char *s) {
-  for (; *s; s++) if ((unsigned char)*s >= 0x80) return 0;
-  return 1;
-}
-
-/* ---- the patterns gsub / sub follow: plain text, one character class or
-   escaped character with an optional `+`, or a run of literal characters --
-   matched over ASCII bytes, as CRuby's engine matches them there */
-typedef struct { int lit; char set[256]; int plus; const char *text; size_t tn; } MxPat;
-
-static int mx_pat_class(const char *p, const char *e, MxPat *pt) {
-  /* p after the `[`; e the end of the pattern */
-  int neg = 0;
-  memset(pt->set, 0, sizeof pt->set);
-  if (p < e && *p == '^') { neg = 1; p++; }
-  int first = 1;
-  while (p < e && (*p != ']' || first)) {
-    unsigned char ch;
-    if (*p == '\\') {
-      if (p + 1 >= e || isalnum((unsigned char)p[1])) return -1;
-      ch = (unsigned char)p[1]; p += 2;
-    }
-    else if (*p == '[' || (*p == '&' && p + 1 < e && p[1] == '&')) return -1;   /* nested, or an intersection */
-    else ch = (unsigned char)*p++;
-    if (ch >= 0x80) return -1;
-    if (p + 1 < e && *p == '-' && p[1] != ']') {
-      unsigned char hi;
-      if (p[1] == '\\') {
-        if (p + 2 >= e || isalnum((unsigned char)p[2])) return -1;
-        hi = (unsigned char)p[2]; p += 3;
-      }
-      else { hi = (unsigned char)p[1]; p += 2; }
-      if (hi < ch || hi >= 0x80) return -1;
-      for (unsigned x = ch; x <= hi; x++) pt->set[x] = 1;
-    }
-    else pt->set[ch] = 1;
-    first = 0;
-  }
-  if (p >= e) return -1;
-  if (neg) for (int x = 0; x < 256; x++) pt->set[x] = !pt->set[x];
-  return 0;
-}
-
-static int mx_pattern(pm_node_t *n, MxCtx *c, MxPat *pt) {
-  memset(pt, 0, sizeof *pt);
-  if (PM_NODE_TYPE(n) == PM_REGULAR_EXPRESSION_NODE) {
-    pm_regular_expression_node_t *re = (pm_regular_expression_node_t *)n;
-    if (n->flags & (PM_REGULAR_EXPRESSION_FLAGS_IGNORE_CASE | PM_REGULAR_EXPRESSION_FLAGS_EXTENDED |
-                    PM_REGULAR_EXPRESSION_FLAGS_MULTI_LINE | PM_REGULAR_EXPRESSION_FLAGS_ONCE)) return 0;
-    const char *p = (const char *)re->content_loc.start, *e = (const char *)re->content_loc.end;
-    if (p >= e) return 0;
-    const char *q = NULL;
-    if (*p == '[') {
-      const char *r = p + 1;
-      int first = 1;
-      while (r < e && (*r != ']' || first)) { if (*r == '\\') r++; r++; first = 0; }
-      if (r >= e) return 0;
-      if (mx_pat_class(p + 1, e, pt) < 0) return 0;
-      q = r + 1;
-    }
-    else if (*p == '\\' && p + 1 < e && !isalnum((unsigned char)p[1]) && (unsigned char)p[1] < 0x80) {
-      pt->set[(unsigned char)p[1]] = 1; q = p + 2;
-    }
-    if (q) {
-      if (q < e && *q == '+') { pt->plus = 1; q++; }
-      return q == e;
-    }
-    /* a run of literal characters */
-    for (const char *r = p; r < e; r++)
-      if (strchr(".^$|()?*+{}[]\\/#", *r) || (unsigned char)*r >= 0x80) return 0;
-    pt->lit = 1; pt->text = p; pt->tn = (size_t)(e - p);
-    return 1;
-  }
-  Mv v;
-  if (!mx_eval(c, n, &v) || v.k != MV_STR || !mx_ascii(v.s) || !v.s[0]) return 0;
-  pt->lit = 1; pt->text = v.s; pt->tn = strlen(v.s);
-  return 1;
-}
-
-/* the length of a match of pt at s (0: none) */
-static size_t mx_pat_at(const MxPat *pt, const char *s) {
-  if (pt->lit) return strncmp(s, pt->text, pt->tn) == 0 ? pt->tn : 0;
-  size_t n = 0;
-  while (s[n] && pt->set[(unsigned char)s[n]]) { n++; if (!pt->plus) break; }
-  return n;
-}
-
-static int mx_eval_call(MxCtx *c, pm_call_node_t *n, Mv *out) {
-  char *name = mx_name(n->name);
+/* PevHooks.self_call: a call on no receiver (or self) is a nested macro's, or
+   the class's own `name`, `to_s` or `inspect`. */
+static int mx_hook_call(PevCtx *pc, pm_call_node_t *n, const char *name, Mv *out) {
+  MxCtx *c = (MxCtx *)pc;
   int ok = 0;
   pm_node_list_t *args = n->arguments ? &n->arguments->arguments : NULL;
   size_t argc = args ? args->size : 0;
-  if (n->block) goto done;
-  if (!n->receiver || PM_NODE_TYPE(n->receiver) == PM_SELF_NODE) {
-    MxMacro *m = mx_nested_macro(c->modname, name);
-    if (m && c->depth < 16) {
-      /* a macro whose value is used: one that leaves residual code, or no
-         value the evaluator made, has none here -- the call stays in the text */
-      MxBuf scratch = {0};
-      MxBuf *sv_out = c->out;
-      MxVar sv_iv[64]; int sv_niv = c->niv ? *c->niv : 0;
-      if (c->iv) memcpy(sv_iv, c->iv, sizeof(MxVar) * (size_t)sv_niv);
-      c->out = &scratch;
-      ok = mx_call_macro(c, m, n->arguments, out) && out->k != MV_UNDEF && scratch.len == 0;
-      c->out = sv_out;
-      free(scratch.p);
-      /* it still runs at run time, from the text that keeps it */
-      if (!ok && c->iv) { memcpy(c->iv, sv_iv, sizeof(MxVar) * (size_t)sv_niv); *c->niv = sv_niv; mx_forget(c->iv, sv_niv, c->unsure); }
-    }
-    /* the class's own name: `self.name`, `to_s`, `inspect` (Module's own) */
-    else if (!m && c->clspath && !argc && (strcmp(name, "name") == 0 || strcmp(name, "to_s") == 0 ||
-                                           strcmp(name, "inspect") == 0) && mx_prim_builtin(name) && !g_mx_selfname) {
-      *out = mv_str(c->clspath, strlen(c->clspath), MV_STR); ok = 1;
-    }
-    goto done;
+  MxMacro *m = mx_nested_macro(c->modname, name);
+  if (m && c->depth < 16) {
+    /* a macro whose value is used: one that leaves residual code, or no
+       value the evaluator made, has none here -- the call stays in the text */
+    MvBuf scratch = {0};
+    MvBuf *sv_out = c->out;
+    PevVar sv_iv[64]; int sv_niv = c->niv ? *c->niv : 0;
+    if (c->iv) memcpy(sv_iv, c->iv, sizeof(PevVar) * (size_t)sv_niv);
+    c->out = &scratch;
+    ok = mx_call_macro(c, m, n->arguments, out) && out->k != MV_UNDEF && scratch.len == 0;
+    c->out = sv_out;
+    free(scratch.p);
+    /* it still runs at run time, from the text that keeps it */
+    if (!ok && c->iv) { memcpy(c->iv, sv_iv, sizeof(PevVar) * (size_t)sv_niv); *c->niv = sv_niv; mx_forget(c->iv, sv_niv, c->unsure); }
   }
-  Mv r;
-  if (!mx_eval(c, n->receiver, &r)) goto done;
-  if (argc == 2 && (strcmp(name, "gsub") == 0 || strcmp(name, "sub") == 0) && r.k == MV_STR && mx_ascii(r.s)) {
-    MxPat pt; Mv rep;
-    /* a replacement with a backslash names a group: not followed */
-    if (!mx_pattern(args->nodes[0], c, &pt) || !mx_eval(c, args->nodes[1], &rep) || rep.k != MV_STR ||
-        strchr(rep.s, '\\')) goto done;
-    MxBuf b = {0};
-    int all = name[0] == 'g', did = 0;
-    for (const char *p = r.s; *p; ) {
-      size_t m = (all || !did) ? mx_pat_at(&pt, p) : 0;
-      if (m) { mxb_puts(&b, rep.s); p += m; did = 1; }
-      else mxb_putn(&b, p++, 1);
-    }
-    *out = mv_str(b.p ? b.p : "", b.len, MV_STR); free(b.p); ok = 1;
-    goto done;
+  /* the class's own name: `self.name`, `to_s`, `inspect` (Module's own) */
+  else if (!m && c->clspath && !argc && (strcmp(name, "name") == 0 || strcmp(name, "to_s") == 0 ||
+                                         strcmp(name, "inspect") == 0) && mx_prim_builtin(name) && !g_mx_selfname) {
+    *out = mv_str(c->clspath, strlen(c->clspath), MV_STR); ok = 1;
   }
-  Mv a0; memset(&a0, 0, sizeof a0);
-  if (argc == 1 && !mx_eval(c, args->nodes[0], &a0)) goto done;
-  if (argc > 1) goto done;
-  if (argc == 0) {
-    if (strcmp(name, "nil?") == 0) { *out = mv_nil(); out->k = r.k == MV_NIL ? MV_TRUE : MV_FALSE; ok = 1; }
-    else if (strcmp(name, "!") == 0) { *out = mv_nil(); out->k = mv_truthy(r) ? MV_FALSE : MV_TRUE; ok = 1; }
-    else if (strcmp(name, "to_s") == 0 && r.k != MV_ARR) {
-      MxBuf b = {0}; mv_to_s(r, &b); *out = mv_str(b.p ? b.p : "", b.len, MV_STR); free(b.p); ok = 1;
-    }
-    else if (strcmp(name, "to_sym") == 0 && (r.k == MV_STR || r.k == MV_SYM)) { *out = r; out->k = MV_SYM; ok = 1; }
-    else if (strcmp(name, "inspect") == 0 && mv_inspect_exact(r)) {
-      MxBuf b = {0}; mv_inspect(r, &b); *out = mv_str(b.p ? b.p : "", b.len, MV_STR); free(b.p); ok = 1;
-    }
-    /* case mapping and length only over ASCII: CRuby's are by character,
-       with Unicode case rules */
-    else if ((strcmp(name, "downcase") == 0 || strcmp(name, "upcase") == 0 ||
-              strcmp(name, "capitalize") == 0) && (r.k == MV_STR || r.k == MV_SYM) && mx_ascii(r.s)) {
-      *out = mv_str(r.s, strlen(r.s), r.k);
-      for (char *p = out->s; *p; p++) {
-        if (name[0] == 'd') *p = (char)tolower((unsigned char)*p);
-        else if (name[0] == 'u') *p = (char)toupper((unsigned char)*p);
-        else *p = (char)(p == out->s ? toupper((unsigned char)*p) : tolower((unsigned char)*p));
-      }
-      ok = 1;
-    }
-    else if (strcmp(name, "compact") == 0 && r.k == MV_ARR) {
-      Mv v = r; v.a = calloc(r.n + 1, sizeof(Mv)); v.n = 0;
-      for (int i = 0; i < r.n; i++) if (r.a[i].k != MV_NIL) v.a[v.n++] = r.a[i];
-      *out = v; ok = 1;
-    }
-    else if (strcmp(name, "reverse") == 0 && r.k == MV_ARR) {
-      Mv v = r; v.a = calloc(r.n + 1, sizeof(Mv));
-      for (int i = 0; i < r.n; i++) v.a[i] = r.a[r.n - i - 1];
-      *out = v; ok = 1;
-    }
-    else if ((strcmp(name, "size") == 0 || strcmp(name, "length") == 0) && r.k != MV_NIL) {
-      *out = mv_nil(); out->k = MV_INT;
-      out->i = r.k == MV_ARR ? r.n : (r.k == MV_STR || r.k == MV_SYM) ? (long long)strlen(r.s) : 0;
-      ok = r.k == MV_ARR || ((r.k == MV_STR || r.k == MV_SYM) && mx_ascii(r.s));
-    }
-    else if ((strcmp(name, "first") == 0 || strcmp(name, "last") == 0) && r.k == MV_ARR) {
-      *out = r.n == 0 ? mv_nil() : r.a[name[0] == 'f' ? 0 : r.n - 1]; ok = 1;
-    }
-    else if (strcmp(name, "join") == 0 && r.k == MV_ARR) {
-      /* a nested array is flattened by CRuby: not followed here */
-      int flat = 1;
-      for (int i = 0; i < r.n; i++) if (r.a[i].k == MV_ARR) flat = 0;
-      if (flat) {
-        MxBuf b = {0};
-        for (int i = 0; i < r.n; i++) mv_to_s(r.a[i], &b);
-        *out = mv_str(b.p ? b.p : "", b.len, MV_STR); free(b.p); ok = 1;
-      }
-    }
-    goto done;
-  }
-  /* one argument */
-  if (strcmp(name, "join") == 0 && r.k == MV_ARR && (a0.k == MV_STR || a0.k == MV_NIL)) {
-    int flat = 1;
-    for (int i = 0; i < r.n; i++) if (r.a[i].k == MV_ARR) flat = 0;
-    if (!flat) goto done;
-    MxBuf b = {0};
-    for (int i = 0; i < r.n; i++) {
-      if (i && a0.k == MV_STR) mxb_puts(&b, a0.s);
-      mv_to_s(r.a[i], &b);
-    }
-    *out = mv_str(b.p ? b.p : "", b.len, MV_STR); free(b.p); ok = 1;
-  }
-  else if ((strcmp(name, "<") == 0 || strcmp(name, ">") == 0 || strcmp(name, "<=") == 0 ||
-            strcmp(name, ">=") == 0) && r.k == MV_INT && a0.k == MV_INT) {
-    int t = name[0] == '<' ? (name[1] ? r.i <= a0.i : r.i < a0.i) : (name[1] ? r.i >= a0.i : r.i > a0.i);
-    *out = mv_nil(); out->k = t ? MV_TRUE : MV_FALSE; ok = 1;
-  }
-  else if (strcmp(name, "==") == 0 || strcmp(name, "!=") == 0) {
-    int eq = mv_eq(r, a0);
-    *out = mv_nil(); out->k = (eq == (name[0] == '=')) ? MV_TRUE : MV_FALSE; ok = 1;
-  }
-  /* an Integer result past 64 bits is a Bignum in CRuby: not followed */
-  else if (strcmp(name, "+") == 0 && r.k == MV_INT && a0.k == MV_INT) {
-    *out = r; ok = !__builtin_add_overflow(r.i, a0.i, &out->i);
-  }
-  else if (strcmp(name, "*") == 0 && r.k == MV_INT && a0.k == MV_INT) {
-    *out = r; ok = !__builtin_mul_overflow(r.i, a0.i, &out->i);
-  }
-  else if (strcmp(name, "**") == 0 && r.k == MV_INT && a0.k == MV_INT && a0.i >= 0 && a0.i < 64) {
-    long long v = 1; int of = 0;
-    for (long long q = 0; q < a0.i && !of; q++) of = __builtin_mul_overflow(v, r.i, &v);
-    *out = r; out->i = v; ok = !of;
-  }
-  else if (strcmp(name, "-") == 0 && r.k == MV_INT && a0.k == MV_INT) {
-    *out = r; ok = !__builtin_sub_overflow(r.i, a0.i, &out->i);
-  }
-  else if (strcmp(name, "+") == 0 && r.k == MV_STR && a0.k == MV_STR) {
-    MxBuf b = {0}; mxb_puts(&b, r.s); mxb_puts(&b, a0.s);
-    *out = mv_str(b.p, b.len, MV_STR); free(b.p); ok = 1;
-  }
-  else if (strcmp(name, "+") == 0 && r.k == MV_ARR && a0.k == MV_ARR) {
-    Mv v = r; v.a = calloc(r.n + a0.n + 1, sizeof(Mv)); v.n = 0;
-    for (int i = 0; i < r.n; i++) v.a[v.n++] = r.a[i];
-    for (int i = 0; i < a0.n; i++) v.a[v.n++] = a0.a[i];
-    *out = v; ok = 1;
-  }
-  else if (strcmp(name, "[]") == 0 && r.k == MV_ARR && a0.k == MV_INT) {
-    long long ix = a0.i < 0 ? r.n + a0.i : a0.i;
-    *out = (ix >= 0 && ix < r.n) ? r.a[ix] : mv_nil(); ok = 1;
-  }
-done:
-  free(name);
   return ok;
 }
 
-static int mx_eval(MxCtx *c, pm_node_t *n, Mv *out) {
-  if (!n) { *out = mv_nil(); return 1; }
+/* PevHooks.node: the class's instance variables, as its macros keep them */
+static int mx_hook_node(PevCtx *pc, pm_node_t *n, Mv *out) {
+  MxCtx *c = (MxCtx *)pc;
   switch (PM_NODE_TYPE(n)) {
-  case PM_NIL_NODE: *out = mv_nil(); return 1;
-  case PM_TRUE_NODE: *out = mv_nil(); out->k = MV_TRUE; return 1;
-  case PM_FALSE_NODE: *out = mv_nil(); out->k = MV_FALSE; return 1;
-  case PM_INTEGER_NODE: {
-    pm_integer_node_t *in = (pm_integer_node_t *)n;
-    unsigned long long uv;
-    if (in->value.values) {
-      if (in->value.length > 2) return 0;
-      uv = (unsigned long long)in->value.values[0] |
-           (in->value.length > 1 ? (unsigned long long)in->value.values[1] << 32 : 0);
-      if (uv > 0x7fffffffffffffffULL) return 0;
-    }
-    else uv = in->value.value;
-    *out = mv_nil(); out->k = MV_INT;
-    out->i = in->value.negative ? -(long long)uv : (long long)uv;
-    return 1;
-  }
-  case PM_STRING_NODE: {
-    pm_string_node_t *s = (pm_string_node_t *)n;
-    *out = mv_str((const char *)pm_string_source(&s->unescaped), pm_string_length(&s->unescaped), MV_STR);
-    return 1;
-  }
-  case PM_SYMBOL_NODE: {
-    pm_symbol_node_t *s = (pm_symbol_node_t *)n;
-    *out = mv_str((const char *)pm_string_source(&s->unescaped), pm_string_length(&s->unescaped), MV_SYM);
-    return 1;
-  }
-  case PM_INTERPOLATED_STRING_NODE: case PM_INTERPOLATED_SYMBOL_NODE: {
-    pm_node_list_t *parts = PM_NODE_TYPE(n) == PM_INTERPOLATED_STRING_NODE
-      ? &((pm_interpolated_string_node_t *)n)->parts : &((pm_interpolated_symbol_node_t *)n)->parts;
-    MxBuf b = {0};
-    if (!mx_eval_parts(c, parts, &b)) { free(b.p); return 0; }
-    *out = mv_str(b.p ? b.p : "", b.len, PM_NODE_TYPE(n) == PM_INTERPOLATED_STRING_NODE ? MV_STR : MV_SYM);
-    free(b.p);
-    return 1;
-  }
-  case PM_ARRAY_NODE: return mx_eval_list(c, &((pm_array_node_t *)n)->elements, out);
-  case PM_LOCAL_VARIABLE_READ_NODE: {
-    char *nm = mx_name(((pm_local_variable_read_node_t *)n)->name);
-    Mv *v = mx_lookup(c->loc, c->nloc, nm);
-    free(nm);
-    if (!v) return 0;
-    *out = *v; return 1;
-  }
   case PM_INSTANCE_VARIABLE_READ_NODE: {
     char *nm = mx_name(((pm_instance_variable_read_node_t *)n)->name);
     int known = c->iv && !mx_poisoned(nm);
-    Mv *v = known ? mx_lookup(c->iv, *c->niv, nm) : NULL;
+    Mv *v = known ? pev_lookup(c->iv, *c->niv, nm) : NULL;
     free(nm);
     /* a value the evaluator cannot know (written under a condition it cannot
        decide, or where it does not look) leaves the call as it is */
@@ -864,58 +439,24 @@ static int mx_eval(MxCtx *c, pm_node_t *n, Mv *out) {
     if (!v || PM_NODE_TYPE(v) != PM_INSTANCE_VARIABLE_READ_NODE) return 0;
     char *nm = mx_name(((pm_instance_variable_read_node_t *)v)->name);
     int known = c->iv && !mx_poisoned(nm);
-    Mv *iv = known ? mx_lookup(c->iv, *c->niv, nm) : NULL;
+    Mv *iv = known ? pev_lookup(c->iv, *c->niv, nm) : NULL;
     free(nm);
     if (!known || (iv && iv->k == MV_UNDEF) || (!iv && c->unsure && *c->unsure)) return 0;
     *out = iv ? mv_str("instance-variable", 17, MV_STR) : mv_nil();
     return 1;
   }
-  case PM_PARENTHESES_NODE: {
-    pm_node_t *b = ((pm_parentheses_node_t *)n)->body;
-    if (b && PM_NODE_TYPE(b) == PM_STATEMENTS_NODE) {
-      pm_statements_node_t *s = (pm_statements_node_t *)b;
-      if (s->body.size != 1) return 0;
-      b = s->body.nodes[0];
-    }
-    return mx_eval(c, b, out);
-  }
-  case PM_AND_NODE: case PM_OR_NODE: {
-    pm_node_t *l = PM_NODE_TYPE(n) == PM_AND_NODE ? ((pm_and_node_t *)n)->left : ((pm_or_node_t *)n)->left;
-    pm_node_t *r = PM_NODE_TYPE(n) == PM_AND_NODE ? ((pm_and_node_t *)n)->right : ((pm_or_node_t *)n)->right;
-    Mv lv;
-    if (!mx_eval(c, l, &lv)) return 0;
-    if ((PM_NODE_TYPE(n) == PM_AND_NODE) != mv_truthy(lv)) { *out = lv; return 1; }
-    return mx_eval(c, r, out);
-  }
-  /* __LINE__ / __FILE__ are the macro source's: kept as written */
-  case PM_SOURCE_LINE_NODE: case PM_SOURCE_FILE_NODE: return 0;
-  case PM_CALL_NODE: return mx_eval_call(c, (pm_call_node_t *)n, out);
-  case PM_IF_NODE: {
-    /* `c ? a : b`, and an if whose arms are one expression each */
-    pm_if_node_t *in = (pm_if_node_t *)n;
-    Mv pv;
-    if (!mx_eval(c, in->predicate, &pv)) return 0;
-    pm_statements_node_t *arm = in->statements;
-    if (!mv_truthy(pv)) {
-      pm_node_t *e = in->subsequent;
-      if (!e) { *out = mv_nil(); return 1; }
-      if (PM_NODE_TYPE(e) != PM_ELSE_NODE) return mx_eval(c, e, out);
-      arm = ((pm_else_node_t *)e)->statements;
-    }
-    if (!arm) { *out = mv_nil(); return 1; }
-    if (arm->body.size != 1) return 0;
-    return mx_eval(c, arm->body.nodes[0], out);
-  }
   default: return 0;
   }
 }
+
+static const PevHooks mx_hooks = { mx_hook_call, mx_hook_node };
 
 /* the node's source text with every macro local it reads replaced by its value */
 /* `scope`: the blocks and lambdas entered since the macro body -- a read is
    the macro's local only at that depth (a block parameter of the same name
    is not). */
 
-typedef struct { MxCtx *c; const uint8_t *from; MxBuf *b; int bad; uint32_t scope; int clauses; int interp; } MxSubst;
+typedef struct { MxCtx *c; const uint8_t *from; MvBuf *b; int bad; uint32_t scope; int clauses; int interp; } MxSubst;
 
 static int mx_const_defined(pm_constant_id_t id) {
   char *nm = mx_name(id);
@@ -1019,14 +560,14 @@ static bool mx_subst_visit(const pm_node_t *n, void *data) {
     /* the text assigning a macro local: its later reads are not the value
        substituted here */
     char *w = mx_name(wn);
-    if (mx_lookup(s->c->loc, s->c->nloc, w)) s->bad = 1;
+    if (pev_lookup(s->c->ev.loc, s->c->ev.nloc, w)) s->bad = 1;
     free(w);
     if (s->bad) return false;
   }
   if (PM_NODE_TYPE(n) == PM_LOCAL_VARIABLE_READ_NODE &&
       ((pm_local_variable_read_node_t *)n)->depth == s->scope) {
     nm = mx_name(((pm_local_variable_read_node_t *)n)->name);
-    Mv *p = mx_lookup(s->c->loc, s->c->nloc, nm);
+    Mv *p = pev_lookup(s->c->ev.loc, s->c->ev.nloc, nm);
     if (p) { v = *p; is_var = 1; }
   }
   if (nm) free(nm);
@@ -1035,10 +576,10 @@ static bool mx_subst_visit(const pm_node_t *n, void *data) {
      which a mutation changes; the substituted literal is a new one each time
      (and a frozen String's FrozenError the clauses' rescue would swallow) */
   if (s->clauses && !s->interp && (v.k == MV_STR || v.k == MV_ARR)) { s->bad = 1; return false; }
-  mxb_putn(s->b, (const char *)s->from, (size_t)(n->location.start - s->from));
-  mxb_puts(s->b, "(");
+  mvb_putn(s->b, (const char *)s->from, (size_t)(n->location.start - s->from));
+  mvb_puts(s->b, "(");
   mv_inspect(v, s->b);
-  mxb_puts(s->b, ")");
+  mvb_puts(s->b, ")");
   s->from = n->location.end;
   return false;
 }
@@ -1050,25 +591,25 @@ static bool mx_subst_visit(const pm_node_t *n, void *data) {
    `clauses`, the span is n's clauses moved out of a block, and n itself is
    not visited, only its children. */
 static int mx_subst_span(MxCtx *c, pm_node_t *n, const uint8_t *from, const uint8_t *to,
-                         MxBuf *b, uint32_t scope, int clauses) {
+                         MvBuf *b, uint32_t scope, int clauses) {
   MxSubst s = { c, from, b, 0, scope, clauses };
   if (clauses || mx_subst_visit(n, &s)) pm_visit_child_nodes(n, mx_subst_visit, &s);
   if (s.bad || s.from > to) return 0;
-  mxb_putn(b, (const char *)s.from, (size_t)(to - s.from));
+  mvb_putn(b, (const char *)s.from, (size_t)(to - s.from));
   return 1;
 }
 
-static int mx_subst_text_at(MxCtx *c, pm_node_t *n, MxBuf *b, uint32_t scope) {
+static int mx_subst_text_at(MxCtx *c, pm_node_t *n, MvBuf *b, uint32_t scope) {
   /* `n` itself too: a read, a write of a macro local, or a block or lambda
      handed over whole (whose body is one scope further in) */
   return mx_subst_span(c, n, n->location.start, n->location.end, b, scope, 0);
 }
 
-static int mx_subst_text(MxCtx *c, pm_node_t *n, MxBuf *b) { return mx_subst_text_at(c, n, b, 0); }
+static int mx_subst_text(MxCtx *c, pm_node_t *n, MvBuf *b) { return mx_subst_text_at(c, n, b, 0); }
 
 /* The body of a method a macro defines from a lambda or a block, one level
    in from the macro's own locals, as the text of a def's body. */
-static int mx_subst_body(MxCtx *c, pm_node_t *body, MxBuf *o) {
+static int mx_subst_body(MxCtx *c, pm_node_t *body, MvBuf *o) {
   if (!body) return 1;
   if (PM_NODE_TYPE(body) == PM_BEGIN_NODE && !((pm_begin_node_t *)body)->begin_keyword_loc.start) {
     /* `do ... rescue ... end`: the implicit begin spans the block's `do`, its
@@ -1078,18 +619,18 @@ static int mx_subst_body(MxCtx *c, pm_node_t *body, MxBuf *o) {
                      : bn->else_clause ? (pm_node_t *)bn->else_clause : (pm_node_t *)bn->ensure_clause;
     if (!first || !bn->end_keyword_loc.start) return 0;
     if (!mx_subst_span(c, body, first->location.start, bn->end_keyword_loc.start, o, 1, 1)) return 0;
-    mxb_puts(o, "\n");
+    mvb_puts(o, "\n");
     return 1;
   }
   if (PM_NODE_TYPE(body) != PM_STATEMENTS_NODE) {
     int ok = mx_subst_text_at(c, body, o, 1);
-    mxb_puts(o, "\n");
+    mvb_puts(o, "\n");
     return ok;
   }
   pm_statements_node_t *st = (pm_statements_node_t *)body;
   for (size_t i = 0; i < st->body.size; i++) {
     if (!mx_subst_text_at(c, st->body.nodes[i], o, 1)) return 0;
-    mxb_puts(o, "\n");
+    mvb_puts(o, "\n");
   }
   return 1;
 }
@@ -1131,11 +672,11 @@ static bool mx_loc_read_visit(const pm_node_t *n, void *data) {
 }
 
 static int mx_capture_rebound(MxCtx *c, const pm_node_t *dm) {
-  for (int i = 0; c->mbody && i < c->nloc; i++) {
-    MxLocScan r = { c->loc[i].name, NULL, 0 };
+  for (int i = 0; c->mbody && i < c->ev.nloc; i++) {
+    MxLocScan r = { c->ev.loc[i].name, NULL, 0 };
     pm_visit_node(dm, mx_loc_read_visit, &r);
     if (!r.found) continue;
-    MxLocScan w = { c->loc[i].name, dm->location.end, 0 };
+    MxLocScan w = { c->ev.loc[i].name, dm->location.end, 0 };
     pm_visit_node(c->mbody, mx_loc_write_visit, &w);
     if (w.found) return 1;
   }
@@ -1197,9 +738,9 @@ static int mx_block_is_method_body(const pm_block_node_t *blk) {
 /* a residual expression: its value when computable, else its text with the
    macro values substituted; `public_send(name, ...)` becomes a plain call */
 
-static int mx_residual(MxCtx *c, pm_node_t *n, MxBuf *b) {
+static int mx_residual(MxCtx *c, pm_node_t *n, MvBuf *b) {
   Mv v;
-  if (mx_eval(c, n, &v)) { mv_inspect(v, b); return 1; }
+  if (pev_eval(&c->ev, n, &v)) { mv_inspect(v, b); return 1; }
   if (PM_NODE_TYPE(n) == PM_CALL_NODE) {
     pm_call_node_t *cn = (pm_call_node_t *)n;
     char *name = mx_name(cn->name);
@@ -1209,19 +750,19 @@ static int mx_residual(MxCtx *c, pm_node_t *n, MxBuf *b) {
     if (snd && (!cn->receiver || PM_NODE_TYPE(cn->receiver) == PM_SELF_NODE) && cn->arguments &&
         cn->arguments->arguments.size >= 1 && !cn->block) {
       Mv mn;
-      if (!mx_eval(c, cn->arguments->arguments.nodes[0], &mn) || (mn.k != MV_STR && mn.k != MV_SYM) ||
-          !mx_sym_plain(mn.s)) return 0;
+      if (!pev_eval(&c->ev, cn->arguments->arguments.nodes[0], &mn) || (mn.k != MV_STR && mn.k != MV_SYM) ||
+          !mv_sym_plain(mn.s)) return 0;
       /* `attr=(v)` would read as a local assignment, not a call */
       if (mn.s[0] && mn.s[strlen(mn.s) - 1] == '=') return 0;
       /* a send to a macro that may write an ivar writes what the evaluator does not follow */
       if (mx_writer_named(mn.s)) return 0;
-      mxb_puts(b, mn.s);
-      mxb_puts(b, "(");
+      mvb_puts(b, mn.s);
+      mvb_puts(b, "(");
       for (size_t i = 1; i < cn->arguments->arguments.size; i++) {
-        if (i > 1) mxb_puts(b, ", ");
+        if (i > 1) mvb_puts(b, ", ");
         if (!mx_residual(c, cn->arguments->arguments.nodes[i], b)) return 0;
       }
-      mxb_puts(b, ")");
+      mvb_puts(b, ")");
       return 1;
     }
   }
@@ -1243,21 +784,21 @@ static int mx_is_raise(pm_node_t *n) {
 
 static int mx_exec(MxCtx *c, pm_node_t *n) {
   if (c->returned || c->stopped) return 1;
-  MxBuf *o = c->out;
+  MvBuf *o = c->out;
   switch (PM_NODE_TYPE(n)) {
   case PM_RETURN_NODE: {
     pm_return_node_t *r = (pm_return_node_t *)n;
     if (r->arguments && r->arguments->arguments.size > 1) return 0;
-    if (!mx_eval(c, r->arguments ? r->arguments->arguments.nodes[0] : NULL, &c->ret)) return 0;
+    if (!pev_eval(&c->ev, r->arguments ? r->arguments->arguments.nodes[0] : NULL, &c->ret)) return 0;
     c->returned = 1;
     return 1;
   }
   case PM_LOCAL_VARIABLE_WRITE_NODE: {
     pm_local_variable_write_node_t *w = (pm_local_variable_write_node_t *)n;
     Mv v;
-    if (!mx_eval(c, w->value, &v)) return 0;
+    if (!pev_eval(&c->ev, w->value, &v)) return 0;
     char *nm = mx_name(w->name);
-    mx_set(c->loc, &c->nloc, 64, nm, v);
+    pev_bind(&c->ev, nm, v);
     free(nm);
     c->ret = v;
     return 1;
@@ -1266,10 +807,9 @@ static int mx_exec(MxCtx *c, pm_node_t *n) {
     pm_instance_variable_write_node_t *w = (pm_instance_variable_write_node_t *)n;
     char *nm = mx_name(w->name);
     Mv v;
-    if (!c->iv || mx_poisoned(nm) || !mx_eval(c, w->value, &v)) { free(nm); return 0; }
-    mx_set(c->iv, c->niv, 64, nm, v);
-    if (!mx_lookup(c->iv, *c->niv, nm)) { free(nm); return 0; }    /* the table was full */
-    if (o) { mxb_puts(o, nm); mxb_puts(o, " = "); mv_inspect(v, o); mxb_puts(o, "\n"); }
+    if (!c->iv || mx_poisoned(nm) || !pev_eval(&c->ev, w->value, &v)) { free(nm); return 0; }
+    if (!pev_set(c->iv, c->niv, 64, nm, v)) { c->ev.full = 1; free(nm); return 0; }    /* the table was full */
+    if (o) { mvb_puts(o, nm); mvb_puts(o, " = "); mv_inspect(v, o); mvb_puts(o, "\n"); }
     free(nm);
     c->ret = v;
     return 1;
@@ -1278,7 +818,7 @@ static int mx_exec(MxCtx *c, pm_node_t *n) {
     int is_if = PM_NODE_TYPE(n) == PM_IF_NODE;
     pm_node_t *pred = is_if ? ((pm_if_node_t *)n)->predicate : ((pm_unless_node_t *)n)->predicate;
     Mv pv;
-    if (!mx_eval(c, pred, &pv)) return 0;
+    if (!pev_eval(&c->ev, pred, &pv)) return 0;
     int take = mv_truthy(pv) == is_if;
     pm_statements_node_t *then = is_if ? ((pm_if_node_t *)n)->statements : ((pm_unless_node_t *)n)->statements;
     pm_node_t *els = is_if ? ((pm_if_node_t *)n)->subsequent : (pm_node_t *)((pm_unless_node_t *)n)->else_clause;
@@ -1295,30 +835,30 @@ static int mx_exec(MxCtx *c, pm_node_t *n) {
     if (bn->else_clause || bn->ensure_clause) return 0;
     if (!bn->rescue_clause) return bn->statements ? mx_exec_stmts(c, bn->statements) : 1;
     if (!o) return 0;   /* whether a rescue body runs is decided at run time */
-    mxb_puts(o, "begin\n");
+    mvb_puts(o, "begin\n");
     size_t body_at = o->len;
     if (bn->statements && !mx_exec_stmts(c, bn->statements)) return 0;
     c->stopped = 0;
     for (pm_rescue_node_t *r = bn->rescue_clause; r; r = r->subsequent) {
-      mxb_puts(o, "rescue");
+      mvb_puts(o, "rescue");
       for (size_t i = 0; i < r->exceptions.size; i++) {
-        mxb_puts(o, i ? ", " : " ");
+        mvb_puts(o, i ? ", " : " ");
         pm_node_t *e = r->exceptions.nodes[i];
-        mxb_putn(o, (const char *)e->location.start, (size_t)(e->location.end - e->location.start));
+        mvb_putn(o, (const char *)e->location.start, (size_t)(e->location.end - e->location.start));
       }
       if (r->reference) {
-        mxb_puts(o, " => ");
-        mxb_putn(o, (const char *)r->reference->location.start,
+        mvb_puts(o, " => ");
+        mvb_putn(o, (const char *)r->reference->location.start,
                  (size_t)(r->reference->location.end - r->reference->location.start));
       }
-      mxb_puts(o, "\n");
+      mvb_puts(o, "\n");
       int sv_fr = c->in_ffi_rescue;
       c->in_ffi_rescue = strstr(o->p + body_at, "attach_function") != NULL;
       if (r->statements && !mx_exec_stmts(c, r->statements)) return 0;
       c->in_ffi_rescue = sv_fr;
       c->stopped = 0;
     }
-    mxb_puts(o, "end\n");
+    mvb_puts(o, "end\n");
     return 1;
   }
   case PM_CALL_NODE: {
@@ -1341,9 +881,9 @@ static int mx_exec(MxCtx *c, pm_node_t *n) {
              (strcmp(name, "module_eval") == 0 || strcmp(name, "class_eval") == 0) &&
              mx_prim_builtin(name)) {
       Mv code;
-      if (mx_eval(c, args->nodes[0], &code) && code.k == MV_STR && sp_snippet_graftable(code.s) &&
+      if (pev_eval(&c->ev, args->nodes[0], &code) && code.k == MV_STR && sp_snippet_graftable(code.s) &&
           !mx_template_writes(code.s)) {
-        if (o) { mxb_puts(o, code.s); mxb_puts(o, "\n"); }
+        if (o) { mvb_puts(o, code.s); mvb_puts(o, "\n"); }
         c->ret = mv_nil();
         ok = 1;
       }
@@ -1351,13 +891,13 @@ static int mx_exec(MxCtx *c, pm_node_t *n) {
     else if (self_recv && argc == 2 && strcmp(name, "const_set") == 0 && !cn->block &&
              mx_prim_builtin(name)) {
       Mv cnm;
-      if (mx_eval(c, args->nodes[0], &cnm) && (cnm.k == MV_STR || cnm.k == MV_SYM) &&
-          isupper((unsigned char)cnm.s[0]) && mx_sym_plain(cnm.s)) {
+      if (pev_eval(&c->ev, args->nodes[0], &cnm) && (cnm.k == MV_STR || cnm.k == MV_SYM) &&
+          isupper((unsigned char)cnm.s[0]) && mv_sym_plain(cnm.s)) {
         ok = 1;
         if (o) {
-          mxb_puts(o, cnm.s); mxb_puts(o, " = ");
+          mvb_puts(o, cnm.s); mvb_puts(o, " = ");
           ok = mx_residual(c, args->nodes[1], o);
-          mxb_puts(o, "\n");
+          mvb_puts(o, "\n");
         }
       }
     }
@@ -1367,18 +907,18 @@ static int mx_exec(MxCtx *c, pm_node_t *n) {
              PM_NODE_TYPE(args->nodes[1]) == PM_LAMBDA_NODE &&
              !((pm_lambda_node_t *)args->nodes[1])->parameters) {
       Mv mn;
-      if (mx_eval(c, args->nodes[0], &mn) && (mn.k == MV_STR || mn.k == MV_SYM) && mx_sym_plain(mn.s) &&
+      if (pev_eval(&c->ev, args->nodes[0], &mn) && (mn.k == MV_STR || mn.k == MV_SYM) && mv_sym_plain(mn.s) &&
           !mx_capture_rebound(c, n)) {
         ok = 1;
         mx_poison_writes_in(((pm_lambda_node_t *)args->nodes[1])->body);
         if (o && c->in_ffi_rescue && name[7] == 's') {
           /* standing in for the function attach_function could not find:
              a static def would replace the attached one */
-          mxb_puts(o, "__ffi_define_proc(:");
-          mxb_puts(o, mn.s);
-          mxb_puts(o, ", ");
+          mvb_puts(o, "__ffi_define_proc(:");
+          mvb_puts(o, mn.s);
+          mvb_puts(o, ", ");
           ok = mx_residual(c, args->nodes[1], o);
-          mxb_puts(o, ")\n");
+          mvb_puts(o, ")\n");
         }
         else if (o) {
           pm_lambda_node_t *lam = (pm_lambda_node_t *)args->nodes[1];
@@ -1386,11 +926,11 @@ static int mx_exec(MxCtx *c, pm_node_t *n) {
              its text, with only the macro's locals (captured now)
              substituted -- an ivar read or a macro call in it is not
              evaluated now */
-          mxb_puts(o, name[7] == 's' ? "def self." : "def ");
-          mxb_puts(o, mn.s);
-          mxb_puts(o, "\n");
+          mvb_puts(o, name[7] == 's' ? "def self." : "def ");
+          mvb_puts(o, mn.s);
+          mvb_puts(o, "\n");
           ok = mx_subst_body(c, lam->body, o);
-          mxb_puts(o, "end\n");
+          mvb_puts(o, "end\n");
         }
       }
     }
@@ -1401,22 +941,22 @@ static int mx_exec(MxCtx *c, pm_node_t *n) {
          the method's, so it is the same text as a def */
       pm_block_node_t *blk = (pm_block_node_t *)cn->block;
       Mv mn;
-      if (mx_eval(c, args->nodes[0], &mn) && (mn.k == MV_STR || mn.k == MV_SYM) && mx_sym_plain(mn.s) &&
+      if (pev_eval(&c->ev, args->nodes[0], &mn) && (mn.k == MV_STR || mn.k == MV_SYM) && mv_sym_plain(mn.s) &&
           !mx_capture_rebound(c, n)) {
         ok = 1;
         mx_poison_writes_in(blk->body);
         if (o) {
           pm_block_parameters_node_t *bp = (pm_block_parameters_node_t *)blk->parameters;
-          mxb_puts(o, name[7] == 's' ? "def self." : "def ");
-          mxb_puts(o, mn.s);
+          mvb_puts(o, name[7] == 's' ? "def self." : "def ");
+          mvb_puts(o, mn.s);
           if (bp && bp->parameters) {
-            mxb_puts(o, "(");
+            mvb_puts(o, "(");
             ok = mx_subst_text_at(c, (pm_node_t *)bp->parameters, o, 1);
-            mxb_puts(o, ")");
+            mvb_puts(o, ")");
           }
-          mxb_puts(o, "\n");
+          mvb_puts(o, "\n");
           if (ok) ok = mx_subst_body(c, blk->body, o);
-          mxb_puts(o, "end\n");
+          mvb_puts(o, "end\n");
         }
       }
     }
@@ -1427,7 +967,7 @@ static int mx_exec(MxCtx *c, pm_node_t *n) {
       /* a call the evaluator can make (a macro's last expression, `a.join`)
          is its value: nothing to keep */
       Mv ev;
-      if (mx_eval(c, n, &ev)) { c->ret = ev; free(name); return 1; }
+      if (pev_eval(&c->ev, n, &ev)) { c->ret = ev; free(name); return 1; }
       /* a call that writes instance variables the evaluator would not see
          (instance_variable_*, a macro that may write some, left as written,
          a block that assigns one) is not followed: the macro is not expanded */
@@ -1435,7 +975,7 @@ static int mx_exec(MxCtx *c, pm_node_t *n) {
           mx_writer_named(name) || mx_node_writes_ivar(n)) { free(name); return 0; }
       Mv rv;
       if (cn->receiver && PM_NODE_TYPE(cn->receiver) != PM_SELF_NODE &&
-          mx_eval(c, cn->receiver, &rv) && (rv.k == MV_ARR || rv.k == MV_STR)) {
+          pev_eval(&c->ev, cn->receiver, &rv) && (rv.k == MV_ARR || rv.k == MV_STR)) {
         free(name);
         return 0;
       }
@@ -1444,33 +984,33 @@ static int mx_exec(MxCtx *c, pm_node_t *n) {
       if (o && !self_recv && mx_attr_dyn(cn, 1)) {
         /* `singleton_class.attr_accessor name`: the same call in the
            singleton class's body, the names substituted */
-        mxb_puts(o, "class << self; ");
-        mxb_puts(o, name);
-        mxb_puts(o, " ");
+        mvb_puts(o, "class << self; ");
+        mvb_puts(o, name);
+        mvb_puts(o, " ");
         for (size_t i = 0; i < argc && ok; i++) {
-          if (i) mxb_puts(o, ", ");
+          if (i) mvb_puts(o, ", ");
           ok = mx_residual(c, args->nodes[i], o);
         }
-        mxb_puts(o, "; end\n");
+        mvb_puts(o, "; end\n");
       }
       else if (o) {
         if (self_recv && !cn->receiver && !cn->block && argc > 0 && strcmp(name, "public_send") != 0 &&
             strcmp(name, "send") != 0) {
           /* keep the call's shape, arguments substituted one by one */
-          mxb_puts(o, name);
-          mxb_puts(o, " ");
+          mvb_puts(o, name);
+          mvb_puts(o, " ");
           for (size_t i = 0; i < argc && ok; i++) {
-            if (i) mxb_puts(o, ", ");
+            if (i) mvb_puts(o, ", ");
             pm_node_t *a = args->nodes[i];
             if (PM_NODE_TYPE(a) == PM_KEYWORD_HASH_NODE) {
               pm_keyword_hash_node_t *kh = (pm_keyword_hash_node_t *)a;
               for (size_t j = 0; j < kh->elements.size && ok; j++) {
-                if (j) mxb_puts(o, ", ");
+                if (j) mvb_puts(o, ", ");
                 pm_node_t *el = kh->elements.nodes[j];
                 if (PM_NODE_TYPE(el) != PM_ASSOC_NODE) { ok = 0; break; }
                 pm_assoc_node_t *as = (pm_assoc_node_t *)el;
                 ok = mx_residual(c, as->key, o);
-                mxb_puts(o, " => ");
+                mvb_puts(o, " => ");
                 if (ok) ok = mx_residual(c, as->value, o);
               }
             }
@@ -1478,7 +1018,7 @@ static int mx_exec(MxCtx *c, pm_node_t *n) {
           }
         }
         else ok = mx_residual(c, n, o);
-        mxb_puts(o, "\n");
+        mvb_puts(o, "\n");
       }
       if (ok && mx_is_raise(n)) c->stopped = 1;
     }
@@ -1487,7 +1027,7 @@ static int mx_exec(MxCtx *c, pm_node_t *n) {
   }
   default: {
     Mv v;
-    if (mx_eval(c, n, &v)) { c->ret = v; return 1; }
+    if (pev_eval(&c->ev, n, &v)) { c->ret = v; return 1; }
     return 0;
   }
   }
@@ -1524,17 +1064,17 @@ static int mx_bind_params(MxCtx *c, MxCtx *sub, MxMacro *m, pm_arguments_node_t 
   for (size_t i = 0; i < nreq; i++, ai++) {
     Mv v;
     if (PM_NODE_TYPE(ps->requireds.nodes[i]) != PM_REQUIRED_PARAMETER_NODE) return !strict;
-    if (!mx_eval(c, args->nodes[ai], &v)) { if (strict) return 0; continue; }
+    if (!pev_eval(&c->ev, args->nodes[ai], &v)) { if (strict) return 0; continue; }
     char *nm = mx_name(((pm_required_parameter_node_t *)ps->requireds.nodes[i])->name);
-    mx_set(sub->loc, &sub->nloc, 64, nm, v); free(nm);
+    pev_bind(&sub->ev, nm, v); free(nm);
   }
   for (size_t i = 0; i < nopt; i++) {
     pm_optional_parameter_node_t *op = (pm_optional_parameter_node_t *)ps->optionals.nodes[i];
     Mv v;
-    if (ai < argc) { if (!mx_eval(c, args->nodes[ai++], &v)) { if (strict) return 0; continue; } }
-    else if (!mx_eval(sub, op->value, &v)) { if (strict) return 0; continue; }
+    if (ai < argc) { if (!pev_eval(&c->ev, args->nodes[ai++], &v)) { if (strict) return 0; continue; } }
+    else if (!pev_eval(&sub->ev, op->value, &v)) { if (strict) return 0; continue; }
     char *nm = mx_name(op->name);
-    mx_set(sub->loc, &sub->nloc, 64, nm, v); free(nm);
+    pev_bind(&sub->ev, nm, v); free(nm);
   }
   size_t nkw = ps ? ps->keywords.size : 0;
   if (kw && nkw == 0) return !strict;
@@ -1544,7 +1084,7 @@ static int mx_bind_params(MxCtx *c, MxCtx *sub, MxMacro *m, pm_arguments_node_t 
       pm_node_t *el = kw->elements.nodes[j];
       if (PM_NODE_TYPE(el) != PM_ASSOC_NODE) return !strict;
       Mv k;
-      if (!mx_eval(c, ((pm_assoc_node_t *)el)->key, &k) || k.k != MV_SYM) return !strict;
+      if (!pev_eval(&c->ev, ((pm_assoc_node_t *)el)->key, &k) || k.k != MV_SYM) return !strict;
       int found = 0;
       for (size_t i = 0; i < nkw && !found; i++) {
         pm_node_t *kp = ps->keywords.nodes[i];
@@ -1572,17 +1112,17 @@ static int mx_bind_params(MxCtx *c, MxCtx *sub, MxMacro *m, pm_arguments_node_t 
     for (size_t j = 0; kw && j < kw->elements.size && !have; j++) {
       pm_assoc_node_t *as = (pm_assoc_node_t *)kw->elements.nodes[j];
       Mv k;
-      if (mx_eval(c, as->key, &k) && k.k == MV_SYM && strcmp(k.s, kn) == 0) {
-        if (!mx_eval(c, as->value, &v)) { free(kn); if (strict) return 0; have = -1; break; }
+      if (pev_eval(&c->ev, as->key, &k) && k.k == MV_SYM && strcmp(k.s, kn) == 0) {
+        if (!pev_eval(&c->ev, as->value, &v)) { free(kn); if (strict) return 0; have = -1; break; }
         have = 1;
       }
     }
     if (have < 0) continue;
     if (!have) {
       if (req) { free(kn); if (strict) return 0; continue; }
-      if (!mx_eval(sub, ((pm_optional_keyword_parameter_node_t *)kp)->value, &v)) { free(kn); if (strict) return 0; continue; }
+      if (!pev_eval(&sub->ev, ((pm_optional_keyword_parameter_node_t *)kp)->value, &v)) { free(kn); if (strict) return 0; continue; }
     }
-    mx_set(sub->loc, &sub->nloc, 64, kn, v);
+    pev_bind(&sub->ev, kn, v);
     free(kn);
   }
   return 1;
@@ -1591,18 +1131,19 @@ static int mx_bind_params(MxCtx *c, MxCtx *sub, MxMacro *m, pm_arguments_node_t 
 /* bind the macro's parameters to the call's (literal) arguments and run it */
 static int mx_call_macro(MxCtx *c, MxMacro *m, pm_arguments_node_t *argn, Mv *ret) {
   MxCtx sub; memset(&sub, 0, sizeof sub);
+  sub.ev.hooks = &mx_hooks;
   sub.out = c->out; sub.depth = c->depth + 1;
   sub.iv = c->iv; sub.niv = c->niv; sub.unsure = c->unsure;
   sub.modname = m->module; sub.own_class = m->self_def; sub.clspath = c->clspath;
   sub.mbody = m->def->body;
-  if (!mx_bind_params(c, &sub, m, argn, 1)) return 0;
+  int ok = mx_bind_params(c, &sub, m, argn, 1);
   sub.ret = mv_nil();
   pm_node_t *body = m->def->body;
-  int ok = 1;
-  if (body) {
+  if (ok && body) {
     if (PM_NODE_TYPE(body) == PM_STATEMENTS_NODE) ok = mx_exec_stmts(&sub, (pm_statements_node_t *)body);
     else ok = mx_exec(&sub, body);
   }
+  c->ev.full |= sub.ev.full;   /* (a table full in the macro's own locals) */
   if (!ok) return 0;
   *ret = sub.ret;
   return 1;
@@ -2086,7 +1627,7 @@ static bool mx_gen_visit(const pm_node_t *n, void *data) {
 
 static void mx_note_generated(const char *code, MxNames *out) {
   pm_parser_t p;
-  pm_parser_init(&p, (const uint8_t *)code, strlen(code), NULL);
+  sp_pm_parser_init(&p, code, strlen(code), NULL);
   pm_node_t *root = pm_parse(&p);
   const pm_parser_t *sv = g_parser;
   g_parser = &p;
@@ -2143,7 +1684,7 @@ static int mx_returns(MxCtx *c, const pm_node_t *n) {
     int is_if = PM_NODE_TYPE(n) == PM_IF_NODE;
     pm_node_t *pred = is_if ? ((pm_if_node_t *)n)->predicate : ((pm_unless_node_t *)n)->predicate;
     Mv pv;
-    if (!mx_eval(c, pred, &pv)) return 0;
+    if (!pev_eval(&c->ev, pred, &pv)) return 0;
     pm_statements_node_t *then = is_if ? ((pm_if_node_t *)n)->statements : ((pm_unless_node_t *)n)->statements;
     if (mv_truthy(pv) != is_if || !then) return 0;
     for (size_t i = 0; i < then->body.size; i++) if (mx_returns(c, then->body.nodes[i])) return 1;
@@ -2168,7 +1709,7 @@ static bool mx_may_visit(const pm_node_t *n, void *data) {
     int is_if = PM_NODE_TYPE(n) == PM_IF_NODE;
     pm_node_t *pred = is_if ? ((pm_if_node_t *)n)->predicate : ((pm_unless_node_t *)n)->predicate;
     Mv pv;
-    if (!mx_eval(d->c, pred, &pv)) return true;          /* undecided: the predicate and both branches */
+    if (!pev_eval(&d->c->ev, pred, &pv)) return true;          /* undecided: the predicate and both branches */
     pm_statements_node_t *then = is_if ? ((pm_if_node_t *)n)->statements : ((pm_unless_node_t *)n)->statements;
     pm_node_t *els = is_if ? ((pm_if_node_t *)n)->subsequent : (pm_node_t *)((pm_unless_node_t *)n)->else_clause;
     if (mv_truthy(pv) == is_if) { if (then) pm_visit_node((pm_node_t *)then, mx_may_visit, d); }
@@ -2244,8 +1785,10 @@ static void mx_may_macro(MxMacro *m, MxCtx *caller, pm_arguments_node_t *argn, i
                          MxNames *w, int *all, int depth) {
   if (!bind || depth > 4) { mx_union_writes(m, w, all); return; }
   MxCtx sub; memset(&sub, 0, sizeof sub);
+  sub.ev.hooks = &mx_hooks;
   sub.modname = m->module;
   MxCtx none; memset(&none, 0, sizeof none);
+  none.ev.hooks = &mx_hooks;
   if (bind == 1) mx_bind_params(caller ? caller : &none, &sub, m, argn, 0);
   MxMay d = { &sub, w, all, depth };
   if (m->def->body) pm_visit_node(m->def->body, mx_may_visit, &d);
@@ -2268,11 +1811,6 @@ static void mx_analyze_writers(void) {
     mx_may_macro(m, NULL, NULL, 2, &w, &all, 0);
     m->rv = w.v; m->rn = w.n; m->rall = all;
     m->writer = all || w.n > 0;
-    if (getenv("SPINEL_MACRO_DEBUG") && m->writer) {
-      fprintf(stderr, "writer macro %s:%s", m->name, all ? " ALL" : "");
-      for (int q = 0; q < m->rn; q++) fprintf(stderr, " %s", m->rv[q]);
-      fprintf(stderr, "\n");
-    }
   }
 }
 
@@ -2609,7 +2147,7 @@ static bool mx_tpl_visit(const pm_node_t *n, void *data) {
    writes poison the ivar) */
 static int mx_template_writes(const char *code) {
   pm_parser_t p;
-  pm_parser_init(&p, (const uint8_t *)code, strlen(code), NULL);
+  sp_pm_parser_init(&p, code, strlen(code), NULL);
   pm_node_t *root = pm_parse(&p);
   const pm_parser_t *sv = g_parser;
   g_parser = &p;
@@ -2681,7 +2219,7 @@ typedef struct {
   MxNames selfdefs;             /* the `def self.m`s its body gave so far, at its top level */
   const char *clsname;          /* its name while a `class X` body that names it for certain is walked */
   int noiv;                     /* this body may run out of order, or be another class's: no state */
-  MxVar iv[64]; int niv;        /* the ivars its macros keep, as the evaluator follows them */
+  PevVar iv[64]; int niv;        /* the ivars its macros keep, as the evaluator follows them */
 } MxClass;
 static MxClass *g_mx_classes; static int g_mx_nclasses;
 
@@ -2824,7 +2362,7 @@ static bool mx_lit_visit(const pm_node_t *n, void *data) {
 static char *mx_join_residual(const char *t) {
   size_t tl = strlen(t);
   pm_parser_t tp;
-  pm_parser_init(&tp, (const uint8_t *)t, tl, NULL);
+  sp_pm_parser_init(&tp, t, tl, NULL);
   pm_node_t *tr = pm_parse(&tp);
   int bad = tp.error_list.size != 0;
   MxLitScan ls = { (const uint8_t *)t, 0 };
@@ -2836,7 +2374,7 @@ static char *mx_join_residual(const char *t) {
   pm_node_destroy(&tp, tr);
   pm_parser_free(&tp);
   if (bad || ls.multi || !drop) { free(drop); return NULL; }
-  MxBuf rep = {0};
+  MvBuf rep = {0};
   int first = 1;
   size_t i = 0;
   while (i < tl) {
@@ -2847,16 +2385,16 @@ static char *mx_join_residual(const char *t) {
     while (a < z && (t[a] == ' ' || t[a] == '\t')) a++;
     while (z > a && (t[z - 1] == ' ' || t[z - 1] == '\t' || t[z - 1] == '\r')) z--;
     if (z > a && !drop[a]) {
-      if (!first) mxb_puts(&rep, "; ");
-      mxb_putn(&rep, t + a, z - a);
+      if (!first) mvb_puts(&rep, "; ");
+      mvb_putn(&rep, t + a, z - a);
       first = 0;
     }
     i = e + 1;
   }
   free(drop);
-  if (first) mxb_puts(&rep, "nil");
+  if (first) mvb_puts(&rep, "nil");
   pm_parser_t cp;
-  pm_parser_init(&cp, (const uint8_t *)rep.p, rep.len, NULL);
+  sp_pm_parser_init(&cp, rep.p, rep.len, NULL);
   pm_node_t *cr = pm_parse(&cp);
   bad = cp.error_list.size != 0;
   pm_node_destroy(&cp, cr);
@@ -2933,20 +2471,20 @@ static void mx_class_body(pm_statements_node_t *st, MxEdits *ed, MxClass *k, int
           free(brs);
           continue;
         }
-        MxVar pre[64]; int npre = k->niv;
-        memcpy(pre, k->iv, sizeof(MxVar) * (size_t)npre);
-        MxVar acc[64]; int nacc = -1;
+        PevVar pre[64]; int npre = k->niv;
+        memcpy(pre, k->iv, sizeof(PevVar) * (size_t)npre);
+        PevVar acc[64]; int nacc = -1;
         for (int b = 0; b < nbr; b++) {
-          memcpy(k->iv, pre, sizeof(MxVar) * (size_t)npre); k->niv = npre;
+          memcpy(k->iv, pre, sizeof(PevVar) * (size_t)npre); k->niv = npre;
           if (brs[b]) mx_class_body(brs[b], ed, k, 0, 0);
-          if (nacc < 0) { memcpy(acc, k->iv, sizeof(MxVar) * (size_t)k->niv); nacc = k->niv; }
+          if (nacc < 0) { memcpy(acc, k->iv, sizeof(PevVar) * (size_t)k->niv); nacc = k->niv; }
           else if (!mx_merge_state(acc, &nacc, k->iv, k->niv)) k->unknown = 1;
         }
         if (!has_else) {                     /* no branch taken is a branch too */
-          if (nacc < 0) { memcpy(acc, pre, sizeof(MxVar) * (size_t)npre); nacc = npre; }
+          if (nacc < 0) { memcpy(acc, pre, sizeof(PevVar) * (size_t)npre); nacc = npre; }
           else if (!mx_merge_state(acc, &nacc, pre, npre)) k->unknown = 1;
         }
-        memcpy(k->iv, acc, sizeof(MxVar) * (size_t)nacc); k->niv = nacc;
+        memcpy(k->iv, acc, sizeof(PevVar) * (size_t)nacc); k->niv = nacc;
         free(brs);
         continue;
       }
@@ -3008,22 +2546,20 @@ static void mx_class_body(pm_statements_node_t *st, MxEdits *ed, MxClass *k, int
                                          p[2] == '"' || p[2] == '\'' || p[2] == '`'))
         hd = 1;
     if (!extended || k->vis || k->unknown || hd) { k->unknown = 1; continue; }
-    MxBuf out = {0};
+    MvBuf out = {0};
     MxCtx c; memset(&c, 0, sizeof c);
+    c.ev.hooks = &mx_hooks;
     c.out = dyn ? &out : NULL; c.modname = m->module; c.own_class = m->self_def; c.clspath = k->clsname;
     c.iv = k->noiv ? NULL : k->iv; c.niv = &k->niv; c.unsure = &k->unknown;
     /* evaluate on a copy of the state: a failed expansion must not leave half
        its writes behind */
-    MxVar save[64]; int nsave = k->niv;
-    memcpy(save, k->iv, sizeof(MxVar) * (size_t)nsave);
+    PevVar save[64]; int nsave = k->niv;
+    memcpy(save, k->iv, sizeof(PevVar) * (size_t)nsave);
     Mv r;
-    g_mx_full = 0;
-    int ok = mx_call_macro(&c, m, cn->arguments, &r) && !g_mx_full;
+    int ok = mx_call_macro(&c, m, cn->arguments, &r) && !c.ev.full;
     if (!ok) {
       /* what it would have done at run time is not known here */
-      if (getenv("SPINEL_MACRO_DEBUG"))
-        fprintf(stderr, "macro not expanded: %.*s\n", (int)(s->location.end - s->location.start), (const char *)s->location.start);
-      memcpy(k->iv, save, sizeof(MxVar) * (size_t)nsave); k->niv = nsave;
+      memcpy(k->iv, save, sizeof(PevVar) * (size_t)nsave); k->niv = nsave;
       k->unknown = 1;
       free(out.p); continue;
     }
@@ -3033,28 +2569,26 @@ static void mx_class_body(pm_statements_node_t *st, MxEdits *ed, MxClass *k, int
     /* the replacement, on the call's own lines */
     int lines = 0;
     for (const uint8_t *p = whole->location.start; p < whole->location.end; p++) if (*p == '\n') lines++;
-    MxBuf rep = {0};
+    MvBuf rep = {0};
     if (guard) {
-      mxb_puts(&rep, guard_unless ? "unless " : "if ");
-      mxb_putn(&rep, (const char *)guard->location.start, (size_t)(guard->location.end - guard->location.start));
-      mxb_puts(&rep, "; ");
+      mvb_puts(&rep, guard_unless ? "unless " : "if ");
+      mvb_putn(&rep, (const char *)guard->location.start, (size_t)(guard->location.end - guard->location.start));
+      mvb_puts(&rep, "; ");
     }
     char *body = mx_join_residual(out.p ? out.p : "");
     if (!body) {
-      if (getenv("SPINEL_MACRO_DEBUG"))
-        fprintf(stderr, "macro residual not joinable: %.*s\n", (int)(s->location.end - s->location.start), (const char *)s->location.start);
-      memcpy(k->iv, save, sizeof(MxVar) * (size_t)nsave); k->niv = nsave;
+      memcpy(k->iv, save, sizeof(PevVar) * (size_t)nsave); k->niv = nsave;
       k->unknown = 1;
       free(rep.p); free(out.p); continue;
     }
     mx_note_generated(body, &k->gen);
-    mxb_puts(&rep, body);
+    mvb_puts(&rep, body);
     free(body);
-    if (guard) mxb_puts(&rep, "; end");
+    if (guard) mvb_puts(&rep, "; end");
     /* the guard's own line breaks are in its copied text already */
     if (guard)
       for (const uint8_t *p = guard->location.start; p < guard->location.end; p++) if (*p == '\n') lines--;
-    for (int q = 0; q < lines; q++) mxb_puts(&rep, "\n");
+    for (int q = 0; q < lines; q++) mvb_puts(&rep, "\n");
     free(out.p);
     if (ed->n == ed->cap) { ed->cap = ed->cap ? ed->cap * 2 : 32; ed->e = realloc(ed->e, sizeof(MxEdit) * (size_t)ed->cap); }
     ed->e[ed->n].start = whole->location.start;
@@ -3069,6 +2603,18 @@ static void mx_class_body(pm_statements_node_t *st, MxEdits *ed, MxClass *k, int
    (`r.attribute` of an attr_reader against `def attribute(name)`) raises
    before the macro would run, so it keeps nothing of the macro alive. A
    splat, a keyword hash, a block-pass or `...` may fit anything. */
+/* Can the macro `def` take `argc` positional arguments? */
+static int mx_argc_fits(const pm_def_node_t *def, size_t argc) {
+  const pm_parameters_node_t *ps = def->parameters;
+  if (!ps) return argc == 0;
+  /* keywords never take a positional argument (a keyword hash returned above),
+     so only a rest parameter, or `...`, lifts the upper bound */
+  size_t lo = ps->requireds.size + ps->posts.size;
+  if (ps->rest || (ps->keyword_rest && PM_NODE_TYPE(ps->keyword_rest) == PM_FORWARDING_PARAMETER_NODE))
+    return argc >= lo;
+  return argc >= lo && argc <= lo + ps->optionals.size;
+}
+
 static int mx_call_fits(const pm_def_node_t *def, const pm_call_node_t *cn) {
   if (cn->block && PM_NODE_TYPE(cn->block) == PM_BLOCK_ARGUMENT_NODE) return 1;
   size_t argc = cn->arguments ? cn->arguments->arguments.size : 0;
@@ -3076,21 +2622,76 @@ static int mx_call_fits(const pm_def_node_t *def, const pm_call_node_t *cn) {
     pm_node_type_t t = PM_NODE_TYPE(cn->arguments->arguments.nodes[i]);
     if (t == PM_SPLAT_NODE || t == PM_KEYWORD_HASH_NODE || t == PM_FORWARDING_ARGUMENTS_NODE) return 1;
   }
-  const pm_parameters_node_t *ps = def->parameters;
-  if (!ps) return argc == 0;
-  /* keywords never take a positional argument (a keyword hash returned above),
-     so only a rest parameter lifts the upper bound */
-  size_t lo = ps->requireds.size + ps->posts.size;
-  if (ps->rest) return argc >= lo;
-  return argc >= lo && argc <= lo + ps->optionals.size;
+  return mx_argc_fits(def, argc);
 }
 
-/* calls of each dynamic macro's name anywhere in the program; `attr` holds
-   the Symbols an attr_* call names (they define a method, not refer to one) */
-typedef struct { int *counts; const pm_node_t **attr; int nattr, cattr; } MxCount;
+/* calls of each candidate macro's name anywhere in the program; `attr` holds
+   the Symbols an attr_* call names (they define a method, not refer to one).
+   `cand`: the macros counted. `result`: the walk is of the expanded text,
+   where the defs of the candidates are blanked already. */
+typedef struct {
+  int *counts; const char *cand; int result;
+  const pm_node_t **attr; int nattr, cattr;
+} MxCount;
+
+/* a `super` or zsuper in a def's own body (not in a def nested in it) */
+static bool mx_super_visit(const pm_node_t *n, void *data) {
+  if (*(int *)data) return false;
+  if (PM_NODE_TYPE(n) == PM_DEF_NODE) return false;
+  if (PM_NODE_TYPE(n) == PM_SUPER_NODE || PM_NODE_TYPE(n) == PM_FORWARDING_SUPER_NODE) { *(int *)data = 1; return false; }
+  return true;
+}
+
+/* Is n in a candidate's body? A call there runs only when that macro does
+   (the instance method `extension` a `def self.extension` defines its
+   `#{name}=` with, the `attribute` calls of a `timestamps`): dropped with
+   it. Whether its expansions left such a call as written is seen when the
+   expanded text is walked. */
+static int mx_in_candidate(const MxCount *mc, const pm_node_t *n) {
+  for (int j = 0; !mc->result && j < g_mx_nmacros; j++) {
+    if (!mc->cand[j]) continue;
+    const pm_location_t *dl = &g_mx_macros[j].def->base.location;
+    if (n->location.start >= dl->start && n->location.end <= dl->end) return 1;
+  }
+  return 0;
+}
 
 static bool mx_count_visit(const pm_node_t *n, void *data) {
   MxCount *mc = (MxCount *)data;
+  /* `T.hits += 1`, `T.hits ||= v`, `a, T.hits = ...`: calls of the reader
+     (no argument) and of the writer (one) */
+  pm_constant_id_t rw[2] = { 0, 0 };
+  switch (PM_NODE_TYPE(n)) {
+    case PM_CALL_OR_WRITE_NODE:
+      rw[0] = ((const pm_call_or_write_node_t *)n)->read_name; rw[1] = ((const pm_call_or_write_node_t *)n)->write_name; break;
+    case PM_CALL_AND_WRITE_NODE:
+      rw[0] = ((const pm_call_and_write_node_t *)n)->read_name; rw[1] = ((const pm_call_and_write_node_t *)n)->write_name; break;
+    case PM_CALL_OPERATOR_WRITE_NODE:
+      rw[0] = ((const pm_call_operator_write_node_t *)n)->read_name; rw[1] = ((const pm_call_operator_write_node_t *)n)->write_name; break;
+    case PM_CALL_TARGET_NODE: rw[1] = ((const pm_call_target_node_t *)n)->name; break;
+    default: break;
+  }
+  if ((rw[0] || rw[1]) && !mx_in_candidate(mc, n))
+    for (int k = 0; k < 2; k++) {
+      if (!rw[k]) continue;
+      char *nm = mx_name(rw[k]);
+      for (int i = 0; i < g_mx_nmacros; i++)
+        if (mc->cand[i] && strcmp(g_mx_macros[i].name, nm) == 0 && mx_argc_fits(g_mx_macros[i].def, (size_t)k))
+          mc->counts[i]++;
+      free(nm);
+    }
+  /* a def of the name that calls super reaches it with arguments of its own
+     (`def self.attribute(name) = super(name, :string)`): it keeps it */
+  if (PM_NODE_TYPE(n) == PM_DEF_NODE && ((const pm_def_node_t *)n)->body) {
+    int sup = 0;
+    pm_visit_node(((const pm_def_node_t *)n)->body, mx_super_visit, &sup);
+    if (sup) {
+      char *dn = mx_name(((const pm_def_node_t *)n)->name);
+      for (int i = 0; i < g_mx_nmacros; i++)
+        if (mc->cand[i] && strcmp(g_mx_macros[i].name, dn) == 0) mc->counts[i] += 1000000;
+      free(dn);
+    }
+  }
   if (PM_NODE_TYPE(n) == PM_CALL_NODE) {
     pm_call_node_t *ac = (pm_call_node_t *)n;
     char *nm = mx_name(ac->name);
@@ -3102,27 +2703,11 @@ static bool mx_count_visit(const pm_node_t *n, void *data) {
         }
         mc->attr[mc->nattr++] = ac->arguments->arguments.nodes[q];
       }
-    for (int i = 0; i < g_mx_nmacros; i++) {
-      if (g_mx_macros[i].expanded == 0) continue;
-      /* a call in the macro's own body runs only when the macro does (the
-         instance method `extension` a `def self.extension` defines its
-         `#{name}=` with): dropped with it */
-      const pm_location_t *dl = &g_mx_macros[i].def->base.location;
-      if (n->location.start >= dl->start && n->location.end <= dl->end) continue;
-      char *dn = mx_name(g_mx_macros[i].def->name);
-      if (strcmp(dn, nm) == 0 && mx_call_fits(g_mx_macros[i].def, (const pm_call_node_t *)n)) {
-        mc->counts[i]++;
-        if (getenv("SPINEL_MACRO_DEBUG")) {
-          int seen = 0;
-          for (int q = 0; q < g_mx_macros[i].expanded && q < 512; q++) if (g_mx_macros[i].sites[q] == n) seen = 1;
-          if (!seen) {
-            int line = 1;
-            for (const uint8_t *p = g_parser->start; p < n->location.start; p++) if (*p == '\n') line++;
-            fprintf(stderr, "unexpanded call of %s at buffer line %d\n", nm, line);
-          }
-        }
-      }
-      free(dn);
+    int inside = mx_in_candidate(mc, n);
+    for (int i = 0; i < g_mx_nmacros && !inside; i++) {
+      if (!mc->cand[i] || strcmp(g_mx_macros[i].name, nm) != 0 ||
+          !mx_call_fits(g_mx_macros[i].def, (const pm_call_node_t *)n)) continue;
+      mc->counts[i]++;
     }
     free(nm);
   }
@@ -3131,16 +2716,87 @@ static bool mx_count_visit(const pm_node_t *n, void *data) {
   const pm_string_t *us = PM_NODE_TYPE(n) == PM_SYMBOL_NODE ? &((pm_symbol_node_t *)n)->unescaped
                         : PM_NODE_TYPE(n) == PM_STRING_NODE ? &((pm_string_node_t *)n)->unescaped : NULL;
   for (int q = 0; us && q < mc->nattr; q++) if (mc->attr[q] == n) us = NULL;
+  /* one in a candidate's body goes with it, as a call there does */
+  if (us && mx_in_candidate(mc, n)) us = NULL;
   if (us) {
     for (int i = 0; i < g_mx_nmacros; i++) {
-      if (g_mx_macros[i].expanded == 0) continue;
-      char *dn = mx_name(g_mx_macros[i].def->name);
+      if (!mc->cand[i]) continue;
+      const char *dn = g_mx_macros[i].name;
       if (strlen(dn) == pm_string_length(us) &&
           memcmp(dn, pm_string_source(us), strlen(dn)) == 0) mc->counts[i] += 1000000;
-      free(dn);
     }
   }
   return true;
+}
+
+/* The modules an instance or an object may take a method of: the last names
+   of the constants an include or prepend names, or an extend that is not a
+   class body's own (made on a receiver, or in a method), and of a constant
+   another constant is made from (`M2 = Greet; include M2`). `all`: one names
+   a module that is not a constant, one is sent or taken by name
+   (`send(:include, m)`, `method(:extend)`), or a constant is set at run
+   time. A macro of such a module that nothing expanded may still run,
+   from where the runtime calls it. */
+typedef struct { MxNames *names; int *all; int in_def; } MxMixScan;
+
+static bool mx_mix_visit(const pm_node_t *n, void *data) {
+  MxMixScan *ms = (MxMixScan *)data;
+  if (PM_NODE_TYPE(n) == PM_DEF_NODE) {
+    MxMixScan in = { ms->names, ms->all, 1 };
+    if (((const pm_def_node_t *)n)->body) pm_visit_node(((const pm_def_node_t *)n)->body, mx_mix_visit, &in);
+    return false;
+  }
+  pm_node_t *cv = PM_NODE_TYPE(n) == PM_CONSTANT_WRITE_NODE ? ((const pm_constant_write_node_t *)n)->value
+                 : PM_NODE_TYPE(n) == PM_CONSTANT_PATH_WRITE_NODE ? ((const pm_constant_path_write_node_t *)n)->value : NULL;
+  if (cv) {
+    char *ln = mx_last_name(cv);
+    if (ln) mx_names_add(ms->names, ln);
+    free(ln);
+  }
+  if (PM_NODE_TYPE(n) != PM_CALL_NODE) return true;
+  const pm_call_node_t *cn = (const pm_call_node_t *)n;
+  char *nm = mx_name(cn->name);
+  size_t na = cn->arguments ? cn->arguments->arguments.size : 0;
+  if (strcmp(nm, "const_set") == 0) *ms->all = 1;
+  static const char *const BYNAME[] = { "send", "public_send", "__send__", "method", "public_method",
+    "singleton_method", "instance_method", "public_instance_method", NULL };
+  for (int i = 0; na && BYNAME[i]; i++) {
+    if (strcmp(nm, BYNAME[i]) != 0) continue;
+    char *w = mx_sym_or_str(cn->arguments->arguments.nodes[0]);
+    static const char *const MIX[] = { "include", "prepend", "extend", "const_set", "append_features",
+      "prepend_features", "extend_object", NULL };
+    for (int k = 0; w && MIX[k]; k++) if (strcmp(w, MIX[k]) == 0) *ms->all = 1;
+    free(w);
+  }
+  int self_recv = !cn->receiver || PM_NODE_TYPE(cn->receiver) == PM_SELF_NODE;
+  int mix = strcmp(nm, "include") == 0 || strcmp(nm, "prepend") == 0 ||
+            (strcmp(nm, "extend") == 0 && (!self_recv || ms->in_def));
+  for (size_t i = 0; mix && i < na; i++) {
+    char *ln = mx_last_name(cn->arguments->arguments.nodes[i]);
+    if (ln) mx_names_add(ms->names, ln); else *ms->all = 1;
+    free(ln);
+  }
+  free(nm);
+  return true;
+}
+
+/* A name the runtime may call with no call of its own in the program (a
+   conversion, a hook, an operator, `each` for a `for` loop): a macro of it
+   that nothing expanded may still run. */
+static int mx_name_implicit(const char *nm) {
+  static const char *const names[] = { "initialize", "initialize_copy", "initialize_dup",
+    "initialize_clone", "method_missing", "respond_to_missing?", "respond_to?", "inspect", "hash",
+    "each", "each_pair", "coerce", "call", "name", "succ", "pred", "deconstruct", "deconstruct_keys",
+    "message", "full_message", "detailed_message", "exception", "backtrace", "marshal_dump",
+    "marshal_load", "_dump", "_load", "encode_with", "init_with", "as_json", "pretty_print",
+    "pretty_inspect", "dup", "clone", "inherited", "included", "extended", "prepended",
+    "append_features", "extend_object", "prepend_features", "method_added", "method_removed",
+    "method_undefined", "singleton_method_added", "singleton_method_removed",
+    "singleton_method_undefined", "const_added", "const_missing", NULL };
+  if (!nm[0] || strncmp(nm, "to_", 3) == 0 || isdigit((unsigned char)nm[0])) return 1;
+  for (const char *p = nm; *p; p++) if (!isalnum((unsigned char)*p) && *p != '_') return 1;
+  for (int i = 0; names[i]; i++) if (strcmp(nm, names[i]) == 0) return 1;
+  return 0;
 }
 
 /* A program that gives a reflective primitive a method of its own, or hooks
@@ -3192,12 +2848,8 @@ static char *sp_expand_class_macros(const char *source) {
       !mx_source_attr_dyn(source) && !(strstr(source, "def self.") && strstr(source, "define_method")))
     return NULL;
   size_t len = strlen(source);
-  if (getenv("SPINEL_MACRO_DUMP")) {
-    FILE *df = fopen(getenv("SPINEL_MACRO_DUMP"), "w");
-    if (df) { fputs(source, df); fclose(df); }
-  }
   pm_parser_t parser;
-  pm_parser_init(&parser, (const uint8_t *)source, len, NULL);
+  sp_pm_parser_init(&parser, source, len, NULL);
   pm_node_t *root = pm_parse(&parser);
   char *result = NULL;
   const pm_parser_t *sv = g_parser;
@@ -3218,10 +2870,6 @@ static char *sp_expand_class_macros(const char *source) {
     mx_sort_tracked();
     { MxPoisonScan ps = { 0 }; pm_visit_node(root, mx_poison_visit, &ps); }
     pm_visit_node(root, mx_attr_visit, NULL);
-    if (getenv("SPINEL_MACRO_DEBUG")) {
-      for (int i = 0; i < g_mx_poison.n; i++) fprintf(stderr, "poisoned ivar: %s\n", g_mx_poison.v[i]);
-      if (g_mx_poison_all) fprintf(stderr, "poisoned: every ivar\n");
-    }
     if (g_mx_nmacros > 0) {
       MxEdits ed = {0};
       /* one walk in program order: a macro call sees only the extends the
@@ -3235,42 +2883,95 @@ static char *sp_expand_class_macros(const char *source) {
         free(g_mx_classes[i].path);
       }
       g_mx_nclasses = 0;
-      if (ed.n > 0) {
-        /* a macro every call of which was expanded is dropped: what it would
-           do at run time is the compiler's to refuse, and nothing calls it */
-        MxCount mc = { calloc((size_t)g_mx_nmacros + 1, sizeof(int)), NULL, 0, 0 };
-        pm_visit_node(root, mx_count_visit, &mc);
-        for (int i = 0; i < g_mx_nmacros; i++) {
-          MxMacro *m = &g_mx_macros[i];
-          if (getenv("SPINEL_MACRO_DEBUG") && m->expanded) {
-            char *dn = mx_name(m->def->name);
-            fprintf(stderr, "macro %s: %d calls, %d expanded\n", dn, mc.counts[i], m->expanded);
-            free(dn);
-          }
-          if (m->expanded == 0 || mc.counts[i] != m->expanded) continue;
-          const uint8_t *ds = m->def->base.location.start, *de = m->def->base.location.end;
-          MxBuf blank = {0};
-          for (const uint8_t *p = ds; p < de; p++) if (*p == '\n') mxb_puts(&blank, "\n");
-          if (!blank.p) mxb_puts(&blank, "");
-          if (ed.n == ed.cap) { ed.cap = ed.cap ? ed.cap * 2 : 32; ed.e = realloc(ed.e, sizeof(MxEdit) * (size_t)ed.cap); }
-          ed.e[ed.n].start = ds; ed.e[ed.n].end = de; ed.e[ed.n].text = blank.p; ed.n++;
+      /* A macro is dropped when every call of it was expanded, or when it
+         generates code, nothing expanded it and no call can take its
+         arguments (`r.attribute` of a reader against `def attribute(name,
+         type)`): what it would do at run time is the compiler's to refuse,
+         and nothing calls it. One nothing expanded is a class's own `def
+         self.m`, or a method of a module that only class bodies extend, if
+         any: an instance or an object never has it. */
+      MxNames mixed = {0}; int mixed_all = 0;
+      { MxMixScan ms = { &mixed, &mixed_all, 0 }; pm_visit_node(root, mx_mix_visit, &ms); }
+      int nm = g_mx_nmacros;
+      char *cand = calloc((size_t)nm + 1, 1), *drop = calloc((size_t)nm + 1, 1);
+      int ncand = 0;
+      for (int i = 0; i < nm; i++) {
+        MxMacro *m = &g_mx_macros[i];
+        if (m->expanded > 0) cand[i] = 1;
+        else if (!mx_name_implicit(m->name) && mx_macro_dynamic(m, 0)) {
+          const char *ln = strrchr(m->module, ':');
+          ln = ln ? ln + 1 : m->module;
+          cand[i] = m->self_def || (!mixed_all && !mx_names_has(&mixed, ln));
         }
-        free(mc.counts);
-        free(mc.attr);
-        qsort(ed.e, (size_t)ed.n, sizeof(MxEdit), mx_edit_cmp);
-        MxBuf nb = {0};
-        const uint8_t *from = (const uint8_t *)source;
-        for (int i = 0; i < ed.n; i++) {
-          if (ed.e[i].start < from) continue;   /* nested in an earlier edit */
-          mxb_putn(&nb, (const char *)from, (size_t)(ed.e[i].start - from));
-          mxb_puts(&nb, ed.e[i].text);
-          from = ed.e[i].end;
-        }
-        mxb_putn(&nb, (const char *)from, (size_t)((const uint8_t *)source + len - from));
-        result = nb.p;
-        if (getenv("SPINEL_MACRO_DEBUG"))
-          for (int i = 0; i < ed.n; i++) fprintf(stderr, "macro: %s\n", ed.e[i].text);
+        ncand += cand[i];
       }
+      mx_names_free(&mixed);
+      if (ncand > 0) {
+        MxCount mc = { calloc((size_t)nm + 1, sizeof(int)), cand, 0, NULL, 0, 0 };
+        pm_visit_node(root, mx_count_visit, &mc);
+        for (int i = 0; i < nm; i++) {
+          MxMacro *m = &g_mx_macros[i];
+          drop[i] = cand[i] && mc.counts[i] == m->expanded;
+        }
+        free(mc.counts); free(mc.attr);
+      }
+      /* The calls in a dropped macro's body were not counted: an expansion
+         may still have left one as written (a nested macro whose value was
+         used, a name more than one module defines). Each pass splices the
+         edits and walks the text they make; a dropped macro that text still
+         calls or names is kept, which may keep the macros its body calls. */
+      for (;;) {
+        int nall = ed.n;
+        MxEdit *all = malloc(sizeof(MxEdit) * (size_t)(ed.n + nm + 1));
+        memcpy(all, ed.e, sizeof(MxEdit) * (size_t)ed.n);
+        for (int i = 0; i < nm; i++) {
+          if (!drop[i]) continue;
+          const uint8_t *ds = g_mx_macros[i].def->base.location.start, *de = g_mx_macros[i].def->base.location.end;
+          MvBuf blank = {0};
+          for (const uint8_t *p = ds; p < de; p++) if (*p == '\n') mvb_puts(&blank, "\n");
+          if (!blank.p) mvb_puts(&blank, "");
+          all[nall].start = ds; all[nall].end = de; all[nall].text = blank.p; nall++;
+        }
+        free(result); result = NULL;
+        if (nall > 0) {
+          qsort(all, (size_t)nall, sizeof(MxEdit), mx_edit_cmp);
+          MvBuf nb = {0};
+          const uint8_t *from = (const uint8_t *)source;
+          for (int i = 0; i < nall; i++) {
+            if (all[i].start < from) continue;   /* nested in an earlier edit */
+            mvb_putn(&nb, (const char *)from, (size_t)(all[i].start - from));
+            mvb_puts(&nb, all[i].text);
+            from = all[i].end;
+          }
+          mvb_putn(&nb, (const char *)from, (size_t)((const uint8_t *)source + len - from));
+          result = nb.p;
+        }
+        int again = 0;
+        if (nall > ed.n) {
+          pm_parser_t rp;
+          sp_pm_parser_init(&rp, result, strlen(result), NULL);
+          pm_node_t *rr = pm_parse(&rp);
+          if (rp.error_list.size == 0) {
+            MxCount rc = { calloc((size_t)nm + 1, sizeof(int)), drop, 1, NULL, 0, 0 };
+            g_parser = &rp;
+            pm_visit_node(rr, mx_count_visit, &rc);
+            g_parser = &parser;
+            for (int i = 0; i < nm; i++)
+              if (drop[i] && rc.counts[i] > 0) { drop[i] = 0; again = 1; }
+            free(rc.counts); free(rc.attr);
+          }
+          pm_node_destroy(&rp, rr);
+          pm_parser_free(&rp);
+        }
+        for (int i = 0; i < nall; i++) {
+          int base = 0;
+          for (int q = 0; q < ed.n && !base; q++) base = all[i].text == ed.e[q].text;
+          if (!base) free(all[i].text);
+        }
+        free(all);
+        if (!again) break;
+      }
+      free(cand); free(drop);
       for (int i = 0; i < ed.n; i++) free(ed.e[i].text);
       free(ed.e);
     }

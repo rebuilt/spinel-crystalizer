@@ -475,6 +475,12 @@ size_t sp_gc_mk_promo_bytes = 0;
    0xfa -> 0xf8, reset by the list sweep that frees or promotes it). */
 void sp_gc_mark_str(const char *s) {
   sp_str_hdr *h = ((sp_str_hdr *)(s - 1)) - 1;
+#ifdef SP_ONE_STRING
+  /* a String born inside its handle (sp_str_alloc_born) lives as the
+     handle's GC object */
+  { void *o = SP_STR_BORN_LINK(h);
+    if (o && (char *)o + sizeof(struct sp_String_s) == (char *)h) { sp_gc_mark(o); return; } }
+#endif
   if (sp_slab_owns(h)) {
     int wy;
     /* SPINEL_GC_VERIFY: a string slot the sweep has freed is nobody's to
@@ -495,7 +501,18 @@ void sp_gc_mark_str(const char *s) {
 #endif
 }
 void sp_gc_mark(void*obj){if(!obj)return;unsigned char pm=((unsigned char*)obj)[-1];if((pm|0x04)==0xfe){sp_gc_mark_str((const char*)obj);return;}
-  if(pm==0xfc||pm==0xff||pm==0xfd||pm==0xf1||pm==0xfb||pm==0xf8)return;sp_gc_hdr*h=(sp_gc_hdr*)((char*)obj-sizeof(sp_gc_hdr));if(sp_gc_verify&&!sp_gc_obj_registered(h))sp_gc_verify_fail(obj,h);if(sp_gc_verify_probe_on){if(!h->old&&h->marked==sp_gc_verify_probe)sp_gc_verify_probe_hit=1;return;}if(sp_gc_young_probe_on){if(!h->old)sp_gc_young_probe_hit=1;return;}if(sp_gc_root_phase&&!h->old)h->aged=1;
+#ifdef SP_ONE_STRING
+  /* one representation (string-one-repr-design.md): the bytes of a handle's
+     payload (marker 0xfd) are held as a String's read face, in a root, a
+     Hash key or a box, so they keep the handle alive: the payload's owner
+     link (sp_fd_own) names it. (The root fiber's guard byte is 0xff under
+     this build, sp_fiber.c, so nothing else is marked 0xfd.) */
+  if(pm==0xfd){sp_str_hdr*fh=(sp_str_hdr*)((char*)obj-sizeof(sp_str_hdr)-1);if(fh->next)sp_gc_mark((void*)fh->next);return;}
+  /* a view of a payload a growth moved (0xf9, sp_fd_retire): its owner
+     still, and the payload is stamped with the cycle that reached it */
+  if(pm==0xf9){sp_str_hdr*fh=(sp_str_hdr*)((char*)obj-sizeof(sp_str_hdr)-1);fh->hash=(uint64_t)sp_gc_mark_gen;if(fh->next)sp_gc_mark((void*)fh->next);return;}
+#endif
+  if(pm==0xfc||pm==0xff||pm==0xfd||pm==0xf9||pm==0xf1||pm==0xfb||pm==0xf8)return;sp_gc_hdr*h=(sp_gc_hdr*)((char*)obj-sizeof(sp_gc_hdr));if(sp_gc_verify&&!sp_gc_obj_registered(h))sp_gc_verify_fail(obj,h);if(sp_gc_verify_probe_on){if(!h->old&&h->marked==sp_gc_verify_probe)sp_gc_verify_probe_hit=1;return;}if(sp_gc_young_probe_on){if(!h->old)sp_gc_young_probe_hit=1;return;}if(sp_gc_root_phase&&!h->old)h->aged=1;
   int was_young=0;
 #ifdef SP_THREADS
   if(sp_gc_par_mark){
@@ -653,7 +670,7 @@ int sp_gc_pin_overflow = 0;
 void sp_gc_pin_remembered_slow(void *obj) {
   if (!obj) return;
   { unsigned char pm = ((unsigned char *)obj)[-1];
-    if (pm == 0xfd || pm == 0xff || pm == 0xf1 || pm == 0xf0 ||
+    if (pm == 0xfd || pm == 0xf9 || pm == 0xff || pm == 0xf1 || pm == 0xf0 ||
         pm == 0xfe || pm == 0xfc || pm == 0xfb || pm == 0xfa || pm == 0xf8) return; }
   sp_gc_hdr *h = (sp_gc_hdr *)obj - 1;
   if (h->pinned) return;
@@ -686,7 +703,7 @@ void sp_gc_wb_slow(void *obj) {
      (ASAN: global-buffer-overflow, and a wandering segfault without it), and a
      literal or a frozen string is not a GC allocation either. */
   { unsigned char pm = ((unsigned char *)obj)[-1];
-    if (pm == 0xfd || pm == 0xff || pm == 0xf1 || pm == 0xf0 ||
+    if (pm == 0xfd || pm == 0xf9 || pm == 0xff || pm == 0xf1 || pm == 0xf0 ||
         pm == 0xfe || pm == 0xfc || pm == 0xfb || pm == 0xfa || pm == 0xf8) return; }
   sp_gc_hdr *h = (sp_gc_hdr *)obj - 1;
   if (!h->old || h->dirty) return;
@@ -1285,7 +1302,13 @@ static void sp_fin_after_mark(int full) {
  * entries of objects the cycle frees are dropped, where the finalizer
  * registry drops its own. The lock is the finalizer registry's rule: never
  * held across an allocation, so no collection stops a mutator inside it. */
+/* (hid, in a runtime built for C extensions: the table of the names an
+   extension sets without the @, which no Ruby code reads; sp_ivtbl_hidden_put) */
+#ifdef SP_CEXT
+typedef struct { const void *obj; void *tbl; void *hid; } sp_ivt_ent;
+#else
 typedef struct { const void *obj; void *tbl; } sp_ivt_ent;
+#endif
 static sp_ivt_ent *sp_ivt; static int sp_ivt_cap;   /* and sp_ivt_n, declared above sp_gc_verify_gen_run */
 static int *sp_ivt_ix; static int sp_ivt_icap;   /* entry index + 1; 0 empty; icap a power of two */
 #ifdef SP_THREADS
@@ -1326,23 +1349,47 @@ void *sp_ivtbl_get(const void *obj) {
   return t;
 }
 
-void sp_ivtbl_put(const void *obj, void *tbl) {
-  if (!obj) return;
-  SP_IVT_LOCK();
+/* the entry of obj, made when it has none (under the lock) */
+static sp_ivt_ent *sp_ivt_entry(const void *obj) {
   if (sp_ivt_icap && sp_ivt_n) {
     int s = sp_ivt_slot(obj);
-    if (sp_ivt_ix[s]) { sp_ivt[sp_ivt_ix[s] - 1].tbl = tbl; SP_IVT_UNLOCK(); return; }
+    if (sp_ivt_ix[s]) return &sp_ivt[sp_ivt_ix[s] - 1];
   }
   if (sp_ivt_n == sp_ivt_cap) {
     sp_ivt_cap = sp_ivt_cap ? sp_ivt_cap * 2 : 16;
     sp_ivt = (sp_ivt_ent *)realloc(sp_ivt, sizeof(sp_ivt_ent) * (size_t)sp_ivt_cap);
     if (!sp_ivt) { fprintf(stderr, "spinel: out of memory\n"); exit(1); }
   }
-  sp_ivt[sp_ivt_n].obj = obj; sp_ivt[sp_ivt_n].tbl = tbl; sp_ivt_n++;
+  memset(&sp_ivt[sp_ivt_n], 0, sizeof(sp_ivt_ent));
+  sp_ivt[sp_ivt_n].obj = obj; sp_ivt_n++;
   if ((size_t)sp_ivt_n * 2 > (size_t)sp_ivt_icap) sp_ivt_reindex(sp_ivt_icap ? sp_ivt_icap * 2 : 32);
   else sp_ivt_ix[sp_ivt_slot(obj)] = sp_ivt_n;
+  return &sp_ivt[sp_ivt_n - 1];
+}
+
+void sp_ivtbl_put(const void *obj, void *tbl) {
+  if (!obj) return;
+  SP_IVT_LOCK();
+  sp_ivt_entry(obj)->tbl = tbl;
   SP_IVT_UNLOCK();
 }
+
+#ifdef SP_CEXT
+void *sp_ivtbl_hidden_get(const void *obj) {
+  void *t = NULL;
+  SP_IVT_LOCK();
+  if (sp_ivt_n && obj) { int s = sp_ivt_slot(obj); if (sp_ivt_ix[s]) t = sp_ivt[sp_ivt_ix[s] - 1].hid; }
+  SP_IVT_UNLOCK();
+  return t;
+}
+
+void sp_ivtbl_hidden_put(const void *obj, void *tbl) {
+  if (!obj) return;
+  SP_IVT_LOCK();
+  sp_ivt_entry(obj)->hid = tbl;
+  SP_IVT_UNLOCK();
+}
+#endif
 
 /* Whether this cycle keeps obj: the finalizer registry's test. A value with
    one of the markers sp_gc_mark passes over (a static or a non-heap object)
@@ -1351,7 +1398,7 @@ void sp_ivtbl_put(const void *obj, void *tbl) {
 static int sp_ivt_key_live(const void *obj, int full) {
   if ((uintptr_t)obj & 7) return 1;   /* a class's key (sp_bivar_key): no object behind it */
   unsigned char pm = ((const unsigned char *)obj)[-1];
-  if (pm == 0xfc || pm == 0xff || pm == 0xfd || pm == 0xf1 || pm == 0xfb || pm == 0xf8) return 1;
+  if (pm == 0xfc || pm == 0xff || pm == 0xfd || pm == 0xf9 || pm == 0xf1 || pm == 0xfb || pm == 0xf8) return 1;
   const sp_gc_hdr *h = (const sp_gc_hdr *)obj - 1;
   return full ? h->marked == sp_gc_mark_gen : (h->old || h->marked == sp_gc_mark_gen);
 }
@@ -1364,7 +1411,13 @@ static void sp_ivt_mark(int full, void (*drain)(void)) {
   for (int more = 1; more; ) {
     more = 0;
     for (int e = 0; e < sp_ivt_n; e++)
-      if (!done[e] && sp_ivt_key_live(sp_ivt[e].obj, full)) { done[e] = 1; more = 1; sp_gc_mark(sp_ivt[e].tbl); }
+      if (!done[e] && sp_ivt_key_live(sp_ivt[e].obj, full)) {
+        done[e] = 1; more = 1;
+        if (sp_ivt[e].tbl) sp_gc_mark(sp_ivt[e].tbl);
+#ifdef SP_CEXT
+        if (sp_ivt[e].hid) sp_gc_mark(sp_ivt[e].hid);
+#endif
+      }
     if (more) drain();
   }
   free(done);
@@ -1379,6 +1432,58 @@ static void sp_ivt_after_mark(int full) {
   if (keep != sp_ivt_n) { sp_ivt_n = keep; sp_ivt_reindex(sp_ivt_icap); }
 }
 static void sp_ivt_drain(void) { sp_gc_mark_drain_all(); sp_gc_mkl_fold(); }
+
+/* The outside payloads a String's growth moved (sp_fd_grow, lib/sp_string.h).
+   A view of the old bytes may still be held -- a temp a frame roots, a Hash
+   key, a box -- and the mark reads the payload's owner link through it, so
+   freeing it at the move sent a later mark into freed (or unmapped) memory.
+   Each is kept, marked 0xf9, until a full cycle's mark reaches no view of it:
+   the mark stamps the payload with its cycle (sp_gc_mark), and the full
+   cycle frees every one it did not stamp. A minor cycle frees none, as its
+   mark does not walk the old objects a view may sit in. */
+/* One list per OS worker, which only that worker appends to, so a growth
+   takes no lock (a shared one under contention cost bm_threaded_render a
+   fifth more instructions); the collector reads them all with the world
+   stopped. */
+typedef struct { char **v; int n, cap; char _pad[64 - sizeof(char **) - 2 * sizeof(int)]; } sp_fd_retired_t;
+#ifdef SP_THREADS
+static sp_fd_retired_t sp_fd_retired[SP_MAX_WORKERS];
+#define SP_FD_RETIRED_MINE (&sp_fd_retired[sp_worker_id])
+#define SP_FD_RETIRED_LISTS SP_MAX_WORKERS
+#else
+static sp_fd_retired_t sp_fd_retired[1];
+#define SP_FD_RETIRED_MINE (&sp_fd_retired[0])
+#define SP_FD_RETIRED_LISTS 1
+#endif
+static int sp_fd_nretired;   /* any list non-empty since the last full sweep */
+void sp_fd_retire(char *base) {
+  sp_str_hdr *fh = (sp_str_hdr *)base;
+  fh->hash = 0;
+  base[sizeof(sp_str_hdr)] = (char)0xf9;
+  sp_fd_retired_t *r = SP_FD_RETIRED_MINE;
+  if (r->n == r->cap) {
+    int nc = r->cap ? r->cap * 2 : 64;
+    char **nv = (char **)realloc(r->v, sizeof(char *) * (size_t)nc);
+    if (!nv) { fprintf(stderr, "spinel: out of memory\n"); exit(1); }
+    r->v = nv; r->cap = nc;
+  }
+  r->v[r->n++] = base;
+  if (!sp_fd_nretired) sp_fd_nretired = 1;
+}
+static void sp_fd_retired_sweep(void) {
+  for (int w = 0; w < SP_FD_RETIRED_LISTS; w++) {
+    sp_fd_retired_t *r = &sp_fd_retired[w];
+    int keep = 0;
+    for (int i = 0; i < r->n; i++) {
+      sp_str_hdr *fh = (sp_str_hdr *)r->v[i];
+      if (fh->hash == (uint64_t)sp_gc_mark_gen) r->v[keep++] = r->v[i];
+      else free(r->v[i]);
+    }
+    r->n = keep;
+  }
+  sp_fd_nretired = 0;
+  for (int w = 0; w < SP_FD_RETIRED_LISTS && !sp_fd_nretired; w++) sp_fd_nretired = sp_fd_retired[w].n > 0;
+}
 
 void sp_gc_collect(void){
   /* The previous cycle's sweep may still be running beside the mutators:
@@ -1524,6 +1629,8 @@ void sp_gc_collect(void){
        While it is set every mark is whole-heap, so nothing is missed; once
        compaction has made room the set is authoritative again. */
     if (sp_gc_pin_overflow && keep < SP_GC_PINNED_MAX) sp_gc_pin_overflow = 0; }
+  /* the moved payloads no view reached, now the marks are final */
+  if (full && sp_fd_nretired) sp_fd_retired_sweep();
   if (sp_fin_n) sp_fin_after_mark(full);
   if (sp_ivt_n) sp_ivt_after_mark(full);
 #ifdef SP_CEXT

@@ -24,6 +24,7 @@
 #include <string.h>
 #include "value_pos.h"
 #include "analyze.h"
+#include "builtin_names.h"
 
 typedef struct {
   int node;     /* the node to visit, or -1: nil by absence */
@@ -220,6 +221,9 @@ static VpWriteKind vp_write_kind(NodeKind k) {
 
 static VpStep vp_step(VpWalk *w, VpItem *cur) {
   const NodeTable *nt = w->nt;
+  if ((w->flags & VP_PARENS_ONLY) &&
+      (nt_kind(nt, cur->node) == NK_ElseNode || nt_kind(nt, cur->node) == NK_InNode))
+    return VPSTEP_LEAF;
   switch (nt_kind(nt, cur->node)) {
 #include "value_pos_arms.inc"
   /* ---- hand-written arms, one per `role: hand` entry of value_edges.yml ---- */
@@ -310,19 +314,35 @@ int for_each_value_position(const NodeTable *nt, int root, unsigned flags, VpFn 
   return vp_walk(nt, root, flags, fn, ud, NULL);
 }
 
+/* vp_one's callback: the first leaf is the answer, and a second leaf, a jump
+   or a gave-up leaf ends the walk with no single answer. */
+typedef struct { int seen, many, nil, node; } Vp1State;
+static int vp1_leaf(const VpLeaf *leaf, void *ud) {
+  Vp1State *o = (Vp1State *)ud;
+  if (o->seen || leaf->kind == VPK_JUMP || leaf->kind == VPK_GAVE_UP) { o->many = 1; return 1; }
+  o->seen = 1;
+  o->nil = leaf->kind == VPK_NIL;
+  o->node = leaf->node;
+  return 0;
+}
+
+Vp1Kind vp_one(const NodeTable *nt, int root, unsigned flags, int *node) {
+  Vp1State o = { 0, 0, 0, -1 };
+  *node = -1;
+  if (root < 0) return VP1_MANY;
+  for_each_value_position(nt, root, flags, vp1_leaf, &o);
+  if (o.many || !o.seen) return VP1_MANY;
+  if (o.nil) return VP1_NIL;
+  *node = o.node;
+  return VP1_NODE;
+}
+
 /* ---- the upward half ---- */
 
 /* How a child hangs from its parent: not a value position of it, a wrapper's
    (parentheses, a statement list's last, an else: its value is the child's),
    or a branch's (a conditional that crossed). */
 enum { VPE_NONE, VPE_WRAP, VPE_BRANCH };
-
-/* A kind the node table has no NK_ value for (a `when` clause, the arguments
-   of a call) is told by its type name. */
-static int vp_is_kind_named(const NodeTable *nt, int id, const char *name) {
-  const char *t = nt_kind(nt, id) == NK_NONE ? nt_type(nt, id) : NULL;
-  return t && strcmp(t, name) == 0;
-}
 
 /* The hand-written upward arms, one per `role: hand` entry of
    value_edges.yml that is neither a jump (the climb reads those) nor a write
@@ -358,12 +378,14 @@ static int vp_up_hand(const NodeTable *nt, int p, int child, unsigned flags, uns
   }
   VpWriteKind wk = (flags & VP_WRITES) ? vp_write_kind(k) : VPW_NONE;
   if (wk != VPW_NONE && child == nt_ref(nt, p, "value")) return VPE_WRAP;
-  /* a `when` clause has no kind of its own: its statements are its value */
-  if (vp_is_kind_named(nt, p, "WhenNode") && child == nt_ref(nt, p, "statements")) return VPE_WRAP;
+  /* a `when` clause: its statements are its value */
+  if (nt_kind(nt, p) == NK_WhenNode && child == nt_ref(nt, p, "statements")) return VPE_WRAP;
   return VPE_NONE;
 }
 
 static int vp_up_edge(const NodeTable *nt, int p, int child, unsigned flags, unsigned shapes) {
+  if ((flags & VP_PARENS_ONLY) &&
+      (nt_kind(nt, p) == NK_ElseNode || nt_kind(nt, p) == NK_InNode)) return VPE_NONE;
   switch (nt_kind(nt, p)) {
 #include "value_pos_edges.inc"
   default:
@@ -401,7 +423,7 @@ VpUpKind vp_climb(const NodeTable *nt, const int *par, int node, unsigned flags,
     up->node = cur; up->parent = p; up->branches = branches; up->reach = reach;
     if (p < 0) return up->kind = VPU_ROOT;
     if (--budget < 0) return up->kind = VPU_GAVE_UP;
-    if (vp_is_kind_named(nt, p, "ArgumentsNode")) {
+    if (nt_kind(nt, p) == NK_ArgumentsNode) {
       int jump = vp_jump_of(nt, par, p, cur, flags);
       if (jump >= 0) { up->parent = jump; return up->kind = VPU_JUMP; }
       return up->kind = VPU_ENDED;
@@ -440,7 +462,7 @@ int vp_up_effect_clause(const NodeTable *nt, const VpUp *up) {
   if (up->kind != VPU_ENDED) return 0;
   if (nt_kind(nt, up->parent) == NK_BeginNode)
     return nt_ref(nt, up->parent, "else_clause") >= 0 && nt_ref(nt, up->parent, "statements") == up->node;
-  return vp_is_kind_named(nt, up->parent, "EnsureNode");
+  return nt_kind(nt, up->parent) == NK_EnsureNode;
 }
 
 /* ---- --dump-value-positions ---- */
@@ -461,7 +483,7 @@ typedef struct {
    parser made, and the builtins spliced in ahead of the program are parsed
    first, so a builtin that grows moved every id of the dump. A program node
    is numbered by how many program nodes come before it (the count
-   comp_node_ord gives it), which the builtins do not change. */
+   comp_node_tag numbers it by), which the builtins do not change. */
 static int *vp_ord_table(const NodeTable *nt) {
   int *ord = malloc((size_t)(nt->count ? nt->count : 1) * sizeof *ord);
   if (!ord) { fprintf(stderr, "spinel: out of memory\n"); exit(1); }
@@ -555,7 +577,7 @@ static void vp_dump_converse(const VpDump *d) {
   for (int n = 0; n < nt->count; n++) {
     int branches, hops;
     unsigned reach;
-    if (d->seen[n] || vp_is_kind_named(nt, n, "WhenNode")) continue;
+    if (d->seen[n] || nt_kind(nt, n) == NK_WhenNode) continue;
     if (vp_dump_top(d, n, &branches, &reach, &hops) == d->root) vp_dump_report(d, n, "climbs to the root, but the walk did not visit it");
   }
 }
@@ -646,6 +668,56 @@ static int vp_check_budget(void) {
   vp_check_init(&k);
   for_each_value_position(nt, p, VP_ALL_FLAGS, vp_check_leaf, &k);
   int ok = k.leaves[VPK_GAVE_UP] == 1 && k.leaves[VPK_EXPR] + k.leaves[VPK_NIL] + k.leaves[VPK_JUMP] == 0;
+  nt_free(nt);
+  return ok;
+}
+
+/* vp_one over parentheses built by hand: `()` is nil, `(a; b)` and `((b))`
+   are b, an `if` is one node when only the wrappers are looked through (and
+   two leaves when its shape is walked), a cycle and no expression are no
+   single answer. */
+static int vp_check_one(void) {
+  NodeTable *nt = nt_new_table();
+  int a = nt_new_node(nt, "IntegerNode"), b = nt_new_node(nt, "IntegerNode");
+  int ps = nt_new_node(nt, "ParenthesesNode"), ss = nt_new_node(nt, "StatementsNode");
+  int two[2] = { a, b };
+  nt_node_set_ref(nt, ps, "body", ss);
+  nt_node_set_arr(nt, ss, "body", two, 2);
+  int empty = nt_new_node(nt, "ParenthesesNode");
+  int inner = nt_new_node(nt, "ParenthesesNode"), is = nt_new_node(nt, "StatementsNode");
+  int one[1] = { b };
+  nt_node_set_ref(nt, inner, "body", is);
+  nt_node_set_arr(nt, is, "body", one, 1);
+  int outer = nt_new_node(nt, "ParenthesesNode"), os = nt_new_node(nt, "StatementsNode");
+  int wrapped[1] = { inner };
+  nt_node_set_ref(nt, outer, "body", os);
+  nt_node_set_arr(nt, os, "body", wrapped, 1);
+  int iff = nt_new_node(nt, "IfNode");
+  nt_node_set_ref(nt, iff, "statements", a);
+  nt_node_set_ref(nt, iff, "subsequent", b);
+  int n = -2, ok = 1;
+  ok &= vp_one(nt, ps, VPS_NONE, &n) == VP1_NODE && n == b;
+  ok &= vp_one(nt, empty, VPS_NONE, &n) == VP1_NIL && n == -1;
+  ok &= vp_one(nt, outer, VPS_NONE, &n) == VP1_NODE && n == b;
+  ok &= vp_one(nt, a, VPS_NONE, &n) == VP1_NODE && n == a;
+  ok &= vp_one(nt, iff, VPS_NONE, &n) == VP1_NODE && n == iff;
+  ok &= vp_one(nt, iff, VPS_ALL, &n) == VP1_MANY && n == -1;
+  ok &= vp_one(nt, -1, VPS_NONE, &n) == VP1_MANY && n == -1;
+  int ret = nt_new_node(nt, "ReturnNode");   /* a jump that is not followed is no value */
+  ok &= vp_one(nt, ret, VPS_NONE, &n) == VP1_MANY && n == -1;
+  int cp = nt_new_node(nt, "ParenthesesNode"), cs = nt_new_node(nt, "StatementsNode");
+  int cyc[1] = { cp };
+  nt_node_set_ref(nt, cp, "body", cs);
+  nt_node_set_arr(nt, cs, "body", cyc, 1);
+  ok &= vp_one(nt, cp, VPS_NONE, &n) == VP1_MANY && n == -1;
+  int clause = nt_new_node(nt, "ElseNode");
+  nt_node_set_ref(nt, clause, "statements", ss);
+  ok &= vp_one(nt, ps, VPS_NONE | VP_PARENS_ONLY, &n) == VP1_NODE && n == b;
+  ok &= vp_one(nt, empty, VPS_NONE | VP_PARENS_ONLY, &n) == VP1_NIL;
+  ok &= vp_one(nt, clause, VPS_NONE | VP_PARENS_ONLY, &n) == VP1_NODE && n == clause;
+  ok &= vp_one(nt, clause, VPS_NONE, &n) == VP1_NODE && n == b;
+  ok &= !vp_is_value_edge(nt, clause, ss, VPS_NONE | VP_PARENS_ONLY);
+  ok &= vp_is_value_edge(nt, clause, ss, VPS_NONE);
   nt_free(nt);
   return ok;
 }
@@ -754,6 +826,7 @@ int value_pos_check(void) {
   if (!vp_check_climb_budget()) { fprintf(stderr, "value-pos-check: a cycle did not end a climb in one gave-up answer\n"); ok = 0; }
   if (!vp_check_logic()) { fprintf(stderr, "value-pos-check: the logical operators did not yield their node and their truth values\n"); ok = 0; }
   if (!vp_check_long()) { fprintf(stderr, "value-pos-check: a wide case or a long elsif chain was not walked in order, or not climbed back\n"); ok = 0; }
+  if (!vp_check_one()) { fprintf(stderr, "value-pos-check: vp_one did not name the one node of a sequence, nil for () and no answer for several\n"); ok = 0; }
   if (ok) printf("value-pos-check: ok\n");
   return ok ? 0 : 1;
 }

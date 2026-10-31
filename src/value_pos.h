@@ -98,6 +98,8 @@ enum {
      for a caller that judges the type the expression has as a whole as well
      as the operands one by one. Not part of VP_ALL_FLAGS. */
   VP_LOGIC_NODES = 1u << 7,
+  /* Leave clause wrappers intact; only parentheses and statement lists peel. */
+  VP_PARENS_ONLY = 1u << 17,
 
   /* The shapes the walk sees through; a shape that is off is a leaf. No bit
      at all means every shape. A walker passes the subset it handled before it
@@ -125,6 +127,18 @@ enum {
 /* Calls fn on each value position of root in source order, depth first (the
    `ensure` clause is never one). Answers the first nonzero fn answered, else 0. */
 int for_each_value_position(const NodeTable *nt, int root, unsigned flags, VpFn fn, void *ud);
+
+/* The one node the value of root comes from, for a caller that asks what an
+   expression is, and not which of several it may be. VP1_NODE: a single
+   ordinary expression, *node (root itself when nothing is a wrapper; `(a; b)`
+   answers b, and `((x))` x). VP1_NIL: the value is nil by absence (`()`, an
+   empty body), *node = -1. VP1_MANY: several positions, a jump that is not
+   followed or a gave-up leaf, or no expression at all (root < 0), *node = -1:
+   the caller does what it does for a value it cannot name. flags are the
+   iterator's; VPS_NONE looks through the wrappers only (parentheses,
+   statement lists, else and `in` clauses), so an `if` or a `case` is one node. */
+typedef enum { VP1_NODE, VP1_NIL, VP1_MANY } Vp1Kind;
+Vp1Kind vp_one(const NodeTable *nt, int root, unsigned flags, int *node);
 
 /* ---- the upward half ----
 

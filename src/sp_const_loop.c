@@ -31,7 +31,7 @@
  *    nowhere else, and named elsewhere only as the receiver of a call that
  *    reads it;
  *  - its block writes only its own locals, from values the evaluator computes
- *    (sp_macro.c's mx_eval), a constant, an `if` / `case` choosing among
+ *    (prism_eval.c's pev_eval), a constant, an `if` / `case` choosing among
  *    those, or `Class.new(Constant)`;
  *  - and otherwise only calls `const_set(name, value)` with a computed
  *    constant name, `instance_variable_set(:@x, value)` on a class it made
@@ -42,6 +42,7 @@
  * leave the core classes whose methods the loop runs alone, give the table
  * no methods of its own, and have no inherited hook (CRuby calls it before
  * the class has a name). Anything else leaves the loop as written. */
+#include "ct_value.h"
 
 typedef enum { CL_MV = 0, CL_CONST, CL_KLASS } ClKind;
 /* lit: a String the table spells as a literal, key or value; frozen: the
@@ -55,8 +56,8 @@ typedef struct { char *name; ClVal v; } ClVar;
 typedef struct {
   ClVar loc[64]; int nloc;
   ClKlass *kl; int nkl, ckl;
-  MxBuf *out;
-  MxCtx mx;          /* the plain values, for mx_eval */
+  MvBuf *out;
+  MxCtx mx;          /* the plain values, for pev_eval */
   const char *src;   /* the whole program */
   const pm_node_t *root;          /* its tree, to look for other definitions of a name */
   const uint8_t *lo, *hi;         /* the loop's own text */
@@ -213,16 +214,13 @@ static bool cl_change_visit(const pm_node_t *n, void *data) {
 static int cl_changed(const pm_node_t *root, const char *const *names, const char *const *meths, int any_recv) {
   ClChange ch = { names, meths, any_recv, 0, NULL };
   pm_visit_node(root, cl_change_visit, &ch);
-  if (ch.hit && getenv("SPINEL_MACRO_DEBUG"))
-    fprintf(stderr, "table loops: changed by %.*s\n", (int)(ch.at->location.end - ch.at->location.start > 60 ? 60 :
-            ch.at->location.end - ch.at->location.start), (const char *)ch.at->location.start);
   return ch.hit;
 }
 
 static void cl_sync(ClCtx *c) {
-  c->mx.nloc = 0;
+  c->mx.ev.nloc = 0;
   for (int i = 0; i < c->nloc && i < 64; i++)
-    if (c->loc[i].v.k == CL_MV) mx_set(c->mx.loc, &c->mx.nloc, 64, c->loc[i].name, c->loc[i].v.mv);
+    if (c->loc[i].v.k == CL_MV) pev_bind(&c->mx.ev, c->loc[i].name, c->loc[i].v.mv);
 }
 
 static ClVal *cl_lookup(ClCtx *c, const char *name) {
@@ -250,11 +248,11 @@ static char *cl_text(const pm_node_t *n) {
 static int cl_eval(ClCtx *c, pm_node_t *n, ClVal *out);
 
 /* the value as Ruby source, where it reads back as itself */
-static int cl_spell(ClCtx *c, ClVal v, MxBuf *b) {
-  if (v.k == CL_CONST) { mxb_puts(b, v.cref); return 1; }
+static int cl_spell(ClCtx *c, ClVal v, MvBuf *b) {
+  if (v.k == CL_CONST) { mvb_puts(b, v.cref); return 1; }
   if (v.k == CL_KLASS) {
     if (!c->kl[v.klass].name) return 0;     /* an anonymous class has no spelling */
-    mxb_puts(b, c->kl[v.klass].name);
+    mvb_puts(b, c->kl[v.klass].name);
     return 1;
   }
   if (v.mv.k == MV_UNDEF) return 0;
@@ -287,7 +285,7 @@ static int cl_eval(ClCtx *c, pm_node_t *n, ClVal *out) {
   case PM_IF_NODE: {
     pm_if_node_t *in = (pm_if_node_t *)n;
     Mv pv;
-    if (!mx_eval(&c->mx, in->predicate, &pv)) return 0;
+    if (!pev_eval(&c->mx.ev, in->predicate, &pv)) return 0;
     pm_statements_node_t *arm = in->statements;
     if (!mv_truthy(pv)) {
       pm_node_t *e = in->subsequent;
@@ -322,7 +320,7 @@ static int cl_eval(ClCtx *c, pm_node_t *n, ClVal *out) {
   default: break;
   }
   out->k = CL_MV;
-  return mx_eval(&c->mx, n, &out->mv);
+  return pev_eval(&c->mx.ev, n, &out->mv);
 }
 
 /* `when` values: an Integer, String or Symbol literal, or an Integer range */
@@ -330,14 +328,14 @@ static int cl_when_matches(ClCtx *c, pm_node_t *w, Mv v, int *hit) {
   if (PM_NODE_TYPE(w) == PM_RANGE_NODE) {
     pm_range_node_t *rg = (pm_range_node_t *)w;
     Mv lo, hi;
-    if (!rg->left || !rg->right || !mx_eval(&c->mx, rg->left, &lo) || !mx_eval(&c->mx, rg->right, &hi) ||
+    if (!rg->left || !rg->right || !pev_eval(&c->mx.ev, rg->left, &lo) || !pev_eval(&c->mx.ev, rg->right, &hi) ||
         lo.k != MV_INT || hi.k != MV_INT) return 0;
     int excl = (w->flags & PM_RANGE_FLAGS_EXCLUDE_END) != 0;
     *hit = v.k == MV_INT && v.i >= lo.i && (excl ? v.i < hi.i : v.i <= hi.i);
     return 1;
   }
   Mv wv;
-  if (!mx_eval(&c->mx, w, &wv) || (wv.k != MV_INT && wv.k != MV_STR && wv.k != MV_SYM)) return 0;
+  if (!pev_eval(&c->mx.ev, w, &wv) || (wv.k != MV_INT && wv.k != MV_STR && wv.k != MV_SYM)) return 0;
   *hit = mv_eq(v, wv);
   return 1;
 }
@@ -345,7 +343,7 @@ static int cl_when_matches(ClCtx *c, pm_node_t *w, Mv v, int *hit) {
 static int cl_exec_stmts(ClCtx *c, pm_statements_node_t *s);
 
 static int cl_exec(ClCtx *c, pm_node_t *n) {
-  MxBuf *o = c->out;
+  MvBuf *o = c->out;
   switch (PM_NODE_TYPE(n)) {
   case PM_LOCAL_VARIABLE_WRITE_NODE: {
     pm_local_variable_write_node_t *w = (pm_local_variable_write_node_t *)n;
@@ -361,7 +359,7 @@ static int cl_exec(ClCtx *c, pm_node_t *n) {
     int is_if = PM_NODE_TYPE(n) == PM_IF_NODE;
     pm_node_t *pred = is_if ? ((pm_if_node_t *)n)->predicate : ((pm_unless_node_t *)n)->predicate;
     Mv pv;
-    if (!mx_eval(&c->mx, pred, &pv)) return 0;
+    if (!pev_eval(&c->mx.ev, pred, &pv)) return 0;
     pm_statements_node_t *then = is_if ? ((pm_if_node_t *)n)->statements : ((pm_unless_node_t *)n)->statements;
     pm_node_t *els = is_if ? ((pm_if_node_t *)n)->subsequent : (pm_node_t *)((pm_unless_node_t *)n)->else_clause;
     if (mv_truthy(pv) == is_if) return cl_exec_stmts(c, then);
@@ -372,7 +370,7 @@ static int cl_exec(ClCtx *c, pm_node_t *n) {
   case PM_CASE_NODE: {
     pm_case_node_t *cs = (pm_case_node_t *)n;
     Mv v;
-    if (!cs->predicate || !mx_eval(&c->mx, cs->predicate, &v)) return 0;
+    if (!cs->predicate || !pev_eval(&c->mx.ev, cs->predicate, &v)) return 0;
     for (size_t i = 0; i < cs->conditions.size; i++) {
       pm_when_node_t *wn = (pm_when_node_t *)cs->conditions.nodes[i];
       if (PM_NODE_TYPE(cs->conditions.nodes[i]) != PM_WHEN_NODE) return 0;
@@ -397,8 +395,8 @@ static int cl_exec(ClCtx *c, pm_node_t *n) {
     int ok = 0;
     if (self_recv && argc == 2 && strcmp(name, "const_set") == 0) {
       Mv cnm; ClVal v;
-      if (mx_eval(&c->mx, args->nodes[0], &cnm) && (cnm.k == MV_STR || cnm.k == MV_SYM) &&
-          isupper((unsigned char)cnm.s[0]) && mx_sym_plain(cnm.s) && cnm.s[strlen(cnm.s) - 1] != '?' &&
+      if (pev_eval(&c->mx.ev, args->nodes[0], &cnm) && (cnm.k == MV_STR || cnm.k == MV_SYM) &&
+          isupper((unsigned char)cnm.s[0]) && mv_sym_plain(cnm.s) && cnm.s[strlen(cnm.s) - 1] != '?' &&
           cnm.s[strlen(cnm.s) - 1] != '!' && cnm.s[strlen(cnm.s) - 1] != '=' &&
           !cl_name_taken(c, cnm.s) && cl_eval(c, args->nodes[1], &v)) {
         cl_take_name(c, cnm.s);
@@ -406,14 +404,14 @@ static int cl_exec(ClCtx *c, pm_node_t *n) {
           /* the class takes its name: its definition, with what was set on it */
           ClKlass *k = &c->kl[v.klass];
           k->name = strdup(cnm.s);
-          mxb_puts(o, "class "); mxb_puts(o, k->name); mxb_puts(o, " < "); mxb_puts(o, k->parent);
-          mxb_puts(o, "; "); mxb_puts(o, k->ivars); mxb_puts(o, "end; ");
+          mvb_puts(o, "class "); mvb_puts(o, k->name); mvb_puts(o, " < "); mvb_puts(o, k->parent);
+          mvb_puts(o, "; "); mvb_puts(o, k->ivars); mvb_puts(o, "end; ");
           ok = 1;
         }
         else {
-          MxBuf vb = {0};
+          MvBuf vb = {0};
           if (cl_spell(c, v, &vb)) {
-            mxb_puts(o, cnm.s); mxb_puts(o, " = "); mxb_puts(o, vb.p ? vb.p : "nil"); mxb_puts(o, "; ");
+            mvb_puts(o, cnm.s); mvb_puts(o, " = "); mvb_puts(o, vb.p ? vb.p : "nil"); mvb_puts(o, "; ");
             ok = 1;
           }
           free(vb.p);
@@ -423,9 +421,9 @@ static int cl_exec(ClCtx *c, pm_node_t *n) {
     else if (!self_recv && argc == 2 && strcmp(name, "instance_variable_set") == 0) {
       ClVal r, v; Mv ivn;
       if (cl_eval(c, cn->receiver, &r) && r.k == CL_KLASS && !c->kl[r.klass].name &&
-          mx_eval(&c->mx, args->nodes[0], &ivn) && (ivn.k == MV_SYM || ivn.k == MV_STR) &&
-          ivn.s[0] == '@' && ivn.s[1] != '@' && mx_sym_plain(ivn.s + 1) && cl_eval(c, args->nodes[1], &v)) {
-        MxBuf vb = {0};
+          pev_eval(&c->mx.ev, args->nodes[0], &ivn) && (ivn.k == MV_SYM || ivn.k == MV_STR) &&
+          ivn.s[0] == '@' && ivn.s[1] != '@' && mv_sym_plain(ivn.s + 1) && cl_eval(c, args->nodes[1], &v)) {
+        MvBuf vb = {0};
         if (cl_spell(c, v, &vb)) {
           ClKlass *k = &c->kl[r.klass];
           size_t need = strlen(k->ivars) + strlen(ivn.s) + (vb.p ? strlen(vb.p) : 3) + 8;
@@ -440,11 +438,11 @@ static int cl_exec(ClCtx *c, pm_node_t *n) {
     else if (!self_recv && argc == 2 && strcmp(name, "[]=") == 0 &&
              (PM_NODE_TYPE(cn->receiver) == PM_CONSTANT_READ_NODE || PM_NODE_TYPE(cn->receiver) == PM_CONSTANT_PATH_NODE)) {
       ClVal kv, v;
-      MxBuf kb = {0}, vb = {0};
+      MvBuf kb = {0}, vb = {0};
       if (cl_eval(c, args->nodes[0], &kv) && cl_eval(c, args->nodes[1], &v) &&
           cl_spell(c, kv, &kb) && cl_spell(c, v, &vb)) {
         char *rt = cl_text(cn->receiver);
-        mxb_puts(o, rt); mxb_puts(o, "["); mxb_puts(o, kb.p); mxb_puts(o, "] = "); mxb_puts(o, vb.p); mxb_puts(o, "; ");
+        mvb_puts(o, rt); mvb_puts(o, "["); mvb_puts(o, kb.p); mvb_puts(o, "] = "); mvb_puts(o, vb.p); mvb_puts(o, "; ");
         free(rt);
         ok = 1;
       }
@@ -552,7 +550,7 @@ static int cl_table(ClCtx *c, pm_node_t *h, Mv **keys, Mv **vals, int *n) {
     pm_node_t *e = hn->elements.nodes[i];
     if (PM_NODE_TYPE(e) != PM_ASSOC_NODE) return 0;
     pm_assoc_node_t *as = (pm_assoc_node_t *)e;
-    if (!mx_eval(&c->mx, as->key, &(*keys)[i]) || !mx_eval(&c->mx, as->value, &(*vals)[i])) return 0;
+    if (!pev_eval(&c->mx.ev, as->key, &(*keys)[i]) || !pev_eval(&c->mx.ev, as->value, &(*vals)[i])) return 0;
     if ((*keys)[i].k == MV_ARR || (*vals)[i].k == MV_ARR) return 0;
     for (int j = 0; j < i; j++) if (mv_eq((*keys)[i], (*keys)[j])) return 0;   /* a repeated key */
   }
@@ -603,7 +601,7 @@ static void cl_try_body(ClWalk *w, pm_statements_node_t *st) {
     if (!cl_table(&c, ((pm_constant_write_node_t *)def)->value, &keys, &vals, &n)) { free(keys); free(vals); continue; }
     char *kname = mx_name(((pm_required_parameter_node_t *)ps->requireds.nodes[0])->name);
     char *vname = mx_name(((pm_required_parameter_node_t *)ps->requireds.nodes[1])->name);
-    MxBuf out = {0};
+    MvBuf out = {0};
     c.out = &out;
     int ok = 1;
     for (int e = 0; e < n && ok; e++) {
@@ -621,11 +619,11 @@ static void cl_try_body(ClWalk *w, pm_statements_node_t *st) {
     if (ok) {
       int lines = 0;
       for (const uint8_t *p = s->location.start; p < s->location.end; p++) if (*p == '\n') lines++;
-      MxBuf rep = {0};
-      mxb_puts(&rep, out.p ? out.p : "");
+      MvBuf rep = {0};
+      mvb_puts(&rep, out.p ? out.p : "");
       { char *rv = cl_text(cn->receiver);   /* Hash#each answers its receiver */
-        mxb_puts(&rep, rv); free(rv); }
-      for (int q = 0; q < lines; q++) mxb_puts(&rep, "\n");
+        mvb_puts(&rep, rv); free(rv); }
+      for (int q = 0; q < lines; q++) mvb_puts(&rep, "\n");
       MxEdits *ed = w->ed;
       if (ed->n == ed->cap) { ed->cap = ed->cap ? ed->cap * 2 : 8; ed->e = realloc(ed->e, sizeof(MxEdit) * (size_t)ed->cap); }
       ed->e[ed->n].start = s->location.start;
@@ -633,9 +631,6 @@ static void cl_try_body(ClWalk *w, pm_statements_node_t *st) {
       ed->e[ed->n].text = rep.p;
       ed->n++;
     }
-    else if (getenv("SPINEL_MACRO_DEBUG"))
-      fprintf(stderr, "table loop not expanded: %.*s\n", (int)(s->location.end - s->location.start > 60 ? 60 : s->location.end - s->location.start),
-              (const char *)s->location.start);
     free(out.p); free(kname); free(vname); free(keys); free(vals);
     for (int k = 0; k < c.nkl; k++) { free(c.kl[k].name); free(c.kl[k].ivars); }
     free(c.kl);
@@ -663,17 +658,15 @@ static char *sp_expand_table_loops(const char *source) {
       strstr(source, "def instance_variable_set")) return NULL;
   /* an inherited hook is called by CRuby while the new class has no name */
   if (strstr(source, "inherited")) {
-    if (getenv("SPINEL_MACRO_DEBUG")) fprintf(stderr, "table loops not expanded: the program has an inherited hook\n");
     return NULL;
   }
   /* a constant reached by name at run time is a write this pass can't see */
   if (strstr(source, "const_get")) {
-    if (getenv("SPINEL_MACRO_DEBUG")) fprintf(stderr, "table loops not expanded: the program calls const_get\n");
     return NULL;
   }
   size_t len = strlen(source);
   pm_parser_t parser;
-  pm_parser_init(&parser, (const uint8_t *)source, len, NULL);
+  sp_pm_parser_init(&parser, source, len, NULL);
   pm_node_t *root = pm_parse(&parser);
   char *result = NULL;
   const pm_parser_t *sv = g_parser;
@@ -687,26 +680,22 @@ static char *sp_expand_table_loops(const char *source) {
                                      "include", "define_method", "send", "__send__", "public_send",
                                      "alias_method", "remove_method", "undef_method", NULL };
   int core_changed = parser.error_list.size == 0 && cl_changed(root, core, via, 1);
-  if (core_changed && getenv("SPINEL_MACRO_DEBUG"))
-    fprintf(stderr, "table loops not expanded: the program changes a core class\n");
   if (parser.error_list.size == 0 && !core_changed) {
     MxEdits ed = {0};
     ClWalk w = { &ed, root, source };
     pm_visit_node(root, cl_visit, &w);
     if (ed.n > 0) {
       qsort(ed.e, (size_t)ed.n, sizeof(MxEdit), mx_edit_cmp);
-      MxBuf nb = {0};
+      MvBuf nb = {0};
       const uint8_t *from = (const uint8_t *)source;
       for (int i = 0; i < ed.n; i++) {
         if (ed.e[i].start < from) continue;
-        mxb_putn(&nb, (const char *)from, (size_t)(ed.e[i].start - from));
-        mxb_puts(&nb, ed.e[i].text);
+        mvb_putn(&nb, (const char *)from, (size_t)(ed.e[i].start - from));
+        mvb_puts(&nb, ed.e[i].text);
         from = ed.e[i].end;
       }
-      mxb_putn(&nb, (const char *)from, (size_t)((const uint8_t *)source + len - from));
+      mvb_putn(&nb, (const char *)from, (size_t)((const uint8_t *)source + len - from));
       result = nb.p;
-      if (getenv("SPINEL_MACRO_DEBUG"))
-        for (int i = 0; i < ed.n; i++) fprintf(stderr, "table loop: %s\n", ed.e[i].text);
     }
     for (int i = 0; i < ed.n; i++) free(ed.e[i].text);
     free(ed.e);

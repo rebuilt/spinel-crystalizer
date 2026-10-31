@@ -58,6 +58,9 @@ How the compiler is built and where it is going. Not needed to *use* Spinel.
   the rest of the compiler consumes.
 - **[internals/analyze-ir.md](internals/analyze-ir.md)** -- the analyze ↔ codegen
   contract (the shared in-memory `Compiler` model).
+- **[internals/architecture.md](internals/architecture.md)** -- where a change
+  goes: the layer that owns each decision, its entry points, how the old way
+  looks in a diff, and the verifiers that keep each layer and the C in step.
 - **[internals/crystal-backend.md](internals/crystal-backend.md)** -- an
   experimental second codegen target (`--target=crystal`) that emits Crystal
   instead of C, reusing the same analysis. A proof-of-concept, not a replacement

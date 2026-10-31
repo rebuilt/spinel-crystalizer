@@ -5,7 +5,7 @@ should behave the same under CRuby. One place Spinel used to be a *superset*
 instead was `require`. Some stdlib that CRuby gates behind a `require` --
 `StringIO`, `IO#winsize`, and friends -- was always available in Spinel, so code
 that forgot the `require` ran under Spinel but raised `NameError` /
-`NoMethodError` under CRuby. The **require-gate** closes that gap.
+`NoMethodError` under CRuby. **Strict require** closes that gap.
 
 This document describes how `require` works today, which stdlib needs which
 `require`, and how features are resolved. The planned package system is sketched
@@ -28,17 +28,17 @@ of Strings the program can read and change, but it starts empty and a change to
 it looks nothing up. A `require` that names something Spinel cannot provide is
 reported when you compile, not when you run.
 
-## The require-gate
+## Strict require
 
-The require-gate makes require-gated stdlib unavailable unless you `require` it,
-matching CRuby. It is currently **opt-in**: pass `--require-gate`, or set the
-environment variable `SPINEL_REQUIRE_GATE=1`, when compiling. With it off (the
+Strict require makes require-only stdlib unavailable unless you `require` it,
+matching CRuby. It is currently **opt-in**: pass `--strict-require`, or set the
+environment variable `SPINEL_STRICT_REQUIRE=1`, when compiling. With it off (the
 default today) the old always-available behaviour is preserved. The gate is
 expected to become the default at a future release boundary.
 
 ```sh
-spinel --require-gate myprogram.rb
-SPINEL_REQUIRE_GATE=1 spinel myprogram.rb   # the same switch
+spinel --strict-require myprogram.rb
+SPINEL_STRICT_REQUIRE=1 spinel myprogram.rb   # the same switch
 ```
 
 `spin build` always compiles with the gate on: inside a resolved dependency set
@@ -47,7 +47,7 @@ than something to warn past. `spin flags` hands the flag to a build driven from
 outside spin, which is why it has a flag spelling at all -- an environment
 assignment cannot ride inside a flag string.
 
-### Require-gated stdlib
+### Require-only stdlib
 
 These are provided by Spinel but, like CRuby, only after their `require`:
 
@@ -62,7 +62,7 @@ These are provided by Spinel but, like CRuby, only after their `require`:
 | `require "pathname"` | `Pathname` | uninitialized constant |
 | `require "pathname"` | `Pathname()` (the `Kernel` conversion method) | `NoMethodError` |
 | `require "io/console"` | `IO#winsize` | `NoMethodError` |
-| `require "time"` | `Time#iso8601` | `NoMethodError` |
+| `require "time"` | `Time#iso8601`, `Time.parse`, `Time.strptime` | `NoMethodError` |
 | `require "bigdecimal"` | `BigDecimal`, `BigDecimal()` (a minimal subset: see `packages/bigdecimal/bigdecimal.rb`) | `NoMethodError` (`BigDecimal()`) |
 
 `socket` is the strictest of these: its `require` is mandatory even with the
@@ -129,6 +129,7 @@ like `ffi`),
 `benchmark` (CRuby's own gem, unmodified), `shellwords` (likewise), `find` (likewise, but for one line; see its note),
 `getoptlong` (the bundled gem, unmodified; pinned in `packages/getoptlong/README.md`),
 `observer` (the bundled gem, unmodified; pinned in `packages/observer/README.md`),
+`did_you_mean` (its spell checker and formatter; see `packages/did_you_mean/README.md`),
 `fileutils`, `tmpdir`, `zlib`, `logger` (a compact implementation of its API),
 `benchmark` (CRuby's own gem, unmodified),
 `bigdecimal` (a minimal subset, see `packages/bigdecimal/bigdecimal.rb`),
@@ -139,7 +140,8 @@ interrupts through `Thread#raise`, so not on the main thread yet),
 in Ruby with Psych's scalar rules and libyaml's emitter choices; what is
 left out is listed at the top of `packages/psych/psych.rb`)
 (plus the `stringio`/`strscan`/`json` marker shims for their C-backed
-features). `net/http` and `uri` are there, `net/smtp` (ruby/net-smtp with
+features). `net/http` and `uri` are there, `resolv` (address lookup over the
+hosts file and the system resolver; see `packages/resolv/resolv.rb`), `net/smtp` (ruby/net-smtp with
 `net/protocol`, vendored in `packages/net`; see its README.md), and so
 is `openssl` -- the one that is conditional: it is glue over the system libssl, so it exists only where those
 headers did at build time, and `require "openssl"` is otherwise the
@@ -157,6 +159,12 @@ anywhere, in the entry file or in a file it requires, gets `require "set"`
 prepended, and one that references `IO::Buffer` gets
 `require "io/buffer"` (packages/io) the same way. Writing the require
 explicitly is fine too -- the splice only fills it in when absent.
+
+`require "time"` is the runtime's C, except in a program whose code calls
+`Time.parse` or `Time.strptime`: that one also gets CRuby's time.rb
+(`packages/time`) spliced in, which reads those through `Date._parse` and
+`Date._strptime` and so brings in `date`. A program that only formats keeps
+its C and its size.
 
 ## Providing your own feature
 
@@ -210,6 +218,6 @@ does for you.
   Spinel never writes build artifacts next to a feature's sources. A C-backed
   feature's compiled objects go to a separate build cache, so a feature tree can
   be shared or mounted read-only.
-- Spinel's own require-gated stdlib will eventually be carved out of the
+- Spinel's own require-only stdlib will eventually be carved out of the
   compiler into ordinary feature packages, resolved exactly like a third-party
   one.

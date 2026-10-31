@@ -19,7 +19,8 @@
 enum {
   BOP_READ_NUMERIC = 1u,
   BOP_READ_CONTAINER = 2u,
-  BOP_READ_STRING = 4u
+  BOP_READ_STRING = 4u,
+  BOP_READ_ARRAY_INTACT = 8u   /* reads an Array and leaves it as it is (a template over a constant's elements) */
 };
 enum {
   BOP_MUT_LOCAL = 1u,
@@ -34,6 +35,45 @@ int bop_name_mutates(const char *name, unsigned sites);
    through its generic entry (an_bi_generic_splat, bi_generic_fn), and up to
    how many arguments (*most, -1 for every count the builtin takes). */
 int bop_generic_entry(const char *name, int *most);
+
+/* ---- what a builtin calls back on the values it is handed ----
+   Generated from CRuby (src/builtin_callbacks.inc, tools/gen_builtin_callbacks.rb):
+   for a builtin method, the methods of the objects it is handed that it calls
+   without the program naming them, and in what role the object is handed over.
+   A role is the position the object is in when the builtin calls it. */
+enum {
+  BCR_ARG = 1u,     /* an argument */
+  BCR_ELEM = 2u,    /* an element of the receiver, or of an argument that is a collection */
+  BCR_BLOCK = 4u,   /* a value the block answers */
+  BCR_SELF = 8u,    /* the receiver, when it is a program subclass of the core class */
+  BCR_CLASS = 16u,  /* a class object handed over (raise K, K as a key) */
+  BCR_PORT = 32u,   /* an IO argument */
+  BCR_ASKED = 64u,  /* asked through rb_check_funcall: respond_to?, respond_to_missing?, method_missing */
+  BCR_LOADED = 128u,/* an object the data builds (Marshal.load, YAML.unsafe_load): any class of the program may receive it */
+  BCR_GVAR = 256u,  /* $stdout or $stderr holding the object: the assignment is a write of a port global, whose row keeps it */
+  BCR_HOOK = 512u,  /* the receiver, a class or module of the program: a singleton hook it defines that the builtin calls (const_get: const_missing) */
+  BCR_ALL = 1023u
+};
+typedef struct { const char *name; unsigned roles; } BopCallback;
+/* What any core method called `builtin` may call back, the union over its
+   receivers: the callbacks written to *out and their count, 0 for a name that
+   is no core method, -1 for a core name the table does not cover (nothing
+   was probed for it: it may call anything). For a pass that runs before
+   types exist. */
+int bop_name_callbacks(const char *builtin, const BopCallback **out);
+/* Every callback name with the roles in which some builtin calls it, sorted;
+   their number */
+int bop_callback_names(const BopCallback **out);
+/* The roles in which some builtin calls `name` (BCR_ bits), 0 for a name none does */
+unsigned bop_callback_roles(const char *name);
+/* The callbacks of `builtin` on one receiver class ("Array"; "File." for a
+   singleton method), for the typed passes. -1 means unknown, as it does for
+   bop_name_callbacks: that receiver was not probed for it, and the caller
+   treats the builtin as one that may call anything. */
+int bop_class_callbacks(const char *recv_class, const char *builtin, const BopCallback **out);
+/* --check-bop-callbacks: the generated tables' order and shape; answers the
+   number of problems */
+int builtin_ops_callbacks_check(void);
 
 /* The runtime call behind a zero-argument IO/String row. Boxed dispatch
    owns its tag and result-slot guards; it shares the call facts with the
@@ -168,7 +208,7 @@ typedef enum {
 /* A set of argument kinds, one bit per TyKind: BOP_K(TY_INT) | BOP_K(TY_FLOAT) */
 typedef unsigned long long BopKinds;
 #define BOP_K(k) (1ULL << (k))
-_Static_assert(TY_STRH_ARRAY < 64, "a BopKinds set holds a bit per TyKind");
+_Static_assert(TY_FLOAT_ARRAY_ARRAY < 64, "a BopKinds set holds a bit per TyKind");
 
 typedef struct BuiltinOp {
   TyKind recv;            /* receiver kind the row applies to */
@@ -303,8 +343,9 @@ typedef struct BuiltinOp {
                                            Str or Float array's boxed (nil on a miss),
                                            any other's an Integer */
 #define BOPR_ARRAY_TUPLES ((TyKind)-19) /* blockless combination & co.: a poly array
-                                           materializes the tuples, any other array
-                                           answers an Enumerator */
+                                           whose position keeps the tuples (BOPX_KEPT)
+                                           materializes them, any other call answers an
+                                           Enumerator */
 #define BOPR_ARRAY_PLUS  ((TyKind)-20)  /* Array#+(other): bop_result_args. An Array
                                            of the receiver's kind or an untyped one
                                            (an empty literal) keeps the receiver's
@@ -337,6 +378,8 @@ typedef struct BuiltinOp {
 #define BOPR_HASH_STORE  ((TyKind)-26)  /* Hash#[]= and store(key, value): the
                                            value's kind unified with the Hash's
                                            value kind */
+#define BOPR_ARRAY_SUM_SEED ((TyKind)-27) /* blockless Array#sum(seed): the seed
+                                           and element kinds, in the build mode */
 
 /* argc_max of a row that takes any number of arguments */
 #define BOP_ARGC_ANY 127
@@ -386,8 +429,14 @@ TyKind bop_result(const BuiltinOp *op, TyKind rt);
    does. arg_of(ud, i) answers argument i's kind, as for
    bop_find_arg, and is called only for those rows. TY_UNKNOWN where the row
    states no kind for these operands. It reads no node: the caller brings
-   the kinds. */
-TyKind bop_result_args(const BuiltinOp *op, TyKind rt, int argc, BopArgKind arg_of, const void *ud);
+   the kinds. BOPR_ARRAY_SUM_SEED reads the seed through fold_seed_kind at
+   the caller and takes the integer overflow mode, and BOPR_ARRAY_TUPLES
+   whether the call keeps its tuples, through facts (BOPX_*). */
+TyKind bop_result_args(const BuiltinOp *op, TyKind rt, int argc, BopArgKind arg_of, const void *ud, int facts);
+/* Facts about the call that no operand's kind carries, for bop_result_args */
+#define BOPX_PROMOTE 1  /* --int-overflow=promote */
+#define BOPX_KEPT    2  /* a blockless combination & co. whose position keeps
+                           the tuples as an Array (an_blockless_tuples_kept) */
 
 /* The BOPF_BOXED row of kind rt for `name`, or NULL. */
 const BuiltinOp *bop_find_boxed(TyKind rt, const char *name, int argc, int has_block);
@@ -401,6 +450,12 @@ const BuiltinOp *bop_find_boxed(TyKind rt, const char *name, int argc, int has_b
    flags sit on the unguarded rows, the ones a lookup without the
    arguments' kinds finds. */
 int bop_answers_self(TyKind rt, const char *name, int argc, int has_block);
+/* Whether that call's value is its receiver itself, or nil (a bang that
+   changed nothing): a BOPF_SELF, BOPF_SELF_OR_NIL or BOPF_SELF_EXACT row,
+   or, given a block, an iterator row (iter_row_of) answering IA_RECV or
+   IA_BLOCKVALS_INPLACE (each, tap, map!). The value is then another name
+   of the receiver's object, not a copy of it. */
+int bop_answers_recv(TyKind rt, const char *name, int argc, int has_block);
 /* Whether that call reads its arguments of the receiver's builtin class as
    that builtin (BOPF_ARGS_BUILTIN), looked up as bop_answers_self does. */
 int bop_args_as_builtin(TyKind rt, const char *name, int argc, int has_block);
@@ -498,20 +553,9 @@ typedef enum {
    family's default row's when the name has none, or 0 when the family has
    no default either. */
 int bop_share(TyKind fam, const char *name);
-/* Does every builtin kind that has `name` at this call shape (argc
-   arguments, a block when has_block) answer it keeping none of the Strings
-   it is handed and answering none it was handed: is each row of the name a
-   family's whose methods do so (a String, an IO, a scalar) with that
-   family's share fact BSH_PURE, and no Object or Kernel row the name's?
-   A receiver of any other builtin kind then has no such method. */
-int bop_share_pure_anywhere(const char *name, int argc, int has_block);
 int builtin_ops_share_check(void);
 /* Exact name lookup, including iterator contracts. */
 int bop_share_named(TyKind fam, const char *name);
-/* the share row every builtin receiver agrees on for the name: Object's own
-   row, else the String, Array and Hash rows when all three have one and
-   they agree; 0 when they differ or any is missing */
-int bop_share_uniform(const char *name);
 /* The distinct share kinds of `name` across Object's row and the String,
    Array and Hash rows, whichever of those the receiver turns out to be:
    written to out[0..max), their count answered, 0 when no row names it. */
@@ -588,12 +632,14 @@ typedef struct IterRow {
 /* The first row of family fam for `name` that takes argc arguments (any
    count when argc < 0) and carries none of the flags in `skip`, or NULL. */
 const IterRow *iter_row(TyKind fam, const char *name, int argc, unsigned skip);
-/* Does the iterator `name` of family fam, given argc arguments, keep none of
-   the values its block answers? It answers its receiver, some of its
-   elements or the memo it was handed (each_with_object), and at most tests
-   or compares a block's value (select, sort_by), so the block's value is
-   dropped once the step has read it. 0 for a name with no row. */
-int iter_keeps_no_block_value(TyKind fam, const char *name, int argc);
+/* Has some receiver family a row for `name`: is it a builtin iterator,
+   one that yields to its block before it answers? (The load-phase record
+   asks it of a block whose receiver is not typed yet.) */
+int iter_row_named(const char *name);
+/* The iterator row a call with a block reads on a receiver of kind rt:
+   any receiver's (tap, then, each_with_object), else its family's (an
+   Array's, a Hash's, a Range's, ...), or NULL. */
+const IterRow *iter_row_of(TyKind rt, const char *name, int argc);
 /* The kind the value at position k of a step has, on a receiver of kind rt
    (TY_POLY: a boxed receiver, whose elements are boxed). */
 TyKind iter_yield_kind(const IterRow *r, int k, TyKind rt);

@@ -35,12 +35,14 @@ int emit_call_regexp_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, cons
 int emit_call_regexp_class_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, const char *name, int recv, int argc, const int *argv);
 int emit_call_symbol_bool_string_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, const char *name, int recv, int argc, const int *argv, TyKind rt);
 int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, const char *name, int recv, int argc, const int *argv);
+int emit_marshal_value_call(Compiler *c, int id, Buf *b);   /* codegen_call_module.c */
 int emit_call_module_fn_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, const char *name, int recv, int argc, const int *argv);
 int emit_call_builtin_cmethod_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, const char *name, int recv, int argc, const int *argv);
 int emit_call_enum_random_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, const char *name, int recv, int argc, const int *argv);
 int emit_call_exception_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, const char *name, int recv, int argc, const int *argv);
 int emit_call_raise_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, const char *name, int recv);
 int emit_call_kernel_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, const char *name, int recv, int argc, const int *argv);
+int emit_io_select(Compiler *c, int argc, const int *argv, Buf *b);
 int emit_call_kernel_flow_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, const char *name, int recv, int argc, const int *argv);
 int emit_call_append_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, const char *name, int recv, int argc, const int *argv);
 int emit_call_store_value_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, const char *name, int recv, int argc, const int *argv, TyKind rt);
@@ -86,6 +88,7 @@ void emit_ie_param_default(Compiler *c, TyKind t, Buf *b);
 int emit_ie_poly(Compiler *c, int id, Buf *b);
 int emit_ie_proc(Compiler *c, int id, int recv, int self_cls, int blk, int tramp, Buf *b);
 int emit_ie_untraced(Compiler *c, int id, int recv, int blk, Buf *b);
+int emit_ie_non_proc_block(Compiler *c, int id, int recv, int blk, Buf *b);
 extern int g_ie_poly_node;
 int ie_body_has_break_next(Compiler *c, int node);
 int ie_body_ivar_write(const NodeTable *nt, int node);
@@ -103,7 +106,6 @@ int emit_int_operand_fail(Compiler *c, int id, int recv, int arg, int is_shift, 
 int exc_subclass_defines_cmp(Compiler *c);
 int obj_cmp_by_identity(TyKind t);
 int object_defines_cmp(Compiler *c);
-void scalar_nil_test(TyKind t, const char *v, char *out, size_t n);
 int any_class_defines(Compiler *c, const char *qm);
 int any_class_responds(Compiler *c, const char *qm);
 int class_implicit_responds(Compiler *c, int cid, const char *qm);
@@ -120,8 +122,9 @@ extern const char *const enumerable_names[];
 extern int g_rto_nil_obj;
 extern int g_rto_by_cls;
 int emit_respond_to_by_cls(Compiler *c, int recv, const char *qm, int argc, const int *argv, Buf *b);
+extern int g_rto_exc;
+int emit_respond_to_exc_cls(Compiler *c, int recv, const char *qm, int argc, const int *argv, Buf *b);
 int method_hidden_from_reflection(Compiler *c, int cid, const char *m);
-int name_is_synth_method(Compiler *c, const char *m);
 int refl_member_of_struct_superclass(Compiler *c, int ci, const char *m);
 int respond_to_static_answer(Compiler *c, int id, int recv, TyKind rt, const char *qm, int argc, const int *argv);
 int respond_to_user_defined(Compiler *c, int id, int recv);
@@ -145,6 +148,11 @@ void emit_ffi_callback_arg(Compiler *c, int cbidx, int argnode, Buf *out);
 void emit_ffi_num_arg(Compiler *c, int arg, TyKind at, const char *spec, int dbl, Buf *b);
 int emit_or_take_back(Compiler *c, int id, Buf *b, int (*fn)(Compiler *, int, Buf *));
 int emit_sg_accessor(Compiler *c, int id, int ci, const char *cn, const char *name, int argc, const int *argv, Buf *b);
+/* Does a value of class k answer call `call`'s `name` by a `class << self`
+   accessor ahead of any class method of the name? And the arms of those
+   classes in the class-tag ternary over the boxed value in _t<tv>. */
+int cls_sg_accessor_first(Compiler *c, int call, int k, const char *name, int argc);
+void emit_boxed_cls_sg_first_arms(Compiler *c, int id, const char *name, int argc, const int *argv, int tv, Buf *b);
 int cls_value_sg_accessor_named(Compiler *c, const char *name, int argc);
 int emit_cls_value_sg_accessor_of(Compiler *c, int id, int recv, const char *ktext, const char *name, int argc,
                                   const int *argv, Buf *b);
@@ -164,12 +172,20 @@ int ctor_block_splices(Compiler *c, int id);
 void emit_builtin_new_arms(Compiler *c, int argc, const int *atmp, int rt2, int kt, int boxed, Buf *b);
 int emit_class_new_call(Compiler *c, int id, Buf *b);
 void emit_class_value_new_kw(Compiler *c, int id, int recv, int boxed, Buf *b);
+/* The head of a Class-value `new` switch on `_t<kt>` (an sp_Class, or a
+   boxed value when `boxed`), its result `_t<rt2>` seeded nil. A box's
+   cls_id selects a constructor only when it holds a Class: an Integer's, a
+   Symbol's or nil's can equal a user class's index, and a user
+   object's is its class's, so anything else
+   switches on -1, no arm's label, and takes the default's NoMethodError. */
+void emit_class_value_new_switch(Compiler *c, int rt2, int kt, int boxed, Buf *b);
 void emit_ctor_arm_case(Compiler *c, int ci, int rt2, int self_t, const char *pre, const char *args, int given, Buf *b);
 void struct_nil_fill_stmts(Compiler *c, int ci, int given, const char *obj, Buf *out);
 void emit_ctor_arm_param(Compiler *c, Scope *is, int j, const ArgLayout *L, const int *atmp, Buf *pdpre, Buf *out);
 void emit_ctor_block_slot(Compiler *c, int id, int initm, const char *lead, Buf *b);
 int emit_ctor_splice_arm(Compiler *c, int id, int ci, int initm, int rt2, Buf *b);
 void emit_exc_msg_arg(Compiler *c, int arg, Buf *b);
+void emit_exc_new_msg(Compiler *c, const char *cn, int arg, Buf *b);
 int emit_exc_sub_new_arm(Compiler *c, int ci, int argc, const int *atmp, int rt2, Buf *b);
 int emit_syserr_family_new(Compiler *c, int id, const char *cn, int argc, const int *argv, Buf *b);
 int emit_user_new_arm(Compiler *c, int id, int ci, int argc, const int *atmp, int hoisted, int rt2, Buf *b);
@@ -179,12 +195,18 @@ int struct_nil_fills(const ClassInfo *k);
 int cls_arm_takes_argc(Scope *s, int argc, int splat);
 int collect_class_constants(Compiler *c, int ci, int inherit, const char **out, const char **shown,
                             int max, int n, int depth);
-void emit_class_id_is(Compiler *c, const char *cname, const char *expr, Buf *b);
+void emit_class_id_is(Compiler *c, int cname, const char *expr, Buf *b);
 int emit_reopen_arm_test(Compiler *c, int kmi, const char *name, const char *cls, const char *raise, Buf *b);
 extern int g_cls_value_recv;
 int hoist_dispatch_args(Compiler *c, int argsN, int **sv, int **vw);
+/* A boxed Integer or Float at a call no target answers: the arms that
+   answer it through the scalar kinds' rows ahead of the NoMethodError. */
+typedef struct { int open, arms, hn, bslot, *hsv, *hvw; } PolyScalarArms;
+int poly_scalar_arms_open(Compiler *c, int id, PolyScalarArms *pa, Buf *b);
+void poly_scalar_arms_close(Compiler *c, PolyScalarArms *pa, Buf *b);
 int obj_member_shadows(Compiler *c, TyKind rt, const char *nm);
 void refl_class_singleton_methods(Compiler *c, int ci, int all, ReflNames *r);
+void refl_builtin_singleton_methods(const char *cls, int all, ReflNames *r);
 void refl_class_instance_methods(Compiler *c, int ci, int pub, int prot, ReflNames *r);
 void refl_module_instance_methods(Compiler *c, int m, int prot, ReflNames *r);
 void refl_module_own_methods(Compiler *c, int m, int pub, int prot, int priv, ReflNames *r);
@@ -248,13 +270,12 @@ int poly_binop_recv_temp(Compiler *c, int recv, int arg, Buf *b, int *stmt_expr)
 int attr_writer_named(Compiler *c, int cls, const char *name);
 int boxed_desc_control_arity(const char *name, int argc);
 int boxed_printf_list_ok(Compiler *c, const int *argv, int argc);
-int boxed_stat_name(const char *name);
-int boxed_stat_pred(const char *name);
-extern const char *const boxed_stat_sfield[];
 int boxed_write_takes_list(Compiler *c, int id, const int *argv, int argc);
 int class_method_named(Compiler *c, const char *name);
-void emit_gets_sep_args(Compiler *c, const int *argv, int argc, Buf *b);
+const char *io_line_reader(const char *name, int has_limit);
+void emit_io_line_read(Compiler *c, const char *name, const char *r, const int *argv, int argc, Buf *b);
 void emit_io_wait(Compiler *c, const char *name, int argc, const int *argv, const char *r, Buf *b);
+void emit_io_socket_send_call(Compiler *c, const char *r, int argc, const int *argv, Buf *b);
 void emit_push_arg_list(Compiler *c, const int *argv, int argc, int tpa, Buf *b);
 void emit_stat_handle_nomethod(int th, int tv, const char *name, Buf *b);
 void emit_stat_handle_only(int th, const char *name, Buf *b);
@@ -316,7 +337,7 @@ int emit_reopen_recv_args(Compiler *c, int id, int mi, int recv, int boxed, cons
 int emit_reopen_recv_in_order(Compiler *c, int id, int mi, int recv, int boxed, const char *box_fn, size_t at, Buf *b);
 void emit_reopen_self_arg(Compiler *c, int id, int mi, Buf *b);
 int str_fresh_value(Compiler *c, int n);
-int implicit_self_plan_mi(Compiler *c, int id, int dispatch_cid);
+const CallPlan *implicit_self_plan(Compiler *c, int id, int dispatch_cid);
 
 int emit_send_blind(Compiler *c, int id, Buf *b);
 

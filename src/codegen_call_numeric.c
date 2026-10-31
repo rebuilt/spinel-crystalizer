@@ -1,6 +1,7 @@
 /* codegen_call_numeric.c -- the builtin-op emitters of Complex and
    Rational that are more than one C expression around the receiver and
-   its operands; the rest are templates in builtin_ops.c. Each answers 1
+   its operands; the rest are templates in builtin_ops.c. A boxed Integer
+   or Float reaches the rows of its own kind here too (poly_scalar_arms_open). Each answers 1
    when it emitted the call, 0 (having emitted nothing) to leave it to the
    chain after the lookup. */
 
@@ -8,6 +9,14 @@
 #include "builtin_ops.h"
 #include "codegen_call_arms.h"
 #include "repr.h"
+
+/* A Rational rounding call's digit count is a plain Integer (or a Bignum,
+   which the Integer conversion takes): any other kind is boxed for
+   sp_rational_digits, which raises CRuby's "not an integer" for it. */
+static int rat_digits_plain(Compiler *c, int node) {
+  TyKind t = comp_ntype(c, node);
+  return (t == TY_INT && !node_is_oint(c, node)) || t == TY_BIGINT;
+}
 
 /* Rational#round / #floor / #ceil / #truncate with a digit count, a
    `half:` keyword, or both. The arm reads the shape of the arguments (a
@@ -30,8 +39,8 @@ int emit_op_rational_round(Compiler *c, const BopCtx *x, Buf *b) {
     RoundKw kw; round_kw_read(c, argv[argc - 1], &kw);
     /* the class the call answers, chosen exactly as infer_type's Rational
        rule chooses it once the keyword hash is peeled off */
-    int nd_lit = (argc == 2 && nt_type(nt, argv[0]) &&
-                  sp_streq(nt_type(nt, argv[0]), "IntegerNode"));
+    int nd_lit = (argc == 2 &&
+                  nt_kind(nt, argv[0]) == NK_IntegerNode);
     int nd_val = nd_lit ? (int)nt_int(nt, argv[0], "value", 0) : 0;
     const char *fn = argc == 1  ? "sp_rational_round_half_i"
                    : !nd_lit    ? "sp_rational_round_half_v"
@@ -43,9 +52,14 @@ int emit_op_rational_round(Compiler *c, const BopCtx *x, Buf *b) {
                                   : "(sp_int)0";
     int tr = ++g_tmp, tn = -1;
     buf_printf(b, "({ sp_Rational _t%d = ", tr); emit_expr(c, recv, b); buf_puts(b, "; ");
+    int dplain = argc != 2 || rat_digits_plain(c, argv[0]);
     if (argc == 2) {
       tn = ++g_tmp;
-      buf_printf(b, "sp_int _t%d = ", tn); emit_int_expr(c, argv[0], b); buf_puts(b, "; ");
+      if (dplain) { buf_printf(b, "sp_int _t%d = ", tn); emit_int_expr(c, argv[0], b); buf_puts(b, "; "); }
+      else {
+        buf_printf(b, "sp_RbVal _t%d = ", tn); emit_boxed(c, argv[0], b);
+        buf_printf(b, "; SP_GC_ROOT_RBVAL(_t%d); ", tn);
+      }
     }
     /* only #round takes a tie-break mode. CRuby's words for a Rational
        are its own -- `not an integer`, not the Float and Integer paths'
@@ -65,7 +79,7 @@ int emit_op_rational_round(Compiler *c, const BopCtx *x, Buf *b) {
     }
     int tm = emit_round_kw_binds(c, &kw, b);
     buf_printf(b, "%s(_t%d, ", fn, tr);
-    if (tn >= 0) buf_printf(b, "_t%d", tn); else buf_puts(b, "0");
+    if (tn >= 0) buf_printf(b, dplain ? "_t%d" : "sp_rational_digits(_t%d)", tn); else buf_puts(b, "0");
     if (tm >= 0) buf_printf(b, ", _t%d); })", tm);
     else buf_puts(b, ", sp_box_nil()); })");
     return 1;
@@ -73,7 +87,7 @@ int emit_op_rational_round(Compiler *c, const BopCtx *x, Buf *b) {
   /* round/truncate/floor/ceil with a literal precision: nd > 0 keeps a
      Rational, nd <= 0 realizes the Integer value (.num of the den-1 result). */
   if (is_round_family(name) && argc == 1 &&
-      nt_type(nt, argv[0]) && sp_streq(nt_type(nt, argv[0]), "IntegerNode")) {
+      nt_kind(nt, argv[0]) == NK_IntegerNode) {
     long long nd = nt_int(nt, argv[0], "value", 0);
     const char *fn = name[0] == 'r' ? "round"
                    : name[0] == 't' ? "truncate"
@@ -95,7 +109,9 @@ int emit_op_rational_round(Compiler *c, const BopCtx *x, Buf *b) {
        an integer at all -- the generated C stopped compiling the moment
        the argument widened to poly (the same cast Rational()'s own
        constructor had to give up, #3184). */
-    buf_printf(b, "; sp_int _t%d = ", tn); emit_int_expr(c, argv[0], b);
+    buf_printf(b, "; sp_int _t%d = ", tn);
+    if (rat_digits_plain(c, argv[0])) emit_int_expr(c, argv[0], b);
+    else { buf_puts(b, "sp_rational_digits("); emit_boxed(c, argv[0], b); buf_puts(b, ")"); }
     buf_printf(b, "; _t%d > 0 ? sp_box_rational(sp_rational_%s_prec(_t%d, _t%d))"
                   " : sp_box_int(sp_rational_%s_prec(_t%d, _t%d).num); })",
                tn, fn, tr, tn, fn, tr, tn);
@@ -543,9 +559,9 @@ int emit_call_range_literal_arms(Compiler *c, Buf *b, const NodeTable *nt, const
   /* A string-range LITERAL is the distinct sp_StrRange value type now, served
      by emit_range_call; this arm is left for the shapes that still type as the
      int TY_RANGE (a mixed or beginless/endless string range). (#3064) */
-  if (recv >= 0 && rt == TY_RANGE && nt_type(nt, unwrap_parens(c, recv)) &&
-      sp_streq(nt_type(nt, unwrap_parens(c, recv)), "RangeNode")) {
-    int rnode = unwrap_parens(c, recv);
+  if (recv >= 0 && rt == TY_RANGE &&
+      nt_kind(nt, nt_paren_single(c->nt, recv)) == NK_RangeNode) {
+    int rnode = nt_paren_single(c->nt, recv);
     int lo = nt_ref(nt, rnode, "left"), hi = nt_ref(nt, rnode, "right");
     if (lo >= 0 && hi >= 0 && repr_of(c, lo).as_ty == TY_STRING && repr_of(c, hi).as_ty == TY_STRING) {
       int excl = nt_range_excl(nt, rnode);
@@ -576,14 +592,15 @@ int emit_call_range_literal_arms(Compiler *c, Buf *b, const NodeTable *nt, const
 /* Is the receiver of a times / upto / downto form held as an sp_int, or boxed
    (an Integer parameter under promote mode)? */
 static int int_or_boxed_operand(Compiler *c, int node) {
-  TyKind t = repr_of(c, node).as_ty;
-  return t == TY_INT || t == TY_POLY;
+  Repr tr = repr_of(c, node);
+  TyKind t = tr.as_ty;
+  return t == TY_INT || tr.kind == RK_BOXED;
 }
 
 /* Is a limit a boxed or Bignum value, which the step forms read by its kind? */
 static int boxed_or_big_operand(Compiler *c, int node) {
   Repr r = repr_of(c, node);
-  return r.as_ty == TY_POLY || r.big;
+  return r.kind == RK_BOXED || r.big;
 }
 
 /* the Integer and Range iterators in expression position: range.step(n) { }, times / upto / downto / step with a block (answering the receiver), and the blockless forms that answer a Range */
@@ -607,7 +624,7 @@ int emit_call_iter_expr_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, c
           in expression position (#4763) */
        (is_step_call(name) &&
         (repr_of(c, recv).as_ty == TY_RATIONAL || repr_of(c, recv).as_ty == TY_FLOAT ||
-         repr_of(c, recv).big)))) {
+         repr_of(c, recv).big || an_rat_value(c, recv))))) {
     /* the receiver is read twice, by the loop and as the answer: one that
        acts (`next_n.times { }`) is bound once */
     int bound = iter_recv_bind_once(c, recv);
@@ -704,6 +721,33 @@ int emit_call_iter_expr_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, c
   return 0;
 }
 
+/* Float#rationalize(eps), shared by the typed route (emit_op_float_rationalize)
+   and a nullable Float's: CRuby reads eps.abs. An epsilon of a number kind,
+   or boxed, converts; any other raises NoMethodError for #abs (a user
+   object's own abs is not called), not a conversion's TypeError. */
+int rationalize_eps_is_number(TyKind et) {
+  return et == TY_RATIONAL || et == TY_COMPLEX || et == TY_INT || et == TY_FLOAT ||
+         et == TY_BIGINT || et == TY_POLY || et == TY_UNKNOWN;
+}
+void emit_rationalize_eps_raise(Compiler *c, int arg, Buf *b) {
+  buf_puts(b, "sp_raise_nomethod(sp_nomethod_msg(\"abs\", ");
+  emit_boxed(c, arg, b);
+  buf_puts(b, "));");
+}
+/* The epsilon as the float sp_float_rationalize takes. emit_float_expr casts
+   a Rational with (sp_float)(<struct>), which the C compiler rejects, so a
+   Rational goes through sp_rational_to_f (#3224). */
+void emit_rationalize_eps_float(Compiler *c, int arg, TyKind et, Buf *b) {
+  if (et == TY_RATIONAL) { buf_puts(b, "sp_rational_to_f("); emit_expr(c, arg, b); buf_puts(b, ")"); }
+  else if (et == TY_COMPLEX) { buf_puts(b, "sp_complex_abs("); emit_expr(c, arg, b); buf_puts(b, ")"); }
+  else if (et == TY_POLY || et == TY_UNKNOWN) {
+    int t = ++g_tmp;
+    buf_puts(b, "({ "); t = hold_operand(c, arg, TY_POLY, 1, t, 1, " ", b);
+    buf_printf(b, "sp_poly_to_f_with_rational(sp_poly_abs(_t%d)); })", t);
+  }
+  else emit_float_expr(c, arg, b);
+}
+
 int emit_op_float_rationalize(Compiler *c, const BopCtx *x, Buf *b) {
   int argc;
   const int *argv = call_args(c->nt, x->id, &argc);
@@ -716,28 +760,15 @@ int emit_op_float_rationalize(Compiler *c, const BopCtx *x, Buf *b) {
   else emit_expr(c, x->recv, &rf);
   if (x->rt == TY_RATIONAL) buf_puts(&rf, ")");
   const char *r = rf.p ? rf.p : "";
-  /* The epsilon must reach sp_float_rationalize as a float. emit_float_expr
-     casts a Rational arg with (sp_float)(<struct>), which the C compiler
-     rejects; convert it through sp_rational_to_f instead (#3224). */
   TyKind et = repr_of(c, arg).as_ty;
-  /* an epsilon that is no number: CRuby asks it for its #abs, which
-     it does not answer -- NoMethodError, not a conversion's TypeError */
-  if (et != TY_RATIONAL && et != TY_COMPLEX && et != TY_INT && et != TY_FLOAT && et != TY_BIGINT && et != TY_POLY &&
-      et != TY_UNKNOWN) {
-    buf_printf(b, "({ (void)(%s); sp_raise_nomethod(sp_nomethod_msg(\"abs\", ", r);
-    emit_boxed(c, arg, b);
-    buf_puts(b, ")); sp_float_rationalize0(0.0); })");
+  if (!rationalize_eps_is_number(et)) {
+    buf_printf(b, "({ (void)(%s); ", r);
+    emit_rationalize_eps_raise(c, arg, b);
+    buf_puts(b, " sp_float_rationalize0(0.0); })");
   }
   else {
     buf_printf(b, "sp_float_rationalize(%s, ", r);
-    if (et == TY_RATIONAL) { buf_puts(b, "sp_rational_to_f("); emit_expr(c, arg, b); buf_puts(b, ")"); }
-    else if (et == TY_COMPLEX) { buf_puts(b, "sp_complex_abs("); emit_expr(c, arg, b); buf_puts(b, ")"); }
-    else if (et == TY_POLY || et == TY_UNKNOWN) {
-      int t = ++g_tmp;
-      buf_puts(b, "({ "); t = hold_operand(c, arg, TY_POLY, 1, t, 1, " ", b);
-      buf_printf(b, "sp_poly_to_f_with_rational(sp_poly_abs(_t%d)); })", t);
-    }
-    else emit_float_expr(c, arg, b);
+    emit_rationalize_eps_float(c, arg, et, b);
     buf_puts(b, ")");
   }
   free(rf.p);
@@ -781,4 +812,69 @@ int emit_op_range_freeze(Compiler *c, const BopCtx *x, Buf *b) {
   }
   buf_printf(b, "_t%d; })", t);
   return 1;
+}
+
+/* A boxed Integer or Float reaches a call no target of the program and no
+   family of the boxed dispatch answers. CRuby calls the value's own method,
+   and the typed receiver of that kind answers it from its row, so each
+   scalar kind with a row for the call gets an arm, tag-guarded, ahead of
+   the NoMethodError: the value read as that kind (a view of the receiver),
+   the row's own emitter, its answer boxed. The receiver and the arguments
+   are held in boxed temps first, in source order, so the arms and the
+   default read each once; they stay held until poly_scalar_arms_close.
+   Answers 1 when it held them (the caller writes the default and closes),
+   0 and nothing held when no scalar kind has a row for the call. When arms
+   were made b gets `(tag test ? arm : tag test ? arm : `, the close its `)`. */
+int poly_scalar_arms_open(Compiler *c, int id, PolyScalarArms *pa, Buf *b) {
+  const NodeTable *nt = c->nt;
+  static const struct { TyKind k; const char *tag, *fmt; } S[] = {
+    { TY_INT, "SP_TAG_INT", "_t%d.v.i" }, { TY_FLOAT, "SP_TAG_FLT", "_t%d.v.f" },
+  };
+  const int ns = (int)(sizeof S / sizeof *S);
+  memset(pa, 0, sizeof *pa);
+  const char *name = nt_str(nt, id, "name");
+  int recv = nt_ref(nt, id, "receiver");
+  if (!name || recv < 0 || nt_call_has_block_arg(nt, id) || g_n_argov + 8 > MAX_ARG_OVERRIDE) return 0;
+  int argc; const int *argv = call_args(nt, id, &argc);
+  if (nt_argv_has(nt, argv, argc, NT_ARG_SPLAT | NT_ARG_BLOCK | NT_ARG_KEYWORDS)) return 0;
+  int blk = nt_ref(nt, id, "block") >= 0, any = 0;
+  for (int i = 0; i < ns; i++) any |= poly_scalar_row(S[i].k, name, argc, blk) != NULL;
+  if (!any) return 0;
+  int tv = hoist_boxed_rooted(c, recv);
+  pa->hn = hoist_dispatch_args(c, nt_ref(nt, id, "arguments"), &pa->hsv, &pa->hvw);
+  argov_reserve();
+  pa->bslot = g_n_argov;
+  view_bind(recv, "_t%d", tv);
+  pa->open = 1;
+  Buf ab; memset(&ab, 0, sizeof ab);
+  for (int i = 0; i < ns; i++) {
+    argov_reserve();
+    int slot = g_n_argov;
+    view_bind(recv, S[i].fmt, tv);
+    int vw = view_push(c, recv, S[i].k), fv = view_push_face(recv, S[i].k);
+    size_t pre = g_pre->len;
+    Buf one; memset(&one, 0, sizeof one);
+    /* an emitter that stages code ahead of the statement would run it for
+       every tag: such a row gets no arm */
+    if (poly_scalar_row(S[i].k, name, argc, blk) &&
+        emit_builtin_op_arm_boxed(c, id, recv, S[i].k, name, &one) && g_pre->len == pre) {
+      buf_printf(&ab, "(_t%d.tag == %s) ? %s : ", tv, S[i].tag, one.p ? one.p : "sp_box_nil()");
+      pa->arms++;
+    }
+    else if (g_pre->len != pre) buf_erase(g_pre, pre, g_pre->len - pre);
+    free(one.p);
+    view_pop(c, fv); view_pop(c, vw);
+    view_unbind(slot);
+  }
+  if (pa->arms) { buf_puts(b, "("); buf_puts(b, ab.p); }
+  free(ab.p);
+  return 1;
+}
+
+void poly_scalar_arms_close(Compiler *c, PolyScalarArms *pa, Buf *b) {
+  if (!pa->open) return;
+  if (pa->arms) buf_puts(b, ")");
+  view_unbind(pa->bslot);
+  unhoist_dispatch_args(c, pa->hn, pa->hsv, pa->hvw);
+  pa->open = 0;
 }

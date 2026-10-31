@@ -51,6 +51,13 @@ An applied annotation uses the existing RBS seed trust model:
    undergo tag checks. A mismatch aborts the program. See
    [Checking seeds](rbs-extract.md#checking-seeds).
 
+A container return annotation (`#: (String) -> Hash[String, String]`,
+`-> Array[Integer]`) on a method whose body answers a boxed value is the
+exception to 3: the return is always checked to be a Hash (an Array), in
+every build, and a value that is not raises `TypeError` (see [A container
+return whose body answers a boxed
+value](rbs-extract.md#a-container-return-whose-body-answers-a-boxed-value)).
+
 Without these checks, a false annotation that the compiler cannot disprove
 can reinterpret a value incorrectly. Write annotations that describe the
 program, as with external RBS signatures.
@@ -75,6 +82,7 @@ annotations with ruby/rbs's default `untyped` signatures.
 | No parameters | `#: () -> void` or `#: -> void` |
 | Leading `@rbs` signature | `# @rbs (Integer) -> Integer` |
 | Indented continuation | `#: (Integer,` followed by `#   String) -> void` |
+| `#\|` continuation | `#: (` followed by `#\|   Integer,` and `#\| ) -> void` |
 | Named parameter and return lines | `# @rbs x: Integer`, `# @rbs return: String` |
 | Trailing return on a regular method | `def m(x) #: Integer` |
 | Leading signature on an endless method | `#: (Integer) -> Integer` above `def m(x) = x` |
@@ -138,7 +146,7 @@ overridden return can remain inferred while supported parameter types apply.
 | Two signatures for one method, or duplicate parameter annotations | Error naming both locations |
 | Conflicting applied inline or external declarations | Error naming both locations |
 | Unseedable types: literals, interfaces, tuples, records, procs, `self`/`instance`/`class`, type variables | Warning; ignore the whole annotation |
-| Unknown program class, such as `Time` or `Array[Time]` | Warning naming the type as written; ignore the whole annotation |
+| Unknown program class, such as `Regexp` or `Array[Time]` (a builtin class with values of its own, such as `Time` or `File`, applies, and so do `Range` and an exception class: see [Type vocabulary](rbs-extract.md#type-vocabulary)) | Warning naming the type as written; ignore the whole annotation |
 | Optional positional, rest, trailing, rest-keyword, or RBS block parameters | Warning; ignore the whole signature |
 | Overloads, `...`, generic method signatures, and superclass/mixin type arguments | Warning; ignore the annotation |
 | Constants and type/module declarations that have no analyzer pin | Warning; ignore the annotation |

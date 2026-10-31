@@ -260,7 +260,7 @@ static unsigned       g_stw_epoch = 0;  /* bumped each collection; scopes g_npar
 static SP_TLS int     g_collector_active = 0;  /* this worker is mid-collection (re-entrancy guard) */
 static int            g_shutdown = 0;   /* set at drain so helper workers exit their loop */
 static int            g_workers_started = 0;  /* helper pool + monitor spawned lazily on the first Thread */
-static int            g_worker_cap = 0;       /* max helper workers = min(cores, SPINEL_WORKERS) */
+static int            g_worker_cap = 0;       /* max helper workers: cores, or SPINEL_WORKERS - 1 (main is one of the N) */
 static int            g_helpers_spawned = 0;  /* helpers created so far; ids 1..g_helpers_spawned */
 static pthread_cond_t g_sched_work = PTHREAD_COND_INITIALIZER;   /* idle workers wait for runnable work */
 static pthread_cond_t g_stw_request = PTHREAD_COND_INITIALIZER;  /* collector waits for parks */
@@ -268,7 +268,7 @@ static pthread_cond_t g_stw_release = PTHREAD_COND_INITIALIZER;  /* parked worke
 static pthread_cond_t g_sysmon_cv = PTHREAD_COND_INITIALIZER;    /* the monitor thread waits here */
 static pthread_t      g_sysmon;                                  /* monitor: wakes sleepers + preempts */
 static int            g_sysmon_started = 0;
-static int            g_sysmon_idle = 0; /* monitor parked on g_sysmon_cv: 1 with nothing to time (a thread that starts running must signal it), 2 in a timed wait of at most a tick (it notices a running thread itself) */
+static int            g_sysmon_idle = 0; /* monitor parked on g_sysmon_cv: 1 with nothing to time (a thread that starts running must signal it), 2 in a timed wait (one that ends too late for a starting thread's timeslice is signalled too: g_sysmon_wake_at) */
 static int            g_sysmon_pipe[2] = { -1, -1 };  /* self-pipe: wake the monitor out of poll() */
 int sp_io_make_pipe(int fds[2]);   /* lib/sp_io.c: a close-on-exec pipe */
 static void sp_sched_report_stats(void);   /* SPINEL_SCHED_STATS, below */
@@ -292,6 +292,22 @@ static void sp_sysmon_wake(void) {
   if (SP_ATOMIC_LOAD(&g_sysmon_idle, __ATOMIC_SEQ_CST)) pthread_cond_signal(&g_sysmon_cv);
   else if (g_sysmon_pipe[1] >= 0) { char c = 1; ssize_t r = write(g_sysmon_pipe[1], &c, 1); (void)r; }
 }
+/* When the monitor, now in a TIMED wait (its condvar or its poll), comes back
+   on its own; 0 while it is not in one. The monitor stores it before it waits
+   and reads the workers' slots after; a worker that starts a thread stores
+   its slot and then reads this, all sequentially consistent: so the monitor
+   sees the thread and does not wait, or the worker sees how long it waits and
+   signals it if that is too late for the thread's timeslice
+   (run_thread_once).
+
+   The monitor used to cap every timed wait at a tick instead, so that a
+   starting thread need not signal it: a server with connections parked in
+   timed reads -- which always has a deadline -- kept it turning two hundred
+   times a second, idle or not, each turn a condvar timeout and a
+   scheduler-lock round trip. */
+static uint64_t g_sysmon_wake_at_bits = 0;   /* a double; 0 = not in a timed wait */
+static inline double sysmon_wake_at(void) { uint64_t b = SP_ATOMIC_LOAD(&g_sysmon_wake_at_bits, __ATOMIC_SEQ_CST); double d; memcpy(&d, &b, sizeof d); return d; }
+static inline void sysmon_wake_at_set(double d) { uint64_t b; memcpy(&b, &d, sizeof b); SP_ATOMIC_STORE(&g_sysmon_wake_at_bits, b, __ATOMIC_SEQ_CST); }
 
 /* (#8702) The timers. A thread has at most one, for the wait it is in, and it
    lives in the thread: its generation (tm_armed, 0 when none) is what a cancel
@@ -562,6 +578,14 @@ static double g_quantum = 0.010, g_tick = 0.005;
 /* (#8702) and keeps ticking this long after it last saw a worker busy, before
    it waits untimed: a thread that starts while it ticks needs no signal */
 #define SP_MON_LINGER      (4 * SP_PREEMPT_TICK)
+/* While a worker started a thread this recently, the monitor's timed waits
+   stay within a quantum, so a run that starts then finds the monitor coming
+   back in time on its own and does not signal it (run_thread_once): a server
+   under load starts a thread far more often than this and never signals it;
+   an isolated run (a once-a-second timer, an idle accept loop's poll) costs
+   at most two short monitor turns besides its signal. 1.0 s kept a 0.5 s
+   accept poll warm forever: a hundred monitor turns a second at idle. */
+#define SP_SYSMON_WARM     (2 * SP_PREEMPT_QUANTUM)
 static int g_npreempt = 0;         /* preempt_requests set but not yet consumed */
 static int g_preempt_sig = SIGURG; /* the signal the monitor sends; SPINEL_PREEMPT_SIGNAL overrides */
 /* SPINEL_WAKE_PREEMPT=1 (#8702): a woken thread goes to the front of its home
@@ -675,7 +699,12 @@ static void sched_kick_worker(int wid) {   /* PRE: sched lock held */
   if (wid < 0 || wid >= SP_MAX_WORKERS) return;
 #ifdef SP_EV_BACKEND
   if (g_wslot[wid].evfd > 0) {
-    if (wid != sp_worker_id) sp_ev_kick(wid);   /* ourselves: we loop and re-pick */
+    /* ourselves: we loop and re-pick. Told by the OS thread, not by
+       sp_worker_id: the monitor, which wakes threads whose timers are due,
+       keeps the 0 it started with and read itself as main, so a wake for
+       main from a timer never reached it (#9840, where main is the only
+       worker) */
+    if (!pthread_equal(g_wslot[wid].tid, pthread_self())) sp_ev_kick(wid);
     return;
   }
 #endif
@@ -984,6 +1013,7 @@ static inline void wl_unlock(sp_wlock *l) { (void)l; }
 
 #ifdef SP_THREADS
 static void sp_safepoint_preempt(void);   /* defined after the scheduler state below */
+static void sp_sched_pass(void);   /* main's Thread.pass sweep, which the preemption at SPINEL_WORKERS=1 runs */
 #endif
 
 /* Safepoint poll body: codegen emits `if (sp_safepoint_flag) sp_safepoint();` at
@@ -1018,7 +1048,7 @@ void sp_gc_collect_request(void) {
 #ifdef SP_THREADS
   sp_stw_collect_impl(1);
 #else
-  sp_gc_collect();
+  if (sp_gc_collect_fn) sp_gc_collect_fn();   /* (--gc=none: nothing to collect) */
 #endif
   /* GC.start is a call of the program's, a safe point: what it freed is
      finalized before it returns, after the barrier has lifted */
@@ -1119,7 +1149,7 @@ static void sp_stw_collect_impl(int force) {
    the root fiber uses, exactly one alignment unit wide so no padding can slip
    in between. */
 static struct { char guard[_Alignof(sp_thread)]; sp_thread t; } g_main_thread_box
-    = { .guard = { [_Alignof(sp_thread) - 1] = (char)0xfd }, .t = {0} };
+    = { .guard = { [_Alignof(sp_thread) - 1] = (char)SP_STATIC_GUARD }, .t = {0} };
 #define g_main_thread (g_main_thread_box.t)   /* the main thread: runs on root, fiber == NULL */
 static SP_TLS sp_thread *g_current = NULL;   /* per-worker: the green thread this worker runs now */
 /* Run queues (design 3.1). A worker requeues a thread it just ran onto its OWN
@@ -2177,6 +2207,11 @@ static void sp_sched_globals_mark(void) {
      collection freed the map while g_main_thread.tls still pointed at it,
      and the next Thread#[]= wrote into freed memory. */
   if (g_main_thread.tls) sp_gc_mark(g_main_thread.tls);
+  /* ...and so is its name: Thread#name= stores the String in the static
+     struct, where sp_gc_wb cannot remember it, so a heap String (not a
+     literal) was freed by the next collection and Thread#name read the
+     freed slot. */
+  sp_mark_rbval(g_main_thread.name);
   /* The main thread runs on worker 0's root fiber, which is thread-local, so
      sp_mark_fiber_root_storage reaches it only when worker 0 collects. Its
      storage (Fiber[:k] = v, Fiber.current.storage = h at top level) is marked
@@ -2880,10 +2915,16 @@ static void run_thread_once(sp_thread *t) { sp_gc_wb((void*)t);   /* PRE/POST: s
      monitor's untimed wait (sp_sysmon_main) for why the pair cannot both miss */
   SP_ATOMIC_STORE(&g_wslot[sp_worker_id].cur, t, __ATOMIC_SEQ_CST);
   /* A monitor with nothing to time waits untimed: signal it under the lock its
-     condvar uses, so it starts ticking. One in a timed wait comes round within
-     a tick and sees this worker busy then; nudging it here as well cost every
-     thread start the scheduler lock (condvar) or a write to its pipe (poll). */
-  if (SP_ATOMIC_LOAD(&g_sysmon_idle, __ATOMIC_SEQ_CST) == 1) {
+     condvar uses, so it starts ticking. One in a timed wait that comes round
+     within a quantum sees this worker busy then, and the preemption still
+     lands by since + quantum + tick; nudging it here as well cost every
+     thread start the scheduler lock (condvar) or a write to its pipe (poll).
+     One that waits longer (nothing ran lately: SP_SYSMON_WARM) is signalled
+     like an idle one -- under the lock for its condvar, which it holds from
+     publishing g_sysmon_wake_at until its wait releases it. */
+  double mon_at = sysmon_wake_at();
+  if (SP_ATOMIC_LOAD(&g_sysmon_idle, __ATOMIC_SEQ_CST) == 1 ||
+      (mon_at != 0.0 && mon_at > wslot_since(sp_worker_id) + SP_PREEMPT_QUANTUM)) {
     if (!locked) SCHED_LOCK();
     sp_sysmon_wake();
     if (!locked) SCHED_UNLOCK();
@@ -3012,6 +3053,19 @@ static void sp_safepoint_preempt(void) {
   if (sp_cext_lock_depth()) return;
 #endif
   sp_thread *self = g_current;
+  /* SPINEL_WORKERS=1 (#9840): main is the only worker, and the monitor
+     asks it, past a slice of its own code with a thread runnable, to give
+     each runnable thread one slice, as Thread.pass from main does */
+  if (self == &g_main_thread && g_worker_cap == 0 && SP_ATOMIC_LOAD(&self->preempt_request, __ATOMIC_ACQUIRE)) {
+    SP_ATOMIC_STORE(&self->preempt_request, 0, __ATOMIC_RELEASE);
+    g_npreempt--;
+    sp_recompute_safepoint_flag();
+    sp_sched_pass();
+    SCHED_UNLOCK();
+    sp_fiber_fire_inject_if_pending();   /* a #raise one of them aimed at main */
+    SCHED_LOCK();
+    return;
+  }
   if (!self || self == &g_main_thread || !SP_ATOMIC_LOAD(&self->preempt_request, __ATOMIC_ACQUIRE)) return;
   SP_ATOMIC_STORE(&self->preempt_request, 0, __ATOMIC_RELEASE);
   g_npreempt--;
@@ -3165,6 +3219,14 @@ static void sp_thread_scan(void *p) {
   if (t->tls) sp_gc_mark(t->tls);
 }
 
+/* lib/sp_cold.c: a delivered Signal.trap before the first thread runs in
+   the waits below, as the single-threaded runtime's does (#10210) */
+extern volatile int sp_sig_pending_flag;
+void sp_sig_run_pending(void);
+void sp_sig_threads_began(void);
+static inline void sp_sig_run_if_pending(void) {
+  if (SP_ATOMIC_LOAD(&sp_sig_pending_flag, __ATOMIC_ACQUIRE)) sp_sig_run_pending();
+}
 sp_thread *sp_Thread_spawn_fiber_at(sp_Fiber *f, sp_RbVal arg, const char *file, sp_int line) {SP_GC_ROOT_RBVAL(arg);SP_GC_ROOT(f);SP_GC_ROOT_STR(file);
   sp_thread *t = sp_Thread_spawn_fiber(f, arg);
   t->birth_file = file;
@@ -3173,8 +3235,11 @@ sp_thread *sp_Thread_spawn_fiber_at(sp_Fiber *f, sp_RbVal arg, const char *file,
 }
 sp_thread *sp_Thread_spawn_fiber(sp_Fiber *f, sp_RbVal arg) {
 #ifdef SP_THREADS
-  if (!sp_sched_ensure_workers())
-    sp_raise_cls("ThreadError", "failed to start scheduler monitor");
+  if (!g_workers_started) {
+    if (!sp_sched_ensure_workers())
+      sp_raise_cls("ThreadError", "failed to start scheduler monitor");
+    sp_sig_threads_began();   /* a trap set before now moves to its own thread (lib/sp_cold.c) */
+  }
 #endif
   SP_GC_ROOT(f);   /* root the freshly-built fiber across the allocation below */
   SP_GC_ROOT_RBVAL(arg);
@@ -3333,9 +3398,8 @@ sp_RbVal sp_Thread_value(sp_thread *t) {
 
 /* lib/sp_cold.c: the single-threaded runtime runs a delivered Signal.trap at
    the waits that hand the scheduler round, a read's park among them; the
-   threaded one never raises the flag (its trap thread runs them) */
-extern volatile int sp_sig_pending_flag;
-void sp_sig_run_pending(void);
+   threaded one raises the flag only before its first thread (its trap thread
+   runs them afterwards) */
 void sp_Thread_pass(void) {
   if (SP_ATOMIC_LOAD(&sp_sig_pending_flag, __ATOMIC_ACQUIRE)) sp_sig_run_pending();
   SCHED_LOCK();
@@ -3377,7 +3441,7 @@ sp_bool sp_Thread_get_report(sp_thread *t) { return t->report_on_exception; }
 sp_thread *sp_Thread_main(void) { return &g_main_thread; }
 
 sp_RbVal sp_Thread_get_name(sp_thread *t) { return t->name; }
-sp_RbVal sp_Thread_set_name(sp_thread *t, sp_RbVal v) { sp_gc_wb((void*)t); t->name = v; return v; }
+sp_RbVal sp_Thread_set_name(sp_thread *t, sp_RbVal v) { if (v.tag == SP_TAG_STR) sp_str_retained(v.v.s); sp_gc_wb((void*)t); t->name = v; return v; }
 /* #priority= as CRuby's rb_thread_priority_set: the Integer value (a Float
    truncates, nil is a TypeError: the generated call converts), clamped to
    -3..3. CRuby treats it as a
@@ -3562,6 +3626,16 @@ static int sp_worker_count(void) {
    it for preemption and SIGURG the worker so it yields at its next safepoint. It
    idles on g_sysmon_cv when nothing sleeps and no worker runs a green thread, and
    otherwise ticks on a short nanosleep. It never participates in GC. */
+/* A thread a worker started after this turn read the slots, seen once
+   g_sysmon_wake_at is out: go round instead of waiting, and time it (see
+   g_sysmon_wake_at). Only for a turn that found every worker idle -- a busy
+   one waits a tick. PRE: the monitor. */
+static int sp_sysmon_missed_start(int busy) {
+  if (busy) return 0;
+  for (int i = 0; i < sp_active_workers; i++)
+    if (g_wslot[i].active && SP_ATOMIC_LOAD(&g_wslot[i].cur, __ATOMIC_SEQ_CST)) return 1;
+  return 0;
+}
 static void *sp_sysmon_main(void *arg) {
   (void)arg;
   /* The monitor must never field a preemption signal itself. */
@@ -3569,6 +3643,7 @@ static void *sp_sysmon_main(void *arg) {
   pthread_sigmask(SIG_BLOCK, &blk, NULL);
   g_cnt_me = &g_cnt[SP_CNT_MON];   /* the threads its timers make runnable */
   double last_busy = 0.0;   /* when a worker was last seen running a thread */
+  double main_since = 0.0;  /* SPINEL_WORKERS=1: since when main's own code has run beside a runnable thread */
   SCHED_LOCK();
   for (;;) {
     if (g_shutdown) break;
@@ -3622,6 +3697,33 @@ static void *sp_sysmon_main(void *arg) {
       busy = 1; last_busy = now;
       if (!SP_ATOMIC_LOAD(&r->preempt_request, __ATOMIC_ACQUIRE) && (now - wslot_since(i)) >= SP_PREEMPT_QUANTUM)
         sched_preempt(i, r);
+    }
+    /* SPINEL_WORKERS=1 (#9840): no helper runs a green thread, so main's own
+       code is timed while a thread is runnable, and past the quantum main is
+       asked to give the runnable threads their slices at its next safepoint
+       (sp_safepoint_preempt). Main pumping (in a join, a sleep) runs them
+       already, and a thread it runs is timed above. (Asked of the cap
+       alone, set before this thread was created: g_workers_started goes up
+       only once the start has returned, and a monitor that ran first read
+       it as 0.) */
+    if (g_worker_cap == 0) {
+      int rq0, ru0; counts_approx(&rq0, &ru0);
+      if (rq0 > 0 && !SP_ATOMIC_LOAD(&g_wslot[0].cur, __ATOMIC_ACQUIRE) &&
+          SP_TH_STATE(&g_main_thread) == SP_TH_RUNNING) {
+        busy = 1; last_busy = now;
+        if (main_since == 0.0) main_since = now;
+        else if (now - main_since >= SP_PREEMPT_QUANTUM &&
+                 !SP_ATOMIC_LOAD(&g_main_thread.preempt_request, __ATOMIC_ACQUIRE)) {
+          SP_ATOMIC_STORE(&g_main_thread.preempt_request, 1, __ATOMIC_SEQ_CST);
+          g_npreempt++;
+          sp_recompute_safepoint_flag();
+#ifndef __APPLE__
+          pthread_kill(g_wslot[0].tid, g_preempt_sig);   /* see sched_preempt */
+#endif
+          main_since = 0.0;
+        }
+      }
+      else main_since = 0.0;
     }
     /* Rebuilding the poll set walks the I/O waiters and grows with the
        population. The event backend holds descriptors in the kernel, so skip
@@ -3697,7 +3799,21 @@ static void *sp_sysmon_main(void *arg) {
       /* the same for a deadline added since the heap was read: a parker
          stores g_nearest and then reads the flag (sp_sysmon_nudge) */
       if (nearest_get() != 0.0) started = 1;
-      if (!started) pthread_cond_wait(&g_sysmon_cv, &g_sched_lock);
+      /* (at SPINEL_WORKERS=1 a thread main makes runnable wakes no one: the
+         monitor looks again a quantum later, to time main beside it. Its
+         first round comes here at once, before the start that created it
+         may have set g_workers_started: an untimed wait then left main
+         spinning on a flag no thread ran to set) */
+      if (!started && g_worker_cap == 0) {
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        double dt = SP_PREEMPT_QUANTUM;
+        ts.tv_sec += (time_t)dt;
+        ts.tv_nsec += (long)((dt - (double)(time_t)dt) * 1e9);
+        if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
+        pthread_cond_timedwait(&g_sysmon_cv, &g_sched_lock, &ts);
+      }
+      else if (!started) pthread_cond_wait(&g_sysmon_cv, &g_sched_lock);
       SP_ATOMIC_STORE(&g_sysmon_idle, 0, __ATOMIC_SEQ_CST);
       last_busy = sp_monotonic_now();   /* woken for work: tick for a while */
     }
@@ -3708,10 +3824,22 @@ static void *sp_sysmon_main(void *arg) {
       double dt = busy ? SP_PREEMPT_TICK : (nearest != 0.0 ? nearest - now : 0.05);
       if (nearest != 0.0 && nearest - now < dt) dt = nearest - now;
       if (dt > 0.05) dt = 0.05;
-      /* A thread that starts running does not signal a monitor in a timed wait
-         (run_thread_once), so the wait is no longer than the tick at which it
-         checks timeslices: it finds the thread running within a tick. */
-      if (dt > SP_PREEMPT_TICK) dt = SP_PREEMPT_TICK;
+      /* A thread that starts running signals a monitor in a timed wait only
+         when the wait ends later than a quantum away (run_thread_once). While
+         threads start often, keep the wait within a quantum, so they need not
+         signal it; once they stop, back to the 50 ms backstop (SP_SYSMON_WARM).
+         At SPINEL_WORKERS=1 main's own code is timed beside the runnable
+         threads (above), and a thread main makes runnable signals no one: so
+         while main runs, the monitor looks a quantum later at most, as its
+         idle wait does. */
+      if (!busy && dt > SP_PREEMPT_QUANTUM) {
+        double last_run = 0.0;
+        for (int i = 0; i < sp_active_workers; i++)
+          if (g_wslot[i].active && wslot_since(i) > last_run) last_run = wslot_since(i);
+        if ((last_run != 0.0 && now - last_run < SP_SYSMON_WARM) ||
+            (g_worker_cap == 0 && SP_TH_STATE(&g_main_thread) == SP_TH_RUNNING))
+          dt = SP_PREEMPT_QUANTUM;
+      }
       /* A floor keeps a deadline already due from becoming a zero wait; it is
          small, since a sleep's lateness is whatever is left above it. */
       if (dt < 0.00001) dt = 0.00001;
@@ -3739,6 +3867,9 @@ static void *sp_sysmon_main(void *arg) {
         if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
         SP_STAT_ADD(g_mon_polls, 1);
         SP_ATOMIC_STORE(&g_sysmon_idle, 2, __ATOMIC_SEQ_CST);
+        /* published after the flag, which a worker reads after this: one that
+           sees the time sees the condvar wait it signals */
+        sysmon_wake_at_set(sp_monotonic_now() + dt);
         /* a deadline added since the heap was read and earlier than the one
            this wait is for: go round instead (see sp_sysmon_nudge). Compared
            with `nearest`, which is what was published, not with the end of
@@ -3746,8 +3877,9 @@ static void *sp_sysmon_main(void *arg) {
            read as new, so a monitor with sleepers due every few us never
            waited -- it went round 300,000 times in a run, on the lock. */
         double gn = nearest_get();
-        if (!(gn != 0.0 && (nearest == 0.0 || gn < nearest)))
+        if (!(gn != 0.0 && (nearest == 0.0 || gn < nearest)) && !sp_sysmon_missed_start(busy))
           pthread_cond_timedwait(&g_sysmon_cv, &g_sched_lock, &ts);
+        sysmon_wake_at_set(0.0);
         SP_ATOMIC_STORE(&g_sysmon_idle, 0, __ATOMIC_SEQ_CST);
         continue;
       }
@@ -3766,9 +3898,12 @@ static void *sp_sysmon_main(void *arg) {
         continue;
       }
       g_pfds[0].fd = g_sysmon_pipe[0]; g_pfds[0].events = POLLIN; g_pfds[0].revents = 0;
+      sysmon_wake_at_set(sp_monotonic_now() + tmo / 1000.0);
+      if (sp_sysmon_missed_start(busy)) { sysmon_wake_at_set(0.0); continue; }
       SCHED_UNLOCK();
       int pr = poll(g_pfds, (nfds_t)npf, tmo);
       SCHED_LOCK();
+      sysmon_wake_at_set(0.0);
       SP_STAT_ADD(g_mon_polls, 1); SP_STAT_ADD(g_mon_pollfds, npf);
       if (g_pfds[0].revents & POLLIN) {   /* drain the wake pipe */
         char buf[64]; while (read(g_sysmon_pipe[0], buf, sizeof buf) > 0) {}
@@ -3796,11 +3931,12 @@ static int  sp_sched_unpark(sp_thread *t);   /* below */
    not be allocated (the caller raises, after any cleanup of its own). */
 static int sp_sched_sleep_park(double seconds) {
   if (!g_sysmon_started) {   /* the monitor was not started: plain blocking sleep */
-    if (seconds < 0.0) for (;;) pause();   /* nothing else could wake us */
+    /* nothing else could wake us; a trap delivered meanwhile runs */
+    if (seconds < 0.0) for (;;) { pause(); sp_sig_run_if_pending(); }
     struct timespec req; req.tv_sec = (time_t)seconds;
     req.tv_nsec = (long)((seconds - (double)req.tv_sec) * 1e9);
     if (req.tv_nsec < 0) req.tv_nsec = 0; if (req.tv_nsec >= 1000000000L) req.tv_nsec = 999999999L;
-    while (nanosleep(&req, &req) == -1 && errno == EINTR) {}
+    while (nanosleep(&req, &req) == -1 && errno == EINTR) sp_sig_run_if_pending();
     return 0;
   }
   sp_thread *self = g_current;
@@ -3949,10 +4085,17 @@ static int sp_poll_plain(struct pollfd *pp, nfds_t np, double timeout_s) {
       double left = until - sp_monotonic_now();
       int ms = left > 0.0 ? (int)(left * 1000.0) + 1 : 0;
       int pr = poll(pp, np, ms);
-      if (pr > 0) return 1; if (pr == 0) return 0; if (errno == EINTR) continue; return 0;
+      if (pr > 0) return 1; if (pr == 0) return 0;
+      if (errno == EINTR) { sp_sig_run_if_pending(); continue; }
+      return 0;
     }
   }
-  for (;;) { int pr = poll(pp, np, 1000); if (pr > 0) return 1; if (pr == 0 || errno == EINTR) continue; return 0; }
+  for (;;) {
+    int pr = poll(pp, np, 1000);
+    if (pr > 0) return 1;
+    if (pr < 0 && errno == EINTR) sp_sig_run_if_pending();
+    else if (pr != 0) return 0;
+  }
 }
 static int sp_sched_wait_io_impl(int fd, short events, struct pollfd *set, int n, double timeout_s,
                                  const unsigned char *cancel) {
@@ -4460,6 +4603,12 @@ static int sp_sched_start_workers(void) {
      themselves are spawned on demand (sp_sched_maybe_grow), not here -- main
      stays worker 0 and starts as the only participant (sp_active_workers 1). */
   g_worker_cap = sp_worker_count();
+  /* SPINEL_WORKERS=N counts every OS worker that runs Ruby code, main among
+     them, as docs/thread.md says (#9840): N-1 helpers, and none at N=1,
+     where main runs every green thread and the monitor asks it for their
+     slices (sp_safepoint_preempt). The autodetect, with the variable unset,
+     stays one helper per core beside main. */
+  { const char *e = getenv("SPINEL_WORKERS"); if (e && *e) g_worker_cap--; }
   /* main is worker 0 and the last slot belongs to the sweeper threads */
   if (g_worker_cap > SP_MAX_WORKERS - 2) g_worker_cap = SP_MAX_WORKERS - 2;
   /* Install the preemption signal handler before any worker can be targeted.
@@ -5638,6 +5787,159 @@ const char *sp_Thread_inspect(sp_thread *t) {
                       (unsigned long long)(uintptr_t)t, t->birth_file,
                       (long long)t->birth_line, st);
   return sp_sprintf("#<Thread:0x%016llx %s>", (unsigned long long)(uintptr_t)t, st);
+}
+
+#if defined(SP_THREADS) && !defined(_WIN32) && !defined(__wasi__)
+/* fork(2) once threads have started (#10516). The child has the calling OS
+   thread alone: the monitor, the helper workers, the collector's sweepers and
+   the trimmer stay behind, a lock one of them held stays held, and the flags
+   that say they run say so still -- a sleep then waited for a monitor that
+   was not there. CRuby's child keeps the thread that forked and no other;
+   here that is the main thread, which the child goes on running on worker 0.
+
+   The parent stops the world as a collection does, so no worker is inside
+   the runtime's locks or the allocator, and waits out a concurrent sweep;
+   the child then starts over from one worker: its locks fresh, every other
+   green thread dead and off every queue, list and timer, and the pool, the
+   monitor, the sweepers and their hooks unstarted, to come up again on the
+   child's first Thread or wait as they did at boot. */
+static void sp_sched_fork_child(void) {
+  pthread_mutex_init(&g_sched_lock, NULL);
+  pthread_mutex_init(&g_reg_lock, NULL);
+  for (int w = 0; w < SP_MAX_WORKERS; w++) pthread_mutex_init(&g_rq_lock[w].m, NULL);
+  pthread_mutex_init(&g_cs_lock, NULL);
+  /* a condvar waited on in the parent (the sweepers' g_cs_go, the monitor's
+     g_stw_release) still counts those waiters in the child, and a broadcast
+     there waits for them for good */
+  pthread_cond_t *cvs[] = { &g_sweep_cv, &g_mk_cv, &g_sched_work, &g_stw_request, &g_stw_release, &g_sysmon_cv,
+                            &g_cs_go, &g_cs_done };
+  for (size_t i = 0; i < sizeof cvs / sizeof cvs[0]; i++) pthread_cond_init(cvs[i], NULL);
+  g_sched_held = 0;
+  g_cnt_other_wl = 0;
+  /* the other green threads: dead, and off whatever they waited on */
+  sp_thread *self = g_current;
+  for (sp_thread *t = g_all, *nx; t; t = nx) {
+    nx = t->all_next;
+    if (t == self) continue;
+    if (t->wait_head) {
+      sp_thread **pp = t->wait_head;
+      while (*pp && *pp != t) pp = &(*pp)->wait_next;
+      if (*pp) *pp = t->wait_next;
+    }
+    if (t->wait_lock) *t->wait_lock = 0;
+    t->wait_next = NULL; t->wait_head = NULL; t->wait_lock = NULL;
+    t->joiners = NULL; t->join_wl = 0; t->sleep_wl = 0; t->sleep_slot = NULL;
+    t->rq_next = NULL; t->tm_armed = 0; t->wait_timer = 0;
+    t->io_fd = -1; t->io_set = NULL; t->io_nset = 0;
+    t->retval = sp_box_nil(); t->has_exc = 0;
+    SP_ATOMIC_STORE(&t->park, SP_PK_RUN, __ATOMIC_RELAXED);
+    SP_TH_SET_STATE(t, SP_TH_DEAD);
+    t->all_prev = t->all_next = NULL;
+  }
+  g_all = NULL;   /* (the main thread is no entry of it) */
+  /* the run queues, the timers, the I/O waiters and the counts: all theirs */
+  memset(&g_grq, 0, sizeof g_grq);
+  memset(g_lrq, 0, sizeof g_lrq);
+  g_timer_heap_len = 0;
+  for (int w = 0; w < SP_MAX_WORKERS; w++) {
+    sp_tm_stage *st = &g_tm_stage[w];
+    st->wl = 0; st->len = 0; st->ncancel = 0;
+  }
+  g_io_waiters = NULL;
+  memset(g_cnt, 0, sizeof g_cnt);
+  g_cnt_hi = 1;
+  g_cnt_me = &g_cnt[0];
+  /* worker 0 alone; the readiness sets are the parent's (an epoll set is
+     shared across a fork), so each is closed and made again on a first park */
+  for (int w = 0; w < SP_MAX_WORKERS; w++) {
+    sp_wslot *ws = &g_wslot[w];
+    if (ws->evfd > 0) { close(ws->evfd); close(ws->kick[0]); close(ws->kick[1]); }
+    if (ws->evfd != -2) ws->evfd = 0;
+    ws->kick_armed = 0; ws->ev_waiting = 0;
+    pthread_cond_init(&ws->cv, NULL);
+    ws->idle = 0; ws->parked = 0; ws->wake_sent = 0; ws->pinned = 0;
+    ws->io_wl = 0; ws->io_waiters = NULL;
+    if (ws->ev_tab) memset(ws->ev_tab, 0, sizeof *ws->ev_tab * (size_t)ws->ev_cap);
+    ws->cur = NULL; ws->since_bits = 0;
+    if (w > 0) ws->active = 0;
+  }
+  g_wslot[0].tid = pthread_self();
+  g_wslot[0].cur = self;
+#ifdef SP_EV_BACKEND
+  g_ev_fd = -1;
+#endif
+  /* the pool, the monitor, the collector's helpers: none run in the child */
+  sp_active_workers = 1;
+  g_workers_started = 0; g_helpers_spawned = 0; g_shutdown = 0;
+  g_sysmon_started = 0; g_sysmon_idle = 0;
+  if (g_sysmon_pipe[0] >= 0) close(g_sysmon_pipe[0]);
+  if (g_sysmon_pipe[1] >= 0) close(g_sysmon_pipe[1]);
+  g_sysmon_pipe[0] = g_sysmon_pipe[1] = -1;
+  g_sysmon_wake_at_bits = 0; g_nearest_bits = 0; g_npreempt = 0;
+  g_stw_active = 0; g_nparked = 0; g_n_parked_fiber = 0; g_stw_epoch++;
+  g_nnative = 0;
+  memset(g_native_out, 0, sizeof g_native_out);
+  memset(g_native_nfiber, 0, sizeof g_native_nfiber);
+  g_main_waits = 0;
+  g_sweep_go = 0; g_sw_ntasks = 0; g_sw_next = 0; g_sw_done = 0;
+  g_mk_go = 0; g_mk_joined = 0; g_mk_active = 0;
+  g_cs_help = 0; g_cs_ntasks = 0; g_cs_finished = 0; g_cs_running = 0; g_cs_unclaimed = 0;
+  g_cs_nsweepers = 0;
+  sp_gc_par_sweep_hook = NULL; sp_gc_par_mark_hook = NULL;
+  sp_gc_conc_sweep_hook = NULL; sp_gc_conc_wait_hook = NULL;
+  sp_gc_trimmer_on = 0;
+  sp_recompute_safepoint_flag();
+}
+#endif
+
+int sp_sched_fork(void) {
+#if defined(_WIN32) || defined(__wasi__)
+  sp_raise_cls("NotImplementedError", "fork() function is unimplemented on this machine");
+  return -1;
+#elif defined(SP_THREADS)
+  if (!g_workers_started && !g_sysmon_started) return (int)fork();
+  /* the main thread goes on in the child; another thread has no worker 0
+     under it there to run on */
+  if (g_current != &g_main_thread || sp_worker_id != 0)
+    sp_raise_cls("NotImplementedError", "fork from a thread other than the main thread");
+#ifdef SP_CEXT
+  sp_cext_lock();
+#endif
+  /* the world stopped, as for a collection: every other worker parked at a
+     safepoint, none inside a lock of the runtime's */
+  SCHED_LOCK();
+  while (g_stw_active) sp_stw_park_locked();
+  SP_ATOMIC_STORE(&g_stw_active, 1, __ATOMIC_SEQ_CST);
+  g_stw_epoch++;
+  g_nparked = 0;
+  SP_SAFEPOINT_SET(1);
+  sched_wake_all_workers(1);
+  while (g_nparked + SP_ATOMIC_LOAD(&g_nnative, __ATOMIC_SEQ_CST) < sp_active_workers - 1) pthread_cond_wait(&g_stw_request, &g_sched_lock);
+  SCHED_UNLOCK();
+  g_collector_active = 1;
+  if (sp_gc_conc_wait_hook) sp_gc_conc_wait_hook();   /* the sweepers out of the heap's lists */
+  g_collector_active = 0;
+  pid_t pid = fork();
+  if (pid == 0) {
+    sp_sched_fork_child();
+#ifdef SP_CEXT
+    sp_cext_unlock();
+#endif
+    return 0;
+  }
+  SCHED_LOCK();
+  g_n_parked_fiber = 0;
+  SP_ATOMIC_STORE(&g_stw_active, 0, __ATOMIC_SEQ_CST);
+  sp_recompute_safepoint_flag();
+  pthread_cond_broadcast(&g_stw_release);
+  SCHED_UNLOCK();
+#ifdef SP_CEXT
+  sp_cext_unlock();
+#endif
+  return (int)pid;
+#else
+  return (int)fork();
+#endif
 }
 
 /* Whether the first Thread has brought up the worker pool, its monitor and the

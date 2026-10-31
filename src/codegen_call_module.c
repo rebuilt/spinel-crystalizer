@@ -11,6 +11,75 @@
 #include "repr.h"
 #include "codegen_call_arms.h"
 
+/* Process.spawn's in/out/err slots, pushed onto _t<topts> in order. The
+   runtime finds each slot's value under its own key or a group key such as
+   [:out, :err]; a later slot of a group reuses the descriptor its first slot
+   resolved, so a grouped filename is opened once and the slots share one
+   file offset. */
+static void emit_spawn_fd_options(Compiler *c, Buf *b, int tkv, int tfd, int tth, int topts, int town) {
+  for (int i = 0; i < 3; i++) {
+    /* a filename boxed as the String's handle reads as the String (the arms
+       below test the String tag) */
+    char vref[48];
+    snprintf(vref, sizeof vref, "sp_poly_strbuf_deref(_t%d)", tkv);
+    buf_printf(b,
+      "{ sp_RbVal _t%d; sp_bool _t%d; int _prior; "
+      "_t%d = sp_process_redirect_value(_t%d, %d, &_t%d, &_prior); "
+      "if (_t%d) { if (_prior >= 0) sp_PolyArray_push(_t%d, _t%d->data[_prior]);\nelse { "
+      "  sp_RbVal _v = %s; "
+      "  if (_v.tag == SP_TAG_NIL) { "
+      "    sp_PolyArray_push(_t%d, sp_box_int(-1)); "
+      "  }\nelse if (_v.tag == SP_TAG_BOOL && !_v.v.i) { "
+      "    sp_PolyArray_push(_t%d, sp_box_int(-1)); "
+      "  }\nelse if (_v.tag == SP_TAG_INT) { "
+      "    sp_PolyArray_push(_t%d, _v); "
+      "  }\nelse if (_v.tag == SP_TAG_OBJ && _v.cls_id == SP_BUILTIN_IO && _v.v.p) { "
+      "    sp_PolyArray_push(_t%d, sp_box_int(sp_File_fileno((sp_File*)_v.v.p))); "
+      "  }\nelse if (_v.tag == SP_TAG_STR) { "
+      "    sp_PolyArray_push(_t%d, sp_box_int(sp_process_open_redirect(_v.v.s, %d, _t%d))); "
+      "  }\nelse if (_v.tag == SP_TAG_OBJ && _v.cls_id == SP_BUILTIN_POLY_ARRAY) { "
+      "    sp_PolyArray *_a = (sp_PolyArray*)_v.v.p; "
+      "    if (_a->len >= 2 && _a->data[0].tag == SP_TAG_SYM "
+      "        && _a->data[0].v.i == sp_sym_intern(\"child\")) { "
+      "      sp_RbVal _fdv = _a->data[1]; "
+      "      if (_fdv.tag == SP_TAG_SYM) { "
+      "        if (_fdv.v.i == sp_sym_intern(\"out\")) { "
+      "          sp_PolyArray_push(_t%d, sp_box_int(1)); "
+      "        }\nelse if (_fdv.v.i == sp_sym_intern(\"err\")) { "
+      "          sp_PolyArray_push(_t%d, sp_box_int(2)); "
+      "        }\nelse { "
+      "          sp_process_spawn_fail(_t%d, \"ArgumentError\", \"bad redirect value\"); "
+      "        } "
+      "      }\nelse if (_fdv.tag == SP_TAG_INT) { "
+      "        sp_PolyArray_push(_t%d, sp_box_int((int)_fdv.v.i)); "
+      "      }\nelse { "
+      "        sp_process_spawn_fail(_t%d, \"ArgumentError\", \"bad redirect value\"); "
+      "      } "
+      "    }\nelse { "
+      "      sp_process_spawn_fail(_t%d, \"ArgumentError\", \"bad child-array shape\"); "
+      "    } "
+      "  }\nelse { "
+      "    sp_process_spawn_fail(_t%d, \"ArgumentError\", \"bad redirect type\"); "
+      "  } "
+      "}}\nelse { sp_PolyArray_push(_t%d, sp_box_int(-1)); } }",
+      tkv, tfd, tkv, tth, i, tfd,
+      tfd, topts, topts, vref,
+      topts,
+      topts,
+      topts,
+      topts,
+      topts, i, town,
+      topts,
+      topts,
+      town,
+      topts,
+      town,
+      town,
+      town,
+      topts);
+  }
+}
+
 /* File.join's scalar and flattened routes keep their operands alive
    across every later argument, including argument setup emitted in g_pre. */
 static void emit_file_join_args(Compiler *c, const int *argv, int argc, int boxed, Buf *b) {
@@ -36,6 +105,42 @@ static void emit_file_join_args(Compiler *c, const int *argv, int argc, int boxe
   buf_printf(b, "}, %d); })", argc);
 }
 
+/* Dir.glob(pattern, base:, sort:, flags:): one pattern with sort: or flags:;
+   a lone base: keeps its own route. The pattern and the keyword values are
+   evaluated once, in source order, and handed boxed to
+   sp_dir_glob_keywords, which reads them. */
+static int emit_dir_glob_options(Compiler *c, int pattern, int kwh, int flags, Buf *b) {
+  const NodeTable *nt = c->nt;
+  int en = 0; const int *els = nt_arr(nt, kwh, "elements", &en);
+  if (en < 1 || en > 3 || ty_is_array(comp_ntype(c, pattern)) || nt_kind(nt, pattern) == NK_ArrayNode) return 0;
+  int nodes[5], n = 1, bi = -1, si = -1, fi = -1;
+  nodes[0] = pattern;
+  if (flags >= 0) { fi = n; nodes[n++] = flags; }
+  for (int k = 0; k < en; k++) {
+    if (nt_kind(nt, els[k]) != NK_AssocNode) return 0;
+    int key = nt_ref(nt, els[k], "key"), val = nt_ref(nt, els[k], "value");
+    const char *kn = key >= 0 && nt_kind(nt, key) == NK_SymbolNode ? nt_str(nt, key, "value") : NULL;
+    if (!kn || val < 0) return 0;
+    if (sp_streq(kn, "base")) bi = n;
+    else if (sp_streq(kn, "sort")) si = n;
+    else if (sp_streq(kn, "flags")) fi = n;  /* over a positional flags, as CRuby reads it */
+    else return 0;
+    nodes[n++] = val;
+  }
+  if (si < 0 && fi < 0) return 0;
+  buf_puts(b, "({ ");
+  int first = emit_rooted_arg_list(c, nodes, n, "sp_RbVal", "SP_GC_ROOT_RBVAL", emit_boxed, NULL, b);
+  buf_printf(b, "sp_dir_glob_keywords(_t%d", first);
+  int slot[3] = { bi, fi, si };
+  for (int k = 0; k < 3; k++) {
+    if (slot[k] >= 0) buf_printf(b, ", _t%d", first + slot[k]);
+    else buf_puts(b, ", sp_box_nil()");
+    if (k > 0) buf_printf(b, ", %d", slot[k] >= 0);
+  }
+  buf_puts(b, "); })");
+  return 1;
+}
+
 /* realdirpath takes (path, base), while join consumes (base, path).
    Hold the values in Ruby's order before reversing the slots. */
 static void emit_file_realdirpath2(Compiler *c, const int *argv, Buf *b) {
@@ -45,43 +150,77 @@ static void emit_file_realdirpath2(Compiler *c, const int *argv, Buf *b) {
              first + 1, first);
 }
 
+/* DOTMATCH applies to each pattern when the argument is an Array. */
+static void emit_dir_glob_dot(Compiler *c, int pattern, Buf *b) {
+  if (nt_kind(c->nt, pattern) == NK_ArrayNode || ty_is_array(comp_ntype(c, pattern))) {
+    buf_puts(b, "sp_dir_glob_multi_dot("); emit_boxed(c, pattern, b);
+  }
+  else if (repr_of(c, pattern).kind == RK_BOXED) {
+    buf_puts(b, "sp_dir_glob_dot_boxed("); emit_boxed(c, pattern, b);
+  }
+  else { buf_puts(b, "sp_dir_glob_dot("); emit_path_expr(c, pattern, b); }
+  buf_puts(b, ")");
+}
+
 /* the class methods of File / FileTest, Dir and Time */
-/* A `File.read` options hash that only names UTF-8 as the encoding
-   (`encoding:`, `external_encoding:`, `internal_encoding:` with
-   Encoding::UTF_8 or "UTF-8"): Spinel's text is UTF-8 already, so it reads
-   as the call without it does. */
-static int kwh_utf8_only(const NodeTable *nt, int kwh) {
-  if (kwh < 0 || nt_kind(nt, kwh) != NK_KeywordHashNode) return 0;
+/* The encoding a `File.read` options hash names, when that is all it
+   names (`encoding:`, `external_encoding:`, `internal_encoding:`):
+   KWH_ENC_UTF8 for Encoding::UTF_8 or "UTF-8" -- Spinel's text is UTF-8
+   already, so it reads as the call without it does -- and KWH_ENC_BINARY
+   for an external Encoding::BINARY / ASCII_8BIT or "BINARY" / "ASCII-8BIT",
+   which reads as File.binread does. KWH_ENC_NONE for any other hash. */
+enum { KWH_ENC_NONE, KWH_ENC_UTF8, KWH_ENC_BINARY };
+
+static int kwh_enc_value(const NodeTable *nt, int v) {
+  if (v < 0) return KWH_ENC_NONE;
+  NodeKind vk = nt_kind(nt, v);
+  if (vk == NK_StringNode) {
+    const char *sv = nt_str(nt, v, "content");
+    if (!sv) return KWH_ENC_NONE;
+    if (strcasecmp(sv, "UTF-8") == 0) return KWH_ENC_UTF8;
+    if (strcasecmp(sv, "BINARY") == 0 || strcasecmp(sv, "ASCII-8BIT") == 0)
+      return KWH_ENC_BINARY;
+    return KWH_ENC_NONE;
+  }
+  if (vk == NK_ConstantPathNode) {
+    int par = nt_ref(nt, v, "parent");
+    const char *cn = nt_str(nt, v, "name");
+    if (!cn || par < 0 || nt_kind(nt, par) != NK_ConstantReadNode ||
+        !sp_streq(nt_str(nt, par, "name"), "Encoding")) return KWH_ENC_NONE;
+    if (sp_streq(cn, "UTF_8")) return KWH_ENC_UTF8;
+    if (sp_streq(cn, "BINARY") || sp_streq(cn, "ASCII_8BIT"))
+      return KWH_ENC_BINARY;
+  }
+  return KWH_ENC_NONE;
+}
+
+static int kwh_read_encoding(const NodeTable *nt, int kwh) {
+  if (kwh < 0 || nt_kind(nt, kwh) != NK_KeywordHashNode) return KWH_ENC_NONE;
   int en = 0; const int *els = nt_arr(nt, kwh, "elements", &en);
-  if (en == 0) return 0;
+  if (en == 0) return KWH_ENC_NONE;
+  int enc = KWH_ENC_NONE;
   for (int i = 0; i < en; i++) {
-    if (nt_kind(nt, els[i]) != NK_AssocNode) return 0;
+    if (nt_kind(nt, els[i]) != NK_AssocNode) return KWH_ENC_NONE;
     int k = nt_ref(nt, els[i], "key"), v = nt_ref(nt, els[i], "value");
     const char *kn = k >= 0 && nt_kind(nt, k) == NK_SymbolNode ? nt_str(nt, k, "value") : NULL;
     if (!kn || (!sp_streq(kn, "encoding") && !sp_streq(kn, "external_encoding") &&
-                !sp_streq(kn, "internal_encoding"))) return 0;
-    if (v < 0) return 0;
-    NodeKind vk = nt_kind(nt, v);
-    if (vk == NK_StringNode) {
-      const char *sv = nt_str(nt, v, "content");
-      if (!sv || strcasecmp(sv, "UTF-8") != 0) return 0;
-    }
-    else if (vk == NK_ConstantPathNode) {
-      int par = nt_ref(nt, v, "parent");
-      const char *cn = nt_str(nt, v, "name");
-      if (!cn || !sp_streq(cn, "UTF_8") || par < 0 || nt_kind(nt, par) != NK_ConstantReadNode ||
-          !sp_streq(nt_str(nt, par, "name"), "Encoding")) return 0;
-    }
-    else return 0;
+                !sp_streq(kn, "internal_encoding"))) return KWH_ENC_NONE;
+    int e = kwh_enc_value(nt, v);
+    /* an internal BINARY transcodes; only the external one retags */
+    if (e == KWH_ENC_BINARY && sp_streq(kn, "internal_encoding"))
+      return KWH_ENC_NONE;
+    if (e == KWH_ENC_NONE || (enc != KWH_ENC_NONE && e != enc))
+      return KWH_ENC_NONE;
+    enc = e;
   }
-  return 1;
+  return enc;
 }
 
 int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, const char *name, int recv, int argc, const int *argv) {
   /* File class methods -> runtime helpers (the runtime has long carried
      these; only the dispatch was missing). FileTest shares File's predicate
      surface (#2819). */
-  if (recv >= 0 && nt_type(nt, recv) && sp_streq(nt_type(nt, recv), "ConstantReadNode") &&
+  if (recv >= 0 && nt_kind(nt, recv) == NK_ConstantReadNode &&
       nt_str(nt, recv, "name") &&
       (sp_streq(nt_str(nt, recv, "name"), "File") ||
        sp_streq(nt_str(nt, recv, "name"), "FileTest"))) {
@@ -96,10 +235,22 @@ int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *n
       buf_puts(b, "sp_file_basename2("); emit_path_expr(c, argv[0], b); buf_puts(b, ", ");
       emit_str_expr(c, argv[1], b); buf_puts(b, ")"); return 1;
     }
-    if (sp_streq(name, "read") && argc >= 2 && kwh_utf8_only(nt, argv[argc - 1])) argc--;
+    int read_bin = 0;
+    if (sp_streq(name, "read") && argc >= 2 &&
+        nt_kind(nt, argv[argc - 1]) == NK_KeywordHashNode) {
+      int enc = kwh_read_encoding(nt, argv[argc - 1]);
+      if (enc == KWH_ENC_NONE) {
+        unsupported_feature(c, id, "File.read with options other than an "
+                            "encoding (UTF-8 or BINARY) is not supported");
+        buf_puts(b, "\"\"");
+        return 1;
+      }
+      read_bin = enc == KWH_ENC_BINARY;
+      argc--;
+    }
     if ((sp_streq(name, "read") || sp_streq(name, "binread")) && argc == 1) {
       /* binread answers BYTES (CRuby names them ASCII-8BIT); read answers text */
-      int bin_r = sp_streq(name, "binread");
+      int bin_r = sp_streq(name, "binread") || read_bin;
       if (bin_r) buf_puts(b, "sp_str_as_binary(");
       buf_puts(b, "sp_file_read("); emit_path_expr(c, argv[0], b); buf_puts(b, ")");
       if (bin_r) buf_puts(b, ")");
@@ -111,7 +262,7 @@ int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *n
        evaluated into temporaries in source order: C leaves the order of
        a call's arguments unspecified. */
     if ((sp_streq(name, "read") || sp_streq(name, "binread")) && (argc == 2 || argc == 3)) {
-      int bin_r = sp_streq(name, "binread");
+      int bin_r = sp_streq(name, "binread") || read_bin;
       int tp = ++g_tmp, tl = ++g_tmp, to = ++g_tmp;
       if (bin_r) buf_puts(b, "sp_str_as_binary(");
       buf_printf(b, "({ const char *_t%d = ", tp); emit_path_expr(c, argv[0], b);
@@ -138,6 +289,20 @@ int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *n
       buf_puts(b, "sp_file_size_q("); emit_path_expr(c, argv[0], b); buf_puts(b, ")"); return 1;
     }
     if (sp_streq(name, "pipe?") && argc == 1) {
+      /* an IO value is tested by its descriptor, as CRuby's rb_stat does once
+         #to_io has given it one (an object with #to_io is not converted here) */
+      TyKind pt = comp_ntype(c, argv[0]);
+      if (pt == TY_IO) {
+        buf_puts(b, "sp_file_pipe_io("); emit_expr(c, argv[0], b); buf_puts(b, ")"); return 1;
+      }
+      if (pt == TY_POLY || yield_site_type(c, argv[0]) == TY_POLY) {
+        int tv = ++g_tmp;
+        buf_printf(b, "({ sp_RbVal _t%d = ", tv); emit_boxed(c, argv[0], b);
+        buf_printf(b, "; SP_GC_ROOT_RBVAL(_t%d); _t%d.tag == SP_TAG_OBJ && _t%d.cls_id == SP_BUILTIN_IO"
+                      " ? sp_file_pipe_io((sp_File *)_t%d.v.p) : sp_file_pipe(sp_poly_arg_path(_t%d)); })",
+                   tv, tv, tv, tv, tv);
+        return 1;
+      }
       buf_puts(b, "sp_file_pipe("); emit_path_expr(c, argv[0], b); buf_puts(b, ")"); return 1;
     }
     if (sp_streq(name, "identical?") && argc == 2) {
@@ -184,7 +349,7 @@ int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *n
       buf_puts(b, "sp_file_chown("); emit_path_expr(c, argv[2], b); buf_puts(b, ", ");
       for (int ci = 0; ci < 2; ci++) {
         if (ci) buf_puts(b, ", ");
-        if (nt_type(nt, argv[ci]) && sp_streq(nt_type(nt, argv[ci]), "NilNode")) buf_puts(b, "-1LL");
+        if (nt_kind(nt, argv[ci]) == NK_NilNode) buf_puts(b, "-1LL");
         else emit_int_expr(c, argv[ci], b);
       }
       buf_puts(b, ")"); return 1;
@@ -215,8 +380,8 @@ int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *n
     }
     /* File.write(path, str, offset) / File.write(path, str, mode: "a", perm: 0o600) (#2782) */
     if ((sp_streq(name, "write") || sp_streq(name, "binwrite")) && argc == 3) {
-      const char *k3 = nt_type(nt, argv[2]);
-      if (k3 && sp_streq(k3, "KeywordHashNode")) {
+      NodeKind k3_k = nt_kind(nt, argv[2]);
+      if (k3_k == NK_KeywordHashNode) {
         int mv = struct_kwarg_value(c, argv[2], "mode");
         int pv = struct_kwarg_value(c, argv[2], "perm");
         if (pv >= 0) {
@@ -409,8 +574,8 @@ int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *n
       int csep = -1;
       Buf chomp; memset(&chomp, 0, sizeof chomp);
       for (int ki = 1; ki < argc; ki++) {
-        const char *kty = nt_type(nt, argv[ki]);
-        if (kty && sp_streq(kty, "KeywordHashNode")) {
+        NodeKind kk = nt_kind(nt, argv[ki]);
+        if (kk == NK_KeywordHashNode) {
           int cv = struct_kwarg_value(c, argv[ki], "chomp");
           emit_kw_flag(c, cv, &chomp);
         }
@@ -449,7 +614,7 @@ int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *n
       if (nt_argv_kwh(nt, argv, argc) >= 0)
         perm = struct_kwarg_value(c, argv[argc - 1], "perm");
       if (perm < 0 && kw_mode < 0 && argc >= 3 &&
-          !(nt_type(nt, argv[2]) && sp_streq(nt_type(nt, argv[2]), "KeywordHashNode")))
+          nt_kind(nt, argv[2]) != NK_KeywordHashNode)
         perm = argv[2];
       /* a nil perm is CRuby's default; the runtime reads a nil sp_oint as 0666 */
       if (perm >= 0 && comp_ntype(c, perm) == TY_NIL) perm = -1;
@@ -486,7 +651,7 @@ int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *n
           buf_puts(b, perm >= 0 ? "sp_File_open_perm(" : "sp_File_open("); \
           emit_path_expr(c, argv[0], b); buf_puts(b, ", "); \
           if (kw_mode >= 0) emit_str_expr(c, kw_mode, b); \
-          else if (argc >= 2 && !(nt_type(nt, argv[1]) && sp_streq(nt_type(nt, argv[1]), "KeywordHashNode"))) emit_str_expr(c, argv[1], b); \
+          else if (argc >= 2 && nt_kind(nt, argv[1]) != NK_KeywordHashNode) emit_str_expr(c, argv[1], b); \
           else buf_puts(b, "\"r\""); \
           if (perm >= 0) { buf_puts(b, ", "); emit_perm_expr(c, perm, b); } \
           buf_puts(b, ")"); \
@@ -501,7 +666,8 @@ int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *n
       const char *frn = fp ? rename_local(fp) : NULL;
       int bbody = nt_ref(nt, block, "body");
       int bn = 0; const int *bb = bbody >= 0 ? nt_arr(nt, bbody, "body", &bn) : NULL;
-      TyKind res = repr_of(c, id).as_ty;
+      Repr rr = repr_of(c, id);
+      TyKind res = rr.as_ty;
       int rv = ++g_tmp, tf = ++g_tmp;
       int scalar = is_scalar_ret(res) && res != TY_VOID && res != TY_NIL && res != TY_UNKNOWN;
       buf_puts(b, "({ ");
@@ -529,12 +695,12 @@ int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *n
         snprintf(result, sizeof result, "_t%d", rv);
         if (scalar) {
           emit_ctype(c, res, b); buf_printf(b, " %s = ", result);
-          buf_puts(b, res == TY_POLY ? "sp_box_nil()" : default_value_from_compiler(c, res));
+          buf_puts(b, rr.kind == RK_BOXED ? "sp_box_nil()" : default_value_from_compiler(c, res));
           buf_puts(b, "; ");
           emit_gc_root_tmp_refs(c, res, rv, b);
         }
         g_ie_next_var = g_loop_break_var = scalar ? result : NULL;
-        g_ie_res_poly = res == TY_POLY; g_ie_next_ty = res; g_ie_next_oint = 0;
+        g_ie_res_poly = rr.kind == RK_BOXED; g_ie_next_ty = res; g_ie_next_oint = 0;
         g_brk_ser_var = NULL;
         g_loop_exc_base = g_exc_frame_depth; g_loop_rescue_base = g_rescue_save_depth;
         g_loop_ensure_base = g_ensure_depth;
@@ -543,13 +709,14 @@ int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *n
       }
       for (int k = 0; k < bn - 1; k++) emit_stmt(c, bb[k], b, 0);
       if (bn > 0) {
-        TyKind lty = repr_of(c, bb[bn-1]).as_ty;
+        Repr ltyr = repr_of(c, bb[bn-1]);
+        TyKind lty = ltyr.as_ty;
         /* Emit last stmt as expression when it has a usable non-void value.
            For void/nil/unknown side-effecting calls (e.g. f.print), emit_stmt
            handles g_pre correctly; then synthesize a return value. */
         int can_expr = (lty != TY_VOID && lty != TY_UNKNOWN &&
                         (lty != TY_NIL ||
-                         (nt_type(nt, bb[bn-1]) && sp_streq(nt_type(nt, bb[bn-1]), "NilNode"))));
+                         (nt_kind(nt, bb[bn-1]) == NK_NilNode)));
         if (scalar && can_expr) {
           /* Catch the tail expression's statement-shaped setup in a local
              buffer: g_pre here is the buffer for the whole `File.open(...) {
@@ -560,7 +727,7 @@ int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *n
           Buf fval; memset(&fval, 0, sizeof fval);
           Buf *sv_fp = g_pre; int sv_fi = g_indent;
           g_pre = &fpre; g_indent = 0;
-          if (res == TY_POLY && lty != TY_POLY) emit_boxed(c, bb[bn-1], &fval);
+          if (rr.kind == RK_BOXED && ltyr.kind != RK_BOXED) emit_boxed(c, bb[bn-1], &fval);
           else emit_expr(c, bb[bn-1], &fval);
           g_pre = sv_fp; g_indent = sv_fi;
           if (fpre.p) buf_puts(b, fpre.p);
@@ -574,7 +741,7 @@ int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *n
           emit_stmt(c, bb[bn-1], b, 0);
           if (scalar && !wrap) {
             emit_ctype(c, res, b); buf_printf(b, " _t%d = ", rv);
-            if (res == TY_POLY) buf_puts(b, "sp_box_nil()");
+            if (rr.kind == RK_BOXED) buf_puts(b, "sp_box_nil()");
             else buf_puts(b, default_value_from_compiler(c, res));
             buf_puts(b, "; ");
           }
@@ -593,7 +760,7 @@ int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *n
          block (`File.open(p, "a") { |f| }`) in a poly-returning method emitted
          an int where an sp_RbVal was expected (#3385). */
       if (scalar && bn > 0) buf_printf(b, "_t%d; })", rv);
-      else if (scalar && res == TY_POLY) buf_puts(b, "sp_box_nil(); })");
+      else if (scalar && rr.kind == RK_BOXED) buf_puts(b, "sp_box_nil(); })");
       else if (scalar) { buf_puts(b, default_value_from_compiler(c, res)); buf_puts(b, "; })"); }
       else buf_puts(b, "0; })");
       return 1;
@@ -607,7 +774,7 @@ int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *n
      and a user object is asked for its #to_path. The emitter is the identity
      for a value already typed String, so it costs nothing where inference
      succeeded. */
-  if (recv >= 0 && nt_type(nt, recv) && sp_streq(nt_type(nt, recv), "ConstantReadNode") &&
+  if (recv >= 0 && nt_kind(nt, recv) == NK_ConstantReadNode &&
       nt_str(nt, recv, "name") && sp_streq(nt_str(nt, recv, "name"), "Dir")) {
     if (sp_streq(name, "for_fd") && argc == 1) {
       buf_puts(b, "sp_Dir_for_fd("); emit_int_expr(c, argv[0], b); buf_puts(b, ")");
@@ -629,7 +796,8 @@ int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *n
       const char *dpn = dp0 ? rename_local(dp0) : NULL;
       int dbody = nt_ref(nt, dblk, "body");
       int dbn = 0; const int *dbb = dbody >= 0 ? nt_arr(nt, dbody, "body", &dbn) : NULL;
-      TyKind dres = repr_of(c, id).as_ty;
+      Repr dresr = repr_of(c, id);
+      TyKind dres = dresr.as_ty;
       int dscalar = is_scalar_ret(dres) && dres != TY_VOID && dres != TY_NIL && dres != TY_UNKNOWN;
       int td = ++g_tmp, tdv = ++g_tmp;
       buf_puts(b, "({ ");
@@ -639,7 +807,7 @@ int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *n
       for (int k = 0; k < dbn - 1; k++) emit_stmt(c, dbb[k], b, 0);
       if (dbn > 0 && dscalar) {
         emit_ctype(c, dres, b); buf_printf(b, " _t%d = ", tdv);
-        if (dres == TY_POLY && repr_of(c, dbb[dbn - 1]).kind != RK_BOXED) emit_boxed(c, dbb[dbn - 1], b);
+        if (dresr.kind == RK_BOXED && repr_of(c, dbb[dbn - 1]).kind != RK_BOXED) emit_boxed(c, dbb[dbn - 1], b);
         else emit_expr(c, dbb[dbn - 1], b);
         buf_puts(b, "; ");
       }
@@ -657,10 +825,10 @@ int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *n
     if (sp_streq(name, "home") && argc == 1) {
       buf_puts(b, "sp_dir_home_user("); emit_str_expr(c, argv[0], b); buf_puts(b, ")"); return 1;
     }
-    if (sp_streq(name, "glob") && argc == 2 && nt_type(nt, argv[1]) &&
-        sp_streq(nt_type(nt, argv[1]), "ConstantPathNode") &&
+    if (sp_streq(name, "glob") && argc == 2 &&
+        nt_kind(nt, argv[1]) == NK_ConstantPathNode &&
         nt_str(nt, argv[1], "name") && sp_streq(nt_str(nt, argv[1], "name"), "FNM_DOTMATCH")) {
-      buf_puts(b, "sp_dir_glob_dot("); emit_path_expr(c, argv[0], b); buf_puts(b, ")"); return 1;
+      emit_dir_glob_dot(c, argv[0], b); return 1;
     }
     /* Dir.glob(pattern, base: dir): a lone base: keyword; nil is the current directory */
     if (sp_streq(name, "glob") && argc == 2 && nt_kind(nt, argv[1]) == NK_KeywordHashNode &&
@@ -669,10 +837,19 @@ int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *n
       int bv = kwh_lookup(nt, argv[1], "base");
       if (en == 1 && bv >= 0) {
         buf_puts(b, "sp_dir_glob_base("); emit_path_expr(c, argv[0], b); buf_puts(b, ", ");
-        if (comp_ntype(c, bv) == TY_NIL) buf_puts(b, "NULL"); else emit_path_expr(c, bv, b);
+        if (comp_ntype(c, bv) != TY_NIL) emit_path_expr(c, bv, b);
+        else if (subtree_is_pure_read(c, bv)) buf_puts(b, "NULL");
+        else { buf_puts(b, "({ (void)("); emit_expr(c, bv, b); buf_puts(b, "); NULL; })"); }
         buf_puts(b, ")"); return 1;
       }
     }
+    /* Dir.glob(pattern, base:, sort:, flags: File::FNM_DOTMATCH) */
+    if (sp_streq(name, "glob") && argc == 2 && nt_kind(nt, argv[1]) == NK_KeywordHashNode &&
+        emit_dir_glob_options(c, argv[0], argv[1], -1, b)) return 1;
+    /* Dir.glob(pattern, flags, base:, sort:): the positional flags beside the keywords */
+    if (sp_streq(name, "glob") && argc == 3 && nt_kind(nt, argv[2]) == NK_KeywordHashNode &&
+        nt_kind(nt, argv[1]) != NK_KeywordHashNode &&
+        emit_dir_glob_options(c, argv[0], argv[2], argv[1], b)) return 1;
     /* Dir[*pats] / Dir.glob(*pats), and Dir[a, b]: every pattern a splat
        holds or an argument names, gathered into one list for the union */
     if (sp_streq(name, "glob") && argc >= 1 &&
@@ -707,6 +884,30 @@ int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *n
     if (sp_streq(name, "glob") && argc == 1) {
       buf_puts(b, "sp_dir_glob("); emit_path_expr(c, argv[0], b); buf_puts(b, ")"); return 1;
     }
+    /* Blockless foreach and each_child retain their arguments for a lazy
+       generator run; each_child's leaves out "." and "..". */
+    int children = sp_streq(name, "each_child");
+    if (is_dir_blockless_iter(name) && nt_ref(nt, id, "block") < 0) {
+      /* a splat's length is only known when it runs: refused, not guessed */
+      if (nt_argv_has_splat(nt, argv, argc)) {
+        unsupported_feature(c, id, children ? "Dir.each_child with a splatted argument and no block"
+                                             : "Dir.foreach with a splatted argument and no block");
+        buf_puts(b, "NULL");
+        return 1;
+      }
+      int ev = -1;
+      if (argc == 2 && nt_kind(nt, argv[1]) == NK_KeywordHashNode) {
+        int en = 0; (void)nt_arr(nt, argv[1], "elements", &en);
+        if (en == 1) ev = kwh_lookup(nt, argv[1], "encoding");
+      }
+      if (argc == 1 || (argc == 2 && ev >= 0)) {
+        int tp = ++g_tmp;
+        buf_printf(b, "({ sp_RbVal _t%d = ", tp); emit_boxed(c, argv[0], b);
+        buf_printf(b, "; SP_GC_ROOT_RBVAL(_t%d); sp_dir_foreach_enum(_t%d, ", tp, tp);
+        if (ev >= 0) emit_boxed(c, ev, b); else buf_puts(b, "sp_box_nil()");
+        buf_printf(b, ", sp_poly_arg_path, %d); })", children); return 1;
+      }
+    }
     if ((is_directory_entries(name)) && argc == 1) {
       buf_printf(b, "sp_dir_%s(", name); emit_path_expr(c, argv[0], b); buf_puts(b, ")"); return 1;
     }
@@ -727,12 +928,13 @@ int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *n
     }
     if ((sp_streq(name, "mkdir") || sp_streq(name, "rmdir") || sp_streq(name, "chdir")) && argc >= 1) {
       if (sp_streq(name, "mkdir") && argc == 2) {
-        /* the permission mode is unused on this backend but still validated:
-           Dir.mkdir(path, nil) is CRuby's TypeError, not a created directory */
+        /* Convert the permission mode before creating the directory. The
+           conversion can run a #to_int that allocates, so the path is
+           rooted across it. */
         int tp = ++g_tmp;
         buf_printf(b, "({ const char *_t%d = ", tp); emit_path_expr(c, argv[0], b);
-        buf_puts(b, "; (void)("); emit_int_expr_conv(c, argv[1], b);
-        buf_printf(b, "); sp_dir_mkdir(_t%d); })", tp);
+        buf_printf(b, "; SP_GC_ROOT_STR(_t%d); sp_int _tm%d = ", tp, tp); emit_int_expr_conv(c, argv[1], b);
+        buf_printf(b, "; sp_dir_mkdir_mode(_t%d, _tm%d); })", tp, tp);
         return 1;
       }
       /* the block form's switch and restore, spliced in by desugar_dir_surface,
@@ -745,17 +947,17 @@ int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *n
   }
 
   /* Time class constructors */
-  if (recv >= 0 && nt_type(nt, recv) && sp_streq(nt_type(nt, recv), "ConstantReadNode") &&
+  if (recv >= 0 && nt_kind(nt, recv) == NK_ConstantReadNode &&
       nt_str(nt, recv, "name") && sp_streq(nt_str(nt, recv, "name"), "Time")) {
     if ((sp_streq(name, "now") || sp_streq(name, "new")) && argc == 0) { buf_puts(b, "sp_time_now()"); return 1; }
     /* Time.now(in: zone): the current instant in the zone the keyword names,
        read as Time.at's `in:` is. With no arm here the call fell through to
        the run-time NoMethodError. */
     if (sp_streq(name, "now") && argc == 1 &&
-        nt_type(nt, argv[0]) && sp_streq(nt_type(nt, argv[0]), "KeywordHashNode") &&
+        nt_kind(nt, argv[0]) == NK_KeywordHashNode &&
         struct_kwarg_value(c, argv[0], "in") >= 0) {
       int ts = ++g_tmp;
-      buf_printf(b, "({ sp_Time _t%d = sp_time_now();", ts);
+      buf_printf(b, "({ SP_TIME_TMP(_t%d) = sp_time_now();", ts);
       emit_time_in_zone(c, ts, struct_kwarg_value(c, argv[0], "in"), b);
       return 1;
     }
@@ -779,8 +981,9 @@ int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *n
       return 1;
     }
     if (sp_streq(name, "at") && argc == 1) {
-      TyKind at = comp_ntype(c, argv[0]);
-      if (at == TY_TIME) { emit_expr(c, argv[0], b); return 1; }  /* value copy */
+      Repr ar = repr_of(c, argv[0]);
+      TyKind at = ar.as_ty;
+      if (at == TY_TIME) { buf_puts(b, "sp_time_dup("); emit_expr(c, argv[0], b); buf_puts(b, ")"); return 1; }  /* a new Time */
       if (at == TY_RATIONAL) {
         int tr = ++g_tmp;
         buf_printf(b, "({ sp_Rational _t%d = ", tr);
@@ -794,14 +997,14 @@ int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *n
                         at == TY_NIL ? "NilClass" : NULL;
       if (atc) {
         buf_printf(b, "({ sp_raise_cls(\"TypeError\", "
-                      "\"can't convert %s into an exact number\"); (sp_Time){0, 0, 0}; })", atc);
+                      "\"can't convert %s into an exact number\"); (sp_Time *)NULL; })", atc);
         return 1;
       }
       /* a poly argument (`Time.at(x)` where x is a heterogeneous/nullable
          numeric) reaches sp_time_at_int's sp_int slot: coerce it. A boxed
          float is understood by sp_poly_to_f, so route poly through the float
          ctor (which also accepts an integral value). */
-      if (at == TY_POLY) {
+      if (ar.kind == RK_BOXED) {
         buf_puts(b, "sp_time_at_float(sp_poly_to_f("); emit_expr(c, argv[0], b);
         buf_puts(b, "))");
         return 1;
@@ -816,7 +1019,7 @@ int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *n
         const char *ocn = conv_cls_name_of(c, at);
         if (ocn) {
           buf_puts(b, "({ (void)("); emit_expr(c, argv[0], b);
-          buf_printf(b, "); sp_raise_cls(\"TypeError\", \"can't convert %s into an exact number\"); (sp_Time){0, 0, 0}; })", ocn);
+          buf_printf(b, "); sp_raise_cls(\"TypeError\", \"can't convert %s into an exact number\"); (sp_Time *)NULL; })", ocn);
           return 1;
         }
       }
@@ -834,8 +1037,9 @@ int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *n
         struct_kwarg_value(c, argv[argc - 1], "in") >= 0) {
       int inv = struct_kwarg_value(c, argv[argc - 1], "in");
       int ts = ++g_tmp;
-      TyKind st = comp_ntype(c, argv[0]);
-      buf_printf(b, "({ sp_Time _t%d = ", ts);
+      Repr sr = repr_of(c, argv[0]);
+      TyKind st = sr.as_ty;
+      buf_printf(b, "({ SP_TIME_TMP(_t%d) = ", ts);
       if (st == TY_TIME) emit_expr(c, argv[0], b);
       else if (st == TY_FLOAT) { buf_puts(b, "sp_time_at_float("); emit_expr(c, argv[0], b); buf_puts(b, ")"); }
       else if (st == TY_RATIONAL) {
@@ -843,7 +1047,7 @@ int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *n
         buf_printf(b, "({ sp_Rational _t%d = ", trq); emit_expr(c, argv[0], b);
         buf_printf(b, "; sp_time_at_div(_t%d.num, _t%d.den); })", trq, trq);
       }
-      else if (st == TY_POLY || st == TY_UNKNOWN) {
+      else if (sr.kind == RK_BOXED || st == TY_UNKNOWN) {
         buf_puts(b, "sp_time_at_float(sp_poly_to_f("); emit_boxed(c, argv[0], b); buf_puts(b, "))");
       }
       else { buf_puts(b, "sp_time_at_int("); emit_int_expr(c, argv[0], b); buf_puts(b, ")"); }
@@ -862,7 +1066,7 @@ int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *n
        plurals/aliases), scaled to tv_nsec. Only a literal symbol resolves the
        scale at compile time; anything else falls through. (#2714) */
     if (sp_streq(name, "at") && argc == 3 &&
-        nt_type(nt, argv[2]) && sp_streq(nt_type(nt, argv[2]), "SymbolNode")) {
+        nt_kind(nt, argv[2]) == NK_SymbolNode) {
       const char *un = nt_str(nt, argv[2], "value");
       long mult = 0;
       /* CRuby's exact unit set -- no plurals; an unknown symbol is its
@@ -871,13 +1075,13 @@ int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *n
       else if (un && (sp_streq(un, "usec") || sp_streq(un, "microsecond"))) mult = 1000;
       else if (un && (sp_streq(un, "nsec") || sp_streq(un, "nanosecond"))) mult = 1;
       else if (un) {
-        buf_printf(b, "({ sp_raise_cls(\"ArgumentError\", \"unexpected unit: %s\"); (sp_Time){0}; })", un);
+        buf_printf(b, "({ sp_raise_cls(\"ArgumentError\", \"unexpected unit: %s\"); (sp_Time *)NULL; })", un);
         return 1;
       }
       if (mult > 0) {
         TyKind st = repr_of(c, argv[0]).as_ty;
         int ts = ++g_tmp;
-        buf_printf(b, "({ sp_Time _t%d = ", ts);
+        buf_printf(b, "({ SP_TIME_TMP(_t%d) = ", ts);
         if (st == TY_FLOAT) { buf_puts(b, "sp_time_at_float("); emit_expr(c, argv[0], b); buf_puts(b, ")"); }
         else { buf_puts(b, "sp_time_at_int("); emit_int_expr(c, argv[0], b); buf_puts(b, ")"); }
         buf_printf(b, "; _t%d = sp_time_add_nsec(_t%d, (int64_t)(", ts, ts);
@@ -893,13 +1097,14 @@ int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *n
     /* Time.at(sec, usec): the second positional argument is microseconds
        (no unit keyword). tv_nsec = usec * 1000. (#2646) */
     if (sp_streq(name, "at") && argc == 2 &&
-        !(nt_type(nt, argv[1]) && (sp_streq(nt_type(nt, argv[1]), "KeywordHashNode") ||
-                                   sp_streq(nt_type(nt, argv[1]), "HashNode")))) {
-      TyKind st = repr_of(c, argv[0]).as_ty;
+        !(nt_kind(nt, argv[1]) == NK_KeywordHashNode ||
+          nt_kind(nt, argv[1]) == NK_HashNode)) {
+      Repr st_repr = repr_of(c, argv[0]);
+      TyKind st = st_repr.as_ty;
       int ts = ++g_tmp;
-      buf_printf(b, "({ sp_Time _t%d = ", ts);
+      buf_printf(b, "({ SP_TIME_TMP(_t%d) = ", ts);
       if (st == TY_FLOAT) { buf_puts(b, "sp_time_at_float("); emit_expr(c, argv[0], b); buf_puts(b, ")"); }
-      else if (st == TY_POLY || st == TY_UNKNOWN) { buf_puts(b, "sp_time_at_float(sp_poly_to_f("); emit_boxed(c, argv[0], b); buf_puts(b, "))"); }
+      else if (st_repr.kind == RK_BOXED || st == TY_UNKNOWN) { buf_puts(b, "sp_time_at_float(sp_poly_to_f("); emit_boxed(c, argv[0], b); buf_puts(b, "))"); }
       else { buf_puts(b, "sp_time_at_int("); emit_int_expr(c, argv[0], b); buf_puts(b, ")"); }
       buf_printf(b, "; _t%d = sp_time_add_nsec(_t%d, (int64_t)(", ts, ts);
       TyKind ut = repr_of(c, argv[1]).as_ty;
@@ -922,6 +1127,113 @@ int emit_call_file_dir_time_arms(Compiler *c, int id, Buf *b, const NodeTable *n
 }
 
 /* the module functions of GC, Fiber, Process, Marshal and Math, Integer.sqrt, to_json and Dir.exist? */
+/* Marshal.dump / load / restore through the module as a value (`m =
+   Marshal; m.dump(x)`): a class value that is Marshal at run time takes the
+   module's own, and any other has no such method. Only where no class of
+   the program defines the name and the call answers a box. */
+int emit_marshal_value_call(Compiler *c, int id, Buf *b) {
+  const NodeTable *nt = c->nt;
+  const char *name = nt_str(nt, id, "name");
+  int recv = nt_ref(nt, id, "receiver");
+  int args = nt_ref(nt, id, "arguments"), argc = 0;
+  const int *argv = args >= 0 ? nt_arr(nt, args, "arguments", &argc) : NULL;
+  if (!name || recv < 0 || argc != 1 || nt_ref(nt, id, "block") >= 0) return 0;
+  int dump = sp_streq(name, "dump");
+  if (!dump && !sp_streq(name, "load") && !sp_streq(name, "restore")) return 0;
+  NodeKind rk = nt_kind(nt, recv);
+  if (rk == NK_ConstantReadNode || rk == NK_ConstantPathNode) return 0;
+  TyKind rt = comp_ntype(c, recv);
+  if ((rt != TY_POLY && rt != TY_CLASS) || nt_kind(nt, argv[0]) == NK_SplatNode) return 0;
+  if (repr_of(c, id).kind != RK_BOXED || recv_user_defines(c, name)) return 0;
+  int tr = ++g_tmp, ta = ++g_tmp;
+  buf_printf(b, "({ sp_RbVal _t%d = ", tr);
+  emit_boxed(c, recv, b);
+  buf_printf(b, "; SP_GC_ROOT_RBVAL(_t%d); sp_RbVal _t%d = ", tr, ta);
+  emit_boxed(c, argv[0], b);
+  buf_printf(b, "; SP_GC_ROOT_RBVAL(_t%d); "
+                "sp_Class _c%d = _t%d.tag == SP_TAG_CLASS ? sp_unbox_class(_t%d) : (sp_Class){0, NULL}; "
+                "if (!(_t%d.tag == SP_TAG_CLASS && _c%d.cls_id < 0 && _c%d.name && !strcmp(_c%d.name, \"Marshal\"))) "
+                "sp_raise_nomethod(sp_nomethod_msg(\"%s\", _t%d)); ",
+             ta, tr, tr, tr, tr, tr, tr, tr, name, tr);
+  if (dump) buf_printf(b, "sp_box_str(sp_marshal_dump(_t%d)); })", ta);
+  else buf_printf(b, "const char *_s%d = sp_poly_arg_str_chk(_t%d); "
+                     "sp_marshal_load(_s%d, (sp_int)sp_str_byte_len(_s%d)); })", ta, ta, ta, ta);
+  return 1;
+}
+
+/* IO.select(read, write, error, timeout), and Kernel#select, which is the
+   same call. Arrays of boxed values and literal nils go straight to
+   sp_io_select; any other array argument (an untyped empty [] is an Integer
+   array) goes through its box, each argument rooted while the rest are
+   evaluated and converted (an Array, else CRuby's "wrong argument type";
+   select takes no #to_ary).
+   A nil array watches nothing. A timeout that is a number and never nil
+   converts as a Float; any other, a number that can be nil included, goes
+   through its box: nil waits, and anything but a number is
+   sp_poly_time_interval's "can't convert X into time interval". */
+static int io_select_arg_direct(Compiler *c, int node) {
+  return nt_kind(c->nt, node) == NK_NilNode || repr_of(c, node).as_ty == TY_POLY_ARRAY;
+}
+/* a timeout that is a number and never nil: one that can be nil goes
+   through its box, where nil waits */
+static int io_select_timeout_numeric(Compiler *c, int node) {
+  Repr r = repr_of(c, node);
+  if (r.big) return 1;
+  if (r.may_nil) return 0;
+  return ty_is_numeric(r.as_ty) || r.as_ty == TY_RATIONAL || r.as_ty == TY_UNKNOWN;
+}
+int emit_io_select(Compiler *c, int argc, const int *argv, Buf *b) {
+  const NodeTable *nt = c->nt;
+  int direct = 1;
+  for (int k = 0; k < 3 && k < argc; k++)
+    if (!io_select_arg_direct(c, argv[k])) direct = 0;
+  if (argc >= 4 && nt_kind(nt, argv[3]) != NK_NilNode && !io_select_timeout_numeric(c, argv[3])) direct = 0;
+  if (direct) {
+    buf_puts(b, "sp_io_select(");
+    for (int k = 0; k < 3; k++) {
+      if (k) buf_puts(b, ", ");
+      if (k >= argc || nt_kind(nt, argv[k]) == NK_NilNode) buf_puts(b, "NULL");
+      else emit_expr(c, argv[k], b);
+    }
+    buf_puts(b, ", ");
+    if (argc >= 4 && nt_kind(nt, argv[3]) != NK_NilNode) emit_float_expr(c, argv[3], b);
+    else buf_puts(b, "-1.0");
+    buf_puts(b, ")");
+    return 1;
+  }
+  int vals[3], arrays[3];
+  buf_puts(b, "({ ");
+  for (int k = 0; k < 3; k++) {
+    vals[k] = ++g_tmp;
+    buf_printf(b, "sp_RbVal _t%d = ", vals[k]);
+    if (k < argc) emit_boxed(c, argv[k], b); else buf_puts(b, "sp_box_nil()");
+    buf_printf(b, "; SP_GC_ROOT_RBVAL(_t%d); ", vals[k]);
+  }
+  int timeout = ++g_tmp;
+  buf_printf(b, "double _t%d = ", timeout);
+  if (argc < 4) buf_puts(b, "-1.0");
+  else if (io_select_timeout_numeric(c, argv[3])) emit_float_expr(c, argv[3], b);
+  else if (repr_of(c, argv[3]).as_ty == TY_NIL) {
+    buf_puts(b, "((void)("); emit_expr(c, argv[3], b); buf_puts(b, "), -1.0)");
+  }
+  else {
+    int tv = ++g_tmp;
+    buf_printf(b, "({ sp_RbVal _t%d = ", tv);
+    emit_boxed(c, argv[3], b);
+    buf_printf(b, "; _t%d.tag == SP_TAG_NIL ? -1.0 : sp_poly_time_interval(_t%d); })", tv, tv);
+  }
+  buf_puts(b, "; ");
+  for (int k = 0; k < 3; k++) {
+    arrays[k] = ++g_tmp;
+    buf_printf(b, "sp_PolyArray *_t%d = _t%d.tag == SP_TAG_NIL ? NULL : "
+                  "_t%d.tag == SP_TAG_OBJ && sp_poly_is_array_kind(_t%d.cls_id) ? sp_poly_to_poly_array(_t%d) : "
+                  "(sp_bm_arg_mismatch(_t%d, \"Array\"), (sp_PolyArray *)NULL); SP_GC_ROOT(_t%d); ",
+               arrays[k], vals[k], vals[k], vals[k], vals[k], vals[k], arrays[k]);
+  }
+  buf_printf(b, "sp_io_select(_t%d, _t%d, _t%d, _t%d); })", arrays[0], arrays[1], arrays[2], timeout);
+  return 1;
+}
+
 int emit_call_module_fn_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, const char *name, int recv, int argc, const int *argv) {
   /* StringIO is a native-bound package class; .open is Ruby in the package. */
 
@@ -939,7 +1251,7 @@ int emit_call_module_fn_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, c
   }
 
   /* GC module methods */
-  if (recv >= 0 && nt_type(nt, recv) && sp_streq(nt_type(nt, recv), "ConstantReadNode") &&
+  if (recv >= 0 && nt_kind(nt, recv) == NK_ConstantReadNode &&
       nt_str(nt, recv, "name") && sp_streq(nt_str(nt, recv, "name"), "GC")) {
     if (sp_streq(name, "start") && argc == 0) { buf_puts(b, "(sp_gc_collect_request(), (sp_int)0)"); return 1; }
     /* GC.start(full_mark:, immediate_mark:, immediate_sweep:): one collector,
@@ -968,6 +1280,9 @@ int emit_call_module_fn_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, c
     /* the time every collection so far took (sp_gc_stat_seconds), in
        nanoseconds as CRuby answers it */
     if (sp_streq(name, "total_time") && argc == 0) { buf_puts(b, "((sp_int)(sp_gc_stat_seconds * 1e9))"); return 1; }
+    /* the collections so far, minor and full alike, as CRuby counts them
+       (sp_gc_cycle, which GC.stat reports as "cycle") */
+    if (sp_streq(name, "count") && argc == 0) { buf_puts(b, "((sp_int)sp_gc_cycle)"); return 1; }
     /* GC.stat(key): the one statistic, ArgumentError for a key not kept */
     if (sp_streq(name, "stat") && argc == 1 && nt_kind(nt, argv[0]) != NK_KeywordHashNode) {
       buf_puts(b, "sp_gc_stat_key("); emit_boxed(c, argv[0], b); buf_puts(b, ")");
@@ -1006,7 +1321,7 @@ int emit_call_module_fn_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, c
   }
 
   /* Process module methods */
-  if (recv >= 0 && nt_type(nt, recv) && sp_streq(nt_type(nt, recv), "ConstantReadNode") &&
+  if (recv >= 0 && nt_kind(nt, recv) == NK_ConstantReadNode &&
       nt_str(nt, recv, "name") && sp_streq(nt_str(nt, recv, "name"), "Process")) {
     if (sp_streq(name, "pid") && argc == 0) { buf_puts(b, "((sp_int)getpid())"); return 1; }
     if (sp_streq(name, "times") && argc == 0) { buf_puts(b, "sp_process_times()"); return 1; }
@@ -1027,7 +1342,7 @@ int emit_call_module_fn_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, c
          unit yields an Integer; the float units and the default yield a Float.
          clock_getres (#3045) differs only in the runtime call. */
       const char *unit = NULL;
-      if (argc >= 2 && nt_type(nt, argv[1]) && sp_streq(nt_type(nt, argv[1]), "SymbolNode"))
+      if (argc >= 2 && nt_kind(nt, argv[1]) == NK_SymbolNode)
         unit = nt_str(nt, argv[1], "value");
       /* an unknown literal unit is CRuby's ArgumentError, not a silent
          float_second (#2727) */
@@ -1083,7 +1398,7 @@ int emit_call_module_fn_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, c
   }
 
   /* Integer.sqrt(n) -> integer square root (exact, Newton's method) */
-  if (recv >= 0 && nt_type(nt, recv) && sp_streq(nt_type(nt, recv), "ConstantReadNode") &&
+  if (recv >= 0 && nt_kind(nt, recv) == NK_ConstantReadNode &&
       nt_str(nt, recv, "name") && sp_streq(nt_str(nt, recv, "name"), "Integer") &&
       sp_streq(name, "sqrt") && argc == 1) {
     if (repr_of(c, argv[0]).big) {
@@ -1091,7 +1406,11 @@ int emit_call_module_fn_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, c
       return 1;
     }
     if (repr_of(c, argv[0]).kind == RK_BOXED) {
-      buf_puts(b, "sp_int_sqrt_arg("); emit_boxed(c, argv[0], b); buf_puts(b, ")");
+      buf_puts(b, "sp_poly_isqrt("); emit_boxed(c, argv[0], b); buf_puts(b, ")");
+      return 1;
+    }
+    if (repr_of(c, argv[0]).as_ty == TY_FLOAT && !nt_argv_has_splat(nt, argv, argc)) {
+      buf_puts(b, "sp_float_isqrt("); emit_scalar_operand(c, argv[0], "0.0", b); buf_puts(b, ")");
       return 1;
     }
     buf_puts(b, "sp_int_sqrt("); emit_int_expr(c, argv[0], b); buf_puts(b, ")");
@@ -1099,7 +1418,7 @@ int emit_call_module_fn_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, c
   }
 
   /* Marshal (Phase 1): dump a value to a binary String, load one back as poly */
-  if (recv >= 0 && nt_type(nt, recv) && sp_streq(nt_type(nt, recv), "ConstantReadNode") &&
+  if (recv >= 0 && nt_kind(nt, recv) == NK_ConstantReadNode &&
       nt_str(nt, recv, "name") && sp_streq(nt_str(nt, recv, "name"), "Marshal")) {
     if (sp_streq(name, "dump") && argc == 1) {
       buf_puts(b, "sp_marshal_dump("); emit_boxed(c, argv[0], b); buf_puts(b, ")");
@@ -1137,16 +1456,16 @@ else {
      category flags live in the runtime (sp_warning_*, lib/sp_cold.c), so a
      program can silence or re-enable a category at run time and Kernel#warn's
      `category:` gate reads the same flags. */
-  if (recv >= 0 && nt_type(nt, recv) && sp_streq(nt_type(nt, recv), "ConstantReadNode") &&
+  if (recv >= 0 && nt_kind(nt, recv) == NK_ConstantReadNode &&
       nt_str(nt, recv, "name") && sp_streq(nt_str(nt, recv, "name"), "Warning")) {
     /* the category argument as a C string: a literal symbol becomes a string
        literal; a symbol-typed expression resolves through the symbol table */
     int cat_ok = argc >= 1 && nt_type(nt, argv[0]) &&
-                 (sp_streq(nt_type(nt, argv[0]), "SymbolNode") ||
+                 (nt_kind(nt, argv[0]) == NK_SymbolNode ||
                   comp_ntype(c, argv[0]) == TY_SYMBOL);
     if (sp_streq(name, "[]") && argc == 1 && cat_ok) {
       buf_puts(b, "sp_warning_aref(");
-      if (sp_streq(nt_type(nt, argv[0]), "SymbolNode"))
+      if (nt_kind(nt, argv[0]) == NK_SymbolNode)
         emit_str_literal(b, nt_str(nt, argv[0], "value"));   /* escapes " and \ */
       else { buf_puts(b, "sp_sym_to_s("); emit_expr(c, argv[0], b); buf_puts(b, ")"); }
       buf_puts(b, ")");
@@ -1157,7 +1476,7 @@ else {
       buf_printf(b, "({ sp_RbVal _t%d = ", tv);
       emit_boxed(c, argv[1], b);
       buf_puts(b, "; sp_warning_aset(");
-      if (sp_streq(nt_type(nt, argv[0]), "SymbolNode"))
+      if (nt_kind(nt, argv[0]) == NK_SymbolNode)
         emit_str_literal(b, nt_str(nt, argv[0], "value"));
       else { buf_puts(b, "sp_sym_to_s("); emit_expr(c, argv[0], b); buf_puts(b, ")"); }
       buf_printf(b, ", sp_poly_truthy(_t%d)); _t%d; })", tv, tv);
@@ -1172,7 +1491,7 @@ else {
   }
 
   /* Math module functions -> C math.h equivalents */
-  if (recv >= 0 && nt_type(nt, recv) && sp_streq(nt_type(nt, recv), "ConstantReadNode") &&
+  if (recv >= 0 && nt_kind(nt, recv) == NK_ConstantReadNode &&
       nt_str(nt, recv, "name") && sp_streq(nt_str(nt, recv, "name"), "Math")) {
     /* 1-arg functions */
     /* Domain-restricted functions route through sp_math_* wrappers that
@@ -1197,7 +1516,7 @@ else {
     /* expm1/log1p keep their precision near zero, where exp(x)-1 and log(1+x)
        cancel away most of the significant digits */
     else if (sp_streq(name, "expm1")) cfn = "expm1";
-    else if (sp_streq(name, "log1p")) cfn = "log1p";
+    else if (sp_streq(name, "log1p")) cfn = "sp_math_log1p";
     else if (sp_streq(name, "erf"))   cfn = "erf";
     else if (sp_streq(name, "erfc"))  cfn = "erfc";
     else if (sp_streq(name, "gamma")) cfn = "sp_math_gamma";
@@ -1315,7 +1634,7 @@ else {
   }
 
   /* Dir.exist? -> directory test; Dir.exists? was removed in Ruby 4.0 (#2780) */
-  if (recv >= 0 && nt_type(nt, recv) && sp_streq(nt_type(nt, recv), "ConstantReadNode") &&
+  if (recv >= 0 && nt_kind(nt, recv) == NK_ConstantReadNode &&
       nt_str(nt, recv, "name") && sp_streq(nt_str(nt, recv, "name"), "Dir") &&
       (is_exist_alias(name)) && argc == 1) {
     if (sp_streq(name, "exists?")) {
@@ -1343,10 +1662,24 @@ static void emit_getaddrinfo_hint(Compiler *c, int arg, int is_family, Buf *b) {
   buf_printf(b, ", %d)", is_family);
 }
 
+/* A domain or socket type argument of Socket.new, Socket.pair or
+   UDPSocket.new: an Integer as it is, and a value that may be a String or a
+   Symbol naming the constant through sp_sock_family_arg, as CRuby reads it */
+void emit_sock_family_arg(Compiler *c, int arg, int is_family, Buf *b) {
+  TyKind t = comp_ntype(c, arg);
+  if (t != TY_STRING && t != TY_SYMBOL && t != TY_POLY) {
+    emit_int_expr(c, arg, b);
+    return;
+  }
+  buf_puts(b, "sp_sock_family_arg(");
+  emit_boxed(c, arg, b);
+  buf_printf(b, ", %d)", is_family);
+}
+
 int emit_call_builtin_cmethod_arms(Compiler *c, int id, Buf *b, const NodeTable *nt, const char *name, int recv, int argc, const int *argv) {
   /* Thread class methods: Thread.current / Thread.pass (recv is the Thread
      constant). Handled before the Class.new dispatch since they are not `new`. */
-  if (recv >= 0 && nt_type(nt, recv) && sp_streq(nt_type(nt, recv), "ConstantReadNode")) {
+  if (recv >= 0 && nt_kind(nt, recv) == NK_ConstantReadNode) {
     const char *tcn = nt_str(nt, recv, "name");
     /* IO.popen is not implemented: refused at compile time, as an
        unsupported API is, rather than a NoMethodError the first time the
@@ -1354,40 +1687,46 @@ int emit_call_builtin_cmethod_arms(Compiler *c, int id, Buf *b, const NodeTable 
     /* Time.httpdate / rfc2822 / xmlschema / parse: the runtime parser of
        that format. A nil argument reaches it as NULL, which it answers as
        CRuby does (time.rb matches a regexp against it, Date._parse wants a
-       String); any other non-String is
-       CRuby's TypeError, or for httpdate, whose regexp is matched with
+       String). The fixed-format parsers match their regexp against a Symbol
+       too, so they read its name; any other non-String is CRuby's
+       TypeError, or for httpdate, whose regexp is matched with
        String#match?, its NoMethodError. */
     { const char *tfn = time_strict_parser_call(c, id);
       if (tfn) {
         TyKind at = comp_ntype(c, argv[0]);
-        buf_printf(b, "%s(", tfn);
-        if (at == TY_STRING) emit_expr(c, argv[0], b);
-        else if (at == TY_NIL) buf_puts(b, "(const char *)0");
+        int sym_ok = !sp_streq(tfn, "sp_time_s_parse");
+        if (at == TY_STRING || at == TY_NIL) {
+          buf_printf(b, "%s(", tfn);
+          if (at == TY_STRING) emit_expr(c, argv[0], b);
+          else buf_puts(b, "(const char *)0");
+          buf_puts(b, ")");
+        }
         else {
           int tv = ++g_tmp;
           buf_printf(b, "({ sp_RbVal _t%d = ", tv);
           emit_boxed(c, argv[0], b);
-          buf_printf(b, "; _t%d.tag == SP_TAG_NIL ? (const char *)0 : ", tv);
+          buf_puts(b, "; ");
+          if (sym_ok) buf_printf(b, "_t%d.tag == SP_TAG_SYM ? sp_time_s_parse_sym(%s, sp_sym_to_s((sp_sym)_t%d.v.i)) : ", tv, tfn, tv);
+          buf_printf(b, "%s(_t%d.tag == SP_TAG_NIL ? (const char *)0 : ", tfn, tv);
           if (sp_streq(tfn, "sp_time_s_httpdate"))
             buf_printf(b, "(_t%d.tag != SP_TAG_STR && !sp_poly_is_strbuf(_t%d))"
                           " ? (sp_raise_nomethod(sp_nomethod_msg(\"match?\", _t%d)), (const char *)0) : ", tv, tv, tv);
-          buf_printf(b, "sp_poly_arg_str_chk(_t%d); })", tv);
+          buf_printf(b, "sp_poly_arg_str_chk(_t%d)); })", tv);
         }
-        buf_puts(b, ")");
         return 1;
       } }
     /* Time.strptime, and a Time.parse the parser above does not take,
        refused here under --defer-refusals (the pass ahead of emission
        refuses them otherwise; see reject_time_parse) */
     { char tpm[320];
-      if (defer_refusals() && time_parse_refusal(c, id, tpm, sizeof tpm)) {
+      if (defer_refusals_at(c, id) && time_parse_refusal(c, id, tpm, sizeof tpm)) {
         unsupported_feature(c, id, tpm);
         buf_puts(b, "sp_box_nil()");
         return 1;
       } }
     if (tcn && (sp_streq(tcn, "IO") || sp_streq(tcn, "File")) && sp_streq(name, "popen")) {
       int ioc = comp_class_index(c, tcn);
-      if (ioc < 0 || comp_cmethod_in_chain(c, ioc, name, NULL) < 0) {
+      if (ioc < 0 || call_target(c, id, ioc, name, CT_CMETHOD, NULL) < 0) {
         unsupported_feature(c, id, "IO.popen is not supported (Open3.capture2 / capture3 or Process.spawn cover its uses)");
         buf_puts(b, "sp_box_nil()");
         return 1;
@@ -1398,9 +1737,7 @@ int emit_call_builtin_cmethod_arms(Compiler *c, int id, Buf *b, const NodeTable 
     if (tcn && is_exc_name(tcn)) {
       if (sp_streq(name, "exception")) {
         if (emit_syserr_family_new(c, id, tcn, argc, argv, b)) return 1;
-        buf_printf(b, "sp_exc_new(\"%s\", ", tcn);
-        emit_exc_msg_arg(c, argc >= 1 ? argv[0] : -1, b);
-        buf_puts(b, ")");
+        emit_exc_new_msg(c, tcn, argc >= 1 ? argv[0] : -1, b);
         return 1;
       }
       if (sp_streq(name, "to_tty?") && argc == 0) {
@@ -1431,7 +1768,7 @@ int emit_call_builtin_cmethod_arms(Compiler *c, int id, Buf *b, const NodeTable 
     if (tcn && sp_feature_required("socket") && sp_streq(name, "getaddress") && argc == 1 &&
         (sp_streq(tcn, "IPSocket") || sp_streq(tcn, "TCPSocket") || sp_streq(tcn, "UDPSocket"))) {
       int skc = comp_class_index(c, tcn);
-      if (skc < 0 || comp_cmethod_in_chain(c, skc, name, NULL) < 0) {
+      if (skc < 0 || call_target(c, id, skc, name, CT_CMETHOD, NULL) < 0) {
         buf_puts(b, "sp_sock_getaddress(");
         emit_str_expr(c, argv[0], b);
         buf_puts(b, ")");
@@ -1445,7 +1782,7 @@ int emit_call_builtin_cmethod_arms(Compiler *c, int id, Buf *b, const NodeTable 
         ((sp_streq(name, "do_not_reverse_lookup") && argc == 0) ||
          (sp_streq(name, "do_not_reverse_lookup=") && argc == 1))) {
       int skc = comp_class_index(c, tcn);
-      if (skc < 0 || comp_cmethod_in_chain(c, skc, name, NULL) < 0) {
+      if (skc < 0 || call_target(c, id, skc, name, CT_CMETHOD, NULL) < 0) {
         if (argc == 0) { buf_puts(b, "sp_sock_dnrl_default"); return 1; }
         int tv = ++g_tmp;
         buf_printf(b, "({ sp_RbVal _t%d = ", tv);
@@ -1461,7 +1798,7 @@ int emit_call_builtin_cmethod_arms(Compiler *c, int id, Buf *b, const NodeTable 
     if (tcn && sp_feature_required("socket") && io_family_name(tcn) && !is_io_class_name(tcn) &&
         sp_streq(name, "for_fd") && argc == 1) {
       int skc = comp_class_index(c, tcn);
-      if (skc < 0 || comp_cmethod_in_chain(c, skc, name, NULL) < 0) {
+      if (skc < 0 || call_target(c, id, skc, name, CT_CMETHOD, NULL) < 0) {
         int kind = sp_streq(tcn, "TCPServer") ? 1 : sp_streq(tcn, "TCPSocket") ? 2 :
                    sp_streq(tcn, "UDPSocket") ? 3 : sp_streq(tcn, "UNIXServer") ? 4 :
                    sp_streq(tcn, "UNIXSocket") ? 5 : 0;
@@ -1476,13 +1813,31 @@ int emit_call_builtin_cmethod_arms(Compiler *c, int id, Buf *b, const NodeTable 
       if (sp_streq(name, "gethostname") && argc == 0) {
         buf_puts(b, "sp_sock_gethostname()"); return 1;
       }
+      /* Socket.unix(path) / Socket.tcp(host, port): the connection
+         UNIXSocket.new / TCPSocket.new make, as a Socket (#9934). The block
+         form, a local address and the timeout options are not served. */
+      if (sp_streq(name, "unix") || sp_streq(name, "tcp")) {
+        int tcp = sp_streq(name, "tcp");
+        if (argc != (tcp ? 2 : 1) || nt_ref(nt, id, "block") >= 0) {
+          unsupported_feature(c, id, tcp ? "Socket.tcp with a block, a local address or options; "
+                                            "use TCPSocket.new(host, port)"
+                                          : "Socket.unix with a block; use UNIXSocket.new(path)");
+          buf_puts(b, "NULL");
+          return 1;
+        }
+        buf_puts(b, tcp ? "sp_sock_tcp_socket(" : "sp_sock_unix_socket(");
+        emit_str_expr(c, argv[0], b);
+        if (tcp) { buf_puts(b, ", "); emit_int_expr(c, argv[1], b); }
+        buf_puts(b, ")");
+        return 1;
+      }
       /* Socket.pair / .socketpair -> [end0, end1]; the runtime creates both on
          the first call and hands back the second on the next. */
       if ((is_socket_pair_alias(name)) && argc >= 2) {
         int tp0 = ++g_tmp, tp1 = ++g_tmp, tpa = ++g_tmp;
         buf_printf(b, "({ sp_File *_t%d = sp_sock_pair_end(", tp0);
-        emit_int_expr(c, argv[0], b); buf_puts(b, ", ");
-        emit_int_expr(c, argv[1], b); buf_puts(b, ", ");
+        emit_sock_family_arg(c, argv[0], 1, b); buf_puts(b, ", ");
+        emit_sock_family_arg(c, argv[1], 0, b); buf_puts(b, ", ");
         if (argc >= 3) emit_int_expr(c, argv[2], b); else buf_puts(b, "0");
         buf_printf(b, ", 0); SP_GC_ROOT(_t%d); sp_File *_t%d = sp_sock_pair_end(0, 0, 0, 1);"
                       " SP_GC_ROOT(_t%d); sp_PolyArray *_t%d = sp_PolyArray_new(); SP_GC_ROOT(_t%d);"
@@ -1534,7 +1889,7 @@ int emit_call_builtin_cmethod_arms(Compiler *c, int id, Buf *b, const NodeTable 
       }
       if (sp_streq(name, "tcp_server_sockets") && (argc == 1 || argc == 2)) {
         buf_puts(b, "sp_sock_tcp_server_sockets(");
-        if (argc == 2 && !(nt_type(nt, argv[0]) && sp_streq(nt_type(nt, argv[0]), "NilNode")))
+        if (argc == 2 && nt_kind(nt, argv[0]) != NK_NilNode)
           emit_str_expr(c, argv[0], b);
         else buf_puts(b, "NULL");
         buf_puts(b, ", ");
@@ -1546,7 +1901,7 @@ int emit_call_builtin_cmethod_arms(Compiler *c, int id, Buf *b, const NodeTable 
         buf_puts(b, "sp_sock_getaddrinfo(");
         emit_str_expr(c, argv[0], b);
         buf_puts(b, ", ");
-        if (nt_type(nt, argv[1]) && sp_streq(nt_type(nt, argv[1]), "NilNode")) buf_puts(b, "0");
+        if (nt_kind(nt, argv[1]) == NK_NilNode) buf_puts(b, "0");
         else emit_int_expr(c, argv[1], b);
         /* the family and socktype restrict the answer, as in CRuby */
         buf_puts(b, ", ");
@@ -1588,21 +1943,7 @@ int emit_call_builtin_cmethod_arms(Compiler *c, int id, Buf *b, const NodeTable 
         return 1;
       }
       /* IO.select(read, write, error, timeout): a nil array watches nothing */
-      if (sp_streq(name, "select") && argc >= 1 && argc <= 4) {
-        buf_puts(b, "sp_io_select(");
-        for (int k = 0; k < 3; k++) {
-          if (k) buf_puts(b, ", ");
-          if (k >= argc || (nt_type(nt, argv[k]) && sp_streq(nt_type(nt, argv[k]), "NilNode")))
-            buf_puts(b, "NULL");
-          else emit_expr(c, argv[k], b);
-        }
-        buf_puts(b, ", ");
-        if (argc >= 4 && !(nt_type(nt, argv[3]) && sp_streq(nt_type(nt, argv[3]), "NilNode")))
-          emit_float_expr(c, argv[3], b);
-        else buf_puts(b, "-1.0");
-        buf_puts(b, ")");
-        return 1;
-      }
+      if (sp_streq(name, "select") && argc >= 1 && argc <= 4) return emit_io_select(c, argc, argv, b);
       if (sp_streq(name, "copy_stream") && argc == 2) {
         /* IO.copy_stream(src, dst): read the whole source, write it to the dest,
            returning the byte count. sp_io_copy_stream takes two path strings, so
@@ -1617,7 +1958,7 @@ int emit_call_builtin_cmethod_arms(Compiler *c, int id, Buf *b, const NodeTable 
         /* A boxed endpoint may hold a path, including a shared String handle,
            or a stream. Check its kind before reading the payload as sp_File. */
         if (a0_poly || a1_poly) {
-          int sio_cid = comp_class_index(c, "StringIO");
+          int sio_cid = comp_core_class(c, CORE_STRINGIO);
           int td = ++g_tmp;
           buf_printf(b, "({ const char *_t%d = ", td);
           if (a0_poly) {
@@ -1815,79 +2156,17 @@ int emit_call_builtin_cmethod_arms(Compiler *c, int id, Buf *b, const NodeTable 
         int tfd = ++g_tmp;
         buf_printf(b, " sp_RbVal _t%d = ", tth);
         emit_boxed(c, argv[argc - 1], b);
-        buf_puts(b, ";");
+        buf_printf(b, "; SP_GC_ROOT_RBVAL(_t%d);", tth);
         /* For the three fd slots (in/out/err): look up the value and
-           resolve it. The C block is emitted three times with the
-           key name changed -- a top-level static helper would be
-           cleaner but cannot be declared inside a statement
-           expression. A filename is opened by the runtime, read-only
+           resolve it (emit_spawn_fd_options). The C block is emitted
+           three times with the slot changed -- a top-level static
+           helper would be cleaner but cannot be declared inside a
+           statement expression. A filename is opened by the runtime, read-only
            for :in and write-truncate for :out and :err, and the fds
            it opened are recorded in _town so the runtime can close
            the parent's copies once the child has its own; a caller's
            IO is never closed. */
-        const char *fd_keys[] = { "in", "out", "err" };
-        for (int i = 0; i < 3; i++) {
-          /* --share-strings: a filename boxed as the String's handle reads
-             as the String (the arms below test the String tag) */
-          char vref[48];
-          snprintf(vref, sizeof vref, repr_share_rule(c) ? "sp_poly_strbuf_deref(_t%d)" : "_t%d", tkv);
-          buf_printf(b,
-            "{ sp_RbVal _t%d; sp_bool _t%d; "
-            "_t%d = sp_poly_hash_get_pair_val(_t%d, "
-            "sp_box_sym(sp_sym_intern(\"%s\")), &_t%d); "
-            "if (_t%d) { "
-            "  sp_RbVal _v = %s; "
-            "  if (_v.tag == SP_TAG_NIL) { "
-            "    sp_PolyArray_push(_t%d, sp_box_int(-1)); "
-            "  }\nelse if (_v.tag == SP_TAG_BOOL && !_v.v.i) { "
-            "    sp_PolyArray_push(_t%d, sp_box_int(-1)); "
-            "  }\nelse if (_v.tag == SP_TAG_INT) { "
-            "    sp_PolyArray_push(_t%d, _v); "
-            "  }\nelse if (_v.tag == SP_TAG_OBJ && _v.cls_id == SP_BUILTIN_IO && _v.v.p) { "
-            "    sp_PolyArray_push(_t%d, sp_box_int(sp_File_fileno((sp_File*)_v.v.p))); "
-            "  }\nelse if (_v.tag == SP_TAG_STR) { "
-            "    sp_PolyArray_push(_t%d, sp_box_int(sp_process_open_redirect(_v.v.s, %d, _t%d))); "
-            "  }\nelse if (_v.tag == SP_TAG_OBJ && _v.cls_id == SP_BUILTIN_POLY_ARRAY) { "
-            "    sp_PolyArray *_a = (sp_PolyArray*)_v.v.p; "
-            "    if (_a->len >= 2 && _a->data[0].tag == SP_TAG_SYM "
-            "        && _a->data[0].v.i == sp_sym_intern(\"child\")) { "
-            "      sp_RbVal _fdv = _a->data[1]; "
-            "      if (_fdv.tag == SP_TAG_SYM) { "
-            "        if (_fdv.v.i == sp_sym_intern(\"out\")) { "
-            "          sp_PolyArray_push(_t%d, sp_box_int(1)); "
-            "        }\nelse if (_fdv.v.i == sp_sym_intern(\"err\")) { "
-            "          sp_PolyArray_push(_t%d, sp_box_int(2)); "
-            "        }\nelse { "
-            "          sp_process_spawn_fail(_t%d, \"ArgumentError\", \"bad redirect value\"); "
-            "        } "
-            "      }\nelse if (_fdv.tag == SP_TAG_INT) { "
-            "        sp_PolyArray_push(_t%d, sp_box_int((int)_fdv.v.i)); "
-            "      }\nelse { "
-            "        sp_process_spawn_fail(_t%d, \"ArgumentError\", \"bad redirect value\"); "
-            "      } "
-            "    }\nelse { "
-            "      sp_process_spawn_fail(_t%d, \"ArgumentError\", \"bad child-array shape\"); "
-            "    } "
-            "  }\nelse { "
-            "    sp_process_spawn_fail(_t%d, \"ArgumentError\", \"bad redirect type\"); "
-            "  } "
-            "}\nelse { sp_PolyArray_push(_t%d, sp_box_int(-1)); } }",
-            tkv, tfd, tkv, tth, fd_keys[i], tfd,
-            tfd, vref,
-            topts,
-            topts,
-            topts,
-            topts,
-            topts, i, town,
-            topts,
-            topts,
-            town,
-            topts,
-            town,
-            town,
-            town,
-            topts);
-        }
+        emit_spawn_fd_options(c, b, tkv, tfd, tth, topts, town);
         /* pgroup: look up, accept true / 0 / Integer, or 0. */
         buf_printf(b,
           " { sp_RbVal _t%d; sp_bool _t%d; "
@@ -1924,7 +2203,7 @@ int emit_call_builtin_cmethod_arms(Compiler *c, int id, Buf *b, const NodeTable 
           "_t%d = sp_poly_hash_get_pair_val(_t%d, "
           "sp_box_sym(sp_sym_intern(\"chdir\")), &_t%d); ",
           tkv, tfd, tkv, tth, tfd);
-        if (repr_share_rule(c)) buf_printf(b, "_t%d = sp_poly_strbuf_deref(_t%d); ", tkv, tkv);
+        buf_printf(b, "_t%d = sp_poly_strbuf_deref(_t%d); ", tkv, tkv);
         buf_printf(b,
           "if (_t%d && _t%d.tag == SP_TAG_STR) "
           "{ sp_PolyArray_push(_t%d, _t%d); } "
@@ -2028,11 +2307,17 @@ int emit_call_enum_random_arms(Compiler *c, int id, Buf *b, const NodeTable *nt,
   /* Enumerator instance methods: #next / #peek (raise StopIteration past the
      end), #rewind (reset, returns self), #size. */
   if (recv >= 0 && comp_ntype(c, recv) == TY_ENUMERATOR) {
+    /* a method the program defines on Enumerator answers first */
+    if (emit_call_reopen_arms(c, id, b, nt, name, recv, TY_ENUMERATOR)) return 1;
+    /* find_index(v) { } where an Enumerable reopen of the program defines
+       find_index: that method answers for the Enumerator, not a value row */
+    if (sp_streq(name, "find_index") && argc >= 1 && nt_ref(nt, id, "block") >= 0 &&
+        an_enum_own_find_index(c)) return 0;
     /* the readers that render the receiver and the arguments: builtin-op rows */
     if (emit_builtin_op(c, id, recv, TY_ENUMERATOR, name, b)) return 1;
     /* find_index(v) walks it only as far as the hit, so an endless one
-       answers too */
-    if (sp_streq(name, "find_index") && argc == 1 && nt_ref(nt, id, "block") < 0) {
+       answers too; a block beside the value is not used */
+    if (sp_streq(name, "find_index") && argc == 1) {
       int t = ++g_tmp;
       int as_int = repr_of(c, id).as_ty == TY_INT;
       if (as_int && !node_is_oint(c, id)) buf_puts(b, "sp_oint_arg(");
@@ -2070,7 +2355,7 @@ int emit_call_enum_random_arms(Compiler *c, int id, Buf *b, const NodeTable *nt,
 
   /* Random class methods: Random.rand(n) / Random.rand / Random.bytes(n)
      share a lazily-seeded default instance. */
-  if (recv >= 0 && nt_type(nt, recv) && sp_streq(nt_type(nt, recv), "ConstantReadNode") &&
+  if (recv >= 0 && nt_kind(nt, recv) == NK_ConstantReadNode &&
       nt_str(nt, recv, "name") && sp_streq(nt_str(nt, recv, "name"), "Random")) {
     if (sp_streq(name, "rand")) {
       if (argc >= 1 && repr_of(c, argv[0]).as_ty == TY_FLOAT) {
@@ -2088,8 +2373,9 @@ int emit_call_enum_random_arms(Compiler *c, int id, Buf *b, const NodeTable *nt,
                              repr_of(c, argv[0]).kind == RK_BOXED)) {
         Buf rv; memset(&rv, 0, sizeof rv);
         buf_puts(&rv, "sp_rand_poly(sp_random_default_get(), "); emit_boxed(c, argv[0], &rv); buf_puts(&rv, ", 0)");
-        TyKind rk = repr_of(c, id).as_ty;
-        if (rk == TY_POLY || rk == TY_UNKNOWN) buf_puts(b, rv.p);
+        Repr rkr = repr_of(c, id);
+        TyKind rk = rkr.as_ty;
+        if (rkr.kind == RK_BOXED || rk == TY_UNKNOWN) buf_puts(b, rv.p);
         else emit_unbox_text(c, rk, rv.p, b);
         free(rv.p);
       }
@@ -2132,7 +2418,7 @@ int emit_call_enum_random_arms(Compiler *c, int id, Buf *b, const NodeTable *nt,
      keywords: the keyword hash, the last argument, is checked at run time
      (sp_enum_product_kw_check), so a `**h` and a String key are named as
      CRuby names them. */
-  if (recv >= 0 && nt_type(nt, recv) && sp_streq(nt_type(nt, recv), "ConstantReadNode") &&
+  if (recv >= 0 && nt_kind(nt, recv) == NK_ConstantReadNode &&
       nt_str(nt, recv, "name") && sp_streq(nt_str(nt, recv, "name"), "Enumerator") &&
       sp_streq(name, "product")) {
     int tf = ++g_tmp;
@@ -2173,13 +2459,13 @@ int emit_call_enum_random_arms(Compiler *c, int id, Buf *b, const NodeTable *nt,
         /* Random#rand(1.0..2.0) -> a Float in [first, last), exact endpoints. */
         int tr = ++g_tmp;
         buf_printf(b, "({ sp_FloatRange _t%d = ", tr); emit_expr(c, argv[0], b);
-        buf_puts(b, "; sp_Random_rand_float_range("); emit_expr(c, recv, b);
-        buf_printf(b, ", _t%d.first, _t%d.last); })", tr, tr);
+        buf_puts(b, "; sp_random_rand_frange("); emit_expr(c, recv, b);
+        buf_printf(b, ", _t%d); })", tr);
       }
       else if (argc >= 1 && repr_of(c, argv[0]).range == TY_INT) {
         /* a Float-endpoint range yields a Float (#2521); an int range an Int. */
-        const char *atype = nt_type(nt, argv[0]);
-        int islit = atype && sp_streq(atype, "RangeNode");
+        NodeKind atype_k = nt_kind(nt, argv[0]);
+        int islit = atype_k == NK_RangeNode;
         int lo = islit ? nt_ref(nt, argv[0], "left") : -1;
         int hi = islit ? nt_ref(nt, argv[0], "right") : -1;
         /* an endless/beginless range has no finite span -> Errno::EDOM (#2550) */
@@ -2192,9 +2478,9 @@ int emit_call_enum_random_arms(Compiler *c, int id, Buf *b, const NodeTable *nt,
         if (is_float) {
           int tr = ++g_tmp;
           buf_printf(b, "({ sp_Range _t%d = ", tr); emit_expr(c, argv[0], b);
-          buf_puts(b, "; sp_Random_rand_float_range(");
+          buf_puts(b, "; sp_random_rand_fend(");
           emit_expr(c, recv, b);
-          buf_printf(b, ", (sp_float)_t%d.first, sp_range_end_num(_t%d)); })", tr, tr);
+          buf_printf(b, ", _t%d); })", tr);
         }
         else {
           buf_puts(b, "sp_Random_rand_range("); emit_expr(c, recv, b); buf_puts(b, ", ");

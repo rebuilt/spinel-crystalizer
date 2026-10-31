@@ -4,14 +4,35 @@
 
 **Run `make gate` on your branch, merged with the current `master`, and
 paste its summary into the pull request.** The gate builds the compiler and
-runs every leg we merge on: the test corpus, the benchmarks, optcarrot, the
-ruby/spec retention gate, scale-test, spin-check and the other property
-tests. A pull request is merged only after the same gate passes here.
+runs every leg we merge on: the test corpus, the benchmarks, optcarrot,
+rubyboy, the ruby/spec retention gate, scale-test, spin-check and the other
+property tests. A pull request is merged only after the same gate passes here.
 
 ```sh
 git fetch origin && git merge origin/master   # or rebase
 make gate 2>&1 | tee gate.log
 grep -E 'Tests:|scale-test|gate:' gate.log
+```
+
+The gate does not compile and run again a program whose C has not changed
+since a passing run; `make gate-full` runs everything.
+
+**For the fastest `make gate` runs, gate several branches as one batch.**
+Base them on the same `master` commit and gate them one after another in the
+same checkout, whose result cache then skips most of the programs a branch
+leaves unchanged. Separate checkouts each build their own runtime libraries,
+so sharing one cache between them through `RESULT_CACHE_DIR` saves less.
+
+**Install `sccache` or `ccache`.** `common.mk` then wraps `cc` in it, so a
+build of the compiler reuses each object an earlier build compiled the same
+way, in any checkout.
+
+To keep the machine usable while the gate runs, pin the gate to a chosen set
+of N CPUs and set `MAKEFLAGS=-jN` beside `taskset`: the job count comes from
+`getconf _NPROCESSORS_ONLN`, which counts every CPU.
+
+```sh
+MAKEFLAGS=-j12 taskset -c 0-11 make gate   # N = 12 jobs, on CPUs 0-11 only
 ```
 
 **If `make gate` fails on our side, we fix it where the fix is mechanical** (a
@@ -43,40 +64,26 @@ a few lines: what was wrong, and the reproducer. Write more when the change is
 a design decision (what you chose and what you rejected); do not retell how
 the implementation got there or link every related issue.
 
-## The gate in the commit
+## The pre-commit checks
 
-Run `make hooks` once: it points git at the hooks in `tools/hooks`. When
-`make gate` passes, it records the tree it tested and the `master` it was
-merged with. `git commit --amend --no-edit` then adds a trailer such as
+Run `make hooks` once: it points git at the hooks in `tools/hooks`. The
+pre-commit hook (`ruby tools/gate.rb check`) refuses a commit that grows
+`emit_call_body` or any function over 1,000 lines, adds a test whose
+`.expected` differs from CRuby run with `--enable-frozen-string-literal`
+(unless the test is marked `# spinel: not-cruby`, below), or writes to a
+fixed `/tmp` path. CI runs the same checks on a pull request's commits.
+Where `make gate` can't pass natively, `ruby tools/gate.rb linux` runs it in
+a Linux container on this branch merged with `master`.
 
-```
-Gate: green tree c5355fd0df33 master c55f919a6452 (linux-aarch64 gcc-14.2.0) tests 5642/0
-```
-
-The trailer goes only on a commit that, merged with that `master`, gives
-exactly the tested tree; a commit that changed after the gate loses it.
-A rebase or any other rewrite keeps the trailer's text but not its truth.
-`ruby tools/gate.rb verify <commit>` checks it the same way and says OK,
-MISMATCH or NO GATE TRAILER. The pre-commit hook (`ruby tools/gate.rb
-check`) refuses a commit that grows `emit_call_body` or any function over
-1,000 lines, adds a test whose `.expected` differs from CRuby run with
-`--enable-frozen-string-literal` (unless the test is marked
-`# spinel: not-cruby`, below), or writes to a fixed `/tmp` path. Where the
-gate can't pass natively, `ruby tools/gate.rb linux` runs it in a Linux
-container on this branch merged with `master`, and records the same stamp.
-
-`make gate`'s stamp and the `.expected` comparison use `GATE_RUBY`, else
-`ruby` from `PATH` when it is Ruby 4.0 or later (`tools/gate-ruby` picks
-it); the hooks run under `GATE_RUBY` or `ruby`. Without such a Ruby,
-`make gate` skips the stamp and passes or fails exactly as it would
-otherwise, and the `.expected` comparison is skipped with a warning. `make gate-tool-test`
-tests `tools/gate.rb` itself.
+The `.expected` comparison uses `GATE_RUBY`, else `ruby` from `PATH` when it
+is Ruby 4.0 or later (`tools/gate-ruby` picks it); without such a Ruby it is
+skipped with a warning. `make gate-tool-test` tests `tools/gate.rb` itself.
 
 `make share-verify-test` compiles `test/share/*.rb`, `test/share_strings_*.rb`
-and `test/share/verify/**/*.rb` with `SPINEL_SHARE_STRINGS=1 --repr-check --plan-check`.
+and `test/share/verify/**/*.rb` with `--repr-check --plan-check`.
 It fails on a new conflict, a failed compilation, or generated C that differs
 with the checking flags, or an output mismatch. Each executable program runs
-once against its `.expected`, without GC stress. The 13 examples under
+once against its `.expected`, without GC stress. The two examples under
 `test/share/verify/conflicts/` remain compile-only; their expected files record
 CRuby answers that the compiler does not yet produce. Verifier fixtures have
 no `share` marker and do not join `share-strings-test`. A stale entry in `test/share/verify-conflicts.txt`
@@ -125,25 +132,36 @@ and coercions; not every handwritten argument or element store uses it.
     OS-specific paths.
   - Give every new test its `.expected` file.
   - A new test registers itself with these header lines; no Makefile edit:
-    `# spinel: share` runs it under `--share-strings`, `# spinel: gc-minor`
+    `# spinel: share` adds it to `share-strings-test`, which runs it again
+    under GC stress, `# spinel: gc-minor`
     runs it with the minor mark off, on, and under the generational verifier
     with GC stress, and `# spinel: gc-stress` runs stress level 2 with and
     without the full verifier. Use one line per marker.
-    `# spinel: reject-share` marks a `test/reject/` program that runs under
-    `--share-strings`, with its output in `test/share/reject/`.
     `# spinel: wasm` selects the WASI smoke tests; `# spinel: decisions`
-    selects the decision checks. In `test/rbs-seed/`, `# spinel: rbs-seed-run`
+    selects the decision checks. In `test/wasm_abort/`, `# spinel: wasm-abort`
+    selects a program built with `--exceptions=abort`,
+    `# spinel: wasm-abort-raises: MESSAGE` the message its raise traps with,
+    and `# spinel: wasm-abort-refuse: REASON` the words of its refusal.
+    In `test/rbs-seed/`, `# spinel: rbs-seed-run`
     selects an output check and `# spinel: rbs-seed-check` selects an existing
     named assertion in the RBS harness. Every `test/rbs-seed/` program with an
-    `.expected` also runs under `--share-strings` with its signatures in
-    `share-strings-test`; `# spinel: rbs-seed-no-share` keeps one out (say why
+    `.expected` also runs with its signatures in `share-strings-test`, plain
+    and under GC stress; `# spinel: rbs-seed-no-share` keeps one out (say why
     in its header).
+    `# spinel: needs-rbs-parser` keeps a `test/` program whose inline RBS
+    annotations decide what it prints out of a build without the rbs C
+    parser (`make deps` fetches it), where the annotations are comments.
+    `# spinel: linux` keeps a test whose subject only Linux gives to Linux
+    hosts. `# spinel: no-cache` makes the gate always run a test, for an input
+    the gate's result cache cannot see.
     The other `reject-*` markers select the diagnostic assertion named in
     `reject-test`; `rbs-seed-contradicted-return` selects its grouped refusal
     check, and `infer-ivar-get` selects the boxed instance-variable read check.
     A rejection marker followed by `: text` supplies the literal diagnostic
     text to match. In `test/defer/`, `# spinel: defer-refusals: count:output`
     gives the refusal count and stdout, with output lines separated by spaces.
+    In `test/load_graph/`, `# spinel: exit N` gives the exit status a
+    program's run ends with (0 without it).
     The ordinary corpus, `test/share/*.rb`, `test/share_strings_*.rb` and
     `test/share/refuse/*.rb` are still discovered by name. Keep `int64` on
     its own first line when needed; platform and overflow exclusions still
@@ -154,11 +172,28 @@ and coercions; not every handwritten argument or element store uses it.
   - `emit_call_body` only shrinks (#7033).
 - **C style.** Helpers are functions, not Ruby-style macros. Generated C
   puts `else` on its own line, not `} else {`. GNU extensions go through
-  `sp_compat.h`. `lib/spinel_rt.h` changes are additive only.
-- **Mutable Strings (#6179, #6765).** While the share-by-default prototype
-  is in progress, a route that silently copies a String a callee appends to
-  should be refused at compile time. Please do not add new per-route
-  sharing rules.
+  `sp_compat.h`. `lib/spinel_rt.h` changes are additive; a change to
+  existing runtime code is accepted case by case, when the fix's natural
+  home is there and the pull request explains why the additive alternative
+  is worse (#8328). An emitter that needs a node to read differently for one
+  emission uses a view (docs/internals/architecture.md, "Views"); it never
+  writes the node table or a global for it.
+- **One place per decision (#7100, #8328).** The analysis and
+  representation layer decides once, and the emitters read that decision.
+  [docs/internals/architecture.md](docs/internals/architecture.md) lists the
+  layers, the question each one answers and its entry points. Three rules:
+  put a fact in the layer that owns it; convert old-style code on the lines
+  you touch; when the right layer lacks the fact, add it there rather than
+  special-casing one call site.
+- **Strings (#9258).** A String is one object, as in CRuby: every String
+  slot holds its handle, so a change made through one name is seen through
+  every other name that holds the same String (`dup`, `clone` and
+  `String.new` make a new one). It is the only representation, and
+  `--share-strings` is accepted and does nothing. The share analysis that
+  chose between two representations is gone; what is left of the String plan
+  and the byte routes (`share_plan_*`, `strbuf_*`, `emit_strbuf_*`) is being
+  removed, so a change does not add to them. A program that answers
+  differently from CRuby is welcome as a new issue, with a reduction.
 
 ## Stacked pull requests
 

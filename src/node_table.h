@@ -31,6 +31,10 @@
 static inline unsigned sp_field_disc(const char *k) {
   return SP_FIELD_DISC(k, __builtin_strlen(k));
 }
+/* A call rename nt_node_swap_str or nt_node_restore_str made: the name it
+   replaced and the one it set, or cut when either did not fit. */
+typedef struct { char from[32], to[32]; unsigned char cut; } NtRename;
+#define NT_RENAME_LOG 64
 typedef struct { char *key; unsigned disc; char *val; size_t val_len; } SpStrField;
 typedef struct { char *key; unsigned disc; long long val; }    SpIntField;
 typedef struct { char *key; unsigned disc; int ref; }          SpRefField;
@@ -46,7 +50,12 @@ typedef struct {
   int kind;            /* cached NodeKind+1; 0 = not yet computed (see nt_kind) */
 } SpNode;
 
+/* Parse inputs for each closed autoload registration. The Compiler's copy
+   adds the load record's slot and declaration ownership. */
+typedef struct { int node, file, slot, first; char *name, *path; } AutoloadRegistration;
+
 typedef struct {
+  AutoloadRegistration *autoloads; int nautoloads, cautoloads;
   SpNode *nodes;
   int count;           /* number of allocated node slots */
   int node_cap;        /* capacity of `nodes`; >= count (for append growth) */
@@ -55,156 +64,104 @@ typedef struct {
   char *source_file;   /* SOURCE_FILE path (unescaped), NULL if none */
   char **files;        /* FILE id -> path (unescaped); for multi-file #line maps */
   int nfiles;          /* length of `files` */
+  unsigned char *file_defers; /* FILE id -> 1 when the file's `# spinel: defer-refusals`
+                          magic comment turns its refusals into raises where they
+                          run (nt_put_file_defers); nfile_defers its length */
+  int nfile_defers;
+  unsigned char *file_tier;   /* FILE id -> the resolver's SP_LIB_* tier of a
+                          library file (nt_put_file_tier); 0 (SP_LIB_NONE) for
+                          the program's own; nfile_tier its length */
+  int nfile_tier;
+  /* Under --load-model=graph (#9898) each file the program loads is a root:
+     its ProgramNode, by graph id (0 is the entry, the table's root). None
+     under the inline model, whose one root is root_id (nt_root). */
+  int *file_roots;
+  int nfile_roots;
   /* Bumped whenever a node is added or a string field is rewritten, i.e. by
      exactly the edits that can change which node carries which name. Caches
      keyed on node identity or name can revalidate against it. */
   unsigned version;
   /* The parts of version that a local variable read appended by
-     nt_new_local_read, and a call renamed by nt_node_swap_str or
-     nt_node_restore_str, bumped (nt_stamp_holds). */
-  unsigned read_version, rename_version;
+     nt_new_local_read, a call renamed by nt_node_swap_str or
+     nt_node_restore_str (nt_stamp_holds), and a subtree appended by
+     nt_clone_subtree bumped: a clone touches no node below the count it
+     found, so an index of the nodes by name extends over the clones when
+     every bump since its build was one (an_calls_named_first). */
+  unsigned read_version, rename_version, clone_version;
+  /* The last NT_RENAME_LOG of the renames rename_version counts, by that
+     count: the name each replaced and the one it set (nt_renames_spare). */
+  NtRename rename_log[NT_RENAME_LOG];
   /* Bumped by every edit of a node, an int, ref or array field's included,
      which version leaves out. infer_type keeps an earlier query's answers
      only while neither it nor version has moved (#8852). */
   unsigned long edits;
+  /* Per node (node_table.c): where a node appended from orig_lo on came
+     from and the pass that appended it (nt_origin), and the scratch
+     nt_clone_subtree marks its subtree with (a node is in the clone being
+     made while its mark is clone_gen), so a clone costs its subtree, not
+     the table. orig_lo is 0 until nt_track_origins. */
+  struct NtAux *aux;
+  int aux_cap, orig_lo;
+  unsigned clone_gen;
+  /* how many nodes each pass has given each origin (node_table.c), for the
+     k nt_origin answers */
+  struct NtCount *counts;
+  int counts_cap, ncounts;
+  /* the analysis pass appending nodes now (nt_set_pass), NULL outside one */
+  const char *pass;
+  /* The ids of each kind, ascending (nt_nodes_of_kind): kind k's are
+     kind_ids[k][0 .. kind_n[k]), over the nodes below kind_count; NULL
+     until the first ask. kind_moved notes the nodes retyped since the last
+     ask, as (id, kind listed under) pairs; kind_live counts the open
+     NT_FOREACH_KIND loops, and kind_retired holds the arrays they may still
+     be reading. */
+  int **kind_ids;
+  int *kind_n, *kind_cap;
+  int kind_count;
+  int *kind_moved, nkind_moved, ckind_moved;
+  int kind_live;
+  int **kind_retired, nkind_retired, ckind_retired;
+  /* the class or module body that holds each node (fwd_lex_parent), made as
+     far as its questions need; NULL until the first */
+  struct NtHolders *holders;
 } NodeTable;
+
+/* An index of the tree kept on the table it was made of: for each node, the
+   class or module whose body holds it as a statement (or as the def a
+   visibility call wraps), the first such in node order before it. It stays
+   valid while the table's count, version and edits are the ones it saw
+   (ver, edits, cnt), and an entry counts when it carries the stamp `cur`, so
+   an edit clears nothing. The holders are entered in node order, statement by
+   statement, only as far as a question needs: the holders before `hi`, and
+   the first `k` statements of that one's body `bv`, of `bn` statements (-1:
+   not read yet). Freed with the table. */
+struct NtHolders {
+  int *par;
+  unsigned *stamp;
+  int cap;
+  unsigned cur;
+  int hi, k;
+  const int *bv;
+  int bn;
+  unsigned ver;
+  unsigned long edits;
+  int cnt;
+};
+
+/* The roots of the program's files, entry first (see file_roots). */
+static inline int nt_nroots(const NodeTable *nt) { return nt->nfile_roots ? nt->nfile_roots : 1; }
+static inline int nt_root(const NodeTable *nt, int i) { return nt->nfile_roots ? nt->file_roots[i] : nt->root_id; }
 
 
 /* Node-type kinds. The parser emits the type as a string ("CallNode"); to
    avoid an strcmp ladder on every per-node dispatch in the (iterated) analysis
-   passes, each node caches an integer kind, computed once by nt_kind. */
-#define SP_NODE_KINDS(X) \
-  X(AliasGlobalVariableNode) \
-  X(AliasMethodNode) \
-  X(AlternationPatternNode) \
-  X(AndNode) \
-  X(ArrayNode) \
-  X(ArrayPatternNode) \
-  X(AssocNode) \
-  X(AssocSplatNode) \
-  X(BackReferenceReadNode) \
-  X(BeginNode) \
-  X(BlockArgumentNode) \
-  X(BlockNode) \
-  X(BlockParameterNode) \
-  X(BlockParametersNode) \
-  X(BreakNode) \
-  X(CallAndWriteNode) \
-  X(CallNode) \
-  X(CallOrWriteNode) \
-  X(CallTargetNode) \
-  X(CapturePatternNode) \
-  X(CaseMatchNode) \
-  X(CaseNode) \
-  X(ClassNode) \
-  X(ClassVariableAndWriteNode) \
-  X(ClassVariableOperatorWriteNode) \
-  X(ClassVariableOrWriteNode) \
-  X(ClassVariableReadNode) \
-  X(ClassVariableTargetNode) \
-  X(ClassVariableWriteNode) \
-  X(ConstantAndWriteNode) \
-  X(ConstantOperatorWriteNode) \
-  X(ConstantOrWriteNode) \
-  X(ConstantPathAndWriteNode) \
-  X(ConstantPathNode) \
-  X(ConstantPathOperatorWriteNode) \
-  X(ConstantPathOrWriteNode) \
-  X(ConstantPathTargetNode) \
-  X(ConstantPathWriteNode) \
-  X(ConstantReadNode) \
-  X(ConstantTargetNode) \
-  X(ConstantWriteNode) \
-  X(DefNode) \
-  X(DefinedNode) \
-  X(ElseNode) \
-  X(EmbeddedStatementsNode) \
-  X(FalseNode) \
-  X(FloatNode) \
-  X(ForNode) \
-  X(ForwardingArgumentsNode) \
-  X(ForwardingSuperNode) \
-  X(GlobalVariableAndWriteNode) \
-  X(GlobalVariableOperatorWriteNode) \
-  X(GlobalVariableOrWriteNode) \
-  X(GlobalVariableReadNode) \
-  X(GlobalVariableTargetNode) \
-  X(GlobalVariableWriteNode) \
-  X(HashNode) \
-  X(HashPatternNode) \
-  X(IfNode) \
-  X(ImaginaryNode) \
-  X(InNode) \
-  X(IndexAndWriteNode) \
-  X(IndexOperatorWriteNode) \
-  X(IndexOrWriteNode) \
-  X(IndexTargetNode) \
-  X(InstanceVariableAndWriteNode) \
-  X(InstanceVariableOperatorWriteNode) \
-  X(InstanceVariableOrWriteNode) \
-  X(InstanceVariableReadNode) \
-  X(InstanceVariableTargetNode) \
-  X(InstanceVariableWriteNode) \
-  X(IntegerNode) \
-  X(InterpolatedRegularExpressionNode) \
-  X(InterpolatedStringNode) \
-  X(InterpolatedSymbolNode) \
-  X(InterpolatedXStringNode) \
-  X(KeywordHashNode) \
-  X(KeywordRestParameterNode) \
-  X(LambdaNode) \
-  X(LocalVariableAndWriteNode) \
-  X(LocalVariableOperatorWriteNode) \
-  X(LocalVariableOrWriteNode) \
-  X(LocalVariableReadNode) \
-  X(LocalVariableTargetNode) \
-  X(LocalVariableWriteNode) \
-  X(MatchPredicateNode) \
-  X(MatchRequiredNode) \
-  X(ModuleNode) \
-  X(MultiTargetNode) \
-  X(MultiWriteNode) \
-  X(NextNode) \
-  X(NilNode) \
-  X(NumberedParametersNode) \
-  X(NumberedReferenceReadNode) \
-  X(OperatorWriteNode) \
-  X(OptionalKeywordParameterNode) \
-  X(OptionalParameterNode) \
-  X(OrNode) \
-  X(ParametersNode) \
-  X(ParenthesesNode) \
-  X(PinnedExpressionNode) \
-  X(PinnedVariableNode) \
-  X(PostExecutionNode) \
-  X(PreExecutionNode) \
-  X(RangeNode) \
-  X(RationalNode) \
-  X(RedoNode) \
-  X(RegularExpressionNode) \
-  X(RequiredParameterNode) \
-  X(RescueModifierNode) \
-  X(RescueNode) \
-  X(RestParameterNode) \
-  X(RetryNode) \
-  X(ReturnNode) \
-  X(SelfNode) \
-  X(SingletonClassNode) \
-  X(SourceEncodingNode) \
-  X(SourceFileNode) \
-  X(SourceLineNode) \
-  X(SplatNode) \
-  X(StatementsNode) \
-  X(StringNode) \
-  X(SuperNode) \
-  X(SymbolNode) \
-  X(TrueNode) \
-  X(UndefNode) \
-  X(UnlessNode) \
-  X(UntilNode) \
-  X(WhileNode) \
-  X(XStringNode) \
-  X(YieldNode)
+   passes, each node caches an integer kind, computed once by nt_kind.
+   The list is src/node_kinds.inc, generated from Prism's node list (and
+   sorted, as nt_kind_resolve searches it by name), so every node type
+   Prism has is here and a new Prism version cannot leave one out; the
+   compiler's own types are named in tools/gen_node_kinds.rb. A type that is
+   not on the list answers NK_NONE. */
+#include "node_kinds.inc"
 
 typedef enum {
   NK_NONE = 0,
@@ -241,7 +198,7 @@ static inline NodeKind nt_kind(const NodeTable *nt, int id) {
   return k ? (NodeKind)(k - 1) : nt_kind_resolve(nt, id);
 }
 
-/* Node ids of a given kind, in ascending id order (cached per node table).
+/* Node ids of a given kind, in ascending id order (the table's kind index).
    Lets a pass iterate only the nodes it cares about instead of scanning the
    whole table and filtering by kind. *count receives the number of ids. */
 const int *nt_nodes_of_kind(const NodeTable *nt, NodeKind k, int *count);
@@ -250,18 +207,18 @@ const int *nt_nodes_of_kind(const NodeTable *nt, NodeKind k, int *count);
      NT_FOREACH_KIND(nt, NK_CallNode, id) { ... use id ... }
    Replaces `for (int id=0; id<nt->count; id++) { if (kind!=K) continue; ... }`.
    The inner one-shot loop scopes IDV; nesting/multiple uses don't collide. */
-typedef struct { const int *ids; int n, i, id; } NtKindIter;
-/* A loop body may append nodes (a desugar pass does) and, through anything
-   that asks for a kind's ids again, rebuild the cache the iterator is reading.
-   The cache keeps a count of live iterators and retires a superseded id
-   array instead of freeing it while one is open; the iterator's cleanup
-   (run at the loop's end, a break or a return alike) is what lets the
-   retired arrays go. */
-void nt_kind_iter_open(void);
+typedef struct { const NodeTable *nt; const int *ids; int n, i, id; } NtKindIter;
+/* A loop body may append or retype nodes (a desugar pass does) and, through
+   anything that asks for a kind's ids again, replace the array the iterator
+   is reading. The table keeps a count of its live iterators and retires a
+   superseded id array instead of freeing it while one is open; the
+   iterator's cleanup (run at the loop's end, a break or a return alike) is
+   what lets the retired arrays go. */
+void nt_kind_iter_open(const NodeTable *nt);
 void nt_kind_iter_close(NtKindIter *it);
 static inline NtKindIter nt_kind_iter_begin(const NodeTable *nt, NodeKind k) {
-  NtKindIter it; it.ids = nt_nodes_of_kind(nt, k, &it.n); it.i = 0; it.id = -1;
-  nt_kind_iter_open();
+  NtKindIter it; it.nt = nt; it.ids = nt_nodes_of_kind(nt, k, &it.n); it.i = 0; it.id = -1;
+  nt_kind_iter_open(nt);
   return it;
 }
 static inline int nt_kind_iter_next(NtKindIter *it) {
@@ -295,13 +252,38 @@ void nt_put_file(NodeTable *nt, int fid, const char *path);
    SOURCE_FILE and FILE header lines, then each node's N line followed by
    its S, I, F, R and A lines, in id order. --dump-ast writes it. */
 void nt_dump(const NodeTable *nt, FILE *out);
+/* A hash of every node's type, content and fields (SPINEL_LOWER_CHECK). */
+unsigned long long nt_content_hash(const NodeTable *nt);
 
+void nt_add_autoload(NodeTable *nt, int node, int file, const char *name, const char *path);
+/* Does a registration of the program name constant `name`? A defined? of it
+   is then the run time's question until the load record answers it at the
+   read (elab_autoload_read): "constant" while the registration is pending. */
+int nt_autoload_named(const NodeTable *nt, const char *name);
 void nt_free(NodeTable *nt);
+/* Renumber the nodes to an order: order[k] is the id node k had (node_table.c). */
+void nt_renumber(NodeTable *nt, const int *order);
 
 /* Deep-clone the subtree rooted at `root`; returns the new root id (or -1).
    Appends nodes and grows nt->count -- parallel per-node arrays must be
    resized to match afterward. */
 int nt_clone_subtree(NodeTable *nt, int root);
+/* The ids of the subtrees at roots[0..n), each once, in walk order (a node
+   two roots share is listed once): a malloc'd list the caller frees, its
+   length in *out. A walk of those subtrees alone. */
+int *nt_subtree_ids(NodeTable *nt, const int *roots, int n, int *out);
+/* Where node `id` came from, for a node appended after nt_track_origins:
+   the node it is a copy of (*how 'c'), or the node it was first linked
+   under (*how 'r', *a the ref field's index; *how 'a', *a the array
+   field's index). *pass is a hash of the name of the pass that appended it
+   (nt_set_pass; 0 outside one), and *k counts from 1 the nodes that pass
+   gave this same origin. -1 for any other node, or one not linked anywhere
+   yet. comp_node_tag names an appended node from this, so the name is the
+   same whenever it is asked and whichever passes ran before. */
+int nt_origin(const NodeTable *nt, int id, char *how, int *a, unsigned *pass, int *k);
+void nt_track_origins(NodeTable *nt);   /* from the nodes appended next on */
+const char *nt_set_pass(NodeTable *nt, const char *pass);   /* the one before */
+void nt_subtree_blank(NodeTable *nt, int id);   /* every node of the subtree a NilNode */
 void nt_swap_nodes(NodeTable *nt, int a, int b);
 /* Copy the subtree at root of src into dst; the new root's id, or -1. */
 int nt_import_subtree(NodeTable *dst, const NodeTable *src, int root);
@@ -346,12 +328,27 @@ int  nt_new_local_read(NodeTable *nt, const char *name);
 typedef struct { unsigned version, reads, renames; } NtStamp;
 NtStamp nt_stamp(const NodeTable *nt);
 int  nt_stamp_holds(const NodeTable *nt, NtStamp s, int renames);
+/* nt_stamp_holds with renames, where each rename since also replaced and
+   set names `reads` answers 0 for: an index that reads a call's name only
+   through `reads` is then still the index of the table. 0 as well when the
+   renames since outran the log. */
+int  nt_renames_spare(const NodeTable *nt, NtStamp s, int (*reads)(const char *name));
 
 /* Accessors. id must be in [0, nt->count). Out-of-range ids return the
    given defaults so callers can walk freely without bounds checks. */
 /* Resolve a `node_file` id to its source path, or NULL if out of range.
    Used by codegen to emit `#line N "path"` directives in multi-file builds. */
 const char *nt_file_path(const NodeTable *nt, int fid);
+/* The file's `# spinel: defer-refusals` magic comment: set, and asked */
+void nt_put_file_defers(NodeTable *nt, int fid);
+int nt_file_defers(const NodeTable *nt, int fid);
+/* Where `require` found a file (the parser's sp_lib_lookup): lib/, a `-I`
+   root, builtins/ or a pre-installed package; SP_LIB_NONE for a file of
+   the program's own (the entry, a require_relative, a load). */
+enum { SP_LIB_NONE, SP_LIB_LIB, SP_LIB_ROOT, SP_LIB_BUILTIN, SP_LIB_PACKAGE };
+/* The file's tier: set, and asked */
+void nt_put_file_tier(NodeTable *nt, int fid, int tier);
+int nt_file_tier(const NodeTable *nt, int fid);
 
 const char *nt_type(const NodeTable *nt, int id);          /* NULL if unset */
 static inline const char *nt_str(const NodeTable *nt, int id, const char *key) {
@@ -402,6 +399,7 @@ static inline int nt_param_repeated(const NodeTable *nt, int id) {
 #define NT_RE_IGNORE_CASE 4        /* PM_REGULAR_EXPRESSION_FLAGS_IGNORE_CASE */
 #define NT_RE_EXTENDED 8           /* PM_REGULAR_EXPRESSION_FLAGS_EXTENDED */
 #define NT_RE_MULTI_LINE 16        /* PM_REGULAR_EXPRESSION_FLAGS_MULTI_LINE */
+#define NT_RE_ONCE 32              /* PM_REGULAR_EXPRESSION_FLAGS_ONCE */
 #define NT_RE_EUC_JP 64            /* PM_REGULAR_EXPRESSION_FLAGS_EUC_JP */
 #define NT_RE_ASCII_8BIT 128       /* PM_REGULAR_EXPRESSION_FLAGS_ASCII_8BIT */
 #define NT_RE_WINDOWS_31J 256      /* PM_REGULAR_EXPRESSION_FLAGS_WINDOWS_31J */
@@ -439,6 +437,36 @@ static inline int nt_safe_nav(const NodeTable *nt, int id) {
 }
 static inline void nt_set_safe_nav(NodeTable *nt, int id, int on) {
   if (on || nt_safe_nav(nt, id)) nt_node_set_int(nt, id, "safe_nav", on ? 1 : 0);
+}
+/* PM_CALL_NODE_FLAGS_VARIABLE_CALL: the call is a bare identifier (`foo`,
+   no receiver, no parentheses, no arguments), which Ruby resolves as a local
+   variable first and only then as a method. The parser exports it as the
+   `vcall` flag, set only when Prism set it, and a desugar that gives the call
+   a receiver clears it with nt_set_vcall. A node without the field is not a
+   variable call. */
+static inline int nt_vcall(const NodeTable *nt, int id) {
+  return nt_int(nt, id, "vcall", 0) != 0;
+}
+static inline void nt_set_vcall(NodeTable *nt, int id, int on) {
+  if (on || nt_vcall(nt, id)) nt_node_set_int(nt, id, "vcall", on ? 1 : 0);
+}
+/* PM_CALL_NODE_FLAGS_IGNORE_VISIBILITY: a receiverless call or a literal
+   `self` receiver may call a private method. Parenthesized self does not.
+   Index targets deny it: CRuby refuses private []= in masgn and for.
+   Desugars preserve this permission when spelling the same call differently,
+   set it for a synthesized self call, and clear it for a different receiver. */
+static inline int nt_ignore_visibility(const NodeTable *nt, int id) {
+  return nt_int(nt, id, "ignore_visibility", 0) != 0;
+}
+static inline void nt_set_ignore_visibility(NodeTable *nt, int id, int on) {
+  nt_node_set_int(nt, id, "ignore_visibility", on ? 1 : 0);
+}
+/* A synthesized implicit-self call spells its receiver explicitly while
+   retaining the private-call permission of the receiverless form. An
+   explicit denial from a public_send rewrite stays denied. */
+static inline void nt_set_self_receiver(NodeTable *nt, int id, int receiver) {
+  nt_node_set_ref(nt, id, "receiver", receiver);
+  nt_set_ignore_visibility(nt, id, nt_ignore_visibility(nt, id));
 }
 /* PM_CALL_NODE_FLAGS_ATTRIBUTE_WRITE: the call is written as an assignment,
    `recv.name = v`, `recv.name=(v)` or `recv[i] = v`, so its value is the
@@ -573,6 +601,39 @@ static inline int nt_call_block_arg(const NodeTable *nt, int call) {
 static inline int nt_call_has_block_arg(const NodeTable *nt, int call) {
   return nt_call_block_arg(nt, call) >= 0;
 }
+/* The expression inside a run of parentheses that each hold exactly one
+   statement: `((x))` is x. It answers the syntactic question, "is this one
+   wrapped expression, and which?", so parentheses holding anything else
+   (`()`, `(a; b)`) are not peeled and the answer is the ParenthesesNode
+   itself, and any other node comes back as it is: a node never turns into -1.
+   It says nothing of the expression's value, which `(a; b)` takes from b and
+   `()` from nil; a caller that asks that does not use this. The statements
+   are counted rather than read from Prism's MULTIPLE_STATEMENTS flag: a
+   desugar builds ParenthesesNodes the parser never saw and edits a body in
+   place, and the flag is not exported. */
+static inline int nt_paren_single(const NodeTable *nt, int n) {
+  while (nt_kind(nt, n) == NK_ParenthesesNode) {
+    int body = nt_ref(nt, n, "body"), cnt = 0;
+    const int *stmts = body >= 0 ? nt_arr(nt, body, "body", &cnt) : NULL;
+    if (cnt != 1) break;
+    n = stmts[0];
+  }
+  return n;
+}
+/* A def's receiver `recv` as written inside its parentheses: `def (expr).m`,
+   where Prism gives the receiver's own parentheses the expression itself
+   as body; parentheses inside it hold statements as usual (nt_paren_single) */
+static inline int nt_def_receiver(const NodeTable *nt, int recv) {
+  if (nt_kind(nt, recv) == NK_ParenthesesNode) {
+    int b = nt_ref(nt, recv, "body");
+    if (b >= 0 && nt_kind(nt, b) != NK_StatementsNode) recv = b;
+  }
+  return nt_paren_single(nt, recv);
+}
+static inline int nt_kind_is_constant(NodeKind k) {
+  return k == NK_ConstantReadNode || k == NK_ConstantPathNode;
+}
+int nt_pred_const(const NodeTable *nt, int pred);   /* a predicate's constant truth: 1, 0, -1 not constant */
 const char *nt_content(const NodeTable *nt, int id);
 
 /* Generic child iteration (for structural walks that don't know field
@@ -581,5 +642,28 @@ int        nt_num_refs(const NodeTable *nt, int id);
 int        nt_ref_at(const NodeTable *nt, int id, int i);   /* ref value, may be -1 */
 int        nt_num_arrs(const NodeTable *nt, int id);
 const int *nt_arr_at(const NodeTable *nt, int id, int i, int *out_n);
+
+/* The frame an eval's text is parsed in (sp_parse_snippet_in, in
+   src/spinel_parse.c): the locals of the scopes around it, outermost
+   first; the line the text starts on; the path `__FILE__` answers in it
+   (NULL: "(eval at FILE:LINE)" of the site); and the site's line and file,
+   which its nodes take for `#line` and the reports (site_line 0: none). */
+typedef struct SnipScope { const char *const *names; int n; } SnipScope;
+typedef struct SnipFrame {
+  const SnipScope *scopes; int nscopes;
+  long long line;
+  const char *path;
+  long long site_line; int site_file;
+} SnipFrame;
+NodeTable *sp_parse_snippet(const char *src);   /* compiler-written text: no frame */
+NodeTable *sp_parse_snippet_in(const char *src, const SnipFrame *f);
+
+/* What the driver's flags ask of the parse, the analysis and codegen:
+   src/main.c sets them, spinel_parse.c defines them. A string is a path to
+   write, or NULL. */
+extern int g_opt_debug, g_opt_line_map, g_opt_positions, g_opt_warn_widen, g_opt_check_stores,
+           g_opt_defer_refusals, g_opt_emit_types_keep_c;
+extern const char *g_opt_emit_types, *g_opt_emit_rbs, *g_opt_emit_symbol_map, *g_opt_profile_symbol_map,
+                  *g_opt_rbs_seed;
 
 #endif

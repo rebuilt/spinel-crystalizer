@@ -39,7 +39,7 @@ int holder_scope_class(const Compiler *c, int node, int body) {
   Scope *s = comp_scope_of((Compiler *)c, node);
   if (!s) return -1;
   int k = s->class_id >= 0 ? s->class_id : body;
-  if (k < 0) k = comp_class_index((Compiler *)c, "Toplevel");
+  if (k < 0) k = c->toplevel_class;
   return k;
 }
 
@@ -52,6 +52,7 @@ int holder_cvar_owner(const Compiler *c, int node, const char *nm, int body) {
   return k >= 0 ? comp_cvar_owner(c, k, nm) : -1;
 }
 
+static int g_holder_bare;   /* (holder_of_node_slot) */
 void holder_ivar(const Compiler *c, int node, int cid, int cls_slot, HolderRef *out) {
   memset(out, 0, sizeof *out);
   out->kind = HK_IVAR;
@@ -60,12 +61,21 @@ void holder_ivar(const Compiler *c, int node, int cid, int cls_slot, HolderRef *
   out->cid = cid;
   out->cls_slot = (unsigned char)(cls_slot != 0);
   out->idx = cid >= 0 && out->name ? comp_ivar_index(&c->classes[cid], out->name) : -1;
-  out->share_h = cid >= 0 ? share_ivar_holder(c, cid, out->name) : -1;
-  out->r = repr_of_holder(c, out);
+  if (!g_holder_bare) out->r = repr_of_holder(c, out);
 }
 
 int holder_of_node(const Compiler *c, int node, HolderRef *out) {
   return holder_of_node_in(c, node, holder_cbody(c, node), out);
+}
+/* The holder alone, its representation left zero: for a caller that wants
+   the slot and not how it is stored (the alias widening asks it of every
+   aliasing write in every round, and the ivar's nil-byte family walk
+   behind each Repr was most of its time) */
+int holder_of_node_slot(const Compiler *c, int node, HolderRef *out) {
+  g_holder_bare = 1;
+  int r = holder_of_node(c, node, out);
+  g_holder_bare = 0;
+  return r;
 }
 
 int holder_of_node_in(const Compiler *c, int node, int body, HolderRef *out) {
@@ -75,7 +85,7 @@ int holder_of_node_in(const Compiler *c, int node, int body, HolderRef *out) {
   /* *out is defined on every answer: a caller may spell it whatever this
      answered */
   memset(out, 0, sizeof *out);
-  out->cid = out->idx = out->share_h = -1;
+  out->cid = out->idx = -1;
   if (!nm) return 0;
   if (hk == HK_IVAR) {
     /* the read side's rule, which repr_of and the String-handle readers
@@ -86,7 +96,7 @@ int holder_of_node_in(const Compiler *c, int node, int body, HolderRef *out) {
     Scope *s = comp_scope_of(mc, node);
     /* (--share-strings: an instance_eval/exec splice's ivar is its
        receiver object's slot, whatever scope the block sits in) */
-    int ie = repr_share_rule(c) && (ie_class_of(mc, node) >= 0 || g_ie_class_id >= 0);
+    int ie = (ie_class_of(mc, node) >= 0 || g_ie_class_id >= 0);
     holder_ivar(c, node, cid, !ie && (s->class_id < 0 || s->is_cmethod), out);
     return 1;
   }
@@ -98,7 +108,6 @@ int holder_of_node_in(const Compiler *c, int node, int body, HolderRef *out) {
     Scope *s = comp_scope_of(mc, node);
     out->lv = s ? scope_local(s, nm) : NULL;
     if (!out->lv) return 0;
-    out->share_h = share_local_holder(c, (int)(s - c->scopes), (int)(out->lv - s->locals));
     break;
   }
   case HK_GVAR: {
@@ -108,6 +117,12 @@ int holder_of_node_in(const Compiler *c, int node, int body, HolderRef *out) {
     break;
   }
   case HK_CONST:
+    /* `File::SEPARATOR`: a builtin's own constant, or a path the top level
+       alone defines, is no slot of a program constant of the leaf's name
+       (emit_constant_expr reads it so) */
+    if (nt_kind(c->nt, node) == NK_ConstantPathNode &&
+        (const_path_in_closed_builtin(mc, node) || const_path_misses_toplevel(mc, node)))
+      return 0;
     out->lv = comp_const(mc, nm);
     if (!out->lv) return 0;
     break;
@@ -119,7 +134,7 @@ int holder_of_node_in(const Compiler *c, int node, int body, HolderRef *out) {
   default:
     return 0;
   }
-  out->r = repr_of_holder(c, out);
+  if (!g_holder_bare) out->r = repr_of_holder(c, out);
   return 1;
 }
 

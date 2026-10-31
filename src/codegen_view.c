@@ -23,6 +23,9 @@
    stack beside the views, popped by view_unbind, and a refusal's
    view_unwind drops the ones bound since its mark with the rest.
 
+   view_push_target gives a call its effective method name for one emission.
+   The node stays intact; cache depth, epochs and refusal unwinding include it.
+
    view_push_face pins a node to one face kind (the face table, types.h)
    for the inference asked under it: face_of (analyze_infer.c) reads the
    innermost pin, here or inference's own. Like the arm context it is no
@@ -55,15 +58,15 @@
 
 /* what an entry overrides: the node's type, one representation flag, or
    the arm context */
-enum { VK_TYPE = -1, VK_ARM = -2, VK_FACE = -3, VK_STMT = -4, VK_SPLICE = -5, VK_FN = -6 };
-static struct { Compiler *c; int id; int kind; int saved; ArmCtx arm_saved; const void *pre; } view_stack[VIEW_MAX];
+enum { VK_TYPE = -1, VK_ARM = -2, VK_FACE = -3, VK_STMT = -4, VK_SPLICE = -5, VK_FN = -6, VK_TARGET = -7, VK_CONVERSION = -8, VK_CONST_READ = -9 };
+static struct { Compiler *c; int id; int kind; int saved; int val; ArmCtx arm_saved; const void *pre; } view_stack[VIEW_MAX];
 static int view_face = -1;   /* the innermost face entry, or -1 */
 static int view_stmt = -1;   /* the innermost statement entry, or -1 */
 static int view_sp;
 static int view_nodes;   /* the entries that view a node (all but VK_ARM) */
 static unsigned view_epoch_n;
 
-ArmCtx g_arm = { -1, -1, 0, -1 };
+ArmCtx g_arm = { -1, -1, 0, -1, -1, -1 };
 
 /* Argument-hoist overrides: emit_args_filled pre-evaluates GC-hazardous
    call arguments into rooted temps; emit_expr then substitutes the temp
@@ -102,14 +105,14 @@ static int view_bind_v(int node, int oint, const char *fmt, va_list ap) {
   g_argov_node[slot] = node;
   g_argov_oint[slot] = (unsigned char)oint;
   int n;
-  if (g_share_check) {
-    char text[8 * ARGOV_TEXT_LEN];
-    n = vsnprintf(text, sizeof text, fmt, ap);
-    if (n >= 0 && (size_t)n < sizeof text) n = (int)share_check_strip(text, (size_t)n);
-    if (n >= 0 && (size_t)n < sizeof g_argov_text[0]) memcpy(g_argov_text[slot], text, (size_t)n + 1);
-    else snprintf(g_argov_text[slot], sizeof g_argov_text[0], "%s", text);
+  n = vsnprintf(g_argov_text[slot], sizeof g_argov_text[0], fmt, ap);
+  /* (one representation: a node bound to a temp held by face reads it as bytes) */
+  if (n > 2 && g_argov_text[slot][0] == '_' && g_argov_text[slot][1] == 't') {
+    char *end = NULL;
+    long tn = strtol(g_argov_text[slot] + 2, &end, 10);
+    if (end && *end == '\0' && one_face_is((int)tn, node))
+      n = snprintf(g_argov_text[slot], sizeof g_argov_text[0], "SP_STR_B(_t%ld)", tn);
   }
-  else n = vsnprintf(g_argov_text[slot], sizeof g_argov_text[0], fmt, ap);
   if (n < 0 || (size_t)n >= sizeof g_argov_text[0]) {
     fprintf(stderr, "spinel: internal error: a bound node's text is %d bytes, over the %d a slot holds (ARGOV_TEXT_LEN): %.40s...\n",
             n, ARGOV_TEXT_LEN - 1, g_argov_text[slot]);
@@ -161,16 +164,29 @@ static void view_write(Compiler *c, int kind, int id, int v) {
   }
 }
 
+/* The stack is full: the program nests more conditionals, rescue modifiers
+   or blocks than it holds. A refusal at the innermost open view that names a
+   node, as any other construct the compiler does not take; with none, the
+   plain error. */
+static __attribute__((noreturn)) void view_too_deep(void) {
+  static const char msg[] = "this expression nests more levels of conditionals, rescue modifiers or blocks than "
+                            "the compiler's emission stack holds; bind an inner part to a local or a method";
+  for (int i = view_sp - 1; i >= 0; i--)
+    if (view_stack[i].c && view_stack[i].id >= 0) unsupported_feature(view_stack[i].c, view_stack[i].id, msg);
+  fprintf(stderr, "spinel: %s\n", msg);
+  exit(1);
+}
+
 static int view_open(Compiler *c, int id, int kind, int v) {
   if (view_sp >= VIEW_MAX) {
-    fprintf(stderr, "spinel: internal error: codegen views nested too deep\n");
-    exit(1);
+    view_too_deep();
   }
   int tok = view_sp++;
   view_stack[tok].c = c;
   view_stack[tok].id = id;
   view_stack[tok].kind = kind;
   view_stack[tok].saved = view_read(c, kind, id);
+  view_stack[tok].val = v;
   view_write(c, kind, id, v);
   view_nodes++;
   view_epoch_n++;
@@ -179,8 +195,7 @@ static int view_open(Compiler *c, int id, int kind, int v) {
 
 int view_push_arm(int pd_skip, int prbd_skip, int builtin_arm) {
   if (view_sp >= VIEW_MAX) {
-    fprintf(stderr, "spinel: internal error: codegen views nested too deep\n");
-    exit(1);
+    view_too_deep();
   }
   int tok = view_sp++;
   view_stack[tok].c = NULL;
@@ -195,8 +210,7 @@ int view_push_arm(int pd_skip, int prbd_skip, int builtin_arm) {
 
 int view_push_face(int node, TyKind kind) {
   if (view_sp >= VIEW_MAX) {
-    fprintf(stderr, "spinel: internal error: codegen views nested too deep\n");
-    exit(1);
+    view_too_deep();
   }
   int tok = view_sp++;
   view_stack[tok].c = NULL;
@@ -206,6 +220,19 @@ int view_push_face(int node, TyKind kind) {
   view_stack[tok].arm_saved.pd_skip = view_face;   /* the face it hides */
   view_face = tok;
   return tok;
+}
+
+/* The innermost type view (view_push) on `node`, if one is open. A view
+   overrides the node's cached type for the emission it covers, so a per-site
+   answer for that node (yield_site_type) must yield to it too: a redispatched
+   receiver is a yield whose site type is the block's own, not the view's. */
+int view_type_top(int node, TyKind *kind) {
+  for (int i = view_sp - 1; i >= 0; i--)
+    if (view_stack[i].kind == VK_TYPE && view_stack[i].id == node) {
+      *kind = (TyKind)view_stack[i].val;
+      return 1;
+    }
+  return 0;
 }
 
 int view_face_top(int *node, TyKind *kind) {
@@ -239,8 +266,7 @@ int view_stmt_top(int *node, const void **pre) {
 
 static int view_open_mark(int kind, int node, int v, const void *p) {
   if (view_sp >= VIEW_MAX) {
-    fprintf(stderr, "spinel: internal error: codegen views nested too deep\n");
-    exit(1);
+    view_too_deep();
   }
   int tok = view_sp++;
   view_stack[tok].c = NULL;
@@ -250,6 +276,38 @@ static int view_open_mark(int kind, int node, int v, const void *p) {
   view_stack[tok].pre = p;
   return tok;
 }
+/* The helper's own target record is scoped to its conversion emission. */
+int view_push_conversion(Compiler *c, int node, const void *plan) {
+  int tok = view_open_mark(VK_CONVERSION, node, 0, plan);
+  view_stack[tok].c = c;
+  view_nodes++;
+  view_epoch_n++;
+  return tok;
+}
+const void *view_conversion(Compiler *c, int *node) {
+  for (int i = view_sp - 1; i >= 0; i--)
+    if (view_stack[i].kind == VK_CONVERSION && view_stack[i].c == c &&
+        (*node < 0 || view_stack[i].id == *node)) {
+      *node = view_stack[i].id;
+      return view_stack[i].pre;
+    }
+  return NULL;
+}
+
+int view_push_target(Compiler *c, int node, const char *name) {
+  int tok = view_open_mark(VK_TARGET, node, 0, name);
+  view_stack[tok].c = c;
+  view_nodes++;
+  view_epoch_n++;
+  return tok;
+}
+const char *view_call_name(Compiler *c, int node) {
+  for (int i = view_sp - 1; i >= 0; i--)
+    if (view_stack[i].kind == VK_TARGET && view_stack[i].c == c && view_stack[i].id == node)
+      return (const char *)view_stack[i].pre;
+  return nt_str(c->nt, node, "name");
+}
+
 int view_push_splice(int arg, int tag, const char *pname) { return view_open_mark(VK_SPLICE, arg, tag, pname); }
 int view_push_fn(void) { return view_open_mark(VK_FN, -1, 0, NULL); }
 
@@ -271,7 +329,8 @@ static void view_close(int tok) {
   if (view_stack[tok].kind == VK_ARM) { g_arm = view_stack[tok].arm_saved; return; }
   if (view_stack[tok].kind == VK_FACE) { view_face = view_stack[tok].arm_saved.pd_skip; return; }
   if (view_stack[tok].kind == VK_STMT) { view_stmt = view_stack[tok].saved; return; }
-  view_write(view_stack[tok].c, view_stack[tok].kind, view_stack[tok].id, view_stack[tok].saved);
+  if (view_stack[tok].kind != VK_TARGET && view_stack[tok].kind != VK_CONVERSION && view_stack[tok].kind != VK_CONST_READ)
+    view_write(view_stack[tok].c, view_stack[tok].kind, view_stack[tok].id, view_stack[tok].saved);
   view_nodes--;
   view_epoch_n++;
 }
@@ -326,8 +385,6 @@ void arm_node_infer(Compiler *c, int site, int block, TyKind kind, int node) {
 }
 
 void arm_body_infer(Compiler *c, int site, int block, TyKind kind, const int *body, int n) {
-  static int trace = -1;
-  if (trace < 0) { const char *e = getenv("SP_ARM_TRACE"); trace = e && *e ? 1 : 0; }
   const ArmFact *rf = !g_arm_check && arm_site_reads(site) ? arm_fact_find(c, block, kind) : NULL;
   if (rf) {
     /* the body's types under this arm, as the analysis recorded them */
@@ -348,12 +405,19 @@ void arm_body_infer(Compiler *c, int site, int block, TyKind kind, const int *bo
           break;
         }
   }
-  if (trace) {
-    const char *cn = "?"; const char *rk = "?";
-    NT_FOREACH_KIND(c->nt, NK_CallNode, cid) if (nt_ref(c->nt, cid, "block") == block) {
-      cn = nt_str(c->nt, cid, "name"); int r = nt_ref(c->nt, cid, "receiver");
-      rk = r >= 0 ? ty_name(c->ntype[r]) : "-"; break; }
-    fprintf(stderr, "arm-trace: site %d block %d line %lld kind %s call %s recv %s\n", site, block,
-            (long long)(block >= 0 ? nt_int(c->nt, block, "node_line", 0) : 0), ty_name(kind), cn ? cn : "?", rk);
-  }
+}
+
+/* A constant receiver whose read effect the enclosing call already ran. */
+int view_const_read_done(Compiler *c, int id) {
+  for (int i = view_sp - 1; i >= 0; i--)
+    if (view_stack[i].kind == VK_CONST_READ && view_stack[i].c == c && view_stack[i].id == id) return 1;
+  return 0;
+}
+
+int view_push_const_read(Compiler *c, int id) {
+  int tok = view_open_mark(VK_CONST_READ, id, 0, NULL);
+  view_stack[tok].c = c;
+  view_nodes++;
+  view_epoch_n++;
+  return tok;
 }

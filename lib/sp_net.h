@@ -62,6 +62,8 @@ int sp_net_accept(int sfd);
 int sp_net_accept_unless(int sfd, const unsigned char *cancel);
 int sp_net_accept_nb(int sfd);
 int sp_net_connect(const char *host, int port);
+/* connect an existing fd to a packed sockaddr, waiting as connect does */
+int sp_net_connect_sa(int fd, const void *sa, int len);
 
 /* connect with a deadline: gives up after timeout_s seconds and returns -1
  * (a negative timeout_s waits as connect does). The deadline covers every
@@ -82,7 +84,7 @@ int sp_net_udp_open(int family);
 int sp_net_fd_family(int fd);
 int sp_net_udp_bind(int fd, const char *host, int port);
 int sp_net_udp_connect(int fd, const char *host, int port);
-int sp_net_udp_send_to(int fd, const char *data, int len, const char *host, int port);
+int sp_net_udp_send_to(int fd, const char *data, int len, int flags, const char *host, int port);
 int sp_net_udp_recv_from(int fd, char *buf, int cap, char *ipbuf, int ipcap, int *port_out);
 
 /* ---- UNIX-domain stream sockets ---- */

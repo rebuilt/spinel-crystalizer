@@ -14,7 +14,7 @@
    already uses for the extern sp_gc_heap / sp_gc_bytes object heap. */
 #include "sp_types.h"   /* sp_str_hdr, sp_int, sp_float */
 #include "sp_gc.h"      /* sp_gc_collect, sp_oom_die, sp_gc_str_sweep_hook */
-#include "sp_time.h"    /* sp_Time for sp_box_time */
+#include "sp_time.h"    /* sp_Time for sp_box_timev */
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>      /* snprintf for the int/float formatters below */
@@ -123,22 +123,15 @@ extern const char sp_str_empty_data[];
 extern const char *const sp_str_frozen_empty;
 extern const char *const sp_str_frozen_true;
 extern const char *const sp_str_frozen_false;
-/* A chilled String is what CRuby's Symbol#to_s answers: not frozen (frozen?
-   is false, and a mutation goes through), but +@ copies it as it copies a
-   frozen one. Spinel keeps one per symbol (sp_sym_to_s_chilled): static
-   storage with a header, the 0xfb marker, whose `next` link names
-   sp_str_chilled_tag. A static string is on no sweep list, so the link is
-   free to carry the mark, and no marker test -- the collector's included --
-   has to learn a new byte. The symbol rides ahead of the header, so a String
-   handle made from one can name it (sp_String.chilled). */
-extern const sp_str_hdr sp_str_chilled_tag;
-typedef struct { sp_int sym; sp_str_hdr h; unsigned char m; char d[]; } sp_str_chilled_obj;
-static inline int sp_str_is_chilled(const char *s) {
-  return s && ((const unsigned char *)s)[-1] == 0xfb &&
-         (((const sp_str_hdr *)(s - 1)) - 1)->next == &sp_str_chilled_tag;
-}
-static inline sp_int sp_str_chilled_sym(const char *s) {
-  return ((const sp_str_chilled_obj *)(s - offsetof(sp_str_chilled_obj, d)))->sym;
+/* Symbol#to_s's String (sp_sym_to_s_frozen): frozen static storage with a
+   header, 0xf1, whose `next` link names sp_sym_str_tag. The link is free to
+   carry the mark: the String is on no sweep list and has no literal slot
+   (an even link is none). A Hash compared by identity asks it, as CRuby
+   answers a new String at each to_s. */
+extern const sp_str_hdr sp_sym_str_tag;
+static inline int sp_str_is_sym_name(const char *s) {
+  return s && ((const unsigned char *)s)[-1] == 0xf1 &&
+         (((const sp_str_hdr *)(s - 1)) - 1)->next == &sp_sym_str_tag;
 }
 /* a nullable string (NULL) as the empty string, the standard C spelling of
    GNU's `s ?: sp_str_empty` */
@@ -280,7 +273,53 @@ void sp_alloc_report_tag(void *scan, const char *name);
    is bounded at 1GB rather than 2. Every reader of `size` masks. */
 #define SP_STR_SIZE_MASK   0x3FFFFFFFu
 
+#ifdef SP_ONE_STRING
+/* One representation, U2 (string-u2-design.md): a heap String is born inside
+   the handle that will hold it, one GC object laid out as an inline handle
+   ([sp_gc_hdr][sp_String][sp_str_hdr][0xfe][bytes][NUL]). To the builtins
+   it is an ordinary fresh heap string (marker 0xfe, the length in the
+   header); its header's link names the handle in front of it, the mark
+   follows that link (sp_gc_mark_str), and a slot that takes the String
+   adopts the handle (sp_String_adopt) instead of copying the bytes. */
+void *sp_gc_alloc(size_t sz, void (*fin)(void *), void (*scn)(void *));
+void *sp_gc_alloc_nogc(size_t sz, void (*fin)(void *), void (*scn)(void *));
+void *sp_gc_alloc_born(size_t sz);
+static SP_ALWAYS_INLINE inline char *sp_str_alloc_born(size_t len, int nogc) {
+  size_t total = sizeof(sp_str_hdr) + 1 + len + 1;
+  struct sp_String_s *r = (struct sp_String_s *)(nogc ? sp_gc_alloc_nogc(sizeof(struct sp_String_s) + total, NULL, NULL) : sp_gc_alloc_born(sizeof(struct sp_String_s) + total));
+  sp_str_hdr *h = (sp_str_hdr *)(void *)(r + 1);
+  h->next = (sp_str_hdr *)(void *)r;
+  h->size = (uint32_t)total;
+  h->len = (uint32_t)len;
+  h->hash = 0;
+  char *body = (char *)(h + 1);
+  body[0] = (char)0xfe;
+  body[1 + len] = 0;
+  r->data = body + 1; r->len = (int64_t)len; r->cap = (int64_t)len; r->binary = 0;
+  if (sp_alloc_report_on) sp_alloc_report_str(len);
+  return body + 1;
+}
+/* A heap String the runtime keeps and answers again (`$1`, MatchData#string,
+   File#path, an exception's stored message, ...): a slot that takes it must
+   copy it, as every slot did before U2, or a change through the slot's
+   handle would show in what the runtime keeps. Bit 1 of the header's link
+   to the handle it was born in says so; sp_str_born_owner then answers no
+   handle, and the mark masks it (SP_STR_BORN_LINK). */
+static inline const char *sp_str_retained(const char *s) {
+  if (s && (((const unsigned char *)s)[-1] | 0x04) == 0xfe) {
+    sp_str_hdr *h = ((sp_str_hdr *)(void *)(s - 1)) - 1;
+    char *o = (char *)SP_STR_BORN_LINK(h);
+    if (o && o + sizeof(struct sp_String_s) == (char *)h) h->next = (sp_str_hdr *)(void *)((uintptr_t)o | SP_STR_BORN_KEPT);
+  }
+  return s;
+}
+#else
+#define sp_str_retained(s) (s)
+#endif
 static inline char *sp_str_alloc(size_t len) {
+#ifdef SP_ONE_STRING
+  return sp_str_alloc_born(len, 0);
+#endif
   size_t total = sizeof(sp_str_hdr) + 1 + len + 1;
   sp_str_hdr *h;
   /* String-heap pressure drives its own collection (see sp_str_heap_bytes).
@@ -357,6 +396,9 @@ static inline char *sp_str_alloc(size_t len) {
    copies through here. The heap simply runs a little past the threshold; the
    next ordinary allocation collects. */
 static inline char *sp_str_alloc_nogc(size_t len) {
+#ifdef SP_ONE_STRING
+  return sp_str_alloc_born(len, 1);
+#endif
   size_t total = sizeof(sp_str_hdr) + 1 + len + 1;
   sp_str_hdr *h = (sp_str_hdr *)sp_slab_alloc_str(total);
   h->size = (uint32_t)total;
@@ -517,6 +559,14 @@ static inline char *sp_str_empty_binary(void) {
   sp_str_set_len(r, 0);
   sp_str_mark_binary(r);
   return r;
+}
+/* A new empty String in the encoding of s: the empty fields of a partition
+   that found nothing */
+static inline char *sp_str_empty_like(const char *s) {
+  char *r = sp_str_alloc_raw(1);
+  r[0] = 0;
+  sp_str_set_len(r, 0);
+  return sp_str_bin_like(s, r);
 }
 
 /* Byte count for the binary-safe return modes (FFI `:binstr`, native binding
@@ -818,6 +868,7 @@ SP_NORETURN SP_COLD void sp_nil_recv(const char *meth);          /* NoMethodErro
 SP_NORETURN SP_COLD void sp_raise_nil_to_int(int of_wording);    /* TypeError "no implicit conversion from nil to integer" (1: "of nil into Integer") */
 SP_NORETURN SP_COLD void sp_raise_nil_opnd(const char *cls);     /* TypeError "nil can't be coerced into <cls>" */
 SP_NORETURN SP_COLD void sp_raise_nil_cmp(int left_nil, const char *op, const char *cls);  /* ArgumentError "comparison of <cls> with nil failed" (left_nil: NoMethodError) */
+SP_NORETURN SP_COLD void sp_raise_float_cmp(sp_float with);          /* ArgumentError "comparison of Float with <with> failed" (a NaN) */
 /* The test of a call written under a name its function does not carry (size
    and count over a length, first over an element read): the receiver, or the
    NoMethodError for nil under that name. Passed through so the call reads it
@@ -929,6 +980,8 @@ static inline const char *sp_env_chk(const char *s, int value) {
    sp_exc_stage_recv lives in the generated TU; the ctor transfers the staged
    value onto the raised exception's xrecv slot. */
 void sp_exc_stage_recv(sp_RbVal v);
+/* LoadError#path, KeyError#key and the other carried values (sp_exc_apply_staged) */
+void sp_exc_stage_key(sp_RbVal v);
 /* the raise itself, in lib/sp_cold.c: the message carries the receiver's
    inspect, as CRuby's does ("can't modify frozen Array: [1, 2]") */
 SP_NORETURN void sp_raise_frozen_array_rv(sp_RbVal v);
@@ -950,11 +1003,14 @@ sp_RbVal sp_main_self(void);
    SP_POLYARR_INLINE elements live in the object itself: an array that never
    outgrows them has no payload, so no finalizer, so the sweep never touches
    it dead (lib/sp_slab.c) -- and most arrays never do. Growing past them
-   moves the elements to a payload and installs the finalizer that frees it. */
+   moves the elements to a payload and installs the finalizer that frees it.
+   A shift steps `data` past the first element (head, SP_ARR_BUF in
+   sp_types.h); the next growth takes the slots back. frozen is a flag; head
+   shares its word, so the array keeps its size. */
 #define SP_POLYARR_INLINE 8
-typedef struct { sp_RbVal *data; sp_int len; sp_int cap; sp_int frozen; sp_RbVal inl[SP_POLYARR_INLINE]; } sp_PolyArray;
+typedef struct { sp_RbVal *data; sp_int len; sp_int cap; int32_t frozen; int32_t head; sp_RbVal inl[SP_POLYARR_INLINE]; } sp_PolyArray;
 static inline void sp_PolyArray_scan(void *p) { sp_PolyArray *a = (sp_PolyArray *)p; for (sp_int i = 0; i < a->len; i++) sp_mark_rbval(a->data[i]); }
-static inline void sp_PolyArray_fin(void *p) { sp_PolyArray *a = (sp_PolyArray *)p; if (a->data == a->inl) return; sp_gc_hdr *h = (sp_gc_hdr *)((char *)a - sizeof(sp_gc_hdr)); sp_gc_bytes_sub(sizeof(sp_RbVal) * a->cap); h->size -= sizeof(sp_RbVal) * a->cap; sp_pl_free(a->data); }
+static inline void sp_PolyArray_fin(void *p) { sp_PolyArray *a = (sp_PolyArray *)p; if (SP_ARR_BUF(a) == a->inl) return; sp_gc_hdr *h = (sp_gc_hdr *)((char *)a - sizeof(sp_gc_hdr)); sp_gc_bytes_sub(sizeof(sp_RbVal) * SP_ARR_BUF_CAP(a)); h->size -= sizeof(sp_RbVal) * SP_ARR_BUF_CAP(a); sp_pl_free(SP_ARR_BUF(a)); }
 /* Free-list pool for PolyArray, header AND data buffer kept together. The
    allocation-heaviest programs (per-point tuple building: BabyStark's
    constraint evaluation) churn millions of short-lived PolyArrays; recycling
@@ -1004,6 +1060,11 @@ static inline sp_PolyArray *sp_PolyArray_new(void) {
    gives the object the finalizer that will free it; later growths resize */
 static SP_NOINLINE void sp_PolyArray_grow(sp_PolyArray *a) {
   sp_gc_hdr *h = (sp_gc_hdr *)((char *)a - sizeof(sp_gc_hdr));
+  /* a queue's shifts free the room its pushes need. Moving the elements back
+     costs no more than the shifts that freed the room did when they are no
+     more than the freed slots; with fewer freed slots the array grows as
+     well, or each push would move them all again for a slot or two */
+  if (a->head > 0) { int room = a->head >= a->len; SP_ARR_REBASE(a); if (room) return; }
   sp_int nc = (a->cap * 2) + 1;
   if (a->data == a->inl) {
     sp_RbVal *nd = (sp_RbVal *)sp_pl_alloc(sizeof(sp_RbVal) * (size_t)nc);
@@ -1054,6 +1115,19 @@ static inline sp_bool sp_str_is_frozen_val(const char *s) {
 static inline void sp_str_check_mutable(const char *s) {
   if (sp_str_is_frozen_val(s)) sp_raise_frozen_str(s);
 }
+/* A String a runtime object keeps past the call (a File's path, a
+   MatchData's target): under the one representation, bytes that are a live
+   payload's view (0xfd, of a handle that is not frozen) are copied, since
+   the handle changes under the hold, where CRuby's object keeps what it was
+   given then. Any other bytes are kept as they are. */
+#ifdef SP_ONE_STRING
+const char *sp_str_keep_copy(const char *s);
+static inline const char *sp_str_keep(const char *s) {
+  return s && ((const unsigned char *)s)[-1] == 0xfd && !sp_str_fd_owner_frozen(s) ? sp_str_keep_copy(s) : sp_str_retained(s);
+}
+#else
+#define sp_str_keep(s) (s)
+#endif
 /* A String key as a Hash stores it: a mutable string is copied into a frozen
    0xfa, so a later `<<` or setbyte on the caller's string cannot move the key
    (CRuby's rb_hash_key_str). A frozen or literal key is stored as is, and so
@@ -1063,14 +1137,25 @@ static inline void sp_str_check_mutable(const char *s) {
    as CRuby keys a frozen String. The copy can collect, which clears the
    write barrier's record of the hash: the caller issues its barrier again
    before storing. */
+/* The frozen key that copy is, made from `len` bytes at `data` (binary when
+   `bin`): a String key the Hash stores as is. The data must stay put while
+   it allocates. (one representation: the copy is a frozen handle's payload,
+   so the key's handle, sp_String_key_handle, is that one String each time) */
+#ifdef SP_ONE_STRING
+const char *sp_hash_key_from_bytes(const char *data, size_t len, int bin);
+#else
+static inline const char *sp_hash_key_from_bytes(const char *data, size_t len, int bin) {
+  char *r = (char *)sp_str_from_bytes(data, len);
+  if (bin) sp_str_mark_binary(r);
+  ((unsigned char *)r)[-1] = 0xfa;
+  return r;
+}
+#endif
 static inline const char *sp_hash_key_str(const char *s) {
   unsigned char m = ((const unsigned char *)s)[-1];
   if (m != 0xfe && m != 0xfc && m != 0xfd) return s;
   if (m == 0xfd && sp_str_fd_owner_frozen(s)) return s;
-  char *r = (char *)sp_str_from_bytes(s, sp_str_byte_len(s));
-  if (sp_str_is_binary(s)) sp_str_mark_binary(r);
-  ((unsigned char *)r)[-1] = 0xfa;
-  return r;
+  return sp_hash_key_from_bytes(s, sp_str_byte_len(s), sp_str_is_binary(s));
 }
 
 /* ---- relocated from spinel_rt.h: integer add/sub/mul overflow-check
@@ -1236,7 +1321,8 @@ static inline sp_RbVal sp_box_ptr_array_k(void *p, int kind, int cls) {
 sp_RbVal sp_box_method(void *p);
 sp_RbVal sp_box_complex(sp_Complex v);
 sp_RbVal sp_box_rational(sp_Rational v);
-sp_RbVal sp_box_time(sp_Time v);
+sp_RbVal sp_box_timev(sp_Time v);
+sp_RbVal sp_box_time(sp_Time *p);   /* a Time is boxed as itself */
 sp_RbVal sp_box_tms(sp_Tms v);
 struct sp_ProcessStatus_s;   /* forward decl for the box helper */
 sp_RbVal sp_box_process_status(struct sp_ProcessStatus_s *v);
@@ -1264,6 +1350,7 @@ int sp_bigint_sign(sp_Bigint *b);
 sp_Bigint *sp_bigint_sub(sp_Bigint *a, sp_Bigint *b);
 sp_Bigint *sp_bigint_new_int(int64_t v);
 int64_t sp_bigint_to_int(sp_Bigint *b);
+intptr_t sp_bigint_bit_length(sp_Bigint *b);
 sp_Bigint *sp_bigint_gcd(sp_Bigint *a, sp_Bigint *b);
 sp_Bigint *sp_bigint_div(sp_Bigint *a, sp_Bigint *b);
 sp_Bigint *sp_bigint_add(sp_Bigint *a, sp_Bigint *b);
@@ -1274,6 +1361,7 @@ const char *sp_bigint_to_s(sp_Bigint *b);
 double sp_bigint_to_double(sp_Bigint *b);
 void sp_brat_scan(void *p);
 sp_RbVal sp_box_brat(sp_Bigint *num, sp_Bigint *den);
+sp_RbVal sp_box_brat_norm(sp_Bigint *num, sp_Bigint *den);   /* promote: small when it fits */
 sp_RbVal sp_brat_from_bigint(sp_Bigint *n);
 const char *sp_brat_to_s(sp_BigRational *r);
 const char *sp_brat_inspect(sp_BigRational *r);

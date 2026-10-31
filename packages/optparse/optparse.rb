@@ -7,7 +7,8 @@
 #
 # See OptionParser for documentation.
 #
-require 'shellwords'
+require 'set' unless defined?(Set)
+require 'did_you_mean'
 
 #--
 # == Developer Documentation (not for RDoc output)
@@ -616,7 +617,7 @@ class OptionParser
       @long.each {|s| ldone.fetch(s) {lopts << s}; ldone[s] = true} if @long
       return if sopts.empty? and lopts.empty? # completely hidden
 
-      left = [String.new(sopts.join(', '))]
+      left = [sopts.join(', ')]
       right = desc.dup
 
       while s = lopts.shift
@@ -649,7 +650,7 @@ class OptionParser
 
     def add_banner(to)  # :nodoc:
       unless @short or @long
-        s = desc.join.dup
+        s = desc.join
         to << " [" + s + "]..." unless s.empty?
       end
       to
@@ -676,10 +677,10 @@ class OptionParser
         # "(-x -c -r)-l[left justify]"
         if /\A--\[no-\](.+)$/ =~ opt
           o = $1
-          yield("--#{o}", desc.join("").dup)
-          yield("--no-#{o}", desc.join("").dup)
+          yield("--#{o}", desc.join(""))
+          yield("--no-#{o}", desc.join(""))
         else
-          yield("#{opt}", desc.join("").dup)
+          yield("#{opt}", desc.join(""))
         end
       end
     end
@@ -925,9 +926,8 @@ class OptionParser
     # block is given. If it isn't found, nil is returned.
     #
     def search(id, key)
-      if list = (id == :atype ? atype : id == :short ? short : long)
-        return nil unless list.key?(key)
-        val = list[key]
+      if list = __send__(id)
+        val = list.fetch(key) {return nil}
         block_given? ? yield(val) : val
       end
     end
@@ -1064,7 +1064,13 @@ XXX
       rescue Errno::EPIPE
         # pager terminated
       end
-      IO.popen(*args, &print)
+      env, cmd, = args
+      r, w = IO.pipe
+      pid = Process.spawn(env, cmd, in: r)
+      r.close
+      print.call(w)
+      w.close
+      Process.wait(pid)
     else
       puts help
     end
@@ -1135,7 +1141,7 @@ XXX
   # method.
   #
   def self.with(*args, &block)
-    opts = self.new(*args)
+    opts = new(*args)
     opts.instance_eval(&block)
     opts
   end
@@ -1305,14 +1311,14 @@ XXX
   # Version
   #
   def version
-    @version || (defined?(::Version) && ::Version)
+    (defined?(@version) && @version) || (defined?(::Version) && ::Version)
   end
 
   #
   # Release code
   #
   def release
-    @release || (defined?(::Release) ? ::Release : nil) || (defined?(::RELEASE) ? ::RELEASE : nil)
+    (defined?(@release) && @release) || (defined?(::Release) && ::Release) || (defined?(::RELEASE) && ::RELEASE)
   end
 
   #
@@ -1334,7 +1340,8 @@ XXX
   # See Kernel#warn.
   #
   def warn(mesg = $!)
-    super("#{program_name}: #{mesg}")
+    return if $VERBOSE.nil?
+    $stderr.puts "#{program_name}: #{mesg.to_s}"
   end
 
   #
@@ -1345,7 +1352,9 @@ XXX
   # See Kernel#abort.
   #
   def abort(mesg = $!)
-    super("#{program_name}: #{mesg}")
+    mesg = "#{program_name}: #{mesg.to_s}"
+    $stderr.puts mesg
+    raise SystemExit.new(1, mesg)
   end
 
   #
@@ -1490,14 +1499,10 @@ XXX
       end
 
       # anything others
-      if o.is_a?(Method)
-        block = notwice(o, block, 'block')
-        next
-      end
       case o
-      when Proc
+      when Proc, Method
         block = notwice(o, block, 'block')
-      when Array, Hash
+      when Array, Hash, Set
         if Array === o
           o, v = o.partition {|v,| Completion.completable?(v)}
           values = notwice(v, values, 'values') unless v.empty?
@@ -1784,7 +1789,7 @@ XXX
             raise InvalidOption, arg if has_arg and !eq and arg == "-#{opt}"
           end
           begin
-            argv.unshift(opt.dup) if opt and (!rest or (opt = opt.sub(/\A-*/, '-')) != '-')
+            argv.unshift(opt) if opt and (!rest or (opt = opt.sub(/\A-*/, '-')) != '-')
             val = callback!(cb, 1, val) if cb
             callback!(setter, 2, sw.switch_name, val) if setter
           rescue ParseError
@@ -2080,6 +2085,7 @@ XXX
   #
   def environment(env = File.basename($0, '.*'), **keywords)
     env = ENV[env] || ENV[env.upcase] or return
+    require 'shellwords'
     parse(*Shellwords.shellwords(env), **keywords)
   end
 
@@ -2191,7 +2197,6 @@ XXX
   %w[- no false].each {|el| yesno[el] = false}
   %w[+ yes true].each {|el| yesno[el] = true}
   yesno['nil'] = false          # should be nil?
-  yesno[:nil] = false; yesno.delete(:nil)   # Spinel: lets every CompletingHash take Symbol keys
   accept(TrueClass, yesno) {|arg, val| val == nil or val}
   #
   # Similar to TrueClass, but defaults to false.
@@ -2306,7 +2311,7 @@ XXX
       "#{reason}: #{args.join(' ')}#{additional[@arg0] if additional}"
     end
 
-    def to_s; message; end
+    alias to_s message
   end
 
   #

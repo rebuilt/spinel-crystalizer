@@ -23,6 +23,12 @@
 #define SP_TAG_BOOL 3
 #define SP_TAG_NIL 4
 #define SP_TAG_OBJ 5
+/* Not 0xfd in the one-String build: there 0xfd marks a handle payload, which sp_gc_mark follows to its owner. */
+#ifdef SP_ONE_STRING
+#define SP_STATIC_GUARD 0xff
+#else
+#define SP_STATIC_GUARD 0xfd
+#endif
 #define SP_TAG_SYM 6
 #define SP_TAG_CLASS 7
 #define SP_TAG_ENCODING 8
@@ -521,6 +527,8 @@ extern double sp_gc_ph_mk_roots, sp_gc_ph_mk_fibers,
               sp_gc_ph_mk_globals, sp_gc_ph_mk_scan;
 extern int sp_gc_ph_on;
 void sp_gc_collect(void);
+/* the collector the program installs; NULL under --gc=none (sp_alloc.c) */
+extern void (*sp_gc_collect_fn)(void);
 #ifdef SP_THREADS
 /* Sweep one worker's young list on that worker (see sp_gc.c). Survivors come
    back as a local list for the collector to splice into the old heap. */
@@ -586,6 +594,12 @@ void sp_oom_die(void);
    entry of an object it frees (lib/sp_gc.c). */
 void *sp_ivtbl_get(const void *obj);
 void sp_ivtbl_put(const void *obj, void *tbl);
+#ifdef SP_CEXT
+/* The same for the names a C extension sets without the @ (rb_iv_set(obj,
+   "-x", v)), in a table of their own no Ruby code reads (lib/sp_poly_cold.c) */
+void *sp_ivtbl_hidden_get(const void *obj);
+void sp_ivtbl_hidden_put(const void *obj, void *tbl);
+#endif
 /* the TU's rendering of an ivar table, for Random#inspect (set with the first table) */
 extern const char *(*sp_ivtbl_inspect_fn)(void *tbl);
 
@@ -711,6 +725,8 @@ extern int (*sp_class_is_module_fn)(sp_Class c);
  * String tag bytes: 0xfe heap-unmarked -> 0xfc marked (0xfa -> 0xf8 for a
  * collectable frozen one); others skipped. */
 void sp_gc_mark_str(const char *s);   /* lib/sp_gc.c: the bitmap mark of a slab string, the byte of a malloc'd one */
+/* The frozen bit of a GC object's header */
+static inline sp_bool sp_gc_is_frozen(void *p) { if (!p) return FALSE; return ((sp_gc_hdr *)((char *)p - sizeof(sp_gc_hdr)))->frozen; }
 static inline void sp_mark_string(const char *s) {
   if (!s) return;
   /* 0xfe or 0xfa in one compare: a second branch in this layout-sensitive
@@ -727,6 +743,14 @@ static inline void sp_mark_string(const char *s) {
     void *owner = (void *)(((const sp_str_hdr *)(s - 1)) - 1)->next;
     if (owner) sp_gc_mark(owner);
   }
+#ifdef SP_ONE_STRING
+  /* one representation: a String born inside its handle and frozen by
+     .freeze (0xf1) lives as the handle's GC object too */
+  else if ((unsigned char)s[-1] == 0xf1) {
+    void *o = SP_STR_BORN_LINK(((const sp_str_hdr *)(s - 1)) - 1);
+    if (o && (const char *)o + sizeof(struct sp_String_s) == (const char *)(((const sp_str_hdr *)(s - 1)) - 1)) sp_gc_mark(o);
+  }
+#endif
   /* No frozen (0xf1) branch here: this is inlined into optcarrot's GC mark and
      is layout-sensitive. A live frozen heap string is kept immortal by
      sp_str_sweep instead (#1449). */
@@ -753,6 +777,13 @@ static inline void sp_mark_rbval_scratch(sp_RbVal v) {
   const void *h = NULL;
   if (v.tag == SP_TAG_STR || (v.tag == SP_TAG_CLASS && v.cls_id == SP_CLASS_BY_NAME)) { if (v.v.s && ((unsigned char)v.v.s[-1] | 0x04) == 0xfe) h = ((const sp_str_hdr *)(v.v.s - 1)) - 1; }
   else if ((v.tag == SP_TAG_OBJ && v.cls_id != SP_BUILTIN_FOREIGN_PTR && v.cls_id != SP_BUILTIN_REGEX && v.cls_id != SP_BUILTIN_ARGF) || v.tag == SP_TAG_BIGINT) { if (v.v.p) h = (const char *)v.v.p - sizeof(sp_gc_hdr); }
+#ifdef SP_ONE_STRING
+  /* (a String born inside its handle: the handle's GC object is the slot) */
+  if (h && v.tag != SP_TAG_OBJ && v.tag != SP_TAG_BIGINT) {
+    const void *o = SP_STR_BORN_LINK((const sp_str_hdr *)h);
+    if (o && (const char *)o + sizeof(struct sp_String_s) == (const char *)h) h = (const char *)o - sizeof(sp_gc_hdr);
+  }
+#endif
   if (h && sp_slab_owns(h) && !sp_slab_is_live(h)) return;
   sp_mark_rbval(v);
 }

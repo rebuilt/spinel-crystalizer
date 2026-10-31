@@ -598,6 +598,28 @@ SP_NORETURN SP_COLD void sp_io_raise_closed(void) {
   sp_raise_cls("IOError", "closed stream");
 }
 
+/* Whether the handle's mode takes this direction. The access part ends
+   before an encoding suffix; a "+" in it takes both. A socket carries a
+   kind label instead of an fopen mode and takes both; a handle with no
+   mode reads. */
+static int sp_io_mode_allows(sp_File *f, int writing) {
+  if (f->is_sock) return 1;
+  const char *m = f->mode && f->mode[0] ? f->mode : "r";
+  for (const char *p = m; *p && *p != ':'; p++)
+    if (*p == '+') return 1;
+  return writing ? (m[0] == 'w' || m[0] == 'a') : m[0] == 'r';
+}
+void sp_io_check_writable(sp_File *f) {
+  SP_IO_OPEN(f);
+  if (!sp_io_mode_allows(f, 1))
+    sp_raise_cls("IOError", (&("\xff" "not opened for writing")[1]));
+}
+void sp_io_check_readable(sp_File *f) {
+  SP_IO_OPEN(f);
+  if (!sp_io_mode_allows(f, 0))
+    sp_raise_cls("IOError", (&("\xff" "not opened for reading")[1]));
+}
+
 static sp_int sp_File_write_len(sp_File *f, const char *s, size_t n) {SP_GC_ROOT(f);SP_GC_ROOT_STR(s);
   if (f->is_sock) return sp_sock_write(f, s, n);
   /* An IO.pipe write end is sync, so setvbuf left it unbuffered and stdio
@@ -609,7 +631,8 @@ static sp_int sp_File_write_len(sp_File *f, const char *s, size_t n) {SP_GC_ROOT
 
 sp_int sp_File_write(sp_File *f, const char *s) {SP_GC_ROOT(f);SP_GC_ROOT_STR(s);
   SP_IO_OPEN(f);
-  if (!s) return 0;
+  if (!s || !s[0]) return 0;
+  sp_io_check_writable(f);
   return sp_File_write_len(f, s, strlen(s));
 }
 
@@ -623,7 +646,10 @@ sp_int sp_File_write(sp_File *f, const char *s) {SP_GC_ROOT(f);SP_GC_ROOT_STR(s)
 sp_int sp_File_write_bin(sp_File *f, const char *s) {SP_GC_ROOT(f);SP_GC_ROOT_STR(s);
   SP_IO_OPEN(f);
   if (!s) return 0;
-  return sp_File_write_len(f, s, sp_str_byte_len(s));
+  size_t n = sp_str_byte_len(s);
+  if (n == 0) return 0;
+  sp_io_check_writable(f);
+  return sp_File_write_len(f, s, n);
 }
 
 /* IO#syswrite: the same write core as sp_File_write_bin, but the byte
@@ -656,18 +682,19 @@ sp_int sp_File_fileno(sp_File *f) {
   return (sp_int)fileno(f->fp);
 }
 
-/* IO#winsize -> [rows, cols]. Queries the terminal; an OPEN non-tty
-   (pipe/file) has no size, so CRuby raises there, but returning [0, 0] keeps
-   the common "STDOUT.winsize" probe compiling and running without an
-   exception path. A closed handle is the macro's IOError, as everywhere. */
+/* IO#winsize -> [rows, cols]. Queries the terminal; an open non-tty
+   (pipe/file) has no size and raises the ioctl's Errno (ENOTTY), as CRuby's
+   io/console does. A closed handle is the macro's IOError, as everywhere. */
 sp_IntArray *sp_File_winsize(sp_File *f) {
   SP_IO_OPEN(f);
-  sp_int rows = 0, cols = 0;
   struct winsize ws;
-  if (ioctl(fileno(f->fp), TIOCGWINSZ, &ws) == 0) { rows = ws.ws_row; cols = ws.ws_col; }
+  if (ioctl(fileno(f->fp), TIOCGWINSZ, &ws) != 0) {
+    int e = errno;
+    sp_raise_cls(sp_errno_class_name(e), strerror(e));
+  }
   sp_IntArray *a = sp_IntArray_new();
-  sp_IntArray_push(a, rows);
-  sp_IntArray_push(a, cols);
+  sp_IntArray_push(a, (sp_int)ws.ws_row);
+  sp_IntArray_push(a, (sp_int)ws.ws_col);
   return a;
 }
 
@@ -1057,6 +1084,20 @@ sp_File *sp_sock_unix_connect(const char *path) {SP_GC_ROOT_STR(path);
   if (fd < 0) sp_file_raise_errno("connect", path ? path : "");
   return sp_io_fdopen_sock(fd, SPL("unix"));
 }
+/* Socket.unix(path) and Socket.tcp(host, port), CRuby's convenience
+   constructors: the same connection as UNIXSocket.new and TCPSocket.new,
+   answered as a Socket, the class these return (#9934) */
+sp_File *sp_sock_unix_socket(const char *path) {SP_GC_ROOT_STR(path);
+  sp_File *f = sp_sock_unix_connect(path);
+  f->mode = SPL("socket");
+  return f;
+}
+sp_File *sp_sock_tcp_socket(const char *host, sp_int port) {SP_GC_ROOT_STR(host);
+  extern int sp_net_connect(const char *host, int port);
+  sp_File *f = sp_io_fdopen_sock(sp_net_connect(host, (int)port), SPL("tcp"));
+  f->mode = SPL("socket");
+  return f;
+}
 
 /* BasicSocket#do_not_reverse_lookup and its writer: a socket's own, so a
    File or a pipe answers NoMethodError, as CRuby does */
@@ -1154,11 +1195,25 @@ sp_File *sp_sock_pair_end(sp_int domain, sp_int type, sp_int proto, sp_int which
   return sp_io_fdopen_sock(fd, SPL("socket"));
 }
 
+/* A family or socket type named by a String or Symbol, with or without its
+   AF_ or PF_ (SOCK_) prefix, as CRuby reads the name. An unknown name is
+   CRuby's SocketError, which names it. */
+sp_int sp_sock_named_const(const char *name, sp_int is_family) {SP_GC_ROOT_STR(name);
+  const char *bare = name;
+  if (is_family && (strncmp(bare, "AF_", 3) == 0 || strncmp(bare, "PF_", 3) == 0)) bare += 3;
+  else if (!is_family && strncmp(bare, "SOCK_", 5) == 0) bare += 5;
+  if (is_family && strcmp(bare, "UNSPEC") == 0) return 0;
+  char full[64];
+  snprintf(full, sizeof full, "%s%s", is_family ? "AF_" : "SOCK_", bare);
+  sp_int r = sp_sock_const(full);
+  if (r < 0)
+    sp_raise_cls("SocketError", sp_sprintf("unknown socket %s: %s", is_family ? "domain" : "type", name));
+  return r;
+}
 /* Socket.getaddrinfo: one row per resolution, in CRuby's 7-element shape. */
 /* A family or socktype argument of Socket.getaddrinfo: nil is 0
-   (unrestricted), an Integer as given, a String or Symbol by name with or
-   without its AF_ / SOCK_ prefix, as CRuby reads it. An unknown name is CRuby's
-   SocketError. */
+   (unrestricted), an Integer as given, a String or Symbol by name
+   (sp_sock_named_const). */
 sp_int sp_sock_addrinfo_hint(sp_RbVal v, sp_int is_family) {
   v = sp_rbval_str(v);
   if (v.tag == SP_TAG_NIL) return 0;
@@ -1167,15 +1222,7 @@ sp_int sp_sock_addrinfo_hint(sp_RbVal v, sp_int is_family) {
   if (v.tag == SP_TAG_STR) name = v.v.s;
   else if (v.tag == SP_TAG_SYM && sp_sym_name_fn) name = sp_sym_name_fn((sp_sym)v.v.i);
   if (!name) sp_raise_cls("TypeError", "no implicit conversion into Integer");
-  const char *prefix = is_family ? "AF_" : "SOCK_";
-  size_t pl = strlen(prefix);
-  if (strncmp(name, prefix, pl) == 0) name += pl;
-  if (is_family && strcmp(name, "UNSPEC") == 0) return 0;
-  char full[64];
-  snprintf(full, sizeof full, "%s%s", prefix, name);
-  sp_int r = sp_sock_const(full);
-  if (r < 0) sp_raise_cls("SocketError", is_family ? "unknown socket domain" : "unknown socket type");
-  return r;
+  return sp_sock_named_const(name, is_family);
 }
 
 /* Socket.getaddrinfo(host, port [, family [, socktype]]): a family or socktype
@@ -1364,10 +1411,44 @@ sp_int sp_sock_connect(sp_File *f, const char *host, sp_int port) {SP_GC_ROOT(f)
   }
   return 0;
 }
-sp_int sp_sock_send(sp_File *f, const char *data, sp_int len, const char *host, sp_int port) {SP_GC_ROOT(f);SP_GC_ROOT_STR(data);SP_GC_ROOT_STR(host);
-  extern int sp_net_udp_send_to(int fd, const char *data, int len, const char *host, int port);
+/* Socket#bind / #connect(sockaddr): the address already packed (the binary
+   String Socket.sockaddr_in or Addrinfo#to_sockaddr answers), copied out
+   aligned, as sp_sock_connect_nb_sa copies it. Only a Socket takes it: a
+   UDPSocket's pair takes a host and a port, and the other socket classes
+   have neither. */
+static void sp_sock_sa_prepare(sp_File *f, const char *m, const char *sa, sp_int salen,
+                               struct sockaddr_storage *out) {SP_GC_ROOT(f);SP_GC_ROOT_STR(m);SP_GC_ROOT_STR(sa);
+  const char *k = sp_io_kind_name(f);
+  if (strcmp(k, "UDPSocket") == 0)
+    sp_raise_cls("ArgumentError", "wrong number of arguments (given 1, expected 2)");
+  if (strcmp(k, "Socket") != 0)
+    sp_raise_cls("NoMethodError", sp_sprintf("undefined method '%s' for an instance of %s", m, k));
+  SP_IO_OPEN(f);
+  if (!sa || salen <= 0 || salen > (sp_int)sizeof(struct sockaddr_storage)) {
+    errno = EINVAL;
+    sp_file_raise_errno(m, "");
+  }
+  memcpy(out, sa, (size_t)salen);
+}
+sp_int sp_sock_bind_sa(sp_File *f, const char *sa, sp_int salen) {SP_GC_ROOT(f);SP_GC_ROOT_STR(sa);
+  struct sockaddr_storage aligned_sa;
+  sp_sock_sa_prepare(f, "bind", sa, salen, &aligned_sa);
+  if (bind(fileno(f->fp), (const struct sockaddr *)&aligned_sa, (socklen_t)salen) != 0)
+    sp_file_raise_errno("bind", "");
+  return 0;
+}
+sp_int sp_sock_connect_sa(sp_File *f, const char *sa, sp_int salen) {SP_GC_ROOT(f);SP_GC_ROOT_STR(sa);
+  extern int sp_net_connect_sa(int fd, const void *sa, int len);
+  struct sockaddr_storage aligned_sa;
+  sp_sock_sa_prepare(f, "connect", sa, salen, &aligned_sa);
+  if (sp_net_connect_sa(fileno(f->fp), &aligned_sa, (int)salen) != 0)
+    sp_file_raise_errno("connect", "");
+  return 0;
+}
+sp_int sp_sock_send(sp_File *f, const char *data, sp_int len, sp_int flags, const char *host, sp_int port) {SP_GC_ROOT(f);SP_GC_ROOT_STR(data);SP_GC_ROOT_STR(host);
+  extern int sp_net_udp_send_to(int fd, const char *data, int len, int flags, const char *host, int port);
   sp_sock_require(f, "send");
-  int n = sp_net_udp_send_to(fileno(f->fp), data, (int)len, host, (int)port);
+  int n = sp_net_udp_send_to(fileno(f->fp), data, (int)len, sp_sock_int_arg(flags), host, (int)port);
   if (n < 0) {
     sp_sock_raise_if_unresolved("getaddrinfo");
     sp_file_raise_errno("send", host ? host : "");
@@ -1670,7 +1751,24 @@ const char *sp_File_readpartial(sp_File *f, sp_int n) {
   return r;
 }
 
+/* readpartial checks its count before the stream, as CRuby does; sysread
+   words a negative count as the String it cannot make. */
+const char *sp_File_readpartial_checked(sp_File *f, sp_int n) {SP_GC_ROOT(f);
+  if (n < 0) sp_raise_cls("ArgumentError", sp_sprintf("negative length %lld given", (long long)n));
+  return sp_File_readpartial(f, n);
+}
+
+const char *sp_File_sysread_checked(sp_File *f, sp_int n) {SP_GC_ROOT(f);
+  if (n < 0) sp_raise_cls("ArgumentError", "negative string size (or size too big)");
+  return sp_File_readpartial(f, n);
+}
+
 const char *sp_sock_read_nb(sp_File *f, sp_int len, sp_bool exc, sp_bool is_recv, sp_bool *eof) {SP_GC_ROOT(f);
+  /* a negative count is an ArgumentError ahead of the stream, with or
+     without `exception: false`, as CRuby's; it answered "" */
+  if (len < 0)
+    sp_raise_cls("ArgumentError", is_recv ? "negative string size (or size too big)"
+                                          : sp_sprintf("negative length %lld given", (long long)len));
   if (eof) *eof = 0;
   if (is_recv) sp_sock_nb_prepare(f, "recv_nonblock");
   else SP_IO_OPEN(f);
@@ -1844,7 +1942,7 @@ const char *sp_File_inspect(sp_File *f) {SP_GC_ROOT(f);
 }
 
 static void sp_File_puts_n(sp_File *f, const char *s, size_t n) {
-  SP_IO_OPEN(f);
+  sp_io_check_writable(f);
   if (f->is_sock) {
     sp_sock_write(f, s, n);
     if (n == 0 || s[n - 1] != '\n') sp_sock_write(f, "\n", 1);
@@ -1870,7 +1968,8 @@ void sp_File_puts_bin(sp_File *f, const char *s) {SP_GC_ROOT(f);SP_GC_ROOT_STR(s
 
 void sp_File_print(sp_File *f, const char *s) {SP_GC_ROOT(f);SP_GC_ROOT_STR(s);
   SP_IO_OPEN(f);
-  if (!s) return;
+  if (!s || !s[0]) return;
+  sp_io_check_writable(f);
   if (f->is_sock) { sp_sock_write(f, s, strlen(s)); return; }
   fputs(s, f->fp);
 }
@@ -1938,6 +2037,17 @@ SP_NORETURN void sp_file_raise_errno(const char *op, const char *path) {SP_GC_RO
   int e = errno;   /* read once, before the formatting can touch it */
   sp_raise_cls(sp_errno_class_name(e),
                sp_sprintf("%s @ %s - %s", strerror(e), op, path ? path : ""));
+}
+
+void sp_pread_check(sp_File *f, sp_int len, sp_bool outbuf) {
+  if (len == 0 && f && !outbuf) return;
+  sp_io_check_readable(f);
+}
+
+SP_NORETURN void sp_pread_raise_errno(sp_File *f) {
+  int e = errno;
+  if (f->path) sp_file_raise_errno("rb_io_pread", f->path);
+  sp_raise_cls(sp_errno_class_name(e), strerror(e));
 }
 
 sp_bool sp_file_owned(const char *path) {
@@ -2076,7 +2186,7 @@ void sp_File_set_binmode(sp_File *f) { SP_IO_OPEN(f); f->bin_flag = 1; f->ext_en
 /* The handle flags codegen used to read straight off the struct (#2792,
    #3131): a closed handle answers IOError for them as for everything else.
    #sync= keeps the flush a truthy value implies (#4229). */
-sp_int sp_File_lineno(sp_File *f) { SP_IO_OPEN(f); return f->lineno; }
+sp_int sp_File_lineno(sp_File *f) { sp_io_check_readable(f); return f->lineno; }
 sp_int sp_File_set_lineno(sp_File *f, sp_int n) { SP_IO_OPEN(f); f->lineno = n; return n; }
 sp_bool sp_File_sync_p(sp_File *f) { SP_IO_OPEN(f); return (f->is_sock || f->sync_on) ? 1 : 0; }
 sp_bool sp_File_set_sync(sp_File *f, sp_bool on) {
@@ -2250,6 +2360,7 @@ void sp_File_close_half(sp_File *f, sp_bool reading) {SP_GC_ROOT(f);
 }
 /* IO#reopen(path, mode): rebind the handle to another file. */
 sp_File *sp_File_reopen(sp_File *f, const char *path, const char *mode) {SP_GC_ROOT(f);SP_GC_ROOT_STR(path);SP_GC_ROOT_STR(mode); sp_gc_wb((void*)f);
+  path = sp_str_keep(path);   /* (the File keeps its path, sp_str_keep) */
   if (!f) return f;
   /* with no mode the handle keeps its own, as CRuby's does: a "w" handle
      reopens for writing (and truncates), an "rb" one stays binary. fopen
@@ -2286,7 +2397,7 @@ sp_File *sp_File_reopen(sp_File *f, const char *path, const char *mode) {SP_GC_R
   SP_ATOMIC_STORE(&f->fp, nf, __ATOMIC_RELAXED);
   SP_ATOMIC_STORE(&f->closed, 0, __ATOMIC_RELAXED);
   if (reserved) SP_ATOMIC_STORE(&f->uses, 0, __ATOMIC_RELEASE);
-  f->path = path;
+  f->path = sp_str_retained(path);
   /* a mode given replaces the handle's, as CRuby's does: an earlier
      #binmode or #set_encoding no longer decides what a read answers */
   if (mode && mode[0]) { f->bin_flag = 0; f->ext_enc = 0; }

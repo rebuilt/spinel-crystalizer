@@ -113,6 +113,9 @@ sp_File *sp_File_open_perm(const char *path, const char *mode, sp_oint perm);   
    CRuby sockets' sync = true. `kind` labels the handle ("tcp", "tcpserver",
    ...) for #class rendering. (#2922) */
 sp_File *sp_io_fdopen_sock(int fd, const char *kind);
+/* Access-mode checks retain closed-stream error precedence. */
+void sp_io_check_readable(sp_File *f);
+void sp_io_check_writable(sp_File *f);
 void sp_io_wait_readable(sp_File *f);
 void sp_io_wait_fd_readable(int fd);
 /* Park until the handle can take bytes (a socket, or an IO.pipe write end). */
@@ -174,6 +177,7 @@ int sp_io_pick_class(sp_File *f, const char *const *names, const int *idx);
 sp_bool sp_io_instance_of(sp_File *f, const char *cls);
 sp_File *sp_sock_udp_new(sp_int family);
 const char *sp_sock_gethostname(void);
+sp_int sp_sock_named_const(const char *name, sp_int is_family);
 sp_int sp_sock_addrinfo_hint(sp_RbVal v, sp_int is_family);
 sp_PolyArray *sp_sock_getaddrinfo(const char *host, sp_int port, sp_int family, sp_int socktype);
 const char *sp_sock_getaddress(const char *host);
@@ -198,9 +202,15 @@ sp_File *sp_sock_for_fd(sp_int fd, sp_int kind);
 sp_File *sp_sock_pair_end(sp_int domain, sp_int type, sp_int proto, sp_int which);
 sp_File *sp_sock_unix_server(const char *path);
 sp_File *sp_sock_unix_connect(const char *path);
+/* Socket.unix(path) / Socket.tcp(host, port): the connection as a Socket */
+sp_File *sp_sock_unix_socket(const char *path);
+sp_File *sp_sock_tcp_socket(const char *host, sp_int port);
 sp_int sp_sock_bind(sp_File *f, const char *host, sp_int port);
 sp_int sp_sock_connect(sp_File *f, const char *host, sp_int port);
-sp_int sp_sock_send(sp_File *f, const char *data, sp_int len, const char *host, sp_int port);
+/* Socket#bind / #connect with a packed sockaddr */
+sp_int sp_sock_bind_sa(sp_File *f, const char *sa, sp_int salen);
+sp_int sp_sock_connect_sa(sp_File *f, const char *sa, sp_int salen);
+sp_int sp_sock_send(sp_File *f, const char *data, sp_int len, sp_int flags, const char *host, sp_int port);
 sp_int sp_sock_shutdown(sp_File *f, sp_int how);
 sp_int sp_sock_const(const char *n);
 const char *sp_sock_recv(sp_File *f, sp_int len);
@@ -283,6 +293,24 @@ void sp_file_rename(const char *from, const char *to);
    the older File sites (readlink, symlink, mkfifo ...) pass the syscall's
    name. An errno with no class here raises SystemCallError. */
 SP_NORETURN void sp_file_raise_errno(const char *op, const char *path);
+/* A failed IO#pread raises the errno's class: "<strerror> @ rb_io_pread -
+   <path>" for a handle with a path, the bare strerror for one without (a
+   pipe, an IO.new descriptor), as CRuby words it. */
+SP_NORETURN void sp_pread_raise_errno(sp_File *f);
+/* What IO#pread checks before its pread(2), in CRuby's order: a length of 0
+   answers "" before anything else, even on a closed handle; then a closed
+   handle is IOError "closed stream", and one whose mode does not read (a
+   "w" or "a" mode without "+": a File opened to write, a pipe's write end,
+   STDOUT) IOError "not opened for reading". pread(2) on such a handle fails
+   with EBADF, which CRuby never shows. A negative length takes the checks
+   too and then reads 0 bytes: "" on a readable handle, where CRuby raises
+   ArgumentError first. The output-buffer form (`outbuf`) takes no
+   shortcut at length 0, whose "" would empty the buffer in every case: it
+   goes on to the checks and the syscall, so a bad offset, a write-only or
+   a closed handle raises and leaves the buffer as it was, and a good
+   offset answers "", which its caller writes over the buffer. CRuby
+   answers the buffer unchanged in each case. */
+void sp_pread_check(sp_File *f, sp_int len, sp_bool outbuf);
 /* A nil path (a NULL string at run time) is CRuby's TypeError, raised before
    any syscall sees it; the multi-path File.delete checks every path first. */
 void sp_file_path_check(const char *path);
@@ -299,6 +327,9 @@ SP_NORETURN SP_COLD void sp_dir_raise_closed(void);
    struct because the poly to_s and spaceship in spinel_rt.h call them. */
 const char *sp_Dir_to_s(sp_Dir *d);
 sp_RbVal sp_Dir_cmp(sp_Dir *d, sp_RbVal other);
+/* and the boxed count/include? there read the handle through these */
+const char *sp_Dir_read(sp_Dir *d);
+sp_Dir *sp_Dir_rewind(sp_Dir *d);
 
 /* ---- sp_io_pipe/sysopen relocated from spinel_rt.h (0 optcarrot uses). ---- */
 sp_PolyArray *sp_io_pipe(void);

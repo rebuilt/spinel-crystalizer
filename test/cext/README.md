@@ -15,6 +15,11 @@ shifts so negative immediate encoding has no signed-shift undefined behaviour.
 Symbols are static IDs; the later source scanner must restrict computed method
 IDs before enabling extension dispatch.
 
+`ruby.h` brings in what CRuby's does for every extension: `_GNU_SOURCE` /
+`_DARWIN_C_SOURCE` ahead of any system header (so a `-std=c11` build still
+declares `clock_gettime` and `getpid`), `<stdbool.h>`, `<time.h>`,
+`<sys/types.h>`, `<unistd.h>` and `rb_pid_t`.
+
 The encoding and thread headers currently declare no operations. `rb_io_t`
 contains only `fd` and `mode`; obtaining it from a Ruby IO belongs to the IO API
 stage. Unsupported layout access emits a compiler error on GCC and Clang;
@@ -80,3 +85,13 @@ Step 5 adds the compiler bridge and an end-to-end CRuby oracle:
 retained object archive passed with `--link`. Native methods use the ordinary
 call plan, data objects carry their Ruby ivars, and boundary sharing is decided
 by analysis.
+
+The later steps (sqlite3 and racc/cparse end to end, #7210) are listed at
+the end of [the recorder contract](../../docs/internals/cext-recorder.md):
+hidden instance variables, spread sends, `Class.new` during Init, the
+C API sqlite3 needs (`rb_scan_args`, the number conversions and
+`rb_integer_pack`, the encodings, `StringValue`, `rb_path2class`, ...), and
+the bundled packages `packages/sqlite3` and `packages/racc`, whose
+extensions `make` builds (`make bundled-cext`) and whose tests the gate runs
+with the other packages'. Their CRuby oracle cases are
+`test/cext/compiler/{hidden_ivars,raise_program_class,conversions,spread_sends}`.

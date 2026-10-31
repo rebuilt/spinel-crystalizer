@@ -24,6 +24,16 @@
 #include "repr.h"
 #include "share.h"
 
+/* Is node v a String whose producer the plan takes arm by arm (a
+   conditional, SPK_COND; a boxed receiver's call whose arms each answer a
+   String, SPK_POLY_ARMS)? Its box (emit_boxed) holds the String the taken
+   arm hands on, a handle's box where the arm holds one: its identity. The
+   value as it is emitted is the taken arm's bytes, a copy of a handle's. */
+static int str_ident_boxes_arms(Compiler *c, int v) {
+  int kind = share_plan_producer(c, v, NULL);
+  return kind == SPK_COND || kind == SPK_POLY_ARMS;
+}
+
 /* Node v's object id, in the plan's form: the handle's where the plan
    gives the handle -- strbuf_object_ref names it for each producer that
    has one: a variable's slot, a box, a Range's kept endpoint, a route over
@@ -40,6 +50,16 @@ static int str_render_id(Compiler *c, int v, int form, StrForm *sf) {
        exception message's and the endpoints') */
     if (!exc_message_identity_operand(c, v) && !strbuf_route_srange_end(c, v) && strbuf_route_srange_extreme(c, v))
       sf->needs |= SF_ALLOCATES;
+    return SPF_HANDLE;
+  }
+  /* (a conditional, or a boxed receiver's call, taken arm by arm: the
+     identity of its box, as the identity face takes it) */
+  if (form == SPF_HANDLE && str_ident_boxes_arms(c, v)) {
+    int t = ++g_tmp;
+    buf_printf(b, "({ sp_RbVal _t%d = ", t);
+    emit_boxed(c, v, b);
+    buf_printf(b, "; _t%d.tag == SP_TAG_NIL ? SP_NIL_OBJECT_ID : (sp_int)(uintptr_t)sp_poly_identity_ptr(_t%d); })", t, t);
+    sf->needs |= SF_ALLOCATES;
     return SPF_HANDLE;
   }
   if (comp_recv_type(c, v) == TY_STRING && repr_of(c, v).may_nil) {
@@ -78,7 +98,7 @@ static int str_uplus_literal(Compiler *c, int v) {
    slot. */
 static int str_handle_ran_first(Compiler *c, int v, StrForm *sf) {
   int ran = arg_ran_first(v, 0), late = ran && str_var_read(c, v);
-  if (ran_first_handle(v) < 0 || (!late && !(repr_share_rule(c) && ran))) return 0;
+  if (ran_first_handle(v) < 0 || (!late && !(ran))) return 0;
   buf_printf(&sf->expr, "_t%d", ran_first_handle(v));
   return 1;
 }
@@ -88,6 +108,11 @@ static int str_handle_route(Compiler *c, int v, StrForm *sf) {
   return 1;
 }
 static int str_handle_slot(Compiler *c, int v, StrForm *sf) {
+  /* (one-String mode: a variable read that ran first holds the handle, or
+     a view of it, in its temp: the String the variable had) */
+  if (arg_ran_first(v, 0) && str_var_read(c, v))
+    for (int i = g_n_argov - 1; i >= 0; i--)
+      if (g_argov_node[i] == v) { buf_printf(&sf->expr, "SP_STR_HDL(%s)", g_argov_text[i]); return 1; }
   if ((arg_ran_first(v, 0) && str_var_read(c, v)) || !strbuf_slot_text(c, v, &sf->expr)) return 0;
   return 1;
 }
@@ -105,8 +130,10 @@ static int str_handle_new(Compiler *c, int v, int form, unsigned dest, StrForm *
     sf->needs |= SF_ALLOCATES;
     return SPF_WRAP;
   }
+  /* (a nil that is no bare read -- a call answering nil -- runs first) */
   if (comp_ntype(c, v) == TY_NIL) {
-    buf_puts(b, "NULL");
+    if (subtree_is_pure_read(c, v)) buf_puts(b, "NULL");
+    else { buf_puts(b, "({ (void)("); emit_expr(c, v, b); buf_puts(b, "); NULL; })"); }
     return SPF_BYTES;
   }
   if (repr_of(c, v).kind == RK_BOXED) {
@@ -122,9 +149,17 @@ static int str_handle_new(Compiler *c, int v, int form, unsigned dest, StrForm *
     sf->needs |= SF_ALLOCATES;
     return form == SPF_HANDLE ? SPF_HANDLE : SPF_WRAP;
   }
-  buf_printf(b, "%s(", own ? "sp_String_new_fresh" : strbuf_new_func(c, v));
-  emit_str_expr(c, v, b);
-  buf_puts(b, ")");
+  if (own) {
+    buf_puts(b, "sp_String_new_fresh(");
+    emit_str_expr(c, v, b);
+    buf_puts(b, ")");
+  }
+  else {
+    Buf e; memset(&e, 0, sizeof e);
+    emit_str_expr(c, v, &e);
+    strbuf_new_of_text(c, v, e.p, b);
+    free(e.p);
+  }
   sf->needs |= SF_ALLOCATES;
   return SPF_WRAP;
 }
@@ -210,12 +245,12 @@ static int str_route_names_handle(Compiler *c, int v) {
   int up = 0, ops[3];
   int named = strbuf_self_route_slot(c, v, &up, &ref);
   free(ref.p);
-  int w = unwrap_parens(c, v);
+  int w = nt_paren_single(c->nt, v);
   int empty_self = w >= 0 && nt_kind(c->nt, w) == NK_CallNode && nt_str(c->nt, w, "name") &&
                    bop_share_named(TY_STRING, nt_str(c->nt, w, "name")) == BSH_EMPTY_SELF && strbuf_value_route(c, w);
   return empty_self || named || strbuf_assign_route(c, v) ||
          strbuf_route_clamp(c, v, ops) ||
-         (nt_kind(c->nt, unwrap_parens(c, v)) == NK_YieldNode && strbuf_yield_tail_held(c));
+         (nt_kind(c->nt, nt_paren_single(c->nt, v)) == NK_YieldNode && strbuf_yield_tail_held(c));
 }
 
 /* Node v's identity in the plan's form, as what its producer holds it in:
@@ -266,10 +301,19 @@ static int str_render_ident(Compiler *c, int v, int form, StrForm *sf) {
   }
   Repr r = repr_of(c, v);
   int bx, u = strbuf_srange_tail(c, v);
+  /* (a conversion that answers its String (`m.message.itself`,
+     `String(m.message)`) has the identity of the String it converts) */
+  int ev = v;
+  for (;;) {
+    int x = repr_string_conversion_operand(c, ev);
+    if (x < 0) x = kernel_string_operand(c, ev);
+    if (x < 0) break;
+    ev = nt_paren_single(nt, x);
+  }
   sf->cty = TY_POLY;
   if (form != SPF_HANDLE) { }
-  else if (exc_message_identity_operand(c, v) || exc_message_box_operand(c, v)) {
-    emit_exc_message_idbox(c, v, b);
+  else if (exc_message_identity_operand(c, ev) || exc_message_box_operand(c, ev)) {
+    emit_exc_message_idbox(c, ev, b);
     return SPF_HANDLE;
   }
   else if (r.kind == RK_BOXED || r.strbuf_src == RS_SLOT_POLY || face_str_bang_call(c, v) || u >= 0) {
@@ -284,7 +328,6 @@ static int str_render_ident(Compiler *c, int v, int form, StrForm *sf) {
      handle, as a slot's is) */
   else if (strh_handle_call(c, v)) {
     sf->cty = TY_STRBUF;
-    if (g_share_check) share_check_mark(c, v, 'H', b);
     strh_elem_handle_text(c, v, b);
     return SPF_HANDLE;
   }
@@ -297,10 +340,6 @@ static int str_render_ident(Compiler *c, int v, int form, StrForm *sf) {
     buf_puts(b, "sp_box_str(");
     emit_expr(c, v, b);
     buf_puts(b, ")");
-    if (g_share_check) {
-      share_check_declare_reads(b, at, v);
-      share_check_declare_reads(b, at, bx);
-    }
     return SPF_HANDLE;
   }
   else {
@@ -308,7 +347,6 @@ static int str_render_ident(Compiler *c, int v, int form, StrForm *sf) {
     /* (--share-check sees the handle these name: emit_expr's own mark is
        not on their path) */
     if (strbuf_slot_has(c, v)) {
-      if (g_share_check) share_check_mark(c, v, 'H', b);
       strbuf_slot_text(c, v, b);
       return SPF_HANDLE;
     }
@@ -317,7 +355,6 @@ static int str_render_ident(Compiler *c, int v, int form, StrForm *sf) {
        read) */
     size_t at = b->len;
     if (bang_self_handle_has(c, v) && emit_bang_self_handle(c, v, b)) {
-      if (g_share_check) share_check_declare_reads(b, at, v);
       return SPF_HANDLE;
     }
     if (str_route_names_handle(c, v)) {
@@ -327,9 +364,18 @@ static int str_render_ident(Compiler *c, int v, int form, StrForm *sf) {
       if (named) buf_puts(b, hb.p ? hb.p : "NULL");
       free(hb.p);
       if (named) {
-        if (g_share_check) share_check_declare_reads(b, at, v);
         return SPF_HANDLE;
       }
+    }
+    /* a conditional, or a boxed receiver's call, taken arm by arm: its box,
+       which holds the taken arm's handle where the arm has one (an arm can
+       box a new handle around a String no handle holds); emitted as it is,
+       it was the arm's bytes, a copy */
+    if (str_ident_boxes_arms(c, v)) {
+      sf->cty = TY_POLY;
+      sf->needs |= SF_ALLOCATES;
+      emit_boxed(c, v, b);
+      return SPF_HANDLE;
     }
   }
   sf->cty = r.as_ty == TY_STRBUF ? TY_STRBUF : r.as_ty == TY_POLY ? TY_POLY : TY_STRING;
@@ -343,11 +389,14 @@ static int str_render_ident(Compiler *c, int v, int form, StrForm *sf) {
    nil). The handle's own text is the caller's: str_box_handle boxes text
    already written, str_box_handle_tmp a temp, and str_box_open /
    str_box_close wrap text the caller emits between them. */
+/* (one representation: the text may be of either face, a handle or a view
+   of one; sp_box_nullable_str / sp_box_str box the handle either way) */
 void str_box_open(Buf *b, int nullable) {
-  buf_puts(b, nullable ? "sp_box_nullable_obj(" : "sp_box_obj(");
+  (void)nullable;
+  buf_puts(b, "SP_STR_BOX(");
 }
 void str_box_close(Buf *b) {
-  buf_puts(b, ", SP_BUILTIN_STRBUF)");
+  buf_puts(b, ")");
 }
 void str_box_handle(Buf *b, const char *h) {
   str_box_open(b, 1);
@@ -366,11 +415,25 @@ void str_box_handle_tmp(Buf *b, int tmp) {
    deep-return channel (sp_strbuf_read_pub), for a consumer whose value a
    caller picks the handle up from. str_read_handle reads text already
    written, str_read_handle_tmp a temp. */
+/* (one representation: a read held across a block is a copy, g_one_held) */
+static const char *str_read_face(int pub) {
+  if (g_one_held) return pub ? "sp_strbuf_read_pub_own" : "sp_strbuf_read_own";
+  return pub ? "sp_strbuf_read_pub" : "sp_strbuf_read";
+}
 void str_read_handle(Buf *b, const char *h, int pub) {
-  buf_printf(b, "%s(%s)", pub ? "sp_strbuf_read_pub" : "sp_strbuf_read", h ? h : "NULL");
+  buf_printf(b, "%s(%s)", str_read_face(pub), h ? h : "NULL");
 }
 void str_read_handle_tmp(Buf *b, int tmp, int pub) {
-  buf_printf(b, "%s(_t%d)", pub ? "sp_strbuf_read_pub" : "sp_strbuf_read", tmp);
+  buf_printf(b, "%s(_t%d)", str_read_face(pub), tmp);
+}
+/* ...and around the handle's text the caller emits between the open and the
+   close, as the box of a handle and a new handle are written around theirs
+   (a return tail reads the handle that an emitter renders in place). */
+void str_read_handle_open(Buf *b, int pub) {
+  buf_printf(b, "%s(", str_read_face(pub));
+}
+void str_read_handle_close(Buf *b) {
+  buf_puts(b, ")");
 }
 
 /* A new handle around bytes no handle holds: the one place the text of its
@@ -379,10 +442,28 @@ void str_read_handle_tmp(Buf *b, int tmp, int pub) {
    names (sp_String_new_shared), as a route hands on where the String it
    converts has no handle. */
 void str_new_handle_open(Buf *b) {
-  buf_puts(b, "sp_String_new_shared(");
+  /* (one representation: the operand may be of either face, SP_STR_HDL) */
+  buf_puts(b, "SP_STR_HDL(");
 }
 void str_new_handle_close(Buf *b) {
   buf_puts(b, ")");
+}
+/* The open of a new handle around the bytes of node v, closed by
+   str_new_handle_close: the fresh handle (sp_String_new_fresh, which keeps
+   a small payload inside the new handle) where v is a String proven new,
+   else the shared one (strbuf_new_func chooses). */
+void str_new_handle_open_of(Compiler *c, int v, Buf *b) {
+  buf_printf(b, "%s(", strbuf_new_func(c, v));
+}
+
+/* The box of a String's bytes (sp_box_str, the String row's box template),
+   written in one place beside the box of a handle: `e` is the bytes' text
+   already written, a temp or a C string. A return pickup boxes the bytes it
+   took where no handle was published. */
+void str_box_bytes(Buf *b, const char *e) {
+  /* (one representation: the text may be the handle whatever the plan
+     read it as, so it is boxed through its face) */
+  buf_printf(b, "SP_STR_BOX(%s)", e);
 }
 
 /* The box of a String Range's endpoint held in temp `t` (an sp_StrRange):
@@ -415,11 +496,14 @@ void emit_str_box_leaf(Compiler *c, int v, int wrap, Buf *b) {
   if (wrap) {
     sf.tmp = ++g_tmp;
     sf.needs = SF_EVAL_ONCE | SF_ROOT_UNTIL_USE | SF_ALLOCATES;
-    buf_puts(&sf.expr, "sp_box_str_new(");
+    /* (the new handle around its bytes, whichever face the leaf answers) */
+    buf_puts(&sf.expr, "sp_box_str_new(SP_STR_B(");
   }
-  else buf_printf(&sf.expr, "%s(", ty_box_fn(TY_STRING));
+  /* (one representation: the leaf's text may be the handle, boxed through
+     its face) */
+  else buf_puts(&sf.expr, "SP_STR_BOX(");
   emit_expr(c, v, &sf.expr);
-  buf_puts(&sf.expr, ")");
+  buf_puts(&sf.expr, wrap ? "))" : ")");
   str_form_settle(c, &sf, b);
   if (wrap) buf_printf(b, "_t%d", sf.tmp);
   str_form_close(&sf, b);
@@ -431,6 +515,51 @@ void emit_str_box_leaf(Compiler *c, int v, int wrap, Buf *b) {
 static void str_box_note(StrForm *sf, int rf, int rw) {
   sf->rf = rf;
   sf->rw = rw;
+}
+
+/* --share-strings: Kernel#String of a boxed value (`String(v)`), boxed: a
+   String's own box, a plain String's or a shared handle's, which is the
+   String itself (String(s) answers s), else the String the value's #to_str
+   or #to_s answers, boxed as its bytes. Boxed as the bytes of a handle's
+   String it came out as a copy that a change through the result never
+   reached the original by. 1 with the box written; 0, nothing emitted, for
+   any other operand route (`+y`, `y.to_s`). */
+/* Does a class of the program define #to_str, and does each such method
+   publish the handle of the String it answers (Scope.ret_handle), which
+   String(o) then hands on as it is? */
+static int str_to_str_publishes(Compiler *c) {
+  int any = 0;
+  for (int k = 0; k < c->nclasses; k++) {
+    int mi = comp_method_in_chain(c, k, "to_str", NULL);
+    if (mi < 0) continue;
+    if (!scope_ret_handle(c, mi)) return 0;
+    any = 1;
+  }
+  return any;
+}
+static int str_box_kernel_string(Compiler *c, int v, Buf *b) {
+  const NodeTable *nt = c->nt;
+  int x = strbuf_route_box_operand(c, v);
+  if (x < 0 || kernel_string_operand(c, v) < 0) return 0;
+  size_t at = b->len;
+  int t = ++g_tmp;
+  buf_puts(b, "({ ");
+  t = hold_operand(c, x, TY_POLY, 1, t, 1, " ", b);
+  if (str_to_str_publishes(c)) {
+    /* an object's #to_str answers a String of the program's, whose handle the
+       method published: that String is String(o)'s answer */
+    buf_printf(b, "(_t%d.tag == SP_TAG_STR && _t%d.v.s) || sp_poly_is_strbuf(_t%d) ? _t%d : ({ "
+                  "_sp_ret_strbuf = NULL; const char *_s%d = sp_poly_check_str(_t%d); "
+                  "_s%d ? (_sp_ret_strbuf ? ",
+               t, t, t, t, t, t, t);
+    str_box_handle(b, "(sp_String *)_sp_ret_strbuf");
+    buf_printf(b, " : sp_box_str(_s%d)) : sp_box_str(sp_poly_to_s(_t%d)); }); })", t, t);
+  }
+  else
+    buf_printf(b, "(_t%d.tag == SP_TAG_STR && _t%d.v.s) || sp_poly_is_strbuf(_t%d) ? _t%d : sp_box_str(({ "
+                  "const char *_s%d = sp_poly_check_str(_t%d); _s%d ? _s%d : sp_poly_to_s(_t%d); })); })",
+               t, t, t, t, t, t, t, t, t);
+  return 1;
 }
 
 /* --share-strings: the box face of a String value (or one the rule
@@ -462,10 +591,14 @@ static int str_box_by_kind(Compiler *c, int node, StrForm *sf) {
     if (strbuf_proc_call_box(c, node) && !arg_ran_first(node, 0) && !emit_boxed_lift(c, node)) {
       /* (a block literal the call splices answers its tail boxed, as
          emit_strbuf_route's proc arm asks it) */
-      int v = unwrap_parens(c, node), sv = view_push(c, v, TY_POLY);
+      int v = nt_paren_single(c->nt, node), sv = view_push(c, v, TY_POLY);
       if (is_block_call(c, v)) emit_block_invoke(c, nt_ref(c->nt, v, "arguments"), b, 0, 1, TY_POLY);
       else emit_expr(c, v, b);
       view_pop(c, sv);
+      str_box_note(sf, RF_PASS, RW_HANDLE_ROUTE);
+      return 1;
+    }
+    if (!arg_ran_first(node, 0) && !emit_boxed_lift(c, node) && emit_strbuf_route_box(c, node, b)) {
       str_box_note(sf, RF_PASS, RW_HANDLE_ROUTE);
       return 1;
     }
@@ -476,7 +609,7 @@ static int str_box_by_kind(Compiler *c, int node, StrForm *sf) {
      handle, as emit_strbuf_route reads the call, where the call's bytes
      boxed whole were a const char * in a handle's place */
   case SPK_BLOCK_VALUE:
-    if (nt_kind(c->nt, unwrap_parens(c, node)) == NK_CallNode && nt_ref(c->nt, unwrap_parens(c, node), "block") >= 0 &&
+    if (nt_kind(c->nt, nt_paren_single(c->nt, node)) == NK_CallNode && nt_ref(c->nt, nt_paren_single(c->nt, node), "block") >= 0 &&
         !arg_ran_first(node, 0) && !emit_boxed_lift(c, node) &&
         share_plan_of(c, node, SPR_BOX, NULL).form == SPF_HANDLE) {
       Buf hb; memset(&hb, 0, sizeof hb);
@@ -507,15 +640,16 @@ static int str_box_by_kind(Compiler *c, int node, StrForm *sf) {
      pickup, boxed, where the bytes boxed whole were a copy that a later
      change to the String through the receiver never reached */
   case SPK_PUBLISHED: {
-    /* only a call to user methods, each publishing on its return: a builtin
+    /* only a call to user methods, each publishing on its return (or the
+       Kernel#String of an object, which calls its #to_str): a builtin
        (ENV.fetch with a default) never clears or sets the channel, so the
        pickup could take a handle an earlier call left there. A read into a
        buffer (strbuf_io_outbuf) is the builtin that does: it answers the
        buffer's handle through sp_strbuf_read_pub, which publishes it */
-    int u = unwrap_parens(c, node), tg[CPT_MAX];
+    int u = nt_paren_single(c->nt, node), tg[CPT_MAX];
     if (u >= 0 && nt_kind(c->nt, u) == NK_CallNode && !strbuf_call_picks_up(c, u) &&
         nt_ref(c->nt, u, "block") < 0 && comp_ntype(c, u) != TY_POLY && repr_call_returns_handle(c, u) &&
-        (cplan_targets(c, u, tg, CPT_MAX) > 0 || strbuf_io_outbuf(c, u) >= 0) &&
+        (cplan_targets(c, u, tg, CPT_MAX) > 0 || strbuf_io_outbuf(c, u) >= 0 || kernel_string_operand(c, u) >= 0) &&
         strbuf_pickup_published(c, u) && !arg_ran_first(node, 0) &&
         !emit_boxed_lift(c, node) && share_plan_of(c, node, SPR_BOX, NULL).form == SPF_HANDLE) {
       str_box_open(b, 1);
@@ -532,13 +666,19 @@ static int str_box_by_kind(Compiler *c, int node, StrForm *sf) {
   case SPK_YIELD:
     if (!strbuf_yield_proc_box(c, node)) return 0;
     {
-      int v = unwrap_parens(c, node), sv = view_push(c, v, TY_POLY);
+      int v = nt_paren_single(c->nt, node), sv = view_push(c, v, TY_POLY);
       emit_expr(c, v, b);
       view_pop(c, sv);
       str_box_note(sf, RF_PASS, RW_HANDLE_ROUTE);
     }
     return 1;
-  case SPK_ASSIGN: case SPK_OPERAND: case SPK_COND: case SPK_SEQUENCE:
+  case SPK_OPERAND:
+    if (!arg_ran_first(node, 0) && !emit_boxed_lift(c, node) && str_box_kernel_string(c, node, b)) {
+      str_box_note(sf, RF_PASS, RW_HANDLE_ROUTE);
+      return 1;
+    }
+    return 0;
+  case SPK_ASSIGN: case SPK_COND: case SPK_SEQUENCE:
   case SPK_LIFT:
     return 0;
   }
@@ -605,7 +745,7 @@ static void str_identity_operand_form(Compiler *c, int v, StrForm *sf) {
 static void str_identity_box_text(const StrForm *sf, const char *e, Buf *b) {
   if (sf->cty == TY_POLY) buf_puts(b, e);
   else if (sf->cty == TY_STRBUF) str_box_handle(b, e);
-  else buf_printf(b, "sp_box_str(%s)", e);
+  else buf_printf(b, "SP_STR_BOX(%s)", e);
 }
 
 /* Node v, a String, as the box a dispatch answers it in (an arm of a
@@ -632,7 +772,7 @@ void emit_str_form_box(Compiler *c, int v, Buf *b) {
   /* (`tap` and `then` with a literal block hand on a handle, which the
      identity face would take for a box: the handle face, boxed here) */
   const NodeTable *nt = c->nt;
-  int u = unwrap_parens(c, v), blk = u >= 0 && nt_kind(nt, u) == NK_CallNode ? nt_ref(nt, u, "block") : -1;
+  int u = nt_paren_single(c->nt, v), blk = u >= 0 && nt_kind(nt, u) == NK_CallNode ? nt_ref(nt, u, "block") : -1;
   const char *nm = blk >= 0 ? nt_str(nt, u, "name") : NULL;
   if (nm && nt_kind(nt, blk) == NK_BlockNode && (is_then_alias(nm) || is_tap_name(nm))) {
     emit_str_form(c, v, share_plan_role(c, v), SPX_HANDLE, 0, &sf);

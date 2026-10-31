@@ -22,10 +22,14 @@ widening and reset passes that make up the inference fixpoint are
 forbidden to touch it. So a seed does not lose to inference; it
 constrains inference from the start.
 
-**Seeds are trusted, never verified.** No runtime check is generated. A
-signature that disagrees with what the program actually stores does not
-degrade to the inferred type -- it makes the emitted C reinterpret the
-value:
+**Seeds are trusted, never verified**, but for two kinds of slot. A
+container's (below) and a builtin class's with no subclass (Time, Thread,
+Fiber, Random, IO) check a boxed value's class where it is narrowed into
+the slot, in every build, and raise `TypeError` for another class (nil
+passes): read as that class, the value would crash. For any other slot no
+runtime check is generated. A signature that disagrees with what the
+program actually stores does not degrade to the inferred type -- it makes
+the emitted C reinterpret the value:
 
 ```ruby
 class C
@@ -118,6 +122,9 @@ What it does and does not catch:
 - **Tag level only.** A pointer landing in a scalar slot and the reverse,
   which is the reinterpretation family. Object identity is not checked:
   a subclass in an ancestor-typed slot is correct and layout-compatible.
+  A builtin value with no subclass (a Time, a Thread, a Fiber, a Random,
+  an IO) is checked by its builtin class as well, so a Range in a `Time`
+  slot aborts.
 - **A nil always passes.** An unset slot reads nil, and a non-nullable
   seed still sees `@x = nil` in an `initialize`.
 - **Only dynamic narrowings.** If the value is already statically typed,
@@ -193,6 +200,9 @@ the field layouts coincide by construction.
 | `bool`                                 | `bool`                                |
 | `void` (return only)                   | `-` (no pin: unused, not typed)       |
 | `Foo`, `Foo::Bar` (nominal)            | `obj_Foo`, `obj_Foo_Bar`              |
+| `Time`, `Thread`, `Fiber`, `Random`, `File`, `IO`, a socket class, `Class` | `obj_Time`, ... (the builtin's own kind) |
+| `Range`, an exception class (`StandardError`, `Errno::ENOENT`) | `obj_Range`, ... (applies; the slot stays inferred) |
+| `IO::Buffer` (a native class)          | `obj_IO_Buffer`                       |
 | `Array[Integer]`                       | `int_array`                           |
 | `Array[Float]`                         | `float_array`                         |
 | `Array[String]`                        | `str_array`                           |
@@ -210,6 +220,21 @@ the field layouts coincide by construction.
 | `name` of a `type name = T`            | what `T` maps to                      |
 | `{ name: T, ... }` (a record)          | `sym_poly_hash`                       |
 | `{ "name" => T, ... }`                 | `str_poly_hash`                       |
+
+A nominal type that names no class of the program but a builtin class
+with values of its own pins the slot to that kind: a `Time` parameter is
+Spinel's `sp_Time *`, an `IO` or a `File` its IO handle, as inference types
+the same values. A class of the program's own by that name, or a reopened
+builtin, is found first. `T?` of a kind with no nil of its own (`Time?`)
+is the boxed value. `Range` and an exception class name more values than
+one kind holds -- a Float or a String Range, an exception class of the
+program's own -- so they pin nothing: the annotation applies, and that
+slot keeps the type inference gives it. A
+native class a package declares under a qualified name (`IO::Buffer`) is
+matched by that name. The other builtin classes (`Regexp`, `MatchData`,
+`Proc`, `Method`, `Mutex`, `Queue`, `ConditionVariable`, `Complex`,
+`Rational`, `Enumerator`, `Dir`, `Process::Status`, `File::Stat`) still
+name no type the analyzer pins, and the declaration is dropped.
 
 The analyzer has one Symbol-keyed Hash kind, the poly-valued one, so every
 `Hash[Symbol, V]` maps to it and the values stay boxed.
@@ -273,12 +298,13 @@ symbol arrays, object arrays, or of tables.
 
 `obj_Foo_ptr_array` is a request, not a pin. The unboxed object array
 (`sp_PtrArray`) has emitters for only a few operations -- `[]`, `[]=`,
-`push`/`<<`, `length`/`size`, `empty?`, `first`/`last`, and the no-block
-`min`/`max`/`sort` when `Foo` has `<=>` -- so the compiler narrows an ivar to
-it only when every use is one of those, from the class's own instance
-methods or through its `attr_reader` on a receiver statically of that
-class. That analysis runs with or without the seed (a `@items = Array.new(n)
-{ Foo.new }` read as `h.items[i]` in a loop narrows on its own); the seed's
+`push`/`<<`, `pop`, `shift`, `delete_at`, `clear`, `length`/`size`, `empty?`,
+`first`/`last`, and the no-block `min`/`max`/`sort` when `Foo` has `<=>` --
+so the compiler narrows an ivar to it only when every use is one of those,
+from the class's own instance methods or through its `attr_reader` on a
+receiver statically of that class. That analysis runs with or without the seed (a `@items = Array.new(n)
+{ Foo.new }`, or `Array.new(n, Foo.new)` with its one object in every slot, read as `h.items[i]` in a loop
+narrows on its own); the seed's
 effect is a warning when the request cannot be honoured, naming the ivar,
 so the boxed fallback is never silent.
 
@@ -331,6 +357,41 @@ self.make: () -> self`) is the class object (`class`, as `singleton(K)`
 reads), and the `self` of a `def self?.` method is both, so `-`. In a
 module `self` and `instance` are the including object, which the seed
 cannot name, so `-`.
+
+### A container return whose body answers a boxed value
+
+A container return seed (`-> Hash[String, String]`, `-> Array[Integer]`,
+`Hash[..]?` and `Array[..]?` too) whose body answers a value only the run
+time types -- a read out of a Hash of mixed values, say -- keeps the box:
+the container it holds has a form (`Hash[String, String]` can be held with
+String values, or with boxed keys; `Array[Integer]` can be an Array built
+with mixed values that holds only Integers) the compiler cannot know, and
+unboxing it into the seed's form would be a copy, a different object from
+the one the method answers. What the seed still says is that the value is
+a Hash (an Array), and that is checked:
+
+```ruby
+CONF = { "a" => { "x" => "1" }, "b" => 2 }
+
+class Cfg
+  #: (String) -> Hash[String, String]
+  def for(key) = CONF[key]
+end
+
+Cfg.new.for("a")["x"]   # => "1"
+Cfg.new.for("b")        # TypeError: the return value of Cfg#for is declared a Hash but is Integer
+```
+
+The check runs on every return of the method, explicit or not, in every
+build: with or without `-DSP_RBS_CHECK`, a value that is no Hash (no Array,
+for an Array seed; nil passes only for `Hash[..]?` and `Array[..]?`)
+raises `TypeError`. A container of any form passes, and stays the object
+the body answered. A parameter seeded a container that is handed a box
+keeps the box too, the caller's object, unchecked. The analysis then takes a call of
+the method to answer no proc or Method, so a String handed to `[]` on its
+result is not refused as one a proc might append to. A body whose Hashes
+the compiler does know keeps the seed's form, as before; a yielding
+method, which can be spliced into its caller, keeps the box unchecked.
 
 A method that only entry points call (the public method of a library,
 with no call site in the program) has no call site to bind its
@@ -421,4 +482,5 @@ OriPekelman/tep#6):
 - Multi-overload resolution
 - Generics with type variables
 - Mixin ancestry from `include` / `extend`
-- Return-type pinning where the body would otherwise cascade-widen
+- Return-type pinning where the body would otherwise cascade-widen, other
+  than a Hash return's check (above)

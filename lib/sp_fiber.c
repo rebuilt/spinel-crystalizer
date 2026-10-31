@@ -59,7 +59,7 @@ void sp_fiber_stack_hint(size_t bytes) {
   if (!sp_fiber_stack_from_env && bytes) sp_fiber_stack_size = bytes;
 }
 
-static size_t sp_fiber_guard(void) {
+size_t sp_fiber_guard(void) {
   static size_t g = 0;
   if (!g) {
     long p = sysconf(_SC_PAGESIZE);
@@ -288,7 +288,7 @@ extern void  __tsan_switch_to_fiber(void *fiber, unsigned flags);
    fiber; the single-threaded build keeps the constant static init unchanged
    (byte-identical). */
 static SP_TLS struct { char guard[_Alignof(sp_Fiber)]; sp_Fiber root; } sp_fiber_root_box
-    = { .guard = { [_Alignof(sp_Fiber) - 1] = (char)0xfd }, .root = {0} };
+    = { .guard = { [_Alignof(sp_Fiber) - 1] = (char)SP_STATIC_GUARD }, .root = {0} };
 #define sp_fiber_root (sp_fiber_root_box.root)
 #ifdef SP_THREADS
 SP_TLS sp_Fiber *sp_fiber_current = NULL;              /* set by sp_fiber_worker_init */

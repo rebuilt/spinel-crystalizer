@@ -63,6 +63,9 @@ typedef struct {
                              cast reads. Which class the value is stays the
                              type's: as_ty is TY_EXCEPTION for the builtin
                              and an object type for a subclass */
+  unsigned opt_producer:1; /* a scalar producer returns its optional form;
+                              a narrowed leaf can still have RK_OPT from
+                              its slot without returning that form */
   unsigned nil_scalar:1;  /* an Integer or Float whose box reads its nil
                              (sp_box_oint / sp_box_ofloat) */
   unsigned nil_tested:1;  /* a call's nil arm has tested this receiver for
@@ -92,6 +95,11 @@ typedef struct {
                              all), as against a value-less void. A flag
                              beside the kind, not a kind of its own, so no
                              switch on the kind changes */
+  unsigned elem_nil_reach:1; /* an Integer or Float Array a nil can be in at
+                             run time through any name of it, its mark's or
+                             another's (NIE_REACH): the loop read
+                             hc_index_in_range proves in range reads the
+                             element untested only where this is clear */
   unsigned elem_nil_marked:1; /* an Array the analysis saw a nil stored
                              into. An Integer or Float one
                              (nullable_int_elem): its elements can be nil
@@ -153,6 +161,7 @@ typedef enum {
 int repr_handle_apart(Compiler *c, int v, Repr r);
 /* Does a call's settled return route hand back a shared String handle? */
 int repr_call_returns_handle(Compiler *c, int v);
+int scope_always_raises(Compiler *c, int mi);
 const NativeMethod *repr_super_native_keeps(Compiler *c, int n); /* super into a native keeps binding (#9258) */
 /* The native binding whose handle a boxed call's arm for class k publishes. */
 const NativeMethod *repr_native_arm_handle(Compiler *c, int v, int k);
@@ -171,6 +180,9 @@ int repr_self_shared(const Compiler *c, int node);
 /* The representation of a local variable's slot (a global's and a
    constant's LocalVar too). */
 Repr repr_of_slot(const Compiler *c, const LocalVar *lv);
+/* An Array operand's stored representation. A subclass keeps its node's
+   Array projection rather than its object's local-slot representation. */
+Repr repr_array_operand(Compiler *c, int node);
 /* The representation of class cid's ivar slot iv, of its class variable
    slot idx, and of method scope sc's value. */
 Repr repr_of_ivar(const Compiler *c, int cid, int iv);
@@ -186,6 +198,11 @@ int repr_hash_is(Repr r, TyKind key, TyKind val);
 /* Called once the analysis is final (the end of analyze_program): from here
    on the flags repr_of reads no longer change. */
 void repr_seal(Compiler *c);
+/* Whether the leaf slot holds an optional scalar. */
+int repr_leaf_slot_is_opt(Compiler *c, int node);
+/* The scalar kind of an sp_oint / sp_ofloat value, or TY_UNKNOWN when
+   its representation has no nil beside a scalar. */
+TyKind repr_opt_kind(const Compiler *c, int node);
 /* Whether an Integer or Float node's box has to read its nil (emit_boxed's
    sp_box_oint / sp_box_ofloat): the node has an sp_oint form of its own. */
 int repr_nil_scalar(const Compiler *c, int node, TyKind t);
@@ -196,19 +213,17 @@ int repr_dyn_cls(const Compiler *c, TyKind t);
 /* the flag readers that decide it (old names: box_nullable_arg, the local
    arm of call_returns_nullable_int) */
 int repr_box_nullable_arg(Compiler *c, int v);
-int repr_local_nullable_int(Compiler *c, int node);
 /* Does a container of type t hold its Strings as `const char *` (a typed
    String Array or a Hash with String values), so none can be the shared
    handle? */
 int repr_typed_str_container(TyKind t);
 /* A retained typed literal whose String elements need shared handles. */
 int repr_str_literal_shares(Compiler *c, int node);
-/* Whether repr_seal has run for the current compile. */
-int repr_sealed(void);
 /* Does the share rule decide which Strings are the shared handle
    (--share-strings, #6765)? Codegen asks this, not the flag: where it is
    0, every emitter takes master's form. */
-int repr_share_rule(const Compiler *c);
+/* The share rule is the only one (one representation): folded away. */
+#define repr_share_rule(c) ((void)(c), 1)
 
 /* R1 (--repr-check): the form a boxer gave a value, recorded at each of
    emit_boxed's and emit_boxed_text's returns, and the form repr_of predicts
@@ -251,7 +266,6 @@ void repr_check_ask(const Compiler *c, int node);
    All callers guard these with g_repr_check; no shadow exists otherwise. */
 enum { RCH_NONE, RCH_PUBLISH, RCH_CLEAR, RCH_NIL, RCH_HANDLE, RCH_BYTES, RCH_BOXED };
 void repr_channel_predict(Compiler *c, int node, int mi, int form);
-void repr_channel_clearing(Compiler *c, int delta);
 int repr_channel_begin(Compiler *c, int node);
 int repr_channel_ensure(Compiler *c, int node);
 void repr_channel_note(Compiler *c, int node, int form);
@@ -308,18 +322,9 @@ int repr_coerce_plan(Compiler *c, int node, TyKind slot, int how, TyKind *from_o
 int repr_coerce_text_form(Compiler *c, int node, TyKind from, TyKind slot, int how);
 const char *repr_coerce_form_name(int form);
 
-/* ---- --share-strings (#6765) ----
-   The one rule: under the flag, a String holder (share.h) is the shared
-   handle unless the analysis proves it local. Proven local: no in-place
-   mutation reaches its class, or the class has this one holder and every
-   mutation goes through it, so the new pointer can be written back into
-   that slot. The analysis applies the answer to the flags repr_of reads
-   (share_default_apply); codegen follows repr_of. */
-int repr_str_shares(const Compiler *c, int holder);
-/* the same rule for the elements of holder h's containers */
-int repr_str_elems_share(const Compiler *c, int holder);
-/* the rule over a class's facts (SHF_*, the count of its holders) */
-int repr_str_class_shares(unsigned flags, int holders);
+/* Does local lv of scope s hold a String the rule shares (a slot whose type
+   can hold one)? */
+int repr_local_shares(const Compiler *c, const Scope *s, const LocalVar *lv);
 /* repr_of(c, node).share alone, without the rest of repr_of: whether a
    read or write node of a global, a constant or a class variable names a
    slot that holds the handle the rule assigned. The analysis's loops and

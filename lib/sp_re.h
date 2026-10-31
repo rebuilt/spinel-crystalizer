@@ -77,10 +77,13 @@ const char *sp_re_last_paren_match(void);
 void sp_re_set_captures(const char *str, int *caps, int ncaps);
 extern int sp_re_track_last;   /* gsub / sub / scan record `$~` (sp_re.c) */
 void sp_re_clear_last_match(void);
+/* ArgumentError for a UTF-8 subject that is not valid UTF-8, as CRuby's search */
+void sp_re_check_subject(const char *str);
 void sp_re_set_last_match(const mrb_regexp_pattern *pat, const char *str, const int *caps, int n);
 void sp_re_set_lit_match(const char *str, sp_int beg, sp_int end);
 sp_int sp_re_match(mrb_regexp_pattern *pat, const char *str);
 sp_int sp_re_match_at(mrb_regexp_pattern *pat, const char *str, sp_int pos);
+sp_bool sp_re_start_with(mrb_regexp_pattern *pat, const char *str);
 sp_int sp_re_match_next(mrb_regexp_pattern *pat, const char *str, sp_int pos);
 sp_int sp_re_rindex(mrb_regexp_pattern *pat, const char *str);
 sp_StrArray *sp_re_rpartition(mrb_regexp_pattern *pat, const char *str);
@@ -89,6 +92,11 @@ sp_bool sp_re_match_p_at(mrb_regexp_pattern *pat, const char *str, sp_int pos);
 sp_bool sp_re_case_eq(mrb_regexp_pattern *pat, sp_RbVal v);
 /* poly-operand match forms: either side may carry the pattern (#3961) */
 mrb_regexp_pattern *sp_poly_as_pattern(sp_RbVal v);
+/* The literals the program compiled at startup, noted there when an
+   identity Set's value is checked where it arrives (sp_idset_check): a
+   literal is one object per text here, one per literal in CRuby */
+void sp_re_note_literal(const mrb_regexp_pattern *pat);
+int sp_re_noted_literal_p(const void *pat);
 sp_bool sp_poly_match_p(sp_RbVal a, sp_RbVal b);
 sp_bool sp_poly_match_p_at(sp_RbVal a, sp_RbVal b, sp_int pos);
 sp_MatchData *sp_poly_match_data(sp_RbVal a, sp_RbVal b);
@@ -99,6 +107,21 @@ void sp_re_expand_rep(const mrb_regexp_pattern *pat, char **out_io, size_t *olen
 const char *sp_re_gsub(mrb_regexp_pattern *pat, const char *str, const char *rep);
 const char *sp_re_sub(mrb_regexp_pattern *pat, const char *str, const char *rep);
 sp_StrArray *sp_re_scan(mrb_regexp_pattern *pat, const char *str);
+#ifdef SP_ONE_STRING
+/* String#scan with a block, one match a turn over the String as it is then
+   (rb_str_scan): sp_re_scan_next answers the next match, a String of its
+   own, or NULL past the last; a turn that changed the String's length
+   raises CRuby's RuntimeError ("string modified") before the next search,
+   and one that changed bytes in place is searched on. */
+/* (found: a scan that matches nothing leaves `$~` nil, one that matched
+   leaves its last match) */
+typedef struct { struct sp_String_s *h; const char *data; int64_t len, pos; int started, found; } sp_re_scan_it;
+static inline void sp_re_scan_begin(sp_re_scan_it *it, struct sp_String_s *h) {
+  it->h = h; it->data = NULL; it->len = 0; it->pos = 0; it->started = 0; it->found = 0;
+}
+const char *sp_re_scan_next(mrb_regexp_pattern *pat, sp_re_scan_it *it);
+sp_PolyArray *sp_re_scan_next_row(mrb_regexp_pattern *pat, sp_re_scan_it *it);
+#endif
 sp_StrArray *sp_re_split(mrb_regexp_pattern *pat, const char *str);
 sp_StrArray *sp_re_split_limit(mrb_regexp_pattern *pat, const char *str, sp_int limit);
 sp_oint sp_re_rindex_opt(mrb_regexp_pattern *pat, const char *str);
