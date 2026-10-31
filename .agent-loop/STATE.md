@@ -1,14 +1,30 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 330: run `20261030-222506` adopted)
-Base commit: `e8bd07f02` (iteration 329)
+Last updated: 2026-10-30 (iteration 331: `Klass === x` narrowing, +1 PASS)
+Base commit: `668c66cd7` (iteration 330)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,227** adopted (run `20261030-222506`, 0 regressions); DIFF 66 (0
-fixable, 45 structural / 21 environmental); BUILDFAIL 337; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED 6,307. This is the expected HEAD count after
-iterations 326–329, now baselined, with both owed inventory rows written.
+PASS **1,227** adopted (run `20261030-222506`, 0 regressions); **1,228 expected
+at HEAD** after iteration 331. DIFF 66 (0 fixable, 45 structural / 21
+environmental); BUILDFAIL **336 expected at HEAD** (337 at the run); EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED 6,307.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 331): **`Klass === x` narrows like `x.is_a?(Klass)` (1
+BUILDFAIL→PASS).** `unless String === s; return; end; s.size` shipped
+`String.===(s)`: Crystal's `Class#===` answers the same at run time but a method
+call does not narrow, so `s` stayed `String?` and `s.size` did not build. Ruby's
+`Klass === x` IS `x.is_a?(Klass)` (Module#===) and Crystal narrows on `is_a?`,
+so a constant class receiver now emits `(<operand>).is_a?(<class>)` — the
+`is_a?` arm's spelling table (`Integer`→`Int`, `Float`→`Float64`,
+`NilClass`→`Nil`, …) plus user classes through `cr_class_type_name`. Three Ruby
+module folds still evaluate the operand once: `Object`/`BasicObject`/`Kernel` →
+`(begin x; true end)`, `Numeric` → `x.is_a?(Number)`, `Comparable` →
+`x.is_a?(Comparable)` for a non-array operand. A user module, a boxed operand
+and a mutable-String receiver keep the old path. Manifest delta is 6 programs (3
+baselined PASS, 1 DIFF, 2 BUILDFAIL); a targeted run keeps all of them and turns
+`test_module_case_eq_mixin` BUILDFAIL→**PASS**. No new DIFF, no inventory
+change. Recorded in `experiments/2026-10-30-case-eq-narrowing.md`. Expected at
+HEAD: **PASS 1,228**, DIFF 66, BUILDFAIL 336, REFUSED 6,307.
 Status (iteration 330): **run `20261030-222506` adopted (1,227 PASS, 0 regressions).**
 The driver's delta run at HEAD `e8bd07f02` (7,905 reused, 34 rebuilt) reports
 PASS 1,227 / DIFF 66 / EXITDIFF 2 / BUILDFAIL 337 / BUILDTIMEOUT 0 / REFUSED

@@ -13974,6 +13974,76 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     }
   }
 
+  /* Ruby's `Klass === x` is Module#===, i.e. `x.is_a?(Klass)`. Crystal's
+     `Class#===` answers the same at RUN time but does not narrow the operand,
+     so `unless String === s; return; end; s.size` kept `s` nilable and did not
+     build ("undefined method 'size' for Nil"). Emitting the instance test in
+     the narrowing direction is exact and fixes the flow. Only a definite class
+     takes it: a module (Crystal's `is_a?` on a mixin is not Ruby's), the
+     ancestor folds (Object/BasicObject/Numeric/Comparable/Kernel), a runtime
+     class value and the mutable-String union keep the old spelling. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "===") &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    const char *cn = nt_str(g->nt, recv, "name");
+    static const char *const cr_eqq_exact[][2] = {
+      { "Integer", "Int" }, { "Float", "Float64" }, { "String", "String" },
+      { "Symbol", "Symbol" }, { "Array", "Array" }, { "Hash", "Hash" },
+      { "Range", "Range" }, { "NilClass", "Nil" }, { "Time", "Time" },
+    };
+    const char *dst = NULL;
+    char cbuf[256];
+    /* Ruby's `Object`/`BasicObject`/`Kernel` answer true for every value, but
+       the operand still runs (Ruby reads it once), so fold to a begin/end that
+       evaluates it. `Numeric` is Crystal's Number. `Comparable` is Crystal's
+       Comparable for the scalar kinds Ruby mixes in; an Array answers true in
+       Crystal where Ruby answers false, so an array/hash operand keeps the old
+       spelling. */
+    if (cn && (sp_streq(cn, "Object") || sp_streq(cn, "BasicObject") ||
+               sp_streq(cn, "Kernel"))) {
+      buf_puts(b, "(begin ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, "; true end)");
+      return 1;
+    }
+    if (cn && sp_streq(cn, "Numeric") && !cr_node_is_spvalue(g, argv[0])) {
+      buf_puts(b, "(");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ".is_a?(Number))");
+      return 1;
+    }
+    if (cn && sp_streq(cn, "Comparable") && !cr_node_is_spvalue(g, argv[0]) &&
+        !ty_is_array(comp_ntype(g->c, argv[0])) &&
+        !ty_is_hash(comp_ntype(g->c, argv[0]))) {
+      buf_puts(b, "(");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ".is_a?(Comparable))");
+      return 1;
+    }
+    if (cn) {
+      for (size_t i = 0; i < sizeof cr_eqq_exact / sizeof cr_eqq_exact[0]; i++)
+        if (sp_streq(cn, cr_eqq_exact[i][0])) { dst = cr_eqq_exact[i][1]; break; }
+      if (!dst) {
+        int ci = comp_class_index(g->c, cn);
+        if (ci >= 0 && !comp_class_is_module(g->c, &g->c->classes[ci])) {
+          cr_class_type_name(cn, 0, cbuf, sizeof cbuf);
+          dst = cbuf;
+        }
+      }
+      /* A mutable-String receiver may be an SpStr: the is_a? arm's String case
+         tests both, so leave that shape to it. */
+      if (dst && sp_streq(cn, "String") &&
+          (cr_read_is_spstr(g, argv[0]) || cr_read_may_spstr(g, argv[0])))
+        dst = NULL;
+    }
+    if (dst && !cr_node_is_spvalue(g, argv[0])) {
+      buf_puts(b, "(");
+      cr_emit_expr(g, argv[0], b);
+      buf_printf(b, ".is_a?(%s))", dst);
+      return 1;
+    }
+  }
+
   if (cr_emit_binop_call(g, c, b)) return 1;
 
   if (cr_emit_index_call(g, c, b)) return 1;

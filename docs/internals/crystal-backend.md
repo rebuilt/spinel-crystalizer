@@ -7305,6 +7305,28 @@ frontier (337 BUILDFAILs, largest cluster 3) names the nilable-receiver `size`
 (2), the boxed arithmetic operand (2) and `SpStr#concat` (1) as the non-parked
 tail items.
 
+### M3 iteration 331: `Klass === x` narrows like `x.is_a?(Klass)` (1 BUILDFAIL→PASS) (2026-10-30)
+
+`unless String === s; return :notstr; end; s.size` shipped `String.===(s)`:
+Crystal's `Class#===` answers the same at run time, but a METHOD CALL does not
+narrow, so `s` stayed `String?` and `s.size` failed to build. Ruby's
+`Klass === x` is Module#===, i.e. `x.is_a?(Klass)`, and Crystal narrows on
+`is_a?` in the negative branch — so a constant class receiver now emits
+`(<operand>).is_a?(<class>)`, using the `is_a?` arm's spelling table
+(`Integer`→`Int`, `Float`→`Float64`, `NilClass`→`Nil`, `Symbol`, `Array`,
+`Hash`, `Range`, `Time`) plus a user class through `cr_class_type_name`. The
+Ruby module folds keep the operand's single evaluation: `Object`, `BasicObject`
+and `Kernel` become `(begin x; true end)`, `Numeric` becomes `x.is_a?(Number)`,
+and `Comparable` becomes `x.is_a?(Comparable)` for a non-array operand
+(Crystal's Array answers true where Ruby's answers false). A user module, a
+boxed operand and a mutable-String receiver keep the old spelling. Manifest
+delta is 6 programs (3 baselined PASS, 1 DIFF, 2 BUILDFAIL); a targeted run over
+exactly those keeps all of them and turns `test_module_case_eq_mixin`
+BUILDFAIL→PASS. The other two stay BUILDFAIL on their own next gaps
+(`@v = nil` on an ivar inferred `String` — the nilable-ivar rung). Recorded in
+`experiments/2026-10-30-case-eq-narrowing.md`. Expected: **PASS 1,228**,
+DIFF 66, BUILDFAIL 336, REFUSED 6,307.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
