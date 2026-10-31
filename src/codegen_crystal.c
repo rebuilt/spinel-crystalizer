@@ -402,6 +402,8 @@ typedef struct {
                           sp_concat_any (it boxes a concrete argument's elements). */
   int uses_io_pid;     /* IO#pid was emitted; the closed-stream-checking helper
                           is appended then. */
+  int uses_dir_pos_set;/* Dir#pos = 0 was emitted; the rewind helper is appended
+                          then. */
   int uses_concat_n_any; /* a MULTI-argument `concat` onto the boxed carrier:
                           sp_concat_n_any snapshots and boxes each argument. */
   int uses_uniq_eql;   /* uniq/uniq! on a poly receiver: the eql?-comparing
@@ -12472,6 +12474,19 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   /* Ruby's IO#sync= takes ANY value: only its truthiness sets the mode, and
      Crystal's setter takes a Bool. A statically known non-nil, non-false kind
      is always true; nil is false; a Bool (or nilable Bool) compares to true. */
+  /* Ruby's Dir#pos = 0 rewinds the stream and answers 0; a closed Dir raises
+     Ruby's IOError "closed directory". Other positions are opaque in Ruby and
+     not modelled, so the arm takes the literal 0 only. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "pos=") &&
+      srt == TY_DIR && !cr_user_method_ok(g, name, srt, 0) &&
+      nt_kind(g->nt, argv[0]) == NK_IntegerNode &&
+      nt_int(g->nt, argv[0], "value", -1) == 0) {
+    g->uses_dir_pos_set = 1;
+    buf_puts(b, "sp_dir_pos_set(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", 0_i64)");
+    return 1;
+  }
   if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "sync=") &&
       (srt == TY_IO || cr_recv_is_io_const(g, recv)) &&
       !cr_user_method_ok(g, name, srt, 0)) {
@@ -20627,15 +20642,28 @@ char *codegen_program_crystal(const NodeTable *nt) {
      the Array(SpValue) the receiver already is. Ruby answers the receiver. */
   /* IO#pid: Ruby raises IOError on a closed stream and answers nil for a
      regular file (child pids are not modelled). */
-  if (g.uses_io_pid) buf_puts(&b,
+  if (g.uses_io_pid || g.uses_dir_pos_set) buf_puts(&b,
     "# Ruby's IOError: Crystal spells the class IO::Error, which RENDERS as\n"
     "# \"IO::Error\" where Ruby prints \"IOError\" (a `$!.class` read prints the\n"
     "# Crystal name directly). A program-local subclass keeps the Ruby name.\n"
     "class IOError < IO::Error\n"
-    "end\n"
+    "end\n");
+  if (g.uses_io_pid) buf_puts(&b,
     "def sp_io_pid(io) : Int64?\n"
     "  raise IOError.new(\"closed stream\") if io.closed?\n"
     "  nil\n"
+    "end\n\n");
+  /* Dir#pos = 0 rewinds the stream and answers 0; a closed Dir raises Ruby's
+     IOError. Other positions are opaque in Ruby and not modelled, so the arm
+     only takes the literal 0. */
+  if (g.uses_dir_pos_set) buf_puts(&b,
+    "def sp_dir_pos_set(d : Dir, v) : Int64\n"
+    "  begin\n"
+    "    d.rewind\n"
+    "  rescue\n"
+    "    raise IOError.new(\"closed directory\")\n"
+    "  end\n"
+    "  0_i64\n"
     "end\n\n");
 
   if (g.uses_concat_any) buf_puts(&b,

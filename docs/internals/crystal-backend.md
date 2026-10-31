@@ -7742,6 +7742,19 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 389: `Dir#pos = 0` rewinds and answers 0 (1 BUILDFAIL→PASS) (2026-10-31)
+
+`test/issue_2968.rb` failed on `undefined method 'pos=' for Dir`. Ruby's
+`Dir#pos = 0` rewinds the directory stream and answers 0, and raises
+`IOError "closed directory"` on a closed Dir; Crystal's Dir has `rewind` but no
+pos/pos=/tell and no `closed?` (the closed check comes from `rewind` raising).
+`sp_dir_pos_set(d, 0)` rewinds, answers `0_i64` (a bare `0` is Int32 and the
+declared Int64 return rejected it) and maps a rewind failure to the Ruby-named
+`IOError` subclass the IO#pid helper already emits. Only the literal `0` takes
+the arm — other positions are opaque in Ruby and not modelled. Manifest delta is
+exactly `test_issue_2968` BUILDFAIL→**PASS** (byte-identical to CRuby). No
+regression, no new DIFF. Recorded in `experiments/2026-10-31-dir-pos-set.md`.
+
 ### M3 iteration 388: IO#putc on a container-held stream probed (reverted) (2026-10-31)
 
 `test/poly_io_handle_methods.rb` fails on `box[0].putc 51` (Crystal's IO has

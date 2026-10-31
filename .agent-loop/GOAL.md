@@ -265,7 +265,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       290, REFUSED 6,319); its only transition is iteration 384 and the baseline
       is re-baselined from it. Iteration 386 adds one PASS (IO#pid answers Ruby's
       nil after its closed-stream check: 1 BUILDFAIL→PASS), so the next adoption
-      should read **1,263 PASS, BUILDFAIL 289, REFUSED 6,319**. The
+      should read **1,263 PASS, BUILDFAIL 289, REFUSED 6,319**. Iteration 389
+      adds one more (`Dir#pos = 0`: 1 BUILDFAIL→PASS), so the next adoption
+      should read **1,264 PASS, BUILDFAIL 288, REFUSED 6,319**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
