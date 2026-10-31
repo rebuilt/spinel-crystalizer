@@ -1,14 +1,27 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 374: `member?` alias)
-Base commit: `7d9fef489` (iteration 373)
+Last updated: 2026-10-31 (iteration 375: String-range member? refused)
+Base commit: `784067377` (iteration 374)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,253** adopted (run `20261031-063957`, 0 regressions); **1,260 expected
 at HEAD** after iterations 371, 373 and 374. DIFF 66 (0 fixable, 46 structural /
-20 environmental); BUILDFAIL **293 expected at HEAD**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **6,318 expected at HEAD**.
+20 environmental); BUILDFAIL **292 expected at HEAD**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **6,319 expected at HEAD**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 375): **String-range `member?` refused; the `upto` walk is not
+reproducible (1 BUILDFAIL→REFUSED).** Ruby's `Range#include?`/`#member?` on a
+STRING range walks the `String#upto` chain, whose stepping disagrees with
+`String#succ` (`("A".."c").each` steps `Z` to `[`, `"Z".succ` is `"AA"`); three
+measured rules each fail a case, and the exact behaviour is inside
+`rb_str_upto_each`. A refusal covering both `include?` and `member?` was
+measured and narrowed — it also refused `test_range_string_cover`, a baselined
+PASS — so only `member?` (no Crystal spelling at all) is refused. Manifest delta
+is exactly `test_string_range_include_walk` BUILDFAIL→**REFUSED**. No PASS
+change, no regression, no new DIFF. Gate green. Recorded in
+`experiments/2026-10-31-string-range-walk.md`; the walk itself is a BLOCKERS
+candidate. Next full run should read **PASS 1,260**, BUILDFAIL 292, REFUSED
+6,319.
 Status (iteration 374): **`member?` is the include?/key? alias (1 PASS, 1
 refusal).** Ruby's Array#member? is exactly include?, Hash#member? exactly
 key?; the rename table handled `include?` but not the alias. `member?` now
@@ -2705,7 +2718,9 @@ read PASS 1,256 / BUILDFAIL 296 / REFUSED 6,319. Iteration 373 adds three
 PASSes (Hash pair methods materialize their pairs; two of them were previously
 REFUSED), so it should read PASS 1,259 / BUILDFAIL 295 / REFUSED 6,317.
 Iteration 374 adds one PASS (`member?` is the include?/key? alias) and one named
-refusal, so it should read PASS 1,260 / BUILDFAIL 293 / REFUSED 6,318. The
+refusal, so it should read PASS 1,260 / BUILDFAIL 293 / REFUSED 6,318.
+Iteration 375 converts one more build error into a named refusal (String-range
+`member?`), so it should read PASS 1,260 / BUILDFAIL 292 / REFUSED 6,319. The
 previous
 adoption was run `20261031-052522` (iteration 365:
 PASS 1,251, 66 DIFFs, baseline re-baselined); before that

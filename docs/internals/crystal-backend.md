@@ -7742,6 +7742,22 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 375: String-range `member?` refused; the `upto` walk is not reproducible (1 BUILDFAIL→REFUSED) (2026-10-31)
+
+Ruby's `Range#include?`/`#member?` on a STRING range is the `String#upto` walk,
+not `cover?`. Three measured attempts to reproduce it with Crystal's
+`String#succ` fail: CRuby's walk and `String#succ` disagree (`("A".."c").each`
+steps `Z` to `[` while `"Z".succ` is `"AA"`), a length-aware comparison
+reproduces every test line except `("A".."c").include?("_")`, and a byte-step
+rule at equal lengths breaks `("1".."10").include?("10")`. The exact stepping is
+inside `rb_str_upto_each` and encoding/flag dependent. A refusal covering both
+`include?` and `member?` was measured and narrowed: it also refused
+`test_range_string_cover`, a baselined PASS, so only `member?` (which has no
+Crystal spelling — Range has `includes?`, i.e. cover?) is refused. Manifest
+delta is exactly `test_string_range_include_walk` BUILDFAIL→**REFUSED**. No PASS
+change, no regression, no new DIFF. Recorded in
+`experiments/2026-10-31-string-range-walk.md`.
+
 ### M3 iteration 374: `member?` is the include?/key? alias (1 PASS, 1 refusal) (2026-10-31)
 
 Ruby's Array#member? is an exact alias of include?, and Hash#member? of

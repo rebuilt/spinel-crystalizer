@@ -244,7 +244,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       run should read **1,259 PASS, BUILDFAIL 295, REFUSED 6,317**. Iteration
       374 adds one PASS (`member?` is the include?/key? alias) and one named
       refusal, so the run should read **1,260 PASS, BUILDFAIL 293, REFUSED
-      6,318**. The
+      6,318**. Iteration 375 converts one more build error into a named refusal
+      (String-range `member?`), so the run should read **1,260 PASS, BUILDFAIL
+      292, REFUSED 6,319**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

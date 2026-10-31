@@ -11787,7 +11787,24 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, "nil");
     return 1;
   }
-  /* Hash#sort / #min / #max / #sort_by answer the hash's PAIRS as two-element
+  /* Ruby's Range#include?/#member? on a STRING range is the succ walk, not
+     `cover?`: `("a".."c").include?("bb")` is false while cover? is true, and
+     `("A".."c").include?("_")` is true through the walk's `[`..`_` steps. The
+     walk's stepping is Ruby's own (it does not match String#succ for an
+     uppercase letter: "Z" steps to "[" in the walk but String#succ gives "AA"),
+     so it cannot be reproduced with Crystal's succ; Crystal's Range has only
+     `includes?` (= cover?), which would answer differently. Name the shape. */
+  if (recv >= 0 && block < 0 && argc == 1 && srt == TY_STR_RANGE &&
+      sp_streq(name, "member?") &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    cr_mark_unsupported(g, id, "Range#include?/#member? on a String range "
+                              "(Ruby walks the String#upto chain; its stepping "
+                              "differs from String#succ and Crystal's Range has "
+                              "only cover? semantics)");
+    buf_puts(b, "nil");
+    return 1;
+  }
+  /* Ruby's Hash#sort / #min / #max / #sort_by answer the hash's PAIRS as two-element
      Arrays (sorted/compared element-wise), while Crystal's Hash has none of
      them and enumerates Tuples (which render as `{k, v}`). The pairs are
      materialized as Arrays. The RECEIVER's analyzer type is often poly (a hash
