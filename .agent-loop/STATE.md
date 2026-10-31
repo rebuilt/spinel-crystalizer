@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 342: a Struct constructor arity refused)
-Base commit: `c8bb5e2c6` (iteration 341)
+Last updated: 2026-10-31 (iteration 343: two probes, no source change)
+Base commit: `76196b351` (iteration 342)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,242** adopted (run `20261031-005151`, 0 regressions); **1,243 expected
 at HEAD** after iteration 341. DIFF 66 (0 fixable, 46 structural / 20
@@ -9,6 +9,16 @@ environmental); BUILDFAIL **323 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **6,305 expected at HEAD**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 343): **no source change; two probes.** (1) A bare
+`select()` is Crystal's channel keyword, so `p([self.to_s(), select(), pick()])`
+does not parse; emitting `self.select()` fixes the parse (probed) but changes
+exactly ONE program, which then stops on `AddTest.select()` — a CLASS VALUE,
+which Crystal cannot call at all (class-object dispatch is parked). No metric
+movement, so not landed on its own. (2) `Struct#values_at` with a Float offset,
+a Range or an out-of-range Integer needs Ruby's truncation rule, the Range
+expansion and the exact IndexError text — a rung, not a tail fix. Recorded in
+`experiments/2026-10-31-select-keyword.md`. Counts hold (PASS 1,243 expected,
+DIFF 66, BUILDFAIL 323, REFUSED 6,305).
 Status (iteration 342): **a Struct constructor that omits members is refused by
 name (1 BUILDFAIL→REFUSED).** `Rec = Struct.new(:id, :name)` then `Rec.new`
 answers a Rec whose members are nil in Ruby, while the synthesized Crystal

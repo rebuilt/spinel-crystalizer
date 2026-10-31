@@ -7517,6 +7517,21 @@ instead. Manifest delta is exactly one program:
 REFUSED 6,304→6,305, PASS/DIFF unchanged. Recorded in
 `experiments/2026-10-31-struct-ctor-arity.md`.
 
+### M3 iteration 343: two probes, no source change (2026-10-31)
+
+A bare `select()` in `p([self.to_s(), select(), pick()])` does not parse: Crystal
+reserves `select ... when ... end` as a channel statement, so the call reads as
+a keyword ("unexpected token: "(" (expecting when, else or end)"). Emitting
+`self.select()` parses (probed in a class method and at top level) but the arm
+changes exactly ONE program, which then stops on `AddTest.select()` — a CLASS
+VALUE, and Crystal cannot call a method on a class value at all; class-object
+dispatch is the parked rung. With no metric movement it is not landed alone.
+The second probe, `Struct#values_at` with a Float offset, a Range or an
+out-of-range Integer (`test_struct_values_at_float_offset`), needs Ruby's
+truncation rule, the Range expansion and the exact
+`IndexError: index N outside of array bounds: -3...3` text — a rung, not a tail
+fix. Recorded in `experiments/2026-10-31-select-keyword.md`.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
