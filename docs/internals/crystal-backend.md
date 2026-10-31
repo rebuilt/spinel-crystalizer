@@ -6946,8 +6946,13 @@ class-method/top-level ivar. Measured over the 19 changed programs: four
 REFUSED→PASS (`test_array_new_fill_rooted`, `test_kernel_integer_true_message`,
 `test_nested_ensure_self`, `test_scalar_builtin_call_receiver_widens`), fourteen
 REFUSED→BUILDFAIL on the next gap behind the idiom and one REFUSED→DIFF (a
-`+"..."` parameter shape). Expected: **PASS 1,204**, DIFF 57, BUILDFAIL 347,
-REFUSED 6,331.
+`+"..."` parameter shape). A follow-up in the same rung makes the arm's fallback
+an explicit named refusal: a `break` skipped the switch's default case and
+silently emitted nothing, so `@a = @b = {}` (the chain shape the arm does not
+claim) produced `@a = ` — invalid Crystal. The fallback now names the construct,
+which turns `test_issue236_chain_empty_literal` and
+`test_chained_ivar_write_call_rhs` back into refusals (BUILDFAIL→REFUSED).
+Expected: **PASS 1,204**, DIFF 57, BUILDFAIL 345, REFUSED 6,331.
 
 ## Ruby → Crystal divergences handled
 

@@ -6514,7 +6514,11 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
          value, or a call argument); anything else keeps the named refusal. */
       const char *inm = nt_str(g->nt, id, "name");
       int ival = nt_ref(g->nt, id, "value");
-      if (!inm || ival < 0) break;
+      if (!inm || ival < 0) {
+        cr_mark_unsupported(g, id, cr_kind_why(k, nt_type(g->nt, id)));
+        buf_puts(b, "nil");
+        return;
+      }
       int *par = an_parent_map(g->nt);
       int shape_ok = 0;
       if (par) {
@@ -6535,7 +6539,13 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
         }
       }
       free(par);
-      if (!shape_ok || cr_refuse_ivar_context(g, id)) break;
+      if (!shape_ok || cr_refuse_ivar_context(g, id)) {
+        cr_mark_unsupported(g, id, "an instance-variable assignment in a "
+                                  "position other than a parenthesised body "
+                                  "value or a call argument");
+        buf_puts(b, "nil");
+        return;
+      }
       buf_puts(b, "(");
       buf_puts(b, inm);
       buf_puts(b, " = ");
