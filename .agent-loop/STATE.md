@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 376: run `20261031-075347` adopted)
-Base commit: `85ee803a6` (iteration 375)
+Last updated: 2026-10-31 (iteration 377: Hash pair-find probe, no source change)
+Base commit: `90500f763` (iteration 376)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,260** adopted (run `20261031-075347`, 0 regressions). DIFF 66 (0
 fixable, 46 structural / 20 environmental); BUILDFAIL **293** (292 at HEAD:
@@ -9,6 +9,18 @@ iteration 375's refusal landed after the run); EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **6,318**.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
+Status (iteration 377): **no source change; the Hash pair-find arm measured and
+reverted.** Routing the analyzer's synthesized `__enum_min_by__N` /
+`__enum_max_by__N` / `__enum_find__N` helper to
+`(h).to_a.min_by(?) { |k, v| … }.try { |kv| [kv[0], kv[1]] }` (the iteration-373
+pair materialization) fired for three previously REFUSED programs and made all
+three worse (REFUSED→BUILDFAIL): inside the method the argument is the parameter
+`h`, so the `.try` answer stays nilable and the callers' `pair[0]` and
+comparison uses cannot compile. `.not_nil!` on a non-empty hash literal is sound
+but never fires (the literal is at the call site). Reverted; the three stay
+REFUSED. The requirement — a whole-program "every call site passes a non-empty
+hash" fact — is recorded in `experiments/2026-10-31-hash-pair-find-probe.md`.
+Counts hold (PASS 1,260, DIFF 66, BUILDFAIL 292 at HEAD, REFUSED 6,319 at HEAD).
 Status (iteration 376): **run `20261031-075347` adopted (1,260 PASS, 0
 regressions).** The driver's full run at HEAD `784067377` reports PASS 1,260 /
 DIFF 66 / EXITDIFF 2 / BUILDFAIL 293 / BUILDTIMEOUT 0 / REFUSED 6,318 over 7,939

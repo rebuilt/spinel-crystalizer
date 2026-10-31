@@ -7742,6 +7742,24 @@ refusals (`test_array_subclass_long_local_name`, `test_class_allocate`,
 BUILDFAIL→REFUSED). DIFF holds at 66 with every row classified; the inventory is
 unchanged and every gate is green.
 
+### M3 iteration 377: Hash#min_by/#max_by/#find probed and reverted (no source change) (2026-10-31)
+
+The analyzer lowers Ruby's `h.min_by { |k, v| … }` / `max_by` / `find` to a
+synthesized `__enum_min_by__N` helper whose first argument is the hash. An arm
+routing that helper to
+`(h).to_a.min_by(?) { |k, v| … }.try { |kv| [kv[0], kv[1]] }` (the
+pair-materialization of iteration 373) fired for three previously REFUSED
+programs and made **all three worse** (REFUSED→BUILDFAIL): inside the method the
+argument is the PARAMETER `h`, so the `.try` answer stays nilable and the
+callers' `pair[0]` / comparison uses cannot compile. Appending `.not_nil!` when
+the helper's argument is a non-empty hash literal is sound but never fires (the
+literal is at the call site, not in the method). Reverted; the three stay
+REFUSED. The real requirement — a whole-program "every call site passes a
+non-empty hash" fact — is recorded in
+`experiments/2026-10-31-hash-pair-find-probe.md` so the next attempt starts from
+the measured failure. Counts hold (PASS 1,260, DIFF 66, BUILDFAIL 292,
+REFUSED 6,319).
+
 ### M3 iteration 376: run `20261031-075347` adopted (1,260 PASS) (2026-10-31)
 
 The driver's full run at HEAD (`784067377`, iteration 374) is adopted and
