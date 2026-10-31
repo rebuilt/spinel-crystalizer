@@ -1,15 +1,25 @@
 # Loop state
 
-Last updated: 2026-10-30 (iteration 308: translated names + allowlist)
-Base commit: `3fcf51533` (iteration 307)
+Last updated: 2026-10-30 (iteration 309: index compound assignment)
+Base commit: `4218cd582` (iteration 308)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,200** adopted (run `20261030-164439`, 0 regressions); DIFF 56
 (0 fixable); BUILDFAIL 333; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED 6,348
-(expected at HEAD after iterations 306-308: PASS 1,206, DIFF 57, BUILDFAIL 345,
-REFUSED 6,329)
+(expected at HEAD after iterations 306-309: PASS 1,208, DIFF 58, BUILDFAIL 348,
+REFUSED 6,323)
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
-Status: **translated names pass the allowlist gate (2 PASS).** `Array#prepend`
+Status: **index compound assignment `a[i] op= v` (2 PASS).** The survey lists
+`IndexOperatorWriteNode` for 13 programs and the emitter had no case for it;
+Crystal's compound index assignment matches Ruby for a concrete container and a
+single index (probed). A statement case emits `<recv>[<index>] <op>= <value>`
+for a concrete hash/typed array, one index argument, no widened/boxed pin and
+one of `+ - * / %`; everything else keeps a named refusal. Measured over the 6
+changed programs: `test_hash_compound_assign_more` and
+`test_hash_new_default_block_assign` REFUSED→PASS, three REFUSED→BUILDFAIL, one
+REFUSED→DIFF (`test_str_index_cmp_multibyte`, row pending). Expected at HEAD:
+**PASS 1,208**, DIFF 58, BUILDFAIL 348, REFUSED 6,323.
+Status (iteration 308): **translated names pass the allowlist gate (2 PASS).** `Array#prepend`
 (Ruby's `unshift`) has a translation, but the allowlist gate ran BEFORE the
 translation, so a Ruby spelling that was not allowlisted was refused even when
 its Crystal spelling was known. The gate now computes the translated name first
@@ -1829,12 +1839,13 @@ in `BLOCKERS.md`, and then left the M2 count.
 ## Corpus re-baseline debt
 
 Run `20261030-164439` is adopted (PASS 1,200, 0 regressions, 56 DIFFs
-classified, inventory clean; re-baselined at iteration 305). Iterations 306–308
-(the ivar write in value position, its fallback fix, and translated names in the
-allowlist: 6 PASS, 12 REFUSED→BUILDFAIL, one REFUSED→DIFF) are not yet in a run:
-the next loop-owned full run should read **1,206 PASS, DIFF 57, BUILDFAIL 345,
-REFUSED 6,329**, and its inventory needs a row for
-`test_string_array_uplus_param` (the `+"..."` parameter shape). The older runs `20261029-185031` (1,144) and
+classified, inventory clean; re-baselined at iteration 305). Iterations 306–309
+(the ivar write in value position, its fallback fix, translated names in the
+allowlist, and index compound assignment: 8 PASS, 15 REFUSED→BUILDFAIL, two
+REFUSED→DIFF) are not yet in a run: the next loop-owned full run should read
+**1,208 PASS, DIFF 58, BUILDFAIL 348, REFUSED 6,323**, and its inventory needs
+rows for `test_string_array_uplus_param` (`+"..."` parameter shape) and
+`test_str_index_cmp_multibyte`. The older runs `20261029-185031` (1,144) and
 `20261029-180038` (1,136) are superseded.
 
 ## Tree note (other writer)

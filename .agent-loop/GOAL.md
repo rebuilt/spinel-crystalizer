@@ -136,7 +136,9 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       the baseline is re-baselined from it. Iteration 306 adds four more (an ivar
       assignment in value position: +4 PASS, +14 REFUSED→BUILDFAIL, one
       REFUSED→DIFF), and iteration 308 two more (translated names pass the
-      allowlist gate: +2 PASS), so the next adoption should read **1,206**. The
+      allowlist gate: +2 PASS) and iteration 309 two more (index compound
+      assignment: +2 PASS, +3 REFUSED→BUILDFAIL, one REFUSED→DIFF), so the next
+      adoption should read **1,208**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

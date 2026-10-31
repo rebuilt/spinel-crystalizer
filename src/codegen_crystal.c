@@ -15373,6 +15373,40 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
       buf_puts(b, "\n");
       return;
     }
+    case NK_IndexOperatorWriteNode: {
+      /* `a[i] op= v`: Crystal's own compound index assignment, for a CONCRETE
+         container and a single index (a pinned/widened carrier needs the boxed
+         store, and a slice/range form has its own path -- both keep the
+         refusal). The assignment's value is the stored one, as in Ruby. */
+      int irecv = nt_ref(g->nt, id, "receiver");
+      const char *iop = nt_str(g->nt, id, "binary_operator");
+      int ival = nt_ref(g->nt, id, "value");
+      int iargs = nt_ref(g->nt, id, "arguments");
+      int in = 0;
+      const int *iav = iargs >= 0 ? nt_arr(g->nt, iargs, "arguments", &in) : NULL;
+      TyKind irt = irecv >= 0 ? comp_ntype(g->c, irecv) : TY_UNKNOWN;
+      int concrete_ct = ty_is_hash(irt) ||
+                        irt == TY_INT_ARRAY || irt == TY_FLOAT_ARRAY ||
+                        irt == TY_STR_ARRAY || irt == TY_INT_ARRAY_ARRAY ||
+                        irt == TY_FLOAT_ARRAY_ARRAY;
+      if (irecv >= 0 && iop && ival >= 0 && in == 1 && iav && concrete_ct &&
+          cr_recv_pin_kind(g, irecv) == 0 &&
+          (sp_streq(iop, "+") || sp_streq(iop, "-") || sp_streq(iop, "*") ||
+           sp_streq(iop, "/") || sp_streq(iop, "%"))) {
+        cr_indent(b, indent);
+        cr_emit_recv(g, irecv, b);
+        buf_puts(b, "[");
+        cr_emit_expr(g, iav[0], b);
+        buf_printf(b, "] %s= ", iop);
+        cr_emit_expr(g, ival, b);
+        buf_puts(b, "\n");
+        return;
+      }
+      cr_mark_unsupported(g, id, "an index compound assignment whose receiver or "
+                                "index shape is outside the concrete single-index form");
+      buf_puts(b, "\n");
+      return;
+    }
     case NK_IfNode:
       cr_emit_if(g, id, b, indent);
       return;

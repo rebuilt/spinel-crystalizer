@@ -6965,6 +6965,20 @@ the allowlist about the Crystal spelling. Measured over the 2 changed programs:
 `test_typed_unshift_arg_order` and `test_hash_select_reject_integer_block_value`
 REFUSED→PASS. Expected: **PASS 1,206**, DIFF 57, BUILDFAIL 345, REFUSED 6,329.
 
+### M3 iteration 309: index compound assignment `a[i] op= v` (2 PASS) (2026-10-30)
+
+The sole-obstacle survey lists `IndexOperatorWriteNode` for 13 programs and the
+emitter had no case for it (the statement switch fell to the generic kind
+refusal), while Crystal's compound index assignment is exactly Ruby's for a
+concrete container and a single index (probed for a hash of strings, a hash of
+ints and an int array). A statement case emits `<recv>[<index>] <op>= <value>`
+for a CONCRETE container with one index argument, no widened/boxed pin, and one
+of `+ - * / %`; everything else keeps a named refusal. Measured over the 6
+changed programs: `test_hash_compound_assign_more` and
+`test_hash_new_default_block_assign` REFUSED→PASS, three REFUSED→BUILDFAIL on
+the next gap and one REFUSED→DIFF. Expected: **PASS 1,208**, DIFF 58,
+BUILDFAIL 348, REFUSED 6,323.
+
 ## Ruby → Crystal divergences handled
 
 These are real semantic differences between the two languages that the emitter
