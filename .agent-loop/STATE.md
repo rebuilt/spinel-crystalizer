@@ -1,13 +1,30 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 411: adopted run `20261101-000720`)
+Last updated: 2026-11-01 (iteration 412: multi-line conditional receivers)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,346** adopted (run `20261101-000720`, 0 regressions), **1,348**
-expected at HEAD (iteration 410 landed after the run: +2); DIFF **105** (14
-fixable, 70 structural / 21 environmental); BUILDFAIL **342** expected (344 at
-the adopted run); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,362** expected;
-Corpus is **9,159** programs.
+PASS **1,346** adopted (run `20261101-000720`, 0 regressions), **1,350**
+expected at HEAD (iterations 410–412: +4); DIFF **105** (14 fixable, 70
+structural / 21 environmental); BUILDFAIL **340** expected (344 at the adopted
+run); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,362** expected; Corpus is
+**9,159** programs.
+
+Status (iteration 412, 2026-11-01): **multi-line conditional receivers in helper
+calls (2 PASS).** Both `expecting token ')', not ','` programs pass a multi-line
+`if`/`case` where Crystal needs one expression. `sp_ident`'s operands and the two
+`sp_hash_store_any(receiver, ...)` spellings now parenthesize a multi-line
+`if`/`unless`/`case` operand. The generic index read parenthesizes such a
+receiver before `[` (previously `(c ? {} : {})[5]` emitted the control expression
+and `[5]` as two statements), and a conditional receiver whose analyzer kind is
+`TY_POLY_POLY_HASH` takes the boxed-key read plus miss-to-nil coalescing,
+matching Ruby's nil for a missing key. The parentheses are conditional on a
+control-expression operand/receiver, so no other program's emission moved.
+Manifest delta is exactly 2 programs, both BUILDFAIL→**PASS** (byte-identical to
+CRuby): `test_hash_literal_conditional_receiver_key` and
+`test_identity_conditional_poly_arms`. No baselined PASS changed status; no new
+DIFF. Recorded in `experiments/2026-11-01-multiline-conditional-receivers.md`.
+Next item: the remaining concat element-type widening programs (3), then the
+3+3+2 poly-hash store clusters.
 
 Status (iteration 411, 2026-11-01): **run `20261101-000720` adopted (1,346
 PASS, 0 regressions).** The driver's full delta run at the iteration-409 HEAD
@@ -261,7 +278,7 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 411): the
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 412): the
 remaining concat element-type widening programs (3), then the 3+3+2 poly-hash
 store clusters and the remaining `undefined method 'n' for SpValue` hash-read
 seams. The boxed class test (`test_ptr_array_push_poly_local`) needs

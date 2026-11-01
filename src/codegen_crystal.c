@@ -10712,7 +10712,13 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
        constant hash consults the same pin cr_recv_pin_kind answers. A global's
        slot is K-V typed, so only the fully poly Hash(SpValue, SpValue) boxes its
        keys (a Hash(String, SpValue) takes the String as-is). */
-    int box_key = cr_recv_pin_kind(g, recv) == 2;
+    int pkr = cr_peek(g, recv);
+    int poly_hash_recv = pkr >= 0 &&
+        (nt_kind(g->nt, pkr) == NK_IfNode ||
+         nt_kind(g->nt, pkr) == NK_UnlessNode ||
+         nt_kind(g->nt, pkr) == NK_CaseNode) &&
+        comp_ntype(g->c, recv) == TY_POLY_POLY_HASH;
+    int box_key = cr_recv_pin_kind(g, recv) == 2 || poly_hash_recv;
     if (box_key && nt_kind(g->nt, recv) == NK_GlobalVariableReadNode) {
       int gi = cr_glob_index(g, nt_str(g->nt, recv, "name"));
       box_key = gi >= 0 && g->glob_types[gi] == TY_POLY_POLY_HASH;
@@ -10746,7 +10752,14 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       return 1;
     }
     if (nilmiss) buf_puts(b, "(");
+    /* A multi-line `if`/`case` receiver needs parentheses, or the following
+       `[` starts a new statement (`(cond ? {} : {})[k]`). */
+    int rwrap = nt_kind(g->nt, recv) == NK_IfNode ||
+                nt_kind(g->nt, recv) == NK_UnlessNode ||
+                nt_kind(g->nt, recv) == NK_CaseNode;
+    if (rwrap) buf_puts(b, "(");
     cr_emit_recv(g, recv, b);
+    if (rwrap) buf_puts(b, ")");
     buf_puts(b, "[");
     if (box_key) {
       buf_puts(b, "sp_box(");
@@ -10788,12 +10801,21 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
   }
 
   /* A poly hash parameter is emitted as Hash(SpValue, SpValue): a store boxes
-     both operands even when the receiver is not a pinned local. */
+     both operands even when the receiver is not a pinned local. The receiver is
+     parenthesized because it can be a multi-line `case`/`if` value
+     (`(cond ? {} : {})[k] = v`): without them Crystal parses `case ... end, x`
+     as a malformed argument list. */
   if (recv >= 0 && sp_streq(name, "[]=") && argc == 2 &&
       cr_recv_poly_hash_param(g, recv) &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    int hw = cr_peek(g, recv);
+    hw = hw >= 0 && (nt_kind(g->nt, hw) == NK_IfNode ||
+                     nt_kind(g->nt, hw) == NK_UnlessNode ||
+                     nt_kind(g->nt, hw) == NK_CaseNode);
     buf_puts(b, "sp_hash_store_any(");
+    if (hw) buf_puts(b, "(");
     cr_emit_recv(g, recv, b);
+    if (hw) buf_puts(b, ")");
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ", ");
@@ -10890,8 +10912,14 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
   }
   if (recv >= 0 && sp_streq(name, "[]=") && argc == 2 && poly_store &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    int hw = cr_peek(g, recv);
+    hw = hw >= 0 && (nt_kind(g->nt, hw) == NK_IfNode ||
+                     nt_kind(g->nt, hw) == NK_UnlessNode ||
+                     nt_kind(g->nt, hw) == NK_CaseNode);
     buf_puts(b, "sp_hash_store_any(");
+    if (hw) buf_puts(b, "(");
     cr_emit_recv(g, recv, b);
+    if (hw) buf_puts(b, ")");
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ", ");
@@ -11780,10 +11808,24 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       !cr_node_is_spvalue(g, recv) &&
       !cr_user_method_ok(g, name, srt, 0)) {
     g->uses_ident = 1;
+    /* A multi-line `if`/`case` operand must be parenthesized, or Crystal reads
+       the following comma as part of the control expression. */
+    int pw1 = cr_peek(g, recv);
+    int pw2 = cr_peek(g, argv[0]);
+    int w1 = pw1 >= 0 && (nt_kind(g->nt, pw1) == NK_IfNode ||
+                          nt_kind(g->nt, pw1) == NK_UnlessNode ||
+                          nt_kind(g->nt, pw1) == NK_CaseNode);
+    int w2 = pw2 >= 0 && (nt_kind(g->nt, pw2) == NK_IfNode ||
+                          nt_kind(g->nt, pw2) == NK_UnlessNode ||
+                          nt_kind(g->nt, pw2) == NK_CaseNode);
     buf_puts(b, "sp_ident(");
+    if (w1) buf_puts(b, "(");
     cr_emit_recv_nilok(g, recv, b);
+    if (w1) buf_puts(b, ")");
     buf_puts(b, ", ");
+    if (w2) buf_puts(b, "(");
     cr_emit_expr(g, argv[0], b);
+    if (w2) buf_puts(b, ")");
     buf_puts(b, ")");
     return 1;
   }

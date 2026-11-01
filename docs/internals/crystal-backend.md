@@ -7758,6 +7758,25 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 412: multi-line conditional receivers in helper calls (2 PASS) (2026-11-01)
+
+Both `expecting token ')', not ','` programs pass a multi-line `if`/`case` where
+Crystal needs one expression. `sp_ident`'s operands and the two
+`sp_hash_store_any(receiver, ...)` spellings now parenthesize a multi-line
+`if`/`unless`/`case` operand, so the comma after `end` is not parsed as part of
+the control expression. The generic index read parenthesizes such a receiver
+before `[` (`(c ? {} : {})[5]` previously emitted the `if ... end` and `[5]` as
+two statements, answering the hash where Ruby answers nil), and a conditional
+receiver whose analyzer kind is `TY_POLY_POLY_HASH` takes the boxed-key read and
+the miss-to-nil coalescing, matching Ruby's nil for a missing key. The
+parentheses are conditional on a control-expression operand/receiver, so other
+programs keep a byte-identical prelude. Manifest delta is exactly 2 programs,
+both BUILDFAIL→**PASS** and byte-identical to CRuby:
+`test_hash_literal_conditional_receiver_key` and
+`test_identity_conditional_poly_arms`. No baselined PASS changed status; no new
+DIFF. Gate green. Expected at HEAD: **PASS 1,350**, BUILDFAIL 340, REFUSED
+7,362. Recorded in `experiments/2026-11-01-multiline-conditional-receivers.md`.
+
 ### M3 iteration 411: run `20261101-000720` adopted (1,346 PASS) (2026-11-01)
 
 The driver's full delta run at the iteration-409 HEAD reports **PASS 1,346 /
