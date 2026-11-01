@@ -498,7 +498,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       (a single `_` between digits is read), tagging `sp_int_scan` on
       `uses_to_i_any` (`test_boxed_string_to_i_cruby` DIFF→PASS, nine manifest
       rows, no regressions), so the next adoption should read **1,388 PASS,
-      DIFF 102 (11 fixable), BUILDFAIL 320, REFUSED 7,347**. The
+      DIFF 102 (11 fixable), BUILDFAIL 320, REFUSED 7,347**. Iteration 444
+      adopts run `20261101-120700`: **1,388 PASS / DIFF 102 / BUILDFAIL 320 /
+      REFUSED 7,347**, its eight transitions exactly iterations 436–443, 0
+      regressions, the baseline re-baselined and the three DIFF→PASS inventory
+      rows removed. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

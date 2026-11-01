@@ -7758,6 +7758,26 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 444: run `20261101-120700` adopted (1,388 PASS) (2026-11-01)
+
+The driver's delta run at the iteration-443 HEAD is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,388 /
+DIFF 102 / EXITDIFF 2 / BUILDFAIL 320 / BUILDTIMEOUT 0 / REFUSED 7,347** over
+9,159 programs, with `crystal_corpus_gate.sh` reporting 0 regressions against
+the 1,380 baseline and the inventory 102/102 (11 fixable, 70 structural, 21
+environmental). Its eight transitions are exactly iterations 436–443, all
+BUILDFAIL→PASS or DIFF→PASS, with no PASS lost:
+`test_block_next_value_join`, `test_issue_3227_container`,
+`test_array_concat_nil_operand`, `test_stored_filter_enumerator_with_index`,
+`test_range_blockless_sort_by_enumerator`,
+`test_each_with_index_to_a_ignores_block`,
+`test_array_new_size_before_literal_fill` and `test_boxed_string_to_i_cruby`.
+The three DIFF→PASS rows leave `test/crystal_diff_inventory.tsv` (the driver
+recorded `inventory_rc 1` for them), so the file is 105 rows over the 102
+DIFFs. The baseline diff is those eight status rows only and every gate is
+green. Next item: the remaining 11 fixable DIFF rows and the concat
+element-type programs.
+
 ### M3 iteration 443: Ruby's underscore-tolerant `String#to_i` on a boxed value (1 DIFF→PASS) (2026-11-01)
 
 `test_boxed_string_to_i_cruby` was a DIFF because the boxed helper

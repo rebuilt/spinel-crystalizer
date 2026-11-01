@@ -1,11 +1,37 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 443: boxed String#to_i reads underscores)
-Base commit: `4dd04a88a` (iteration 442, Array.new negative-size message)
+Last updated: 2026-11-01 (iteration 444: run 20261101-120700 adopted)
+Base commit: `d4f506686` (iteration 443, boxed String#to_i underscores)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,388** expected at HEAD (adopted 1,380 from `20261101-050157`; +8 since);
+PASS **1,388** adopted at HEAD from run `20261101-120700` (0 regressions);
 DIFF **102** (11 fixable, 70 structural / 21 environmental); BUILDFAIL **320**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 444, 2026-11-01): **run `20261101-120700` adopted (1,388
+PASS, 0 regressions).** The driver's delta run at the iteration-443 HEAD is
+adopted and `test/crystal_corpus_baseline.txt` is re-baselined from it:
+**PASS 1,388 / DIFF 102 / EXITDIFF 2 / BUILDFAIL 320 / BUILDTIMEOUT 0 /
+REFUSED 7,347** over 9,159 programs, with the corpus gate 0 regressions against
+the 1,380 baseline and the inventory 102/102 (11 fixable, 70 structural, 21
+environmental). Its eight transitions are exactly iterations 436–443, all
+DIFF→PASS or BUILDFAIL→PASS with no PASS lost: `test_block_next_value_join`,
+`test_issue_3227_container`, `test_array_concat_nil_operand`,
+`test_stored_filter_enumerator_with_index`,
+`test_range_blockless_sort_by_enumerator`,
+`test_each_with_index_to_a_ignores_block`,
+`test_array_new_size_before_literal_fill` and `test_boxed_string_to_i_cruby`.
+The three DIFF→PASS rows are removed from `test/crystal_diff_inventory.tsv`
+(the driver recorded `inventory_rc 1` for them; it is `0` now), so the baseline
+diff is those eight status rows only and every gate is green. Recorded in
+`docs/internals/crystal-backend.md`.
+Next item: the remaining 11 fixable DIFF rows
+(`test_string_lshift_int_codepoint`, `test_route_bang_to_s_arg`,
+`test_optional_format_operand_hold`, `test_string_replace_prepend_insert_clear`,
+`test_string_case_map_default_i`, `test_i1027`, `test_array_zip_empty_hash_arg`,
+`test_array_pad_through_sequence_receiver`, `test_primitive_eq_user_class`,
+`test_static_class_test_on_array_class_eqq`, `test_optional_float_operand_hold`)
+and the remaining concat element-type programs; the poly-hash store model stays
+parked in `BLOCKERS.md` (boxed-hash model).
 
 Status (iteration 443, 2026-11-01): **Ruby's underscore-tolerant `String#to_i`
 on a boxed value (1 DIFF→PASS).** `test_boxed_string_to_i_cruby` was a DIFF

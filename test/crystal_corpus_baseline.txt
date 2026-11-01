@@ -126,7 +126,7 @@ REFUSED     test_array_concat_capture_identity
 REFUSED     test_array_concat_frozen_misfit_fallback
 PASS        test_array_concat_literal_order
 REFUSED     test_array_concat_misfit_frozen
-BUILDFAIL   test_array_concat_nil_operand
+PASS        test_array_concat_nil_operand
 REFUSED     test_array_concat_object_operand_turn
 REFUSED     test_array_concat_operand_order
 PASS        test_array_concat_raising_arg
@@ -254,7 +254,7 @@ REFUSED     test_array_new_fill_runs_before_size_check
 REFUSED     test_array_new_fill_sized
 REFUSED     test_array_new_forward_no_block
 PASS        test_array_new_poly_size
-DIFF        test_array_new_size_before_literal_fill
+PASS        test_array_new_size_before_literal_fill
 DIFF        test_array_nil_bit_after_shift_and_backtrack
 REFUSED     test_array_nil_elem_in_proved_loop
 REFUSED     test_array_nil_elem_through_answered_receiver
@@ -665,7 +665,7 @@ BUILDFAIL   test_block_local_shadow
 REFUSED     test_block_local_shadows_later_outer_local
 REFUSED     test_block_local_widens_map_result
 REFUSED     test_block_next_nil_typed_map
-BUILDFAIL   test_block_next_value_join
+PASS        test_block_next_value_join
 REFUSED     test_block_nil_fill
 REFUSED     test_block_on_user_call_receiver_once
 REFUSED     test_block_optional_before_required
@@ -922,7 +922,7 @@ REFUSED     test_boxed_string_index_symbol
 PASS        test_boxed_string_key_handle
 REFUSED     test_boxed_string_methods
 REFUSED     test_boxed_string_regexp_index
-DIFF        test_boxed_string_to_i_cruby
+PASS        test_boxed_string_to_i_cruby
 REFUSED     test_boxed_string_upto
 REFUSED     test_boxed_struct_aref
 REFUSED     test_boxed_struct_aref_other_classes
@@ -2267,7 +2267,7 @@ REFUSED     test_each_with_index_struct_present
 REFUSED     test_each_with_index_sum_block
 REFUSED     test_each_with_index_terminal_poly
 REFUSED     test_each_with_index_terminals
-DIFF        test_each_with_index_to_a_ignores_block
+PASS        test_each_with_index_to_a_ignores_block
 PASS        test_each_with_index_to_h
 PASS        test_each_with_object_empty_seed
 PASS        test_each_with_object_hash_seed
@@ -4393,7 +4393,7 @@ REFUSED     test_issue_3226
 PASS        test_issue_3227
 REFUSED     test_issue_3227_bang_mutators
 REFUSED     test_issue_3227_captured_shared
-BUILDFAIL   test_issue_3227_container
+PASS        test_issue_3227_container
 PASS        test_issue_3227_container_read_mutation
 REFUSED     test_issue_3227_corners
 PASS        test_issue_3227_cross_method
@@ -6648,7 +6648,7 @@ REFUSED     test_range_beginless_float_max_n
 REFUSED     test_range_beginless_reverse_each
 REFUSED     test_range_blockless_enumerators
 REFUSED     test_range_blockless_predicates
-BUILDFAIL   test_range_blockless_sort_by_enumerator
+PASS        test_range_blockless_sort_by_enumerator
 REFUSED     test_range_boxed_endpoints
 REFUSED     test_range_boxed_minmax
 PASS        test_range_boxed_open_inspect
@@ -7697,7 +7697,7 @@ REFUSED     test_stored_enumerator_each_method
 REFUSED     test_stored_enumerator_find_ifnone
 REFUSED     test_stored_enumerator_pair_yield
 REFUSED     test_stored_enumerator_reverse_each
-BUILDFAIL   test_stored_filter_enumerator_with_index
+PASS        test_stored_filter_enumerator_with_index
 REFUSED     test_store_into_nested_container_literal
 REFUSED     test_straight_line_append_accumulator
 REFUSED     test_str_append_accumulator
