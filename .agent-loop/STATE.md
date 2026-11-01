@@ -1,11 +1,27 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 424: yield of a nilable reader)
+Last updated: 2026-11-01 (iteration 425: adopted run `20261101-024715`)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,371** expected at HEAD (adopted 1,365 from `20261101-014921`; +6 since);
-DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL **334**;
-EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+PASS **1,371** adopted (run `20261101-024715`, 0 regressions); DIFF **105** (14
+fixable, 70 structural / 21 environmental); BUILDFAIL **334**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 425, 2026-11-01): **run `20261101-024715` adopted (1,371 PASS,
+0 regressions).** The driver's full delta run at the iteration-424 HEAD reports
+PASS 1,371 / DIFF 105 / EXITDIFF 2 / BUILDFAIL 334 / BUILDTIMEOUT 0 / REFUSED
+7,347 over 9,159 programs, with the corpus gate 0 regressions against the 1,365
+baseline and the inventory 105/105 (14 fixable, 70 structural, 21
+environmental). Its six transitions are exactly iterations 421–424, all
+BUILDFAIL→PASS: `test_issue_3319_comparable_mixed_sort`,
+`test_valued_break_deep`, `test_case_when_class_scalar_predicate`,
+`test_map_obj_array_poly_field`, `test_setter_value_nil_int_param_returned` and
+`test_setter_value_temp_many_inlines`; no PASS was lost.
+`test/crystal_corpus_baseline.txt` is re-baselined from it with the previous row
+order kept, so the diff is only the six status rows. Recorded in
+`docs/internals/crystal-backend.md`. Next item: the remaining concat
+element-type programs (`array_concat_boxed_into_nilable_number`,
+`concat_value_unheld_receiver`), then the poly-hash store clusters.
 
 Status (iteration 424, 2026-11-01): **a yield of a nilable reader asserts at the
 yield (1 PASS).** `class Box; attr_reader :v; def v=(x) = @v = x; end` has no
@@ -479,7 +495,7 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 424): the
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 425): the
 remaining concat element-type programs
 (`array_concat_boxed_into_nilable_number`, `concat_value_unheld_receiver`), then
 the poly-hash store clusters. The boxed class test

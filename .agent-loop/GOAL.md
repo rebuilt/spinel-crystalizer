@@ -417,7 +417,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       a nilable reader/getter so the block parameter stays concrete:
       `test_setter_value_temp_many_inlines` BUILDFAIL→PASS, no regressions, no
       new DIFF), so the next adoption should read **1,371 PASS, BUILDFAIL 334,
-      REFUSED 7,347**. The
+      REFUSED 7,347**. Iteration 425 adopts run `20261101-024715` (1,371 PASS /
+      DIFF 105 / BUILDFAIL 334 / REFUSED 7,347, 0 regressions): its six
+      transitions are exactly iterations 421–424 (all BUILDFAIL→PASS), the
+      baseline is re-baselined, and HEAD now equals the adopted counts. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

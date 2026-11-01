@@ -1329,7 +1329,7 @@ REFUSED     test_case_when_boxed_module_eq
 REFUSED     test_case_when_boxed_pattern
 REFUSED     test_case_when_builtin_value_const
 PASS        test_case_when_class
-BUILDFAIL   test_case_when_class_scalar_predicate
+PASS        test_case_when_class_scalar_predicate
 REFUSED     test_case_when_dynamic_regexp
 REFUSED     test_case_when_encoding_const
 REFUSED     test_case_when_lambda_predicate
@@ -4459,7 +4459,7 @@ REFUSED     test_issue_3315_int_enum_with_index_block
 PASS        test_issue_3316_tail_index_assign_value
 REFUSED     test_issue_3317_reader_concat_splat
 REFUSED     test_issue_3318_lazy_each_cons_chain
-BUILDFAIL   test_issue_3319_comparable_mixed_sort
+PASS        test_issue_3319_comparable_mixed_sort
 REFUSED     test_issue_3320_defined_anchored_const
 PASS        test_issue_3321_dir_reopen
 REFUSED     test_issue_3322_regex_escaped_quote_scan
@@ -4816,7 +4816,7 @@ PASS        test_map_bang_widens_element_type
 REFUSED     test_map_bang_with_index
 DIFF        test_map_block_string_new_join
 PASS        test_map_each_cons_typed
-BUILDFAIL   test_map_obj_array_poly_field
+PASS        test_map_obj_array_poly_field
 REFUSED     test_mapped_array_mutable_elements
 REFUSED     test_map_poly_next_value
 PASS        test_map_recv_emitted_once
@@ -7389,10 +7389,10 @@ REFUSED     test_setter_nullable_result
 REFUSED     test_setter_override_attr_value
 REFUSED     test_setter_temp_beside_block_alias
 BUILDFAIL   test_setter_value_nil_into_typed_writer
-BUILDFAIL   test_setter_value_nil_int_param_returned
+PASS        test_setter_value_nil_int_param_returned
 DIFF        test_setter_value_oint_temp_per_call
 BUILDFAIL   test_setter_value_poly_root
-BUILDFAIL   test_setter_value_temp_many_inlines
+PASS        test_setter_value_temp_many_inlines
 REFUSED     test_setter_yields_assigned_value
 REFUSED     test_sg_reader_object_after_respond_to
 PASS        test_shareable_constant
@@ -8940,7 +8940,7 @@ REFUSED     test_user_to_set_not_rewritten
 REFUSED     test_user_value_object_freeze
 BUILDFAIL   test_value_class_self_call_in_initialize
 REFUSED     test_valued_break
-BUILDFAIL   test_valued_break_deep
+PASS        test_valued_break_deep
 REFUSED     test_valued_break_ensure
 REFUSED     test_valued_break_proc
 REFUSED     test_valued_break_recv

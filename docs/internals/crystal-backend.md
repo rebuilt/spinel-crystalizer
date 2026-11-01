@@ -7758,6 +7758,22 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 425: run `20261101-024715` adopted (1,371 PASS) (2026-11-01)
+
+The driver's full delta run at the iteration-424 HEAD reports **PASS 1,371 /
+DIFF 105 / EXITDIFF 2 / BUILDFAIL 334 / BUILDTIMEOUT 0 / REFUSED 7,347** over
+9,159 programs, with the corpus gate 0 regressions against the 1,365 baseline
+and the inventory 105/105 (14 fixable, 70 structural, 21 environmental). Its six
+transitions are exactly iterations 421–424, all BUILDFAIL→PASS:
+`test_issue_3319_comparable_mixed_sort` (non-empty min/max),
+`test_valued_break_deep` (valued-break assert),
+`test_case_when_class_scalar_predicate`, `test_map_obj_array_poly_field` and
+`test_setter_value_nil_int_param_returned` (remapped type names), and
+`test_setter_value_temp_many_inlines` (yield of a nilable reader); no PASS was
+lost. `test/crystal_corpus_baseline.txt` is re-baselined from this run with the
+previous row order kept, so the diff is only the six status rows. HEAD now
+equals the adopted counts.
+
 ### M3 iteration 424: a yield of a nilable reader asserts at the yield (1 PASS) (2026-11-01)
 
 `class Box; attr_reader :v; def v=(x) = @v = x; end; end` has no `initialize`, so
