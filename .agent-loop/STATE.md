@@ -1,12 +1,32 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 417: endless-initialize ivar assignment)
+Last updated: 2026-11-01 (iteration 418: class-body Comparable/Math mixins)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,355** expected at HEAD (adopted 1,353 from `20261101-012456`; +2 this
+PASS **1,364** expected at HEAD (adopted 1,353 from `20261101-012456`; +11 this
 run); DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL
-**339**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,358**. Corpus is **9,159**
+**338**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,350**. Corpus is **9,159**
 programs.
+
+Status (iteration 418, 2026-11-01): **`include Comparable` / `include Math` in a
+class body (9 PASS).** `include Comparable` is a build error in Crystal (generic
+`Comparable(T)`), and `include Math` in a class was skipped so a bare `PI` did
+not resolve; `SomeModule.class` also rendered `Class` instead of Ruby's
+`Module`. `cr_include_decl` (now given the owning class) emits
+`include Comparable(<Class>)` when the class defines `<=>`, and the include plus
+a raising `<=>` when it does not (Ruby's use-site failure). It leaves the
+include refused when the includer is `Object`, when a `<=>` class has subclasses
+(a heterogeneous sort needs the parked boxed comparator), and when the `<=>` can
+answer nil. `include Math` is emitted as Crystal's own mixin and a user module's
+`.class` answers `SpClassName.new("Module")`. Manifest delta is 10 programs: 9
+PASS gains (seven REFUSED→PASS, two BUILDFAIL→PASS) and one REFUSED→BUILDFAIL
+exposure. The first cut emitted the include unconditionally and made four new
+DIFFs; the guards leave all four REFUSED, so no new DIFF lands. No baselined
+PASS changed status. Recorded in
+`experiments/2026-11-01-include-comparable.md`. Next item: the parked boxed
+comparator (`sp_cmp_any` has no user-object arm) would unlock the four
+Comparable programs the guards keep refused, then the remaining concat and
+poly-hash clusters.
 
 Status (iteration 417, 2026-11-01): **an endless `initialize` counts as
 assigning its ivars (1 PASS).** `def initialize(hp) = (@hp = hp)` and
@@ -363,11 +383,12 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 417): the
-`test_valued_break_deep` valued-break return model, then the remaining concat
-element-type programs (`array_concat_boxed_into_nilable_number`,
-`concat_value_unheld_receiver`) and the 3+3+2 poly-hash store clusters. The
-boxed class test (`test_ptr_array_push_poly_local`) needs
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 418): the
+parked boxed comparator (`sp_cmp_any` has no user-object arm), which would
+unlock the four Comparable programs the new guards keep refused; then the
+`test_valued_break_deep` valued-break return model and the remaining concat
+element-type programs. The boxed class test
+(`test_ptr_array_push_poly_local`) needs
 `sp_boxed_is?` AND a multi-argument boxed dispatch surface, because changing the
 `is_a?` condition breaks Crystal's narrowing of the following call — measured,
 parked for the dispatch rung.

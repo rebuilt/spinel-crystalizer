@@ -7758,6 +7758,27 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 418: `include Comparable` / `include Math` in a class body (9 PASS) (2026-11-01)
+
+Two clusters hinge on a class-body mixin: `include Comparable` is a build error
+(Crystal's Comparable is generic), and `include Math` in a class was skipped so a
+bare `PI` did not resolve; `SomeModule.class` also rendered `Class` instead of
+Ruby's `Module`. `cr_include_decl` (now given the owning `ClassInfo`, since the
+class body has no `cur_class`) emits `include Comparable(<Class>)` when the
+class defines `<=>`, and the include plus a raising `<=>` when it does not
+(Ruby's use-site failure for a class with no spaceship). It deliberately leaves
+the include refused when the includer is `Object`, when a `<=>` class has
+subclasses (a heterogeneous sort needs the parked boxed comparator), and when
+the `<=>` can answer nil (Ruby raises ArgumentError; a generic Comparable would
+silently diverge). `include Math` is emitted as Crystal's own mixin (PI/E
+resolve), and a user module's `.class` answers `SpClassName.new("Module")`.
+Manifest delta is 10 programs: 9 PASS gains (seven REFUSED→PASS, two
+BUILDFAIL→PASS) and one REFUSED→BUILDFAIL exposure. The first cut emitted the
+include unconditionally and made four new DIFFs; the guards leave all four
+REFUSED, so no new DIFF lands and no baselined PASS changed status. Gate green.
+Expected at HEAD: **PASS 1,364**, BUILDFAIL 338, REFUSED 7,350. Recorded in
+`experiments/2026-11-01-include-comparable.md`.
+
 ### M3 iteration 417: an endless `initialize` counts as assigning its ivars (1 PASS) (2026-11-01)
 
 `test_ivar_write_value_ptr_array` declares `@hp`/`@herd` from endless

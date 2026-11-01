@@ -382,7 +382,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `initialize` counts as assigning its ivars, through the parentheses the
       assignment is wrapped in: `test_ivar_write_value_ptr_array`
       BUILDFAIL→PASS, no regressions, no new DIFF), so the next adoption should
-      read **1,355 PASS, BUILDFAIL 339, REFUSED 7,358**. The
+      read **1,355 PASS, BUILDFAIL 339, REFUSED 7,358**. Iteration 418 adds nine
+      more (class-body `include Comparable` spells the generic type argument or
+      a Ruby-faithful raising spaceship, `include Math` is emitted, and a user
+      module's `.class` renders Module: seven REFUSED→PASS plus two
+      BUILDFAIL→PASS, with one REFUSED→BUILDFAIL exposure and the four
+      divergence-prone Comparable programs left refused), so the next adoption
+      should read **1,364 PASS, BUILDFAIL 338, REFUSED 7,350**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

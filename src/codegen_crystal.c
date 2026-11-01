@@ -15383,6 +15383,16 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      one exception class whose name the two runtimes spell differently. */
   if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "class") &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    /* Ruby's `SomeModule.class` is Module; Crystal's module `.class` is Class.
+       Answer the Ruby class value through the same name shim. */
+    if (nt_kind(g->nt, recv) == NK_ConstantReadNode) {
+      const char *cn = nt_str(g->nt, recv, "name");
+      int ci = cn ? comp_class_index(g->c, cn) : -1;
+      if (ci >= 0 && comp_class_is_module(g->c, &g->c->classes[ci])) {
+        buf_puts(b, "SpClassName.new(\"Module\")");
+        return 1;
+      }
+    }
     int render = g->cur_ctx.class_render;
     /* `$!.class` is Ruby lands on the exception class, whose Crystal spelling
        differs for several classes (`IO::Error` prints "IO::Error" where Ruby
@@ -18586,7 +18596,7 @@ static int cr_name_reopened(CrGen *g, const char *name) {
    `Math`, `Forwardable`, ...) is skipped instead: Crystal's versions need a type
    argument or have a different method surface, and the analyzer has already
    resolved the calls. Returns 1 when the statement was consumed. */
-static int cr_include_decl(CrGen *g, int id, Buf *b) {
+static int cr_include_decl(CrGen *g, ClassInfo *ci, int id, Buf *b) {
   const char *nm = nt_str(g->nt, id, "name");
   if (!nm || !sp_streq(nm, "include")) return 0;
   if (nt_ref(g->nt, id, "receiver") >= 0) return 0;
@@ -18603,6 +18613,64 @@ static int cr_include_decl(CrGen *g, int id, Buf *b) {
        mistranslate. */
     if (k == NK_ConstantPathNode) return 0;
     const char *mn = nt_str(g->nt, argv[i], "name");
+    /* `include Comparable`: Crystal's Comparable is generic, so a bare include
+       is a build error. Ruby's Comparable (even reopened by the program) adds
+       its comparison methods only where the class defines `<=>`; spell the
+       type argument there, and skip the include when it does not (the methods
+       would raise on use, as in Ruby). */
+    if (mn && sp_streq(mn, "Comparable")) {
+      int cid = ci ? (int)(ci - g->c->classes) : -1;
+      if (cid >= 0 && cid < g->c->nclasses) {
+        ClassInfo *cinfo = &g->c->classes[cid];
+        /* A reopen of Object supplies Comparable to every object in Ruby; the
+           Crystal reopen would alter the whole program's dispatch, so the
+           marker is left refused rather than half-emulated. */
+        if (cinfo->name && sp_streq(cinfo->name, "Object")) return 0;
+        Scope *cmp = cr_method_scope_in_chain(g, "<=>", cid);
+        /* A class hierarchy whose `<=>` is defined can reach a heterogeneous
+           sort, where `sp_cmp_any` has no user-object arm (a parked rung);
+           leaving the include out keeps that program refused. A class with no
+           `<=>` only needs the module's constants/methods, so a subclass does
+           not matter there. */
+        if (cmp && !comp_class_is_module(g->c, cinfo)) {
+          for (int c2 = 0; c2 < g->c->nclasses; c2++) {
+            if (c2 == cid || g->c->classes[c2].name == NULL) continue;
+            if (cr_class_in_chain(g, cid, c2)) return 0;
+          }
+        }
+        /* A `<=>` that can answer nil has no Ruby answer for a comparison
+           (ArgumentError at the use site); including Comparable would build a
+           program whose comparisons silently diverge, so leave it refused. */
+        if (cmp && (cmp->ret == TY_NIL || cmp->ret == TY_UNKNOWN ||
+                    cmp->ret == TY_POLY || cmp->ret_obj_may_nil))
+          return 0;
+        if (cmp) {
+          int tail = (cmp->body >= 0 &&
+                      nt_kind(g->nt, cmp->body) == NK_StatementsNode)
+                         ? cr_tail_stmt(g, cmp->body) : cmp->body;
+          if (cr_subtree_has_kind(g, tail, NK_NilNode)) return 0;
+        }
+        char cb[256];
+        cr_class_type_name(g->c->classes[cid].name, 0, cb, sizeof cb);
+        if (emitted) buf_puts(b, "\n");
+        cr_indent(b, 1);
+        buf_printf(b, "include Comparable(%s)\n", cb);
+        /* Without `<=>`, Ruby's Comparable adds methods that raise
+           NoMethodError on use (the receiver lacks the operator); Crystal's
+           generic module requires the abstract method to exist. A raising
+           `<=>` reproduces that use-site failure without inventing an order. */
+        if (!cmp) {
+          g->uses_no_method_error = 1;
+          cr_indent(b, 1);
+          buf_puts(b, "def <=>(other)\n");
+          cr_indent(b, 2);
+          buf_puts(b, "raise NoMethodError.new(\"undefined method '<=>'\")\n");
+          cr_indent(b, 1);
+          buf_puts(b, "end\n");
+        }
+      }
+      return 1;
+    }
     int mod = mn ? comp_class_index(g->c, mn) : -1;
     /* a user module: emit the include so Crystal mixes its methods in. Its
        methods must all be defined before the include textually; a module the
@@ -18617,11 +18685,17 @@ static int cr_include_decl(CrGen *g, int id, Buf *b) {
       buf_puts(b, g->c->classes[mod].name);
       continue;
     }
-    /* `Kernel`/`Math` are always present in Crystal and the analyzer resolved
-       their calls, so the marker is a no-op; skip it. Any OTHER builtin has a
-       Crystal surface that differs from Ruby's, so refuse rather than emit or
-       drop it silently. */
-    if (mn && (sp_streq(mn, "Kernel") || sp_streq(mn, "Math"))) continue;
+    /* `Math` is includable in Crystal and exposes PI/E lexically, matching
+       Ruby's include; `Kernel` is already always present, so its marker is a
+       no-op. Any OTHER builtin has a Crystal surface that differs from Ruby's,
+       so refuse rather than emit or drop it silently. */
+    if (mn && sp_streq(mn, "Math")) {
+      if (emitted) buf_puts(b, "\n");
+      cr_indent(b, 1);
+      buf_puts(b, "include Math\n");
+      return 1;
+    }
+    if (mn && sp_streq(mn, "Kernel")) continue;
     if (emitted) buf_puts(b, "\n");
     return 0;
   }
@@ -19402,7 +19476,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
                               "instance variable on a module an includer mixes in "
                               "(CRuby runs it on the instance, Crystal on the module)");
         continue;
-      } else if (kk == NK_CallNode && cr_include_decl(g, arr[i], b)) {
+      } else if (kk == NK_CallNode && cr_include_decl(g, ci, arr[i], b)) {
         /* `include M` / `include M, N`: Crystal's own `include` mixin needs the
            module's methods to already be Crystal type members, and a builtin
            mixin like Comparable needs a type argument (`Comparable(T)`) that
