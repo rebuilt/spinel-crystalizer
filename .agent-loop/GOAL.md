@@ -297,7 +297,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       BUILDFAIL→PASS, `test_issue_2912` BUILDFAIL→PASS,
       `test_string_scan_block_kept_mutation` REFUSED→PASS, six
       REFUSED→BUILDFAIL exposures), so the next adoption should read **1,329
-      PASS, BUILDFAIL 355, REFUSED 7,368**. The
+      PASS, BUILDFAIL 355, REFUSED 7,368**. Iteration 401 adds four more
+      (instance-variable SpStr mutators dispatch at run time: the ivar scan
+      exposure plus `test_issue_3227_cross_method`,
+      `test_scan_ivar_subject_method_in_block` and
+      `test_share_strings_rule_locals` REFUSED→PASS, with two
+      REFUSED→BUILDFAIL exposures and the boxed-element class test refused by
+      name so no new DIFF lands), so the next adoption should read **1,333
+      PASS, BUILDFAIL 356, REFUSED 7,363**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

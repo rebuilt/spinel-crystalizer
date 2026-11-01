@@ -624,6 +624,7 @@ static void cr_scan_spstr_params(CrGen *g);
 static void cr_scan_nilable_params(CrGen *g);
 static int cr_program_defines_method(CrGen *g, const char *name);
 static TyKind cr_ivar_type(CrGen *g, const char *name);
+static int cr_ivar_is_spstr(CrGen *g, ClassInfo *ci, const char *name);
 static int cr_user_method_ok(CrGen *g, const char *name, TyKind rt, int bare);
 static int cr_empty_literal_kind(CrGen *g, int id);
 static int cr_bare_empty_value(CrGen *g, int id);
@@ -1692,8 +1693,22 @@ static int cr_value_may_spstr(CrGen *g, int id) {
   return 0;
 }
 
+/* An instance-variable read in a class whose slot was assigned a mutable
+   SpStr: the emitted ivar type is `String | SpStr`, so a mutator on it needs
+   the runtime dispatch (`sp_mut_*`) rather than a direct `concat`/`<<` call
+   that String does not answer. */
+static int cr_ivar_read_is_spstr(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_InstanceVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, recv, "name");
+  Scope *sc = comp_scope_of(g->c, recv);
+  if (!n || !sc || sc->class_id < 0 || sc->class_id >= g->c->nclasses) return 0;
+  return cr_ivar_is_spstr(g, &g->c->classes[sc->class_id], n);
+}
+
 static int cr_read_may_spstr(CrGen *g, int recv) {
-  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  if (recv < 0) return 0;
+  if (nt_kind(g->nt, recv) != NK_LocalVariableReadNode)
+    return cr_ivar_read_is_spstr(g, recv);
   const char *n = nt_str(g->nt, recv, "name");
   return n && nameset_has(&g->spstr_maybe, n);
 }
@@ -2667,6 +2682,44 @@ static void cr_pin_add_ivar(CrGen *g, NameSet *s, const char *name) {
   cr_pin_ivar_key(k, sizeof k, g, name);
   nameset_add_copy(s, k);
 }
+/* An index read out of a pinned boxed array answers an SpValue element (the
+   carrier is Array(SpValue)). */
+static int cr_expr_is_boxed_elem(CrGen *g, int id) {
+  if (id < 0) return 0;
+  if (nt_kind(g->nt, id) == NK_ParenthesesNode)
+    return cr_expr_is_boxed_elem(g, nt_ref(g->nt, id, "body"));
+  if (nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm || !sp_streq(nm, "[]")) return 0;
+  int recv = nt_ref(g->nt, id, "receiver");
+  if (recv < 0) return 0;
+  if (nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
+    const char *rn = nt_str(g->nt, recv, "name");
+    return rn && cr_pin_has(g, &g->poly_arrays, recv, rn);
+  }
+  if (nt_kind(g->nt, recv) == NK_InstanceVariableReadNode)
+    return cr_pin_has_ivar(g, &g->poly_arrays, recv);
+  return 0;
+}
+
+/* True when a local's write in its own scope is an element read out of a pinned
+   boxed array: its emitted value is an SpValue, so a direct Crystal class test
+   on it always answers false. */
+static int cr_local_binds_boxed_elem(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, id, "name");
+  Scope *sc = comp_scope_of(g->c, id);
+  if (!n || !sc) return 0;
+  for (int w = 0; w < g->nt->count; w++) {
+    if (nt_kind(g->nt, w) != NK_LocalVariableWriteNode) continue;
+    const char *wn = nt_str(g->nt, w, "name");
+    if (!wn || !sp_streq(wn, n)) continue;
+    if (comp_scope_of(g->c, w) != sc) continue;
+    if (cr_expr_is_boxed_elem(g, nt_ref(g->nt, w, "value"))) return 1;
+  }
+  return 0;
+}
+
 static int cr_pin_has_ivar(CrGen *g, NameSet *s, int node) {
   const char *rn = nt_str(g->nt, node, "name");
   if (!rn) return 0;
@@ -15403,6 +15456,15 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       if (dst && sp_streq(cn, "String") &&
           (cr_read_is_spstr(g, argv[0]) || cr_read_may_spstr(g, argv[0])))
         dst = NULL;
+    }
+    if (dst && !cr_node_is_spvalue(g, argv[0]) &&
+        cr_local_binds_boxed_elem(g, argv[0])) {
+      cr_mark_unsupported(g, id, "a class test on a boxed container element "
+                                 "(the SpValue box carries no run-time class "
+                                 "test yet)");
+      buf_puts(b, "nil");
+      g->nil_ok = sav_nok;
+      return 1;
     }
     if (dst && !cr_node_is_spvalue(g, argv[0])) {
       buf_puts(b, "(");

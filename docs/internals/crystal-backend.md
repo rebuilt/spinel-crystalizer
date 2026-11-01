@@ -7758,6 +7758,27 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 401: instance-variable SpStr mutators dispatch at run time (4 PASS) (2026-10-31)
+
+The scan exposure `test_scan_ivar_subject_mutated_in_block` stopped on
+`undefined method 'concat' for String (compile-time type is (SpStr | String))`:
+`@s = +"abc"` already spells the ivar `String | SpStr` (iteration 400's scan
+helper made the block work), but the mutator arm only consulted the LOCAL SpStr
+sets, so `@s.concat("z")` was emitted raw. `cr_read_may_spstr` now also answers
+for an instance-variable read whose class marked it in `spstr_ivars`, routing
+`<<`/`concat`/`[]=`/bang mutators through the existing `sp_mut_*` runtime
+dispatch. Manifest delta is 7 programs: the target BUILDFAIL→**PASS** plus
+`test_issue_3227_cross_method`, `test_scan_ivar_subject_method_in_block` and
+`test_share_strings_rule_locals` REFUSED→**PASS**; two REFUSED→BUILDFAIL
+exposures and one unchanged-BUILDFAIL emission change. The first cut also
+unblocked `test_ptr_array_push_poly_local` into a new DIFF at
+`unless Text === t` (`t` is an `Array(SpValue)` element; the arm emitted a
+always-false `t.is_a?(Text)`). That shape is now refused by name
+(`cr_local_binds_boxed_elem` + `cr_expr_is_boxed_elem`), so the rung lands no
+new DIFF; the refusal is a named construct, not a placeholder. No baselined
+PASS changed status; gate green. Expected at HEAD: **PASS 1,333**, BUILDFAIL
+356, REFUSED 7,363. Recorded in `experiments/2026-10-31-ivar-spstr-mutator.md`.
+
 ### M3 iteration 400: String#scan on the mutable-String representation (15 PASS) (2026-10-31)
 
 The survey's two largest BUILDFAIL clusters are one seam: `String#scan` was

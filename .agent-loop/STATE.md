@@ -1,14 +1,34 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 400: String#scan on the mutable-String
-representation)
+Last updated: 2026-10-31 (iteration 401: instance-variable SpStr mutators)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,314** adopted (run `20261031-174500`, 0 regressions), **1,329**
-expected at HEAD (iteration 400: +15, 0 PASS regressions); DIFF **105** (14
-fixable, 70 structural / 21 environmental); BUILDFAIL **355** expected (363 at
-the adopted run); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,368** expected;
+PASS **1,314** adopted (run `20261031-174500`, 0 regressions), **1,333**
+expected at HEAD (iterations 400–401: +19, 0 PASS regressions); DIFF **105** (14
+fixable, 70 structural / 21 environmental); BUILDFAIL **356** expected (363 at
+the adopted run); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,363** expected;
 Corpus is **9,159** programs.
+
+Status (iteration 401, 2026-10-31): **instance-variable SpStr mutators dispatch
+at run time (4 PASS).** `@s = +"abc"` already spells an ivar `String | SpStr`,
+but the mutator arm only consulted the local SpStr sets, so `@s.concat("z")`
+emitted a raw call String does not answer. `cr_read_may_spstr` now also answers
+for an ivar read whose class marked it in `spstr_ivars`, routing
+`<<`/`concat`/`[]=`/bang mutators through the existing `sp_mut_*` dispatch.
+Manifest delta is 7 programs: `test_scan_ivar_subject_mutated_in_block`
+BUILDFAIL→**PASS**, `test_issue_3227_cross_method`,
+`test_scan_ivar_subject_method_in_block` and `test_share_strings_rule_locals`
+REFUSED→**PASS**, two REFUSED→BUILDFAIL exposures, one unchanged-BUILDFAIL
+emission change. The first cut exposed `test_ptr_array_push_poly_local` as a new
+DIFF at `Text === t` on a boxed array element; that shape is now refused by name
+(`cr_local_binds_boxed_elem`), so no new DIFF lands. No baselined PASS changed
+status. Recorded in `experiments/2026-10-31-ivar-spstr-mutator.md`. Next item:
+the boxed class test (`sp_boxed_is?` + element-boxed-local tracking) to make
+`test_ptr_array_push_poly_local` PASS; then the accumulated exposures
+(`scan_call_subject_mutated_in_block`, `scan_param_subject_*`,
+`scan_subject_exception_to_s`, `ivar_nil_guard_reads_slot_not_hold`,
+`scan_param_subject_implicit_calls`), then the remaining survey clusters (4
+`Pointer#copy_from`, 3 `undefined method 'n' for SpValue`, 3+3+2 hash stores).
 
 Status (iteration 400, 2026-10-31): **String#scan on the mutable-String
 representation lands (15 PASS).** The survey's two largest BUILDFAIL clusters —
@@ -52,8 +72,9 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item: the six iteration-400 scan
-exposures (each a singleton), then the remaining survey clusters (4
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 401): the
+boxed class test (`sp_boxed_is?`) for `test_ptr_array_push_poly_local`, then the
+accumulated scan/ivar exposures, then the remaining survey clusters (4
 `Pointer#copy_from`, 3 `undefined method 'n' for SpValue`, 3+3+2 hash stores).
 The 14 fixable DIFF rows are the other frontier.
 
