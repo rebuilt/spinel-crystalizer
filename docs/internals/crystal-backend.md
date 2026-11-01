@@ -7758,6 +7758,21 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 431: IO#isatty is #tty? under another name (1 PASS) (2026-11-01)
+
+`STDERR.isatty` failed (`undefined method 'isatty' for IO::FileDescriptor`);
+Crystal spells the predicate `tty?` and Ruby has both names. A zero-argument
+`isatty` on an IO receiver (`srt == TY_IO` or an IO global constant) now emits
+`(recv).tty?`, unless a user method owns the name. Manifest delta is exactly 1
+program: `test_io_stdout_tty_chain` BUILDFAIL→**PASS**, byte-identical to CRuby
+(the harness redirects the streams, so both predicates answer false). No other
+emission moved; no new DIFF. The mutable-value Hash ivar prototype is recorded
+in `experiments/2026-11-01-mutable-hash-ivar-probe.md`: it makes the class
+consistent but the program then stops on the union HASH STORE, which needs the
+parked poly-hash model; moved no status and was reverted. Gate green. Expected
+at HEAD: **PASS 1,377**, BUILDFAIL 328, REFUSED 7,347. Recorded in
+`experiments/2026-11-01-io-isatty.md`.
+
 ### M3 iteration 430: run `20261101-035803` adopted (1,376 PASS) (2026-11-01)
 
 The driver's full delta run at the iteration-429 HEAD reports **PASS 1,376 /

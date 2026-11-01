@@ -14061,6 +14061,15 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ".fd.to_i64");
     return 1;
   }
+  /* Ruby's IO#isatty is the alias of #tty?; Crystal spells only `tty?`. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "isatty") &&
+      (srt == TY_IO || cr_recv_is_io_const(g, recv)) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    buf_puts(b, "(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ").tty?");
+    return 1;
+  }
   /* Ruby's IO#sync reads the mode; Crystal spells the getter `sync?`. */
   if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "sync") &&
       (srt == TY_IO || cr_recv_is_io_const(g, recv)) &&

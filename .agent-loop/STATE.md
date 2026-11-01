@@ -1,11 +1,26 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 430: adopted run `20261101-035803`)
+Last updated: 2026-11-01 (iteration 431: IO#isatty)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,376** adopted (run `20261101-035803`, 0 regressions); DIFF **105** (14
-fixable, 70 structural / 21 environmental); BUILDFAIL **329**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+PASS **1,377** expected at HEAD (adopted 1,376 from `20261101-035803`; +1 this
+run); DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL
+**328**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159**
+programs.
+
+Status (iteration 431, 2026-11-01): **IO#isatty is #tty? under another name (1
+PASS).** `STDERR.isatty` failed; Crystal spells the predicate `tty?`. A
+zero-argument `isatty` on an IO receiver (`srt == TY_IO` or an IO global
+constant) now emits `(recv).tty?`, unless a user method owns the name. Manifest
+delta is exactly 1 program: `test_io_stdout_tty_chain` BUILDFAIL→**PASS**,
+byte-identical to CRuby. The mutable-value Hash ivar prototype is recorded in
+`experiments/2026-11-01-mutable-hash-ivar-probe.md`: the class becomes
+consistent, but the program then stops on the union HASH STORE, which needs the
+parked poly-hash model; moved no status and was reverted. No other emission
+moved; no new DIFF. Recorded in `experiments/2026-11-01-io-isatty.md`. Next item:
+the parked poly-hash model for union hash stores, then the remaining concat
+element-type programs, the stored-filter/with_index enumerator and the
+`Range#sort_by` enumerator.
 
 Status (iteration 430, 2026-11-01): **run `20261101-035803` adopted (1,376 PASS,
 0 regressions).** The driver's full delta run at the iteration-429 HEAD reports
@@ -579,10 +594,11 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 430): the
-mutable-value Hash store (`Hash(String,String)#[]= SpStr`), then the remaining
-concat element-type programs and the poly-hash store clusters. The boxed class
-test (`test_ptr_array_push_poly_local`) needs
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 431): the
+parked poly-hash model for union hash stores, then the remaining concat
+element-type programs, the stored-filter/with_index enumerator and the
+`Range#sort_by` enumerator. The boxed class test
+(`test_ptr_array_push_poly_local`) needs
 `sp_boxed_is?` AND a multi-argument boxed dispatch surface, because changing the
 `is_a?` condition breaks Crystal's narrowing of the following call — measured,
 parked for the dispatch rung.
