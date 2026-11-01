@@ -7758,6 +7758,26 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 405: an exception's mutable message keeps its identity (1 PASS) (2026-10-31)
+
+`test_scan_subject_exception_to_s` has `t = +"abc"; ex = RuntimeError.new(t);
+s = ex.to_s`, then the block grows `t` and the scan must raise
+`"string modified"` because Ruby's `Exception#to_s` answers the SAME String
+object. At HEAD the program was BUILDFAIL (`RuntimeError.new` takes a Crystal
+`String`, not an `SpStr`), and a `.to_s` snapshot would lose the alias, which
+was measured in CRuby (`s` sees `"abcz"` after `t << "z"`). The emitter now
+takes the shape only when it can prove no escape: the write
+`ex = Cls.new(arg)` is a BUILTIN exception with an SpStr argument, and every
+read of `ex` in the same scope is a zero-argument `to_s`/`message` receiver
+(`cr_exception_local_msg_spstr`/`cr_exc_new_alias_arg`). The constructor emits
+`Cls.new(arg.to_s)` and those reads emit the original SpStr expression, so the
+identity survives. Any other use (a user exception class, an escaping local, a
+different call) keeps the old path. Manifest delta is exactly 1 program: the
+target BUILDFAIL→**PASS**, byte-identical to CRuby. No other emission moved; no
+new DIFF. Gate green. Expected at HEAD: **PASS 1,338**, BUILDFAIL 351,
+REFUSED 7,363. Recorded in
+`experiments/2026-10-31-exception-message-identity.md`.
+
 ### M3 iteration 404: an SpStr-array parameter pins its annotation and call site (2 PASS) (2026-10-31)
 
 Both remaining `scan_param_subject_*` programs push the scan's mutable match

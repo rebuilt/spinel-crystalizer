@@ -1,13 +1,31 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 404: SpStr-array parameters)
+Last updated: 2026-10-31 (iteration 405: exception message identity)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,314** adopted (run `20261031-174500`, 0 regressions), **1,337**
-expected at HEAD (iterations 400–404: +23, 0 PASS regressions); DIFF **105** (14
-fixable, 70 structural / 21 environmental); BUILDFAIL **352** expected (363 at
+PASS **1,314** adopted (run `20261031-174500`, 0 regressions), **1,338**
+expected at HEAD (iterations 400–405: +24, 0 PASS regressions); DIFF **105** (14
+fixable, 70 structural / 21 environmental); BUILDFAIL **351** expected (363 at
 the adopted run); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,363** expected;
 Corpus is **9,159** programs.
+
+Status (iteration 405, 2026-10-31): **an exception's mutable message keeps its
+identity (1 PASS).** `ex = RuntimeError.new(t); s = ex.to_s` where `t` is an
+SpStr: Ruby's `Exception#to_s` answers the same String object, so growing `t` in
+the scan block must raise `"string modified"` (measured in CRuby). Crystal's
+Exception takes a `String`, and a `.to_s` snapshot loses the alias. The emitter
+takes the shape only when it can prove no escape: the write is a BUILTIN
+exception construct with an SpStr argument and every read of the exception local
+in the same scope is a zero-argument `to_s`/`message` receiver
+(`cr_exception_local_msg_spstr`/`cr_exc_new_alias_arg`). The constructor emits
+`Cls.new(arg.to_s)` and those reads emit the original SpStr expression. Manifest
+delta is exactly 1 program: `test_scan_subject_exception_to_s`
+BUILDFAIL→**PASS**, byte-identical to CRuby. No other emission moved; no new
+DIFF. Recorded in `experiments/2026-10-31-exception-message-identity.md`. Next
+item: the remaining exposures (`ivar_nil_guard_reads_slot_not_hold`,
+`scan_param_subject_implicit_calls`) and the survey clusters (4
+`Pointer#copy_from`, 3 `undefined method 'n' for SpValue`, 3+3+2 hash stores);
+the boxed class test still needs a multi-argument boxed dispatch surface.
 
 Status (iteration 404, 2026-10-31): **an SpStr-array parameter pins its
 annotation and call site (2 PASS).** Both remaining `scan_param_subject_*`
@@ -133,14 +151,14 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 404):
-`scan_subject_exception_to_s`, then the remaining exposures
-(`ivar_nil_guard_reads_slot_not_hold`, `scan_param_subject_implicit_calls`) and
-the survey clusters (4 `Pointer#copy_from`, 3 `undefined method 'n' for
-SpValue`, 3+3+2 hash stores). The boxed class test
-(`test_ptr_array_push_poly_local`) needs `sp_boxed_is?` AND a multi-argument
-boxed dispatch surface, because changing the `is_a?` condition breaks Crystal's
-narrowing of the following call — measured, parked for the dispatch rung.
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 405): the
+remaining exposures (`ivar_nil_guard_reads_slot_not_hold`,
+`scan_param_subject_implicit_calls`) and the survey clusters (4
+`Pointer#copy_from`, 3 `undefined method 'n' for SpValue`, 3+3+2 hash stores).
+The boxed class test (`test_ptr_array_push_poly_local`) needs `sp_boxed_is?` AND
+a multi-argument boxed dispatch surface, because changing the `is_a?` condition
+breaks Crystal's narrowing of the following call — measured, parked for the
+dispatch rung.
 The 14 fixable DIFF rows are the other frontier.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).

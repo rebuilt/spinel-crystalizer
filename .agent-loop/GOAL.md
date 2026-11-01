@@ -316,7 +316,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       parameter pins its `Array(SpStr)` annotation and the call site's empty
       literal: both `scan_param_subject_*` BUILDFAIL→PASS, no regressions, no
       new DIFF), so the next adoption should read **1,337 PASS, BUILDFAIL 352,
-      REFUSED 7,363**. The
+      REFUSED 7,363**. Iteration 405 adds one more (an exception's mutable
+      message keeps its identity through an alias-proofed constructor+to_s
+      rewrite: `test_scan_subject_exception_to_s` BUILDFAIL→PASS, no
+      regressions, no new DIFF), so the next adoption should read **1,338 PASS,
+      BUILDFAIL 351, REFUSED 7,363**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

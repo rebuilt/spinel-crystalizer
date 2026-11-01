@@ -5383,17 +5383,95 @@ static const char *cr_exception_name(CrGen *g, const char *ruby) {
   return NULL;
 }
 
+/* ---- Ruby's exception message identity ----
+   `RuntimeError.new(t)` stores the String object t, and `#to_s`/`#message`
+   answer that same object back. Crystal's Exception copies the message into a
+   String, so the identity is lost. When the message is a mutable SpStr the
+   identity is observable (`s = ex.to_s; ...; s` sees later mutations), so the
+   emitter keeps it at the source level: the constructor takes `arg.to_s` (so
+   Crystal builds), and reads of that local's `to_s`/`message` in the SAME scope
+   are rewritten to the original SpStr expression. The shape is taken only when
+   the exception local's every read is such a call, so an escaping exception
+   keeps the old (build-error) path instead of silently snapshotting. */
+
+/* `id` is `Cls.new(arg)` for a BUILTIN exception class with an SpStr argument.
+   Returns 1 and sets *arg when so. A user exception class is excluded: its
+   initialize is user code and may take a different type. */
+static int cr_exc_new_spstr(CrGen *g, int id, int *arg) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm || !sp_streq(nm, "new")) return 0;
+  int recv = nt_ref(g->nt, id, "receiver");
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_ConstantReadNode) return 0;
+  const char *rn = nt_str(g->nt, recv, "name");
+  if (!rn || comp_class_index(g->c, rn) >= 0) return 0;
+  const char *cn = cr_exception_name(g, rn);
+  if (!cn || !*cn) return 0;
+  int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+  if (argc != 1 || !cr_value_is_spstr(g, argv[0])) return 0;
+  *arg = argv[0];
+  return 1;
+}
+
+/* The SpStr message node of an exception local all of whose reads in its scope
+   are `to_s`/`message` receivers; -1 otherwise. */
+static int cr_exception_local_msg_spstr(CrGen *g, int read) {
+  if (read < 0 || nt_kind(g->nt, read) != NK_LocalVariableReadNode) return -1;
+  const char *n = nt_str(g->nt, read, "name");
+  Scope *sc = comp_scope_of(g->c, read);
+  if (!n || !sc || !g->parent) return -1;
+  int arg = -1, nwrites = 0;
+  for (int w = 0; w < g->nt->count; w++) {
+    if (nt_kind(g->nt, w) != NK_LocalVariableWriteNode) continue;
+    if (comp_scope_of(g->c, w) != sc) continue;
+    const char *wn = nt_str(g->nt, w, "name");
+    if (!wn || !sp_streq(wn, n)) continue;
+    int a = -1;
+    if (cr_exc_new_spstr(g, nt_ref(g->nt, w, "value"), &a)) { arg = a; nwrites++; }
+  }
+  if (nwrites != 1 || arg < 0) return -1;
+  for (int r = 0; r < g->nt->count; r++) {
+    if (nt_kind(g->nt, r) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, r, "name");
+    if (!rn || !sp_streq(rn, n)) continue;
+    if (comp_scope_of(g->c, r) != sc) continue;
+    int par = g->parent[r];
+    if (par < 0 || nt_kind(g->nt, par) != NK_CallNode) return -1;
+    const char *pnm = nt_str(g->nt, par, "name");
+    int pr = nt_ref(g->nt, par, "receiver");
+    int pargc = 0; call_args(g->nt, par, &pargc);
+    if (pr != r || !pnm || pargc != 0 ||
+        !(sp_streq(pnm, "to_s") || sp_streq(pnm, "message")))
+      return -1;
+  }
+  return arg;
+}
+
+/* The same alias proof keyed from the constructor expression: its parent must be
+   the local write that cr_exception_local_msg_spstr accepts. */
+static int cr_exc_new_alias_arg(CrGen *g, int new_id) {
+  int arg = -1;
+  if (!g->parent || !cr_exc_new_spstr(g, new_id, &arg)) return -1;
+  int par = g->parent[new_id];
+  if (par < 0 || nt_kind(g->nt, par) != NK_LocalVariableWriteNode) return -1;
+  int r = -1;
+  for (int id = 0; id < g->nt->count; id++)
+    if (nt_kind(g->nt, id) == NK_LocalVariableReadNode && g->parent[id] >= 0) {
+      const char *rn = nt_str(g->nt, id, "name");
+      const char *wn = nt_str(g->nt, par, "name");
+      if (rn && wn && sp_streq(rn, wn) &&
+          comp_scope_of(g->c, id) == comp_scope_of(g->c, par)) { r = id; break; }
+    }
+  if (r < 0) return -1;
+  int a2 = cr_exception_local_msg_spstr(g, r);
+  return a2 == arg ? arg : -1;
+}
+
 /* The Crystal superclass to write for a user EXCEPTION class whose Ruby base has
-   no emitted Crystal class of its own (`class MyErr < StandardError`, `<
-   NoMethodError`, `< FrozenError`, ...). Emitting no parent lost the message
-   constructor, so `MyErr.new("boom")` failed to compile ("wrong number of
-   arguments for 'MyErr.new' (given 1, expected 0)"). Naming the base through
-   cr_exception_name keeps the bases Crystal HAS exact (ArgumentError,
-   RuntimeError, ZeroDivisionError->DivisionByZeroError) and falls back to
-   Exception when the Ruby base has no Crystal name. That widening is invisible
-   in the subset: the ancestor relation is only observable through is_a? /
-   superclass / ancestors (all refused), and the one broad rescue (StandardError
-   and the bare form) already maps to Exception. NULL for a non-exception class. */
+   no emitted Crystal class of its own (`class MyErr < StandardError`, ...).
+   Naming the base through cr_exception_name keeps the bases Crystal HAS exact
+   and falls back to Exception when the Ruby base has no Crystal name. NULL for
+   a non-exception class. */
 static const char *cr_exception_superclass(CrGen *g, ClassInfo *ci) {
   int cidx = (int)(ci - g->c->classes);
   if (cidx < 0 || cidx >= g->c->nclasses) return NULL;
@@ -12296,6 +12374,29 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* A builtin exception constructed with a Ruby-mutable message, where every
+     read of the exception local is a `to_s`/`message` in the same scope: pass
+     the snapshot Crystal needs at construction, and answer the reads with the
+     original SpStr (see cr_exc_new_alias_arg). Any other use keeps the old
+     path. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "new")) {
+    int arg = cr_exc_new_alias_arg(g, id);
+    if (arg >= 0) {
+      const char *rn = nt_str(g->nt, recv, "name");
+      const char *cn = rn ? cr_exception_name(g, rn) : NULL;
+      if (cn && *cn) {
+        buf_printf(b, "%s.new(", cn);
+        cr_emit_expr(g, arg, b);
+        buf_puts(b, ".to_s)");
+        return 1;
+      }
+    }
+  }
+  if (recv >= 0 && argc == 0 && block < 0 &&
+      (sp_streq(name, "to_s") || sp_streq(name, "message"))) {
+    int arg = cr_exception_local_msg_spstr(g, recv);
+    if (arg >= 0) { cr_emit_expr(g, arg, b); return 1; }
+  }
   /* A Struct constructor that does not pass every member: Ruby leaves the
      omitted ones nil (`Rec.new` on `Struct.new(:id, :name)` answers a Rec whose
      members are nil), which needs every member declared `T?` -- a change to the
