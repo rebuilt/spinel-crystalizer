@@ -7758,6 +7758,25 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 455: a numeric `==` delegates to the other operand's `==` (1 DIFF→PASS) (2026-11-01)
+
+`test_primitive_eq_user_class` differed on ONE line: `5 == Wrapper.new(5)` is
+true in CRuby and false in the emitted `5_i64 == Wrapper.new(5_i64)`. CRuby's
+`Integer#==` (and `Float#==`) is `rb_equal(other, self)` for a non-Numeric
+operand — it calls the OTHER operand's `==` with the number — while Crystal's
+`Int#==` is simply false for a non-number; `String#==`, `Symbol#==` and `nil#==`
+do not delegate, and those lines already agreed. `cr_emit_binop`'s comparison
+block now emits `(<arg>) == (<recv>)` for `==`/`!=` with an Int/BigInt/Float
+receiver, a user-object argument and a side-effect-free receiver (a literal or a
+local read, so swapping the evaluation order cannot be observed). The same
+spelling keeps the sibling `Box` class correct: its emitted `==` parameter is
+narrowed (`(String | SpStr)?`), so Crystal resolves `box == 5` to `Object#==`
+(false), which is what Ruby's `Box#==(5)` answers through `other.is_a?(Box)`.
+Manifest delta is exactly 1 program: the target DIFF→**PASS**, byte-identical on
+all 50 lines (both directions, every primitive, and `!=`). Gate green. Expected
+at HEAD: **PASS 1,396**, DIFF **94** (4 fixable), BUILDFAIL 320, REFUSED 7,347.
+Recorded in `experiments/2026-11-01-numeric-eq-delegation.md`.
+
 ### M3 iteration 454: run `20261101-141218` adopted (1,395 PASS) (2026-11-01)
 
 The driver's delta run at the iteration-453 HEAD is adopted and

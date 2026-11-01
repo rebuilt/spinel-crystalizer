@@ -539,7 +539,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       Iteration 454 adopts run `20261101-141218`: **1,395 PASS / DIFF 95 /
       BUILDFAIL 320 / REFUSED 7,347**, its four transitions exactly iterations
       450–453 (all DIFF→PASS), 0 regressions, the baseline re-baselined and the
-      four inventory rows removed. The
+      four inventory rows removed. Iteration 455 makes a numeric `==`/`!=`
+      delegate to the other operand's `==` (CRuby's `Integer#==` for a
+      non-Numeric), fixing `test_primitive_eq_user_class` DIFF→PASS with one
+      manifest row and no regressions, so the next adoption should read
+      **1,396 PASS, DIFF 94 (4 fixable), BUILDFAIL 320, REFUSED 7,347**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

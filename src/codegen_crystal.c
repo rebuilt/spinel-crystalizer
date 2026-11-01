@@ -10011,6 +10011,28 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, ")");
       return 1;
     }
+    /* Ruby's Integer#== / Float#== DELEGATE to the other operand's `==` when it
+       is not a Numeric (`5 == obj` calls `obj == 5`), while Crystal's Int#== is
+       simply false for a non-number. Emit the delegated spelling, which answers
+       the class's own `==` (or Object#== when its emitted parameter does not
+       match, which is what a class narrowing its parameter says for a
+       non-matching value anyway). The receiver is a literal or a local read, so
+       swapping the evaluation order cannot be observed. */
+    if ((sp_streq(name, "==") || sp_streq(name, "!=")) && argc == 1 &&
+        (comp_ntype(g->c, recv) == TY_INT || comp_ntype(g->c, recv) == TY_BIGINT ||
+         comp_ntype(g->c, recv) == TY_FLOAT) &&
+        ty_is_object(comp_ntype(g->c, argv[0])) &&
+        (nt_kind(g->nt, recv) == NK_IntegerNode ||
+         nt_kind(g->nt, recv) == NK_FloatNode ||
+         nt_kind(g->nt, recv) == NK_LocalVariableReadNode) &&
+        !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+      buf_puts(b, "(");
+      cr_emit_expr(g, argv[0], b);
+      buf_printf(b, ") %s (", name);
+      cr_emit_expr(g, recv, b);
+      buf_puts(b, ")");
+      return 1;
+    }
     /* `x == nil` / `x != nil` is the other spelling of "does this read have a
        value", so the left operand is a nil-tolerant position too. */
     int savb = g->nil_ok;

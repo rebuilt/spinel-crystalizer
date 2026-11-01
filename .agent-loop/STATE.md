@@ -1,11 +1,35 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 454: run 20261101-141218 adopted)
-Base commit: `eac44b4a5` (iteration 453, to_s keeps the SpStr handle)
+Last updated: 2026-11-01 (iteration 455: numeric == delegates)
+Base commit: `118719646` (iteration 454, run 20261101-141218 adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,395** adopted at HEAD from run `20261101-141218` (0 regressions);
-DIFF **95** (5 fixable, 69 structural / 21 environmental); BUILDFAIL **320**;
+PASS **1,396** expected at HEAD (adopted 1,395 from `20261101-141218`; +1 since);
+DIFF **94** (4 fixable, 69 structural / 21 environmental); BUILDFAIL **320**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 455, 2026-11-01): **a numeric `==` delegates to the other
+operand's `==` (1 DIFF→PASS).** `test_primitive_eq_user_class` differed on one
+line: `5 == Wrapper.new(5)` is true in CRuby and was false in the emitted
+`5_i64 == Wrapper.new(5_i64)`. CRuby's `Integer#==` (and `Float#==`) calls the
+OTHER operand's `==` with the number for a non-Numeric operand, while Crystal's
+`Int#==` is simply false for a non-number (`String#==`, `Symbol#==` and `nil#==`
+do not delegate, and those lines already agreed). `cr_emit_binop`'s comparison
+block now emits `(<arg>) == (<recv>)` for `==`/`!=` with an Int/BigInt/Float
+receiver, a user-object argument and a side-effect-free receiver (a literal or a
+local read, so the swapped evaluation order cannot be observed); a user-defined
+operator keeps its path. The same spelling keeps the sibling `Box` class
+correct: its emitted `==` parameter is narrowed, so Crystal resolves `box == 5`
+to `Object#==` (false), which is what Ruby's `Box#==(5)` answers through
+`other.is_a?(Box)`. Manifest delta is exactly 1 program: the target
+DIFF→**PASS**, byte-identical on all 50 lines. Gate green (inventory unchanged,
+ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-01-numeric-eq-delegation.md`.
+Next item: the remaining 4 fixable DIFF rows
+(`test_static_class_test_on_array_class_eqq` (a user `Class#===` override
+defeating the static class-test fold), `test_string_case_map_default_i`
+(Unicode case mapping), `test_array_pad_through_sequence_receiver` (the
+nil-padding representation, parked nil-extension territory), `test_i1027` (the
+parked `String.new` rung)); the parked seams stay in `BLOCKERS.md`.
 
 Status (iteration 454, 2026-11-01): **run `20261101-141218` adopted (1,395 PASS,
 0 regressions).** The driver's delta run at the iteration-453 HEAD is adopted
