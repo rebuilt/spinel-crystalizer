@@ -435,7 +435,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_append_hash_literal_through_untyped_index` and
       `test_append_through_reader_reached_twice` BUILDFAIL→PASS, no regressions,
       no new DIFF), so the next adoption should read **1,375 PASS, BUILDFAIL
-      330, REFUSED 7,347**. The
+      330, REFUSED 7,347**. Iteration 429 adds one more (a String pushed into an
+      `Array(SpStr)` is wrapped, and `puts` on an SpStr takes the String
+      overload's trailing-newline rule: `test_issue_3298` BUILDFAIL→PASS, no
+      regressions, no new DIFF), so the next adoption should read **1,376 PASS,
+      BUILDFAIL 329, REFUSED 7,347**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

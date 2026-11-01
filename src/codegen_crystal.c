@@ -5110,6 +5110,24 @@ static void cr_emit_union_elem_op(CrGen *g, const char *op, int recv, int arg,
                 "immutable String or nil\")\nend)", op);
 }
 
+/* A receiver whose emitted array type is Array(SpStr): a tracked local, or an
+   ivar whose declaration cr_ivar_spstr_array spells Array(SpStr). */
+static int cr_recv_is_spstr_array(CrGen *g, int recv) {
+  if (recv < 0) return 0;
+  if (nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
+    const char *n = nt_str(g->nt, recv, "name");
+    return n && nameset_has(&g->spstr_arrays, n);
+  }
+  if (nt_kind(g->nt, recv) == NK_InstanceVariableReadNode) {
+    const char *n = nt_str(g->nt, recv, "name");
+    Scope *sc = comp_scope_of(g->c, recv);
+    int cid = (sc && sc->class_id >= 0) ? sc->class_id : g->cur_class;
+    if (!n || cid < 0 || cid >= g->c->nclasses) return 0;
+    return cr_ivar_spstr_array(g, &g->c->classes[cid], n);
+  }
+  return 0;
+}
+
 /* An operator operand that is a nilable slot (an ivar declared `T?` or a local
    bound to a maybe-nil call) asserts `.not_nil!`: Ruby fails on a nil receiver
    or operand at exactly that use. */
@@ -10120,6 +10138,22 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* A push of a plain String into an Array(SpStr): Ruby has one String type,
+     so wrap the argument in the mutable SpStr representation the receiver
+     holds. */
+  if (CR_POLY_CONTAINERS && recv >= 0 && argc == 1 && block < 0 &&
+      (sp_streq(name, "<<") || sp_streq(name, "push") ||
+       sp_streq(name, "unshift")) &&
+      cr_recv_is_spstr_array(g, recv) &&
+      !cr_value_is_spstr(g, argv[0]) &&
+      (comp_ntype(g->c, argv[0]) == TY_STRING ||
+       comp_ntype(g->c, argv[0]) == TY_STRBUF)) {
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, ".%s(SpStr.wrap(", name);
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, "))");
+    return 1;
+  }
   /* A push whose receiver is a CONTAINER-ELEMENT read (`a[0] << x`,
      `h[k] << x`) can be an Array(SpValue) even though no pin names the read
      expression: the element type came from an `Array.new(n, [])` fill or a
@@ -12887,6 +12921,18 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's puts adds a newline only when the string does not already end with
+     one; Crystal's `puts(obj)` overload for a non-String object always adds
+     one. Printing an SpStr through `to_s` picks the String overload and keeps
+     Ruby's rule. */
+  if (recv < 0 && block < 0 && argc == 1 && sp_streq(name, "puts") &&
+      (cr_value_is_spstr(g, argv[0]) || cr_read_is_spstr(g, argv[0])) &&
+      !cr_user_method_ok(g, name, TY_UNKNOWN, 1)) {
+    buf_puts(b, "puts((");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ").to_s)");
+    return 1;
+  }
   /* Ruby's Kernel#puts FLATTENS an Array argument and prints each element on
      its own line (recursively); Crystal's puts prints the Array's inspect on
      one line. A statically-Array argument goes through the flattening helper

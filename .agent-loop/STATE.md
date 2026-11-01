@@ -1,11 +1,26 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 428: union element-op split + SpStr array ivars)
+Last updated: 2026-11-01 (iteration 429: SpStr-array push + puts newline)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,375** expected at HEAD (adopted 1,371 from `20261101-024715`; +4 since);
-DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL **330**;
+PASS **1,376** expected at HEAD (adopted 1,371 from `20261101-024715`; +5 since);
+DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL **329**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 429, 2026-11-01): **a String pushed into an Array(SpStr), and
+puts' newline rule (1 PASS).** `test_issue_3298` (`@cookies = [+""]`, declared
+`Array(SpStr)` by iteration 428) failed on `@cookies.push(line)` with a plain
+String; after that, Crystal's generic `puts(obj)` added a newline where Ruby's
+does not (the content already ended with `\n`). A push of a String/StrBuf into a
+receiver whose emitted type is `Array(SpStr)` now wraps the argument in
+`SpStr.wrap(...)`, and `puts` with one definite SpStr argument emits
+`puts((arg).to_s)` (the String overload keeps Ruby's trailing-newline rule).
+Manifest delta is 10 programs: the target BUILDFAIL→**PASS** (byte-identical to
+CRuby), eight baselined PASSes hold, and `test_string_append_boxed_integer`
+keeps BUILDFAIL. No PASS regression; no new DIFF. Recorded in
+`experiments/2026-11-01-spstr-array-push-puts.md`. Next item: the
+mutable-value Hash store (`Hash(String,String)#[]= SpStr`), then the remaining
+concat element-type programs and the poly-hash store clusters.
 
 Status (iteration 428, 2026-11-01): **a union element op split + a mutable-string
 array ivar (2 PASS).** `folder["devices"]` on a `Hash | Jar` union is
@@ -548,7 +563,7 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 428): the
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 429): the
 mutable-value Hash store (`Hash(String,String)#[]= SpStr`), then the remaining
 concat element-type programs and the poly-hash store clusters. The boxed class
 test (`test_ptr_array_push_poly_local`) needs

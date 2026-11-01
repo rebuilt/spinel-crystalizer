@@ -7758,6 +7758,22 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 429: a String pushed into an Array(SpStr), and puts' newline rule (1 PASS) (2026-11-01)
+
+`test_issue_3298` (`@cookies = [+""]`, declared `Array(SpStr)` by iteration
+428) failed on `@cookies.push(line)` with a plain String; after that it printed
+an extra blank line because Crystal's generic `puts(obj)` always adds a newline
+while Ruby's adds one only when the string does not already end with `\n`. A
+push (`<<`/`push`/`unshift`) of a String/StrBuf into a receiver whose emitted type
+is `Array(SpStr)` now wraps the argument in `SpStr.wrap(...)`; `puts` with one
+definite SpStr argument emits `puts((arg).to_s)`, selecting the String overload
+whose trailing-newline rule matches Ruby. Manifest delta is 10 programs: the
+target BUILDFAIL→**PASS** (byte-identical to CRuby), the eight baselined PASSes
+in the set hold, and `test_string_append_boxed_integer` keeps BUILDFAIL. No PASS
+regression; no new DIFF. Gate green. Expected at HEAD: **PASS 1,376**, BUILDFAIL
+329, REFUSED 7,347. Recorded in
+`experiments/2026-11-01-spstr-array-push-puts.md`.
+
 ### M3 iteration 428: a union element op split + a mutable-string array ivar (2 PASS) (2026-11-01)
 
 `folder = fetch_any(1)` is a `Hash | Jar` union, so `folder["devices"]` is
