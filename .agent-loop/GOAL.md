@@ -424,7 +424,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       426 adds one more (String#swapcase! on a definite SpStr goes through a
       gated in-place helper: `test_bang_result_through_shared_handle`
       BUILDFAIL→PASS, no regressions, no new DIFF), so the next adoption should
-      read **1,372 PASS, BUILDFAIL 333, REFUSED 7,347**. The
+      read **1,372 PASS, BUILDFAIL 333, REFUSED 7,347**. Iteration 427 adds one
+      more (a nilable non-Bool left of `&&` emits `(left ? right : nil)` so the
+      falsy path is nil, not the left's truthy type:
+      `test_nil_time_return_narrow_logic` BUILDFAIL→PASS, no regressions, no new
+      DIFF), so the next adoption should read **1,373 PASS, BUILDFAIL 332,
+      REFUSED 7,347**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

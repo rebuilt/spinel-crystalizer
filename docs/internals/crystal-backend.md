@@ -7758,6 +7758,24 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 427: a nilable left of `&&` answers nil, not its truthy type (1 PASS) (2026-11-01)
+
+`def self.maybe(s); (s && Time.at(0).utc) || nil; end` answers `Time | Nil` in
+Ruby (a `String?` left's only falsy value is nil), but Crystal types
+`s && time` as `String? | Time`, so a caller's `else` arm after `a.nil?` is
+`String | Time` and `.year` failed. The `&&` arm now emits
+`(left ? right : nil)` when the left is a known nilable local/parameter of a
+non-Bool kind (not Poly/Unknown): the truthy arm's type is dropped and nil
+represents the falsy path, which is exact for a non-Bool nilable value. Bool
+lefts keep the plain `&&`. Manifest delta is 4 programs:
+`test_nil_time_return_narrow_logic` BUILDFAIL→**PASS** (byte-identical to CRuby);
+the three baselined PASSes in the set hold. No PASS regression; no new DIFF. The
+union-`<<` case-split retry is recorded in
+`experiments/2026-11-01-union-shovel.md` (it builds but exposes the union concat
+and mutable-value Hash seams, so it was reverted). Gate green. Expected at HEAD:
+**PASS 1,373**, BUILDFAIL 332, REFUSED 7,347. Recorded in
+`experiments/2026-11-01-nilable-and-left.md`.
+
 ### M3 iteration 426: String#swapcase! on a shared mutable handle (1 PASS) (2026-11-01)
 
 `u.swapcase!` on an `SpStr` read out of a shared Hash failed (SpStr carries

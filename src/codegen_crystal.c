@@ -8076,6 +8076,29 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
         buf_puts(b, "\nend)");
         return;
       }
+      /* A nilable left of a non-Bool kind: Ruby's `&&` answers the left only
+         when it is falsey, which for such a value is nil. Crystal's `&&` keeps
+         the left's whole type in the union (`String? && Time` is
+         `String? | Time`), so spell the ternary and drop the truthy arm. */
+      int lnil = cr_value_maybe_nil(g, l);
+      if (!lnil && nt_kind(g->nt, l) == NK_LocalVariableReadNode) {
+        const char *ln = nt_str(g->nt, l, "name");
+        Scope *lsc = comp_scope_of(g->c, l);
+        if (ln && lsc) lnil = cr_pin_has(g, &g->nilable_locals, l, ln) ||
+                                cr_param_is_nilable(g, lsc, ln);
+      }
+      TyKind lty = comp_ntype(g->c, l);
+      if (lnil && lty != TY_BOOL && lty != TY_POLY && lty != TY_UNKNOWN) {
+        buf_puts(b, "(");
+        cr_emit_expr(g, l, b);
+        buf_puts(b, " ? ");
+        int wrap2 = cr_is_assign_expr(g, r);
+        if (wrap2) buf_puts(b, "(");
+        cr_emit_expr(g, r, b);
+        if (wrap2) buf_puts(b, ")");
+        buf_puts(b, " : nil)");
+        return;
+      }
       buf_puts(b, "("); cr_emit_expr(g, l, b); buf_puts(b, " && ");
       int wrap = cr_is_assign_expr(g, r); if (wrap) buf_puts(b, "(");
       /* Ruby's `&&` answers the right operand's VALUE, so a read there may be

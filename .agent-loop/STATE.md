@@ -1,12 +1,27 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 426: String#swapcase! on SpStr)
+Last updated: 2026-11-01 (iteration 427: nilable `&&` left)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,372** expected at HEAD (adopted 1,371 from `20261101-024715`; +1 this
-run); DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL
-**333**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159**
-programs.
+PASS **1,373** expected at HEAD (adopted 1,371 from `20261101-024715`; +2 since);
+DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL **332**;
+EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 427, 2026-11-01): **a nilable left of `&&` answers nil, not its
+truthy type (1 PASS).** `def self.maybe(s); (s && Time.at(0).utc) || nil; end`
+answers `Time | Nil` in Ruby (a `String?` left's only falsy value is nil), but
+Crystal types `s && time` as `String? | Time`, so a caller's `else` arm after
+`a.nil?` is `String | Time` and `.year` failed. The `&&` arm now emits
+`(left ? right : nil)` when the left is a known nilable local/parameter of a
+non-Bool kind (not Poly/Unknown); Bool lefts keep the plain `&&`. Manifest delta
+is 4 programs: `test_nil_time_return_narrow_logic` BUILDFAIL→**PASS**
+(byte-identical to CRuby) and three baselined PASSes hold. The union-`<<`
+case-split retry is recorded in `experiments/2026-11-01-union-shovel.md` (it
+builds but exposes the union concat and mutable-value Hash seams; reverted). No
+PASS regression; no new DIFF. Recorded in
+`experiments/2026-11-01-nilable-and-left.md`. Next item: the union concat and
+mutable-value Hash seams, then the remaining concat element-type programs and
+the poly-hash store clusters.
 
 Status (iteration 426, 2026-11-01): **String#swapcase! on a shared mutable
 handle (1 PASS).** `u.swapcase!` on an `SpStr` read out of a shared Hash failed:
@@ -514,10 +529,10 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 426): split
-the union `<<` receiver at the call site (the generic unification measured in
-`experiments/2026-11-01-union-shovel.md`), then the remaining concat element-type
-programs and the poly-hash store clusters. The boxed class test
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 427): the
+union `concat` and mutable-value Hash seams exposed by the union-`<<` case split
+(`experiments/2026-11-01-union-shovel.md`), then the remaining concat
+element-type programs and the poly-hash store clusters. The boxed class test
 (`test_ptr_array_push_poly_local`) needs
 `sp_boxed_is?` AND a multi-argument boxed dispatch surface, because changing the
 `is_a?` condition breaks Crystal's narrowing of the following call — measured,
