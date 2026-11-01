@@ -320,7 +320,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       message keeps its identity through an alias-proofed constructor+to_s
       rewrite: `test_scan_subject_exception_to_s` BUILDFAIL→PASS, no
       regressions, no new DIFF), so the next adoption should read **1,338 PASS,
-      BUILDFAIL 351, REFUSED 7,363**. The
+      BUILDFAIL 351, REFUSED 7,363**. Iteration 406 adds three more (a safe
+      first local assignment is hoisted out of a protected begin body so
+      rescue/ensure see it non-nil, and the SpStr scan helper now re-snapshots
+      per match so equal-length in-place mutation is visible:
+      `test_ivar_nil_guard_reads_slot_not_hold`,
+      `test_scan_param_subject_implicit_calls` and
+      `test_ensure_runs_on_return` BUILDFAIL→PASS, no regressions, no new
+      DIFF), so the next adoption should read **1,341 PASS, BUILDFAIL 348,
+      REFUSED 7,363**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

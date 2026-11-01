@@ -5566,6 +5566,29 @@ static void cr_emit_rescue_head(CrGen *g, int clause, const char *vn, Buf *b, in
   buf_puts(b, "\n");
 }
 
+/* A statement that is safe to hoist out of a protected `begin` body: a local
+   assignment whose value cannot raise (a literal, an ivar/local read, or a
+   constant read). Crystal types a local assigned inside `begin` as `T?` in the
+   same begin's `rescue`/`ensure` clauses -- the assignment might not have run --
+   so a clause that reads it cannot feed a concrete slot. Moving a provably
+   evaluated first assignment out keeps Crystal's view non-nil; the begin's value
+   is unaffected because only bodies with 2+ statements are hoisted. */
+static int cr_hoistable_assign(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_LocalVariableWriteNode) return 0;
+  int v = nt_ref(g->nt, id, "value");
+  if (v < 0) return 0;
+  switch (nt_kind(g->nt, v)) {
+    case NK_IntegerNode: case NK_FloatNode: case NK_StringNode:
+    case NK_SymbolNode: case NK_TrueNode: case NK_FalseNode: case NK_NilNode:
+    case NK_ArrayNode: case NK_HashNode:
+    case NK_InstanceVariableReadNode: case NK_LocalVariableReadNode:
+    case NK_ConstantReadNode:
+      return 1;
+    default:
+      return 0;
+  }
+}
+
 /* begin/rescue/else/ensure. `indent` is the indentation of the `begin` keyword.
    A BeginNode with no rescue/else/ensure protects nothing, so it is emitted as
    plain statements -- that also keeps the `begin ... end while cond` do-while
@@ -5586,9 +5609,21 @@ static void cr_emit_rescue(CrGen *g, int id, Buf *b, int indent) {
     return;
   }
 
+  /* Hoist a provably evaluated first assignment so the rescue/ensure clauses
+     read it as non-nil (see cr_hoistable_assign). */
+  int body_n = 0; const int *bs = NULL;
+  if (body >= 0 && nt_type(g->nt, body) &&
+      sp_streq(nt_type(g->nt, body), "StatementsNode"))
+    bs = nt_arr(g->nt, body, "body", &body_n);
+  int hoist = (body_n >= 2 && cr_hoistable_assign(g, bs[0])) ? bs[0] : -1;
+  if (hoist >= 0) cr_emit_stmt(g, hoist, b, indent);
   cr_indent(b, indent);
   buf_puts(b, "begin\n");
-  cr_emit_stmts(g, body, b, indent + 1);
+  if (hoist >= 0) {
+    for (int i = 1; i < body_n; i++) cr_emit_stmt(g, bs[i], b, indent + 1);
+  } else {
+    cr_emit_stmts(g, body, b, indent + 1);
+  }
 
   /* `rescue`/`else`/`ensure` sit at the `begin` level, their bodies one step in:
      the shape a Crystal reader expects. Crystal does not care about columns, but
@@ -21512,12 +21547,20 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  s\n"
     "end\n"
     "def sp_scan_ruby_nocap(s : SpStr, re : Regex, &)\n"
-    "  snap = s.to_s\n"
-    "  n = s.bytesize\n"
-    "  snap.scan(re) { |m|\n"
+    "  pos = 0\n"
+    "  loop do\n"
+    "    snap = s.to_s\n"
+    "    m = re.match(snap, pos)\n"
+    "    break if m.nil?\n"
     "    yield SpStr.new(m[0].not_nil!)\n"
-    "    raise RuntimeError.new(\"string modified\") if s.bytesize != n\n"
-    "  }\n"
+    "    raise RuntimeError.new(\"string modified\") if s.bytesize != snap.bytesize\n"
+    "    pos = m.end\n"
+    "    if m.end == m.begin\n"
+    "      ci = snap.byte_index_to_char_index(pos) || snap.size\n"
+    "      break if ci >= snap.size\n"
+    "      pos = snap.char_index_to_byte_index(ci + 1) || snap.bytesize\n"
+    "    end\n"
+    "  end\n"
     "  s\n"
     "end\n"
     "def sp_scan_ruby_nocap(s : Int64, re : Regex, &)\n"

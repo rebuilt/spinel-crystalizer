@@ -7758,6 +7758,29 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 406: hoisted begin assignments and a live SpStr scan loop (3 PASS) (2026-10-31)
+
+Two exposed programs hit Crystal's flow rule that a local assigned inside
+`begin` is `T?` in the same begin's `rescue`/`ensure`:
+`test_ivar_nil_guard_reads_slot_not_hold` (`saved = @out` then
+`ensure; @out = saved`) and `test_scan_param_subject_implicit_calls`
+(`acc = []` read from the rescue). `cr_hoistable_assign` now lifts a local
+assignment whose value cannot raise (literal, array/hash literal, ivar/local/
+constant read) out of a protected begin body with 2+ statements, so the clauses
+see it non-nil without changing the begin's value. The second program then
+DIFFed: the block's `"#@o"` upcases the subject in place (same byte length) and
+Ruby's scan continues on the modified string, while iteration 400's SpStr helper
+scanned one snapshot. The helper is now a live loop — snapshot, match with
+`Regex#match`, yield, check byte length (the measured `"string modified"` rule),
+re-snapshot and resume at the match end; a zero-length match advances one
+character. Manifest delta is 30 programs, all PASS after the change: both targets
+and `test_ensure_runs_on_return` BUILDFAIL→**PASS**, while the whole scan family
+(the previous raise cases and the new equal-length-mutation case) and five
+already-PASS begin/ensure programs keep their PASSes. No baselined PASS changed
+status; no new DIFF. Gate green. Expected at HEAD: **PASS 1,341**, BUILDFAIL
+348, REFUSED 7,363. Recorded in
+`experiments/2026-10-31-begin-hoist-live-scan.md`.
+
 ### M3 iteration 405: an exception's mutable message keeps its identity (1 PASS) (2026-10-31)
 
 `test_scan_subject_exception_to_s` has `t = +"abc"; ex = RuntimeError.new(t);
