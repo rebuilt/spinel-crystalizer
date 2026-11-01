@@ -1,13 +1,27 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 414: String#getbyte runtime dispatch)
+Last updated: 2026-11-01 (iteration 415: adopted run `20261101-012456`)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,346** adopted (run `20261101-000720`, 0 regressions), **1,353**
-expected at HEAD (iterations 410–414: +7); DIFF **105** (14 fixable, 70
-structural / 21 environmental); BUILDFAIL **341** expected (344 at the adopted
-run); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,358** expected; Corpus is
-**9,159** programs.
+PASS **1,353** adopted (run `20261101-012456`, 0 regressions); DIFF **105** (14
+fixable, 70 structural / 21 environmental); BUILDFAIL **341**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,358**. Corpus is **9,159** programs.
+
+Status (iteration 415, 2026-11-01): **run `20261101-012456` adopted (1,353 PASS,
+0 regressions).** The driver's full delta run at the iteration-414 HEAD reports
+PASS 1,353 / DIFF 105 / EXITDIFF 2 / BUILDFAIL 341 / BUILDTIMEOUT 0 / REFUSED
+7,358 over 9,159 programs, with the corpus gate 0 regressions against the 1,346
+baseline and the inventory 105/105 (14 fixable, 70 structural, 21
+environmental). Its 10 transitions are exactly iterations 410–414: six
+BUILDFAIL→PASS, one REFUSED→PASS
+(`test_source_encoding_latin1_literal`), and three REFUSED→BUILDFAIL exposures
+(`test_array_set_ops_poly_operand`, `test_singleton_parent_object_poly_dispatch`,
+`test_ivar_recv_before_call_arg`); no PASS was lost.
+`test/crystal_corpus_baseline.txt` is re-baselined from it with the previous row
+order kept, so the diff is only the 10 status rows. Recorded in
+`docs/internals/crystal-backend.md`. Next item: the two remaining concat
+element-type programs, then the 3+3+2 poly-hash store clusters and the
+`bytesize`/boxed-append seam in `test_string_append_boxed_integer`.
 
 Status (iteration 414, 2026-11-01): **String#getbyte translates through a runtime
 dispatch (2 PASS).** Crystal has no `String#getbyte`, and one program also has to
@@ -317,7 +331,7 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 414): the
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 415): the
 two remaining concat element-type programs
 (`array_concat_boxed_into_nilable_number`, `concat_value_unheld_receiver`), then
 the 3+3+2 poly-hash store clusters and the `bytesize`/boxed-append seam in

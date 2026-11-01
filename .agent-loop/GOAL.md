@@ -369,7 +369,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_poly_dispatch_arity_mismatch_collision` BUILDFAIL→PASS and
       `test_source_encoding_latin1_literal` REFUSED→PASS, one
       REFUSED→BUILDFAIL exposure, no regressions, no new DIFF), so the next
-      adoption should read **1,353 PASS, BUILDFAIL 341, REFUSED 7,358**. The
+      adoption should read **1,353 PASS, BUILDFAIL 341, REFUSED 7,358**. Iteration
+      415 adopts run `20261101-012456` (1,353 PASS / DIFF 105 / BUILDFAIL 341 /
+      REFUSED 7,358, 0 regressions): its 10 transitions are exactly iterations
+      410–414 (seven PASS gains and three REFUSED→BUILDFAIL exposures), the
+      baseline is re-baselined, and HEAD now equals the adopted counts. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

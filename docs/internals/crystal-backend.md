@@ -7758,6 +7758,22 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 415: run `20261101-012456` adopted (1,353 PASS) (2026-11-01)
+
+The driver's full delta run at the iteration-414 HEAD reports **PASS 1,353 /
+DIFF 105 / EXITDIFF 2 / BUILDFAIL 341 / BUILDTIMEOUT 0 / REFUSED 7,358** over
+9,159 programs, with the corpus gate 0 regressions against the 1,346 baseline
+and the inventory 105/105 (14 fixable, 70 structural, 21 environmental). Its 10
+transitions are exactly iterations 410–414: six BUILDFAIL→PASS (the class-value
+literal fold, the multi-line conditional receivers, the heterogeneous-literal
+parameter, and String#getbyte), one REFUSED→PASS
+(`test_source_encoding_latin1_literal`), and three REFUSED→BUILDFAIL exposures
+(`test_array_set_ops_poly_operand`, `test_singleton_parent_object_poly_dispatch`,
+`test_ivar_recv_before_call_arg`); no PASS was lost.
+`test/crystal_corpus_baseline.txt` is re-baselined from this run with the
+previous row order kept, so the diff is only the 10 status rows. HEAD now equals
+the adopted counts.
+
 ### M3 iteration 414: String#getbyte translates through a runtime dispatch (2 PASS) (2026-11-01)
 
 Two programs failed on `undefined method 'getbyte' for String`: Crystal has no

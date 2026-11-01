@@ -314,7 +314,7 @@ PASS        test_array_setop_assign
 REFUSED     test_array_set_ops
 REFUSED     test_array_set_ops_large
 REFUSED     test_array_setop_splat
-REFUSED     test_array_set_ops_poly_operand
+BUILDFAIL   test_array_set_ops_poly_operand
 REFUSED     test_array_set_ops_to_ary_operand
 REFUSED     test_array_setop_variadic_mixed_kinds
 REFUSED     test_array_shift_queue
@@ -2551,7 +2551,7 @@ REFUSED     test_ewi_terminal_poly_name
 REFUSED     test_ewo_empty_memo_mixed_push
 REFUSED     test_exc_accessor_name_object_method
 REFUSED     test_exception_accessor_dispatch_alias
-BUILDFAIL   test_exception_accessor_dispatch_class
+PASS        test_exception_accessor_dispatch_class
 REFUSED     test_exception_accessor_dispatch_metadata
 BUILDFAIL   test_exception_accessor_dispatch_same_name
 REFUSED     test_exception_alias_to_s
@@ -2622,7 +2622,7 @@ BUILDFAIL   test_exception_reraise_not_own_cause
 REFUSED     test_exception_set_backtrace
 REFUSED     test_exception_subclass_accessors
 REFUSED     test_exception_subclass_allocate
-BUILDFAIL   test_exception_subclass_allocate_override
+PASS        test_exception_subclass_allocate_override
 REFUSED     test_exception_subclass_class_readers
 REFUSED     test_exception_subclass_custom_method
 REFUSED     test_exception_subclass_eq_exception
@@ -3276,7 +3276,7 @@ REFUSED     test_hash_key_no_string_block_param_store
 PASS        test_hash_keys_each_shadow
 DIFF        test_hash_key_user_hash_only
 PASS        test_hash_key_via_intermediate_local
-BUILDFAIL   test_hash_literal_conditional_receiver_key
+PASS        test_hash_literal_conditional_receiver_key
 REFUSED     test_hash_literal_foreign_key
 REFUSED     test_hash_local_not_a_strbuf
 REFUSED     test_hash_local_widened_past_initializer
@@ -3503,7 +3503,7 @@ REFUSED     test_i972
 REFUSED     test_i974
 PASS        test_i994
 REFUSED     test_i997
-BUILDFAIL   test_identity_conditional_poly_arms
+PASS        test_identity_conditional_poly_arms
 REFUSED     test_idless_exception_subclass_ancestry
 REFUSED     test_ie_builtin_over_toplevel_def
 REFUSED     test_ie_enum_reopen_over_toplevel_def
@@ -4540,7 +4540,7 @@ REFUSED     test_ivar_presence_remove
 REFUSED     test_ivar_queue_not_array_evidence
 BUILDFAIL   test_ivar_recv_before_boxed_index_hash_block
 BUILDFAIL   test_ivar_recv_before_boxed_index_user_brackets
-REFUSED     test_ivar_recv_before_call_arg
+BUILDFAIL   test_ivar_recv_before_call_arg
 REFUSED     test_ivar_recv_string_handle
 REFUSED     test_ivar_reflection_object_wide
 REFUSED     test_ivar_reflection_object_wide_super
@@ -5731,7 +5731,7 @@ REFUSED     test_poly_array_break_no_setjmp
 REFUSED     test_poly_array_clear_stmt_frozen
 PASS        test_poly_array_compact
 PASS        test_poly_array_compact_bang
-BUILDFAIL   test_poly_array_concat_unshift_rindex
+PASS        test_poly_array_concat_unshift_rindex
 PASS        test_poly_array_dup
 REFUSED     test_poly_array_fill_block
 PASS        test_poly_array_flatten
@@ -5841,7 +5841,7 @@ REFUSED     test_poly_dispatch_arg_gc_root
 REFUSED     test_poly_dispatch_arg_layout
 REFUSED     test_poly_dispatch_arg_prelude_order
 REFUSED     test_poly_dispatch_args_forwarded_block_proc_form
-BUILDFAIL   test_poly_dispatch_arity_mismatch_collision
+PASS        test_poly_dispatch_arity_mismatch_collision
 REFUSED     test_poly_dispatch_array_live_walk
 REFUSED     test_poly_dispatch_array_transform_default
 PASS        test_poly_dispatch_attr_reader
@@ -7506,7 +7506,7 @@ REFUSED     test_singleton_dsm_local
 REFUSED     test_singleton_extend_chain_object_poly_dispatch
 REFUSED     test_singleton_extend_timing
 REFUSED     test_singleton_method_object
-REFUSED     test_singleton_parent_object_poly_dispatch
+BUILDFAIL   test_singleton_parent_object_poly_dispatch
 REFUSED     test_singleton_prepend_ahead_of_own
 REFUSED     test_singleton_to_hash_merge
 REFUSED     test_size_boxed_in_lifted_block
@@ -7582,7 +7582,7 @@ PASS        test_sort_mixed_type_raises
 REFUSED     test_sort_with_comparator
 REFUSED     test_source_encoding
 REFUSED     test_source_encoding_binary_literal
-REFUSED     test_source_encoding_latin1_literal
+PASS        test_source_encoding_latin1_literal
 PASS        test_source_encoding_magic_comment
 REFUSED     test_source_file
 REFUSED     test_source_file_required
