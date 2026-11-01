@@ -347,7 +347,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_exception_accessor_dispatch_class` and
       `test_exception_subclass_allocate_override` BUILDFAIL→PASS, no
       regressions, no new DIFF), so the next adoption should read **1,348 PASS,
-      BUILDFAIL 342, REFUSED 7,362**. The
+      BUILDFAIL 342, REFUSED 7,362**. Iteration 411 adopts run
+      `20261101-000720` (1,346 PASS / DIFF 105 / BUILDFAIL 344 / REFUSED 7,362,
+      0 regressions): its 33 transitions are exactly iterations 400–409 (32
+      PASS gains and one BUILDFAIL→REFUSED), the baseline is re-baselined, and
+      iteration 410's two PASSes land after it, so HEAD reads 1,348. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

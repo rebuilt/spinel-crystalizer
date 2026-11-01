@@ -7758,6 +7758,23 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 411: run `20261101-000720` adopted (1,346 PASS) (2026-11-01)
+
+The driver's full delta run at the iteration-409 HEAD reports **PASS 1,346 /
+DIFF 105 / EXITDIFF 2 / BUILDFAIL 344 / BUILDTIMEOUT 0 / REFUSED 7,362** over
+9,159 programs, with `crystal_corpus_gate.sh` reporting 0 regressions against
+the 1,314 baseline and the difference inventory 105/105 (14 fixable, 70
+structural, 21 environmental). Its 33 transitions are exactly iterations
+400–409: 32 programs gained a PASS (the SpStr scan family, the ivar/getter
+mutator dispatches, the boxed-carrier pushes, the exception message identity,
+the begin hoisting and live scan, the poly-array literal/parameter widening,
+the class-value literal fold) and `test_poly_splice_float_array_keeps_integer`
+became a named REFUSED. No PASS was lost. `test/crystal_corpus_baseline.txt` is
+re-baselined from this run, keeping the previous file's row order so the diff is
+the 33 status rows only. Iteration 410's two class-value-fold PASSes land after
+the run, so HEAD expects **1,348 PASS / BUILDFAIL 342**; the next driver run
+records them.
+
 ### M3 iteration 410: a class-value literal read folds to the class constant (2 PASS) (2026-11-01)
 
 `k = [Cfg, 0][0]; k.key` builds the literal as `Array(Cfg.class | Int64)`; the
