@@ -358,7 +358,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_hash_literal_conditional_receiver_key` and
       `test_identity_conditional_poly_arms` BUILDFAIL→PASS, no regressions, no
       new DIFF), so the next adoption should read **1,350 PASS, BUILDFAIL 340,
-      REFUSED 7,362**. The
+      REFUSED 7,362**. Iteration 413 adds one more (a heterogeneous literal
+      reaching a mutating parameter is boxed, with block writes and the
+      constructor ivar-store flow accounted for and `sp_concat_any` snapshotting
+      its source: `test_poly_array_concat_unshift_rindex` BUILDFAIL→PASS, six
+      baselined PASSes hold, two REFUSED→BUILDFAIL exposures, no regressions,
+      no new DIFF), so the next adoption should read **1,351 PASS, BUILDFAIL
+      341, REFUSED 7,360**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

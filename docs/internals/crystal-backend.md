@@ -7758,6 +7758,27 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 413: a heterogeneous literal reaching a mutating parameter is boxed (1 PASS) (2026-11-01)
+
+`test_poly_array_concat_unshift_rindex` passes `[1, "x"]` and `[:y, 2]` to
+untyped parameters that `concat`/`unshift`, so Crystal specialises the receiver
+to `Array(Int64 | String)` and the argument to another union, and `Array#concat`
+has no such overload. The iteration-409 poly-array machinery now also accepts a
+heterogeneous literal as a boxed source (`cr_boxed_array_src`), marks a
+parameter only when its body writes elements or stores it into an ivar (the
+write may sit in a block, so it resolves to the reader's owner scope, and
+`@a = a` counts for the constructor widening of #4480), emits a direct literal
+argument as `[sp_box(e), ...] of SpValue`, widens a heterogeneous local literal
+when a later store introduces a third kind, and makes `sp_concat_any` snapshot
+its source so `a.concat(a)` is safe. Empty literals are deliberately not boxed
+sources: that exposed a pre-existing `case/when` identity DIFF. The first cut
+regressed six scan/typed-array PASSes by missing writes inside blocks and the
+ivar-store flow; both were fixed and re-verified. Manifest delta is 15 programs:
+the target BUILDFAIL→**PASS** (byte-identical to CRuby), six baselined PASSes
+hold, and two REFUSED→BUILDFAIL exposures. No baselined PASS changed status; no
+new DIFF. Gate green. Expected at HEAD: **PASS 1,351**, BUILDFAIL 341, REFUSED
+7,360. Recorded in `experiments/2026-11-01-poly-array-literal-param.md`.
+
 ### M3 iteration 412: multi-line conditional receivers in helper calls (2 PASS) (2026-11-01)
 
 Both `expecting token ')', not ','` programs pass a multi-line `if`/`case` where

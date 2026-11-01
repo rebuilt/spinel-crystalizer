@@ -1130,6 +1130,12 @@ static void cr_find_pushed_elem(CrGen *g, const char *varname, Scope *decl_scope
   }
 }
 
+static int cr_kind_in(const TyKind *kinds, int nk, TyKind k) {
+  for (int j = 0; j < nk; j++)
+    if (cr_same_scalar_kind(kinds[j], k)) return 1;
+  return 0;
+}
+
 /* Does a NON-EMPTY array literal bound to `name` receive a store whose element
    kind disagrees with the literal's own? Ruby widens the array in place; a
    Crystal literal types itself, so the later store would not build. The
@@ -1151,13 +1157,21 @@ static int cr_literal_store_widens(CrGen *g, int val, const char *name, int decl
   int n = 0; const int *els = nt_arr(g->nt, val, "elements", &n);
   if (n == 0) return 0;
   TyKind lit = TY_UNKNOWN;
+  TyKind kinds[16]; int nk = 0;
   for (int i = 0; i < n; i++) {
     if (nt_kind(g->nt, els[i]) == NK_SplatNode) return 0;
     TyKind et = comp_ntype(g->c, els[i]);
-    if (!cr_is_scalar_elem(et)) return 0;
+    /* A heterogeneous literal already types itself as a union; Ruby still
+       widens it in place when a store of a third kind arrives, so the boxed
+       carrier is the spelling that can hold all of them. Every element must
+       have an sp_box overload. */
+    if (!cr_boxable_elem(et)) return 0;
+    int seen = 0;
+    for (int j = 0; j < nk; j++) if (cr_same_scalar_kind(kinds[j], et)) seen = 1;
+    if (!seen && nk < 16) kinds[nk++] = et;
     if (lit == TY_UNKNOWN) lit = et;
-    else if (et != lit) return 0;
   }
+  if (lit == TY_UNKNOWN) return 0;
   if (lit == TY_UNKNOWN) return 0;
   Scope *ds = comp_scope_of(g->c, decl_id);
   for (int id = 0; id < g->nt->count; id++) {
@@ -1191,7 +1205,7 @@ static int cr_literal_store_widens(CrGen *g, int val, const char *name, int decl
       int tail = cr_tail_stmt(g, nt_ref(g->nt, blk, "body"));
       if (tail < 0) continue;
       TyKind bt = comp_ntype(g->c, tail);
-      if (bt != TY_UNKNOWN && bt != TY_POLY && !cr_same_scalar_kind(bt, lit) &&
+      if (bt != TY_UNKNOWN && bt != TY_POLY && !cr_kind_in(kinds, nk, bt) &&
           cr_boxable_elem(bt)) return 1;
       continue;
     }
@@ -1212,10 +1226,10 @@ static int cr_literal_store_widens(CrGen *g, int val, const char *name, int decl
           ae = ty_array_elem(at);
         }
         if (ae == TY_UNKNOWN || ae == TY_POLY || ae == TY_POLY_ARRAY) continue;
-        if (!cr_same_scalar_kind(ae, lit) && cr_boxable_elem(ae)) return 1;
+        if (!cr_kind_in(kinds, nk, ae) && cr_boxable_elem(ae)) return 1;
         continue;
       }
-      if (!cr_same_scalar_kind(at, lit) && cr_boxable_elem(at)) return 1;
+      if (!cr_kind_in(kinds, nk, at) && cr_boxable_elem(at)) return 1;
     }
   }
   return 0;
@@ -1438,12 +1452,12 @@ static void cr_emit_param_ann(CrGen *g, Scope *s, const char *name,
      it, an unguarded use raises at run time exactly as in Ruby). The
      analyzer's own nil marker only exists for the Int/Float nil bit. */
   int nilable = (lv && lv->nullable_int) || cr_param_is_nilable(g, s, name);
-  if (cr_param_is_poly_array(g, s, name)) {
-    buf_puts(b, " : Array(SpValue)");
-    return;
-  }
   if (cr_param_is_spstr_array(g, s, name)) {
     buf_puts(b, " : Array(SpStr)");
+    return;
+  }
+  if (cr_param_is_poly_array(g, s, name)) {
+    buf_puts(b, " : Array(SpValue)");
     return;
   }
   if (cr_param_is_spstr(g, s, name)) {
@@ -4119,6 +4133,69 @@ static void cr_scan_spstr_array_params(CrGen *g) {
 /* A call argument that the emitter will build as the boxed Array(SpValue):
    a local the analyzer widened (`poly_array_pin`), a local bound to such a
    value, or a method/Array.new the analyzer widened (`ret_poly_array_pin`). */
+/* True when the callee body performs an element write on parameter `pn`
+   (`pn << x`, `pn.concat(..)`, `pn[i] = x`, ...). A parameter that is only
+   read (`rindex`, `each`, `size`) must not be widened to the boxed carrier. */
+static int cr_param_element_written(CrGen *g, Scope *sc, const char *pn) {
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm || !(sp_streq(nm, "<<") || sp_streq(nm, "push") ||
+                 sp_streq(nm, "unshift") || sp_streq(nm, "prepend") ||
+                 sp_streq(nm, "insert") || sp_streq(nm, "concat") ||
+                 sp_streq(nm, "[]=") || sp_streq(nm, "map!") ||
+                 sp_streq(nm, "collect!")))
+      continue;
+    int recv = nt_ref(g->nt, id, "receiver");
+    if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, recv, "name");
+    if (!rn || !sp_streq(rn, pn)) continue;
+    /* The write may sit inside a block; resolve the read to the parameter's
+       OWNER scope rather than requiring the call's innermost scope to match. */
+    Scope *rs = comp_scope_of(g->c, recv);
+    LocalVar *lv = rs ? scope_local(rs, rn) : NULL;
+    if (lv && lv->is_param && lv->owner == sc->idx) return 1;
+  }
+  /* `@a = a` carries the array into the ivar: the ivar's declared type is the
+     parameter's, so a boxed call-site carrier must make the parameter boxed
+     too (the constructor-parameter widening of #4480). */
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_InstanceVariableWriteNode) continue;
+    int val = nt_ref(g->nt, id, "value");
+    if (val < 0 || nt_kind(g->nt, val) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, val, "name");
+    if (!rn || !sp_streq(rn, pn)) continue;
+    Scope *rs = comp_scope_of(g->c, val);
+    LocalVar *lv = rs ? scope_local(rs, rn) : NULL;
+    if (lv && lv->is_param && lv->owner == sc->idx) return 1;
+  }
+  return 0;
+}
+
+/* A direct argument whose callee parameter is emitted `Array(SpValue)`: an
+   array literal there must be spelled the boxed carrier. */
+static int cr_arg_is_poly_array_param(CrGen *g, int id) {
+  if (id < 0 || !g->parent) return 0;
+  int par = g->parent[id];
+  if (par < 0 || !nt_type(g->nt, par) ||
+      !sp_streq(nt_type(g->nt, par), "ArgumentsNode")) return 0;
+  int call = g->parent[par];
+  if (call < 0 || nt_kind(g->nt, call) != NK_CallNode) return 0;
+  int argc = 0; const int *argv = call_args(g->nt, call, &argc);
+  int ai = -1;
+  for (int i = 0; i < argc; i++) if (argv[i] == id) { ai = i; break; }
+  if (ai < 0) return 0;
+  const char *nm = nt_str(g->nt, call, "name");
+  int recv = nt_ref(g->nt, call, "receiver");
+  if (!nm) return 0;
+  TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+  Scope *callee = cr_callee_scope(g, nm, rt, recv < 0);
+  if (!callee) callee = cr_constructor_scope(g, nm, recv);
+  if (!callee || !callee->pnames || ai >= callee->nparams) return 0;
+  if (cr_param_is_spstr_array(g, callee, callee->pnames[ai])) return 0;
+  return cr_param_is_poly_array(g, callee, callee->pnames[ai]);
+}
+
 static int cr_boxed_array_src(CrGen *g, int id, int depth) {
   if (id < 0 || depth > 6) return 0;
   NodeKind k = nt_kind(g->nt, id);
@@ -4140,6 +4217,20 @@ static int cr_boxed_array_src(CrGen *g, int id, int depth) {
       if (cr_boxed_array_src(g, nt_ref(g->nt, w, "value"), depth + 1)) return 1;
     }
     return 0;
+  }
+  if (k == NK_ArrayNode) {
+    int n = 0; const int *els = nt_arr(g->nt, id, "elements", &n);
+    if (n == 0) return 0;   /* the empty-array pin owns that spelling */
+    TyKind first = TY_UNKNOWN; int mixed = 0;
+    for (int i = 0; i < n; i++) {
+      if (nt_kind(g->nt, els[i]) == NK_SplatNode) return 0;
+      TyKind et = comp_ntype(g->c, els[i]);
+      if (!cr_boxable_elem(et)) return 0;
+      if (et == TY_NIL) mixed = 1;
+      if (first == TY_UNKNOWN) first = et;
+      else if (!cr_same_scalar_kind(first, et)) mixed = 1;
+    }
+    return mixed;
   }
   if (k != NK_CallNode) return 0;
   const char *nm = nt_str(g->nt, id, "name");
@@ -4187,7 +4278,8 @@ static void cr_scan_poly_array_params(CrGen *g) {
         if (cr_boxed_array_src(g, argv[pi], 0)) boxed++;
         else break;   /* a concrete call site: do not widen this parameter */
       }
-      if (total > 0 && boxed == total) {
+      if (total > 0 && boxed == total &&
+          cr_param_element_written(g, sc, pn)) {
         char key[192];
         cr_pin_scope_key(key, sizeof key, sc, pn);
         cr_ns_add_key(&g->poly_array_params, key, NULL);
@@ -7684,6 +7776,18 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       return;
     case NK_ArrayNode: {
       int n = 0; const int *els = nt_arr(g->nt, id, "elements", &n);
+      /* A direct argument of a parameter emitted `Array(SpValue)` must be the
+         boxed carrier too, or the call cannot typecheck. */
+      if (cr_arg_is_poly_array_param(g, id)) {
+        if (n == 0) { buf_puts(b, "Array(SpValue).new"); return; }
+        buf_puts(b, "[");
+        for (int i = 0; i < n; i++) {
+          if (i) buf_puts(b, ", ");
+          cr_emit_boxed(g, els[i], b);
+        }
+        buf_puts(b, "] of SpValue");
+        return;
+      }
       if (n == 0) {
         /* Crystal cannot infer an empty literal's element type. `[] of T` is the
            annotation form and only parses as a whole expression, so it is a
@@ -21921,6 +22025,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
 
   if (g.uses_concat_any) buf_puts(&b,
     "def sp_concat_any(a : Array(SpValue), other : Array(T)) : Array(SpValue) forall T\n"
+    "  other = other.dup\n"
     "  other.each { |x| a << sp_box(x) }\n"
     "  a\n"
     "end\n"
@@ -21929,6 +22034,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "# ambiguous. The exact overload wins, and Ruby renders the byte as an\n"
     "# Integer, so it boxes through Int64.\n"
     "def sp_concat_any(a : Array(SpValue), other : Array(UInt8)) : Array(SpValue)\n"
+    "  other = other.dup\n"
     "  other.each { |x| a << sp_box(x.to_i64) }\n"
     "  a\n"
     "end\n\n");

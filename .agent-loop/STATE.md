@@ -1,13 +1,34 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 412: multi-line conditional receivers)
+Last updated: 2026-11-01 (iteration 413: heterogeneous literals to mutating params)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,346** adopted (run `20261101-000720`, 0 regressions), **1,350**
-expected at HEAD (iterations 410–412: +4); DIFF **105** (14 fixable, 70
-structural / 21 environmental); BUILDFAIL **340** expected (344 at the adopted
-run); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,362** expected; Corpus is
+PASS **1,346** adopted (run `20261101-000720`, 0 regressions), **1,351**
+expected at HEAD (iterations 410–413: +5); DIFF **105** (14 fixable, 70
+structural / 21 environmental); BUILDFAIL **341** expected (344 at the adopted
+run); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,360** expected; Corpus is
 **9,159** programs.
+
+Status (iteration 413, 2026-11-01): **a heterogeneous literal reaching a
+mutating parameter is boxed (1 PASS).** `cat([1,"x"], [:y,2])` passes union
+arrays to untyped parameters that `concat`/`unshift`, which Crystal cannot
+typecheck. The poly-array machinery now accepts a heterogeneous literal as a
+boxed source, marks a parameter only when its body writes elements (resolved to
+the reader's owner scope, so writes inside a block count) or stores it into an
+ivar (`@a = a`), emits a direct literal argument as
+`[sp_box(e), ...] of SpValue`, widens a heterogeneous local literal when a later
+store introduces a third kind, and makes `sp_concat_any` snapshot its source so
+`a.concat(a)` is safe. Empty literals are excluded as boxed sources (that
+exposed a pre-existing `case/when` identity DIFF). The first cut regressed six
+scan/typed-array PASSes by missing block writes and the ivar-store flow; both
+are fixed and re-verified. Manifest delta is 15 programs:
+`test_poly_array_concat_unshift_rindex` BUILDFAIL→**PASS** (byte-identical to
+CRuby), six baselined PASSes hold, two REFUSED→BUILDFAIL exposures. No baselined
+PASS changed status; no new DIFF. Recorded in
+`experiments/2026-11-01-poly-array-literal-param.md`. Next item: the two
+remaining concat element-type programs
+(`array_concat_boxed_into_nilable_number`, `concat_value_unheld_receiver`), then
+the 3+3+2 poly-hash store clusters.
 
 Status (iteration 412, 2026-11-01): **multi-line conditional receivers in helper
 calls (2 PASS).** Both `expecting token ')', not ','` programs pass a multi-line
@@ -278,10 +299,11 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 412): the
-remaining concat element-type widening programs (3), then the 3+3+2 poly-hash
-store clusters and the remaining `undefined method 'n' for SpValue` hash-read
-seams. The boxed class test (`test_ptr_array_push_poly_local`) needs
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 413): the
+two remaining concat element-type programs
+(`array_concat_boxed_into_nilable_number`, `concat_value_unheld_receiver`), then
+the 3+3+2 poly-hash store clusters and the remaining `undefined method 'n' for
+SpValue` hash-read seams. The boxed class test (`test_ptr_array_push_poly_local`) needs
 `sp_boxed_is?` AND a multi-argument boxed dispatch surface, because changing the
 `is_a?` condition breaks Crystal's narrowing of the following call — measured,
 parked for the dispatch rung.
