@@ -304,7 +304,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_share_strings_rule_locals` REFUSED→PASS, with two
       REFUSED→BUILDFAIL exposures and the boxed-element class test refused by
       name so no new DIFF lands), so the next adoption should read **1,333
-      PASS, BUILDFAIL 356, REFUSED 7,363**. The
+      PASS, BUILDFAIL 356, REFUSED 7,363**. Iteration 402 adds one more (an
+      SpStr pushed into a boxed carrier is boxed through `sp_store_any` and an
+      SpStr `sp_box` overload: `test_scan_paren_subject_kept_match`
+      BUILDFAIL→PASS, no regressions, no new DIFF), so the next adoption should
+      read **1,334 PASS, BUILDFAIL 355, REFUSED 7,363**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

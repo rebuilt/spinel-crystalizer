@@ -1,13 +1,33 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 401: instance-variable SpStr mutators)
+Last updated: 2026-10-31 (iteration 402: an SpStr pushed into a boxed carrier)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,314** adopted (run `20261031-174500`, 0 regressions), **1,333**
-expected at HEAD (iterations 400–401: +19, 0 PASS regressions); DIFF **105** (14
-fixable, 70 structural / 21 environmental); BUILDFAIL **356** expected (363 at
+PASS **1,314** adopted (run `20261031-174500`, 0 regressions), **1,334**
+expected at HEAD (iterations 400–402: +20, 0 PASS regressions); DIFF **105** (14
+fixable, 70 structural / 21 environmental); BUILDFAIL **355** expected (363 at
 the adopted run); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,363** expected;
 Corpus is **9,159** programs.
+
+Status (iteration 402, 2026-10-31): **an SpStr pushed into a boxed carrier is
+boxed (1 PASS).** `acc = (n += 1; [])` emits `Array(SpValue)`, but
+`acc << SpStr-match` took the String#<< path because the receiver's analyzer
+type is poly, and `cr_local_binds_empty_array` did not see the parenthesized
+empty literal. The helper now peeks through parentheses/statement tails; the
+push arm takes `sp_store_any` for `local << spstr` when the local is bound to an
+empty array literal, and a gated `sp_box(v : SpStr)` wrapper is emitted when
+that store happened. Manifest delta is 18 programs:
+`test_scan_paren_subject_kept_match` BUILDFAIL→**PASS**; the previously PASS
+scan accumulators and the four `string_returned_arg_stored*`/
+`string_array_chained_push` PASSes stay PASS; `test_mutable_str_into_str_array`
+keeps its baselined DIFF. No baselined PASS changed status; no new DIFF.
+Recorded in `experiments/2026-10-31-boxed-spstr-push.md`. Next item: the
+remaining scan exposures — `scan_call_subject_mutated_in_block` (a getter whose
+body returns an SpStr ivar must join the mutator dispatch), then
+`scan_param_subject_append_variable`/`_grow_and_clear` (an SpStr-array
+parameter pin), then `scan_subject_exception_to_s` (a mutable String exposed
+through `Exception#to_s`), then the other accumulated exposures and the survey
+clusters (4 `Pointer#copy_from`, 3 `undefined method 'n' for SpValue`).
 
 Status (iteration 401, 2026-10-31): **instance-variable SpStr mutators dispatch
 at run time (4 PASS).** `@s = +"abc"` already spells an ivar `String | SpStr`,
@@ -72,10 +92,14 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 401): the
-boxed class test (`sp_boxed_is?`) for `test_ptr_array_push_poly_local`, then the
-accumulated scan/ivar exposures, then the remaining survey clusters (4
-`Pointer#copy_from`, 3 `undefined method 'n' for SpValue`, 3+3+2 hash stores).
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 402): the
+remaining scan exposures (`scan_call_subject_mutated_in_block`, the two
+`scan_param_subject_*`, `scan_subject_exception_to_s`), then the other
+accumulated exposures and the survey clusters (4 `Pointer#copy_from`, 3
+`undefined method 'n' for SpValue`, 3+3+2 hash stores). The boxed class test
+(`test_ptr_array_push_poly_local`) needs `sp_boxed_is?` AND a multi-argument
+boxed dispatch surface, because changing the `is_a?` condition breaks Crystal's
+narrowing of the following call — measured, parked for the dispatch rung.
 The 14 fixable DIFF rows are the other frontier.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).

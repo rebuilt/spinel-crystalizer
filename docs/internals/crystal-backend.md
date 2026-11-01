@@ -7758,6 +7758,24 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 402: an SpStr pushed into a boxed carrier is boxed (1 PASS) (2026-10-31)
+
+The last parenthesized scan subject, `test_scan_paren_subject_kept_match`, ran
+`acc = (n += 1; [])` then `acc << SpStr-match` and stopped on
+`expected argument #1 to 'Array(SpValue)#<<' to be SpValue, not SpStr`. The
+literal emits `Array(SpValue).new`, but the push arm keeps an SpStr argument on
+the String#<< path for a poly receiver, and `cr_local_binds_empty_array` only
+recognised a bare empty literal, not the parenthesized sequence. It now peeks
+through parentheses/statement tails; the push arm takes `sp_store_any` for
+`local << spstr` when the local is bound to an empty array literal, and a gated
+`sp_box(v : SpStr)` (SpBox wrapper) is emitted when such a store happened.
+Manifest delta is 18 programs: the target BUILDFAIL→**PASS**; the previously
+PASS scan accumulators and the four `string_returned_arg_stored*`/
+`string_array_chained_push` PASSes stay PASS; `test_mutable_str_into_str_array`
+keeps its baselined DIFF. No baselined PASS changed status; no new DIFF. Gate
+green. Expected at HEAD: **PASS 1,334**, BUILDFAIL 355, REFUSED 7,363. Recorded
+in `experiments/2026-10-31-boxed-spstr-push.md`.
+
 ### M3 iteration 401: instance-variable SpStr mutators dispatch at run time (4 PASS) (2026-10-31)
 
 The scan exposure `test_scan_ivar_subject_mutated_in_block` stopped on

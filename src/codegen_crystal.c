@@ -429,8 +429,10 @@ typedef struct {
                            UncaughtThrowError (a class/equality surface this
                            backend does not model), so it stays refused. */
   int uses_store_any;  /* a push/insert on a receiver whose emitted array may
-                           be the boxed carrier was emitted; the overload pair
-                           that boxes only for Array(SpValue) is appended. */
+                          be the boxed carrier was emitted; the overload pair
+                          that boxes only for Array(SpValue) is appended. */
+  int uses_box_spstr;  /* an SpStr element was stored into a boxed carrier;
+                          the SpStr sp_box overload is appended only then. */
   int uses_arr_fill;    /* Array#fill with a non-Int start (or a boxed value)
                            was emitted; the helper is appended only then. */
   int uses_map_bang;    /* map!/collect! on a boxed array was emitted; the
@@ -3578,6 +3580,16 @@ static int cr_local_binds_empty_array(CrGen *g, Scope *sc, const char *name) {
     const char *wn = nt_str(g->nt, id, "name");
     if (!wn || !sp_streq(wn, name)) continue;
     int v = nt_ref(g->nt, id, "value");
+    /* The value may be a parenthesized expression sequence whose last
+       expression is the literal: `acc = (n += 1; [])`. */
+    for (int h = 0; h < 8 && v >= 0 &&
+                    nt_kind(g->nt, v) == NK_ParenthesesNode; h++) {
+      int body = nt_ref(g->nt, v, "body");
+      int inner = cr_single_expr(g->nt, body);
+      if (inner >= 0) { v = inner; continue; }
+      v = (body >= 0 && nt_kind(g->nt, body) == NK_StatementsNode)
+              ? cr_tail_stmt(g, body) : -1;
+    }
     if (v >= 0 && nt_kind(g->nt, v) == NK_ArrayNode) {
       int n = 0; nt_arr(g->nt, v, "elements", &n);
       if (n == 0) return 1;
@@ -9410,10 +9422,27 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
     const char *rnm = nt_kind(g->nt, recv) == NK_CallNode
                           ? nt_str(g->nt, recv, "name") : NULL;
     int elem_read = rnm && sp_streq(rnm, "[]");
+    /* A LOCAL bound to an empty array literal is certainly an array, so the
+       String#<< ambiguity does not apply to it even when the analyzer left the
+       receiver poly. An SpStr element then needs the runtime store: the
+       Array(SpValue) overload boxes it (Ruby's mutable String is not a Raw
+       member), a concrete Array(T) keeps its element. */
+    int local_empty_array = 0;
+    if (nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
+      const char *rn = nt_str(g->nt, recv, "name");
+      Scope *rs = comp_scope_of(g->c, recv);
+      local_empty_array = rn && rs && cr_local_binds_empty_array(g, rs, rn);
+    }
+    int spstr_arg = 0;
+    for (int i = 0; i < argc; i++)
+      if (cr_value_is_spstr(g, argv[i]) || cr_read_is_spstr(g, argv[i]))
+        spstr_arg = 1;
     if (append_name && !(elem_read && strish_arg) &&
         (pt == TY_POLY_ARRAY || poly_arrayish ||
+         (local_empty_array && spstr_arg) ||
          cr_value_emitted_union(g, recv))) {
       g->uses_store_any = 1;
+      if (spstr_arg) g->uses_box_spstr = 1;
       /* `sp_store_any` answers Nil; Ruby's push/`<<` answer the receiver, so
          `b = a.push(x)` must be the array. `tap` evaluates the receiver once and
          answers it, and each argument is stored in order. */
@@ -21538,6 +21567,14 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_store_insert_any(a : Array(T), i, x : T) forall T\n"
     "  a.insert(i, x)\n"
     "  a\n"
+    "end\n\n");
+
+  /* A Ruby-mutable String is not a Raw member, so storing one into a boxed
+     Array(SpValue) needs its own wrapper. SpBox(SpStr) renders through the
+     wrapped object's inspect/to_s, matching a Ruby String element. */
+  if (g.uses_box_spstr) buf_puts(&b,
+    "def sp_box(v : SpStr) : SpValue\n"
+    "  SpValue.new(SpBox.new(v))\n"
     "end\n\n");
 
   /* No-argument dispatch on a boxed value (see cr_emit_call_special). */
