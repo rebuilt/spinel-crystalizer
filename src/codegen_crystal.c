@@ -408,6 +408,9 @@ typedef struct {
   int uses_mut_to_s;    /* a `to_s` handed to a `String | SpStr` parameter was
                            emitted; the identity/empty-string helper is
                            appended then. */
+  int uses_prepend_none;/* a zero-argument `prepend` on a poly/unknown
+                           receiver was emitted; the self/NoMethodError
+                           dispatch is appended then. */
   int uses_cmp_any;    /* sort/sort!/min/max over a poly array was emitted; the
                            Ruby comparator (ArgumentError on incomparable
                            elements) is appended then. */
@@ -13698,6 +13701,18 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* A zero-argument `prepend` on a POLY/UNKNOWN receiver (a `yield`, a mixed
+     site): Ruby answers the receiver for a String or an Array and raises
+     NoMethodError otherwise, so the kind is decided at run time. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "prepend") &&
+      (srt == TY_POLY || srt == TY_UNKNOWN) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_prepend_none = 1;
+    buf_puts(b, "sp_prepend_none(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* A value that may be an SpStr in a mixed union needs runtime dispatch for
      these mutators; a plain array/poly receiver must not take this path. */
   if (recv >= 0 && !cr_user_method_ok(g, name, srt, 0) &&
@@ -22368,6 +22383,18 @@ char *codegen_program_crystal(const NodeTable *nt) {
   if (g.uses_percent_p) buf_puts(&b,
     "def sp_percent_p(fmt : String, v) : String\n"
     "  fmt.gsub(\"%p\", \"%s\") % v.inspect\n"
+    "end\n\n");
+
+  /* Ruby's zero-argument `prepend` answers the receiver itself for every kind
+     that has the method (a String or an Array) and raises NoMethodError for
+     any other, which is what a poly/yield receiver needs: Crystal's methods
+     take one argument, so the call was a build error. Appended only when used. */
+  if (g.uses_prepend_none) buf_puts(&b,
+    "def sp_prepend_none(x : String) : String; x; end\n"
+    "def sp_prepend_none(x : SpStr) : SpStr; x; end\n"
+    "def sp_prepend_none(x : Array) : Array; x; end\n"
+    "def sp_prepend_none(x)\n"
+    "  raise NoMethodError.new(\"undefined method 'prepend' for an instance of #{sp_ruby_class_name(x)}\")\n"
     "end\n\n");
 
   /* Ruby's String#insert with a NEGATIVE index counts from the end (-1 is the

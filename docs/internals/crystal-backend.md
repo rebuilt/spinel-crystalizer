@@ -7758,6 +7758,24 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 458: a zero-argument `prepend` on a poly receiver answers the receiver (no PASS change) (2026-11-01)
+
+The frontier was rebuilt from `scripts/crystal_buildfail_survey.sh` on run
+`20261101-141218`: the largest clusters are the parked poly-hash stores and the
+tail is singletons. This one is the tail singleton
+`test_yield_receiver_builtin_star_plusat_prepend_slice_bang`, whose
+`yield.prepend` (no arguments) was emitted as the raw Crystal call and failed
+("wrong number of arguments for 'SpStr#prepend'"). CRuby answers the receiver
+itself for a String or an Array and raises NoMethodError otherwise, so a gated
+`sp_prepend_none(x)` spells exactly that (String/SpStr/Array arms; a generic arm
+raising Ruby's NoMethodError) and a zero-argument `prepend` on a POLY/UNKNOWN
+receiver routes through it. Manifest delta is exactly 1 program, which stays
+**BUILDFAIL** on the next seam (`yield.slice!(1, 2)`: SpStr has no `slice!` at
+all), so this rung removes one of that program's two blockers with no status
+change, no PASS regression and no new DIFF. Gate green. Expected at HEAD:
+**PASS 1,397**, DIFF **93** (3 fixable), BUILDFAIL 320, REFUSED 7,347. Recorded
+in `experiments/2026-11-01-prepend-noargs-poly.md`.
+
 ### M3 iteration 456: a program's own `Class#===` decides every class test (1 DIFF→PASS) (2026-11-01)
 
 `test_static_class_test_on_array_class_eqq` reopens `class Class` with

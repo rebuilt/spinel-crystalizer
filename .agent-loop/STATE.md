@@ -1,11 +1,32 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 457: String.new rung, third attempt reverted)
-Base commit: `7d989d74a` (iteration 456, Class#=== decides)
+Last updated: 2026-11-01 (iteration 458: zero-arg prepend on a poly receiver)
+Base commit: `0a60ac886` (iteration 457, String.new rung reverted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,397** expected at HEAD (adopted 1,395 from `20261101-141218`; +2 since);
 DIFF **93** (3 fixable, 69 structural / 21 environmental); BUILDFAIL **320**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 458, 2026-11-01): **a zero-argument `prepend` on a poly
+receiver answers the receiver (no PASS change).** The frontier was rebuilt from
+`scripts/crystal_buildfail_survey.sh` on run `20261101-141218` (the largest
+clusters are the parked poly-hash stores; the tail is singletons).
+`test_yield_receiver_builtin_star_plusat_prepend_slice_bang` calls
+`yield.prepend` with no arguments; the emitter emitted the raw Crystal call,
+which `SpStr#prepend` (one argument required) rejects. CRuby answers the
+receiver itself for a String or an Array and raises NoMethodError otherwise, so
+a gated `sp_prepend_none(x)` spells that (String/SpStr/Array arms plus a generic
+NoMethodError arm) and a zero-argument `prepend` on a POLY/UNKNOWN receiver
+routes through it. Manifest delta is exactly 1 program, which stays
+**BUILDFAIL** on the next seam (`yield.slice!(1, 2)`: SpStr has no `slice!` at
+all) — this rung removes one of that program's two blockers with no status
+change, no PASS regression and no new DIFF. Gate green (inventory unchanged,
+ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-01-prepend-noargs-poly.md`.
+Next item: `slice!(start, len)` for a mutable String and an Array behind a poly
+receiver (the remaining blocker of that program), then the survey tail
+(`Thread.current[...]` storage, the `Pointer#copy_from` helper, the nilable-hash
+read cluster); the parked seams stay in `BLOCKERS.md`.
 
 Status (iteration 457, 2026-11-01): **the `String.new` mutable rung — third
 attempt, measured and REVERTED (no change, no PASS move).** The cheap fixable
