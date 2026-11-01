@@ -7758,6 +7758,22 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 424: a yield of a nilable reader asserts at the yield (1 PASS) (2026-11-01)
+
+`class Box; attr_reader :v; def v=(x) = @v = x; end; end` has no `initialize`, so
+`@v` is declared `Int64?` and the reader answers `Int64?`; `yield @b.v` handed
+the block a nilable value and `x * 2` failed. Ruby passes nil only if the getter
+is read before any setter (the block would then fail at its own use). The yield
+emitter now asserts `.not_nil!` on an argument that is a nilable reader,
+hand-written getter or ivar read: the analyzer typed the yielded value by the
+ivar's inferred kind, and the emitter's `T?` is declaration-time conservatism, so
+the assert keeps the block parameter concrete — the same contract the rest of
+the emitter trusts for operands and receivers. Manifest delta is exactly 1
+program: `test_setter_value_temp_many_inlines` BUILDFAIL→**PASS**, byte-identical
+to CRuby on all twenty sums. No other emission moved; no new DIFF. Gate green.
+Expected at HEAD: **PASS 1,371**, BUILDFAIL 334, REFUSED 7,347. Recorded in
+`experiments/2026-11-01-yield-nilable-reader.md`.
+
 ### M3 iteration 423: stdlib-collision class names in type positions (3 PASS) (2026-11-01)
 
 Three BUILDFAIL programs declared an ivar/local of a user class whose emitted

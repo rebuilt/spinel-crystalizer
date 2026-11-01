@@ -413,7 +413,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_case_when_class_scalar_predicate`, `test_map_obj_array_poly_field`
       and `test_setter_value_nil_int_param_returned` BUILDFAIL→PASS, no
       regressions, no new DIFF), so the next adoption should read **1,370 PASS,
-      BUILDFAIL 335, REFUSED 7,347**. The
+      BUILDFAIL 335, REFUSED 7,347**. Iteration 424 adds one more (yield asserts
+      a nilable reader/getter so the block parameter stays concrete:
+      `test_setter_value_temp_many_inlines` BUILDFAIL→PASS, no regressions, no
+      new DIFF), so the next adoption should read **1,371 PASS, BUILDFAIL 334,
+      REFUSED 7,347**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

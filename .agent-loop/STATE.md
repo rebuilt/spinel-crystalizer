@@ -1,11 +1,25 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 423: remapped class names in type positions)
+Last updated: 2026-11-01 (iteration 424: yield of a nilable reader)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,370** expected at HEAD (adopted 1,365 from `20261101-014921`; +5 since);
-DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL **335**;
+PASS **1,371** expected at HEAD (adopted 1,365 from `20261101-014921`; +6 since);
+DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL **334**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 424, 2026-11-01): **a yield of a nilable reader asserts at the
+yield (1 PASS).** `class Box; attr_reader :v; def v=(x) = @v = x; end` has no
+`initialize`, so `@v` is declared `Int64?` and `yield @b.v` handed the block a
+nilable value; `x * 2` failed. Ruby passes nil only if the getter is read before
+any setter (the block fails at its own use). The yield emitter now asserts
+`.not_nil!` on an argument that is a nilable reader, hand-written getter or ivar
+read, keeping the block parameter concrete (the analyzer typed the yielded value
+by the ivar's inferred kind). Manifest delta is exactly 1 program:
+`test_setter_value_temp_many_inlines` BUILDFAIL→**PASS**, byte-identical to CRuby
+on all twenty sums. No other emission moved; no new DIFF. Recorded in
+`experiments/2026-11-01-yield-nilable-reader.md`. Next item: the remaining
+concat element-type programs (`array_concat_boxed_into_nilable_number`,
+`concat_value_unheld_receiver`), then the poly-hash store clusters.
 
 Status (iteration 423, 2026-11-01): **stdlib-collision class names in type
 positions (3 PASS).** Three programs declared an ivar/local of a user class whose
@@ -465,10 +479,9 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 423): the
-`Nil` arithmetic seam in `test_setter_value_temp_many_inlines`, then the
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 424): the
 remaining concat element-type programs
-(`array_concat_boxed_into_nilable_number`, `concat_value_unheld_receiver`) and
+(`array_concat_boxed_into_nilable_number`, `concat_value_unheld_receiver`), then
 the poly-hash store clusters. The boxed class test
 (`test_ptr_array_push_poly_local`) needs
 `sp_boxed_is?` AND a multi-argument boxed dispatch surface, because changing the

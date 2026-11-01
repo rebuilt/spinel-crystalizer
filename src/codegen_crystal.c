@@ -8393,6 +8393,16 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
         }
         buf_puts(b, i ? ", " : "(");
         cr_emit_expr(g, argv[i], b);
+        /* A yield of a nilable reader/getter: the analyzer typed the value
+           concretely (the ivar's inferred kind), while the declaration is
+           `T?` because no initialize assigns it. Ruby would pass nil and the
+           block would fail at its use; asserting at the yield keeps the
+           block's parameter concrete (the same contract the rest of the
+           emitter trusts). */
+        if (cr_recv_nilable_reader(g, argv[i]) ||
+            cr_recv_nilable_getter(g, argv[i]) ||
+            cr_recv_nilable_ivar(g, argv[i]))
+          buf_puts(b, ".not_nil!");
       }
       if (argc > 0) buf_puts(b, ")");
       return;
