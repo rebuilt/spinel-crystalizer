@@ -7758,6 +7758,24 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 420: run `20261101-014921` adopted (1,365 PASS) (2026-11-01)
+
+The driver's full delta run at the iteration-419 HEAD reports **PASS 1,365 /
+DIFF 105 / EXITDIFF 2 / BUILDFAIL 340 / BUILDTIMEOUT 0 / REFUSED 7,347** over
+9,159 programs, with the corpus gate 0 regressions against the 1,353 baseline
+and the inventory 105/105 (14 fixable, 70 structural, 21 environmental). Its 15
+transitions are exactly iterations 416–419: eight REFUSED→PASS (the
+Comparable/Math mixin programs, the user-class comparator's
+`test_issue_3188`, and `test_range_object_bounds_limit`), four BUILDFAIL→PASS
+(`test_and_arm_returns_nil`, `test_ivar_write_value_ptr_array`,
+`test_class_includes_builtin_module`, `test_const_builtin_mixin_presence`), and
+three REFUSED→BUILDFAIL exposures (`test_multi_assign_ivar_type`,
+`test_call_plan_poly_operator_override`,
+`test_issue_3319_comparable_mixed_sort`); no PASS was lost.
+`test/crystal_corpus_baseline.txt` is re-baselined from this run with the
+previous row order kept, so the diff is only the 15 status rows. HEAD now equals
+the adopted counts.
+
 ### M3 iteration 419: a user-class comparator for `sp_cmp_any` (1 PASS) (2026-11-01)
 
 `sp_cmp_any` (the poly-array sort comparator) had no user-object arm, so a

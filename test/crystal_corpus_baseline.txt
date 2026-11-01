@@ -47,7 +47,7 @@ REFUSED     test_alias_under_modifier
 REFUSED     test_alias_visibility
 REFUSED     test_allocate_through_self
 PASS        test_amp_sym_in_string_literals
-BUILDFAIL   test_and_arm_returns_nil
+PASS        test_and_arm_returns_nil
 REFUSED     test_and_kept_left_time_boxed
 PASS        test_and_nullable_container_poly
 PASS        test_and_or_empty_literal
@@ -1237,7 +1237,7 @@ REFUSED     test_call_or_write_writer_boxes_value
 REFUSED     test_call_plan_break_target
 REFUSED     test_call_plan_builtin_object
 PASS        test_call_plan_class_target
-REFUSED     test_call_plan_comparison_target
+PASS        test_call_plan_comparison_target
 REFUSED     test_call_plan_conversion
 REFUSED     test_call_plan_delegated_protocol
 REFUSED     test_call_plan_descendant_string
@@ -1250,7 +1250,7 @@ REFUSED     test_call_plan_object_result
 REFUSED     test_call_plan_operator_target
 PASS        test_call_plan_pinned_target
 REFUSED     test_call_plan_poly_arms
-REFUSED     test_call_plan_poly_operator_override
+BUILDFAIL   test_call_plan_poly_operator_override
 REFUSED     test_call_plan_reader_block_override
 PASS        test_call_plan_reader_target
 REFUSED     test_call_plan_rebound_output
@@ -1335,7 +1335,7 @@ REFUSED     test_case_when_encoding_const
 REFUSED     test_case_when_lambda_predicate
 BUILDFAIL   test_case_when_matcher_any_subject
 PASS        test_case_when_nullable_string_class
-REFUSED     test_case_when_object_value_eq
+PASS        test_case_when_object_value_eq
 PASS        test_case_when_poly_scrutinee_bound_to_local
 REFUSED     test_case_when_proc_param_type
 PASS        test_case_when_qualified_class
@@ -1454,7 +1454,7 @@ PASS        test_class_header_hook_module_method
 REFUSED     test_class_hierarchy
 REFUSED     test_class_hierarchy_builtin
 REFUSED     test_class_hierarchy_module
-BUILDFAIL   test_class_includes_builtin_module
+PASS        test_class_includes_builtin_module
 REFUSED     test_class_include_user_return
 DIFF        test_class_in_collection
 REFUSED     test_class_inherited_extend_struct
@@ -1728,8 +1728,8 @@ BUILDFAIL   test_compact_path_class_new_parent
 BUILDFAIL   test_compact_path_object_parent
 REFUSED     test_comparable_basic_object
 REFUSED     test_comparable_between_user_type
-REFUSED     test_comparable_clamp_exclusive_range
-REFUSED     test_comparable_clamp_object_range
+PASS        test_comparable_clamp_exclusive_range
+PASS        test_comparable_clamp_object_range
 REFUSED     test_comparable_clamp_parity
 REFUSED     test_comparable_cmp_result_validation
 REFUSED     test_comparable_descendant_only_impl
@@ -1847,7 +1847,7 @@ REFUSED     test_constants_on_class_value
 REFUSED     test_constant_write_as_value
 REFUSED     test_const_array_known_length_reads
 REFUSED     test_const_attr_op_assign
-BUILDFAIL   test_const_builtin_mixin_presence
+PASS        test_const_builtin_mixin_presence
 REFUSED     test_const_class_value_rewrites
 REFUSED     test_const_compound_assign
 BUILDFAIL   test_const_computed_deferred
@@ -4029,7 +4029,7 @@ PASS        test_io_write_stdout_stderr
 REFUSED     test_ipsocket_getaddress
 REFUSED     test_is_a_builtin_classes
 REFUSED     test_is_a_builtin_module_of_boxed_object
-REFUSED     test_is_a_builtin_module_of_subclass_in_inherited_method
+PASS        test_is_a_builtin_module_of_subclass_in_inherited_method
 REFUSED     test_is_a_cond_nil_object_slot
 PASS        test_is_a_descendant_runtime
 REFUSED     test_isa_fold_leading_statements
@@ -4358,8 +4358,8 @@ REFUSED     test_issue_3184
 REFUSED     test_issue_3185
 REFUSED     test_issue_3186
 BUILDFAIL   test_issue_3187
-REFUSED     test_issue_3188
-REFUSED     test_issue_3189
+PASS        test_issue_3188
+PASS        test_issue_3189
 REFUSED     test_issue_3190
 REFUSED     test_issue_3191
 REFUSED     test_issue_3193
@@ -4459,7 +4459,7 @@ REFUSED     test_issue_3315_int_enum_with_index_block
 PASS        test_issue_3316_tail_index_assign_value
 REFUSED     test_issue_3317_reader_concat_splat
 REFUSED     test_issue_3318_lazy_each_cons_chain
-REFUSED     test_issue_3319_comparable_mixed_sort
+BUILDFAIL   test_issue_3319_comparable_mixed_sort
 REFUSED     test_issue_3320_defined_anchored_const
 PASS        test_issue_3321_dir_reopen
 REFUSED     test_issue_3322_regex_escaped_quote_scan
@@ -4565,7 +4565,7 @@ REFUSED     test_ivar_unset_reflection
 REFUSED     test_ivar_value_write_poly_array
 REFUSED     test_ivar_widen_poly_writer
 BUILDFAIL   test_ivar_write_tail_nullable_number
-BUILDFAIL   test_ivar_write_value_ptr_array
+PASS        test_ivar_write_value_ptr_array
 REFUSED     test_join_separator_slot
 REFUSED     test_json_error_hierarchy
 REFUSED     test_json_object_to_json_is_to_s
@@ -5182,7 +5182,7 @@ REFUSED     test_more_truthies_nil_compare
 REFUSED     test_multi_arg_lambda
 REFUSED     test_multi_arg_yield
 PASS        test_multi_assign_array_underfill
-REFUSED     test_multi_assign_ivar_type
+BUILDFAIL   test_multi_assign_ivar_type
 REFUSED     test_multi_assign_operand_gc_root
 PASS        test_multi_assign_poly_rhs
 REFUSED     test_multi_assign_rest_from_splat
@@ -6711,7 +6711,7 @@ REFUSED     test_range_minmax_endpoints
 PASS        test_range_mixed_endpoint_kinds
 REFUSED     test_range_nan_bad_value
 PASS        test_range_negative_count_arg
-REFUSED     test_range_object_bounds_limit
+PASS        test_range_object_bounds_limit
 REFUSED     test_range_object_face
 PASS        test_range_one_sided_queries
 REFUSED     test_range_one_sided_search

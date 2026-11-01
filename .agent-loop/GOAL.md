@@ -394,7 +394,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       overload, the generic keeps Ruby's ArgumentError, and a Comparable class
       with subclasses may now include it — `test_issue_3188` REFUSED→PASS, two
       REFUSED→BUILDFAIL exposures, no regressions, no new DIFF), so the next
-      adoption should read **1,365 PASS, BUILDFAIL 340, REFUSED 7,347**. The
+      adoption should read **1,365 PASS, BUILDFAIL 340, REFUSED 7,347**. Iteration
+      420 adopts run `20261101-014921` (1,365 PASS / DIFF 105 / BUILDFAIL 340 /
+      REFUSED 7,347, 0 regressions): its 15 transitions are exactly iterations
+      416–419 (eight REFUSED→PASS, four BUILDFAIL→PASS, three
+      REFUSED→BUILDFAIL exposures), the baseline is re-baselined, and HEAD now
+      equals the adopted counts. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

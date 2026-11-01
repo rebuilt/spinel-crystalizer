@@ -1,11 +1,32 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 419: user-class comparator)
+Last updated: 2026-11-01 (iteration 420: adopted run `20261101-014921`)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,365** expected at HEAD (adopted 1,353 from `20261101-012456`; +12 since);
-DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL **340**;
-EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+PASS **1,365** adopted (run `20261101-014921`, 0 regressions); DIFF **105** (14
+fixable, 70 structural / 21 environmental); BUILDFAIL **340**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 420, 2026-11-01): **run `20261101-014921` adopted (1,365 PASS,
+0 regressions).** The driver's full delta run at the iteration-419 HEAD reports
+PASS 1,365 / DIFF 105 / EXITDIFF 2 / BUILDFAIL 340 / BUILDTIMEOUT 0 / REFUSED
+7,347 over 9,159 programs, with the corpus gate 0 regressions against the 1,353
+baseline and the inventory 105/105 (14 fixable, 70 structural, 21
+environmental). Its 15 transitions are exactly iterations 416–419: eight
+REFUSED→PASS (the Comparable/Math mixin programs, `test_issue_3188`, and
+`test_range_object_bounds_limit`), four BUILDFAIL→PASS
+(`test_and_arm_returns_nil`, `test_ivar_write_value_ptr_array`,
+`test_class_includes_builtin_module`, `test_const_builtin_mixin_presence`), and
+three REFUSED→BUILDFAIL exposures (`test_multi_assign_ivar_type`,
+`test_call_plan_poly_operator_override`,
+`test_issue_3319_comparable_mixed_sort`); no PASS was lost.
+`test/crystal_corpus_baseline.txt` is re-baselined from it with the previous row
+order kept, so the diff is only the 15 status rows. Recorded in
+`docs/internals/crystal-backend.md`. Next item:
+`test_issue_3319_comparable_mixed_sort` (emit a heterogeneous user-object
+literal as a common-ancestor `Array(Shape)` so the sort uses the comparator),
+then the `test_valued_break_deep` valued-break model and the remaining concat
+element-type programs.
 
 Status (iteration 419, 2026-11-01): **a user-class comparator for `sp_cmp_any`
 (1 PASS).** The poly-array sort comparator had no user-object arm, so a
@@ -399,7 +420,7 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 419):
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 420):
 `test_issue_3319_comparable_mixed_sort` (emit a heterogeneous user-object
 literal as a common-ancestor `Array(Shape)` so the sort uses the comparator),
 then the `test_valued_break_deep` valued-break model and the remaining concat
