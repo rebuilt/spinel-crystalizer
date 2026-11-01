@@ -332,7 +332,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       a POLY ivar is recognised as a boxed value, so `Holder.new.poly.n`
       dispatches: `test_bundle_classd_51` BUILDFAIL→PASS, no regressions, no
       new DIFF), so the next adoption should read **1,342 PASS, BUILDFAIL 347,
-      REFUSED 7,363**. The
+      REFUSED 7,363**. Iteration 408 adds one more (a literal handed to a
+      widening parameter honours the analyzer's `poly_array_pin` and is built as
+      the boxed carrier: `test_array_param_push_beside_user_shift`
+      BUILDFAIL→PASS, no regressions, no new DIFF), so the next adoption should
+      read **1,343 PASS, BUILDFAIL 346, REFUSED 7,363**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

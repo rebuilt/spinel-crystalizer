@@ -1136,6 +1136,14 @@ static void cr_find_pushed_elem(CrGen *g, const char *varname, Scope *decl_scope
    declaration's scope count (the pinned carrier's store arms box and grow). */
 static int cr_literal_store_widens(CrGen *g, int val, const char *name, int decl_id) {
   if (!name || val < 0) return 0;
+  /* The analyzer widened this slot because its value reaches a parameter an
+     element write widened (#4480, LocalVar.poly_array_pin): the literal must
+     be built as the boxed carrier even though no store in THIS scope names it. */
+  {
+    Scope *dsc = comp_scope_of(g->c, decl_id);
+    LocalVar *dlv = dsc ? scope_local(dsc, name) : NULL;
+    if (dlv && dlv->poly_array_pin) return 1;
+  }
   int n = 0; const int *els = nt_arr(g->nt, val, "elements", &n);
   if (n == 0) return 0;
   TyKind lit = TY_UNKNOWN;
@@ -3402,6 +3410,12 @@ static int cr_recv_pin_kind(CrGen *g, int recv) {
     if (cr_pin_has(g, &g->poly_arrays, recv, rn)) return 1;
     if (cr_pin_has(g, &g->poly_hashes, recv, rn)) return 2;
     if (nameset_has(&g->spstr_hashes, rn)) return 3;
+    /* The analyzer widened this slot to the general Array (#4480). */
+    {
+      Scope *sc0 = comp_scope_of(g->c, recv);
+      LocalVar *lv0 = sc0 ? scope_local(sc0, rn) : NULL;
+      if (lv0 && lv0->poly_array_pin) return 1;
+    }
     return 0;
   }
   if (k == NK_InstanceVariableReadNode) {

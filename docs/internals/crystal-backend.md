@@ -7758,6 +7758,26 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 408: a literal handed to a widening parameter is built boxed (1 PASS) (2026-10-31)
+
+`def add(list, x); list << x; end` with `nums = [1, 2]; add nums, "three"`
+emits `sp_store_any` through the parameter (whose analyzer slot is poly) but
+builds the caller's literal as `Array(Int64)`, so the runtime store has no
+`Array(Int64), String` instantiation. The analyzer already knows the array must
+widen (`LocalVar.poly_array_pin` from `widen_array_sources`, #4480) and the C
+backend honours it. `cr_literal_store_widens` now answers for that pin, so the
+non-empty literal takes the existing boxed-carrier spelling (`Array(SpValue)`
+with `sp_box` per element), and `cr_recv_pin_kind` reports the slot as a boxed
+array so its stores and reads take the boxed path. No new helper or runtime
+change. Manifest delta is 4 programs: the target BUILDFAIL→**PASS**
+(byte-identical to CRuby), the other three keep their BUILDFAIL status with
+changed emission. No baselined PASS changed status; no new DIFF. Gate green. A
+fresh survey of the old 363-program BUILDFAIL set at this HEAD reports 16 of
+them now PASS and 347 BUILDFAIL; the largest remaining cluster is the 4-program
+concat element-type widening, then the 3+3+2 poly-hash stores. Expected at
+HEAD: **PASS 1,343**, BUILDFAIL 346, REFUSED 7,363. Recorded in
+`experiments/2026-10-31-poly-array-pin-literal.md`.
+
 ### M3 iteration 407: a getter over a poly ivar answers a boxed value (1 PASS) (2026-10-31)
 
 `test_bundle_classd_51` ends with `Holder.new.poly.n` where `@poly` is assigned
