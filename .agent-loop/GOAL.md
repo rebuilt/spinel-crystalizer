@@ -308,7 +308,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       SpStr pushed into a boxed carrier is boxed through `sp_store_any` and an
       SpStr `sp_box` overload: `test_scan_paren_subject_kept_match`
       BUILDFAIL→PASS, no regressions, no new DIFF), so the next adoption should
-      read **1,334 PASS, BUILDFAIL 355, REFUSED 7,363**. The
+      read **1,334 PASS, BUILDFAIL 355, REFUSED 7,363**. Iteration 403 adds one
+      more (a getter returning an SpStr ivar joins the mutator dispatch:
+      `test_scan_call_subject_mutated_in_block` BUILDFAIL→PASS, no regressions,
+      no new DIFF), so the next adoption should read **1,335 PASS, BUILDFAIL
+      354, REFUSED 7,363**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

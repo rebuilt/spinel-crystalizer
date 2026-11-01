@@ -627,6 +627,8 @@ static void cr_scan_nilable_params(CrGen *g);
 static int cr_program_defines_method(CrGen *g, const char *name);
 static TyKind cr_ivar_type(CrGen *g, const char *name);
 static int cr_ivar_is_spstr(CrGen *g, ClassInfo *ci, const char *name);
+static Scope *cr_method_scope_in_chain(CrGen *g, const char *name, int cid);
+static const char *cr_single_ivar_body(CrGen *g, Scope *sc);
 static int cr_user_method_ok(CrGen *g, const char *name, TyKind rt, int bare);
 static int cr_empty_literal_kind(CrGen *g, int id);
 static int cr_bare_empty_value(CrGen *g, int id);
@@ -1713,6 +1715,38 @@ static int cr_read_may_spstr(CrGen *g, int recv) {
     return cr_ivar_read_is_spstr(g, recv);
   const char *n = nt_str(g->nt, recv, "name");
   return n && nameset_has(&g->spstr_maybe, n);
+}
+
+/* True when `recv` is a zero-argument call to a user method whose body returns
+   an instance variable the class marked as a mutable SpStr (`attr_reader :s`
+   over `@s = +"..."`). Its emitted return type is `String | SpStr`, so a
+   mutator on it needs the runtime dispatch, not a direct String method. */
+static int cr_call_returns_spstr_ivar(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_CallNode) return 0;
+  int r = nt_ref(g->nt, recv, "receiver");
+  if (r < 0) return 0;
+  int argc = 0; call_args(g->nt, recv, &argc);
+  if (argc != 0) return 0;
+  const char *nm = nt_str(g->nt, recv, "name");
+  TyKind rt = comp_ntype(g->c, r);
+  if (!nm || !ty_is_object(rt)) return 0;
+  int cid = ty_object_class(rt);
+  for (int c = cid; c >= 0 && c < g->c->nclasses;
+       c = cr_emitted_parent(g, &g->c->classes[c])) {
+    ClassInfo *cl = &g->c->classes[c];
+    for (int i = 0; i < cl->nreaders; i++) {
+      if (!cl->readers[i] || !sp_streq(cl->readers[i], nm)) continue;
+      char iv[136];
+      snprintf(iv, sizeof iv, "@%s", nm);
+      if (cr_ivar_is_spstr(g, cl, iv)) return 1;
+    }
+    Scope *gs = cr_method_scope_in_chain(g, nm, c);
+    if (gs && gs->class_id == c) {
+      const char *giv = cr_single_ivar_body(g, gs);
+      if (giv && cr_ivar_is_spstr(g, cl, giv)) return 1;
+    }
+  }
+  return 0;
 }
 
 /* Like cr_value_may_spstr, but an if/unless expression may answer an SpStr
@@ -12316,7 +12350,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   /* A value that may be an SpStr in a mixed union needs runtime dispatch for
      these mutators; a plain array/poly receiver must not take this path. */
   if (recv >= 0 && !cr_user_method_ok(g, name, srt, 0) &&
-      (cr_read_may_spstr(g, recv) || cr_value_may_spstr(g, recv))) {
+      (cr_read_may_spstr(g, recv) || cr_value_may_spstr(g, recv) ||
+       cr_call_returns_spstr_ivar(g, recv))) {
     if (sp_streq(name, "<<") && argc == 1 && block < 0) {
       buf_puts(b, "sp_mut_shovel(");
       cr_emit_recv(g, recv, b);

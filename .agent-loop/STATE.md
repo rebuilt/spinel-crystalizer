@@ -1,13 +1,30 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 402: an SpStr pushed into a boxed carrier)
+Last updated: 2026-10-31 (iteration 403: a getter returning an SpStr ivar)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,314** adopted (run `20261031-174500`, 0 regressions), **1,334**
-expected at HEAD (iterations 400–402: +20, 0 PASS regressions); DIFF **105** (14
-fixable, 70 structural / 21 environmental); BUILDFAIL **355** expected (363 at
+PASS **1,314** adopted (run `20261031-174500`, 0 regressions), **1,335**
+expected at HEAD (iterations 400–403: +21, 0 PASS regressions); DIFF **105** (14
+fixable, 70 structural / 21 environmental); BUILDFAIL **354** expected (363 at
 the adopted run); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,363** expected;
 Corpus is **9,159** programs.
+
+Status (iteration 403, 2026-10-31): **a getter returning an SpStr ivar joins the
+mutator dispatch (1 PASS).** `attr_reader :s` over `@s = +"ab"` makes `b.s`
+return `String | SpStr`, but `b.s << "z"` was emitted raw. An `attr_reader` has
+no DefNode scope (it is emitted from the class's `readers[]` list), so the
+predicate walks the receiver's emitted class chain and checks the reader list
+and a hand-written single-ivar getter, then asks `cr_ivar_is_spstr` of the
+owning class; the call now emits `sp_mut_shovel(b.s(), "z")`. Manifest delta is
+2 programs: `test_scan_call_subject_mutated_in_block` BUILDFAIL→**PASS**
+(byte-identical to CRuby) and `test_share_stub_raise_target_handle`, which
+keeps its BUILDFAIL status. No baselined PASS changed status; no new DIFF.
+Recorded in `experiments/2026-10-31-getter-spstr-mutator.md`. Next item: the two
+`scan_param_subject_*` programs (an SpStr-array parameter pin: the callee
+parameter is pushed an SpStr entry and the call site passes `[]`), then
+`scan_subject_exception_to_s` (a mutable String exposed through
+`Exception#to_s`), then the other accumulated exposures and the survey clusters
+(4 `Pointer#copy_from`, 3 `undefined method 'n' for SpValue`).
 
 Status (iteration 402, 2026-10-31): **an SpStr pushed into a boxed carrier is
 boxed (1 PASS).** `acc = (n += 1; [])` emits `Array(SpValue)`, but
@@ -92,11 +109,11 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 402): the
-remaining scan exposures (`scan_call_subject_mutated_in_block`, the two
-`scan_param_subject_*`, `scan_subject_exception_to_s`), then the other
-accumulated exposures and the survey clusters (4 `Pointer#copy_from`, 3
-`undefined method 'n' for SpValue`, 3+3+2 hash stores). The boxed class test
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 403): the
+two `scan_param_subject_*` programs (an SpStr-array parameter pin), then
+`scan_subject_exception_to_s`, then the other accumulated exposures and the
+survey clusters (4 `Pointer#copy_from`, 3 `undefined method 'n' for SpValue`,
+3+3+2 hash stores). The boxed class test
 (`test_ptr_array_push_poly_local`) needs `sp_boxed_is?` AND a multi-argument
 boxed dispatch surface, because changing the `is_a?` condition breaks Crystal's
 narrowing of the following call — measured, parked for the dispatch rung.

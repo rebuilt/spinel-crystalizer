@@ -7758,6 +7758,26 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 403: a getter returning an SpStr ivar joins the mutator dispatch (1 PASS) (2026-10-31)
+
+`test_scan_call_subject_mutated_in_block` (`attr_reader :s` over
+`@s = +"ab"`, then `b.s << "z"`) stopped on
+`undefined method '<<' for String (compile-time type is (SpStr | String))`: the
+getter's emitted return type is the ivar's `String | SpStr`, but the mutator arm
+only knew local reads, ivar reads and container reads. An `attr_reader` has no
+DefNode scope (it is emitted from the class's `readers[]` list), so the first
+`cr_callee_scope`-based predicate never fired; `cr_call_returns_spstr_ivar` now
+walks the receiver's emitted class chain and checks the generated reader list
+and a hand-written single-ivar getter (`cr_method_scope_in_chain` +
+`cr_single_ivar_body`), then asks `cr_ivar_is_spstr` of the owning class.
+`b.s << "z"` now emits `sp_mut_shovel(b.s(), "z")` (the helper already has the
+SpStr and generic arms). Manifest delta is 2 programs: the target
+BUILDFAIL→**PASS** (byte-identical to CRuby) and
+`test_share_stub_raise_target_handle`, which keeps its BUILDFAIL status. No
+baselined PASS changed status; no new DIFF. Gate green. Expected at HEAD:
+**PASS 1,335**, BUILDFAIL 354, REFUSED 7,363. Recorded in
+`experiments/2026-10-31-getter-spstr-mutator.md`.
+
 ### M3 iteration 402: an SpStr pushed into a boxed carrier is boxed (1 PASS) (2026-10-31)
 
 The last parenthesized scan subject, `test_scan_paren_subject_kept_match`, ran
