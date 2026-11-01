@@ -1,12 +1,28 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 416: provably truthy local `||`)
+Last updated: 2026-11-01 (iteration 417: endless-initialize ivar assignment)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,354** expected at HEAD (adopted 1,353 from `20261101-012456`; +1 this
-iteration); DIFF **105** (14 fixable, 70 structural / 21 environmental);
-BUILDFAIL **340**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,358**. Corpus is
-**9,159** programs.
+PASS **1,355** expected at HEAD (adopted 1,353 from `20261101-012456`; +2 this
+run); DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL
+**339**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,358**. Corpus is **9,159**
+programs.
+
+Status (iteration 417, 2026-11-01): **an endless `initialize` counts as
+assigning its ivars (1 PASS).** `def initialize(hp) = (@hp = hp)` and
+`def initialize = (@herd = [...])` were not seen by
+`cr_ivar_assigned_in_init`, which scanned only the `StatementsNode` array, so
+both ivars were declared nilable and `t += m.hp` failed on `Int64 | Nil`. A
+recursive `cr_find_ivar_write` looks through the parentheses an endless body
+wraps the assignment in; `cr_ivar_assigned_in_init` uses it, and the nilable
+half uses the same recursion so a literal nil/nil-passed parameter in an endless
+initializer still marks the slot nilable. Iteration 349 probed this shape and
+reverted it for moving no program; this is that case. Manifest delta is 13
+programs: `test_ivar_write_value_ptr_array` BUILDFAIL→**PASS** (byte-identical
+to CRuby), the other twelve keep their status. No baselined PASS changed status;
+no new DIFF. Recorded in `experiments/2026-11-01-endless-init-ivar.md`. Next
+item: the `test_valued_break_deep` valued-break return model, then the remaining
+concat element-type programs and the 3+3+2 poly-hash store clusters.
 
 Status (iteration 416, 2026-11-01): **a provably truthy local short-circuits
 `||` (1 PASS).** `p((a || a.analyze).name)` with `a = Att.new` answers `a` in
@@ -347,12 +363,11 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 416): the
-two remaining concat element-type programs
-(`array_concat_boxed_into_nilable_number`, `concat_value_unheld_receiver`), then
-the 3+3+2 poly-hash store clusters and the `bytesize`/boxed-append seam in
-`test_string_append_boxed_integer`. The boxed class test
-(`test_ptr_array_push_poly_local`) needs
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 417): the
+`test_valued_break_deep` valued-break return model, then the remaining concat
+element-type programs (`array_concat_boxed_into_nilable_number`,
+`concat_value_unheld_receiver`) and the 3+3+2 poly-hash store clusters. The
+boxed class test (`test_ptr_array_push_poly_local`) needs
 `sp_boxed_is?` AND a multi-argument boxed dispatch surface, because changing the
 `is_a?` condition breaks Crystal's narrowing of the following call — measured,
 parked for the dispatch rung.

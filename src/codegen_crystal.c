@@ -18746,6 +18746,55 @@ static int cr_class_init_in_body(CrGen *g, ClassInfo *ci) {
    the paths that skip it, so the Crystal declaration must be nilable or the class
    is rejected ("must be Combat, not Nil"). A class with no `initialize` at all
    assigns nothing here; the caller covers that with the synthesized seed. */
+/* The `@name = ...` write inside an initializer body, looking through the
+   parentheses an endless definition/statement wraps it in. -1 when absent. */
+static int cr_find_ivar_write(CrGen *g, int id, const char *name, int depth) {
+  if (id < 0 || !name || depth > 6) return -1;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_InstanceVariableWriteNode) {
+    const char *w = nt_str(g->nt, id, "name");
+    return (w && sp_streq(w, name)) ? id : -1;
+  }
+  if (k == NK_ParenthesesNode)
+    return cr_find_ivar_write(g, nt_ref(g->nt, id, "body"), name, depth + 1);
+  if (k == NK_StatementsNode) {
+    int n = 0; const int *a = nt_arr(g->nt, id, "body", &n);
+    for (int i = 0; i < n; i++) {
+      int w = cr_find_ivar_write(g, a[i], name, depth + 1);
+      if (w >= 0) return w;
+    }
+  }
+  return -1;
+}
+
+/* Any `@name = v` write in an initializer body whose value may be nil (a
+   literal nil or a parameter a call site passes nil to). Looks through the
+   parentheses an endless definition wraps the write in. */
+static int cr_ivar_nilable_write(CrGen *g, int id, const char *name,
+                                 Scope *s, int depth) {
+  if (id < 0 || !name || depth > 6) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_InstanceVariableWriteNode) {
+    const char *w = nt_str(g->nt, id, "name");
+    if (!w || !sp_streq(w, name)) return 0;
+    int val = nt_ref(g->nt, id, "value");
+    if (val >= 0 && nt_kind(g->nt, val) == NK_NilNode) return 1;
+    if (val >= 0 && nt_kind(g->nt, val) == NK_LocalVariableReadNode) {
+      const char *pn = nt_str(g->nt, val, "name");
+      if (pn && cr_param_is_nilable(g, s, pn)) return 1;
+    }
+    return 0;
+  }
+  if (k == NK_ParenthesesNode)
+    return cr_ivar_nilable_write(g, nt_ref(g->nt, id, "body"), name, s, depth + 1);
+  if (k == NK_StatementsNode) {
+    int n = 0; const int *a = nt_arr(g->nt, id, "body", &n);
+    for (int i = 0; i < n; i++)
+      if (cr_ivar_nilable_write(g, a[i], name, s, depth + 1)) return 1;
+  }
+  return 0;
+}
+
 static int cr_ivar_assigned_in_init(CrGen *g, ClassInfo *ci, const char *name) {
   if (!ci || !name || ci->def_node < 0) return 0;
   const char *cty = nt_type(g->nt, ci->def_node);
@@ -18761,13 +18810,7 @@ static int cr_ivar_assigned_in_init(CrGen *g, ClassInfo *ci, const char *name) {
   if (init < 0) return 0;
   int body = nt_ref(g->nt, init, "body");
   if (body < 0) return 0;
-  int bn = 0; const int *bb = nt_arr(g->nt, body, "body", &bn);
-  for (int i = 0; i < bn; i++) {
-    if (nt_kind(g->nt, bb[i]) != NK_InstanceVariableWriteNode) continue;
-    const char *w = nt_str(g->nt, bb[i], "name");
-    if (w && sp_streq(w, name)) return 1;
-  }
-  return 0;
+  return cr_find_ivar_write(g, body, name, 0) >= 0;
 }
 
 /* True when `initialize` assigns `@name` straight from a parameter a call site
@@ -18790,23 +18833,7 @@ static int cr_ivar_gets_nilable_param(CrGen *g, ClassInfo *ci, const char *name)
   if (!s) return 0;
   int body = nt_ref(g->nt, init, "body");
   if (body < 0) return 0;
-  int bn = 0; const int *bb = nt_arr(g->nt, body, "body", &bn);
-  for (int i = 0; i < bn; i++) {
-    if (nt_kind(g->nt, bb[i]) != NK_InstanceVariableWriteNode) continue;
-    const char *w = nt_str(g->nt, bb[i], "name");
-    if (!w || !sp_streq(w, name)) continue;
-    int val = nt_ref(g->nt, bb[i], "value");
-    /* A literal nil written in `initialize` is the same fact as a nil-passed
-       parameter: the slot holds nil, so the declaration must say `T?`
-       (`def initialize = @v = nil` on an ivar the inference typed String
-       otherwise declares `@v : String` and the class does not build). */
-    if (val >= 0 && nt_kind(g->nt, val) == NK_NilNode) return 1;
-    if (val >= 0 && nt_kind(g->nt, val) == NK_LocalVariableReadNode) {
-      const char *pn = nt_str(g->nt, val, "name");
-      if (pn && cr_param_is_nilable(g, s, pn)) return 1;
-    }
-  }
-  return 0;
+  return cr_ivar_nilable_write(g, body, name, s, 0);
 }
 
 /* True when some visible call site of scope `s` OMITS positional parameter `pi`,

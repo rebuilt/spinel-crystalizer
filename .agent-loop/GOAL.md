@@ -378,7 +378,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       to a provably non-nil value short-circuits `||`, and a bare nilable reader
       asserts in a guarded arm: `test_and_arm_returns_nil` BUILDFAIL→PASS, no
       regressions, no new DIFF), so the next adoption should read **1,354 PASS,
-      BUILDFAIL 340, REFUSED 7,358**. The
+      BUILDFAIL 340, REFUSED 7,358**. Iteration 417 adds one more (an endless
+      `initialize` counts as assigning its ivars, through the parentheses the
+      assignment is wrapped in: `test_ivar_write_value_ptr_array`
+      BUILDFAIL→PASS, no regressions, no new DIFF), so the next adoption should
+      read **1,355 PASS, BUILDFAIL 339, REFUSED 7,358**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

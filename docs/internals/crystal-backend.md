@@ -7758,6 +7758,25 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 417: an endless `initialize` counts as assigning its ivars (1 PASS) (2026-11-01)
+
+`test_ivar_write_value_ptr_array` declares `@hp`/`@herd` from endless
+initializers (`def initialize(hp) = (@hp = hp)`). `cr_ivar_assigned_in_init`
+scanned only the `StatementsNode` array, so the parenthesized assignment inside
+an endless body looked "never assigned": both ivars became nilable, `m.hp`
+answered `Int64?`, and `t += m.hp` failed. A recursive `cr_find_ivar_write`
+looks through the parentheses and `cr_ivar_assigned_in_init` uses it; the
+nilable half (`cr_ivar_gets_nilable_param`) got the same recursion, so a literal
+nil or a nil-passed parameter in an endless initializer still marks the slot
+nilable. (Iteration 349 probed this shape and reverted it for moving no
+program; this program is the case it was waiting for.) Manifest delta is 13
+programs: the target BUILDFAIL→**PASS** (byte-identical to CRuby), the other
+twelve keep their status (four PASS, two DIFF, six BUILDFAIL). No baselined PASS
+changed status; no new DIFF. Gate green. Expected at HEAD: **PASS 1,355**,
+BUILDFAIL 339, REFUSED 7,358. The other `Int64#+ ... not (Int64 | Nil)` program,
+`test_valued_break_deep`, needs the valued-break return model instead. Recorded
+in `experiments/2026-11-01-endless-init-ivar.md`.
+
 ### M3 iteration 416: a provably truthy local short-circuits `||` (1 PASS) (2026-11-01)
 
 `p((a || a.analyze).name)` with `a = Att.new` answers `a` in Ruby (truthy, so
