@@ -399,7 +399,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       REFUSED 7,347, 0 regressions): its 15 transitions are exactly iterations
       416–419 (eight REFUSED→PASS, four BUILDFAIL→PASS, three
       REFUSED→BUILDFAIL exposures), the baseline is re-baselined, and HEAD now
-      equals the adopted counts. The
+      equals the adopted counts. Iteration 421 adds one more (min/max on a local
+      bound to a non-empty array literal emits the native `T?` form, rejecting
+      any local a later call drains: `test_issue_3319_comparable_mixed_sort`
+      BUILDFAIL→PASS, no regressions, no new DIFF), so the next adoption should
+      read **1,366 PASS, BUILDFAIL 339, REFUSED 7,347**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

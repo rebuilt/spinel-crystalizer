@@ -4342,6 +4342,47 @@ static void cr_scan_poly_array_params(CrGen *g) {
   }
 }
 
+/* True when a local's only write in its scope is a non-empty array literal:
+   Ruby's min/max on it can never answer nil, so the native `T?` form is exact. */
+static int cr_local_binds_nonempty_array(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, id, "name");
+  Scope *sc = comp_scope_of(g->c, id);
+  if (!n || !sc) return 0;
+  int w = -1, nw = 0;
+  for (int x = 0; x < g->nt->count; x++) {
+    if (nt_kind(g->nt, x) != NK_LocalVariableWriteNode) continue;
+    if (comp_scope_of(g->c, x) != sc) continue;
+    const char *wn = nt_str(g->nt, x, "name");
+    if (!wn || !sp_streq(wn, n)) continue;
+    w = x; nw++;
+  }
+  if (nw != 1 || w < 0) return 0;
+  int v = nt_ref(g->nt, w, "value");
+  if (v < 0 || nt_kind(g->nt, v) != NK_ArrayNode) return 0;
+  int en = 0; nt_arr(g->nt, v, "elements", &en);
+  if (en == 0) return 0;
+  /* A later emptying mutator can still make the receiver empty at the
+     min/max call (`b = [3.5]; b.pop; b.max` answers nil in Ruby). */
+  for (int x = 0; x < g->nt->count; x++) {
+    if (nt_kind(g->nt, x) != NK_CallNode) continue;
+    int r = nt_ref(g->nt, x, "receiver");
+    if (r < 0 || nt_kind(g->nt, r) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, r, "name");
+    if (!rn || !sp_streq(rn, n)) continue;
+    const char *m = nt_str(g->nt, x, "name");
+    if (m && (sp_streq(m, "pop") || sp_streq(m, "shift") ||
+              sp_streq(m, "clear") || sp_streq(m, "delete") ||
+              sp_streq(m, "delete_at") || sp_streq(m, "delete_if") ||
+              sp_streq(m, "reject!") || sp_streq(m, "select!") ||
+              sp_streq(m, "filter!") || sp_streq(m, "keep_if") ||
+              sp_streq(m, "slice!") || sp_streq(m, "replace") ||
+              sp_streq(m, "compact!") || sp_streq(m, "uniq!")))
+      return 0;
+  }
+  return 1;
+}
+
 /* Handle one nil-tolerant slot. A bare local read in the slot is a safe read of
    that name; anything else is an ordinary expression whose own subexpressions
    are not in a nil-tolerant position, so recurse with safe=0. In either case
@@ -10085,6 +10126,17 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
                     at2.p && strncmp(at2.p, "Array(", 6) == 0 &&
                     !strstr(at2.p, "SpValue");
     free(at2.p);
+    /* A local bound to a NON-EMPTY literal can never answer Ruby's nil from
+       min/max, so the native `T?` form (asserted) keeps the element type --
+       `sp_arr_min` boxes it, and a user-object min then had no method surface
+       (`sp_arr_min(shapes).area`). A boxed carrier keeps the helper. */
+    if ((sp_streq(name, "min") || sp_streq(name, "max")) &&
+        cr_local_binds_nonempty_array(g, recv) &&
+        cr_recv_pin_kind(g, recv) != 1) {
+      cr_emit_recv(g, recv, b);
+      buf_printf(b, ".%s?.not_nil!", name);
+      return 1;
+    }
     /* Only pop/shift take the `T?` helper: the arm also covers min/max, whose
        `sp_arr_max`/`sp_arr_min` have no `2` form. */
     int pops = sp_streq(name, "pop") || sp_streq(name, "shift");

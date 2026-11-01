@@ -7758,6 +7758,26 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 421: min/max on a non-empty literal keep the element type (1 PASS) (2026-11-01)
+
+`shapes = [Rectangle.new(3), Circle.new(1), Rectangle.new(2)]; shapes.min.area`
+answers `Shape` in Ruby, but the min/max arm routed every poly/union array
+through `sp_arr_min`/`sp_arr_max`, which box the answer as `SpValue` to
+represent Ruby's nil on empty; `.area` then failed. When the receiver is a local
+whose ONLY write in its scope is a non-empty array literal and it is not a boxed
+carrier, the arm now emits the native `recv.min?.not_nil!` /
+`recv.max?.not_nil!` — a non-empty literal can never answer Ruby's nil, and the
+element type survives. The first cut regressed
+`test_empty_array_pop_shift_minmax_nil` (a drained `[3.5]`); the predicate now
+rejects a local any later call drains or replaces (`pop`, `shift`, `clear`,
+`delete*`, `reject!`, `select!`, `filter!`, `keep_if`, `slice!`, `replace`,
+`compact!`, `uniq!`). Manifest delta is 6 programs:
+`test_issue_3319_comparable_mixed_sort` BUILDFAIL→**PASS**, four baselined
+PASSes hold, and `test_array_push_value_poly_elem` keeps its BUILDFAIL status
+with changed emission. No baselined PASS changed status; no new DIFF. Gate
+green. Expected at HEAD: **PASS 1,366**, BUILDFAIL 339, REFUSED 7,347. Recorded
+in `experiments/2026-11-01-nonempty-min-max.md`.
+
 ### M3 iteration 420: run `20261101-014921` adopted (1,365 PASS) (2026-11-01)
 
 The driver's full delta run at the iteration-419 HEAD reports **PASS 1,365 /

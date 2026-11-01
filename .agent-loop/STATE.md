@@ -1,11 +1,27 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 420: adopted run `20261101-014921`)
+Last updated: 2026-11-01 (iteration 421: non-empty literal min/max)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,365** adopted (run `20261101-014921`, 0 regressions); DIFF **105** (14
-fixable, 70 structural / 21 environmental); BUILDFAIL **340**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+PASS **1,366** expected at HEAD (adopted 1,365 from `20261101-014921`; +1 this
+run); DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL
+**339**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159**
+programs.
+
+Status (iteration 421, 2026-11-01): **min/max on a non-empty literal keep the
+element type (1 PASS).** `shapes.min.area` on `[Rectangle, Circle, Rectangle]`
+answered a boxed `SpValue` from `sp_arr_min`, so `.area` failed. When the
+receiver is a local whose only write is a non-empty array literal and it is not
+a boxed carrier, the arm now emits the native `min?.not_nil!`/`max?.not_nil!`
+(a non-empty literal cannot answer Ruby's nil, and the element type survives).
+The first cut regressed `test_empty_array_pop_shift_minmax_nil` (a drained
+`[3.5]`); the predicate now rejects a local any later call drains/replaces.
+Manifest delta is 6 programs: `test_issue_3319_comparable_mixed_sort`
+BUILDFAIL→**PASS**, four baselined PASSes hold, one BUILDFAIL keeps its status
+with changed emission. No baselined PASS changed status; no new DIFF. Recorded
+in `experiments/2026-11-01-nonempty-min-max.md`. Next item: the
+`test_valued_break_deep` valued-break model, then the remaining concat
+element-type programs and the 3+3+2 poly-hash store clusters.
 
 Status (iteration 420, 2026-11-01): **run `20261101-014921` adopted (1,365 PASS,
 0 regressions).** The driver's full delta run at the iteration-419 HEAD reports
@@ -420,11 +436,10 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 420):
-`test_issue_3319_comparable_mixed_sort` (emit a heterogeneous user-object
-literal as a common-ancestor `Array(Shape)` so the sort uses the comparator),
-then the `test_valued_break_deep` valued-break model and the remaining concat
-element-type programs. The boxed class test
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 421): the
+`test_valued_break_deep` valued-break model, then the remaining concat
+element-type programs and the 3+3+2 poly-hash store clusters. The boxed class
+test
 (`test_ptr_array_push_poly_local`) needs
 `sp_boxed_is?` AND a multi-argument boxed dispatch surface, because changing the
 `is_a?` condition breaks Crystal's narrowing of the following call — measured,
