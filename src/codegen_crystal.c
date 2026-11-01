@@ -631,6 +631,7 @@ static int cr_emit_bin_fmt(CrGen *g, int id, int fmt_node, const int *argv,
 static int cr_recv_pin_kind(CrGen *g, int recv);
 static int cr_node_is_spvalue(CrGen *g, int id);
 static int cr_pin_has(CrGen *g, NameSet *s, int node, const char *name);
+static const char *cr_scope_name(Scope *s);
 static int cr_local_default_hash(CrGen *g, int recv);
 static void cr_pin_add_scope(CrGen *g, NameSet *s, Scope *sc, const char *name);
 static int cr_pin_has_ivar(CrGen *g, NameSet *s, int node);
@@ -825,6 +826,47 @@ static const char *cr_local(const char *n) {
    concrete scalar: a nil literal, or a local whose Int/Float slot carries the
    analyzer's nil bit (`n = nv > 0 ? nv : nil`). Ruby stores that nil as an
    element; a typed Array(T) cannot hold it. */
+/* True when `id` is a read of the local `name` (parentheses transparent). */
+static int cr_reads_local_name(CrGen *g, int id, const char *name) {
+  while (id >= 0 && nt_kind(g->nt, id) == NK_ParenthesesNode)
+    id = nt_ref(g->nt, id, "body");
+  return id >= 0 && name && nt_kind(g->nt, id) == NK_LocalVariableReadNode &&
+         nt_str(g->nt, id, "name") && sp_streq(nt_str(g->nt, id, "name"), name);
+}
+
+/* Does a block body TEST `name` for truthiness or nil? A parameter so tested
+   may hold a nil hole from a pinned array's index store, so its unboxing has
+   to answer nil rather than cast. */
+static int cr_body_tests_local(CrGen *g, int id, const char *name, int depth) {
+  if (id < 0 || depth > 64 || !name) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_DefNode || k == NK_ClassNode || k == NK_ModuleNode ||
+      k == NK_SingletonClassNode)
+    return 0;
+  if (k == NK_IfNode || k == NK_UnlessNode || k == NK_WhileNode ||
+      k == NK_UntilNode) {
+    int pred = nt_ref(g->nt, id, "predicate");
+    if (cr_reads_local_name(g, pred, name)) return 1;
+    if (pred >= 0 && (nt_kind(g->nt, pred) == NK_AndNode ||
+                      nt_kind(g->nt, pred) == NK_OrNode)) {
+      if (cr_reads_local_name(g, nt_ref(g->nt, pred, "left"), name) ||
+          cr_reads_local_name(g, nt_ref(g->nt, pred, "right"), name))
+        return 1;
+    }
+  }
+  if (k == NK_CallNode && sp_streq(nt_str(g->nt, id, "name") ? nt_str(g->nt, id, "name") : "", "nil?") &&
+      cr_reads_local_name(g, nt_ref(g->nt, id, "receiver"), name))
+    return 1;
+  for (int i = 0; i < nt_num_refs(g->nt, id); i++)
+    if (cr_body_tests_local(g, nt_ref_at(g->nt, id, i), name, depth + 1)) return 1;
+  for (int i = 0; i < nt_num_arrs(g->nt, id); i++) {
+    int n = 0; const int *a = nt_arr_at(g->nt, id, i, &n);
+    for (int j = 0; j < n; j++)
+      if (cr_body_tests_local(g, a[j], name, depth + 1)) return 1;
+  }
+  return 0;
+}
+
 static int cr_node_maybe_nil(CrGen *g, int node) {
   if (node < 0) return 0;
   if (nt_kind(g->nt, node) == NK_NilNode) return 1;
@@ -884,6 +926,17 @@ static int cr_array_elem_type(CrGen *g, TyKind t, Buf *b) {
 static int cr_is_scalar_elem(TyKind t) {
   return t == TY_INT || t == TY_FLOAT || t == TY_STRING || t == TY_STRBUF ||
          t == TY_SYMBOL || t == TY_BOOL || t == TY_NIL;
+}
+
+/* Two element kinds that spell the same Crystal type. One-string types every
+   String slot as the handle, so a mutable-String element can read back as
+   TY_STRING at one site and TY_STRBUF at another; treating those as a foreign
+   element would box a homogeneous array (and lose the handle the mutators
+   need). */
+static int cr_same_scalar_kind(TyKind a, TyKind b) {
+  if (a == b) return 1;
+  return (a == TY_STRING || a == TY_STRBUF) &&
+         (b == TY_STRING || b == TY_STRBUF);
 }
 
 /* An element kind that has an `sp_box` overload in the emitted runtime, so a
@@ -1011,7 +1064,7 @@ static void cr_find_pushed_elem(CrGen *g, const char *varname, Scope *decl_scope
         if (unboxable_id < 0) { unboxable_id = id; unboxable_kind = et; }
       }
       if (first == TY_UNKNOWN) first = et;
-      else if (et != first) heterogeneous = 1;
+      else if (!cr_same_scalar_kind(et, first)) heterogeneous = 1;
     }
   }
 
@@ -1031,7 +1084,7 @@ static void cr_find_pushed_elem(CrGen *g, const char *varname, Scope *decl_scope
     if (argc < 2) continue;
     TyKind vt = comp_ntype(g->c, argv[1]);
     if (!has_aset) { has_aset = 1; aset_id = id; aset_kind = vt; }
-    if (first != TY_UNKNOWN && vt != first) aset_disagrees = 1;
+    if (first != TY_UNKNOWN && !cr_same_scalar_kind(vt, first)) aset_disagrees = 1;
   }
 
   *elem = first;
@@ -1112,7 +1165,7 @@ static int cr_literal_store_widens(CrGen *g, int val, const char *name, int decl
       int tail = cr_tail_stmt(g, nt_ref(g->nt, blk, "body"));
       if (tail < 0) continue;
       TyKind bt = comp_ntype(g->c, tail);
-      if (bt != TY_UNKNOWN && bt != TY_POLY && bt != lit &&
+      if (bt != TY_UNKNOWN && bt != TY_POLY && !cr_same_scalar_kind(bt, lit) &&
           cr_boxable_elem(bt)) return 1;
       continue;
     }
@@ -1133,10 +1186,10 @@ static int cr_literal_store_widens(CrGen *g, int val, const char *name, int decl
           ae = ty_array_elem(at);
         }
         if (ae == TY_UNKNOWN || ae == TY_POLY || ae == TY_POLY_ARRAY) continue;
-        if (ae != lit && cr_boxable_elem(ae)) return 1;
+        if (!cr_same_scalar_kind(ae, lit) && cr_boxable_elem(ae)) return 1;
         continue;
       }
-      if (at != lit && cr_boxable_elem(at)) return 1;
+      if (!cr_same_scalar_kind(at, lit) && cr_boxable_elem(at)) return 1;
     }
   }
   return 0;
@@ -1563,9 +1616,13 @@ static int cr_spstr_mutator(const char *n) {
          sp_streq(n, "strip!") || sp_streq(n, "chomp!") ||
          sp_streq(n, "reverse!") || sp_streq(n, "succ!") ||
          sp_streq(n, "sub!") || sp_streq(n, "gsub!") ||
-         sp_streq(n, "insert") || sp_streq(n, "clear") ||
+         sp_streq(n, "insert") || sp_streq(n, "prepend") ||
+         sp_streq(n, "clear") ||
          sp_streq(n, "[]") || sp_streq(n, "[]=");
 }
+
+static int cr_value_mut_container(CrGen *g, int id);
+static int cr_value_reads_spstr(CrGen *g, int id);
 
 static int cr_value_is_spstr(CrGen *g, int id) {
   if (id < 0) return 0;
@@ -1579,10 +1636,17 @@ static int cr_value_is_spstr(CrGen *g, int id) {
   if (k == NK_CallNode) {
     const char *nm = nt_str(g->nt, id, "name");
     int recv = nt_ref(g->nt, id, "receiver");
+    if (cr_value_reads_spstr(g, id)) return 1;
     if (nm && sp_streq(nm, "+@") && recv >= 0) {
       TyKind t = comp_ntype(g->c, recv);
       return t == TY_STRING || t == TY_STRBUF;
     }
+    /* String.new is Ruby's other spelling for a fresh mutable String. */
+    if (nm && sp_streq(nm, "new") && recv >= 0 &&
+        nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+        sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "",
+                 "String"))
+      return 1;
     if (nm && recv < 0) {
       Scope *cs = cr_callee_scope(g, nm, TY_UNKNOWN, 1);
       if (cs) {
@@ -1659,6 +1723,54 @@ static int cr_value_mut_container(CrGen *g, int id) {
       if (!cr_value_is_spstr(g, nt_ref(g->nt, els[i], "value"))) return 0;
     }
     return 2;
+  }
+  /* A READ of a tracked container that answers another array of the same
+     elements: `h.values`, and the COUNT forms of sample/min/max, which answer
+     a new Array whose Strings are the container's own objects. */
+  if (k == NK_CallNode) {
+    const char *nm = nt_str(g->nt, id, "name");
+    int recv = nt_ref(g->nt, id, "receiver");
+    if (!nm || recv < 0) return 0;
+    int argc = 0; call_args(g->nt, id, &argc);
+    int ck = cr_value_mut_container(g, recv);
+    if (!ck) return 0;
+    if (ck == 2 && argc == 0 && sp_streq(nm, "values")) return 1;
+    if (ck == 1 && argc == 1 &&
+        (sp_streq(nm, "sample") || sp_streq(nm, "min") || sp_streq(nm, "max")))
+      return 1;
+    if (ck == 1 && argc == 0 &&
+        (sp_streq(nm, "sort") || sp_streq(nm, "reverse") || sp_streq(nm, "shuffle") ||
+         sp_streq(nm, "dup") || sp_streq(nm, "clone")))
+      return 1;
+  }
+  return 0;
+}
+
+/* True when `id` READS a String element out of a container the mutable-String
+   tracking carries. The element is the container's own SpStr handle, so a
+   mutator on it (and an index store through it) mutates the container, exactly
+   as Ruby does. The analyzer's one-string model no longer promotes such reads
+   to TY_STRBUF, so the emitter recognises the shape itself. */
+static int cr_value_reads_spstr(CrGen *g, int id) {
+  if (id < 0) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode)
+    return cr_value_reads_spstr(g, nt_ref(g->nt, id, "body"));
+  if (k != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  int recv = nt_ref(g->nt, id, "receiver");
+  if (!nm || recv < 0) return 0;
+  int argc = 0; call_args(g->nt, id, &argc);
+  int ck = cr_value_mut_container(g, recv);
+  if (ck == 1) {
+    if (argc == 1 && sp_streq(nm, "[]")) return 1;
+    if (argc == 0 && (sp_streq(nm, "first") || sp_streq(nm, "last") ||
+                      sp_streq(nm, "sample") || sp_streq(nm, "min") ||
+                      sp_streq(nm, "max"))) return 1;
+    if (argc == 1 && (sp_streq(nm, "fetch") || sp_streq(nm, "at"))) return 1;
+  } else if (ck == 2) {
+    if (argc == 1 && (sp_streq(nm, "[]") || sp_streq(nm, "fetch"))) return 1;
+    if (argc >= 1 && sp_streq(nm, "dig")) return 1;
   }
   return 0;
 }
@@ -2277,6 +2389,24 @@ static int cr_glob_index(CrGen *g, const char *n) {
   return -1;
 }
 
+/* A value read out of a user global whose SpGlob slot is a poly hash: the
+   element is an SpValue (Hash(K, SpValue) holds it), even where the analyzer's
+   own kind for the read is the concrete value type. */
+static int cr_reads_global_poly_value(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  int rc = nt_ref(g->nt, id, "receiver");
+  if (!nm || rc < 0) return 0;
+  if (!(sp_streq(nm, "[]") || sp_streq(nm, "dig") || sp_streq(nm, "fetch")))
+    return 0;
+  if (nt_kind(g->nt, rc) != NK_GlobalVariableReadNode) return 0;
+  int gi = cr_glob_index(g, nt_str(g->nt, rc, "name"));
+  if (gi < 0) return 0;
+  TyKind gt = g->glob_types[gi];
+  return gt == TY_POLY_POLY_HASH || gt == TY_STR_POLY_HASH ||
+         gt == TY_SYM_POLY_HASH;
+}
+
 /* True when `id` is a read of a global whose SpGlob slot is the boxed SpValue. */
 static int cr_recv_boxed_global(CrGen *g, int id) {
   if (id < 0 || nt_kind(g->nt, id) != NK_GlobalVariableReadNode) return 0;
@@ -2360,6 +2490,19 @@ static Scope *cr_callee_scope(CrGen *g, const char *name, TyKind rt, int bare) {
     if (!sc->name || !sp_streq(sc->name, name)) continue;
     if (bare && (sc->class_id == -1 || sc->class_id == g->cur_class)) return sc;
     if (!bare && ty_is_object(rt) && sc->class_id == ty_object_class(rt)) return sc;
+  }
+  return NULL;
+}
+
+/* Main's own singleton method of `name`, when it has one (Scope.main_n): a
+   top-level `def self.k` beside a top-level `def k`. */
+static Scope *cr_main_scope_named(CrGen *g, const char *name) {
+  if (!name) return NULL;
+  for (int s = 1; s < g->c->nscopes; s++) {
+    Scope *sc = &g->c->scopes[s];
+    if (sc->class_id < 0 && sc->is_cmethod && sc->main_n > 0 &&
+        sc->name && sp_streq(sc->name, name))
+      return sc;
   }
   return NULL;
 }
@@ -2684,7 +2827,9 @@ static void cr_scan_gap_arrays(CrGen *g) {
     int en = 0; const int *els = NULL;
     if (lit) {
       els = nt_arr(nt, val, "elements", &en);
-      if (en <= 0 || !els) continue;
+      if (en < 0 || (en > 0 && !els)) continue;
+      /* An EMPTY literal still gets holes from a store past the end
+         (`a = []; a[3] = v`): it has a known length (zero) too. */
     }
     /* A literal has a known length, so a store past it proves the hole. A
        binding from a call (`a = s.bytes`, `a = s.split`) has no length, so a
@@ -3320,6 +3465,24 @@ static void cr_scan_returns_container(CrGen *g) {
   }
 }
 
+/* True when local `name` in `sc` is written by an empty array literal in that
+   same scope: the shape whose element type is decided by its pushes. */
+static int cr_local_binds_empty_array(CrGen *g, Scope *sc, const char *name) {
+  if (!sc || !name) return 0;
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_LocalVariableWriteNode) continue;
+    if (comp_scope_of(g->c, id) != sc) continue;
+    const char *wn = nt_str(g->nt, id, "name");
+    if (!wn || !sp_streq(wn, name)) continue;
+    int v = nt_ref(g->nt, id, "value");
+    if (v >= 0 && nt_kind(g->nt, v) == NK_ArrayNode) {
+      int n = 0; nt_arr(g->nt, v, "elements", &n);
+      if (n == 0) return 1;
+    }
+  }
+  return 0;
+}
+
 static void cr_scan_pin_flow(CrGen *g) {
   for (int id = 0; id < g->nt->count; id++) {
     if (nt_kind(g->nt, id) != NK_CallNode) continue;
@@ -3394,6 +3557,23 @@ static void cr_scan_pin_flow(CrGen *g) {
       const char *pn = callee->pnames[a];
       if (!pn) continue;
       cr_pin_add_scope(g, kind == 1 ? &g->poly_arrays : &g->poly_hashes, callee, pn);
+    }
+    /* The reverse direction: a callee parameter the analyzer widened to a poly
+       container is an Array(SpValue)/Hash(..., SpValue) in the emitted code, so
+       a caller's freshly-built EMPTY container passed there has to be the same
+       boxed carrier. Without this the callee's `list : Array(SpValue)` rejected
+       an `Array(Comment)` built from its pushes (test_empty_array_local_arg_widen). */
+    for (int a = 0; a < argc && a < callee->nparams; a++) {
+      const char *pn = callee->pnames[a];
+      LocalVar *plv = pn ? scope_local(callee, pn) : NULL;
+      if (!plv || plv->type != TY_POLY_ARRAY) continue;
+      int an = argv[a];
+      if (an < 0 || nt_kind(g->nt, an) != NK_LocalVariableReadNode) continue;
+      const char *rn = nt_str(g->nt, an, "name");
+      Scope *rs = comp_scope_of(g->c, an);
+      if (!rn || !rs) continue;
+      if (!cr_local_binds_empty_array(g, rs, rn)) continue;
+      cr_pin_add_scope(g, &g->poly_arrays, rs, rn);
     }
     /* Yield flow: a `yield e` in the callee hands its value to the block
        parameter, at the same position, of every call site that passes a block,
@@ -3700,6 +3880,37 @@ static int cr_glob_spellable(const char *n) {
 static void cr_scan_globals(CrGen *g, int id) {
   if (id < 0) return;
   NodeKind k = nt_kind(g->nt, id);
+  /* A user global Hash that a program stores a mutable String into holds the
+     HANDLE, not a copy: `$h[k] = +"x"; $h[k] << "y"` must observe the append.
+     The one-string analyzer types such a hash Hash(String, String), which
+     cannot hold the SpStr, so record the value kind here -- before the SpGlob
+     declaration is emitted -- and let the store box. */
+  if (k == NK_CallNode) {
+    const char *nm = nt_str(g->nt, id, "name");
+    int rc = nt_ref(g->nt, id, "receiver");
+    if (nm && sp_streq(nm, "[]=") && rc >= 0 &&
+        nt_kind(g->nt, rc) == NK_GlobalVariableReadNode) {
+      int ac = 0; const int *aa = call_args(g->nt, id, &ac);
+      if (ac == 2 && cr_value_is_spstr(g, aa[1])) {
+        const char *gn = nt_str(g->nt, rc, "name");
+        TyKind kt = comp_ntype(g->c, aa[0]);
+        TyKind ht = TY_POLY_POLY_HASH;
+        if (kt == TY_STRING || kt == TY_STRBUF) ht = TY_STR_POLY_HASH;
+        else if (kt == TY_SYMBOL) ht = TY_SYM_POLY_HASH;
+        if (gn && cr_glob_spellable(gn)) {
+          int found = -1;
+          for (int i = 0; i < g->nglobs; i++)
+            if (sp_streq(g->globs[i], gn)) { found = i; break; }
+          if (found >= 0) g->glob_types[found] = ht;
+          else if (g->nglobs < 24) {
+            g->globs[g->nglobs] = (char *)gn;
+            g->glob_types[g->nglobs] = ht;
+            g->nglobs++;
+          }
+        }
+      }
+    }
+  }
   if (k == NK_GlobalVariableReadNode || k == NK_GlobalVariableWriteNode ||
       k == NK_GlobalVariableOrWriteNode || k == NK_GlobalVariableAndWriteNode ||
       k == NK_GlobalVariableOperatorWriteNode || k == NK_GlobalVariableTargetNode) {
@@ -3733,7 +3944,14 @@ static void cr_scan_globals(CrGen *g, int id) {
            (Int64?), which both writes fit. A poly observation still pins the
            slot to SpValue for good. */
         TyKind old = g->glob_types[found];
-        if (cr_is_poly(t) || cr_is_poly(old)) g->glob_types[found] = TY_POLY;
+        /* A hash slot a mutable String made a poly-value hash stays one: the
+           handle it holds is not a plain String, and unifying back to the
+           concrete Hash(String, String) would reject the store. */
+        int poly_val_hash = (old == TY_STR_POLY_HASH ||
+                             old == TY_SYM_POLY_HASH ||
+                             old == TY_POLY_POLY_HASH) && ty_is_hash(t);
+        if (poly_val_hash) { /* keep old */ }
+        else if (cr_is_poly(t) || cr_is_poly(old)) g->glob_types[found] = TY_POLY;
         else g->glob_types[found] = ty_unify(old, t);
       } else if (g->nglobs < 24) {
         g->globs[g->nglobs] = (char *)n;
@@ -5287,6 +5505,22 @@ static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) 
   /* Ruby's Dir#to_path is the directory path; Crystal names it Dir#path. */
   if (sp_streq(n, "to_path") && recv >= 0 && comp_ntype(g->c, recv) == TY_DIR)
     return "path";
+  /* Main's own singleton method beside an Object method of the name has the
+     numbered spelling the def site emits (`k__main1`); a call that runs with
+     main as self resolves to that scope and must use it. */
+  if (id >= 0 && n) {
+    Scope *cur = comp_scope_of(g->c, id);
+    /* A call that runs with main as self -- in a file's top-level statements
+       and blocks, or in main's own singleton method -- reaches main's method
+       first. A top-level `def` (not main's) has no modelled self, and a class
+       method runs on another object: both keep Object's method. */
+    int main_ctx = cur && cur->class_id < 0 &&
+                   (cur->is_cmethod || !cur->name || !*cur->name);
+    Scope *ms = main_ctx ? cr_main_scope_named(g, n) : NULL;
+    if (!ms) ms = cr_callee_scope_of_node(g, n, id);
+    if (ms && ms->main_n > 0)
+      return main_ctx ? cr_scope_name(ms) : n;   /* elsewhere: Object's method */
+  }
   return n;
 }
 
@@ -6317,6 +6551,7 @@ static int cr_sym_is_bare(const char *s) {
    unary plus at all, so a program-defined `+@` is renamed to a distinct
    identifier (`sp_pos`) that the call sites route to explicitly. Every other
    name passes through unchanged. */
+static const char *cr_scope_name(Scope *s);
 static const char *cr_def_name(const char *name) {
   if (!name) return name;
   if (sp_streq(name, "-@")) return "-";
@@ -6329,6 +6564,23 @@ static const char *cr_def_name(const char *name) {
      nil and false for everything else -- exactly Ruby's Object#nil? split. */
   if (sp_streq(name, "nil?")) return "sp_nil_pred_user";
   return name;
+}
+
+/* The Crystal spelling of a method's name at its own def site. Main's own
+   singleton method beside an Object method of the same name is spelled
+   `k__main<n>` by the shared method-numbering pass (Scope.main_n), exactly as
+   the C backend does: one flat Crystal namespace cannot hold both `def k`
+   spellings. Every other scope keeps the plain name. */
+static const char *cr_scope_name(Scope *s) {
+  if (!s) return "";
+  if (s->main_n > 0) {
+    static char bufs[4][256];
+    static int turn;
+    char *out = bufs[turn++ & 3];
+    snprintf(out, sizeof bufs[0], "%s__main%d", cr_def_name(s->name), s->main_n);
+    return out;
+  }
+  return cr_def_name(s->name);
 }
 
 /* True when the program defines an instance method named `name` anywhere.
@@ -7490,7 +7742,8 @@ static void cr_emit_case(CrGen *g, int id, Buf *b, int indent) {
    (already `SpValue` when the container is widened). A concrete `pt` unboxes
    through the runtime; a widened `pt` (or an unresolved one) is the identity.
    The types match Crystal's `sp_unbox_*` helpers. */
-static void cr_emit_block_unbox(CrGen *g, Buf *b, const char *dst, const char *src, TyKind pt) {
+static void cr_emit_block_unbox(CrGen *g, Buf *b, const char *dst, const char *src,
+                                TyKind pt, int nilable) {
   if (pt == TY_INT)         buf_printf(b, "%s = sp_unbox_i(%s)\n", dst, src);
   else if (pt == TY_FLOAT)  buf_printf(b, "%s = sp_unbox_f(%s)\n", dst, src);
   else if (pt == TY_STRING || pt == TY_STRBUF) buf_printf(b, "%s = sp_unbox_s(%s)\n", dst, src);
@@ -7498,10 +7751,15 @@ static void cr_emit_block_unbox(CrGen *g, Buf *b, const char *dst, const char *s
   else if (pt == TY_BOOL)   buf_printf(b, "%s = sp_unbox_b(%s)\n", dst, src);
   else if (ty_is_object(pt)) {
     /* A user-class block parameter over a pinned container binds its stored
-       object directly, so the call sites keep their concrete methods. */
+       object directly, so the call sites keep their concrete methods. A hole
+       the container's index stores padded with nil binds nil, not a cast
+       failure (`if b` in the body is Ruby's nil test). */
     int ci = ty_object_class(pt);
     const char *cn = (ci >= 0 && ci < g->c->nclasses) ? g->c->classes[ci].name : NULL;
-    if (cn) buf_printf(b, "%s = sp_unbox_as(%s, %s)\n", dst, src, cn);
+    if (cn && nilable)
+      buf_printf(b, "%s = sp_unbox_as?(%s, %s)\n", dst, src, cn);
+    else if (cn)
+      buf_printf(b, "%s = sp_unbox_as(%s, %s)\n", dst, src, cn);
     else    buf_printf(b, "%s = %s\n", dst, src);
   }
   else                      buf_printf(b, "%s = %s\n", dst, src);
@@ -7737,7 +7995,13 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
   TyKind ykind = hash_row ? TY_POLY_POLY_HASH : (recv_pinned ? TY_POLY_ARRAY : recv_ty);
   TyKind yt[4]; memset(yt, 0, sizeof yt);
   int nyield = (recv >= 0 && meth) ? ty_block_yield(ykind, meth, yt, 4) : 0;
-  int widen_block = CR_POLY_CONTAINERS && pn == 1 && nyield == 1 &&
+  /* map!/collect! on a pinned array take their own fold (cr_emit_call_special),
+     and that fold already unboxes a scalar element before yielding: unboxing
+     again here binds the block parameter to an SpValue and the body then calls
+     a String/Int method on it. Every other iterator over a pinned array yields
+     the raw SpValue and is unboxed here. */
+  int map_bang = meth && (sp_streq(meth, "map!") || sp_streq(meth, "collect!"));
+  int widen_block = CR_POLY_CONTAINERS && pn == 1 && nyield == 1 && !map_bang &&
                     ((recv_ty == TY_POLY_ARRAY && yt[0] == TY_POLY) || recv_pinned);
 
   /* Ruby auto-splats only when the block asks for more values than the iterator
@@ -7815,13 +8079,14 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
        is `q = e, r = nil` -- while the plain destructure raises IndexError. The
        element here is a window ARRAY (never a Tuple row), so sp_masgn_at's `[i]?`
        keeps its element type; a literal n >= the arity keeps the plain form. */
+    int each_cons_call = (g->parent && block >= 0) ? g->parent[block] : -1;
     if (!slice_row && meth && sp_streq(meth, "each_cons") && recv >= 0 &&
-        g->parent >= 0 &&
+        each_cons_call >= 0 &&
         (ty_is_array(recv_ty) || recv_ty == TY_RANGE ||
          recv_ty == TY_INT_ARRAY_ARRAY || recv_ty == TY_FLOAT_ARRAY_ARRAY ||
          cr_recv_pin_kind(g, recv) == 1)) {
       int na = 0;
-      const int *aa = call_args(g->nt, g->parent, &na);
+      const int *aa = call_args(g->nt, each_cons_call, &na);
       int nlit = (na == 1 && aa && nt_kind(g->nt, aa[0]) == NK_IntegerNode)
                      ? nt_int(g->nt, aa[0], "value", 0) : -1;
       if (nlit < pn) slice_row = 1;
@@ -7857,7 +8122,19 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
          poly_elems, not poly_arrays -- it is an element holder, not a container. */
       if (recv_pinned && pt == TY_POLY)
         cr_pin_add_scope(g, &g->poly_elems, comp_scope_of(g->c, body), rn);
-      cr_emit_block_unbox(g, b, cr_local(rn), elem, pt);
+      /* A hole the array's index stores padded with nil reaches this block as
+         an SpValue holding nil: unbox through the nil-answering form. */
+      int elem_nilable = 0;
+      if (recv >= 0 && nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
+        const char *rrn = nt_str(g->nt, recv, "name");
+        elem_nilable = rrn && cr_pin_has(g, &g->gap_arrays, recv, rrn);
+      }
+      /* A block that TESTS its parameter for nil/truthiness admits the nil
+         holes a pinned array's index stores pad, even when the whole-array gap
+         scan could not prove every other read safe. */
+      if (recv_pinned && rn && cr_body_tests_local(g, body, rn, 0))
+        elem_nilable = 1;
+      cr_emit_block_unbox(g, b, cr_local(rn), elem, pt, elem_nilable);
     }
     else                  buf_printf(b, "%s = %s\n", cr_local(rn), elem);
   }
@@ -8541,7 +8818,8 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
      of a container has no arm at all and raised. Ruby's String#<< mutates, and
      a mutable buffer shared through a container must observe the append, so the
      SpStr arm appends IN PLACE. The String arm is delegated unchanged. */
-  if ((CR_POLY_DISPATCH || (cr_recv_boxed(g, recv) && !container_holder)) &&
+  if ((CR_POLY_DISPATCH || (cr_recv_boxed(g, recv) && !container_holder) ||
+       cr_reads_global_poly_value(g, recv)) &&
       recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "<<") &&
       !container_holder && !cr_user_method_ok(g, name, TY_POLY, 0)) {
     g->uses_boxed_shovel = 1;
@@ -9885,6 +10163,18 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       (comp_ntype(g->c, recv) == TY_POLY ||
        comp_ntype(g->c, recv) == TY_UNKNOWN ||
        comp_ntype(g->c, recv) == TY_POLY_POLY_HASH);
+  /* A global whose SpGlob slot is a poly container is spelled with the naked
+     Array/Hash(..., SpValue) type even though the analyzer's kind for the read
+     is the concrete container. Its stores must go through the poly arms too. */
+  if (!poly_store && recv >= 0 &&
+      nt_kind(g->nt, recv) == NK_GlobalVariableReadNode) {
+    int gi0 = cr_glob_index(g, nt_str(g->nt, recv, "name"));
+    if (gi0 >= 0) {
+      TyKind gt = g->glob_types[gi0];
+      if (gt == TY_POLY_ARRAY || gt == TY_POLY_POLY_HASH ||
+          gt == TY_STR_POLY_HASH || gt == TY_SYM_POLY_HASH) poly_store = 1;
+    }
+  }
   if (!poly_store && recv >= 0 && ty_is_hash(comp_ntype(g->c, recv))) {
     Buf probe; memset(&probe, 0, sizeof probe);
     int concrete = cr_map_type(g, comp_ntype(g->c, recv), &probe);
@@ -10118,7 +10408,7 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
     }
     /* Crystal's String is immutable; Ruby's String#[]= mutates in place. (`[]=`
        is special-cased before the missing-method table, so guard it here.) */
-    if (comp_ntype(g->c, recv) == TY_STRING) {
+    if (comp_ntype(g->c, recv) == TY_STRING && !cr_value_is_spstr(g, recv)) {
       cr_mark_unsupported(g, id, "Crystal's String is immutable and has no []=; a Ruby index-assign needs a mutable buffer");
       buf_puts(b, "nil");
       return 1;
@@ -11588,13 +11878,33 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
     TyKind rt = comp_ntype(g->c, recv);
     const char *el = NULL;
-    if (rt == TY_INT_ARRAY) el = "Int64";
-    else if (rt == TY_FLOAT_ARRAY) el = "Float64";
-    else if (rt == TY_STR_ARRAY) el = "String";
+    TyKind lty = TY_UNKNOWN;
+    if (rt == TY_INT_ARRAY) { el = "Int64"; lty = rt; }
+    else if (rt == TY_FLOAT_ARRAY) { el = "Float64"; lty = rt; }
+    else if (rt == TY_STR_ARRAY) { el = "String"; lty = rt; }
+    else if (rt == TY_POLY_ARRAY || rt == TY_UNKNOWN) {
+      /* A literal the inference widened to poly (-string / mixed evidence)
+         still spells its own scalar element kind: `[2].concat([1, nil])` is
+         an Int64 literal that must widen to Int64? to take the nil. Derive
+         the kind from the literal's elements themselves. */
+      int ln = 0; const int *lels = nt_arr(g->nt, recv, "elements", &ln);
+      TyKind one = TY_UNKNOWN; int same = ln > 0;
+      for (int i = 0; i < ln; i++) {
+        TyKind et = comp_ntype(g->c, lels[i]);
+        if (et == TY_NIL) continue;
+        if (one == TY_UNKNOWN) one = et;
+        else if (et != one) { same = 0; break; }
+      }
+      if (same) {
+        if (one == TY_INT) { el = "Int64"; lty = TY_INT_ARRAY; }
+        else if (one == TY_FLOAT) { el = "Float64"; lty = TY_FLOAT_ARRAY; }
+        else if (one == TY_STRING || one == TY_STRBUF) { el = "String"; lty = TY_STR_ARRAY; }
+      }
+    }
     int widen = 0;
     for (int i = 0; el && i < argc; i++) {
       TyKind at = comp_ntype(g->c, argv[i]);
-      if (at != rt) widen = 1;
+      if (at != lty) widen = 1;
     }
     if (widen) {
       if (argc >= 2) {
@@ -11818,6 +12128,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
        sp_streq(name, "squeeze!") || sp_streq(name, "succ!") ||
        sp_streq(name, "sub!") || sp_streq(name, "gsub!")) &&
       !cr_user_method_ok(g, name, srt, 0) && !cr_read_is_spstr(g, recv) &&
+      !cr_value_is_spstr(g, recv) &&
       nt_kind(g->nt, recv) == NK_CallNode &&
       sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "", "[]")) {
     int arr = nt_ref(g->nt, recv, "receiver");
@@ -11839,7 +12150,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   /* A mutable SpStr local/block parameter answers the Ruby in-place mutators
      directly. This runs before the String immutability and index specials so
      `s << x`, `s[i] = x`, `s.upcase!` reach SpStr's methods. */
-  if (recv >= 0 && cr_read_is_spstr(g, recv) && cr_spstr_mutator(name) &&
+  if (recv >= 0 && (cr_read_is_spstr(g, recv) || cr_value_is_spstr(g, recv)) &&
+      cr_spstr_mutator(name) &&
       (block < 0 || sp_streq(name, "sub!") || sp_streq(name, "gsub!"))) {
     if (sp_streq(name, "[]") && argc == 1) {
       cr_emit_recv(g, recv, b);
@@ -15782,7 +16094,12 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
     const char *tname0 = cr_translate_name(g, id, recv, name);
     int translated = tname0 && !sp_streq(tname0, name);
     if (!cr_builtin_ok(name) && !translated && !isa_const && !user_meth &&
-        !(recv >= 0 && cr_read_is_spstr(g, recv) && cr_spstr_mutator(name))) {
+        !(recv >= 0 && cr_read_is_spstr(g, recv) && cr_spstr_mutator(name)) &&
+        /* Array#sample is deliberately absent from the allowlist because
+           Crystal's empty sample raises; it is still the exact read this
+           tracked mutable-String container needs, so allow that receiver. */
+        !(recv >= 0 && sp_streq(name, "sample") &&
+          cr_value_mut_container(g, recv) == 1)) {
       /* A receiverless call, or a call on a CONCRETE type, is verifiable: an
          unknown method there would be a Crystal build error, so refuse it. A call
          on an untyped (poly/unknown) receiver defers to Crystal's dynamic dispatch
@@ -16512,6 +16829,16 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
           nt_kind(g->nt, val) == NK_ArrayNode) {
         int en = 0; nt_arr(g->nt, val, "elements", &en);
         if (en == 0) {
+          /* A callee whose parameter is a poly container fixes the carrier:
+             the empty array handed to it is Array(SpValue), so its pushes box. */
+          if (cr_pin_has(g, &g->poly_arrays, id, name)) {
+            cr_indent(b, indent);
+            buf_printf(b, "%s : Array(SpValue) = Array(SpValue).new", cr_local(name));
+            nameset_add(&g->locals, name);
+            cr_pin_add_local(g, &g->poly_arrays, id, name);
+            buf_puts(b, "\n");
+            return;
+          }
           if (cr_pushed_spstr(g, name)) {
             cr_indent(b, indent);
             buf_printf(b, "%s : Array(SpStr) = Array(SpStr).new", cr_local(name));
@@ -16843,8 +17170,9 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
          (`out += sym` where sym is `Int64 | String`). Route the non-String
          operand through sp_str_plus, which concatenates a String (or its SpStr
          form) and raises Ruby's TypeError for every other kind. */
+      TyKind lvt = name ? cr_local_type(g, id, name) : TY_UNKNOWN;
       if (name && op && sp_streq(op, "+") && val >= 0 &&
-          cr_local_type(g, id, name) == TY_STRING &&
+          (lvt == TY_STRING || lvt == TY_STRBUF) &&
           comp_ntype(g->c, val) != TY_STRING &&
           comp_ntype(g->c, val) != TY_STRBUF) {
         g->uses_str_plus = 1;
@@ -17087,7 +17415,7 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
   int bcopies = pair ? 2 : 1;
   for (int bc = 0; bc < bcopies; bc++) {
     g->blockcopy = pair ? (bc == 0 ? 1 : 2) : 0;
-    buf_printf(b, "def %s%s(", s->is_cmethod ? "self." : "", cr_def_name(s->name));
+    buf_printf(b, "def %s%s(", s->is_cmethod ? "self." : "", cr_scope_name(s));
     int first = 1;
     for (int i = 0; i < reqn; i++) {
       const char *pn = nt_str(g->nt, reqs[i], "name");
@@ -18352,9 +18680,15 @@ static void cr_emit_sp_box_send_overload(Compiler *c, ClassInfo *ci, Buf *b,
 }
 
 /* ---- entry point ---- */
+/* The shared method-numbering pass (codegen_util.c): Scope.main_n and the
+   version numbers. The C backend calls it from codegen; the Crystal emitter
+   needs the same spellings (`k__main1`) for its one flat namespace. */
+void mc_number_versions(Compiler *c);
+
 char *codegen_program_crystal(const NodeTable *nt) {
   Compiler *c = comp_new(nt);
   analyze_program(c);
+  mc_number_versions(c);
 
   CrGen g; memset(&g, 0, sizeof g);
   g.c = c; g.nt = nt;

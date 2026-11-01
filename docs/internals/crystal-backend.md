@@ -8429,6 +8429,46 @@ gate: PASS (686 PASS baselined, 0 regressions; the gate ran against the pre-merg
 difference-test: PASS (agree=82 refuse=20 diverge=5)
 ```
 
+**Fifth upstream merge and re-baseline (2026-10-31).** `upstream/master` moved
+from `78f436e06` to `00abb4825` (3,077 commits). Three files conflicted --
+`Makefile`, `docs/README.md`, `src/main.c` -- and all three were resolved by
+keeping both sides: the new analyzer objects plus `codegen_crystal.o`, both
+README bullets, and both the space-separated `--target` and the accepted-and-
+ignored `--string-repr=handle` forms. Upstream deleted `src/share_check.c` and
+removed it from `SPINEL_OBJ`, so the merge follows that deletion. The backend
+compiled against the new analyzer unchanged, but upstream's one-string rewrite
+(`34bc89d2b` "Every String slot holds the handle", `a2eb878c1` "Delete the
+String promote passes") removed the per-node promotions the Crystal emitter had
+used as its mutable-String signal, and the new method-version/main-singleton
+tables changed whose name a call sees. The first full run measured **1,293 PASS
+/ 102 DIFF / 365 BUILDFAIL / 7,397 REFUSED** with 16 PASS regressions.
+
+The adaptations are all in the emitter and runtime, never the analyzer:
+`cr_value_reads_spstr` recognises a String element read out of a tracked
+mutable-String container (`[]`, `first`, `last`, `fetch`, `dig`, `sample`,
+`min`, `max`, and the count forms' arrays), `+@`/`String.new` establish the
+tracking, and `prepend`/`Array#sample` join the mutable arms; `TY_STRING` and
+`TY_STRBUF` are one element kind when an array literal widens; `map!`/
+`collect!` do not unbox a second time inside their own fold; a poly-typed
+literal receiver still widens for `concat([.., nil])`; an empty array passed to
+a parameter the analyzer widened to `Array(SpValue)` is pinned to the boxed
+carrier; `out += poly` on a handle-typed local goes through `sp_str_plus`; a
+pinned element the block tests for nil unboxes through the new
+`sp_unbox_as?`; and main's own singleton method beside Object's of the name is
+spelled `k__main<n>` from the shared `Scope.main_n` pass at both def and call
+sites. A user global Hash that stores a mutable String keeps a poly-value slot
+so the handle survives the store.
+
+A fresh run of the 9,159-program list (`20261031-174500`) measures **PASS 1,314 /
+DIFF 105 / EXITDIFF 2 / BUILDFAIL 363 / BUILDTIMEOUT 0 / REFUSED 7,375**, with
+**zero regressions** against the pre-merge 1,265-PASS baseline (the committed
+baseline had not yet adopted iterations 396/399's 1,268; the merge run's 1,314
+is +46 over that expected HEAD). The 1,220 new upstream programs split 39 PASS /
+33 DIFF / 76 BUILDFAIL / 1,072 REFUSED. The inventory grew by 40 rows (33 new
+DIFFs plus 7 newly divergent old programs) and dropped one stale row:
+`crystal_diff_inventory.sh` is 105/105. The ledger is unchanged in shape
+(agree=107 refuse=19 diverge=2). The baseline is this run.
+
 **Harness correction (2026-10-20).** The corpus runner now requires
 byte-identical stdout *and* a matching exit status, and reports a hang or a
 build timeout as its own status instead of folding it into `PASS`/`BUILDFAIL`.

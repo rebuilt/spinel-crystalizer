@@ -1,12 +1,36 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 399: nested-class boxing rung landed)
-Base commit: `e83d1c0d0` (iteration 398)
+Last updated: 2026-10-31 (fifth upstream sync: `upstream/master` `00abb4825`)
+Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,265** adopted (run `20261031-131033`, 0 regressions); **1,268 expected
-at HEAD** after iterations 396 and 399. DIFF 66 (0 fixable, 46 structural / 20
-environmental); BUILDFAIL **287 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **6,315 expected at HEAD**.
+PASS **1,314** adopted (run `20261031-174500`, 0 regressions); DIFF **105** (14
+fixable, 70 structural / 21 environmental); BUILDFAIL **363**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,375**. Corpus is now **9,159** programs.
+
+Status (fifth upstream sync, 2026-10-31): **`upstream/master` `00abb4825` merged
+(3,077 commits from `78f436e06`) and the one-string fallout adapted.** Conflicts
+were only `Makefile`, `docs/README.md` and `src/main.c` (union resolution;
+`src/share_check.c` dropped per upstream). The new analyzer's one-string model
+removed the per-node String promotions the Crystal emitter used, and its
+method-version/main-singleton tables changed call spelling. Sixteen PASS
+regressions (9→REFUSED, 5→BUILDFAIL, 2→DIFF) were fixed in the emitter/runtime:
+mutable-String element-read tracking (incl. `String.new`, `prepend`,
+`Array#sample`), String/STRBUF element-kind equivalence for array widening,
+no double unbox in `map!`/`collect!`, poly-literal `concat` widening, boxed
+carrier for an empty array passed to an `Array(SpValue)` parameter,
+`sp_str_plus` for `+=` on a handle slot, `sp_unbox_as?` for a nil hole a block
+tests, `Scope.main_n` (`k__main<n>`) spelling at def and call sites, and a
+poly-value slot for a global Hash storing a mutable String. Full run
+`20261031-174500`: PASS 1,314 / DIFF 105 / EXITDIFF 2 / BUILDFAIL 363 /
+BUILDTIMEOUT 0 / REFUSED 7,375 over 9,159 programs; corpus gate **0
+regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
+HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
+added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
+Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
+`docs/internals/crystal-backend.md`. Next item: the largest BUILDFAIL cluster
+in the new survey is `sp_scan_ruby` receiving an `SpStr` instead of a
+`String` (8 programs); then the 5 `undefined method 'scan' for Int64` rows.
+The 14 fixable DIFF rows are the other frontier.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).
 Status (iteration 399): **the three-piece nested-class boxing rung lands (1

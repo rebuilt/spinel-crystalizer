@@ -32,6 +32,12 @@ PASS 850   DIFF 98 (30 fixable, 52 structural, 16 environmental)
 BUILDFAIL 396   EXITDIFF 2   REFUSED 6593   (7,939 programs)
 ```
 
+After the fifth upstream sync (2026-10-31, `upstream/master` `00abb4825`), the
+corpus is **9,159** programs and the baseline is **PASS 1,314 / DIFF 105
+(14 fixable, 70 structural, 21 environmental) / EXITDIFF 2 / BUILDFAIL 363 /
+REFUSED 7,375** from run `20261031-174500` (0 regressions against the pre-merge
+baseline).
+
 Working order: **M2 → M1 → M3 → M4**. M1 is a running measurement and, with M2
 closed, M3 work is what moves it; do not hold M3 back waiting for M1.
 
