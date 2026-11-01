@@ -7758,6 +7758,22 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 449: run `20261101-131056` adopted (1,391 PASS) (2026-11-01)
+
+The driver's delta run at the iteration-448 HEAD is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,391 /
+DIFF 99 / EXITDIFF 2 / BUILDFAIL 320 / BUILDTIMEOUT 0 / REFUSED 7,347** over
+9,159 programs, with `crystal_corpus_gate.sh` reporting 0 regressions against
+the 1,388 baseline and the inventory 99/99 (9 fixable, 69 structural, 21
+environmental). Its three transitions are exactly iterations 445 and 448, all
+DIFF→PASS, with no PASS lost: `test_poly_string_append_integer` and
+`test_string_lshift_int_codepoint` (the `s << int` codepoint rule) and
+`test_string_replace_prepend_insert_clear` (the negative-`insert` rule). The
+three rows leave `test/crystal_diff_inventory.tsv` (the driver recorded
+`inventory_rc 1` for them; it is `0` now, 102 rows over the 99 DIFFs), so the
+baseline diff is those three status rows only. Next item: the remaining 9
+fixable DIFF rows.
+
 ### M3 iteration 448: `String#insert` with a negative index (1 DIFF→PASS) (2026-11-01)
 
 `test_string_replace_prepend_insert_clear` printed six of its seven lines and

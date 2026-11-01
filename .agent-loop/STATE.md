@@ -1,11 +1,34 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 448: String#insert negative index)
-Base commit: `87a3ddf25` (iteration 447, Array(SpStr) pin reverted)
+Last updated: 2026-11-01 (iteration 449: run 20261101-131056 adopted)
+Base commit: `ff53e6994` (iteration 448, String#insert negative index)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,391** expected at HEAD (adopted 1,388 from `20261101-120700`; +3 since);
+PASS **1,391** adopted at HEAD from run `20261101-131056` (0 regressions);
 DIFF **99** (9 fixable, 69 structural / 21 environmental); BUILDFAIL **320**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 449, 2026-11-01): **run `20261101-131056` adopted (1,391 PASS,
+0 regressions).** The driver's delta run at the iteration-448 HEAD is adopted
+and `test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,391 /
+DIFF 99 / EXITDIFF 2 / BUILDFAIL 320 / BUILDTIMEOUT 0 / REFUSED 7,347** over
+9,159 programs, with the corpus gate 0 regressions against the 1,388 baseline
+and the inventory 99/99 (9 fixable, 69 structural, 21 environmental). Its three
+transitions are exactly iterations 445 and 448, all DIFF→PASS with no PASS
+lost: `test_poly_string_append_integer`, `test_string_lshift_int_codepoint`
+(the `s << int` codepoint rule) and
+`test_string_replace_prepend_insert_clear` (the negative-`insert` rule). The
+three rows leave `test/crystal_diff_inventory.tsv` (the driver recorded
+`inventory_rc 1` for them; it is `0` now, 102 rows over the 99 DIFFs), so the
+baseline diff is those three status rows only and every gate is green. Recorded
+in `docs/internals/crystal-backend.md`.
+Next item: the remaining 9 fixable DIFF rows (`test_route_bang_to_s_arg`,
+`test_optional_format_operand_hold`, `test_string_case_map_default_i`,
+`test_array_zip_empty_hash_arg`, `test_array_pad_through_sequence_receiver`,
+`test_primitive_eq_user_class`, `test_static_class_test_on_array_class_eqq`,
+`test_optional_float_operand_hold`, `test_i1027`); the transitive
+`String | SpStr` annotation and the parked `Array(SpStr)` pin (both need the
+zero-arg `String.new` arm to pay off) stay on the queue, as does the poly-hash
+store model in `BLOCKERS.md`.
 
 Status (iteration 448, 2026-11-01): **`String#insert` with a negative index (1
 DIFF→PASS).** `test_string_replace_prepend_insert_clear` printed six of its

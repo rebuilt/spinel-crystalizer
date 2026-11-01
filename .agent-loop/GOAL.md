@@ -512,7 +512,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       IndexError text) to `String#insert` on a mutable String through a gated
       `sp_mut_insert` (`test_string_replace_prepend_insert_clear` DIFF→PASS,
       four manifest rows, no regressions), so the next adoption should read
-      **1,391 PASS, DIFF 99 (9 fixable), BUILDFAIL 320, REFUSED 7,347**. The
+      **1,391 PASS, DIFF 99 (9 fixable), BUILDFAIL 320, REFUSED 7,347**.
+      Iteration 449 adopts run `20261101-131056`: **1,391 PASS / DIFF 99 /
+      BUILDFAIL 320 / REFUSED 7,347**, its three transitions exactly iterations
+      445 and 448 (all DIFF→PASS), 0 regressions, the baseline re-baselined and
+      the three inventory rows removed. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

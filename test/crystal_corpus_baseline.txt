@@ -6217,7 +6217,7 @@ REFUSED     test_poly_store_lifted_string
 REFUSED     test_poly_str_append
 BUILDFAIL   test_poly_str_delete_chain
 REFUSED     test_poly_str_hash_keys_boxed
-DIFF        test_poly_string_append_integer
+PASS        test_poly_string_append_integer
 BUILDFAIL   test_poly_string_aref_regexp
 REFUSED     test_poly_string_arm
 REFUSED     test_poly_string_aset_beside_struct
@@ -8068,7 +8068,7 @@ REFUSED     test_string_lines_paragraph_mode
 PASS        test_string_literal_element_alias
 REFUSED     test_string_literal_mutator_frozen
 REFUSED     test_string_logic_handle_receiver
-DIFF        test_string_lshift_int_codepoint
+PASS        test_string_lshift_int_codepoint
 PASS        test_string_match_block
 REFUSED     test_string_match_p_poly_pattern_beside_user_match_p
 REFUSED     test_string_method_tail_answers_recv
@@ -8152,7 +8152,7 @@ REFUSED     test_string_reopen_proc_self_mutation
 REFUSED     test_string_reopen_yield_self_mutation
 REFUSED     test_string_repeat_lengths
 REFUSED     test_string_replace_boxed_argument
-DIFF        test_string_replace_prepend_insert_clear
+PASS        test_string_replace_prepend_insert_clear
 REFUSED     test_string_replace_takes_source_encoding
 REFUSED     test_string_rest_splat_yield
 REFUSED     test_string_returned_arg_plain_mutator
