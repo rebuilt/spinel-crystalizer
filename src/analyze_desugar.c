@@ -3812,6 +3812,40 @@ static int hwi_lwrite(NodeTable *nt, const char *nm, int val) {
   if (n >= 0) { nt_node_set_str(nt, n, "name", nm); nt_node_set_ref(nt, n, "value", val); }
   return n;
 }
+/* The single expression of a one-statement StatementsNode, or -1: the body of
+   a ParenthesesNode is a StatementsNode with one expression in it. */
+static int hwi_one_expr(const NodeTable *nt, int stmts) {
+  if (stmts < 0 || nt_kind(nt, stmts) != NK_StatementsNode) return -1;
+  int n = 0; const int *a = nt_arr(nt, stmts, "body", &n);
+  return n == 1 ? a[0] : -1;
+}
+/* The value a local read is bound from when the local is written once and read
+   only here (the counts are name-wide, so a same-named local in another scope
+   blocks the transform rather than risking a hidden use): the stored value can
+   be inlined at this read without changing any other use. `write_out` receives
+   the write node. Returns the written value (through parentheses) or -1. */
+static int hwi_stored_value(Compiler *c, int id, int *write_out) {
+  const NodeTable *nt = c->nt;
+  if (write_out) *write_out = -1;
+  if (id < 0 || nt_kind(nt, id) != NK_LocalVariableReadNode) return -1;
+  const char *nm = nt_str(nt, id, "name");
+  if (!nm) return -1;
+  int wr = 0, reads = 0, val = -1, wid = -1, rids = 0;
+  for (int x = 0; x < nt->count; x++) {
+    if (nt_kind(nt, x) == NK_LocalVariableReadNode) {
+      const char *xn = nt_str(nt, x, "name");
+      if (xn && sp_streq(xn, nm)) { reads++; if (reads == 1) rids = x; }
+    } else if (nt_kind(nt, x) == NK_LocalVariableWriteNode) {
+      const char *xn = nt_str(nt, x, "name");
+      if (xn && sp_streq(xn, nm)) { wr++; if (wr == 1) { val = nt_ref(nt, x, "value"); wid = x; } }
+    }
+  }
+  if (wr != 1 || reads != 1 || rids != id) return -1;
+  if (write_out) *write_out = wid;
+  while (val >= 0 && nt_kind(nt, val) == NK_ParenthesesNode)
+    val = hwi_one_expr(nt, nt_ref(nt, val, "body"));
+  return val;
+}
 int desugar_hash_iter_with_index(Compiler *c) {
   NodeTable *nt = (NodeTable *)c->nt;
   int changed = 0;
@@ -3834,13 +3868,30 @@ int desugar_hash_iter_with_index(Compiler *c) {
     if (wn == 1 && nt_kind(nt, wv[0]) == NK_NilNode) wn = 0;   /* with_index(nil) counts from 0 */
     if (wn == 1 && (infer_type(c, wv[0]) != TY_INT || nullable_int_value(c, wv[0]))) continue;
     int recv = nt_ref(nt, id, "receiver");
+    int recv_stored = 0, stored_write = -1;
+    if (recv >= 0 && nt_kind(nt, recv) == NK_LocalVariableReadNode) {
+      int sw = -1;
+      int sv = hwi_stored_value(c, recv, &sw);
+      if (sv < 0 || nt_kind(nt, sv) != NK_CallNode) continue;
+      recv = sv;
+      recv_stored = 1;
+      stored_write = sw;
+    }
     if (recv < 0 || nt_kind(nt, recv) != NK_CallNode) continue;
     /* the to_a an Enumerator's block call goes through (enum_hop) */
     if (nt_str(nt, recv, "enum_hop") && sp_streq(nt_str(nt, recv, "name"), "to_a")) {
       recv = nt_ref(nt, recv, "receiver");
       if (recv < 0 || nt_kind(nt, recv) != NK_CallNode) continue;
     }
-    if (nt_ref(nt, recv, "block") >= 0 || nt_ref(nt, recv, "arguments") >= 0) continue;
+    if (nt_ref(nt, recv, "block") >= 0) continue;
+    /* An empty argument list (an explicit `h.select()`, or the textual send
+       rewrite's `h.select()`) is still a blockless walk; only real arguments
+       disqualify it. */
+    {
+      int rargs = nt_ref(nt, recv, "arguments"), rn = 0;
+      if (rargs >= 0) nt_arr(nt, rargs, "arguments", &rn);
+      if (rn > 0) continue;
+    }
     const char *m = nt_str(nt, recv, "name");
     int src = nt_ref(nt, recv, "receiver");
     if (!m || src < 0) continue;
@@ -3850,16 +3901,21 @@ int desugar_hash_iter_with_index(Compiler *c) {
                 sp_streq(m, "filter_map") || sp_streq(m, "each") || sp_streq(m, "each_pair"));
     int transform = ty_is_hash(st) && (sp_streq(m, "transform_values") || sp_streq(m, "transform_keys"));
     /* an Array walk that calls its block once per element, in order, and
-       answers from those calls -- the counter numbers them as with_index does */
+       answers from those calls -- the counter numbers them as with_index does.
+       A STORED select/reject is a walk too (its blockless form is not a
+       Crystal value); a direct one is handled at the call site by the typed
+       emitter, so it stays out of here. */
     int single = transform || ((ty_is_array(st) || st == TY_POLY) &&
-                 (sp_streq(m, "filter_map") || sp_streq(m, "group_by") || sp_streq(m, "partition") ||
+                 ((recv_stored && (sp_streq(m, "select") || sp_streq(m, "filter") ||
+                                   sp_streq(m, "reject"))) ||
+                  sp_streq(m, "filter_map") || sp_streq(m, "group_by") || sp_streq(m, "partition") ||
                   sp_streq(m, "min_by") || sp_streq(m, "max_by") || sp_streq(m, "flat_map") ||
                   sp_streq(m, "collect_concat") || sp_streq(m, "find") || sp_streq(m, "detect") ||
                   sp_streq(m, "find_index")));
     if (!pair && !single) continue;
     if (sp_streq(nm, "each")) {
       /* h.transform_values.each { } -> h.transform_values { } */
-      if (!transform) continue;
+      if (!transform || recv_stored) continue;
       nt_node_set_ref(nt, recv, "block", blk);
       nt_node_set_str(nt, id, "name", "itself");
       nt_node_set_ref(nt, id, "receiver", recv);
@@ -3936,6 +3992,24 @@ int desugar_hash_iter_with_index(Compiler *c) {
     nt_node_set_arr(nt, body, "body", nb, npre + bn);
     free(nb);
     int bnodes_end = nt->count;
+    /* A stored walk is a fresh copy of the stage call: the local's own
+       initializer keeps its blockless emission, and this call site gets the
+       inlined walk (the value is otherwise unchanged). */
+    if (recv_stored) {
+      int fresh = nt_new_node(nt, "CallNode");
+      nt_node_set_str(nt, fresh, "name", m);
+      nt_node_set_ref(nt, fresh, "receiver", src);
+      nt_node_set_ref(nt, fresh, "arguments", -1);
+      nt_node_set_ref(nt, fresh, "block", -1);
+      recv = fresh;
+      /* The local is read only at this site, so its initializer is now dead:
+         replace the blockless stage (an Array#select() has no Crystal form)
+         with nil so it cannot fail to build or run the receiver again. */
+      if (stored_write >= 0) {
+        int niln = nt_new_node(nt, "NilNode");
+        if (niln >= 0) nt_node_set_ref(nt, stored_write, "value", niln);
+      }
+    }
     /* (c = off; src.m { ... }) */
     nt_node_set_ref(nt, recv, "block", blk);
     int init = hwi_lwrite(nt, cn, wn == 1 ? wv[0] : hwi_new_int(nt, 0));
