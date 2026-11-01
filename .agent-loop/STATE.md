@@ -1,11 +1,36 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 456: a program's Class#=== decides)
-Base commit: `dc210a66f` (iteration 455, numeric == delegation)
+Last updated: 2026-11-01 (iteration 457: String.new rung, third attempt reverted)
+Base commit: `7d989d74a` (iteration 456, Class#=== decides)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,397** expected at HEAD (adopted 1,395 from `20261101-141218`; +2 since);
 DIFF **93** (3 fixable, 69 structural / 21 environmental); BUILDFAIL **320**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 457, 2026-11-01): **the `String.new` mutable rung — third
+attempt, measured and REVERTED (no change, no PASS move).** The cheap fixable
+rows are exhausted, so the parked rung was attacked again with three pieces:
+(A) zero-argument `String.new` emits `SpStr.new("")`; (B) a parameter that only
+FORWARDS the buffer is marked `String | SpStr` (a backward pass in
+`cr_scan_spstr_params`, with a same-name fallback because `cr_callee_scope`
+cannot resolve a module singleton method reached through its constant); (C) the
+`Array(SpStr)` local pin. Measured: A+B gives 5 gains, 0 PASS regressions but
+`test_mutable_str_into_str_array` DIFF→BUILDFAIL; adding the element mapping
+gives 11 PASS→BUILDFAIL (all `Array(SpStr) << String`), which the
+`cr_recv_is_spstr_array` extension + existing `SpStr.wrap` push arm removes but
+the target's declaration still does not move. A debug build showed the push
+scan answers `et = TY_STRBUF` while `all_arrays` is true, so the declaration
+takes `cr_map_type(TY_STRBUF)` = `String`; changing that mapping is the global
+annotation spelling and needs a full corpus run. Piece B and the
+`cr_recv_is_spstr_array` extension are measured sound on their own and recorded
+in `BLOCKERS.md` for the next attempt. Tree back at HEAD; build and manifest
+check green. Recorded in
+`experiments/2026-11-01-string-new-rung-third-attempt.md`.
+Next item: the remaining 3 fixable DIFF rows are `test_string_case_map_default_i`
+(Unicode 1→2 case mapping — a table gap), `test_array_pad_through_sequence_receiver`
+(the nil-padding representation) and `test_i1027` (this parked rung); with those
+measured as representation work, the next turn should rebuild the frontier from
+the BUILDFAIL survey rather than the fixable rows.
 
 Status (iteration 456, 2026-11-01): **a program's own `Class#===` decides every
 class test (1 DIFF→PASS).** `test_static_class_test_on_array_class_eqq` reopens
