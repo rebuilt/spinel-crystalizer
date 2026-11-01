@@ -7758,6 +7758,26 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 453: `to_s` handed to a `String | SpStr` parameter keeps the handle (1 DIFF→PASS) (2026-11-01)
+
+`test_route_bang_to_s_arg` printed `"b"` where CRuby prints `"b!"`:
+`grow(t.strip!.to_s)` handed the callee a Crystal String (a COPY of the buffer),
+so the append never reached `t`. Ruby's `String#to_s` answers the receiver
+itself, and the backend's mutable String (SpStr) IS that String; the callee's
+parameter is already spelled `String | SpStr` (the mutation pin), so it can take
+the handle. A probe showed the plain-local shape was already emitted as the
+handle but a MUTATOR answer was not — and that shape is not a plain identity:
+Ruby's mutators answer nil when they changed nothing, and `nil.to_s` is a FRESH
+`""` (an append to it must not touch the receiver), while a mutator that did
+change the string answers self. `cr_arg_is_spstr_param` (mirroring
+`cr_arg_is_spstr_array_param`) finds the argument position, and a zero-argument
+`to_s` there now emits the gated `sp_mut_to_s(<recv>)`, whose overloads answer
+`v.nil? ? "" : v` for `SpStr?`, the value for a String and `to_s` otherwise.
+Manifest delta is exactly 1 program: the target DIFF→**PASS**, byte-identical to
+CRuby. Gate green. Expected at HEAD: **PASS 1,395**, DIFF **95** (5 fixable),
+BUILDFAIL 320, REFUSED 7,347. Recorded in
+`experiments/2026-11-01-to-s-spstr-param-identity.md`.
+
 ### M3 iteration 452: `String#%` with a nilable global argument (1 DIFF→PASS) (2026-11-01)
 
 `test_optional_format_operand_hold` raised `NilAssertionError` before printing

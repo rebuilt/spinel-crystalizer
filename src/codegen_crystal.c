@@ -405,6 +405,9 @@ typedef struct {
   int uses_percent_any; /* a `%` whose argument is a nilable global was
                            emitted; the runtime formatter (Ruby's %p, and nil
                            as Ruby's format takes it) is appended then. */
+  int uses_mut_to_s;    /* a `to_s` handed to a `String | SpStr` parameter was
+                           emitted; the identity/empty-string helper is
+                           appended then. */
   int uses_cmp_any;    /* sort/sort!/min/max over a poly array was emitted; the
                            Ruby comparator (ArgumentError on incomparable
                            elements) is appended then. */
@@ -2516,6 +2519,30 @@ static int cr_arg_is_spstr_array_param(CrGen *g, int id) {
   if (!callee) callee = cr_constructor_scope(g, nm, recv);
   if (!callee || !callee->pnames || ai >= callee->nparams) return 0;
   return cr_param_is_spstr_array(g, callee, callee->pnames[ai]);
+}
+
+/* True when `id` is a direct argument whose callee parameter is emitted
+   `String | SpStr` (the shared-mutable-String pin), i.e. the callee keeps the
+   Ruby String's identity and a mutation through it is visible to the caller. */
+static int cr_arg_is_spstr_param(CrGen *g, int id) {
+  if (id < 0 || !g->parent) return 0;
+  int par = g->parent[id];
+  if (par < 0 || !nt_type(g->nt, par) ||
+      !sp_streq(nt_type(g->nt, par), "ArgumentsNode")) return 0;
+  int call = g->parent[par];
+  if (call < 0 || nt_kind(g->nt, call) != NK_CallNode) return 0;
+  int argc = 0; const int *argv = call_args(g->nt, call, &argc);
+  int ai = -1;
+  for (int i = 0; i < argc; i++) if (argv[i] == id) { ai = i; break; }
+  if (ai < 0) return 0;
+  const char *nm = nt_str(g->nt, call, "name");
+  int recv = nt_ref(g->nt, call, "receiver");
+  if (!nm) return 0;
+  TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+  Scope *callee = cr_callee_scope(g, nm, rt, recv < 0);
+  if (!callee) callee = cr_constructor_scope(g, nm, recv);
+  if (!callee || !callee->pnames || ai >= callee->nparams) return 0;
+  return cr_param_is_spstr(g, callee, callee->pnames[ai]);
 }
 
 static int cr_param_is_nilable(CrGen *g, Scope *s, const char *name) {
@@ -12144,6 +12171,22 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
   TyKind srt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+  /* Ruby's String#to_s answers the receiver ITSELF, and the backend's mutable
+     String (SpStr) is that String: converting to a Crystal String first would
+     hand the callee a COPY, so a mutation it makes would be lost to the
+     caller's handle (`t.strip!.to_s` then `grow(t)` must grow `t`). The same
+     rule covers the mutator answer: a mutator that changed nothing answers
+     nil, whose `to_s` is a FRESH "" (so an append to it must not touch the
+     receiver). Both arms live in sp_mut_to_s, and the parameter position is
+     spelled `String | SpStr`, so its answer fits. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "to_s") &&
+      cr_arg_is_spstr_param(g, id)) {
+    g->uses_mut_to_s = 1;
+    buf_puts(b, "sp_mut_to_s(");
+    cr_emit_expr(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* Ruby's catch/throw: a tag-scoped non-local exit. Crystal has no throw
      primitive, so the tag and the value ride a dedicated exception that
      `catch` rescues; a tag that does not match is re-raised, exactly as Ruby
@@ -22256,6 +22299,16 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    raise TypeError.new(\"can't convert #{sp_conv_name(v)} into Float\")\n"
     "  end\n"
     "end\n");
+
+  /* Ruby's String#to_s: the receiver itself for a String (the shared-mutable
+     SpStr included) and a FRESH "" for nil (a no-op mutator's answer).
+     Appended only when used. */
+  if (g.uses_mut_to_s) buf_puts(&b,
+    "def sp_mut_to_s(v : SpStr?) : String | SpStr\n"
+    "  v.nil? ? \"\" : v\n"
+    "end\n"
+    "def sp_mut_to_s(v : String) : String; v; end\n"
+    "def sp_mut_to_s(v) : String; v.to_s; end\n\n");
 
   /* Ruby's format over a nilable global: `%p` inspects (nil included) and nil
      is a legal format argument. Appended only when used. */

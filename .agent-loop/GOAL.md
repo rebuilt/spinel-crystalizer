@@ -530,7 +530,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `sp_percent_any` (Ruby's `%p`, and nil as Ruby's format takes it)
       (`test_optional_format_operand_hold` DIFF→PASS, one manifest row, no
       regressions), so the next adoption should read **1,394 PASS, DIFF 96
-      (6 fixable), BUILDFAIL 320, REFUSED 7,347**. The
+      (6 fixable), BUILDFAIL 320, REFUSED 7,347**. Iteration 453 keeps the
+      mutable-String handle when a `to_s` argument lands in a
+      `String | SpStr` parameter (`sp_mut_to_s`; a no-op mutator still answers a
+      fresh `""`), fixing `test_route_bang_to_s_arg` DIFF→PASS with one
+      manifest row and no regressions, so the next adoption should read
+      **1,395 PASS, DIFF 95 (5 fixable), BUILDFAIL 320, REFUSED 7,347**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

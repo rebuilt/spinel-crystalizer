@@ -1,11 +1,35 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 452: % with a nilable global argument)
-Base commit: `91beba713` (iteration 451, multi-%p formats)
+Last updated: 2026-11-01 (iteration 453: to_s keeps the mutable-String handle)
+Base commit: `280113ed8` (iteration 452, % with a nilable global)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,394** expected at HEAD (adopted 1,391 from `20261101-131056`; +3 since);
-DIFF **96** (6 fixable, 69 structural / 21 environmental); BUILDFAIL **320**;
+PASS **1,395** expected at HEAD (adopted 1,391 from `20261101-131056`; +4 since);
+DIFF **95** (5 fixable, 69 structural / 21 environmental); BUILDFAIL **320**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 453, 2026-11-01): **`to_s` handed to a `String | SpStr`
+parameter keeps the handle (1 DIFF→PASS).** `test_route_bang_to_s_arg` printed
+`"b"` where CRuby prints `"b!"`: `grow(t.strip!.to_s)` handed the callee a
+Crystal String (a COPY), so the append never reached `t`. Ruby's `String#to_s`
+answers the receiver itself and the backend's SpStr IS that String; the callee
+parameter is already spelled `String | SpStr` (the mutation pin). A probe showed
+the plain-local shape was already passed as the handle but a MUTATOR answer was
+not — and that shape is not a plain identity: a mutator that changed nothing
+answers nil, whose `to_s` is a FRESH `""`, while one that did change the string
+answers self. `cr_arg_is_spstr_param` (mirroring
+`cr_arg_is_spstr_array_param`) finds the argument position, and a zero-argument
+`to_s` there now emits the gated `sp_mut_to_s(<recv>)` (`v.nil? ? "" : v` for
+`SpStr?`, the value for a String, `to_s` otherwise). Manifest delta is exactly
+1 program: the target DIFF→**PASS**, byte-identical to CRuby. Gate green
+(inventory unchanged, ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-01-to-s-spstr-param-identity.md`.
+Next item: the remaining 5 fixable DIFF rows (`test_primitive_eq_user_class`
+(numeric `==` delegating to the operand's `==`, guarded on the callee's
+parameter spelling), `test_static_class_test_on_array_class_eqq`,
+`test_string_case_map_default_i`, `test_array_pad_through_sequence_receiver`
+(the nil-padding representation, measured as parked nil-extension territory),
+`test_i1027`); the `String.new`-rung seams and the poly-hash model stay
+parked.
 
 Status (iteration 452, 2026-11-01): **`String#%` with a nilable global argument
 and a `%p` format (1 DIFF→PASS).** `test_optional_format_operand_hold` raised
