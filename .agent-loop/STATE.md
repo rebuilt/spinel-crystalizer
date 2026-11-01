@@ -1,11 +1,25 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 434: File.pipe?)
+Last updated: 2026-11-01 (iteration 435: adopted run `20261101-050157`)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,380** expected at HEAD (adopted 1,376 from `20261101-035803`; +4 since);
-DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL **325**;
-EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+PASS **1,380** adopted (run `20261101-050157`, 0 regressions); DIFF **105** (14
+fixable, 70 structural / 21 environmental); BUILDFAIL **325**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 435, 2026-11-01): **run `20261101-050157` adopted (1,380 PASS,
+0 regressions).** The driver's full delta run at the iteration-434 HEAD reports
+PASS 1,380 / DIFF 105 / EXITDIFF 2 / BUILDFAIL 325 / BUILDTIMEOUT 0 / REFUSED
+7,347 over 9,159 programs, with the corpus gate 0 regressions against the 1,376
+baseline and the inventory 105/105 (14 fixable, 70 structural, 21
+environmental). Its four transitions are exactly iterations 431–434, all
+BUILDFAIL→PASS: `test_io_stdout_tty_chain`, `test_boxed_match_user_method`,
+`test_time_predicates_getgm` and `test_file_pipe_io_operand`; no PASS was lost.
+`test/crystal_corpus_baseline.txt` is re-baselined from it with the previous row
+order kept, so the diff is only the four status rows. Recorded in
+`docs/internals/crystal-backend.md`. Next item: the parked poly-hash model for
+union hash stores, then the remaining concat element-type programs, the
+stored-filter/with_index enumerator and the `Range#sort_by` enumerator.
 
 Status (iteration 434, 2026-11-01): **File.pipe? accepts a path or an IO (1
 PASS).** `File.pipe?(r)` with an open `IO.pipe` descriptor failed
@@ -631,7 +645,7 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 434): the
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 435): the
 parked poly-hash model for union hash stores, then the remaining concat
 element-type programs, the stored-filter/with_index enumerator and the
 `Range#sort_by` enumerator. The boxed class test (`test_ptr_array_push_poly_local`)

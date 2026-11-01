@@ -7758,6 +7758,20 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 435: run `20261101-050157` adopted (1,380 PASS) (2026-11-01)
+
+The driver's full delta run at the iteration-434 HEAD reports **PASS 1,380 /
+DIFF 105 / EXITDIFF 2 / BUILDFAIL 325 / BUILDTIMEOUT 0 / REFUSED 7,347** over
+9,159 programs, with the corpus gate 0 regressions against the 1,376 baseline
+and the inventory 105/105 (14 fixable, 70 structural, 21 environmental). Its
+four transitions are exactly iterations 431–434, all BUILDFAIL→PASS:
+`test_io_stdout_tty_chain` (IO#isatty), `test_boxed_match_user_method` (poly
+`match?`), `test_time_predicates_getgm` (Time#getgm) and
+`test_file_pipe_io_operand` (File.pipe?); no PASS was lost.
+`test/crystal_corpus_baseline.txt` is re-baselined from this run with the
+previous row order kept, so the diff is only the four status rows. HEAD now
+equals the adopted counts.
+
 ### M3 iteration 434: File.pipe? accepts a path or an IO (1 PASS) (2026-11-01)
 
 `File.pipe?(r)` with `r` an open `IO.pipe` descriptor failed

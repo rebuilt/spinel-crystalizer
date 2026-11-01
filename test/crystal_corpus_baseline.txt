@@ -832,7 +832,7 @@ REFUSED     test_boxed_map_bang_write_barrier
 REFUSED     test_boxed_matchdata_readers
 REFUSED     test_boxed_matchdata_string
 REFUSED     test_boxed_match_receiver_checked
-BUILDFAIL   test_boxed_match_user_method
+PASS        test_boxed_match_user_method
 REFUSED     test_boxed_merge_forwarded_block
 REFUSED     test_boxed_merge_forwarded_proc
 REFUSED     test_boxed_merge_receiver_checked
@@ -2806,7 +2806,7 @@ REFUSED     test_file_open_param_captured_by_proc
 REFUSED     test_file_open_poly_mode
 PASS        test_file_path_predicates
 PASS        test_file_pid_closed
-BUILDFAIL   test_file_pipe_io_operand
+PASS        test_file_pipe_io_operand
 REFUSED     test_file_read_binary_encoding
 PASS        test_file_read_count
 REFUSED     test_file_read_length_at_run_time
@@ -4008,7 +4008,7 @@ REFUSED     test_io_set_encoding
 REFUSED     test_io_set_encoding_unknown_name_reopen_mode
 REFUSED     test_io_stat_from_fd
 REFUSED     test_io_stdin_lines_chomp_paragraph
-BUILDFAIL   test_io_stdout_tty_chain
+PASS        test_io_stdout_tty_chain
 BUILDFAIL   test_io_sync_assign_value
 REFUSED     test_io_sysopen_flags
 REFUSED     test_io_syswrite_arity
@@ -8699,7 +8699,7 @@ REFUSED     test_time_parser_symbol_arg
 REFUSED     test_time_parser_symbol_then_string_error
 REFUSED     test_time_parse_unread_form
 REFUSED     test_time_plus_rational
-BUILDFAIL   test_time_predicates_getgm
+PASS        test_time_predicates_getgm
 REFUSED     test_time_rational_operator_assignment
 REFUSED     test_time_reopen_boxed_cmp
 REFUSED     test_time_reopen_boxed_operator

@@ -457,7 +457,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       7,347**. Iteration 434 adds one more (File.pipe? accepts a path or an open
       IO through a gated helper: `test_file_pipe_io_operand` BUILDFAIL→PASS, no
       regressions, no new DIFF), so the next adoption should read **1,380 PASS,
-      BUILDFAIL 325, REFUSED 7,347**. The
+      BUILDFAIL 325, REFUSED 7,347**. Iteration 435 adopts run
+      `20261101-050157` (1,380 PASS / DIFF 105 / BUILDFAIL 325 / REFUSED 7,347,
+      0 regressions): its four transitions are exactly iterations 431–434 (all
+      BUILDFAIL→PASS), the baseline is re-baselined, and HEAD now equals the
+      adopted counts. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
