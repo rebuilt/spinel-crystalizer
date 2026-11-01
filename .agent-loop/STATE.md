@@ -1,11 +1,35 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 446: zero-arg String.new probe, reverted)
-Base commit: `e6d1a4f77` (iteration 445, `s << int` codepoint)
+Last updated: 2026-11-01 (iteration 447: Array(SpStr) local pin measured, reverted)
+Base commit: `6c265aaaf` (iteration 446, zero-arg String.new probe reverted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,390** expected at HEAD (adopted 1,388 from `20261101-120700`; +2 since);
 DIFF **100** (10 fixable, 69 structural / 21 environmental); BUILDFAIL **320**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 447, 2026-11-01): **the `Array(SpStr)` local pin — measured and
+REVERTED, parked in `BLOCKERS.md` (no change, no PASS move).** Iteration 446's
+rung needs a local bound to an empty literal and pushed mutable Strings to be
+declared `Array(SpStr)`; it is declared `Array(String)`. Measured pieces: the
+empty-literal pin's `cr_array_elem_type(TY_STRBUF)` answers `"String"` (only the
+ivar/parameter pins spell `SpStr`), and the pin is not even reached with
+`TY_STRBUF` because `spstr_locals` is filled in EMISSION order (`arr = []` is
+emitted before `s = String.new`, so `cr_value_is_spstr(s)` is still false).
+Changing `cr_array_elem_type` plus teaching `cr_find_pushed_elem` the SpStr fact
+still emits `Array(String)` (both builds measured). The real fix is a
+pre-emission `spstr_locals` fixpoint, which changes what every emission site
+sees for every builder local — a manifest-wide move that a targeted subset
+cannot validate, so it is parked as a full-run rung with the cheapest unblock
+experiment written down. Tree back at HEAD; build and manifest check green.
+Recorded in `experiments/2026-11-01-array-spstr-local-pin-reverted.md`.
+Next item: the OTHER 446 seam, the transitive `String | SpStr` parameter
+annotation (`Page.body_into(io)` forwards `io` to a `String | SpStr` callee) —
+the smaller half of that rung — and the remaining 10 fixable DIFF rows
+(`test_route_bang_to_s_arg`, `test_optional_format_operand_hold`,
+`test_string_replace_prepend_insert_clear`, `test_string_case_map_default_i`,
+`test_array_zip_empty_hash_arg`, `test_array_pad_through_sequence_receiver`,
+`test_primitive_eq_user_class`, `test_static_class_test_on_array_class_eqq`,
+`test_optional_float_operand_hold`, `test_i1027`).
 
 Status (iteration 446, 2026-11-01): **a zero-argument `String.new` as a mutable
 String — measured and REVERTED (no change, no PASS move).** `test_i1027`
