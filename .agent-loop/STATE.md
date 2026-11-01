@@ -1,11 +1,36 @@
 # Loop state
 
-Last updated: 2026-10-31 (fifth upstream sync: `upstream/master` `00abb4825`)
+Last updated: 2026-10-31 (iteration 400: String#scan on the mutable-String
+representation)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,314** adopted (run `20261031-174500`, 0 regressions); DIFF **105** (14
-fixable, 70 structural / 21 environmental); BUILDFAIL **363**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,375**. Corpus is now **9,159** programs.
+PASS **1,314** adopted (run `20261031-174500`, 0 regressions), **1,329**
+expected at HEAD (iteration 400: +15, 0 PASS regressions); DIFF **105** (14
+fixable, 70 structural / 21 environmental); BUILDFAIL **355** expected (363 at
+the adopted run); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,368** expected;
+Corpus is **9,159** programs.
+
+Status (iteration 400, 2026-10-31): **String#scan on the mutable-String
+representation lands (15 PASS).** The survey's two largest BUILDFAIL clusters —
+`sp_scan_ruby` receiving an `SpStr` (8) and `undefined method 'scan'` on an
+`Int64 | SpStr` receiver (5) — are one seam. The scan arm now also fires for a
+maybe-SpStr local, and with a block and a no-capture literal pattern emits
+`sp_scan_ruby_nocap`, which yields mutable `SpStr` match entries (Ruby's match
+Strings are mutable); a pre-emission scan marks the block parameter as an SpStr
+local so an accumulator the block pushes it into pins `Array(SpStr)`.
+Ruby's "string modified" rule was measured to be byte-length based (equal-length
+replacement and mutate-and-restore do not raise), so the SpStr arm scans a
+snapshot and raises after a yield when `s.bytesize` changed. `cr_regex_ncaps`
+counts a literal pattern's groups and only a proven zero takes the narrowing.
+Manifest delta is 21 programs: 13 scan-subject tests BUILDFAIL→**PASS**,
+`test_issue_2912` BUILDFAIL→**PASS**, `test_string_scan_block_kept_mutation`
+REFUSED→**PASS**, and six REFUSED→BUILDFAIL exposures (the receiver now
+translates; each stops on a distinct downstream shape). No baselined PASS
+changed status; no new DIFF. Recorded in
+`experiments/2026-10-31-scan-spstr.md`. Next item: the six scan exposures (each
+a singleton: a `SpStr | String` user-parameter append, a boxed `SpStr` push,
+`RuntimeError.new(SpStr)`), then the remaining survey clusters (4
+`Pointer#copy_from`, 3 `undefined method 'n' for SpValue`, 3+3+2 hash stores).
 
 Status (fifth upstream sync, 2026-10-31): **`upstream/master` `00abb4825` merged
 (3,077 commits from `78f436e06`) and the one-string fallout adapted.** Conflicts
@@ -27,9 +52,9 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item: the largest BUILDFAIL cluster
-in the new survey is `sp_scan_ruby` receiving an `SpStr` instead of a
-`String` (8 programs); then the 5 `undefined method 'scan' for Int64` rows.
+`docs/internals/crystal-backend.md`. Next item: the six iteration-400 scan
+exposures (each a singleton), then the remaining survey clusters (4
+`Pointer#copy_from`, 3 `undefined method 'n' for SpValue`, 3+3+2 hash stores).
 The 14 fixable DIFF rows are the other frontier.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).

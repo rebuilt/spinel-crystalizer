@@ -290,7 +290,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       REFUSED→BUILDFAIL exposures), so the next adoption should read **1,267
       PASS, BUILDFAIL 288, REFUSED 6,315**. Iteration 399 lands the three-piece
       nested-class boxing rung (1 BUILDFAIL→PASS), so the next adoption should
-      read **1,268 PASS, BUILDFAIL 287, REFUSED 6,315**. The
+      read **1,268 PASS, BUILDFAIL 287, REFUSED 6,315**. The fifth upstream sync
+      then re-baselines **1,314 PASS / BUILDFAIL 363 / REFUSED 7,375** over
+      9,159 programs (run `20261031-174500`), and iteration 400 lands
+      String#scan on the mutable-String representation (13 scan-subject
+      BUILDFAIL→PASS, `test_issue_2912` BUILDFAIL→PASS,
+      `test_string_scan_block_kept_mutation` REFUSED→PASS, six
+      REFUSED→BUILDFAIL exposures), so the next adoption should read **1,329
+      PASS, BUILDFAIL 355, REFUSED 7,368**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

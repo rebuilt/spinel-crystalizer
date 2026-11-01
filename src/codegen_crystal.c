@@ -416,6 +416,9 @@ typedef struct {
                            appended then (Crystal's min/max take no block). */
   int uses_ident;      /* `equal?` was translated; the identity helper (same?
                            for references, class+value for scalars) is appended. */
+  int uses_scan_nocap; /* a String#scan with a no-capture literal pattern and a
+                           block: the entry-yielding helper (SpStr entries) is
+                           appended then. */
   int uses_class_of_boxed; /* `.class` on a boxed value; the unboxing name
                            shim is appended then (SpClassName itself is
                            unconditional, this wrapper is not). */
@@ -1693,6 +1696,53 @@ static int cr_read_may_spstr(CrGen *g, int recv) {
   if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
   const char *n = nt_str(g->nt, recv, "name");
   return n && nameset_has(&g->spstr_maybe, n);
+}
+
+/* Like cr_value_may_spstr, but an if/unless expression may answer an SpStr
+   when either arm may. Kept separate from cr_value_may_spstr so that only the
+   scan receiver test (where the emitted type is what matters) widens for a
+   conditional; the declaration-time tracking of every other local stays as it
+   was. */
+static int cr_flow_may_spstr(CrGen *g, int id) {
+  if (id < 0) return 0;
+  if (cr_value_may_spstr(g, id)) return 1;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_IfNode || k == NK_UnlessNode) {
+    int then_v = cr_tail_stmt(g, nt_ref(g->nt, id, "statements"));
+    if (cr_flow_may_spstr(g, then_v)) return 1;
+    int sub = nt_ref(g->nt, id, "subsequent");
+    if (sub >= 0) {
+      NodeKind sk = nt_kind(g->nt, sub);
+      if (sk == NK_ElseNode) {
+        int else_v = cr_tail_stmt(g, nt_ref(g->nt, sub, "statements"));
+        if (cr_flow_may_spstr(g, else_v)) return 1;
+      } else if (sk == NK_IfNode || sk == NK_UnlessNode) {
+        if (cr_flow_may_spstr(g, sub)) return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+/* The scan receiver predicate: a local the tracking already marks as maybe
+   SpStr, or a local whose write in the same scope is a conditional with an
+   SpStr arm (the emitted Crystal type is then `Int64 | SpStr`, and the helper
+   overloads dispatch on it). */
+static int cr_scan_recv_may_spstr(CrGen *g, int recv) {
+  if (recv < 0) return 0;
+  if (cr_read_may_spstr(g, recv)) return 1;
+  if (nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, recv, "name");
+  Scope *sc = comp_scope_of(g->c, recv);
+  if (!n || !sc) return 0;
+  for (int w = 0; w < g->nt->count; w++) {
+    if (nt_kind(g->nt, w) != NK_LocalVariableWriteNode) continue;
+    const char *wn = nt_str(g->nt, w, "name");
+    if (!wn || !sp_streq(wn, n)) continue;
+    if (comp_scope_of(g->c, w) != sc) continue;
+    if (cr_flow_may_spstr(g, nt_ref(g->nt, w, "value"))) return 1;
+  }
+  return 0;
 }
 
 /* 1 = an Array whose elements are SpStr, 2 = a Hash whose values are SpStr. */
@@ -3711,6 +3761,100 @@ static int cr_peek(CrGen *g, int a) {
   }
   return a;
 }
+/* Capture-group count of a literal regex source. Returns -1 when the source
+   uses a construct this counter does not model, so the caller keeps the
+   union-yielding helper instead of guessing; returns 0 only when the pattern
+   provably captures nothing. Escapes and character classes are tracked; a
+   `(?...` group counts only when it is a named capture (`(?<name>` or
+   `(?'name'`), every other `(?` form modelled here is non-capturing. */
+static int cr_regex_ncaps(const char *src) {
+  if (!src) return -1;
+  int n = 0, in_class = 0, class_start = 0;
+  for (int i = 0; src[i]; i++) {
+    char c = src[i];
+    if (c == '\\') {
+      if (!src[i + 1]) return -1;
+      i++;
+      class_start = 0;
+      continue;
+    }
+    if (in_class) {
+      if (class_start && c == '^') continue;
+      if (c == ']' && !class_start) { in_class = 0; continue; }
+      class_start = 0;
+      continue;
+    }
+    if (c == '[') { in_class = 1; class_start = 1; continue; }
+    if (c != '(') continue;
+    if (src[i + 1] != '?') { n++; continue; }
+    char d = src[i + 2];
+    if (d == '<') {
+      if (src[i + 3] == '=' || src[i + 3] == '!') continue;   /* lookbehind */
+      n++;                                                    /* named capture */
+      continue;
+    }
+    if (d == '\'') { n++; continue; }                         /* named capture */
+    if (d == ':' || d == '=' || d == '!' || d == '>' || d == '#')
+      continue;
+    /* Option group `(?imx...)`: only a leading option run is modelled. */
+    if (d && strchr("imx-", d)) {
+      int j = i + 2;
+      while (src[j] && strchr("imx-", src[j])) j++;
+      if (src[j] == ':' || src[j] == ')') continue;
+      return -1;
+    }
+    return -1;
+  }
+  return in_class ? -1 : n;
+}
+
+/* True when `id` is a literal regex with no capture groups, possibly reached
+   through parentheses or a parenthesized statement sequence (`(x; /re/)`). */
+static int cr_scan_nocap_pattern(CrGen *g, int id) {
+  int p = id;
+  for (int h = 0; h < 8 && p >= 0 &&
+                  nt_kind(g->nt, p) == NK_ParenthesesNode; h++) {
+    int inner = cr_single_expr(g->nt, nt_ref(g->nt, p, "body"));
+    if (inner >= 0) { p = inner; continue; }
+    int body = nt_ref(g->nt, p, "body");
+    if (body < 0 || nt_kind(g->nt, body) != NK_StatementsNode) return 0;
+    p = cr_tail_stmt(g, body);
+  }
+  if (p >= 0 && nt_kind(g->nt, p) == NK_StatementsNode) p = cr_tail_stmt(g, p);
+  if (p < 0 || nt_kind(g->nt, p) != NK_RegularExpressionNode) return 0;
+  return cr_regex_ncaps(nt_str(g->nt, p, "unescaped")) == 0;
+}
+
+/* Pre-emission: a String#scan with a no-capture literal pattern and a block
+   yields mutable SpStr entries (Ruby's match Strings are mutable), so the
+   block parameter is an SpStr. Mark it before any declaration is emitted, so an
+   accumulator the block pushes it into is pinned `Array(SpStr)` rather than
+   `Array(String)`. */
+static void cr_scan_scan_blocks(CrGen *g) {
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm || !sp_streq(nm, "scan")) continue;
+    int recv = nt_ref(g->nt, id, "receiver");
+    if (recv < 0 || (comp_ntype(g->c, recv) != TY_STRING &&
+                     !cr_scan_recv_may_spstr(g, recv))) continue;
+    int blk = nt_ref(g->nt, id, "block");
+    if (blk < 0) continue;
+    int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+    if (argc != 1) continue;
+    if (!cr_scan_nocap_pattern(g, argv[0])) continue;
+    int params = nt_ref(g->nt, blk, "parameters");
+    if (params < 0 || !nt_type(g->nt, params) ||
+        !sp_streq(nt_type(g->nt, params), "BlockParametersNode")) continue;
+    int inner = nt_ref(g->nt, params, "parameters");
+    if (inner < 0) continue;
+    int pn = 0; const int *preqs = nt_arr(g->nt, inner, "requireds", &pn);
+    if (pn < 1) continue;
+    const char *bn = nt_str(g->nt, preqs[0], "name");
+    if (bn) nameset_add(&g->spstr_locals, bn);
+  }
+}
+
 /* Handle one nil-tolerant slot. A bare local read in the slot is a safe read of
    that name; anything else is an ordinary expression whose own subexpressions
    are not in a nil-tolerant position, so recurse with safe=0. In either case
@@ -14838,7 +14982,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      two-value Ruby block (`|a, b|`) auto-splats the entry, which needs the
      same desugar ty_block_yield would give -- its scan row is shape-gapped,
      so the remap sets blk_splat_hint around it. */
-  if (recv >= 0 && argc == 1 && comp_ntype(g->c, recv) == TY_STRING &&
+  if (recv >= 0 && argc == 1 &&
+      (comp_ntype(g->c, recv) == TY_STRING || cr_scan_recv_may_spstr(g, recv)) &&
       sp_streq(name, "scan")) {
     TyKind pt = comp_ntype(g->c, argv[0]);
     if (pt != TY_STRING && pt != TY_REGEX) {
@@ -14848,7 +14993,12 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, "nil");
       return 1;
     }
-    buf_puts(b, "sp_scan_ruby(");
+    /* With a block and a no-capture literal pattern the entry is always the
+       whole match, so the helper can yield a mutable SpStr entry (Ruby's match
+       Strings are mutable) instead of the union the value form answers. */
+    int nocap = block >= 0 && cr_scan_nocap_pattern(g, argv[0]);
+    if (nocap) { g->uses_scan_nocap = 1; g->uses_no_method_error = 1; }
+    buf_puts(b, nocap ? "sp_scan_ruby_nocap(" : "sp_scan_ruby(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[0], b);
@@ -19209,6 +19359,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_gap_arrays(&g);
   cr_scan_spstr_params(&g);
   cr_scan_nilable_params(&g);
+  cr_scan_scan_blocks(&g);
 
   /* Pass 1: declarations (classes, modules and top-level defs), so they are
      available to the executable statements that follow -- matching Ruby, where a
@@ -21028,6 +21179,29 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n\n");
 
   /* `then`/`yield_self`: yield the receiver, answer the block's value. */
+  /* A String#scan with a block and a no-capture literal pattern: every entry
+     is the whole match, so the helper yields a mutable SpStr (Ruby's match
+     Strings are mutable and a block may grow them). Ruby raises "string
+     modified" when the SUBJECT's byte length changes during the scan; the
+     String arm cannot be modified at all, so only the SpStr arm checks. */
+  if (g.uses_scan_nocap) buf_puts(&b,
+    "def sp_scan_ruby_nocap(s : String, re : Regex, &)\n"
+    "  s.scan(re) { |m| yield SpStr.new(m[0].not_nil!) }\n"
+    "  s\n"
+    "end\n"
+    "def sp_scan_ruby_nocap(s : SpStr, re : Regex, &)\n"
+    "  snap = s.to_s\n"
+    "  n = s.bytesize\n"
+    "  snap.scan(re) { |m|\n"
+    "    yield SpStr.new(m[0].not_nil!)\n"
+    "    raise RuntimeError.new(\"string modified\") if s.bytesize != n\n"
+    "  }\n"
+    "  s\n"
+    "end\n"
+    "def sp_scan_ruby_nocap(s : Int64, re : Regex, &)\n"
+    "  raise NoMethodError.new(\"undefined method 'scan' for an instance of Integer\")\n"
+    "end\n\n");
+
   if (g.uses_then) buf_puts(&b,
     "def sp_then(x : T, &block : T -> U) : U forall T, U\n"
     "  yield x\n"

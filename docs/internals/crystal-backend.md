@@ -7758,6 +7758,31 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 400: String#scan on the mutable-String representation (15 PASS) (2026-10-31)
+
+The survey's two largest BUILDFAIL clusters are one seam: `String#scan` was
+emitted only for a `TY_STRING` receiver and the helper took only a Crystal
+`String`, so a Ruby-mutable subject (`+`/`String.new` → `SpStr`) failed with
+`expected argument #1 to 'sp_scan_ruby' to be String, not SpStr` (8 programs),
+and a subject read out of a mixed literal (`[t,1].first`, `cond ? 1 : t` →
+`Int64 | SpStr`) failed before the arm (`undefined method 'scan'`, 5 programs).
+The block form also needs mutable match Strings. The arm now also fires for a
+maybe-SpStr local, and with a block and a no-capture literal pattern emits
+`sp_scan_ruby_nocap`, whose block form yields `SpStr.new(whole_match)` (a
+pre-emission scan marks the block parameter as an SpStr local, so an empty
+accumulator that the block pushes it into pins `Array(SpStr)`). Ruby's
+"string modified" rule was measured to be byte-length based (equal-length
+replacement and mutate-and-restore do not raise), so the SpStr arm scans a
+snapshot and raises `RuntimeError` after a yield when `s.bytesize` changed.
+`cr_regex_ncaps` counts a literal pattern's groups (escapes/classes tracked;
+unmodelled `(?...)` answers "unknown") and only a zero count takes the
+narrowing. Manifest delta is 21 programs: 13 BUILDFAIL→**PASS**, `test_issue_2912`
+BUILDFAIL→**PASS**, `test_string_scan_block_kept_mutation` REFUSED→**PASS**, and
+six REFUSED→BUILDFAIL exposures whose receivers now translate and stop on
+downstream shapes. No baselined PASS changed status; no new DIFF. Expected at
+HEAD: **PASS 1,329**, BUILDFAIL 355, REFUSED 7,368. Recorded in
+`experiments/2026-10-31-scan-spstr.md`.
+
 ### M3 iteration 398: nested-class boxing plus boxed `.class` still needs a third piece (reverted) (2026-10-31)
 
 Implementing iteration 397's two pieces together (the top-level nested `sp_box`
