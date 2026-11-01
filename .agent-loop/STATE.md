@@ -1,11 +1,39 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 450: Array#zip with a Hash argument)
-Base commit: `e7eca375e` (iteration 449, run 20261101-131056 adopted)
+Last updated: 2026-11-01 (iteration 451: multi-%p format and printed nil elements)
+Base commit: `cf5dc82a4` (iteration 450, zip with a Hash argument)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,392** expected at HEAD (adopted 1,391 from `20261101-131056`; +1 since);
-DIFF **98** (8 fixable, 69 structural / 21 environmental); BUILDFAIL **320**;
+PASS **1,393** expected at HEAD (adopted 1,391 from `20261101-131056`; +2 since);
+DIFF **97** (7 fixable, 69 structural / 21 environmental); BUILDFAIL **320**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 451, 2026-11-01): **`format("%p|%p", …)` and printing a
+nilable array element (1 DIFF→PASS).** `test_optional_float_operand_hold` died
+with `Malformed format string - %'p'`: the format arm handled only the exact
+single-directive `format("%p", x)`. Hand-patching the emitted `.cr` isolated
+three seams whose combined patch is byte-identical: a multi-directive `%p`
+format; the single-`%p` argument read asserting on a nilable slot although
+`.inspect` answers Ruby's `"nil"`; and a nilable value inside an ARRAY literal
+that is only being printed (`p [$gf, g]` asserted where Ruby prints
+`[nil, 1]` — the nil-use tally already treats such an element as safe, the
+emission did not). `cr_fmt_p_inspect` rewrites a literal format whose
+conversions are all BARE into its `%s` form and records which 1-based argument
+takes `.inspect` (0 for formats with no `%p`, so every other format keeps its
+emission; a padded `%p` keeps the old path); both `%p` emissions read the
+argument nil-tolerantly; and the non-empty array-literal arm sets `g->nil_ok`
+for its elements when the literal is a direct argument of
+`p`/`puts`/`print`/`pp`. Manifest delta is 4 programs; the targeted run gives
+exactly the target DIFF→**PASS**, byte-identical on all nineteen lines, the
+other three holding their statuses. Gate green (inventory unchanged, ledger
+agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-01-format-percent-p-multi.md`.
+Next item: the remaining 7 fixable DIFF rows (`test_optional_format_operand_hold`
+— measured: `String#%` with a nilable global and a `%p` format needs the `%`
+arm routed through `sp_percent` plus the same `%p` rewrite — `test_route_bang_to_s_arg`,
+`test_primitive_eq_user_class` (numeric `==` delegating to the operand's `==`,
+guarded on the callee's parameter spelling), `test_static_class_test_on_array_class_eqq`,
+`test_string_case_map_default_i`, `test_array_pad_through_sequence_receiver`,
+`test_i1027`); the `String.new`-rung seams and the poly-hash model stay parked.
 
 Status (iteration 450, 2026-11-01): **`Array#zip` with a Hash argument (1
 DIFF→PASS).** `test_array_zip_empty_hash_arg` produced no stdout at all:

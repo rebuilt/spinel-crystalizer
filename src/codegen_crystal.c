@@ -5844,6 +5844,38 @@ static int cr_str_has_named_format(const char *s) {
   return 0;
 }
 
+/* Ruby's `%p` is "inspect the argument"; Crystal's sprintf has no such
+   directive (it raises "Malformed format string"). Rewrite a literal format
+   whose conversions are all BARE (no flags, width, precision or `*`, which
+   keeps the 1:1 directive-to-argument mapping) into its `%s` form, recording
+   for each 1-based argument index whether it takes an `.inspect`. Answers 0
+   when the format has no %p or carries a directive this rewrite does not model
+   (flag/width/precision/positional), so the caller keeps its old path. */
+static int cr_fmt_p_inspect(const char *fmt, Buf *out, unsigned char *parg, int max) {
+  int dir = 0, any = 0;
+  const char *p = fmt ? fmt : "";
+  memset(parg, 0, (size_t)max);
+  while (*p) {
+    if (*p != '%') { buf_putn(out, p, 1); p++; continue; }
+    if (p[1] == '%') { buf_puts(out, "%%"); p += 2; continue; }
+    const char *q = p + 1;
+    if (*q == '<' || *q == '{' || *q == '$') return 0;
+    if (*q == '-' || *q == '+' || *q == ' ' || *q == '#' || *q == '0' ||
+        (*q >= '0' && *q <= '9') || *q == '.' || *q == '*') return 0;
+    if (!*q) return 0;
+    dir++;
+    if (*q == 'p') {
+      any = 1;
+      buf_puts(out, "%s");
+      if (dir < max) parg[dir] = 1;
+    } else {
+      buf_putn(out, p, 2);
+    }
+    p = q + 1;
+  }
+  return any;
+}
+
 /* The 1-based directive index of the FIRST %c directive in a literal format
    (0 when there is none). `%%` is the escaped-percent skip as above; the Ruby
    -only directives are screened to refusals elsewhere, so a surviving literal
@@ -8280,6 +8312,25 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
          heterogeneous literal as a union), so reads work and no boxing is
          needed. Only an empty `[]` that a later heterogeneous push widens is
          pinned to Array(SpValue) -- see the local-write path. */
+      /* An array literal that is a PRINT argument is only rendered, and Ruby
+         has no trouble printing a nil element (`p [nilable, x]`), so its
+         elements are read nil-tolerantly: a nilable slot otherwise asserts
+         `.not_nil!` and raises where CRuby prints nil. */
+      int print_arg = 0;
+      {
+        int par = g->parent ? g->parent[id] : -1;
+        const char *pt = par >= 0 ? nt_type(g->nt, par) : NULL;
+        if (pt && sp_streq(pt, "ArgumentsNode")) {
+          int pc = g->parent[par];
+          const char *pcn = (pc >= 0 && nt_kind(g->nt, pc) == NK_CallNode)
+                            ? nt_str(g->nt, pc, "name") : NULL;
+          if (pcn && (sp_streq(pcn, "p") || sp_streq(pcn, "puts") ||
+                      sp_streq(pcn, "print") || sp_streq(pcn, "pp")))
+            print_arg = 1;
+        }
+      }
+      int sav_nil = g->nil_ok;
+      if (print_arg) g->nil_ok = 1;
       buf_puts(b, "[");
       for (int i = 0; i < n; i++) {
         if (i) buf_puts(b, ", ");
@@ -8295,6 +8346,7 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
         cr_emit_operand(g, els[i], b);
       }
       buf_puts(b, "]");
+      g->nil_ok = sav_nil;
       return;
     }
     case NK_HashNode: {
@@ -16299,10 +16351,43 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
        form is the common `format("%p", x)`, whose value is x.inspect; a width
        or flag around %p is not modeled and keeps the raising path. */
     if (argc == 2 && fmt && sp_streq(fmt, "%p")) {
+      /* `.inspect` answers Ruby's `%p` for a nil argument too ("nil"), so the
+         read is nil-tolerant. */
+      int sav = g->nil_ok;
+      g->nil_ok = 1;
       buf_puts(b, "(");
       cr_emit_expr(g, argv[1], b);
       buf_puts(b, ").inspect");
+      g->nil_ok = sav;
       return 1;
+    }
+    /* A multi-directive literal format with bare %p conversions (`"%p|%p"`):
+       rewrite each %p to %s and inspect that argument. */
+    if (fmt && argc >= 2 && argc < 16) {
+      Buf nf; memset(&nf, 0, sizeof nf);
+      unsigned char parg[16];
+      if (cr_fmt_p_inspect(fmt, &nf, parg, 16)) {
+        buf_puts(b, "sprintf(\"");
+        cr_emit_escaped(b, nf.p ? nf.p : "", nf.len);
+        buf_puts(b, "\"");
+        for (int i = 1; i < argc; i++) {
+          buf_puts(b, ", ");
+          int sav = g->nil_ok;
+          g->nil_ok = 1;
+          if (parg[i]) {
+            buf_puts(b, "(");
+            cr_emit_expr(g, argv[i], b);
+            buf_puts(b, ").inspect");
+          } else {
+            cr_emit_expr(g, argv[i], b);
+          }
+          g->nil_ok = sav;
+        }
+        buf_puts(b, ")");
+        free(nf.p);
+        return 1;
+      }
+      free(nf.p);
     }
     buf_puts(b, "sprintf(\"");
     cr_emit_escaped(b, fmt ? fmt : "", fmt ? nt_str_len(g->nt, argv[0], "content") : 0);

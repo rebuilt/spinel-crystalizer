@@ -520,7 +520,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       argument of `zip` as its Ruby pair array and takes the padding form
       (`test_array_zip_empty_hash_arg` DIFF→PASS, exactly one manifest row, no
       regressions), so the next adoption should read **1,392 PASS, DIFF 98
-      (8 fixable), BUILDFAIL 320, REFUSED 7,347**. The
+      (8 fixable), BUILDFAIL 320, REFUSED 7,347**. Iteration 451 learns
+      multi-directive `%p` formats (`cr_fmt_p_inspect`), reads a `%p` argument
+      nil-tolerantly and lets a PRINTED array literal hold nil elements
+      (`test_optional_float_operand_hold` DIFF→PASS, four manifest rows, no
+      regressions), so the next adoption should read **1,393 PASS, DIFF 97
+      (7 fixable), BUILDFAIL 320, REFUSED 7,347**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

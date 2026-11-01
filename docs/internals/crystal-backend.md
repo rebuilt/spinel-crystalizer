@@ -7758,6 +7758,29 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 451: `format("%p|%p", …)` and printing a nilable array element (1 DIFF→PASS) (2026-11-01)
+
+`test_optional_float_operand_hold` printed two lines and died with
+`Malformed format string - %'p'`: the format arm handled only the exact
+single-directive `format("%p", x)`. Hand-patching the emitted `.cr` isolated
+three seams, and patching all three made the program byte-identical: (1) a
+multi-directive `%p` format, (2) the single-`%p` argument read asserting on a
+nilable slot although `.inspect` answers Ruby's `"nil"` for nil, and (3) a
+nilable value inside an ARRAY literal that is only being printed (`p [$gf, g]`
+asserted, while Ruby prints `[nil, 1]`; the nil-use tally already treats such an
+element as safe, the emission did not). `cr_fmt_p_inspect` rewrites a literal
+format whose conversions are all BARE into its `%s` form and records which
+1-based argument takes `.inspect` (answering 0 for formats with no `%p`, so
+every other format keeps its emission; a padded `%p` keeps the old path). Both
+`%p` emissions read their argument nil-tolerantly, and the non-empty
+array-literal arm sets `g->nil_ok` for its elements when the literal is a direct
+argument of `p`/`puts`/`print`/`pp`. Manifest delta is 4 programs; a targeted
+run of all four gives exactly the target DIFF→**PASS**, byte-identical to CRuby
+on all nineteen lines, with the other three holding their statuses. Gate green.
+Expected at HEAD: **PASS 1,393**, DIFF **97** (7 fixable), BUILDFAIL 320,
+REFUSED 7,347. Recorded in
+`experiments/2026-11-01-format-percent-p-multi.md`.
+
 ### M3 iteration 450: `Array#zip` with a Hash argument (1 DIFF→PASS) (2026-11-01)
 
 `test_array_zip_empty_hash_arg` produced no stdout at all: `[1, 2].zip({})` was
