@@ -487,7 +487,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `to_a(&)` maps), which fixes the blockless `each_with_index` chain
       (`test_each_with_index_to_a_ignores_block` DIFF→PASS, exactly one
       manifest row, no regressions), so the next adoption should read
-      **1,386 PASS, DIFF 104 (13 fixable), BUILDFAIL 320, REFUSED 7,347**. The
+      **1,386 PASS, DIFF 104 (13 fixable), BUILDFAIL 320, REFUSED 7,347**.
+      Iteration 442 answers Ruby's `negative array size` text for a dynamic
+      two-argument `Array.new` through a gated `sp_arr_new` helper that takes
+      both operands (Ruby evaluates the fill before the check too)
+      (`test_array_new_size_before_literal_fill` DIFF→PASS, two manifest rows,
+      no regressions), so the next adoption should read **1,387 PASS, DIFF 103
+      (12 fixable), BUILDFAIL 320, REFUSED 7,347**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

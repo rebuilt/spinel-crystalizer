@@ -390,6 +390,9 @@ typedef struct {
                            append helper is appended only then. */
   int uses_sort_by_any; /* sort_by with a block over a poly array was emitted;
                            the stable Schwartzian lowering is appended then. */
+  int uses_arr_new_ruby; /* Array.new with a dynamic size was emitted; the
+                           helper answering Ruby's "negative array size"
+                           message is appended then. */
   int uses_cmp_any;    /* sort/sort!/min/max over a poly array was emitted; the
                            Ruby comparator (ArgumentError on incomparable
                            elements) is appended then. */
@@ -13954,6 +13957,29 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's Array.new raises ArgumentError("negative array size") for a
+     negative count; Crystal raises the same class with the text "Negative
+     array size: -1", and the corpus reads the message in a rescue. Ruby
+     evaluates the size AND the fill value before the check (the fill's side
+     effects run), so the helper takes both as arguments: Crystal evaluates
+     them left to right, then the helper checks. A literal non-negative size
+     cannot raise and keeps its spelling. */
+  if (recv >= 0 && argc == 2 && block < 0 && sp_streq(name, "new") &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "", "Array") &&
+      comp_class_index(g->c, "Array") < 0 &&
+      (comp_ntype(g->c, argv[0]) == TY_INT || comp_ntype(g->c, argv[0]) == TY_BIGINT) &&
+      !(nt_kind(g->nt, argv[0]) == NK_IntegerNode &&
+        nt_int(g->nt, argv[0], "value", -1) >= 0)) {
+    g->uses_arr_new_ruby = 1;
+    buf_puts(b, "sp_arr_new((");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, "), (");
+    cr_emit_expr(g, argv[1], b);
+    buf_puts(b, "))");
+    return 1;
+  }
+
   /* sort / sort! over a POLY array: its element type is a union (or the boxed
      SpValue), so Crystal's `<=>` has no single definition and `sort` does not
      compile. A mixed String/SpStr literal (a shared-mutable element next to a
@@ -22569,6 +22595,15 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  a.map_with_index { |e, i| {block.call(e), i, e} }\n"
     "   .sort { |x, y| r = sp_cmp_any(x[0], y[0]); r != 0 ? r : (x[1] <=> y[1]) }\n"
     "   .map { |t| t[2] }\n"
+    "end\n\n");
+
+  /* Ruby's Array.new raises ArgumentError("negative array size"); Crystal's
+     text is "Negative array size: -1". Both arguments are evaluated before the
+     check in Ruby, so the helper receives them as arguments. */
+  if (g.uses_arr_new_ruby) buf_puts(&b,
+    "def sp_arr_new(n : Int, v : T) : Array(T) forall T\n"
+    "  raise ArgumentError.new(\"negative array size\") if n < 0\n"
+    "  Array(T).new(n, v)\n"
     "end\n\n");
 
   /* The comparator sort/min/max over a poly array use: Ruby's `<=>` semantics,

@@ -1,11 +1,32 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 441: to_a/entries never call a block)
-Base commit: `3f87aa5b1` (iteration 440, Range#sort_by enumerator)
+Last updated: 2026-11-01 (iteration 442: Array.new's negative-size message)
+Base commit: `9d3c5f831` (iteration 441, to_a/entries ignore a block)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,386** expected at HEAD (adopted 1,380 from `20261101-050157`; +6 since);
-DIFF **104** (13 fixable, 70 structural / 21 environmental); BUILDFAIL **320**;
+PASS **1,387** expected at HEAD (adopted 1,380 from `20261101-050157`; +7 since);
+DIFF **103** (12 fixable, 70 structural / 21 environmental); BUILDFAIL **320**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 442, 2026-11-01): **`Array.new`'s negative-size message (1
+DIFF→PASS).** `test_array_new_size_before_literal_fill` differed in exactly one
+value: Crystal's `ArgumentError` text (`"Negative array size: -1"`) against
+Ruby's (`"negative array size"`); the evaluation order the test is named for
+already agreed. Ruby evaluates the fill value before the size check (the probe
+log reads `:size, :fill`), so the check must follow both operands: a gated
+helper `sp_arr_new(n : Int, v : T) : Array(T) forall T` raises Ruby's message
+then calls `Array(T).new(n, v)`, and Crystal's left-to-right argument
+evaluation keeps the order. The emitter takes the helper only for a
+two-argument `Array.new` on the builtin `Array` constant with an Int/BigInt size
+that is not a literal non-negative Integer, so `Array.new(2, x)` does not move.
+Manifest delta is 2 programs: the target DIFF→**PASS**, byte-identical to CRuby,
+and `test_narrowed_element_local_pin`, which keeps its PASS. A targeted run of
+both confirms it; no new DIFF. Gate green (inventory 105/105, ledger agree=107
+refuse=19 diverge=2). Recorded in
+`experiments/2026-11-01-array-new-negative-size-message.md`.
+Next item: the other fixable DIFF rows (`test_boxed_string_to_i_cruby` needs
+Ruby's underscore-tolerant `String#to_i`) and the remaining concat element-type
+programs; the poly-hash store model stays parked in `BLOCKERS.md` (boxed-hash
+model).
 
 Status (iteration 441, 2026-11-01): **`to_a`/`entries` never call a block (1
 DIFF→PASS).** `test_each_with_index_to_a_ignores_block` was a DIFF because the

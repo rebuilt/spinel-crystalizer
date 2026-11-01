@@ -7758,6 +7758,25 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 442: `Array.new`'s negative-size message (1 DIFF→PASS) (2026-11-01)
+
+`test_array_new_size_before_literal_fill` was a DIFF with exactly one wrong
+byte-range: the evaluation order its name is about already agreed, and the only
+difference was Crystal's `ArgumentError` text (`"Negative array size: -1"`)
+against Ruby's (`"negative array size"`). Ruby also evaluates the FILL value
+before the size check (the probe log reads `:size, :fill` for the failing call),
+so a check must come after both operands. A gated helper
+`sp_arr_new(n : Int, v : T) : Array(T) forall T` raises Ruby's text and then
+calls `Array(T).new(n, v)`; Crystal evaluates call arguments left to right, so
+the order matches. The emitter takes the helper only for a two-argument
+`Array.new` on the builtin `Array` constant with an Int/BigInt size that is not
+a literal non-negative Integer, so the common `Array.new(2, x)` spelling does
+not move. Manifest delta is 2 programs: the target DIFF→**PASS**, byte-identical
+to CRuby, and `test_narrowed_element_local_pin`, which keeps its PASS status. No
+regression, no new DIFF. Gate green. Expected at HEAD: **PASS 1,387**, DIFF
+**103** (12 fixable), BUILDFAIL 320, REFUSED 7,347. Recorded in
+`experiments/2026-11-01-array-new-negative-size-message.md`.
+
 ### M3 iteration 441: `to_a`/`entries` never call a block (1 DIFF→PASS) (2026-11-01)
 
 `test_each_with_index_to_a_ignores_block` was a DIFF because the emitter passed
