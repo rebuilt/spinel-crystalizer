@@ -446,7 +446,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       adopted counts. Iteration 431 adds one more (IO#isatty is translated as
       `tty?`: `test_io_stdout_tty_chain` BUILDFAIL→PASS, no regressions, no new
       DIFF), so the next adoption should read **1,377 PASS, BUILDFAIL 328,
-      REFUSED 7,347**. The
+      REFUSED 7,347**. Iteration 432 adds one more (`match?` on a poly receiver
+      goes through a runtime dispatch that reuses `sp_match_p` and falls back to
+      the receiver's own method: `test_boxed_match_user_method` BUILDFAIL→PASS,
+      no regressions, no new DIFF), so the next adoption should read **1,378
+      PASS, BUILDFAIL 327, REFUSED 7,347**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

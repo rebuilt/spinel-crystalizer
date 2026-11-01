@@ -7758,6 +7758,23 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 432: match? on a poly receiver dispatches at run time (1 PASS) (2026-11-01)
+
+`test_boxed_match_user_method` calls `x.match?(/ab/)` where `x` is a poly
+parameter (String, Symbol, or a user class with its own `match?`). The arm only
+handled a String/Regex receiver via `sp_match_p`, so the generic path emitted
+`x.match?(...)` and the String call site failed (Crystal has no
+`String#match?`). With one String/Regex pattern and a Poly/Unknown (or
+emitted-union) receiver, the call now goes through the gated
+`sp_match_any(recv, pat)`: String/SpStr/Symbol/Regex arms reuse `sp_match_p`;
+Nil and the common scalar/container builtins raise Ruby's NoMethodError; the
+generic arm calls the receiver's OWN `match?` (the body is monomorphized per
+call site, so a user method resolves). Manifest delta is exactly 1 program:
+`test_boxed_match_user_method` BUILDFAIL→**PASS**, byte-identical to CRuby. No
+other emission moved; no new DIFF. Gate green. Expected at HEAD: **PASS
+1,378**, BUILDFAIL 327, REFUSED 7,347. Recorded in
+`experiments/2026-11-01-poly-match.md`.
+
 ### M3 iteration 431: IO#isatty is #tty? under another name (1 PASS) (2026-11-01)
 
 `STDERR.isatty` failed (`undefined method 'isatty' for IO::FileDescriptor`);

@@ -432,6 +432,9 @@ typedef struct {
   int uses_str_swapcase_bang; /* String#swapcase! on a mutable SpStr was
                            emitted; the case-flipping in-place helper is
                            appended then. */
+  int uses_match_any;  /* match? on a poly receiver was emitted; the runtime
+                          dispatch over String/Symbol/Regex/user objects is
+                          appended then. */
   int uses_class_of_boxed; /* `.class` on a boxed value; the unboxing name
                            shim is appended then (SpClassName itself is
                            unconditional, this wrapper is not). */
@@ -15814,6 +15817,21 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   if (sp_streq(name, "match?") && (argc == 1 || argc == 2)) {
     TyKind rt2 = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
     TyKind pt = comp_ntype(g->c, argv[0]);
+    /* A poly receiver (a parameter specialized per call site) is String,
+       Symbol, Regex or a user object with its own match?: dispatch at run
+       time. The user-object arm is generic and calls the receiver's own
+       method; the specific arms reuse sp_match_p. */
+    if (recv >= 0 && argc == 1 &&
+        (rt2 == TY_POLY || rt2 == TY_UNKNOWN || cr_value_emitted_union(g, recv)) &&
+        (pt == TY_STRING || pt == TY_REGEX)) {
+      g->uses_match_any = 1;
+      buf_puts(b, "sp_match_any(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
     int sok = (rt2 == TY_STRING || rt2 == TY_REGEX) &&
               (pt == TY_STRING || pt == TY_REGEX);
     int posok = argc == 1 || comp_ntype(g->c, argv[1]) == TY_INT;
@@ -22424,6 +22442,27 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "end\n\n");
 
+  if (g.uses_match_any) {
+    g.uses_no_method_error = 1;
+    buf_puts(&b,
+      "def sp_match_any(x : String, p) : Bool\n  sp_match_p(x, p)\nend\n"
+      "def sp_match_any(x : SpStr, p) : Bool\n  sp_match_p(x.to_s, p)\nend\n"
+      "def sp_match_any(x : Symbol, p) : Bool\n  sp_match_p(x.to_s, p)\nend\n"
+      "def sp_match_any(x : Regex, p) : Bool\n  sp_match_p(x, p)\nend\n"
+      "def sp_match_any(x : Nil, p) : Bool\n"
+      "  raise NoMethodError.new(\"undefined method 'match?' for nil\")\nend\n"
+      "def sp_match_any(x : Int, p) : Bool\n"
+      "  raise NoMethodError.new(\"undefined method 'match?' for an instance of Integer\")\nend\n"
+      "def sp_match_any(x : Float, p) : Bool\n"
+      "  raise NoMethodError.new(\"undefined method 'match?' for an instance of Float\")\nend\n"
+      "def sp_match_any(x : Bool, p) : Bool\n"
+      "  raise NoMethodError.new(\"undefined method 'match?' for a Bool\")\nend\n"
+      "def sp_match_any(x : Array, p) : Bool\n"
+      "  raise NoMethodError.new(\"undefined method 'match?' for an instance of Array\")\nend\n"
+      "def sp_match_any(x : Hash, p) : Bool\n"
+      "  raise NoMethodError.new(\"undefined method 'match?' for an instance of Hash\")\nend\n"
+      "def sp_match_any(x, p)\n  x.match?(p)\nend\n\n");
+  }
   if (g.uses_str_swapcase_bang) buf_puts(&b,
     "def sp_str_swapcase_bang(s : SpStr) : SpStr?\n"
     "  old = s.to_s\n"
