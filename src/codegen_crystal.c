@@ -435,6 +435,8 @@ typedef struct {
   int uses_match_any;  /* match? on a poly receiver was emitted; the runtime
                           dispatch over String/Symbol/Regex/user objects is
                           appended then. */
+  int uses_file_pipe_p; /* File.pipe? was emitted; the path/IO helper with the
+                          ENOENT answer is appended then. */
   int uses_class_of_boxed; /* `.class` on a boxed value; the unboxing name
                            shim is appended then (SpClassName itself is
                            unconditional, this wrapper is not). */
@@ -12998,6 +13000,14 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  if (rconst && sp_streq(rconst, "File") && sp_streq(name, "pipe?") &&
+      argc == 1 && block < 0 && comp_class_index(g->c, "File") < 0) {
+    g->uses_file_pipe_p = 1;
+    buf_puts(b, "sp_file_pipe_p(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
   if (rconst && sp_streq(rconst, "File") && sp_streq(name, "join")) {
     buf_puts(b, "File.join(");
     for (int i = 0; i < argc; i++) {
@@ -22442,6 +22452,16 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  when SpStr then sp_str_getbyte(v.to_s, i)\n"
     "  else raise NoMethodError.new(\"undefined method 'getbyte' for an instance of #{v.class}\")\n"
     "  end\n"
+    "end\n\n");
+
+  if (g.uses_file_pipe_p) buf_puts(&b,
+    "def sp_file_pipe_p(x : String) : Bool\n"
+    "  File.info(x).type.pipe?\n"
+    "rescue File::NotFoundError\n"
+    "  false\n"
+    "end\n"
+    "def sp_file_pipe_p(x : IO::FileDescriptor) : Bool\n"
+    "  x.info.type.pipe?\n"
     "end\n\n");
 
   if (g.uses_match_any) {

@@ -7758,6 +7758,21 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 434: File.pipe? accepts a path or an IO (1 PASS) (2026-11-01)
+
+`File.pipe?(r)` with `r` an open `IO.pipe` descriptor failed
+(`undefined method 'pipe?' for File.class`). Ruby's `File.pipe?` accepts a path
+(true for a FIFO, false for a missing path) and an open IO (checks the
+descriptor). A `pipe?` class method on the builtin `File` constant now emits the
+gated `sp_file_pipe_p(arg)`: a String arm asks `File.info(x).type.pipe?` and
+answers false on `File::NotFoundError` (Ruby's ENOENT answer); an
+IO::FileDescriptor arm asks `x.info.type.pipe?`. A user-defined `File` class
+keeps its own method (`comp_class_index("File") < 0` gates the arm). Manifest
+delta is exactly 1 program: `test_file_pipe_io_operand` BUILDFAIL→**PASS**,
+byte-identical to CRuby. No other emission moved; no new DIFF. Gate green.
+Expected at HEAD: **PASS 1,380**, BUILDFAIL 325, REFUSED 7,347. Recorded in
+`experiments/2026-11-01-file-pipe.md`.
+
 ### M3 iteration 433: Time#getgm is #utc under another name (1 PASS) (2026-11-01)
 
 `t.getgm` failed (`undefined method 'getgm' for Time`). Ruby's

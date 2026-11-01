@@ -1,11 +1,25 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 433: Time#getgm)
+Last updated: 2026-11-01 (iteration 434: File.pipe?)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,379** expected at HEAD (adopted 1,376 from `20261101-035803`; +3 since);
-DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL **326**;
+PASS **1,380** expected at HEAD (adopted 1,376 from `20261101-035803`; +4 since);
+DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL **325**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 434, 2026-11-01): **File.pipe? accepts a path or an IO (1
+PASS).** `File.pipe?(r)` with an open `IO.pipe` descriptor failed
+(`undefined method 'pipe?' for File.class`); Ruby accepts a path (true for a
+FIFO, false for a missing path) and an open IO. A `pipe?` class method on the
+builtin `File` constant now emits the gated `sp_file_pipe_p(arg)`: a String arm
+asks `File.info(x).type.pipe?` and answers false on `File::NotFoundError`; an
+IO::FileDescriptor arm asks `x.info.type.pipe?`. A user-defined `File` class
+keeps its own method. Manifest delta is exactly 1 program:
+`test_file_pipe_io_operand` BUILDFAIL→**PASS**, byte-identical to CRuby. No other
+emission moved; no new DIFF. Recorded in `experiments/2026-11-01-file-pipe.md`.
+Next item: the parked poly-hash model for union hash stores, then the remaining
+concat element-type programs, the stored-filter/with_index enumerator and the
+`Range#sort_by` enumerator.
 
 Status (iteration 433, 2026-11-01): **Time#getgm is #utc under another name (1
 PASS).** `t.getgm` failed; Ruby's `getgm`/`getutc` answer a new Time in UTC and
@@ -617,7 +631,7 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 433): the
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 434): the
 parked poly-hash model for union hash stores, then the remaining concat
 element-type programs, the stored-filter/with_index enumerator and the
 `Range#sort_by` enumerator. The boxed class test (`test_ptr_array_push_poly_local`)

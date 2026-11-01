@@ -454,7 +454,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       (Time#getgm/getutc are translated as `to_utc`:
       `test_time_predicates_getgm` BUILDFAIL→PASS, no regressions, no new DIFF),
       so the next adoption should read **1,379 PASS, BUILDFAIL 326, REFUSED
-      7,347**. The
+      7,347**. Iteration 434 adds one more (File.pipe? accepts a path or an open
+      IO through a gated helper: `test_file_pipe_io_operand` BUILDFAIL→PASS, no
+      regressions, no new DIFF), so the next adoption should read **1,380 PASS,
+      BUILDFAIL 325, REFUSED 7,347**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
