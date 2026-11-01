@@ -1,13 +1,30 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 406: begin hoisting and live SpStr scan)
+Last updated: 2026-10-31 (iteration 407: getter over a poly ivar)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,314** adopted (run `20261031-174500`, 0 regressions), **1,341**
-expected at HEAD (iterations 400–406: +27, 0 PASS regressions); DIFF **105** (14
-fixable, 70 structural / 21 environmental); BUILDFAIL **348** expected (363 at
+PASS **1,314** adopted (run `20261031-174500`, 0 regressions), **1,342**
+expected at HEAD (iterations 400–407: +28, 0 PASS regressions); DIFF **105** (14
+fixable, 70 structural / 21 environmental); BUILDFAIL **347** expected (363 at
 the adopted run); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,363** expected;
 Corpus is **9,159** programs.
+
+Status (iteration 407, 2026-10-31): **a getter over a poly ivar answers a boxed
+value (1 PASS).** `Holder.new.poly.n` where `@poly` is assigned `10` then a
+`Box` (`@poly : SpValue`) emitted `.n` raw on the boxed value
+(`undefined method 'n' for SpValue`), although the per-class `sp_box_send` arm
+and the zero-argument `sp_send_any` seam already exist.
+`cr_getter_answers_boxed_ivar` now answers for a zero-argument generated
+`attr_reader` or hand-written single-ivar getter whose class declares the ivar
+POLY (through the emitted parent chain), and `cr_recv_boxed` returns 1 for it.
+Manifest delta is 3 programs: `test_bundle_classd_51` BUILDFAIL→**PASS**
+(byte-identical to CRuby); `test_if_ivar_generated_writer` keeps its BUILDFAIL
+status with changed emission; the baselined PASS `test_user_class_aset_dispatch`
+stays PASS. No baselined PASS changed status; no new DIFF. Recorded in
+`experiments/2026-10-31-getter-poly-ivar-boxed.md`. Next item: the one-class
+hash unbox at the slot/container-read seam (the other two
+`undefined method 'n' for SpValue` programs), then the concat element-widening
+and poly-hash store clusters.
 
 Status (iteration 406, 2026-10-31): **hoisted begin assignments and a live SpStr
 scan loop (3 PASS).** Crystal types a local assigned inside `begin` as `T?` in
@@ -174,12 +191,13 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 406): the
-survey clusters (4 `Pointer#copy_from`, 3 `undefined method 'n' for SpValue`,
-3+3+2 hash stores). The boxed class test (`test_ptr_array_push_poly_local`) needs
-`sp_boxed_is?` AND a multi-argument boxed dispatch surface, because changing the
-`is_a?` condition breaks Crystal's narrowing of the following call — measured,
-parked for the dispatch rung.
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 407): the
+one-class hash unbox at the slot/container-read seam (the other two
+`undefined method 'n' for SpValue` programs), then the concat element-widening
+and poly-hash store clusters. The boxed class test
+(`test_ptr_array_push_poly_local`) needs `sp_boxed_is?` AND a multi-argument
+boxed dispatch surface, because changing the `is_a?` condition breaks Crystal's
+narrowing of the following call — measured, parked for the dispatch rung.
 The 14 fixable DIFF rows are the other frontier.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).

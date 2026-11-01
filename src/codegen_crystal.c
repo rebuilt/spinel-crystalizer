@@ -643,6 +643,7 @@ static int cr_emit_bin_fmt(CrGen *g, int id, int fmt_node, const int *argv,
                            int argc, Buf *b);
 static int cr_recv_pin_kind(CrGen *g, int recv);
 static int cr_node_is_spvalue(CrGen *g, int id);
+static int cr_getter_answers_boxed_ivar(CrGen *g, int recv);
 static int cr_pin_has(CrGen *g, NameSet *s, int node, const char *name);
 static const char *cr_scope_name(Scope *s);
 static int cr_local_default_hash(CrGen *g, int recv);
@@ -1549,10 +1550,52 @@ static int cr_recv_boxed(CrGen *g, int recv) {
       }
     }
   }
+  if (cr_getter_answers_boxed_ivar(g, recv)) return 1;
   if (CR_POLY_CONTAINERS && nt_kind(g->nt, recv) == NK_CallNode &&
       sp_streq(nt_str(g->nt, recv, "name"), "[]") && argc_1_index_read(g, recv)) {
     int arecv = nt_ref(g->nt, recv, "receiver");
     return cr_recv_pin_kind(g, arecv) != 0;
+  }
+  return 0;
+}
+
+/* A zero-argument getter (a generated attr_reader or a hand-written method
+   whose body is one ivar read) over an ivar the class declares POLY answers the
+   boxed value the ivar holds (`Holder#poly`, `@poly : SpValue`). Without this
+   the call was treated as a concrete value and the next method on it emitted
+   raw (`poly().n` -> `undefined method 'n' for SpValue`). */
+static int cr_getter_answers_boxed_ivar(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, recv, "name");
+  int r = nt_ref(g->nt, recv, "receiver");
+  if (!nm || r < 0) return 0;
+  int argc = 0; call_args(g->nt, recv, &argc);
+  if (argc != 0) return 0;
+  TyKind rt = comp_ntype(g->c, r);
+  if (!ty_is_object(rt)) return 0;
+  int cid = ty_object_class(rt);
+  for (int c = cid; c >= 0 && c < g->c->nclasses;
+       c = cr_emitted_parent(g, &g->c->classes[c])) {
+    ClassInfo *cl = &g->c->classes[c];
+    char ivbuf[160];
+    const char *iv = NULL;
+    for (int i = 0; i < cl->nreaders; i++)
+      if (cl->readers[i] && sp_streq(cl->readers[i], nm)) {
+        snprintf(ivbuf, sizeof ivbuf, "@%s", nm);
+        iv = ivbuf;
+        break;
+      }
+    if (!iv) {
+      Scope *gs = cr_method_scope_in_chain(g, nm, c);
+      if (gs && gs->class_id == c) iv = cr_single_ivar_body(g, gs);
+    }
+    if (!iv) continue;
+    for (int i = 0; i < cl->nivars; i++) {
+      if (!cl->ivars[i] || !sp_streq(cl->ivars[i], iv)) continue;
+      if (cr_is_poly(cl->ivar_types[i]) &&
+          cr_ivar_assigned_in_init(g, cl, cl->ivars[i]))
+        return 1;
+    }
   }
   return 0;
 }

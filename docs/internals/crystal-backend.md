@@ -7758,6 +7758,26 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 407: a getter over a poly ivar answers a boxed value (1 PASS) (2026-10-31)
+
+`test_bundle_classd_51` ends with `Holder.new.poly.n` where `@poly` is assigned
+`10` then a `Box`, so the ivar is `@poly : SpValue`. The getter call was not
+recognised as a boxed VALUE, so `.n` was emitted raw
+(`undefined method 'n' for SpValue`), even though the per-class `sp_box_send`
+arm for `Box` already carries `when "n" then sp_box(v.val.n())` and the
+zero-argument `sp_send_any` seam exists. `cr_getter_answers_boxed_ivar` now
+answers for a zero-argument generated `attr_reader` or hand-written single-ivar
+getter whose class declares the ivar POLY (walking the emitted parent chain),
+and `cr_recv_boxed` returns 1 for it. Manifest delta is 3 programs: the target
+BUILDFAIL→**PASS** (byte-identical to CRuby, prints `5`),
+`test_if_ivar_generated_writer` keeps its BUILDFAIL status with changed
+emission, and the baselined PASS `test_user_class_aset_dispatch` stays PASS. No
+baselined PASS changed status; no new DIFF. Gate green. Expected at HEAD:
+**PASS 1,342**, BUILDFAIL 347, REFUSED 7,363. The other two
+`undefined method 'n' for SpValue` programs need the one-class hash unbox at the
+slot/container-read seam instead. Recorded in
+`experiments/2026-10-31-getter-poly-ivar-boxed.md`.
+
 ### M3 iteration 406: hoisted begin assignments and a live SpStr scan loop (3 PASS) (2026-10-31)
 
 Two exposed programs hit Crystal's flow rule that a local assigned inside

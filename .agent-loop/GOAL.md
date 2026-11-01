@@ -328,6 +328,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_scan_param_subject_implicit_calls` and
       `test_ensure_runs_on_return` BUILDFAIL→PASS, no regressions, no new
       DIFF), so the next adoption should read **1,341 PASS, BUILDFAIL 348,
+      REFUSED 7,363**. Iteration 407 adds one more (a zero-argument getter over
+      a POLY ivar is recognised as a boxed value, so `Holder.new.poly.n`
+      dispatches: `test_bundle_classd_51` BUILDFAIL→PASS, no regressions, no
+      new DIFF), so the next adoption should read **1,342 PASS, BUILDFAIL 347,
       REFUSED 7,363**. The
       previous adoptions were 1,090 from
       `20261029-014342`
