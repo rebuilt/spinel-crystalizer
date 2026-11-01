@@ -4963,6 +4963,53 @@ static int cr_call_named(CrGen *g, int id, const char *n) {
   return nm && sp_streq(nm, n);
 }
 
+/* True when the subtree contains a `break <non-nil value>`; such a block's
+   iterator answers the break value (Ruby) and Crystal's inferred type may add
+   Nil for the no-break path, which the caller asserts away. */
+static int cr_walk_valued_break(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 12) return 0;
+  if (nt_kind(g->nt, id) == NK_BreakNode) {
+    int args = nt_ref(g->nt, id, "arguments");
+    if (args >= 0 && nt_type(g->nt, args) &&
+        sp_streq(nt_type(g->nt, args), "ArgumentsNode")) {
+      int n = 0; const int *av = nt_arr(g->nt, args, "arguments", &n);
+      if (n == 1) {
+        TyKind vt = comp_ntype(g->c, av[0]);
+        if (vt != TY_NIL && vt != TY_UNKNOWN) return 1;
+      }
+    }
+    return 0;
+  }
+  for (int i = 0; i < nt_num_refs(g->nt, id); i++)
+    if (cr_walk_valued_break(g, nt_ref_at(g->nt, id, i), depth + 1)) return 1;
+  for (int i = 0; i < nt_num_arrs(g->nt, id); i++) {
+    int n = 0; const int *a = nt_arr_at(g->nt, id, i, &n);
+    for (int j = 0; j < n; j++)
+      if (cr_walk_valued_break(g, a[j], depth + 1)) return 1;
+  }
+  return 0;
+}
+
+/* A call to a user method whose body tail is an iterator with a valued break:
+   its answer is the break value when the block breaks, and Crystal's inferred
+   type may also include Nil even though the value is non-nil. */
+static int cr_call_valued_break(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  int recv = nt_ref(g->nt, id, "receiver");
+  if (!nm) return 0;
+  TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+  Scope *cs = cr_callee_scope(g, nm, rt, recv < 0);
+  if (!cs || cs->body < 0) return 0;
+  int tail = cs->body;
+  if (nt_kind(g->nt, tail) == NK_StatementsNode) tail = cr_tail_stmt(g, tail);
+  if (tail < 0 || nt_kind(g->nt, tail) != NK_CallNode) return 0;
+  int blk = nt_ref(g->nt, tail, "block");
+  if (blk < 0) return 0;
+  return cr_walk_valued_break(g, blk, 0);
+}
+
+
 /* An operator operand that is a nilable slot (an ivar declared `T?` or a local
    bound to a maybe-nil call) asserts `.not_nil!`: Ruby fails on a nil receiver
    or operand at exactly that use. */
@@ -4980,6 +5027,9 @@ static void cr_emit_operand_nn(CrGen *g, int id, Buf *b) {
      the pop/shift CALL asserts too. */
   if (!assert_nil && (cr_call_named(g, id, "pop") || cr_call_named(g, id, "shift")))
     assert_nil = 1;
+  /* A method whose tail iterator has a valued break answers that value in
+     Ruby; Crystal's inferred type may add Nil around the no-break path. */
+  if (!assert_nil) assert_nil = cr_call_valued_break(g, id);
   if (assert_nil) buf_puts(b, ".not_nil!");
 }
 

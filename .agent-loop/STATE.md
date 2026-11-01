@@ -1,12 +1,26 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 421: non-empty literal min/max)
+Last updated: 2026-11-01 (iteration 422: valued-break return)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,366** expected at HEAD (adopted 1,365 from `20261101-014921`; +1 this
-run); DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL
-**339**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159**
-programs.
+PASS **1,367** expected at HEAD (adopted 1,365 from `20261101-014921`; +2 since);
+DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL **338**;
+EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 422, 2026-11-01): **a valued break through a method's tail
+iterator (1 PASS).** `def once; [1,2,3].each { |x| break x * 10 if x == 2 };
+end` is inferred by Crystal as `Int32 | Nil` (the conditional break leaves a
+no-break path modelled with Nil), so `sum += once` did not compile even though
+the runtime answer is the break value. `cr_call_valued_break` recognises a call
+whose callee body tail is an iterator with a `break <non-nil value>` and
+`cr_emit_operand_nn` asserts `.not_nil!` in operand position (Ruby's iterator
+answers the break value or the receiver). Manifest delta is exactly 1 program:
+`test_valued_break_deep` BUILDFAIL→**PASS** (byte-identical to CRuby, including
+the 40-deep recursion and 50-deep relay chain). No other emission moved; no
+baselined PASS could regress; no new DIFF. Recorded in
+`experiments/2026-11-01-valued-break.md`. Next item: the remaining concat
+element-type programs (`array_concat_boxed_into_nilable_number`,
+`concat_value_unheld_receiver`), then the 3+3+2 poly-hash store clusters.
 
 Status (iteration 421, 2026-11-01): **min/max on a non-empty literal keep the
 element type (1 PASS).** `shapes.min.area` on `[Rectangle, Circle, Rectangle]`
@@ -436,10 +450,10 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 421): the
-`test_valued_break_deep` valued-break model, then the remaining concat
-element-type programs and the 3+3+2 poly-hash store clusters. The boxed class
-test
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 422): the
+remaining concat element-type programs (`array_concat_boxed_into_nilable_number`,
+`concat_value_unheld_receiver`), then the 3+3+2 poly-hash store clusters. The
+boxed class test
 (`test_ptr_array_push_poly_local`) needs
 `sp_boxed_is?` AND a multi-argument boxed dispatch surface, because changing the
 `is_a?` condition breaks Crystal's narrowing of the following call — measured,

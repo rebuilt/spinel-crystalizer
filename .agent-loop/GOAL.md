@@ -403,7 +403,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       bound to a non-empty array literal emits the native `T?` form, rejecting
       any local a later call drains: `test_issue_3319_comparable_mixed_sort`
       BUILDFAIL→PASS, no regressions, no new DIFF), so the next adoption should
-      read **1,366 PASS, BUILDFAIL 339, REFUSED 7,347**. The
+      read **1,366 PASS, BUILDFAIL 339, REFUSED 7,347**. Iteration 422 adds one
+      more (a call whose tail iterator contains a non-nil valued break asserts
+      at an operand use: `test_valued_break_deep` BUILDFAIL→PASS, no
+      regressions, no new DIFF), so the next adoption should read **1,367 PASS,
+      BUILDFAIL 338, REFUSED 7,347**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

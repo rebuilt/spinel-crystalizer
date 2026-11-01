@@ -7758,6 +7758,22 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 422: a valued break through a method's tail iterator (1 PASS) (2026-11-01)
+
+`def once; [1,2,3].each { |x| break x * 10 if x == 2 }; end` is inferred by
+Crystal as `Int32 | Nil` (the conditional break leaves a no-break path modelled
+with Nil), so `sum += once` did not compile even though the runtime answer is
+the break value. `cr_call_valued_break` recognises a call whose callee body tail
+is an iterator with a `break <non-nil value>` (analyzer kind not Nil/Unknown) and
+`cr_emit_operand_nn` asserts `.not_nil!` in operand position: Ruby's iterator
+answers the break value or the receiver, never nil for a non-nil break value.
+The block subtree is walked structurally, so a break nested in an `if` is found.
+Manifest delta is exactly 1 program: `test_valued_break_deep` BUILDFAIL→**PASS**
+(byte-identical to CRuby, including the 40-deep recursion and the 50-deep relay
+chain). No other emission moved; no baselined PASS could regress; no new DIFF.
+Gate green. Expected at HEAD: **PASS 1,367**, BUILDFAIL 338, REFUSED 7,347.
+Recorded in `experiments/2026-11-01-valued-break.md`.
+
 ### M3 iteration 421: min/max on a non-empty literal keep the element type (1 PASS) (2026-11-01)
 
 `shapes = [Rectangle.new(3), Circle.new(1), Rectangle.new(2)]; shapes.min.area`
