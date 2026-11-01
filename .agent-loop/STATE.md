@@ -1,11 +1,26 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 422: valued-break return)
+Last updated: 2026-11-01 (iteration 423: remapped class names in type positions)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,367** expected at HEAD (adopted 1,365 from `20261101-014921`; +2 since);
-DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL **338**;
+PASS **1,370** expected at HEAD (adopted 1,365 from `20261101-014921`; +5 since);
+DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL **335**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 423, 2026-11-01): **stdlib-collision class names in type
+positions (3 PASS).** Three programs declared an ivar/local of a user class whose
+emitted name is remapped (`class Box` → `Sp_Box`), but `cr_map_type` and
+`cr_array_elem_type` wrote the raw class name, so `@box : Box` failed with
+"can't declare variable of generic non-instantiated type Box(T)". Both now spell
+a user class through `cr_class_type_name` (object, object-array and array-element
+cases); an unremapped class is unchanged. Manifest delta is 7 programs, all
+BUILDFAIL at baseline: `test_case_when_class_scalar_predicate`,
+`test_map_obj_array_poly_field` and `test_setter_value_nil_int_param_returned`
+BUILDFAIL→**PASS**; the other four keep BUILDFAIL with changed emission. No
+baselined PASS was in the set; no new DIFF. Recorded in
+`experiments/2026-11-01-remapped-type-names.md`. Next item: the `Nil` arithmetic
+seam in `test_setter_value_temp_many_inlines`, then the remaining concat
+element-type programs and the poly-hash store clusters.
 
 Status (iteration 422, 2026-11-01): **a valued break through a method's tail
 iterator (1 PASS).** `def once; [1,2,3].each { |x| break x * 10 if x == 2 };
@@ -450,10 +465,11 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 422): the
-remaining concat element-type programs (`array_concat_boxed_into_nilable_number`,
-`concat_value_unheld_receiver`), then the 3+3+2 poly-hash store clusters. The
-boxed class test
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 423): the
+`Nil` arithmetic seam in `test_setter_value_temp_many_inlines`, then the
+remaining concat element-type programs
+(`array_concat_boxed_into_nilable_number`, `concat_value_unheld_receiver`) and
+the poly-hash store clusters. The boxed class test
 (`test_ptr_array_push_poly_local`) needs
 `sp_boxed_is?` AND a multi-argument boxed dispatch surface, because changing the
 `is_a?` condition breaks Crystal's narrowing of the following call — measured,

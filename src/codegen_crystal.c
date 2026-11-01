@@ -662,6 +662,7 @@ static Scope *cr_callee_scope(CrGen *g, const char *name, TyKind rt, int bare);
 static int cr_emitted_parent(CrGen *g, ClassInfo *ci);
 static void cr_pin_scope_key(char *out, size_t n, Scope *sc, const char *name);
 static int cr_map_type(CrGen *g, TyKind t, Buf *b);
+static void cr_class_type_name(const char *qname, int nested, char *out, size_t cap);
 /* True when some visible call site of a scope omits positional param `pi`
    (defined below, near the class-body scans). */
 static int cr_param_omitted_anywhere(CrGen *g, Scope *s, int pi);
@@ -787,11 +788,21 @@ static int cr_map_type(CrGen *g, TyKind t, Buf *b) {
   }
   if (ty_is_object(t)) {
     int cid = ty_object_class(t);
-    if (cid >= 0 && cid < g->c->nclasses) { buf_puts(b, g->c->classes[cid].name); return 1; }
+    if (cid >= 0 && cid < g->c->nclasses) {
+      char cb[256];
+      cr_class_type_name(g->c->classes[cid].name, 0, cb, sizeof cb);
+      buf_puts(b, cb);
+      return 1;
+    }
   }
   if (ty_is_obj_array(t)) {
     int cid = ty_obj_array_class(t);
-    if (cid >= 0 && cid < g->c->nclasses) { buf_printf(b, "Array(%s)", g->c->classes[cid].name); return 1; }
+    if (cid >= 0 && cid < g->c->nclasses) {
+      char cb[256];
+      cr_class_type_name(g->c->classes[cid].name, 0, cb, sizeof cb);
+      buf_printf(b, "Array(%s)", cb);
+      return 1;
+    }
   }
   buf_puts(b, "untyped");
   return 0;
@@ -928,12 +939,22 @@ static int cr_array_elem_type(CrGen *g, TyKind t, Buf *b) {
   }
   if (ty_is_obj_array(t)) {
     int cid = ty_obj_array_class(t);
-    if (cid >= 0 && cid < g->c->nclasses) { buf_puts(b, g->c->classes[cid].name); return 1; }
+    if (cid >= 0 && cid < g->c->nclasses) {
+      char cb[256];
+      cr_class_type_name(g->c->classes[cid].name, 0, cb, sizeof cb);
+      buf_puts(b, cb);
+      return 1;
+    }
   }
   /* a single object pushed into the array (the common `a << Point.new` case) */
   if (ty_is_object(t)) {
     int cid = ty_object_class(t);
-    if (cid >= 0 && cid < g->c->nclasses) { buf_puts(b, g->c->classes[cid].name); return 1; }
+    if (cid >= 0 && cid < g->c->nclasses) {
+      char cb[256];
+      cr_class_type_name(g->c->classes[cid].name, 0, cb, sizeof cb);
+      buf_puts(b, cb);
+      return 1;
+    }
   }
   buf_puts(b, "Object");
   return 0;

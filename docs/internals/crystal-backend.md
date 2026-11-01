@@ -7758,6 +7758,24 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 423: stdlib-collision class names in type positions (3 PASS) (2026-11-01)
+
+Three BUILDFAIL programs declared an ivar/local of a user class whose emitted
+name is remapped (`class Box` emits as `Sp_Box`, because `Box(T)` is a Crystal
+stdlib generic). `cr_class_type_name` handled class headers, parents and
+`is_a?` positions, but `cr_map_type` and `cr_array_elem_type` wrote the RAW class
+name, so `@box : Box` failed with "can't declare variable of generic
+non-instantiated type Box(T)". Both now spell a user class through
+`cr_class_type_name` (object, object-array, and array-element cases); a class
+not remapped is unchanged. Manifest delta is 7 programs, all BUILDFAIL at
+baseline: `test_case_when_class_scalar_predicate`,
+`test_map_obj_array_poly_field` and
+`test_setter_value_nil_int_param_returned` BUILDFAIL→**PASS**; the other four
+keep BUILDFAIL with changed emission (`test_setter_value_temp_many_inlines` is
+now on a `Nil` arithmetic seam). No baselined PASS was in the set; no new DIFF.
+Gate green. Expected at HEAD: **PASS 1,370**, BUILDFAIL 335, REFUSED 7,347.
+Recorded in `experiments/2026-11-01-remapped-type-names.md`.
+
 ### M3 iteration 422: a valued break through a method's tail iterator (1 PASS) (2026-11-01)
 
 `def once; [1,2,3].each { |x| break x * 10 if x == 2 }; end` is inferred by

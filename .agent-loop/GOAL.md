@@ -407,7 +407,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       more (a call whose tail iterator contains a non-nil valued break asserts
       at an operand use: `test_valued_break_deep` BUILDFAIL→PASS, no
       regressions, no new DIFF), so the next adoption should read **1,367 PASS,
-      BUILDFAIL 338, REFUSED 7,347**. The
+      BUILDFAIL 338, REFUSED 7,347**. Iteration 423 adds three more (a user class
+      whose emitted name is remapped is now spelled through
+      `cr_class_type_name` in `cr_map_type`/`cr_array_elem_type`:
+      `test_case_when_class_scalar_predicate`, `test_map_obj_array_poly_field`
+      and `test_setter_value_nil_int_param_returned` BUILDFAIL→PASS, no
+      regressions, no new DIFF), so the next adoption should read **1,370 PASS,
+      BUILDFAIL 335, REFUSED 7,347**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
