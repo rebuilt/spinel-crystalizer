@@ -1,13 +1,37 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 403: a getter returning an SpStr ivar)
+Last updated: 2026-10-31 (iteration 404: SpStr-array parameters)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,314** adopted (run `20261031-174500`, 0 regressions), **1,335**
-expected at HEAD (iterations 400–403: +21, 0 PASS regressions); DIFF **105** (14
-fixable, 70 structural / 21 environmental); BUILDFAIL **354** expected (363 at
+PASS **1,314** adopted (run `20261031-174500`, 0 regressions), **1,337**
+expected at HEAD (iterations 400–404: +23, 0 PASS regressions); DIFF **105** (14
+fixable, 70 structural / 21 environmental); BUILDFAIL **352** expected (363 at
 the adopted run); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,363** expected;
 Corpus is **9,159** programs.
+
+Status (iteration 404, 2026-10-31): **an SpStr-array parameter pins its
+annotation and call site (2 PASS).** Both remaining `scan_param_subject_*`
+programs push the scan's mutable match entry into an accumulator parameter while
+the call passes `[]`. The parameter was wrongly marked `String | SpStr` by the
+"String parameter whose own body mutates it" heuristic (it only checked the
+pushed value). A new pre-scan (`cr_scan_spstr_array_params`, after
+`cr_scan_scan_blocks`) resolves the receiver through the block scope to its
+owner scope and records a parameter whose body pushes an SpStr;
+`cr_emit_param_ann` spells it `Array(SpStr)`, a direct empty-literal argument of
+such a parameter is emitted `Array(SpStr).new`, and the heuristic now requires
+the parameter's own type to be String/STRBUF. The push arm suppresses the
+boxed/`sp_store_any` paths for that parameter (the empty-array pin flow had also
+put it in `poly_arrays` and boxed the element) — caught as a regression of two
+iteration-400 PASSes and fixed. Manifest delta is 12 programs: both targets
+BUILDFAIL→**PASS** (byte-identical to CRuby, including `"string modified"` in
+`_grow_and_clear`); all other PASSes hold, `test_byref_param_name_group` keeps
+its existing DIFF. No baselined PASS changed status; no new DIFF. Recorded in
+`experiments/2026-10-31-spstr-array-param.md`. Next item:
+`scan_subject_exception_to_s` (a mutable String exposed through `Exception#to_s`),
+then the remaining exposures (`ivar_nil_guard_reads_slot_not_hold`,
+`scan_param_subject_implicit_calls`) and the survey clusters (4
+`Pointer#copy_from`, 3 `undefined method 'n' for SpValue`); the boxed class test
+still needs a multi-argument boxed dispatch surface.
 
 Status (iteration 403, 2026-10-31): **a getter returning an SpStr ivar joins the
 mutator dispatch (1 PASS).** `attr_reader :s` over `@s = +"ab"` makes `b.s`
@@ -109,11 +133,11 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 403): the
-two `scan_param_subject_*` programs (an SpStr-array parameter pin), then
-`scan_subject_exception_to_s`, then the other accumulated exposures and the
-survey clusters (4 `Pointer#copy_from`, 3 `undefined method 'n' for SpValue`,
-3+3+2 hash stores). The boxed class test
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 404):
+`scan_subject_exception_to_s`, then the remaining exposures
+(`ivar_nil_guard_reads_slot_not_hold`, `scan_param_subject_implicit_calls`) and
+the survey clusters (4 `Pointer#copy_from`, 3 `undefined method 'n' for
+SpValue`, 3+3+2 hash stores). The boxed class test
 (`test_ptr_array_push_poly_local`) needs `sp_boxed_is?` AND a multi-argument
 boxed dispatch surface, because changing the `is_a?` condition breaks Crystal's
 narrowing of the following call — measured, parked for the dispatch rung.

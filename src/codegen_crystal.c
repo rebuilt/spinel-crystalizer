@@ -135,6 +135,10 @@ typedef struct {
                          `[]?` (which bypasses the default). *//* locals whose hash values are SpStr. */
   NameSet spstr_params;/* "scope@name" keys for user-method parameters that a
                           call site passes an SpStr to; emitted as String | SpStr. */
+  NameSet spstr_array_params; /* "scope@name" keys for user-method parameters
+                          whose body pushes an SpStr into them; emitted as
+                          Array(SpStr), with the call site's `[]` spelled to
+                          match. */
   NameSet nilable_params;/* "scope@name" keys for user-method parameters that a
                             call site passes a literal nil to; emitted as T? so
                             the call compiles (Ruby accepts nil there). */
@@ -621,6 +625,7 @@ static void cr_pop_scope(CrGen *g, ScopeMark m) {
 /* ---- forward declarations ---- */
 static void cr_emit_expr(CrGen *g, int id, Buf *b);
 static int cr_param_is_spstr(CrGen *g, Scope *s, const char *name);
+static int cr_param_is_spstr_array(CrGen *g, Scope *s, const char *name);
 static int cr_param_is_nilable(CrGen *g, Scope *s, const char *name);
 static void cr_scan_spstr_params(CrGen *g);
 static void cr_scan_nilable_params(CrGen *g);
@@ -1420,6 +1425,10 @@ static void cr_emit_param_ann(CrGen *g, Scope *s, const char *name,
      it, an unguarded use raises at run time exactly as in Ruby). The
      analyzer's own nil marker only exists for the Int/Float nil bit. */
   int nilable = (lv && lv->nullable_int) || cr_param_is_nilable(g, s, name);
+  if (cr_param_is_spstr_array(g, s, name)) {
+    buf_puts(b, " : Array(SpStr)");
+    return;
+  }
   if (cr_param_is_spstr(g, s, name)) {
     buf_puts(b, nilable ? " : (String | SpStr)?" : " : String | SpStr");
     return;
@@ -2259,6 +2268,9 @@ static void cr_scan_spstr_params(CrGen *g) {
       const char *pn = sc->pnames[pi];
       LocalVar *lv = pn ? scope_local(sc, pn) : NULL;
       if (!lv) continue;
+      /* Only a String slot can be mutated as a mutable String; an array
+         parameter that receives a push (`acc << m`) is not one. */
+      if (lv->type != TY_STRING && lv->type != TY_STRBUF) continue;
       int mutated = 0;
       for (int c = 0; c < g->nt->count && !mutated; c++) {
         if (nt_kind(g->nt, c) != NK_CallNode) continue;
@@ -2340,6 +2352,37 @@ static int cr_param_is_spstr(CrGen *g, Scope *s, const char *name) {
   return nameset_has(&g->spstr_params, key);
 }
 
+static int cr_param_is_spstr_array(CrGen *g, Scope *s, const char *name) {
+  if (!s || !name) return 0;
+  char key[192];
+  cr_pin_scope_key(key, sizeof key, s, name);
+  return nameset_has(&g->spstr_array_params, key);
+}
+
+/* True when `id` is a direct argument whose callee parameter is emitted
+   `Array(SpStr)`: an empty literal there must be spelled the same, or the call
+   cannot typecheck. */
+static int cr_arg_is_spstr_array_param(CrGen *g, int id) {
+  if (id < 0 || !g->parent) return 0;
+  int par = g->parent[id];
+  if (par < 0 || !nt_type(g->nt, par) ||
+      !sp_streq(nt_type(g->nt, par), "ArgumentsNode")) return 0;
+  int call = g->parent[par];
+  if (call < 0 || nt_kind(g->nt, call) != NK_CallNode) return 0;
+  int argc = 0; const int *argv = call_args(g->nt, call, &argc);
+  int ai = -1;
+  for (int i = 0; i < argc; i++) if (argv[i] == id) { ai = i; break; }
+  if (ai < 0) return 0;
+  const char *nm = nt_str(g->nt, call, "name");
+  int recv = nt_ref(g->nt, call, "receiver");
+  if (!nm) return 0;
+  TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+  Scope *callee = cr_callee_scope(g, nm, rt, recv < 0);
+  if (!callee) callee = cr_constructor_scope(g, nm, recv);
+  if (!callee || !callee->pnames || ai >= callee->nparams) return 0;
+  return cr_param_is_spstr_array(g, callee, callee->pnames[ai]);
+}
+
 static int cr_param_is_nilable(CrGen *g, Scope *s, const char *name) {
   if (!s || !name) return 0;
   char key[192];
@@ -2408,6 +2451,18 @@ static int cr_read_is_spstr_param(CrGen *g, int recv) {
   if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
   const char *n = nt_str(g->nt, recv, "name");
   return n && cr_param_is_spstr(g, comp_scope_of(g->c, recv), n);
+}
+
+/* A read of a parameter emitted `Array(SpStr)`; the read may sit in a block, so
+   the parameter's OWNER scope is what the set was keyed with. */
+static int cr_read_is_spstr_array_param(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, recv, "name");
+  Scope *sc = comp_scope_of(g->c, recv);
+  LocalVar *lv = (n && sc) ? scope_local(sc, n) : NULL;
+  if (!lv || !lv->is_param || lv->owner < 1 || lv->owner >= g->c->nscopes)
+    return 0;
+  return cr_param_is_spstr_array(g, &g->c->scopes[lv->owner], n);
 }
 
 /* Emit `id` as an SpValue, always through `sp_box`. The overloads make this
@@ -3951,6 +4006,37 @@ static void cr_scan_scan_blocks(CrGen *g) {
     if (pn < 1) continue;
     const char *bn = nt_str(g->nt, preqs[0], "name");
     if (bn) nameset_add(&g->spstr_locals, bn);
+  }
+}
+
+/* Pre-emission: a user-method parameter whose own body pushes an SpStr value
+   into it (`acc << m` with `m` an SpStr block parameter) is emitted as
+   `Array(SpStr)`, and the call site's `[]` argument follows. The receiver read
+   may sit inside a block, so the parameter is resolved through the block scope
+   and checked by its owner scope. Runs after cr_scan_scan_blocks, which marks
+   the scan block parameter as an SpStr local. */
+static void cr_scan_spstr_array_params(CrGen *g) {
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm || !(sp_streq(nm, "<<") || sp_streq(nm, "push"))) continue;
+    int recv = nt_ref(g->nt, id, "receiver");
+    if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, recv, "name");
+    if (!rn) continue;
+    int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+    if (argc != 1) continue;
+    if (!cr_value_is_spstr(g, argv[0]) && !cr_read_is_spstr(g, argv[0]))
+      continue;
+    Scope *sc = comp_scope_of(g->c, recv);
+    LocalVar *lv = sc ? scope_local(sc, rn) : NULL;
+    if (!lv || !lv->is_param || lv->owner < 1 || lv->owner >= g->c->nscopes)
+      continue;
+    Scope *owner = &g->c->scopes[lv->owner];
+    if (owner->def_node < 0 || !owner->pnames) continue;
+    char key[192];
+    cr_pin_scope_key(key, sizeof key, owner, rn);
+    cr_ns_add_key(&g->spstr_array_params, key, NULL);
   }
 }
 
@@ -7343,6 +7429,10 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
            an honest BUILDFAIL, not a silent wrong answer -- the corpus fallout
            names those sites for the next rung. */
         Buf el; memset(&el, 0, sizeof el);
+        if (cr_arg_is_spstr_array_param(g, id)) {
+          buf_puts(b, "Array(SpStr).new");
+          return;
+        }
         if (cr_array_elem_type(g, comp_ntype(g->c, id), &el)) {
           buf_printf(b, "Array(%s).new", el.p);
           free(el.p);
@@ -9415,6 +9505,10 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
        narrowing) keeps its own element type and must not receive a boxed
        value. Ruby's `prepend` is `unshift`. */
     int box_push = cr_recv_pin_kind(g, recv) == 1;
+    /* A parameter emitted Array(SpStr) takes the element directly; the pin the
+       empty-array call site contributed must not box it. */
+    int param_spstr_array = cr_read_is_spstr_array_param(g, recv);
+    if (param_spstr_array) box_push = 0;
     if (!box_push && nt_kind(g->nt, recv) == NK_ArrayNode) {
       int en = 0;
       nt_arr(g->nt, recv, "elements", &en);
@@ -9471,7 +9565,7 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
     for (int i = 0; i < argc; i++)
       if (cr_value_is_spstr(g, argv[i]) || cr_read_is_spstr(g, argv[i]))
         spstr_arg = 1;
-    if (append_name && !(elem_read && strish_arg) &&
+    if (append_name && !param_spstr_array && !(elem_read && strish_arg) &&
         (pt == TY_POLY_ARRAY || poly_arrayish ||
          (local_empty_array && spstr_arg) ||
          cr_value_emitted_union(g, recv))) {
@@ -19486,6 +19580,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_spstr_params(&g);
   cr_scan_nilable_params(&g);
   cr_scan_scan_blocks(&g);
+  cr_scan_spstr_array_params(&g);
 
   /* Pass 1: declarations (classes, modules and top-level defs), so they are
      available to the executable statements that follow -- matching Ruby, where a

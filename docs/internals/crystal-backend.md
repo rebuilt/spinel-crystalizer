@@ -7758,6 +7758,29 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 404: an SpStr-array parameter pins its annotation and call site (2 PASS) (2026-10-31)
+
+Both remaining `scan_param_subject_*` programs push the scan's mutable match
+entry into an accumulator parameter while the call site passes `[]`. At HEAD the
+parameter was wrongly marked `String | SpStr` by the "String parameter whose own
+body mutates it" heuristic, which only checked the pushed value's kind, so the
+empty literal could not typecheck. A new pre-scan
+(`cr_scan_spstr_array_params`, after `cr_scan_scan_blocks`) finds a parameter
+whose own body pushes an SpStr (the receiver is resolved through the block scope
+to its owner scope via `LocalVar.owner`) and records it; `cr_emit_param_ann`
+spells it `Array(SpStr)`, and a direct empty-literal argument of such a
+parameter is emitted `Array(SpStr).new`. The heuristic now requires the
+parameter's own type to be String/STRBUF. The push arm suppresses the
+boxed/`sp_store_any` paths for such a parameter (the empty-array pin flow had
+also put it in `poly_arrays`, which boxed the element into `Array(SpStr)`); that
+regression of two iteration-400 PASSes was caught and fixed before landing.
+Manifest delta is 12 programs: both targets BUILDFAIL→**PASS** (byte-identical
+to CRuby, including `"string modified"` in `_grow_and_clear`); the other PASSes
+in the set hold, the BUILDFAIL rows and the existing DIFF are unchanged. No
+baselined PASS changed status; no new DIFF. Gate green. Expected at HEAD:
+**PASS 1,337**, BUILDFAIL 352, REFUSED 7,363. Recorded in
+`experiments/2026-10-31-spstr-array-param.md`.
+
 ### M3 iteration 403: a getter returning an SpStr ivar joins the mutator dispatch (1 PASS) (2026-10-31)
 
 `test_scan_call_subject_mutated_in_block` (`attr_reader :s` over

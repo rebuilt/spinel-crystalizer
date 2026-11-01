@@ -312,7 +312,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       more (a getter returning an SpStr ivar joins the mutator dispatch:
       `test_scan_call_subject_mutated_in_block` BUILDFAIL→PASS, no regressions,
       no new DIFF), so the next adoption should read **1,335 PASS, BUILDFAIL
-      354, REFUSED 7,363**. The
+      354, REFUSED 7,363**. Iteration 404 adds two more (an SpStr-array
+      parameter pins its `Array(SpStr)` annotation and the call site's empty
+      literal: both `scan_param_subject_*` BUILDFAIL→PASS, no regressions, no
+      new DIFF), so the next adoption should read **1,337 PASS, BUILDFAIL 352,
+      REFUSED 7,363**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
