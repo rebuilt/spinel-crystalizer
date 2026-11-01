@@ -1,11 +1,27 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 415: adopted run `20261101-012456`)
+Last updated: 2026-11-01 (iteration 416: provably truthy local `||`)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,353** adopted (run `20261101-012456`, 0 regressions); DIFF **105** (14
-fixable, 70 structural / 21 environmental); BUILDFAIL **341**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,358**. Corpus is **9,159** programs.
+PASS **1,354** expected at HEAD (adopted 1,353 from `20261101-012456`; +1 this
+iteration); DIFF **105** (14 fixable, 70 structural / 21 environmental);
+BUILDFAIL **340**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,358**. Corpus is
+**9,159** programs.
+
+Status (iteration 416, 2026-11-01): **a provably truthy local short-circuits
+`||` (1 PASS).** `p((a || a.analyze).name)` with `a = Att.new` answers `a` in
+Ruby, but Crystal types the `||` as `Att | Nil`; the same file's
+`att && att.analyze` failed on a bare generated reader being nilable.
+`cr_lit_truthiness` now answers 1 for a local with exactly ONE unconditional
+write to a provably non-nil value (constructor or non-nil literal/array/hash),
+and `cr_recv_nilable_reader` recognises a bare reader of the enclosing class so
+the guarded arm asserts `.not_nil!`. The first cut (type-only) regressed three
+PASSes and made one DIFF; a second (ignoring conditional writes) degraded
+`test_or_default_never_nil` to BUILDFAIL; both were replaced by the write proof.
+Manifest delta is 5 programs: the target BUILDFAIL→**PASS**, three PASSes hold,
+one BUILDFAIL keeps its status. No baselined PASS changed status; no new DIFF.
+Recorded in `experiments/2026-11-01-truthy-local-or.md`. Next item: the
+remaining concat element-type programs and the 3+3+2 poly-hash store clusters.
 
 Status (iteration 415, 2026-11-01): **run `20261101-012456` adopted (1,353 PASS,
 0 regressions).** The driver's full delta run at the iteration-414 HEAD reports
@@ -331,7 +347,7 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 415): the
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 416): the
 two remaining concat element-type programs
 (`array_concat_boxed_into_nilable_number`, `concat_value_unheld_receiver`), then
 the 3+3+2 poly-hash store clusters and the `bytesize`/boxed-append seam in

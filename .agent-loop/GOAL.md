@@ -373,7 +373,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       415 adopts run `20261101-012456` (1,353 PASS / DIFF 105 / BUILDFAIL 341 /
       REFUSED 7,358, 0 regressions): its 10 transitions are exactly iterations
       410–414 (seven PASS gains and three REFUSED→BUILDFAIL exposures), the
-      baseline is re-baselined, and HEAD now equals the adopted counts. The
+      baseline is re-baselined, and HEAD now equals the adopted counts.
+      Iteration 416 adds one more (a local with exactly one unconditional write
+      to a provably non-nil value short-circuits `||`, and a bare nilable reader
+      asserts in a guarded arm: `test_and_arm_returns_nil` BUILDFAIL→PASS, no
+      regressions, no new DIFF), so the next adoption should read **1,354 PASS,
+      BUILDFAIL 340, REFUSED 7,358**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

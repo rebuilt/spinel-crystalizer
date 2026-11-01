@@ -3573,6 +3573,57 @@ static int cr_lit_truthiness(CrGen *g, int id) {
       return 1;
     case NK_FalseNode: case NK_NilNode:
       return 0;
+    case NK_LocalVariableReadNode: {
+      /* A local with exactly one write, to a provably non-nil value (a
+         constructor or a non-nil literal/container) is always truthy:
+         `a || a.x` is exactly `a`. A local bound to a read, a call, or a
+         nilable slot may hold nil/false, so it is not folded. */
+      const char *n = nt_str(g->nt, id, "name");
+      Scope *sc = comp_scope_of(g->c, id);
+      if (!n || !sc) return -1;
+      int w = -1, nw = 0;
+      for (int i = 0; i < g->nt->count; i++) {
+        if (nt_kind(g->nt, i) != NK_LocalVariableWriteNode) continue;
+        const char *wn = nt_str(g->nt, i, "name");
+        if (!wn || !sp_streq(wn, n)) continue;
+        if (comp_scope_of(g->c, i) != sc) continue;
+        w = i; nw++;
+      }
+      if (nw != 1 || w < 0) return -1;
+      /* A write inside a conditional, loop, block or rescue may not run. */
+      if (g->parent) {
+        int cur = w;
+        for (int hop = 0; hop < 32; hop++) {
+          int par = g->parent[cur];
+          if (par < 0) break;
+          NodeKind pk = nt_kind(g->nt, par);
+          if (pk == NK_IfNode || pk == NK_UnlessNode || pk == NK_WhileNode ||
+              pk == NK_UntilNode || pk == NK_CaseNode || pk == NK_BlockNode ||
+              pk == NK_AndNode || pk == NK_OrNode || pk == NK_RescueNode ||
+              pk == NK_BeginNode)
+            return -1;
+          cur = par;
+        }
+      }
+      int v = nt_ref(g->nt, w, "value");
+      if (v < 0) return -1;
+      switch (nt_kind(g->nt, v)) {
+        case NK_TrueNode: case NK_IntegerNode: case NK_FloatNode:
+        case NK_StringNode: case NK_SymbolNode: case NK_ArrayNode:
+        case NK_HashNode:
+          return 1;
+        case NK_CallNode: {
+          const char *vn = nt_str(g->nt, v, "name");
+          int vr = nt_ref(g->nt, v, "receiver");
+          if (vn && sp_streq(vn, "new") && vr >= 0 &&
+              nt_kind(g->nt, vr) == NK_ConstantReadNode)
+            return 1;
+          return -1;
+        }
+        default:
+          return -1;
+      }
+    }
     default:
       return -1;
   }
@@ -5227,12 +5278,19 @@ static int cr_recv_nilable_reader(CrGen *g, int recv) {
   if (recv < 0 || nt_kind(g->nt, recv) != NK_CallNode) return 0;
   const char *nm = nt_str(g->nt, recv, "name");
   int r = nt_ref(g->nt, recv, "receiver");
-  if (!nm || r < 0 || nt_ref(g->nt, recv, "block") >= 0) return 0;
+  if (!nm || nt_ref(g->nt, recv, "block") >= 0) return 0;
   int an = 0;
   call_args(g->nt, recv, &an);
   if (an != 0) return 0;
-  TyKind rt = comp_ntype(g->c, r);
-  int tci = ty_is_object(rt) ? ty_object_class(rt) : -1;
+  /* A bare call is the enclosing class's own reader (`att` in `att &&
+     att.analyze`); an explicit receiver names its class. */
+  int tci = -1;
+  if (r >= 0) {
+    TyKind rt = comp_ntype(g->c, r);
+    tci = ty_is_object(rt) ? ty_object_class(rt) : -1;
+  } else {
+    tci = g->cur_class;
+  }
   if (tci < 0) return 0;
   char iv[136];
   snprintf(iv, sizeof iv, "@%s", nm);

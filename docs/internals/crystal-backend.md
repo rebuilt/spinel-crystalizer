@@ -7758,6 +7758,27 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 416: a provably truthy local short-circuits `||` (1 PASS) (2026-11-01)
+
+`p((a || a.analyze).name)` with `a = Att.new` answers `a` in Ruby (truthy, so
+the right arm never runs), but Crystal types `a || a.analyze()` as
+`Att | Nil` and `.name` does not compile; the same file's
+`att && att.analyze` failed on the bare generated reader being `Att | Nil`.
+`cr_lit_truthiness` now answers 1 for a local with exactly ONE unconditional
+write to a provably non-nil value (a constructor call or a non-nil
+literal/array/hash), so `a || a.x` emits `a`; and
+`cr_recv_nilable_reader` recognises a BARE reader call of the enclosing class,
+so `att.analyze` in the guarded arm asserts `.not_nil!` (safe: the arm runs only
+when `att` is truthy). The first cut folded on the local's `TyKind` alone, which
+is unsound for a local that can hold nil: three baselined PASSes regressed and
+one DIFF appeared; a second cut ignored conditional writes and turned
+`test_or_default_never_nil` (a DIFF) into a BUILDFAIL. Both were replaced by the
+write proof above. Manifest delta is 5 programs: the target BUILDFAIL→**PASS**
+(byte-identical to CRuby), three baselined PASSes hold, one BUILDFAIL keeps its
+status with changed emission. No baselined PASS changed status; no new DIFF.
+Gate green. Expected at HEAD: **PASS 1,354**, BUILDFAIL 340, REFUSED 7,358.
+Recorded in `experiments/2026-11-01-truthy-local-or.md`.
+
 ### M3 iteration 415: run `20261101-012456` adopted (1,353 PASS) (2026-11-01)
 
 The driver's full delta run at the iteration-414 HEAD reports **PASS 1,353 /
