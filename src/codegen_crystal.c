@@ -400,6 +400,11 @@ typedef struct {
   int uses_mut_insert;  /* String#insert on a mutable String was emitted; the
                            helper applying Ruby's negative-index rule (and its
                            IndexError text) is appended then. */
+  int uses_percent_p;   /* `"…%p…" % v` with a single bare %p directive was
+                           emitted; the inspect formatter is appended then. */
+  int uses_percent_any; /* a `%` whose argument is a nilable global was
+                           emitted; the runtime formatter (Ruby's %p, and nil
+                           as Ruby's format takes it) is appended then. */
   int uses_cmp_any;    /* sort/sort!/min/max over a poly array was emitted; the
                            Ruby comparator (ArgumentError on incomparable
                            elements) is appended then. */
@@ -9877,6 +9882,70 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
       cr_emit_expr(g, argv[0], b);
       buf_puts(b, ")[0])");
       return 1;
+    }
+    /* A literal format whose ONLY directive is a bare %p: Ruby inspects the
+       argument, so it may be nil (`"%p|" % nil` is "nil|") and must not be
+       asserted, and Crystal's sprintf has no %p at all (it raises "Malformed
+       format string"). Scalars and nilable scalar slots take the inspect
+       helper; String/SpStr/array/poly arguments keep the runtime dispatch
+       below. */
+    if (sp_streq(name, "%") && argc == 1 && block < 0 &&
+        nt_kind(g->nt, recv) == NK_StringNode) {
+      TyKind at = comp_ntype(g->c, argv[0]);
+      if (at == TY_INT || at == TY_BIGINT || at == TY_FLOAT || at == TY_BOOL ||
+          at == TY_NIL) {
+        Buf nf; memset(&nf, 0, sizeof nf);
+        unsigned char parg[8];
+        int ok = cr_fmt_p_inspect(nt_str(g->nt, recv, "content"), &nf, parg, 8);
+        int ndir = 0;
+        if (ok) {
+          for (size_t i = 0; i < nf.len; i++) {
+            if (nf.p[i] != '%') continue;
+            i++;
+            if (i < nf.len && nf.p[i] == '%') continue;
+            ndir++;
+          }
+        }
+        if (ok && ndir == 1 && parg[1]) {
+          g->uses_percent_p = 1;
+          int sav = g->nil_ok;
+          g->nil_ok = 1;
+          buf_puts(b, "sp_percent_p((");
+          cr_emit_recv(g, recv, b);
+          buf_puts(b, "), (");
+          cr_emit_expr(g, argv[0], b);
+          buf_puts(b, "))");
+          g->nil_ok = sav;
+          free(nf.p);
+          return 1;
+        }
+        free(nf.p);
+      }
+    }
+    /* A `%` whose single argument is a GLOBAL read with a concrete slot: the
+       slot is nilable (Ruby's unset global is nil) so the read would assert,
+       but Ruby's format takes nil -- `"%p|" % nil` is "nil|" and `"%s" % nil`
+       is "|" -- and Crystal's sprintf has no %p at all. Route through the
+       runtime formatter, which spells both. */
+    if (sp_streq(name, "%") && argc == 1 && block < 0 && recv >= 0 &&
+        comp_ntype(g->c, recv) == TY_STRING &&
+        nt_kind(g->nt, argv[0]) == NK_GlobalVariableReadNode) {
+      const char *gn = nt_str(g->nt, argv[0], "name");
+      int gi = -1;
+      for (int i = 0; i < g->nglobs; i++)
+        if (gn && sp_streq(g->globs[i], gn)) { gi = i; break; }
+      if (gi >= 0 && !cr_glob_poly(g, gi)) {
+        g->uses_percent_any = 1;
+        int sav = g->nil_ok;
+        buf_puts(b, "sp_percent_any((");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, "), (");
+        g->nil_ok = 1;   /* the receiver emission resets it */
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, "))");
+        g->nil_ok = sav;
+        return 1;
+      }
     }
     /* A `%` whose value is an SpStr or a union that can hold one needs runtime
        conversion (SpStr is not a String for Crystal's formatter). */
@@ -22187,6 +22256,21 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    raise TypeError.new(\"can't convert #{sp_conv_name(v)} into Float\")\n"
     "  end\n"
     "end\n");
+
+  /* Ruby's format over a nilable global: `%p` inspects (nil included) and nil
+     is a legal format argument. Appended only when used. */
+  if (g.uses_percent_any) buf_puts(&b,
+    "def sp_percent_any(fmt : String, v) : String\n"
+    "  return fmt.gsub(\"%p\", \"%s\") % v.inspect if fmt.includes?(\"%p\")\n"
+    "  fmt % v\n"
+    "end\n\n");
+
+  /* Ruby's `%p` directive of a single-directive format over a scalar: inspect
+     the argument (nil included). Appended only when used. */
+  if (g.uses_percent_p) buf_puts(&b,
+    "def sp_percent_p(fmt : String, v) : String\n"
+    "  fmt.gsub(\"%p\", \"%s\") % v.inspect\n"
+    "end\n\n");
 
   /* Ruby's String#insert with a NEGATIVE index counts from the end (-1 is the
      end, -2 before the last character) and raises IndexError("index N out of

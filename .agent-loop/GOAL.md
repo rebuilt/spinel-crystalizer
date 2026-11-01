@@ -525,7 +525,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       nil-tolerantly and lets a PRINTED array literal hold nil elements
       (`test_optional_float_operand_hold` DIFF→PASS, four manifest rows, no
       regressions), so the next adoption should read **1,393 PASS, DIFF 97
-      (7 fixable), BUILDFAIL 320, REFUSED 7,347**. The
+      (7 fixable), BUILDFAIL 320, REFUSED 7,347**. Iteration 452 routes a
+      one-argument `%` whose argument is a nilable global through a gated
+      `sp_percent_any` (Ruby's `%p`, and nil as Ruby's format takes it)
+      (`test_optional_format_operand_hold` DIFF→PASS, one manifest row, no
+      regressions), so the next adoption should read **1,394 PASS, DIFF 96
+      (6 fixable), BUILDFAIL 320, REFUSED 7,347**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

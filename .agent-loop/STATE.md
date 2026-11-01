@@ -1,11 +1,36 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 451: multi-%p format and printed nil elements)
-Base commit: `cf5dc82a4` (iteration 450, zip with a Hash argument)
+Last updated: 2026-11-01 (iteration 452: % with a nilable global argument)
+Base commit: `91beba713` (iteration 451, multi-%p formats)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,393** expected at HEAD (adopted 1,391 from `20261101-131056`; +2 since);
-DIFF **97** (7 fixable, 69 structural / 21 environmental); BUILDFAIL **320**;
+PASS **1,394** expected at HEAD (adopted 1,391 from `20261101-131056`; +3 since);
+DIFF **96** (6 fixable, 69 structural / 21 environmental); BUILDFAIL **320**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 452, 2026-11-01): **`String#%` with a nilable global argument
+and a `%p` format (1 DIFF→PASS).** `test_optional_format_operand_hold` raised
+`NilAssertionError` before printing anything:
+`p(counted() % SpGlob.n.not_nil!)`. `$n` is only assigned conditionally, so the
+analyzer keeps the global's kind `Int` while the emitted slot is `Int64?` and
+every non-nil-tolerant read asserts — but Ruby's format takes nil (`"%p|" % nil`
+is `"nil|"`, `"%s" % nil` is `"|"`), and the receiver is a METHOD, so iteration
+451's literal-format rewrite cannot see the format (Crystal's sprintf also has
+no `%p`). A gated `sp_percent_any(fmt, v)` spells Ruby's `%p`
+(`gsub("%p","%s")` over `.inspect`) and takes nil through Crystal's `%`; a
+one-argument `%` on a String receiver whose argument is a GLOBAL read with a
+concrete (therefore nilable) slot now routes through it, reading the argument
+nil-tolerantly (the global table is reused and a boxed slot is skipped). Note:
+`cr_emit_recv` resets `g->nil_ok`, so the flag is re-set right before the
+argument emission. Manifest delta is exactly 1 program: the target DIFF→**PASS**,
+byte-identical to CRuby. Gate green (inventory unchanged, ledger agree=107
+refuse=19 diverge=2). Recorded in
+`experiments/2026-11-01-percent-nilable-global.md`.
+Next item: the remaining 6 fixable DIFF rows (`test_route_bang_to_s_arg`,
+`test_primitive_eq_user_class` (numeric `==` delegating to the operand's `==`,
+guarded on the callee's parameter spelling),
+`test_static_class_test_on_array_class_eqq`, `test_string_case_map_default_i`,
+`test_array_pad_through_sequence_receiver`, `test_i1027`); the
+`String.new`-rung seams and the poly-hash model stay parked.
 
 Status (iteration 451, 2026-11-01): **`format("%p|%p", …)` and printing a
 nilable array element (1 DIFF→PASS).** `test_optional_float_operand_hold` died

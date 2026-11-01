@@ -7758,6 +7758,25 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 452: `String#%` with a nilable global argument (1 DIFF→PASS) (2026-11-01)
+
+`test_optional_format_operand_hold` raised `NilAssertionError` before printing
+anything: `p(counted() % SpGlob.n.not_nil!)`. `$n` is only assigned
+conditionally, so the analyzer keeps the global's kind `Int` while the emitted
+slot is `Int64?` and every non-nil-tolerant read asserts — but Ruby's format
+takes nil (`"%p|" % nil` is `"nil|"`, `"%s" % nil` is `"|"`), and the receiver
+is a METHOD, so iteration 451's literal-format rewrite cannot see the format
+(Crystal's sprintf also has no `%p`). A gated `sp_percent_any(fmt, v)` spells
+Ruby's `%p` (`gsub("%p","%s")` over `.inspect`) and takes nil through Crystal's
+`%`; a one-argument `%` on a String receiver whose argument is a GLOBAL read
+with a concrete (therefore nilable) slot now routes through it, reading the
+argument nil-tolerantly. The global lookup reuses the emitted table and skips a
+boxed slot. (`cr_emit_recv` resets `g->nil_ok`, so the flag is re-set right
+before the argument emission — the first cut still asserted.) Manifest delta is
+exactly 1 program: the target DIFF→**PASS**, byte-identical to CRuby. Gate
+green. Expected at HEAD: **PASS 1,394**, DIFF **96** (6 fixable), BUILDFAIL 320,
+REFUSED 7,347. Recorded in `experiments/2026-11-01-percent-nilable-global.md`.
+
 ### M3 iteration 451: `format("%p|%p", …)` and printing a nilable array element (1 DIFF→PASS) (2026-11-01)
 
 `test_optional_float_operand_hold` printed two lines and died with
