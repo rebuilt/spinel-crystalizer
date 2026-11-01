@@ -393,6 +393,12 @@ typedef struct {
   int uses_cmp_any;    /* sort/sort!/min/max over a poly array was emitted; the
                            Ruby comparator (ArgumentError on incomparable
                            elements) is appended then. */
+  int uses_str_mul;    /* String#* on a shared-mutable SpStr was emitted; the
+                           repetition helper (SpStr has no `*`) is appended
+                           then. */
+  int uses_class_of_mut; /* `.class` on a value that can be a shared-mutable
+                           SpStr was emitted; the SpStr-aware name shim is
+                           appended then. */
   int uses_slice_bang; /* Array#slice! was emitted; the in-place helpers are
                            appended then. */
   int uses_str_slice_bang; /* String#slice! (mutable receiver) was emitted; the
@@ -5415,6 +5421,65 @@ static int cr_value_emitted_union(CrGen *g, int id) {
   return 0;
 }
 
+/* The array-literal node behind `id`: the node itself, or the value of the
+   local it is read from (a single write of an array literal in that scope). */
+static int cr_array_literal_of(CrGen *g, int id) {
+  if (id < 0) return -1;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode) return cr_array_literal_of(g, nt_ref(g->nt, id, "body"));
+  if (k == NK_ArrayNode) return id;
+  if (k != NK_LocalVariableReadNode) return -1;
+  const char *rn = nt_str(g->nt, id, "name");
+  Scope *sc = comp_scope_of(g->c, id);
+  if (!rn || !sc) return -1;
+  for (int w = 0; w < g->nt->count; w++) {
+    if (nt_kind(g->nt, w) != NK_LocalVariableWriteNode) continue;
+    if (comp_scope_of(g->c, w) != sc) continue;
+    const char *wn = nt_str(g->nt, w, "name");
+    int v = nt_ref(g->nt, w, "value");
+    if (wn && sp_streq(wn, rn) && v >= 0 && nt_kind(g->nt, v) == NK_ArrayNode)
+      return v;
+  }
+  return -1;
+}
+
+/* An element read of a heterogeneous array literal, or of a local bound to one
+   (its write in the same scope): the read's emitted type is the literal's
+   element union. */
+static int cr_mixed_literal_elem(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm || !sp_streq(nm, "[]")) return 0;
+  int arr = cr_array_literal_of(g, nt_ref(g->nt, id, "receiver"));
+  if (arr < 0) return 0;
+  int n = 0; const int *els = nt_arr(g->nt, arr, "elements", &n);
+  TyKind first = TY_UNKNOWN;
+  for (int i = 0; i < n; i++) {
+    TyKind t = comp_ntype(g->c, els[i]);
+    if (i == 0) first = t;
+    else if (t != first) return 1;
+  }
+  return 0;
+}
+
+/* True when the array literal behind `id` mixes a plain String element with a
+   shared-mutable (TY_STRBUF, emitted SpStr) one: Crystal's `<=>` then has no
+   overload taking the element union, so `sort`/`min`/`max` need the helper
+   comparator. */
+static int cr_literal_mixes_str(CrGen *g, int id) {
+  int arr = cr_array_literal_of(g, id);
+  if (arr < 0) return 0;
+  int n = 0; const int *els = nt_arr(g->nt, arr, "elements", &n);
+  int plain = 0, shared = 0;
+  for (int i = 0; i < n; i++) {
+    TyKind t = comp_ntype(g->c, els[i]);
+    if (cr_value_is_spstr(g, els[i])) shared = 1;
+    else if (t == TY_STRING) plain = 1;
+    else return 0;
+  }
+  return plain && shared;
+}
+
 /* A receiver the string helpers can take safely: a definite String/StrBuf.
    That includes a CALL whose analyzer type is String (`Integer#chr`, `+`, an
    index read): the helper's String? overload asserts the value, so a call that
@@ -9682,6 +9747,22 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
         return 1;
       }
     }
+    /* String#* on a shared-mutable SpStr: Ruby repeats the string, Crystal's
+       SpStr class has no `*`. The helper answers a fresh mutable copy and
+       raises Ruby's ArgumentError message for a negative count. */
+    if (sp_streq(name, "*") && argc == 1 && block < 0 && recv >= 0 &&
+        cr_value_is_spstr(g, recv) &&
+        (comp_ntype(g->c, argv[0]) == TY_INT ||
+         comp_ntype(g->c, argv[0]) == TY_BIGINT) &&
+        !cr_user_method_ok(g, name, TY_STRING, 0)) {
+      g->uses_str_mul = 1;
+      buf_puts(b, "sp_str_mul(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
     /* `x == nil` / `x != nil` is the other spelling of "does this read have a
        value", so the left operand is a nil-tolerant position too. */
     int savb = g->nil_ok;
@@ -13765,12 +13846,15 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
 
   /* sort / sort! over a POLY array: its element type is a union (or the boxed
      SpValue), so Crystal's `<=>` has no single definition and `sort` does not
-     compile. Ruby compares the values and raises ArgumentError when two of them
-     cannot be compared; sp_cmp_any is exactly that comparator. The sorted array
-     itself keeps its type, so the call's result is unchanged. (Ruby's blockless
-     min/max are NOT routed here: the faithful empty answer is nil, and a nilable
-     result breaks the concrete use sites these programs already have.) */
-  if (recv >= 0 && block < 0 && argc == 0 && srt == TY_POLY_ARRAY &&
+     compile. A mixed String/SpStr literal (a shared-mutable element next to a
+     plain String) has the same problem. Ruby compares the values and raises
+     ArgumentError when two of them cannot be compared; sp_cmp_any is exactly
+     that comparator. The sorted array itself keeps its type, so the call's
+     result is unchanged. (Ruby's blockless min/max are NOT routed here: the
+     faithful empty answer is nil, and a nilable result breaks the concrete use
+     sites these programs already have.) */
+  if (recv >= 0 && block < 0 && argc == 0 &&
+      (srt == TY_POLY_ARRAY || cr_literal_mixes_str(g, recv)) &&
       (sp_streq(name, "sort") || sp_streq(name, "sort!") ||
        ((sp_streq(name, "min") || sp_streq(name, "max")) &&
         g->cur_ctx.value == 0)) &&
@@ -14751,7 +14835,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      Integer#length/most others raise NoMethodError. */
   if (recv >= 0 && argc == 0 && block < 0 &&
       (sp_streq(name, "size") || sp_streq(name, "length")) &&
-      cr_value_emitted_union(g, recv) &&
+      (cr_value_emitted_union(g, recv) || cr_mixed_literal_elem(g, recv)) &&
       !cr_user_method_ok(g, name, TY_POLY, 0)) {
     g->uses_len_any = 1;
     buf_puts(b, "sp_len_any(");
@@ -15769,8 +15853,17 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       }
     }
     if (render) {
-      g->uses_class_of_exc = 1;
-      buf_puts(b, "sp_class_of_exc(");
+      /* A shared-mutable SpStr is Ruby's String; the runtime name shim knows
+         Crystal's names, not this wrapper, so the mut-aware shim answers
+         "String" for it before delegating. */
+      if (cr_value_may_spstr(g, recv)) {
+        g->uses_class_of_exc = 1;
+        g->uses_class_of_mut = 1;
+        buf_puts(b, "sp_class_of_mut(");
+      } else {
+        g->uses_class_of_exc = 1;
+        buf_puts(b, "sp_class_of_exc(");
+      }
       cr_emit_recv(g, recv, b);
       buf_puts(b, ")");
       return 1;
@@ -21024,6 +21117,15 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  sp_str_plus(a.to_s, v)\n"
     "end\n\n");
 
+  /* String#* on a shared-mutable SpStr (see the `*` arm). Appended only when
+     used: SpStr is an @io wrapper, so Crystal's String#* applies to its text
+     and the result is a fresh mutable copy. Ruby raises "negative argument". */
+  if (g.uses_str_mul) buf_puts(&b,
+    "def sp_str_mul(s : SpStr, n : Int) : SpStr\n"
+    "  raise ArgumentError.new(\"negative argument\") if n < 0\n"
+    "  SpStr.new(s.to_s * n)\n"
+    "end\n\n");
+
   /* A multiple assignment from a non-literal value (see the MultiWriteNode
      arm). Ruby destructures an Array and treats anything else as one scalar;
      this pair keeps both answers, with `[i]?` nil-fill for an Array. The RHS is
@@ -21269,6 +21371,11 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "  SpClassName.new(n == \"DivisionByZeroError\" ? \"ZeroDivisionError\" : n)\n"
       "end\n\n");
   }
+  if (g.uses_class_of_mut) buf_puts(&b,
+    "def sp_class_of_mut(x) : SpClassName\n"
+    "  return SpClassName.new(\"String\") if x.is_a?(SpStr)\n"
+    "  sp_class_of_exc(x)\n"
+    "end\n\n");
   if (g.uses_flt_mod) buf_puts(&b,
     "def sp_flt_mod(x : Float64, y : Float64) : Float64\n"
     "  if y.infinite? && x.finite?\n"
@@ -22331,6 +22438,8 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    return x <=> y\n"
     "  elsif x.is_a?(String) && y.is_a?(String)\n"
     "    return x <=> y\n"
+    "  elsif (x.is_a?(SpStr) || x.is_a?(String)) && (y.is_a?(SpStr) || y.is_a?(String))\n"
+    "    return x.to_s <=> y.to_s\n"
     "  elsif x.is_a?(Symbol) && y.is_a?(Symbol)\n"
     "    return x <=> y\n"
     "  elsif (x.is_a?(Int) || x.is_a?(Float)) && (y.is_a?(Int) || y.is_a?(Float))\n"

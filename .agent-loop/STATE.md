@@ -1,12 +1,29 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 436: to_i on a yield-bound local)
+Last updated: 2026-11-01 (iteration 437: mixed String/SpStr literal seams)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,381** expected at HEAD (adopted 1,380 from `20261101-050157`; +1 this
-run); DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL
-**324**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159**
-programs.
+PASS **1,382** expected at HEAD (adopted 1,380 from `20261101-050157`; +2 since);
+DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL **323**;
+EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 437, 2026-11-01): **a mixed String/SpStr literal: element
+size, sort and class (1 PASS).** `test_issue_3227_container` reads elements of
+`box = [a, "z", 1]` and had four seams on the element union: `.length`,
+`["b", seed, "a"].sort` (no single `<=>` overload), `seed * 2` (`SpStr` has no
+`*`) and `p box[0].class` (Crystal says `SpStr`; Ruby `String`).
+`cr_mixed_literal_elem` (via `cr_array_literal_of`) recognises an element read
+of a heterogeneous literal or of a local bound to one and routes `size`/`length`
+through `sp_len_any`; `cr_literal_mixes_str` routes sort of a plain-String +
+`SpStr` literal through `sp_cmp_any` (new `String|SpStr` arm); `String#*` on a
+definite `SpStr` uses gated `sp_str_mul`; render-position `.class` on a
+may-`SpStr` value uses gated `sp_class_of_mut`. Manifest delta is 19 programs:
+`test_issue_3227_container` BUILDFAIL→**PASS**, byte-identical to CRuby; the
+other eighteen keep their statuses. No PASS regression; no new DIFF. Recorded in
+`experiments/2026-11-01-mixed-literal-str.md`.
+Next item: the parked poly-hash model for union hash stores, then the remaining
+concat element-type programs, the stored-filter/with_index enumerator and the
+`Range#sort_by` enumerator.
 
 Status (iteration 436, 2026-11-01): **to_i on a yield-bound local answers Ruby's
 nil as 0 (1 PASS).** `v = yield e` is typed `Int64 | Nil` by Crystal even when
@@ -660,7 +677,7 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 436): the
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 437): the
 parked poly-hash model for union hash stores, then the remaining concat
 element-type programs, the stored-filter/with_index enumerator and the
 `Range#sort_by` enumerator. The boxed class test (`test_ptr_array_push_poly_local`)

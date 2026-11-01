@@ -7758,6 +7758,27 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 437: a mixed String/SpStr literal: element size, sort and class (1 PASS) (2026-11-01)
+
+`test_issue_3227_container` reads elements of `box = [a, "z", 1]` (a stored
+`+"abc"` handle next to plain Strings) and had four seams on that element
+union: `.length` (no single Crystal overload), `["b", seed, "a"].sort` (`<=>`
+on `SpStr | String` fails inside `slice/sort.cr`), `seed * 2` (`SpStr` has no
+`*`) and `p box[0].class` (Crystal names the wrapper `SpStr`; Ruby answers
+`String`). `cr_mixed_literal_elem` (via `cr_array_literal_of`) recognises an
+element read of a heterogeneous literal or of a local bound to one and routes
+`size`/`length` through `sp_len_any`; `cr_literal_mixes_str` recognises a
+literal mixing a plain String with an `SpStr`-emitted element and routes
+`sort`/`sort!`/discarded `min`/`max` through `sp_cmp_any` (which gained a
+`String|SpStr` arm); `String#*` on a definite `SpStr` uses the gated
+`sp_str_mul`; and render-position `.class` on a value that may be `SpStr` uses
+the gated `sp_class_of_mut`. All helpers are gated, so `crystal_runtime.h` is
+untouched. Manifest delta is 19 programs: `test_issue_3227_container`
+BUILDFAIL→**PASS**, byte-identical to CRuby; thirteen PASSes and one baselined
+DIFF hold; five BUILDFAILs stay BUILDFAIL. No PASS regression; no new DIFF.
+Gate green. Expected at HEAD: **PASS 1,382**, BUILDFAIL 323, REFUSED 7,347.
+Recorded in `experiments/2026-11-01-mixed-literal-str.md`.
+
 ### M3 iteration 436: to_i on a yield-bound local answers Ruby's nil as 0 (1 PASS) (2026-11-01)
 
 `v = yield e` is typed `Int64 | Nil` by Crystal even when the analyzer typed the

@@ -463,9 +463,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       BUILDFAIL→PASS), the baseline is re-baselined, and HEAD now equals the
       adopted counts. Iteration 436 adds one more (`to_i` on a yield-bound local
       goes through `sp_to_i_any`, which now answers nil as 0:
-      `test_block_next_value_join` BUILDFAIL→PASS, no regressions, no new DIFF),
-      so the next adoption should read **1,381 PASS, BUILDFAIL 324, REFUSED
-      7,347**. The
+      `test_block_next_value_join` BUILDFAIL→PASS, no regressions, no new DIFF).
+      Iteration 437 fixes the mixed String/SpStr literal seams of
+      `test_issue_3227_container` (element size, `sort` via `sp_cmp_any`,
+      `String#*` via `sp_str_mul`, `.class` via `sp_class_of_mut`; all gated;
+      BUILDFAIL→PASS, no regressions, no new DIFF), so the next adoption should
+      read **1,382 PASS, BUILDFAIL 323, REFUSED 7,347**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
