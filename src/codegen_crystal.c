@@ -5133,6 +5133,27 @@ static int cr_recv_is_spstr_array(CrGen *g, int recv) {
   return 0;
 }
 
+/* True when a local's single write in its scope is a `yield` expression: the
+   block it invokes may answer nil (a `next`-less/nil tail), so a Crystal
+   `T | Nil` local can result even when the analyzer typed the yield `T`. */
+static int cr_local_binds_yield(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, id, "name");
+  Scope *sc = comp_scope_of(g->c, id);
+  if (!n || !sc) return 0;
+  int w = -1, nw = 0;
+  for (int x = 0; x < g->nt->count; x++) {
+    if (nt_kind(g->nt, x) != NK_LocalVariableWriteNode) continue;
+    if (comp_scope_of(g->c, x) != sc) continue;
+    const char *wn = nt_str(g->nt, x, "name");
+    if (!wn || !sp_streq(wn, n)) continue;
+    w = x; nw++;
+  }
+  if (nw != 1 || w < 0) return 0;
+  int v = nt_ref(g->nt, w, "value");
+  return v >= 0 && nt_kind(g->nt, v) == NK_YieldNode;
+}
+
 /* An operator operand that is a nilable slot (an ivar declared `T?` or a local
    bound to a maybe-nil call) asserts `.not_nil!`: Ruby fails on a nil receiver
    or operand at exactly that use. */
@@ -12511,7 +12532,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      1, expected 0)"); Crystal's Int#to_i takes no argument, so the union does
      not compile. Dispatch in a helper. */
   if (recv >= 0 && block < 0 && sp_streq(name, "to_i") &&
-      (srt == TY_POLY || srt == TY_UNKNOWN || cr_value_emitted_union(g, recv)) &&
+      (srt == TY_POLY || srt == TY_UNKNOWN ||
+       cr_value_emitted_union(g, recv) || cr_local_binds_yield(g, recv)) &&
       !cr_user_method_ok(g, name, TY_POLY, 0)) {
     if (argc == 1) {
       g->uses_to_i_base = 1;
@@ -20913,6 +20935,9 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_to_i_any(x : Float) : Int64\n"
     "  x.to_i64\n"
+    "end\n"
+    "def sp_to_i_any(x : Nil) : Int64\n"
+    "  0_i64\n"
     "end\n"
     "def sp_to_i_any(x)\n"
     "  raise NoMethodError.new(\"undefined method 'to_i' for an instance of #{x.class}\")\n"

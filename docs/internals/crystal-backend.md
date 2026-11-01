@@ -7758,6 +7758,21 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 436: to_i on a yield-bound local answers Ruby's nil as 0 (1 PASS) (2026-11-01)
+
+`v = yield e` is typed `Int64 | Nil` by Crystal even when the analyzer typed the
+yield `Int`; `v.to_i` was raw, and Crystal's Nil has no `to_i` (Ruby's
+`nil.to_i` is 0). `cr_local_binds_yield` recognises a local whose single write is
+a `yield` expression; the poly `to_i` arm (`sp_to_i_any`) now also fires for it,
+and `sp_to_i_any` gained a `Nil` arm answering `0_i64` (its String arm is
+already Ruby-lenient; other kinds keep Ruby's NoMethodError). Manifest delta is 9
+programs: `test_block_next_value_join` BUILDFAIL→**PASS**, byte-identical to
+CRuby; the four baselined PASSes in the set hold;
+`test_boxed_string_to_i_cruby` keeps its baselined DIFF and the three other
+BUILDFAILs stay BUILDFAIL. No PASS regression; no new DIFF. Gate green. Expected
+at HEAD: **PASS 1,381**, BUILDFAIL 324, REFUSED 7,347. Recorded in
+`experiments/2026-11-01-yield-to-i.md`.
+
 ### M3 iteration 435: run `20261101-050157` adopted (1,380 PASS) (2026-11-01)
 
 The driver's full delta run at the iteration-434 HEAD reports **PASS 1,380 /

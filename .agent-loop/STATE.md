@@ -1,11 +1,26 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 435: adopted run `20261101-050157`)
+Last updated: 2026-11-01 (iteration 436: to_i on a yield-bound local)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,380** adopted (run `20261101-050157`, 0 regressions); DIFF **105** (14
-fixable, 70 structural / 21 environmental); BUILDFAIL **325**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+PASS **1,381** expected at HEAD (adopted 1,380 from `20261101-050157`; +1 this
+run); DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL
+**324**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159**
+programs.
+
+Status (iteration 436, 2026-11-01): **to_i on a yield-bound local answers Ruby's
+nil as 0 (1 PASS).** `v = yield e` is typed `Int64 | Nil` by Crystal even when
+the analyzer typed the yield `Int`; `v.to_i` was raw and Crystal's Nil has no
+`to_i` (Ruby's `nil.to_i` is 0). `cr_local_binds_yield` recognises a local whose
+single write is a `yield`; the poly `to_i` arm (`sp_to_i_any`) now also fires for
+it, and `sp_to_i_any` gained a `Nil` arm answering `0_i64`. Manifest delta is 9
+programs: `test_block_next_value_join` BUILDFAIL→**PASS**, byte-identical to
+CRuby; the four baselined PASSes hold; `test_boxed_string_to_i_cruby` keeps its
+baselined DIFF and the three other BUILDFAILs stay BUILDFAIL. No PASS
+regression; no new DIFF. Recorded in `experiments/2026-11-01-yield-to-i.md`.
+Next item: the parked poly-hash model for union hash stores, then the remaining
+concat element-type programs, the stored-filter/with_index enumerator and the
+`Range#sort_by` enumerator.
 
 Status (iteration 435, 2026-11-01): **run `20261101-050157` adopted (1,380 PASS,
 0 regressions).** The driver's full delta run at the iteration-434 HEAD reports
@@ -645,7 +660,7 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 435): the
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 436): the
 parked poly-hash model for union hash stores, then the remaining concat
 element-type programs, the stored-filter/with_index enumerator and the
 `Range#sort_by` enumerator. The boxed class test (`test_ptr_array_push_poly_local`)
