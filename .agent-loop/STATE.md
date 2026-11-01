@@ -1,11 +1,33 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 440: a blockless Range#sort_by enumerator)
-Base commit: `03eb7b577` (iteration 439, stored filter with_index)
+Last updated: 2026-11-01 (iteration 441: to_a/entries never call a block)
+Base commit: `3f87aa5b1` (iteration 440, Range#sort_by enumerator)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,385** expected at HEAD (adopted 1,380 from `20261101-050157`; +5 since);
-DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL **320**;
+PASS **1,386** expected at HEAD (adopted 1,380 from `20261101-050157`; +6 since);
+DIFF **104** (13 fixable, 70 structural / 21 environmental); BUILDFAIL **320**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 441, 2026-11-01): **`to_a`/`entries` never call a block (1
+DIFF→PASS).** `test_each_with_index_to_a_ignores_block` was a DIFF because the
+emitter passed the user's block to Crystal's `to_a(&)`, which MAPS, while Ruby's
+`Array#to_a`/`Enumerable#entries` take no block and never call one (`calls` must
+stay 0). The blockless `each_with_index` was already materialized to
+`...each_with_index().to_a`, so the user's `.to_a { }` became a second, mapping
+`to_a`. A probe showed the block is already dropped for Array-typed receivers
+but not for a Hash one, so the rule belongs to the method: `to_a`/`entries` with
+zero arguments and a block (not a user method) now emit the receiver alone,
+which also subsumes iteration 440's Range#sort_by special case. Manifest delta
+is exactly 1 program (only four top-level tests pass a block to `to_a`/`entries`;
+two refuse earlier): `test_each_with_index_to_a_ignores_block` DIFF→**PASS**,
+byte-identical to CRuby including `calls == 0`; a 42-program targeted run gives
+no PASS regression and no other move. The inventory row stays until the next
+full run adopts the transition (a removal now would leave that baselined DIFF
+unclassified). Gate green (inventory 105/105, ledger agree=107 refuse=19
+diverge=2). Recorded in `experiments/2026-11-01-to-a-ignores-block.md`.
+Next item: the remaining concat element-type programs
+(`test_array_concat_boxed_into_nilable_number`, `test_concat_value_unheld_receiver`)
+and the other 13 fixable DIFF rows; the poly-hash store model stays parked in
+`BLOCKERS.md` (boxed-hash model).
 
 Status (iteration 440, 2026-11-01): **a blockless `Range#sort_by` enumerator (1
 PASS).** `test_range_blockless_sort_by_enumerator` failed because Crystal's

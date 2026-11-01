@@ -482,7 +482,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       and names the blockless value's `.class` Enumerator
       (`test_range_blockless_sort_by_enumerator` BUILDFAIL→PASS, exactly one
       manifest row, no regressions, no new DIFF), so the next adoption should
-      read **1,385 PASS, BUILDFAIL 320, REFUSED 7,347**. The
+      read **1,385 PASS, BUILDFAIL 320, REFUSED 7,347**. Iteration 441 drops a
+      block handed to `to_a`/`entries` (Ruby never calls one; Crystal's
+      `to_a(&)` maps), which fixes the blockless `each_with_index` chain
+      (`test_each_with_index_to_a_ignores_block` DIFF→PASS, exactly one
+      manifest row, no regressions), so the next adoption should read
+      **1,386 PASS, DIFF 104 (13 fixable), BUILDFAIL 320, REFUSED 7,347**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

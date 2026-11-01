@@ -7758,6 +7758,25 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 441: `to_a`/`entries` never call a block (1 DIFF→PASS) (2026-11-01)
+
+`test_each_with_index_to_a_ignores_block` was a DIFF because the emitter passed
+the user's block on to Crystal's `to_a(&)`, which MAPS, while Ruby's
+`Array#to_a`/`Enumerable#entries` take no block at all and never call one (the
+program's `calls` counter must stay 0). The blockless `each_with_index` had
+already been materialized to `...each_with_index().to_a`, so the user's `.to_a { }`
+became a second, mapping `to_a`. Probed: the block is already dropped for
+Array-typed receivers but not for a Hash receiver (`h.to_a { }` also maps in
+Crystal), so the rule belongs to the method, not the chain. `to_a`/`entries`
+with zero arguments and a block whose name is not a user method now emit the
+receiver alone; that subsumes iteration 440's Range#sort_by special case (the
+range program re-ran PASS). Manifest delta is exactly 1 program (only four
+top-level tests pass a block to `to_a`/`entries`; two refuse earlier):
+DIFF→**PASS**, byte-identical to CRuby including `calls == 0`. A 42-program
+targeted run gives no PASS regression and no other move. Gate green. Expected
+at HEAD: **PASS 1,386**, DIFF **104** (13 fixable), BUILDFAIL 320, REFUSED
+7,347. Recorded in `experiments/2026-11-01-to-a-ignores-block.md`.
+
 ### M3 iteration 440: a blockless `Range#sort_by` enumerator (1 BUILDFAIL→PASS) (2026-11-01)
 
 Crystal's `Range` has no `sort_by` (nor `sort`: both live on `Indexable`, not on

@@ -14628,13 +14628,15 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_printf(b, "%c(", name[0]); cr_emit_expr(g, recv, b); buf_puts(b, ")");
     return 1;
   }
-  /* Ruby's `Enumerator#to_a` ignores a block -- the enumerator drives the
-     underlying method with none -- while Crystal's `to_a(&)` MAPS. The
-     materialized Range#sort_by enumerator therefore takes Ruby's answer with
-     the block dropped (`(10..11).sort_by.to_a { |x| -x }` is [10, 11]). */
+  /* Ruby's `to_a`/`entries` take NO block at all: a block given to them is
+     never called (`a.each_with_index.to_a { |n, i| calls += 1 }` leaves
+     `calls` at 0 and answers the pairs). Crystal's `to_a(&)` MAPS instead, so
+     the block has to be dropped whatever the receiver is -- the enumerator
+     chains the emitter materializes (`each_with_index`, `sort_by`) included,
+     where only the receiver expression is Ruby's answer. */
   if (recv >= 0 && block >= 0 && argc == 0 &&
       (sp_streq(name, "to_a") || sp_streq(name, "entries")) &&
-      (cr_blockless_rng_sort_by(g, recv) || cr_local_binds_blockless_rng_sort_by(g, recv))) {
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
     cr_emit_expr(g, recv, b);
     return 1;
   }
