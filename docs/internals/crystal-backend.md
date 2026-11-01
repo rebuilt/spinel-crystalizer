@@ -7758,6 +7758,25 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 456: a program's own `Class#===` decides every class test (1 DIFF→PASS) (2026-11-01)
+
+`test_static_class_test_on_array_class_eqq` reopens `class Class` with
+`def ===(other) = true`, so CRuby answers true for every `K === v` (including
+`Hash === a` and `Integer === a`, and the trailing `unless Integer === a` never
+runs). The emitter folded those two to `a.is_a?(Hash)` / `a.is_a?(Int)` — the
+narrowing fold from the `Klass === x` rung — so they answered false and the
+`unless` line printed. The reopening is emitted as the module `Class__reopen`,
+whose `===` nothing could call (a module's instance method has no receiver
+here). That module is now emitted with `extend self`, which makes its instance
+methods callable as module functions, and before the static folds a `K === v`
+whose receiver is a class constant and whose program defines `Class#===` is
+emitted as `Class__reopen.===((v))` (operand read nil-tolerantly: Ruby's `===`
+never raises on nil). Manifest delta is exactly 1 program: the target
+DIFF→**PASS**, byte-identical to CRuby on all three lines including the
+suppressed `unless`. Gate green. Expected at HEAD: **PASS 1,397**, DIFF **93**
+(3 fixable), BUILDFAIL 320, REFUSED 7,347. Recorded in
+`experiments/2026-11-01-class-reopen-eqq.md`.
+
 ### M3 iteration 455: a numeric `==` delegates to the other operand's `==` (1 DIFF→PASS) (2026-11-01)
 
 `test_primitive_eq_user_class` differed on ONE line: `5 == Wrapper.new(5)` is

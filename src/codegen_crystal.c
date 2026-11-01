@@ -17076,6 +17076,24 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      takes it: a module (Crystal's `is_a?` on a mixin is not Ruby's), the
      ancestor folds (Object/BasicObject/Numeric/Comparable/Kernel), a runtime
      class value and the mutable-String union keep the old spelling. */
+  /* A program that REOPENS `class Class` with its own `===` decides every
+     `K === v` itself (the reopening is emitted as the module `Class__reopen`,
+     which also extends itself so its methods are callable as module
+     functions), so the static folds below and Crystal's own `===` would both
+     answer the wrong thing: call the program's method. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "===") &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode) {
+    int rci = comp_class_index(g->c, "Class__reopen");
+    if (rci >= 0 && comp_method_in_chain(g->c, rci, "===", NULL) >= 0) {
+      int sav = g->nil_ok;
+      g->nil_ok = 1;
+      buf_puts(b, "Class__reopen.===((");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, "))");
+      g->nil_ok = sav;
+      return 1;
+    }
+  }
   if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "===") &&
       nt_kind(g->nt, recv) == NK_ConstantReadNode &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
@@ -20063,6 +20081,11 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
     cr_class_type_name(ci->name, depth > 0, cbuf, sizeof cbuf);
     if (!is_module && ci->name && sp_streq(ci->name, "Integer"))
       buf_puts(b, "struct Int\n");
+    /* The `class Class` reopening carries the program's own Class methods,
+       which are called on a CLASS VALUE (`K === v`); extending the module
+       makes them callable as module functions (`Class__reopen.===(v)`). */
+    else if (is_module && ci->name && sp_streq(ci->name, "Class__reopen"))
+      buf_printf(b, "module %s\n  extend self\n", cbuf);
     else if (sup)     buf_printf(b, "%s %s < %s\n", "class", cbuf, sup);
     else         buf_printf(b, "%s %s\n", is_module ? "module" : "class", cbuf);
   }

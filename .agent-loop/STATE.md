@@ -1,11 +1,30 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 455: numeric == delegates)
-Base commit: `118719646` (iteration 454, run 20261101-141218 adopted)
+Last updated: 2026-11-01 (iteration 456: a program's Class#=== decides)
+Base commit: `dc210a66f` (iteration 455, numeric == delegation)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,396** expected at HEAD (adopted 1,395 from `20261101-141218`; +1 since);
-DIFF **94** (4 fixable, 69 structural / 21 environmental); BUILDFAIL **320**;
+PASS **1,397** expected at HEAD (adopted 1,395 from `20261101-141218`; +2 since);
+DIFF **93** (3 fixable, 69 structural / 21 environmental); BUILDFAIL **320**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 456, 2026-11-01): **a program's own `Class#===` decides every
+class test (1 DIFF→PASS).** `test_static_class_test_on_array_class_eqq` reopens
+`class Class` with `def ===(other) = true`, so CRuby answers true for every
+`K === v` (and the trailing `unless Integer === a` never runs). The emitter had
+folded `Hash === a`/`Integer === a` to `a.is_a?(...)` (the narrowing fold), so
+they answered false and the `unless` line printed. The reopening is emitted as
+the module `Class__reopen`, whose `===` nothing could call; the module is now
+emitted with `extend self` so its instance methods are callable as module
+functions, and before the static folds a `K === v` whose receiver is a class
+constant and whose program defines `Class#===` is emitted as
+`Class__reopen.===((v))` (operand read nil-tolerantly). Manifest delta is
+exactly 1 program: the target DIFF→**PASS**, byte-identical to CRuby on all
+three lines. Gate green (inventory unchanged, ledger agree=107 refuse=19
+diverge=2). Recorded in `experiments/2026-11-01-class-reopen-eqq.md`.
+Next item: the remaining 3 fixable DIFF rows (`test_string_case_map_default_i`
+(Unicode case mapping), `test_array_pad_through_sequence_receiver` (the
+nil-padding representation), `test_i1027` (the parked `String.new` rung)); the
+parked seams stay in `BLOCKERS.md`.
 
 Status (iteration 455, 2026-11-01): **a numeric `==` delegates to the other
 operand's `==` (1 DIFF→PASS).** `test_primitive_eq_user_class` differed on one

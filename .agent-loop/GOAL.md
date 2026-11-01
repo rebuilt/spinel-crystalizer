@@ -543,7 +543,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       delegate to the other operand's `==` (CRuby's `Integer#==` for a
       non-Numeric), fixing `test_primitive_eq_user_class` DIFF→PASS with one
       manifest row and no regressions, so the next adoption should read
-      **1,396 PASS, DIFF 94 (4 fixable), BUILDFAIL 320, REFUSED 7,347**. The
+      **1,396 PASS, DIFF 94 (4 fixable), BUILDFAIL 320, REFUSED 7,347**.
+      Iteration 456 makes a program-defined `Class#===` decide every class test
+      (the reopening module extends itself and `K === v` calls it instead of the
+      narrowing fold), fixing `test_static_class_test_on_array_class_eqq`
+      DIFF→PASS with one manifest row and no regressions, so the next adoption
+      should read **1,397 PASS, DIFF 93 (3 fixable), BUILDFAIL 320, REFUSED
+      7,347**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
