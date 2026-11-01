@@ -6,7 +6,6 @@ test_array_literal_range_past_end	nil-boundary	structural
 test_array_nil_bit_after_shift_and_backtrack	nil-extension	structural
 test_array_pad_through_sequence_receiver	array-index-semantics	fixable
 test_array_sum_kahan	float-math	environmental
-test_array_zip_empty_hash_arg	array-index-semantics	fixable
 test_block_autosplat	core-semantics	structural
 test_byref_param_name_group	string-faces	structural
 test_call_plan_renderer_result	method-version	structural
@@ -53,8 +52,6 @@ test_modifier_rescue_standard_error	exception-control-flow	structural
 test_mutable_str_into_str_array	mutable-string	structural
 test_nested_while_shared_header	analysis-hoisting	structural
 test_obj_array_map_element_root	array-index-semantics	structural
-test_optional_float_operand_hold	number-format	fixable
-test_optional_format_operand_hold	number-format	fixable
 test_or_default_never_nil	nil-flow	structural
 test_paren_def_body_versions	method-version	structural
 test_parentheses_hash_fallback	poly-container	structural
@@ -80,7 +77,6 @@ test_reopen_redef_subclass_override_between	method-version	structural
 test_require_dead_branch_shebang_entry	oracle-drift	environmental
 test_require_engine_branch	fs-engine	environmental
 test_root_constant_shadowed_by_module	class-display-name	structural
-test_route_bang_to_s_arg	string-faces	fixable
 test_ruby_engine_dead_branch	fs-engine	environmental
 test_safe_nav_arg_iterators	blockless-enumerator-value	structural
 test_safe_nav_blockless_enumerator	blockless-enumerator-value	structural

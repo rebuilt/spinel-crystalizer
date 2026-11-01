@@ -535,7 +535,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `String | SpStr` parameter (`sp_mut_to_s`; a no-op mutator still answers a
       fresh `""`), fixing `test_route_bang_to_s_arg` DIFF→PASS with one
       manifest row and no regressions, so the next adoption should read
-      **1,395 PASS, DIFF 95 (5 fixable), BUILDFAIL 320, REFUSED 7,347**. The
+      **1,395 PASS, DIFF 95 (5 fixable), BUILDFAIL 320, REFUSED 7,347**.
+      Iteration 454 adopts run `20261101-141218`: **1,395 PASS / DIFF 95 /
+      BUILDFAIL 320 / REFUSED 7,347**, its four transitions exactly iterations
+      450–453 (all DIFF→PASS), 0 regressions, the baseline re-baselined and the
+      four inventory rows removed. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

@@ -7758,6 +7758,22 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 454: run `20261101-141218` adopted (1,395 PASS) (2026-11-01)
+
+The driver's delta run at the iteration-453 HEAD is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,395 /
+DIFF 95 / EXITDIFF 2 / BUILDFAIL 320 / BUILDTIMEOUT 0 / REFUSED 7,347** over
+9,159 programs, with `crystal_corpus_gate.sh` reporting 0 regressions against
+the 1,391 baseline and the inventory 95/95 (5 fixable, 69 structural, 21
+environmental). Its four transitions are exactly iterations 450–453, all
+DIFF→PASS, with no PASS lost: `test_array_zip_empty_hash_arg` (the Hash argument
+of `zip`), `test_optional_float_operand_hold` (multi-`%p` formats and printed
+nil elements), `test_optional_format_operand_hold` (a `%` over a nilable global)
+and `test_route_bang_to_s_arg` (the `to_s` handle). The four rows leave
+`test/crystal_diff_inventory.tsv` (the driver recorded `inventory_rc 1`; it is
+`0` now), so the baseline diff is those four status rows only and every gate is
+green. Next item: the remaining 5 fixable DIFF rows.
+
 ### M3 iteration 453: `to_s` handed to a `String | SpStr` parameter keeps the handle (1 DIFF→PASS) (2026-11-01)
 
 `test_route_bang_to_s_arg` printed `"b"` where CRuby prints `"b!"`:

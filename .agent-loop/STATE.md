@@ -1,11 +1,28 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 453: to_s keeps the mutable-String handle)
-Base commit: `280113ed8` (iteration 452, % with a nilable global)
+Last updated: 2026-11-01 (iteration 454: run 20261101-141218 adopted)
+Base commit: `eac44b4a5` (iteration 453, to_s keeps the SpStr handle)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,395** expected at HEAD (adopted 1,391 from `20261101-131056`; +4 since);
+PASS **1,395** adopted at HEAD from run `20261101-141218` (0 regressions);
 DIFF **95** (5 fixable, 69 structural / 21 environmental); BUILDFAIL **320**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 454, 2026-11-01): **run `20261101-141218` adopted (1,395 PASS,
+0 regressions).** The driver's delta run at the iteration-453 HEAD is adopted
+and `test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,395 /
+DIFF 95 / EXITDIFF 2 / BUILDFAIL 320 / BUILDTIMEOUT 0 / REFUSED 7,347** over
+9,159 programs, with the corpus gate 0 regressions against the 1,391 baseline
+and the inventory 95/95 (5 fixable, 69 structural, 21 environmental). Its four
+transitions are exactly iterations 450–453, all DIFF→PASS with no PASS lost:
+`test_array_zip_empty_hash_arg`, `test_optional_float_operand_hold`,
+`test_optional_format_operand_hold` and `test_route_bang_to_s_arg`. The four
+rows leave `test/crystal_diff_inventory.tsv` (the driver recorded
+`inventory_rc 1`; it is `0` now), so the baseline diff is those four status rows
+only and every gate is green. Recorded in `docs/internals/crystal-backend.md`.
+Next item: the remaining 5 fixable DIFF rows (`test_primitive_eq_user_class`,
+`test_static_class_test_on_array_class_eqq`, `test_string_case_map_default_i`,
+`test_array_pad_through_sequence_receiver`, `test_i1027`); the `String.new`-rung
+seams and the poly-hash model stay parked in `BLOCKERS.md`.
 
 Status (iteration 453, 2026-11-01): **`to_s` handed to a `String | SpStr`
 parameter keeps the handle (1 DIFF→PASS).** `test_route_bang_to_s_arg` printed

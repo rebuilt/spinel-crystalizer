@@ -384,7 +384,7 @@ REFUSED     test_array_unshift_return
 PASS        test_array_values_at_float_index
 PASS        test_array_values_at_open_range
 PASS        test_array_zero_arg_set_ops
-DIFF        test_array_zip_empty_hash_arg
+PASS        test_array_zip_empty_hash_arg
 PASS        test_array_zip_no_args
 REFUSED     test_arysub_array_new_copy
 REFUSED     test_arysub_concat_arg_local
@@ -5578,8 +5578,8 @@ BUILDFAIL   test_op_method_bitwise
 PASS        test_op_method_shift
 REFUSED     test_opt_before_required_kwrest
 REFUSED     test_optional_class_keyword_argument_hold
-DIFF        test_optional_float_operand_hold
-DIFF        test_optional_format_operand_hold
+PASS        test_optional_float_operand_hold
+PASS        test_optional_format_operand_hold
 REFUSED     test_optional_global_receiver_hold
 PASS        test_optional_ivar_equality_hold
 REFUSED     test_or_abort_noreturn
@@ -7127,7 +7127,7 @@ DIFF        test_root_constant_shadowed_by_module
 REFUSED     test_root_scoped_constant_in_method
 REFUSED     test_round_half_mode
 REFUSED     test_round_precision_keyword_order
-DIFF        test_route_bang_to_s_arg
+PASS        test_route_bang_to_s_arg
 REFUSED     test_route_dispatch_instance_eval
 REFUSED     test_route_dispatch_instance_exec
 REFUSED     test_route_line_nil
