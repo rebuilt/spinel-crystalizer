@@ -139,6 +139,9 @@ typedef struct {
                           whose body pushes an SpStr into them; emitted as
                           Array(SpStr), with the call site's `[]` spelled to
                           match. */
+  NameSet poly_array_params; /* "scope@name" keys for user-method parameters a
+                          boxed-array call site hands a widened carrier to;
+                          emitted as Array(SpValue) so their stores box. */
   NameSet nilable_params;/* "scope@name" keys for user-method parameters that a
                             call site passes a literal nil to; emitted as T? so
                             the call compiles (Ruby accepts nil there). */
@@ -626,6 +629,7 @@ static void cr_pop_scope(CrGen *g, ScopeMark m) {
 static void cr_emit_expr(CrGen *g, int id, Buf *b);
 static int cr_param_is_spstr(CrGen *g, Scope *s, const char *name);
 static int cr_param_is_spstr_array(CrGen *g, Scope *s, const char *name);
+static int cr_param_is_poly_array(CrGen *g, Scope *s, const char *name);
 static int cr_param_is_nilable(CrGen *g, Scope *s, const char *name);
 static void cr_scan_spstr_params(CrGen *g);
 static void cr_scan_nilable_params(CrGen *g);
@@ -1434,6 +1438,10 @@ static void cr_emit_param_ann(CrGen *g, Scope *s, const char *name,
      it, an unguarded use raises at run time exactly as in Ruby). The
      analyzer's own nil marker only exists for the Int/Float nil bit. */
   int nilable = (lv && lv->nullable_int) || cr_param_is_nilable(g, s, name);
+  if (cr_param_is_poly_array(g, s, name)) {
+    buf_puts(b, " : Array(SpValue)");
+    return;
+  }
   if (cr_param_is_spstr_array(g, s, name)) {
     buf_puts(b, " : Array(SpStr)");
     return;
@@ -2408,6 +2416,13 @@ static int cr_param_is_spstr_array(CrGen *g, Scope *s, const char *name) {
   char key[192];
   cr_pin_scope_key(key, sizeof key, s, name);
   return nameset_has(&g->spstr_array_params, key);
+}
+
+static int cr_param_is_poly_array(CrGen *g, Scope *s, const char *name) {
+  if (!s || !name) return 0;
+  char key[192];
+  cr_pin_scope_key(key, sizeof key, s, name);
+  return nameset_has(&g->poly_array_params, key);
 }
 
 /* True when `id` is a direct argument whose callee parameter is emitted
@@ -3415,6 +3430,10 @@ static int cr_recv_pin_kind(CrGen *g, int recv) {
       Scope *sc0 = comp_scope_of(g->c, recv);
       LocalVar *lv0 = sc0 ? scope_local(sc0, rn) : NULL;
       if (lv0 && lv0->poly_array_pin) return 1;
+      if (lv0 && lv0->is_param && lv0->owner >= 1 &&
+          lv0->owner < g->c->nscopes &&
+          cr_param_is_poly_array(g, &g->c->scopes[lv0->owner], rn))
+        return 1;
     }
     return 0;
   }
@@ -4094,6 +4113,86 @@ static void cr_scan_spstr_array_params(CrGen *g) {
     char key[192];
     cr_pin_scope_key(key, sizeof key, owner, rn);
     cr_ns_add_key(&g->spstr_array_params, key, NULL);
+  }
+}
+
+/* A call argument that the emitter will build as the boxed Array(SpValue):
+   a local the analyzer widened (`poly_array_pin`), a local bound to such a
+   value, or a method/Array.new the analyzer widened (`ret_poly_array_pin`). */
+static int cr_boxed_array_src(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 6) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode) {
+    int b = nt_ref(g->nt, id, "body");
+    return cr_boxed_array_src(g, b, depth + 1);
+  }
+  if (k == NK_LocalVariableReadNode) {
+    const char *n = nt_str(g->nt, id, "name");
+    Scope *sc = comp_scope_of(g->c, id);
+    if (!n || !sc) return 0;
+    LocalVar *lv = scope_local(sc, n);
+    if (lv && lv->poly_array_pin) return 1;
+    for (int w = 0; w < g->nt->count; w++) {
+      if (nt_kind(g->nt, w) != NK_LocalVariableWriteNode) continue;
+      const char *wn = nt_str(g->nt, w, "name");
+      if (!wn || !sp_streq(wn, n)) continue;
+      if (comp_scope_of(g->c, w) != sc) continue;
+      if (cr_boxed_array_src(g, nt_ref(g->nt, w, "value"), depth + 1)) return 1;
+    }
+    return 0;
+  }
+  if (k != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  int recv = nt_ref(g->nt, id, "receiver");
+  int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+  if (nm && sp_streq(nm, "new") && recv >= 0 && argc == 2 &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "",
+               "Array")) {
+    Scope *sc = comp_scope_of(g->c, id);
+    if (sc && sc->ret_poly_array_pin) return 1;
+  }
+  if (nm) {
+    TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+    Scope *cs = cr_callee_scope(g, nm, rt, recv < 0);
+    if (cs && cs->ret_poly_array_pin) return 1;
+  }
+  return 0;
+}
+
+/* A user-method parameter that EVERY visible call site hands a boxed array is
+   itself the boxed carrier: emit it Array(SpValue) so its pushes/concats box.
+   Mixed call sites are left alone (the annotation would reject a concrete
+   array). */
+static void cr_scan_poly_array_params(CrGen *g) {
+  for (int si = 1; si < g->c->nscopes; si++) {
+    Scope *sc = &g->c->scopes[si];
+    if (sc->def_node < 0 || !sc->pnames || sc->nparams <= 0) continue;
+    for (int pi = 0; pi < sc->nparams; pi++) {
+      const char *pn = sc->pnames[pi];
+      if (!pn) continue;
+      int total = 0, boxed = 0;
+      for (int id = 0; id < g->nt->count; id++) {
+        if (nt_kind(g->nt, id) != NK_CallNode) continue;
+        const char *nm = nt_str(g->nt, id, "name");
+        if (!nm || (nm[0] == '_' && nm[1] == '_')) continue;
+        int recv = nt_ref(g->nt, id, "receiver");
+        TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+        Scope *cs = cr_callee_scope(g, nm, rt, recv < 0);
+        if (!cs) cs = cr_constructor_scope(g, nm, recv);
+        if (cs != sc) continue;
+        int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+        if (pi >= argc) continue;
+        total++;
+        if (cr_boxed_array_src(g, argv[pi], 0)) boxed++;
+        else break;   /* a concrete call site: do not widen this parameter */
+      }
+      if (total > 0 && boxed == total) {
+        char key[192];
+        cr_pin_scope_key(key, sizeof key, sc, pn);
+        cr_ns_add_key(&g->poly_array_params, key, NULL);
+      }
+    }
   }
 }
 
@@ -13055,6 +13154,26 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Array.new(size, default) in a method the analyzer widened
+     (`ret_poly_array_pin`: its value reaches a parameter an element write
+     widened, #4480): the value is built to hold heterogeneous elements, so
+     spell the boxed carrier. A concrete typed Array.new keeps its spelling. */
+  if (recv >= 0 && argc == 2 && block < 0 && sp_streq(name, "new") &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "",
+               "Array")) {
+    Scope *nsc = comp_scope_of(g->c, id);
+    if ((comp_ntype(g->c, id) == TY_POLY_ARRAY ||
+         (nsc && nsc->ret_poly_array_pin)) &&
+        cr_is_scalar_elem(comp_ntype(g->c, argv[1]))) {
+      buf_puts(b, "Array(SpValue).new(");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ", sp_box(");
+      cr_emit_expr(g, argv[1], b);
+      buf_puts(b, "))");
+      return 1;
+    }
+  }
   /* Array.new(arg) whose argument kind is not known at compile time: Ruby takes
      the array-copy form for an Array and the size form for an Integer, and the
      two spellings differ, so a union cannot be emitted without a run-time
@@ -19774,6 +19893,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_nilable_params(&g);
   cr_scan_scan_blocks(&g);
   cr_scan_spstr_array_params(&g);
+  cr_scan_poly_array_params(&g);
 
   /* Pass 1: declarations (classes, modules and top-level defs), so they are
      available to the executable statements that follow -- matching Ruby, where a
@@ -22553,6 +22673,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   free(g.default_hashes.names);
   free(g.spstr_params.names);
   free(g.spstr_returns.names);
+  free(g.poly_array_params.names);
   free(g.spstr_maybe.names);
   free(g.spstr_ivars.names);
   free((void *)g.parent);

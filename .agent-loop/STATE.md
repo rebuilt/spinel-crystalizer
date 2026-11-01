@@ -1,13 +1,33 @@
 # Loop state
 
-Last updated: 2026-10-31 (iteration 408: poly_array_pin literal widening)
+Last updated: 2026-11-01 (iteration 409: boxed-array parameter widening)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,314** adopted (run `20261031-174500`, 0 regressions), **1,343**
-expected at HEAD (iterations 400–408: +29, 0 PASS regressions); DIFF **105** (14
-fixable, 70 structural / 21 environmental); BUILDFAIL **346** expected (363 at
-the adopted run); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,363** expected;
+PASS **1,314** adopted (run `20261031-174500`, 0 regressions), **1,346**
+expected at HEAD (iterations 400–409: +32, 0 PASS regressions); DIFF **105** (14
+fixable, 70 structural / 21 environmental); BUILDFAIL **344** expected (363 at
+the adopted run); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,362** expected;
 Corpus is **9,159** programs.
+
+Status (iteration 409, 2026-11-01): **a boxed-array call site widens its callee
+parameter (3 PASS).** `grow(out) = out.concat([1.5, 2.5])` with
+`o = blank; grow(o)` and `blank = Array.new(0, 0)` failed because `blank` was
+built concrete, so `grow`'s untyped parameter specialised to `Array(Int64)` and
+its `concat` failed inside Crystal. The analyzer already carries the chain
+(`ret_poly_array_pin` on `blank`, `poly_array_pin` on `o`, #4480).
+`Array.new(size, default)` in a method with `ret_poly_array_pin` now emits the
+boxed carrier, guarded to a SCALAR default (the first cut also boxed
+`Array.new(2, [])` and regressed two baselined PASSes; the guard restores
+them). A new pre-scan `cr_scan_poly_array_params` marks a user-method parameter
+when EVERY visible call site hands it a boxed carrier; the parameter is emitted
+`Array(SpValue)` and `cr_recv_pin_kind` reports it boxed, so `concat`/pushes box.
+Manifest delta is 6 programs: `test_typed_array_into_mutated_poly_param`
+BUILDFAIL→**PASS**, `test_typed_array_kept_by_ivar_into_boxed_param_store` and
+`..._mutated_param` REFUSED→**PASS**,
+`test_poly_splice_float_array_keeps_integer` BUILDFAIL→**REFUSED**, and two
+PASSes hold. No baselined PASS changed status; no new DIFF. Recorded in
+`experiments/2026-11-01-boxed-array-param.md`. Next item: the remaining
+concat-element widening programs (3), then the 3+3+2 poly-hash store clusters.
 
 Status (iteration 408, 2026-10-31): **a literal handed to a widening parameter
 is built boxed (1 PASS).** `def add(list, x); list << x; end` with
@@ -210,13 +230,13 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 408): the
-4-program concat element-type widening cluster, then the 3+3+2 poly-hash store
-clusters and the remaining `undefined method 'n' for SpValue` hash-read seams. The
-boxed class test (`test_ptr_array_push_poly_local`) needs `sp_boxed_is?` AND a
-multi-argument boxed dispatch surface, because changing the `is_a?` condition
-breaks Crystal's narrowing of the following call — measured, parked for the
-dispatch rung.
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 409): the
+remaining concat element-type widening programs (3), then the 3+3+2 poly-hash
+store clusters and the remaining `undefined method 'n' for SpValue` hash-read
+seams. The boxed class test (`test_ptr_array_push_poly_local`) needs
+`sp_boxed_is?` AND a multi-argument boxed dispatch surface, because changing the
+`is_a?` condition breaks Crystal's narrowing of the following call — measured,
+parked for the dispatch rung.
 The 14 fixable DIFF rows are the other frontier.
 
 **Corpus history:** runs `20261029-034353`/`060440` were rejected as load artifacts (21/24 `BUILDTIMEOUT` under a 77 GiB host process; every regressed program passes on a quiet re-run). `20261029-064815` adopted 1,099 PASS, `20261029-083528` 1,113, `20261029-094407` 1,114, and `20261029-104723` 1,114 with BUILDFAIL down to 323, `20261029-120806` 1,119, `20261029-125834` 1,121, and `20261029-185031` 1,144 at HEAD. The corpus driver and the gate cap jobs by `MemAvailable` (5 here).

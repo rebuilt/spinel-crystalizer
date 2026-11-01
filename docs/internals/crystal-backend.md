@@ -7758,6 +7758,30 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 409: a boxed-array call site widens its callee parameter (3 PASS) (2026-11-01)
+
+`def grow(out) = out.concat([1.5, 2.5]); def blank = Array.new(0, 0);
+o = blank; grow(o)` fails because the emitter builds `blank`'s array concrete,
+so `grow`'s untyped parameter specialises to `Array(Int64)` and its `concat`
+fails. The analyzer already carries the chain (`ret_poly_array_pin` on `blank`,
+`poly_array_pin` on `o`, #4480) and iteration 408 honoured the local pin; this
+rung adds the two missing pieces. `Array.new(size, default)` inside a method
+with `ret_poly_array_pin` is emitted as the boxed carrier, guarded to a SCALAR
+default (the first cut also boxed `Array.new(2, [])` and regressed the
+baselined PASSes `array_new_container_default`/`array_new_fill_rooted` with an
+`SpValue` shovel; the scalar guard restores them). A new pre-scan
+`cr_scan_poly_array_params` marks a user-method parameter when EVERY visible
+call site hands it a boxed carrier (`cr_boxed_array_src`); the annotation is
+`Array(SpValue)` and `cr_recv_pin_kind` reports it boxed, so `concat`/pushes box.
+A mixed call-site set is left alone. Manifest delta is 6 programs:
+`test_typed_array_into_mutated_poly_param` BUILDFAIL→**PASS** and
+`test_typed_array_kept_by_ivar_into_boxed_param_store`/
+`..._mutated_param` REFUSED→**PASS**;
+`test_poly_splice_float_array_keeps_integer` BUILDFAIL→**REFUSED**; the two
+PASSes in the set hold. No baselined PASS changed status; no new DIFF. Gate
+green. Expected at HEAD: **PASS 1,346**, BUILDFAIL 344, REFUSED 7,362. Recorded
+in `experiments/2026-11-01-boxed-array-param.md`.
+
 ### M3 iteration 408: a literal handed to a widening parameter is built boxed (1 PASS) (2026-10-31)
 
 `def add(list, x); list << x; end` with `nums = [1, 2]; add nums, "three"`
