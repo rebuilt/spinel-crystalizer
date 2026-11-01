@@ -7758,6 +7758,25 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 443: Ruby's underscore-tolerant `String#to_i` on a boxed value (1 DIFF→PASS) (2026-11-01)
+
+`test_boxed_string_to_i_cruby` was a DIFF because the boxed helper
+`sp_to_i_any(x : String)` used Crystal's `to_i64`, which stops at the first
+underscore, while Ruby's `String#to_i` reads a single `_` BETWEEN digits
+(`"1_000"` is 1000, `"7__8"` is 7, `" -12_3x"` is -123). Probed: the typed arm
+already agrees (`sp_to_i_arg` → `sp_int_scan`, whose underscore arm requires a
+preceding and a following digit under the base), so only the boxed spelling was
+wrong. `sp_to_i_any` now calls the same non-strict scan, and the block holding
+`sp_int_scan`/`sp_conv_base`/`TypeError`/`RangeError` also tags on
+`uses_to_i_any`. Past the Int64 word both spellings still raise `RangeError`
+where CRuby answers a Bignum (the test records that limitation). Manifest delta
+is 9 programs (every `sp_to_i_any` emitter now carries `sp_int_scan`); a
+targeted run of all nine gives exactly the target DIFF→**PASS**, byte-identical
+to CRuby, plus iteration 436's still-un-adopted `test_block_next_value_join`
+BUILDFAIL→PASS, with no PASS regression and no other move. Gate green. Expected
+at HEAD: **PASS 1,388**, DIFF **102** (11 fixable), BUILDFAIL 320, REFUSED
+7,347. Recorded in `experiments/2026-11-01-boxed-to-i-underscore.md`.
+
 ### M3 iteration 442: `Array.new`'s negative-size message (1 DIFF→PASS) (2026-11-01)
 
 `test_array_new_size_before_literal_fill` was a DIFF with exactly one wrong

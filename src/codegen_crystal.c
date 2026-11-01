@@ -21194,11 +21194,15 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  raise ArgumentError.new(\"wrong number of arguments (given 1, expected 0)\")\n"
     "end\n\n");
   if (g.uses_to_i_any) buf_puts(&b,
+    /* Ruby's String#to_i reads `_` BETWEEN digits ("1_000" is 1000, "7__8"
+       is 7); Crystal's to_i64 stops at the first underscore, so the boxed arm
+       goes through the same Ruby-faithful scan the typed arm uses (which is
+       why that helper is tagged in below). */
     "def sp_to_i_any(x : String) : Int64\n"
-    "  x.to_i64(strict: false) { 0_i64 }\n"
+    "  sp_int_scan(x, 10_i64, false, \"Integer\")\n"
     "end\n"
     "def sp_to_i_any(x : SpStr) : Int64\n"
-    "  x.to_s.to_i64(strict: false) { 0_i64 }\n"
+    "  sp_int_scan(x.to_s, 10_i64, false, \"Integer\")\n"
     "end\n"
     "def sp_to_i_any(x : Int) : Int64\n"
     "  x.to_i64\n"
@@ -21711,7 +21715,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
      0x/0b/0o prefixes, so the runtime reproduces CRuby's answers and
      messages. Appended only when one of them was emitted. */
   if (g.uses_int_conv || g.uses_float_conv || g.uses_to_i_base ||
-      g.uses_to_f_any) buf_puts(&b,
+      g.uses_to_f_any || g.uses_to_i_any) buf_puts(&b,
     "class TypeError < Exception\n"
     "end\n"
     "class RangeError < Exception\n"

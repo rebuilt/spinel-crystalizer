@@ -493,7 +493,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       both operands (Ruby evaluates the fill before the check too)
       (`test_array_new_size_before_literal_fill` DIFF→PASS, two manifest rows,
       no regressions), so the next adoption should read **1,387 PASS, DIFF 103
-      (12 fixable), BUILDFAIL 320, REFUSED 7,347**. The
+      (12 fixable), BUILDFAIL 320, REFUSED 7,347**. Iteration 443 routes the
+      boxed `to_i` arm through the same Ruby-faithful scan the typed one uses
+      (a single `_` between digits is read), tagging `sp_int_scan` on
+      `uses_to_i_any` (`test_boxed_string_to_i_cruby` DIFF→PASS, nine manifest
+      rows, no regressions), so the next adoption should read **1,388 PASS,
+      DIFF 102 (11 fixable), BUILDFAIL 320, REFUSED 7,347**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

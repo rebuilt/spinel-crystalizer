@@ -1,11 +1,33 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 442: Array.new's negative-size message)
-Base commit: `9d3c5f831` (iteration 441, to_a/entries ignore a block)
+Last updated: 2026-11-01 (iteration 443: boxed String#to_i reads underscores)
+Base commit: `4dd04a88a` (iteration 442, Array.new negative-size message)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,387** expected at HEAD (adopted 1,380 from `20261101-050157`; +7 since);
-DIFF **103** (12 fixable, 70 structural / 21 environmental); BUILDFAIL **320**;
+PASS **1,388** expected at HEAD (adopted 1,380 from `20261101-050157`; +8 since);
+DIFF **102** (11 fixable, 70 structural / 21 environmental); BUILDFAIL **320**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 443, 2026-11-01): **Ruby's underscore-tolerant `String#to_i`
+on a boxed value (1 DIFF→PASS).** `test_boxed_string_to_i_cruby` was a DIFF
+because the boxed helper `sp_to_i_any(x : String)` used Crystal's `to_i64`,
+which stops at the first underscore, while Ruby reads a single `_` BETWEEN
+digits (`"1_000"` is 1000, `"7__8"` is 7, `" -12_3x"` is -123). A probe showed
+the typed arm already agrees (`sp_to_i_arg` → `sp_int_scan`), so `sp_to_i_any`
+now calls the same non-strict scan, and the block holding
+`sp_int_scan`/`sp_conv_base`/`TypeError`/`RangeError` also tags on
+`uses_to_i_any`. Manifest delta is 9 programs (every `sp_to_i_any` emitter);
+a targeted run of all nine gives exactly the target DIFF→**PASS**,
+byte-identical to CRuby, plus iteration 436's still-un-adopted
+`test_block_next_value_join` BUILDFAIL→PASS, with no PASS regression and no
+other move. Past the Int64 word both spellings raise `RangeError` where CRuby
+answers a Bignum (unchanged, recorded by the test). Gate green (inventory
+105/105, ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-01-boxed-to-i-underscore.md`.
+Next item: the other fixable DIFF rows (`test_string_lshift_int_codepoint`,
+`test_route_bang_to_s_arg`, `test_optional_format_operand_hold`,
+`test_string_replace_prepend_insert_clear`) and the remaining concat
+element-type programs; the poly-hash store model stays parked in `BLOCKERS.md`
+(boxed-hash model).
 
 Status (iteration 442, 2026-11-01): **`Array.new`'s negative-size message (1
 DIFF→PASS).** `test_array_new_size_before_literal_fill` differed in exactly one
