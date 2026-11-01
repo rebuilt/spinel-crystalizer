@@ -1,11 +1,33 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 439: stored blockless select/reject with_index)
-Base commit: `3a6e41265` (checkpoint: the analyzer desugar that landed it)
+Last updated: 2026-11-01 (iteration 440: a blockless Range#sort_by enumerator)
+Base commit: `03eb7b577` (iteration 439, stored filter with_index)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,384** expected at HEAD (adopted 1,380 from `20261101-050157`; +4 since);
-DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL **321**;
+PASS **1,385** expected at HEAD (adopted 1,380 from `20261101-050157`; +5 since);
+DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL **320**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 440, 2026-11-01): **a blockless `Range#sort_by` enumerator (1
+PASS).** `test_range_blockless_sort_by_enumerator` failed because Crystal's
+`Range` has no `sort_by` (nor `sort`: both are `Indexable` methods) for either
+the blockless or the block form. The backend represents a Range Enumerator
+eagerly (the `Range#each` no-block precedent), so `sort_by` with zero arguments
+on a `TY_RANGE`/`RangeNode` receiver now emits `(recv).to_a.sort`, and with a
+block `(recv).to_a.sort_by { }`; the iteration-439 desugar already rewrites the
+stored `e.each { }`/`.with_index { }` into that block form. CRuby's measured
+answers drove two more pieces: `Enumerator#to_a` ignores a block while Crystal's
+`to_a(&)` maps, so `to_a`/`entries` with a block over this value drops the block,
+and the render-position `.class` of a local bound to the blockless call answers
+`SpClassName.new("Enumerator")`. Manifest delta is exactly 1 program:
+`test_range_blockless_sort_by_enumerator` BUILDFAIL→**PASS**, byte-identical to
+CRuby; a 157-program targeted run (every top-level test mentioning `sort_by`
+plus the Range-walking tests) gives exactly this one transition, no PASS
+regression, no new DIFF. Gate green (inventory 105/105, ledger agree=107
+refuse=19 diverge=2). Recorded in
+`experiments/2026-11-01-range-blockless-sort-by.md`.
+Next item: the remaining concat element-type programs
+(`test_array_concat_boxed_into_nilable_number`, `test_concat_value_unheld_receiver`);
+the poly-hash store model stays parked in `BLOCKERS.md` (boxed-hash model).
 
 Status (iteration 439, 2026-11-01): **a stored blockless `select`/`reject`
 driven by `.with_index` (1 PASS).** `test_stored_filter_enumerator_with_index`

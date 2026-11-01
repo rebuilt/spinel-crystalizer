@@ -5596,6 +5596,56 @@ static int cr_local_write_may_nil(CrGen *g, int id) {
   return an_tail_answers_nil(g->c, mi) || cs->ret_obj_may_nil;
 }
 
+/* A blockless `Range#sort_by` call -- the Enumerator Ruby answers (Crystal's
+   Range has no sort_by at all, so every such program was a build error). The
+   emitter materializes it as the SORTED element array, as the blockless
+   Range#each arm materializes its members, so the places that ask about the
+   VALUE rather than the elements (`.class`, a block handed to `to_a`) need to
+   recognise the shape. */
+static int cr_blockless_rng_sort_by(CrGen *g, int call) {
+  if (call < 0 || nt_kind(g->nt, call) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, call, "name");
+  int an = 0;
+  int args = nt_ref(g->nt, call, "arguments");
+  if (args >= 0) nt_arr(g->nt, args, "arguments", &an);
+  if (!nm || !sp_streq(nm, "sort_by") || an != 0 || nt_ref(g->nt, call, "block") >= 0)
+    return 0;
+  int r = nt_ref(g->nt, call, "receiver");
+  if (r < 0) return 0;
+  if (comp_ntype(g->c, r) != TY_RANGE && nt_kind(g->nt, r) != NK_RangeNode) return 0;
+  return !cr_user_method_ok(g, "sort_by", comp_ntype(g->c, r), 0);
+}
+
+/* The same shape behind the parentheses/statement list the stored-enumerator
+   desugar wraps a stored stage call in (`( __enum_src = recv; __enum_src.sort_by )`). */
+static int cr_value_blockless_rng_sort_by(CrGen *g, int v) {
+  for (int h = 0; h < 8 && v >= 0 && nt_kind(g->nt, v) == NK_ParenthesesNode; h++) {
+    int body = nt_ref(g->nt, v, "body");
+    int inner = cr_single_expr(g->nt, body);
+    if (inner < 0) inner = cr_tail_stmt(g, body);
+    v = inner;
+  }
+  return cr_blockless_rng_sort_by(g, v);
+}
+
+/* A local whose single write (in this scope) is such a call. */
+static int cr_local_binds_blockless_rng_sort_by(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_LocalVariableReadNode) return 0;
+  const char *rn = nt_str(g->nt, id, "name");
+  Scope *sc = comp_scope_of(g->c, id);
+  if (!rn || !sc) return 0;
+  int w = -1, nw = 0;
+  for (int x = 0; x < g->nt->count; x++) {
+    if (nt_kind(g->nt, x) != NK_LocalVariableWriteNode) continue;
+    if (comp_scope_of(g->c, x) != sc) continue;
+    const char *xn = nt_str(g->nt, x, "name");
+    if (!xn || !sp_streq(xn, rn)) continue;
+    w = x; nw++;
+  }
+  if (nw != 1 || w < 0) return 0;
+  return cr_value_blockless_rng_sort_by(g, nt_ref(g->nt, w, "value"));
+}
+
 /* Is this ivar's DECLARATION nilable-typed (the class never assigns it in an
    initialize, so the emitter writes `T?`)? Keyed by class index so the same
    name in another class cannot answer. */
@@ -13932,6 +13982,27 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* `Range#sort_by`: Crystal's Range has no sort_by at all (its Enumerable
+     face stops at the walks `select`/`map`, and `sort`/`sort_by` are
+     Indexable-only), so every such program was a build error. Ruby's block
+     form answers the sorted elements; the blockless form answers an Enumerator
+     over them. The backend's Enumerator is eager (see the blockless
+     Range#each arm), so the value is the SORTED element array and a block is
+     Ruby's key block applied to those elements. */
+  if (recv >= 0 && argc == 0 && sp_streq(name, "sort_by") &&
+      (srt == TY_RANGE || nt_kind(g->nt, recv) == NK_RangeNode) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".to_a");
+    if (block >= 0) {
+      buf_puts(b, ".sort_by");
+      cr_emit_block(b, g, block, 0, recv, "sort_by");
+    } else {
+      buf_puts(b, ".sort");
+    }
+    return 1;
+  }
+
   /* `sort_by` with a block over a POLY array: Crystal's sort_by compares its
      keys with `<=>`, which a union key type has no single definition for (the
      failure lands inside Crystal's own Number#<=>). Ruby's sort_by is a stable
@@ -14555,6 +14626,16 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       return 1;
     }
     buf_printf(b, "%c(", name[0]); cr_emit_expr(g, recv, b); buf_puts(b, ")");
+    return 1;
+  }
+  /* Ruby's `Enumerator#to_a` ignores a block -- the enumerator drives the
+     underlying method with none -- while Crystal's `to_a(&)` MAPS. The
+     materialized Range#sort_by enumerator therefore takes Ruby's answer with
+     the block dropped (`(10..11).sort_by.to_a { |x| -x }` is [10, 11]). */
+  if (recv >= 0 && block >= 0 && argc == 0 &&
+      (sp_streq(name, "to_a") || sp_streq(name, "entries")) &&
+      (cr_blockless_rng_sort_by(g, recv) || cr_local_binds_blockless_rng_sort_by(g, recv))) {
+    cr_emit_expr(g, recv, b);
     return 1;
   }
   /* `arr.<stage>.with_index(...)` chains (map/each/select/reject) and their
@@ -15913,6 +15994,14 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       }
     }
     if (render) {
+      /* A blockless `Range#sort_by` is Ruby's Enumerator; the value is the
+         materialized sorted Array (see the sort_by arm), so name the Ruby
+         class directly, as the module case above does. */
+      if (cr_local_binds_blockless_rng_sort_by(g, recv) ||
+          cr_blockless_rng_sort_by(g, recv)) {
+        buf_puts(b, "SpClassName.new(\"Enumerator\")");
+        return 1;
+      }
       /* A shared-mutable SpStr is Ruby's String; the runtime name shim knows
          Crystal's names, not this wrapper, so the mut-aware shim answers
          "String" for it before delegating. */

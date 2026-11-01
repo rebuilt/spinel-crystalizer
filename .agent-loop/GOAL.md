@@ -476,7 +476,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       hash-iter desugar's written-once/read-once local resolution
       (`test_stored_filter_enumerator_with_index` BUILDFAIL→PASS, exactly one
       manifest row, no regressions, no new DIFF), so the next adoption should
-      read **1,384 PASS, BUILDFAIL 321, REFUSED 7,347**. The
+      read **1,384 PASS, BUILDFAIL 321, REFUSED 7,347**. Iteration 440 spells
+      `Range#sort_by` (Crystal's Range has neither `sort` nor `sort_by`) as
+      `(recv).to_a.sort`/`.sort_by { }`, drops the block Ruby's `to_a` ignores
+      and names the blockless value's `.class` Enumerator
+      (`test_range_blockless_sort_by_enumerator` BUILDFAIL→PASS, exactly one
+      manifest row, no regressions, no new DIFF), so the next adoption should
+      read **1,385 PASS, BUILDFAIL 320, REFUSED 7,347**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

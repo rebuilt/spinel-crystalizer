@@ -7758,6 +7758,28 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 440: a blockless `Range#sort_by` enumerator (1 BUILDFAIL→PASS) (2026-11-01)
+
+Crystal's `Range` has no `sort_by` (nor `sort`: both live on `Indexable`, not on
+the Enumerable face a Range exposes), so `test_range_blockless_sort_by_enumerator`
+failed for both forms. Ruby's blockless `sort_by` answers an Enumerator over the
+elements, and the backend represents a Range Enumerator eagerly (the same model
+the blockless `Range#each` arm uses). `sort_by` with zero arguments on a
+`TY_RANGE`/`RangeNode` receiver now emits `(recv).to_a.sort`, and with a block
+`(recv).to_a.sort_by { }`; the stored-enumerator desugar from iteration 439
+already rewrites `e.each { }`/`.with_index { }` into that block form. Two seams
+followed from CRuby's answers (measured): `Enumerator#to_a` IGNORES a block while
+Crystal's `to_a(&)` maps, so `to_a`/`entries` with a block over this value drops
+the block; and the render-position `.class` of a local bound to the blockless
+call answers `SpClassName.new("Enumerator")`, since the value is the materialized
+Array. Manifest delta is exactly 1 program (the target was already emitted as a
+BUILDFAIL; no other corpus program calls `sort_by` on a Range): BUILDFAIL→**PASS**,
+byte-identical to CRuby. A targeted run of 157 programs (every top-level test
+mentioning `sort_by` plus the Range-walking tests) gives exactly this one
+transition, no PASS regression, no new DIFF. Gate green. Expected at HEAD:
+**PASS 1,385**, BUILDFAIL 320, REFUSED 7,347. Recorded in
+`experiments/2026-11-01-range-blockless-sort-by.md`.
+
 ### M3 iteration 439: a stored blockless `select`/`reject` driven by `.with_index` (1 BUILDFAIL→PASS) (2026-11-01)
 
 `test_stored_filter_enumerator_with_index` stores a blockless stage call and
