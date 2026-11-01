@@ -15435,8 +15435,12 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0) &&
       cr_block_single_required_param(g, block)) {
     int all_arr = 1;
-    for (int i = 0; i < argc; i++)
-      if (!ty_is_array(comp_ntype(g->c, argv[i]))) all_arr = 0;
+    for (int i = 0; i < argc; i++) {
+      int ai = cr_peek(g, argv[i]);
+      if (!ty_is_array(comp_ntype(g->c, argv[i])) &&
+          !ty_is_hash(comp_ntype(g->c, ai)) && nt_kind(g->nt, ai) != NK_HashNode)
+        all_arr = 0;
+    }
     if (all_arr) {
       char rtmp[48];
       snprintf(rtmp, sizeof rtmp, "__sp_zip_r%d", g->tmp_seq++);
@@ -15446,7 +15450,17 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       for (int i = 0; i < argc; i++) {
         if (i) buf_puts(b, ", ");
         buf_puts(b, "sp_zip_pad(");
-        cr_emit_expr(g, argv[i], b);
+        int ai = cr_peek(g, argv[i]);
+        if (ty_is_hash(comp_ntype(g->c, ai)) || nt_kind(g->nt, ai) == NK_HashNode) {
+          /* Ruby zips a Hash as its [key, value] pairs. */
+          char pv[32];
+          snprintf(pv, sizeof pv, "__spzp%d", g->tmp_seq++);
+          buf_puts(b, "(");
+          cr_emit_expr(g, argv[i], b);
+          buf_printf(b, ").to_a.map { |%s| [%s[0], %s[1]] }", pv, pv, pv);
+        } else {
+          cr_emit_expr(g, argv[i], b);
+        }
         buf_printf(b, ", %s.size)", rtmp);
       }
       buf_puts(b, ").map(&.to_a).each");
@@ -15492,9 +15506,23 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      argument is not an Array (a Range or an upto/downto iterator -- the shapes
      whose length Ruby may exceed the receiver's); an all-Array call keeps the
      concrete `zip`, since `zip?` would widen every element to nilable. */
+  /* A `zip` whose argument is a Hash (possibly behind parentheses) is Ruby's
+     pair walk; it is materialized below. Such a receiver may also be a POLY
+     value (`[[1], [2]].map { |a| a.zip({}) }` types its block parameter poly
+     even though the element is an Array), so the array test below accepts it
+     for this shape only. */
+  int zip_hash_arg = 0;
+  if (recv >= 0 && block < 0 && sp_streq(name, "zip")) {
+    for (int i = 0; i < argc; i++) {
+      int ai = cr_peek(g, argv[i]);
+      if (ty_is_hash(comp_ntype(g->c, ai)) || nt_kind(g->nt, ai) == NK_HashNode)
+        zip_hash_arg = 1;
+    }
+  }
   if (recv >= 0 && block < 0 &&
       (sp_streq(name, "values_at") || sp_streq(name, "zip")) &&
-      ty_is_array(comp_ntype(g->c, recv))) {
+      (ty_is_array(comp_ntype(g->c, recv)) ||
+       (zip_hash_arg && (srt == TY_POLY || ty_is_obj_array(srt))))) {
     /* `arr.values_at` with no index answers []; Crystal's values_at needs at
        least one. `first(0)` is an empty Array of the right element type. */
     if (sp_streq(name, "values_at") && argc == 0) {
@@ -15503,23 +15531,44 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       return 1;
     }
     const char *m = name;
+    int any_hash = 0;
     if (sp_streq(name, "zip")) {
       /* Only an argument whose Crystal spelling is a Range or an iterator
          (a shapes whose length Ruby may exceed the receiver's) asks for the
          padding form; an Array keeps concrete `zip`, and an unknown/user
          argument keeps its existing path (Ruby's to_ary conversion is a
-         separate gap). */
+         separate gap). A HASH argument is Ruby's [key, value] pair walk, which
+         Crystal's zip cannot read at all (its Hash has no positional read); it
+         is materialized as the pair array below and always takes the PADDING
+         form, since the hash is usually shorter than the receiver. */
       for (int i = 0; i < argc; i++) {
         TyKind at = comp_ntype(g->c, argv[i]);
+        int ai = cr_peek(g, argv[i]);
         if (at == TY_RANGE || at == TY_STR_RANGE || at == TY_ENUMERATOR) {
           m = "zip?";
-          break;
         }
+        if (ty_is_hash(at) || ty_is_hash(comp_ntype(g->c, ai)) ||
+            nt_kind(g->nt, ai) == NK_HashNode) any_hash = 1;
       }
+      if (any_hash) m = "zip?";
     }
     cr_emit_recv(g, recv, b);
     buf_printf(b, ".%s(", m);
-    cr_emit_args(g, argv, argc, b);
+    for (int i = 0; i < argc; i++) {
+      if (i) buf_puts(b, ", ");
+      int ai = cr_peek(g, argv[i]);
+      if (sp_streq(name, "zip") &&
+          (ty_is_hash(comp_ntype(g->c, argv[i])) ||
+           ty_is_hash(comp_ntype(g->c, ai)) || nt_kind(g->nt, ai) == NK_HashNode)) {
+        char pv[32];
+        snprintf(pv, sizeof pv, "__spzp%d", g->tmp_seq++);
+        buf_puts(b, "(");
+        cr_emit_expr(g, argv[i], b);
+        buf_printf(b, ").to_a.map { |%s| [%s[0], %s[1]] }", pv, pv, pv);
+      } else {
+        cr_emit_expr(g, argv[i], b);
+      }
+    }
     buf_puts(b, sp_streq(name, "zip") ? ").map(&.to_a)" : ").to_a");
     return 1;
   }

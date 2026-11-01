@@ -1,11 +1,35 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 449: run 20261101-131056 adopted)
-Base commit: `ff53e6994` (iteration 448, String#insert negative index)
+Last updated: 2026-11-01 (iteration 450: Array#zip with a Hash argument)
+Base commit: `e7eca375e` (iteration 449, run 20261101-131056 adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,391** adopted at HEAD from run `20261101-131056` (0 regressions);
-DIFF **99** (9 fixable, 69 structural / 21 environmental); BUILDFAIL **320**;
+PASS **1,392** expected at HEAD (adopted 1,391 from `20261101-131056`; +1 since);
+DIFF **98** (8 fixable, 69 structural / 21 environmental); BUILDFAIL **320**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 450, 2026-11-01): **`Array#zip` with a Hash argument (1
+DIFF→PASS).** `test_array_zip_empty_hash_arg` produced no stdout at all:
+`[1, 2].zip({})` was emitted with the raw Hash argument and Crystal's `zip`
+reads its argument positionally, so the binary died with `Index out of bounds`
+inside `hash.cr`. Ruby enumerates a Hash as its `[key, value]` pairs and pads a
+short argument with nil, which is Crystal's `zip?`. Both `zip` arms now
+materialize a Hash argument as `(<arg>).to_a.map { |kv| [kv[0], kv[1]] }` and
+take the padding form (`zip?`, or `sp_zip_pad` in the block arm); the hash test
+peeks through parentheses (`zip(({}))`), and the non-block arm also accepts a
+POLY/object-array receiver because `[[1], [2]].map { |a| a.zip({}) }` types its
+block parameter poly even though the element is an Array. Manifest delta is
+exactly 1 program: the target DIFF→**PASS**, byte-identical to CRuby on all
+nine lines including the block form's yields. Gate green (inventory unchanged,
+ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-01-zip-hash-argument.md`.
+Next item: the remaining 8 fixable DIFF rows (`test_route_bang_to_s_arg`,
+`test_optional_format_operand_hold`, `test_primitive_eq_user_class` -- whose
+single differing line needs the numeric `==` to delegate to the operand's `==`,
+guarded on the callee's parameter spelling -- `test_static_class_test_on_array_class_eqq`,
+`test_string_case_map_default_i`, `test_array_pad_through_sequence_receiver`,
+`test_optional_float_operand_hold`, `test_i1027`); the transitive
+`String | SpStr` annotation and the parked `Array(SpStr)` pin stay on the queue,
+as does the poly-hash store model in `BLOCKERS.md`.
 
 Status (iteration 449, 2026-11-01): **run `20261101-131056` adopted (1,391 PASS,
 0 regressions).** The driver's delta run at the iteration-448 HEAD is adopted

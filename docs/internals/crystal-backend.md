@@ -7758,6 +7758,24 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 450: `Array#zip` with a Hash argument (1 DIFF→PASS) (2026-11-01)
+
+`test_array_zip_empty_hash_arg` produced no stdout at all: `[1, 2].zip({})` was
+emitted with the raw Hash argument and Crystal's `zip` reads its argument
+positionally, so the binary died with `Index out of bounds` inside
+`hash.cr`. Ruby enumerates a Hash as its `[key, value]` pairs and pads a short
+argument with nil, which is Crystal's `zip?`. Both `zip` arms now materialize a
+Hash argument as `(<arg>).to_a.map { |kv| [kv[0], kv[1]] }` and take the
+padding form (`zip?`, or `sp_zip_pad` in the block arm). Three shapes the test
+exercises had to be covered: the parenthesis through which `zip(({}))` passes
+(the hash test peeks), a POLY receiver — `[[1], [2]].map { |a| a.zip({}) }`
+types its block parameter `poly` although the element is an Array — and the
+block form's own all-Arrays guard. Manifest delta is exactly 1 program: the
+target DIFF→**PASS**, byte-identical to CRuby on all nine lines including the
+block form's yields. Gate green. Expected at HEAD: **PASS 1,392**, DIFF **98**
+(8 fixable), BUILDFAIL 320, REFUSED 7,347. Recorded in
+`experiments/2026-11-01-zip-hash-argument.md`.
+
 ### M3 iteration 449: run `20261101-131056` adopted (1,391 PASS) (2026-11-01)
 
 The driver's delta run at the iteration-448 HEAD is adopted and

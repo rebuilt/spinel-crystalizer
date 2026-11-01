@@ -516,7 +516,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       Iteration 449 adopts run `20261101-131056`: **1,391 PASS / DIFF 99 /
       BUILDFAIL 320 / REFUSED 7,347**, its three transitions exactly iterations
       445 and 448 (all DIFF→PASS), 0 regressions, the baseline re-baselined and
-      the three inventory rows removed. The
+      the three inventory rows removed. Iteration 450 materializes a Hash
+      argument of `zip` as its Ruby pair array and takes the padding form
+      (`test_array_zip_empty_hash_arg` DIFF→PASS, exactly one manifest row, no
+      regressions), so the next adoption should read **1,392 PASS, DIFF 98
+      (8 fixable), BUILDFAIL 320, REFUSED 7,347**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
