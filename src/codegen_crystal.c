@@ -411,6 +411,8 @@ typedef struct {
                           the `T?` helpers (Ruby answers nil on empty). */
   int uses_concat_n;   /* a multi-argument `concat` went through sp_concat_n (it
                           snapshots each argument before appending, as Ruby does). */
+  int uses_concat_maybe_nil; /* `concat` with a nilable array operand emitted
+                           the explicit nil guard (and its TypeError). */
   int uses_concat_any; /* `concat` onto the boxed carrier went through
                           sp_concat_any (it boxes a concrete argument's elements). */
   int uses_io_pid;     /* IO#pid was emitted; the closed-stream-checking helper
@@ -5554,6 +5556,44 @@ static int cr_value_maybe_nil(CrGen *g, int id) {
                 sp_streq(nm, "fetch") || sp_streq(nm, "index") ||
                 sp_streq(nm, "rindex") || sp_streq(nm, "find_index") ||
                 sp_streq(nm, "find") || sp_streq(nm, "detect"));
+}
+
+/* The CallNode a local read's single write in the same scope is bound from
+   (through parentheses), or -1: `x = maybe_array(b)` makes x's emitted value
+   whatever the call answers, including its nilable answer. */
+static int cr_local_write_call(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_LocalVariableReadNode) return -1;
+  const char *rn = nt_str(g->nt, id, "name");
+  Scope *sc = comp_scope_of(g->c, id);
+  if (!rn || !sc) return -1;
+  int w = -1, nw = 0;
+  for (int x = 0; x < g->nt->count; x++) {
+    if (nt_kind(g->nt, x) != NK_LocalVariableWriteNode) continue;
+    if (comp_scope_of(g->c, x) != sc) continue;
+    const char *xn = nt_str(g->nt, x, "name");
+    if (!xn || !sp_streq(xn, rn)) continue;
+    w = x; nw++;
+  }
+  if (nw != 1 || w < 0) return -1;
+  int v = nt_ref(g->nt, w, "value");
+  while (v >= 0 && nt_kind(g->nt, v) == NK_ParenthesesNode)
+    v = cr_single_expr(g->nt, nt_ref(g->nt, v, "body"));
+  return (v >= 0 && nt_kind(g->nt, v) == NK_CallNode) ? v : -1;
+}
+
+/* True when the local's single write is a bare call to a user method whose
+   tail may answer nil (`def maybe(b) = b ? [1] : nil`): Crystal types the
+   local's value nilable even though the analyzer typed the call concretely. */
+static int cr_local_write_may_nil(CrGen *g, int id) {
+  int call = cr_local_write_call(g, id);
+  if (call < 0 || nt_ref(g->nt, call, "block") >= 0) return 0;
+  if (nt_ref(g->nt, call, "receiver") >= 0) return 0;
+  const char *nm = nt_str(g->nt, call, "name");
+  if (!nm) return 0;
+  Scope *cs = cr_callee_scope(g, nm, TY_UNKNOWN, 1);
+  if (!cs || cs->body < 0) return 0;
+  int mi = (int)(cs - g->c->scopes);
+  return an_tail_answers_nil(g->c, mi) || cs->ret_obj_may_nil;
 }
 
 /* Is this ivar's DECLARATION nilable-typed (the class never assigns it in an
@@ -13122,6 +13162,26 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* `a.concat(x)` where x is a local bound to a user method whose tail may
+     answer nil: Crystal types the local's value `Array(T)?`, and Array#concat
+     has no overload for the union, while Ruby raises TypeError for a nil
+     argument and appends an Array. Guard the nil arm explicitly; the non-nil
+     arm keeps the raw concat, so an operand whose array arm does not match
+     the receiver still keeps its honest build error. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "concat") &&
+      ty_is_array(srt) && cr_local_write_may_nil(g, argv[0]) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_concat_maybe_nil = 1;
+    buf_puts(b, "(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ".nil? ? (raise TypeError.new(\"no implicit conversion of "
+               "nil into Array\")) : (");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ").concat(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, "))");
+    return 1;
+  }
   /* A LITERAL receiver concatenated with an array that may hold nil (or a
      foreign element kind) needs the widened element spelling: Crystal's
      `Array(Int64)#concat(Array(Int64?))` does not build, while Ruby simply
@@ -22777,6 +22837,9 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  other = other.dup\n"
     "  other.each { |x| a << sp_box(x.to_i64) }\n"
     "  a\n"
+    "end\n\n");
+  if (g.uses_concat_maybe_nil) buf_puts(&b,
+    "class TypeError < Exception\n"
     "end\n\n");
 
   /* The multi-argument form onto the boxed carrier: same snapshot rule as

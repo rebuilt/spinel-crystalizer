@@ -7758,6 +7758,22 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 438: concat with a nilable array operand (1 PASS) (2026-11-01)
+
+`test_array_concat_nil_operand` binds `x = maybe_array(false)`, whose method has
+a nil branch: Crystal infers `Array(Int64)?`, and `a.concat(x)` has no overload
+for the union (Ruby raises TypeError for the nil argument). `cr_local_write_call`
+resolves the call behind a local's single write, and `cr_local_write_may_nil`
+asks the analyzer's tail-nil walk (`an_tail_answers_nil`) plus
+`ret_obj_may_nil`; a one-argument blockless `concat` on an array then emits an
+explicit nil guard that raises Ruby's `no implicit conversion of nil into Array`
+for the nil arm and keeps the raw concat otherwise, so a non-matching array arm
+still keeps its honest build error. `TypeError` is gated. Manifest delta is
+exactly 1 program: `test_array_concat_nil_operand` BUILDFAIL→**PASS**,
+byte-identical to CRuby; no other emission moved, no PASS regression, no new
+DIFF. Gate green. Expected at HEAD: **PASS 1,383**, BUILDFAIL 322, REFUSED
+7,347. Recorded in `experiments/2026-11-01-concat-nil-operand.md`.
+
 ### M3 iteration 437: a mixed String/SpStr literal: element size, sort and class (1 PASS) (2026-11-01)
 
 `test_issue_3227_container` reads elements of `box = [a, "z", 1]` (a stored

@@ -1,11 +1,28 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 437: mixed String/SpStr literal seams)
+Last updated: 2026-11-01 (iteration 438: concat with a nilable array operand)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,382** expected at HEAD (adopted 1,380 from `20261101-050157`; +2 since);
-DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL **323**;
+PASS **1,383** expected at HEAD (adopted 1,380 from `20261101-050157`; +3 since);
+DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL **322**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 438, 2026-11-01): **concat with a nilable array operand (1
+PASS).** `test_array_concat_nil_operand` binds `x = maybe_array(false)` whose
+method has a nil branch, so Crystal infers `Array(Int64)?` and `a.concat(x)`
+has no overload for the union (Ruby raises TypeError). `cr_local_write_call`
+resolves the call behind a local's single write and `cr_local_write_may_nil`
+asks the analyzer's tail-nil walk plus `ret_obj_may_nil`; a one-argument
+blockless `concat` on an array then emits an explicit nil guard raising Ruby's
+`no implicit conversion of nil into Array`, keeping the raw concat otherwise
+(so a non-matching array arm keeps its honest build error). `TypeError` is
+gated. Manifest delta is exactly 1 program: `test_array_concat_nil_operand`
+BUILDFAIL→**PASS**, byte-identical to CRuby; no other emission moved, no PASS
+regression, no new DIFF. Recorded in
+`experiments/2026-11-01-concat-nil-operand.md`.
+Next item: the parked poly-hash model for union hash stores, then the
+stored-filter/with_index enumerator and the `Range#sort_by` enumerator (the
+remaining concat element-type programs need array widening).
 
 Status (iteration 437, 2026-11-01): **a mixed String/SpStr literal: element
 size, sort and class (1 PASS).** `test_issue_3227_container` reads elements of
@@ -677,7 +694,7 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 437): the
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 438): the
 parked poly-hash model for union hash stores, then the remaining concat
 element-type programs, the stored-filter/with_index enumerator and the
 `Range#sort_by` enumerator. The boxed class test (`test_ptr_array_push_poly_local`)

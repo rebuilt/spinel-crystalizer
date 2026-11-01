@@ -467,8 +467,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       Iteration 437 fixes the mixed String/SpStr literal seams of
       `test_issue_3227_container` (element size, `sort` via `sp_cmp_any`,
       `String#*` via `sp_str_mul`, `.class` via `sp_class_of_mut`; all gated;
-      BUILDFAIL→PASS, no regressions, no new DIFF), so the next adoption should
-      read **1,382 PASS, BUILDFAIL 323, REFUSED 7,347**. The
+      BUILDFAIL→PASS, no regressions, no new DIFF). Iteration 438 guards a
+      `concat` whose operand local is bound to a user method with a nil tail
+      (`test_array_concat_nil_operand` BUILDFAIL→PASS, exactly one manifest
+      row, no regressions, no new DIFF), so the next adoption should read
+      **1,383 PASS, BUILDFAIL 322, REFUSED 7,347**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
