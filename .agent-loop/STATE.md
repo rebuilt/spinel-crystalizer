@@ -1,11 +1,38 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 445: `s << int` appends the codepoint)
-Base commit: `c96d3604d` (iteration 444, run 20261101-120700 adopted)
+Last updated: 2026-11-01 (iteration 446: zero-arg String.new probe, reverted)
+Base commit: `e6d1a4f77` (iteration 445, `s << int` codepoint)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,390** expected at HEAD (adopted 1,388 from `20261101-120700`; +2 since);
 DIFF **100** (10 fixable, 69 structural / 21 environmental); BUILDFAIL **320**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 446, 2026-11-01): **a zero-argument `String.new` as a mutable
+String — measured and REVERTED (no change, no PASS move).** `test_i1027`
+(`puts "[#{M.make}]"`, a method that does `s = String.new; s << "hello"`) printed
+`[]`: `String.new` with no arguments has no emitter arm, so it fell through to
+Crystal's immutable `String.new()`, and `sp_mut_shovel` then took its `(x, y) :
+SpStr?` arm and answered nil. The analyzer already types the LOCAL WRITE
+`strbuf` (`--emit-types`). Prototype: zero-arg `String.new` on the builtin
+`String` constant emits `SpStr.new("")`. Manifest delta 8 programs; the targeted
+run gives two DIFF→PASS (`test_i1027`, `test_map_block_string_new_join`) but also
+two DIFF→**BUILDFAIL** degradations, so it was reverted: `test_byref_param_name_group`
+(`Page.body_into(io : String)` forwards `io` to a `String | SpStr` callee — the
+annotation needs one transitive hop) and `test_mutable_str_into_str_array`
+(`sp_store_any(a : Array(String), x : SpStr)` — an `Array(SpStr)` local pin).
+A `strbuf`-type or builder-local trigger does not separate them (all three write
+nodes are `strbuf`; the only builder fact is static to the share walk).
+Tree back at HEAD, build and manifest check green. Recorded in
+`experiments/2026-11-01-string-new-mutable-reverted.md`.
+Next item: the two seams that unlock that rung — the `Array(SpStr)` local pin for
+mutable-string stores, then the transitive `String | SpStr` parameter annotation
+— and the remaining 10 fixable DIFF rows (`test_route_bang_to_s_arg`,
+`test_optional_format_operand_hold`, `test_string_replace_prepend_insert_clear`,
+`test_string_case_map_default_i`, `test_array_zip_empty_hash_arg`,
+`test_array_pad_through_sequence_receiver`, `test_primitive_eq_user_class`,
+`test_static_class_test_on_array_class_eqq`, `test_optional_float_operand_hold`,
+`test_i1027`); the poly-hash store model stays parked in `BLOCKERS.md`
+(boxed-hash model).
 
 Status (iteration 445, 2026-11-01): **`s << int` appends the codepoint, not its
 digits (2 DIFF→PASS).** A mutable String's `<<` went through `sp_mut_shovel`,
