@@ -7758,6 +7758,28 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 419: a user-class comparator for `sp_cmp_any` (1 PASS) (2026-11-01)
+
+`sp_cmp_any` (the poly-array sort comparator) had no user-object arm, so a
+heterogeneous array of user classes raised `ArgumentError` even though the
+class defines `<=>`. Per-class `sp_box_send` arms cannot help: they exist only
+for zero-argument methods. `sp_cmp_any` now falls through to `sp_cmp_user(x, y)`:
+a generic overload keeps Ruby's ArgumentError, and every top-level user class
+whose own `<=>` returns an Integer gets a specific
+`sp_cmp_user(x : C, y : C)` that calls `x <=> y`, raises the same ArgumentError
+on nil, and narrows to Int32. `sp_cmp_any` is monomorphized, so the most-specific
+overload is picked and a common ancestor accepts a subclass pair. The Comparable
+include guard no longer refuses a class with subclasses (the comparator covers
+that heterogeneous sort); the `Object`-reopen guard and the nil-`<=>` guard stay
+(Crystal's Comparable compares the spaceship result directly). Manifest delta is
+18 programs: `test_issue_3188` REFUSED→**PASS**; every baselined PASS holds and
+the only movement elsewhere is two REFUSED→BUILDFAIL exposures
+(`test_call_plan_poly_operator_override`,
+`test_issue_3319_comparable_mixed_sort`, which needs the boxed-shape array to be
+a common-ancestor `Array(Shape)` first). No new DIFF. Gate green. Expected at
+HEAD: **PASS 1,365**, BUILDFAIL 340, REFUSED 7,347. Recorded in
+`experiments/2026-11-01-user-class-comparator.md`.
+
 ### M3 iteration 418: `include Comparable` / `include Math` in a class body (9 PASS) (2026-11-01)
 
 Two clusters hinge on a class-body mixin: `include Comparable` is a build error

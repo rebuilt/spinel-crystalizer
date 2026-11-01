@@ -1,12 +1,28 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 418: class-body Comparable/Math mixins)
+Last updated: 2026-11-01 (iteration 419: user-class comparator)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,364** expected at HEAD (adopted 1,353 from `20261101-012456`; +11 this
-run); DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL
-**338**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,350**. Corpus is **9,159**
-programs.
+PASS **1,365** expected at HEAD (adopted 1,353 from `20261101-012456`; +12 since);
+DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL **340**;
+EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 419, 2026-11-01): **a user-class comparator for `sp_cmp_any`
+(1 PASS).** The poly-array sort comparator had no user-object arm, so a
+heterogeneous array of user classes raised ArgumentError even though the class
+defines `<=>`. `sp_cmp_any` now falls through to `sp_cmp_user(x, y)`: a generic
+overload keeps Ruby's ArgumentError, and every top-level user class whose own
+`<=>` returns an Integer gets a specific `sp_cmp_user(x : C, y : C)` that calls
+`x <=> y`, raises on nil, and narrows to Int32; `sp_cmp_any` is monomorphized,
+so the most-specific overload is chosen. The Comparable include guard no longer
+refuses a class with subclasses (the comparator covers that sort); the
+Object-reopen and nil-`<=>` guards stay. Manifest delta is 18 programs:
+`test_issue_3188` REFUSED→**PASS**, every baselined PASS holds, and the only
+other movement is two REFUSED→BUILDFAIL exposures. No new DIFF. Recorded in
+`experiments/2026-11-01-user-class-comparator.md`. Next item:
+`test_issue_3319_comparable_mixed_sort` (emit a heterogeneous user-object
+literal as a common-ancestor `Array(Shape)`), then the remaining concat and
+poly-hash clusters.
 
 Status (iteration 418, 2026-11-01): **`include Comparable` / `include Math` in a
 class body (9 PASS).** `include Comparable` is a build error in Crystal (generic
@@ -383,10 +399,10 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 418): the
-parked boxed comparator (`sp_cmp_any` has no user-object arm), which would
-unlock the four Comparable programs the new guards keep refused; then the
-`test_valued_break_deep` valued-break return model and the remaining concat
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 419):
+`test_issue_3319_comparable_mixed_sort` (emit a heterogeneous user-object
+literal as a common-ancestor `Array(Shape)` so the sort uses the comparator),
+then the `test_valued_break_deep` valued-break model and the remaining concat
 element-type programs. The boxed class test
 (`test_ptr_array_push_poly_local`) needs
 `sp_boxed_is?` AND a multi-argument boxed dispatch surface, because changing the

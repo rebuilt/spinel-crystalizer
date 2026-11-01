@@ -18627,17 +18627,6 @@ static int cr_include_decl(CrGen *g, ClassInfo *ci, int id, Buf *b) {
            marker is left refused rather than half-emulated. */
         if (cinfo->name && sp_streq(cinfo->name, "Object")) return 0;
         Scope *cmp = cr_method_scope_in_chain(g, "<=>", cid);
-        /* A class hierarchy whose `<=>` is defined can reach a heterogeneous
-           sort, where `sp_cmp_any` has no user-object arm (a parked rung);
-           leaving the include out keeps that program refused. A class with no
-           `<=>` only needs the module's constants/methods, so a subclass does
-           not matter there. */
-        if (cmp && !comp_class_is_module(g->c, cinfo)) {
-          for (int c2 = 0; c2 < g->c->nclasses; c2++) {
-            if (c2 == cid || g->c->classes[c2].name == NULL) continue;
-            if (cr_class_in_chain(g, cid, c2)) return 0;
-          }
-        }
         /* A `<=>` that can answer nil has no Ruby answer for a comparison
            (ArgumentError at the use site); including Comparable would build a
            program whose comparisons silently diverge, so leave it refused. */
@@ -21974,8 +21963,34 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    r = xi.to_f64 <=> yi.to_f64\n"
     "    return r unless r.nil?\n"
     "  end\n"
+    "  return sp_cmp_user(x, y)\n"
+    "end\n\n"
+    "def sp_cmp_user(x, y) : Int32\n"
     "  raise ArgumentError.new(\"comparison of #{sp_ruby_class_name(x)} with #{sp_ruby_class_name(y)} failed\")\n"
     "end\n\n");
+  /* A user class that defines `<=>` answers the comparison; the helper is
+     monomorphized into sp_cmp_any, so the pair's static types pick the
+     most-specific overload (a common ancestor accepts a subclass pair). */
+  if (g.uses_cmp_any) {
+    for (int ci = 0; ci < g.c->nclasses; ci++) {
+      ClassInfo *cl = &g.c->classes[ci];
+      if (!cl->name || cl->def_node < 0 || cl->enclosing_class >= 0) continue;
+      if (comp_class_is_module(g.c, cl)) continue;
+      if (cl->name[0] == '_') continue;
+      Scope *cmp = cr_method_scope_in_chain(&g, "<=>", ci);
+      if (!cmp || cmp->class_id != ci) continue;
+      if (cmp->ret != TY_INT && cmp->ret != TY_BIGINT) continue;
+      char cb[256];
+      cr_class_type_name(cl->name, 0, cb, sizeof cb);
+      buf_printf(&b,
+        "def sp_cmp_user(x : %s, y : %s) : Int32\n"
+        "  r = x <=> y\n"
+        "  raise ArgumentError.new(\"comparison of %%s with %%s failed\" %% {sp_ruby_class_name(x), sp_ruby_class_name(y)}) if r.nil?\n"
+        "  r.to_i32\n"
+        "end\n", cb, cb);
+    }
+    buf_puts(&b, "\n");
+  }
 
   /* `equal?`: identity. Crystal's `same?` is reference identity and its `==`
      on a value type is the value comparison, so one helper covers both and the

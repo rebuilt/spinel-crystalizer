@@ -388,7 +388,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       module's `.class` renders Module: seven REFUSED→PASS plus two
       BUILDFAIL→PASS, with one REFUSED→BUILDFAIL exposure and the four
       divergence-prone Comparable programs left refused), so the next adoption
-      should read **1,364 PASS, BUILDFAIL 338, REFUSED 7,350**. The
+      should read **1,364 PASS, BUILDFAIL 338, REFUSED 7,350**. Iteration 419
+      adds one more (a user-class comparator for `sp_cmp_any`: every top-level
+      class whose `<=>` returns an Integer gets a specific `sp_cmp_user`
+      overload, the generic keeps Ruby's ArgumentError, and a Comparable class
+      with subclasses may now include it — `test_issue_3188` REFUSED→PASS, two
+      REFUSED→BUILDFAIL exposures, no regressions, no new DIFF), so the next
+      adoption should read **1,365 PASS, BUILDFAIL 340, REFUSED 7,347**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
