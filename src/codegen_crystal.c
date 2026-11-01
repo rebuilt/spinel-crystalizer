@@ -10679,6 +10679,30 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       g->nil_ok = svm;
       return 1;
     }
+    /* A fresh literal of side-effect-free elements read at a constant index
+       that selects a CLASS VALUE (`[Cfg, 0][0]`): fold the read to the element
+       itself. Crystal types the literal as `Array(Cfg.class | Int64)`, a union
+       that cannot answer a class method; the folded read is exactly `Cfg`, whose
+       metaclass answers it (inherited class methods included). Only constants
+       are folded, so no call/side effect is skipped. */
+    if (argc == 1 && nt_kind(g->nt, recv) == NK_ArrayNode &&
+        nt_kind(g->nt, argv[0]) == NK_IntegerNode) {
+      int ln = 0; const int *lels = nt_arr(g->nt, recv, "elements", &ln);
+      long long lv = nt_int(g->nt, argv[0], "value", 0);
+      if (lv < 0) lv += ln;
+      int fold_ok = ln > 0 && lv >= 0 && lv < ln;
+      for (int i = 0; fold_ok && i < ln; i++) {
+        NodeKind ek = nt_kind(g->nt, lels[i]);
+        if (!(ek == NK_ConstantReadNode || ek == NK_IntegerNode ||
+              ek == NK_FloatNode || ek == NK_StringNode || ek == NK_SymbolNode ||
+              ek == NK_TrueNode || ek == NK_FalseNode || ek == NK_NilNode))
+          fold_ok = 0;
+      }
+      if (fold_ok && nt_kind(g->nt, lels[(int)lv]) == NK_ConstantReadNode) {
+        cr_emit_expr(g, lels[(int)lv], b);
+        return 1;
+      }
+    }
     /* The flag is about THIS read only. Clear it for the receiver and the index
        so a nested read is not silently made nilable: in `t[k][j]`, making the
        inner `t[k]` nilable would change the type of the outer receiver. */

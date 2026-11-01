@@ -342,7 +342,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       carrier: `test_typed_array_into_mutated_poly_param` BUILDFAIL→PASS and the
       two `typed_array_kept_by_ivar_*` REFUSED→PASS, plus one
       BUILDFAIL→REFUSED, no regressions, no new DIFF), so the next adoption
-      should read **1,346 PASS, BUILDFAIL 344, REFUSED 7,362**. The
+      should read **1,346 PASS, BUILDFAIL 344, REFUSED 7,362**. Iteration 410
+      adds two more (a class-value literal read folds to the class constant:
+      `test_exception_accessor_dispatch_class` and
+      `test_exception_subclass_allocate_override` BUILDFAIL→PASS, no
+      regressions, no new DIFF), so the next adoption should read **1,348 PASS,
+      BUILDFAIL 342, REFUSED 7,362**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

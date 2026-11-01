@@ -7758,6 +7758,23 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 410: a class-value literal read folds to the class constant (2 PASS) (2026-11-01)
+
+`k = [Cfg, 0][0]; k.key` builds the literal as `Array(Cfg.class | Int64)`; the
+constant-index read answers that union, so `k.key` was emitted raw and failed on
+the Int64 arm. The fresh-literal narrowing rung (iterations 364/371) casts only
+SCALAR element kinds, so a class value stayed a union. The index-read emission
+now folds a fresh `ArrayNode` of side-effect-free elements (constants and
+literals only) at a constant index that selects a `ConstantReadNode` to that
+constant expression directly: `[Cfg, 0][0]` emits `Cfg`, whose metaclass type
+answers the class method (inherited class methods too). Direct literal receivers
+only, and constants only, so no call or side effect is skipped. Manifest delta
+is 2 programs, both BUILDFAIL→**PASS**: `test_exception_accessor_dispatch_class`
+(byte-identical to CRuby) and `test_exception_subclass_allocate_override`. No
+baselined PASS changed status; no new DIFF. Gate green. Expected at HEAD:
+**PASS 1,348**, BUILDFAIL 342, REFUSED 7,362. Recorded in
+`experiments/2026-11-01-class-value-literal-fold.md`.
+
 ### M3 iteration 409: a boxed-array call site widens its callee parameter (3 PASS) (2026-11-01)
 
 `def grow(out) = out.concat([1.5, 2.5]); def blank = Array.new(0, 0);

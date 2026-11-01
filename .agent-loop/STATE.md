@@ -1,13 +1,28 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 409: boxed-array parameter widening)
+Last updated: 2026-11-01 (iteration 410: class-value literal fold)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,314** adopted (run `20261031-174500`, 0 regressions), **1,346**
-expected at HEAD (iterations 400–409: +32, 0 PASS regressions); DIFF **105** (14
-fixable, 70 structural / 21 environmental); BUILDFAIL **344** expected (363 at
+PASS **1,314** adopted (run `20261031-174500`, 0 regressions), **1,348**
+expected at HEAD (iterations 400–410: +34, 0 PASS regressions); DIFF **105** (14
+fixable, 70 structural / 21 environmental); BUILDFAIL **342** expected (363 at
 the adopted run); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,362** expected;
 Corpus is **9,159** programs.
+
+Status (iteration 410, 2026-11-01): **a class-value literal read folds to the
+class constant (2 PASS).** `k = [Cfg, 0][0]; k.key` built the literal as
+`Array(Cfg.class | Int64)`, so the constant-index read answered a union and
+`k.key` failed on the Int64 arm. The index-read emission now folds a fresh
+`ArrayNode` of side-effect-free elements (constants/literals only) at a constant
+index that selects a `ConstantReadNode` to that constant directly: `[Cfg,0][0]`
+emits `Cfg`, whose metaclass type answers the class method (inherited ones too).
+Manifest delta is 2 programs, both BUILDFAIL→**PASS**:
+`test_exception_accessor_dispatch_class` (byte-identical to CRuby) and
+`test_exception_subclass_allocate_override`. No baselined PASS changed status;
+no new DIFF. Recorded in
+`experiments/2026-11-01-class-value-literal-fold.md`. Next item: the remaining
+concat element-type widening programs (3), then the 3+3+2 poly-hash store
+clusters.
 
 Status (iteration 409, 2026-11-01): **a boxed-array call site widens its callee
 parameter (3 PASS).** `grow(out) = out.concat([1.5, 2.5])` with
@@ -230,7 +245,7 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 409): the
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 410): the
 remaining concat element-type widening programs (3), then the 3+3+2 poly-hash
 store clusters and the remaining `undefined method 'n' for SpValue` hash-read
 seams. The boxed class test (`test_ptr_array_push_poly_local`) needs
