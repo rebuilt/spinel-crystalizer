@@ -1,11 +1,22 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 432: poly `match?` dispatch)
+Last updated: 2026-11-01 (iteration 433: Time#getgm)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,378** expected at HEAD (adopted 1,376 from `20261101-035803`; +2 since);
-DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL **327**;
+PASS **1,379** expected at HEAD (adopted 1,376 from `20261101-035803`; +3 since);
+DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL **326**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 433, 2026-11-01): **Time#getgm is #utc under another name (1
+PASS).** `t.getgm` failed; Ruby's `getgm`/`getutc` answer a new Time in UTC and
+Crystal spells that `to_utc`. The zero-argument Time zone-conversion arm now also
+covers `getgm`/`getutc`, both emitting `.to_utc` (the in-place `gmtime` stays
+refused, since Crystal's Time is immutable). Manifest delta is exactly 1 program:
+`test_time_predicates_getgm` BUILDFAIL→**PASS**, byte-identical to CRuby. No
+other emission moved; no new DIFF. Recorded in
+`experiments/2026-11-01-time-getgm.md`. Next item: the parked poly-hash model for
+union hash stores, then the remaining concat element-type programs, the
+stored-filter/with_index enumerator and the `Range#sort_by` enumerator.
 
 Status (iteration 432, 2026-11-01): **match? on a poly receiver dispatches at run
 time (1 PASS).** `x.match?(/ab/)` with `x` a poly parameter (String, Symbol, or a
@@ -606,11 +617,11 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 432): the
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 433): the
 parked poly-hash model for union hash stores, then the remaining concat
 element-type programs, the stored-filter/with_index enumerator and the
-`Range#sort_by` enumerator. The boxed class test
-(`test_ptr_array_push_poly_local`) needs
+`Range#sort_by` enumerator. The boxed class test (`test_ptr_array_push_poly_local`)
+needs
 `sp_boxed_is?` AND a multi-argument boxed dispatch surface, because changing the
 `is_a?` condition breaks Crystal's narrowing of the following call — measured,
 parked for the dispatch rung.

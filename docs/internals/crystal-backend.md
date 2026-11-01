@@ -7758,6 +7758,18 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 433: Time#getgm is #utc under another name (1 PASS) (2026-11-01)
+
+`t.getgm` failed (`undefined method 'getgm' for Time`). Ruby's
+`getgm`/`getutc` answer a new Time in UTC; Crystal spells that `to_utc`. The
+zero-argument Time zone-conversion arm now also covers `getgm` and `getutc`,
+both emitting `.to_utc` (the in-place `gmtime` stays refused by the receiver
+table, since Crystal's Time is immutable). Manifest delta is exactly 1 program:
+`test_time_predicates_getgm` BUILDFAIL→**PASS**, byte-identical to CRuby. No
+other emission moved; no new DIFF. Gate green. Expected at HEAD: **PASS 1,379**,
+BUILDFAIL 326, REFUSED 7,347. Recorded in
+`experiments/2026-11-01-time-getgm.md`.
+
 ### M3 iteration 432: match? on a poly receiver dispatches at run time (1 PASS) (2026-11-01)
 
 `test_boxed_match_user_method` calls `x.match?(/ab/)` where `x` is a poly

@@ -15619,9 +15619,11 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      getlocal(offset) and the in-place gmtime/localtime are refused by the
      receiver-typed table below. */
   if (recv >= 0 && argc == 0 && comp_ntype(g->c, recv) == TY_TIME &&
-      (sp_streq(name, "utc") || sp_streq(name, "getlocal"))) {
+      (sp_streq(name, "utc") || sp_streq(name, "getlocal") ||
+       sp_streq(name, "getgm") || sp_streq(name, "getutc"))) {
     cr_emit_recv(g, recv, b);
-    buf_puts(b, sp_streq(name, "utc") ? ".to_utc" : ".to_local");
+    buf_puts(b, (sp_streq(name, "utc") || sp_streq(name, "getgm") ||
+                 sp_streq(name, "getutc")) ? ".to_utc" : ".to_local");
     return 1;
   }
 

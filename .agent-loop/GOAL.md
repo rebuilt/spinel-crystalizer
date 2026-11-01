@@ -450,7 +450,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       goes through a runtime dispatch that reuses `sp_match_p` and falls back to
       the receiver's own method: `test_boxed_match_user_method` BUILDFAIL→PASS,
       no regressions, no new DIFF), so the next adoption should read **1,378
-      PASS, BUILDFAIL 327, REFUSED 7,347**. The
+      PASS, BUILDFAIL 327, REFUSED 7,347**. Iteration 433 adds one more
+      (Time#getgm/getutc are translated as `to_utc`:
+      `test_time_predicates_getgm` BUILDFAIL→PASS, no regressions, no new DIFF),
+      so the next adoption should read **1,379 PASS, BUILDFAIL 326, REFUSED
+      7,347**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
