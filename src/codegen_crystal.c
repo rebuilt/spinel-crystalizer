@@ -393,6 +393,10 @@ typedef struct {
   int uses_arr_new_ruby; /* Array.new with a dynamic size was emitted; the
                            helper answering Ruby's "negative array size"
                            message is appended then. */
+  int uses_str_chr_of;  /* `<<`/`concat` with an Integer argument on a mutable
+                           String was emitted; the codepoint helper (Ruby's
+                           char range, Ruby's RangeError text) is appended
+                           then. */
   int uses_cmp_any;    /* sort/sort!/min/max over a poly array was emitted; the
                            Ruby comparator (ArgumentError on incomparable
                            elements) is appended then. */
@@ -11995,6 +11999,23 @@ static void cr_emit_recv_nilok(CrGen *g, int recv, Buf *b) {
   g->nil_ok = sav;
 }
 
+/* Ruby's `String#<<` / `String#concat` with an INTEGER argument append the
+   UTF-8 character of that codepoint ("a" << 33 is "a!"), not its decimal
+   digits; an out-of-range codepoint raises RangeError("1114112 out of char
+   range"), while Crystal's Int#chr raises ArgumentError with a different text.
+   sp_str_chr_of spells Ruby's answer and error. */
+static void cr_emit_str_append_arg(CrGen *g, int a, Buf *b) {
+  TyKind at = comp_ntype(g->c, a);
+  if (at == TY_INT || at == TY_BIGINT) {
+    g->uses_str_chr_of = 1;
+    buf_puts(b, "sp_str_chr_of(");
+    cr_emit_expr(g, a, b);
+    buf_puts(b, ")");
+    return;
+  }
+  cr_emit_expr(g, a, b);
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -13471,7 +13492,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, "sp_str_shovel(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ", ");
-    cr_emit_expr(g, argv[0], b);
+    cr_emit_str_append_arg(g, argv[0], b);
     buf_puts(b, ")");
     return 1;
   }
@@ -13497,7 +13518,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, "sp_mut_shovel(");
       cr_emit_recv(g, recv, b);
       buf_puts(b, ", ");
-      cr_emit_expr(g, argv[0], b);
+      cr_emit_str_append_arg(g, argv[0], b);
       buf_puts(b, ")");
       return 1;
     }
@@ -13505,7 +13526,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, "sp_mut_concat(");
       cr_emit_recv(g, recv, b);
       buf_puts(b, ", ");
-      cr_emit_expr(g, argv[0], b);
+      cr_emit_str_append_arg(g, argv[0], b);
       buf_puts(b, ")");
       return 1;
     }
@@ -21715,7 +21736,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
      0x/0b/0o prefixes, so the runtime reproduces CRuby's answers and
      messages. Appended only when one of them was emitted. */
   if (g.uses_int_conv || g.uses_float_conv || g.uses_to_i_base ||
-      g.uses_to_f_any || g.uses_to_i_any) buf_puts(&b,
+      g.uses_to_f_any || g.uses_to_i_any || g.uses_str_chr_of) buf_puts(&b,
     "class TypeError < Exception\n"
     "end\n"
     "class RangeError < Exception\n"
@@ -22013,6 +22034,15 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    raise TypeError.new(\"can't convert #{sp_conv_name(v)} into Float\")\n"
     "  end\n"
     "end\n");
+
+  /* Ruby's String#<< / String#concat with an Integer argument appends the
+     codepoint's character (see cr_emit_str_append_arg); an out-of-range value
+     raises Ruby's RangeError text. Appended only when used. */
+  if (g.uses_str_chr_of) buf_puts(&b,
+    "def sp_str_chr_of(n : Int) : Char\n"
+    "  raise RangeError.new(\"#{n} out of char range\") if n < 0 || n > 0x10FFFF\n"
+    "  n.chr\n"
+    "end\n\n");
 
   /* Array#pack / String#unpack1 for the covered literal directives (see
      cr_pack_fmt_ok and the call-site arm). Appended only when used. */

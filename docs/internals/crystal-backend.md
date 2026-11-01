@@ -7758,6 +7758,30 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 445: `s << int` appends the codepoint, not its digits (2 DIFF→PASS) (2026-11-01)
+
+`test_string_lshift_int_codepoint` (issue #882) was a DIFF because a mutable
+String's `<<` went through `sp_mut_shovel`, whose `SpStr#<<` does
+`@io << other.to_s` — the DECIMAL DIGITS (`"hello" << 33` gave "hello33" where
+Ruby answers "hello!"). Ruby's `String#<<` with an Integer appends that
+codepoint's UTF-8 character, and an out-of-range value raises
+`RangeError("1114112 out of char range")`, while Crystal's `Int#chr` raises
+`ArgumentError` with a different text. `cr_emit_str_append_arg` now wraps an
+Integer argument of the `sp_str_shovel`/`sp_mut_shovel`/`sp_mut_concat` arms in
+the gated `sp_str_chr_of(n : Int) : Char`, which checks Ruby's range and then
+answers `n.chr`; `RangeError` is declared by the existing conversion block, so
+that block also tags on `uses_str_chr_of`. Ruby's `String#concat(Integer)` has
+the same rule (measured), so `concat` takes the same spelling. The `SpStr#<<`
+runtime body is untouched (a Char already reaches it as the character), so
+programs that never append an Integer to a mutable String are unaffected.
+Manifest delta is 3 programs; a targeted run of all three gives two DIFF→**PASS**
+(`test_string_lshift_int_codepoint` and `test_poly_string_append_integer`, whose
+`a << -1` now raises Ruby's RangeError and `c << 0x3042` appends あ), with
+`test_string_append_boxed_integer` keeping its BUILDFAIL and no PASS regression.
+Gate green. Expected at HEAD: **PASS 1,390**, DIFF **100** (10 fixable),
+BUILDFAIL 320, REFUSED 7,347. Recorded in
+`experiments/2026-11-01-shovel-int-codepoint.md`.
+
 ### M3 iteration 444: run `20261101-120700` adopted (1,388 PASS) (2026-11-01)
 
 The driver's delta run at the iteration-443 HEAD is adopted and

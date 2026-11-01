@@ -1,11 +1,39 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 444: run 20261101-120700 adopted)
-Base commit: `d4f506686` (iteration 443, boxed String#to_i underscores)
+Last updated: 2026-11-01 (iteration 445: `s << int` appends the codepoint)
+Base commit: `c96d3604d` (iteration 444, run 20261101-120700 adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,388** adopted at HEAD from run `20261101-120700` (0 regressions);
-DIFF **102** (11 fixable, 70 structural / 21 environmental); BUILDFAIL **320**;
+PASS **1,390** expected at HEAD (adopted 1,388 from `20261101-120700`; +2 since);
+DIFF **100** (10 fixable, 69 structural / 21 environmental); BUILDFAIL **320**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 445, 2026-11-01): **`s << int` appends the codepoint, not its
+digits (2 DIFF→PASS).** A mutable String's `<<` went through `sp_mut_shovel`,
+whose `SpStr#<<` does `@io << other.to_s`, so `"hello" << 33` gave "hello33"
+where Ruby's `String#<<` with an Integer appends that codepoint's UTF-8
+character ("hello!") and raises `RangeError("1114112 out of char range")` for an
+out-of-range value (Crystal's `Int#chr` raises `ArgumentError` with a different
+text). `cr_emit_str_append_arg` now wraps an Integer argument of the
+`sp_str_shovel`/`sp_mut_shovel`/`sp_mut_concat` arms in the gated
+`sp_str_chr_of(n : Int) : Char`, which checks Ruby's range and answers
+`n.chr`; the conversion block that declares `RangeError` also tags on
+`uses_str_chr_of`. Ruby's `String#concat(Integer)` has the same rule (measured),
+so `concat` takes the same spelling; `SpStr#<<` itself is untouched (a Char
+already reaches it as the character). Manifest delta is 3 programs; the targeted
+run gives two DIFF→**PASS** (`test_string_lshift_int_codepoint` and
+`test_poly_string_append_integer`, whose `a << -1` now raises Ruby's RangeError
+and `c << 0x3042` appends あ), `test_string_append_boxed_integer` keeps its
+BUILDFAIL, and no PASS regresses. Gate green (inventory unchanged, ledger
+agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-01-shovel-int-codepoint.md`.
+Next item: the remaining 10 fixable DIFF rows
+(`test_route_bang_to_s_arg`, `test_optional_format_operand_hold`,
+`test_string_replace_prepend_insert_clear`, `test_string_case_map_default_i`,
+`test_i1027`, `test_array_zip_empty_hash_arg`, `test_array_pad_through_sequence_receiver`,
+`test_primitive_eq_user_class`, `test_static_class_test_on_array_class_eqq`,
+`test_optional_float_operand_hold`) and the remaining concat element-type
+programs; the poly-hash store model stays parked in `BLOCKERS.md` (boxed-hash
+model).
 
 Status (iteration 444, 2026-11-01): **run `20261101-120700` adopted (1,388
 PASS, 0 regressions).** The driver's delta run at the iteration-443 HEAD is

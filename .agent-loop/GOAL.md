@@ -502,7 +502,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       adopts run `20261101-120700`: **1,388 PASS / DIFF 102 / BUILDFAIL 320 /
       REFUSED 7,347**, its eight transitions exactly iterations 436–443, 0
       regressions, the baseline re-baselined and the three DIFF→PASS inventory
-      rows removed. The
+      rows removed. Iteration 445 appends an Integer to a mutable String as its
+      CODEPOINT (a gated `sp_str_chr_of` spelling Ruby's range and RangeError
+      text, for `<<` and `concat`), which fixes two programs
+      (`test_string_lshift_int_codepoint` and `test_poly_string_append_integer`
+      DIFF→PASS, three manifest rows, no regressions), so the next adoption
+      should read **1,390 PASS, DIFF 100 (10 fixable), BUILDFAIL 320, REFUSED
+      7,347**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
