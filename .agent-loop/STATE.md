@@ -1,13 +1,31 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 413: heterogeneous literals to mutating params)
+Last updated: 2026-11-01 (iteration 414: String#getbyte runtime dispatch)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,346** adopted (run `20261101-000720`, 0 regressions), **1,351**
-expected at HEAD (iterations 410–413: +5); DIFF **105** (14 fixable, 70
+PASS **1,346** adopted (run `20261101-000720`, 0 regressions), **1,353**
+expected at HEAD (iterations 410–414: +7); DIFF **105** (14 fixable, 70
 structural / 21 environmental); BUILDFAIL **341** expected (344 at the adopted
-run); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,360** expected; Corpus is
+run); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,358** expected; Corpus is
 **9,159** programs.
+
+Status (iteration 414, 2026-11-01): **String#getbyte translates through a runtime
+dispatch (2 PASS).** Crystal has no `String#getbyte`, and one program also has to
+beat the builtin stand-down for a name a user class owns (`Shadow#getbyte(a,b)`)
+with a poly receiver whose instantiation is a String. A `getbyte` arm now emits
+`sp_getbyte(recv, i)` for a String/SpStr/poly/unknown receiver with one Int
+argument, asserting `.not_nil!` in a nil-intolerant position and keeping the
+nilable answer otherwise. `sp_str_getbyte` applies Ruby's negative index and
+nil-out-of-range rule (`to_slice[i]`); `sp_getbyte` dispatches String/SpStr and
+raises NoMethodError for other classes. Manifest delta is 4 programs:
+`test_poly_dispatch_arity_mismatch_collision` BUILDFAIL→**PASS** and
+`test_source_encoding_latin1_literal` REFUSED→**PASS**;
+`test_string_append_boxed_integer` keeps BUILDFAIL (next seam: `bytesize` on the
+same `String | Int64` parameter); `test_ivar_recv_before_call_arg` is a
+REFUSED→BUILDFAIL exposure. No baselined PASS changed status; no new DIFF.
+Recorded in `experiments/2026-11-01-string-getbyte.md`. Next item: the remaining
+concat element-type programs, then the 3+3+2 poly-hash store clusters and the
+`bytesize`/boxed-append seam in `test_string_append_boxed_integer`.
 
 Status (iteration 413, 2026-11-01): **a heterogeneous literal reaching a
 mutating parameter is boxed (1 PASS).** `cat([1,"x"], [:y,2])` passes union
@@ -299,11 +317,12 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 413): the
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 414): the
 two remaining concat element-type programs
 (`array_concat_boxed_into_nilable_number`, `concat_value_unheld_receiver`), then
-the 3+3+2 poly-hash store clusters and the remaining `undefined method 'n' for
-SpValue` hash-read seams. The boxed class test (`test_ptr_array_push_poly_local`) needs
+the 3+3+2 poly-hash store clusters and the `bytesize`/boxed-append seam in
+`test_string_append_boxed_integer`. The boxed class test
+(`test_ptr_array_push_poly_local`) needs
 `sp_boxed_is?` AND a multi-argument boxed dispatch surface, because changing the
 `is_a?` condition breaks Crystal's narrowing of the following call — measured,
 parked for the dispatch rung.

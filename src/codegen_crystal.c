@@ -426,6 +426,9 @@ typedef struct {
   int uses_scan_nocap; /* a String#scan with a no-capture literal pattern and a
                            block: the entry-yielding helper (SpStr entries) is
                            appended then. */
+  int uses_str_getbyte; /* String#getbyte was emitted; the byte-answering
+                           helper (negative index, nil out of range) is
+                           appended then. */
   int uses_class_of_boxed; /* `.class` on a boxed value; the unboxing name
                            shim is appended then (SpClassName itself is
                            unconditional, this wrapper is not). */
@@ -15665,6 +15668,30 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       return 1;
     }
   }
+  /* Ruby's String#getbyte(i) answers the byte at i as an Integer (negative
+     counts from the end) and nil out of range. Crystal has no getbyte on
+     String; `to_slice[i]` is the byte, so the helper adds Ruby's index and
+     nil rules. A mutable SpStr delegates to its snapshot. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "getbyte") &&
+      (comp_ntype(g->c, recv) == TY_STRING ||
+       comp_ntype(g->c, recv) == TY_STRBUF ||
+       comp_ntype(g->c, recv) == TY_POLY ||
+       comp_ntype(g->c, recv) == TY_UNKNOWN ||
+       cr_value_is_spstr(g, recv) || cr_read_is_spstr(g, recv)) &&
+      comp_ntype(g->c, argv[0]) == TY_INT &&
+      !cr_user_method_ok(g, name, TY_STRING, 0)) {
+    g->uses_str_getbyte = 1;
+    g->uses_no_method_error = 1;
+    buf_puts(b, "sp_getbyte(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    /* Ruby raises NoMethodError at a nil use; the reader asserts in a
+       nil-intolerant position and keeps the nilable answer otherwise. */
+    if (!g->nil_ok) buf_puts(b, ".not_nil!");
+    return 1;
+  }
   /* Ruby's String#scan answers one entry per match: the whole-match String
      when the pattern has no captures, otherwise the Array of captures
      (non-participating groups stay nil). Crystal's scan yields MatchData, so
@@ -21888,6 +21915,19 @@ char *codegen_program_crystal(const NodeTable *nt) {
      Strings are mutable and a block may grow them). Ruby raises "string
      modified" when the SUBJECT's byte length changes during the scan; the
      String arm cannot be modified at all, so only the SpStr arm checks. */
+  if (g.uses_str_getbyte) buf_puts(&b,    "def sp_str_getbyte(s : String, i : Int) : Int64?\n"
+    "  i += s.bytesize.to_i64 if i < 0\n"
+    "  return nil if i < 0 || i >= s.bytesize\n"
+    "  s.to_slice[i].to_i64\n"
+    "end\n"
+    "def sp_getbyte(v, i : Int) : Int64?\n"
+    "  case v\n"
+    "  when String then sp_str_getbyte(v, i)\n"
+    "  when SpStr then sp_str_getbyte(v.to_s, i)\n"
+    "  else raise NoMethodError.new(\"undefined method 'getbyte' for an instance of #{v.class}\")\n"
+    "  end\n"
+    "end\n\n");
+
   if (g.uses_scan_nocap) buf_puts(&b,
     "def sp_scan_ruby_nocap(s : String, re : Regex, &)\n"
     "  s.scan(re) { |m| yield SpStr.new(m[0].not_nil!) }\n"

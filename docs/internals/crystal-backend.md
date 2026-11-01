@@ -7758,6 +7758,27 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 414: String#getbyte translates through a runtime dispatch (2 PASS) (2026-11-01)
+
+Two programs failed on `undefined method 'getbyte' for String`: Crystal has no
+`String#getbyte`, and in `test_poly_dispatch_arity_mismatch_collision` the call
+also has to beat the builtin stand-down for a name a user class owns
+(`Shadow#getbyte(a, b)`), with a poly receiver (`pick("abc")`) whose Crystal
+instantiation is a String. A `getbyte` arm now emits `sp_getbyte(recv, i)` for a
+String/SpStr/poly/unknown receiver and one Int argument, asserting `.not_nil!`
+in a nil-intolerant position (Ruby raises there) and keeping the nilable answer
+otherwise. The gated `sp_str_getbyte` applies Ruby's negative-index and
+nil-out-of-range rule (`to_slice[i]`), and `sp_getbyte` dispatches String/SpStr
+and raises NoMethodError for any other class, so a poly parameter compiles while
+an integer receiver still fails at run time. Manifest delta is 4 programs:
+`test_poly_dispatch_arity_mismatch_collision` BUILDFAIL→**PASS** and
+`test_source_encoding_latin1_literal` REFUSED→**PASS**;
+`test_string_append_boxed_integer` keeps BUILDFAIL (its next seam is `bytesize`
+on the same `String | Int64` parameter); `test_ivar_recv_before_call_arg` is a
+REFUSED→BUILDFAIL exposure. No baselined PASS changed status; no new DIFF. Gate
+green. Expected at HEAD: **PASS 1,353**, BUILDFAIL 341, REFUSED 7,358. Recorded
+in `experiments/2026-11-01-string-getbyte.md`.
+
 ### M3 iteration 413: a heterogeneous literal reaching a mutating parameter is boxed (1 PASS) (2026-11-01)
 
 `test_poly_array_concat_unshift_rindex` passes `[1, "x"]` and `[:y, 2]` to

@@ -364,7 +364,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       its source: `test_poly_array_concat_unshift_rindex` BUILDFAIL→PASS, six
       baselined PASSes hold, two REFUSED→BUILDFAIL exposures, no regressions,
       no new DIFF), so the next adoption should read **1,351 PASS, BUILDFAIL
-      341, REFUSED 7,360**. The
+      341, REFUSED 7,360**. Iteration 414 adds two more (String#getbyte through
+      a runtime dispatch that also beats a user class's name stand-down:
+      `test_poly_dispatch_arity_mismatch_collision` BUILDFAIL→PASS and
+      `test_source_encoding_latin1_literal` REFUSED→PASS, one
+      REFUSED→BUILDFAIL exposure, no regressions, no new DIFF), so the next
+      adoption should read **1,353 PASS, BUILDFAIL 341, REFUSED 7,358**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
