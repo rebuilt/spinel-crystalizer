@@ -75,9 +75,9 @@ REFUSED     test_an_value_dropped_rescue_mod
 REFUSED     test_any_key_hash_pattern_and_forward
 REFUSED     test_append_as_bytes_rooted
 REFUSED     test_append_codepoint_empty_literal
-BUILDFAIL   test_append_hash_literal_through_untyped_index
+PASS        test_append_hash_literal_through_untyped_index
 REFUSED     test_append_through_delegating_reader
-BUILDFAIL   test_append_through_reader_reached_twice
+PASS        test_append_through_reader_reached_twice
 PASS        test_arg_assigned_in_sequence
 REFUSED     test_argf_class_no_args
 REFUSED     test_argf_gets_chomp
@@ -453,7 +453,7 @@ REFUSED     test_bang_methods_bind_like_calls
 PASS        test_bang_mutator_return_value
 PASS        test_bang_op_ruby_truthy
 REFUSED     test_bang_or_receiver_tail
-BUILDFAIL   test_bang_result_through_shared_handle
+PASS        test_bang_result_through_shared_handle
 REFUSED     test_bare_arg_in_module_body
 PASS        test_bare_begin_no_handler
 PASS        test_bare_call_class_before_toplevel
@@ -4439,7 +4439,7 @@ REFUSED     test_issue_3290_method_curry
 PASS        test_issue_3295
 REFUSED     test_issue_3296_aliased_reader_symbol_proc
 REFUSED     test_issue_3297
-BUILDFAIL   test_issue_3298
+PASS        test_issue_3298
 PASS        test_issue_3299_integer_base_poly
 REFUSED     test_issue_3300_forwardable
 REFUSED     test_issue_3301_case_regex_last_match
@@ -5389,7 +5389,7 @@ PASS        test_nil_time_return_narrow_arms
 PASS        test_nil_time_return_narrow_begin
 PASS        test_nil_time_return_narrow_case
 REFUSED     test_nil_time_return_narrow_case_in
-BUILDFAIL   test_nil_time_return_narrow_logic
+PASS        test_nil_time_return_narrow_logic
 PASS        test_nil_time_return_narrow_rescue_mod
 REFUSED     test_nil_to_h_beside_user_to_h
 REFUSED     test_nil_to_r_rational

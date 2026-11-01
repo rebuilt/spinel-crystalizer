@@ -7758,6 +7758,22 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 430: run `20261101-035803` adopted (1,376 PASS) (2026-11-01)
+
+The driver's full delta run at the iteration-429 HEAD reports **PASS 1,376 /
+DIFF 105 / EXITDIFF 2 / BUILDFAIL 329 / BUILDTIMEOUT 0 / REFUSED 7,347** over
+9,159 programs, with the corpus gate 0 regressions against the 1,371 baseline
+and the inventory 105/105 (14 fixable, 70 structural, 21 environmental). Its
+five transitions are exactly iterations 426–429, all BUILDFAIL→PASS:
+`test_bang_result_through_shared_handle` (String#swapcase!),
+`test_nil_time_return_narrow_logic` (nilable `&&` left),
+`test_append_hash_literal_through_untyped_index` and
+`test_append_through_reader_reached_twice` (union element-op split plus
+`Array(SpStr)` ivars), and `test_issue_3298` (String push into Array(SpStr) and
+puts' newline rule); no PASS was lost. `test/crystal_corpus_baseline.txt` is
+re-baselined from this run with the previous row order kept, so the diff is only
+the five status rows. HEAD now equals the adopted counts.
+
 ### M3 iteration 429: a String pushed into an Array(SpStr), and puts' newline rule (1 PASS) (2026-11-01)
 
 `test_issue_3298` (`@cookies = [+""]`, declared `Array(SpStr)` by iteration

@@ -439,7 +439,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `Array(SpStr)` is wrapped, and `puts` on an SpStr takes the String
       overload's trailing-newline rule: `test_issue_3298` BUILDFAIL→PASS, no
       regressions, no new DIFF), so the next adoption should read **1,376 PASS,
-      BUILDFAIL 329, REFUSED 7,347**. The
+      BUILDFAIL 329, REFUSED 7,347**. Iteration 430 adopts run
+      `20261101-035803` (1,376 PASS / DIFF 105 / BUILDFAIL 329 / REFUSED 7,347,
+      0 regressions): its five transitions are exactly iterations 426–429 (all
+      BUILDFAIL→PASS), the baseline is re-baselined, and HEAD now equals the
+      adopted counts. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

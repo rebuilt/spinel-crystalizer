@@ -1,11 +1,27 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 429: SpStr-array push + puts newline)
+Last updated: 2026-11-01 (iteration 430: adopted run `20261101-035803`)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,376** expected at HEAD (adopted 1,371 from `20261101-024715`; +5 since);
-DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL **329**;
-EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+PASS **1,376** adopted (run `20261101-035803`, 0 regressions); DIFF **105** (14
+fixable, 70 structural / 21 environmental); BUILDFAIL **329**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 430, 2026-11-01): **run `20261101-035803` adopted (1,376 PASS,
+0 regressions).** The driver's full delta run at the iteration-429 HEAD reports
+PASS 1,376 / DIFF 105 / EXITDIFF 2 / BUILDFAIL 329 / BUILDTIMEOUT 0 / REFUSED
+7,347 over 9,159 programs, with the corpus gate 0 regressions against the 1,371
+baseline and the inventory 105/105 (14 fixable, 70 structural, 21
+environmental). Its five transitions are exactly iterations 426–429, all
+BUILDFAIL→PASS: `test_bang_result_through_shared_handle`,
+`test_nil_time_return_narrow_logic`,
+`test_append_hash_literal_through_untyped_index`,
+`test_append_through_reader_reached_twice` and `test_issue_3298`; no PASS was
+lost. `test/crystal_corpus_baseline.txt` is re-baselined from it with the
+previous row order kept, so the diff is only the five status rows. Recorded in
+`docs/internals/crystal-backend.md`. Next item: the mutable-value Hash store
+(`Hash(String,String)#[]= SpStr`), then the remaining concat element-type
+programs and the poly-hash store clusters.
 
 Status (iteration 429, 2026-11-01): **a String pushed into an Array(SpStr), and
 puts' newline rule (1 PASS).** `test_issue_3298` (`@cookies = [+""]`, declared
@@ -563,7 +579,7 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 429): the
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 430): the
 mutable-value Hash store (`Hash(String,String)#[]= SpStr`), then the remaining
 concat element-type programs and the poly-hash store clusters. The boxed class
 test (`test_ptr_array_push_poly_local`) needs
