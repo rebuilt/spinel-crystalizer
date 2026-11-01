@@ -508,7 +508,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       (`test_string_lshift_int_codepoint` and `test_poly_string_append_integer`
       DIFF→PASS, three manifest rows, no regressions), so the next adoption
       should read **1,390 PASS, DIFF 100 (10 fixable), BUILDFAIL 320, REFUSED
-      7,347**. The
+      7,347**. Iteration 448 applies Ruby's negative-index rule (and its
+      IndexError text) to `String#insert` on a mutable String through a gated
+      `sp_mut_insert` (`test_string_replace_prepend_insert_clear` DIFF→PASS,
+      four manifest rows, no regressions), so the next adoption should read
+      **1,391 PASS, DIFF 99 (9 fixable), BUILDFAIL 320, REFUSED 7,347**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

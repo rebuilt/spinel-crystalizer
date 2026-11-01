@@ -397,6 +397,9 @@ typedef struct {
                            String was emitted; the codepoint helper (Ruby's
                            char range, Ruby's RangeError text) is appended
                            then. */
+  int uses_mut_insert;  /* String#insert on a mutable String was emitted; the
+                           helper applying Ruby's negative-index rule (and its
+                           IndexError text) is appended then. */
   int uses_cmp_any;    /* sort/sort!/min/max over a poly array was emitted; the
                            Ruby comparator (ArgumentError on incomparable
                            elements) is appended then. */
@@ -13536,6 +13539,22 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, ")");
       return 1;
     }
+    /* Ruby's String#insert counts a NEGATIVE index from the end (-1 is the
+       end, -2 is before the last character) and raises
+       IndexError("index N out of string") past either end; the emitted
+       SpStr#insert slices with the raw index, which raises Crystal's
+       "Negative count" or drops the tail. The helper applies Ruby's rule. */
+    if (sp_streq(name, "insert") && argc == 2 && block < 0) {
+      g->uses_mut_insert = 1;
+      buf_puts(b, "sp_mut_insert(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[1], b);
+      buf_puts(b, ")");
+      return 1;
+    }
   }
 
   /* An in-place String mutator on an array ELEMENT whose array is not tracked
@@ -22034,6 +22053,18 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    raise TypeError.new(\"can't convert #{sp_conv_name(v)} into Float\")\n"
     "  end\n"
     "end\n");
+
+  /* Ruby's String#insert with a NEGATIVE index counts from the end (-1 is the
+     end, -2 before the last character) and raises IndexError("index N out of
+     string") past either end; the SpStr method slices with the raw index.
+     Appended only when used. */
+  if (g.uses_mut_insert) buf_puts(&b,
+    "def sp_mut_insert(s : SpStr, i : Int, other) : SpStr\n"
+    "  n = s.size\n"
+    "  j = i < 0 ? n + i + 1 : i\n"
+    "  raise IndexError.new(\"index #{i} out of string\") if j < 0 || j > n\n"
+    "  s.insert(j, other)\n"
+    "end\n\n");
 
   /* Ruby's String#<< / String#concat with an Integer argument appends the
      codepoint's character (see cr_emit_str_append_arg); an out-of-range value

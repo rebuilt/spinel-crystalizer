@@ -7758,6 +7758,26 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 448: `String#insert` with a negative index (1 DIFF→PASS) (2026-11-01)
+
+`test_string_replace_prepend_insert_clear` printed six of its seven lines and
+died on `s5.insert(-2, "X")`: the emitted `SpStr#insert` slices with the raw
+index (`s[0, i] << other << s[i..]`), so a negative index reached Crystal's
+`String#[]` as a NEGATIVE COUNT ("Negative count: -2"). CRuby's rule is
+`pos = i < 0 ? len + i + 1 : i` with `IndexError("index N out of string")` past
+either end (measured: -1 is the end, -2 lands before the last character, -len-1
+is the start, and +len..+len+1 are the two out-of-range texts). The mutable-
+String mutator block gains an `insert` arm emitting the gated
+`sp_mut_insert(s, i, other)`, which applies that rule and then calls the
+existing `SpStr#insert`; `s.size` is Ruby's character count and `IndexError` is
+Crystal's own class, so nothing else is declared. The unconditional
+`SpStr#insert` body is untouched. Manifest delta is 4 programs; a targeted run
+of all four gives exactly the target DIFF→**PASS**, byte-identical to CRuby,
+with two baselined PASSes holding and one BUILDFAIL unchanged. Gate green.
+Expected at HEAD: **PASS 1,391**, DIFF **99** (9 fixable), BUILDFAIL 320,
+REFUSED 7,347. Recorded in
+`experiments/2026-11-01-string-insert-negative-index.md`.
+
 ### M3 iteration 445: `s << int` appends the codepoint, not its digits (2 DIFF→PASS) (2026-11-01)
 
 `test_string_lshift_int_codepoint` (issue #882) was a DIFF because a mutable

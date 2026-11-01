@@ -1,11 +1,36 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 447: Array(SpStr) local pin measured, reverted)
-Base commit: `6c265aaaf` (iteration 446, zero-arg String.new probe reverted)
+Last updated: 2026-11-01 (iteration 448: String#insert negative index)
+Base commit: `87a3ddf25` (iteration 447, Array(SpStr) pin reverted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,390** expected at HEAD (adopted 1,388 from `20261101-120700`; +2 since);
-DIFF **100** (10 fixable, 69 structural / 21 environmental); BUILDFAIL **320**;
+PASS **1,391** expected at HEAD (adopted 1,388 from `20261101-120700`; +3 since);
+DIFF **99** (9 fixable, 69 structural / 21 environmental); BUILDFAIL **320**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 448, 2026-11-01): **`String#insert` with a negative index (1
+DIFF→PASS).** `test_string_replace_prepend_insert_clear` printed six of its
+seven lines and died on `s5.insert(-2, "X")`: the emitted `SpStr#insert` slices
+with the raw index (`s[0, i] << other << s[i..]`), so a negative index reached
+Crystal's `String#[]` as a negative count ("Negative count: -2"). Measured
+CRuby rule: `pos = i < 0 ? len + i + 1 : i`, and
+`IndexError("index N out of string")` past either end (-1 is the end, -2 before
+the last character, -len-1 the start). The mutable-String mutator block gains
+an `insert` arm emitting the gated `sp_mut_insert(s, i, other)`, which applies
+that rule then calls the existing `SpStr#insert`; `s.size` is Ruby's character
+count and `IndexError` is Crystal's own class. The unconditional
+`SpStr#insert` body is untouched. Manifest delta is 4 programs; the targeted
+run gives exactly the target DIFF→**PASS**, byte-identical to CRuby, with two
+baselined PASSes holding and one BUILDFAIL unchanged. Gate green (inventory
+unchanged, ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-01-string-insert-negative-index.md`.
+Next item: the remaining 9 fixable DIFF rows (`test_route_bang_to_s_arg`,
+`test_optional_format_operand_hold`, `test_string_case_map_default_i`,
+`test_array_zip_empty_hash_arg`, `test_array_pad_through_sequence_receiver`,
+`test_primitive_eq_user_class`, `test_static_class_test_on_array_class_eqq`,
+`test_optional_float_operand_hold`, `test_i1027`); the transitive
+`String | SpStr` annotation and the parked `Array(SpStr)` pin (both need the
+zero-arg `String.new` arm to pay off) stay on the queue, as does the poly-hash
+store model in `BLOCKERS.md`.
 
 Status (iteration 447, 2026-11-01): **the `Array(SpStr)` local pin — measured and
 REVERTED, parked in `BLOCKERS.md` (no change, no PASS move).** Iteration 446's
