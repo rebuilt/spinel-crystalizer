@@ -411,6 +411,9 @@ typedef struct {
   int uses_prepend_none;/* a zero-argument `prepend` on a poly/unknown
                            receiver was emitted; the self/NoMethodError
                            dispatch is appended then. */
+  int uses_slice_bang_poly; /* `slice!(start, len)` on a poly/unknown receiver
+                               was emitted; the Ruby-rule dispatch for a mutable
+                               String and an Array is appended then. */
   int uses_cmp_any;    /* sort/sort!/min/max over a poly array was emitted; the
                            Ruby comparator (ArgumentError on incomparable
                            elements) is appended then. */
@@ -13713,6 +13716,25 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
+  /* `slice!(start, len)` on a POLY/UNKNOWN receiver (a `yield`, a mixed site):
+     Ruby's String and Array forms share the rule, a poly value decides the kind
+     at run time, and SpStr has no `slice!` at all. */
+  if (recv >= 0 && argc == 2 && block < 0 && sp_streq(name, "slice!") &&
+      (srt == TY_POLY || srt == TY_UNKNOWN) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_slice_bang_poly = 1;
+    int sav = g->nil_ok;
+    g->nil_ok = 1;
+    buf_puts(b, "sp_slice_bang_any(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[1], b);
+    buf_puts(b, ")");
+    g->nil_ok = sav;
+    return 1;
+  }
   /* A value that may be an SpStr in a mixed union needs runtime dispatch for
      these mutators; a plain array/poly receiver must not take this path. */
   if (recv >= 0 && !cr_user_method_ok(g, name, srt, 0) &&
@@ -22389,6 +22411,37 @@ char *codegen_program_crystal(const NodeTable *nt) {
      that has the method (a String or an Array) and raises NoMethodError for
      any other, which is what a poly/yield receiver needs: Crystal's methods
      take one argument, so the call was a build error. Appended only when used. */
+  /* Ruby's `slice!(start, len)` removes and answers the range for a String and
+     an Array: the start counts from the end when negative, a start outside
+     `[-len, len]` or a negative length answers nil (and mutates nothing), and a
+     run past the end is clamped. A poly receiver decides the kind at run time.
+     Appended only when used. */
+  if (g.uses_slice_bang_poly) buf_puts(&b,
+    "def sp_slice_bang_any(x : SpStr, i : Int, n : Int) : String?\n"
+    "  str = x.to_s\n"
+    "  len = str.size\n"
+    "  st = i < 0 ? len + i : i\n"
+    "  return nil if st < 0 || st > len || n < 0\n"
+    "  cnt = n > len - st ? len - st : n\n"
+    "  removed = str[st, cnt]?\n"
+    "  return nil if removed.nil?\n"
+    "  x.replace(str[0, st] + (str[(st + cnt)..]? || \"\"))\n"
+    "  removed\n"
+    "end\n"
+    "def sp_slice_bang_any(x : Array(T), i : Int, n : Int) : Array(T)? forall T\n"
+    "  len = x.size\n"
+    "  st = i < 0 ? len + i : i\n"
+    "  return nil if st < 0 || st > len || n < 0\n"
+    "  cnt = n > len - st ? len - st : n\n"
+    "  removed = x[st, cnt]?\n"
+    "  return nil if removed.nil?\n"
+    "  cnt.times { x.delete_at(st) }\n"
+    "  removed\n"
+    "end\n"
+    "def sp_slice_bang_any(x, i : Int, n : Int)\n"
+    "  raise NoMethodError.new(\"undefined method 'slice!' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "end\n\n");
+
   if (g.uses_prepend_none) buf_puts(&b,
     "def sp_prepend_none(x : String) : String; x; end\n"
     "def sp_prepend_none(x : SpStr) : SpStr; x; end\n"

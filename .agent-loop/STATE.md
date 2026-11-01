@@ -1,11 +1,34 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 458: zero-arg prepend on a poly receiver)
-Base commit: `0a60ac886` (iteration 457, String.new rung reverted)
+Last updated: 2026-11-01 (iteration 459: slice!(start,len) on a poly receiver)
+Base commit: `ccde7fec9` (iteration 458, zero-arg prepend on a poly receiver)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,397** expected at HEAD (adopted 1,395 from `20261101-141218`; +2 since);
-DIFF **93** (3 fixable, 69 structural / 21 environmental); BUILDFAIL **320**;
+PASS **1,398** expected at HEAD (adopted 1,395 from `20261101-141218`; +3 since);
+DIFF **93** (3 fixable, 69 structural / 21 environmental); BUILDFAIL **319**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 459, 2026-11-01): **`slice!(start, len)` on a poly receiver (1
+BUILDFAIL→PASS).** The remaining blocker of iteration 458's program was
+`yield.slice!(1, 2)`: SpStr has no `slice!` at all and the existing arm claims
+only ARRAY receivers (`sp_slice_bang2`/`sp_slice_bang_r`). Ruby's rule for both
+String and Array was probed on ten start/length pairs (`st = start < 0 ? len +
+start : start`; nil when `st < 0 || st > len || length < 0`, mutating nothing;
+otherwise the run from `st` clamped to the end, with `st == len` answering `""`/
+`[]`), and Crystal's `[st, cnt]?` matches it, so the gated `sp_slice_bang_any`
+(`uses_slice_bang_poly`) computes the clamped count and mutates:
+`x.replace(...)` for SpStr, `cnt.times { x.delete_at(st) }` for an `Array(T)`,
+and a generic arm raising Ruby's NoMethodError (a bare `Array?` return type is
+rejected by Crystal, so `x : Array(T) : Array(T)? forall T` is required). A
+two-argument `slice!` on a POLY/UNKNOWN receiver routes through it with
+nil-tolerant operands. Manifest delta is exactly 1 program:
+`test_yield_receiver_builtin_star_plusat_prepend_slice_bang` BUILDFAIL→**PASS**,
+byte-identical on all 17 lines. No PASS regression, no new DIFF. Gate green
+(inventory unchanged, ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-01-slice-bang-poly.md`.
+Next item: the survey tail (`Thread.current[...]` storage — measured: its `[]`
+must answer nil for a missing key while the `[:k] += 1` site needs a nil-tolerant
+add —, the `Pointer#copy_from` helper, the nilable-hash read cluster); the
+parked seams stay in `BLOCKERS.md`.
 
 Status (iteration 458, 2026-11-01): **a zero-argument `prepend` on a poly
 receiver answers the receiver (no PASS change).** The frontier was rebuilt from

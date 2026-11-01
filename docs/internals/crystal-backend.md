@@ -7758,6 +7758,26 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 459: `slice!(start, len)` on a poly receiver (1 BUILDFAIL→PASS) (2026-11-01)
+
+The remaining blocker of iteration 458's program was
+`yield.slice!(1, 2)`: SpStr has no `slice!` at all, and the existing arm claims
+only ARRAY receivers (`sp_slice_bang2`/`sp_slice_bang_r`). Ruby's rule for both
+String and Array was probed on ten start/length pairs (`st = start < 0 ? len +
+start : start`; nil when `st < 0 || st > len || length < 0`, mutating nothing;
+otherwise the run from `st` clamped to the end, with `st == len` answering `""`/
+`[]`), and Crystal's `[st, cnt]?` matches it, so the gated
+`sp_slice_bang_any` (`uses_slice_bang_poly`) only computes the clamped count and
+mutates: `x.replace(...)` for SpStr, `cnt.times { x.delete_at(st) }` for an
+`Array(T)`, and a generic arm raising Ruby's NoMethodError. (A bare `Array?`
+return type is rejected by Crystal; `x : Array(T) : Array(T)? forall T` is
+required.) A two-argument `slice!` on a POLY/UNKNOWN receiver routes through it
+with nil-tolerant operands. Manifest delta is exactly 1 program, which becomes
+BUILDFAIL→**PASS**, byte-identical on all 17 lines (the `*`, `+@`, zero-argument
+`prepend` and `slice!` site kinds together). Gate green. Expected at HEAD:
+**PASS 1,398**, DIFF 93 (3 fixable), BUILDFAIL **319**, REFUSED 7,347. Recorded
+in `experiments/2026-11-01-slice-bang-poly.md`.
+
 ### M3 iteration 458: a zero-argument `prepend` on a poly receiver answers the receiver (no PASS change) (2026-11-01)
 
 The frontier was rebuilt from `scripts/crystal_buildfail_survey.sh` on run
