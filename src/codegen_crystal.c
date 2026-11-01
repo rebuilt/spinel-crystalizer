@@ -429,6 +429,9 @@ typedef struct {
   int uses_str_getbyte; /* String#getbyte was emitted; the byte-answering
                            helper (negative index, nil out of range) is
                            appended then. */
+  int uses_str_swapcase_bang; /* String#swapcase! on a mutable SpStr was
+                           emitted; the case-flipping in-place helper is
+                           appended then. */
   int uses_class_of_boxed; /* `.class` on a boxed value; the unboxing name
                            shim is appended then (SpClassName itself is
                            unconditional, this wrapper is not). */
@@ -13158,6 +13161,18 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       }
     }
   }
+  /* SpStr has no swapcase!: the in-place form flips each character's case
+     through the same Ruby-exact helper the non-bang form uses, answers nil when
+     nothing changed, and keeps the receiver's identity otherwise. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "swapcase!") &&
+      (cr_read_is_spstr(g, recv) || cr_value_is_spstr(g, recv)) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    g->uses_str_swapcase_bang = 1;
+    buf_puts(b, "sp_str_swapcase_bang(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* A mutable SpStr local/block parameter answers the Ruby in-place mutators
      directly. This runs before the String immutability and index specials so
      `s << x`, `s[i] = x`, `s.upcase!` reach SpStr's methods. */
@@ -22235,9 +22250,18 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "end\n\n");
 
+  if (g.uses_str_swapcase_bang) buf_puts(&b,
+    "def sp_str_swapcase_bang(s : SpStr) : SpStr?\n"
+    "  old = s.to_s\n"
+    "  n = String.build do |io|\n"
+    "    old.each_char { |c| io << (c.uppercase? ? c.downcase : c.upcase) }\n"
+    "  end\n"
+    "  return nil if n == old\n"
+    "  s.replace(n)\n"
+    "end\n\n");
+
   if (g.uses_scan_nocap) buf_puts(&b,
-    "def sp_scan_ruby_nocap(s : String, re : Regex, &)\n"
-    "  s.scan(re) { |m| yield SpStr.new(m[0].not_nil!) }\n"
+    "def sp_scan_ruby_nocap(s : String, re : Regex, &)\n"    "  s.scan(re) { |m| yield SpStr.new(m[0].not_nil!) }\n"
     "  s\n"
     "end\n"
     "def sp_scan_ruby_nocap(s : SpStr, re : Regex, &)\n"

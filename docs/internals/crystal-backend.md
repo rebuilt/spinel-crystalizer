@@ -7758,6 +7758,24 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 426: String#swapcase! on a shared mutable handle (1 PASS) (2026-11-01)
+
+`u.swapcase!` on an `SpStr` read out of a shared Hash failed (SpStr carries
+every in-place mutator the emitter routes to it, but not swapcase!). A
+`swapcase!` arm for a definite SpStr emits the gated
+`sp_str_swapcase_bang(s : SpStr)`, which flips each character's case through the
+same Ruby-exact predicate `sp_str_swapcase` uses, answers nil when nothing
+changed, and otherwise replaces the buffer on the receiver (keeping its identity
+for the shared handle). A user-defined `swapcase!` is left alone. Manifest delta
+is exactly 1 program: `test_bang_result_through_shared_handle`
+BUILDFAIL→**PASS** (byte-identical to CRuby on all sixteen lines). No other
+emission moved; no new DIFF. The abandoned union-`<<` experiment is recorded in
+`experiments/2026-11-01-union-shovel.md`: Crystal unifies the generic
+`(Array(T), v : T)` element with the argument, so a universal fallback does not
+rescue a union receiver — the union must be split at the call site. Gate green.
+Expected at HEAD: **PASS 1,372**, BUILDFAIL 333, REFUSED 7,347. Recorded in
+`experiments/2026-11-01-swapcase-bang.md`.
+
 ### M3 iteration 425: run `20261101-024715` adopted (1,371 PASS) (2026-11-01)
 
 The driver's full delta run at the iteration-424 HEAD reports **PASS 1,371 /

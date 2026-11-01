@@ -1,11 +1,30 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 425: adopted run `20261101-024715`)
+Last updated: 2026-11-01 (iteration 426: String#swapcase! on SpStr)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,371** adopted (run `20261101-024715`, 0 regressions); DIFF **105** (14
-fixable, 70 structural / 21 environmental); BUILDFAIL **334**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+PASS **1,372** expected at HEAD (adopted 1,371 from `20261101-024715`; +1 this
+run); DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL
+**333**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159**
+programs.
+
+Status (iteration 426, 2026-11-01): **String#swapcase! on a shared mutable
+handle (1 PASS).** `u.swapcase!` on an `SpStr` read out of a shared Hash failed:
+SpStr carries every in-place mutator the emitter routes to it, but not
+swapcase!. A `swapcase!` arm for a definite SpStr emits the gated
+`sp_str_swapcase_bang`, which flips each character's case through the same
+Ruby-exact predicate `sp_str_swapcase` uses, answers nil when nothing changed,
+and replaces the buffer on the receiver (keeping its identity for the shared
+handle). Manifest delta is exactly 1 program:
+`test_bang_result_through_shared_handle` BUILDFAIL→**PASS** (byte-identical to
+CRuby on all sixteen lines). The abandoned union-`<<` experiment is recorded in
+`experiments/2026-11-01-union-shovel.md`: Crystal unifies the generic
+`(Array(T), v : T)` element with the argument, so a universal fallback does not
+rescue a union receiver; the emitter must split the union at the call site. No
+other emission moved; no new DIFF. Recorded in
+`experiments/2026-11-01-swapcase-bang.md`. Next item: split the union `<<`
+receiver at the call site, then the remaining concat element-type programs and
+the poly-hash store clusters.
 
 Status (iteration 425, 2026-11-01): **run `20261101-024715` adopted (1,371 PASS,
 0 regressions).** The driver's full delta run at the iteration-424 HEAD reports
@@ -495,10 +514,10 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 425): the
-remaining concat element-type programs
-(`array_concat_boxed_into_nilable_number`, `concat_value_unheld_receiver`), then
-the poly-hash store clusters. The boxed class test
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 426): split
+the union `<<` receiver at the call site (the generic unification measured in
+`experiments/2026-11-01-union-shovel.md`), then the remaining concat element-type
+programs and the poly-hash store clusters. The boxed class test
 (`test_ptr_array_push_poly_local`) needs
 `sp_boxed_is?` AND a multi-argument boxed dispatch surface, because changing the
 `is_a?` condition breaks Crystal's narrowing of the following call — measured,
