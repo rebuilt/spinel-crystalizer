@@ -1,11 +1,34 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 438: concat with a nilable array operand)
-Base commit: `7421af952` (merge of `upstream/master`)
+Last updated: 2026-11-01 (iteration 439: stored blockless select/reject with_index)
+Base commit: `3a6e41265` (checkpoint: the analyzer desugar that landed it)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,383** expected at HEAD (adopted 1,380 from `20261101-050157`; +3 since);
-DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL **322**;
+PASS **1,384** expected at HEAD (adopted 1,380 from `20261101-050157`; +4 since);
+DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL **321**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 439, 2026-11-01): **a stored blockless `select`/`reject`
+driven by `.with_index` (1 PASS).** `test_stored_filter_enumerator_with_index`
+stores a blockless stage (`e = h.select; e.with_index { |kv, i| i.odd? }`), and a
+blockless `select` has no Crystal value, so the stage local failed to build.
+`desugar_hash_iter_with_index` (`src/analyze_desugar.c`) accepted only a direct
+`CallNode` receiver and treated an empty argument list as real arguments;
+`hwi_stored_value` now resolves a receiver local written exactly once and read
+exactly once (at this node, name-wide counts, through `ParenthesesNode`) to the
+call it was bound from, a STORED `select`/`filter`/`reject` joins the
+one-block-call-per-element set, and the now-dead initializer is replaced by
+`nil` so the blockless stage is never emitted and the receiver runs once. The
+change is in the shared analyzer, so `make test` validates the C corpus. The
+work landed in the `checkpoint` commit `3a6e41265`; this iteration re-validated
+it and did the bookkeeping. Manifest delta is exactly 1 program:
+`test_stored_filter_enumerator_with_index` BUILDFAIL→**PASS**, byte-identical to
+CRuby; a re-run of all 109 top-level `with_index` programs (the whole blast
+radius) gives exactly this one transition, no PASS regression, no new DIFF. Gate
+green. Recorded in `experiments/2026-11-01-stored-filter-with-index.md`.
+Next item: the `Range#sort_by` blockless enumerator
+(`test_range_blockless_sort_by_enumerator`), then the remaining concat
+element-type programs; the poly-hash store model stays parked in `BLOCKERS.md`
+(boxed-hash model).
 
 Status (iteration 438, 2026-11-01): **concat with a nilable array operand (1
 PASS).** `test_array_concat_nil_operand` binds `x = maybe_array(false)` whose

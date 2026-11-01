@@ -7758,6 +7758,32 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 439: a stored blockless `select`/`reject` driven by `.with_index` (1 BUILDFAIL→PASS) (2026-11-01)
+
+`test_stored_filter_enumerator_with_index` stores a blockless stage call and
+drives it later (`e = h.select; e.with_index { |kv, i| i.odd? }`, and the same
+for `Array#select`/`#reject` and the `send(:select)` rewrite). A blockless
+`select` has no Crystal value, so the stage local could not be built. The
+`desugar_hash_iter_with_index` walk already lowered `<stage>.with_index { }`
+into a counter-driven walk, but it accepted only a direct `CallNode` receiver
+and treated an empty argument list as real arguments. `hwi_stored_value` now
+resolves a receiver local that is written exactly once and read exactly once
+(name-wide counts, so any same-named local elsewhere blocks the transform) to
+the call it was bound from, through `ParenthesesNode`; the argument test is
+"a non-empty argument list", so `h.select` and the rewrite's `h.select()` both
+qualify; a STORED `select`/`filter`/`reject` joins the
+one-block-call-per-element set (a direct one stays with the typed emitter), and
+the stored local's now-dead initializer is replaced by `nil` so the blockless
+stage is never emitted and the receiver runs once. `each` over a stored stage
+stays out. The change is in the shared analyzer desugar, so `make test`
+validates the C corpus. It landed in the `checkpoint` commit `3a6e41265`; this
+iteration re-validated it. Manifest delta is exactly 1 program: the target
+BUILDFAIL→**PASS**, byte-identical to CRuby. A re-run of all 109 top-level
+`with_index` programs (the whole blast radius) gives exactly this one
+transition, no PASS regression, no new DIFF. Gate green. Expected at HEAD:
+**PASS 1,384**, BUILDFAIL 321, REFUSED 7,347. Recorded in
+`experiments/2026-11-01-stored-filter-with-index.md`.
+
 ### M3 iteration 438: concat with a nilable array operand (1 PASS) (2026-11-01)
 
 `test_array_concat_nil_operand` binds `x = maybe_array(false)`, whose method has

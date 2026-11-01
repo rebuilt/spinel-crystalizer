@@ -471,7 +471,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `concat` whose operand local is bound to a user method with a nil tail
       (`test_array_concat_nil_operand` BUILDFAIL→PASS, exactly one manifest
       row, no regressions, no new DIFF), so the next adoption should read
-      **1,383 PASS, BUILDFAIL 322, REFUSED 7,347**. The
+      **1,383 PASS, BUILDFAIL 322, REFUSED 7,347**. Iteration 439 lets a stored
+      blockless `select`/`reject` be driven by `.with_index { }` through the
+      hash-iter desugar's written-once/read-once local resolution
+      (`test_stored_filter_enumerator_with_index` BUILDFAIL→PASS, exactly one
+      manifest row, no regressions, no new DIFF), so the next adoption should
+      read **1,384 PASS, BUILDFAIL 321, REFUSED 7,347**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
