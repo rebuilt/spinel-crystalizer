@@ -7758,6 +7758,28 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 428: a union element op split + a mutable-string array ivar (2 PASS) (2026-11-01)
+
+`folder = fetch_any(1)` is a `Hash | Jar` union, so `folder["devices"]` is
+`Array(SpValue) | String`; a `<<`/`concat` on it relied on Crystal's overload
+unification, which picks the generic `(Array(T), v : T)` with a union element and
+fails (measured in `experiments/2026-11-01-union-shovel.md`). The receiver is now
+split at the call site (`cr_union_elem_recv` + `cr_emit_union_elem_op`): the
+`Array(SpValue)` arm boxes (or `sp_concat_any`s), a string-ish argument appends
+on the `SpStr` arm, and the immutable-String/nil/non-String arms raise at the use
+site; the receiver is evaluated once, then the argument in the taken arm. The
+first program then failed on a class's `@items = [+"x"]`: the literal is
+`Array(SpStr)` but the declaration said `Array(String)`;
+`cr_ivar_spstr_array` now spells such an ivar `Array(SpStr)`. Manifest delta is 5
+programs: `test_append_hash_literal_through_untyped_index` and
+`test_append_through_reader_reached_twice` BUILDFAIL→**PASS**;
+`test_inner_container_alias_string_mutated` (baselined PASS) holds; two others
+keep BUILDFAIL with changed emission
+(`test_hash_each_value_into_mutable_string_param` now stops on its
+`Hash(String, String)#[]= SpStr`). No PASS regression; no new DIFF. Gate green.
+Expected at HEAD: **PASS 1,375**, BUILDFAIL 330, REFUSED 7,347. Recorded in
+`experiments/2026-11-01-union-elem-split.md`.
+
 ### M3 iteration 427: a nilable left of `&&` answers nil, not its truthy type (1 PASS) (2026-11-01)
 
 `def self.maybe(s); (s && Time.at(0).utc) || nil; end` answers `Time | Nil` in

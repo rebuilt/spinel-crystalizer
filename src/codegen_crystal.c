@@ -2553,6 +2553,30 @@ static int cr_ivar_is_spstr(CrGen *g, ClassInfo *ci, const char *name) {
   return nameset_has(&g->spstr_ivars, key);
 }
 
+/* An ivar whose write in this class is an array literal of mutable SpStr
+   elements is declared `Array(SpStr)`: the literal emits SpStr wrappers, and
+   the one-string mapping would spell Array(String) and reject them. */
+static int cr_ivar_spstr_array(CrGen *g, ClassInfo *ci, const char *name) {
+  if (!ci || !name) return 0;
+  int cid = (int)(ci - g->c->classes);
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_InstanceVariableWriteNode) continue;
+    const char *w = nt_str(g->nt, id, "name");
+    if (!w || !sp_streq(w, name)) continue;
+    Scope *sc = comp_scope_of(g->c, id);
+    if (!sc || sc->class_id != cid) continue;
+    int v = nt_ref(g->nt, id, "value");
+    if (v < 0 || nt_kind(g->nt, v) != NK_ArrayNode) continue;
+    int n = 0; const int *els = nt_arr(g->nt, v, "elements", &n);
+    if (n == 0) continue;
+    int all = 1;
+    for (int i = 0; i < n; i++)
+      if (!cr_value_is_spstr(g, els[i])) { all = 0; break; }
+    if (all) return 1;
+  }
+  return 0;
+}
+
 
 static int cr_read_is_spstr_param(CrGen *g, int recv) {
   if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
@@ -5033,6 +5057,58 @@ static int cr_call_valued_break(CrGen *g, int id) {
   return cr_walk_valued_break(g, blk, 0);
 }
 
+
+/* An index read of a POLY local (`folder["devices"]` where `folder` is a union
+   of a boxed hash and a user class): its emitted type can be a union with a
+   String/nil arm, so a `<<`/`concat` on it must be split at the call site
+   rather than rely on Crystal's overload unification. */
+static int cr_union_elem_recv(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, recv, "name");
+  if (!nm || !sp_streq(nm, "[]")) return 0;
+  int ir = nt_ref(g->nt, recv, "receiver");
+  if (ir < 0 || nt_kind(g->nt, ir) != NK_LocalVariableReadNode) return 0;
+  TyKind t = comp_ntype(g->c, ir);
+  return t == TY_POLY || t == TY_UNKNOWN;
+}
+
+/* `recv << arg` / `recv.concat(arg)` on a union receiver: the boxed array arm
+   boxes, a mutable String arm appends a string-ish argument, and any other arm
+   (immutable String, nil, a non-String append) raises at the use site. The
+   receiver is evaluated once, then the argument in the taken arm only. */
+static void cr_emit_union_elem_op(CrGen *g, const char *op, int recv, int arg,
+                                  Buf *b) {
+  char tz[32];
+  snprintf(tz, sizeof tz, "__spu%d", g->tmp_seq++);
+  int strish = comp_ntype(g->c, arg) == TY_STRING ||
+               comp_ntype(g->c, arg) == TY_STRBUF ||
+               cr_value_is_spstr(g, arg) || cr_value_may_spstr(g, arg);
+  int concat = sp_streq(op, "concat");
+  if (concat) g->uses_concat_any = 1;
+  g->uses_no_method_error = 1;
+  g->uses_class_render_type_error = 1;
+  buf_printf(b, "(case %s = ", tz);
+  cr_emit_recv(g, recv, b);
+  buf_puts(b, "\n");
+  if (concat) {
+    buf_printf(b, "when Array(SpValue)\n  sp_concat_any(%s, ", tz);
+    cr_emit_expr(g, arg, b);
+    buf_puts(b, ")\n");
+  } else {
+    buf_printf(b, "when Array(SpValue)\n  %s << sp_box(", tz);
+    cr_emit_expr(g, arg, b);
+    buf_puts(b, ")\n");
+  }
+  if (strish) {
+    buf_printf(b, "when SpStr\n  %s << ", tz);
+    cr_emit_expr(g, arg, b);
+    buf_puts(b, "\n");
+  } else {
+    buf_puts(b, "when SpStr\n  raise TypeError.new(\"no implicit conversion into String\")\n");
+  }
+  buf_printf(b, "else\n  raise NoMethodError.new(\"undefined method '%s' for an "
+                "immutable String or nil\")\nend)", op);
+}
 
 /* An operator operand that is a nilable slot (an ivar declared `T?` or a local
    bound to a maybe-nil call) asserts `.not_nil!`: Ruby fails on a nil receiver
@@ -10060,6 +10136,10 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
       comp_ntype(g->c, argv[0]) != TY_STRBUF &&
       !cr_value_is_spstr(g, argv[0]) && !cr_value_may_spstr(g, argv[0]) &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    if (cr_union_elem_recv(g, recv)) {
+      cr_emit_union_elem_op(g, "<<", recv, argv[0], b);
+      return 1;
+    }
     buf_puts(b, "sp_shovel_any(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ", ");
@@ -12952,6 +13032,16 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ")");
+    return 1;
+  }
+
+  /* A union receiver's index read (`(hash|obj)[k].concat(x)`) is split at the
+     call site: the boxed array arm boxes each source element, a mutable String
+     arm appends a string-ish argument, and the other arms raise. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "concat") &&
+      cr_union_elem_recv(g, recv) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    cr_emit_union_elem_op(g, "concat", recv, argv[0], b);
     return 1;
   }
 
@@ -19356,6 +19446,12 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
           (ci->ivar_types[i] == TY_STRING || ci->ivar_types[i] == TY_STRBUF)) {
         if (inherited) continue;
         buf_printf(b, "  %s : String | SpStr%s\n", ci->ivars[i], nilable ? "?" : "");
+        continue;
+      }
+      if (ci->ivar_types[i] == TY_STR_ARRAY &&
+          cr_ivar_spstr_array(g, ci, ci->ivars[i])) {
+        if (inherited) continue;
+        buf_printf(b, "  %s : Array(SpStr)%s\n", ci->ivars[i], nilable ? "?" : "");
         continue;
       }
       if (nilable) {

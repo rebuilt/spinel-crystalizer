@@ -429,7 +429,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       falsy path is nil, not the left's truthy type:
       `test_nil_time_return_narrow_logic` BUILDFAIL→PASS, no regressions, no new
       DIFF), so the next adoption should read **1,373 PASS, BUILDFAIL 332,
-      REFUSED 7,347**. The
+      REFUSED 7,347**. Iteration 428 adds two more (a union element `<<`/`concat`
+      is split at the call site, and an ivar assigned an array literal of mutable
+      SpStrs is declared `Array(SpStr)`:
+      `test_append_hash_literal_through_untyped_index` and
+      `test_append_through_reader_reached_twice` BUILDFAIL→PASS, no regressions,
+      no new DIFF), so the next adoption should read **1,375 PASS, BUILDFAIL
+      330, REFUSED 7,347**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

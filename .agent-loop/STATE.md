@@ -1,11 +1,30 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 427: nilable `&&` left)
+Last updated: 2026-11-01 (iteration 428: union element-op split + SpStr array ivars)
 Base commit: `7421af952` (merge of `upstream/master`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,373** expected at HEAD (adopted 1,371 from `20261101-024715`; +2 since);
-DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL **332**;
+PASS **1,375** expected at HEAD (adopted 1,371 from `20261101-024715`; +4 since);
+DIFF **105** (14 fixable, 70 structural / 21 environmental); BUILDFAIL **330**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 428, 2026-11-01): **a union element op split + a mutable-string
+array ivar (2 PASS).** `folder["devices"]` on a `Hash | Jar` union is
+`Array(SpValue) | String`; `<<`/`concat` on it failed because Crystal's overload
+unification picks the generic `(Array(T), v : T)` with a union element. The
+receiver is now split at the call site: the `Array(SpValue)` arm boxes (or
+`sp_concat_any`s), a string-ish argument appends on the `SpStr` arm, and the
+immutable-String/nil/non-String arms raise at the use site; the receiver is
+evaluated once, then the argument in the taken arm. The first program then
+failed on `@items = [+"x"]` (literal `Array(SpStr)`, declaration
+`Array(String)`); `cr_ivar_spstr_array` now declares such an ivar
+`Array(SpStr)`. Manifest delta is 5 programs:
+`test_append_hash_literal_through_untyped_index` and
+`test_append_through_reader_reached_twice` BUILDFAIL→**PASS**; the baselined PASS
+holds; two keep BUILDFAIL (`test_hash_each_value_into_mutable_string_param` now
+stops on its mutable-value Hash store). No PASS regression; no new DIFF.
+Recorded in `experiments/2026-11-01-union-elem-split.md`. Next item: the
+mutable-value Hash store (`Hash(String,String)#[]= SpStr`), then the remaining
+concat element-type programs and the poly-hash store clusters.
 
 Status (iteration 427, 2026-11-01): **a nilable left of `&&` answers nil, not its
 truthy type (1 PASS).** `def self.maybe(s); (s && Time.at(0).utc) || nil; end`
@@ -529,11 +548,10 @@ regressions** against the pre-merge 1,265 baseline (1,268 expected at the old
 HEAD; +39 PASS among 1,220 new upstream programs). Inventory 105/105 (40 rows
 added, one stale removed); difference ledger agree=107 refuse=19 diverge=2.
 Recorded in `experiments/2026-10-31-upstream-sync-five.md` and
-`docs/internals/crystal-backend.md`. Next item (updated at iteration 427): the
-union `concat` and mutable-value Hash seams exposed by the union-`<<` case split
-(`experiments/2026-11-01-union-shovel.md`), then the remaining concat
-element-type programs and the poly-hash store clusters. The boxed class test
-(`test_ptr_array_push_poly_local`) needs
+`docs/internals/crystal-backend.md`. Next item (updated at iteration 428): the
+mutable-value Hash store (`Hash(String,String)#[]= SpStr`), then the remaining
+concat element-type programs and the poly-hash store clusters. The boxed class
+test (`test_ptr_array_push_poly_local`) needs
 `sp_boxed_is?` AND a multi-argument boxed dispatch surface, because changing the
 `is_a?` condition breaks Crystal's narrowing of the following call — measured,
 parked for the dispatch rung.
