@@ -7798,6 +7798,29 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 496: `<=>` with a nil or boxed operand (4 REFUSED→PASS, 4 exposures) (2026-11-02)
+
+The survey's largest cheap-looking sole-obstacle bucket (15 programs): the
+emitter refused every `<=>` with a nil or boxed (poly) operand because Crystal's
+`Nil` has no `<=>` and a boxed value has no Int-returning one. Ruby's rules are
+`nil <=> nil` = 0, `nil <=> x` / `x <=> nil` = nil, and nil for any incomparable
+pair — `<=>` never raises. A gated `sp_cmp_nil_any(x, y) : Int32?` now answers
+that (0 for two nils, nil when either is nil, else `sp_cmp_any`'s answer or nil
+where it would raise), with both operands emitted nil-tolerantly. A first cut
+that used it inside sort blocks exposed a SORT-ORDER divergence
+(`test_string_sort_block_param_handle`: a comparator that mutates an element
+observes CRuby's comparison order), so the comparator position
+(`sort`/`sort!`/`sort_by`/`min`/`max`/`min_by`/`max_by`/`minmax` blocks, found
+through the parent map) keeps its named refusal. Manifest delta is 8 programs:
+**4 REFUSED→PASS** (`test_issue_3311_time_poly_compare`,
+`test_nil_spaceship_variable`, `test_spaceship_incomparable_nil`,
+`test_yield_receiver_spaceship_site_kinds`) and 4 REFUSED→BUILDFAIL exposures
+recorded as debt (`test_array_spaceship`, `test_boxed_reopened_spaceship`,
+`test_string_cmp_object_operand`, `test_time_cmp_nilable_operand`). Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Expected at HEAD: **PASS
+1,446**, DIFF **90**, BUILDFAIL **319**, REFUSED **7,302**. Recorded in
+`experiments/2026-11-02-spaceship-nil-boxed.md`.
+
 ### M3 iteration 495: `Thread.current[...]` named; three dead ends measured (2 BUILDFAIL→REFUSED) (2026-11-02)
 
 `test_poly_class_writer_value` and `test_thread_current_storage_only` died on

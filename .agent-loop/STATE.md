@@ -1,19 +1,54 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 495: `Thread.current[...]` named;
-2 BUILDFAIL→REFUSED, three dead ends measured)
+Last updated: 2026-11-02 (iteration 496: `<=>` with a nil/boxed operand;
+4 REFUSED→PASS, 4 exposures)
 Base commit: `699acaf56` (adoption of run `20261102-063120`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,431** adopted from `20261102-063120` (0 regressions against the 1,405
-baseline), **1,442 expected at HEAD** (488 +1, 489 +3, 490 +1, 492 +4, 493 +1,
-494 +1);
+baseline), **1,446 expected at HEAD** (488 +1, 489 +3, 490 +1, 492 +4, 493 +1,
+494 +1, 496 +4);
 DIFF **90** (1 fixable, 68 structural / 21 environmental; **0 rows owed**);
-BUILDFAIL **320** adopted, **315 expected at HEAD** (488 −1, 489 −3, 490 +1,
-491 −5, 492 +2, 493 ±0, 494 ±0, 495 −2);
+BUILDFAIL **320** adopted, **319 expected at HEAD** (488 −1, 489 −3, 490 +1,
+491 −5, 492 +2, 493 ±0, 494 ±0, 495 −2, 496 +4);
 EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,316** adopted, **7,310 expected at HEAD** (489 −3, 490 −2, 491 +5,
-492 −6, 493 −1, 494 −1, 495 +2).
+REFUSED **7,316** adopted, **7,302 expected at HEAD** (489 −3, 490 −2, 491 +5,
+492 −6, 493 −1, 494 −1, 495 +2, 496 −8).
 Corpus is **9,159** programs.
+
+Status (iteration 496, 2026-11-02): **`<=>` with a nil/boxed operand (4
+REFUSED→PASS, 4 exposures).** The survey's largest cheap-looking sole-obstacle
+bucket (15 programs): every `<=>` with a nil or boxed (poly) operand was refused
+because Crystal's `Nil` has no `<=>` and a boxed value has no Int-returning one.
+Ruby's rules are `nil <=> nil` = 0, `nil <=> x` / `x <=> nil` = nil, and nil for
+an incomparable pair — `<=>` never raises. A gated `sp_cmp_nil_any(x, y) : Int32?`
+answers exactly that (0 for two nils, nil when either is nil, else
+`sp_cmp_any`'s answer or nil where it would raise), with both operands emitted
+nil-tolerantly (a nilable local otherwise asserts). A first cut that used it
+inside sort blocks exposed a SORT-ORDER divergence
+(`test_string_sort_block_param_handle`: a mutating comparator observes CRuby's
+comparison order), so the comparator position keeps its named refusal (the
+enclosing `sort`/`sort_by`/`min`/`max`/... block is found through the parent
+map). Manifest delta is 8 programs: **4 REFUSED→PASS**
+(`test_issue_3311_time_poly_compare`, `test_nil_spaceship_variable`,
+`test_spaceship_incomparable_nil`,
+`test_yield_receiver_spaceship_site_kinds`) and 4 REFUSED→BUILDFAIL exposures
+recorded as debt (`test_array_spaceship`: a user `<=>` whose parameter is an Int
+beside a String; `test_boxed_reopened_spaceship`: `undefined constant Integer`;
+`test_string_cmp_object_operand`: `String#<=>` with a user object;
+`test_time_cmp_nilable_operand`: `sp_box` has no Time overload). Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-02-spaceship-nil-boxed.md`.
+
+Next item, evidence-ordered: (1) the four `<=>` exposures above are each a small
+independent seam (a `sp_box(Time)` overload, `Integer` as an emitted type name
+for a user class's `<=>` parameter, `String#<=>` with a foreign operand
+answering nil); (2) `test_share_strings_boxed_puts` remains an honest refusal
+and a possible PASS (rendering-use union widening + `puts` routing); (3) a
+Ruby-exact `Float#to_s` (dtoa) would unblock `test_time_to_f_nanosecond_count`
+but has the widest blast radius, so it wants a deliberate full-run rung; (4) the
+`Channel`/`Slice` rename needs the constructor (and likely `is_a?`/`case`) sites
+converted. The driver's next full run must confirm **1,446 PASS, DIFF 90,
+BUILDFAIL 319, REFUSED 7,302** and re-baseline.
 
 Status (iteration 495, 2026-11-02): **`Thread.current[...]` named; three dead
 ends measured (2 BUILDFAIL→REFUSED).** `test_poly_class_writer_value` and

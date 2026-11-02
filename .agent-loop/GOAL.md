@@ -775,7 +775,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `Float#to_s` text), and a `Sp_` rename for user classes named
       `Channel`/`Slice` (the constructor site still spells the bare generic). So
       the next adoption should read **1,442 PASS, DIFF 90**, BUILDFAIL **315**,
-      REFUSED **7,310**.
+      REFUSED **7,310**. Iteration 496 gives `<=>` Ruby's Integer-or-nil answer
+      for a nil or boxed operand (a gated `sp_cmp_nil_any`: 0 for two nils, nil
+      when either is nil, otherwise `sp_cmp_any` or nil where it would raise):
+      **4 REFUSED→PASS** with 4 REFUSED→BUILDFAIL exposures recorded as debt; a
+      `<=>` inside a sort/min/max block keeps its refusal because a MUTATING
+      comparator observes CRuby's comparison order. So the next adoption should
+      read **1,446 PASS, DIFF 90**, BUILDFAIL **319**, REFUSED **7,302**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

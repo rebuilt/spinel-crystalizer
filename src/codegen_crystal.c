@@ -247,6 +247,8 @@ typedef struct {
                            sp_nil_pred dispatch (user classes, then Nil/other). */
   int uses_chars_any;   /* `chars` on a poly/union receiver went through
                            sp_chars_any (String arm only). */
+  int uses_cmp_nil_any; /* a `<=>` with a nil or boxed operand went through
+                           sp_cmp_nil_any (Ruby answers nil, never raises). */
   int uses_between_nil; /* Comparable#between? with a bound that may be nil went
                            through sp_between? (Ruby's comparison error). */
   int uses_time_arith;  /* Time +/- a Time or a number went through a
@@ -10049,15 +10051,58 @@ static int cr_node_is_pure_read(CrGen *g, int id) {
 static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
-  /* Ruby's NilClass#<=> is 0 for nil <=> nil and nil otherwise, and a boxed
-     (poly) operand has no Int-returning <=> in Crystal (the result would escape
-     boxed). Refuse both. */
+  /* Ruby's `<=>` ANSWERS nil -- it never raises -- when the operands are not
+     comparable, and NilClass#<=> is 0 for `nil <=> nil`. A nil or boxed (poly)
+     operand therefore goes through the gated sp_cmp_nil_any helper, which
+     answers Ruby's Integer-or-nil: nil/false for a nil pair, 0 for two nils,
+     otherwise sp_cmp_any's answer or nil where that would raise. */
   if (recv >= 0 && argc >= 1 && sp_streq(name, "<=>") &&
       (comp_ntype(g->c, recv) == TY_NIL || cr_is_poly(comp_ntype(g->c, recv)) ||
        comp_ntype(g->c, argv[0]) == TY_NIL || cr_is_poly(comp_ntype(g->c, argv[0])))) {
-    cr_mark_unsupported(g, id, "Crystal's Nil has no <=>, and a boxed operand "
-                               "has no Int-returning <=>");
-    buf_puts(b, "nil");
+    /* Inside a sort/min/max BLOCK the `<=>` is a COMPARATOR: Ruby requires an
+       Integer there (a nil makes sort raise ArgumentError), so the raising
+       sp_cmp_any is the faithful spelling; only a VALUE position answers Ruby's
+       Integer-or-nil. */
+    int cmp_pos = 0;
+    {
+      int *par = an_parent_map(g->nt);
+      if (par) {
+        int b = par[id];
+        while (b >= 0 && nt_kind(g->nt, b) != NK_BlockNode) b = par[b];
+        int cb = b >= 0 ? par[b] : -1;
+        const char *cn = (cb >= 0 && nt_kind(g->nt, cb) == NK_CallNode)
+                         ? nt_str(g->nt, cb, "name") : NULL;
+        cmp_pos = cn && (sp_streq(cn, "sort") || sp_streq(cn, "sort!") ||
+                         sp_streq(cn, "sort_by") || sp_streq(cn, "min") ||
+                         sp_streq(cn, "max") || sp_streq(cn, "min_by") ||
+                         sp_streq(cn, "max_by") || sp_streq(cn, "minmax"));
+      }
+      free(par);
+    }
+    /* Both operands may be nil here, so they are emitted nil-tolerantly (a
+       nilable local otherwise asserts, and `nil <=> nil` is exactly 0). */
+    int savn = g->nil_ok;
+    g->nil_ok = 1;
+    if (cmp_pos) {
+      /* A comparator that MUTATES an element (`sort { |a, b| a << "!"; a <=> b }`)
+         observes CRuby's own comparison ORDER, which Crystal's sort does not
+         reproduce, so the comparator position keeps its named refusal. */
+      g->nil_ok = savn;
+      cr_mark_unsupported(g, id, "a `<=>` inside a sort/min/max block (Ruby's "
+                                "comparator position answers an Integer and its "
+                                "element order is the sort implementation's)");
+      buf_puts(b, "nil");
+      return 1;
+    } else {
+      g->uses_cmp_nil_any = 1;
+      g->uses_cmp_any = 1;
+      buf_puts(b, "sp_cmp_nil_any(");
+    }
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    g->nil_ok = savn;
     return 1;
   }
   /* Ruby's `<=>` answers nil -- it never raises -- when the two operands are not
@@ -23352,6 +23397,19 @@ char *codegen_program_crystal(const NodeTable *nt) {
 
   /* Comparable#clamp with a bound that is not the receiver's own static kind
      (see the clamp arm): Ruby's rule, through sp_cmp_any. */
+  /* `<=>` with a nil or boxed operand (see cr_emit_binop_call): Ruby answers
+     Integer-or-nil and never raises. Appended only when used. */
+  if (g.uses_cmp_nil_any) buf_puts(&b,
+    "def sp_cmp_nil_any(x, y) : Int32?\n"
+    "  return 0 if x.nil? && y.nil?\n"
+    "  return nil if x.nil? || y.nil?\n"
+    "  begin\n"
+    "    sp_cmp_any(x, y)\n"
+    "  rescue ArgumentError\n"
+    "    nil\n"
+    "  end\n"
+    "end\n\n");
+
   if (g.uses_clamp_any) buf_puts(&b,
     "def sp_clamp_any(x, lo, hi)\n"
     "  if !lo.nil? && !hi.nil? && sp_cmp_any(lo, hi) > 0\n"
