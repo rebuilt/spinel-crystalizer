@@ -7758,6 +7758,42 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 479: `String#swapcase` applies full case mapping (1 DIFF→PASS) (2026-11-02)
+
+`test_string_case_map_default_i` (the last `fixable` row in the `string-faces`
+family) differed on exactly three of its seventeen lines, all `swapcase`: the
+emitted helper flipped each character with `c.uppercase? ? c.downcase :
+c.upcase` on a Crystal `Char`, i.e. SIMPLE one-codepoint case mapping, while
+Ruby's `String#swapcase` applies FULL mapping (`"ß".swapcase == "SS"`,
+`"İ".swapcase == "i̇"`, `"Straße".swapcase == "sTRASSE"`). The other case
+methods already agreed because Crystal's String-level `upcase`/`downcase` are
+full mappings.
+
+The helper now maps through the character's String and takes the direction from
+that character's own full downcase — a character with no lowercase mapping
+(`ß`, the `ﬀ` ligature, the Roman numerals, `ẞ`) uppercases, everything else
+downcases. A 26-character probe against CRuby (`ß İ ı ǅ ǆ Ǆ µ ﬀ ẞ ŉ ΐ Ⅰ ⓐ ſ Σ ς
+ω Ω ᾈ ᾀ ǰ A a 1 _ space`) shows the new rule reproduces Ruby everywhere the old
+one did and additionally on `Ⅰ` (`"ⅰ"`) and `ß`/`ﬀ`/`ŉ`/`ΐ`/`ǰ` expansions;
+`Char#uppercase?` was the wrong axis (it is false for titlecase codepoints).
+The known residual is titlecase (`Lt`) characters: Ruby maps `ǅ` down-then-up
+(`"dŽ"`) and `ᾈ` to `"ἀΙ"`, where the emitter now answers the plain full
+downcase, because Crystal's Char predicates expose no titlecase distinction. No
+corpus program exercises `Lt` under `swapcase`, so the limit is recorded rather
+than chased with a category table.
+
+`sp_str_swapcase_bang` takes the same rule (its only user,
+`test_bang_result_through_shared_handle`, is ASCII and unchanged). The option
+forms still go through the `sp_case_op0` poly arm, untouched. Manifest delta is
+exactly the four programs that emit the helper and are not refused
+(`test_string_case_map_default_i`, `test_bang_result_through_shared_handle`,
+`test_string_case_delete_affix`, `test_unicode_case_latin1`). A 31-program
+`swapcase` subset run gives the target DIFF→**PASS** with all five baselined
+PASSes holding and no new DIFF; the two option-form programs are unchanged.
+Gate green (JOBS=12, ledger agree=107 refuse=19 diverge=2). Expected at HEAD:
+**PASS 1,417**, DIFF **88** (2 fixable), BUILDFAIL 314, REFUSED 7,338. Recorded
+in `experiments/2026-11-02-swapcase-full-mapping.md`.
+
 ### M3 iteration 475: run `20261101-193803` adopted (1,405 PASS) (2026-11-01)
 
 The driver's delta run at the iteration-472 HEAD is adopted and

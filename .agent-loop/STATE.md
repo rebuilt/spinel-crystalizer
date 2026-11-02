@@ -1,11 +1,38 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 478: global array slots, reverted)
-Base commit: `eed46b8cc` (iteration 477, element-read fact reverted)
+Last updated: 2026-11-02 (iteration 479: full-mapping String#swapcase, +1 PASS)
+Base commit: `50699072a` (iteration 478, global array slots reverted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,416** expected at HEAD (adopted 1,405 from `20261101-193803`; +11 since);
-DIFF **89** (3 fixable, 65 structural / 21 environmental); BUILDFAIL **314**;
+PASS **1,417** expected at HEAD (adopted 1,405 from `20261101-193803`; +12 since);
+DIFF **88** (2 fixable, 65 structural / 21 environmental); BUILDFAIL **314**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,338**. Corpus is **9,159** programs.
+
+Status (iteration 479, 2026-11-02): **`String#swapcase` applies FULL case mapping
+(1 DIFF→PASS).** The last `fixable` `string-faces` row closed. The emitted
+`sp_str_swapcase` flipped each character with `c.uppercase? ? c.downcase :
+c.upcase` on a Crystal `Char` — SIMPLE one-codepoint mapping — while Ruby maps
+fully (`"ß".swapcase == "SS"`, `"İ".swapcase == "i̇"`, `"Straße".swapcase ==
+"sTRASSE"`). The helper now maps through the character's String and takes the
+direction from that character's own full downcase (no lowercase mapping → upcase),
+which a 26-character probe shows reproduces Ruby wherever the old rule did and
+additionally on the Roman numerals and the `ß`/`ﬀ`/`ŉ`/`ΐ`/`ǰ` expansions;
+`Char#uppercase?` was the wrong axis (false for titlecase codepoints). Known
+residual, recorded not chased: titlecase (`Lt`) characters (`ǅ`, `ᾈ`), where
+Ruby maps down-then-up per codepoint and Crystal exposes no titlecase predicate;
+no corpus program exercises `Lt` under swapcase. `sp_str_swapcase_bang` takes the
+same rule; the option forms still go through `sp_case_op0`, untouched. Manifest
+delta is exactly the four emitted-helper programs; a 31-program `swapcase` subset
+run gains the target and loses nothing (five baselined PASSes hold, no new DIFF).
+Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-02-swapcase-full-mapping.md`.
+Next item: the frontier queue was rebuilt this turn (the previous top item, the
+element-read SpStr fact, has reverted twice) — remaining order is (1) the
+element-read fact keyed on the receiver's EMITTED declaration plus the
+mixed-argument `concat` split, measured on `test/array_concat_capture_identity`;
+(2) `test_array_pad_through_sequence_receiver` (the other `fixable` row,
+array-index-semantics); (3) the class-body ordering rung (158) and the
+class-value comparison. The driver's next full run must confirm 1,417 and
+re-baseline.
 
 Status (iteration 478, 2026-11-01): **global array slots from the literal, and the
 element-read fact — measured and REVERTED (no change, no PASS move).** Three

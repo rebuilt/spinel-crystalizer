@@ -23192,12 +23192,22 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_object_id(x : Symbol) : Int64; x.hash.to_i64!; end\n"
     "def sp_object_id(x) : Int64; x.object_id.to_i64; end\n\n");
 
-  /* Ruby's String#swapcase (see the swapcase arm). */
+  /* Ruby's String#swapcase (see the swapcase arm). Ruby applies FULL case
+     mapping (`"ß".swapcase == "SS"`, `"İ".swapcase == "i̇"`), while Crystal's
+     Char-level form is simple one-codepoint mapping; map through the character's
+     String instead, and take the direction from the character's own full
+     downcase (a character with no lowercase mapping -- `ß`, a ligature, a Roman
+     numeral -- uppercases). Titlecase characters (U+01C5, U+1F88) are the known
+     residual: Ruby maps them down-then-up per codepoint. */
   if (g.uses_str_swapcase) buf_puts(&b,
     "def sp_str_swapcase(s : String?) : String\n"
     "  s = s.not_nil!\n"
     "  String.build do |io|\n"
-    "    s.each_char { |c| io << (c.uppercase? ? c.downcase : c.upcase) }\n"
+    "    s.each_char do |c|\n"
+    "      t = c.to_s\n"
+    "      d = t.downcase\n"
+    "      io << (d == t ? t.upcase : d)\n"
+    "    end\n"
     "  end\n"
     "end\n"
     "def sp_str_swapcase(s : SpStr) : String; sp_str_swapcase(s.to_s); end\n\n");
@@ -23545,7 +23555,11 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_str_swapcase_bang(s : SpStr) : SpStr?\n"
     "  old = s.to_s\n"
     "  n = String.build do |io|\n"
-    "    old.each_char { |c| io << (c.uppercase? ? c.downcase : c.upcase) }\n"
+    "    old.each_char do |c|\n"
+    "      t = c.to_s\n"
+    "      d = t.downcase\n"
+    "      io << (d == t ? t.upcase : d)\n"
+    "    end\n"
     "  end\n"
     "  return nil if n == old\n"
     "  s.replace(n)\n"

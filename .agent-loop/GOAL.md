@@ -603,6 +603,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       REFUSED 7,345**, its single transition exactly iteration 472 (a poly
       `sort` answers a Hash's pairs), 0 regressions, the baseline re-baselined;
       iteration 474's eleven-gain rung landed after it, so HEAD reads **1,416**.
+      Iteration 479 closes the last fixable `string-faces` DIFF: `String#swapcase`
+      now applies FULL case mapping (the emitted helper flipped each character
+      with Crystal's simple `Char` mapping, so `"ß"` stayed `"ß"` instead of
+      `"SS"` and `"İ"` lost the combining dot), fixing
+      `test_string_case_map_default_i` DIFF→PASS with a 31-program `swapcase`
+      subset gaining exactly that one and losing nothing (all five baselined
+      PASSes hold, no new DIFF); the titlecase (`Lt`) residual is recorded in the
+      experiment note, so the next adoption should read **1,417 PASS, DIFF 88
+      (2 fixable)**, BUILDFAIL 314, REFUSED 7,338.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
