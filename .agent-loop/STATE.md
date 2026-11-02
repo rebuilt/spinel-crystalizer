@@ -1,16 +1,49 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 489: a parenthesised binding in value
-position; 3 REFUSED→PASS)
+Last updated: 2026-11-02 (iteration 490: Time's `tv_*`/`gmt?` accessor aliases;
+1 REFUSED→PASS + 1 exposure)
 Base commit: `699acaf56` (adoption of run `20261102-063120`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,431** adopted from `20261102-063120` (0 regressions against the 1,405
-baseline), **1,435 expected at HEAD** (iteration 488 +1, iteration 489 +3);
+baseline), **1,436 expected at HEAD** (488 +1, 489 +3, 490 +1);
 DIFF **90** (1 fixable, 68 structural / 21 environmental; **0 rows owed**);
-BUILDFAIL **320** adopted, **316 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,316** adopted, **7,313 expected at HEAD**.
+BUILDFAIL **320** adopted, **320 expected at HEAD** (488 −1, 489 −3, 490 +1);
+EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **7,316** adopted, **7,311 expected at HEAD**.
 Corpus is **9,159** programs.
 
+Status (iteration 490, 2026-11-02): **Time's `tv_*`/`gmt?` accessor aliases (1
+REFUSED→PASS, 1 exposure).** `test/time_subsec_utc` was refused at `g.gmt?`.
+Ruby's Time has four exact aliases the backend lacked: `gmt?` IS `utc?`,
+`tv_sec` IS `to_i` (Crystal's `to_unix`), and `tv_usec`/`tv_nsec` are
+`usec`/`nsec`. `tv_sec`/`gmt?` are renames keyed on a `TY_TIME` receiver (a user
+method of the same name always wins); `tv_usec`/`tv_nsec` join the existing
+zero-argument `usec`/`nsec` arms. A POLY/unknown receiver keeps the refusal: the
+emitted Crystal type is a union there, and the one corpus program that would
+benefit (`test_time_in_container_accessors`) is blocked immediately after by
+`Time#to_r`, which needs the parked Rational representation. That program was
+refused ONLY on `tv_sec`, so it now emits and stops on `to_r` — REFUSED→BUILDFAIL,
+recorded as debt to the Rational rung. Manifest delta is exactly those two
+programs. The same turn measured and REJECTED an `Array#append` → `push` rename
+(the 51 corpus programs mentioning `.append` give 1 PASS and 9
+REFUSED→BUILDFAIL exposures — the mixed-container widening tails — the trade
+iteration 480 reverted). Gate green (`JOBS=12`, ledger agree=107 refuse=19
+diverge=2). Recorded in `experiments/2026-11-02-time-accessor-aliases.md`.
+
+Next item, evidence-ordered: (1) `String#gsub`/`sub` remain a multi-rung program
+(blockless `gsub` answers an Enumerator the backend does not model, plus the
+String-pattern block form, arity errors and the bang forms), measured on
+`test_splat_gsub_runtime_length`; (2) the remaining `String#dup` exposures: the
+`(SpStr | String | Nil)` parameter receiving an Integer (its marking prune knows
+only object kinds, not scalar ones — an honest BUILDFAIL→REFUSED) and the
+`String#gsub` union argument; (3) `Time#to_r` (Rational) is now the seam behind
+`test_time_in_container_accessors` — parked with the Rational rung; (4) the
+`hh[k] = v` BUILDFAIL family lives in the UNCONDITIONAL `sp_hash_store_any`
+helper and needs a full-run validation. Measured this turn and NOT landable:
+assignment chains and control-predicate bindings (each hides a semantic gap),
+a compound assignment in value position (0 PASS, 2 exposures), and
+`Array#append`→`push` (1 PASS, 9 exposures). The driver's next full run must
+confirm **1,436 PASS, DIFF 90, BUILDFAIL 320, REFUSED 7,311** and re-baseline.
 Status (iteration 489, 2026-11-02): **a parenthesised binding in value position
 (3 REFUSED→PASS).** STATE's top item was measured first and is a multi-rung
 program (Ruby's blockless `gsub` answers an Enumerator the backend does not

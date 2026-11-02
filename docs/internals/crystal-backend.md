@@ -7798,6 +7798,28 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 490: Time's `tv_*` / `gmt?` accessor aliases (1 REFUSED→PASS, 1 exposure) (2026-11-02)
+
+`test/time_subsec_utc` was REFUSED at `g.gmt?`. Ruby's Time has four exact
+aliases the backend lacked: `gmt?` IS `utc?`, `tv_sec` IS `to_i` (Crystal's
+`to_unix`), and `tv_usec`/`tv_nsec` are `usec`/`nsec`. `tv_sec`/`gmt?` are
+renames keyed on a `TY_TIME` receiver (a user method of the same name wins);
+`tv_usec`/`tv_nsec` join the existing zero-argument `usec`/`nsec` arms. A
+POLY/unknown receiver keeps the refusal — the emitted Crystal type is a union
+there, and the one corpus program that would benefit
+(`test_time_in_container_accessors`) is blocked immediately after by
+`Time#to_r`, which needs the parked Rational representation. That program was
+refused ONLY on `tv_sec`, so the rename makes it emit and stop on `to_r`
+(REFUSED→BUILDFAIL, recorded as a debt to the Rational rung);
+`test/time_subsec_utc` becomes PASS, byte-identical on all 9 lines. Manifest
+delta is exactly those two programs. The same turn measured and REJECTED an
+`Array#append` → `push` rename: over the 51 corpus programs mentioning
+`.append` it gives 1 PASS and 9 REFUSED→BUILDFAIL exposures (the
+mixed-container widening tails), the trade iteration 480 reverted. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Expected at HEAD: **PASS
+1,436**, DIFF **90**, BUILDFAIL **320**, REFUSED **7,311**. Recorded in
+`experiments/2026-11-02-time-accessor-aliases.md`.
+
 ### M3 iteration 489: a parenthesised binding in value position (3 REFUSED→PASS) (2026-11-02)
 
 STATE's top item (`String#gsub` with a `Regex | String` pattern) was measured

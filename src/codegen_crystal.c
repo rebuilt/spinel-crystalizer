@@ -6942,6 +6942,15 @@ static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) 
      Integer#to_i is an identity conversion that Crystal has no need to name. */
   if (sp_streq(n, "to_i") && recv >= 0 && comp_ntype(g->c, recv) == TY_TIME)
     return "to_unix";
+  /* Time#tv_sec IS Time#to_i (whole epoch seconds), so it takes the same
+     spelling; Ruby's `gmt?` IS `utc?` (Crystal's Time spells that `utc?`). A
+     receiver the analyzer leaves poly keeps its refusal: the emitted Crystal
+     type would be a union, and the untouched program is already past this
+     name. */
+  if ((sp_streq(n, "tv_sec") || sp_streq(n, "gmt?")) && recv >= 0 &&
+      comp_ntype(g->c, recv) == TY_TIME &&
+      !cr_user_method_ok(g, n, TY_TIME, 0))
+    return sp_streq(n, "tv_sec") ? "to_unix" : "utc?";
   /* Enumerable#inject is Enumerable#reduce; the shared desugarer rewrites the
      symbol/block forms in place but keeps the `inject` name. The operator
      form given BY A VARIABLE (`a.inject(op)` for an op local, which the
@@ -7188,7 +7197,6 @@ static const char *cr_missing_method(CrGen *g, int id, int recv, const char *nam
     { TY_TIME, "deconstruct_keys", "Ruby's pattern-matching protocol has no Crystal form" },
     { TY_TIME, "between?", "Crystal's Time has no between?" },
     { TY_TIME, "eql?",     "Crystal compares Time with ==" },
-    { TY_TIME, "tv_sec",   "Crystal spells epoch seconds to_unix" },
     { TY_TIME, "localtime", "Ruby's localtime mutates the receiver; Crystal's Time is immutable" },
     { TY_TIME, "gmtime",   "Ruby's gmtime mutates the receiver; Crystal's Time is immutable" },
     { TY_TIME, "getlocal", "Ruby's getlocal(offset) has no Crystal form (to_local takes none)" },
@@ -12834,13 +12842,14 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, "nil");
       return 1;
     }
-    if (argc == 0 && sp_streq(name, "nsec")) {
+    /* Ruby's tv_nsec / tv_usec are exact aliases of nsec / usec. */
+    if (argc == 0 && (sp_streq(name, "nsec") || sp_streq(name, "tv_nsec"))) {
       buf_puts(b, "(");
       cr_emit_recv(g, recv, b);
       buf_puts(b, ").nanosecond.to_i64");
       return 1;
     }
-    if (argc == 0 && sp_streq(name, "usec")) {
+    if (argc == 0 && (sp_streq(name, "usec") || sp_streq(name, "tv_usec"))) {
       buf_puts(b, "(");
       cr_emit_recv(g, recv, b);
       buf_puts(b, ").nanosecond.to_i64 // 1000");

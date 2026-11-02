@@ -715,7 +715,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       so the next adoption should read **1,435 PASS, DIFF 90**, BUILDFAIL
       **316**, REFUSED **7,313**. (STATE's `gsub(*args)` item was measured and
       is a multi-rung program: Ruby's blockless `gsub` answers an Enumerator the
-      backend does not model.)
+      backend does not model.) Iteration 490 adds Time's four exact accessor
+      aliases (`gmt?`→`utc?`, `tv_sec`→`to_unix`, `tv_usec`/`tv_nsec` on the
+      `usec`/`nsec` arms) behind a `TY_TIME` receiver: `test/time_subsec_utc`
+      REFUSED→PASS, while `test/time_in_container_accessors` (refused only on
+      `tv_sec`) moves to its next seam `Time#to_r` and is a recorded Rational
+      debt; the same turn measured and REJECTED an `Array#append`→`push` rename
+      (1 PASS / 9 exposures over the 51 programs mentioning `.append`), so the
+      next adoption should read **1,436 PASS, DIFF 90**, BUILDFAIL **320**,
+      REFUSED **7,311**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
