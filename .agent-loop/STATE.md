@@ -1,11 +1,40 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 472: sort on a poly receiver)
-Base commit: `c44689642` (iteration 471, run 20261101-182517 adopted)
+Last updated: 2026-11-01 (iteration 473: chained shovel value, reverted)
+Base commit: `532497619` (iteration 472, sort on a poly receiver)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,405** expected at HEAD (adopted 1,404 from `20261101-182517`; +1 since);
 DIFF **93** (3 fixable, 69 structural / 21 environmental); BUILDFAIL **314**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,345**. Corpus is **9,159** programs.
+
+Status (iteration 473, 2026-11-01): **a chained shovel's value is an SpStr —
+measured and REVERTED (no change, no PASS move).** The `String mutators on an
+immutable String` bucket (102 sole-obstacle) was attacked at
+`u << 100 << 101`: the outer `<<`'s receiver is the inner call, which the
+analyzer types as a String read, so the append was refused although Ruby's
+mutators answer their receiver. `cr_value_is_spstr` was taught that a `<<`/
+`concat` call on a definite SpStr answers SpStr; the refusal disappears and
+`test/append_codepoint_empty_literal` moves to a later obstacle
+(`append_as_bytes`). Manifest delta 9 programs; the targeted run gives THREE
+REFUSED→PASS (`test_strbuf_shovel_chain_value`,
+`test_string_append_chain_long`, `test_string_plain_mutator_result_mutation`)
+but also three NEW DIFFs (`test_chain_append_captured_strbuf`,
+`test_gc_str_major_interval`, `test_issue203_string_new`) and one
+REFUSED→BUILDFAIL. The DIFFs are all programs whose base value is
+`String.new`: the emitter still spells a ZERO-ARGUMENT `String.new` as Crystal's
+immutable `String.new()` (the rung parked by iterations 446/447/457/470), so
+`sp_mut_shovel(<plain String>, …)` silently does nothing. The predicate is sound
+for a real SpStr base and must land TOGETHER with that rung (and the
+`Array(SpStr)` pin), validated on a loop-owned full run. Reverted; tree back at
+HEAD, build and manifest check green. Recorded in
+`experiments/2026-11-01-chained-shovel-reverted.md`.
+Next item: the parked zero-argument `String.new` rung — now measurably the
+highest-leverage item: it unblocks this chained-shovel slice (+3 measured) and a
+share of the 102-program `String mutators` bucket, and needs the
+`Array(SpStr)`/`cr_map_type` declaration change plus a full run. Then the
+class-body ordering rung (158; needs analyzer order-awareness), the class-value
+comparison, the Hash-miss nil boundary, `Thread.current[...]` and
+`Pointer#copy_from`. The parked seams stay in `BLOCKERS.md`.
 
 Status (iteration 472, 2026-11-01): **`sort` on a poly receiver sorts Hash pairs
 (1 BUILDFAIL→PASS).** `test_yield_receiver_sort_reverse_site_kinds` calls
