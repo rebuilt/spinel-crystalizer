@@ -7758,6 +7758,19 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 475: run `20261101-193803` adopted (1,405 PASS) (2026-11-01)
+
+The driver's delta run at the iteration-472 HEAD is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,405 /
+DIFF 93 / EXITDIFF 2 / BUILDFAIL 314 / BUILDTIMEOUT 0 / REFUSED 7,345** over
+9,159 programs, with `crystal_corpus_gate.sh` reporting 0 regressions against
+the 1,404 baseline and a clean inventory (`inventory_rc 0`). Its single
+transition is iteration 472's `test_yield_receiver_sort_reverse_site_kinds`
+BUILDFAIL→PASS (a poly `sort` answers a Hash's pairs). Iteration 474's
+eleven-gain `String.new` rung landed after this run, so HEAD reads **1,416** and
+the next full run must confirm and re-baseline it. The baseline diff is that one
+status row and every gate is green.
+
 ### M3 iteration 474: the zero-argument `String.new` rung lands (11 PASS) (2026-11-01)
 
 The parked rung landed with its measured co-dependencies: (1) a zero-argument

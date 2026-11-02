@@ -9102,7 +9102,7 @@ REFUSED     test_yield_receiver_builtin_sum_succ_dig_reopened
 PASS        test_yield_receiver_builtin_take_drop
 REFUSED     test_yield_receiver_flatten_noarg_poly_box
 REFUSED     test_yield_receiver_numeric_site_kinds
-BUILDFAIL   test_yield_receiver_sort_reverse_site_kinds
+PASS        test_yield_receiver_sort_reverse_site_kinds
 REFUSED     test_yield_receiver_spaceship_site_kinds
 REFUSED     test_yield_reopen_array_hash_mixed_sites
 REFUSED     test_yield_reopen_builtin_any_site

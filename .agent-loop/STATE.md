@@ -1,11 +1,34 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 474: the String.new rung lands)
-Base commit: `3d703c03f` (iteration 473, chained shovel reverted)
+Last updated: 2026-11-01 (iteration 475: run 20261101-193803 adopted)
+Base commit: `b4809beb4` (iteration 474, String.new rung)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,416** expected at HEAD (adopted 1,404 from `20261101-182517`; +12 since);
+PASS **1,405** adopted from run `20261101-193803` (+11 since: iteration 474's
+`String.new` rung, so **1,416 expected** at HEAD);
 DIFF **89** (3 fixable, 65 structural / 21 environmental); BUILDFAIL **314**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,338**. Corpus is **9,159** programs.
+
+Status (iteration 475, 2026-11-01): **run `20261101-193803` adopted (1,405 PASS,
+0 regressions).** The driver's delta run at the iteration-472 HEAD is adopted
+and `test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,405 /
+DIFF 93 / EXITDIFF 2 / BUILDFAIL 314 / BUILDTIMEOUT 0 / REFUSED 7,345** over
+9,159 programs, with the corpus gate 0 regressions against the 1,404 baseline
+and a clean inventory. Its single transition is iteration 472's
+`test_yield_receiver_sort_reverse_site_kinds` BUILDFAIL→PASS (a poly `sort`
+answers a Hash's pairs). Iteration 474's eleven-gain `String.new` rung landed
+after this run, so HEAD reads **1,416 PASS / DIFF 89 / BUILDFAIL 314 / REFUSED
+7,338** and the next full run must confirm and re-baseline it — its 31-program
+manifest delta was re-run cleanly through the corpus harness (0 regressions), but
+a `String.new` receiver now changes type wherever it appears. The baseline diff
+is that one status row and every gate is green. Recorded in
+`docs/internals/crystal-backend.md`.
+Next item: the class-body ordering rung (158 sole-obstacle programs; iteration
+470 measured 5 direct gains with 4 degradations) — it needs the ANALYZER to
+become order-aware (the include transplant carrying its source position, the
+method-version table keyed on reopening order), measured first on
+`test_method_version_poly_class` and `test_include_after_call`. Then the
+class-value comparison, the Hash-miss nil boundary, `Thread.current[...]` and
+`Pointer#copy_from`. The parked seams stay in `BLOCKERS.md`.
 
 Status (iteration 474, 2026-11-01): **the parked zero-argument `String.new` rung
 lands (11 PASS).** The rung went in as a whole, each piece measured before:

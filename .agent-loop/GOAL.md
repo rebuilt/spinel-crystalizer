@@ -598,7 +598,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       receiver), giving **11 gains (4 DIFF→PASS, 7 REFUSED→PASS) with 0 PASS
       regressions and 0 other moves** over a 31-program manifest delta — so the
       next adoption should read **1,416 PASS, DIFF 89 (3 fixable), BUILDFAIL
-      314, REFUSED 7,338** (the driver's full run must confirm). The
+      314, REFUSED 7,338** (the driver's full run must confirm). Iteration 475
+      adopts run `20261101-193803`: **1,405 PASS / DIFF 93 / BUILDFAIL 314 /
+      REFUSED 7,345**, its single transition exactly iteration 472 (a poly
+      `sort` answers a Hash's pairs), 0 regressions, the baseline re-baselined;
+      iteration 474's eleven-gain rung landed after it, so HEAD reads **1,416**.
+      The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
