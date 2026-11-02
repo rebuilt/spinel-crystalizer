@@ -1,11 +1,36 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 468: static class names)
-Base commit: `9bad17361` (iteration 467, reopened declaring type)
+Last updated: 2026-11-01 (iteration 469: frontier rebuilt from the obstacle survey)
+Base commit: `c978656ee` (iteration 468, static class names)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,404** expected at HEAD (adopted 1,402 from `20261101-170453`; +2 since);
 DIFF **93** (3 fixable, 69 structural / 21 environmental); BUILDFAIL **315**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,345**. Corpus is **9,159** programs.
+
+Status (iteration 469, 2026-11-01): **frontier rebuilt from the obstacle survey
+(no code change).** The BUILDFAIL survey's remaining clusters are all parked,
+so the refusal frontier was measured with `scripts/crystal_obstacle_survey.sh`:
+9,159 programs, 7,347 refused, 2,420 sole-obstacle, and the largest `only`
+buckets are `method 'X' is not in the Crystal subset` (535), the exception-class
+bucket (173), `a side-effecting statement in a class/module body` (158), the
+poly/unknown ivar type (143), String mutators on an immutable String (102),
+lambda/proc (81), pattern matching (70). Aggregating the actual method names over
+all 7,347 refused programs shows the 535 bucket is headed by `proc` (340),
+`block_given?` (275), `method` (166), `class` (141), `Rational` (129) — every
+head is a parked representation rung (Proc/lambda, class objects, Rational), so
+there is no cheap name rung left. One narrow slice was measured and REJECTED:
+skipping an `alias` class-body statement (a pure declaration the analyzer has
+already resolved) moves 9 programs and degrades all of them (8
+REFUSED→BUILDFAIL, 1 REFUSED→DIFF) because the alias was hiding a later seam.
+Tree back at HEAD; build and manifest check green (1814 emitted / 7345 refused).
+Recorded in `experiments/2026-11-01-obstacle-survey-frontier.md`.
+Next item: the class-body ORDERING rung (158 sole-obstacle programs) — split a
+class body into the hoisted type declaration plus its statements run at the
+source position; measure first on one program with `puts` before and after the
+class. The other real rungs are the parked representation ones (String mutators
+on an immutable String, 102, whose SpStr model already exists for the mutation),
+then the class-value comparison, the Hash-miss nil boundary,
+`Thread.current[...]` storage and `Pointer#copy_from`.
 
 Status (iteration 468, 2026-11-01): **class names come from the entity, not the
 runtime de-mangler (no PASS change).** A class declared through a QUALIFIED path
