@@ -1858,6 +1858,21 @@ static int cr_value_is_spstr(CrGen *g, int id) {
         sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "",
                  "String"))
       return 1;
+    /* A setter call (`o.a = s`, `h[k] = v`) answers its ARGUMENT in Ruby (the
+       write's own return value is discarded), so the value keeps the argument's
+       mutable handle: `"#{(o.a = s) << "1"}"` appends to `s` itself. */
+    if (nm) {
+      size_t nl = strlen(nm);
+      if (nl >= 2 && nm[nl - 1] == '=' &&
+          !sp_streq(nm, "==") && !sp_streq(nm, "!=") && !sp_streq(nm, ">=") &&
+          !sp_streq(nm, "<=") && !sp_streq(nm, "=~") && !sp_streq(nm, "===")) {
+        int sac = 0; const int *sav = call_args(g->nt, id, &sac);
+        if (sav && sac == 1) return cr_value_is_spstr(g, sav[0]);
+        if (sav && sac == 2 && sp_streq(nm, "[]="))
+          return cr_value_is_spstr(g, sav[1]);
+      }
+    }
+
     /* A Struct member read: the synthesized reader answers the member slot, so
        a member the constructor was given a mutable SpStr for is an SpStr here
        too (its emitted type is `String | SpStr`). */

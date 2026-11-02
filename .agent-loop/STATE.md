@@ -1,12 +1,38 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 485: Struct members from a mutable String, +2 PASS)
-Base commit: `c0182fb69` (iteration 484, object arrays in the enumerator block)
+Last updated: 2026-11-02 (iteration 486: setter values keep the SpStr handle, +1 PASS)
+Base commit: `21dac90e6` (iteration 485, Struct members from a mutable String)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,429** expected at HEAD (adopted 1,405 from `20261101-193803`; +24 since);
+PASS **1,430** expected at HEAD (adopted 1,405 from `20261101-193803`; +25 since);
 DIFF **90** (2 fixable, 67 structural / 21 environmental; 2 rows OWED);
-BUILDFAIL **317**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,321**.
+BUILDFAIL **317**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,320**.
 Corpus is **9,159** programs.
+
+Status (iteration 486, 2026-11-02): **a setter assignment's value keeps the
+argument's mutable handle (+1 REFUSED→PASS).** `test/attr_assign_value_interp_order`
+interpolates `"#{(o.a = s) << "1"}#{o.a = s}"`: the emitter already answers a
+setter assignment with its RHS (the write's own return value is discarded, as in
+Ruby), so `(o.a = s)` evaluates to `s`, but the tracking predicates did not know
+the result is a mutable String, so the `<<` on that value kept the `String is
+immutable` refusal. `cr_value_is_spstr` now answers for a CallNode whose name is
+a setter (`…=`, not a comparison operator) with exactly one argument — the value
+is that argument — and the two-argument `[]=` form answers its VALUE argument
+(Ruby's rule too). The item's other half (a constructor argument that is an
+already-tracked local) was probed and already passes at HEAD: iteration 485's
+call-site scan plus the local tracking cover it. Manifest delta is exactly ONE
+program, the target, REFUSED→**PASS**; nothing else changed. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-02-setter-value-spstr.md`.
+
+Next item: (1) `String#dup` → `SpStr.new(recv)` (the parked mutable-string rung;
+`test_issue_3172` needs it and it is manifest-wide, so it wants a full-run
+validation); (2) the `Hash.new(default)` boxed carrier with key/value store
+plumbing; (3) `Array#[]=` with a non-integer index on a concrete Int array
+(`hh[k] = v`) — Ruby's TypeError, currently a build error; (4) the immutable-String
+`<<` bucket's remaining source shapes (95 sole-obstacle, now minus the Struct and
+attribute-read seams). Two DIFF rows remain OWED to the next adoption
+(`test_hash_nil_key_local_copy`, `test_nested_table_iter`). The driver's next full
+run must confirm **1,430** and re-baseline.
 
 Status (iteration 485, 2026-11-02): **Struct members built from a mutable String
 (+2 REFUSED→PASS).** `S = Struct.new(:a); s = S.new(+"x"); t = s.a; t << "!"`

@@ -7758,6 +7758,25 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 486: a setter assignment's value keeps the argument's handle (1 REFUSED→PASS) (2026-11-02)
+
+`test/attr_assign_value_interp_order` interpolates
+`"#{(o.a = s) << "1"}#{o.a = s}"`. The emitter already answers a setter
+assignment with its RHS (the write's own return value is discarded, as in Ruby),
+so `(o.a = s)` evaluates to `s` — but the tracking predicates did not know the
+result is a mutable String, so the `<<` on that value kept the `String is
+immutable` refusal. `cr_value_is_spstr` now answers for a CallNode whose name is
+a setter (`…=`, not a comparison operator) with exactly one argument: the value is
+that argument, so its mutable handle is kept; the two-argument `[]=` form answers
+its VALUE argument, which is Ruby's rule too. Probing the other half of the item
+(constructor argument that is an already-tracked local:
+`s = String.new("x"); t = S.new(s); u = t.a; u << "!"`) showed it already passes
+at HEAD — iteration 485's call-site scan plus the local tracking cover it.
+Manifest delta is exactly ONE program, the target, REFUSED→**PASS**. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Expected at HEAD: **PASS
+1,430**, DIFF **90** (2 fixable), BUILDFAIL **317**, REFUSED **7,320**. Recorded
+in `experiments/2026-11-02-setter-value-spstr.md`.
+
 ### M3 iteration 485: Struct members built from a mutable String (2 REFUSED→PASS) (2026-11-02)
 
 `S = Struct.new(:a); s = S.new(+"x"); t = s.a; t << "!"` failed twice: the

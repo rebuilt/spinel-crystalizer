@@ -669,6 +669,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       REFUSED→PASS (`test_attr_assign_value_shared_string`,
       `test_struct_member_block_param_store`), so the next adoption should read
       **1,429 PASS, DIFF 90 (2 fixable)**, BUILDFAIL **317**, REFUSED **7,321**.
+      Iteration 486 teaches the tracking that a SETTER assignment's value is its
+      argument (`(o.a = s) << "1"` appends to `s`), fixing
+      `test_attr_assign_value_interp_order` REFUSED→PASS with a one-program
+      manifest delta, so the next adoption should read **1,430 PASS, DIFF 90
+      (2 fixable)**, BUILDFAIL **317**, REFUSED **7,320**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
