@@ -7758,6 +7758,32 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 484: object arrays reach the slice/enumerator block (no PASS move) (2026-11-02)
+
+The slice-family and combinatorial enumerator translations (`each_entry`,
+`each_slice`, `each_cons`, `slice_before`/`slice_after`,
+`repeated_permutation`/`repeated_combination`, `each_index`, …) are guarded on
+`ty_is_array(recv)`, which answers only for the SCALAR element kinds. An array of
+user objects (`[H.new]`, TY_OBJ_ARRAY) is an Array too, so the guard skipped the
+translation and the emitted program kept Ruby's `each_entry`, which Crystal does
+not define — measured on `test_object_array_walk_param`
+(`a.each_entry { |r| r["C"] = 2 }`) and on a matching probe. The guard now also
+accepts `ty_is_obj_array`. Manifest delta is exactly one program, which moves
+from that untranslated-name build error to its NEXT seam (`hh[k] = v` with a
+String index on an `Array(Int64)`, a poly-receiver store), so the corpus status
+does not move: **PASS 1,427 / DIFF 90 / BUILDFAIL 317 / REFUSED 7,323** at HEAD.
+Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2).
+
+Three dead ends were measured against the immutable-String `<<` bucket (95
+sole-obstacle) and recorded rather than landed: the container-ELEMENT read already
+works at HEAD (`a = [+"x"]; a[0] << "!"` builds and matches CRuby), and the
+remaining `<<` sites are plain local appends fed by a method return, a Struct
+member or an attribute read (the Struct case needs the member typed `SpStr` AND a
+new read fact — a value-model change); `Hash.new(default)` is always left poly by
+the analyzer, so neither the concrete nor the boxed spelling works today; and the
+`class` bucket is the parked class-value rung. See
+`experiments/2026-11-02-object-array-enumerator-guard.md`.
+
 ### M3 iteration 483: self-returning iterators with a conditional break (1 REFUSED→PASS) (2026-11-02)
 
 Ruby's self-returning element iterators answer the BREAK value when the block

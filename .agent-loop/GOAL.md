@@ -653,6 +653,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       iteration 482's owed DIFF rows), manifest delta two programs, so the next
       adoption should read **1,427 PASS, DIFF 90 (2 fixable)**, BUILDFAIL
       **317**, REFUSED **7,323**.
+      Iteration 484 widens the slice/combinatorial enumerator guard to
+      `ty_is_obj_array` (an array of user objects kept Ruby's `each_entry`, which
+      Crystal does not define); manifest delta is one program, which moves to its
+      next seam, so the counts stay at **1,427 / DIFF 90 / BUILDFAIL 317 /
+      REFUSED 7,323**. It also records three measured dead ends for the
+      immutable-String `<<` bucket (its container-element form already works; the
+      Struct-member case needs a value-model change; `Hash.new(default)` is always
+      left poly).
       The
       previous adoptions were 1,090 from
       `20261029-014342`

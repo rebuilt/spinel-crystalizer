@@ -1,12 +1,48 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 483: self-return + conditional break, +1 PASS)
-Base commit: `294d46573` (iteration 482, each_with_index passthrough)
+Last updated: 2026-11-02 (iteration 484: object arrays in the enumerator block, no PASS move)
+Base commit: `5e2cb80d7` (iteration 483, self-return + conditional break)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,427** expected at HEAD (adopted 1,405 from `20261101-193803`; +22 since);
 DIFF **90** (2 fixable, 67 structural / 21 environmental; 2 rows OWED);
 BUILDFAIL **317**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,323**.
 Corpus is **9,159** programs.
+
+Status (iteration 484, 2026-11-02): **object arrays reach the slice/enumerator
+block (no PASS move)**, plus three measured dead ends recorded. The
+slice/combinatorial enumerator translations (`each_entry`, `each_slice`,
+`each_cons`, `slice_before`/`slice_after`, `repeated_permutation`,
+`repeated_combination`, `each_index`, …) are guarded on `ty_is_array(recv)`, which
+answers only for the SCALAR element kinds, so an array of user objects
+(`[H.new]`, TY_OBJ_ARRAY) skipped the translation and kept Ruby's `each_entry`
+(not a Crystal method) — measured on `test_object_array_walk_param` and a
+matching probe. The guard now accepts `ty_is_obj_array` too. Manifest delta is
+exactly one program, which moves from that build error to its NEXT seam
+(`hh[k] = v` with a String index on an `Array(Int64)`), so no corpus status
+moves. Dead ends measured against the immutable-String `<<` bucket (95 the
+largest actionable rung): its container-ELEMENT form ALREADY works at HEAD
+(`a = [+"x"]; a[0] << "!"` builds and matches CRuby), and the remaining sites are
+plain local appends fed by a method return, a Struct member or an attribute read
+— the Struct case needs the member typed `SpStr` AND a new read fact (a
+value-model change). `Hash.new(default)` (24) is always left poly by the
+analyzer, so neither the concrete `Hash(K,V).new(d)` nor the boxed carrier works
+without key/value store plumbing (the arm was built, measured and reverted). The
+`class` bucket (23) is `self.class.<cmeth>` — the parked class-value rung — and
+the keyword-hash bucket (47) is a one-mapping-each long tail (`warn(category:)`,
+`raise(cause:)`, `round(half:)`, `Time.new(in:)`). Gate green (`JOBS=12`, ledger
+agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-02-object-array-enumerator-guard.md`.
+
+Next item, evidence-ordered: (1) the Struct-member SpStr pair (member type +
+read fact) — the concrete path into the `<<` bucket, starting at
+`test/attr_assign_value_shared_string`; (2) `String#dup` → `SpStr.new(recv)` (the
+parked mutable-string rung; `test_issue_3172` needs it, and it is manifest-wide,
+so it wants a full-run validation); (3) the `Hash.new(default)` boxed carrier with
+key/value store plumbing; (4) `Array#[]=` with a non-integer index on a concrete
+Int array (`hh[k] = v`) — Ruby's TypeError, currently a build error. Two DIFF
+rows remain OWED to the next adoption (`test_hash_nil_key_local_copy`,
+`test_nested_table_iter`). The driver's next full run must confirm **1,427** and
+re-baseline.
 
 Status (iteration 483, 2026-11-02): **self-returning iterators with a conditional
 break (+1 PASS).** Ruby's elements iterators answer the BREAK value when the block

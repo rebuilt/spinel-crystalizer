@@ -10445,8 +10445,13 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
   }
 
   /* Slice-family and combinatorial enumerators. Array receivers only. */
-  if (recv >= 0 && ty_is_array(comp_ntype(g->c, recv)) &&
-      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+  /* The slice-family and combinatorial enumerators are Array methods; an array
+     of USER OBJECTS (TY_OBJ_ARRAY) is an Array too, but `ty_is_array` answers
+     only for the scalar-element kinds, so `[H.new].each_entry { }` emitted the
+     untranslated name and failed to build. */
+  TyKind slet = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+  if (recv >= 0 && (ty_is_array(slet) || ty_is_obj_array(slet)) &&
+      !cr_user_method_ok(g, name, slet, 0)) {
     if ((sp_streq(name, "slice_before") || sp_streq(name, "slice_after")) &&
         argc == 1) {
       buf_printf(b, "sp_%s(", name);
