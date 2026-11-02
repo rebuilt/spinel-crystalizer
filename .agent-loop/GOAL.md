@@ -549,7 +549,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       narrowing fold), fixing `test_static_class_test_on_array_class_eqq`
       DIFF→PASS with one manifest row and no regressions, so the next adoption
       should read **1,397 PASS, DIFF 93 (3 fixable), BUILDFAIL 320, REFUSED
-      7,347**. The
+      7,347**. Iteration 461 adopts run `20261101-153116`: **1,397 PASS /
+      DIFF 93 / BUILDFAIL 320 / REFUSED 7,347**, its two transitions exactly
+      iterations 455 and 456 (both DIFF→PASS), 0 regressions, the baseline
+      re-baselined and the two inventory rows removed; iteration 459's
+      `yield.slice!` gain landed after it, so HEAD expects **1,398 PASS**,
+      DIFF 93, BUILDFAIL 319, REFUSED 7,347. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

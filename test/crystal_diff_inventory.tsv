@@ -59,7 +59,6 @@ test_poly_array_readers	poly-container	structural
 test_poly_enumerator_size	enumerator-values	structural
 test_poly_filter_bang_stmt_block	poly-container	structural
 test_poly_recv_hash_dup	poly-container	structural
-test_primitive_eq_user_class	poly-container	fixable
 test_raise_reraise_in_def	exception-control-flow	structural
 test_random_float_seed	random	environmental
 test_random_inspect	random	environmental
@@ -81,7 +80,6 @@ test_ruby_engine_dead_branch	fs-engine	environmental
 test_safe_nav_arg_iterators	blockless-enumerator-value	structural
 test_safe_nav_blockless_enumerator	blockless-enumerator-value	structural
 test_setter_value_oint_temp_per_call	setter-value	structural
-test_static_class_test_on_array_class_eqq	class-test	fixable
 test_str_index_cmp_multibyte	time-env	environmental
 test_string_array_uplus_param	string-faces	structural
 test_string_case_map_default_i	string-faces	fixable

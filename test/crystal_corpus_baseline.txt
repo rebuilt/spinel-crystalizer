@@ -6360,7 +6360,7 @@ REFUSED     test_prepend_super_multi
 REFUSED     test_prepend_super_subclass
 REFUSED     test_prepend_twice_after_call
 REFUSED     test_prepend_two_classes
-DIFF        test_primitive_eq_user_class
+PASS        test_primitive_eq_user_class
 PASS        test_primitive_method_shadow
 PASS        test_primitive_method_shadow_int_recv
 REFUSED     test_print_chr_range
@@ -7672,7 +7672,7 @@ REFUSED     test_start_with_regexp_value
 REFUSED     test_stat_handle_root
 REFUSED     test_static_class_building_names
 REFUSED     test_static_class_test_on_array
-DIFF        test_static_class_test_on_array_class_eqq
+PASS        test_static_class_test_on_array_class_eqq
 REFUSED     test_static_error_runs_receiver_first
 REFUSED     test_stderr_reassigned_to_stdout
 REFUSED     test_stdin_io

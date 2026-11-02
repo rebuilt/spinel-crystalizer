@@ -7758,6 +7758,21 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 461: run `20261101-153116` adopted (1,397 PASS) (2026-11-01)
+
+The driver's delta run at the iteration-456 HEAD is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,397 /
+DIFF 93 / EXITDIFF 2 / BUILDFAIL 320 / BUILDTIMEOUT 0 / REFUSED 7,347** over
+9,159 programs, with `crystal_corpus_gate.sh` reporting 0 regressions against
+the 1,395 baseline and the inventory 93/93 (3 fixable, 69 structural, 21
+environmental). Its two transitions are exactly iterations 455 and 456, both
+DIFF→PASS, with no PASS lost: `test_primitive_eq_user_class` (the numeric `==`
+delegation) and `test_static_class_test_on_array_class_eqq` (a program-defined
+`Class#===`). The two rows leave `test/crystal_diff_inventory.tsv` (the driver
+recorded `inventory_rc 1`; it is `0` now). Iteration 459's
+`yield.slice!` gain landed after the run, so HEAD expects **1,398**. Next item:
+the Hash-miss nil boundary, per the previous iteration's measurement.
+
 ### M3 iteration 459: `slice!(start, len)` on a poly receiver (1 BUILDFAIL→PASS) (2026-11-01)
 
 The remaining blocker of iteration 458's program was

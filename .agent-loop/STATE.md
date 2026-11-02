@@ -1,11 +1,31 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 460: nil-receiver index read, reverted)
-Base commit: `dc8d7944c` (iteration 459, slice! on a poly receiver)
+Last updated: 2026-11-01 (iteration 461: run 20261101-153116 adopted)
+Base commit: `9e46eb0f3` (iteration 460, nil-receiver index reverted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,398** expected at HEAD (adopted 1,395 from `20261101-141218`; +3 since);
+PASS **1,397** adopted from run `20261101-153116` (+1 since: iteration 459's
+`yield.slice!`, so **1,398 expected** at HEAD);
 DIFF **93** (3 fixable, 69 structural / 21 environmental); BUILDFAIL **319**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 461, 2026-11-01): **run `20261101-153116` adopted (1,397 PASS,
+0 regressions).** The driver's delta run at the iteration-456 HEAD is adopted
+and `test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,397 /
+DIFF 93 / EXITDIFF 2 / BUILDFAIL 320 / BUILDTIMEOUT 0 / REFUSED 7,347** over
+9,159 programs, with the corpus gate 0 regressions against the 1,395 baseline
+and the inventory 93/93 (3 fixable, 69 structural, 21 environmental). Its two
+transitions are exactly iterations 455 and 456, both DIFF→PASS with no PASS
+lost: `test_primitive_eq_user_class` (the numeric `==` delegation) and
+`test_static_class_test_on_array_class_eqq` (a program-defined `Class#===`). The
+two rows leave `test/crystal_diff_inventory.tsv` (the driver recorded
+`inventory_rc 1`; it is `0` now). Iteration 459's `yield.slice!(1, 2)` gain
+landed after the run, so HEAD expects **1,398 PASS** and BUILDFAIL 319. Recorded
+in `docs/internals/crystal-backend.md`.
+Next item: the Hash-miss nil boundary (`Hash#[]` answering nil under a
+poly/unknown receiver, with the method's return typed nilable) — to be measured
+on `test_nil_hash_param_boxed_as_nil` and the `'[]?' for Nil` pair before any
+emitter change; then `Thread.current[...]` storage and the `Pointer#copy_from`
+helper. The parked seams stay in `BLOCKERS.md`.
 
 Status (iteration 460, 2026-11-01): **a nil-receiver index read — measured and
 REVERTED (no change, no PASS move).** The survey tail's nilable-hash cluster
