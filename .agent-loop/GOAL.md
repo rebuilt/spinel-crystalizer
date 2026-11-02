@@ -787,7 +787,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       latent `undefined constant Integer` in the emitted `sp_cmp_user`; the
       program still stops on its next seam, so the counts are unchanged and the
       other two `<=>` exposures are sized in STATE (CRuby's `rb_invcmp` protocol;
-      a Time arm in the SpValue `Raw` union).
+      a Time arm in the SpValue `Raw` union). Iteration 498 names a `<=>` on a
+      NILABLE receiver with a user-class operand (Ruby's nil arm plus
+      `rb_invcmp`), turning one BUILDFAIL into an honest refusal, and sizes the
+      `share_strings_boxed_puts` pieces and the analyzer-gated fixed-arity splat
+      rung. So the next adoption should read **1,446 PASS, DIFF 90**, BUILDFAIL
+      **318**, REFUSED **7,303**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

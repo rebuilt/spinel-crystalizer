@@ -7798,6 +7798,28 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 498: a `<=>` on a nilable receiver with a user-class operand named (1 BUILDFAIL→REFUSED) (2026-11-02)
+
+`test_boxed_reopened_spaceship` (`p int_or_nil <=> Co.new`) has a NILABLE
+receiver (`Int64 | Nil`) with a user-class operand: Ruby answers nil for the nil
+arm and, for the non-nil arm, the receiver class's own `<=>` if it has one and
+otherwise the OPERAND's (`rb_invcmp`, negated; nil when that answers nil). The
+emitted value is a Crystal `T?` union, so the native call does not compile, and
+the reversal protocol is not modelled — the shape is now refused by name. A
+measured alternative, reverted: emitting `(x.nil? ? nil : x <=> y)` builds but
+DIFFs, because Crystal's `Int64#<=>(Co)` resolves to the stdlib overload (nil),
+not the program's reopened `Integer#<=>` (7). The same turn sized two other
+rungs without landing them: `test_share_strings_boxed_puts` needs the
+dup-to-SpStr binding arm to accept a POLY receiver (`(v || TEXT).dup`) so the
+mutable handle exists, an SpStr arm in the `sp_puts` Array flattener (a latent
+extra-blank-line divergence), and the marked-parameter widening; and
+`test_splat_into_fixed_arity_builtin`'s `two(*k)` splat is gated inside
+`analyze.c` (`splat_builtin_arity` of a non-builtin name), an ANALYZER change
+that needs `make test`. Gate green (`JOBS=12`, manifest regenerated with that one
+row, DIFF inventory unchanged, ledger agree=107 refuse=19 diverge=2). Expected at
+HEAD: **PASS 1,446**, DIFF **90**, BUILDFAIL **318**, REFUSED **7,303**. Recorded
+in `experiments/2026-11-02-nilable-receiver-spaceship.md`.
+
 ### M3 iteration 497: a comparator overload for a reopened `Integer` (no PASS move) (2026-11-02)
 
 A program that reopens `class Integer` and defines `<=>` is declared as

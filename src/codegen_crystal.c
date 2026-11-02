@@ -10051,6 +10051,18 @@ static int cr_node_is_pure_read(CrGen *g, int id) {
 static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
+  /* A `<=>` on a NILABLE receiver with a user-class operand: Ruby answers nil
+     for the nil arm and, for the non-nil arm, the receiver class's own `<=>` if
+     it has one and otherwise the OPERAND's (rb_invcmp, negated -- nil when that
+     answers nil). The emitted value is a Crystal `T?` union, so the native call
+     does not compile and the reversal protocol is not modelled; name it. */
+  if (recv >= 0 && argc == 1 && sp_streq(name, "<=>") &&
+      cr_node_maybe_nil(g, recv) && ty_is_object(comp_ntype(g->c, argv[0]))) {
+    cr_mark_unsupported(g, id, "a `<=>` on a nilable receiver with a user-class "
+                              "operand (Ruby's nil arm plus rb_invcmp)");
+    buf_puts(b, "nil");
+    return 1;
+  }
   /* Ruby's `<=>` ANSWERS nil -- it never raises -- when the operands are not
      comparable, and NilClass#<=> is 0 for `nil <=> nil`. A nil or boxed (poly)
      operand therefore goes through the gated sp_cmp_nil_any helper, which

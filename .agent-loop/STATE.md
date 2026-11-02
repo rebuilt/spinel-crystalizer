@@ -1,19 +1,49 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 497: a comparator overload for a reopened
-`Integer`; no PASS move, three `<=>` exposure rungs sized)
+Last updated: 2026-11-02 (iteration 498: a nilable-receiver `<=>` with a
+user-class operand named; 1 BUILDFAIL→REFUSED)
 Base commit: `699acaf56` (adoption of run `20261102-063120`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,431** adopted from `20261102-063120` (0 regressions against the 1,405
 baseline), **1,446 expected at HEAD** (488 +1, 489 +3, 490 +1, 492 +4, 493 +1,
 494 +1, 496 +4);
 DIFF **90** (1 fixable, 68 structural / 21 environmental; **0 rows owed**);
-BUILDFAIL **320** adopted, **319 expected at HEAD** (488 −1, 489 −3, 490 +1,
-491 −5, 492 +2, 493 ±0, 494 ±0, 495 −2, 496 +4);
+BUILDFAIL **320** adopted, **318 expected at HEAD** (488 −1, 489 −3, 490 +1,
+491 −5, 492 +2, 493 ±0, 494 ±0, 495 −2, 496 +4, 498 −1);
 EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,316** adopted, **7,302 expected at HEAD** (489 −3, 490 −2, 491 +5,
-492 −6, 493 −1, 494 −1, 495 +2, 496 −8).
+REFUSED **7,316** adopted, **7,303 expected at HEAD** (489 −3, 490 −2, 491 +5,
+492 −6, 493 −1, 494 −1, 495 +2, 496 −8, 498 +1).
 Corpus is **9,159** programs.
+
+Status (iteration 498, 2026-11-02): **a `<=>` on a nilable receiver with a
+user-class operand named (1 BUILDFAIL→REFUSED).** `test_boxed_reopened_spaceship`
+(`p int_or_nil <=> Co.new`) has a NILABLE receiver (`Int64 | Nil`) with a
+user-class operand: Ruby answers nil for the nil arm and, for the non-nil arm,
+the receiver class's own `<=>` if it has one and otherwise the OPERAND's
+(`rb_invcmp`, negated; nil when that answers nil). The emitted value is a Crystal
+`T?` union, so the native call does not compile and the reversal protocol is not
+modelled — the shape is refused by name. Measured alternative, REVERTED:
+emitting `(x.nil? ? nil : x <=> y)` builds but DIFFs, because Crystal's
+`Int64#<=>(Co)` resolves to the stdlib overload (nil) rather than the program's
+reopened `Integer#<=>` (7). Two other rungs were sized without landing:
+`test_share_strings_boxed_puts` needs the dup-to-SpStr binding arm to accept a
+POLY receiver (`(v || TEXT).dup`) so the mutable handle exists, an SpStr arm in
+the `sp_puts` Array flattener (a latent extra-blank-line divergence no baselined
+PASS exercises), and the marked-parameter widening; and
+`test_splat_into_fixed_arity_builtin`'s `two(*k)` splat is gated inside
+`analyze.c` (`splat_builtin_arity` of a non-builtin name), an ANALYZER change
+that needs `make test`. Gate green (`JOBS=12`, ledger agree=107 refuse=19
+diverge=2). Recorded in
+`experiments/2026-11-02-nilable-receiver-spaceship.md`.
+
+Next item, evidence-ordered: (1) an SpStr arm in the `sp_puts` Array flattener
+(a small latent divergence; wants a subset of every program that prints an
+array); (2) `test_share_strings_boxed_puts`'s dup-to-SpStr binding for a POLY
+receiver plus the marked-parameter widening; (3) CRuby's `rb_invcmp` protocol
+for `String#<=>` with a foreign operand; (4) a Ruby-exact `Float#to_s` (dtoa) for
+`test_time_to_f_nanosecond_count` (widest blast radius, wants a full-run rung).
+The driver's next full run must confirm **1,446 PASS, DIFF 90, BUILDFAIL 318,
+REFUSED 7,303** and re-baseline.
 
 Status (iteration 497, 2026-11-02): **a comparator overload for a reopened
 `Integer` (no PASS move).** A program that reopens `class Integer` and defines
