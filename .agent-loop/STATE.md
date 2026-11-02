@@ -1,11 +1,36 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 477: element-read SpStr fact, reverted)
-Base commit: `5af8b5ef1` (iteration 476, frontier re-measured)
+Last updated: 2026-11-01 (iteration 478: global array slots, reverted)
+Base commit: `eed46b8cc` (iteration 477, element-read fact reverted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,416** expected at HEAD (adopted 1,405 from `20261101-193803`; +11 since);
 DIFF **89** (3 fixable, 65 structural / 21 environmental); BUILDFAIL **314**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,338**. Corpus is **9,159** programs.
+
+Status (iteration 478, 2026-11-01): **global array slots from the literal, and the
+element-read fact — measured and REVERTED (no change, no PASS move).** Three
+pieces were built: a non-empty array literal written into a BOXED poly-array slot
+is emitted boxed (`$objects = [Item.new(7)]` previously needed `Array(Item)` in an
+`Array(SpValue)?` setter — correct on its own); `cr_glob_slot_type` spells
+`Array(SpStr)` for a global whose single write is an array literal of mutable
+Strings; and iteration 477's element-read fact (an `[]` read of a tracked SpStr
+array may be an SpStr). Manifest delta 9 programs: TWO REFUSED→PASS
+(`test_string_array_reader_value`, `test_string_self_reader_push`) but SEVEN
+REFUSED→BUILDFAIL — the element-read fact fires for the
+`strh_array_returned_*` family, whose container is spelled `Array(String)` at its
+own declaration (the fact answers from the tracking sets, not from the emitted
+declaration), so the mutator dispatch now emits `sp_mut_shovel` on a plain String
+array; and the target program still needs a THIRD seam (its multi-arg `concat`
+instantiates `sp_concat_n` with a mixed argument list, which no single overload
+takes). Reverted; pieces (1) and (2) are sound and recorded for the next attempt.
+Tree back at HEAD; build and manifest check green (1821 emitted / 7338 refused).
+Recorded in `experiments/2026-11-01-global-array-slot-reverted.md`.
+Next item: re-land (1)+(2) and key the element-read fact on the receiver's EMITTED
+declaration (the `Array(SpStr)` slots: global/ivar/param pins and the
+element-rule locals) instead of the tracking sets; the target additionally needs
+the mixed-argument `concat` split (the call-site union split iteration 428 used
+for `<<`/`concat`). Then the class-body ordering rung (158) and the class-value
+comparison. The parked seams stay in `BLOCKERS.md`.
 
 Status (iteration 477, 2026-11-01): **the element-read SpStr fact — measured and
 REVERTED (no change, no PASS move).** Three pieces were built for
