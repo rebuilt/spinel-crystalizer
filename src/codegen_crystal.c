@@ -263,6 +263,9 @@ typedef struct {
                            non-String operand (Ruby's ArgumentError). */
   int uses_str_cmp_other; /* String#<=> with a non-String operand went through
                            sp_str_cmp_other (to_str then rb_invcmp). */
+  int uses_map_live;    /* a `map`/`each` whose block mutates the receiver went
+                           through the index-driven walk (Ruby re-reads the
+                           length each step). */
   int uses_step_bad;    /* a numeric `step` with a non-numeric step operand
                            raises Ruby's ArgumentError (gated helper). */
   int uses_puts_val;    /* `puts` on a render-only parameter (whose String|SpStr
@@ -1134,6 +1137,7 @@ static int cr_boxable_elem(TyKind t) {
    too. A lone `a[0] = v` with no push is left to the empty-literal refusal: it
    has no element type to pin from. */
 static int cr_value_is_spstr(CrGen *g, int id);
+static int cr_subtree_mutates_recv(CrGen *g, int id, const char *nm, int is_ivar);
 static int cr_is_render_param(CrGen *g, int id);
 static int cr_read_is_spstr(CrGen *g, int recv);
 
@@ -11472,6 +11476,43 @@ static int cr_emit_kernel_call(CrGen *g, const CrCall *c, Buf *b) {
 
 /* Does the subtree rooted at `id` contain a node of kind `k`? A generic
    structural walk: ref fields and array-field elements are the children. */
+/* Does this subtree read `nm` (a local, or an ivar when `is_ivar`) as the
+   RECEIVER of a call that changes an Array's LENGTH? A block that does so makes
+   Ruby's `map`/`each` see a live array (the length is re-read each step), which
+   Crystal's own iteration does not. */
+static int cr_reads_name(CrGen *g, int id, const char *nm, int is_ivar) {
+  if (id < 0 || !nm) return 0;
+  if (is_ivar) {
+    if (nt_kind(g->nt, id) != NK_InstanceVariableReadNode) return 0;
+    return sp_streq(nt_str(g->nt, id, "name"), nm);
+  }
+  if (nt_kind(g->nt, id) != NK_LocalVariableReadNode) return 0;
+  return sp_streq(nt_str(g->nt, id, "name"), nm);
+}
+
+static int cr_subtree_mutates_recv(CrGen *g, int id, const char *nm, int is_ivar) {
+  if (id < 0) return 0;
+  if (nt_kind(g->nt, id) == NK_CallNode) {
+    const char *cn = nt_str(g->nt, id, "name");
+    int r = nt_ref(g->nt, id, "receiver");
+    if (cn && r >= 0 && cr_reads_name(g, r, nm, is_ivar) &&
+        (sp_streq(cn, "clear") || sp_streq(cn, "pop") || sp_streq(cn, "shift") ||
+         sp_streq(cn, "delete") || sp_streq(cn, "delete_at") ||
+         sp_streq(cn, "push") || sp_streq(cn, "<<") ||
+         sp_streq(cn, "concat") || sp_streq(cn, "unshift") ||
+         sp_streq(cn, "insert") || sp_streq(cn, "[]=")))
+      return 1;
+  }
+  for (int i = 0; i < nt_num_refs(g->nt, id); i++)
+    if (cr_subtree_mutates_recv(g, nt_ref_at(g->nt, id, i), nm, is_ivar)) return 1;
+  for (int i = 0; i < nt_num_arrs(g->nt, id); i++) {
+    int n = 0; const int *a = nt_arr_at(g->nt, id, i, &n);
+    for (int j = 0; j < n; j++)
+      if (cr_subtree_mutates_recv(g, a[j], nm, is_ivar)) return 1;
+  }
+  return 0;
+}
+
 static int cr_subtree_has_kind(CrGen *g, int id, NodeKind k) {
   if (id < 0) return 0;
   if (nt_kind(g->nt, id) == k) return 1;
@@ -14011,6 +14052,36 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     cr_emit_block(b, g, block, 0, -1, NULL);
     g->uses_at_exit_proc = 1;
     return 1;
+  }
+
+  /* Ruby's `map`/`each` re-read the collection's length at every step, so a
+     block that MUTATES the receiver sees a live array; Crystal's iteration
+     captures the size up front and reads freed slots (a SEGFAULT on the
+     `@pack.map { @pack.clear; ... }` shape). Such a block goes through the gated
+     index-driven walk. */
+  if (recv >= 0 && block >= 0 && argc == 0 &&
+      (sp_streq(name, "map") || sp_streq(name, "each")) &&
+      /* an ARRAY receiver only: a Hash's `each` yields its pair and has its own
+         spelling (the live walk helper takes an Array) */
+      (ty_is_array(comp_ntype(g->c, recv)) ||
+       ty_is_obj_array(comp_ntype(g->c, recv))) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    const char *rnm2 = NULL;
+    int rivar = 0;
+    if (nt_kind(g->nt, recv) == NK_InstanceVariableReadNode) {
+      rnm2 = nt_str(g->nt, recv, "name");
+      rivar = 1;
+    } else if (nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
+      rnm2 = nt_str(g->nt, recv, "name");
+    }
+    if (rnm2 && cr_subtree_mutates_recv(g, block, rnm2, rivar)) {
+      g->uses_map_live = 1;
+      buf_puts(b, sp_streq(name, "map") ? "sp_map_live(" : "sp_each_live(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")");
+      cr_emit_block(b, g, block, 0, recv, name);
+      return 1;
+    }
   }
 
   /* Ruby's puts adds a newline only when the string does not already end with
@@ -23316,6 +23387,27 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    raise ArgumentError.new(\"comparison of #{sp_ruby_class_name(x)} with #{sp_ruby_class_name(y)} failed\")\n"
     "  end\n"
     "  r > 0 ? -1 : (r < 0 ? 1 : 0)\n"
+    "end\n\n");
+
+  /* A `map`/`each` whose block MUTATES the receiver (see the arm): Ruby re-reads
+     the length at every step, Crystal's own iteration does not. */
+  if (g.uses_map_live) buf_puts(&b,
+    "def sp_map_live(a : Array(T), &block : T -> U) : Array(U) forall T, U\n"
+    "  out = [] of U\n"
+    "  i = 0\n"
+    "  while i < a.size\n"
+    "    out << block.call(a[i])\n"
+    "    i += 1\n"
+    "  end\n"
+    "  out\n"
+    "end\n"
+    "def sp_each_live(a : Array(T), &block : T -> _) : Array(T) forall T\n"
+    "  i = 0\n"
+    "  while i < a.size\n"
+    "    block.call(a[i])\n"
+    "    i += 1\n"
+    "  end\n"
+    "  a\n"
     "end\n\n");
 
   /* A numeric `step` with a non-numeric step operand raises Ruby's comparison

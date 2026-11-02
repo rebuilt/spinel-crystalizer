@@ -1,21 +1,51 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 508: `Array#insert` refusal named; the
-index-target masgn and the mutating-`map` crash parked in BLOCKERS)
+Last updated: 2026-11-02 (iteration 509: a mutating `map`/`each` block walks
+the live array; DIFF→PASS, a SEGFAULT fixed, 2 rows owed)
 Base commit: `699acaf56` (adoption of run `20261102-063120`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,431** adopted from `20261102-063120` (0 regressions against the 1,405
-baseline), **1,454 expected at HEAD** (488 +1, 489 +3, 490 +1, 492 +4, 493 +1,
-494 +1, 496 +4, 500 +1, 501 +1, 502 +1, 505 +3, 507 +2);
-DIFF **90** adopted; **89 expected at HEAD**, with **1 row owed** to the next
-adoption (`test_yield_block_tail_num_iter` is DIFF→PASS, but its inventory row
-must stay until the full run re-baselines the corpus);
+baseline), **1,455 expected at HEAD** (488 +1, 489 +3, 490 +1, 492 +4, 493 +1,
+494 +1, 496 +4, 500 +1, 501 +1, 502 +1, 505 +3, 507 +2, 509 +1);
+DIFF **90** adopted; **88 expected at HEAD**, with **2 rows owed** to the next
+adoption (`test_yield_block_tail_num_iter` and `test_obj_array_map_element_root`
+are DIFF→PASS, but their inventory rows must stay until the full run
+re-baselines the corpus);
 BUILDFAIL **320** adopted, **315 expected at HEAD** (488 −1, 489 −3, 490 +1,
 491 −5, 492 +2, 493 ±0, 494 ±0, 495 −2, 496 +4, 498 −1, 500 −1, 501 −1, 507 −1);
 EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,316** adopted, **7,299 expected at HEAD** (489 −3, 490 −2, 491 +5,
 492 −6, 493 −1, 494 −1, 495 +2, 496 −8, 498 +1, 502 −1, 505 −3).
 Corpus is **9,159** programs.
+
+Status (iteration 509, 2026-11-02): **a mutating `map`/`each` block walks the
+live array (DIFF→PASS, a SEGFAULT fixed).** Ruby's `map` re-reads the
+collection's LENGTH at every step, so a block that mutates the receiver sees a
+live array (`@pack.map { |m| @pack.clear; ...; m.hp }` answers `[1]`); Crystal's
+`map` captures the size up front and then reads freed slots — the emitted program
+SEGFAULTED. A gated index-driven walk (`sp_map_live`/`sp_each_live`: a
+`while i < a.size` loop calling the block with `a[i]`) now handles `map`/`each`
+whose block mentions the receiver in a length-changing call (`clear`, `pop`,
+`shift`, `delete`, `delete_at`, `push`, `<<`, `concat`, `unshift`, `insert`,
+`[]=`), matched by the receiver's local/ivar name and limited to ARRAY receivers.
+Measured trap: the first cut also fired for a HASH receiver, where the Array-only
+helper does not apply — two baselined PASSes (`test_hash_each_next`,
+`test_poly_each_mutating_block`) became BUILDFAIL; the arm is now array-only and
+both hold. `test_obj_array_map_element_root` **DIFF→PASS**; manifest delta is
+exactly that one program, and the four-program subset is 3 PASS + 1 unchanged
+BUILDFAIL. Its inventory row is OWED (with iteration 507's) to the next adoption.
+Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-02-mutating-map-live-walk.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run must re-baseline and
+the TWO owed inventory rows removed then; (2) the same live-walk rule for a HASH
+receiver (`h.each { |k, v| h.delete(k) }`) — the helper needs a Hash overload;
+(3) the nil-extension representation rung (a store past an array's end pads with
+nils) blocks `Array#insert`, `array_gap_is_nil`, `test_int_elem_operand_order`,
+`test_loop_bounded_index_read` and the M2 `fixable` row
+`test_array_pad_through_sequence_receiver`; (4) the masgn index-store lowering
+question in the ANALYZER (parked, needs `make test`). The driver's next full run
+must confirm **1,455 PASS, DIFF 88, BUILDFAIL 315, REFUSED 7,299** and re-baseline.
 
 Status (iteration 508, 2026-11-02): **`Array#insert` named for its real
 blocker; two items parked (no status change).** `insert` was refused as "not in

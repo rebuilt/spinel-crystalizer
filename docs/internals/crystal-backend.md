@@ -7798,6 +7798,27 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 509: a mutating `map`/`each` block walks the live array (DIFF→PASS, a SEGFAULT fixed) (2026-11-02)
+
+Ruby's `map` re-reads the collection's LENGTH at every step, so a block that
+MUTATES the receiver sees a live array (`@pack.map { |m| @pack.clear; ...; m.hp }`
+answers `[1]`); Crystal's `map` captures the size up front and then reads freed
+slots, which made the emitted program SEGFAULT. A gated index-driven walk
+(`sp_map_live`/`sp_each_live`: a `while i < a.size` loop calling the block with
+`a[i]`) now handles `map`/`each` whose block mentions the receiver in a
+length-changing call (`clear`, `pop`, `shift`, `delete`, `delete_at`, `push`,
+`<<`, `concat`, `unshift`, `insert`, `[]=`), matched by the receiver's local/ivar
+name and limited to ARRAY receivers. Measured trap: the first cut also fired for a
+HASH receiver, where the Array-only helper does not apply — two baselined PASSes
+(`test_hash_each_next`, `test_poly_each_mutating_block`) became BUILDFAIL; the arm
+is now array-only and both hold. `test_obj_array_map_element_root`
+**DIFF→PASS**; manifest delta is exactly that one program, and the four-program
+subset is 3 PASS + 1 unchanged BUILDFAIL. Its inventory row is OWED (with
+iteration 507's) to the next adoption, when the full run re-baselines. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Expected at HEAD: **PASS
+1,455**, DIFF **88** (2 rows owed), BUILDFAIL **315**, REFUSED **7,299**.
+Recorded in `experiments/2026-11-02-mutating-map-live-walk.md`.
+
 ### M3 iteration 508: `Array#insert` named for its real blocker; two items parked (no status change) (2026-11-02)
 
 `insert` was refused as "not in the Crystal subset", which hides why: Ruby's

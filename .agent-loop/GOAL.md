@@ -849,6 +849,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       BLOCKERS: emitting `Array#insert` (nil-extension), the multi-assign INDEX
       targets (the analyzer lowers the masgn's index stores into `[]=` call
       siblings), and a mutating-`map` SEGFAULT (`test_obj_array_map_element_root`).
+      Iteration 509 fixes that crash: a `map`/`each` whose block MENTIONS the
+      receiver in a length-changing call walks the live array through the gated
+      `sp_map_live`/`sp_each_live` (a `while i < a.size` loop), which turns
+      `test_obj_array_map_element_root` DIFF→PASS with a one-program manifest
+      delta (the arm is ARRAY-only after a measured trap that broke two Hash
+      `each` PASSes), so the next adoption should read **1,455 PASS, DIFF 88**
+      (2 rows owed), BUILDFAIL **315**, REFUSED **7,299**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
