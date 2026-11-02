@@ -723,7 +723,17 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       debt; the same turn measured and REJECTED an `Array#append`→`push` rename
       (1 PASS / 9 exposures over the 51 programs mentioning `.append`), so the
       next adoption should read **1,436 PASS, DIFF 90**, BUILDFAIL **320**,
-      REFUSED **7,311**.
+      REFUSED **7,311**. Iteration 491 closes iteration 487's second `String#dup`
+      exposure: the `String | SpStr` parameter prune now unmarks (and refuses by
+      name) every DEFINITE non-String kind — Integer, Float, Symbol, Bool, a
+      container, a Time — where before only user objects were covered, so five
+      programs turn BUILDFAIL→REFUSED. The measured trap: a naive extension
+      refused the baselined PASS `test_primitive_eq_user_class`, whose narrowed
+      `Sp_Box#==(other : (String | SpStr)?)` still answers a primitive operand
+      through Crystal's generic `Object#==`; `==`/`!=` call sites are skipped for
+      that reason. Five BUILDFAIL→REFUSED, 0 PASS lost, 0 new DIFF, so the next
+      adoption should read **1,436 PASS, DIFF 90**, BUILDFAIL **315**, REFUSED
+      **7,316**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

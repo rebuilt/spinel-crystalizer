@@ -2421,19 +2421,28 @@ static void cr_spstr_param_prune(CrGen *g) {
         Scope *callee = cr_callee_scope(g, nm, rt, recv < 0);
         if (!callee) callee = cr_constructor_scope(g, nm, recv);
         if (callee != sc) continue;
+        /* Crystal's Object#== is a GENERIC fallback, so a class that narrows
+           its `==` parameter still answers a non-matching operand (the
+           comment at the user-== emission says the same: a narrowed signature
+           answers Object#== for a value it does not match, which is what Ruby's
+           own guard does). Such a call site never needs the signature to take
+           the value. */
+        if (sp_streq(nm, "==") || sp_streq(nm, "!=")) continue;
         TyKind at = comp_ntype(g->c, argv[pi]);
         if (at == TY_STRING || at == TY_STRBUF) continue;
         if (at == TY_UNKNOWN || at == TY_POLY || cr_is_poly(at)) continue;
-        if (!ty_is_object(at)) continue;
-        /* The parameter is mutated as a mutable String in the body (that is
-           what marked it), so its emitted signature is the
-           String | SpStr union — and that signature cannot take an object. The
-           body would need per-call-site specialization with the mutable-String
-           treatment on top, which the representation does not carry. */
+        /* nil is the union's own missing arm, so it still typechecks. */
+        if (at == TY_NIL || at == TY_VOID) continue;
+        /* Every other DEFINITE kind -- a user object, an Integer, a Float, a
+           Symbol, a container, a Time, ... -- cannot be passed to the emitted
+           `String | SpStr` signature. The body would need per-call-site
+           specialization with the mutable-String treatment on top, which the
+           representation does not carry, so the parameter is unmarked (letting
+           it take the analyzer's own type) and the call site is named. */
         cr_mark_unsupported(g, id,
-          "a String parameter that is mutated as a mutable String and also "
-          "called with a non-String value (the emitted String | SpStr signature "
-          "cannot take the object)");
+          "a String parameter that a call site hands a mutable String and "
+          "another hands a definite non-String value (the emitted "
+          "String | SpStr signature cannot take it)");
         nameset_add_copy(&drop, key);
         break;
       }

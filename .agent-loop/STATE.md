@@ -1,17 +1,55 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 490: Time's `tv_*`/`gmt?` accessor aliases;
-1 REFUSED→PASS + 1 exposure)
+Last updated: 2026-11-02 (iteration 491: the `String | SpStr` parameter prune
+reaches scalar kinds; 5 BUILDFAIL→REFUSED)
 Base commit: `699acaf56` (adoption of run `20261102-063120`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,431** adopted from `20261102-063120` (0 regressions against the 1,405
 baseline), **1,436 expected at HEAD** (488 +1, 489 +3, 490 +1);
 DIFF **90** (1 fixable, 68 structural / 21 environmental; **0 rows owed**);
-BUILDFAIL **320** adopted, **320 expected at HEAD** (488 −1, 489 −3, 490 +1);
+BUILDFAIL **320** adopted, **315 expected at HEAD** (488 −1, 489 −3, 490 +1,
+491 −5);
 EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,316** adopted, **7,311 expected at HEAD**.
+REFUSED **7,316** adopted, **7,316 expected at HEAD** (489 −3, 490 −2, 491 +5).
 Corpus is **9,159** programs.
 
+Status (iteration 491, 2026-11-02): **the `String | SpStr` parameter prune
+reaches scalar kinds (5 BUILDFAIL→REFUSED).** `cr_scan_spstr_params` marks a
+parameter `String | SpStr` when a call site hands it a mutable String, and
+`cr_spstr_param_prune` unmarks it — refusing the call site by name — when
+another call site hands a user object; a SCALAR kind (Integer, Float, Symbol,
+Bool, a container, a Time, ...) slipped through and became a Crystal build
+error. The prune now covers every DEFINITE kind other than String/StrBuf/nil/void
+(poly and unknown still pass, since such a value may be a String at run time).
+Measured trap: the naive extension turned the baselined PASS
+`test_primitive_eq_user_class` into a refusal — its
+`Sp_Box#==(other : (String | SpStr)?)` is reached from `b == ms` and from
+`b == 5`, and the emitted program compiles because Crystal's `Object#==` is a
+GENERIC fallback, so a class that narrows its `==` parameter still answers a
+non-matching operand (false), exactly what Ruby's own guard does; `==`/`!=` call
+sites are skipped and the PASS holds. Manifest delta is exactly five programs,
+all BUILDFAIL at the baseline and all now REFUSED with the named reason (no PASS
+lost, no new DIFF): `test_share_strings_boxed_puts`,
+`test_yield_inplace_face_receiver`, `test_split_poly_recv_regexp`,
+`test_share_strings_boxed_hash_key`, `test_index_op_write_user_class`. The
+six-program subset reports 1 PASS (held) and 5 REFUSED. Gate green (`JOBS=12`,
+ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-02-spstr-param-prune-scalars.md`.
+
+Next item, evidence-ordered: (1) `test_share_strings_boxed_puts` is now an
+honest refusal and a possible PASS — it needs the parameter union widened with
+the definite foreign kinds where every body use is a RENDERING use, `puts` of a
+may-be-SpStr value through an `SpStr`-first overload, `puts` of a method
+returning an SpStr (`copy_text` adds a spurious newline today), and the
+`sp_puts` Array flattener routing an SpStr ELEMENT through `to_s` (the last two
+are latent divergences no baselined PASS exercises); measured on a hand-patched
+`.cr` at iteration 489; (2) `String#gsub`/`sub` remain a multi-rung program
+(blockless `gsub` answers an Enumerator the backend does not model); (3)
+`Time#to_r` is the seam behind `test_time_in_container_accessors` (parked with
+the Rational rung); (4) the `hh[k] = v` BUILDFAIL family lives in the
+UNCONDITIONAL `sp_hash_store_any` helper and needs a full-run validation. The
+driver's next full run must confirm **1,436 PASS, DIFF 90, BUILDFAIL 315,
+REFUSED 7,316** and re-baseline.
 Status (iteration 490, 2026-11-02): **Time's `tv_*`/`gmt?` accessor aliases (1
 REFUSED→PASS, 1 exposure).** `test/time_subsec_utc` was refused at `g.gmt?`.
 Ruby's Time has four exact aliases the backend lacked: `gmt?` IS `utc?`,

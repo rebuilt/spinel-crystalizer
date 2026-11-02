@@ -7798,6 +7798,30 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 491: the `String | SpStr` parameter prune reaches scalar kinds (5 BUILDFAIL→REFUSED) (2026-11-02)
+
+`cr_scan_spstr_params` marks a parameter `String | SpStr` when a call site hands
+it a mutable String, and `cr_spstr_param_prune` unmarks it — refusing the call
+site by name — when another call site hands a **user object**; a SCALAR kind
+(Integer, Float, Symbol, Bool, a container, a Time, ...) slipped through and
+became a Crystal build error. The prune now covers every DEFINITE kind other
+than String/StrBuf/nil/void (poly and unknown still pass, since such a value may
+be a String at run time). The measured trap: extending it naively turned the
+baselined PASS `test_primitive_eq_user_class` into a refusal — its
+`Sp_Box#==(other : (String | SpStr)?)` is reached from `b == ms` as well as
+`b == 5`, and the emitted program compiles because Crystal's `Object#==` is a
+GENERIC fallback, so a class that narrows its `==` parameter still answers a
+non-matching operand (false), exactly what Ruby's own guard does. `==`/`!=` call
+sites are therefore skipped by the prune and the PASS holds. Manifest delta is
+exactly five programs, all BUILDFAIL at the baseline and all now REFUSED with
+the named reason (no PASS lost, no new DIFF):
+`test_share_strings_boxed_puts`, `test_yield_inplace_face_receiver`,
+`test_split_poly_recv_regexp`, `test_share_strings_boxed_hash_key`,
+`test_index_op_write_user_class`. Gate green (`JOBS=12`, ledger agree=107
+refuse=19 diverge=2). Expected at HEAD: **PASS 1,436**, DIFF **90**, BUILDFAIL
+**315**, REFUSED **7,316**. Recorded in
+`experiments/2026-11-02-spstr-param-prune-scalars.md`.
+
 ### M3 iteration 490: Time's `tv_*` / `gmt?` accessor aliases (1 REFUSED→PASS, 1 exposure) (2026-11-02)
 
 `test/time_subsec_utc` was REFUSED at `g.gmt?`. Ruby's Time has four exact
