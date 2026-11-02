@@ -410,6 +410,8 @@ typedef struct {
   int uses_percent_any; /* a `%` whose argument is a nilable global was
                            emitted; the runtime formatter (Ruby's %p, and nil
                            as Ruby's format takes it) is appended then. */
+  int uses_str_bytes;   /* `String#bytes` on a mutable-String receiver was
+                           emitted; the byte-Array helper is appended then. */
   int uses_sort_any;    /* `sort` on a poly/unknown receiver was emitted; the
                            Hash-pairs / Array dispatch is appended then. */
   int uses_mut_to_s;    /* a `to_s` handed to a `String | SpStr` parameter was
@@ -970,8 +972,13 @@ static int cr_array_elem_type(CrGen *g, TyKind t, Buf *b) {
     case TY_INT:        buf_puts(b, "Int64"); return 1;
     case TY_BIGINT:     buf_puts(b, "BigInt"); return 1;
     case TY_FLOAT:      buf_puts(b, "Float64"); return 1;
-    case TY_STRING:
-    case TY_STRBUF:     buf_puts(b, "String"); return 1;
+    case TY_STRING:     buf_puts(b, "String"); return 1;
+    /* A mutable String ELEMENT is Ruby's mutable String: an empty literal only
+       ever pushed mutable strings holds SpStr references, so the push, the
+       element read and a later mutation all see one buffer (the spelling the
+       ivar/parameter pins already use). A plain String pushed later is wrapped
+       by the push arm (cr_recv_is_spstr_array). */
+    case TY_STRBUF:     buf_puts(b, "SpStr"); return 1;
     case TY_SYMBOL:     buf_puts(b, "Symbol"); return 1;
     case TY_BOOL:       buf_puts(b, "Bool"); return 1;
     /* array element types */
@@ -1094,6 +1101,30 @@ static int cr_boxable_elem(TyKind t) {
    proving the index in bounds, so any `[]=` beside a widening push is refused
    too. A lone `a[0] = v` with no push is left to the empty-literal refusal: it
    has no element type to pin from. */
+static int cr_value_is_spstr(CrGen *g, int id);
+static int cr_read_is_spstr(CrGen *g, int recv);
+
+/* True when `id` is a local read whose single write in its scope is itself a
+   fresh mutable String (`s = String.new`). The name sets are filled in EMISSION
+   order, and a declaration is written before the builder's own write is
+   visited, so this asks the write's VALUE instead -- the fact does not depend on
+   order. */
+static int cr_push_write_is_strbuf(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, id, "name");
+  Scope *sc = comp_scope_of(g->c, id);
+  if (!n || !sc) return 0;
+  int w = -1, nw = 0;
+  for (int x = 0; x < g->nt->count; x++) {
+    if (nt_kind(g->nt, x) != NK_LocalVariableWriteNode) continue;
+    if (comp_scope_of(g->c, x) != sc) continue;
+    const char *xn = nt_str(g->nt, x, "name");
+    if (!xn || !sp_streq(xn, n)) continue;
+    w = x; nw++;
+  }
+  return nw == 1 && w >= 0 && cr_value_is_spstr(g, nt_ref(g->nt, w, "value"));
+}
+
 static void cr_find_pushed_elem(CrGen *g, const char *varname, Scope *decl_scope,
                                 TyKind *elem, int *widen,
                                 int *refuse_id, TyKind *refuse_kind,
@@ -1145,6 +1176,12 @@ static void cr_find_pushed_elem(CrGen *g, const char *varname, Scope *decl_scope
     int argc = 0; const int *argv = call_args(g->nt, id, &argc);
     for (int a = 0; a < argc; a++) {
       TyKind et = comp_ntype(g->c, argv[a]);
+      /* A pushed MUTABLE String is a reference to a buffer the program keeps
+         mutating, so the element is the SpStr representation even though the
+         analyzer types the read as a plain String. */
+      if (cr_value_is_spstr(g, argv[a]) || cr_read_is_spstr(g, argv[a]) ||
+          cr_push_write_is_strbuf(g, argv[a]))
+        et = TY_STRBUF;
       npush++;
       if (!ty_is_array(et) && !ty_is_obj_array(et)) arrays_only = 0;
       if (!cr_is_scalar_elem(et)) all_scalar = 0;
@@ -1784,6 +1821,7 @@ static int cr_spstr_mutator(const char *n) {
 
 static int cr_value_mut_container(CrGen *g, int id);
 static int cr_value_reads_spstr(CrGen *g, int id);
+static int cr_read_is_spstr(CrGen *g, int recv);
 
 static int cr_value_is_spstr(CrGen *g, int id) {
   if (id < 0) return 0;
@@ -1802,6 +1840,12 @@ static int cr_value_is_spstr(CrGen *g, int id) {
       TyKind t = comp_ntype(g->c, recv);
       return t == TY_STRING || t == TY_STRBUF;
     }
+    /* A Ruby String mutator answers its RECEIVER, so a CHAINED shovel
+       (`u << 100 << 101`) has an SpStr value even though the analyzer types the
+       inner call as a String read. */
+    if (nm && recv >= 0 && (sp_streq(nm, "<<") || sp_streq(nm, "concat")) &&
+        (cr_value_is_spstr(g, recv) || cr_read_is_spstr(g, recv)))
+      return 1;
     /* String.new is Ruby's other spelling for a fresh mutable String. */
     if (nm && sp_streq(nm, "new") && recv >= 0 &&
         nt_kind(g->nt, recv) == NK_ConstantReadNode &&
@@ -2344,6 +2388,11 @@ static void cr_scan_spstr_params(CrGen *g) {
     }
     if (!changed) break;
   }
+  /* The call-site marking runs to a FIXPOINT: a parameter that only FORWARDS
+     the buffer (`def body_into(io); frag_into(io); end`) is marked one round
+     after the parameter it forwards to. */
+  for (int pass = 0; pass < 1; pass++) {
+  int pass_changed = 0;
   for (int id = 0; id < g->nt->count; id++) {
     if (nt_kind(g->nt, id) != NK_CallNode) continue;
     const char *nm = nt_str(g->nt, id, "name");
@@ -2369,7 +2418,7 @@ static void cr_scan_spstr_params(CrGen *g) {
           cr_pin_scope_key(key, sizeof key, sc, pn);
           if (!nameset_has(&g->spstr_params, key)) {
             char *dup = malloc(strlen(key) + 1);
-            if (dup) { strcpy(dup, key); nameset_add(&g->spstr_params, dup); }
+            if (dup) { strcpy(dup, key); nameset_add(&g->spstr_params, dup); pass_changed = 1; }
           }
         }
       }
@@ -2384,9 +2433,11 @@ static void cr_scan_spstr_params(CrGen *g) {
       cr_pin_scope_key(key, sizeof key, callee, pn);
       if (!nameset_has(&g->spstr_params, key)) {
         char *dup = malloc(strlen(key) + 1);
-        if (dup) { strcpy(dup, key); nameset_add(&g->spstr_params, dup); }
+        if (dup) { strcpy(dup, key); nameset_add(&g->spstr_params, dup); pass_changed = 1; }
       }
     }
+  }
+  if (!pass_changed) break;
   }
   /* A method whose tail is a parameter or an SpStr-preserving `dup`/`+` answers
      an SpStr; a call to it can seed further parameters and container pins. */
@@ -2449,7 +2500,42 @@ static void cr_scan_spstr_params(CrGen *g) {
       TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
       Scope *callee = cr_callee_scope(g, nm, rt, recv < 0);
     if (!callee) callee = cr_constructor_scope(g, nm, recv);
-      if (!callee || !callee->pnames) continue;
+      if (!callee || !callee->pnames) {
+        /* A call whose callee scope the analyzer cannot name (a module
+           singleton method reached through its constant, `Page.body_into`)
+           still has the program-flat name: when any same-name scope's
+           parameter is already a mutable String AND the argument is a
+           PARAMETER of the caller (the forwarding shape), that parameter is a
+           mutable String too. */
+        /* The forwarding shape is a MODULE singleton method reached through
+           its constant (`Page.body_into(io)` forwards `io` to a String|SpStr
+           callee); any other unresolved callee keeps the old path. */
+        int fb_ok = 0;
+        if (recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode) {
+          int mci = comp_class_index(g->c, nt_str(g->nt, recv, "name"));
+          fb_ok = mci >= 0 && comp_class_is_module(g->c, &g->c->classes[mci]);
+        }
+        if (fb_ok) {
+          for (int s2 = 1; s2 < g->c->nscopes; s2++) {
+            Scope *c2 = &g->c->scopes[s2];
+            if (!c2->name || c2->def_node < 0 || !c2->pnames || !sp_streq(c2->name, nm)) continue;
+            for (int a = 0; a < argc && a < c2->nparams; a++) {
+              char ck[192];
+              cr_pin_scope_key(ck, sizeof ck, c2, c2->pnames[a]);
+              if (!nameset_has(&g->spstr_params, ck)) continue;
+              if (nt_kind(g->nt, argv[a]) != NK_LocalVariableReadNode) continue;
+              const char *an = nt_str(g->nt, argv[a], "name");
+              Scope *asc = comp_scope_of(g->c, argv[a]);
+              LocalVar *alv = (an && asc) ? scope_local(asc, an) : NULL;
+              if (!alv || !alv->is_param) continue;
+              char ak[192];
+              cr_pin_scope_key(ak, sizeof ak, asc, an);
+              cr_ns_add_key(&g->spstr_params, ak, &changed);
+            }
+          }
+        }
+        continue;
+      }
       for (int a = 0; a < argc && a < callee->nparams; a++) {
         const char *cpn = callee->pnames[a];
         if (!cpn) continue;
@@ -5184,7 +5270,16 @@ static int cr_recv_is_spstr_array(CrGen *g, int recv) {
   if (recv < 0) return 0;
   if (nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
     const char *n = nt_str(g->nt, recv, "name");
-    return n && nameset_has(&g->spstr_arrays, n);
+    if (n && nameset_has(&g->spstr_arrays, n)) return 1;
+    /* A local bound to an empty literal the pin resolved to a MUTABLE string
+       element is declared `Array(SpStr)` (cr_array_elem_type), so a plain
+       String pushed into it must be wrapped as well. */
+    Scope *sc = comp_scope_of(g->c, recv);
+    if (!n || !sc || !cr_local_binds_empty_array(g, sc, n)) return 0;
+    TyKind et = TY_UNKNOWN; int wid = 0, rid = -1; TyKind rk = TY_UNKNOWN;
+    const char *why = NULL; int allarr = 0;
+    cr_find_pushed_elem(g, n, sc, &et, &wid, &rid, &rk, &why, &allarr);
+    return !wid && et == TY_STRBUF;
   }
   if (nt_kind(g->nt, recv) == NK_InstanceVariableReadNode) {
     const char *n = nt_str(g->nt, recv, "name");
@@ -13711,6 +13806,16 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* `String#bytes` on a receiver that may be the shared-mutable SpStr. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "bytes") &&
+      (cr_value_is_spstr(g, recv) || cr_read_is_spstr(g, recv)) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_str_bytes = 1;
+    buf_puts(b, "sp_str_bytes(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* `sort` (no block) on a POLY/UNKNOWN receiver: an Array sorts its elements
      and a Hash its [key, value] pairs, which Crystal's Hash does not have. */
   if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "sort") &&
@@ -14170,6 +14275,18 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       (srt == TY_INT || srt == TY_BIGINT) &&
       !cr_user_method_ok(g, name, srt, 0)) {
     cr_emit_expr(g, recv, b);
+    return 1;
+  }
+
+  /* Ruby's String.new with no argument is an empty MUTABLE String: a later
+     `<<`/mutator must be visible through the local (the same object model
+     String.new(str) takes below). Crystal's `String.new()` is an immutable
+     String, so the zero-argument form spells the mutable buffer instead. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "new") &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "", "String") &&
+      comp_class_index(g->c, "String") < 0) {
+    buf_puts(b, "SpStr.new(\"\")");
     return 1;
   }
 
@@ -18401,8 +18518,9 @@ static int cr_emit_empty_array_local(CrGen *g, const char *name, int val,
   }
   if (et != TY_UNKNOWN && et != TY_POLY) {
     Buf el; memset(&el, 0, sizeof el);
-    int elok = all_arrays ? cr_map_type(g, et, &el)
-                          : cr_array_elem_type(g, et, &el);
+    int elok = (all_arrays && et != TY_STRBUF)
+                   ? cr_map_type(g, et, &el)
+                   : cr_array_elem_type(g, et, &el);
     if (elok) {
       cr_indent(b, indent);
       buf_printf(b, "%s : Array(%s) = [] of %s\n", cr_local(name), el.p, el.p);
@@ -18928,8 +19046,9 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
               return;
             } else if (et != TY_UNKNOWN && et != TY_POLY) {
               Buf el; memset(&el, 0, sizeof el);
-              int elok = all_arrays ? cr_map_type(g, et, &el)
-                                    : cr_array_elem_type(g, et, &el);
+              int elok = (all_arrays && et != TY_STRBUF)
+                              ? cr_map_type(g, et, &el)
+                              : cr_array_elem_type(g, et, &el);
               if (elok) {
                 cr_indent(b, indent);
                 buf_printf(b, "%s : Array(%s) = [] of %s", cr_local(name), el.p, el.p);
@@ -21480,6 +21599,16 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_step2_i(x, limit, by)\n"
     "  raise NoMethodError.new(\"undefined method 'step' for an instance of #{x.class}\")\n"
+    "end\n\n");
+
+  /* Ruby's String#bytes answers the bytes as Integers; Crystal's SpStr has no
+     such method. Appended only when used. */
+  if (g.uses_str_bytes) buf_puts(&b,
+    "def sp_str_bytes(s : SpStr) : Array(Int32)\n"
+    "  s.to_s.bytes.map { |x| x.to_i32 }\n"
+    "end\n"
+    "def sp_str_bytes(s : String) : Array(Int32)\n"
+    "  s.bytes.map { |x| x.to_i32 }\n"
     "end\n\n");
 
   /* Ruby's `sort` on a poly receiver: an Array sorts its elements, a Hash

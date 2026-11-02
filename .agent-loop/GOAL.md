@@ -589,7 +589,16 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       form uses `sp_cmp_any` so an incomparable pair raises ArgumentError) —
       `test_yield_receiver_sort_reverse_site_kinds` BUILDFAIL→PASS with five
       manifest rows and no regressions, so the next adoption should read
-      **1,405 PASS, DIFF 93 (3 fixable), BUILDFAIL 314, REFUSED 7,345**. The
+      **1,405 PASS, DIFF 93 (3 fixable), BUILDFAIL 314, REFUSED 7,345**.
+      Iteration 474 lands the parked zero-argument `String.new` rung as a whole
+      (an empty mutable String; the empty-literal element pin spells a mutable
+      element `SpStr` and the push wraps a plain String; a String mutator
+      answers its receiver; the `String | SpStr` parameter marking reaches a
+      fixpoint and marks a FORWARDING parameter; `String#bytes` on a mutable
+      receiver), giving **11 gains (4 DIFF→PASS, 7 REFUSED→PASS) with 0 PASS
+      regressions and 0 other moves** over a 31-program manifest delta — so the
+      next adoption should read **1,416 PASS, DIFF 89 (3 fixable), BUILDFAIL
+      314, REFUSED 7,338** (the driver's full run must confirm). The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

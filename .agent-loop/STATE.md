@@ -1,11 +1,41 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 473: chained shovel value, reverted)
-Base commit: `532497619` (iteration 472, sort on a poly receiver)
+Last updated: 2026-11-01 (iteration 474: the String.new rung lands)
+Base commit: `3d703c03f` (iteration 473, chained shovel reverted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,405** expected at HEAD (adopted 1,404 from `20261101-182517`; +1 since);
-DIFF **93** (3 fixable, 69 structural / 21 environmental); BUILDFAIL **314**;
-EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,345**. Corpus is **9,159** programs.
+PASS **1,416** expected at HEAD (adopted 1,404 from `20261101-182517`; +12 since);
+DIFF **89** (3 fixable, 65 structural / 21 environmental); BUILDFAIL **314**;
+EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,338**. Corpus is **9,159** programs.
+
+Status (iteration 474, 2026-11-01): **the parked zero-argument `String.new` rung
+lands (11 PASS).** The rung went in as a whole, each piece measured before:
+(1) a zero-argument `String.new` emits `SpStr.new("")`; (2) the empty-literal
+element pin treats a pushed mutable string — or a local whose single write is a
+fresh mutable String, asked through the write's VALUE because the name sets are
+filled in emission order — as `TY_STRBUF`, which `cr_array_elem_type` spells
+`SpStr`, and the two declaration sites use that for the kind instead of
+`cr_map_type`; (3) `cr_recv_is_spstr_array` also answers for such a local so a
+plain String push goes through the existing `SpStr.wrap(...)` arm; (4) a String
+mutator answers its receiver in `cr_value_is_spstr` (a chained shovel has an
+SpStr value); (5) the `String | SpStr` parameter marking runs to a fixpoint and a
+same-name fallback marks a FORWARDING parameter — restricted to a MODULE
+constant receiver, because the unrestricted form marked a parameter in
+`test_primitive_eq_user_class` and turned a baselined PASS into a DIFF (found by
+bisecting); (6) `String#bytes` on a mutable receiver uses a gated
+`sp_str_bytes`. Manifest delta is 31 programs: **11 gains (4 DIFF→PASS, 7
+REFUSED→PASS), 0 PASS regressions, 0 other moves**. Gate green (manifest over
+9,159 programs, inventory, ledger agree=107 refuse=19 diverge=2). Because a
+`String.new` receiver now changes type wherever it appears, the driver's next
+FULL run must confirm the counts and re-baseline. Recorded in
+`experiments/2026-11-01-string-new-rung-landed.md`.
+Next item: the class-body ordering rung (158 sole-obstacle programs; iteration
+470 measured 5 direct gains with 4 degradations) — it needs the ANALYZER to
+become order-aware (the include transplant carrying its source position, the
+method-version table keyed on reopening order), measured first on
+`test_method_version_poly_class` and `test_include_after_call`. Then the
+class-value comparison, the Hash-miss nil boundary, `Thread.current[...]` and
+`Pointer#copy_from`. The parked seams stay in `BLOCKERS.md`.
+
 
 Status (iteration 473, 2026-11-01): **a chained shovel's value is an SpStr —
 measured and REVERTED (no change, no PASS move).** The `String mutators on an

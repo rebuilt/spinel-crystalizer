@@ -7758,6 +7758,30 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 474: the zero-argument `String.new` rung lands (11 PASS) (2026-11-01)
+
+The parked rung landed with its measured co-dependencies: (1) a zero-argument
+`String.new` now emits `SpStr.new("")` (Crystal's `String.new()` is immutable, so
+every later `<<` was a silent no-op); (2) the empty-literal element pin treats a
+pushed mutable string — or a local whose single write is a fresh mutable String,
+asked through the write's VALUE because the name sets are filled in emission
+order — as `TY_STRBUF`, which `cr_array_elem_type` spells `SpStr`, and the two
+declaration sites use that spelling for the kind instead of `cr_map_type`;
+(3) `cr_recv_is_spstr_array` also answers for such a local, so a plain String
+pushed into the array goes through the existing `SpStr.wrap(...)` arm; (4) a
+String mutator answers its receiver in `cr_value_is_spstr`, so a chained shovel
+has an SpStr value; (5) the `String | SpStr` parameter marking runs to a fixpoint
+and a forwarding parameter is marked through a same-name fallback — restricted to
+a MODULE constant receiver, because the unrestricted form marked a parameter in
+`test_primitive_eq_user_class` and turned a baselined PASS into a DIFF (measured
+while bisecting); (6) `String#bytes` on a mutable receiver uses a gated
+`sp_str_bytes`. Manifest delta is 31 programs: **11 gains (4 DIFF→PASS, 7
+REFUSED→PASS), 0 PASS regressions, 0 other moves**. Gate green. Expected at HEAD:
+**PASS 1,416**, DIFF **89** (3 fixable), BUILDFAIL **314**, REFUSED **7,338** —
+to be confirmed by the driver's next full run, since a `String.new` receiver now
+changes type wherever it appears. Recorded in
+`experiments/2026-11-01-string-new-rung-landed.md`.
+
 ### M3 iteration 472: `sort` on a poly receiver sorts Hash pairs (1 BUILDFAIL→PASS) (2026-11-01)
 
 `test_yield_receiver_sort_reverse_site_kinds` calls `yield.sort` with an Array
