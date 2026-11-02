@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 498: a nilable-receiver `<=>` with a
-user-class operand named; 1 BUILDFAIL→REFUSED)
+Last updated: 2026-11-02 (iteration 499: an SpStr arm in the `sp_puts` Array
+flattener; latent divergence closed, no status move)
 Base commit: `699acaf56` (adoption of run `20261102-063120`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,431** adopted from `20261102-063120` (0 regressions against the 1,405
@@ -14,6 +14,32 @@ EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,316** adopted, **7,303 expected at HEAD** (489 −3, 490 −2, 491 +5,
 492 −6, 493 −1, 494 −1, 495 +2, 496 −8, 498 +1).
 Corpus is **9,159** programs.
+
+Status (iteration 499, 2026-11-02): **an SpStr arm in the `sp_puts` Array
+flattener (latent divergence closed, no status move).** `Kernel#puts` flattens
+an Array argument through `sp_puts`, whose element arm called Crystal's generic
+`puts` — which always appends a newline — so an SpStr element that already ends
+with one (`puts [+"b\n", 8]`) printed an extra blank line where CRuby prints
+one (probed). The flattener now has an `e.is_a?(SpStr)` arm spelling
+`puts(e.to_s)`, the same String-overload rule the direct `puts <SpStr>` arm
+already used. Manifest delta is 6 programs, all of which use the flattener: 5
+baselined PASSes hold and 1 pre-existing DIFF
+(`test_class_own_to_s_inspect_display`, a user-class `to_s`/`inspect` gap) is
+unchanged. `test_share_strings_boxed_puts` still needs the dup-to-SpStr binding
+arm to accept a POLY receiver plus the marked-parameter widening. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-02-puts-flattener-spstr.md`.
+
+Next item, evidence-ordered: (1) `test_share_strings_boxed_puts`: the dup-to-SpStr
+binding arm must accept a POLY receiver (`str = (value || TEXT).dup`; the
+analyzer leaves that union) and the marked `(SpStr | String | Nil)` parameter
+must take a definite Integer — together they are the program's last two pieces;
+(2) CRuby's `rb_invcmp` protocol for `String#<=>` with a foreign operand; (3) a
+Ruby-exact `Float#to_s` (dtoa) for `test_time_to_f_nanosecond_count` (widest
+blast radius, wants a full-run rung); (4) the `Channel`/`Slice` rename needs the
+constructor (and likely `is_a?`/`case`) sites converted. The driver's next full
+run must confirm **1,446 PASS, DIFF 90, BUILDFAIL 318, REFUSED 7,303** and
+re-baseline.
 
 Status (iteration 498, 2026-11-02): **a `<=>` on a nilable receiver with a
 user-class operand named (1 BUILDFAIL→REFUSED).** `test_boxed_reopened_spaceship`

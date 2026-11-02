@@ -7798,6 +7798,24 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 499: an SpStr arm in the `sp_puts` Array flattener (no PASS move) (2026-11-02)
+
+`Kernel#puts` flattens an Array argument through `sp_puts`, whose element arm
+called Crystal's generic `puts` — which always appends a newline — so an SpStr
+element that already ends with one (`puts [+"b\n", 8]`) printed an extra blank
+line where CRuby prints one. The flattener now has an `e.is_a?(SpStr)` arm
+spelling `puts(e.to_s)`, the same String-overload rule the direct
+`puts <SpStr>` arm already used. Manifest delta is 6 programs, all of which use
+the flattener: 5 baselined PASSes hold and 1 pre-existing DIFF
+(`test_class_own_to_s_inspect_display`, a user-class `to_s`/`inspect` gap) is
+unchanged, so no status moves — this closes a latent divergence no baselined PASS
+exercised. `test_share_strings_boxed_puts` still needs the dup-to-SpStr binding
+arm to accept a POLY receiver and the marked-parameter widening. Gate green
+(`JOBS=12`, manifest regenerated with those 6 rows, DIFF inventory unchanged,
+ledger agree=107 refuse=19 diverge=2). Counts unchanged: **PASS 1,446**, DIFF
+**90**, BUILDFAIL **318**, REFUSED **7,303**. Recorded in
+`experiments/2026-11-02-puts-flattener-spstr.md`.
+
 ### M3 iteration 498: a `<=>` on a nilable receiver with a user-class operand named (1 BUILDFAIL→REFUSED) (2026-11-02)
 
 `test_boxed_reopened_spaceship` (`p int_or_nil <=> Co.new`) has a NILABLE

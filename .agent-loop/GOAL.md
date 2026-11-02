@@ -792,7 +792,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `rb_invcmp`), turning one BUILDFAIL into an honest refusal, and sizes the
       `share_strings_boxed_puts` pieces and the analyzer-gated fixed-arity splat
       rung. So the next adoption should read **1,446 PASS, DIFF 90**, BUILDFAIL
-      **318**, REFUSED **7,303**.
+      **318**, REFUSED **7,303**. Iteration 499 adds an SpStr arm to the
+      `sp_puts` Array flattener (Crystal's generic `puts` always appends a
+      newline; Ruby suppresses it for a string that already ends with one),
+      closing a latent divergence over 6 programs with no status move.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
