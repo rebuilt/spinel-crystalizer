@@ -7758,6 +7758,28 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 485: Struct members built from a mutable String (2 REFUSED→PASS) (2026-11-02)
+
+`S = Struct.new(:a); s = S.new(+"x"); t = s.a; t << "!"` failed twice: the
+synthesized member was declared `@a : String` (and the constructor
+`@a : String`) while the call site passes `SpStr.wrap("x")`, and the member read
+was not recognized as a mutable String, so `<<` kept the immutability refusal. A
+Struct has no user-written `initialize`, so the emitter's ivar write-tracking
+(`spstr_ivars`, `c<cid>@<name>`) never records its members — the assignment is
+synthesized from the constructor call sites. `cr_ivar_is_spstr` now answers for a
+Struct member by reading those call sites (any `S.new(...)` passing a known
+mutable String at that position makes the member a mutable slot, which routes
+through the existing `String | SpStr` declaration path), the synthesized
+constructor spells the same union, and `cr_value_is_spstr` answers for a
+zero-argument Struct member read (`s.a`) when the member is such a slot — with a
+program-defined method of the same name (a non-synthesized scope) shadowing the
+reader and keeping the old path. Manifest delta is exactly two programs, both
+gains: `test_attr_assign_value_shared_string` and
+`test_struct_member_block_param_store`, REFUSED→**PASS**. Gate green (`JOBS=12`,
+ledger agree=107 refuse=19 diverge=2). Expected at HEAD: **PASS 1,429**, DIFF
+**90** (2 fixable), BUILDFAIL **317**, REFUSED **7,321**. Recorded in
+`experiments/2026-11-02-struct-member-spstr.md`.
+
 ### M3 iteration 484: object arrays reach the slice/enumerator block (no PASS move) (2026-11-02)
 
 The slice-family and combinatorial enumerator translations (`each_entry`,

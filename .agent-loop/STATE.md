@@ -1,12 +1,43 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 484: object arrays in the enumerator block, no PASS move)
-Base commit: `5e2cb80d7` (iteration 483, self-return + conditional break)
+Last updated: 2026-11-02 (iteration 485: Struct members from a mutable String, +2 PASS)
+Base commit: `c0182fb69` (iteration 484, object arrays in the enumerator block)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,427** expected at HEAD (adopted 1,405 from `20261101-193803`; +22 since);
+PASS **1,429** expected at HEAD (adopted 1,405 from `20261101-193803`; +24 since);
 DIFF **90** (2 fixable, 67 structural / 21 environmental; 2 rows OWED);
-BUILDFAIL **317**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,323**.
+BUILDFAIL **317**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,321**.
 Corpus is **9,159** programs.
+
+Status (iteration 485, 2026-11-02): **Struct members built from a mutable String
+(+2 REFUSED→PASS).** `S = Struct.new(:a); s = S.new(+"x"); t = s.a; t << "!"`
+failed twice: the synthesized member was declared `@a : String` (and the
+constructor `@a : String`) while the call site passes `SpStr.wrap("x")` (build
+error), and the member read was not recognized as a mutable String, so `<<` kept
+the immutability refusal. A Struct has no user-written `initialize`, so the
+emitter's ivar write-tracking (`spstr_ivars`, keyed `c<cid>@<name>`) never
+records its members — the assignment is synthesized from the constructor call
+sites. `cr_ivar_is_spstr` now answers for a Struct member by reading those call
+sites (a known mutable String at that position makes the member a mutable slot,
+routing through the existing `String | SpStr` declaration path), the synthesized
+constructor spells the same union, and `cr_value_is_spstr` answers for a
+zero-argument Struct member read (`s.a`) when the member is such a slot — with a
+program-defined method of the same name (a non-synthesized scope) shadowing the
+reader and keeping the old path. Manifest delta is exactly two programs, both
+gains: `test_attr_assign_value_shared_string` and
+`test_struct_member_block_param_store` REFUSED→**PASS**. Gate green (`JOBS=12`,
+ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-02-struct-member-spstr.md`.
+
+Next item: (1) the attribute-read seam (`test/attr_assign_value_interp_order`)
+and the constructor argument that is an already-tracked LOCAL (the call-site scan
+only sees the argument expression as written); (2) `String#dup` → `SpStr.new(recv)`
+(the parked mutable-string rung; `test_issue_3172` needs it and it is
+manifest-wide, so it wants a full-run validation); (3) the `Hash.new(default)`
+boxed carrier with key/value store plumbing; (4) `Array#[]=` with a non-integer
+index on a concrete Int array (`hh[k] = v`) — Ruby's TypeError, currently a build
+error. Two DIFF rows remain OWED to the next adoption
+(`test_hash_nil_key_local_copy`, `test_nested_table_iter`). The driver's next full
+run must confirm **1,429** and re-baseline.
 
 Status (iteration 484, 2026-11-02): **object arrays reach the slice/enumerator
 block (no PASS move)**, plus three measured dead ends recorded. The

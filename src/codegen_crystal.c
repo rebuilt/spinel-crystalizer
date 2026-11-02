@@ -696,6 +696,7 @@ static int cr_ivar_is_spstr(CrGen *g, ClassInfo *ci, const char *name);
 static Scope *cr_method_scope_in_chain(CrGen *g, const char *name, int cid);
 static const char *cr_single_ivar_body(CrGen *g, Scope *sc);
 static int cr_user_method_ok(CrGen *g, const char *name, TyKind rt, int bare);
+static int cr_ty_is_struct_class(CrGen *g, TyKind t);
 static int cr_empty_literal_kind(CrGen *g, int id);
 static int cr_bare_empty_value(CrGen *g, int id);
 static int cr_cond_empty_literal_kind(CrGen *g, int id);
@@ -1857,6 +1858,28 @@ static int cr_value_is_spstr(CrGen *g, int id) {
         sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "",
                  "String"))
       return 1;
+    /* A Struct member read: the synthesized reader answers the member slot, so
+       a member the constructor was given a mutable SpStr for is an SpStr here
+       too (its emitted type is `String | SpStr`). */
+    if (nm && recv >= 0 && cr_ty_is_struct_class(g, comp_ntype(g->c, recv))) {
+      int mac = 0;
+      call_args(g->nt, id, &mac);
+      if (mac == 0) {
+        int sc2 = ty_object_class(comp_ntype(g->c, recv));
+        char ivk[192];
+        snprintf(ivk, sizeof ivk, "@%s", nm);
+        int shadowed = 0;
+        for (int si2 = 1; si2 < g->c->nscopes && !shadowed; si2++) {
+          Scope *sx = &g->c->scopes[si2];
+          if (!sx->name || !sp_streq(sx->name, nm)) continue;
+          if (sx->class_id != sc2 || sx->cs_synth || sx->def_node < 0) continue;
+          shadowed = 1;   /* a program-defined method wins over the reader */
+        }
+        if (!shadowed && sc2 >= 0 && sc2 < g->c->nclasses &&
+            cr_ivar_is_spstr(g, &g->c->classes[sc2], ivk))
+          return 1;
+      }
+    }
     if (nm && recv < 0) {
       Scope *cs = cr_callee_scope(g, nm, TY_UNKNOWN, 1);
       if (cs) {
@@ -2709,7 +2732,30 @@ static int cr_ivar_is_spstr(CrGen *g, ClassInfo *ci, const char *name) {
   int cid = (int)(ci - g->c->classes);
   char key[192];
   snprintf(key, sizeof key, "c%d@%s", cid, name);
-  return nameset_has(&g->spstr_ivars, key);
+  if (nameset_has(&g->spstr_ivars, key)) return 1;
+  /* A Struct has no user-written `initialize`: its members are assigned by the
+     synthesized constructor from the arguments of every `S.new(...)` site, so
+     the write-tracking above never sees them. Ask the call sites instead: a
+     member constructed with a mutable SpStr is emitted `String | SpStr`, and a
+     read of it must reach the mutator dispatch. */
+  if (!ci->is_struct || ci->is_data) return 0;
+  int idx = -1;
+  for (int i = 0; i < ci->nivars; i++)
+    if (ci->ivars[i] && sp_streq(ci->ivars[i], name)) { idx = i; break; }
+  if (idx < 0) return 0;
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *n = nt_str(g->nt, id, "name");
+    if (!n || !sp_streq(n, "new")) continue;
+    int r = nt_ref(g->nt, id, "receiver");
+    if (r < 0 || nt_kind(g->nt, r) != NK_ConstantReadNode) continue;
+    const char *rn = nt_str(g->nt, r, "name");
+    if (!rn || comp_class_index(g->c, rn) != cid) continue;
+    int ac = 0; const int *av = call_args(g->nt, id, &ac);
+    if (!av || ac <= idx) continue;
+    if (cr_value_is_spstr(g, av[idx])) return 1;
+  }
+  return 0;
 }
 
 /* An ivar whose write in this class is an array literal of mutable SpStr
@@ -20706,6 +20752,14 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
     Buf sig; memset(&sig, 0, sizeof sig);
     for (int i = 0; i < ci->nivars; i++) {
       if (i) buf_puts(&sig, ", ");
+      /* A member some constructor call fills with a mutable SpStr is declared
+         and taken as `String | SpStr` (see cr_ivar_is_spstr), so the ctor
+         argument needs no conversion and a read keeps the mutable handle. */
+      if (cr_ivar_is_spstr(g, ci, ci->ivars[i]) &&
+          (ci->ivar_types[i] == TY_STRING || ci->ivar_types[i] == TY_STRBUF)) {
+        buf_printf(&sig, "@%s : String | SpStr", ci->ivars[i] + 1);
+        continue;
+      }
       Buf tmp; memset(&tmp, 0, sizeof tmp);
       cr_map_type(g, ci->ivar_types[i], &tmp);   /* known to succeed */
       buf_printf(&sig, "@%s : %s", ci->ivars[i] + 1, tmp.p);  /* skip leading '@' */

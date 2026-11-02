@@ -661,6 +661,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       immutable-String `<<` bucket (its container-element form already works; the
       Struct-member case needs a value-model change; `Hash.new(default)` is always
       left poly).
+      Iteration 485 makes a Struct member constructed with a mutable String a
+      mutable slot: `cr_ivar_is_spstr` reads the `S.new(...)` call sites (a Struct
+      has no user-written `initialize` to track), the synthesized constructor
+      spells `String | SpStr`, and a zero-argument member read is recognized as an
+      SpStr (a program-defined method of the same name shadows it). Two
+      REFUSED→PASS (`test_attr_assign_value_shared_string`,
+      `test_struct_member_block_param_store`), so the next adoption should read
+      **1,429 PASS, DIFF 90 (2 fixable)**, BUILDFAIL **317**, REFUSED **7,321**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
