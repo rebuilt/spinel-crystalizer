@@ -1,12 +1,46 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 486: setter values keep the SpStr handle, +1 PASS)
-Base commit: `21dac90e6` (iteration 485, Struct members from a mutable String)
+Last updated: 2026-11-02 (iteration 487: String#dup mutable buffer, +1 PASS, +3 exposures)
+Base commit: `19773cc84` (iteration 486, setter values keep the SpStr handle)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,430** expected at HEAD (adopted 1,405 from `20261101-193803`; +25 since);
+PASS **1,431** expected at HEAD (adopted 1,405 from `20261101-193803`; +26 since);
 DIFF **90** (2 fixable, 67 structural / 21 environmental; 2 rows OWED);
-BUILDFAIL **317**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,320**.
+BUILDFAIL **320**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,316**.
 Corpus is **9,159** programs.
+
+Status (iteration 487, 2026-11-02): **`String#dup` emits the shared-mutable
+buffer (+1 PASS, +3 REFUSED→BUILDFAIL exposures).** Ruby's `dup` is a MUTABLE
+copy; Crystal's answers an immutable `String`, so `s = "hot".dup; s << "!"` kept
+the immutability refusal. Emitting `SpStr.new(recv)` for EVERY String
+`dup`/`clone` is manifest-wide and would hand an SpStr back to programs that
+treat the copy as a String, so the emitter asks the one question that matters at
+the binding site: is this LOCAL the receiver of a String mutator anywhere in its
+scope? The new `cr_local_mutated_string` predicate covers the mutator family
+(`<<`, `concat`, `[]=`, `replace`, `insert`, `clear`, the bang forms, `setbyte`,
+`prepend`), and such a write emits `name = SpStr.new(<receiver>)` and registers
+the local in `spstr_locals`. Manifest delta is four programs, all REFUSED at the
+baseline: `test_strbuf_local_fresh_rewrite` REFUSED→**PASS** and three
+REFUSED→BUILDFAIL exposures — `test_share_strings_boxed_puts` (a
+`(SpStr | String | Nil)` parameter receiving an Integer),
+`test_splat_gsub_runtime_length` (`String#gsub` with a `Regex | String` union
+argument), `test_string_mutation_plus` (Ruby's unary minus on a String,
+`p(-("minus"))`). That is the trade iteration 478 rejected at 2 PASS / 7
+exposures, here measured at 1/3; it is landed as a sound change but recorded as a
+DEBT against M3 — the three exposures are the next items, and the BUILDFAIL count
+rises 317 → 320. The rest of the parked rung (`map(&:dup)`/`dup` of an SpStr
+array tracked as `Array(SpStr)`, Ruby's out-of-range text in `SpStr#[]=`) is
+untouched. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Recorded
+in `experiments/2026-11-02-string-dup-mutable-buffer.md`.
+
+Next item, debt-first: (1) Ruby's unary minus on a String (`-"s"` is a frozen
+copy; Crystal has no `-` for String) — the cheapest of the three exposures;
+(2) `String#gsub` with a `Regex | String` union argument (a dispatch helper);
+(3) the `(SpStr | String | Nil)` parameter receiving an Integer (a union
+widening); (4) `Array#[]=` with a non-integer index on a concrete Int array
+(Ruby's TypeError, currently a build error); (5) `map(&:dup)`/SpStr-array
+tracking. Two DIFF rows remain OWED
+(`test_hash_nil_key_local_copy`, `test_nested_table_iter`). The driver's next full
+run must confirm **1,431** and re-baseline.
 
 Status (iteration 486, 2026-11-02): **a setter assignment's value keeps the
 argument's mutable handle (+1 REFUSED→PASS).** `test/attr_assign_value_interp_order`

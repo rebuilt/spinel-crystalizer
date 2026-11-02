@@ -674,6 +674,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_attr_assign_value_interp_order` REFUSED→PASS with a one-program
       manifest delta, so the next adoption should read **1,430 PASS, DIFF 90
       (2 fixable)**, BUILDFAIL **317**, REFUSED **7,320**.
+      Iteration 487 emits `String#dup` as the shared-mutable `SpStr` buffer when
+      the bound local is a receiver of a String mutator (the parked rung, gated so
+      a copy treated as a String keeps its old spelling): one REFUSED→PASS
+      (`test_strbuf_local_fresh_rewrite`) and three REFUSED→BUILDFAIL exposures
+      (a `(SpStr | String | Nil)` parameter receiving an Integer, `gsub` with a
+      `Regex | String` union argument, unary minus on a String), so the next
+      adoption should read **1,431 PASS, DIFF 90 (2 fixable)**, BUILDFAIL **320**,
+      REFUSED **7,316** — the three exposures are the next items.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

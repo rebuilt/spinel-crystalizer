@@ -7758,6 +7758,32 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 487: `String#dup` emits the shared-mutable buffer (1 REFUSED→PASS, 3 exposures) (2026-11-02)
+
+Ruby's `String#dup` is a MUTABLE copy; Crystal's answers an immutable `String`,
+so `s = "hot".dup; s << "!"` kept the `String is immutable` refusal. Emitting
+`SpStr.new(recv)` for EVERY String `dup`/`clone` is manifest-wide and would hand
+an SpStr back to programs that treat the copy as a String, so the emitter asks
+the one question that matters at the binding site: is this LOCAL the receiver of
+a String mutator anywhere in its scope? Only then does the mutable buffer exist
+in the program's semantics. The new `cr_local_mutated_string` predicate covers
+the mutator family (`<<`, `concat`, `[]=`, `replace`, `insert`, `clear`, the bang
+forms, `setbyte`, `prepend`), and the write emits
+`name = SpStr.new(<receiver>)` and registers the local in `spstr_locals`.
+Manifest delta is four programs, all REFUSED at the baseline:
+`test_strbuf_local_fresh_rewrite` REFUSED→**PASS** and three
+REFUSED→BUILDFAIL exposures (`test_share_strings_boxed_puts` on a
+`(SpStr | String | Nil)` parameter receiving an Integer,
+`test_splat_gsub_runtime_length` on `String#gsub` with a `Regex | String` union
+argument, `test_string_mutation_plus` on Ruby's unary minus on a String) — the
+same shape of trade iteration 478 rejected (2 PASS / 7 exposures), measured here
+at 1/3 and recorded as a debt against M3. The rest of the parked rung
+(`map(&:dup)`/`dup` of an SpStr array tracked as `Array(SpStr)`, Ruby's
+out-of-range text in `SpStr#[]=`) is untouched. Gate green (`JOBS=12`, ledger
+agree=107 refuse=19 diverge=2). Expected at HEAD: **PASS 1,431**, DIFF **90**
+(2 fixable), BUILDFAIL **320**, REFUSED **7,316**. Recorded in
+`experiments/2026-11-02-string-dup-mutable-buffer.md`.
+
 ### M3 iteration 486: a setter assignment's value keeps the argument's handle (1 REFUSED→PASS) (2026-11-02)
 
 `test/attr_assign_value_interp_order` interpolates

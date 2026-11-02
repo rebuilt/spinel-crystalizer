@@ -2245,6 +2245,34 @@ static int cr_stored_spstr_key(CrGen *g, const char *varname, TyKind *key) {
 }
 
 /* Does this hash local get a value-mutating block (`h.each_value { |x| x << ... }`)? */
+/* True when the local `name` in scope `sc` is the receiver of a String MUTATOR
+   somewhere in that scope: the shape whose copy must be the shared-mutable
+   buffer rather than Crystal's immutable String. */
+static int cr_local_mutated_string(CrGen *g, Scope *sc, const char *name) {
+  if (!sc || !name) return 0;
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *n = nt_str(g->nt, id, "name");
+    if (!n) continue;
+    if (!(sp_streq(n, "<<") || sp_streq(n, "concat") || sp_streq(n, "[]=") ||
+          sp_streq(n, "replace") || sp_streq(n, "insert") || sp_streq(n, "clear") ||
+          sp_streq(n, "sub!") || sp_streq(n, "gsub!") || sp_streq(n, "delete") ||
+          sp_streq(n, "squeeze!") || sp_streq(n, "tr!") || sp_streq(n, "strip!") ||
+          sp_streq(n, "chomp!") || sp_streq(n, "chop!") || sp_streq(n, "upcase!") ||
+          sp_streq(n, "downcase!") || sp_streq(n, "capitalize!") ||
+          sp_streq(n, "reverse!") || sp_streq(n, "swapcase!") ||
+          sp_streq(n, "setbyte") || sp_streq(n, "prepend")))
+      continue;
+    int r = nt_ref(g->nt, id, "receiver");
+    if (r < 0 || nt_kind(g->nt, r) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, r, "name");
+    if (!rn || !sp_streq(rn, name)) continue;
+    if (comp_scope_of(g->c, r) != sc) continue;
+    return 1;
+  }
+  return 0;
+}
+
 static int cr_hash_values_mutated(CrGen *g, const char *varname) {
   for (int id = 0; id < g->nt->count; id++) {
     if (nt_kind(g->nt, id) != NK_CallNode) continue;
@@ -19107,6 +19135,28 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
     case NK_LocalVariableWriteNode: {
       const char *name = nt_str(g->nt, id, "name");
       int val = nt_ref(g->nt, id, "value");
+      /* Ruby's String#dup/clone is a MUTABLE copy; Crystal's answers an
+         immutable String. When the local is later mutated, emit the
+         shared-mutable buffer so the mutation is visible through it. */
+      if (name && val >= 0 && nt_kind(g->nt, val) == NK_CallNode) {
+        const char *dn = nt_str(g->nt, val, "name");
+        int dr = nt_ref(g->nt, val, "receiver");
+        int dac = 0;
+        call_args(g->nt, val, &dac);
+        if (dn && dr >= 0 && dac == 0 &&
+            (sp_streq(dn, "dup") || sp_streq(dn, "clone")) &&
+            (comp_ntype(g->c, dr) == TY_STRING || comp_ntype(g->c, dr) == TY_STRBUF) &&
+            !cr_value_is_spstr(g, dr) &&
+            cr_local_mutated_string(g, comp_scope_of(g->c, id), name)) {
+          cr_indent(b, indent);
+          buf_printf(b, "%s = SpStr.new(", cr_local(name));
+          cr_emit_expr(g, dr, b);
+          buf_puts(b, ")\n");
+          nameset_add(&g->locals, name);
+          nameset_add(&g->spstr_locals, name);
+          return;
+        }
+      }
       /* Track the Ruby-mutable String shapes so a later read can use SpStr's
          mutation methods without tripping the String-immutability gate. */
       if (name) {
