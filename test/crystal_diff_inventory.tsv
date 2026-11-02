@@ -7,7 +7,6 @@ test_array_nil_bit_after_shift_and_backtrack	nil-extension	structural
 test_array_pad_through_sequence_receiver	array-index-semantics	fixable
 test_array_sum_kahan	float-math	environmental
 test_block_autosplat	core-semantics	structural
-test_byref_param_name_group	string-faces	structural
 test_call_plan_renderer_result	method-version	structural
 test_call_plan_target_view	method-version	structural
 test_class_in_collection	class-display-name	structural
@@ -31,7 +30,6 @@ test_hash_key_user_hash_only	hash-key	structural
 test_hash_nil_key_program_last_print	hash-key	structural
 test_hoisted_arg_keeps_nil	analysis-hoisting	structural
 test_hoisted_store_clears_nil_bit	analysis-hoisting	structural
-test_i1027	mutable-string	fixable
 test_inject_symbol_root	nil-boundary	structural
 test_interp_single_buffer	float-format	environmental
 test_int_min_range_begin	crash:overflow	structural
@@ -44,12 +42,10 @@ test_loop_bounded_index_read	nil-extension	structural
 test_main_singleton_beside_object_versions	method-version	structural
 test_main_singleton_entries_beside_object	method-version	structural
 test_main_singleton_versions	method-version	structural
-test_map_block_string_new_join	string-faces	structural
 test_method_version_body_interval	method-version	structural
 test_method_version_entry_body	method-version	structural
 test_method_version_name_clash	method-version	structural
 test_modifier_rescue_standard_error	exception-control-flow	structural
-test_mutable_str_into_str_array	mutable-string	structural
 test_nested_while_shared_header	analysis-hoisting	structural
 test_obj_array_map_element_root	array-index-semantics	structural
 test_or_default_never_nil	nil-flow	structural
@@ -82,7 +78,6 @@ test_safe_nav_blockless_enumerator	blockless-enumerator-value	structural
 test_setter_value_oint_temp_per_call	setter-value	structural
 test_str_index_cmp_multibyte	time-env	environmental
 test_string_array_uplus_param	string-faces	structural
-test_string_case_map_default_i	string-faces	fixable
 test_string_index_multibyte_offsets	string-faces	structural
 test_string_inspect_nonprint_unicode	string-faces	structural
 test_string_multiply_overflow	error-message-text	environmental
@@ -94,3 +89,5 @@ test_time_year_zero_padded	time-range	structural
 test_top_level_call_before_def_raises	load-graph	structural
 test_yield_block_tail_num_iter	yield-value	structural
 test_yield_receiver_builtin_itself_hash_and_case_methods	yield-value	structural
+test_hash_nil_key_local_copy	array-index-semantics	structural
+test_nested_table_iter	nil-extension	structural

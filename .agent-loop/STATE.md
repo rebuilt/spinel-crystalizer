@@ -1,12 +1,34 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 487: String#dup mutable buffer, +1 PASS, +3 exposures)
-Base commit: `19773cc84` (iteration 486, setter values keep the SpStr handle)
+Last updated: 2026-11-02 (adoption of run `20261102-063120`: 1,431 PASS, bookkeeping debt paid)
+Base commit: `4676031e1` (iteration 487, String#dup mutable buffer)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,431** expected at HEAD (adopted 1,405 from `20261101-193803`; +26 since);
-DIFF **90** (2 fixable, 67 structural / 21 environmental; 2 rows OWED);
+PASS **1,431** adopted from `20261102-063120` (0 regressions against the 1,405
+baseline);
+DIFF **90** (1 fixable, 68 structural / 21 environmental; **0 rows owed**);
 BUILDFAIL **320**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,316**.
 Corpus is **9,159** programs.
+
+Status (adoption, 2026-11-02): **run `20261102-063120` adopted; the two owed
+DIFF rows are written and five stale rows removed.** The run was the one
+expected at iteration 487 and confirms it exactly: **PASS 1,431 / DIFF 90 /
+EXITDIFF 2 / BUILDFAIL 320 / BUILDTIMEOUT 0 / REFUSED 7,316** over 9,159
+programs. `crystal_corpus_gate.sh` reports **PASS (1,431 PASS baselined, 0
+regressions)** against the 1,405 baseline; its 35 transitions are all forward —
+26 to PASS (5 DIFF→PASS, 1 BUILDFAIL→PASS, 20 REFUSED→PASS), 7
+REFUSED→BUILDFAIL exposures (the `String#dup` debt plus older ones) and 2
+REFUSED→DIFF. The baseline was updated **in place** (35 status rows only, order
+preserved). The two new DIFFs are both the nil-extension rung, measured by
+re-running the run's binaries: `test_hash_nil_key_local_copy` dies with
+`IndexError` on `[5, 6][ARGV.size + 7]` (Ruby answers nil for an out-of-range
+dynamic read; `array-index-semantics`/`structural`) and `test_nested_table_iter`
+dies destructuring a 2-element row into `|a, b, c|` (Ruby binds `c = nil`;
+`nil-extension`/`structural`). Five rows whose programs became PASS were removed
+(`test_byref_param_name_group`, `test_i1027`, `test_map_block_string_new_join`,
+`test_mutable_str_into_str_array`, `test_string_case_map_default_i`), leaving
+**1 fixable** row. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2).
+Recorded in `docs/internals/crystal-backend.md`; no experiment note (no source
+change).
 
 Status (iteration 487, 2026-11-02): **`String#dup` emits the shared-mutable
 buffer (+1 PASS, +3 REFUSED→BUILDFAIL exposures).** Ruby's `dup` is a MUTABLE
@@ -4922,10 +4944,12 @@ remains parked.
 
 ## Corpus re-baseline debt
 
-None. Run `20261031-131033` (iteration 395) is adopted: PASS 1,265, 0
-regressions, 66 DIFFs classified, baseline re-baselined (7,939 rows, two changed
-rows). Its two transitions are iterations 391 and 392 and the tree at HEAD
-matches it. The previous adoption was run `20261031-121604`
+None. Run `20261102-063120` (2026-11-02) is adopted: PASS 1,431, 0
+regressions, 90 DIFFs classified, baseline re-baselined in place (9,159 rows;
+35 changed status rows, order preserved). Its 35 transitions are iterations
+481–487 plus the older rungs, and the tree at HEAD matches it. The previous
+adoption was run `20261031-131033` (iteration 395: PASS 1,265); before that
+run `20261031-121604`
 (iteration 390: PASS 1,264, 66 DIFFs, baseline re-baselined); before that
 `20261031-100955`
 (iteration 385: PASS 1,262, 66 DIFFs, baseline re-baselined); before that

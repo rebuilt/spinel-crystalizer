@@ -681,7 +681,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       (a `(SpStr | String | Nil)` parameter receiving an Integer, `gsub` with a
       `Regex | String` union argument, unary minus on a String), so the next
       adoption should read **1,431 PASS, DIFF 90 (2 fixable)**, BUILDFAIL **320**,
-      REFUSED **7,316** — the three exposures are the next items.
+      REFUSED **7,316** — the three exposures are the next items. Run
+      `20261102-063120` is now adopted at exactly that count (**1,431 PASS / DIFF
+      90 / BUILDFAIL 320 / REFUSED 7,316**, 0 regressions against the 1,405
+      baseline): the baseline is re-baselined in place (35 changed status rows)
+      and the inventory is clean at 90 rows (1 fixable, 68 structural, 21
+      environmental; the two new DIFFs — `test_hash_nil_key_local_copy` and
+      `test_nested_table_iter` — are both measured nil-extension rungs). The
+      three exposures are the next items.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

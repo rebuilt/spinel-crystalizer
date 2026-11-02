@@ -7758,6 +7758,46 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### Adoption: run `20261102-063120` re-baselined (1,431 PASS), bookkeeping debt paid (2026-11-02)
+
+The full loop-owned run started after iteration 487 finished after the loop had
+stopped and is adopted at HEAD (`4676031e1`): **PASS 1,431 / DIFF 90 /
+EXITDIFF 2 / BUILDFAIL 320 / BUILDTIMEOUT 0 / REFUSED 7,316** over 9,159
+programs, exactly the count expected at iteration 487.
+`crystal_corpus_gate.sh` reports **PASS (1,431 PASS baselined, 0 regressions)**
+against the 1,405 baseline; its 35 transitions are all forward — 26 to PASS
+(5 DIFF→PASS, 1 BUILDFAIL→PASS, 20 REFUSED→PASS), 7 REFUSED→BUILDFAIL
+exposures (iteration 487's three mutable-String seams plus
+`test_frozen_nul_literal_cache`, `test_issue_3172`,
+`test_object_array_walk_param`, `test_poly_str_hash_keys_boxed`) and 2
+REFUSED→DIFF. `test/crystal_corpus_baseline.txt` is re-baselined **in place**
+(35 changed status rows only; the key order is preserved, so the diff is those
+35 rows).
+
+The two new DIFFs were classified by re-running the run's own binaries, and both
+are the nil-extension rung, hence `structural`:
+
+ - `test_hash_nil_key_local_copy` (`array-index-semantics`) dies with
+   `IndexError` on `b = [5, 6][ARGV.size + 7]`. Ruby answers nil for a dynamic
+   Array read past the end, and this write feeds a Hash keyed by a possibly-nil
+   Integer; the emitted `[]` raises. This is the parked per-binding nilability /
+   nilable-element rung (BLOCKERS: nilable ivars, nil-extension), not a
+   hash-store bug: the boxed `Hash(SpValue, SpValue)` store itself works.
+ - `test_nested_table_iter` (`nil-extension`) prints 10 of its 12 lines and
+   then dies destructuring a two-element row: `a, b, c = __cr_elem` raises
+   `IndexError` in Crystal where Ruby binds `c = nil` (the test's own comment
+   names this shape). An underfilled block destructure needs nilable block
+   parameters plus the row-splitting poly walk, the same nil-extension rung.
+
+Five inventory rows whose programs are now PASS were removed
+(`test_byref_param_name_group`, `test_i1027`,
+`test_map_block_string_new_join`, `test_mutable_str_into_str_array`,
+`test_string_case_map_default_i`), leaving 90 classified rows: **1 fixable**
+(`test_array_pad_through_sequence_receiver`), 68 structural, 21 environmental.
+Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
+source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
+experiment note: this step changed no emitter or runtime code.
+
 ### M3 iteration 487: `String#dup` emits the shared-mutable buffer (1 REFUSED→PASS, 3 exposures) (2026-11-02)
 
 Ruby's `String#dup` is a MUTABLE copy; Crystal's answers an immutable `String`,
