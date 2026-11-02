@@ -1,11 +1,31 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 459: slice!(start,len) on a poly receiver)
-Base commit: `ccde7fec9` (iteration 458, zero-arg prepend on a poly receiver)
+Last updated: 2026-11-01 (iteration 460: nil-receiver index read, reverted)
+Base commit: `dc8d7944c` (iteration 459, slice! on a poly receiver)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,398** expected at HEAD (adopted 1,395 from `20261101-141218`; +3 since);
 DIFF **93** (3 fixable, 69 structural / 21 environmental); BUILDFAIL **319**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+
+Status (iteration 460, 2026-11-01): **a nil-receiver index read — measured and
+REVERTED (no change, no PASS move).** The survey tail's nilable-hash cluster
+(`undefined method '[]?' for Nil`, two programs) fails at `box[1]["k"]` where
+`box = [nil, {..}]`: `box[1]` is a mixed-literal read typed poly, so its emitted
+value is `Hash | Nil` and the index cannot apply. An assert
+(`(box[1]).not_nil!["k"]?`) needs a literal-through-local union check
+(`cr_value_emitted_union` only looks through an ArrayNode receiver), and with it
+the program BUILDS and then runs into the next seam — `a["content-type"]` on an
+empty hash raises Crystal's `KeyError` where Ruby's `Hash#[]` answers nil. The
+targeted run over the 4-program manifest delta gave no PASS gain and turned
+`test_nil_hash_param_boxed_as_nil` BUILDFAIL→**DIFF**, i.e. a new hidden
+divergence where the contract allows only PASS gains or named refusals, so the
+change was reverted. Tree back at HEAD; build and manifest check green.
+Recorded in `experiments/2026-11-01-nil-receiver-index-reverted.md`.
+Next item: the Hash-miss nil boundary itself (`Hash#[]` answering nil under a
+poly/unknown receiver, with the method's return typed nilable) — measure it on
+`test_nil_hash_param_boxed_as_nil` and the `undefined method '[]?' for Nil`
+pair before any emitter change; then the `Thread.current[...]` storage and the
+`Pointer#copy_from` helper. The parked seams stay in `BLOCKERS.md`.
 
 Status (iteration 459, 2026-11-01): **`slice!(start, len)` on a poly receiver (1
 BUILDFAIL→PASS).** The remaining blocker of iteration 458's program was
