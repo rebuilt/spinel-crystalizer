@@ -7798,6 +7798,24 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 495: `Thread.current[...]` named; three dead ends measured (2 BUILDFAIL→REFUSED) (2026-11-02)
+
+`test_poly_class_writer_value` and `test_thread_current_storage_only` died on
+`undefined method '[]' for Thread`: Ruby's `Thread.current[:k]` /
+`Thread.current[:k] = v` is a MAP on the current thread, Crystal's Thread has no
+such map and the backend models no per-thread slots. The call-special path names
+the shape beside the existing `Fiber[...]` refusal, so both programs become
+honest refusals (manifest delta exactly those two rows). Three other rungs were
+measured and reverted: `Integer#pred` in the allowlist (0 PASS, 1 new DIFF on the
+64-bit promote family); the `undefined constant NoMethodError` seam behind
+`test_time_to_f_nanosecond_count` (builds, then DIFFs on Crystal's shortest
+`Float#to_s` versus CRuby's, plus a missing `sp_to_f_any(x : Time)` arm); and a
+leaf-based `Sp_` rename for user classes named `Channel`/`Slice` (0 PASS, 4
+REFUSED→BUILDFAIL — the constructor call site still spells the bare name). Gate
+green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Expected at HEAD: **PASS
+1,442**, DIFF **90**, BUILDFAIL **315**, REFUSED **7,310**. Recorded in
+`experiments/2026-11-02-thread-current-refusal.md`.
+
 ### M3 iteration 494: Time arithmetic with Ruby's exact-number operand (1 REFUSED→PASS) (2026-11-02)
 
 The exposure iteration 492's `between?` rung left behind

@@ -1,19 +1,51 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 494: Time arithmetic with Ruby's
-exact-number operand; 1 REFUSED→PASS)
+Last updated: 2026-11-02 (iteration 495: `Thread.current[...]` named;
+2 BUILDFAIL→REFUSED, three dead ends measured)
 Base commit: `699acaf56` (adoption of run `20261102-063120`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,431** adopted from `20261102-063120` (0 regressions against the 1,405
 baseline), **1,442 expected at HEAD** (488 +1, 489 +3, 490 +1, 492 +4, 493 +1,
 494 +1);
 DIFF **90** (1 fixable, 68 structural / 21 environmental; **0 rows owed**);
-BUILDFAIL **320** adopted, **317 expected at HEAD** (488 −1, 489 −3, 490 +1,
-491 −5, 492 +2, 493 ±0, 494 ±0);
+BUILDFAIL **320** adopted, **315 expected at HEAD** (488 −1, 489 −3, 490 +1,
+491 −5, 492 +2, 493 ±0, 494 ±0, 495 −2);
 EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,316** adopted, **7,308 expected at HEAD** (489 −3, 490 −2, 491 +5,
-492 −6, 493 −1, 494 −1).
+REFUSED **7,316** adopted, **7,310 expected at HEAD** (489 −3, 490 −2, 491 +5,
+492 −6, 493 −1, 494 −1, 495 +2).
 Corpus is **9,159** programs.
+
+Status (iteration 495, 2026-11-02): **`Thread.current[...]` named; three dead
+ends measured (2 BUILDFAIL→REFUSED).** `test_poly_class_writer_value` and
+`test_thread_current_storage_only` died on `undefined method '[]' for Thread`:
+Ruby's `Thread.current[:k]` / `Thread.current[:k] = v` is a MAP on the current
+thread, Crystal's Thread has no such map and the backend models no per-thread
+slots, so the call-special path now names the shape beside the existing
+`Fiber[...]` refusal. Both programs become honest refusals (manifest delta
+exactly those two rows). Three rungs were measured and reverted: `Integer#pred`
+in the allowlist (Crystal's `Int#pred` is exact, but over the 6 programs that
+mention `.pred` it gives 0 PASS and 1 new DIFF on the 64-bit promote family,
+which is parked); the `undefined constant NoMethodError` seam behind
+`test_time_to_f_nanosecond_count` (builds, then DIFFs on Crystal's
+shortest-round-trip `Float#to_s` versus CRuby's `1790544731.5609999`, plus a
+missing `sp_to_f_any(x : Time)` arm); and a leaf-based `Sp_` rename for user
+classes named `Channel`/`Slice` (`cr_sp_renamed_leaf` wired through the
+declaration, constant path and type positions — 0 PASS, 4 REFUSED→BUILDFAIL
+because the CONSTRUCTOR call site still spells the bare generic name). Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-02-thread-current-refusal.md`.
+
+Next item, evidence-ordered: (1) `test_share_strings_boxed_puts` remains an
+honest refusal and a possible PASS (rendering-use union widening + `puts`
+routing for a may-be-SpStr value, an SpStr-returning call, and the `sp_puts`
+element flattener); (2) a Ruby-exact `Float#to_s` (dtoa) would unblock
+`test_time_to_f_nanosecond_count` but has the widest blast radius of any helper
+change, so it wants a deliberate full-run rung; (3) the `Channel`/`Slice` rename
+needs the constructor (and likely `is_a?`/`case`) sites converted before it can
+land; (4) `String#gsub`/`sub` remain a multi-rung program (blockless `gsub`
+answers an Enumerator the backend does not model). The driver's next full run
+must confirm **1,442 PASS, DIFF 90, BUILDFAIL 315, REFUSED 7,310** and
+re-baseline.
 
 Status (iteration 494, 2026-11-02): **Time arithmetic with Ruby's exact-number
 operand (1 REFUSED→PASS).** The exposure iteration 492's `between?` rung left

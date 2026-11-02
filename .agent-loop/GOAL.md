@@ -767,6 +767,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       manifest delta (the other, `test_time_to_f_nanosecond_count`, keeps its
       BUILDFAIL on an unrelated `NoMethodError` seam), so the next adoption
       should read **1,442 PASS, DIFF 90**, BUILDFAIL **317**, REFUSED **7,308**.
+      Iteration 495 names Ruby's per-thread storage (`Thread.current[:k]` and its
+      store) as a refusal — Crystal's Thread has no such map — turning two
+      BUILDFAILs into honest refusals, after measuring and reverting three other
+      rungs: `Integer#pred` (0 PASS, 1 new DIFF on the parked 64-bit promote
+      family), the `NoMethodError` helper seam (builds, then DIFFs on CRuby's
+      `Float#to_s` text), and a `Sp_` rename for user classes named
+      `Channel`/`Slice` (the constructor site still spells the bare generic). So
+      the next adoption should read **1,442 PASS, DIFF 90**, BUILDFAIL **315**,
+      REFUSED **7,310**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

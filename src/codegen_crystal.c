@@ -13805,6 +13805,24 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, "nil");
     return 1;
   }
+  /* Ruby's per-thread fiber-local storage (`Thread.current[:k]`,
+     `Thread.current[:k] = v`) is a MAP on the current thread; Crystal's Thread
+     has no such map and the backend models no per-thread slots, so name the
+     shape instead of shipping `undefined method '[]' for Thread`. */
+  if (recv >= 0 && nt_kind(g->nt, recv) == NK_CallNode &&
+      sp_streq(nt_str(g->nt, recv, "name"), "current") &&
+      (sp_streq(name, "[]") || sp_streq(name, "[]=")) &&
+      comp_class_index(g->c, "Thread") < 0) {
+    int crecv = nt_ref(g->nt, recv, "receiver");
+    if (crecv >= 0 && nt_kind(g->nt, crecv) == NK_ConstantReadNode &&
+        sp_streq(nt_str(g->nt, crecv, "name"), "Thread")) {
+      cr_mark_unsupported(g, id,
+        "Thread.current's storage map (Ruby's per-thread fiber-local [] has no "
+        "Crystal form)");
+      buf_puts(b, "nil");
+      return 1;
+    }
+  }
 
   if (rconst && sp_streq(rconst, "File") && sp_streq(name, "pipe?") &&
       argc == 1 && block < 0 && comp_class_index(g->c, "File") < 0) {
