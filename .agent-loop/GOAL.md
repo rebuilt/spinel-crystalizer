@@ -796,6 +796,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `sp_puts` Array flattener (Crystal's generic `puts` always appends a
       newline; Ruby suppresses it for a string that already ends with one),
       closing a latent divergence over 6 programs with no status move.
+      Iteration 500 lands `test_share_strings_boxed_puts` (BUILDFAIL→PASS) in four
+      measured pieces: `dup` of a `||` default is the mutable buffer, a method
+      whose tail is that buffer answers an SpStr, a render-only parameter drops
+      its `String | SpStr` mark (monomorphizing per call site) instead of being
+      refused, and `puts` on such a parameter asks a gated `sp_puts_val` that
+      keeps Ruby's trailing-newline rule. Manifest delta is exactly that one
+      program, so the next adoption should read **1,447 PASS, DIFF 90**,
+      BUILDFAIL **317**, REFUSED **7,303**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

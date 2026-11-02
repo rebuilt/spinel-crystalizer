@@ -7798,6 +7798,29 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 500: `test_share_strings_boxed_puts` lands (1 BUILDFAIL→PASS) (2026-11-02)
+
+Four pieces, each measured. (1) `str = (value || TEXT).dup` followed by
+`str.gsub!` was a build error because the dup-to-SpStr binding arm demanded a
+TY_STRING receiver and the analyzer leaves `(value || TEXT)` poly; the arm now
+also accepts the `||` DEFAULT shape (Crystal's `||` drops the Nil arm, so a
+String on one side makes the emitted value a String — `cr_dup_or_stringish`),
+while widening it to ANY poly receiver was measured to break
+`test_dup_untyped_index_write_shape` (`SpStr.new(node)` on an `Array(SpValue)`).
+(2) `puts copy_text(...)` needs the call in `spstr_returns`, so the returns scan
+also asks the emitter's own dup rule: a tail LOCAL whose write is a
+`dup`/`clone` of a String-ish value the scope then MUTATES is the mutable buffer.
+(3) A parameter whose EVERY body use is a mere RENDER (the single receiverless
+argument of puts/print/p/pp) now DROPS its `String | SpStr` mark instead of being
+refused — the untyped parameter monomorphizes per call site, exactly Ruby's
+dynamic typing. (4) `puts` on such a parameter asks the gated `sp_puts_val`, whose
+SpStr arm keeps Ruby's trailing-newline rule for the SpStr instantiation while a
+generic arm answers the others. Manifest delta is EXACTLY one program:
+`test_share_strings_boxed_puts` BUILDFAIL→**PASS**, byte-identical on all 13
+lines. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Expected at
+HEAD: **PASS 1,447**, DIFF **90**, BUILDFAIL **317**, REFUSED **7,303**. Recorded
+in `experiments/2026-11-02-share-strings-puts-landed.md`.
+
 ### M3 iteration 499: an SpStr arm in the `sp_puts` Array flattener (no PASS move) (2026-11-02)
 
 `Kernel#puts` flattens an Array argument through `sp_puts`, whose element arm

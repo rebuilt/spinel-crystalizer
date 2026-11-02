@@ -1,19 +1,51 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 499: an SpStr arm in the `sp_puts` Array
-flattener; latent divergence closed, no status move)
+Last updated: 2026-11-02 (iteration 500: `test_share_strings_boxed_puts`
+lands; 1 BUILDFAIL→PASS)
 Base commit: `699acaf56` (adoption of run `20261102-063120`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,431** adopted from `20261102-063120` (0 regressions against the 1,405
-baseline), **1,446 expected at HEAD** (488 +1, 489 +3, 490 +1, 492 +4, 493 +1,
-494 +1, 496 +4);
+baseline), **1,447 expected at HEAD** (488 +1, 489 +3, 490 +1, 492 +4, 493 +1,
+494 +1, 496 +4, 500 +1);
 DIFF **90** (1 fixable, 68 structural / 21 environmental; **0 rows owed**);
-BUILDFAIL **320** adopted, **318 expected at HEAD** (488 −1, 489 −3, 490 +1,
-491 −5, 492 +2, 493 ±0, 494 ±0, 495 −2, 496 +4, 498 −1);
+BUILDFAIL **320** adopted, **317 expected at HEAD** (488 −1, 489 −3, 490 +1,
+491 −5, 492 +2, 493 ±0, 494 ±0, 495 −2, 496 +4, 498 −1, 500 −1);
 EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,316** adopted, **7,303 expected at HEAD** (489 −3, 490 −2, 491 +5,
 492 −6, 493 −1, 494 −1, 495 +2, 496 −8, 498 +1).
 Corpus is **9,159** programs.
+
+Status (iteration 500, 2026-11-02): **`test_share_strings_boxed_puts` lands (1
+BUILDFAIL→PASS).** Four pieces, each measured. (1) `str = (value || TEXT).dup`
+followed by `str.gsub!` was a build error because the dup-to-SpStr binding arm
+demanded a TY_STRING receiver and the analyzer leaves `(value || TEXT)` poly; the
+arm now also accepts the `||` DEFAULT shape (Crystal's `||` drops the Nil arm, so
+a String on one side makes the emitted value a String — `cr_dup_or_stringish`),
+while widening it to ANY poly receiver was measured to break
+`test_dup_untyped_index_write_shape` (`SpStr.new(node)` on an `Array(SpValue)`),
+so only the `||` shape is claimed. (2) `puts copy_text(...)` needed the call in
+`spstr_returns`, so the returns scan now asks the emitter's own dup rule: a tail
+LOCAL whose write is a `dup`/`clone` of a String-ish value the scope then MUTATES
+is the mutable buffer. (3) A parameter whose EVERY body use is a mere RENDER (the
+single receiverless argument of puts/print/p/pp) now DROPS its `String | SpStr`
+mark instead of being refused — the untyped parameter monomorphizes per call
+site, exactly Ruby's dynamic typing. (4) `puts` on such a parameter asks the
+gated `sp_puts_val`, whose SpStr arm keeps Ruby's trailing-newline rule for the
+SpStr instantiation while a generic arm answers the others. Manifest delta is
+EXACTLY one program: `test_share_strings_boxed_puts` BUILDFAIL→**PASS**,
+byte-identical on all 13 lines. Gate green (`JOBS=12`, ledger agree=107 refuse=19
+diverge=2). Recorded in
+`experiments/2026-11-02-share-strings-puts-landed.md`.
+
+Next item, evidence-ordered: (1) CRuby's `rb_invcmp` protocol for `String#<=>`
+with a foreign operand (`test_string_cmp_object_operand`: the operand compares
+itself, negated, plus `to_str` coercion and non-Integer-answer normalisation);
+(2) the four render/marking seams this rung touched suggest a `sp_puts_val`-style
+routing for `print`/`p`; (3) a Ruby-exact `Float#to_s` (dtoa) would unblock
+`test_time_to_f_nanosecond_count` but has the widest blast radius, so it wants a
+full-run rung; (4) the `Channel`/`Slice` rename needs the constructor (and likely
+`is_a?`/`case`) sites converted. The driver's next full run must confirm **1,447
+PASS, DIFF 90, BUILDFAIL 317, REFUSED 7,303** and re-baseline.
 
 Status (iteration 499, 2026-11-02): **an SpStr arm in the `sp_puts` Array
 flattener (latent divergence closed, no status move).** `Kernel#puts` flattens

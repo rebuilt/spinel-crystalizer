@@ -138,6 +138,12 @@ typedef struct {
                          block: a missing key must run the block, so an index
                          read emits Crystal's `[]`, not the nil-answering
                          `[]?` (which bypasses the default). *//* locals whose hash values are SpStr. */
+  NameSet spstr_render;/* "scope@name" keys for user-method parameters whose
+                          String|SpStr mark was DROPPED because another call site
+                          hands a definite non-String and every use of the
+                          parameter in the body merely RENDERS it (puts/print/p/
+                          pp); the untyped parameter then monomorphizes per call
+                          site and a `puts` on it asks sp_puts_val. */
   NameSet spstr_params;/* "scope@name" keys for user-method parameters that a
                           call site passes an SpStr to; emitted as String | SpStr. */
   NameSet spstr_array_params; /* "scope@name" keys for user-method parameters
@@ -253,6 +259,8 @@ typedef struct {
                            through sp_between? (Ruby's comparison error). */
   int uses_time_arith;  /* Time +/- a Time or a number went through a
                            sp_time_* helper (Ruby's exact-number operand). */
+  int uses_puts_val;    /* `puts` on a render-only parameter (whose String|SpStr
+                           mark was dropped) went through sp_puts_val. */
   int uses_clamp_any;   /* Comparable#clamp with a bound that is not the
                            receiver's own static kind went through sp_clamp_any
                            (sp_cmp_any compares, Ruby's nil-bound rule). */
@@ -1120,6 +1128,7 @@ static int cr_boxable_elem(TyKind t) {
    too. A lone `a[0] = v` with no push is left to the empty-literal refusal: it
    has no element type to pin from. */
 static int cr_value_is_spstr(CrGen *g, int id);
+static int cr_is_render_param(CrGen *g, int id);
 static int cr_read_is_spstr(CrGen *g, int recv);
 
 /* True when `id` is a local read whose single write in its scope is itself a
@@ -1919,6 +1928,19 @@ static int cr_value_is_spstr(CrGen *g, int id) {
   return 0;
 }
 
+/* Is this local read a parameter whose String|SpStr mark was dropped in favour
+   of per-call-site monomorphization (see cr_param_rendered_only)? Its `puts`
+   must ask sp_puts_val so the SpStr instantiation keeps Ruby's newline rule. */
+static int cr_is_render_param(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, id, "name");
+  Scope *sc = comp_scope_of(g->c, id);
+  if (!n || !sc || !sc->nparams) return 0;
+  char key[192];
+  cr_pin_scope_key(key, sizeof key, sc, n);
+  return nameset_has(&g->spstr_render, key);
+}
+
 /* May this expression be an SpStr inside a union? Used by is_a?(String) on a
    mixed container element. */
 static int cr_value_may_spstr(CrGen *g, int id) {
@@ -2407,6 +2429,62 @@ static Scope *cr_constructor_scope(CrGen *g, const char *name, int recv) {
    dropping the mark lets the parameter monomorphize per call site, which is
    what the Ruby body needs. An unknown/poly argument may still be a String at
    run time and never unmarks. */
+/* Is this `dup` receiver a `||` DEFAULT whose emitted Crystal type is a String?
+   `(v || TEXT)` emits `(v || TEXT)`, and Crystal's `||` drops the Nil arm, so a
+   String on either side makes the value a String even when the analyzer leaves
+   the expression poly. Any other poly shape is not claimed. */
+static int cr_dup_or_stringish(CrGen *g, int id) {
+  int e = id;
+  if (e >= 0 && nt_kind(g->nt, e) == NK_ParenthesesNode)
+    e = cr_single_expr(g->nt, nt_ref(g->nt, e, "body"));
+  if (e < 0 || nt_kind(g->nt, e) != NK_OrNode) return 0;
+  int l = nt_ref(g->nt, e, "left"), r = nt_ref(g->nt, e, "right");
+  TyKind lt = l >= 0 ? comp_ntype(g->c, l) : TY_UNKNOWN;
+  TyKind rt = r >= 0 ? comp_ntype(g->c, r) : TY_UNKNOWN;
+  int lstr = lt == TY_STRING || lt == TY_STRBUF;
+  int rstr = rt == TY_STRING || rt == TY_STRBUF;
+  if (!lstr && !rstr) return 0;
+  TyKind other = lstr ? rt : lt;
+  return other == TY_STRING || other == TY_STRBUF || other == TY_NIL ||
+         other == TY_UNKNOWN || other == TY_POLY;
+}
+
+/* Is every use of parameter `pn` in scope `sc` a mere RENDER (the single
+   receiverless argument of puts/print/p/pp)? Such a parameter needs no
+   String|SpStr annotation: an untyped one monomorphizes per call site, and the
+   emitted `puts` goes through sp_puts_val, which keeps Ruby's trailing-newline
+   rule for the SpStr arm. */
+static int cr_param_rendered_only(CrGen *g, Scope *sc, const char *pn) {
+  if (!sc || !pn) return 0;
+  int uses = 0;
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_LocalVariableReadNode) continue;
+    const char *n = nt_str(g->nt, id, "name");
+    if (!n || !sp_streq(n, pn)) continue;
+    if (comp_scope_of(g->c, id) != sc) continue;
+    uses++;
+    int *par = an_parent_map(g->nt);
+    int p = par ? par[id] : -1;
+    const char *pt = p >= 0 ? nt_type(g->nt, p) : NULL;
+    int ok = 0;
+    if (pt && sp_streq(pt, "ArgumentsNode")) {
+      int cp = par[p];
+      if (cp >= 0 && nt_kind(g->nt, cp) == NK_CallNode) {
+        int argc = 0; const int *argv = call_args(g->nt, cp, &argc);
+        const char *cn = nt_str(g->nt, cp, "name");
+        int rc = nt_ref(g->nt, cp, "receiver");
+        if (cn && rc < 0 && argc == 1 && argv && argv[0] == id &&
+            (sp_streq(cn, "puts") || sp_streq(cn, "print") ||
+             sp_streq(cn, "p") || sp_streq(cn, "pp")))
+          ok = 1;
+      }
+    }
+    free(par);
+    if (!ok) return 0;
+  }
+  return uses > 0;
+}
+
 static void cr_spstr_param_prune(CrGen *g) {
   if (g->spstr_params.n == 0) return;
   NameSet drop; memset(&drop, 0, sizeof drop);
@@ -2448,6 +2526,15 @@ static void cr_spstr_param_prune(CrGen *g) {
            specialization with the mutable-String treatment on top, which the
            representation does not carry, so the parameter is unmarked (letting
            it take the analyzer's own type) and the call site is named. */
+        /* Every use merely RENDERS the parameter: dropping the mark lets it
+           monomorphize per call site (no annotation to satisfy at all), and its
+           `puts` asks sp_puts_val, which keeps the mutable-String newline
+           rule. */
+        if (cr_param_rendered_only(g, sc, pn)) {
+          nameset_add_copy(&g->spstr_render, key);
+          nameset_add_copy(&drop, key);
+          break;
+        }
         cr_mark_unsupported(g, id,
           "a String parameter that a call site hands a mutable String and "
           "another hands a definite non-String value (the emitted "
@@ -2545,7 +2632,27 @@ static void cr_scan_spstr_params(CrGen *g) {
     if (!sc->name || sc->def_node < 0 || sc->body < 0) continue;
     int n = 0; const int *a = nt_arr(g->nt, sc->body, "body", &n);
     int last = n > 0 ? a[n - 1] : -1;
-    if (last < 0 || !cr_scan_is_spstr(g, last, &locals)) continue;
+    int tail_spstr = last >= 0 && cr_scan_is_spstr(g, last, &locals);
+    /* A tail LOCAL bound to a `dup`/`clone` of a String-ish value that the same
+       scope then mutates is exactly the mutable buffer the statement emitter
+       spells `s = SpStr.new(...)` (see its dup arm), so the method answers an
+       SpStr even though the pre-pass's rewrite set never saw the binding. */
+    if (!tail_spstr && last >= 0 && nt_kind(g->nt, last) == NK_LocalVariableReadNode) {
+      const char *ln = nt_str(g->nt, last, "name");
+      for (int w = 0; ln && w < g->nt->count && !tail_spstr; w++) {
+        if (nt_kind(g->nt, w) != NK_LocalVariableWriteNode) continue;
+        const char *wn = nt_str(g->nt, w, "name");
+        if (!wn || !sp_streq(wn, ln) || comp_scope_of(g->c, w) != sc) continue;
+        int wv = nt_ref(g->nt, w, "value");
+        if (wv < 0 || nt_kind(g->nt, wv) != NK_CallNode) continue;
+        const char *dnn = nt_str(g->nt, wv, "name");
+        int dac2 = 0; call_args(g->nt, wv, &dac2);
+        if (dnn && dac2 == 0 && (sp_streq(dnn, "dup") || sp_streq(dnn, "clone")) &&
+            nt_ref(g->nt, wv, "receiver") >= 0 && cr_local_mutated_string(g, sc, ln))
+          tail_spstr = 1;
+      }
+    }
+    if (!tail_spstr) continue;
     char key[192];
     cr_pin_scope_key(key, sizeof key, sc, sc->name);
     if (!nameset_has(&g->spstr_returns, key)) {
@@ -13797,6 +13904,15 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      one. Printing an SpStr through `to_s` picks the String overload and keeps
      Ruby's rule. */
   if (recv < 0 && block < 0 && argc == 1 && sp_streq(name, "puts") &&
+      cr_is_render_param(g, argv[0]) &&
+      !cr_user_method_ok(g, name, TY_UNKNOWN, 1)) {
+    g->uses_puts_val = 1;
+    buf_puts(b, "sp_puts_val(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+  if (recv < 0 && block < 0 && argc == 1 && sp_streq(name, "puts") &&
       (cr_value_is_spstr(g, argv[0]) || cr_read_is_spstr(g, argv[0])) &&
       !cr_user_method_ok(g, name, TY_UNKNOWN, 1)) {
     buf_puts(b, "puts((");
@@ -19454,7 +19570,13 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
         call_args(g->nt, val, &dac);
         if (dn && dr >= 0 && dac == 0 &&
             (sp_streq(dn, "dup") || sp_streq(dn, "clone")) &&
-            (comp_ntype(g->c, dr) == TY_STRING || comp_ntype(g->c, dr) == TY_STRBUF) &&
+            (comp_ntype(g->c, dr) == TY_STRING || comp_ntype(g->c, dr) == TY_STRBUF ||
+             /* A receiver the analyzer leaves poly is accepted only for the
+                `||` DEFAULT shape (`(v || TEXT)`): Crystal's `||` drops the Nil
+                arm, so when one side is a String the emitted value IS a String.
+                A poly value of any other shape has no such guarantee (a poly
+                array reaching SpStr.new does not compile). */
+             (cr_dup_or_stringish(g, dr))) &&
             !cr_value_is_spstr(g, dr) &&
             cr_local_mutated_string(g, comp_scope_of(g->c, id), name)) {
           cr_indent(b, indent);
@@ -22940,6 +23062,16 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "      puts e\n"
     "    end\n"
     "  end\n"
+    "end\n\n");
+
+  /* `puts` on an untyped (per-call-site) parameter that may be an SpStr: the
+     SpStr arm keeps Ruby's trailing-newline rule (see cr_emit_call_special). */
+  if (g.uses_puts_val) buf_puts(&b,
+    "def sp_puts_val(x : SpStr) : Nil\n"
+    "  puts(x.to_s)\n"
+    "end\n"
+    "def sp_puts_val(x) : Nil\n"
+    "  puts(x)\n"
     "end\n\n");
 
   /* Range#min(n)/max(n) (see cr_emit_call_special). */
