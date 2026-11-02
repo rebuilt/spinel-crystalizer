@@ -1,22 +1,58 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 509: a mutating `map`/`each` block walks
-the live array; DIFF→PASS, a SEGFAULT fixed, 2 rows owed)
+Last updated: 2026-11-02 (iteration 510: `super` in a user exception's
+`initialize`; 9 REFUSED→PASS, 5 exposures, 2 rows still owed)
 Base commit: `699acaf56` (adoption of run `20261102-063120`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,431** adopted from `20261102-063120` (0 regressions against the 1,405
-baseline), **1,455 expected at HEAD** (488 +1, 489 +3, 490 +1, 492 +4, 493 +1,
-494 +1, 496 +4, 500 +1, 501 +1, 502 +1, 505 +3, 507 +2, 509 +1);
+baseline), **1,464 expected at HEAD** (488 +1, 489 +3, 490 +1, 492 +4, 493 +1,
+494 +1, 496 +4, 500 +1, 501 +1, 502 +1, 505 +3, 507 +2, 509 +1, 510 +9);
 DIFF **90** adopted; **88 expected at HEAD**, with **2 rows owed** to the next
 adoption (`test_yield_block_tail_num_iter` and `test_obj_array_map_element_root`
 are DIFF→PASS, but their inventory rows must stay until the full run
 re-baselines the corpus);
-BUILDFAIL **320** adopted, **315 expected at HEAD** (488 −1, 489 −3, 490 +1,
-491 −5, 492 +2, 493 ±0, 494 ±0, 495 −2, 496 +4, 498 −1, 500 −1, 501 −1, 507 −1);
+BUILDFAIL **320** adopted, **320 expected at HEAD** (488 −1, 489 −3, 490 +1,
+491 −5, 492 +2, 493 ±0, 494 ±0, 495 −2, 496 +4, 498 −1, 500 −1, 501 −1, 507 −1,
+510 +5);
 EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,316** adopted, **7,299 expected at HEAD** (489 −3, 490 −2, 491 +5,
-492 −6, 493 −1, 494 −1, 495 +2, 496 −8, 498 +1, 502 −1, 505 −3).
+REFUSED **7,316** adopted, **7,285 expected at HEAD** (489 −3, 490 −2, 491 +5,
+492 −6, 493 −1, 494 −1, 495 +2, 496 −8, 498 +1, 502 −1, 505 −3, 507 −2, 509 −1,
+510 −14).
 Corpus is **9,159** programs.
+
+Status (iteration 510, 2026-11-02): **`super` in a user exception's `initialize`
+(9 REFUSED→PASS, 5 exposures).** `cr_super_ok` refused every `super` in a class
+whose Ruby parent is a BUILTIN; an EXCEPTION class is different because
+`cr_exception_superclass` gives it a Crystal superclass anyway, so `super("boom")`
+resolves against Exception's message constructor. The arm now allows `super` in an
+exception class's `initialize` (arity ≤ 2) with two MEASURED guards: no `super`
+from another method of the class, and no override of
+`message`/`to_s`/`inspect`/`==`/`!=` (Ruby consults the DYNAMIC override, the
+emitted parent does not — `exception_message_override` and
+`gc_fresh_receiver_eq_exc_rooted` diverged without the guard and stay REFUSED). A
+third piece: a bare `raise SomeClass` whose Crystal spelling is a DIFFERENT class
+(`StandardError` rides `Exception`) now passes the RUBY class name as the message,
+because Ruby answers `"StandardError"` where the old spelling rendered
+`"Exception"`. Manifest delta is 14 programs, all REFUSED at the baseline: **9
+REFUSED→PASS** (`exception_subclass_ivar`, `..._ivar_reraise`, `..._p_inspect`,
+`..._raise_2arg`, `exception_super_interpolated_message`,
+`exception_super_message`, `ivar_array_slot_inherited`,
+`namespaced_exception_boxed_method`, `rescue_var_subclass_method`) and 5
+REFUSED→BUILDFAIL exposures (`exception_message_nul`,
+`exception_subclass_result_slot`, `rescue_arms_share_a_name`,
+`rescue_module_bare_reader`, `string_handle_initialize_arms`), 0 DIFF. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-02-exception-initialize-super.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run must re-baseline and
+the TWO owed inventory rows removed then; (2) the five exposures above are each a
+small independent seam; (3) the nil-extension representation rung blocks
+`Array#insert`, `array_gap_is_nil`, `test_int_elem_operand_order`,
+`test_loop_bounded_index_read` and the M2 `fixable` row
+`test_array_pad_through_sequence_receiver`; (4) the class-body two-phase emission
+(parked in BLOCKERS with its measured 5 PASS / 1 BUILDFAIL / 3 DIFF split). The
+driver's next full run must confirm **1,464 PASS, DIFF 88, BUILDFAIL 320, REFUSED
+7,285** and re-baseline.
 
 Status (iteration 509, 2026-11-02): **a mutating `map`/`each` block walks the
 live array (DIFF→PASS, a SEGFAULT fixed).** Ruby's `map` re-reads the

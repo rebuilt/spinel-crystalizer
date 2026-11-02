@@ -855,7 +855,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_obj_array_map_element_root` DIFF→PASS with a one-program manifest
       delta (the arm is ARRAY-only after a measured trap that broke two Hash
       `each` PASSes), so the next adoption should read **1,455 PASS, DIFF 88**
-      (2 rows owed), BUILDFAIL **315**, REFUSED **7,299**.
+      (2 rows owed), BUILDFAIL **315**, REFUSED **7,299**. Iteration 510 allows
+      `super` in a user EXCEPTION class's `initialize` (the emitted header has a
+      Crystal superclass from `cr_exception_superclass`) behind two measured
+      guards (no `super` from another method, no override of
+      message/to_s/inspect/==/!=), and passes the RUBY class name as the message
+      for a bare `raise` of a builtin that rides a differently-named Crystal
+      class — **9 REFUSED→PASS** with 5 REFUSED→BUILDFAIL exposures and 0 DIFF,
+      so the next adoption should read **1,464 PASS, DIFF 88**, BUILDFAIL **320**,
+      REFUSED **7,285**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

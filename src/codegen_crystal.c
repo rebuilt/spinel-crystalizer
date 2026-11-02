@@ -8078,6 +8078,38 @@ static int cr_super_ok(CrGen *g, int id, int argc) {
   cr_def_shape(g, me, &my_req, &my_opn, &my_odd);   /* emitted, so !my_odd */
   int fwd = argc < 0 ? my_req + my_opn : argc;
   int par = cr_emitted_parent(g, self);
+  if (par < 0 && cr_exception_superclass(g, self) != NULL &&
+      sp_streq(me->name ? me->name : "", "initialize") && fwd <= 2) {
+    /* An EXCEPTION class gets a Crystal superclass even when its Ruby parent is
+       a builtin (cr_exception_superclass), so `super(msg)` / `super()` in
+       `initialize` resolves against Exception's message constructor. A class
+       that also calls `super` from ANOTHER method does not take this path: Ruby's
+       Exception#to_s/#== consult the DYNAMIC `message`/`==`, which the emitted
+       parent does not (measured: `exception_message_override` and
+       `gc_fresh_receiver_eq_exc_rooted` diverged). */
+    int other_super = 0;
+    for (int sid = 0; sid < g->nt->count && !other_super; sid++) {
+      if (nt_kind(g->nt, sid) != NK_SuperNode) continue;
+      Scope *ssc = comp_scope_of(g->c, sid);
+      if (!ssc || ssc->class_id != g->cur_class) continue;
+      if (ssc->name && sp_streq(ssc->name, "initialize")) continue;
+      other_super = 1;
+    }
+    /* The class must not OVERRIDE the rendering/identity surface: Ruby's
+       Exception#to_s consults the dynamic `message` and #== the dynamic `==`,
+       which the emitted parent does not (measured: `exception_message_override`
+       and `gc_fresh_receiver_eq_exc_rooted` diverged). */
+    int overrides = 0;
+    for (int si2 = 1; si2 < g->c->nscopes && !overrides; si2++) {
+      Scope *so = &g->c->scopes[si2];
+      if (so->class_id != g->cur_class || !so->name || so->def_node < 0) continue;
+      if (sp_streq(so->name, "message") || sp_streq(so->name, "to_s") ||
+          sp_streq(so->name, "inspect") || sp_streq(so->name, "==") ||
+          sp_streq(so->name, "!="))
+        overrides = 1;
+    }
+    if (!other_super && !overrides) return 1;
+  }
   if (par < 0) {
     /* A class with no explicit superclass still inherits Reference's builtins,
        so a `super` to one of them resolves in Crystal. Probed: `def to_s;
@@ -11426,7 +11458,15 @@ static int cr_emit_kernel_call(CrGen *g, const CrCall *c, Buf *b) {
                      nt_kind(g->nt, cls) == NK_ConstantPathNode)) {
       const char *nm = cr_exception_operand(g, cls);
       const char *cn = nm ? cr_exception_name(g, nm) : NULL;
-      if (cn && *cn) { buf_printf(b, "raise(%s.new)", cn); return 1; }
+      if (cn && *cn) {
+        /* Ruby's message for a bare `raise Cls` is the CLASS NAME. When the
+           Crystal spelling is a different class (`StandardError` rides
+           `Exception`), pass the Ruby name as the message or the answer renders
+           the Crystal class instead (`"Exception"` for `"StandardError"`). */
+        if (!sp_streq(cn, nm)) buf_printf(b, "raise(%s.new(\"%s\"))", cn, nm);
+        else buf_printf(b, "raise(%s.new)", cn);
+        return 1;
+      }
     }
     /* Ruby's `raise "message"` raises a RuntimeError; Crystal's raise(String)
        raises a bare Exception. Emitting the String straight through makes

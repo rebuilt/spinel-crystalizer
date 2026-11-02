@@ -7798,6 +7798,31 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 510: `super` in a user exception's `initialize` (9 REFUSED→PASS, 5 exposures) (2026-11-02)
+
+`cr_super_ok` refused every `super` in a class whose Ruby parent is a BUILTIN
+(`cr_emitted_parent` answers only for user parents). An EXCEPTION class is
+different: `cr_exception_superclass` gives it a Crystal superclass anyway
+(`class MyError < Exception`), so `super("boom")` resolves against Exception's
+message constructor. The arm now allows `super` in an exception class's
+`initialize` (arity ≤ 2) with two MEASURED guards: the class must not call `super`
+from another method and must not override `message`/`to_s`/`inspect`/`==`/`!=`
+(Ruby's Exception#to_s/#message/#== consult the DYNAMIC override, which the
+emitted parent does not — `exception_message_override` and
+`gc_fresh_receiver_eq_exc_rooted` diverged without the guard). A third piece fixes
+a bare `raise SomeClass` whose Crystal spelling is a DIFFERENT class
+(`StandardError` rides `Exception`): the Ruby class name is now passed as the
+message, because Ruby answers `"StandardError"` where the old spelling rendered
+`"Exception"`. Manifest delta is 14 programs, all REFUSED at the baseline: **9
+REFUSED→PASS** (`exception_subclass_ivar`, `..._ivar_reraise`, `..._p_inspect`,
+`..._raise_2arg`, `exception_super_interpolated_message`,
+`exception_super_message`, `ivar_array_slot_inherited`,
+`namespaced_exception_boxed_method`, `rescue_var_subclass_method`), 5
+REFUSED→BUILDFAIL exposures, and 0 DIFF. Gate green (`JOBS=12`, ledger agree=107
+refuse=19 diverge=2). Expected at HEAD: **PASS 1,464**, DIFF **88** (2 rows owed),
+BUILDFAIL **320**, REFUSED **7,285**. Recorded in
+`experiments/2026-11-02-exception-initialize-super.md`.
+
 ### M3 iteration 509: a mutating `map`/`each` block walks the live array (DIFF→PASS, a SEGFAULT fixed) (2026-11-02)
 
 Ruby's `map` re-reads the collection's LENGTH at every step, so a block that
