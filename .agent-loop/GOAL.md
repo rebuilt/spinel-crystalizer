@@ -803,7 +803,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       refused, and `puts` on such a parameter asks a gated `sp_puts_val` that
       keeps Ruby's trailing-newline rule. Manifest delta is exactly that one
       program, so the next adoption should read **1,447 PASS, DIFF 90**,
-      BUILDFAIL **317**, REFUSED **7,303**.
+      BUILDFAIL **317**, REFUSED **7,303**. Iteration 501 lands CRuby's
+      `rb_invcmp` protocol for `String#<=>` with a foreign operand (`to_str`
+      coercion, else the operand compares itself and the answer is negated and
+      normalised; nil when it has no `<=>`), plus Ruby's ArgumentError for an
+      ordered comparison with a non-String — two gated helpers, and
+      `test_string_cmp_object_operand` BUILDFAIL→PASS with a one-program
+      manifest delta, so the next adoption should read **1,448 PASS, DIFF 90**,
+      BUILDFAIL **316**, REFUSED **7,303**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

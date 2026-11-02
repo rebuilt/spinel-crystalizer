@@ -259,6 +259,10 @@ typedef struct {
                            through sp_between? (Ruby's comparison error). */
   int uses_time_arith;  /* Time +/- a Time or a number went through a
                            sp_time_* helper (Ruby's exact-number operand). */
+  int uses_cmp_str_fail;  /* an ordered comparison of a String with a definite
+                           non-String operand (Ruby's ArgumentError). */
+  int uses_str_cmp_other; /* String#<=> with a non-String operand went through
+                           sp_str_cmp_other (to_str then rb_invcmp). */
   int uses_puts_val;    /* `puts` on a render-only parameter (whose String|SpStr
                            mark was dropped) went through sp_puts_val. */
   int uses_clamp_any;   /* Comparable#clamp with a bound that is not the
@@ -10169,6 +10173,62 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
                               "operand (Ruby's nil arm plus rb_invcmp)");
     buf_puts(b, "nil");
     return 1;
+  }
+  /* An ORDERED comparison of a String with a definite non-String operand: Ruby
+     asks `<=>`, which answers nil, and raises ArgumentError
+     ("comparison of String with <operand> failed"). Crystal's String#< takes
+     only a String, so the guaranteed raise is spelled by a gated helper. A
+     poly/unknown operand is left alone (it may be a String at run time). */
+  if (recv >= 0 && argc == 1 && (sp_streq(name, "<") || sp_streq(name, ">") ||
+                                 sp_streq(name, "<=") || sp_streq(name, ">=")) &&
+      comp_ntype(g->c, recv) == TY_STRING &&
+      !cr_user_method_ok(g, name, TY_STRING, 0)) {
+    TyKind ot2 = comp_ntype(g->c, argv[0]);
+    int strish = ot2 == TY_STRING || ot2 == TY_STRBUF ||
+                 ot2 == TY_POLY || ot2 == TY_UNKNOWN || cr_is_poly(ot2);
+    if (!strish) {
+      g->uses_cmp_str_fail = 1;
+      buf_puts(b, "sp_cmp_str_fail(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
+  }
+  /* Ruby's String#<=> with a non-String operand: it first tries the operand's
+     `to_str` coercion, and otherwise asks the OPERAND to compare itself with
+     the string and NEGATES that answer (rb_invcmp) -- nil when the operand has
+     no `<=>` or answers nil, and Ruby's ArgumentError when the answer is not an
+     Integer. Crystal's String#<=> takes only a String, so the protocol lives in
+     a gated helper. A nil operand keeps the nil/poly arm below; a known scalar
+     or container operand keeps the static incomparable arm. */
+  if (recv >= 0 && argc == 1 && sp_streq(name, "<=>") &&
+      comp_ntype(g->c, recv) == TY_STRING &&
+      /* A SYMBOL comparison is desugared to a String one (`:s <=> y` arrives as
+         `:s.to_s <=> y`), and Ruby's Symbol#<=> answers nil for a non-Symbol, so
+         that rewritten receiver must not be read as a String here. */
+      !(nt_kind(g->nt, recv) == NK_CallNode &&
+        nt_str(g->nt, recv, "name") &&
+        sp_streq(nt_str(g->nt, recv, "name"), "to_s") &&
+        nt_ref(g->nt, recv, "receiver") >= 0 &&
+        nt_kind(g->nt, nt_ref(g->nt, recv, "receiver")) == NK_SymbolNode) &&
+      !cr_user_method_ok(g, name, TY_STRING, 0)) {
+    TyKind ot = comp_ntype(g->c, argv[0]);
+    int known = ot == TY_STRING || ot == TY_STRBUF || ot == TY_NIL ||
+                ot == TY_INT || ot == TY_FLOAT || ot == TY_BIGINT ||
+                ot == TY_SYMBOL || ot == TY_BOOL ||
+                ty_is_array(ot) || ty_is_obj_array(ot) || ty_is_hash(ot) ||
+                ot == TY_RANGE || ot == TY_FLOAT_RANGE || ot == TY_STR_RANGE;
+    if (!known) {
+      g->uses_str_cmp_other = 1;
+      buf_puts(b, "sp_str_cmp_other(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
   }
   /* Ruby's `<=>` ANSWERS nil -- it never raises -- when the operands are not
      comparable, and NilClass#<=> is 0 for `nil <=> nil`. A nil or boxed (poly)
@@ -23062,6 +23122,33 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "      puts e\n"
     "    end\n"
     "  end\n"
+    "end\n\n");
+
+  /* An ordered comparison of a String with a definite non-String operand raises
+     Ruby's ArgumentError (see cr_emit_binop_call); the operand renders by VALUE
+     for the immediate kinds and by class name otherwise, as cmp_failed does. */
+  if (g.uses_cmp_str_fail) buf_puts(&b,
+    "def sp_cmp_str_fail(x : String, y) : Bool\n"
+    "  d = y.nil? || y.is_a?(Bool) || y.is_a?(Int) || y.is_a?(Float) || y.is_a?(Symbol) ? y.inspect : sp_ruby_class_name(y)\n"
+    "  raise ArgumentError.new(\"comparison of #{sp_ruby_class_name(x)} with #{d} failed\")\n"
+    "end\n\n");
+
+  /* String#<=> with a non-String operand (see cr_emit_binop_call): Ruby's
+     to_str coercion, then rb_invcmp (the operand compares itself, negated). */
+  if (g.uses_str_cmp_other) buf_puts(&b,
+    "def sp_str_cmp_other(x : String, y) : Int32?\n"
+    "  if y.responds_to?(:to_str)\n"
+    "    ys = y.to_str\n"
+    "    return nil unless ys.is_a?(String)\n"
+    "    return x <=> ys\n"
+    "  end\n"
+    "  return nil unless y.responds_to?(:\"<=>\")\n"
+    "  r = y <=> x\n"
+    "  return nil if r.nil?\n"
+    "  unless r.is_a?(Int)\n"
+    "    raise ArgumentError.new(\"comparison of #{sp_ruby_class_name(x)} with #{sp_ruby_class_name(y)} failed\")\n"
+    "  end\n"
+    "  r > 0 ? -1 : (r < 0 ? 1 : 0)\n"
     "end\n\n");
 
   /* `puts` on an untyped (per-call-site) parameter that may be an SpStr: the

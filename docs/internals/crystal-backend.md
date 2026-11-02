@@ -7798,6 +7798,28 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 501: CRuby's `rb_invcmp` for `String#<=>` with a foreign operand (1 BUILDFAIL→PASS) (2026-11-02)
+
+`test_string_cmp_object_operand` documents CRuby's reverse-comparison protocol:
+`"abc" <=> obj` tries the operand's `to_str`, else asks the OPERAND to compare
+itself with the string and NEGATES the (rb_cmpint-normalised) answer — nil when
+the operand has no `<=>` or answers nil — and an ORDERED comparison raises
+ArgumentError (`comparison of String with Bare failed`). Crystal's `String#<=>`
+and `String#<` take only a String, so two gated helpers now carry it:
+`sp_str_cmp_other` (to_str, then invcmp with normalisation and Ruby's
+ArgumentError for a non-Integer answer) and `sp_cmp_str_fail` (the guaranteed
+raise, rendering the operand by VALUE for the immediate kinds and by class name
+otherwise, as `cmp_failed` does). Both arms fire only for a definite non-String
+operand; the known-scalar matrix keeps its static nil fold and a poly/unknown
+operand is left alone. Measured trap: a SYMBOL comparison is desugared to a
+String one (`:s <=> y` arrives as `:s.to_s <=> y`), so the rewritten receiver was
+read as a String and answered -1 where Ruby answers nil; the arm now skips a
+`to_s` call whose receiver is a SymbolNode. `test_string_cmp_object_operand`
+BUILDFAIL→**PASS**, byte-identical on all 17 lines; manifest delta is exactly
+that one program. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2).
+Expected at HEAD: **PASS 1,448**, DIFF **90**, BUILDFAIL **316**, REFUSED
+**7,303**. Recorded in `experiments/2026-11-02-string-spaceship-invcmp.md`.
+
 ### M3 iteration 500: `test_share_strings_boxed_puts` lands (1 BUILDFAIL→PASS) (2026-11-02)
 
 Four pieces, each measured. (1) `str = (value || TEXT).dup` followed by

@@ -1,19 +1,50 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 500: `test_share_strings_boxed_puts`
-lands; 1 BUILDFAIL→PASS)
+Last updated: 2026-11-02 (iteration 501: CRuby's `rb_invcmp` for
+`String#<=>`; 1 BUILDFAIL→PASS)
 Base commit: `699acaf56` (adoption of run `20261102-063120`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,431** adopted from `20261102-063120` (0 regressions against the 1,405
-baseline), **1,447 expected at HEAD** (488 +1, 489 +3, 490 +1, 492 +4, 493 +1,
-494 +1, 496 +4, 500 +1);
+baseline), **1,448 expected at HEAD** (488 +1, 489 +3, 490 +1, 492 +4, 493 +1,
+494 +1, 496 +4, 500 +1, 501 +1);
 DIFF **90** (1 fixable, 68 structural / 21 environmental; **0 rows owed**);
-BUILDFAIL **320** adopted, **317 expected at HEAD** (488 −1, 489 −3, 490 +1,
-491 −5, 492 +2, 493 ±0, 494 ±0, 495 −2, 496 +4, 498 −1, 500 −1);
+BUILDFAIL **320** adopted, **316 expected at HEAD** (488 −1, 489 −3, 490 +1,
+491 −5, 492 +2, 493 ±0, 494 ±0, 495 −2, 496 +4, 498 −1, 500 −1, 501 −1);
 EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,316** adopted, **7,303 expected at HEAD** (489 −3, 490 −2, 491 +5,
 492 −6, 493 −1, 494 −1, 495 +2, 496 −8, 498 +1).
 Corpus is **9,159** programs.
+
+Status (iteration 501, 2026-11-02): **CRuby's `rb_invcmp` for `String#<=>` with
+a foreign operand (1 BUILDFAIL→PASS).** `test_string_cmp_object_operand`
+documents the protocol: `"abc" <=> obj` tries the operand's `to_str`, else asks
+the OPERAND to compare itself with the string and NEGATES the
+rb_cmpint-normalised answer — nil when the operand has no `<=>` or answers nil —
+and an ORDERED comparison raises ArgumentError (`comparison of String with Bare
+failed`). Crystal's `String#<=>` and `String#<` take only a String, so two gated
+helpers carry it: `sp_str_cmp_other` (to_str, then invcmp with normalisation and
+Ruby's ArgumentError for a non-Integer answer) and `sp_cmp_str_fail` (the
+guaranteed raise, rendering the operand by VALUE for the immediate kinds and by
+class name otherwise, as `cmp_failed` does). Both arms fire only for a definite
+non-String operand; the known-scalar matrix keeps its static nil fold and a
+poly/unknown operand is left alone. Measured trap: a SYMBOL comparison is
+desugared to a String one (`:s <=> y` arrives as `:s.to_s <=> y`), so the
+rewritten receiver was read as a String and answered -1 where Ruby answers nil;
+the arm now skips a `to_s` call whose receiver is a SymbolNode.
+`test_string_cmp_object_operand` BUILDFAIL→**PASS**, byte-identical on all 17
+lines; manifest delta is exactly that one program. Gate green (`JOBS=12`, ledger
+agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-02-string-spaceship-invcmp.md`.
+
+Next item, evidence-ordered: (1) `print`/`p` deserve the same `sp_puts_val`-style
+routing the puts rung added (a render-only parameter's SpStr instantiation must
+keep Ruby's rendering rule); (2) a Ruby-exact `Float#to_s` (dtoa) would unblock
+`test_time_to_f_nanosecond_count` but has the widest blast radius, so it wants a
+full-run rung; (3) the `Channel`/`Slice` rename needs the constructor (and likely
+`is_a?`/`case`) sites converted; (4) `test_splat_into_fixed_arity_builtin`'s
+`two(*k)` splat is gated inside `analyze.c` and needs `make test`. The driver's
+next full run must confirm **1,448 PASS, DIFF 90, BUILDFAIL 316, REFUSED 7,303**
+and re-baseline.
 
 Status (iteration 500, 2026-11-02): **`test_share_strings_boxed_puts` lands (1
 BUILDFAIL→PASS).** Four pieces, each measured. (1) `str = (value || TEXT).dup`
