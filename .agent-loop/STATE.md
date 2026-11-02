@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 502: a nested multiple-assignment target;
-1 REFUSED→PASS)
+Last updated: 2026-11-02 (iteration 503: index-target multiple assignment
+measured and REVERTED; no change)
 Base commit: `699acaf56` (adoption of run `20261102-063120`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,431** adopted from `20261102-063120` (0 regressions against the 1,405
@@ -14,6 +14,35 @@ EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,316** adopted, **7,302 expected at HEAD** (489 −3, 490 −2, 491 +5,
 492 −6, 493 −1, 494 −1, 495 +2, 496 −8, 498 +1, 502 −1).
 Corpus is **9,159** programs.
+
+Status (iteration 503, 2026-11-02): **index-target multiple assignment —
+measured and REVERTED (no change).** The rest of the `multi-assign with a
+non-local target` bucket: three `require`/`load` word tests share
+`r = [+"q"]; r[0], r[1] = +"ab", +"cd"`. Ruby evaluates every RHS value and then
+assigns left to right, so an arm emitted a temp per value and then a native store
+per target (notes: an index target has no enum kind in the node table — the Prism
+type string `IndexTargetNode` is the handle — and its `arguments` field is the
+ARGUMENTS NODE, so the index is `nt_arr(target's arguments, "arguments")`). All
+three built and then DIFFed: `r[1_i64] = ...` raises Crystal's IndexError because
+**Crystal's `Array#[]=` does not append at index == size**, while Ruby's store
+grows the array and PADS WITH NILS past the end. A grow helper can append for
+`i == a.size` but cannot pad a concrete `Array(T)` — that is the parked
+nil-extension rung — and a helper that raises past the end would turn three
+REFUSED programs into DIFFs, which the contract forbids. Reverted; the tree is at
+HEAD and the gate green. Recorded in
+`experiments/2026-11-02-index-target-masgn-reverted.md`.
+
+Next item, evidence-ordered: (1) the `nil-extension` representation rung (a store
+past an array's end pads with nils) now blocks BOTH the index-target masgn and
+the parked `array_gap_is_nil`/`test_int_elem_operand_order`/
+`test_loop_bounded_index_read` programs, and the M2 `fixable` row
+`test_array_pad_through_sequence_receiver` — it is the largest coherent
+representation item left; (2) the rest of the masgn bucket: `*i4, g4 = *x` splat
+targets, depth-2 nesting, `(@a, @b), c = pair`; (3) a Ruby-exact `Float#to_s`
+(dtoa) for `test_time_to_f_nanosecond_count` (widest blast radius, wants a
+full-run rung); (4) the `Channel`/`Slice` rename needs the constructor (and
+likely `is_a?`/`case`) sites converted. The driver's next full run must confirm
+**1,449 PASS, DIFF 90, BUILDFAIL 316, REFUSED 7,302** and re-baseline.
 
 Status (iteration 502, 2026-11-02): **a nested multiple-assignment target (1
 REFUSED→PASS).** `print`/`p` routing was measured first and is already correct for

@@ -7798,6 +7798,25 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 503: index-target multiple assignment — measured and REVERTED (no change) (2026-11-02)
+
+The rest of the `multi-assign with a non-local target` bucket: the INDEX-target
+shape three `require`/`load` word tests share (`r = [+"q"]; r[0], r[1] = +"ab",
++"cd"`). Ruby evaluates every RHS value and then assigns left to right, so the arm
+emitted a temp per value and then a native store per target (notes for a later
+attempt: an index target has no enum kind in the node table — the Prism type
+string `IndexTargetNode` is the handle — and its `arguments` field is the
+ARGUMENTS NODE, so the index is `nt_arr(target's arguments, "arguments")`). All
+three programs then DIFFed: the emitted `r[1_i64] = ...` raises Crystal's
+IndexError because **Crystal's `Array#[]=` does not append at index == size**,
+while Ruby's store grows the array and PADS WITH NILS past the end. A grow helper
+can append for `i == a.size` but cannot pad a concrete `Array(T)`, which is the
+parked nil-extension rung; a helper that raises past the end would turn three
+REFUSED programs into DIFFs. Reverted — no source change; the three programs keep
+their named refusal. Counts unchanged: **PASS 1,449**, DIFF **90**, BUILDFAIL
+**316**, REFUSED **7,302**. Recorded in
+`experiments/2026-11-02-index-target-masgn-reverted.md`.
+
 ### M3 iteration 502: a nested multiple-assignment target (1 REFUSED→PASS) (2026-11-02)
 
 `print`/`p` routing was measured first and is already correct for render-only

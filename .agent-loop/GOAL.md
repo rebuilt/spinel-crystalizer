@@ -816,7 +816,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       array literal (a temp per element, in Ruby's order, exact types), so
       `test_string_nested_masgn_target` REFUSED→PASS with a one-program manifest
       delta and the next adoption should read **1,449 PASS, DIFF 90**, BUILDFAIL
-      **316**, REFUSED **7,302**.
+      **316**, REFUSED **7,302**. Iteration 503 measured the INDEX-target masgn
+      (`r[0], r[1] = ...`) and reverted it: Crystal's `Array#[]=` does not append
+      at index == size and Ruby's store also PADS WITH NILS past the end, which is
+      the parked nil-extension rung — landing it would have turned three REFUSED
+      programs into DIFFs. That rung is now the largest coherent representation
+      item left.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
