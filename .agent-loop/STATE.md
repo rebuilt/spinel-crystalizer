@@ -1,18 +1,62 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 491: the `String | SpStr` parameter prune
-reaches scalar kinds; 5 BUILDFAIL→REFUSED)
+Last updated: 2026-11-02 (iteration 492: `Comparable#between?`; 4
+REFUSED→PASS + 2 exposures)
 Base commit: `699acaf56` (adoption of run `20261102-063120`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,431** adopted from `20261102-063120` (0 regressions against the 1,405
-baseline), **1,436 expected at HEAD** (488 +1, 489 +3, 490 +1);
+baseline), **1,440 expected at HEAD** (488 +1, 489 +3, 490 +1, 492 +4);
 DIFF **90** (1 fixable, 68 structural / 21 environmental; **0 rows owed**);
-BUILDFAIL **320** adopted, **315 expected at HEAD** (488 −1, 489 −3, 490 +1,
-491 −5);
+BUILDFAIL **320** adopted, **317 expected at HEAD** (488 −1, 489 −3, 490 +1,
+491 −5, 492 +2);
 EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,316** adopted, **7,316 expected at HEAD** (489 −3, 490 −2, 491 +5).
+REFUSED **7,316** adopted, **7,310 expected at HEAD** (489 −3, 490 −2, 491 +5,
+492 −6).
 Corpus is **9,159** programs.
 
+Status (iteration 492, 2026-11-02): **`Comparable#between?` (4 REFUSED→PASS, 2
+exposures).** Ruby's `between?(min, max)` is `self >= min && self <= max` after
+evaluating the receiver and then both bounds; Crystal's `Comparable` has no
+`between?` at all (measured: `undefined method 'between?' for Money/String`),
+which is why the name sat in the refusal bucket and was a sole obstacle for three
+programs. The emitter now spells it through a gated `sp_between?` helper whose
+compares go through the existing `sp_cmp_any` (Ruby's `<=>` semantics and its
+ArgumentError for an incomparable pair) rather than Crystal's `>=`, because a
+bound can be a UNION at run time (`Int64 | String` from one local) that no single
+`>=` overload accepts; the operands are function arguments, so
+receiver-then-both-bounds evaluation order is Ruby's by construction. The nil
+test sits exactly where Ruby's compare would run, so the first compare's `false`
+still short-circuits before the second bound's nil is looked at. The arm fires
+for an Integer/Float/String/Time receiver, a user class defining `<=>`, and a
+POLY/unknown receiver when no program method is named `between?`. Manifest delta
+is 8 programs: **4 REFUSED→PASS** (`test_issue_2961`, `test_issue_3170`,
+`test_str_between_nil_bound`, `test_time_between_clamp`), 2 REFUSED→BUILDFAIL
+exposures that move to their next seam (`test_str_between_boxed_bound` →
+`String#clamp` with a union bound; `test_time_operand_type_errors` → `Time +
+Time`), and 2 baselined PASSes whose spelling changed and still pass
+(`test_symbol_clamp`, `test_matchdata_value_varargs_symstr`). The same turn
+triaged the M2 `fixable` row `test_array_pad_through_sequence_receiver` and
+measured it as NOT a parenthesis fix: the gap pre-pass only recognises a store
+whose receiver is a bare local, and the program's third case stores through an
+IVAR, which has no nilable-gap model at all (two representation pieces, recorded
+in the experiment note; the row stays `fixable`). Gate green (`JOBS=12`, ledger
+agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-02-comparable-between.md`.
+
+Next item, evidence-ordered: (1) `test_share_strings_boxed_puts` remains an
+honest refusal and a possible PASS (rendering-use union widening + `puts`
+routing for a may-be-SpStr value, an SpStr-returning call, and the `sp_puts`
+element flattener — the last two are latent divergences no baselined PASS
+exercises); (2) the union-bound `clamp` seam behind
+`test_str_between_boxed_bound` (Crystal's `Comparable#clamp` cannot take a
+`Int64 | String` bound; the same `sp_cmp_any` spelling `between?` now uses would
+apply); (3) `String#gsub`/`sub` remain a multi-rung program (blockless `gsub`
+answers an Enumerator the backend does not model); (4) the `hh[k] = v` BUILDFAIL
+family lives in the UNCONDITIONAL `sp_hash_store_any` helper and needs a
+full-run validation. Measured and NOT landable this turn: the M2
+`array-index-semantics` fixable row (needs a parenthesised-sequence gap receiver
+AND a nilable-ivar gap model). The driver's next full run must confirm **1,440
+PASS, DIFF 90, BUILDFAIL 317, REFUSED 7,310** and re-baseline.
 Status (iteration 491, 2026-11-02): **the `String | SpStr` parameter prune
 reaches scalar kinds (5 BUILDFAIL→REFUSED).** `cr_scan_spstr_params` marks a
 parameter `String | SpStr` when a call site hands it a mutable String, and

@@ -247,6 +247,8 @@ typedef struct {
                            sp_nil_pred dispatch (user classes, then Nil/other). */
   int uses_chars_any;   /* `chars` on a poly/union receiver went through
                            sp_chars_any (String arm only). */
+  int uses_between_nil; /* Comparable#between? with a bound that may be nil went
+                           through sp_between? (Ruby's comparison error). */
   int uses_each_byte;   /* each_byte/each_codepoint on a poly/union receiver went
                            through sp_each_byte/sp_each_codepoint (Array of byte
                            values, NoMethodError for a non-String). */
@@ -7589,6 +7591,11 @@ static int cr_builtin_ok(const char *n) {
        on mixed Int/Float operands, where Crystal's `%` requires matching types. */
     "abs", "ceil", "floor", "round", "truncate", "div", "gcd", "lcm", "clamp",
     "odd?", "even?", "succ",
+    /* Ruby's Comparable#between? IS `self >= min && self <= max`, which is
+       exactly Crystal's Comparable#between? -- the same two compares, in the
+       same order (both bounds evaluated first). A class without Comparable has
+       neither. */
+    "between?",
     /* Ruby's Kernel#rand exists in Crystal with the same shapes (bare, Int,
        Range) and the same exclusive upper bound; a Float argument is remapped
        (see cr_emit_call_special) because Ruby's rand(3.5) answers an Integer
@@ -15784,6 +15791,43 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's Comparable#between?(min, max) is `self >= min && self <= max`, with
+     the receiver and then BOTH bounds evaluated before either compare; Crystal's
+     Comparable has no `between?` at all, so the compares are spelled out over
+     hoisted temps (each operand evaluated once, in Ruby's order). A bound that
+     MAY be nil goes through the gated sp_between? helper instead, which raises
+     Ruby's `comparison of <class> with nil failed` at exactly the point the
+     compare would have run -- the first compare's `false` short-circuits before
+     the second bound's nil is ever looked at. */
+  if (recv >= 0 && block < 0 && argc == 2 && sp_streq(name, "between?") &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    TyKind brt = comp_ntype(g->c, recv);
+    int comparable = brt == TY_INT || brt == TY_FLOAT || brt == TY_STRING ||
+                     brt == TY_TIME ||
+                     (ty_is_object(brt) && cr_user_method_ok(g, "<=>", brt, 0));
+    /* A POLY/unknown receiver is usually an element read out of a container;
+       Ruby's `between?` needs Comparable, which the value's own type must carry
+       anyway (a program-defined `between?` of that name wins above). */
+    if (!comparable && (brt == TY_POLY || brt == TY_UNKNOWN) &&
+        !cr_any_method_named(g, "between?"))
+      comparable = 1;
+    if (comparable) {
+      /* The two compares always go through the helper: a bound that is a
+         Crystal `T?` cannot feed `>=` directly, and the helper's nil tests are
+         compile-time fans for a non-nilable bound, so the spelling is the same
+         for both. */
+      g->uses_between_nil = 1;
+      g->uses_cmp_any = 1;
+      buf_puts(b, "sp_between?(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[1], b);
+      buf_puts(b, ")");
+      return 1;
+    }
+  }
   /* Ruby's Comparable#clamp RAISES ArgumentError when min > max; Crystal's
      simply answers one of the bounds, so `"b".clamp("c", "a")` returned "a"
      where Ruby raises. Route the two-bound String form through a helper that
@@ -23189,6 +23233,20 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_slice_bang_any(x, i : Int, n : Int)\n"
     "  raise NoMethodError.new(\"undefined method 'slice!' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "end\n\n");
+
+  /* Comparable#between? with a bound that may be nil raises Ruby's comparison
+     error at the compare, in Ruby's order (see the between? arm). */
+  if (g.uses_between_nil) buf_puts(&b,
+    "def sp_between?(x, lo, hi) : Bool\n"
+    "  if lo.nil?\n"
+    "    raise ArgumentError.new(\"comparison of #{sp_ruby_class_name(x)} with nil failed\")\n"
+    "  end\n"
+    "  return false unless sp_cmp_any(x, lo.not_nil!) >= 0\n"
+    "  if hi.nil?\n"
+    "    raise ArgumentError.new(\"comparison of #{sp_ruby_class_name(x)} with nil failed\")\n"
+    "  end\n"
+    "  sp_cmp_any(x, hi.not_nil!) <= 0\n"
     "end\n\n");
 
   if (g.uses_prepend_none) buf_puts(&b,

@@ -7798,6 +7798,37 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 492: `Comparable#between?` (4 REFUSED→PASS, 2 exposures) (2026-11-02)
+
+Ruby's `between?(min, max)` is `self >= min && self <= max` after evaluating the
+receiver and then both bounds; Crystal's `Comparable` has no `between?` at all
+(measured: `undefined method 'between?' for Money/String`), which is why the name
+sat in the refusal bucket and was a sole obstacle for three programs. The emitter
+now spells it through a gated `sp_between?` helper whose compares go through the
+existing `sp_cmp_any` (Ruby's `<=>` semantics and its ArgumentError for an
+incomparable pair) rather than Crystal's `>=`, because a bound can be a UNION at
+run time (`Int64 | String` from one local) that no single `>=` overload accepts;
+the operands are function arguments, so receiver-then-both-bounds evaluation
+order is Ruby's by construction. The nil test sits exactly where Ruby's compare
+would run, so the first compare's `false` still short-circuits before the second
+bound's nil is looked at. The arm fires for an Integer/Float/String/Time
+receiver, a user class defining `<=>`, and a POLY/unknown receiver when no
+program method is named `between?`. Manifest delta is 8 programs: **4
+REFUSED→PASS** (`test_issue_2961`, `test_issue_3170`,
+`test_str_between_nil_bound`, `test_time_between_clamp`), 2 REFUSED→BUILDFAIL
+exposures that move to their next seam (`test_str_between_boxed_bound` →
+`String#clamp` with a union bound; `test_time_operand_type_errors` → `Time +
+Time`), and 2 baselined PASSes whose spelling changed and still pass
+(`test_symbol_clamp`, `test_matchdata_value_varargs_symstr`). The same turn
+triaged the M2 `fixable` row `test_array_pad_through_sequence_receiver` and
+measured it as NOT a parenthesis fix: the gap pre-pass only recognises a store
+whose receiver is a bare local, and the program's third case stores through an
+IVAR, which has no nilable-gap model at all — two representation pieces, recorded
+in the experiment note. Gate green (`JOBS=12`, ledger agree=107 refuse=19
+diverge=2). Expected at HEAD: **PASS 1,440**, DIFF **90**, BUILDFAIL **317**,
+REFUSED **7,310**. Recorded in
+`experiments/2026-11-02-comparable-between.md`.
+
 ### M3 iteration 491: the `String | SpStr` parameter prune reaches scalar kinds (5 BUILDFAIL→REFUSED) (2026-11-02)
 
 `cr_scan_spstr_params` marks a parameter `String | SpStr` when a call site hands

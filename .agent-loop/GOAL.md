@@ -733,7 +733,20 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       through Crystal's generic `Object#==`; `==`/`!=` call sites are skipped for
       that reason. Five BUILDFAIL→REFUSED, 0 PASS lost, 0 new DIFF, so the next
       adoption should read **1,436 PASS, DIFF 90**, BUILDFAIL **315**, REFUSED
-      **7,316**.
+      **7,316**. Iteration 492 spells Ruby's `Comparable#between?(min, max)`
+      (`self >= min && self <= max` after evaluating the receiver and both
+      bounds) through a gated `sp_between?` whose compares use the existing
+      `sp_cmp_any` — Ruby's `<=>` semantics — so a UNION bound (`Int64 | String`)
+      still works, with the nil test placed exactly where Ruby's compare would
+      run (the first compare's false short-circuits first). It gives **4
+      REFUSED→PASS** (`test_issue_2961`, `test_issue_3170`,
+      `test_str_between_nil_bound`, `test_time_between_clamp`) and 2
+      REFUSED→BUILDFAIL exposures that move to their next seam
+      (`String#clamp` with a union bound; `Time + Time`); the same turn measured
+      the M2 `fixable` `array-index-semantics` row as needing BOTH a
+      parenthesised-sequence gap receiver and a nilable-ivar gap model. So the
+      next adoption should read **1,440 PASS, DIFF 90**, BUILDFAIL **317**,
+      REFUSED **7,310**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
