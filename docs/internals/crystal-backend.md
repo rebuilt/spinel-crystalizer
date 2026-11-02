@@ -7798,6 +7798,31 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 494: Time arithmetic with Ruby's exact-number operand (1 REFUSED→PASS) (2026-11-02)
+
+The exposure iteration 492's `between?` rung left behind
+(`test_time_operand_type_errors`, whose first seam was `Time + Time`). Ruby's
+Time arithmetic reads its operand as an EXACT NUMBER, probed directly: `t + t`
+raises TypeError `time + time?`, `t + "x"` raises TypeError `can't convert
+String into an exact number`, `u - t` is the FLOAT seconds between the instants
+(86400.0), `t + 60` is a Time sixty seconds later and `t - 1.5` keeps the
+fraction. Crystal's `Time#+` takes only a `Time::Span` and defines no
+`Time + Time`, so every shape was a build error. An arm before the Time
+comparison arm now dispatches on the operand's STATIC kind so each helper keeps a
+concrete return type (a union would break `(u - t).to_i`, which Ruby answers as
+an Integer): `sp_time_add_time` (raises `time + time?`), `sp_time_add_num` /
+`sp_time_sub_num` (`x ± y.seconds`), `sp_time_diff` (`(x - y).total_seconds`,
+Float64) and `sp_time_arith_bad` (the exact-number TypeError for any other
+definite kind). POLY/unknown operands keep the old path; the helpers are gated
+and pull in `class TypeError < Exception` through the existing flag.
+`test_time_operand_type_errors` REFUSED→**PASS**, byte-identical on all 6 lines.
+Manifest delta is exactly two programs (that one and
+`test_time_to_f_nanosecond_count`, which stays BUILDFAIL on a pre-existing
+unrelated `NoMethodError` seam). Gate green (`JOBS=12`, ledger agree=107
+refuse=19 diverge=2). Expected at HEAD: **PASS 1,442**, DIFF **90**, BUILDFAIL
+**317**, REFUSED **7,308**. Recorded in
+`experiments/2026-11-02-time-arithmetic.md`.
+
 ### M3 iteration 493: `clamp` with a union/nil bound, and Ruby's comparison-error text (1 REFUSED→PASS) (2026-11-02)
 
 The union-bound `clamp` seam left behind by iteration 492's `between?` rung

@@ -249,6 +249,8 @@ typedef struct {
                            sp_chars_any (String arm only). */
   int uses_between_nil; /* Comparable#between? with a bound that may be nil went
                            through sp_between? (Ruby's comparison error). */
+  int uses_time_arith;  /* Time +/- a Time or a number went through a
+                           sp_time_* helper (Ruby's exact-number operand). */
   int uses_clamp_any;   /* Comparable#clamp with a bound that is not the
                            receiver's own static kind went through sp_clamp_any
                            (sp_cmp_any compares, Ruby's nil-bound rule). */
@@ -15156,6 +15158,37 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, "nil");
     return 1;
   }
+  /* Ruby's Time arithmetic reads its operand as an EXACT NUMBER: `t + 60` is a
+     Time sixty seconds later, `t + 1.5` keeps the fraction, `t - t` is the
+     FLOAT number of seconds between them, `t + t` raises TypeError
+     ("time + time?") and a non-numeric operand raises TypeError
+     ("can't convert String into an exact number"). Crystal's Time#+ takes only
+     a Time::Span and defines no Time+Time at all, so each static shape gets its
+     own helper (a concrete return type keeps `(u - t).to_i` an Integer, as in
+     Ruby). */
+  if (recv >= 0 && block < 0 && argc == 1 && comp_ntype(g->c, recv) == TY_TIME &&
+      (sp_streq(name, "+") || sp_streq(name, "-")) &&
+      !cr_user_method_ok(g, name, TY_TIME, 1)) {
+    TyKind tat = comp_ntype(g->c, argv[0]);
+    const char *tfn = NULL;
+    if (tat == TY_TIME)
+      tfn = sp_streq(name, "+") ? "sp_time_add_time" : "sp_time_diff";
+    else if (tat == TY_INT || tat == TY_FLOAT || tat == TY_BIGINT)
+      tfn = sp_streq(name, "+") ? "sp_time_add_num" : "sp_time_sub_num";
+    else if (tat != TY_POLY && tat != TY_UNKNOWN)
+      tfn = "sp_time_arith_bad";
+    if (tfn) {
+      g->uses_time_arith = 1;
+      g->uses_class_render_type_error = 1;
+      buf_puts(b, tfn);
+      buf_puts(b, "(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
+  }
   /* A Time compared with a non-Time object: Ruby answers false for `==`/`!=`,
      nil for `<=>`, and raises ArgumentError ("comparison of Time with 5
      failed") for the ordering operators. Crystal's Time#<=> takes only a Time,
@@ -23279,6 +23312,24 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    raise ArgumentError.new(\"comparison of #{sp_ruby_class_name(x)} with nil failed\")\n"
     "  end\n"
     "  sp_cmp_any(x, hi.not_nil!) <= 0\n"
+    "end\n\n");
+
+  /* Time arithmetic (see the Time +/- arm): Ruby's exact-number operand. */
+  if (g.uses_time_arith) buf_puts(&b,
+    "def sp_time_add_time(x : Time, y : Time) : Time\n"
+    "  raise TypeError.new(\"time + time?\")\n"
+    "end\n"
+    "def sp_time_add_num(x : Time, y : Int | Float) : Time\n"
+    "  x + y.seconds\n"
+    "end\n"
+    "def sp_time_sub_num(x : Time, y : Int | Float) : Time\n"
+    "  x - y.seconds\n"
+    "end\n"
+    "def sp_time_diff(x : Time, y : Time) : Float64\n"
+    "  (x - y).total_seconds\n"
+    "end\n"
+    "def sp_time_arith_bad(x : Time, y) : Time\n"
+    "  raise TypeError.new(\"can't convert #{sp_ruby_class_name(y)} into an exact number\")\n"
     "end\n\n");
 
   /* Comparable#clamp with a bound that is not the receiver's own static kind

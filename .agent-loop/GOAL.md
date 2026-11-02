@@ -756,7 +756,17 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_str_between_boxed_bound` REFUSED→PASS; its 34-program manifest delta
       re-ran through the corpus harness with 23 PASSes held, 5 gains and no
       changed BUILDFAIL/DIFF row, so the next adoption should read **1,441
-      PASS, DIFF 90**, BUILDFAIL **317**, REFUSED **7,309**.
+      PASS, DIFF 90**, BUILDFAIL **317**, REFUSED **7,309**. Iteration 494
+      lands Time arithmetic: Ruby reads the operand as an EXACT NUMBER (`t + t`
+      raises TypeError `time + time?`, `t + "x"` `can't convert String into an
+      exact number`, `u - t` is the FLOAT seconds between the instants, `t ± 60`
+      shifts and keeps a fraction), while Crystal's `Time#+` takes only a
+      `Time::Span` and has no `Time + Time`; each static shape now has its own
+      gated helper with a concrete return type (so `(u - t).to_i` stays an
+      Integer). `test_time_operand_type_errors` REFUSED→PASS with a two-program
+      manifest delta (the other, `test_time_to_f_nanosecond_count`, keeps its
+      BUILDFAIL on an unrelated `NoMethodError` seam), so the next adoption
+      should read **1,442 PASS, DIFF 90**, BUILDFAIL **317**, REFUSED **7,308**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

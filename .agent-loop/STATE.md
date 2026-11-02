@@ -1,19 +1,56 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 493: `clamp` with a union/nil bound plus
-Ruby's comparison-error text; 1 REFUSED→PASS)
+Last updated: 2026-11-02 (iteration 494: Time arithmetic with Ruby's
+exact-number operand; 1 REFUSED→PASS)
 Base commit: `699acaf56` (adoption of run `20261102-063120`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,431** adopted from `20261102-063120` (0 regressions against the 1,405
-baseline), **1,441 expected at HEAD** (488 +1, 489 +3, 490 +1, 492 +4, 493 +1);
+baseline), **1,442 expected at HEAD** (488 +1, 489 +3, 490 +1, 492 +4, 493 +1,
+494 +1);
 DIFF **90** (1 fixable, 68 structural / 21 environmental; **0 rows owed**);
 BUILDFAIL **320** adopted, **317 expected at HEAD** (488 −1, 489 −3, 490 +1,
-491 −5, 492 +2, 493 ±0);
+491 −5, 492 +2, 493 ±0, 494 ±0);
 EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,316** adopted, **7,309 expected at HEAD** (489 −3, 490 −2, 491 +5,
-492 −6, 493 −1).
+REFUSED **7,316** adopted, **7,308 expected at HEAD** (489 −3, 490 −2, 491 +5,
+492 −6, 493 −1, 494 −1).
 Corpus is **9,159** programs.
 
+Status (iteration 494, 2026-11-02): **Time arithmetic with Ruby's exact-number
+operand (1 REFUSED→PASS).** The exposure iteration 492's `between?` rung left
+behind (`test_time_operand_type_errors`, first seam `Time + Time`). Ruby's Time
+arithmetic reads its operand as an EXACT NUMBER, probed directly: `t + t` raises
+TypeError `time + time?`, `t + "x"` raises TypeError `can't convert String into
+an exact number`, `u - t` is the FLOAT seconds between the instants (86400.0),
+`t + 60` is a Time sixty seconds later and `t - 1.5` keeps the fraction.
+Crystal's `Time#+` takes only a `Time::Span` and defines no `Time + Time`, so
+every shape was a build error. An arm before the Time comparison arm dispatches
+on the operand's STATIC kind so each helper keeps a concrete return type (a
+union would break `(u - t).to_i`, which Ruby answers as an Integer):
+`sp_time_add_time` (raises `time + time?`), `sp_time_add_num` /
+`sp_time_sub_num` (`x ± y.seconds`), `sp_time_diff` (`(x - y).total_seconds`,
+Float64) and `sp_time_arith_bad` (the exact-number TypeError for any other
+definite kind). POLY/unknown operands keep the old path; the helpers are gated
+and pull in `class TypeError < Exception` through the existing flag.
+`test_time_operand_type_errors` REFUSED→**PASS**, byte-identical on all 6 lines.
+Manifest delta is exactly two programs (that one and
+`test_time_to_f_nanosecond_count`, which stays BUILDFAIL on a pre-existing
+unrelated `NoMethodError` seam). Gate green (`JOBS=12`, ledger agree=107
+refuse=19 diverge=2). Recorded in
+`experiments/2026-11-02-time-arithmetic.md`.
+
+Next item, evidence-ordered: (1) `test_share_strings_boxed_puts` remains an
+honest refusal and a possible PASS (rendering-use union widening + `puts`
+routing for a may-be-SpStr value, an SpStr-returning call, and the `sp_puts`
+element flattener — the last two are latent divergences no baselined PASS
+exercises); (2) `String#gsub`/`sub` remain a multi-rung program (blockless
+`gsub` answers an Enumerator the backend does not model); (3) the
+`undefined constant NoMethodError` seam in the `to_f` conversion helper
+(`test_time_to_f_nanosecond_count`); (4) the `hh[k] = v` BUILDFAIL family lives
+in the UNCONDITIONAL `sp_hash_store_any` helper and needs a full-run validation.
+Measured earlier and NOT landable: the M2 `array-index-semantics` fixable row
+(needs a parenthesised-sequence gap receiver AND a nilable-ivar gap model). The
+driver's next full run must confirm **1,442 PASS, DIFF 90, BUILDFAIL 317,
+REFUSED 7,308** and re-baseline.
 Status (iteration 493, 2026-11-02): **`clamp` with a union/nil bound, and Ruby's
 comparison-error text (1 REFUSED→PASS).** The union-bound `clamp` seam left by
 iteration 492 (`test_str_between_boxed_bound`). Ruby's rules, probed:
