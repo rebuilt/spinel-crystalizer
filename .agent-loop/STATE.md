@@ -1,12 +1,32 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 475: run 20261101-193803 adopted)
-Base commit: `b4809beb4` (iteration 474, String.new rung)
+Last updated: 2026-11-01 (iteration 476: frontier measured after the String.new rung)
+Base commit: `da084e833` (iteration 475, run 20261101-193803 adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,405** adopted from run `20261101-193803` (+11 since: iteration 474's
-`String.new` rung, so **1,416 expected** at HEAD);
+PASS **1,416** expected at HEAD (adopted 1,405 from `20261101-193803`; +11 since);
 DIFF **89** (3 fixable, 65 structural / 21 environmental); BUILDFAIL **314**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,338**. Corpus is **9,159** programs.
+
+Status (iteration 476, 2026-11-01): **frontier re-measured after the `String.new`
+rung (no code change).** `scripts/crystal_obstacle_survey.sh` at HEAD: 7,338
+refused, 2,408 sole-obstacle; the largest `only` buckets are the method-name
+bucket (535), the exception-class bucket (173), `a side-effecting statement in a
+class/module body` (158), the poly/unknown ivar type (144), **immutable-String
+mutators (95, down from 102 — the rung's measured effect)** and lambda/proc (81);
+the refused total fell 7,345 → 7,338. The remaining 95 are three READ-SIDE
+representation seams, each sampled and measured: a container ELEMENT read of an
+`Array(SpStr)` global (`test/array_concat_capture_identity`: `$strings[0] << "!"`),
+a Struct MEMBER read (`test/attr_assign_value_shared_string`: `t = s.a; t << "!"`)
+and an attribute value kept as a String (`test/attr_assign_value_interp_order`);
+`cr_read_may_spstr` answers for none of them. No code change; tree at HEAD and
+the gate green. Recorded in
+`experiments/2026-11-01-frontier-after-string-new.md`.
+Next item: (1) the element-read SpStr fact (`cr_read_may_spstr` on an index read
+of a tracked `Array(SpStr)`), measured on `test/array_concat_capture_identity`;
+(2) the class-body ordering rung (158; needs the analyzer to become order-aware
+for includes and method versions); (3) the class-value comparison and the
+Hash-miss nil boundary, then `Thread.current[...]` and `Pointer#copy_from`. The
+driver's next full run must confirm iteration 474's counts and re-baseline.
 
 Status (iteration 475, 2026-11-01): **run `20261101-193803` adopted (1,405 PASS,
 0 regressions).** The driver's delta run at the iteration-472 HEAD is adopted
