@@ -1,11 +1,31 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 463: Klass.ancestors class values)
-Base commit: `dd0816f1a` (iteration 462, Klass.superclass)
+Last updated: 2026-11-01 (iteration 464: nested const-path spelling, reverted)
+Base commit: `0d3e4e1e9` (iteration 463, Klass.ancestors)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,402** expected at HEAD (adopted 1,397 from `20261101-153116`; +5 since);
 DIFF **93** (3 fixable, 69 structural / 21 environmental); BUILDFAIL **317**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,345**. Corpus is **9,159** programs.
+
+Status (iteration 464, 2026-11-01): **nested constant-path spelling — measured
+and REVERTED (no change, no PASS move).** `test_nested_class_inherits_outer_same_name`
+uses `B::D::Foo` where the class is declared `class D::Foo` inside `module B`;
+the use site is emitted `B::D::B__D__Foo` while the declaration is
+`module B; class B__D__Foo`, i.e. `B::B__D__Foo`. The declaration placement is
+right, so the disagreement is in the class table's parentage for a qualified
+declaration (`cr_emitted_class_name` walks `enclosing_class` and yields
+`B::D::` while the declaration sits in `B`), not in the constant-path printer.
+Teaching `cr_emit_const_path` to prefer a user class's own emitted name did not
+change the site and REGRESSED `test_class_named_like_native_class`
+(PASS→BUILDFAIL), so it was reverted. Tree back at HEAD; build and manifest
+check green (1814 emitted / 7345 refused). Recorded in
+`experiments/2026-11-01-nested-const-path-reverted.md`.
+Next item: the class table's `enclosing_class`/`parent` for a qualified
+declaration (`class D::Foo` inside `module B`) — dump both for `B::D::Foo` and
+`B::C::Foo` before any emitter change, with `test_compact_path_ancestor_parent`
+and `test_const_alias_class_case_when` as co-cases; then the class-value
+comparison, the Hash-miss nil boundary, `Thread.current[...]` storage and
+`Pointer#copy_from`. The parked seams stay in `BLOCKERS.md`.
 
 Status (iteration 463, 2026-11-01): **`Klass.ancestors` as an array of class
 values (1 REFUSED→PASS).** The class-value surface beside `superclass`:
