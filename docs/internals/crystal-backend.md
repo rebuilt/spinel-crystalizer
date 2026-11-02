@@ -7758,6 +7758,35 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 481: `Array.new(n)` fills nils; frontier histogram corrected (2 BUILDFAIL→PASS) (2026-11-02)
+
+The one-argument **size** form of `Array.new` emitted a bare `Array.new(n)`,
+which Crystal cannot type: every such program was a build failure ("can't infer
+the type parameter T for the generic class Array(T)"). `Array(T).new(n)` is not
+the fix either — Ruby fills with NIL (`Array.new(3) #=> [nil, nil, nil]`) and
+Crystal's one-argument `Array(T).new(n)` is a CAPACITY hint that leaves the array
+empty (measured). The fill now goes through the existing Ruby-faithful
+constructor helper, `sp_arr_new(n, SpValue.new(nil))`, which fills the boxed
+carrier with nils and answers Ruby's `negative array size` text. Manifest delta is
+exactly two programs, both gains: `test_array_new_bare_receiver` (iteration 480's
+exposure) and `test_bundle_poly_b1`, BUILDFAIL→**PASS**. Gate green (`JOBS=12`,
+ledger agree=107 refuse=19 diverge=2). Expected at HEAD: **PASS 1,420**,
+DIFF **88** (2 fixable), BUILDFAIL **314**, REFUSED **7,335**.
+
+Same iteration: iteration 480's "sole-obstacle" counts were re-measured and are
+CORRECTED. That iteration aggregated only the first-obstacle summary line, so
+programs with forty reasons counted as one; re-running the whole refused set with
+`SPINEL_CRYSTAL_WHYS=1` and aggregating both prefixes (what
+`crystal_obstacle_survey.sh` does) gives 2,024 sole-obstacle programs, headed by
+the class-body statement (155), the poly/unknown ivar (144), the immutable-String
+`<<` (95), lambda/proc (77), pattern matching (70), 64-bit overflow (57), a
+keyword-argument hash in a positional position (47), `method` (39) and `proc`
+(38). Keyword/rest parameters are 32 sole-obstacle, not 540, and the `Set` name
+bucket is a mirage (17-24 reasons each, all from `packages/set/set.rb`). The
+frozen?/swapcase/Array.new arms landed on `first`-obstacle evidence and stand,
+but no frontier claim from iteration 480's table should be trusted; the corrected
+table is in `experiments/2026-11-02-array-new-size-and-frontier-correction.md`.
+
 ### M3 iteration 480: `frozen?` answered statically; rest parameters measured and reverted (1 REFUSED→PASS, 2 exposures) (2026-11-02)
 
 The frontier was rebuilt from the corpus run's own first-obstacle logs (the

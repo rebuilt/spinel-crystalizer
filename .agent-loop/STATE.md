@@ -1,14 +1,58 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 480: static `frozen?`, +1 PASS; rest params reverted)
-Base commit: `ab3997f5a` (iteration 479, full-mapping String#swapcase)
+Last updated: 2026-11-02 (iteration 481: Array.new(n) fills nils, +2 PASS; frontier corrected)
+Base commit: `51d3d3700` (iteration 480, static `frozen?`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,418** expected at HEAD (adopted 1,405 from `20261101-193803`; +13 since);
-DIFF **88** (2 fixable, 65 structural / 21 environmental); BUILDFAIL **316**;
+PASS **1,420** expected at HEAD (adopted 1,405 from `20261101-193803`; +15 since);
+DIFF **88** (2 fixable, 65 structural / 21 environmental); BUILDFAIL **314**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,335**. Corpus is **9,159** programs.
 
+Status (iteration 481, 2026-11-02): **`Array.new(n)` fills nils (+2 PASS) and the
+frontier histogram is CORRECTED.** The one-argument size form emitted a bare
+`Array.new(n)`, which Crystal cannot type ("can't infer the type parameter T"),
+so every such program was a BUILDFAIL. `Array(T).new(n)` is not the fix: Ruby
+fills with NIL (`Array.new(3) => [nil, nil, nil]`) while Crystal's one-argument
+`Array(T).new(n)` is a CAPACITY hint (measured: size 0), and a typed
+`Array(Int64).new(n)` fills zeros. The arm now emits
+`sp_arr_new(n, SpValue.new(nil))` — the existing Ruby-faithful constructor — so
+the boxed carrier is filled with nils and a negative size answers Ruby's
+`negative array size`. Manifest delta is exactly two programs, both gains:
+`test_array_new_bare_receiver` (iteration 480's exposure) and
+`test_bundle_poly_b1`, BUILDFAIL→**PASS**; nothing else changed. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-02-array-new-size-and-frontier-correction.md`.
+
+**Correction (important):** iteration 480's sole-obstacle counts were WRONG —
+that turn aggregated only the emitter's first-obstacle summary line, so a program
+with forty reasons counted as one. Re-measured over all 7,345 refused programs
+with `SPINEL_CRYSTAL_WHYS=1` and both prefixes aggregated (what
+`scripts/crystal_obstacle_survey.sh` does): **2,024 sole-obstacle programs**, and
+the real rungs are class-body statement 155, poly/unknown ivar 144,
+immutable-String `<<` 95, lambda/proc 77, pattern matching 70, 64-bit integer
+overflow 57, keyword-argument hash in a positional position 47, `method` 39,
+`proc` 38, keyword/rest params 32. The `Set` name bucket (92 first-obstacle) is a
+mirage: every one of them carries 17-24 reasons from `packages/set/set.rb`, so a
+rename buys nothing. The iteration-479/480/481 arms remain sound on
+`first`-obstacle evidence, but no frontier claim from iteration 480's table
+should be trusted.
+
+Next item, evidence-ordered from the corrected table: (1) the **immutable-String
+`<<`** bucket (95 sole-obstacle) — the SpStr read-side seams; its container-element
+form needs the element-read fact keyed on the receiver's EMITTED declaration (2
+PASS measured at 478, reverted twice for 7 exposures) and the Struct-member form
+needs the Struct member type widened to SpStr (`test/attr_assign_value_shared_string`
+also shows `S.new(SpStr)` rejected against `@a : String`); (2) `compact` on a
+boxed `Array(SpValue)` keeps nil wrappers — a pre-existing divergence now visible
+on the Array.new path, fixable with a gated `sp_compact_any`;
+(3) `Hash.new(default)` in value position (24); (4) the 64-bit-overflow bucket
+(57) needs a BigInt model, so it stays parked. The driver's next full run must
+confirm 1,420 and re-baseline.
+
 Status (iteration 480, 2026-11-02): **`frozen?` answered statically (+1 PASS, two
-exposures); rest parameters measured and REVERTED.** The frontier queue was
+exposures); rest parameters measured and REVERTED.** [CORRECTION, iteration 481:
+this entry's "540 of 551 sole-obstacle" / "133 of 133" counts are WRONG — only the
+first-obstacle line was aggregated. The corrected sole-obstacle histogram is in
+the iteration-481 entry.] The frontier queue was
 rebuilt from the corpus run's own first-obstacle logs (the `.emit` first-reason
 lines), because STATE's top item had reverted twice. The histogram:
 poly/unknown ivar 828, side-effecting class-body statement 729, **keyword/rest

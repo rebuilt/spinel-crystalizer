@@ -624,6 +624,19 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       11 REFUSED→BUILDFAIL and 5 timeouts over 157 programs). So the next
       adoption should read **1,418 PASS, DIFF 88 (2 fixable)**, BUILDFAIL **316**,
       REFUSED **7,335**.
+      Iteration 481 fixes the one-argument `Array.new(n)`: the emitted program was
+      a bare `Array.new(n)` (Crystal cannot infer `Array(T)`), and neither
+      `Array(Int64).new(n)` (zeros) nor `Array(T).new(n)` (a capacity hint, size
+      0) is Ruby's n-nil fill — so it goes through `sp_arr_new(n,
+      SpValue.new(nil))`, the Ruby-faithful constructor that also answers
+      `negative array size`. Two BUILDFAIL→PASS (`test_array_new_bare_receiver`,
+      `test_bundle_poly_b1`), so the next adoption should read **1,420 PASS,
+      DIFF 88 (2 fixable)**, BUILDFAIL **314**, REFUSED **7,335**. The same
+      iteration re-measures the sole-obstacle histogram CORRECTLY (iteration
+      480's aggregation counted only first obstacles): 2,024 sole-obstacle
+      programs, headed by class-body statements (155), poly/unknown ivars (144),
+      immutable-String `<<` (95), lambda/proc (77), pattern matching (70) and
+      64-bit overflow (57); keyword/rest parameters are 32, not 540.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

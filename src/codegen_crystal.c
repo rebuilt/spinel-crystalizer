@@ -14375,6 +14375,27 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's Array.new(n) builds an n-element array of nil, so the elements are
+     NIL, not a zero value: a bare `Array.new(n)` cannot infer its element type
+     at all (the emitted program failed with "can't infer the type parameter T
+     for the generic class Array(T)"), and Crystal's one-argument
+     `Array(T).new(n)` is a CAPACITY hint (size 0), not a fill. So fill the boxed
+     carrier with nil through the Ruby-faithful constructor helper, which also
+     answers Ruby's "negative array size" text. A size the analyzer typed as an
+     Array is the copy form (handled above) and a block form (the fill) keeps its
+     own path. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "new") &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "", "Array") &&
+      comp_class_index(g->c, "Array") < 0 &&
+      comp_ntype(g->c, argv[0]) == TY_INT) {
+    g->uses_arr_new_ruby = 1;
+    buf_puts(b, "sp_arr_new((");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, "), SpValue.new(nil))");
+    return 1;
+  }
+
   /* Ruby's Array.new raises ArgumentError("negative array size") for a
      negative count; Crystal raises the same class with the text "Negative
      array size: -1", and the corpus reads the message in a rescue. Ruby
