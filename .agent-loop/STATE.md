@@ -1,19 +1,56 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 492: `Comparable#between?`; 4
-REFUSED→PASS + 2 exposures)
+Last updated: 2026-11-02 (iteration 493: `clamp` with a union/nil bound plus
+Ruby's comparison-error text; 1 REFUSED→PASS)
 Base commit: `699acaf56` (adoption of run `20261102-063120`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,431** adopted from `20261102-063120` (0 regressions against the 1,405
-baseline), **1,440 expected at HEAD** (488 +1, 489 +3, 490 +1, 492 +4);
+baseline), **1,441 expected at HEAD** (488 +1, 489 +3, 490 +1, 492 +4, 493 +1);
 DIFF **90** (1 fixable, 68 structural / 21 environmental; **0 rows owed**);
 BUILDFAIL **320** adopted, **317 expected at HEAD** (488 −1, 489 −3, 490 +1,
-491 −5, 492 +2);
+491 −5, 492 +2, 493 ±0);
 EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,316** adopted, **7,310 expected at HEAD** (489 −3, 490 −2, 491 +5,
-492 −6).
+REFUSED **7,316** adopted, **7,309 expected at HEAD** (489 −3, 490 −2, 491 +5,
+492 −6, 493 −1).
 Corpus is **9,159** programs.
 
+Status (iteration 493, 2026-11-02): **`clamp` with a union/nil bound, and Ruby's
+comparison-error text (1 REFUSED→PASS).** The union-bound `clamp` seam left by
+iteration 492 (`test_str_between_boxed_bound`). Ruby's rules, probed:
+`"12".clamp("1", 99)` raises `comparison of String with 99 failed`,
+`"12".clamp(99, "z")` raises `comparison of Integer with String failed`, an
+inverted pair raises `min argument must be less than or equal to max argument`,
+and a nil bound means "no bound". Three things were missing: a clamp spelling
+that compares through Ruby's `<=>` (Crystal's `Comparable#clamp` demands one
+comparable type, so a `String | Int64` bound does not compile), the
+min-versus-max check ahead of the value compares, and Ruby's comparison-error
+TEXT — `sp_cmp_user` (used by sort and `between?`) printed the CLASS NAME for
+both sides while Ruby renders the right operand by VALUE for the immediate kinds
+(`99`, `1.5`, `:sym`) and by class name otherwise (`String`). Landed:
+`sp_cmp_user` follows Ruby's rule; a gated `sp_clamp_any` does the min/max check
+and the nil-bound compares through `sp_cmp_any`; and the all-String
+`sp_clamp_str` takes `String?` bounds (the analyzer types a nilable String bound
+as TY_STRING, so the arm fired and Crystal rejected it) with the same nil-bound
+rule. `test_str_between_boxed_bound` REFUSED→**PASS**, byte-identical on all 8
+lines. Manifest delta is 34 programs (that gain plus 33 whose helper text moved);
+the whole subset re-ran through the corpus harness: 28 PASS (23 held + 5 gains),
+5 BUILDFAIL and 1 DIFF, none changed. Gate green (`JOBS=12`, ledger agree=107
+refuse=19 diverge=2). Recorded in
+`experiments/2026-11-02-clamp-union-bound.md`.
+
+Next item, evidence-ordered: (1) `test_share_strings_boxed_puts` remains an
+honest refusal and a possible PASS (rendering-use union widening + `puts`
+routing for a may-be-SpStr value, an SpStr-returning call, and the `sp_puts`
+element flattener — the last two are latent divergences no baselined PASS
+exercises); (2) `test_time_operand_type_errors` is now an exposure whose first
+seam is `Time + Time` (Ruby raises; the emitter has no Time arithmetic arm);
+(3) `String#gsub`/`sub` remain a multi-rung program (blockless `gsub` answers an
+Enumerator the backend does not model); (4) the `hh[k] = v` BUILDFAIL family
+lives in the UNCONDITIONAL `sp_hash_store_any` helper and needs a full-run
+validation. Measured and NOT landable earlier: the M2 `array-index-semantics`
+fixable row (needs a parenthesised-sequence gap receiver AND a nilable-ivar gap
+model). The driver's next full run must confirm **1,441 PASS, DIFF 90, BUILDFAIL
+317, REFUSED 7,309** and re-baseline.
 Status (iteration 492, 2026-11-02): **`Comparable#between?` (4 REFUSED→PASS, 2
 exposures).** Ruby's `between?(min, max)` is `self >= min && self <= max` after
 evaluating the receiver and then both bounds; Crystal's `Comparable` has no

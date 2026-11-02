@@ -249,6 +249,9 @@ typedef struct {
                            sp_chars_any (String arm only). */
   int uses_between_nil; /* Comparable#between? with a bound that may be nil went
                            through sp_between? (Ruby's comparison error). */
+  int uses_clamp_any;   /* Comparable#clamp with a bound that is not the
+                           receiver's own static kind went through sp_clamp_any
+                           (sp_cmp_any compares, Ruby's nil-bound rule). */
   int uses_each_byte;   /* each_byte/each_codepoint on a poly/union receiver went
                            through sp_each_byte/sp_each_codepoint (Array of byte
                            values, NoMethodError for a non-String). */
@@ -15848,6 +15851,35 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's Comparable#clamp(min, max) with a bound whose static kind is not the
+     receiver's own -- a UNION (a String beside an Integer from the same local),
+     a nilable, or an Integer beside a String -- cannot use Crystal's `clamp`,
+     whose overloads demand one comparable type. Ruby's rule is: compare min with
+     max first (raising the comparison error, or "min argument must be less than
+     or equal to max argument"), then compare the value with each PRESENT bound
+     (a nil bound means "no bound"), answering the value itself otherwise. Every
+     compare goes through sp_cmp_any, so the run-time kinds decide exactly as
+     Ruby's `<=>` does. The all-String form above keeps its own helper. */
+  if (recv >= 0 && block < 0 && argc == 2 && sp_streq(name, "clamp") &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    TyKind crt = comp_ntype(g->c, recv);
+    int comparable = crt == TY_INT || crt == TY_FLOAT || crt == TY_STRING ||
+                     crt == TY_TIME ||
+                     (ty_is_object(crt) && cr_user_method_ok(g, "<=>", crt, 0));
+    if (comparable) {
+      g->uses_clamp_any = 1;
+      g->uses_cmp_any = 1;
+      buf_puts(b, "sp_clamp_any(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[1], b);
+      buf_puts(b, ")");
+      return 1;
+    }
+  }
+
   /* Ruby raises "cannot clamp with an exclusive range" for an exclusive Range
      WITH an end; Crystal raises the same class with "Can't clamp an exclusive
      range". The message is printed by the test, so the String range form goes
@@ -23249,6 +23281,18 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  sp_cmp_any(x, hi.not_nil!) <= 0\n"
     "end\n\n");
 
+  /* Comparable#clamp with a bound that is not the receiver's own static kind
+     (see the clamp arm): Ruby's rule, through sp_cmp_any. */
+  if (g.uses_clamp_any) buf_puts(&b,
+    "def sp_clamp_any(x, lo, hi)\n"
+    "  if !lo.nil? && !hi.nil? && sp_cmp_any(lo, hi) > 0\n"
+    "    raise ArgumentError.new(\"min argument must be less than or equal to max argument\")\n"
+    "  end\n"
+    "  return lo if !lo.nil? && sp_cmp_any(x, lo) < 0\n"
+    "  return hi if !hi.nil? && sp_cmp_any(x, hi) > 0\n"
+    "  x\n"
+    "end\n\n");
+
   if (g.uses_prepend_none) buf_puts(&b,
     "def sp_prepend_none(x : String) : String; x; end\n"
     "def sp_prepend_none(x : SpStr) : SpStr; x; end\n"
@@ -23916,7 +23960,11 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  return sp_cmp_user(x, y)\n"
     "end\n\n"
     "def sp_cmp_user(x, y) : Int32\n"
-    "  raise ArgumentError.new(\"comparison of #{sp_ruby_class_name(x)} with #{sp_ruby_class_name(y)} failed\")\n"
+    "  # Ruby's cmp_failed renders the RIGHT operand by VALUE for the immediate\n"
+    "  # kinds (Integer/Float/Symbol: `99`, `1.5`, `:sym`) and by CLASS name for\n"
+    "  # everything else (`String`), and the left one by class either way.\n"
+    "  d = y.is_a?(Int) || y.is_a?(Float) || y.is_a?(Symbol) ? y.inspect : sp_ruby_class_name(y)\n"
+    "  raise ArgumentError.new(\"comparison of #{sp_ruby_class_name(x)} with #{d} failed\")\n"
     "end\n\n");
   /* A user class that defines `<=>` answers the comparison; the helper is
      monomorphized into sp_cmp_any, so the pair's static types pick the
@@ -25012,11 +25060,13 @@ char *codegen_program_crystal(const NodeTable *nt) {
   /* A two-bound String#clamp checks its bounds; Crystal's does not (see
      cr_emit_call_special). Appended only when used. */
   if (g.uses_clamp_str) buf_puts(&b,
-    "def sp_clamp_str(s : String, lo : String, hi : String) : String\n"
-    "  if lo > hi\n"
+    "def sp_clamp_str(s : String, lo : String?, hi : String?) : String\n"
+    "  if !lo.nil? && !hi.nil? && lo.not_nil! > hi.not_nil!\n"
     "    raise ArgumentError.new(\"min argument must be less than or equal to max argument\")\n"
     "  end\n"
-    "  s < lo ? lo : (s > hi ? hi : s)\n"
+    "  return lo.not_nil! if !lo.nil? && s < lo.not_nil!\n"
+    "  return hi.not_nil! if !hi.nil? && s > hi.not_nil!\n"
+    "  s\n"
     "end\n\n");
 
   /* The nil-padding helper a zip-with-block emission needs (see

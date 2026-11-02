@@ -7798,6 +7798,32 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 493: `clamp` with a union/nil bound, and Ruby's comparison-error text (1 REFUSED→PASS) (2026-11-02)
+
+The union-bound `clamp` seam left behind by iteration 492's `between?` rung
+(`test_str_between_boxed_bound`). Ruby's rules, probed: `"12".clamp("1", 99)`
+raises `comparison of String with 99 failed`, `"12".clamp(99, "z")` raises
+`comparison of Integer with String failed`, an inverted pair raises `min argument
+must be less than or equal to max argument`, and a nil bound means "no bound"
+(`"12".clamp(nil, "1")` is `"1"`). Three things were missing: a clamp spelling
+that compares through Ruby's `<=>` (Crystal's `Comparable#clamp` demands one
+comparable type, so a `String | Int64` bound does not compile), the
+min-versus-max range check ahead of the value compares, and Ruby's
+comparison-error TEXT — `sp_cmp_user` (used by sort and `between?`) printed the
+CLASS NAME for both sides, while Ruby renders the right operand by VALUE for the
+immediate kinds (`99`, `1.5`, `:sym`) and by class name otherwise (`String`).
+Landed: `sp_cmp_user` follows Ruby's rule; a gated `sp_clamp_any` does the
+min/max check and the nil-bound compares through `sp_cmp_any`; and the
+all-String `sp_clamp_str` takes `String?` bounds (the analyzer types a nilable
+String bound as TY_STRING, so the arm fired and Crystal rejected it) with the
+same nil-bound rule. `test_str_between_boxed_bound` REFUSED→**PASS**,
+byte-identical on all 8 lines. Manifest delta is 34 programs (that gain plus 33
+whose helper text moved); the whole subset re-ran through the corpus harness with
+28 PASS (23 held + 5 gains), 5 BUILDFAIL and 1 DIFF, none changed. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Expected at HEAD: **PASS
+1,441**, DIFF **90**, BUILDFAIL **317**, REFUSED **7,309**. Recorded in
+`experiments/2026-11-02-clamp-union-bound.md`.
+
 ### M3 iteration 492: `Comparable#between?` (4 REFUSED→PASS, 2 exposures) (2026-11-02)
 
 Ruby's `between?(min, max)` is `self >= min && self <= max` after evaluating the

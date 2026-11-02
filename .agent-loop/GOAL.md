@@ -746,7 +746,17 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       the M2 `fixable` `array-index-semantics` row as needing BOTH a
       parenthesised-sequence gap receiver and a nilable-ivar gap model. So the
       next adoption should read **1,440 PASS, DIFF 90**, BUILDFAIL **317**,
-      REFUSED **7,310**.
+      REFUSED **7,310**. Iteration 493 closes the union-bound `clamp` seam that
+      `between?` uncovered: Ruby's `clamp` compares through `<=>` (Crystal's
+      `Comparable#clamp` demands one comparable type, so a `String | Int64` bound
+      does not compile), checks `min > max` first, and treats a nil bound as "no
+      bound" — now a gated `sp_clamp_any` plus `String?`-bound `sp_clamp_str`,
+      and `sp_cmp_user` renders Ruby's comparison-error text (the right operand
+      by VALUE for the immediate kinds, by class name otherwise).
+      `test_str_between_boxed_bound` REFUSED→PASS; its 34-program manifest delta
+      re-ran through the corpus harness with 23 PASSes held, 5 gains and no
+      changed BUILDFAIL/DIFF row, so the next adoption should read **1,441
+      PASS, DIFF 90**, BUILDFAIL **317**, REFUSED **7,309**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
