@@ -7798,6 +7798,36 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 488: Ruby's unary minus on a String, and the index bound it hid (1 BUILDFAIL→PASS) (2026-11-02)
+
+The first of iteration 487's three exposures. `-@` on a String was emitted as
+Crystal's unary minus, which no String type has, so
+`test/string_mutation_plus` (`p(-"minus")`) was BUILDFAIL. Ruby's `String#-@`
+answers a FROZEN, deduplicated copy whose bytes equal the receiver's; the
+backend already models a String as immutable, so the operand itself is the
+value-faithful spelling, and the frozen bit / dedup identity stay unmodelled
+(`freeze`/`frozen?`/`dedup` keep their refusals). A MUTABLE `SpStr` operand must
+not hand back the buffer (Ruby answers a frozen copy), so it spells the
+immutable copy `(recv).to_s`; a program-defined `-@` keeps the old spelling,
+which calls the emitted `def -`. Landing that piece alone turned the build error
+into a nearly complete run and exposed a SECOND, previously hidden seam: a
+Ruby `String#[]=` with an integer index outside `[-size, size]` raises
+`IndexError` naming the ORIGINAL index (`"abc"[5] = "x"` → `index 5 out of
+string`) while `SpStr#[]=` slices with Crystal's clamping, so `oob[5] = "x"`
+silently appended. A mutable-String store with a single INTEGER index now goes
+through a gated `sp_mut_aset(s, i, v)` that checks `i > size || i < -size`
+first (allowing `i == size`, Ruby's append) and answers the assigned value;
+Range/String/Regexp indexes keep their own overload and the unconditional
+runtime is untouched. Manifest delta is exactly four programs: the target
+BUILDFAIL→**PASS** (byte-identical on all 19 lines) plus the three baselined
+PASSes that also store through an integer index on a mutable String
+(`test_string_alias_accessor_read`, `test_string_index_assign_forms`,
+`test_string_index_assign_through_container`), which the targeted subset holds
+(4/4 PASS, no new DIFF). Gate green (`JOBS=12`, ledger agree=107 refuse=19
+diverge=2). Expected at HEAD: **PASS 1,432**, DIFF **90**, BUILDFAIL **319**,
+REFUSED **7,316**. Recorded in
+`experiments/2026-11-02-string-uminus-and-index-bounds.md`.
+
 ### M3 iteration 487: `String#dup` emits the shared-mutable buffer (1 REFUSED→PASS, 3 exposures) (2026-11-02)
 
 Ruby's `String#dup` is a MUTABLE copy; Crystal's answers an immutable `String`,

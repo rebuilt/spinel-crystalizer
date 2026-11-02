@@ -688,7 +688,19 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       and the inventory is clean at 90 rows (1 fixable, 68 structural, 21
       environmental; the two new DIFFs — `test_hash_nil_key_local_copy` and
       `test_nested_table_iter` — are both measured nil-extension rungs). The
-      three exposures are the next items.
+      three exposures are the next items. Iteration 488 closes the first of those
+      three: Ruby's unary minus on a String is the operand itself for an
+      immutable String (Ruby answers a frozen deduplicated copy; the frozen bit
+      and the dedup identity stay unmodelled) and `(recv).to_s` for a mutable
+      `SpStr`, and the build error it hid a second seam — `String#[]=` with an
+      integer index outside `[-size, size]` must raise `IndexError` naming the
+      ORIGINAL index, where `SpStr#[]=` clamped — so a single-INTEGER store on a
+      mutable String now goes through a gated `sp_mut_aset` bounds check. Manifest
+      delta is exactly four programs (the target plus the three baselined PASSes
+      that store through an integer index on a mutable String), the target
+      BUILDFAIL→**PASS** byte-identical and the other three held on a targeted
+      subset, no new DIFF, so the next adoption should read **1,432 PASS, DIFF
+      90**, BUILDFAIL **319**, REFUSED **7,316**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

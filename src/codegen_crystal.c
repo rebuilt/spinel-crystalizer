@@ -271,6 +271,9 @@ typedef struct {
   int uses_idx_check;   /* a negative-literal array store was emitted; the
                            sp_arr_idx_check helper (Ruby's IndexError text)
                            is appended only then. */
+  int uses_mut_aset;    /* a mutable-String index store was emitted; the
+                           sp_mut_aset helper (Ruby's out-of-string IndexError
+                           and its value answer) is appended only then. */
   int uses_clamp_str_range; /* a String#clamp(Range) was emitted; the
                            sp_clamp_str_range helper (Ruby's exclusive-range
                            message) is appended only then. */
@@ -12208,6 +12211,25 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, "nil");
       return 1;
     }
+    /* A Ruby String index store raises IndexError for an index outside
+       [-size, size] (`"abc"[5] = "x"` says `index 5 out of string`), naming the
+       ORIGINAL index, while SpStr#[]= slices with Crystal's clamping (so the
+       store silently appends or truncates). The mutable buffer keeps its native
+       []= for the in-range and append cases; a single-INTEGER index goes through
+       the checked helper, which answers the assigned VALUE like Ruby. A Range /
+       String / Regexp index keeps its own overload. */
+    if ((comp_ntype(g->c, recv) == TY_STRBUF || cr_value_is_spstr(g, recv)) &&
+        comp_ntype(g->c, argv[0]) == TY_INT) {
+      g->uses_mut_aset = 1;
+      buf_puts(b, "sp_mut_aset(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[1], b);
+      buf_puts(b, ")");
+      return 1;
+    }
     /* A widened container holds SpValues: a store onto one boxes what it stores,
        and a hash additionally boxes its key. Keyed off the one receiver-pin
        question (cr_recv_pin_kind), so a concrete container keeps its own element
@@ -14159,6 +14181,22 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       return 1;
     }
     if (sp_streq(name, "[]=") && argc == 2) {
+      /* Ruby raises IndexError for an integer index outside [-size, size]
+         (`"abc"[5] = "x"` says `index 5 out of string`), while SpStr#[]= slices
+         with Crystal's clamping. A single INTEGER index goes through the
+         checked helper (which also answers the assigned VALUE); a Range/String
+         /Regexp index keeps its own overload. */
+      if (comp_ntype(g->c, argv[0]) == TY_INT) {
+        g->uses_mut_aset = 1;
+        buf_puts(b, "sp_mut_aset(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[1], b);
+        buf_puts(b, ")");
+        return 1;
+      }
       cr_emit_recv(g, recv, b);
       buf_puts(b, "[");
       cr_emit_expr(g, argv[0], b);
@@ -15267,6 +15305,29 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       /* Every other `+x` is Ruby's identity. */
       cr_emit_expr(g, recv, b);
       return 1;
+    }
+    /* Ruby's `-@` on a String answers a FROZEN, deduplicated COPY. Crystal's
+       String is already immutable and value-identical, so the operand itself is
+       the faithful spelling: the frozen bit and the dedup identity are not
+       modelled by the backend (and `freeze`/`frozen?` keep their refusals),
+       while no String mutator can reach an immutable String. A MUTABLE SpStr
+       operand must NOT hand back the mutable buffer -- Ruby answers a frozen
+       copy, so the copy is spelled as the immutable String. A program-defined
+       `-@` keeps the old spelling, which calls the emitted `def -`. */
+    if (name[0] == '-' && !cr_user_method_ok(g, "-@", comp_ntype(g->c, recv), 0)) {
+      TyKind mt = comp_ntype(g->c, recv);
+      if (mt == TY_STRING) {
+        buf_puts(b, "(");
+        cr_emit_expr(g, recv, b);
+        buf_puts(b, ")");
+        return 1;
+      }
+      if (mt == TY_STRBUF) {
+        buf_puts(b, "(");
+        cr_emit_expr(g, recv, b);
+        buf_puts(b, ").to_s");
+        return 1;
+      }
     }
     buf_printf(b, "%c(", name[0]); cr_emit_expr(g, recv, b); buf_puts(b, ")");
     return 1;
@@ -22349,6 +22410,17 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  if i < 0 && i < -a.size\n"
     "    raise IndexError.new(\"index #{i} too small for array; minimum: #{a.size > 0 ? -a.size : 0}\")\n"
     "  end\n"
+    "end\n\n");
+
+  /* A mutable-String single-integer index store checks Ruby's bounds first (see
+     the [] = arm): an index outside [-size, size] raises IndexError naming the
+     ORIGINAL index, where SpStr#[]= would clamp. Appended only when used. */
+  if (g.uses_mut_aset) buf_puts(&b,
+    "def sp_mut_aset(s : SpStr, i : Int, v)\n"
+    "  sz = s.size\n"
+    "  raise IndexError.new(\"index #{i} out of string\") if i > sz || i < -sz\n"
+    "  s[i] = v.to_s\n"
+    "  v\n"
     "end\n\n");
 
   /* Kernel#at_exit answers the registered Proc (see cr_emit_call_special).

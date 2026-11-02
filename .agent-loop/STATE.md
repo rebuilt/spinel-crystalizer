@@ -1,13 +1,50 @@
 # Loop state
 
-Last updated: 2026-11-02 (adoption of run `20261102-063120`: 1,431 PASS, bookkeeping debt paid)
-Base commit: `4676031e1` (iteration 487, String#dup mutable buffer)
+Last updated: 2026-11-02 (iteration 488: Ruby's `-@` on a String plus the
+mutable-String index bound; 1 BUILDFAIL→PASS)
+Base commit: `699acaf56` (adoption of run `20261102-063120`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,431** adopted from `20261102-063120` (0 regressions against the 1,405
-baseline);
+baseline), **1,432 expected at HEAD** (iteration 488);
 DIFF **90** (1 fixable, 68 structural / 21 environmental; **0 rows owed**);
-BUILDFAIL **320**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,316**.
+BUILDFAIL **320** adopted, **319 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **7,316**.
 Corpus is **9,159** programs.
+
+Status (iteration 488, 2026-11-02): **Ruby's unary minus on a String, and the
+index bound it hid (1 BUILDFAIL→PASS).** First of iteration 487's three
+exposures: `-@` on a String was emitted as Crystal's unary minus, which no
+String type has (`test/string_mutation_plus`, `p(-"minus")`). Ruby's `String#-@`
+answers a frozen deduplicated copy; since the backend already models a String as
+immutable, the operand itself is the value-faithful spelling (the frozen bit and
+the dedup identity stay unmodelled — `freeze`/`frozen?`/`dedup` keep their
+refusals). A mutable `SpStr` operand must not hand back the buffer, so it spells
+`(recv).to_s`; a program-defined `-@` keeps the old spelling. That piece alone
+reached a SECOND, hidden seam: `String#[]=` with an integer index outside
+`[-size, size]` must raise `IndexError: index N out of string` (N being the
+ORIGINAL index, `i == size` still appending), while `SpStr#[]=` slices with
+Crystal's clamping and silently appended. A mutable-String store with a single
+INTEGER index now goes through a gated `sp_mut_aset` helper (bounds check, then
+the native store, answering the assigned value); Range/String/Regexp indexes
+keep their own overload and the unconditional runtime is untouched. Manifest
+delta is exactly four programs: the target BUILDFAIL→**PASS**, byte-identical on
+all 19 lines, plus the three baselined PASSes that also store through an integer
+index on a mutable String (`test_string_alias_accessor_read`,
+`test_string_index_assign_forms`, `test_string_index_assign_through_container`).
+The targeted subset of those four reports 4 PASS (3 held, 1 gained), no new
+DIFF. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-02-string-uminus-and-index-bounds.md`.
+
+Next item, debt-first from iteration 487: (1) `String#gsub` with a
+`Regex | String` union argument (`test_splat_gsub_runtime_length`); (2) the
+`(SpStr | String | Nil)` parameter receiving an Integer
+(`test_share_strings_boxed_puts`); (3) `Array#[]=` with a non-integer index on a
+concrete Int array (Ruby's TypeError, currently a build error); (4) `map(&:dup)`/
+SpStr-array tracking. Also measured this turn and NOT taken: `-@` on a union
+receiver (`test_sort_by_with_index_offset`, `Int32 | String` — needs a runtime
+`-@` dispatch) and `test_step_boxed_operands` (fails inside Crystal's
+`Steppable`). The driver's next full run must confirm **1,432 PASS, BUILDFAIL
+319, REFUSED 7,316** and re-baseline.
 
 Status (adoption, 2026-11-02): **run `20261102-063120` adopted; the two owed
 DIFF rows are written and five stale rows removed.** The run was the one
