@@ -7758,6 +7758,42 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 480: `frozen?` answered statically; rest parameters measured and reverted (1 REFUSED→PASS, 2 exposures) (2026-11-02)
+
+The frontier was rebuilt from the corpus run's own first-obstacle logs (the
+STATE queue's top item had reverted twice). Clustering every REFUSED program's
+first reason gives the histogram in `experiments/2026-11-02-rest-params-reverted-frozen-predicate.md`;
+the largest genuine rung is **keyword/rest parameters**, with 540 of its 551
+programs carrying it as their ONLY obstacle, and the whole **freeze/frozen?**
+bucket (133) is sole-obstacle.
+
+`String#frozen?` has no Crystal form and was refused on every receiver. Ruby's
+answer is static in most programs: an immediate value is always frozen, and no
+other object is frozen unless something calls `freeze`. The emitter now pre-scans
+for a `freeze` call (or a user method of that name) and answers `true` for the
+immediate kinds (Integer/Bigint/Float/Symbol/nil/true/false/Rational/Complex) and
+`false` for every other kind whose answer is then static. Deliberately excluded:
+String (`Spinel`'s literal model freezes literals while CRuby does so only under
+`# frozen_string_literal: true`, and the parser option is forced on in every file,
+so the pragma is not observable from the node table), Range and Regexp (their
+literal forms are frozen at creation, `dup`/`Regexp.new` are not), poly/unknown
+receivers (may hold an immediate) and boxed ones. Manifest delta is exactly three
+programs, so no emitted program changes answer. The 50 `frozen?`-sole-obstacle
+programs give one gain (`test_issue_3004`) and two REFUSED→BUILDFAIL exposures
+(`test_array_new_bare_receiver` on `Array.new` generic inference,
+`test_poly_str_hash_keys_boxed` on `sp_store_any`); 47 keep the refusal (String
+and boxed receivers). Gate green (`JOBS=12`, ledger agree=107 refuse=19
+diverge=2). Expected at HEAD: **PASS 1,418**, DIFF **88** (2 fixable),
+BUILDFAIL **316**, REFUSED **7,335**.
+
+Also measured and REVERTED in the same iteration: emitting a Ruby rest parameter
+(`*args`) as Crystal's splat rebounded to the boxed Array. Over the 157
+rest/optional-only programs it gives **2 PASS, 1 DIFF, 11 REFUSED→BUILDFAIL and
+5 BUILDTIMEOUT** — the build failures are the next seams (bare `Array#index`,
+`Tuple#last(n)` on a 64-element tuple, `Array.new` inference), so clearing the
+first obstacle buys exposures faster than PASSes. Recorded for a later attempt:
+the def-side binding is sound; the 64+-argument/Tuple tail must be handled first.
+
 ### M3 iteration 479: `String#swapcase` applies full case mapping (1 DIFF→PASS) (2026-11-02)
 
 `test_string_case_map_default_i` (the last `fixable` row in the `string-faces`

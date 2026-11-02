@@ -348,6 +348,8 @@ typedef struct {
                             helper is appended only then. */
   int uses_str_swapcase;  /* String#swapcase was emitted; the case-flipping
                             helper is appended only then. */
+  int has_freeze_call;   /* the program calls/defines `freeze` somewhere, so an
+                            object can be frozen and `frozen?` is not static */
   int uses_io_write_many; /* IO#write with more than one argument was emitted;
                            the variadic wrapper is appended only then. */
   int uses_time_at;     /* Time.at with a sub-second argument was emitted; the
@@ -3377,6 +3379,23 @@ static void cr_scan_gap_arrays(CrGen *g) {
    question, in the one place that asks it (cr_recv_pin_kind). */
 static int cr_receiver_is_pinned(CrGen *g, int recv) {
   return cr_recv_pin_kind(g, recv) != 0;
+}
+
+/* Ruby's `frozen?` answers true for an immediate value and for an object some
+   `freeze` call froze, and false otherwise. The second case is a program-wide
+   fact the emitter can read once: whether anything in the program can freeze (a
+   `freeze` call, or a user method of that name). See the `frozen?` arm in
+   cr_emit_call. */
+static void cr_scan_freeze_facts(CrGen *g) {
+  const NodeTable *nt = g->nt;
+  for (int i = 0; i < nt->count; i++) {
+    NodeKind k = nt_kind(nt, i);
+    if (k == NK_CallNode || k == NK_DefNode) {
+      const char *n = nt_str(nt, i, "name");
+      if (n && (sp_streq(n, "freeze") || sp_streq(n, "freeze!")))
+        g->has_freeze_call = 1;
+    }
+  }
 }
 
 /* What a bare container literal creates, and therefore what a slot receiving it
@@ -18244,6 +18263,37 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
         return;
       }
     }
+    /* Ruby's `frozen?` has no Crystal form, but its answer is STATIC in most
+       programs: an immediate value (Integer, Float, Symbol, nil, true/false,
+       Rational, Complex) is always frozen, and no other object is frozen unless
+       something in the program calls `freeze`. Answer that when the program has
+       no `freeze` call at all. A String is excluded: Spinel's own model shares
+       and freezes string literals, while CRuby (the corpus oracle) does not
+       freeze a literal unless the file carries `# frozen_string_literal: true`,
+       which the emitter cannot see -- so its refusal stands. A boxed receiver is
+       left to the boxed arm, which cannot know which value it holds, and a poly
+       one may hold an immediate. Range and Regexp are excluded too: CRuby freezes
+       a Range and a Regexp LITERAL at creation (`(1..2).frozen?` and
+       `/a/.frozen?` are true) while `dup`/`Regexp.new` answers false, which the
+       emitter does not track per value. */
+    if (!user_meth && argc == 0 && block < 0 && sp_streq(name, "frozen?") &&
+        recv >= 0 && !cr_node_is_spvalue(g, recv)) {
+      TyKind frt = comp_ntype(g->c, recv);
+      int imm = (frt == TY_NIL || frt == TY_INT || frt == TY_BIGINT ||
+                 frt == TY_FLOAT || frt == TY_SYMBOL || frt == TY_BOOL ||
+                 frt == TY_RATIONAL || frt == TY_COMPLEX);
+      if (imm) {
+        buf_puts(b, "true");
+        return;
+      }
+      if (!g->has_freeze_call && frt != TY_UNKNOWN && frt != TY_VOID &&
+          frt != TY_POLY && frt != TY_STRING && frt != TY_STRBUF &&
+          frt != TY_RANGE && frt != TY_FLOAT_RANGE && frt != TY_STR_RANGE &&
+          frt != TY_REGEX) {
+        buf_puts(b, "false");
+        return;
+      }
+    }
     /* A method Crystal does not have on THIS receiver, whatever its name is in
        the allowlist. Checked after the user-method test, so a method the program
        defines always wins, and before the allowlist gate, which cannot see a
@@ -21498,6 +21548,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   g.parent = an_parent_map(nt);
   cr_scan_pin_flow(&g);
   cr_scan_gap_arrays(&g);
+  cr_scan_freeze_facts(&g);
   cr_scan_spstr_params(&g);
   cr_scan_nilable_params(&g);
   cr_scan_scan_blocks(&g);

@@ -1,11 +1,57 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 479: full-mapping String#swapcase, +1 PASS)
-Base commit: `50699072a` (iteration 478, global array slots reverted)
+Last updated: 2026-11-02 (iteration 480: static `frozen?`, +1 PASS; rest params reverted)
+Base commit: `ab3997f5a` (iteration 479, full-mapping String#swapcase)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,417** expected at HEAD (adopted 1,405 from `20261101-193803`; +12 since);
-DIFF **88** (2 fixable, 65 structural / 21 environmental); BUILDFAIL **314**;
-EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,338**. Corpus is **9,159** programs.
+PASS **1,418** expected at HEAD (adopted 1,405 from `20261101-193803`; +13 since);
+DIFF **88** (2 fixable, 65 structural / 21 environmental); BUILDFAIL **316**;
+EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,335**. Corpus is **9,159** programs.
+
+Status (iteration 480, 2026-11-02): **`frozen?` answered statically (+1 PASS, two
+exposures); rest parameters measured and REVERTED.** The frontier queue was
+rebuilt from the corpus run's own first-obstacle logs (the `.emit` first-reason
+lines), because STATE's top item had reverted twice. The histogram:
+poly/unknown ivar 828, side-effecting class-body statement 729, **keyword/rest
+parameters 551**, poly-receiver yield 321, immutable-String `<<` 170, lambda/proc
+156. `only` was then measured per bucket by re-running the emitter with
+`SPINEL_CRYSTAL_WHYS=1` over just those programs: **keyword/rest parameters has
+540 of 551 sole-obstacle** (the largest genuine rung on the board) and
+**freeze/frozen? is 133 of 133 sole-obstacle**.
+
+REST PARAMETERS (built, measured, REVERTED): a rest parameter emitted as Crystal's
+splat under a synthetic name, rebound at the body top to
+`__splat.map { |e| sp_box(e) }` (the analyzer's `TY_POLY_ARRAY`). Over the 157
+rest/optional-only programs: **2 PASS, 1 DIFF, 11 REFUSED→BUILDFAIL, 5
+BUILDTIMEOUT** (64+-argument calls explode Crystal's splat-tuple inference). The
+build failures are next seams (bare `Array#index`, `Tuple#last(n)` on a 64-tuple,
+`Array.new` inference, `sp_store_any(Array(Int64), String)`), so clearing this
+first obstacle buys exposures faster than PASSes — the same trade iteration 478
+rejected. Reverted; the def-side binding itself is sound (a 3-line probe printed
+CRuby's answers) and is recorded for a later attempt that handles the 64+-argument
+tail first.
+
+`frozen?` (LANDED): Ruby answers true for an immediate value and for an object
+some `freeze` call froze. The emitter now pre-scans the program for a `freeze`
+call (or a user method of that name) and answers `true` for the immediate kinds
+(Integer/Bigint/Float/Symbol/nil/true/false/Rational/Complex) and `false` for
+every other kind whose answer is then static. Excluded: String (Spinel's literal
+model freezes literals while CRuby does so only under `# frozen_string_literal:
+true`, and the parser option is forced on for every file so the pragma is not
+observable), Range and Regexp (their literal forms are frozen at creation,
+`dup`/`Regexp.new` are not), poly/unknown receivers and boxed ones. Over the 50
+`frozen?`-sole-obstacle programs: 1 PASS (`test_issue_3004`), 2
+REFUSED→BUILDFAIL (`test_array_new_bare_receiver`, `test_poly_str_hash_keys_boxed`
+— both next seams, recorded), 47 still refused. Manifest delta is exactly those
+three programs. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2).
+Recorded in `experiments/2026-11-02-rest-params-reverted-frozen-predicate.md`.
+Next item: the frontier is now evidence-ordered — (1) the **keyword/rest
+parameter** rung (540 sole-obstacle) needs its 64+-argument/Tuple tail handled
+first, then a re-measure; (2) `freeze` itself (61 sole-obstacle programs) needs a
+frozen bit or a tracked-frozen-local model (Ruby's FrozenError on mutation is the
+honesty test); (3) `Array.new` generic inference and `sp_store_any(Array(Int64),
+String)` (the two exposures) are cheap, precise seams; (4) the element-read SpStr
+fact keyed on the emitted declaration (2 PASS measured at 478, reverted twice).
+The driver's next full run must confirm 1,418 and re-baseline.
 
 Status (iteration 479, 2026-11-02): **`String#swapcase` applies FULL case mapping
 (1 DIFF→PASS).** The last `fixable` `string-faces` row closed. The emitted

@@ -612,6 +612,18 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       PASSes hold, no new DIFF); the titlecase (`Lt`) residual is recorded in the
       experiment note, so the next adoption should read **1,417 PASS, DIFF 88
       (2 fixable)**, BUILDFAIL 314, REFUSED 7,338.
+      Iteration 480 rebuilds the frontier from the corpus run's first-obstacle
+      logs (keyword/rest parameters: 540 of 551 sole-obstacle; freeze/frozen?:
+      133 of 133) and lands `frozen?` as a STATIC answer — `true` for the
+      immediate kinds, `false` for every other kind whose answer is static once
+      the program is known to contain no `freeze` call, with String/Range/Regexp,
+      poly and boxed receivers deliberately left refused. One REFUSED→PASS
+      (`test_issue_3004`) and two REFUSED→BUILDFAIL exposures over the
+      50-program `frozen?` subset; manifest delta exactly those three programs.
+      The same iteration measured and REVERTED rest-parameter support (2 PASS vs
+      11 REFUSED→BUILDFAIL and 5 timeouts over 157 programs). So the next
+      adoption should read **1,418 PASS, DIFF 88 (2 fixable)**, BUILDFAIL **316**,
+      REFUSED **7,335**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
