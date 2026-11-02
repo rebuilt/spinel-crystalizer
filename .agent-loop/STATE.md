@@ -1,11 +1,49 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 481: Array.new(n) fills nils, +2 PASS; frontier corrected)
-Base commit: `51d3d3700` (iteration 480, static `frozen?`)
+Last updated: 2026-11-02 (iteration 482: each_with_index passthrough, +6 PASS)
+Base commit: `a0a2608c7` (iteration 481, Array.new(n) fills nils)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,420** expected at HEAD (adopted 1,405 from `20261101-193803`; +15 since);
-DIFF **88** (2 fixable, 65 structural / 21 environmental); BUILDFAIL **314**;
-EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,335**. Corpus is **9,159** programs.
+PASS **1,426** expected at HEAD (adopted 1,405 from `20261101-193803`; +21 since);
+DIFF **91** (2 fixable, 68 structural / 21 environmental; 3 rows OWED);
+BUILDFAIL **317**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,323**.
+Corpus is **9,159** programs.
+
+Status (iteration 482, 2026-11-02): **`each_with_index` through the enum
+passthrough (+6 PASS).** `each_with_index` is one of the names served by the
+analyzer's Ruby-level `Enumerable` fallback: every call site is rewritten onto a
+cloned `__enum_each_with_index__<k>`, and the Crystal backend answers those
+through `cr_enum_passthrough`. The name was missing from that table, so even
+`[1, 2].each_with_index { |x, i| ... }` on a plain Array was REFUSED (the largest
+single synthesized-helper bucket: 46 of 65 sole-obstacle programs). It is now
+mapped for an **Array or Range** receiver (Crystal yields `(element, index)`,
+exactly Ruby's); a Hash receiver keeps the refusal (Ruby yields its `[k, v]`
+Array, Crystal a Tuple) and the blockless form keeps it too (Ruby answers an
+Enumerator, Crystal an Iterator). A third difference was measured and handled:
+Ruby's `each_with_index` answers its RECEIVER where Crystal's answers nil, so a
+value-position use evaluates the receiver once into a temp and answers it.
+Manifest delta is exactly 12 programs, all REFUSED at the baseline: **6 PASS**
+(`test_bundle_int_array`, `test_each_return_value`,
+`test_enum_own_arm_typed_receiver`, `test_issue_3190`,
+`test_issue_3227_iteration_var`, `test_zip_typed_recv_poly_arg`), 3
+REFUSED→DIFF (`test_hash_nil_key_local_copy` runtime IndexError,
+`test_nested_table_iter` truncated output, `test_valued_break_recv` conditional
+break) and 3 REFUSED→BUILDFAIL exposures (`test_frozen_nul_literal_cache`,
+`test_issue_3172`, `test_object_array_walk_param`). The three DIFF rows are OWED
+to the next adoption: they cannot be added while the baseline still records the
+programs as REFUSED (iteration 326/327 precedent). Gate green (`JOBS=12`, ledger
+agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-02-each-with-index-passthrough.md`.
+
+Next item: the **self-returning iterator with a conditional break**
+(`test_valued_break_recv`): `cr_emit_self_return_wrap` declines the whole call
+when the block contains any `break`, so the no-break path answers nil where Ruby
+answers the receiver. The fix is a `hit` flag injected at every break site
+(`(t = recv; hit = false; r = t.each { ... }; hit ? r : t)`), which also covers
+`each`/`times`/`upto`/`each_with_index`. After that: the corrected frontier's
+immutable-String `<<` bucket (95 sole-obstacle; the container-element and
+Struct-member read seams) and `Hash#compact`/`Array#compact` on a boxed carrier
+(measured divergence, no corpus program exercises it yet). The driver's next full
+run must confirm **1,426** and re-baseline, adding the three owed DIFF rows.
 
 Status (iteration 481, 2026-11-02): **`Array.new(n)` fills nils (+2 PASS) and the
 frontier histogram is CORRECTED.** The one-argument size form emitted a bare

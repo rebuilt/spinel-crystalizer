@@ -637,6 +637,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       programs, headed by class-body statements (155), poly/unknown ivars (144),
       immutable-String `<<` (95), lambda/proc (77), pattern matching (70) and
       64-bit overflow (57); keyword/rest parameters are 32, not 540.
+      Iteration 482 maps `each_with_index` through the enum passthrough (it was
+      missing, so even a plain Array's `each_with_index` was refused), gated to
+      Array/Range receivers, with a value-position temp so the receiver is
+      answered once (Ruby answers the receiver, Crystal nil). Manifest delta 12
+      programs: **6 REFUSED→PASS**, 3 REFUSED→DIFF (inventory rows owed to the
+      next adoption) and 3 REFUSED→BUILDFAIL exposures, so the next adoption
+      should read **1,426 PASS, DIFF 91 (2 fixable)**, BUILDFAIL **317**,
+      REFUSED **7,323**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

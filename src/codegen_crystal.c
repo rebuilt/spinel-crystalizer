@@ -9762,6 +9762,16 @@ static const char *cr_enum_passthrough(const char *name, TyKind recv_ty, char *r
   static const char *const same[] = { "each_with_object", "count", "none?" };
   for (size_t i = 0; i < sizeof same / sizeof same[0]; i++)
     if (CR_ENUM_IS(same[i])) return same[i];
+  if (CR_ENUM_IS("each_with_index")) {
+    /* Crystal's Array/Range#each_with_index yields (element, index), exactly
+       Ruby's Enumerable#each_with_index for those receivers. A Hash receiver
+       yields its [key, value] PAIR as an Array in Ruby and as a Tuple in
+       Crystal, and a widened receiver could be one, so only Array/Range
+       receivers are mapped. The blockless form keeps its refusal at the call
+       site (Ruby answers an Enumerator, Crystal an Iterator). */
+    if (!ty_is_array(recv_ty) && recv_ty != TY_RANGE) return NULL;
+    return "each_with_index";
+  }
 #undef CR_ENUM_IS
   return NULL;
 }
@@ -17727,15 +17737,32 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
       int sym_op = 0;
       for (int i = 1; i < argc; i++)
         if (nt_kind(g->nt, argv[i]) == NK_SymbolNode) sym_op = 1;
-      if (real && !(sym_op && sp_streq(real, "reduce")) && recv < 0 && argc >= 1) {
-        cr_emit_recv(g, argv[0], b);
-        buf_printf(b, ".%s(", real);
+      /* A blockless each_with_index answers an Iterator in Crystal where Ruby
+         answers an Enumerator, so only the block form is passed through. */
+      int ewi_noblock = real && sp_streq(real, "each_with_index") && block < 0;
+      if (real && !ewi_noblock &&
+          !(sym_op && sp_streq(real, "reduce")) && recv < 0 && argc >= 1) {
+        /* Ruby's each_with_index answers its RECEIVER (as `each` does), while
+           Crystal's answers nil, so a value-position use keeps the receiver in
+           a temp rather than evaluating the receiver twice. */
+        int ewi_val = sp_streq(real, "each_with_index") && g->cur_ctx.value;
+        char ewi_t[32];
+        if (ewi_val) {
+          snprintf(ewi_t, sizeof ewi_t, "__spkf%d", g->tmp_seq++);
+          buf_printf(b, "(%s = ", ewi_t);
+          cr_emit_recv(g, argv[0], b);
+          buf_printf(b, "; %s.%s(", ewi_t, real);
+        } else {
+          cr_emit_recv(g, argv[0], b);
+          buf_printf(b, ".%s(", real);
+        }
         for (int i = 1; i < argc; i++) {
           if (i > 1) buf_puts(b, ", ");
           cr_emit_expr(g, argv[i], b);
         }
         buf_puts(b, ")");
         if (block >= 0) cr_emit_block(b, g, block, 0, argv[0], ruby);
+        if (ewi_val) buf_printf(b, "; %s)", ewi_t);
         return;
       }
       cr_mark_unsupportedf(g, id, "a compiler-synthesized helper call (`%s`)", name);

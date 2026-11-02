@@ -7758,6 +7758,32 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 482: `each_with_index` through the enum passthrough (6 REFUSED→PASS) (2026-11-02)
+
+`each_with_index` is served by the analyzer's Ruby-level `Enumerable` fallback:
+every call site is rewritten onto a cloned `__enum_each_with_index__<k>`, and the
+Crystal backend answers those through `cr_enum_passthrough`. The name was missing
+from that table, so **even `[1, 2].each_with_index { |x, i| ... }` on a plain
+Array was refused**. It is now mapped for an Array or Range receiver (Crystal
+yields `(element, index)`, exactly Ruby's); a Hash receiver keeps the refusal
+(Ruby yields its `[k, v]` Array where Crystal yields a Tuple), and the blockless
+form keeps it too (Ruby answers an Enumerator, Crystal an Iterator). A third
+difference was measured and handled: Ruby's `each_with_index` answers its
+RECEIVER where Crystal's answers nil, so a value-position use evaluates the
+receiver once into a temp and answers it. Manifest delta is exactly 12 programs,
+all REFUSED at the baseline: **6 PASS** (`test_bundle_int_array`,
+`test_each_return_value`, `test_enum_own_arm_typed_receiver`,
+`test_issue_3190`, `test_issue_3227_iteration_var`,
+`test_zip_typed_recv_poly_arg`), 3 REFUSED→DIFF
+(`test_hash_nil_key_local_copy`, `test_nested_table_iter`,
+`test_valued_break_recv`) whose inventory rows are OWED to the next adoption
+(the baseline still records them as REFUSED), and 3 REFUSED→BUILDFAIL exposures
+(`test_frozen_nul_literal_cache`, `test_issue_3172`,
+`test_object_array_walk_param`). Gate green (`JOBS=12`, ledger agree=107
+refuse=19 diverge=2). Expected at HEAD: **PASS 1,426**, DIFF **91** (2 fixable),
+BUILDFAIL **317**, REFUSED **7,323**. Recorded in
+`experiments/2026-11-02-each-with-index-passthrough.md`.
+
 ### M3 iteration 481: `Array.new(n)` fills nils; frontier histogram corrected (2 BUILDFAIL→PASS) (2026-11-02)
 
 The one-argument **size** form of `Array.new` emitted a bare `Array.new(n)`,
