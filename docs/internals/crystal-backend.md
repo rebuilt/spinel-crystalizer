@@ -7798,6 +7798,28 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 497: a comparator overload for a reopened `Integer` (no PASS move) (2026-11-02)
+
+A program that reopens `class Integer` and defines `<=>` is declared as
+`struct Int` (the existing native-reopen rule), but the comparator overload the
+`sp_cmp_any` machinery emits for a class defining `<=>` was spelled from the
+RUBY name: `def sp_cmp_user(x : Integer, y : Integer)`, which Crystal rejects
+(`undefined constant Integer`). The overload now maps `Integer` to Crystal's
+native `Int`, the same spelling the declaration uses; the program
+(`test_boxed_reopened_spaceship`) then stops on its next seam (a NILABLE Integer
+receiver), so no status moves. Extending iteration 496's `sp_cmp_nil_any` arm to
+a nilable local was measured and reverted: the program's own `Integer#<=>` must
+answer 7 for `int_or_nil <=> Co.new` while the helper's generic path answers nil,
+so the faithful spelling needs a nil-tolerant dispatch onto the program's method.
+The other two `<=>` exposures were sized: `test_string_cmp_object_operand` needs
+CRuby's `rb_invcmp` protocol (the operand compares itself, negated, plus `to_str`
+coercion and answer normalisation) and `test_time_cmp_nilable_operand` needs a
+Time arm in the SpValue `Raw` union (an UNCONDITIONAL runtime edit that wants a
+full run). Gate green (`JOBS=12`, manifest regenerated with that one row, DIFF
+inventory unchanged, ledger agree=107 refuse=19 diverge=2). Counts unchanged:
+**PASS 1,446**, DIFF **90**, BUILDFAIL **319**, REFUSED **7,302**. Recorded in
+`experiments/2026-11-02-integer-comparator-overload.md`.
+
 ### M3 iteration 496: `<=>` with a nil or boxed operand (4 REFUSED→PASS, 4 exposures) (2026-11-02)
 
 The survey's largest cheap-looking sole-obstacle bucket (15 programs): the

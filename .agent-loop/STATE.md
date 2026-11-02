@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 496: `<=>` with a nil/boxed operand;
-4 REFUSED→PASS, 4 exposures)
+Last updated: 2026-11-02 (iteration 497: a comparator overload for a reopened
+`Integer`; no PASS move, three `<=>` exposure rungs sized)
 Base commit: `699acaf56` (adoption of run `20261102-063120`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,431** adopted from `20261102-063120` (0 regressions against the 1,405
@@ -14,6 +14,36 @@ EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,316** adopted, **7,302 expected at HEAD** (489 −3, 490 −2, 491 +5,
 492 −6, 493 −1, 494 −1, 495 +2, 496 −8).
 Corpus is **9,159** programs.
+
+Status (iteration 497, 2026-11-02): **a comparator overload for a reopened
+`Integer` (no PASS move).** A program that reopens `class Integer` and defines
+`<=>` is declared as `struct Int`, but the comparator overload the `sp_cmp_any`
+machinery emits for a class defining `<=>` was spelled from the RUBY name
+(`def sp_cmp_user(x : Integer, y : Integer)`), which Crystal rejects
+(`undefined constant Integer`). It now maps `Integer` to Crystal's native `Int`,
+the same spelling the declaration uses; `test_boxed_reopened_spaceship` then
+stops on its next seam (a NILABLE Integer receiver), so no status moves.
+Extending iteration 496's `sp_cmp_nil_any` arm to a nilable local was measured
+and REVERTED: the program's own `Integer#<=>` must answer 7 for
+`int_or_nil <=> Co.new` while the helper's generic path answers nil, so the
+faithful spelling needs a nil-tolerant dispatch onto the program's method. The
+other two `<=>` exposures were sized: `test_string_cmp_object_operand` needs
+CRuby's `rb_invcmp` protocol (the operand compares itself, negated, plus `to_str`
+coercion and non-Integer-answer normalisation) and `test_time_cmp_nilable_operand`
+needs a Time arm in the SpValue `Raw` union (an UNCONDITIONAL runtime edit that
+wants a full run). Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2).
+Recorded in `experiments/2026-11-02-integer-comparator-overload.md`.
+
+Next item, evidence-ordered: (1) `test_share_strings_boxed_puts` remains an
+honest refusal and a possible PASS (rendering-use union widening + `puts`
+routing for a may-be-SpStr value, an SpStr-returning call, and the `sp_puts`
+element flattener); (2) CRuby's `rb_invcmp` protocol for `String#<=>` with a
+foreign operand (`test_string_cmp_object_operand`); (3) a Ruby-exact
+`Float#to_s` (dtoa) would unblock `test_time_to_f_nanosecond_count` but has the
+widest blast radius, so it wants a deliberate full-run rung; (4) the
+`Channel`/`Slice` rename needs the constructor (and likely `is_a?`/`case`) sites
+converted. The driver's next full run must confirm **1,446 PASS, DIFF 90,
+BUILDFAIL 319, REFUSED 7,302** and re-baseline.
 
 Status (iteration 496, 2026-11-02): **`<=>` with a nil/boxed operand (4
 REFUSED→PASS, 4 exposures).** The survey's largest cheap-looking sole-obstacle

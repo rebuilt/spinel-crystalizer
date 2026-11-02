@@ -10058,7 +10058,10 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
      otherwise sp_cmp_any's answer or nil where that would raise. */
   if (recv >= 0 && argc >= 1 && sp_streq(name, "<=>") &&
       (comp_ntype(g->c, recv) == TY_NIL || cr_is_poly(comp_ntype(g->c, recv)) ||
-       comp_ntype(g->c, argv[0]) == TY_NIL || cr_is_poly(comp_ntype(g->c, argv[0])))) {
+       comp_ntype(g->c, argv[0]) == TY_NIL || cr_is_poly(comp_ntype(g->c, argv[0])) ||
+       /* a NILABLE local (`Int64?` / `String?`) is a nil operand at run time;
+          its TyKind carries no nil arm, so ask the nil-use tally as well. */
+       cr_node_maybe_nil(g, recv) || cr_node_maybe_nil(g, argv[0]))) {
     /* Inside a sort/min/max BLOCK the `<=>` is a COMPARATOR: Ruby requires an
        Integer there (a nil makes sort raise ArgumentError), so the raising
        sp_cmp_any is the faithful spelling; only a VALUE position answers Ruby's
@@ -24106,7 +24109,11 @@ char *codegen_program_crystal(const NodeTable *nt) {
       if (!cmp || cmp->class_id != ci) continue;
       if (cmp->ret != TY_INT && cmp->ret != TY_BIGINT) continue;
       char cb[256];
-      cr_class_type_name(cl->name, 0, cb, sizeof cb);
+      /* A reopen of Ruby's `Integer` is emitted as `struct Int` (the class
+         declaration says so), so its `<=>` overload takes Crystal's native Int
+         rather than a type named Integer. */
+      if (sp_streq(cl->name, "Integer")) snprintf(cb, sizeof cb, "Int");
+      else cr_class_type_name(cl->name, 0, cb, sizeof cb);
       buf_printf(&b,
         "def sp_cmp_user(x : %s, y : %s) : Int32\n"
         "  r = x <=> y\n"

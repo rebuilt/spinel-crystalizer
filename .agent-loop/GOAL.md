@@ -782,6 +782,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `<=>` inside a sort/min/max block keeps its refusal because a MUTATING
       comparator observes CRuby's comparison order. So the next adoption should
       read **1,446 PASS, DIFF 90**, BUILDFAIL **319**, REFUSED **7,302**.
+      Iteration 497 spells the comparator overload for a reopened `class Integer`
+      through Crystal's native `Int` (the declaration's own spelling), removing a
+      latent `undefined constant Integer` in the emitted `sp_cmp_user`; the
+      program still stops on its next seam, so the counts are unchanged and the
+      other two `<=>` exposures are sized in STATE (CRuby's `rb_invcmp` protocol;
+      a Time arm in the SpValue `Raw` union).
       The
       previous adoptions were 1,090 from
       `20261029-014342`
