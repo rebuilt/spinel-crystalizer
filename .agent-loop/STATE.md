@@ -1,11 +1,34 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 462: Klass.superclass as a class value)
-Base commit: `26b2dabff` (iteration 461, run 20261101-153116 adopted)
+Last updated: 2026-11-01 (iteration 463: Klass.ancestors class values)
+Base commit: `dd0816f1a` (iteration 462, Klass.superclass)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,401** expected at HEAD (adopted 1,397 from `20261101-153116`; +4 since);
+PASS **1,402** expected at HEAD (adopted 1,397 from `20261101-153116`; +5 since);
 DIFF **93** (3 fixable, 69 structural / 21 environmental); BUILDFAIL **317**;
-EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,346**. Corpus is **9,159** programs.
+EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,345**. Corpus is **9,159** programs.
+
+Status (iteration 463, 2026-11-01): **`Klass.ancestors` as an array of class
+values (1 REFUSED→PASS).** The class-value surface beside `superclass`:
+`test_nested_class_inherits_outer_same_name` stopped on
+`A::Foo.ancestors.take(2)`. Crystal types have no `ancestors`, and Ruby answers
+the ancestry as Class values rendered by name (`[A::Foo, Foo, Object, Kernel,
+BasicObject]`). `ClassInfo` records the parent chain and includes, but the ORDER
+among includes is Ruby-lookup detail the emitter does not model, so the arm fires
+only when no class in the chain includes or prepends anything (otherwise the old
+path, an honest build error). It emits a parenthesized `[...] of SpClassName`
+literal built from the demangled chain plus `Kernel`/`BasicObject`; the
+parentheses are required because `[...] of T.first(2)` parses as a type
+expression. Manifest delta is 2 programs: `test_class_paren_superclass`
+REFUSED→**PASS**, while `test_nested_class_inherits_outer_same_name` gets past
+`ancestors` and stops on a nested constant-path spelling bug (`class D::Foo`
+inside `module B` is used as `B::D::B__D__Foo`; `undefined constant`). Gate green
+(inventory unchanged, ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-01-ancestors-class-values.md`.
+Next item: the nested constant-path spelling (`class D::Foo` inside a module) —
+the remaining blocker of that program — then the class-value comparison
+(`Named.superclass == Base`, which keeps `test_class_new_without_block`
+refused), the Hash-miss nil boundary, `Thread.current[...]` storage and the
+`Pointer#copy_from` helper. The parked seams stay in `BLOCKERS.md`.
 
 Status (iteration 462, 2026-11-01): **`Klass.superclass` answered as a class
 value (3 PASS).** Three survey-tail programs failed with

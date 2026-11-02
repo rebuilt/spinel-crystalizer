@@ -7758,6 +7758,25 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 463: `Klass.ancestors` as an array of class values (1 REFUSED→PASS) (2026-11-01)
+
+The class-value surface beside `superclass`: `test_nested_class_inherits_outer_same_name`
+stopped on `A::Foo.ancestors.take(2)`. Crystal types have no `ancestors`, and
+Ruby answers the ancestry as Class values rendered by name (`[A::Foo, Foo,
+Object, Kernel, BasicObject]`; a class with an include carries it after the
+class). `ClassInfo` records the parent chain and the includes, but the ORDER
+among includes is Ruby-lookup detail the emitter does not model, so the arm
+fires only when no class in the chain includes or prepends anything and keeps
+the old path otherwise. It emits a parenthesized `[...] of SpClassName` literal
+(the parentheses are required: `[...] of T.first(2)` parses as a type
+expression) built from the demangled chain plus `Kernel` and `BasicObject`.
+Manifest delta is 2 programs: `test_class_paren_superclass` REFUSED→**PASS**,
+while `test_nested_class_inherits_outer_same_name` gets past `ancestors` and
+stops on a nested constant-path spelling bug (`class D::Foo` inside `module B`
+is used as `B::D::B__D__Foo`; `undefined constant`). Gate green. Expected at
+HEAD: **PASS 1,402**, DIFF 93 (3 fixable), BUILDFAIL **317**, REFUSED **7,345**.
+Recorded in `experiments/2026-11-01-ancestors-class-values.md`.
+
 ### M3 iteration 462: `Klass.superclass` answered as a class value (3 PASS) (2026-11-01)
 
 Three survey-tail programs failed with `undefined method 'superclass' for

@@ -16312,6 +16312,48 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       return 1;
     }
   }
+  /* Ruby's `Klass.ancestors`: the class, its superclass chain, then Object,
+     Kernel and BasicObject (and any included module, which this arm leaves to
+     the old path because the module order among includes is Ruby-lookup
+     detail). A class value renders each entry by name, exactly like
+     `superclass`. */
+  if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "ancestors") &&
+      (nt_kind(g->nt, recv) == NK_ConstantReadNode ||
+       nt_kind(g->nt, recv) == NK_ConstantPathNode)) {
+    int aci = comp_class_index(g->c, nt_str(g->nt, recv, "name"));
+    if (aci >= 0 && aci < g->c->nclasses &&
+        comp_cmethod_in_chain(g->c, aci, "ancestors", NULL) < 0) {
+      int chain[64], nc = 0, ok = 1;
+      for (int k = aci; k >= 0 && k < g->c->nclasses && nc < 64; k = g->c->classes[k].parent) {
+        ClassInfo *ki = &g->c->classes[k];
+        if (ki->nincluded_mods > 0 || ki->nprepended_mods > 0 ||
+            ki->enum_inc_at || ki->cmp_inc_at || ki->enum_prepended || ki->cmp_prepended) ok = 0;
+        chain[nc++] = k;
+      }
+      if (ok) {
+        g->uses_demangle_class = 1;
+        buf_puts(b, "([");
+        int emitted = 0;
+        int saw_object = 0;
+        for (int i = 0; i < nc; i++) {
+          char full[256];
+          cr_emitted_class_name(g->c, chain[i], full, sizeof full);
+          if (sp_streq(full, "Object")) saw_object = 1;
+          if (emitted++) buf_puts(b, ", ");
+          buf_puts(b, "SpClassName.new(sp_demangle_class_name(\"");
+          cr_emit_escaped(b, full, strlen(full));
+          buf_puts(b, "\"))");
+        }
+        if (!saw_object) {
+          if (emitted++) buf_puts(b, ", ");
+          buf_puts(b, "SpClassName.new(\"Object\")");
+        }
+        buf_puts(b, ", SpClassName.new(\"Kernel\"), SpClassName.new(\"BasicObject\")");
+        buf_puts(b, "] of SpClassName)");
+        return 1;
+      }
+    }
+  }
   /* The same for a bare `name` inside a `def self.` body: self is the class
      (a subclass calling it answers its own name, exactly as Crystal's `name`
      does); only the mangled spelling needs repairing. The enclosing class's
