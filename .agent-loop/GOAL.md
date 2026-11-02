@@ -554,7 +554,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       iterations 455 and 456 (both DIFF→PASS), 0 regressions, the baseline
       re-baselined and the two inventory rows removed; iteration 459's
       `yield.slice!` gain landed after it, so HEAD expects **1,398 PASS**,
-      DIFF 93, BUILDFAIL 319, REFUSED 7,347. The
+      DIFF 93, BUILDFAIL 319, REFUSED 7,347. Iteration 462 answers
+      `Klass.superclass` as a class value through the existing de-mangler (a
+      comparison operand keeps its old path), giving three gains
+      (`test_class_superclass` REFUSED→PASS and two BUILDFAIL→PASS) with four
+      manifest rows and no regressions, so the next adoption should read
+      **1,401 PASS, DIFF 93 (3 fixable), BUILDFAIL 317, REFUSED 7,346**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

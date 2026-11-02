@@ -7758,6 +7758,32 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 462: `Klass.superclass` answered as a class value (3 PASS) (2026-11-01)
+
+Three survey-tail programs failed with `undefined method 'superclass' for
+X.class`: a Crystal type has no `superclass`, although the chain is static (the
+class header already spells the parent). CRuby renders the parent as a Class
+value (`Store::Promise::Complete.superclass` is `Store::Promise`,
+`Outer::J.superclass` is `Outer::B`, and a class with no explicit parent answers
+`Object`). `comp_class_index` resolves the constant and `ClassInfo.parent` is the
+parent index; `cr_emitted_class_name` gives its emitted spelling
+(`Outer::Outer__B`), which the existing runtime `sp_demangle_class_name` turns
+into Ruby's `Outer::B` — so the arm emits
+`SpClassName.new(sp_demangle_class_name("<emitted parent>"))` (or
+`SpClassName.new("Object")` with no parent index), setting `uses_demangle_class`.
+A COMPARISON of the result (`Named.superclass == Base`) needs a class value on
+BOTH sides, which the backend does not model; with the arm firing there
+`test_class_new_without_block` went REFUSED→DIFF (a wrong `false`), so a
+comparison parent keeps the old path and that program keeps its named refusal.
+Manifest delta is 4 programs; the targeted run gives three gains and no
+degradation: `test_class_superclass` REFUSED→**PASS**,
+`test_superclass_named_where_header_stands` and
+`test_superclass_self_in_class_body` BUILDFAIL→**PASS** (all byte-identical),
+with `test_nested_class_inherits_outer_same_name` staying BUILDFAIL on
+`ancestors`. Gate green. Expected at HEAD: **PASS 1,401**, DIFF 93 (3 fixable),
+BUILDFAIL **317**, REFUSED **7,346**. Recorded in
+`experiments/2026-11-01-superclass-class-value.md`.
+
 ### M3 iteration 461: run `20261101-153116` adopted (1,397 PASS) (2026-11-01)
 
 The driver's delta run at the iteration-456 HEAD is adopted and

@@ -16277,6 +16277,41 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
     }
   }
+  /* Ruby's `Klass.superclass`: a Crystal type has no `superclass`, but the
+     chain is static. A user class constant answers its parent's RUBY name
+     through the class-value shim (a class with no explicit parent answers
+     Object), which is what `p SomeClass.superclass` renders. */
+  /* Only a RENDERED superclass is answered here (p/to_s/inspect of the class
+     value); a COMPARISON would need a class-value operand on BOTH sides, which
+     the backend does not model (`Named.superclass == Base` compares an
+     SpClassName with a type), so that shape keeps its existing path. */
+  int sup_par = g->parent ? g->parent[id] : -1;
+  const char *sup_pn = sup_par >= 0 ? nt_str(g->nt, sup_par, "name") : NULL;
+  int sup_cmp = sup_par >= 0 && nt_kind(g->nt, sup_par) == NK_CallNode && sup_pn &&
+                (sp_streq(sup_pn, "==") || sp_streq(sup_pn, "!=") ||
+                 sp_streq(sup_pn, "equal?") || sp_streq(sup_pn, "eql?") ||
+                 sp_streq(sup_pn, "==="));
+  if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "superclass") &&
+      !sup_cmp &&
+      (nt_kind(g->nt, recv) == NK_ConstantReadNode ||
+       nt_kind(g->nt, recv) == NK_ConstantPathNode)) {
+    int sci = comp_class_index(g->c, nt_str(g->nt, recv, "name"));
+    if (sci >= 0 && sci < g->c->nclasses &&
+        comp_cmethod_in_chain(g->c, sci, "superclass", NULL) < 0) {
+      int par = g->c->classes[sci].parent;
+      if (par >= 0 && par < g->c->nclasses) {
+        char full[256];
+        cr_emitted_class_name(g->c, par, full, sizeof full);
+        g->uses_demangle_class = 1;
+        buf_puts(b, "SpClassName.new(sp_demangle_class_name(\"");
+        cr_emit_escaped(b, full, strlen(full));
+        buf_puts(b, "\"))");
+      } else {
+        buf_puts(b, "SpClassName.new(\"Object\")");
+      }
+      return 1;
+    }
+  }
   /* The same for a bare `name` inside a `def self.` body: self is the class
      (a subclass calling it answers its own name, exactly as Crystal's `name`
      does); only the mangled spelling needs repairing. The enclosing class's

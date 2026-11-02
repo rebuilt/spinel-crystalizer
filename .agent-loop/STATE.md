@@ -1,12 +1,39 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 461: run 20261101-153116 adopted)
-Base commit: `9e46eb0f3` (iteration 460, nil-receiver index reverted)
+Last updated: 2026-11-01 (iteration 462: Klass.superclass as a class value)
+Base commit: `26b2dabff` (iteration 461, run 20261101-153116 adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,397** adopted from run `20261101-153116` (+1 since: iteration 459's
-`yield.slice!`, so **1,398 expected** at HEAD);
-DIFF **93** (3 fixable, 69 structural / 21 environmental); BUILDFAIL **319**;
-EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,347**. Corpus is **9,159** programs.
+PASS **1,401** expected at HEAD (adopted 1,397 from `20261101-153116`; +4 since);
+DIFF **93** (3 fixable, 69 structural / 21 environmental); BUILDFAIL **317**;
+EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,346**. Corpus is **9,159** programs.
+
+Status (iteration 462, 2026-11-01): **`Klass.superclass` answered as a class
+value (3 PASS).** Three survey-tail programs failed with
+`undefined method 'superclass' for X.class`: a Crystal type has no `superclass`,
+although the chain is static (the class header already spells the parent). CRuby
+renders the parent as a Class value (`Store::Promise::Complete.superclass` is
+`Store::Promise`, `Outer::J.superclass` is `Outer::B`, and a class with no
+explicit parent answers `Object`). `comp_class_index` resolves the constant and
+`ClassInfo.parent` is the parent index; `cr_emitted_class_name` gives its
+emitted spelling (`Outer::Outer__B`), which the existing runtime
+`sp_demangle_class_name` turns into Ruby's `Outer::B`, so the arm emits
+`SpClassName.new(sp_demangle_class_name("<emitted parent>"))` (or
+`SpClassName.new("Object")` with no parent index). A COMPARISON of the result
+(`Named.superclass == Base`) needs a class value on BOTH sides, which the backend
+does not model; with the arm firing there `test_class_new_without_block` went
+REFUSED→DIFF (a wrong `false`), so a comparison parent keeps the old path and
+that program keeps its named refusal. Manifest delta is 4 programs; the targeted
+run gives three gains and no degradation: `test_class_superclass`
+REFUSED→**PASS**, `test_superclass_named_where_header_stands` and
+`test_superclass_self_in_class_body` BUILDFAIL→**PASS** (all byte-identical),
+with `test_nested_class_inherits_outer_same_name` staying BUILDFAIL on
+`ancestors`. Gate green (inventory unchanged, ledger agree=107 refuse=19
+diverge=2). Recorded in `experiments/2026-11-01-superclass-class-value.md`.
+Next item: the rest of the class-value surface beside `superclass`
+(`ancestors`, `Klass.new` without a block and a class-value COMPARISON — the
+shape `test_class_new_without_block` and `test_nested_class_inherits_outer_same_name`
+still stop on), then the Hash-miss nil boundary, `Thread.current[...]` storage
+and the `Pointer#copy_from` helper. The parked seams stay in `BLOCKERS.md`.
 
 Status (iteration 461, 2026-11-01): **run `20261101-153116` adopted (1,397 PASS,
 0 regressions).** The driver's delta run at the iteration-456 HEAD is adopted
