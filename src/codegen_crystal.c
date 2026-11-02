@@ -7408,6 +7408,15 @@ static const char *cr_missing_method(CrGen *g, int id, int recv, const char *nam
   if (ty_is_array(rt)) {
     if (sp_streq(name, "append")) return "Crystal spells Array#append `push`";
   }
+  /* Ruby's Array#insert(index, *objs) GROWS the array: an index past the end
+     pads with nils (and a negative index counts from the end + 1). A concrete
+     Array(T) cannot hold the padding, and Crystal's own insert takes one value
+     and reads a negative index differently, so the shape is named instead of
+     emitted (see the nil-extension rung in BLOCKERS). */
+  if (ty_is_array(rt) && sp_streq(name, "insert"))
+    return "Ruby's Array#insert grows the array (an index past the end pads with "
+           "nils, and a negative index counts from the end + 1); the backend "
+           "models no nil padding";
   /* Ruby's Enumerable#collect IS #map under another name. Crystal spells only
      `map`, but the emitted prelude reopens Array with a `collect` alias, so an
      Array receiver is exact. A Hash receiver is not: Ruby's collect yields

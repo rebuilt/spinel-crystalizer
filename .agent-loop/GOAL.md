@@ -843,7 +843,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       **2 PASS** (`test_step_boxed_operands` BUILDFAIL→PASS and
       `test_yield_block_tail_num_iter` DIFF→PASS), with its inventory row owed to
       the next adoption, so the next adoption should read **1,454 PASS, DIFF 89**,
-      BUILDFAIL **315**, REFUSED **7,299**.
+      BUILDFAIL **315**, REFUSED **7,299**. Iteration 508 names `Array#insert`'s
+      real blocker (Ruby grows the array and pads nils; Crystal's insert takes one
+      value and reads negative indexes differently) and parks three items in
+      BLOCKERS: emitting `Array#insert` (nil-extension), the multi-assign INDEX
+      targets (the analyzer lowers the masgn's index stores into `[]=` call
+      siblings), and a mutating-`map` SEGFAULT (`test_obj_array_map_element_root`).
       The
       previous adoptions were 1,090 from
       `20261029-014342`

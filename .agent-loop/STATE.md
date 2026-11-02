@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 507: `Integer#step` self-return and
-non-numeric operand land; 2 PASS, one owed inventory row)
+Last updated: 2026-11-02 (iteration 508: `Array#insert` refusal named; the
+index-target masgn and the mutating-`map` crash parked in BLOCKERS)
 Base commit: `699acaf56` (adoption of run `20261102-063120`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,431** adopted from `20261102-063120` (0 regressions against the 1,405
@@ -16,6 +16,40 @@ EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,316** adopted, **7,299 expected at HEAD** (489 −3, 490 −2, 491 +5,
 492 −6, 493 −1, 494 −1, 495 +2, 496 −8, 498 +1, 502 −1, 505 −3).
 Corpus is **9,159** programs.
+
+Status (iteration 508, 2026-11-02): **`Array#insert` named for its real
+blocker; two items parked (no status change).** `insert` was refused as "not in
+the Crystal subset", which hides why: Ruby's `Array#insert(index, *objs)` GROWS
+the array — an index past the end pads with nils and a negative index counts from
+the end + 1 — while Crystal's `insert` takes one value and reads a negative index
+differently, and a concrete `Array(T)` cannot hold the padding. The refusal now
+names that (message only; the emitted set is unchanged, so the manifest check is
+identical). Two items were measured and PARKED in BLOCKERS.md: emitting
+`Array#insert` (blocked on the nil-extension rung), and the multi-assign INDEX
+targets (the analyzer/desugarer lowers the masgn's own index stores into `[]=`
+CALL nodes beside the MultiWriteNode, so the emission point is unclear — an
+analyzer question that needs `make test`). A third finding was parked too:
+`test_obj_array_map_element_root` (a DIFF) SEGFAULTS because Ruby's `map`
+re-reads the array's length each step (after `clear` it stops with one element)
+while Crystal's captures the size up front — a crash worth its own rung
+(index-driven walk when the block mutates the receiver). `String#insert` on a
+mutable String already works (probed); the two programs in that bucket use an
+immutable String receiver, which is the mutability rung. Gate green (`JOBS=12`).
+Counts unchanged: **PASS 1,454**, DIFF **89** (1 row owed), BUILDFAIL **315**,
+REFUSED **7,299**. Recorded in
+`experiments/2026-11-02-array-insert-refusal-and-two-parks.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run must re-baseline and
+the `test_yield_block_tail_num_iter` inventory row removed then; (2) the
+mutating-`map` crash (`test_obj_array_map_element_root`) — an index-driven walk
+with a live size test when the block mentions the receiver in a length-changing
+call (cheapest unblock in BLOCKERS); (3) the nil-extension representation rung (a
+store past an array's end pads with nils) blocks `Array#insert`,
+`array_gap_is_nil`, `test_int_elem_operand_order`,
+`test_loop_bounded_index_read` and the M2 `fixable` row
+`test_array_pad_through_sequence_receiver`; (4) the masgn index-store lowering
+question in the ANALYZER (parked, needs `make test`). The driver's next full run
+must confirm **1,454 PASS, DIFF 89, BUILDFAIL 315, REFUSED 7,299** and re-baseline.
 
 Status (iteration 507, 2026-11-02): **`Integer#step` self-return and the
 non-numeric step operand land (2 PASS).** Retried iteration 506's program with

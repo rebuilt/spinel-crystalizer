@@ -7798,6 +7798,26 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 508: `Array#insert` named for its real blocker; two items parked (no status change) (2026-11-02)
+
+`insert` was refused as "not in the Crystal subset", which hides why: Ruby's
+`Array#insert(index, *objs)` GROWS the array — an index past the end pads with
+nils (`[1,2].insert(5, 9)` is `[1, 2, nil, nil, nil, 9]`) and a negative index
+counts from the end + 1 (`insert(-1, x)` appends) — while Crystal's own `insert`
+takes one value and reads a negative index differently, and a concrete `Array(T)`
+cannot hold the padding. The refusal now names that (message only; the emitted set
+is unchanged, so the manifest check is identical). Two items were measured and
+PARKED in BLOCKERS.md: emitting `Array#insert` (blocked on the nil-extension
+rung), the multi-assign INDEX targets (the analyzer/desugarer lowers the masgn's
+own index stores into `[]=` CALL nodes beside the MultiWriteNode, so the emission
+point is unclear — an analyzer question needing `make test`), and a `map` whose
+block MUTATES the receiver (`test_obj_array_map_element_root` SEGFAULTS: Ruby
+re-reads the length each step, Crystal captures it up front). `String#insert` on a
+mutable String already works; the two programs in that bucket use an immutable
+String receiver (the mutability rung). Gate green (`JOBS=12`). Counts unchanged:
+**PASS 1,454**, DIFF **89** (1 row owed), BUILDFAIL **315**, REFUSED **7,299**.
+Recorded in `experiments/2026-11-02-array-insert-refusal-and-two-parks.md`.
+
 ### M3 iteration 507: `Integer#step` self-return and non-numeric operand land (2 PASS) (2026-11-02)
 
 Retrying iteration 506's program with the notes it left. Two pieces in the
