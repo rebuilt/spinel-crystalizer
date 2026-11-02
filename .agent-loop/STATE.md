@@ -1,11 +1,33 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 476: frontier measured after the String.new rung)
-Base commit: `da084e833` (iteration 475, run 20261101-193803 adopted)
+Last updated: 2026-11-01 (iteration 477: element-read SpStr fact, reverted)
+Base commit: `5af8b5ef1` (iteration 476, frontier re-measured)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,416** expected at HEAD (adopted 1,405 from `20261101-193803`; +11 since);
 DIFF **89** (3 fixable, 65 structural / 21 environmental); BUILDFAIL **314**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,338**. Corpus is **9,159** programs.
+
+Status (iteration 477, 2026-11-01): **the element-read SpStr fact — measured and
+REVERTED (no change, no PASS move).** Three pieces were built for
+`test/array_concat_capture_identity` (`$strings[0] << "!"`):
+`cr_recv_is_spstr_array` answers for a global whose single write is an array
+literal with a mutable-String element; `cr_read_may_spstr` answers for an index
+read of such a container; and the global declaration spells `Array(SpStr)` for
+that slot (its literal already emits `Array(SpStr)`). The `<<` refusal disappears
+and the program builds further — into a SECOND, pre-existing seam the refusal had
+hidden: `$objects = [Item.new(7)]` stores an array of USER OBJECTS in a global
+whose slot is declared `Array(SpValue)` while the literal emits `Array(Item)`
+(`cr_glob_slot_type` versus the literal's own Crystal type). Reverted: the
+program cannot pass until that global OBJECT-array typing is fixed too. The two
+facts measured here are sound on their own and are recorded for the next attempt.
+Tree back at HEAD; build and manifest check green (1821 emitted / 7338 refused).
+Recorded in `experiments/2026-11-01-element-read-spstr-reverted.md`.
+Next item: `cr_glob_slot_type` should answer the LITERAL's own Crystal type for
+an array initializer (both `Array(SpStr)` and `Array(Item)`), measured on
+`test/array_concat_capture_identity` plus a global-array-of-objects probe; then
+re-apply the element-read fact. After that, the class-body ordering rung (158,
+analyzer order-awareness) and the class-value comparison. The parked seams stay
+in `BLOCKERS.md`.
 
 Status (iteration 476, 2026-11-01): **frontier re-measured after the `String.new`
 rung (no code change).** `scripts/crystal_obstacle_survey.sh` at HEAD: 7,338
