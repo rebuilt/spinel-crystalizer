@@ -700,7 +700,22 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       that store through an integer index on a mutable String), the target
       BUILDFAIL→**PASS** byte-identical and the other three held on a targeted
       subset, no new DIFF, so the next adoption should read **1,432 PASS, DIFF
-      90**, BUILDFAIL **319**, REFUSED **7,316**.
+      90**, BUILDFAIL **319**, REFUSED **7,316**. Iteration 489 triaged the 14
+      programs whose only obstacle is an assignment in an expression position:
+      assignment chains and control-predicate bindings each hide a semantic gap
+      (nil-extension gap reads; the regexp `^`/`$` line-anchor dialect) and stay
+      refused, while a PARENTHESISED binding as an argument or as a wider
+      assignment's value is clean — `s << (s = +"b")` and `$g = (t = s)` now
+      translate, with the global-slot pre-pass looking through the binding and
+      `cr_scan_is_spstr` answering for an `String | SpStr` global read. Manifest
+      delta is exactly three programs, all gains
+      (`test_string_receiver_snapshot_copy`,
+      `test_string_global_after_mutations`,
+      `test_string_global_identity_after_mutations` REFUSED→PASS), 0 new DIFF,
+      so the next adoption should read **1,435 PASS, DIFF 90**, BUILDFAIL
+      **316**, REFUSED **7,313**. (STATE's `gsub(*args)` item was measured and
+      is a multi-rung program: Ruby's blockless `gsub` answers an Enumerator the
+      backend does not model.)
       The
       previous adoptions were 1,090 from
       `20261029-014342`

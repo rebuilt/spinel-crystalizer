@@ -1,50 +1,56 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 488: Ruby's `-@` on a String plus the
-mutable-String index bound; 1 BUILDFAIL→PASS)
+Last updated: 2026-11-02 (iteration 489: a parenthesised binding in value
+position; 3 REFUSED→PASS)
 Base commit: `699acaf56` (adoption of run `20261102-063120`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,431** adopted from `20261102-063120` (0 regressions against the 1,405
-baseline), **1,432 expected at HEAD** (iteration 488);
+baseline), **1,435 expected at HEAD** (iteration 488 +1, iteration 489 +3);
 DIFF **90** (1 fixable, 68 structural / 21 environmental; **0 rows owed**);
-BUILDFAIL **320** adopted, **319 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,316**.
+BUILDFAIL **320** adopted, **316 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **7,316** adopted, **7,313 expected at HEAD**.
 Corpus is **9,159** programs.
 
-Status (iteration 488, 2026-11-02): **Ruby's unary minus on a String, and the
-index bound it hid (1 BUILDFAIL→PASS).** First of iteration 487's three
-exposures: `-@` on a String was emitted as Crystal's unary minus, which no
-String type has (`test/string_mutation_plus`, `p(-"minus")`). Ruby's `String#-@`
-answers a frozen deduplicated copy; since the backend already models a String as
-immutable, the operand itself is the value-faithful spelling (the frozen bit and
-the dedup identity stay unmodelled — `freeze`/`frozen?`/`dedup` keep their
-refusals). A mutable `SpStr` operand must not hand back the buffer, so it spells
-`(recv).to_s`; a program-defined `-@` keeps the old spelling. That piece alone
-reached a SECOND, hidden seam: `String#[]=` with an integer index outside
-`[-size, size]` must raise `IndexError: index N out of string` (N being the
-ORIGINAL index, `i == size` still appending), while `SpStr#[]=` slices with
-Crystal's clamping and silently appended. A mutable-String store with a single
-INTEGER index now goes through a gated `sp_mut_aset` helper (bounds check, then
-the native store, answering the assigned value); Range/String/Regexp indexes
-keep their own overload and the unconditional runtime is untouched. Manifest
-delta is exactly four programs: the target BUILDFAIL→**PASS**, byte-identical on
-all 19 lines, plus the three baselined PASSes that also store through an integer
-index on a mutable String (`test_string_alias_accessor_read`,
-`test_string_index_assign_forms`, `test_string_index_assign_through_container`).
-The targeted subset of those four reports 4 PASS (3 held, 1 gained), no new
-DIFF. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Recorded in
-`experiments/2026-11-02-string-uminus-and-index-bounds.md`.
+Status (iteration 489, 2026-11-02): **a parenthesised binding in value position
+(3 REFUSED→PASS).** STATE's top item was measured first and is a multi-rung
+program (Ruby's blockless `gsub` answers an Enumerator the backend does not
+model, plus the String-pattern block form, the arity errors and the bang forms),
+so the frontier was re-measured with the repo's surveys. The
+`LocalVariableWriteNode` bucket (14 programs, assignment in an expression
+position) was triaged in three measured pieces: assignment CHAINS → 1 new DIFF
+(nil-extension gap reads behind the refusal); control predicates with a
+`!(x = v).nil?` truthiness spelling (probed: Crystal narrows in the branch) → 1
+PASS but 2 new DIFFs (the `regexp` `^`/`$` line anchors) and an EXITDIFF; and
+the **parenthesised binding** → 3 PASS with no DIFF. Only the third landed: a
+local write now translates when its parenthesised wrapper stands in an ARGUMENT
+LIST (`s << (s = +"b")`) or as the value of a wider local/ivar/global assignment
+(`$g = (t = s)`). The global-slot pre-pass looks through that binding and knows
+a local read whose own single AST write is a mutable String
+(`cr_scan_local_spstr_value`; the pre-pass runs before emission, so the tracking
+sets are empty there), and `cr_scan_is_spstr` answers for a global read whose
+slot is the `String | SpStr` union so a receiving method is marked with that
+union instead of a plain `String`. Manifest delta is exactly three programs, all
+REFUSED at the baseline and all gains: `test_string_receiver_snapshot_copy`,
+`test_string_global_after_mutations`,
+`test_string_global_identity_after_mutations` REFUSED→**PASS**. The 14-program
+subset reports 3 PASS / 11 still REFUSED / 0 BUILDFAIL / 0 DIFF. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-02-parenthesised-binding-value-positions.md`.
 
-Next item, debt-first from iteration 487: (1) `String#gsub` with a
-`Regex | String` union argument (`test_splat_gsub_runtime_length`); (2) the
-`(SpStr | String | Nil)` parameter receiving an Integer
-(`test_share_strings_boxed_puts`); (3) `Array#[]=` with a non-integer index on a
-concrete Int array (Ruby's TypeError, currently a build error); (4) `map(&:dup)`/
-SpStr-array tracking. Also measured this turn and NOT taken: `-@` on a union
-receiver (`test_sort_by_with_index_offset`, `Int32 | String` — needs a runtime
-`-@` dispatch) and `test_step_boxed_operands` (fails inside Crystal's
-`Steppable`). The driver's next full run must confirm **1,432 PASS, BUILDFAIL
-319, REFUSED 7,316** and re-baseline.
+Next item, evidence-ordered: (1) `String#gsub`/`sub` are a multi-rung program —
+the cheapest FIRST piece is a blockless `gsub`/`scan` Enumerator-of-matches
+model (14 sole-obstacle programs name `Crystal has no Enumerator`), measured
+on `test_splat_gsub_runtime_length`; (2) the remaining `String#dup` exposures
+(`String#gsub` with a `Regex | String` union argument, the
+`(SpStr | String | Nil)` parameter receiving an Integer — the latter's marking
+prune only knows object kinds, not scalar ones); (3) the `SplatNode` bucket (21)
+is splat-into-fixed-arity-builtin dispatch; (4) the `hh[k] = v` BUILDFAIL family
+is the UNCONDITIONAL `sp_hash_store_any` helper and needs a full-run validation.
+Measured and NOT landable this turn: assignment chains and control-predicate
+bindings (each hides a semantic gap: nil-extension reads, regexp `^`/`$`), and a
+compound assignment in value position (0 PASS, 2 exposures). The driver's next
+full run must confirm **1,435 PASS, DIFF 90, BUILDFAIL 316, REFUSED 7,313** and
+re-baseline.
 
 Status (adoption, 2026-11-02): **run `20261102-063120` adopted; the two owed
 DIFF rows are written and five stale rows removed.** The run was the one

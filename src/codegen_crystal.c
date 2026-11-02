@@ -2329,6 +2329,13 @@ static int cr_scan_is_spstr(CrGen *g, int id, NameSet *locals) {
     if (nameset_has(locals, key)) return 1;
     return nameset_has(&g->spstr_params, key);
   }
+  /* A global whose SLOT is the String-or-SpStr union (collected by the
+     cr_scan_globals pre-pass, which runs before this scan) hands a mutable
+     String to whatever it is passed to. */
+  if (k == NK_GlobalVariableReadNode) {
+    const char *n = nt_str(g->nt, id, "name");
+    return n && nameset_has(&g->spstr_globs, n);
+  }
   if (k == NK_CallNode) {
     const char *nm = nt_str(g->nt, id, "name");
     int recv = nt_ref(g->nt, id, "receiver");
@@ -4865,6 +4872,26 @@ static int cr_glob_spellable(const char *n) {
 
 /* Record every spellable global the program mentions, with the first concrete
    analyzer type seen; a poly read or write makes the slot poly for good. */
+/* Does this LOCAL READ answer a mutable String by its own AST write? The
+   global-slot pre-pass runs before emission, so the tracking sets are empty;
+   this asks the single-write question directly (`s = +"a"`). */
+static int cr_scan_local_spstr_value(CrGen *g, int id) {
+  const char *n = nt_str(g->nt, id, "name");
+  if (!n) return 0;
+  Scope *sc = comp_scope_of(g->c, id);
+  int seen = 0, hit = 0;
+  for (int w = 0; w < g->nt->count; w++) {
+    if (nt_kind(g->nt, w) != NK_LocalVariableWriteNode) continue;
+    if (comp_scope_of(g->c, w) != sc) continue;
+    const char *wn = nt_str(g->nt, w, "name");
+    if (!wn || !sp_streq(wn, n)) continue;
+    if (++seen > 1) return 0;
+    int v = nt_ref(g->nt, w, "value");
+    hit = v >= 0 && cr_value_is_spstr(g, v);
+  }
+  return seen == 1 && hit;
+}
+
 static void cr_scan_globals(CrGen *g, int id) {
   if (id < 0) return;
   NodeKind k = nt_kind(g->nt, id);
@@ -4917,8 +4944,17 @@ static void cr_scan_globals(CrGen *g, int id) {
         /* A mutable-String value makes the SLOT a String-or-SpStr union: the
            declaration is emitted before the body, so the fact has to be
            collected here (`$g = +"a"` writes an SpStr into a `String?` slot and
-           the emitted setter rejects it). */
-        if (v >= 0 && (cr_value_is_spstr(g, v) || cr_value_may_spstr(g, v)))
+           the emitted setter rejects it). A parenthesised BINDING as the value
+           (`$g = (t = s)`) answers the assigned value, so look through it. */
+        int sv = v;
+        if (sv >= 0 && nt_kind(g->nt, sv) == NK_ParenthesesNode) {
+          int seam = cr_single_expr(g->nt, nt_ref(g->nt, sv, "body"));
+          if (seam >= 0 && nt_kind(g->nt, seam) == NK_LocalVariableWriteNode)
+            sv = nt_ref(g->nt, seam, "value");
+        }
+        if (sv >= 0 && (cr_value_is_spstr(g, sv) || cr_value_may_spstr(g, sv) ||
+                        (nt_kind(g->nt, sv) == NK_LocalVariableReadNode &&
+                         cr_scan_local_spstr_value(g, sv))))
           nameset_add_copy(&g->spstr_globs, n);
       }
       int found = -1;
@@ -8846,8 +8882,15 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
           if (ppt && sp_streq(ppt, "ParenthesesNode")) {
             int gp = par[pp];
             const char *gpt = gp >= 0 ? nt_type(g->nt, gp) : NULL;
+            /* A parenthesised binding is Ruby's assigned VALUE wherever the
+               wrapper stands: as a call ARGUMENT (`s << (s = +"b")`), as the
+               value of a wider assignment (`$g = (t = s)`), or as a statement
+               value. All are the plain rebinding. */
             if (!gpt || sp_streq(gpt, "StatementsNode") ||
-                sp_streq(gpt, "LocalVariableWriteNode"))
+                sp_streq(gpt, "LocalVariableWriteNode") ||
+                sp_streq(gpt, "InstanceVariableWriteNode") ||
+                sp_streq(gpt, "GlobalVariableWriteNode") ||
+                sp_streq(gpt, "ArgumentsNode"))
               shape_ok = 1;
           }
         }

@@ -7798,6 +7798,38 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 489: a parenthesised binding in value position (3 REFUSED→PASS) (2026-11-02)
+
+STATE's top item (`String#gsub` with a `Regex | String` pattern) was measured
+first and is a multi-rung program, not one fix: Ruby's blockless `gsub` answers
+an Enumerator of the matches and the backend has no such model (Crystal's
+`gsub(pattern)` is the Hash/NamedTuple form), and beside it the program needs the
+String-pattern block form (Crystal yields a `Char`), the arity errors and the
+bang forms. Re-measuring the frontier with the repo's own surveys left the
+`LocalVariableWriteNode` bucket (14 programs whose ONLY obstacle is an assignment
+in an expression position the value-path gate excludes). Three pieces were
+measured over that subset: assignment CHAINS produced a new DIFF
+(`test_cached_element_literal_eq`, its nil-extension gap reads diverge behind the
+refusal); control predicates with a `!(x = v).nil?` truthiness spelling (probed:
+Crystal still narrows `x` in the branch) produced one PASS but two new DIFFs
+(the `regexp` dialect's `^`/`$` line anchors) and an EXITDIFF; only the
+**parenthesised binding** shape came out clean. It now translates wherever the
+wrapper stands in an ARGUMENT LIST (`s << (s = +"b")`) or as the value of a
+wider local/ivar/global assignment (`$g = (t = s)`) — Ruby's answer is the
+assigned value in every one of those positions. The global-slot pre-pass looks
+through that binding and knows a local read whose own single AST write is a
+mutable String (it runs before emission, so the tracking sets are still empty),
+and `cr_scan_is_spstr` answers for a global read whose slot is the
+`String | SpStr` union so a receiving method is marked with the same union
+instead of a plain `String`. Manifest delta is EXACTLY three programs, all
+REFUSED at the baseline and all gains: `test_string_receiver_snapshot_copy`,
+`test_string_global_after_mutations` and
+`test_string_global_identity_after_mutations` REFUSED→**PASS**; the 14-program
+subset reports 3 PASS / 11 still REFUSED / 0 BUILDFAIL / 0 DIFF. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Expected at HEAD: **PASS
+1,435**, DIFF **90**, BUILDFAIL **316**, REFUSED **7,313**. Recorded in
+`experiments/2026-11-02-parenthesised-binding-value-positions.md`.
+
 ### M3 iteration 488: Ruby's unary minus on a String, and the index bound it hid (1 BUILDFAIL→PASS) (2026-11-02)
 
 The first of iteration 487's three exposures. `-@` on a String was emitted as
