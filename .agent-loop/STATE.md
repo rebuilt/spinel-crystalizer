@@ -1,11 +1,37 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 469: frontier rebuilt from the obstacle survey)
-Base commit: `c978656ee` (iteration 468, static class names)
+Last updated: 2026-11-01 (iteration 470: class-body ordering, reverted)
+Base commit: `6f54a1065` (iteration 469, obstacle-survey frontier)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,404** expected at HEAD (adopted 1,402 from `20261101-170453`; +2 since);
 DIFF **93** (3 fixable, 69 structural / 21 environmental); BUILDFAIL **315**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,345**. Corpus is **9,159** programs.
+
+Status (iteration 470, 2026-11-01): **class-body statements at their source
+position — measured and REVERTED (no change, no PASS move).** The ordering rung
+from iteration 469 was prototyped: Pass 1 records a top-level class body's
+non-declaration statements instead of refusing them, and Pass 2 emits them at
+the class statement's own position inside a reopening of the type (Crystal
+accepts arbitrary expressions in a class body, probed). The probe
+`puts "before"; class Foo; puts "in body"; def x = 1; end; puts "after"` then
+prints `before / in body / after`, exactly CRuby, and the manifest delta is 9
+programs. The targeted run gives FIVE REFUSED→PASS but also four degradations —
+`test_const_hash_seed_widened_by_store` REFUSED→BUILDFAIL and three NEW DIFFs
+(`test_include_after_call`, `test_include_after_call_in_method`,
+`test_method_version_poly_class`). The analyzer resolves `include` (its methods
+are transplanted) and method VERSIONING ahead of emission, assuming the body is
+processed as a unit — running the statements later observes a different include
+timing and a different method version, and the contract does not allow an
+emission change to create DIFFs. Reverted; tree back at HEAD, build and manifest
+check green (1814 emitted / 7345 refused). Recorded in
+`experiments/2026-11-01-class-body-ordering-reverted.md`.
+Next item: make the ANALYZER order-aware for this rung — the include transplant
+carrying its source position and the method-version table keyed on the reopening
+order — measured first on `test_method_version_poly_class` and
+`test_include_after_call`; the rung is worth 5 direct gains and 158
+sole-obstacle programs. Other rungs unchanged: the parked representation ones
+(String mutators on an immutable String, 102), the class-value comparison, the
+Hash-miss nil boundary, `Thread.current[...]` and `Pointer#copy_from`.
 
 Status (iteration 469, 2026-11-01): **frontier rebuilt from the obstacle survey
 (no code change).** The BUILDFAIL survey's remaining clusters are all parked,
