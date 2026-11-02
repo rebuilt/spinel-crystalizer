@@ -1,19 +1,55 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 504: index-target masgn with a
-static-length simulation measured and REVERTED; no change)
+Last updated: 2026-11-02 (iteration 505: a user class named `Channel` under the
+`Sp_` spelling; 3 REFUSED→PASS)
 Base commit: `699acaf56` (adoption of run `20261102-063120`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,431** adopted from `20261102-063120` (0 regressions against the 1,405
-baseline), **1,449 expected at HEAD** (488 +1, 489 +3, 490 +1, 492 +4, 493 +1,
-494 +1, 496 +4, 500 +1, 501 +1, 502 +1);
+baseline), **1,452 expected at HEAD** (488 +1, 489 +3, 490 +1, 492 +4, 493 +1,
+494 +1, 496 +4, 500 +1, 501 +1, 502 +1, 505 +3);
 DIFF **90** (1 fixable, 68 structural / 21 environmental; **0 rows owed**);
 BUILDFAIL **320** adopted, **316 expected at HEAD** (488 −1, 489 −3, 490 +1,
 491 −5, 492 +2, 493 ±0, 494 ±0, 495 −2, 496 +4, 498 −1, 500 −1, 501 −1);
 EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,316** adopted, **7,302 expected at HEAD** (489 −3, 490 −2, 491 +5,
-492 −6, 493 −1, 494 −1, 495 +2, 496 −8, 498 +1, 502 −1).
+REFUSED **7,316** adopted, **7,299 expected at HEAD** (489 −3, 490 −2, 491 +5,
+492 −6, 493 −1, 494 −1, 495 +2, 496 −8, 498 +1, 502 −1, 505 −3).
 Corpus is **9,159** programs.
+
+Status (iteration 505, 2026-11-02): **a user class named `Channel` under the
+`Sp_` spelling (3 REFUSED→PASS).** The stdlib-collision rename landed at
+iteration 292 only for `Value`/`Box`; iteration 495 measured that widening it
+needs the CONSTRUCTOR site, and this turn found all the remaining spellings. A
+user class named `Channel` cannot be opened in Crystal (`Channel(T)` is a
+generic); besides the declaration, three sites emitted the bare Ruby name:
+`cr_emitted_class_name` (per-class `sp_box`/`sp_box_send` helpers) had its own
+hardcoded `Value`/`Box` test — now the shared `cr_sp_renamed_leaf` predicate on
+the class's own leaf; the const path's parent segment and leaf; and the
+CONSTRUCTOR receiver, because `c = Channel.new` reaches the constant read through
+`cr_emit_expr`'s `NK_ConstantReadNode` case BEFORE the const-path tail, so a
+renamed user-class constant is now spelled by `cr_class_type_name` at the top of
+that case. `test_rows_value_dropped_begin`, `..._case` and `..._elsif`
+REFUSED→**PASS** (byte-identical). Manifest delta is 4 programs (the three gains
+plus `test_module_function_namespace`, whose emission changed and which still
+passes); the 11-program Channel/Slice subset is 3 PASS / 8 REFUSED, all baseline
+statuses. Measured and NOT included: renaming `Slice` too gave 3 PASS but one
+REFUSED→BUILDFAIL (`test_poly_dispatch_struct_arg_arm`: the widened element union
+`Sp_Slice | Tag` needs a boxed `[]?` dispatch), so the rename list is limited to
+the names measured end to end (`Value`, `Box`, `Channel`). Gate green (`JOBS=12`,
+ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-02-user-class-named-channel.md`.
+
+Next item, evidence-ordered: (1) the boxed `[]?` dispatch behind
+`test_poly_dispatch_struct_arg_arm` would let `Slice` join the rename list (and
+is the same seam as the boxed-container read cluster); (2) the masgn index-store
+lowering question in the ANALYZER (why `[]=` call nodes sit beside the
+MultiWriteNode) before any further index-target work — needs `make test`; (3) the
+nil-extension representation rung (a store past an array's end pads with nils)
+still blocks `array_gap_is_nil`, `test_int_elem_operand_order`,
+`test_loop_bounded_index_read` and the M2 `fixable` row
+`test_array_pad_through_sequence_receiver`; (4) a Ruby-exact `Float#to_s` (dtoa)
+for `test_time_to_f_nanosecond_count` (widest blast radius, wants a full-run
+rung). The driver's next full run must confirm **1,452 PASS, DIFF 90, BUILDFAIL
+316, REFUSED 7,299** and re-baseline.
 
 Status (iteration 504, 2026-11-02): **index-target masgn with a static-length
 simulation — measured and REVERTED (no change).** Second attempt at the

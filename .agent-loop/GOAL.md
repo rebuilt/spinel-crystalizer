@@ -826,7 +826,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       measured that the arm cannot fire until the ANALYZER's lowering of a masgn's
       index stores into `[]=` call nodes BESIDE the MultiWriteNode is understood
       (they are siblings, so an ancestor test does not exclude them); reverted
-      with no source change.
+      with no source change. Iteration 505 lands the stdlib-collision rename for
+      a user class named `Channel` — the declaration plus the `sp_box` helper,
+      the const path and (the site iteration 495 missed) the CONSTRUCTOR
+      receiver, which reaches the constant read through `cr_emit_expr`'s
+      `NK_ConstantReadNode` case — for **3 REFUSED→PASS** with a four-program
+      manifest delta; `Slice` was measured too and excluded (one exposure), so the
+      next adoption should read **1,452 PASS, DIFF 90**, BUILDFAIL **316**,
+      REFUSED **7,299**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

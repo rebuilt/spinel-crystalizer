@@ -6473,6 +6473,23 @@ static const char *cr_missing_const(const char *path, const char *leaf) {
    the two agree on every class a rescue can actually name. */
 static void cr_class_type_name(const char *qname, int nested, char *out, size_t cap);
 
+/* A user class whose LEAF is a Crystal stdlib generic Crystal cannot reopen
+   (`class Box` is Box(T), `class Channel` is Channel(T), ...). Ruby defines no
+   class of these names, so the class is always the program's own; it is emitted
+   under the `Sp_` spelling (`cr_class_type_name`) and named that way in every
+   type position. */
+static int cr_sp_renamed_leaf(const char *leaf) {
+  static const char *const names[] = {
+    /* Only the names measured to work end to end: `Channel` (three programs)
+       and the two the earlier rung already carried. The rest of Crystal's
+       stdlib generics keep the class-site refusal until they are measured. */
+    "Value", "Box", "Channel", NULL };
+  if (!leaf) return 0;
+  for (int i = 0; names[i]; i++)
+    if (sp_streq(leaf, names[i])) return 1;
+  return 0;
+}
+
 static const char *cr_emitted_class_name(Compiler *c, int ci, char *buf, size_t n) {
   int chain[16], depth = 0;
   for (int k = ci; k >= 0 && depth < 16; k = c->classes[k].enclosing_class)
@@ -6484,7 +6501,7 @@ static const char *cr_emitted_class_name(Compiler *c, int ci, char *buf, size_t 
     if (buf[0]) strncat(buf, "::", n - strlen(buf) - 1);
     /* A class emitted under the stdlib-collision spelling (`Box` -> `Sp_Box`)
        is named by its Crystal spelling in a type position (`is_a?(Box)`). */
-    if (depth == 1 && (sp_streq(seg, "Value") || sp_streq(seg, "Box"))) {
+    if (i == 0 && cr_sp_renamed_leaf(seg)) {
       char cb[160];
       cr_class_type_name(seg, 1, cb, sizeof cb);
       strncat(buf, cb, n - strlen(buf) - 1);
@@ -7892,9 +7909,14 @@ static void cr_class_type_name(const char *qname, int nested, char *out, size_t 
   /* A user class named exactly like a Crystal stdlib STRUCT/generic (`Value`,
      `Box`) has no Crystal class to open: `class Box` collides with the stdlib
      `Box(T)` and Crystal rejects it. Emit it under an underscore spelling. */
-  if (sp_streq(qname, "Value") || sp_streq(qname, "Box")) {
-    snprintf(out, cap, "Sp_%s", qname);
-    return;
+  {
+    const char *leaf = qname;
+    for (const char *q = qname; (q = strstr(q, "__")) != NULL; q += 2) leaf = q + 2;
+    if (cr_sp_renamed_leaf(leaf)) {
+      if (leaf == qname) snprintf(out, cap, "Sp_%s", qname);
+      else snprintf(out, cap, "Sp_%s", leaf);
+      return;
+    }
   }
   if (qname[0] != '_') { snprintf(out, cap, "%s", qname); return; }
   const char *base = qname;
@@ -7958,7 +7980,7 @@ static void cr_emit_const_path(CrGen *g, int id, Buf *b) {
     if (nt_kind(g->nt, parent) == NK_ConstantPathNode) cr_emit_const_path(g, parent, b);
     else {
       const char *n = nt_str(g->nt, parent, "name");
-      if (n && (sp_streq(n, "Value") || sp_streq(n, "Box"))) {
+      if (n && cr_sp_renamed_leaf(n)) {
         char cbuf[512];
         cr_class_type_name(n, 1, cbuf, sizeof cbuf);
         buf_puts(b, cbuf);
@@ -7967,7 +7989,7 @@ static void cr_emit_const_path(CrGen *g, int id, Buf *b) {
   }
   buf_puts(b, "::");
   const char *nm = nt_str(g->nt, id, "name");
-  if (nm && nm[0] == '_') {
+  if (nm && (nm[0] == '_' || cr_sp_renamed_leaf(nm))) {
     char cbuf[512];
     cr_class_type_name(nm, 1, cbuf, sizeof cbuf);
     buf_puts(b, cbuf);
@@ -8623,6 +8645,19 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       return;
     }
     case NK_ConstantReadNode: {
+      /* A user class emitted under the stdlib-collision spelling (`Box` ->
+         `Sp_Box`, `Channel` -> `Sp_Channel`) is named that way in every
+         position, the constructor's receiver included. */
+      {
+        const char *cnm0 = nt_str(g->nt, id, "name");
+        if (cnm0 && nt_ref(g->nt, id, "parent") < 0 && cr_sp_renamed_leaf(cnm0) &&
+            comp_class_index(g->c, cnm0) >= 0) {
+          char cbuf0[160];
+          cr_class_type_name(cnm0, 0, cbuf0, sizeof cbuf0);
+          buf_puts(b, cbuf0);
+          return;
+        }
+      }
       const char *n = nt_str(g->nt, id, "name");
       if (n) {
         /* `include Math` exposes PI and E as top-level constants. */
@@ -21176,7 +21211,8 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
   if (!is_module) {
     static const char *const CR_STDLIB_GENERICS[] = {
       "Tuple", "StaticArray", "Pointer", "Slice", "Array", "Hash",
-      "Set", "Deque", "Channel", "Proc", "Iterator", "Range", "Comparable",
+      "Set", "Deque", "Proc", "Iterator", "Iterable", "Indexable", "Union",
+      "NamedTuple", "Range", "Comparable",
       "Enumerable", "Indexable", "Iterable", "Union", "NamedTuple", "Regex",
       "Time", "Mutex", "Fiber", "Thread", "Exception", NULL };
     for (int i = 0; CR_STDLIB_GENERICS[i]; i++)
