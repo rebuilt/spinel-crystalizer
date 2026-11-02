@@ -7798,6 +7798,23 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 504: index-target masgn with a static-length simulation — measured and REVERTED (no change) (2026-11-02)
+
+Second attempt at the INDEX-target shape, this time simulating the receiver's
+length statically from its own array-literal write so no nil padding is needed
+(`a[i] = v` for `i < len`, `a << v` for `i == len`, anything past the simulated
+length refused). The arm never fired: the mutator scan that protects the
+simulation found `[]=` CALL nodes on the receiver in the same scope — the
+analyzer/desugarer lowers the masgn's own index stores into `[]=` calls beside
+the MultiWriteNode (they are SIBLINGS, not descendants, so an ancestor test does
+not exclude them). The shape needs that lowering understood first: either the
+desugared `[]=` calls are the real emission point (and the MultiWriteNode is a
+leftover to ignore) or the simulation must account for them; emitting both would
+double-assign. Reverted with no source change; the three `require`/`load` word
+tests keep their named refusal. Counts unchanged: **PASS 1,449**, DIFF **90**,
+BUILDFAIL **316**, REFUSED **7,302**. Recorded in
+`experiments/2026-11-02-index-target-length-sim-reverted.md`.
+
 ### M3 iteration 503: index-target multiple assignment — measured and REVERTED (no change) (2026-11-02)
 
 The rest of the `multi-assign with a non-local target` bucket: the INDEX-target

@@ -821,7 +821,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       at index == size and Ruby's store also PADS WITH NILS past the end, which is
       the parked nil-extension rung — landing it would have turned three REFUSED
       programs into DIFFs. That rung is now the largest coherent representation
-      item left.
+      item left. Iteration 504 re-attempted the shape with the length simulated
+      statically (replace below the length, append AT it, refuse past it) and
+      measured that the arm cannot fire until the ANALYZER's lowering of a masgn's
+      index stores into `[]=` call nodes BESIDE the MultiWriteNode is understood
+      (they are siblings, so an ancestor test does not exclude them); reverted
+      with no source change.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

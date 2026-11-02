@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 503: index-target multiple assignment
-measured and REVERTED; no change)
+Last updated: 2026-11-02 (iteration 504: index-target masgn with a
+static-length simulation measured and REVERTED; no change)
 Base commit: `699acaf56` (adoption of run `20261102-063120`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,431** adopted from `20261102-063120` (0 regressions against the 1,405
@@ -14,6 +14,34 @@ EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,316** adopted, **7,302 expected at HEAD** (489 −3, 490 −2, 491 +5,
 492 −6, 493 −1, 494 −1, 495 +2, 496 −8, 498 +1, 502 −1).
 Corpus is **9,159** programs.
+
+Status (iteration 504, 2026-11-02): **index-target masgn with a static-length
+simulation — measured and REVERTED (no change).** Second attempt at the
+INDEX-target shape, this time simulating the receiver's length statically from
+its own array-literal write (`a[i] = v` for `i < len`, `a << v` for `i == len`,
+anything past the simulated length refused because it would need the parked nil
+padding). The arm never fired: the mutator scan protecting the simulation found
+`[]=` CALL nodes on the receiver in the same scope — the analyzer/desugarer
+lowers the masgn's own index stores into `[]=` calls BESIDE the MultiWriteNode
+(siblings, not descendants, so an ancestor test does not exclude them). The shape
+needs that lowering understood first: either those `[]=` calls are the real
+emission point (and the MultiWriteNode is a leftover) or the simulation must
+account for them; emitting both would double-assign. Reverted; tree at HEAD, gate
+green. Recorded in
+`experiments/2026-11-02-index-target-length-sim-reverted.md`.
+
+Next item, evidence-ordered: (1) understand the masgn index-store lowering in the
+ANALYZER (why `[]=` call nodes exist beside the MultiWriteNode) before any further
+index-target work — this is an analyzer question and needs `make test`; (2) the
+`nil-extension` representation rung (a store past an array's end pads with nils)
+still blocks `array_gap_is_nil`, `test_int_elem_operand_order`,
+`test_loop_bounded_index_read` and the M2 `fixable` row
+`test_array_pad_through_sequence_receiver` — the largest coherent representation
+item left; (3) a Ruby-exact `Float#to_s` (dtoa) for `test_time_to_f_nanosecond_count`
+(widest blast radius, wants a full-run rung); (4) the `Channel`/`Slice` rename
+needs the constructor (and likely `is_a?`/`case`) sites converted. The driver's
+next full run must confirm **1,449 PASS, DIFF 90, BUILDFAIL 316, REFUSED 7,302**
+and re-baseline.
 
 Status (iteration 503, 2026-11-02): **index-target multiple assignment —
 measured and REVERTED (no change).** The rest of the `multi-assign with a
