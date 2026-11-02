@@ -5165,7 +5165,7 @@ PASS        test_module_nested_reopen_yield
 REFUSED     test_module_new_without_block
 REFUSED     test_module_private_attr_reader
 REFUSED     test_module_public_instance_methods
-BUILDFAIL   test_module_relative_constant_path
+PASS        test_module_relative_constant_path
 REFUSED     test_module_reopen_after_include_ivar
 REFUSED     test_module_reopen_after_include_namespaced
 PASS        test_module_reopen_cmeth_redefine
@@ -5257,7 +5257,7 @@ REFUSED     test_nested_array_pattern_deconstruct
 REFUSED     test_nested_block_captures_outer_param
 REFUSED     test_nested_bundled_name_lexical
 PASS        test_nested_catch
-BUILDFAIL   test_nested_class_inherits_outer_same_name
+PASS        test_nested_class_inherits_outer_same_name
 PASS        test_nested_class_module_const_resolution
 REFUSED     test_nested_class_named_like_builtin
 REFUSED     test_nested_class_named_like_untabled_builtin

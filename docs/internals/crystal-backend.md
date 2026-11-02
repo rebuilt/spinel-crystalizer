@@ -7758,6 +7758,23 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 471: run `20261101-182517` adopted (1,404 PASS) (2026-11-01)
+
+The driver's delta run at the iteration-468 HEAD is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,404 /
+DIFF 93 / EXITDIFF 2 / BUILDFAIL 315 / BUILDTIMEOUT 0 / REFUSED 7,345** over
+9,159 programs, with `crystal_corpus_gate.sh` reporting 0 regressions against
+the 1,402 baseline and a clean inventory (`inventory_rc 0`, 93/93: 3 fixable,
+69 structural, 21 environmental). Its two transitions are exactly iterations
+466–467, both BUILDFAIL→PASS with no PASS lost:
+`test_nested_class_inherits_outer_same_name` (a qualified class declaration is
+emitted inside its declaring type) and `test_module_relative_constant_path`
+(that reopening follows the declaring type's kind). The baseline diff is those
+two status rows only and every gate is green. Iterations 468–470 changed nothing
+in the verdicts (468's static class names moved eleven emission hashes but no
+status; 469 and 470 were measured and reverted). Next item: the class-body
+ordering rung, which needs the analyzer to become order-aware.
+
 ### M3 iteration 468: class names come from the entity, not the runtime de-mangler (no PASS change) (2026-11-01)
 
 A class declared through a QUALIFIED path (`class D::Foo` inside `module B`) is

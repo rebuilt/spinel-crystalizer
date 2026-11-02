@@ -1,11 +1,35 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 470: class-body ordering, reverted)
-Base commit: `6f54a1065` (iteration 469, obstacle-survey frontier)
+Last updated: 2026-11-01 (iteration 471: run 20261101-182517 adopted)
+Base commit: `6fa854c65` (iteration 470, class-body ordering reverted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,404** expected at HEAD (adopted 1,402 from `20261101-170453`; +2 since);
+PASS **1,404** adopted from run `20261101-182517` (0 regressions, clean
+inventory);
 DIFF **93** (3 fixable, 69 structural / 21 environmental); BUILDFAIL **315**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,345**. Corpus is **9,159** programs.
+
+Status (iteration 471, 2026-11-01): **run `20261101-182517` adopted (1,404 PASS,
+0 regressions).** The driver's delta run at the iteration-468 HEAD is adopted
+and `test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,404 /
+DIFF 93 / EXITDIFF 2 / BUILDFAIL 315 / BUILDTIMEOUT 0 / REFUSED 7,345** over
+9,159 programs, with the corpus gate 0 regressions against the 1,402 baseline
+and a clean inventory (`inventory_rc 0`). Its two transitions are exactly
+iterations 466–467, both BUILDFAIL→PASS with no PASS lost:
+`test_nested_class_inherits_outer_same_name` (a qualified class declaration is
+emitted inside its declaring type) and `test_module_relative_constant_path`
+(that reopening follows the declaring type's kind). Iterations 468–470 changed
+no verdict (468's static class names moved eleven emission hashes but no status;
+469 and 470 were measured and reverted). The baseline diff is those two status
+rows only and every gate is green. Recorded in
+`docs/internals/crystal-backend.md`.
+Next item: the class-body ordering rung (158 sole-obstacle programs; iteration
+470 measured 5 direct gains with 4 degradations) — it needs the ANALYZER to
+become order-aware: the include transplant carrying its source position and the
+method-version table keyed on reopening order, measured first on
+`test_method_version_poly_class` and `test_include_after_call`. Other rungs
+unchanged: String mutators on an immutable String (102), the class-value
+comparison, the Hash-miss nil boundary, `Thread.current[...]` and
+`Pointer#copy_from`. The parked seams stay in `BLOCKERS.md`.
 
 Status (iteration 470, 2026-11-01): **class-body statements at their source
 position — measured and REVERTED (no change, no PASS move).** The ordering rung
