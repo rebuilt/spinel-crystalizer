@@ -1,12 +1,35 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 465: run 20261101-170453 adopted)
-Base commit: `d60e3a626` (iteration 464, nested const-path reverted)
+Last updated: 2026-11-01 (iteration 466: qualified class declarations)
+Base commit: `9b8277c70` (iteration 465, run 20261101-170453 adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,402** adopted from run `20261101-170453` (0 regressions, clean
-inventory);
-DIFF **93** (3 fixable, 69 structural / 21 environmental); BUILDFAIL **317**;
+PASS **1,403** expected at HEAD (adopted 1,402 from `20261101-170453`; +1 since);
+DIFF **93** (3 fixable, 69 structural / 21 environmental); BUILDFAIL **316**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,345**. Corpus is **9,159** programs.
+
+Status (iteration 466, 2026-11-01): **a qualified class declaration is emitted
+in its declaring module (1 BUILDFAIL→PASS).** `test_nested_class_inherits_outer_same_name`
+used `B::D::Foo` where the class is declared `class D::Foo` inside `module B`:
+the uses were spelled `B::D::B__D__Foo` (the class table's `enclosing_class`
+comes from the qualified path) while the DECLARATION was placed by lexical
+nesting in `module B`, so the constant did not exist. At the nested
+class/module emission site the body is now opened as `module <leaf of the
+class's enclosing name>` inside the current module (a reopening, legal in
+Crystal) when the declaration's constant path is QUALIFIED and names a different
+module; a first cut wrapped on any name mismatch and doubled `module C` for a
+lexically nested class, which requiring a `ConstantPathNode` declaration path
+fixes. Manifest delta is 2 programs: the target BUILDFAIL→**PASS**,
+byte-identical, with `test_module_relative_constant_path` keeping BUILDFAIL. A
+known rendering-only follow-up (probe): a qualified class rendered by `.name`
+gives `B::D::B__D__Foo` where Ruby says `B::D::Foo` (the runtime demangler
+strips only a prefix matching the PREVIOUS path segment); no corpus program in
+this delta exercises it. Gate green (inventory unchanged, ledger agree=107
+refuse=19 diverge=2). Recorded in
+`experiments/2026-11-01-qualified-class-declaration.md`.
+Next item: `test_module_relative_constant_path` (the co-case that keeps
+BUILDFAIL) and the demangler's repeated-prefix rendering, then the class-value
+comparison, the Hash-miss nil boundary, `Thread.current[...]` storage and
+`Pointer#copy_from`. The parked seams stay in `BLOCKERS.md`.
 
 Status (iteration 465, 2026-11-01): **run `20261101-170453` adopted (1,402 PASS,
 0 regressions).** The driver's delta run at the iteration-463 HEAD is adopted

@@ -20529,8 +20529,34 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
         int cp = nt_ref(g->nt, arr[i], "constant_path");
         if (cp >= 0) nm = nt_str(g->nt, cp, "name");
         int ci = nm ? comp_class_index(g->c, nm) : -1;
-        if (ci >= 0) cr_emit_class(g, &g->c->classes[ci], b, kk == NK_ModuleNode,
-                                   depth + 1, arr[i]);
+        if (ci >= 0) {
+          /* A class declared through a QUALIFIED path (`class D::Foo` inside
+             `module B`) belongs to D, not to the lexically enclosing class, so
+             its Crystal declaration is opened inside the declaring module --
+             otherwise the declaration sits in B while every use spells it
+             `B::D::...` (the spelling cr_emitted_class_name answers). */
+          int enc = g->c->classes[ci].enclosing_class;
+          char curname[256], encname[256];
+          curname[0] = encname[0] = '\0';
+          if (g->cur_class >= 0 && g->cur_class < g->c->nclasses)
+            cr_emitted_class_name(g->c, g->cur_class, curname, sizeof curname);
+          if (enc >= 0 && enc < g->c->nclasses)
+            cr_emitted_class_name(g->c, enc, encname, sizeof encname);
+          int cpd = nt_ref(g->nt, arr[i], "constant_path");
+          int qualified = cpd >= 0 && nt_kind(g->nt, cpd) == NK_ConstantPathNode;
+          int wrap = qualified && enc >= 0 && enc != g->cur_class && encname[0] &&
+                     strcmp(encname, curname) != 0;
+          const char *leafseg = NULL;
+          if (wrap) {
+            const char *ls = strstr(encname, "::");
+            while (ls) { leafseg = ls + 2; ls = strstr(ls + 2, "::"); }
+            if (leafseg && *leafseg) buf_printf(b, "module %s\n", leafseg);
+            else wrap = 0;
+          }
+          cr_emit_class(g, &g->c->classes[ci], b, kk == NK_ModuleNode,
+                        depth + 1, arr[i]);
+          if (wrap) buf_puts(b, "end\n");
+        }
         else cr_mark_unsupported(g, arr[i], "a nested class/module");
       } else if (kk == NK_ConstantWriteNode) {
         cr_emit_stmt(g, arr[i], b, 1);   /* pure declaration; hoists safely */
