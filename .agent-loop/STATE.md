@@ -1,19 +1,48 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 501: CRuby's `rb_invcmp` for
-`String#<=>`; 1 BUILDFAIL→PASS)
+Last updated: 2026-11-02 (iteration 502: a nested multiple-assignment target;
+1 REFUSED→PASS)
 Base commit: `699acaf56` (adoption of run `20261102-063120`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,431** adopted from `20261102-063120` (0 regressions against the 1,405
-baseline), **1,448 expected at HEAD** (488 +1, 489 +3, 490 +1, 492 +4, 493 +1,
-494 +1, 496 +4, 500 +1, 501 +1);
+baseline), **1,449 expected at HEAD** (488 +1, 489 +3, 490 +1, 492 +4, 493 +1,
+494 +1, 496 +4, 500 +1, 501 +1, 502 +1);
 DIFF **90** (1 fixable, 68 structural / 21 environmental; **0 rows owed**);
 BUILDFAIL **320** adopted, **316 expected at HEAD** (488 −1, 489 −3, 490 +1,
 491 −5, 492 +2, 493 ±0, 494 ±0, 495 −2, 496 +4, 498 −1, 500 −1, 501 −1);
 EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,316** adopted, **7,303 expected at HEAD** (489 −3, 490 −2, 491 +5,
-492 −6, 493 −1, 494 −1, 495 +2, 496 −8, 498 +1).
+REFUSED **7,316** adopted, **7,302 expected at HEAD** (489 −3, 490 −2, 491 +5,
+492 −6, 493 −1, 494 −1, 495 +2, 496 −8, 498 +1, 502 −1).
 Corpus is **9,159** programs.
+
+Status (iteration 502, 2026-11-02): **a nested multiple-assignment target (1
+REFUSED→PASS).** `print`/`p` routing was measured first and is already correct for
+render-only parameters (a probe over an SpStr, an Integer and nil matches CRuby),
+so that frontier item closed as a no-op. The turn took the `a multi-assign with a
+non-local target` bucket and landed its first honest slice: one level of nesting
+with all-local leaves. `(t, u), v = [s, 1], 2` destructures STATICALLY out of the
+RHS array literal — each element bound to a temp once, in Ruby's left-to-right
+order, with a nested group's own literal destructured the same way — so the types
+stay exact (a union array would break a later `t << "!"`). A nested element that
+is a CALL (`x, (y, z) = s.upcase!, [...]`, which binds a `String?`) keeps the
+refusal (measured: it emitted `sp_store_any(nil, ...)`). Notes: the analyzer's
+node table has no enum kind for a nested target (the Prism type string
+`MultiTargetNode` is the handle), and the RHS of the multi-rights form arrives as
+ONE `ArrayNode` in `value` with an EMPTY `rights` list.
+`test_string_nested_masgn_target` REFUSED→**PASS**, byte-identical; the
+deeper/effects co-cases keep their REFUSED status. Manifest delta is exactly that
+one program. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2).
+Recorded in `experiments/2026-11-02-nested-masgn-target.md`.
+
+Next item, evidence-ordered: (1) the rest of the `multi-assign with a non-local
+target` bucket — INDEX targets (`a[0], a[1] = ...`), deeper nesting, and
+`(@a, @b), c = pair`; (2) a Ruby-exact `Float#to_s` (dtoa) would unblock
+`test_time_to_f_nanosecond_count` but has the widest blast radius, so it wants a
+full-run rung; (3) the `Channel`/`Slice` rename needs the constructor (and likely
+`is_a?`/`case`) sites converted; (4) `test_splat_into_fixed_arity_builtin`'s
+`two(*k)` splat is gated inside `analyze.c` and needs `make test`. The driver's
+next full run must confirm **1,449 PASS, DIFF 90, BUILDFAIL 316, REFUSED 7,302**
+and re-baseline.
 
 Status (iteration 501, 2026-11-02): **CRuby's `rb_invcmp` for `String#<=>` with
 a foreign operand (1 BUILDFAIL→PASS).** `test_string_cmp_object_operand`

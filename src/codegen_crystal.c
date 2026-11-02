@@ -10147,6 +10147,14 @@ static int cr_node_is_literal(CrGen *g, int id) {
   }
 }
 
+/* A plain READ or literal: the only element shapes the static nested-target
+   destructuring claims (a CALL element may be nilable or side-effecting, which
+   the destructuring would have to model). */
+static int cr_node_is_plain_value(CrGen *g, int id) {
+  if (cr_node_is_literal(g, id)) return 1;
+  return id >= 0 && nt_kind(g->nt, id) == NK_LocalVariableReadNode;
+}
+
 /* A node whose evaluation has no observable side effect: safe to emit twice
    (the `enum_self_result` wrapper answers the original receiver after the
    rewritten walk, and the receiver is also the walk's first endpoint). */
@@ -19414,6 +19422,77 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
         cr_emit_expr(g, val, b);
         buf_puts(b, "\n");
         return;
+      }
+      /* A NESTED target (`(t, u), v = [s, 1], 2`): Crystal has no nested
+         destructuring, so the RHS is destructured STATICALLY out of its array
+         literal -- each element bound to a temp in Ruby's left-to-right order and
+         a nested group's own literal destructured the same way (a temp per
+         element keeps both the types exact and the evaluation single). Anything
+         but a literal element for a nested group keeps the refusal. */
+      if (!ok && mrest < 0 && mpost == 0 && val >= 0 &&
+          nt_kind(g->nt, val) == NK_ArrayNode) {
+        int en2 = 0; const int *els2 = nt_arr(g->nt, val, "elements", &en2);
+        int nest_ok = tn > 0 && en2 == tn;
+        /* A simple target's element must be a plain read/literal too (a call
+           may be nilable: `x, (y, z) = s.upcase!, [...]` binds a String?). */
+        if (nest_ok) {
+          for (int i = 0; i < tn; i++) {
+            if (nt_kind(g->nt, targets[i]) != NK_LocalVariableTargetNode) break;
+            if (!cr_node_is_plain_value(g, els2[i])) { nest_ok = 0; break; }
+          }
+        }
+        for (int i = 0; i < tn && nest_ok; i++) {
+          NodeKind tk = nt_kind(g->nt, targets[i]);
+          if (tk == NK_LocalVariableTargetNode) continue;
+          const char *tt = nt_type(g->nt, targets[i]);
+          if (!tt || !sp_streq(tt, "MultiTargetNode")) { nest_ok = 0; break; }
+          int ln = 0; const int *ls = nt_arr(g->nt, targets[i], "lefts", &ln);
+          int lr = nt_ref(g->nt, targets[i], "rest");
+          if (lr >= 0 || ln <= 0) { nest_ok = 0; break; }
+          for (int j = 0; j < ln; j++)
+            if (nt_kind(g->nt, ls[j]) != NK_LocalVariableTargetNode) { nest_ok = 0; break; }
+          int ei = els2[i];
+          if (ei < 0 || nt_kind(g->nt, ei) != NK_ArrayNode) { nest_ok = 0; break; }
+          int en3 = 0; const int *els3 = nt_arr(g->nt, ei, "elements", &en3);
+          if (en3 != ln) { nest_ok = 0; break; }
+          for (int j = 0; j < en3; j++)
+            if (!cr_node_is_plain_value(g, els3[j])) { nest_ok = 0; break; }
+        }
+        if (nest_ok) {
+          for (int i = 0; i < tn; i++) {
+            int ei = els2[i];
+            if (nt_kind(g->nt, targets[i]) == NK_LocalVariableTargetNode) {
+              const char *nm = nt_str(g->nt, targets[i], "name");
+              char mtmp[48];
+              snprintf(mtmp, sizeof mtmp, "__spmv%d", g->tmp_seq++);
+              cr_indent(b, indent);
+              buf_printf(b, "%s = ", mtmp);
+              cr_emit_expr(g, ei, b);
+              buf_puts(b, "\n");
+              if (!nm) continue;
+              cr_indent(b, indent);
+              buf_printf(b, "%s = %s\n", cr_local(nm), mtmp);
+              nameset_add(&g->locals, nm);
+              continue;
+            }
+            int ln = 0; const int *ls = nt_arr(g->nt, targets[i], "lefts", &ln);
+            int en3 = 0; const int *els3 = nt_arr(g->nt, ei, "elements", &en3);
+            for (int j = 0; j < ln; j++) {
+              const char *nm = nt_str(g->nt, ls[j], "name");
+              char mtmp[48];
+              snprintf(mtmp, sizeof mtmp, "__spmv%d", g->tmp_seq++);
+              cr_indent(b, indent);
+              buf_printf(b, "%s = ", mtmp);
+              cr_emit_expr(g, els3[j], b);
+              buf_puts(b, "\n");
+              if (!nm) continue;
+              cr_indent(b, indent);
+              buf_printf(b, "%s = %s\n", cr_local(nm), mtmp);
+              nameset_add(&g->locals, nm);
+            }
+          }
+          return;
+        }
       }
       if (!ok) { cr_mark_unsupported(g, id, "a multi-assign with a non-local target"); return; }
       /* `a, b = [], []` has no local-write node for either empty literal, so

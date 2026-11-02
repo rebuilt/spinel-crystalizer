@@ -810,7 +810,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       ordered comparison with a non-String — two gated helpers, and
       `test_string_cmp_object_operand` BUILDFAIL→PASS with a one-program
       manifest delta, so the next adoption should read **1,448 PASS, DIFF 90**,
-      BUILDFAIL **316**, REFUSED **7,303**.
+      BUILDFAIL **316**, REFUSED **7,303**. Iteration 502 lands the first slice of
+      the `multi-assign with a non-local target` bucket: one level of nested
+      targets with all-local leaves is destructured statically out of the RHS
+      array literal (a temp per element, in Ruby's order, exact types), so
+      `test_string_nested_masgn_target` REFUSED→PASS with a one-program manifest
+      delta and the next adoption should read **1,449 PASS, DIFF 90**, BUILDFAIL
+      **316**, REFUSED **7,302**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

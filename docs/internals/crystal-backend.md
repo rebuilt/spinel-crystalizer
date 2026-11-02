@@ -7798,6 +7798,26 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 502: a nested multiple-assignment target (1 REFUSED→PASS) (2026-11-02)
+
+`print`/`p` routing was measured first and is already correct for render-only
+parameters (a probe over an SpStr, an Integer and nil matches CRuby), so that
+frontier item closed as a no-op. The turn took the `a multi-assign with a
+non-local target` bucket and landed its first honest slice: one level of nesting
+with all-local leaves. `(t, u), v = [s, 1], 2` now destructures STATICALLY out of
+the RHS array literal — each element bound to a temp once, in Ruby's
+left-to-right order, and a nested group's own literal destructured the same way,
+so the types stay exact (a union array would break a later `t << "!"`). A nested
+element that is a CALL (`x, (y, z) = s.upcase!, [...]`, which binds a `String?`)
+keeps the refusal. Implementation notes: the analyzer's node table has no enum
+kind for a nested target (the Prism type string `MultiTargetNode` is the handle),
+and the RHS of the multi-rights form arrives as ONE `ArrayNode` in `value` (the
+`rights` list is empty). `test_string_nested_masgn_target` REFUSED→**PASS**,
+byte-identical; the deeper/effects co-cases keep their status. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Expected at HEAD: **PASS
+1,449**, DIFF **90**, BUILDFAIL **316**, REFUSED **7,302**. Recorded in
+`experiments/2026-11-02-nested-masgn-target.md`.
+
 ### M3 iteration 501: CRuby's `rb_invcmp` for `String#<=>` with a foreign operand (1 BUILDFAIL→PASS) (2026-11-02)
 
 `test_string_cmp_object_operand` documents CRuby's reverse-comparison protocol:
