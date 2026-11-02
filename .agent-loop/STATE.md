@@ -1,11 +1,35 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 467: reopened declaring type may be a class)
-Base commit: `8e486f279` (iteration 466, qualified class declarations)
+Last updated: 2026-11-01 (iteration 468: static class names)
+Base commit: `9bad17361` (iteration 467, reopened declaring type)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,404** expected at HEAD (adopted 1,402 from `20261101-170453`; +2 since);
 DIFF **93** (3 fixable, 69 structural / 21 environmental); BUILDFAIL **315**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,345**. Corpus is **9,159** programs.
+
+Status (iteration 468, 2026-11-01): **class names come from the entity, not the
+runtime de-mangler (no PASS change).** A class declared through a QUALIFIED path
+(`class D::Foo` inside `module B`) is emitted inside a reopening of `D`, so its
+Crystal name is `B::D::B__D__Foo`, and `sp_demangle_class_name` — which strips a
+segment prefix only when it matches the PREVIOUS path segment — cannot rebuild
+Ruby's `B::D::Foo`. The compiler already answers it: `class_ruby_name` walks the
+enclosing chain and takes the segment after the last `__`. `superclass`,
+`ancestors` and the `.name`/`.to_s`/`.inspect` arm on a class constant now spell
+names with it statically (the runtime de-mangler stays as the fallback when no
+user class resolves); a forward declaration was added because C otherwise
+assumed an `int` return. Manifest delta is 11 programs; the targeted run of all
+eleven gives no PASS regression, no new DIFF and no status change beyond
+iteration 466's own (un-adopted) gain, and the probe that started the item now
+matches CRuby (`p B::D::Foo.name` is `"B::D::Foo"`). The two remaining co-cases
+(`test_compact_path_ancestor_parent`, `test_compact_path_object_parent`) keep
+their BUILDFAIL on the next seam: a doubly-qualified path
+(`Document::Invoice::Document__Invoice__Line`) whose declaration is emitted in
+the wrong module. Gate green (inventory unchanged, ledger agree=107 refuse=19
+diverge=2). Recorded in `experiments/2026-11-01-class-ruby-name-static.md`.
+Next item: that doubly-qualified path (`Document::Invoice::...` — the wrap's
+enclosing chain for a two-level qualified declaration), then the class-value
+comparison, the Hash-miss nil boundary, `Thread.current[...]` storage and
+`Pointer#copy_from`. The parked seams stay in `BLOCKERS.md`.
 
 Status (iteration 467, 2026-11-01): **a reopened declaring type may be a CLASS (1
 BUILDFAIL→PASS).** `test_module_relative_constant_path` declares `class A::B`

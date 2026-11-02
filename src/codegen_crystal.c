@@ -26,6 +26,11 @@
 #include <string.h>
 #include <stdarg.h>
 
+/* The Ruby-visible name of a class (codegen.c): the qualified path with the
+   mangled enclosing prefix removed, which is what `Klass.superclass`,
+   `Klass.ancestors` and `.name` render. */
+const char *class_ruby_name(Compiler *c, int ci);
+
 /* ---- output buffer (defined in codegen_util.c, shared with the C backend) ---- */
 typedef struct { char *p; size_t len, cap; } Buf;
 void buf_putn(Buf *b, const char *s, size_t n);
@@ -16270,10 +16275,20 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     if (ci < 0 || comp_cmethod_in_chain(g->c, ci, name, NULL) >= 0) {
       /* not a user class with its own spelling -- keep the native path */
     } else {
-    g->uses_demangle_class = 1;
-    buf_puts(b, "sp_demangle_class_name((");
-    cr_emit_recv(g, recv, b);
-    buf_puts(b, ").name)");
+    const char *crn = class_ruby_name(g->c, ci);
+    if (crn) {
+      /* The Ruby name is known statically; the runtime de-mangler cannot
+         rebuild a qualified declaration's doubled prefix (`B::D::B__D__Foo`
+         vs Ruby's `B::D::Foo`). */
+      buf_puts(b, "\"");
+      cr_emit_escaped(b, crn, strlen(crn));
+      buf_puts(b, "\"");
+    } else {
+      g->uses_demangle_class = 1;
+      buf_puts(b, "sp_demangle_class_name((");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ").name)");
+    }
     return 1;
     }
   }
@@ -16300,12 +16315,10 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         comp_cmethod_in_chain(g->c, sci, "superclass", NULL) < 0) {
       int par = g->c->classes[sci].parent;
       if (par >= 0 && par < g->c->nclasses) {
-        char full[256];
-        cr_emitted_class_name(g->c, par, full, sizeof full);
-        g->uses_demangle_class = 1;
-        buf_puts(b, "SpClassName.new(sp_demangle_class_name(\"");
-        cr_emit_escaped(b, full, strlen(full));
-        buf_puts(b, "\"))");
+        const char *rn = class_ruby_name(g->c, par);
+        buf_puts(b, "SpClassName.new(\"");
+        cr_emit_escaped(b, rn ? rn : "Object", rn ? strlen(rn) : 6);
+        buf_puts(b, "\")");
       } else {
         buf_puts(b, "SpClassName.new(\"Object\")");
       }
@@ -16336,13 +16349,13 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         int emitted = 0;
         int saw_object = 0;
         for (int i = 0; i < nc; i++) {
-          char full[256];
-          cr_emitted_class_name(g->c, chain[i], full, sizeof full);
-          if (sp_streq(full, "Object")) saw_object = 1;
+          const char *rn = class_ruby_name(g->c, chain[i]);
+          if (!rn) continue;
+          if (sp_streq(rn, "Object")) saw_object = 1;
           if (emitted++) buf_puts(b, ", ");
-          buf_puts(b, "SpClassName.new(sp_demangle_class_name(\"");
-          cr_emit_escaped(b, full, strlen(full));
-          buf_puts(b, "\"))");
+          buf_puts(b, "SpClassName.new(\"");
+          cr_emit_escaped(b, rn, strlen(rn));
+          buf_puts(b, "\")");
         }
         if (!saw_object) {
           if (emitted++) buf_puts(b, ", ");

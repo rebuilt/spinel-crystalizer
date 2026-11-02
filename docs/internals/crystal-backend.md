@@ -7758,6 +7758,27 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 468: class names come from the entity, not the runtime de-mangler (no PASS change) (2026-11-01)
+
+A class declared through a QUALIFIED path (`class D::Foo` inside `module B`) is
+emitted inside a reopening of `D`, so its Crystal name is `B::D::B__D__Foo`, and
+the runtime `sp_demangle_class_name` — which strips a segment prefix only when it
+matches the PREVIOUS path segment — cannot rebuild Ruby's `B::D::Foo`. The
+compiler already answers it: `class_ruby_name` walks the enclosing chain and
+takes the segment after the last `__`. `superclass`, `ancestors` and the
+`.name`/`.to_s`/`.inspect` arm on a class constant now spell names with it
+statically (the runtime de-mangler stays only as the fallback when no user class
+resolves). Manifest delta is 11 programs; the targeted run of all eleven gives
+no PASS regression, no new DIFF and no status change beyond iteration 466's own
+gain, and the probe that started the item now matches CRuby
+(`p B::D::Foo.name` is `"B::D::Foo"`). The two remaining co-cases
+(`test_compact_path_ancestor_parent`, `test_compact_path_object_parent`) keep
+their BUILDFAIL on the next seam: a doubly-qualified path
+(`Document::Invoice::Document__Invoice__Line`) whose declaration is emitted in
+the wrong module. Gate green. Expected at HEAD: PASS 1,404, DIFF 93 (3
+fixable), BUILDFAIL 315, REFUSED 7,345. Recorded in
+`experiments/2026-11-01-class-ruby-name-static.md`.
+
 ### M3 iteration 467: a reopened declaring type may be a CLASS (1 BUILDFAIL→PASS) (2026-11-01)
 
 `test_module_relative_constant_path` declares `class A::B` inside `module M`
