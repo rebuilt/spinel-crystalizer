@@ -1,11 +1,34 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 464: nested const-path spelling, reverted)
-Base commit: `0d3e4e1e9` (iteration 463, Klass.ancestors)
+Last updated: 2026-11-01 (iteration 465: run 20261101-170453 adopted)
+Base commit: `d60e3a626` (iteration 464, nested const-path reverted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,402** expected at HEAD (adopted 1,397 from `20261101-153116`; +5 since);
+PASS **1,402** adopted from run `20261101-170453` (0 regressions, clean
+inventory);
 DIFF **93** (3 fixable, 69 structural / 21 environmental); BUILDFAIL **317**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,345**. Corpus is **9,159** programs.
+
+Status (iteration 465, 2026-11-01): **run `20261101-170453` adopted (1,402 PASS,
+0 regressions).** The driver's delta run at the iteration-463 HEAD is adopted
+and `test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,402 /
+DIFF 93 / EXITDIFF 2 / BUILDFAIL 317 / BUILDTIMEOUT 0 / REFUSED 7,345** over
+9,159 programs, with the corpus gate 0 regressions against the 1,397 baseline
+and a CLEAN inventory (`inventory_rc 0`, 93/93: 3 fixable, 69 structural, 21
+environmental). Its five transitions are exactly iterations 459 and 462–463, all
+gains, with no PASS lost: the poly `slice!`
+(`test_yield_receiver_builtin_star_plusat_prepend_slice_bang`),
+`Klass.superclass` as a class value (`test_class_superclass`,
+`test_class_paren_superclass` — the latter also covers the `ancestors` arm) and
+`test_superclass_named_where_header_stands` /
+`test_superclass_self_in_class_body`. The baseline diff is those five status
+rows only and every gate is green. Recorded in
+`docs/internals/crystal-backend.md`.
+Next item: the class table's `enclosing_class`/`parent` for a qualified
+declaration (`class D::Foo` inside `module B`) — dump both for `B::D::Foo` and
+`B::C::Foo` before any emitter change, with `test_compact_path_ancestor_parent`
+and `test_const_alias_class_case_when` as co-cases; then the class-value
+comparison, the Hash-miss nil boundary, `Thread.current[...]` storage and
+`Pointer#copy_from`. The parked seams stay in `BLOCKERS.md`.
 
 Status (iteration 464, 2026-11-01): **nested constant-path spelling — measured
 and REVERTED (no change, no PASS move).** `test_nested_class_inherits_outer_same_name`

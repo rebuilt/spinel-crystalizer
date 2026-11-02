@@ -1537,7 +1537,7 @@ PASS        test_class_ordering_unrelated_nil
 REFUSED     test_class_ordering_vs_data
 REFUSED     test_class_own_name_cmethod_any_value
 DIFF        test_class_own_to_s_inspect_display
-REFUSED     test_class_paren_superclass
+PASS        test_class_paren_superclass
 REFUSED     test_class_pattern_user_object
 REFUSED     test_class_phase2_name_eq
 REFUSED     test_class_prepend_ancestors
@@ -1558,7 +1558,7 @@ REFUSED     test_class_singleton_methods
 BUILDFAIL   test_class_spaceship
 REFUSED     test_class_subclasses
 REFUSED     test_class_subclasses_name
-REFUSED     test_class_superclass
+PASS        test_class_superclass
 PASS        test_class_superclass_class_new
 REFUSED     test_class_table_loop_status_classes
 REFUSED     test_class_table_loop_values
@@ -8442,9 +8442,9 @@ REFUSED     test_superclass_missing_body_skipped
 REFUSED     test_superclass_missing_in_module
 REFUSED     test_superclass_missing_qualified_path
 REFUSED     test_superclass_missing_rescued
-BUILDFAIL   test_superclass_named_where_header_stands
+PASS        test_superclass_named_where_header_stands
 REFUSED     test_superclass_path_moved_class
-BUILDFAIL   test_superclass_self_in_class_body
+PASS        test_superclass_self_in_class_body
 REFUSED     test_super_ensure_discarded_return
 REFUSED     test_super_extend_inherited_block
 REFUSED     test_super_forward_block_given
@@ -9094,7 +9094,7 @@ PASS        test_yield_receiver_builtin_shuffle
 PASS        test_yield_receiver_builtin_sort_bang
 REFUSED     test_yield_receiver_builtin_sort_by_blockless_declines
 PASS        test_yield_receiver_builtin_sort_still_hand_written
-BUILDFAIL   test_yield_receiver_builtin_star_plusat_prepend_slice_bang
+PASS        test_yield_receiver_builtin_star_plusat_prepend_slice_bang
 PASS        test_yield_receiver_builtin_succ
 REFUSED     test_yield_receiver_builtin_succ_symbol
 PASS        test_yield_receiver_builtin_sum

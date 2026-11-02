@@ -7758,6 +7758,24 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 465: run `20261101-170453` adopted (1,402 PASS) (2026-11-01)
+
+The driver's delta run at the iteration-463 HEAD is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,402 /
+DIFF 93 / EXITDIFF 2 / BUILDFAIL 317 / BUILDTIMEOUT 0 / REFUSED 7,345** over
+9,159 programs, with `crystal_corpus_gate.sh` reporting 0 regressions against
+the 1,397 baseline and a CLEAN inventory (`inventory_rc 0`, 93/93: 3 fixable,
+69 structural, 21 environmental). Its five transitions are exactly iterations
+459 and 462–463, all gains, with no PASS lost:
+`test_yield_receiver_builtin_star_plusat_prepend_slice_bang` BUILDFAIL→PASS
+(the poly `slice!`), `test_class_superclass` and `test_class_paren_superclass`
+REFUSED→PASS (`Klass.superclass` as a class value),
+`test_superclass_named_where_header_stands` and
+`test_superclass_self_in_class_body` BUILDFAIL→PASS, and
+`test_class_paren_superclass` also covers iteration 463's `ancestors` arm. The
+baseline diff is those five status rows only and every gate is green. Next item:
+the class table's `enclosing_class`/`parent` for a qualified declaration.
+
 ### M3 iteration 463: `Klass.ancestors` as an array of class values (1 REFUSED→PASS) (2026-11-01)
 
 The class-value surface beside `superclass`: `test_nested_class_inherits_outer_same_name`

@@ -565,7 +565,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       prepends a module keeps the old path), fixing
       `test_class_paren_superclass` REFUSED→PASS with two manifest rows and no
       regressions, so the next adoption should read **1,402 PASS, DIFF 93
-      (3 fixable), BUILDFAIL 317, REFUSED 7,345**. The
+      (3 fixable), BUILDFAIL 317, REFUSED 7,345**. Iteration 465 adopts run
+      `20261101-170453`: **1,402 PASS / DIFF 93 / BUILDFAIL 317 / REFUSED
+      7,345** with a clean inventory (`inventory_rc 0`), its five transitions
+      exactly iterations 459 and 462–463 (all gains), 0 regressions, the
+      baseline re-baselined. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
