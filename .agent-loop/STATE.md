@@ -1,12 +1,42 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 482: each_with_index passthrough, +6 PASS)
-Base commit: `a0a2608c7` (iteration 481, Array.new(n) fills nils)
+Last updated: 2026-11-02 (iteration 483: self-return + conditional break, +1 PASS)
+Base commit: `294d46573` (iteration 482, each_with_index passthrough)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,426** expected at HEAD (adopted 1,405 from `20261101-193803`; +21 since);
-DIFF **91** (2 fixable, 68 structural / 21 environmental; 3 rows OWED);
+PASS **1,427** expected at HEAD (adopted 1,405 from `20261101-193803`; +22 since);
+DIFF **90** (2 fixable, 67 structural / 21 environmental; 2 rows OWED);
 BUILDFAIL **317**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,323**.
 Corpus is **9,159** programs.
+
+Status (iteration 483, 2026-11-02): **self-returning iterators with a conditional
+break (+1 PASS).** Ruby's elements iterators answer the BREAK value when the block
+breaks and the RECEIVER when it never does; Crystal's `each` answers the break
+value but nil otherwise, so the call's value cannot tell "broke with nil" from
+"did not break", and `tap` cannot express a break at all — which is why
+`cr_emit_self_return_wrap` skipped the whole call. It now emits
+`(t = recv; hit = false; v = t.each { …; hit = true; break 9 }; hit ? v : t)`,
+with the block's own `break` sites setting the flag (the NK_BreakNode arm, only
+when the break's nearest enclosing block is the wrapped one — a break inside a
+nested block or a `while`/`until`/`for` is left alone), probed against CRuby on
+valued/none/bare break shapes first. Three gates: an ALWAYS-breaking block keeps
+the plain spelling (`test_valued_break_deep` measured PASS→BUILDFAIL without it:
+`Int64#+` rejects `Array(Int64) | Int64`), a concretely-typed call keeps it, and
+the union is only emitted where the value is merely rendered (`p`/`puts`/`print`/
+`pp`/`inspect` argument). Manifest delta is exactly two programs:
+`test_valued_break_recv` REFUSED→**PASS** (it was one of iteration 482's three
+owed DIFF rows, so only two are owed now: `test_hash_nil_key_local_copy`,
+`test_nested_table_iter`) and `test_block_next_value_join` (answer unchanged).
+Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-02-self-return-conditional-break.md`. Known limit: a break
+value needed in a TYPED position still keeps the plain spelling (nil on the
+no-break path), which needs the analyzer to type the call as the union it is.
+
+Next item: (1) the two owed DIFF rows are added at the next adoption; (2) the
+corrected frontier's immutable-String `<<` bucket (95 sole-obstacle) — the
+container-element and Struct-member read seams; (3) `Array#compact`/`Hash#compact`
+on a boxed carrier keeps nil wrappers (measured divergence, no corpus program
+exercises it yet); (4) `Hash.new(default)` in value position (24). The driver's
+next full run must confirm **1,427** and re-baseline.
 
 Status (iteration 482, 2026-11-02): **`each_with_index` through the enum
 passthrough (+6 PASS).** `each_with_index` is one of the names served by the

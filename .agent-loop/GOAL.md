@@ -645,6 +645,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       next adoption) and 3 REFUSED→BUILDFAIL exposures, so the next adoption
       should read **1,426 PASS, DIFF 91 (2 fixable)**, BUILDFAIL **317**,
       REFUSED **7,323**.
+      Iteration 483 models Ruby's self-returning iterators with a CONDITIONAL
+      break: `(t = recv; hit = false; v = t.each { …; hit = true; break 9 };
+      hit ? v : t)`, with the block's own break sites setting the flag, gated to
+      blocks that do not always break, calls the analyzer left poly, and values
+      that are merely rendered. `test_valued_break_recv` REFUSED→PASS (one of
+      iteration 482's owed DIFF rows), manifest delta two programs, so the next
+      adoption should read **1,427 PASS, DIFF 90 (2 fixable)**, BUILDFAIL
+      **317**, REFUSED **7,323**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

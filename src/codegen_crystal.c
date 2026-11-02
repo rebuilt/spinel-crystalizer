@@ -216,6 +216,9 @@ typedef struct {
      the blockless copy's `yield` becomes a raise (Ruby answers LocalJumpError
      there; stdout is empty from that line either way). */
   int blockcopy;
+  int self_ret_block;   /* the block node whose `break` sites must set the
+                           self-return hit flag (-1 when not emitting one) */
+  char self_ret_hit[32];/* the emitted `hit` local for that block */
   int tmp_seq;          /* counter for synthetic emitter-local names, so two
                            desugarings in one method never collide */
   int uses_last_error;  /* set by a whole-program pre-pass when any `$!` read or
@@ -11087,10 +11090,37 @@ static int cr_iter_returns_self(const char *n) {
          sp_streq(n, "downto") || sp_streq(n, "times") || sp_streq(n, "step");
 }
 
+/* True when the block's body ends in a `break`, so every iteration path that
+   finishes answers the break value and the receiver temp is never the answer.
+   Such a call keeps the plain spelling: the break value is already the call's
+   value, and wrapping it would only widen its Crystal type with the receiver. */
+static int cr_block_always_breaks(CrGen *g, int block) {
+  if (block < 0) return 0;
+  int body = nt_ref(g->nt, block, "body");
+  if (body < 0 || nt_kind(g->nt, body) != NK_StatementsNode) return 0;
+  int tail = cr_tail_stmt(g, body);
+  return tail >= 0 && nt_kind(g->nt, tail) == NK_BreakNode;
+}
+/* True when the node's value is only RENDERED (an argument of p/puts/print/pp/
+   inspect), where any type is acceptable. */
+static int cr_value_is_printed(CrGen *g, int id) {
+  int p = (g->parent && id >= 0) ? g->parent[id] : -1;
+  if (p < 0) return 0;
+  const char *t = nt_type(g->nt, p);
+  if (!t || !sp_streq(t, "ArgumentsNode")) return 0;
+  int c = g->parent[p];
+  if (c < 0 || nt_kind(g->nt, c) != NK_CallNode) return 0;
+  const char *n = nt_str(g->nt, c, "name");
+  return n && (sp_streq(n, "p") || sp_streq(n, "puts") || sp_streq(n, "print") ||
+               sp_streq(n, "pp") || sp_streq(n, "inspect"));
+}
+
 /* A self-returning iterator whose value is used: wrap it as
    `recv.tap { |r| r.m(args) { blk } }`, which answers the receiver after one
    evaluation of it. A `break` in the block makes the iterator answer the break
-   value (nil or the value) in BOTH languages, so such a call is left alone.
+   value, which `tap` cannot express, so such a call takes the hit-flag form
+   below instead (unless every path breaks, where the plain spelling already
+   answers the break value).
    Returns 1 when it emitted the call. */
 static int cr_emit_self_return_wrap(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
@@ -11132,7 +11162,24 @@ static int cr_emit_self_return_wrap(CrGen *g, const CrCall *c, Buf *b) {
   if (cr_is_poly(rt) && !naked_cont) return 0;
   if (cr_user_method_ok(g, name, rt, 0)) return 0;
   if (nt_safe_nav(g->nt, id)) return 0;       /* safe-nav has its own path */
-  if (cr_subtree_has_kind(g, block, NK_BreakNode)) return 0;
+  int has_break = cr_subtree_has_kind(g, block, NK_BreakNode);
+  /* A block that always breaks already answers the break value through the
+     plain call, so neither the tap form nor the hit-flag form is needed. */
+  if (has_break && cr_block_always_breaks(g, block)) return 0;
+  /* The hit-flag form's type is the union of the break value and the receiver,
+     which a caller the analyzer typed concretely cannot take (`sum +=
+     once()`). When the analyzer has committed to a non-poly type for this
+     call, keep the plain spelling: the break value is then the whole answer on
+     every path that ends the iteration, which is what that type says. */
+  if (has_break) {
+    TyKind bvt = comp_ntype(g->c, id);
+    if (!cr_is_poly(bvt) && bvt != TY_UNKNOWN) return 0;
+    /* The hit-flag form's type is the union of the break value and the
+       receiver. Only a RENDERED value (a p/puts argument) can take that
+       unconditionally; a typed use (`sum += once()`) must keep the plain
+       spelling, whose break value the analyzer's type already describes. */
+    if (!cr_value_is_printed(g, id)) return 0;
+  }
   /* The analyzer rewrites a block iterator on a Range or Hash to
      `recv.to_a.<iter>`, but Ruby's answer is the RECEIVER, and Crystal's Range
      and Hash answer the same window iterators directly (the element shape is
@@ -11157,6 +11204,33 @@ static int cr_emit_self_return_wrap(CrGen *g, const CrCall *c, Buf *b) {
   const char *mname = cr_translate_name(g, id, recv, name);
   char tmp[48];
   snprintf(tmp, sizeof tmp, "__cr_ret%d", g->tmp_seq++);
+  if (has_break) {
+    /* A block that can BREAK makes the iterator answer the break value, and
+       Crystal's own iterator returns nil when it did not break -- so the
+       receiver and a `break nil` are indistinguishable from the call's value.
+       Record the break instead: the receiver is evaluated once into a temp, the
+       block's own `break` sites set a hit flag (see the NK_BreakNode arm), and
+       the call answers the break value only when the flag was set. `tap` cannot
+       express this, since it discards the block's control flow. */
+    char val[32], hit[32];
+    snprintf(val, sizeof val, "__cr_val%d", g->tmp_seq++);
+    snprintf(hit, sizeof hit, "__cr_hit%d", g->tmp_seq++);
+    buf_printf(b, "(%s = ", tmp);
+    cr_emit_recv(g, tap_recv, b);
+    buf_printf(b, "; %s = false; %s = %s.%s(", hit, val, tmp, mname);
+    cr_emit_args(g, argv, argc, b);
+    buf_puts(b, ")");
+    int saved_blk = g->self_ret_block;
+    char saved_hit[32];
+    memcpy(saved_hit, g->self_ret_hit, sizeof saved_hit);
+    g->self_ret_block = block;
+    snprintf(g->self_ret_hit, sizeof g->self_ret_hit, "%s", hit);
+    cr_emit_block(b, g, block, 0, recv, name);
+    g->self_ret_block = saved_blk;
+    memcpy(g->self_ret_hit, saved_hit, sizeof saved_hit);
+    buf_printf(b, "; %s ? %s : %s)", hit, val, tmp);
+    return 1;
+  }
   cr_emit_recv(g, tap_recv, b);
   buf_printf(b, ".tap { |%s| %s.%s(", tmp, tmp, mname);
   cr_emit_args(g, argv, argc, b);
@@ -17744,14 +17818,26 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
           !(sym_op && sp_streq(real, "reduce")) && recv < 0 && argc >= 1) {
         /* Ruby's each_with_index answers its RECEIVER (as `each` does), while
            Crystal's answers nil, so a value-position use keeps the receiver in
-           a temp rather than evaluating the receiver twice. */
+           a temp rather than evaluating the receiver twice. A block that can
+           BREAK makes the iterator answer the break value instead, and Crystal
+           returns nil for both "broke with nil" and "did not break", so the
+           block's break sites set a hit flag (see the NK_BreakNode arm) and the
+           call answers the break value only when it fired. */
         int ewi_val = sp_streq(real, "each_with_index") && g->cur_ctx.value;
-        char ewi_t[32];
+        int ewi_brk = ewi_val && cr_subtree_has_kind(g, block, NK_BreakNode) &&
+                      !cr_block_always_breaks(g, block);
+        char ewi_t[32], ewi_v[32], ewi_h[32];
         if (ewi_val) {
           snprintf(ewi_t, sizeof ewi_t, "__spkf%d", g->tmp_seq++);
           buf_printf(b, "(%s = ", ewi_t);
           cr_emit_recv(g, argv[0], b);
-          buf_printf(b, "; %s.%s(", ewi_t, real);
+          buf_puts(b, "; ");
+          if (ewi_brk) {
+            snprintf(ewi_h, sizeof ewi_h, "__spkf%d", g->tmp_seq++);
+            snprintf(ewi_v, sizeof ewi_v, "__spkf%d", g->tmp_seq++);
+            buf_printf(b, "%s = false; %s = ", ewi_h, ewi_v);
+          }
+          buf_printf(b, "%s.%s(", ewi_t, real);
         } else {
           cr_emit_recv(g, argv[0], b);
           buf_printf(b, ".%s(", real);
@@ -17761,8 +17847,20 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
           cr_emit_expr(g, argv[i], b);
         }
         buf_puts(b, ")");
-        if (block >= 0) cr_emit_block(b, g, block, 0, argv[0], ruby);
-        if (ewi_val) buf_printf(b, "; %s)", ewi_t);
+        if (block >= 0 && ewi_brk) {
+          int saved_blk2 = g->self_ret_block;
+          char saved_hit2[32];
+          memcpy(saved_hit2, g->self_ret_hit, sizeof saved_hit2);
+          g->self_ret_block = block;
+          snprintf(g->self_ret_hit, sizeof g->self_ret_hit, "%s", ewi_h);
+          cr_emit_block(b, g, block, 0, argv[0], ruby);
+          g->self_ret_block = saved_blk2;
+          memcpy(g->self_ret_hit, saved_hit2, sizeof saved_hit2);
+        } else if (block >= 0) {
+          cr_emit_block(b, g, block, 0, argv[0], ruby);
+        }
+        if (ewi_brk) buf_printf(b, "; %s ? %s : %s)", ewi_h, ewi_v, ewi_t);
+        else if (ewi_val) buf_printf(b, "; %s)", ewi_t);
         return;
       }
       cr_mark_unsupportedf(g, id, "a compiler-synthesized helper call (`%s`)", name);
@@ -19542,6 +19640,25 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
       return;
     }
     case NK_BreakNode: {
+      /* A break that belongs to the block being wrapped for self-return (see
+         cr_emit_self_return_wrap) records that it fired. A break inside a
+         nested block or a loop of its own exits THAT construct, so the walk
+         stops at the first one it meets. */
+      if (g->self_ret_block >= 0) {
+        int bnd = id;
+        int owns = 0;
+        while (bnd >= 0) {
+          NodeKind bk = nt_kind(g->nt, bnd);
+          if (bk == NK_BlockNode) { owns = (bnd == g->self_ret_block); break; }
+          if (bk == NK_WhileNode || bk == NK_UntilNode || bk == NK_ForNode)
+            break;
+          bnd = g->parent ? g->parent[bnd] : -1;
+        }
+        if (owns) {
+          cr_indent(b, indent);
+          buf_printf(b, "%s = true\n", g->self_ret_hit);
+        }
+      }
       cr_indent(b, indent); buf_puts(b, "break");
       cr_emit_ctl_value(g, id, b);
       buf_puts(b, "\n");
@@ -21082,6 +21199,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   CrGen g; memset(&g, 0, sizeof g);
   g.c = c; g.nt = nt;
   g.first_unsup = -1;
+  g.self_ret_block = -1;
   g.ctx.value = 1;
   g.cur_class = -1;
   /* Pre-pass over the whole program for `$!`: its slot and the save/restore

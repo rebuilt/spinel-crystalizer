@@ -7758,6 +7758,31 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 483: self-returning iterators with a conditional break (1 REFUSED→PASS) (2026-11-02)
+
+Ruby's self-returning element iterators answer the BREAK value when the block
+breaks and the RECEIVER when it never does; Crystal's `each` answers the break
+value but nil otherwise, so the call's value alone cannot tell "broke with nil"
+from "did not break", and `tap` (the break-free wrap) cannot express a break at
+all — which is why the emitter skipped the whole call. It now emits
+`(t = recv; hit = false; v = t.each { …; hit = true; break 9 }; hit ? v : t)`:
+the receiver is evaluated once into a temp, and the block's own `break` sites set
+`hit` first (the NK_BreakNode arm does it when the break's nearest enclosing
+block is the wrapped one; a break inside a nested block or a `while`/`until`/`for`
+is left alone). Probed against CRuby on all three shapes before implementing.
+Three gates keep it honest and type-safe: an ALWAYS-breaking block keeps the
+plain spelling (`test_valued_break_deep` is `[1,2,3].each { break deep(n-1)+1 }`
+and measured PASS→BUILDFAIL without this gate, `Int64#+` rejecting
+`Array(Int64) | Int64`); a call the analyzer typed concretely keeps it too; and
+the union is only emitted where the value is merely RENDERED (a
+`p`/`puts`/`print`/`pp`/`inspect` argument). The `each_with_index` passthrough
+uses the same form. Manifest delta is exactly two programs:
+`test_valued_break_recv` REFUSED→**PASS** and `test_block_next_value_join`
+(PASS→PASS, answer unchanged). Gate green (`JOBS=12`, ledger agree=107 refuse=19
+diverge=2). Expected at HEAD: **PASS 1,427**, DIFF **90** (2 fixable),
+BUILDFAIL **317**, REFUSED **7,323**. Recorded in
+`experiments/2026-11-02-self-return-conditional-break.md`.
+
 ### M3 iteration 482: `each_with_index` through the enum passthrough (6 REFUSED→PASS) (2026-11-02)
 
 `each_with_index` is served by the analyzer's Ruby-level `Enumerable` fallback:
