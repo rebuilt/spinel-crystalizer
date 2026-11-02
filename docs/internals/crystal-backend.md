@@ -7758,6 +7758,24 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 472: `sort` on a poly receiver sorts Hash pairs (1 BUILDFAIL→PASS) (2026-11-01)
+
+`test_yield_receiver_sort_reverse_site_kinds` calls `yield.sort` with an Array
+site and a Hash site: Ruby's `Hash#sort` answers the `[key, value]` PAIRS, and
+Crystal's Hash has no `sort` at all, while the existing Hash-pairs arm keys on a
+concrete hash receiver (a `yield` is poly). A gated `sp_sort_any` now dispatches:
+a Hash becomes `to_a.map { |kv| [kv[0], kv[1]] }` sorted with the Ruby
+comparator `sp_cmp_any` (so an incomparable pair raises ArgumentError as Ruby
+does), and an `Array(T)` keeps the native `sort`. A zero-argument `sort` with no
+block on a POLY/UNKNOWN receiver routes through it (a user-defined `sort` keeps
+its path). Manifest delta is 5 programs; the targeted run gives exactly one
+transition — the target BUILDFAIL→**PASS**, byte-identical on all four lines —
+with the four baselined PASSes holding (`test_issue_2928`, `test_issue_2935`,
+`test_yield_receiver_builtin_shuffle`,
+`test_yield_receiver_builtin_sort_still_hand_written`). Gate green. Expected at
+HEAD: **PASS 1,405**, DIFF 93 (3 fixable), BUILDFAIL **314**, REFUSED 7,345.
+Recorded in `experiments/2026-11-01-poly-sort-hash-pairs.md`.
+
 ### M3 iteration 471: run `20261101-182517` adopted (1,404 PASS) (2026-11-01)
 
 The driver's delta run at the iteration-468 HEAD is adopted and

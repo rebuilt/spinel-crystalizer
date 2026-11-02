@@ -584,7 +584,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `20261101-182517`: **1,404 PASS / DIFF 93 / BUILDFAIL 315 / REFUSED
       7,345** with a clean inventory, its two transitions exactly iterations
       466–467 (both BUILDFAIL→PASS), 0 regressions, the baseline re-baselined.
-      The
+      Iteration 472 sorts a Hash's `[key, value]` pairs through a gated
+      `sp_sort_any` dispatch (an `Array(T)` keeps the native `sort`; the pair
+      form uses `sp_cmp_any` so an incomparable pair raises ArgumentError) —
+      `test_yield_receiver_sort_reverse_site_kinds` BUILDFAIL→PASS with five
+      manifest rows and no regressions, so the next adoption should read
+      **1,405 PASS, DIFF 93 (3 fixable), BUILDFAIL 314, REFUSED 7,345**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`

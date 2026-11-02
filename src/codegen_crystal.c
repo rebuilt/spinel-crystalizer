@@ -410,6 +410,8 @@ typedef struct {
   int uses_percent_any; /* a `%` whose argument is a nilable global was
                            emitted; the runtime formatter (Ruby's %p, and nil
                            as Ruby's format takes it) is appended then. */
+  int uses_sort_any;    /* `sort` on a poly/unknown receiver was emitted; the
+                           Hash-pairs / Array dispatch is appended then. */
   int uses_mut_to_s;    /* a `to_s` handed to a `String | SpStr` parameter was
                            emitted; the identity/empty-string helper is
                            appended then. */
@@ -13709,6 +13711,18 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* `sort` (no block) on a POLY/UNKNOWN receiver: an Array sorts its elements
+     and a Hash its [key, value] pairs, which Crystal's Hash does not have. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "sort") &&
+      (srt == TY_POLY || srt == TY_UNKNOWN) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_sort_any = 1;
+    g->uses_cmp_any = 1;
+    buf_puts(b, "sp_sort_any(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* A zero-argument `prepend` on a POLY/UNKNOWN receiver (a `yield`, a mixed
      site): Ruby answers the receiver for a String or an Array and raises
      NoMethodError otherwise, so the kind is decided at run time. */
@@ -21466,6 +21480,19 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_step2_i(x, limit, by)\n"
     "  raise NoMethodError.new(\"undefined method 'step' for an instance of #{x.class}\")\n"
+    "end\n\n");
+
+  /* Ruby's `sort` on a poly receiver: an Array sorts its elements, a Hash
+     sorts its [key, value] PAIRS (Ruby's Hash#sort answers pairs), and an
+     enumerable with no ordering raises. sp_cmp_any is the Ruby comparator, so
+     an incomparable pair raises ArgumentError as Ruby does. Appended only when
+     used. */
+  if (g.uses_sort_any) buf_puts(&b,
+    "def sp_sort_any(x : Hash) : Array\n"
+    "  x.to_a.map { |kv| [kv[0], kv[1]] }.sort { |a, b| sp_cmp_any(a, b) }\n"
+    "end\n"
+    "def sp_sort_any(x : Array(T)) : Array(T) forall T\n"
+    "  x.sort\n"
     "end\n\n");
 
   /* `+` on a poly/union receiver. Appended only when used. */

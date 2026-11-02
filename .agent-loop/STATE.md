@@ -1,12 +1,34 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 471: run 20261101-182517 adopted)
-Base commit: `6fa854c65` (iteration 470, class-body ordering reverted)
+Last updated: 2026-11-01 (iteration 472: sort on a poly receiver)
+Base commit: `c44689642` (iteration 471, run 20261101-182517 adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,404** adopted from run `20261101-182517` (0 regressions, clean
-inventory);
-DIFF **93** (3 fixable, 69 structural / 21 environmental); BUILDFAIL **315**;
+PASS **1,405** expected at HEAD (adopted 1,404 from `20261101-182517`; +1 since);
+DIFF **93** (3 fixable, 69 structural / 21 environmental); BUILDFAIL **314**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,345**. Corpus is **9,159** programs.
+
+Status (iteration 472, 2026-11-01): **`sort` on a poly receiver sorts Hash pairs
+(1 BUILDFAIL→PASS).** `test_yield_receiver_sort_reverse_site_kinds` calls
+`yield.sort` with an Array site and a Hash site: Ruby's `Hash#sort` answers the
+`[key, value]` PAIRS, and Crystal's Hash has no `sort`, while the existing
+Hash-pairs arm keys on a concrete hash receiver (a `yield` is poly). A gated
+`sp_sort_any` dispatches: a Hash becomes `to_a.map { |kv| [kv[0], kv[1]] }`
+sorted with the Ruby comparator `sp_cmp_any` (an incomparable pair raises
+ArgumentError as Ruby does), and an `Array(T)` keeps the native `sort`. A
+zero-argument `sort` with no block on a POLY/UNKNOWN receiver routes through it
+(a user-defined `sort` keeps its path). Manifest delta is 5 programs; the
+targeted run gives exactly one transition — the target BUILDFAIL→**PASS**,
+byte-identical on all four lines — with four baselined PASSes holding and no new
+DIFF. Gate green (inventory unchanged, ledger agree=107 refuse=19 diverge=2).
+Recorded in `experiments/2026-11-01-poly-sort-hash-pairs.md`.
+Next item: the class-body ordering rung (158 sole-obstacle programs; iteration
+470 measured 5 direct gains with 4 degradations) — it needs the ANALYZER to
+become order-aware (the include transplant carrying its source position, the
+method-version table keyed on reopening order), measured first on
+`test_method_version_poly_class` and `test_include_after_call`. Other rungs
+unchanged: String mutators on an immutable String (102), the class-value
+comparison, the Hash-miss nil boundary, `Thread.current[...]` and
+`Pointer#copy_from`. The parked seams stay in `BLOCKERS.md`.
 
 Status (iteration 471, 2026-11-01): **run `20261101-182517` adopted (1,404 PASS,
 0 regressions).** The driver's delta run at the iteration-468 HEAD is adopted
