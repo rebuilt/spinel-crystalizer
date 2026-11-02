@@ -7798,6 +7798,26 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 506: `Integer#step`'s self-return and non-numeric step operand — measured and REVERTED (no change) (2026-11-02)
+
+`test_step_boxed_operands` (BUILDFAIL) was taken on. Three pieces were measured:
+the non-numeric step operand (`f.step(3, "s")` raises Ruby's
+`ArgumentError: comparison of String with 0 failed`; a gated `sp_step_bad`
+helper emits that raise and the program builds past the seam); `step`'s
+SELF-RETURN (Ruby answers the receiver, Crystal nil — but the keyword spelling
+`step(by:, to:)` is claimed by a SPECIAL arm that runs BEFORE the self-return
+wrap, so adding `step` to the wrap's integer list alone never fires); and moving
+the wrap ahead of the special arms, which then emits POSITIONAL arguments that
+Crystal's `Int#step` rejects (`given 2, expected 0`). A fourth attempt wrapping
+the arm's own spelling in `tap` repeated the block too often because the wrapped
+call must re-emit `by:` as well as `to:`. Every route produced a BUILDFAIL
+exposure or a new DIFF, so all were reverted. Notes for a later attempt are in
+the experiment note: the keyword `step` arm must wrap itself (keeping `to:` AND
+`by:`), and only the no-break case needs `tap` because a breaking block already
+propagates its value through Crystal's own block. No source change; counts
+unchanged: **PASS 1,452**, DIFF **90**, BUILDFAIL **316**, REFUSED **7,299**.
+Recorded in `experiments/2026-11-02-step-self-return-reverted.md`.
+
 ### M3 iteration 505: a user class named `Channel` under the `Sp_` spelling (3 REFUSED→PASS) (2026-11-02)
 
 The stdlib-collision rename landed at iteration 292 only for `Value`/`Box`; this

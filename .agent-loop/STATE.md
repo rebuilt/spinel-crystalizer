@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 505: a user class named `Channel` under the
-`Sp_` spelling; 3 REFUSED→PASS)
+Last updated: 2026-11-02 (iteration 506: `Integer#step` self-return and
+non-numeric step operand measured and REVERTED; no change)
 Base commit: `699acaf56` (adoption of run `20261102-063120`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,431** adopted from `20261102-063120` (0 regressions against the 1,405
@@ -14,6 +14,36 @@ EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,316** adopted, **7,299 expected at HEAD** (489 −3, 490 −2, 491 +5,
 492 −6, 493 −1, 494 −1, 495 +2, 496 −8, 498 +1, 502 −1, 505 −3).
 Corpus is **9,159** programs.
+
+Status (iteration 506, 2026-11-02): **`Integer#step` self-return and the
+non-numeric step operand — measured and REVERTED (no change).**
+`test_step_boxed_operands` (BUILDFAIL) was taken on and three pieces measured:
+(a) the non-numeric step operand — Ruby raises `ArgumentError: comparison of
+String with 0 failed`, Crystal rejects the type at compile time, so a gated
+`sp_step_bad` emits the raise and the program builds past that seam; (b) `step`'s
+SELF-RETURN — Ruby answers the receiver (or the break value), Crystal nil — but
+the keyword spelling `step(by:, to:)` is claimed by a SPECIAL arm that runs
+BEFORE the self-return wrap, so adding `step` to the wrap's integer list never
+fires; (c) moving the wrap ahead of the special arms, which then emits POSITIONAL
+arguments Crystal's `Int#step` rejects (`given 2, expected 0`). A fourth attempt
+wrapping the arm's own spelling in `tap` repeated the block because the wrapped
+call must re-emit `by:` as well as `to:`. Every route produced a BUILDFAIL
+exposure or a new DIFF, so all were reverted; the program keeps its baseline
+BUILDFAIL. Notes: the keyword `step` arm must wrap itself (keeping `to:` AND
+`by:`), and only the no-break case needs `tap` (a breaking block propagates its
+value through Crystal's own block). Recorded in
+`experiments/2026-11-02-step-self-return-reverted.md`.
+
+Next item, evidence-ordered: (1) `test_step_boxed_operands` with the notes above
+(the keyword `step` arm wrapping itself, `to:` and `by:` both re-emitted); (2) the
+boxed `[]?` dispatch behind `test_poly_dispatch_struct_arg_arm` would let `Slice`
+join the rename list; (3) the masgn index-store lowering question in the ANALYZER
+(why `[]=` call nodes sit beside the MultiWriteNode) — needs `make test`; (4) the
+nil-extension representation rung (a store past an array's end pads with nils)
+still blocks `array_gap_is_nil`, `test_int_elem_operand_order`,
+`test_loop_bounded_index_read` and the M2 `fixable` row
+`test_array_pad_through_sequence_receiver`. The driver's next full run must
+confirm **1,452 PASS, DIFF 90, BUILDFAIL 316, REFUSED 7,299** and re-baseline.
 
 Status (iteration 505, 2026-11-02): **a user class named `Channel` under the
 `Sp_` spelling (3 REFUSED→PASS).** The stdlib-collision rename landed at

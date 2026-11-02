@@ -833,7 +833,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `NK_ConstantReadNode` case — for **3 REFUSED→PASS** with a four-program
       manifest delta; `Slice` was measured too and excluded (one exposure), so the
       next adoption should read **1,452 PASS, DIFF 90**, BUILDFAIL **316**,
-      REFUSED **7,299**.
+      REFUSED **7,299**. Iteration 506 measured `Integer#step`'s self-return and
+      its non-numeric step operand across four spellings and reverted them all:
+      each gave either a BUILDFAIL exposure or a new DIFF (the keyword
+      `step(by:, to:)` form is claimed by a special arm before the self-return
+      wrap, and the wrapped call must re-emit both keywords).
       The
       previous adoptions were 1,090 from
       `20261029-014342`
