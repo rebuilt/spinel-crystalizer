@@ -20550,7 +20550,10 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
           if (wrap) {
             const char *ls = strstr(encname, "::");
             while (ls) { leafseg = ls + 2; ls = strstr(ls + 2, "::"); }
-            if (leafseg && *leafseg) buf_printf(b, "module %s\n", leafseg);
+            if (leafseg && *leafseg)
+              buf_printf(b, "%s %s\n",
+                         comp_class_is_module(g->c, &g->c->classes[enc]) ? "module" : "class",
+                         leafseg);
             else wrap = 0;
           }
           cr_emit_class(g, &g->c->classes[ci], b, kk == NK_ModuleNode,

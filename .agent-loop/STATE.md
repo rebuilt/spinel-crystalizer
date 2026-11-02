@@ -1,11 +1,29 @@
 # Loop state
 
-Last updated: 2026-11-01 (iteration 466: qualified class declarations)
-Base commit: `9b8277c70` (iteration 465, run 20261101-170453 adopted)
+Last updated: 2026-11-01 (iteration 467: reopened declaring type may be a class)
+Base commit: `8e486f279` (iteration 466, qualified class declarations)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,403** expected at HEAD (adopted 1,402 from `20261101-170453`; +1 since);
-DIFF **93** (3 fixable, 69 structural / 21 environmental); BUILDFAIL **316**;
+PASS **1,404** expected at HEAD (adopted 1,402 from `20261101-170453`; +2 since);
+DIFF **93** (3 fixable, 69 structural / 21 environmental); BUILDFAIL **315**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,345**. Corpus is **9,159** programs.
+
+Status (iteration 467, 2026-11-01): **a reopened declaring type may be a CLASS (1
+BUILDFAIL→PASS).** `test_module_relative_constant_path` declares `class A::B`
+inside `module M` where `A` is a CLASS, and `module N::P` where `N` is a module.
+Iteration 466's reopening wrap always wrote `module <leaf>`, so Crystal rejected
+the first with `A is not a module, it's a class`. The wrap's keyword now follows
+the declaring type's kind (`comp_class_is_module` on the enclosing class index),
+writing `class A` for a class and `module N` for a module. Manifest delta is
+exactly 1 program: the target BUILDFAIL→**PASS**, byte-identical to CRuby (`10`
+and `30`). Gate green (inventory unchanged, ledger agree=107 refuse=19
+diverge=2). Recorded in
+`experiments/2026-11-01-qualified-declaration-class-enclosing.md`.
+Next item: the demangler's repeated-prefix rendering (`.name` on a qualified
+class gives `B::D::B__D__Foo` where Ruby says `B::D::Foo`; the runtime helper
+strips only a prefix matching the PREVIOUS path segment — a rendering-only gap
+with no corpus program yet), then the class-value comparison, the Hash-miss nil
+boundary, `Thread.current[...]` storage and `Pointer#copy_from`. The parked
+seams stay in `BLOCKERS.md`.
 
 Status (iteration 466, 2026-11-01): **a qualified class declaration is emitted
 in its declaring module (1 BUILDFAIL→PASS).** `test_nested_class_inherits_outer_same_name`

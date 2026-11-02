@@ -7758,6 +7758,19 @@ overloads touch every program with a nested class); the targeted run gives
 CRuby) with no PASS regression and no new DIFF. The two remaining 396 exposures
 stay BUILDFAIL. Recorded in `experiments/2026-10-31-nested-boxing-landed.md`.
 
+### M3 iteration 467: a reopened declaring type may be a CLASS (1 BUILDFAIL→PASS) (2026-11-01)
+
+`test_module_relative_constant_path` declares `class A::B` inside `module M`
+where `A` is a CLASS, and `module N::P` where `N` is a module. Iteration 466's
+reopening wrap always wrote `module <leaf>`, so Crystal rejected the first with
+`A is not a module, it's a class`. The wrap's keyword now follows the enclosing
+type (`comp_class_is_module` on the declaring class index), so it writes
+`class A` for a class and `module N` for a module. Manifest delta is exactly 1
+program: the target BUILDFAIL→**PASS**, byte-identical to CRuby. Gate green.
+Expected at HEAD: **PASS 1,404**, DIFF 93 (3 fixable), BUILDFAIL **315**,
+REFUSED 7,345. Recorded in
+`experiments/2026-11-01-qualified-declaration-class-enclosing.md`.
+
 ### M3 iteration 466: a qualified class declaration is emitted in its declaring module (1 BUILDFAIL→PASS) (2026-11-01)
 
 `test_nested_class_inherits_outer_same_name` used `B::D::Foo` where the class is

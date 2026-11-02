@@ -575,7 +575,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `enclosing_class` comes from the qualified name) —
       `test_nested_class_inherits_outer_same_name` BUILDFAIL→PASS with two
       manifest rows and no regressions, so the next adoption should read
-      **1,403 PASS, DIFF 93 (3 fixable), BUILDFAIL 316, REFUSED 7,345**. The
+      **1,403 PASS, DIFF 93 (3 fixable), BUILDFAIL 316, REFUSED 7,345**.
+      Iteration 467 makes that reopening follow the declaring type's kind
+      (`class A` for a class, `module N` for a module) —
+      `test_module_relative_constant_path` BUILDFAIL→PASS with one manifest row
+      and no regressions, so the next adoption should read **1,404 PASS, DIFF 93
+      (3 fixable), BUILDFAIL 315, REFUSED 7,345**. The
       previous adoptions were 1,090 from
       `20261029-014342`
       (iteration 223), 1,083 from `20261029-001644`
