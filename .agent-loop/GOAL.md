@@ -837,7 +837,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       its non-numeric step operand across four spellings and reverted them all:
       each gave either a BUILDFAIL exposure or a new DIFF (the keyword
       `step(by:, to:)` form is claimed by a special arm before the self-return
-      wrap, and the wrapped call must re-emit both keywords).
+      wrap, and the wrapped call must re-emit both keywords). Iteration 507 lands
+      both pieces — the non-numeric step operand's ArgumentError and the
+      `tap`-wrapped keyword spelling (only for a block that cannot break) — for
+      **2 PASS** (`test_step_boxed_operands` BUILDFAIL→PASS and
+      `test_yield_block_tail_num_iter` DIFF→PASS), with its inventory row owed to
+      the next adoption, so the next adoption should read **1,454 PASS, DIFF 89**,
+      BUILDFAIL **315**, REFUSED **7,299**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

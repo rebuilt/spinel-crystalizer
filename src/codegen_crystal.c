@@ -263,6 +263,8 @@ typedef struct {
                            non-String operand (Ruby's ArgumentError). */
   int uses_str_cmp_other; /* String#<=> with a non-String operand went through
                            sp_str_cmp_other (to_str then rb_invcmp). */
+  int uses_step_bad;    /* a numeric `step` with a non-numeric step operand
+                           raises Ruby's ArgumentError (gated helper). */
   int uses_puts_val;    /* `puts` on a render-only parameter (whose String|SpStr
                            mark was dropped) went through sp_puts_val. */
   int uses_clamp_any;   /* Comparable#clamp with a bound that is not the
@@ -16957,7 +16959,48 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
                  ra, rb, ra, ra, ra, rb);
       return 1;
     }
+    /* Ruby's numeric step with a non-numeric STEP operand compares it with 0
+       and raises ArgumentError; Crystal's `step(by:)` rejects the type at
+       compile time, so the guaranteed raise is spelled by a gated helper. */
+    if ((rt == TY_INT || rt == TY_FLOAT) && argc == 2 && block >= 0) {
+      TyKind sbt = comp_ntype(g->c, argv[1]);
+      int snum = sbt == TY_INT || sbt == TY_FLOAT || sbt == TY_BIGINT ||
+                 sbt == TY_POLY || sbt == TY_UNKNOWN || cr_is_poly(sbt);
+      if (!snum) {
+        g->uses_step_bad = 1;
+        buf_puts(b, "sp_step_bad(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[1], b);
+        buf_puts(b, ")");
+        return 1;
+      }
+    }
     if (rt == TY_INT || rt == TY_FLOAT) {
+      /* Ruby's `step` with a block answers the RECEIVER, and Crystal's answers
+         nil. The value position wraps this arm's OWN keyword spelling in `tap`
+         (the generic self-return wrap cannot: it re-emits the raw positional
+         arguments, which Crystal's `Int#step` rejects). Only a block that
+         cannot BREAK needs the wrap -- a break already propagates its value
+         through Crystal's own block. */
+      int st_tap = block >= 0 && g->cur_ctx.value == 1 &&
+                   !cr_subtree_has_kind(g, block, NK_BreakNode);
+      char stt[48], stb[48];
+      if (st_tap) {
+        snprintf(stt, sizeof stt, "__spst%d", g->tmp_seq++);
+        snprintf(stb, sizeof stb, "__spst%d_b", g->tmp_seq++);
+        buf_printf(b, "(%s = ", stt);
+        cr_emit_recv(g, recv, b);
+        buf_printf(b, "; %s.tap { |%s| %s.step(to: ", stt, stb, stb);
+        if (argc == 2) { cr_emit_expr(g, argv[0], b); buf_puts(b, ", by: "); cr_emit_expr(g, argv[1], b); }
+        else cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ")");
+        cr_emit_block(b, g, block, 0, recv, name);
+        buf_puts(b, " } )");
+        return 1;
+      }
       cr_emit_recv(g, recv, b);
       buf_puts(b, ".step(to: ");
       if (argc == 2) { cr_emit_expr(g, argv[0], b); buf_puts(b, ", by: "); cr_emit_expr(g, argv[1], b); }
@@ -23264,6 +23307,13 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    raise ArgumentError.new(\"comparison of #{sp_ruby_class_name(x)} with #{sp_ruby_class_name(y)} failed\")\n"
     "  end\n"
     "  r > 0 ? -1 : (r < 0 ? 1 : 0)\n"
+    "end\n\n");
+
+  /* A numeric `step` with a non-numeric step operand raises Ruby's comparison
+     ArgumentError (see the step arm). Appended only when used. */
+  if (g.uses_step_bad) buf_puts(&b,
+    "def sp_step_bad(x, to, by) : NoReturn\n"
+    "  raise ArgumentError.new(\"comparison of #{sp_ruby_class_name(by)} with 0 failed\")\n"
     "end\n\n");
 
   /* `puts` on an untyped (per-call-site) parameter that may be an SpStr: the

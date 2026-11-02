@@ -1,19 +1,50 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 506: `Integer#step` self-return and
-non-numeric step operand measured and REVERTED; no change)
+Last updated: 2026-11-02 (iteration 507: `Integer#step` self-return and
+non-numeric operand land; 2 PASS, one owed inventory row)
 Base commit: `699acaf56` (adoption of run `20261102-063120`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,431** adopted from `20261102-063120` (0 regressions against the 1,405
-baseline), **1,452 expected at HEAD** (488 +1, 489 +3, 490 +1, 492 +4, 493 +1,
-494 +1, 496 +4, 500 +1, 501 +1, 502 +1, 505 +3);
-DIFF **90** (1 fixable, 68 structural / 21 environmental; **0 rows owed**);
-BUILDFAIL **320** adopted, **316 expected at HEAD** (488 −1, 489 −3, 490 +1,
-491 −5, 492 +2, 493 ±0, 494 ±0, 495 −2, 496 +4, 498 −1, 500 −1, 501 −1);
+baseline), **1,454 expected at HEAD** (488 +1, 489 +3, 490 +1, 492 +4, 493 +1,
+494 +1, 496 +4, 500 +1, 501 +1, 502 +1, 505 +3, 507 +2);
+DIFF **90** adopted; **89 expected at HEAD**, with **1 row owed** to the next
+adoption (`test_yield_block_tail_num_iter` is DIFF→PASS, but its inventory row
+must stay until the full run re-baselines the corpus);
+BUILDFAIL **320** adopted, **315 expected at HEAD** (488 −1, 489 −3, 490 +1,
+491 −5, 492 +2, 493 ±0, 494 ±0, 495 −2, 496 +4, 498 −1, 500 −1, 501 −1, 507 −1);
 EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,316** adopted, **7,299 expected at HEAD** (489 −3, 490 −2, 491 +5,
 492 −6, 493 −1, 494 −1, 495 +2, 496 −8, 498 +1, 502 −1, 505 −3).
 Corpus is **9,159** programs.
+
+Status (iteration 507, 2026-11-02): **`Integer#step` self-return and the
+non-numeric step operand land (2 PASS).** Retried iteration 506's program with
+the notes it left. Two pieces in the numeric `step` arm: (a) a non-numeric STEP
+operand raises Ruby's `ArgumentError: comparison of String with 0 failed` through
+the gated `sp_step_bad`; (b) `step`'s SELF-RETURN — the generic self-return wrap
+cannot be used (it re-emits the raw POSITIONAL arguments, which Crystal's
+`Int#step` rejects with `given 2, expected 0`), so the arm wraps its OWN keyword
+spelling in `tap` with BOTH `to:` and `by:` re-emitted; only a block that cannot
+BREAK takes the wrap, because a breaking block already propagates its value
+through Crystal's own block. `test_step_boxed_operands` BUILDFAIL→**PASS** and
+`test_yield_block_tail_num_iter` **DIFF→PASS** (its submitted `step` value
+answered nil). Manifest delta is exactly those two programs. The DIFF→PASS leaves
+a STALE inventory row that is removed at the next adoption (the full run
+re-baselines the corpus first; removing it now makes `crystal_diff_inventory.sh`
+report an unclassified DIFF — the iteration-326/327 precedent). Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-02-step-self-return-landed.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run must re-baseline and
+the `test_yield_block_tail_num_iter` inventory row removed then; (2) the boxed
+`[]?` dispatch behind `test_poly_dispatch_struct_arg_arm` would let `Slice` join
+the rename list; (3) the masgn index-store lowering question in the ANALYZER (why
+`[]=` call nodes sit beside the MultiWriteNode) — needs `make test`; (4) the
+nil-extension representation rung (a store past an array's end pads with nils)
+still blocks `array_gap_is_nil`, `test_int_elem_operand_order`,
+`test_loop_bounded_index_read` and the M2 `fixable` row
+`test_array_pad_through_sequence_receiver`. The driver's next full run must
+confirm **1,454 PASS, DIFF 89, BUILDFAIL 315, REFUSED 7,299** and re-baseline.
 
 Status (iteration 506, 2026-11-02): **`Integer#step` self-return and the
 non-numeric step operand — measured and REVERTED (no change).**

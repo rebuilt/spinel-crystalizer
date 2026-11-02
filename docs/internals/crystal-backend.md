@@ -7798,6 +7798,27 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 507: `Integer#step` self-return and non-numeric operand land (2 PASS) (2026-11-02)
+
+Retrying iteration 506's program with the notes it left. Two pieces in the
+numeric `step` arm: a non-numeric STEP operand compares-with-0 raise
+(`ArgumentError: comparison of String with 0 failed`, via the gated
+`sp_step_bad`), and `step`'s SELF-RETURN — the generic self-return wrap cannot be
+used (it re-emits the raw POSITIONAL arguments, which Crystal's `Int#step`
+rejects with `given 2, expected 0`), so the arm wraps its OWN keyword spelling in
+`tap` with BOTH `to:` and `by:` re-emitted; only a block that cannot BREAK takes
+the wrap, since a breaking block already propagates its value through Crystal's
+own block. `test_step_boxed_operands` BUILDFAIL→**PASS** and
+`test_yield_block_tail_num_iter` **DIFF→PASS** (its submitted `step` value
+answered nil). Manifest delta is exactly those two programs. The DIFF→PASS leaves
+a STALE inventory row (`test_yield_block_tail_num_iter`, yield-value/structural)
+which is removed at the next adoption, when the full run re-baselines the corpus
+(the iteration-326/327 precedent: removing it now makes
+`crystal_diff_inventory.sh` report an unclassified DIFF). Gate green (`JOBS=12`,
+ledger agree=107 refuse=19 diverge=2). Expected at HEAD: **PASS 1,454**, DIFF
+**89**, BUILDFAIL **315**, REFUSED **7,299**. Recorded in
+`experiments/2026-11-02-step-self-return-landed.md`.
+
 ### M3 iteration 506: `Integer#step`'s self-return and non-numeric step operand — measured and REVERTED (no change) (2026-11-02)
 
 `test_step_boxed_operands` (BUILDFAIL) was taken on. Three pieces were measured:
