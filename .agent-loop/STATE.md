@@ -1,16 +1,48 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 534: the caller's hash takes the boxed
-spelling from the callee's store — 1 BUILDFAIL→PASS, iteration 532's refusal
-lifted)
-Base commit: `57e7955be` (iteration 533, run `20261102-230352` adopted)
+Last updated: 2026-11-02 (iteration 535: the boxed-hash single spelling measured
+and REVERTED — no source change; BLOCKERS gains the poly-hash monomorphization
+row)
+Base commit: `9649b6e34` (iteration 534, the caller's hash boxed from the
+callee's store)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,475** adopted from `20261102-230352` (0 regressions against the 1,468
 baseline), **1,476 expected at HEAD** (534 +1); DIFF **85** (**0 fixable**, 64
 structural / 21 environmental, 0 rows owed); BUILDFAIL **312** adopted, **313
-expected at HEAD** (533 lifted two refusals whose premise 534 implements);
-EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,285** adopted, **7,283 expected at HEAD**.
-Corpus is **9,159** programs.
+expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,285** adopted,
+**7,283 expected at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 535, 2026-11-02): **the boxed-hash single spelling measured and
+REVERTED (no source change).** STATE's item (2) was the two programs iteration
+534's lifted refusal exposed. Three things were measured. (1) Why 534's call-site
+scan skipped them: their hash parameter is `TY_POLY` (the poly SCALAR a parameter
+collapses to when its call sites disagree — one boxed `{}`, one concrete
+literal), not `TY_POLY_POLY_HASH`; extending the scan to `TY_POLY` makes
+`test/hash_one_class_values_param` BUILD where it was a BUILDFAIL, but it then
+crashes at run time: `n = env["n"]` is an `SpValue` for the boxed instantiation
+while `sp_add_any(n, 1_i64)` matches only the generic overload and raises.
+(2) Boxing the operand fixes that instantiation and breaks the concrete one — the
+body is emitted ONCE and monomorphized per call site, and a union receiver must
+keep its raw operand (that dispatch is what makes Ruby's per-kind answer work), so
+the two cannot share a spelling. (3) The natural honest refusal ("a boxed value
+stored into a typed Hash") cannot fire: the value node is not an SpValue
+expression — the emitter boxes it because ANOTHER call site's carrier is boxed.
+Reverted; `BLOCKERS.md` carries the row with the cheapest unblock (one emitted
+spelling per poly-hash parameter: annotate `Hash(SpValue, SpValue)` and box every
+call site — the parked boxed-container model). Gate green (`JOBS=12`). Counts at
+HEAD unchanged: **PASS 1,476 / DIFF 85 (0 fixable) / EXITDIFF 2 / BUILDFAIL 313 /
+REFUSED 7,283**. Recorded in
+`experiments/2026-11-02-boxed-hash-single-spelling-measured.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,476
+PASS / DIFF 85 / BUILDFAIL 313 / REFUSED 7,283**; (2) the boxed-container model
+above is now the blocking premise of the whole hash family and is PARKED in
+BLOCKERS with its cheapest prototype; (3) the ivar gap residual (a second write
+to a gap ivar; a caller consuming the widened answer concretely); (4) the
+syscall/class-value singleton rungs (`IO#readpartial`, `wait_readable`,
+class-value `new`); (5) `Array(Int64)#push` given a String
+(`test_push_through_boxed_param_into_literal`) — the array twin of the boxed-store
+seam, same model blocker.
 
 Status (iteration 534, 2026-11-02): **the caller's hash takes the boxed spelling
 from the callee's store (1 BUILDFAIL→PASS).** Iteration 532 refused a concrete

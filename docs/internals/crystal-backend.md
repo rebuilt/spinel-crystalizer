@@ -7798,6 +7798,33 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 535: the boxed-hash single spelling — measured and REVERTED (no change) (2026-11-02)
+
+Iteration 534's lifted refusal left two programs as BUILDFAILs. Three findings,
+each measured on `test/hash_one_class_values_param`, and the change reverted:
+
+1. Their hash parameter is `TY_POLY` — the poly SCALAR a parameter collapses to
+   when its call sites disagree (a boxed `{}` and a concrete literal) — not
+   `TY_POLY_POLY_HASH`, which is why 534's call-site scan skipped it. Extending
+   the scan to `TY_POLY` makes the program BUILD where it was a BUILDFAIL, but it
+   then crashes at run time: `n = env["n"]` is an `SpValue` for the boxed
+   instantiation while `sp_add_any(n, 1_i64)` matches only the generic `(x, y)`
+   overload and raises `TypeError` where Ruby answers 8.
+2. Boxing the operand fixes that instantiation and breaks the other: the callee
+   body is emitted ONCE and monomorphized per call site, so for a concrete call
+   site `n` is `Int64` and `sp_add_any(Int64, SpValue)` again hits the generic.
+   A union receiver must keep its raw operand (that runtime dispatch is what makes
+   Ruby's per-kind answer work), so the two cases cannot share a spelling.
+3. The natural honest refusal ("a boxed value stored into a Hash whose typed kinds
+   cannot hold it") cannot fire: the value node is not an SpValue expression — the
+   emitter boxes it because ANOTHER call site's carrier is boxed.
+
+The unblock is one emitted spelling per poly-hash parameter (annotate
+`Hash(SpValue, SpValue)` and box every call site: the parked boxed-container
+model); `BLOCKERS.md` gains that row. No source change, tree at HEAD, gate green
+(`JOBS=12`). Counts unchanged: **PASS 1,476 / DIFF 85 (0 fixable) / EXITDIFF 2 /
+BUILDFAIL 313 / REFUSED 7,283**.
+
 ### M3 iteration 534: the caller's hash takes the boxed spelling from the callee's store (1 BUILDFAIL→PASS) (2026-11-02)
 
 The rung iteration 532's refusal exposed. Instrumenting the parameter showed the
