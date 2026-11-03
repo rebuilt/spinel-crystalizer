@@ -7798,6 +7798,32 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 543: `Enumerator#size` counts the whole collection (1 DIFF→PASS) (2026-11-03)
+
+`test_poly_enumerator_size` differed on one line: `f = [1,2,3].each` then
+`f.size` is 2 after one `next` in the emitted program (Crystal's lazy
+`Iterator#size` counts what is LEFT) where CRuby answers 3 (Ruby's
+`Enumerator#size` is the collection's size at any point of the walk; the
+`each_slice` enumerator in the same file, a materialized runtime `Enumerator(T)`,
+already agreed). A `size`/`length` arm now traces the receiver: a LOCAL whose
+single write in scope is a blockless `each` (`cr_local_single_write_value`)
+answers the SOURCE collection's size, and the source must be side-effect free
+(a single-write local, an ivar read, an array literal or a constant) because it
+is re-evaluated; Range/String receivers stay out. Manifest delta is exactly that
+one program, which goes **DIFF→PASS** and is byte-identical to CRuby; its
+inventory row is owed to the next adoption. Two neighbouring attempts were
+measured and reverted: materializing the blockless pair Enumerator (it works,
+but `test_with_index_enumerator` then fails on a PRE-EXISTING block-index typing
+bug — Crystal's `each_with_index` index is `Int32` while the analyzer types it
+`Integer`, so `a << [x, i]` into a pinned `Array(Array(Int64))` hits
+`sp_store_any`, reproduced without the change), and the SpStr call-site marking
+fixpoint (no measured program needs it). The fresh build-fail survey over all 306
+baselined BUILDFAILs at this HEAD reports 305 (iteration 538's program is PASS
+now) with no cluster larger than 2. Gate green (`JOBS=12`, ledger agree=107
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,485 / DIFF 84 (0 fixable, 1 row
+owed) / EXITDIFF 2 / BUILDFAIL 314 / REFUSED 7,274**. Recorded in
+`experiments/2026-11-03-enumerator-size-whole-collection.md`.
+
 ### M3 iteration 542: a reader of a mutable-string ivar marks a String parameter (1 REFUSED→PASS) (2026-11-03)
 
 Iteration 539's third `setbyte` exposure, `test_self_new_pins_its_own_class`,

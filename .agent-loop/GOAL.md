@@ -1059,7 +1059,19 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `@buf : String | SpStr` now carry the live handle. Manifest delta is
       exactly one program, which goes **REFUSED→PASS**
       (`test_self_new_pins_its_own_class`), so the next adoption should read
-      **1,484 PASS, DIFF 85**, BUILDFAIL **314**, REFUSED **7,274**.
+      **1,484 PASS, DIFF 85**, BUILDFAIL **314**, REFUSED **7,274**. Iteration 543
+      answers `Enumerator#size` from the traced source: `f = [1,2,3].each` then
+      `f.size` is the WHOLE collection in Ruby, while Crystal's lazy
+      `Iterator#size` counts what is left — `cr_local_single_write_value` traces
+      the local to its blockless `each`, and the source (a single-write local, an
+      ivar read, a literal or a constant) is re-evaluated. Manifest delta is
+      exactly one program, which goes **DIFF→PASS**
+      (`test_poly_enumerator_size`, byte-identical to CRuby), so the next
+      adoption should read **1,485 PASS, DIFF 84** (1 inventory row owed),
+      BUILDFAIL **314**, REFUSED **7,274**. Two attempts were measured and
+      reverted: materializing the blockless pair Enumerator (blocked by a
+      pre-existing `each_with_index` `Int32` index typing bug) and the SpStr
+      marking fixpoint (no measured program needs it).
       The
       previous adoptions were 1,090 from
       `20261029-014342`

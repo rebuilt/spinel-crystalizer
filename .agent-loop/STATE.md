@@ -1,15 +1,50 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 542: a reader of a mutable-string ivar marks
-a String parameter — 1 REFUSED→PASS)
-Base commit: `3aadcec85` (iteration 541, `**=` on a Float element carrier)
+Last updated: 2026-11-03 (iteration 543: `Enumerator#size` counts the whole
+collection — 1 DIFF→PASS)
+Base commit: `59348f9da` (iteration 542, the SpStr reader parameter marking)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,475** adopted from `20261102-230352` (0 regressions against the 1,468
-baseline), **1,484 expected at HEAD** (534 +1, 536 +2, 538 +1, 539 +2, 540 +1,
-541 +1, 542 +1); DIFF **85** (**0 fixable**, 64 structural / 21 environmental, 0
-rows owed); BUILDFAIL **312** adopted, **314 expected at HEAD**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,285** adopted, **7,274 expected at HEAD**. Corpus is
-**9,159** programs.
+baseline), **1,485 expected at HEAD** (534 +1, 536 +2, 538 +1, 539 +2, 540 +1,
+541 +1, 542 +1, 543 +1); DIFF **84** (**0 fixable**, 63 structural / 21
+environmental, **1 row owed**); BUILDFAIL **312** adopted, **314 expected at
+HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,285** adopted, **7,274 expected
+at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 543, 2026-11-03): **`Enumerator#size` counts the whole
+collection (1 DIFF→PASS).** `test_poly_enumerator_size` differed on one line:
+`f = [1,2,3].each` then `f.size` answers 2 after one `next` in the emitted
+program (Crystal's lazy `Iterator#size` counts what is LEFT) where CRuby answers
+3. Ruby's `Enumerator#size` is the collection's size at any point of the walk.
+A `size`/`length` arm now traces the receiver: a LOCAL whose single write in
+scope is a blockless `each` (`cr_local_single_write_value`) answers the SOURCE
+collection's size; the source must be side-effect free (a single-write local, an
+ivar read, an array literal or a constant) because it is re-evaluated, and
+Range/String receivers stay out. Manifest delta is exactly that one program
+(DIFF→PASS, byte-identical to CRuby); its inventory row is owed to the next
+adoption. Two neighbouring attempts were measured and REVERTED: materializing the
+blockless pair Enumerator (it works, but `test_with_index_enumerator` then fails
+on a pre-existing block-index typing bug — Crystal's `each_with_index` index is
+`Int32` while the analyzer types it `Integer`, so `a << [x, i]` into a pinned
+`Array(Array(Int64))` hits `sp_store_any`; reproduced without the change) and the
+SpStr marking fixpoint (no measured program needs it). The fresh build-fail
+survey over all 306 baselined BUILDFAILs at this HEAD reports 305 (iteration 538's
+`test_rescue_arms_share_a_name` is PASS now), no cluster larger than 2. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,485 /
+DIFF 84 (0 fixable, 1 row owed) / EXITDIFF 2 / BUILDFAIL 314 / REFUSED 7,274**.
+Recorded in `experiments/2026-11-03-enumerator-size-whole-collection.md`.
+
+Next item, evidence-ordered: (1) the driver must RE-RUN (the `20261103-000556`
+artifacts are unusable) and confirm **1,485 PASS / DIFF 84 / BUILDFAIL 314 /
+REFUSED 7,274**, and at that adoption the owed
+`test_poly_enumerator_size` inventory row is removed; (2) the block-index typing
+bug (`each_with_index`'s index is `Int32`, the analyzer says `Integer`) now blocks
+both `test_with_index_enumerator` and any pinned `a << [x, i]` store — the emitter
+would need the index bound as `Int64`; (3) the remaining `setbyte` exposure
+`test_invalid_utf8_split_one_and_setbyte` needs `SpStr#split` plus the
+invalid-UTF-8 rule (parked); (4) the boxed-container model (PARKED, blocking both
+container families and the whole `index_op_write` poly bucket); (5) union dispatch
+— the emitted-member list; (6) class-value `new` (PARKED).
 
 Status (iteration 542, 2026-11-03): **a reader of a mutable-string ivar marks a
 String parameter (1 REFUSED→PASS).** `test_self_new_pins_its_own_class` failed on

@@ -2447,6 +2447,25 @@ static int cr_read_mut_container(CrGen *g, int recv) {
    scopes are emitted. */
 static int cr_scan_is_spstr(CrGen *g, int id, NameSet *locals);
 
+/* The value node of local `read`'s single write in its own scope, or -1 when
+   the local has zero or several writes there. */
+static int cr_local_single_write_value(CrGen *g, int read) {
+  if (read < 0 || nt_kind(g->nt, read) != NK_LocalVariableReadNode) return -1;
+  const char *n = nt_str(g->nt, read, "name");
+  Scope *sc = comp_scope_of(g->c, read);
+  if (!n || !sc) return -1;
+  int val = -1, seen = 0;
+  for (int w = 0; w < g->nt->count; w++) {
+    if (nt_kind(g->nt, w) != NK_LocalVariableWriteNode) continue;
+    const char *wn = nt_str(g->nt, w, "name");
+    if (!wn || !sp_streq(wn, n)) continue;
+    if (comp_scope_of(g->c, w) != sc) continue;
+    if (++seen > 1) return -1;
+    val = nt_ref(g->nt, w, "value");
+  }
+  return seen == 1 ? val : -1;
+}
+
 /* A zero-argument reader of a mutable-string ivar (`h.buf`), scanned from the
    ivar's own WRITE nodes in the receiver's class chain: the `spstr_ivars`
    pre-pass runs after this scan, so a forwarding constructor (`@buf = buf`)
@@ -17250,6 +17269,40 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
                                 "Enumerator class)");
       buf_puts(b, "nil");
       return 1;
+    }
+  }
+  /* `e = arr.each` (a BLOCKLESS enumerator) then `e.size`: Ruby's
+     Enumerator#size is the WHOLE collection, while the emitted Crystal
+     Iterator's `size` counts what is left after `next` (`[1,2,3].each` then
+     one `next` answers 2, not 3). The traced source answers Ruby's count at any
+     point of the walk. Only a side-effect-free source is re-evaluated: a local
+     read with a single write, an ivar read or a literal. */
+  if (recv >= 0 && argc == 0 && block < 0 &&
+      (sp_streq(name, "size") || sp_streq(name, "length")) &&
+      nt_kind(g->nt, recv) == NK_LocalVariableReadNode &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    int wv = cr_local_single_write_value(g, recv);
+    if (wv >= 0 && nt_kind(g->nt, wv) == NK_CallNode &&
+        nt_ref(g->nt, wv, "block") < 0) {
+      const char *wn2 = nt_str(g->nt, wv, "name");
+      int wa = 0;
+      call_args(g->nt, wv, &wa);
+      int wr = nt_ref(g->nt, wv, "receiver");
+      TyKind wrt = wr >= 0 ? comp_ntype(g->c, wr) : TY_UNKNOWN;
+      int src_ok = wr >= 0;
+      if (src_ok && nt_kind(g->nt, wr) == NK_LocalVariableReadNode)
+        src_ok = cr_local_single_write_value(g, wr) >= 0;
+      else if (src_ok && nt_kind(g->nt, wr) != NK_InstanceVariableReadNode &&
+               nt_kind(g->nt, wr) != NK_ArrayNode &&
+               nt_kind(g->nt, wr) != NK_ConstantReadNode)
+        src_ok = 0;
+      if (wn2 && sp_streq(wn2, "each") && wa == 0 && src_ok &&
+          (ty_is_array(wrt) || ty_is_obj_array(wrt))) {
+        buf_puts(b, "(");
+        cr_emit_recv(g, wr, b);
+        buf_puts(b, ").size");
+        return 1;
+      }
     }
   }
   /* `size`/`length` on a mixed-literal element (a union of String and a
