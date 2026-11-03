@@ -7798,6 +7798,23 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 512: a call-site `case` for `map`/`each` on a union — measured and REVERTED (no change) (2026-11-02)
+
+Second attempt at the union-receiver exposure, with the shape iteration 511
+concluded was needed: a per-kind call-site `case` (`when Array then
+__spi0.map { … }; when Range then __spi0.to_a.map { … }; else raise
+NoMethodError`). Probed in isolation first: Crystal's `case x; when Array` DOES
+narrow a union member and the arm compiles. Over the same 29-program affected set
+the run gave **11 BUILDFAIL, 9 DIFF, 9 PASS** — the DIFFs being the point: a
+union that contains a HASH (or any other iterable kind) lands in the `else` arm
+and raises where the old spelling worked. The emitter does not know the emitted
+union's MEMBERS, so it cannot emit an arm per member; a blanket Array/Range case
+is wrong for every other member. Both spellings therefore fail for one root
+cause, now parked in BLOCKERS.md with the unblock (carry the emitted member list
+and emit one `case` arm per member). Reverted; no source change; counts
+unchanged: **PASS 1,464**, DIFF **88** (2 rows owed), BUILDFAIL **320**, REFUSED
+**7,285**. Recorded in `experiments/2026-11-02-union-dispatch-case-reverted.md`.
+
 ### M3 iteration 511: `map`/`each` on a union receiver — measured and REVERTED (no change) (2026-11-02)
 
 Attempted the union-receiver `map`/`each` exposure with a gated

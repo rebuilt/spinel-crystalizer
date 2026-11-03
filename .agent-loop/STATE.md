@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 511: `map`/`each` on a union receiver
-measured and REVERTED; no change)
+Last updated: 2026-11-02 (iteration 512: a call-site `case` for `map`/`each` on
+a union measured and REVERTED; the item is parked in BLOCKERS)
 Base commit: `699acaf56` (adoption of run `20261102-063120`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,431** adopted from `20261102-063120` (0 regressions against the 1,405
@@ -19,6 +19,34 @@ REFUSED **7,316** adopted, **7,285 expected at HEAD** (489 −3, 490 −2, 491 +
 492 −6, 493 −1, 494 −1, 495 +2, 496 −8, 498 +1, 502 −1, 505 −3, 507 −2, 509 −1,
 510 −14).
 Corpus is **9,159** programs.
+
+Status (iteration 512, 2026-11-02): **a call-site `case` for `map`/`each` on a
+union — measured and REVERTED (no change).** Second attempt at the union-receiver
+exposure, with the shape iteration 511 concluded was needed: a per-kind call-site
+`case` (`when Array then __spi0.map { … }; when Range then __spi0.to_a.map { … };
+else raise NoMethodError`). Probed in isolation first — Crystal's `case x; when
+Array` DOES narrow a union member and the arm compiles. Over the same 29-program
+affected set the run gave **11 BUILDFAIL, 9 DIFF, 9 PASS**: the DIFFs are the
+point, because a union that contains a HASH (or any other iterable kind) lands in
+the `else` arm and raises where the old spelling worked. The emitter does not
+know the emitted union's MEMBERS, so it cannot emit an arm per member. Both
+spellings (helper and case) fail for one root cause, which is now PARKED in
+BLOCKERS.md with its unblock: carry the emitted member list (not just the boolean
+`cr_value_emitted_union`) and emit one `case` arm per member. Reverted; tree at
+HEAD, gate green. Recorded in
+`experiments/2026-11-02-union-dispatch-case-reverted.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run must re-baseline and
+the TWO owed inventory rows removed then; (2) the five iteration-510 exposures
+(exception_message_nul, exception_subclass_result_slot,
+rescue_arms_share_a_name, rescue_module_bare_reader,
+string_handle_initialize_arms) — each sized in the note of iteration 511; (3) the
+nil-extension representation rung blocks `Array#insert`, `array_gap_is_nil`,
+`test_int_elem_operand_order`, `test_loop_bounded_index_read` and the M2 `fixable`
+row `test_array_pad_through_sequence_receiver`; (4) the union-member list fact
+would unblock BOTH the `map`/`each` dispatch parked at iteration 512 and the older
+`sub`/`split` union row. The driver's next full run must confirm **1,464 PASS,
+DIFF 88, BUILDFAIL 320, REFUSED 7,285** and re-baseline.
 
 Status (iteration 511, 2026-11-02): **`map`/`each` on a union receiver —
 measured and REVERTED (no change).** The union-receiver exposure was attempted

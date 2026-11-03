@@ -868,7 +868,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       the gate moved 29 programs with a PASS regression, and Crystal cannot
       express the catch-all's block arity (`&block` is zero-argument; a `forall`
       variable cannot be introduced by a block restriction), so the shape needs a
-      per-kind call-site `case`.
+      per-kind call-site `case`. Iteration 512 built that `case` (probed: Crystal
+      narrows a union member in `when Array`) and reverted it too: over the same
+      29-program set it gave 11 BUILDFAIL / 9 DIFF / 9 PASS, because a union that
+      contains a HASH lands in the `else` arm. Both spellings fail for one root
+      cause — the emitter does not know the emitted union's MEMBERS — now parked in
+      BLOCKERS with the unblock (carry the member list and emit one arm per
+      member).
       The
       previous adoptions were 1,090 from
       `20261029-014342`
