@@ -909,7 +909,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `nil?`-only message fallback and an `sp_exc_eq` for Exception#==). Two
       BUILDFAIL→PASS with a 100-program manifest delta re-run in full and no
       regression, so the next adoption should read **1,466 PASS, DIFF 88**,
-      BUILDFAIL **317**, REFUSED **7,286**.
+      BUILDFAIL **317**, REFUSED **7,286**. Iteration 520 measured the modifier
+      `rescue` StandardError filter (a re-raise guard with `sp_std_error?`) and
+      parked it: the emitter cannot answer a user exception class's RUBY ancestry
+      because every class has the same Crystal base and `ClassInfo.parent` is -1
+      for a builtin parent — the unblock is to record that parent name.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

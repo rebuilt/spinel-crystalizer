@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 519: `SpNamedError` — a raised builtin keeps
-its RUBY class name; 2 BUILDFAIL→PASS)
+Last updated: 2026-11-02 (iteration 520: modifier `rescue` StandardError filter
+measured and PARKED; no change)
 Base commit: `827924fce` (iteration 515, `detailed_message` reverted and parked)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,464** adopted from `20261102-161018` (0 regressions against the 1,431
@@ -10,6 +10,31 @@ DIFF **88** (1 fixable, 66 structural / 21 environmental; **0 rows owed**);
 BUILDFAIL **319** adopted, **317 expected at HEAD** (519 −2); EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,286**.
 Corpus is **9,159** programs.
+
+Status (iteration 520, 2026-11-02): **modifier `rescue` StandardError filter —
+measured and PARKED (no change).** `test_modifier_rescue_standard_error` (a DIFF):
+`(raise(NotStd, "x") rescue "should-not-catch")` swallows a subclass of
+`Exception`, because Crystal's `rescue` is a catch-all while Ruby's modifier form
+catches StandardError and descendants only. A re-raise guard
+(`raise _sp_rm unless sp_std_error?(_sp_rm)`, with `sp_std_error?` false for a user
+class whose RUBY ancestry is not under StandardError) was written gated on "the
+program defines a NON-StandardError exception class AND has a modifier rescue",
+but it cannot fire: the emitter cannot answer the ancestry question — every user
+exception class has the same Crystal base (`cr_exception_superclass` maps both
+`Exception` and `StandardError` to `Exception`) and `ClassInfo.parent` is -1 for a
+BUILTIN parent, so the Ruby parent NAME is unreachable (`comp_super_name` resolves
+METHOD supers, not class parents). Parked in BLOCKERS.md with its unblock: record
+the Ruby parent name (or a `std_error_lineage` flag) on `ClassInfo`. No source
+change; tree at HEAD, gate green. Counts stand: **PASS 1,466 / DIFF 88 / EXITDIFF
+2 / BUILDFAIL 317 / REFUSED 7,286**. Recorded in
+`experiments/2026-11-02-modifier-rescue-parked.md`.
+
+Next item: the driver's next full run should confirm **1,466 PASS / DIFF 88 /
+BUILDFAIL 317 / REFUSED 7,286**; the frontier is otherwise PARKED (iteration 517's
+audit) with BLOCKERS.md carrying each item and its cheapest unblock — the
+ClassInfo Ruby-parent fact (this turn), the union-member list, nil-extension,
+builtin class values, the masgn index-store lowering (analyzer), and the
+class-body two-phase emission.
 
 Status (iteration 519, 2026-11-02): **`SpNamedError` — a raised builtin keeps
 its RUBY class name (2 BUILDFAIL→PASS).** The backend maps Ruby's builtin

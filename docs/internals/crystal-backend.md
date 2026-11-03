@@ -7798,6 +7798,25 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 520: modifier `rescue` StandardError filter — measured and PARKED (no change) (2026-11-02)
+
+`test_modifier_rescue_standard_error` (a DIFF) has
+`(raise(NotStd, "x") rescue "should-not-catch")` swallowing a subclass of
+`Exception`: Crystal's `rescue` is a catch-all while Ruby's modifier form catches
+StandardError and descendants only. A re-raise guard
+(`raise _sp_rm unless sp_std_error?(_sp_rm)`, with `sp_std_error?` false for a user
+class whose RUBY ancestry is not under StandardError) was written gated on "the
+program defines a NON-StandardError exception class AND has a modifier rescue",
+but it cannot fire: the emitter cannot answer the ancestry question — every user
+exception class has the same Crystal base (`cr_exception_superclass` maps both
+`Exception` and `StandardError` to `Exception`) and `ClassInfo.parent` is -1 for a
+BUILTIN parent, so the Ruby parent NAME is unreachable (`comp_super_name` resolves
+METHOD supers, not class parents). Parked in BLOCKERS.md with its unblock: record
+the Ruby parent name (or a `std_error_lineage` flag) on `ClassInfo`. No source
+change; counts stand: **PASS 1,466**, DIFF **88**, EXITDIFF 2, BUILDFAIL **317**,
+REFUSED **7,286**. Recorded in
+`experiments/2026-11-02-modifier-rescue-parked.md`.
+
 ### M3 iteration 519: `SpNamedError` — a raised builtin keeps its RUBY class name (2 BUILDFAIL→PASS) (2026-11-02)
 
 The backend maps Ruby's builtin exception classes onto Crystal's
