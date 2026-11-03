@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 510: `super` in a user exception's
-`initialize`; 9 REFUSED→PASS, 5 exposures, 2 rows still owed)
+Last updated: 2026-11-02 (iteration 511: `map`/`each` on a union receiver
+measured and REVERTED; no change)
 Base commit: `699acaf56` (adoption of run `20261102-063120`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,431** adopted from `20261102-063120` (0 regressions against the 1,405
@@ -19,6 +19,39 @@ REFUSED **7,316** adopted, **7,285 expected at HEAD** (489 −3, 490 −2, 491 +
 492 −6, 493 −1, 494 −1, 495 +2, 496 −8, 498 +1, 502 −1, 505 −3, 507 −2, 509 −1,
 510 −14).
 Corpus is **9,159** programs.
+
+Status (iteration 511, 2026-11-02): **`map`/`each` on a union receiver —
+measured and REVERTED (no change).** The union-receiver exposure was attempted
+with a gated `sp_map_any`/`sp_each_any` dispatch (Array/Range/Hash arms plus a
+raising catch-all) fired for a POLY/UNKNOWN or emitted-union receiver. Reverted
+for two measured reasons: (1) the gate is far too wide — 29 programs changed
+emission and the subset gave 19 BUILDFAIL, 2 DIFF and 8 PASS, including a PASS
+REGRESSION (`test_poly_each_mutating_block` baselined PASS became BUILDFAIL);
+(2) Crystal cannot express the catch-all's block arity — `&block` declares a
+ZERO-argument block so `{ |x| ... }` fails with `wrong number of block
+parameters`, and the generic `&block : *T -> U` / `Proc(*T, R)` spellings are
+parse/scope errors (a `forall` variable cannot be introduced by a block
+restriction). A correct shape needs a per-kind call-site `case` with the block
+call inside each arm, or a positional `Proc` argument — bigger than a rung.
+Reverted; tree at HEAD, gate green. The five iteration-510 exposures are sized
+for the next items: `exception_message_nul` (`e.message` is `String?` in Crystal
+— the parked nilable-message rung), `exception_subclass_result_slot`
+(`StopIteration#result`), `rescue_arms_share_a_name` and
+`rescue_module_bare_reader` (a rescue arm's static class), and
+`string_handle_initialize_arms` (a class-value `.new` dispatch arm passing an
+SpStr to a `String` parameter). Recorded in
+`experiments/2026-11-02-iter-any-dispatch-reverted.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run must re-baseline and
+the TWO owed inventory rows removed then; (2) the per-kind call-site `case`
+dispatch for `map`/`each` on a union (with the block call inside each arm) —
+the only shape Crystal can type; (3) the nil-extension representation rung blocks
+`Array#insert`, `array_gap_is_nil`, `test_int_elem_operand_order`,
+`test_loop_bounded_index_read` and the M2 `fixable` row
+`test_array_pad_through_sequence_receiver`; (4) the class-body two-phase emission
+(parked in BLOCKERS with its measured 5 PASS / 1 BUILDFAIL / 3 DIFF split). The
+driver's next full run must confirm **1,464 PASS, DIFF 88, BUILDFAIL 320, REFUSED
+7,285** and re-baseline.
 
 Status (iteration 510, 2026-11-02): **`super` in a user exception's `initialize`
 (9 REFUSED→PASS, 5 exposures).** `cr_super_ok` refused every `super` in a class

@@ -863,7 +863,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       for a bare `raise` of a builtin that rides a differently-named Crystal
       class — **9 REFUSED→PASS** with 5 REFUSED→BUILDFAIL exposures and 0 DIFF,
       so the next adoption should read **1,464 PASS, DIFF 88**, BUILDFAIL **320**,
-      REFUSED **7,285**.
+      REFUSED **7,285**. Iteration 511 attempted the union-receiver `map`/`each`
+      exposure with an `sp_map_any`/`sp_each_any` kind dispatch and reverted it:
+      the gate moved 29 programs with a PASS regression, and Crystal cannot
+      express the catch-all's block arity (`&block` is zero-argument; a `forall`
+      variable cannot be introduced by a block restriction), so the shape needs a
+      per-kind call-site `case`.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

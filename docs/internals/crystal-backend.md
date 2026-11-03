@@ -7798,6 +7798,22 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 511: `map`/`each` on a union receiver — measured and REVERTED (no change) (2026-11-02)
+
+Attempted the union-receiver `map`/`each` exposure with a gated
+`sp_map_any`/`sp_each_any` dispatch (Array/Range/Hash arms plus a raising
+catch-all). Reverted for two measured reasons: the POLY/union gate is far too
+wide — 29 programs changed emission and the subset gave 19 BUILDFAIL, 2 DIFF and 8
+PASS including a PASS REGRESSION (`test_poly_each_mutating_block`) — and Crystal
+cannot express the catch-all's block arity (`&block` declares a zero-argument
+block, so `{ |x| ... }` fails; the generic `&block : *T -> U` / `Proc(*T, R)`
+spellings are parse/scope errors because a `forall` variable cannot be introduced
+by a block restriction). A correct shape needs a per-kind call-site `case` with
+the block call inside each arm, or a positional `Proc` argument — both bigger than
+a rung. No source change; counts unchanged: **PASS 1,464**, DIFF **88** (2 rows
+owed), BUILDFAIL **320**, REFUSED **7,285**. Recorded in
+`experiments/2026-11-02-iter-any-dispatch-reverted.md`.
+
 ### M3 iteration 510: `super` in a user exception's `initialize` (9 REFUSED→PASS, 5 exposures) (2026-11-02)
 
 `cr_super_ok` refused every `super` in a class whose Ruby parent is a BUILTIN
