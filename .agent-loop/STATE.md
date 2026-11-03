@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-11-02 (adoption of run `20261102-161018`: 1,464 PASS, the two
-owed inventory rows removed)
+Last updated: 2026-11-02 (iteration 517: frontier audited — every remaining item
+is parked; no change)
 Base commit: `827924fce` (iteration 515, `detailed_message` reverted and parked)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,464** adopted from `20261102-161018` (0 regressions against the 1,431
@@ -9,6 +9,34 @@ baseline);
 DIFF **88** (1 fixable, 66 structural / 21 environmental; **0 rows owed**);
 BUILDFAIL **319**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,286**.
 Corpus is **9,159** programs.
+
+Status (iteration 517, 2026-11-02): **frontier audited — every remaining item
+is parked (no change).** After the adoption of run `20261102-161018` the frontier
+was re-measured with the repo's own tools. The obstacle survey's large `only`
+buckets are all representation/models: the method-name long tail (531, headed by
+Proc/lambda, class objects and Rational), the exception-class bucket (176),
+class-body statements (164), poly/unknown ivars (149), the immutable-String `<<`
+family (91), lambda/proc (83), pattern matching (71), 64-bit overflow (57). The
+319 BUILDFAILs repeat the boxed-hash/array store mismatches (`sp_store_any`,
+`Hash(...)#[]=` with a foreign key/value) and `undefined method '[]?' for Nil`.
+The 88 DIFFs sit in method-version (12), regexp (9), enumerator-values (5),
+poly-container (4), fs-engine (4), core-semantics (4) and smaller families. Newly
+measured: the three `class-display-name` rows all come from a BUILTIN class used as
+a VALUE (`Integer` prints `Int`, `Array` prints `Array(T)`, a module prints
+`Class`) — the class-object surface, now parked in BLOCKERS.md with its unblock.
+No item could be landed inside the contract (no new DIFF, no PASS regression), so
+the tree stays at the adopted HEAD and the gate is green. Recorded in
+`experiments/2026-11-02-frontier-all-parked.md`.
+
+Next item: the frontier is PARKED end to end — BLOCKERS.md carries each item with
+its measured blocker and cheapest unblock: (1) the per-name exception class
+(`SpNamedError`, a runtime edit) for `detailed_message` and `e.class` fidelity;
+(2) the union-member list for `map`/`each` and `sub`/`split` on a union; (3) the
+nil-extension rung for `Array#insert`, the gap programs and the M2 `fixable` row;
+(4) the builtin class-value surface for the three `class-display-name` rows; (5)
+the masgn index-store lowering (analyzer, `make test`); (6) the class-body
+two-phase emission. The driver's next full run should confirm the adopted counts
+(**PASS 1,464 / DIFF 88 / BUILDFAIL 319 / REFUSED 7,286**).
 
 Status (adoption, 2026-11-02): **run `20261102-161018` adopted; the two owed
 inventory rows are removed.** The driver's delta run at HEAD `827924fce` reports

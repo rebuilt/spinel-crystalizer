@@ -893,6 +893,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       (0 regressions against the 1,431 baseline, 47 forward transitions), the
       baseline is re-baselined from it and the two owed inventory rows are
       removed (88 classified rows: 1 fixable, 66 structural, 21 environmental).
+      Iteration 517 audited the remaining frontier and found every item PARKED with
+      its measured blocker and cheapest unblock in BLOCKERS.md (per-name exception
+      class, union-member list, nil-extension, builtin class values, masgn
+      index-store lowering in the analyzer, class-body two-phase emission); no
+      source change.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

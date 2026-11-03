@@ -7798,6 +7798,26 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 517: frontier audit — every remaining item is parked (no change) (2026-11-02)
+
+After the adoption of run `20261102-161018` the frontier was audited with the repo's
+own tools. Every actionable item left needs a representation rung, an analyzer
+change, or an unconditional runtime edit with a full loop-owned run: the obstacle
+survey's large `only` buckets are the method-name long tail (531, headed by
+Proc/lambda, class objects and Rational), the exception-class bucket (176),
+class-body statements (164), poly/unknown ivars (149), the immutable-String `<<`
+family (91), lambda/proc (83), pattern matching (71) and 64-bit overflow (57); the
+319 BUILDFAILs repeat the boxed-hash/array store mismatches and `[]? for Nil`; and
+the 88 DIFFs sit in method-version (12), regexp (9), enumerator-values (5),
+poly-container (4), fs-engine (4), core-semantics (4) and smaller families. The
+three `class-display-name` rows were measured this turn: a BUILTIN class used as a
+VALUE renders Crystal's spelling (`Integer` -> `Int`, `Array` -> `Array(T)`, a
+module -> `Class`), which is the class-object surface; the row is parked in
+BLOCKERS.md with its unblock (route a builtin class constant in a value position
+through `SpClassName.new("<Ruby name>")`). No source change; counts stand: **PASS
+1,464**, DIFF **88**, EXITDIFF 2, BUILDFAIL **319**, REFUSED **7,286**. Recorded in
+`experiments/2026-11-02-frontier-all-parked.md`.
+
 ### Adoption: run `20261102-161018` re-baselined (1,464 PASS), owed inventory rows removed (2026-11-02)
 
 The driver's delta run at HEAD `827924fce` is adopted: **PASS 1,464 / DIFF 88 /
