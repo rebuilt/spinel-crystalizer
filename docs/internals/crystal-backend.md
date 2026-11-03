@@ -7798,6 +7798,25 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 562: `first(n)` / `last(n)` answer Ruby's negative-count error (1 DIFF→PASS) (2026-11-03)
+
+`test_poly_array_readers` differed on one line: `a.first(-1)` must raise
+`ArgumentError("negative array size")`, where Crystal raises `"Negative count:
+-1"`. Two earlier forms were measured and rejected: a helper restricted to
+`Array` failed to compile for a POLY receiver whose Crystal type is a lazy
+`step`/`cycle` Iterator, and an untyped helper WITHOUT materialization regressed
+two baselined PASSes by answering a `FirstIterator` object (Crystal's
+`Iterator#first(n)` is lazy). The landed pair takes an untyped receiver, raises
+Ruby's text on a negative count and materializes the answer
+(`a.first(n.to_i32).to_a`); `first`/`last` with one integer argument on an
+array/obj-array/POLY/UNKNOWN receiver (not a lazy window chain) emit it with the
+receiver parenthesized. Manifest delta is 21 programs, all re-run: the target goes
+**DIFF→PASS** with **no regressions** (the two programs the earlier forms broke
+are PASS again). Its inventory row is owed. Gate green (`JOBS=12`, ledger
+agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,499 / DIFF 71 (0
+fixable, 3 rows owed) / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-first-last-negative-count.md`.
+
 ### M3 iteration 561: `message` on an override-less exception answers `to_s` (latent divergence closed, no corpus move) (2026-11-03)
 
 Iteration 559's residual: `Exception#message` IS `#to_s`, so a class with NO

@@ -533,6 +533,9 @@ typedef struct {
                           sp_concat_n_any snapshots and boxes each argument. */
   int uses_uniq_eql;   /* uniq/uniq! on a poly receiver: the eql?-comparing
                            dedupe helper is appended then. */
+  int uses_arr_head_tail; /* `first(n)`/`last(n)` on an array was emitted;
+                             the negative-count ArgumentError helper pair
+                             is appended then. */
   int uses_uniq_ident; /* `uniq` on a literal of user objects whose
                           class defines no eql?: Ruby's eql? is identity. */
   int uses_min_cmp;    /* min/max with a comparator block; the fold helper is
@@ -16393,6 +16396,26 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's `Array#first(n)`/`#last(n)` raise ArgumentError("negative array
+     size") for a negative count, where Crystal raises "Negative count: -1". The
+     receiver may be a POLY parameter whose Crystal type is the array at each
+     instantiation, so the gate is the array-ish/poly kinds. */
+  if (recv >= 0 && block < 0 && argc == 1 &&
+      (sp_streq(name, "first") || sp_streq(name, "last")) &&
+      (ty_is_array(srt) || ty_is_obj_array(srt) || srt == TY_POLY ||
+       srt == TY_UNKNOWN) &&
+      !cr_recv_lazy_window(g, recv) &&
+      (comp_ntype(g->c, argv[0]) == TY_INT ||
+       comp_ntype(g->c, argv[0]) == TY_BIGINT) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_arr_head_tail = 1;
+    buf_printf(b, "%s((", sp_streq(name, "first") ? "sp_arr_head" : "sp_arr_tail");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, "), ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* A one-sided Range answers Ruby's rules, not Crystal's: `(..5).max` is 5,
      counting one is Infinity, but `first`/`min` on a beginless range and
      `last`/`max` on an endless one raise RangeError, and `to_a` on a beginless
@@ -26681,6 +26704,16 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n\n");
   if (g.uses_concat_maybe_nil) buf_puts(&b,
     "class TypeError < Exception\n"
+    "end\n\n");
+
+  if (g.uses_arr_head_tail) buf_puts(&b,
+    "def sp_arr_head(a, n : Int)\n"
+    "  raise ArgumentError.new(\"negative array size\") if n < 0\n"
+    "  a.first(n.to_i32).to_a\n"
+    "end\n"
+    "def sp_arr_tail(a, n : Int)\n"
+    "  raise ArgumentError.new(\"negative array size\") if n < 0\n"
+    "  a.last(n.to_i32).to_a\n"
     "end\n\n");
 
   /* The multi-argument form onto the boxed carrier: same snapshot rule as

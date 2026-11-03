@@ -1205,7 +1205,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       fallback) where Crystal's internal field was nil for a bare `raise A`.
       Manifest delta 34 programs, **ZERO transitions**, probe byte-identical to
       CRuby — a latent divergence closed, counts unchanged at **1,498 PASS, DIFF
-      72**.
+      72**. Iteration 562 teaches `first(n)`/`last(n)` Ruby's negative-count
+      semantics through a gated helper pair that raises
+      `ArgumentError("negative array size")` and MATERIALIZES the answer (Crystal's
+      `Iterator#first(n)` is lazy, which regressed two PASSes until `.to_a` was
+      added; an `Array`-restricted form did not compile for the lazy receivers).
+      Manifest delta is 21 programs, the target `test_poly_array_readers`
+      **DIFF→PASS** with no regressions, so the next adoption should read
+      **1,499 PASS, DIFF 71** (3 rows owed), BUILDFAIL **311**, REFUSED **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

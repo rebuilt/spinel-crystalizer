@@ -1,14 +1,41 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 561: `message` on an override-less exception
-answers `to_s` — latent divergence closed, no corpus move)
-Base commit: `7413d1f71` (iteration 560, run `20261103-143658` adopted)
+Last updated: 2026-11-03 (iteration 562: `first(n)`/`last(n)` answer Ruby's
+negative-count error — 1 DIFF→PASS)
+Base commit: `47ebc84cb` (iteration 561, `message` on an override-less exception)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,496** adopted from `20261103-143658` (0 regressions against the 1,494
-baseline), **1,498 expected at HEAD** (559 +2); DIFF **74** adopted (**0
-fixable**, 56 structural / 18 environmental, **2 rows owed at HEAD**); BUILDFAIL
+baseline), **1,499 expected at HEAD** (559 +2, 562 +1); DIFF **74** adopted (**0
+fixable**, 56 structural / 18 environmental, **3 rows owed at HEAD**); BUILDFAIL
 **311** adopted, **311 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**
 adopted, **7,276 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 562, 2026-11-03): **`first(n)`/`last(n)` answer Ruby's
+negative-count error (1 DIFF→PASS).** `test_poly_array_readers` differed on one
+line: `a.first(-1)` must raise `ArgumentError("negative array size")`, where
+Crystal raises `"Negative count: -1"`. Two earlier forms were measured and
+rejected: a helper restricted to `Array` failed to compile for a POLY receiver
+whose Crystal type is a lazy `step`/`cycle` Iterator, and an untyped helper
+WITHOUT materialization regressed two baselined PASSes by answering a
+`FirstIterator` object (Crystal's `Iterator#first(n)` is lazy). The landed pair
+takes an untyped receiver, raises Ruby's text on a negative count and materializes
+the answer (`a.first(n.to_i32).to_a`); `first`/`last` with one integer argument on
+an array/obj-array/POLY/UNKNOWN receiver (not a lazy window chain) emit it with the
+receiver parenthesized. Manifest delta is 21 programs, all re-run: the target goes
+**DIFF→PASS** with **no regressions**. Its inventory row is owed. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,499 /
+DIFF 71 (0 fixable, 3 rows owed) / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276**.
+Recorded in `experiments/2026-11-03-first-last-negative-count.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm
+**1,499 PASS / DIFF 71 / BUILDFAIL 311 / REFUSED 7,276**, and at that adoption the
+THREE owed rows (`test_exception_nonstring_message`,
+`test_call_plan_renderer_result`, `test_poly_array_readers`) are removed; (2) the
+regexp-error family (`test_regexp_error_catchable`,
+`test_regex_posix_class`: CRuby raises `RegexpError` with its own text where
+Crystal raises `ArgumentError`) is the next measured seam; (3) `uniq`/`eql?` for a
+class that DOES define `eql?`; (4) the parked class-value model; (5) the remaining
+`setbyte` exposures need parked models; (6) the boxed-container model (PARKED).
 
 Status (iteration 561, 2026-11-03): **`message` on an override-less exception
 answers `to_s` (latent divergence closed, no corpus move).** Iteration 559's
