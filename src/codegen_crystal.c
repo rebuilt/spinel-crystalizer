@@ -10584,6 +10584,16 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
        window_yield || g->blk_splat_hint);
   char elem[48] = "";
   if (splat) snprintf(elem, sizeof elem, "__cr_elem%d", g->tmp_seq++);
+  /* The index a Crystal `*_with_index` iterator yields is an Int32, while
+     Ruby's index is an Integer and the analyzer types the block parameter
+     TY_INT (Int64). A value that EMBEDS the index (`a << [x, i]`) therefore
+     takes the Int32 arm and widens the slot (`Array(Int32 | Int64)`). Bind the
+     index through an Int64 conversion so the parameter's emitted type is the
+     one every other Integer has. */
+  int idx_conv = !splat && !widen_block && pn == 2 && meth &&
+                 (sp_streq(meth, "each_with_index") || sp_streq(meth, "with_index"));
+  char idx_tmp[48] = "";
+  if (idx_conv) snprintf(idx_tmp, sizeof idx_tmp, "__spwi%d", g->tmp_seq++);
   buf_puts(b, (splat || pn > 0) ? " do |" : " do");
   if (splat) buf_puts(b, elem);
   if (widen_block && !splat) {
@@ -10594,7 +10604,8 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
     for (int i = 0; i < pn && !splat; i++) {
       const char *rn = nt_str(g->nt, preqs[i], "name");
       if (i) buf_puts(b, ", ");
-      buf_puts(b, cr_local(rn));
+      if (idx_conv && i == 1) buf_puts(b, idx_tmp);
+      else buf_puts(b, cr_local(rn));
     }
   }
   /* The real param names are declared by the destructuring assignment below, but
@@ -10684,6 +10695,12 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
   /* The last statement of a block body is the block's return value, not a
      discarded read, so record it: the "value thrown away" rule must not turn its
      trailing index read into a nilable one. */
+  if (idx_conv) {
+    /* The Int32 index bound above, as Ruby's Integer. */
+    cr_indent(b, indent + 1);
+    buf_printf(b, "%s = %s.to_i64\n",
+               cr_local(nt_str(g->nt, preqs[1], "name")), idx_tmp);
+  }
   int saved_tail = g->tail_value;
   g->tail_value = cr_tail_stmt(g, body);
   cr_emit_stmts(g, body, b, indent + 1);
@@ -10787,7 +10804,24 @@ static int cr_emit_with_index(CrGen *g, int id, Buf *b) {
        {element, index} Tuples. Ruby's yields [element, index] Arrays; a Tuple
        auto-splats in a later block (`|x, i|`) where an Array would not, so the
        pair stays a Tuple here and only the `.to_a` terminal converts it (see
-       the to_a case in cr_emit_call). */
+       the to_a case in cr_emit_call). A VALUE use that is not the receiver of
+       another call (`e = arr.each.with_index`) is Ruby's MATERIALIZED
+       Enumerator: `size` is the whole pair count and `peek`/`rewind` exist,
+       where the lazy Iterator answers a remaining count and has no peek. A
+       CHAIN (`.to_a`, `.map { }`, `.select { }`) keeps the lazy spelling,
+       because a Tuple auto-splats in a later block and an Array does not. */
+    int par = g->parent ? g->parent[id] : -1;
+    int chain_recv = par >= 0 && nt_kind(g->nt, par) == NK_CallNode &&
+                     nt_ref(g->nt, par, "receiver") == id;
+    if (g->cur_ctx.value && !chain_recv) {
+      int e1 = g->tmp_seq++, e2 = g->tmp_seq++;
+      buf_printf(b, "Enumerator.new(%s.each_with_index(", r);
+      cr_emit_wi_offset(g, argc, argv, b);
+      buf_printf(b, ").map { |__wi%d, __wi%d| [__wi%d, __wi%d.to_i64] }.to_a)",
+                 e1, e2, e1, e2);
+      free(recvb.p);
+      return 1;
+    }
     buf_printf(b, "%s.each_with_index(", r);
     cr_emit_wi_offset(g, argc, argv, b);
     buf_puts(b, ")");
@@ -17304,6 +17338,23 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         return 1;
       }
     }
+  }
+  /* Ruby's `Enumerator#map` is EAGER: it answers an Array of the block's
+     values. The lazy `each_with_index` Iterator the emitter uses for a
+     blockless pair chain answers another Iterator from `map`, which `p` would
+     render as the iterator object (`[10,20].each.with_index(1).map { |x, i| … }`
+     is `[[1, 10], [2, 20]]` in Ruby). Materialize the chain's answer. The block
+     is bound with the pair-chain method name so its index takes the Int64
+     conversion every other Integer has. */
+  if (recv >= 0 && block >= 0 && argc == 0 &&
+      (sp_streq(name, "map") || sp_streq(name, "collect")) &&
+      cr_is_blockless_wi(g, recv) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".map");
+    cr_emit_block(b, g, block, 0, recv, "each_with_index");
+    buf_puts(b, ".to_a");
+    return 1;
   }
   /* `size`/`length` on a mixed-literal element (a union of String and a
      non-collection): Crystal's `.size` does not exist on the other arm. Ruby's

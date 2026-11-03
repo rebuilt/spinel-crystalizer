@@ -7798,6 +7798,32 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 544: the pair-Enumerator family — Int64 index, materialized value, eager map (2 PASS) (2026-11-03)
+
+Three measured pieces close the blockless pair-`Enumerator` family.
+(1) Crystal's `*_with_index` yields its index as **Int32** while Ruby's index is
+an Integer and the analyzer types the block parameter `TY_INT`; the mismatch
+shows wherever the Crystal type is inferred (`a << [x, i]` into a pinned
+`Array(Array(Int64))` becomes `Array(Int32 | Int64)` and hits `sp_store_any`).
+`cr_emit_block` now binds the second parameter of a 2-parameter
+`each_with_index`/`with_index` block as `__spwiN` and opens the body with
+`i = __spwiN.to_i64` — 35 programs re-emitted, and a corpus run over exactly
+those programs against the adopted baseline gives **0 transitions**.
+(2) A blockless pair chain in VALUE position that is not another call's receiver
+(checked with `g->parent`) is Ruby's MATERIALIZED `Enumerator`
+(`Enumerator.new(arr.each_with_index(off).map { |x, i| [x, i.to_i64] }.to_a)`):
+`size` is the pair count and `peek`/`rewind` exist. Chains (`.to_a`, `.map { }`)
+keep the lazy spelling, because a Tuple auto-splats in a later block.
+(3) `Enumerator#map` is EAGER: a `map`/`collect` block on a blockless pair chain
+now emits the chain, the block and `.to_a`, so the printed answer is an Array of
+pairs rather than the iterator object. Measured over every changed program (37
+programs): `test_with_index_enumerator` **BUILDFAIL→PASS** and
+`test_enumerator_with_index_gc` **DIFF→PASS**, 0 regressions. Both inventory rows
+are owed. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at
+HEAD: **PASS 1,487 / DIFF 83 (0 fixable, 2 rows owed) / EXITDIFF 2 / BUILDFAIL
+313 / REFUSED 7,274**. Recorded in
+`experiments/2026-11-03-pair-enumerator-family.md`.
+
 ### M3 iteration 543: `Enumerator#size` counts the whole collection (1 DIFF→PASS) (2026-11-03)
 
 `test_poly_enumerator_size` differed on one line: `f = [1,2,3].each` then

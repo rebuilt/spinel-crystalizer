@@ -1071,7 +1071,17 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       BUILDFAIL **314**, REFUSED **7,274**. Two attempts were measured and
       reverted: materializing the blockless pair Enumerator (blocked by a
       pre-existing `each_with_index` `Int32` index typing bug) and the SpStr
-      marking fixpoint (no measured program needs it).
+      marking fixpoint (no measured program needs it). Iteration 544 then closes
+      that pair-Enumerator family with three measured pieces: the `*_with_index`
+      index is bound through `i = __spwiN.to_i64` (Crystal yields Int32, Ruby's
+      index is an Integer; 35 programs re-emitted with 0 transitions), a
+      value-position blockless pair chain materializes into the runtime
+      `Enumerator` (`peek`/`rewind`/whole-collection `size`), and `map`/`collect`
+      on such a chain is made EAGER (`.to_a`) as Ruby's is. Measured over all 37
+      changed programs: `test_with_index_enumerator` **BUILDFAIL→PASS** and
+      `test_enumerator_with_index_gc` **DIFF→PASS**, 0 regressions, so the next
+      adoption should read **1,487 PASS, DIFF 83** (2 inventory rows owed),
+      BUILDFAIL **313**, REFUSED **7,274**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
