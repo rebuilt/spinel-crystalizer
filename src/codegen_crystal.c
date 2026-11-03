@@ -16610,6 +16610,19 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   /* Ruby's IO#sync= takes ANY value: only its truthiness sets the mode, and
      Crystal's setter takes a Bool. A statically known non-nil, non-false kind
      is always true; nil is false; a Bool (or nilable Bool) compares to true. */
+  /* Ruby's Dir#entries / #children REWIND the handle first (a handle already at
+     EOF still answers the whole listing, "entries" including "." and ".."),
+     while Crystal's read from the CURRENT position and answer nothing after an
+     `each`. Rewind into a temp so the receiver is evaluated once. */
+  if (recv >= 0 && argc == 0 && block < 0 &&
+      (sp_streq(name, "entries") || sp_streq(name, "children")) &&
+      srt == TY_DIR && !cr_user_method_ok(g, name, srt, 0)) {
+    int dt = g->tmp_seq++;
+    buf_printf(b, "(begin; __spdir%d = ", dt);
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, "\n__spdir%d.rewind\n__spdir%d.%s\nend)", dt, dt, name);
+    return 1;
+  }
   /* Ruby's Dir#pos = 0 rewinds the stream and answers 0; a closed Dir raises
      Ruby's IOError "closed directory". Other positions are opaque in Ruby and
      not modelled, so the arm takes the literal 0 only. */

@@ -1090,6 +1090,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       removed (84 classified rows: 0 fixable, 63 structural, 21 environmental).
       Iteration 544's two gains landed after the run, so HEAD expects **1,487
       PASS, DIFF 83** (1 row owed), BUILDFAIL **311**, REFUSED **7,276**.
+      Iteration 546 then makes `Dir#entries`/`#children` REWIND the handle first
+      (Ruby answers the whole listing even at EOF, while Crystal reads from the
+      current position and answers nothing after an `each`): manifest delta is
+      exactly one program, which goes **DIFF→PASS**
+      (`test_dir_handle_objects`, byte-identical to CRuby), so the next adoption
+      should read **1,488 PASS, DIFF 82** (2 rows owed), BUILDFAIL **311**,
+      REFUSED **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

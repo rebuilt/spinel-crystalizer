@@ -7798,6 +7798,24 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 546: `Dir#entries` / `Dir#children` rewind first (1 DIFF→PASS) (2026-11-03)
+
+`test_dir_handle_objects` differed on one line: after `d2.each_child { }`,
+`d2.entries` answers `[]` where CRuby answers the whole listing. Measured both
+ways (CRuby and Crystal on the same script): Ruby's `Dir#entries`/`#children`
+REWIND the handle before reading (the listing is complete even at EOF and the
+position ends at EOF), while Crystal's read from the CURRENT position and answer
+nothing after an `each`; Ruby's `Dir#each`/`#read` keep the current position and
+are untouched. An arm for `entries`/`children` on a `TY_DIR` receiver now
+evaluates the handle once into a temp and rewinds first
+(`(begin; __spdirN = <recv>; __spdirN.rewind; __spdirN.entries; end)`). Manifest
+delta is exactly that one program, which goes **DIFF→PASS** and is byte-identical
+to CRuby; its inventory row is owed to the next adoption (with iteration 544's
+`test_enumerator_with_index_gc`). Gate green (`JOBS=12`, ledger agree=107
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,488 / DIFF 82 (0 fixable, 2 rows
+owed) / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-dir-entries-rewind.md`.
+
 ### M3 iteration 545: run `20261103-110723` adopted (1,485 PASS) (2026-11-03)
 
 The driver's full run at the iteration-543 HEAD (`212f3b06b`, started one minute

@@ -1,14 +1,42 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 545: run `20261103-110723` adopted at
-1,485 PASS; the stale inventory row is removed)
-Base commit: `5bac3ff3d` (iteration 544, the pair-Enumerator family)
+Last updated: 2026-11-03 (iteration 546: `Dir#entries`/`#children` rewind first —
+1 DIFF→PASS)
+Base commit: `e3bcd2d41` (iteration 545, run `20261103-110723` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,485** adopted from `20261103-110723` (0 regressions against the 1,475
-baseline), **1,487 expected at HEAD** (544 +2); DIFF **84** adopted (**0
-fixable**, 63 structural / 21 environmental, **1 row owed at HEAD**); BUILDFAIL
+baseline), **1,488 expected at HEAD** (544 +2, 546 +1); DIFF **84** adopted (**0
+fixable**, 63 structural / 21 environmental, **2 rows owed at HEAD**); BUILDFAIL
 **312** adopted, **311 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
 **7,276** adopted, **7,276 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 546, 2026-11-03): **`Dir#entries`/`#children` rewind first
+(1 DIFF→PASS).** `test_dir_handle_objects` differed on one line: after
+`d2.each_child { }`, `d2.entries` answers `[]` where CRuby answers the whole
+listing. Measured both ways: Ruby's `Dir#entries`/`#children` REWIND the handle
+before reading (complete even at EOF, position ends at EOF), while Crystal's read
+from the CURRENT position and answer nothing after an `each`; Ruby's `Dir#each`/
+`#read` keep the current position and stay untouched. An arm for
+`entries`/`children` on a `TY_DIR` receiver now evaluates the handle once into a
+temp and rewinds first. Manifest delta is exactly that one program (DIFF→PASS,
+byte-identical to CRuby); its inventory row is owed to the next adoption. Gate
+green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS
+1,488 / DIFF 82 (0 fixable, 2 rows owed) / EXITDIFF 2 / BUILDFAIL 311 / REFUSED
+7,276**. Recorded in `experiments/2026-11-03-dir-entries-rewind.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm
+**1,488 PASS / DIFF 82 / BUILDFAIL 311 / REFUSED 7,276**, and at that adoption the
+TWO owed rows (`test_enumerator_with_index_gc`, `test_dir_handle_objects`) are
+removed; (2) the exception `to_s`/interpolation of a class that overrides only
+`message` (`test_exception_interpolated_user_to_s`: CRuby answers the CLASS NAME
+because `Exception#to_s` reads the internal message, while the emitted Crystal
+`to_s` dispatches to the overridable `message`) is the next measured seam — it
+needs the user `message` emitted under a non-overriding name; (3) the remaining
+`setbyte` exposures (`test_invalid_utf8_split_one_and_setbyte`,
+`test_embedded_nul_promoted_handle`) need parked models; (4) the boxed-container
+model (PARKED, blocking both container families and the whole `index_op_write`
+poly bucket); (5) union dispatch — the emitted-member list; (6) class-value `new`
+(PARKED).
 
 Status (iteration 545, 2026-11-03): **run `20261103-110723` adopted (1,485
 PASS).** The driver's full run at the iteration-543 HEAD `212f3b06b` reports
