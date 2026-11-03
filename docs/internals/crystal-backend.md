@@ -7798,6 +7798,22 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 560: run `20261103-143658` adopted (1,496 PASS) (2026-11-03)
+
+The driver's delta run at the iteration-558 HEAD (`bf08b173b`) is adopted:
+**PASS 1,496 / DIFF 74 / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276** over 9,159
+programs, with `crystal_corpus_gate.sh` reporting **PASS (1,494 PASS baselined, 0
+regressions)**. Its 2 transitions are exactly iterations 554 and 557
+(`test_issue_3221` and `test_issue_2873`, both DIFF→PASS). The baseline is
+re-baselined IN PLACE (2 changed status rows, order and row count unchanged) and
+the two stale inventory rows the run named are removed, leaving **74 classified
+rows: 0 fixable, 56 structural, 18 environmental** with a clean inventory check.
+Iteration 559's two gains landed after the run, so HEAD expects **PASS 1,498 /
+DIFF 72 / BUILDFAIL 311 / REFUSED 7,276**, with the two owed rows
+(`test_exception_nonstring_message`, `test_call_plan_renderer_result`). Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). No experiment note: this step
+changed no emitter or runtime code.
+
 ### M3 iteration 559: Ruby's `Exception#message` IS `#to_s` (2 DIFF→PASS) (2026-11-03)
 
 `test_exception_nonstring_message` differed on four lines: a class overriding

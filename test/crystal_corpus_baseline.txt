@@ -4066,7 +4066,7 @@ REFUSED     test_issue_2869
 PASS        test_issue_2870
 PASS        test_issue_2871
 REFUSED     test_issue_2872
-DIFF        test_issue_2873
+PASS        test_issue_2873
 REFUSED     test_issue_2874
 PASS        test_issue_2875
 REFUSED     test_issue_2876
@@ -4384,7 +4384,7 @@ REFUSED     test_issue_3217
 REFUSED     test_issue_3218
 REFUSED     test_issue_3219
 REFUSED     test_issue_3220
-DIFF        test_issue_3221
+PASS        test_issue_3221
 BUILDFAIL   test_issue_3222
 BUILDFAIL   test_issue_3223
 REFUSED     test_issue_3224

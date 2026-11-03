@@ -1,14 +1,40 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 559: Ruby's `Exception#message` IS `#to_s` —
-2 DIFF→PASS)
-Base commit: `806825946` (iteration 558, the poly pair block)
+Last updated: 2026-11-03 (iteration 560: run `20261103-143658` adopted at
+1,496 PASS; two stale inventory rows removed)
+Base commit: `013de7246` (iteration 559, `Exception#message` IS `#to_s`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,494** adopted from `20261103-134719` (0 regressions against the 1,490
-baseline), **1,498 expected at HEAD** (554 +1, 557 +1, 559 +2); DIFF **76**
-adopted (**0 fixable**, 56 structural / 20 environmental, **4 rows owed at
-HEAD**); BUILDFAIL **311** adopted, **311 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,276** adopted, **7,276 at HEAD**. Corpus is **9,159** programs.
+PASS **1,496** adopted from `20261103-143658` (0 regressions against the 1,494
+baseline), **1,498 expected at HEAD** (559 +2); DIFF **74** adopted (**0
+fixable**, 56 structural / 18 environmental, **2 rows owed at HEAD**); BUILDFAIL
+**311** adopted, **311 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**
+adopted, **7,276 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 560, 2026-11-03): **run `20261103-143658` adopted (1,496
+PASS).** The driver's delta run at the iteration-558 HEAD `bf08b173b` reports
+**PASS 1,496 / DIFF 74 / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276** and
+`crystal_corpus_gate.sh` reports **PASS (1,494 PASS baselined, 0 regressions)**.
+Its 2 transitions are exactly iterations 554 and 557 (`test_issue_3221`,
+`test_issue_2873`, both DIFF→PASS). The baseline is re-baselined IN PLACE (2
+changed status rows, order and row count unchanged) and the two stale inventory
+rows the run named are removed, leaving **74 classified rows: 0 fixable, 56
+structural, 18 environmental** with a clean inventory check. Iteration 559's two
+gains landed after the run, so HEAD expects **PASS 1,498 / DIFF 72 / BUILDFAIL
+311 / REFUSED 7,276**, with the two owed rows
+(`test_exception_nonstring_message`, `test_call_plan_renderer_result`). Gate
+green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). No experiment note (no
+source change).
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm
+**1,498 PASS / DIFF 72 / BUILDFAIL 311 / REFUSED 7,276**, and at that adoption the
+two owed rows (`test_exception_nonstring_message`,
+`test_call_plan_renderer_result`) are removed; (2) a program that defines
+`message` on one exception while another exception with NO overrides is read
+through a `TY_EXCEPTION` receiver still answers the internal field (nil) where
+Ruby answers `to_s` (the class name) — the residual of 559; (3) `uniq`/`eql?` for
+a class that DOES define `eql?` and for a non-literal receiver; (4) exception
+`inspect`; (5) the parked class-value model; (6) the boxed-container model
+(PARKED).
 
 Status (iteration 559, 2026-11-03): **Ruby's `Exception#message` IS `#to_s`
 (2 DIFF→PASS).** `test_exception_nonstring_message` differed on four lines: a

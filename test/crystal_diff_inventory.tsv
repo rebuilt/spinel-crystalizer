@@ -26,9 +26,7 @@ test_hoisted_arg_keeps_nil	analysis-hoisting	structural
 test_hoisted_store_clears_nil_bit	analysis-hoisting	structural
 test_inject_symbol_root	nil-boundary	structural
 test_interp_single_buffer	float-format	environmental
-test_issue_2873	inspect:tuple-as-pair	structural
 test_issue_2983	error-class-diverge	environmental
-test_issue_3221	random	environmental
 test_loop_bounded_index_read	nil-extension	structural
 test_main_singleton_beside_object_versions	method-version	structural
 test_main_singleton_entries_beside_object	method-version	structural

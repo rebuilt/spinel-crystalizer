@@ -1191,7 +1191,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       (`test_exception_nonstring_message`, `test_call_plan_renderer_result`) and
       three held PASSes (including 547's and 518's canaries), so the next adoption
       should read **1,498 PASS, DIFF 72** (4 rows owed), BUILDFAIL **311**,
-      REFUSED **7,276**.
+      REFUSED **7,276**. The driver's delta run `20261103-143658` (at the
+      iteration-558 HEAD) is then ADOPTED: **1,496 PASS / DIFF 74 / EXITDIFF 2 /
+      BUILDFAIL 311 / REFUSED 7,276**, 0 regressions against the 1,494 baseline,
+      its 2 transitions exactly iterations 554 and 557 (both DIFF→PASS); the
+      baseline is re-baselined in place and the two stale inventory rows the run
+      named are removed (74 classified rows: 0 fixable, 56 structural, 18
+      environmental). Iteration 559's two gains landed after the run, so HEAD
+      expects **1,498 PASS, DIFF 72** (2 rows owed), BUILDFAIL **311**, REFUSED
+      **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
