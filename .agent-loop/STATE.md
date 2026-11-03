@@ -1,14 +1,42 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 556: the builtin-class VALUE surface —
-measured and REVERTED, no source change)
-Base commit: `c1a4d224c` (iteration 555, run `20261103-134719` adopted)
+Last updated: 2026-11-03 (iteration 557: a one-parameter Hash block sees the pair
+Array — 1 DIFF→PASS)
+Base commit: `aa9e2dfb9` (iteration 556, the class-value surface measured and
+reverted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,494** adopted from `20261103-134719` (0 regressions against the 1,490
-baseline), **1,495 expected at HEAD** (554 +1); DIFF **76** adopted (**0
-fixable**, 56 structural / 20 environmental, **1 row owed at HEAD**); BUILDFAIL
+baseline), **1,496 expected at HEAD** (554 +1, 557 +1); DIFF **76** adopted (**0
+fixable**, 56 structural / 20 environmental, **2 rows owed at HEAD**); BUILDFAIL
 **311** adopted, **311 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**
 adopted, **7,276 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 557, 2026-11-03): **a one-parameter Hash block sees the pair
+Array (1 DIFF→PASS).** `test_issue_2873` differed on one line:
+`p h.map { |pair| pair.inspect }` answers `["[\"x\", 1]", ...]` in CRuby because a
+Hash iterator yields ONE `[key, value]` Array per step, while Crystal yields a
+`{key, value}` Tuple whose `inspect` renders `{"x", 1}`. The emitter bound the
+single parameter straight to the Tuple (the two-parameter form already
+auto-splats). In `cr_emit_block`, a block with exactly ONE required parameter over
+a HASH receiver of a pair-yielding iterator (`each`, `map`/`collect`,
+`select`/`filter`, `reject`, `each_pair`, `sort_by`, `min_by`, `max_by`,
+`filter_map`) is now bound as a destructured Tuple and rebuilt as the Array at
+the top of the body; `splat`/`widen_block` keep their own paths and
+`each_value`/`each_key` are excluded. Manifest delta is exactly one program
+(DIFF→PASS, byte-identical to CRuby) and the co-checked hash-block programs keep
+their verdicts. Its inventory row is owed. Gate green (`JOBS=12`, ledger
+agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,496 / DIFF 74 (0
+fixable, 2 rows owed) / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-hash-single-param-pair-array.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm
+**1,496 PASS / DIFF 74 / BUILDFAIL 311 / REFUSED 7,276**, and at that adoption the
+two owed rows (`test_issue_3221`, `test_issue_2873`) are removed; (2) the
+one-parameter Hash block over a POLY/unknown receiver keeps the old Tuple
+spelling — the measured residual of 557; (3) `uniq`/`eql?` for a class that DOES
+define `eql?`, and for a non-literal receiver, still dedupe with `==`; (4)
+exception `inspect` still uses Crystal's rendering; (5) the parked class-value
+model; (6) the boxed-container model (PARKED).
 
 Status (iteration 556, 2026-11-03): **the builtin-class VALUE surface measured and
 REVERTED (no change).** Frontier item (3) (`.class` of a container value,

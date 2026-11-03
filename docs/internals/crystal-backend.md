@@ -7798,6 +7798,26 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 557: a one-parameter Hash block sees the pair Array (1 DIFF→PASS) (2026-11-03)
+
+`test_issue_2873` differed on one line: `p h.map { |pair| pair.inspect }` answers
+`["[\"x\", 1]", ...]` in CRuby because a Hash iterator yields ONE `[key, value]`
+Array per step, while Crystal yields a `{key, value}` Tuple whose `inspect`
+renders `{"x", 1}`. The emitter bound the single parameter straight to the Tuple;
+the two-parameter form already auto-splats. In `cr_emit_block`, a block with
+exactly ONE required parameter over a HASH receiver of a pair-yielding iterator
+(`each`, `map`/`collect`, `select`/`filter`, `reject`, `each_pair`, `sort_by`,
+`min_by`, `max_by`, `filter_map`) is now bound as a destructured Tuple and rebuilt
+as the Array at the top of the body (`|__spk0, __spv1| ; pair = [__spk0,
+__spv1]`); `splat`/`widen_block` keep their own paths and `each_value`/`each_key`
+are excluded. Manifest delta is exactly one program, which goes **DIFF→PASS**
+(byte-identical to CRuby), and the co-checked hash-block programs keep their
+verdicts. Its inventory row is owed. Residual: a one-parameter block over a
+POLY/unknown receiver (pair kind not static) keeps the old spelling. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,496 /
+DIFF 74 (0 fixable, 2 rows owed) / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276**.
+Recorded in `experiments/2026-11-03-hash-single-param-pair-array.md`.
+
 ### M3 iteration 556: the builtin-class VALUE surface — measured and REVERTED (no change) (2026-11-03)
 
 Frontier item (3), `.class` of a container value

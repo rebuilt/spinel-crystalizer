@@ -1169,7 +1169,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       that refusal into a wrong answer, and exempting comparison operands just
       restored the refusal. The correct fix is the parked class-value model,
       which is also what `test_root_constant_shadowed_by_module`'s second seam
-      (a class constant in a method VALUE position) needs.
+      (a class constant in a method VALUE position) needs. Iteration 557 binds a
+      ONE-parameter block over a Hash as Ruby's `[key, value]` Array (Crystal
+      yields a Tuple, whose inspect rendered `{"x", 1}`): the pair-yielding
+      iterators (`each`, `map`, `select`, `reject`, `each_pair`, `sort_by`,
+      `min_by`, `max_by`, `filter_map`) destructure the Tuple and rebuild the
+      Array at the top of the body. Manifest delta is exactly one program, which
+      goes **DIFF→PASS** (`test_issue_2873`), so the next adoption should read
+      **1,496 PASS, DIFF 74** (2 rows owed), BUILDFAIL **311**, REFUSED **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

@@ -10634,12 +10634,31 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
                  (sp_streq(meth, "each_with_index") || sp_streq(meth, "with_index"));
   char idx_tmp[48] = "";
   if (idx_conv) snprintf(idx_tmp, sizeof idx_tmp, "__spwi%d", g->tmp_seq++);
+  /* A Hash iterator yields ONE [key, value] Array per step in Ruby; Crystal's
+     yields a {key, value} Tuple, so a single-parameter block holds a Tuple whose
+     inspect/== render Crystal's form (`{"x", 1}` where Ruby prints `["x", 1]`).
+     Bind the pair as the Array, from a destructured Tuple. */
+  int hash_pair = !splat && !widen_block && pn == 1 && recv >= 0 && meth &&
+                  ty_is_hash(recv_ty) &&
+                  (sp_streq(meth, "each") || sp_streq(meth, "map") ||
+                   sp_streq(meth, "collect") || sp_streq(meth, "select") ||
+                   sp_streq(meth, "filter") || sp_streq(meth, "reject") ||
+                   sp_streq(meth, "each_pair") || sp_streq(meth, "sort_by") ||
+                   sp_streq(meth, "min_by") || sp_streq(meth, "max_by") ||
+                   sp_streq(meth, "filter_map"));
+  char hpk[48] = "", hpv[48] = "";
+  if (hash_pair) {
+    snprintf(hpk, sizeof hpk, "__spk%d", g->tmp_seq++);
+    snprintf(hpv, sizeof hpv, "__spv%d", g->tmp_seq++);
+  }
   buf_puts(b, (splat || pn > 0) ? " do |" : " do");
   if (splat) buf_puts(b, elem);
   if (widen_block && !splat) {
     /* one synthetic param for the single yielded SpValue; unboxed in the body */
     snprintf(elem, sizeof elem, "__cr_elem%d", g->tmp_seq++);
     buf_puts(b, elem);
+  } else if (hash_pair) {
+    buf_printf(b, "%s, %s", hpk, hpv);
   } else {
     for (int i = 0; i < pn && !splat; i++) {
       const char *rn = nt_str(g->nt, preqs[i], "name");
@@ -10740,6 +10759,12 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
     cr_indent(b, indent + 1);
     buf_printf(b, "%s = %s.to_i64\n",
                cr_local(nt_str(g->nt, preqs[1], "name")), idx_tmp);
+  }
+  if (hash_pair) {
+    /* Ruby's one-parameter Hash block sees the [key, value] Array. */
+    cr_indent(b, indent + 1);
+    buf_printf(b, "%s = [%s, %s]\n",
+               cr_local(nt_str(g->nt, preqs[0], "name")), hpk, hpv);
   }
   int saved_tail = g->tail_value;
   g->tail_value = cr_tail_stmt(g, body);
