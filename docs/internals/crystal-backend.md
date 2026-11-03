@@ -7798,6 +7798,56 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 528: the nil-gap widening reaches computed indices, `<<` chains and ivars (1 DIFF→PASS, M2 `fixable` row closed) (2026-11-02)
+
+Iteration 527 closed only the literal-index half of the M2 `fixable` row
+`test_array_pad_through_sequence_receiver`; the program still raised, because
+each of its remaining stores hit a different gap. Five pieces land together:
+
+1. **A COMPUTED integer index counts as a hole.** The scan accepted only an
+   `IntegerNode` index, so `i = 4 + ARGV.size; (lg(:a1); a)[i] = 7` stayed
+   `Array(Int64)` and raised. A computed index may land past the end, where Ruby
+   pads, so an index the analyzer types `TY_INT` now widens the element type; an
+   in-range store writes the same slot, so the widening is neutral there. The
+   read-safety walk still decides whether the widening is admissible.
+2. **A sequence grown by `<<`/`push` answers the array.** `((lg(:e1); e) << 2)[i]
+   = 6` stores into `e` in both languages, so `cr_seq_local_read` climbs the call
+   and `cr_gap_read_ok` climbs it on the way out to the `[]=`.
+3. **A lone-statement parentheses body** (Prism leaves `(c)`'s body as the
+   expression, not a StatementsNode) is read the same way: `cr_body_value` gives
+   the value of either shape, and one helper (`cr_store_seq_value`) now answers
+   both the store scan's and the read walk's question.
+4. **Dead nodes are ignored.** The analyzer rewrites a parenthesised store
+   receiver to its inner expression and leaves the old subtree in the node table;
+   its reads are still found by a whole-table name scan but can never be emitted,
+   so their shape gated the widening. `cr_node_live` (the ancestor chain must
+   reach the ProgramNode) skips them.
+5. **The ivar gap model.** `@a = [1]` in `initialize` + a store past the end (or
+   at a computed index) through `@a` / `(log << 1; @a)` now declares
+   `@a : Array(T?)` and emits the initialize literal `[...] of T?`. It is gated
+   hard: one write only (a second would hand a narrow `Array(T)` to the widened
+   slot), the write must be a literal in `initialize`, the slot must be
+   top-level-owned (not inherited, not a struct/Data member, not an SpStr array,
+   not an empty-literal pin), and every read of it in the class must tolerate nil
+   — which needed one new read arm: the value of a method body is Ruby's implicit
+   return, so it is as nil-tolerant as an explicit `return a`. The store goes
+   through `sp_arr_gap_store`, whose helper gains an `Int32` index overload
+   (Crystal's `size` is Int32, Ruby's analyzer says Int64).
+
+Measured over the 10-program manifest delta: **1 DIFF→PASS**
+(`test_array_pad_through_sequence_receiver`) and 9 emission-only changes, all of
+which keep their verdict — six baselined PASSes (`test_array_gap_is_nil`,
+`test_array_index_gap`, `test_int_array_bracket_assign_expr`,
+`test_int_array_foreign_values`, `test_user_eq_on_nil_slot`,
+`test_zip_block_nil_elem`) still PASS, and three baselined BUILDFAILs
+(`test_map_bang_nil_elem`, `test_nil_narrowing_flag_window`,
+`test_tail_iter_receiver_more`) stay BUILDFAIL on their own first errors. That
+subset is the review of the manifest diff. Gate green (`JOBS=12`, ledger agree=107
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,472 / DIFF 85 (0 fixable) /
+EXITDIFF 2 / BUILDFAIL 317 / REFUSED 7,283**. The inventory row for the program
+is now stale and must be removed at the next adoption. Recorded in
+`experiments/2026-11-02-nil-gap-computed-index-and-ivar.md`.
+
 ### M3 iteration 527: a gap store through a parenthesised sequence receiver (no corpus move) (2026-11-02)
 
 Part (1) of the M2 `fixable` row `test_array_pad_through_sequence_receiver`: a

@@ -1,15 +1,51 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 527: a gap store through a parenthesised
-sequence receiver; latent divergence closed, no corpus move)
-Base commit: `edc764c27` (iteration 522, the bare-`rescue` StandardError filter)
+Last updated: 2026-11-02 (iteration 528: the nil-gap widening reaches computed
+indices, `<<` chains and ivars — 1 DIFF→PASS, the M2 `fixable` row is closed)
+Base commit: `a794232e3` (iteration 527, the gap store through a parenthesised
+sequence receiver)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,468** adopted from `20261102-174632` (0 regressions against the 1,464
-baseline), **1,471 expected at HEAD** (iteration 525 +3);
-DIFF **86** (1 fixable, 64 structural / 21 environmental; **0 rows owed**);
-BUILDFAIL **317** adopted, **317 expected at HEAD** (525 +1, 526 −1); EXITDIFF 2;
+baseline), **1,472 expected at HEAD** (iteration 528 +4 over the adopted count);
+DIFF **86** adopted, **85 expected at HEAD** (**0 fixable**, 64 structural / 21
+environmental; the stale inventory row is removed at the next adoption);
+BUILDFAIL **317** adopted, **317 expected at HEAD**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,286** adopted, **7,283 expected at HEAD**.
 Corpus is **9,159** programs.
+
+Status (iteration 528, 2026-11-02): **the nil-gap widening: computed indices,
+`<<` chains and ivars (1 DIFF→PASS; the M2 `fixable` row closes).** Iteration
+527 closed only the literal-index half of
+`test_array_pad_through_sequence_receiver`; each of the program's remaining
+stores hit a different gate. Five pieces land: (1) a COMPUTED integer index
+(`i = 4 + ARGV.size`) counts as a hole, since it may land past the end where
+Ruby pads (an in-range store is unaffected); (2) `cr_seq_local_read` climbs
+`<<`/`push` over a sequence (both answer their receiver), with `cr_store_seq_value`
+as the read-side twin; (3) `cr_body_value` reads either parentheses-body shape
+(Prism leaves a lone statement's body as the expression);
+(4) `cr_node_live` skips reads the analyzer left behind when it rewrote a
+parenthesised receiver to its inner expression — those dead nodes were gating
+the widening; (5) the IVAR gap model: `@a = [1]` + a store past the end (or at a
+computed index) through `@a` / `(log << 1; @a)` declares `Array(T?)`, emits the
+initialize literal `[...] of T?` and stores through `sp_arr_gap_store` (which
+gains an `Int32` index overload). The ivar gate is narrow: one literal write in
+`initialize`, top-level-owned, every read nil-tolerant — which needed one new
+read arm (a method body's value is the implicit return). Measured over the
+10-program manifest delta: **1 DIFF→PASS** and 9 emission-only changes, all
+keeping their verdict (6 baselined PASS, 3 baselined BUILDFAIL) — no regression,
+no new DIFF. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2).
+Counts at HEAD: **PASS 1,472 / DIFF 85 (0 fixable) / EXITDIFF 2 / BUILDFAIL 317 /
+REFUSED 7,283**. Recorded in
+`experiments/2026-11-02-nil-gap-computed-index-and-ivar.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run must confirm **1,472
+PASS / DIFF 85 / BUILDFAIL 317 / REFUSED 7,283**, and at that adoption the
+now-stale `test_array_pad_through_sequence_receiver` inventory row is removed;
+(2) the ivar half's residual — a SECOND write to a gap ivar, and a caller that
+consumes the widened answer concretely (both keep today's spelling, so they are
+refusals-in-waiting, not divergences); (3) the class-body shapes the gates
+exclude (include/prepend/extend, method versions — both need analyzer
+order-awareness); (4) the frontier is otherwise PARKED (iteration 517's audit).
 
 Status (iteration 527, 2026-11-02): **a gap store through a parenthesised
 sequence receiver (latent divergence closed, no corpus move).** Part (1) of the M2

@@ -943,7 +943,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       closes a latent divergence in the same area: a nil-gap store behind a
       parenthesised SEQUENCE receiver is now seen by the pre-pass, so `a` widens to
       `Array(T?)` and the store pads like Ruby (probe-verified, no corpus emission
-      change).
+      change). Iteration 528 completes that M2 `fixable` row: a COMPUTED integer
+      index counts as a hole, `cr_seq_local_read` climbs `<<`/`push`, a
+      lone-statement parentheses body is read, dead desugar-left nodes are
+      ignored, and the IVAR gap model widens `@a = [..]` + a past-the-end store
+      (`Array(T?)`, `[...] of T?`, `sp_arr_gap_store` with an `Int32` overload) —
+      **1 DIFF→PASS** over a 10-program manifest delta with no regression and no
+      new DIFF, so the next adoption should read **1,472 PASS, DIFF 85 (0
+      fixable)**, BUILDFAIL **317**, REFUSED **7,283**, and the stale inventory
+      row for that program is removed there.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

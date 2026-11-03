@@ -81,6 +81,10 @@ typedef struct {
                          length: Ruby fills the holes with nil, so the local is
                          emitted Array(T?) and the store uses sp_arr_gap_store.
                          Keyed scope@name by cr_scan_gap_arrays. */
+  NameSet gap_ivars;  /* the same widening for a class's ivar (`@a = [1]` then
+                         a store past its length): the declaration spells
+                         Array(T?) and the initialize literal `[...] of T?`.
+                         Keyed c<class index>@name by cr_scan_gap_ivars. */
   NameSet poly_elems; /* block parameters bound to an ELEMENT of a pinned wide
                          container: the yielded value is the SpValue itself (a
                          `map` over `banks` yields `b : SpValue`), so reads of
@@ -759,6 +763,7 @@ static void cr_pin_add_scope(CrGen *g, NameSet *s, Scope *sc, const char *name);
 static int cr_pin_has_ivar(CrGen *g, NameSet *s, int node);
 static void cr_pin_add_ivar(CrGen *g, NameSet *s, const char *name);
 static int cr_ivar_empty_pin(CrGen *g, ClassInfo *ci, const char *name);
+static int cr_class_inherits_ivar(CrGen *g, ClassInfo *ci, const char *name);
 static Scope *cr_callee_scope(CrGen *g, const char *name, TyKind rt, int bare);
 static int cr_emitted_parent(CrGen *g, ClassInfo *ci);
 static void cr_pin_scope_key(char *out, size_t n, Scope *sc, const char *name);
@@ -3396,6 +3401,65 @@ static int cr_pin_has(CrGen *g, NameSet *s, int node, const char *name) {
   return nameset_has(s, k);
 }
 
+/* The value node of a body: its last statement, or the node itself when the
+   parser left a single expression unwrapped (Prism does that for a lone
+   statement's ParenthesesNode body). */
+static int cr_body_value(CrGen *g, int body) {
+  if (body < 0) return -1;
+  if (nt_kind(g->nt, body) != NK_StatementsNode) return body;
+  int n = 0; const int *a = nt_arr(g->nt, body, "body", &n);
+  return (n > 0 && a) ? a[n - 1] : -1;
+}
+
+/* True when `read` is the VALUE of a parenthesised sequence whose result is
+   (possibly after `<<`/`push`, which answer their receiver in both languages)
+   the receiver of a `[]=` store: `(log << 1; a)[i] = v`, `(a)[i] = v`,
+   `((log << 1; a) << 2)[i] = v`. */
+static int cr_store_seq_value(CrGen *g, const int *par, int read) {
+  const NodeTable *nt = g->nt;
+  int cur = read;
+  for (int guard = 0; guard < 12; guard++) {
+    int wrap = par ? par[cur] : -1;
+    if (wrap < 0) return 0;
+    if (nt_kind(nt, wrap) == NK_StatementsNode) {
+      if (cr_body_value(g, wrap) != cur) return 0;
+      int paren = par[wrap];                 /* the ParenthesesNode holding it */
+      if (paren < 0 || nt_kind(nt, paren) != NK_ParenthesesNode) return 0;
+      cur = paren;
+    } else if (nt_kind(nt, wrap) == NK_ParenthesesNode) {
+      if (nt_ref(nt, wrap, "body") != cur) return 0;   /* a lone-statement body */
+      cur = wrap;
+    } else return 0;
+    int gp = par ? par[cur] : -1;            /* what the parentheses are used as */
+    if (gp < 0) return 0;
+    if (nt_kind(nt, gp) != NK_CallNode) return 0;
+    const char *cn = nt_str(nt, gp, "name");
+    if (cn && sp_streq(cn, "[]=") && nt_ref(nt, gp, "receiver") == cur) return 1;
+    if (cn && (sp_streq(cn, "<<") || sp_streq(cn, "push")) &&
+        nt_ref(nt, gp, "receiver") == cur && nt_ref(nt, gp, "block") < 0) {
+      cur = gp;                              /* the call's value is the receiver */
+      continue;
+    }
+    return 0;
+  }
+  return 0;
+}
+
+/* True when `id` is still reachable from the program root. A desugar can
+   REPLACE a subexpression and leave the old one in the node table (a
+   parenthesised store receiver is rewritten to its inner expression), so the
+   replaced nodes are still found by a whole-table name scan but are never
+   emitted: their reads must not gate a widening. */
+static int cr_node_live(CrGen *g, const int *par, int id) {
+  int cur = id;
+  for (int guard = 0; cur >= 0 && guard < 4096; guard++) {
+    int p = par ? par[cur] : -1;
+    if (p < 0) return nt_kind(g->nt, cur) == NK_ProgramNode;
+    cur = p;
+  }
+  return 0;
+}
+
 /* True when every use of a local bound to a literal array tolerates a nil
    element: the value goes to p/puts/print/inspect, or it is the receiver of a
    collection method whose answer is not fed to a concrete operation. Used by
@@ -3418,31 +3482,18 @@ static int cr_gap_read_ok(CrGen *g, const int *par, int read) {
       return 1;
   }
   if (k1 == NK_ReturnNode) return 1;
-  /* A read that is the VALUE of a parenthesised sequence used as the receiver of
-     a store (`(log << 1; a)[i] = v`) is the store's array, never an element use:
-     the gap store grows it. */
+  /* The value of a method body is Ruby's implicit return, so a nil there is a
+     legal answer for the same reason an explicit `return a` is. */
   if (t1 && sp_streq(t1, "StatementsNode")) {
-    /* Walk outward through the sequence(s): the read must be each level's last
-       statement and the outermost wrapper must be the receiver of a `[]=`. */
-    int cur = read, node = p1, ok = 1, guard = 0;
-    for (;;) {
-      if (guard++ > 8) { ok = 0; break; }
-      int n = 0; const int *st = nt_arr(nt, node, "body", &n);
-      if (n <= 0 || !st || st[n - 1] != cur) { ok = 0; break; }
-      int paren = par ? par[node] : -1;      /* this sequence's wrapper */
-      if (paren < 0) { ok = 0; break; }
-      int gp = par[paren];                   /* what the wrapper IS */
-      if (gp < 0) { ok = 0; break; }
-      if (nt_kind(nt, gp) == NK_ParenthesesNode ||
-          nt_kind(nt, gp) == NK_StatementsNode) { cur = paren; node = gp; continue; }
-      if (nt_kind(nt, gp) == NK_CallNode) {
-        const char *cn = nt_str(nt, gp, "name");
-        ok = cn && sp_streq(cn, "[]=") && nt_ref(nt, gp, "receiver") == paren;
-      } else ok = 0;
-      break;
-    }
-    if (ok) return 1;
+    int dv = par ? par[p1] : -1;
+    if (dv >= 0 && nt_kind(nt, dv) == NK_DefNode &&
+        nt_ref(nt, dv, "body") == p1 && cr_body_value(g, p1) == read)
+      return 1;
   }
+  /* A read that is the VALUE of a parenthesised sequence used as the receiver of
+     a store (`(log << 1; a)[i] = v`, `(a)[i] = v`, `((log << 1; a) << 2)[i] = v`)
+     is the store's array, never an element use: the gap store grows it. */
+  if (cr_store_seq_value(g, par, read)) return 1;
   /* Prism wraps a call's/return's value in an ArgumentsNode: a read there is
      the value of a `return`, or the predicate/operand of a condition. */
   if (t1 && sp_streq(t1, "ArgumentsNode")) {
@@ -3565,6 +3616,7 @@ static int cr_target_all_nil_safe(CrGen *g, const int *par, Scope *sc, const cha
     if (nt_kind(g->nt, x) != NK_LocalVariableReadNode) continue;
     const char *rn = nt_str(g->nt, x, "name");
     if (!rn || !sp_streq(rn, name) || comp_scope_of(g->c, x) != sc) continue;
+    if (!cr_node_live(g, par, x)) continue;   /* left behind by a desugar */
     if (!cr_gap_read_ok(g, par, x)) return 0;
   }
   return 1;
@@ -3643,9 +3695,17 @@ static void cr_scan_gap_arrays(CrGen *g) {
       const char *rn = nt_str(nt, r, "name");
       if (!rn || !sp_streq(rn, nm) || comp_scope_of(g->c, r) != sc) continue;
       int an = 0; const int *av = call_args(nt, x, &an);
-      if (an != 2 || !av || nt_kind(nt, av[0]) != NK_IntegerNode) continue;
-      long long k = nt_int(nt, av[0], "value", 0);
-      if (lit ? (k > en) : (k >= 1)) gap = 1;
+      if (an != 2 || !av) continue;
+      if (nt_kind(nt, av[0]) == NK_IntegerNode) {
+        long long k = nt_int(nt, av[0], "value", 0);
+        if (lit ? (k > en) : (k >= 1)) gap = 1;
+      } else if (comp_ntype(g->c, av[0]) == TY_INT) {
+        /* A COMPUTED integer index may land past the end, where Ruby pads the
+           holes with nil, so the element type has to carry nil. An in-range
+           index is unaffected: the store writes the same slot. The read-safety
+           walk below decides whether the widening is admissible. */
+        gap = 1;
+      }
     }
     if (!gap) continue;
     int ok = 1;
@@ -3653,9 +3713,111 @@ static void cr_scan_gap_arrays(CrGen *g) {
       if (nt_kind(nt, x) != NK_LocalVariableReadNode) continue;
       const char *rn = nt_str(nt, x, "name");
       if (!rn || !sp_streq(rn, nm) || comp_scope_of(g->c, x) != sc) continue;
+      if (!cr_node_live(g, par, x)) continue;  /* left behind by a desugar */
       if (!cr_gap_read_ok(g, par, x)) ok = 0;
     }
     if (ok) cr_pin_add_local(g, &g->gap_arrays, w, nm);
+  }
+}
+
+/* Is this class-keyed ivar widened for nil holes by cr_scan_gap_ivars? */
+static int cr_ivar_gap_pinned(CrGen *g, int class_id, const char *name) {
+  if (!name || class_id < 0 || class_id >= g->c->nclasses) return 0;
+  char k[176];
+  snprintf(k, sizeof k, "c%d@%s", class_id, name);
+  return nameset_has(&g->gap_ivars, k);
+}
+
+/* The IVAR half of the nil-gap widening: a class's `@a = [..]` in `initialize`
+   stored past the literal's length (`@a[i] = v`, `(log << 1; @a)[i] = v`) makes
+   Ruby pad the holes with nil, while Crystal's Array(T) cannot hold one. Mark
+   the class-keyed ivar when it has exactly ONE write (a second write would hand
+   a narrow Array(T) to the widened slot) and every read of it in this class
+   tolerates nil, so the declaration can widen to Array(T?) and the store can use
+   sp_arr_gap_store. Anything else keeps today's spelling rather than risk a nil
+   leaking into a concrete operation. */
+static void cr_scan_gap_ivars(CrGen *g) {
+  const NodeTable *nt = g->nt;
+  const int *par = g->parent;
+  for (int ci = 0; ci < g->c->nclasses; ci++) {
+    ClassInfo *c = &g->c->classes[ci];
+    if (comp_class_is_module(g->c, c) || c->nivars <= 0) continue;
+    for (int i = 0; i < c->nivars; i++) {
+      const char *nm = c->ivars[i];
+      if (!nm) continue;
+      Buf el; memset(&el, 0, sizeof el);
+      int conc = cr_array_elem_type(g, c->ivar_types[i], &el);
+      free(el.p);
+      if (!conc) continue;
+      /* An SpStr element array and a boxed empty-literal pin have their own
+         spellings; a struct's members are built by the synthesized constructor. */
+      if (c->is_struct || c->is_data) continue;
+      if (cr_ivar_is_spstr(g, c, nm)) continue;
+      if (cr_ivar_spstr_array(g, c, nm)) continue;
+      if (cr_ivar_empty_pin(g, c, nm)) continue;
+      if (cr_class_inherits_ivar(g, c, nm)) continue;
+      /* Exactly one write, and it must be a LITERAL in `initialize`: that is
+         the write whose spelling this pre-pass can widen. */
+      int writes = 0, en = 0;
+      const int *els = NULL;
+      for (int x = 0; x < nt->count; x++) {
+        if (nt_kind(nt, x) != NK_InstanceVariableWriteNode) continue;
+        const char *xn = nt_str(nt, x, "name");
+        if (!xn || !sp_streq(xn, nm)) continue;
+        Scope *wsc = comp_scope_of(g->c, x);
+        if (!wsc || wsc->class_id != ci) continue;
+        writes++;
+        int v = nt_ref(nt, x, "value");
+        if (wsc->name && sp_streq(wsc->name, "initialize") && v >= 0 &&
+            nt_kind(nt, v) == NK_ArrayNode)
+          els = nt_arr(nt, v, "elements", &en);
+      }
+      if (writes != 1 || !els) continue;
+      /* A mutable-String element has its own representation. */
+      int spstr = 0;
+      for (int j = 0; j < en && !spstr; j++)
+        if (nt_kind(nt, els[j]) == NK_StringNode && cr_value_is_spstr(g, els[j]))
+          spstr = 1;
+      if (spstr) continue;
+      int gap = 0;
+      for (int x = 0; x < nt->count && !gap; x++) {
+        if (nt_kind(nt, x) != NK_CallNode) continue;
+        const char *cn = nt_str(nt, x, "name");
+        if (!cn || !sp_streq(cn, "[]=")) continue;
+        Scope *ssc = comp_scope_of(g->c, x);
+        if (!ssc || ssc->class_id != ci) continue;
+        int r = nt_ref(nt, x, "receiver");
+        if (r < 0) continue;
+        if (nt_kind(nt, r) != NK_InstanceVariableReadNode) {
+          r = cr_seq_local_read(g, r);        /* `(log << 1; @a)[i] = v` */
+          if (r < 0 || nt_kind(nt, r) != NK_InstanceVariableReadNode) continue;
+        }
+        const char *rn = nt_str(nt, r, "name");
+        if (!rn || !sp_streq(rn, nm)) continue;
+        int an = 0; const int *av = call_args(nt, x, &an);
+        if (an != 2 || !av) continue;
+        if (nt_kind(nt, av[0]) == NK_IntegerNode) {
+          if (nt_int(nt, av[0], "value", 0) > (long long)en) gap = 1;
+        } else if (comp_ntype(g->c, av[0]) == TY_INT) {
+          gap = 1;                            /* a computed index may pass the end */
+        }
+      }
+      if (!gap) continue;
+      int ok = 1;
+      for (int x = 0; x < nt->count && ok; x++) {
+        if (nt_kind(nt, x) != NK_InstanceVariableReadNode) continue;
+        const char *rn = nt_str(nt, x, "name");
+        if (!rn || !sp_streq(rn, nm)) continue;
+        Scope *rsc = comp_scope_of(g->c, x);
+        if (!rsc || rsc->class_id != ci) continue;
+        if (!cr_node_live(g, par, x)) continue;   /* left behind by a desugar */
+        if (!cr_gap_read_ok(g, par, x)) ok = 0;
+      }
+      if (!ok) continue;
+      char k[176];
+      snprintf(k, sizeof k, "c%d@%s", ci, nm);
+      nameset_add_copy(&g->gap_ivars, k);
+    }
   }
 }
 
@@ -3900,18 +4062,28 @@ static const char *cr_masgn_target(CrGen *g, int t, int *ivar) {
    its store goes through the nil-gap helper. */
 /* The LOCAL READ a receiver's VALUE evaluates to when the receiver is a
    parenthesised SEQUENCE (`(log << 1; a)`) -- whose value is its last statement.
-   -1 for anything else. */
-static int cr_seq_local_read(CrGen *g, int id) {
-  int guard = 0;
-  while (id >= 0 && guard++ < 8 && nt_kind(g->nt, id) == NK_ParenthesesNode) {
-    int body = nt_ref(g->nt, id, "body");
-    if (body < 0) return -1;
-    int n = 0; const int *st = nt_arr(g->nt, body, "body", &n);
-    if (n <= 0 || !st) return -1;
-    id = st[n - 1];
+   A sequence grown by `<<`/`push` (`(log << 1; a) << 2`) answers the array
+   itself in Ruby AND in Crystal, so the store lands in the same local. -1 for
+   anything else. */
+static int cr_seq_local_read_d(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 8) return -1;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode)
+    return cr_seq_local_read_d(g, cr_body_value(g, nt_ref(g->nt, id, "body")),
+                               depth + 1);
+  if (k == NK_CallNode) {
+    const char *n = nt_str(g->nt, id, "name");
+    if (n && (sp_streq(n, "<<") || sp_streq(n, "push")) &&
+        nt_ref(g->nt, id, "block") < 0)
+      return cr_seq_local_read_d(g, nt_ref(g->nt, id, "receiver"), depth + 1);
+    return -1;
   }
-  if (id >= 0 && nt_kind(g->nt, id) == NK_LocalVariableReadNode) return id;
+  if (k == NK_LocalVariableReadNode || k == NK_InstanceVariableReadNode)
+    return id;
   return -1;
+}
+static int cr_seq_local_read(CrGen *g, int id) {
+  return cr_seq_local_read_d(g, id, 0);
 }
 
 static int cr_recv_gap_array(CrGen *g, int recv) {
@@ -3922,7 +4094,12 @@ static int cr_recv_gap_array(CrGen *g, int recv) {
     if (lr < 0) return 0;
   }
   const char *n = nt_str(g->nt, lr, "name");
-  return n && cr_pin_has(g, &g->gap_arrays, lr, n);
+  if (!n) return 0;
+  if (nt_kind(g->nt, lr) == NK_InstanceVariableReadNode) {
+    Scope *sc = comp_scope_of(g->c, lr);
+    return sc && sc->class_id >= 0 && cr_ivar_gap_pinned(g, sc->class_id, n);
+  }
+  return cr_pin_has(g, &g->gap_arrays, lr, n);
 }
 
 /* The ivar name (WITHOUT the `@`) that a zero-argument method answers when its
@@ -19732,6 +19909,32 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
 }
 
 /* ---- statements ---- */
+/* Emit a literal Array that a nil-gap widening turned into `[...] of T?`
+   (cr_scan_gap_arrays for a local, cr_scan_gap_ivars for an ivar). `hint` is
+   the analyzer kind to take the element from when the literal's own node type
+   has none (a user-object literal). Returns 1 when it emitted the literal. */
+static int cr_emit_gap_literal(CrGen *g, int val, TyKind hint, Buf *b) {
+  if (val < 0 || nt_kind(g->nt, val) != NK_ArrayNode) return 0;
+  Buf gel; memset(&gel, 0, sizeof gel);
+  TyKind gelt = comp_ntype(g->c, val);
+  int gok = cr_array_elem_type(g, gelt, &gel);
+  if (!gok && hint != gelt) {
+    free(gel.p);
+    memset(&gel, 0, sizeof gel);
+    gok = cr_array_elem_type(g, hint, &gel);
+  }
+  if (!gok) { free(gel.p); return 0; }
+  int gen = 0; const int *gels = nt_arr(g->nt, val, "elements", &gen);
+  buf_puts(b, "[");
+  for (int gi = 0; gi < gen; gi++) {
+    if (gi) buf_puts(b, ", ");
+    cr_emit_operand(g, gels[gi], b);
+  }
+  buf_printf(b, "] of %s?", gel.p);
+  free(gel.p);
+  return 1;
+}
+
 static void cr_emit_stmts(CrGen *g, int body_id, Buf *b, int indent) {
   if (body_id < 0) return;
   const char *ty = nt_type(g->nt, body_id);
@@ -20525,30 +20728,19 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
            produces, so nilability reaches the uses that ask about it. */
         if (name && cr_pin_has(g, &g->gap_arrays, id, name) &&
             nt_kind(g->nt, val) == NK_ArrayNode) {
-          Buf gel; memset(&gel, 0, sizeof gel);
-          TyKind gelt = comp_ntype(g->c, val);
-          int gok = cr_array_elem_type(g, gelt, &gel);
-          if (!gok) {
-            TyKind lt2 = cr_local_type(g, id, name);
-            free(gel.p);
-            memset(&gel, 0, sizeof gel);
-            gok = lt2 != gelt && cr_array_elem_type(g, lt2, &gel);
-          }
-          if (gok) {
-            int gen = 0; const int *gels = nt_arr(g->nt, val, "elements", &gen);
-            buf_printf(b, "%s = ", cr_local(name));
-            buf_puts(b, "[");
-            for (int gi = 0; gi < gen; gi++) {
-              if (gi) buf_puts(b, ", ");
-              cr_emit_operand(g, gels[gi], b);
-            }
-            buf_printf(b, "] of %s?", gel.p);
-            free(gel.p);
+          /* The element type comes from the literal's own node kind, or -- for
+             a user-object literal the analyzer left poly -- from the LOCAL's
+             narrowed kind. */
+          Buf lb; memset(&lb, 0, sizeof lb);
+          buf_printf(&lb, "%s = ", cr_local(name));
+          if (cr_emit_gap_literal(g, val, cr_local_type(g, id, name), &lb)) {
+            buf_puts(b, lb.p);
+            free(lb.p);
             nameset_add(&g->locals, name);
             buf_puts(b, "\n");
             return;
           }
-          free(gel.p);
+          free(lb.p);
         } else if (name && cr_pin_has(g, &g->gap_arrays, id, name)) {
           /* The binding is not a literal: Crystal owns the concrete element
              type (`s.bytes` is Array(UInt8)), so only add the nil arm. */
@@ -20649,6 +20841,21 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
       else if (klit == 2) cr_pin_add_ivar(g, &g->poly_hashes, name);
       cr_indent(b, indent);
       buf_printf(b, "%s = ", name ? name : "");
+      /* A nil-gap ivar (cr_scan_gap_ivars): its initialize literal carries the
+         widened element type the declaration spells. */
+      {
+        Scope *wsc = comp_scope_of(g->c, id);
+        if (name && wsc && cr_ivar_gap_pinned(g, wsc->class_id, name)) {
+          Buf lb; memset(&lb, 0, sizeof lb);
+          if (cr_emit_gap_literal(g, val, cr_ivar_type(g, name), &lb)) {
+            buf_puts(b, lb.p);
+            free(lb.p);
+            buf_puts(b, "\n");
+            return;
+          }
+          free(lb.p);
+        }
+      }
       if ((CR_POLY_BOXED || CR_POLY_IVARS) && cr_is_poly(cr_ivar_type(g, name)))
         cr_emit_boxed(g, val, b);
       else {
@@ -21680,6 +21887,20 @@ static void cr_emit_spstr_string_reopen(CrGen *g, int ci, Buf *b) {
   if (any) { buf_puts(b, "end\n"); g->spstr_string_wrapped = 1; }
 }
 
+/* The declaration body of a nil-gap array ivar (cr_scan_gap_ivars): the slot
+   carries the nil arm that its widened initialize literal and sp_arr_gap_store
+   agree on. Returns 0 when the scan's premise does not hold (an inherited slot
+   is the superclass's to spell), so the caller keeps the narrowing path. */
+static int cr_emit_gap_ivar_decl(CrGen *g, ClassInfo *ci, const char *name,
+                                 TyKind ty, int nilable, int inherited, Buf *b) {
+  if (inherited || !cr_ivar_gap_pinned(g, (int)(ci - g->c->classes), name)) return 0;
+  Buf gel; memset(&gel, 0, sizeof gel);
+  if (!cr_array_elem_type(g, ty, &gel)) { free(gel.p); return 0; }
+  buf_printf(b, "  %s : Array(%s?)%s\n", name, gel.p, nilable ? "?" : "");
+  free(gel.p);
+  return 1;
+}
+
 static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
                           int depth, int node) {
   g->nclasses++;
@@ -21858,6 +22079,11 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
         buf_puts(&depin, epin == 1 ? "Array(SpValue)" : "Hash(SpValue, SpValue)");
         buf_printf(b, "  %s : %s%s\n", ci->ivars[i], depin.p, nilable ? "?" : "");
         free(depin.p);
+      } else if (cr_emit_gap_ivar_decl(g, ci, ci->ivars[i], ci->ivar_types[i],
+                                       nilable, inherited, b)) {
+        /* A nil-gap array ivar: the declaration carries the nil arm its widened
+           initialize literal and sp_arr_gap_store agree on. */
+        free(tmp.p);
       } else if (cr_map_type(g, ci->ivar_types[i], &tmp)) {
         if (inherited) continue;   /* the superclass already declares it */
         buf_printf(b, "  %s : %s%s\n", ci->ivars[i], tmp.p, nilable ? "?" : "");
@@ -22988,6 +23214,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   g.parent = an_parent_map(nt);
   cr_scan_pin_flow(&g);
   cr_scan_gap_arrays(&g);
+  cr_scan_gap_ivars(&g);
   cr_scan_freeze_facts(&g);
   cr_scan_spstr_params(&g);
   cr_scan_nilable_params(&g);
@@ -23509,6 +23736,9 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    a[j] = v\n"
     "  end\n"
     "  v\n"
+    "end\n"
+    "def sp_arr_gap_store(a : Array(T?), i : Int32, v : T?) : T? forall T\n"
+    "  sp_arr_gap_store(a, i.to_i64, v)\n"
     "end\n\n");
 
   /* A negative-literal concrete-array store checks Ruby's lower bound first
