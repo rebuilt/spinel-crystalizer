@@ -1,15 +1,40 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 536: IO readiness — `wait_readable`,
-`IO.select` and the pipe-tuple receiver — 2 BUILDFAIL→PASS)
-Base commit: `9ef9fbd7c` (iteration 535, the boxed-hash single spelling measured
-and reverted)
+Last updated: 2026-11-03 (iteration 537: the array twin of the widened-parameter
+call site measured and REVERTED — no source change; BLOCKERS gains the array side
+of the boxed-container row)
+Base commit: `2bbd718a3` (iteration 536, IO readiness via poll(2))
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,475** adopted from `20261102-230352` (0 regressions against the 1,468
 baseline), **1,478 expected at HEAD** (534 +1, 536 +2); DIFF **85** (**0
 fixable**, 64 structural / 21 environmental, 0 rows owed); BUILDFAIL **312**
 adopted, **311 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,285**
 adopted, **7,283 expected at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 537, 2026-11-03): **the array twin of the widened-parameter
+call site measured and REVERTED (no source change).** The array half of 534's
+rung (`Array(Int64)#push given String`): the call-site scan was extended to
+`TY_POLY_ARRAY` parameters whose callee body pushes into them, emitting
+`[sp_box(e), …]` and pinning a literal-backed local into `poly_arrays`. Manifest
+delta 2 programs and BOTH stay BUILDFAIL: instrumenting the parameter shows
+`f(o) = o.push("Z")` has two call sites with different array kinds, so it collapses
+to the poly SCALAR (`ptype=poly`) — the scan's gate skips it, and even a boxed
+argument would not compile because the body's `o.push("Z")` is emitted raw. Only
+single-kind parameters box and none makes its program pass. Reverted; `BLOCKERS.md`
+now carries the array side of the boxed-container row (one emitted spelling per
+widened parameter, body pushes routed through `sp_store_any`). Gate green
+(`JOBS=12`). Counts unchanged: **PASS 1,478 / DIFF 85 (0 fixable) / EXITDIFF 2 /
+BUILDFAIL 311 / REFUSED 7,283**. Recorded in
+`experiments/2026-11-03-array-twin-widened-param-measured.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,478
+PASS / DIFF 85 / BUILDFAIL 311 / REFUSED 7,283**; (2) the boxed-container model is
+now the blocking premise of BOTH container families (hash: mono-spelling and
+boxed stores; array: the same plus raw body pushes) and is PARKED in BLOCKERS with
+its cheapest prototype; (3) union dispatch (the emitted-member list) — needed by
+`IO#readpartial`, the map/each-on-a-union family and the class-value singletons;
+(4) the ivar gap residual; (5) `Class#allocate`/class-value `new` (PARKED, needs
+class objects).
 
 Status (iteration 536, 2026-11-02): **IO readiness (2 BUILDFAIL→PASS).**
 `test_handle_nil_equality` (`r.wait_readable(0)`) and `test_io_pipe_sync_write`

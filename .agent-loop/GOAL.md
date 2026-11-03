@@ -1006,7 +1006,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       (`test_handle_nil_equality`, `test_io_pipe_sync_write`), manifest delta 5
       programs, 0 regressions over all 828 IO-named programs, so the next
       adoption should read **1,478 PASS, DIFF 85**, BUILDFAIL **311**, REFUSED
-      **7,283**.
+      **7,283**. Iteration 537 measured the ARRAY twin of 534's rung and reverted
+      it (no source change): a parameter whose call sites disagree collapses to
+      the poly scalar, where the scan skips it and the body's raw `push` would
+      not type check even if the argument were boxed — the same boxed-container
+      model blocker, now recorded with its array side in BLOCKERS.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

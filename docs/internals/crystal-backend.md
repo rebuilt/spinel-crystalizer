@@ -7798,6 +7798,22 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 537: the array twin of the widened-parameter call site — measured and REVERTED (no change) (2026-11-03)
+
+The array half of iteration 534's rung (`Array(Int64)#push given String`). The
+call-site scan was extended to `TY_POLY_ARRAY` parameters whose callee body
+pushes into them: the argument literal emits `[sp_box(e), …]` and a
+literal-backed local joins `poly_arrays`. Manifest delta 2 programs and **both
+stay BUILDFAIL** — instrumenting the parameter shows `f(o) = o.push("Z")` has two
+call sites with different array kinds, so it collapses to the poly SCALAR
+(`ptype=poly`), where (a) the scan's gate skips it and (b) even a boxed argument
+would not compile because the body's `o.push("Z")` is emitted raw. Only
+single-kind parameters box, and none makes its program pass. Reverted; this is the
+same model blocker as the hash family (one emitted spelling per widened
+parameter), now recorded with its measured array side in `BLOCKERS.md`. No source
+change, tree at HEAD, gate green (`JOBS=12`). Counts unchanged: **PASS 1,478 /
+DIFF 85 (0 fixable) / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,283**.
+
 ### M3 iteration 536: IO readiness — `wait_readable`, `IO.select`, and the pipe-tuple receiver (2 BUILDFAIL→PASS) (2026-11-02)
 
 `test_handle_nil_equality` failed on `r.wait_readable(0)` and
