@@ -533,6 +533,8 @@ typedef struct {
                           sp_concat_n_any snapshots and boxes each argument. */
   int uses_uniq_eql;   /* uniq/uniq! on a poly receiver: the eql?-comparing
                            dedupe helper is appended then. */
+  int uses_sel_bang; /* `reject!`/`select!` in VALUE position was emitted;
+                        the nil-when-unchanged helper pair is appended. */
   int uses_arr_head_tail; /* `first(n)`/`last(n)` on an array was emitted;
                              the negative-count ArgumentError helper pair
                              is appended then. */
@@ -16396,6 +16398,27 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's in-place filters answer the receiver when something was removed and
+     NIL when nothing was (`[7, 8.5].reject! { false }.nil?` is true), while
+     Crystal's `reject!`/`select!` always answer the receiver. The VALUE shape
+     therefore takes a helper that compares the length before and after;
+     `delete_if`/`keep_if` always answer the receiver in Ruby and keep the native
+     spelling. */
+  if (recv >= 0 && block >= 0 && argc == 0 && g->cur_ctx.value &&
+      (sp_streq(name, "reject!") || sp_streq(name, "select!") ||
+       sp_streq(name, "filter!")) &&
+      (ty_is_array(srt) || ty_is_obj_array(srt) || srt == TY_POLY ||
+       srt == TY_POLY_ARRAY || srt == TY_UNKNOWN) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    int sa = g->tmp_seq++, sn = g->tmp_seq++;
+    buf_printf(b, "(begin\n__spa%d = ", sa);
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, "\n__spn%d = __spa%d.size\n__spa%d.%s", sn, sa, sa,
+               sp_streq(name, "reject!") ? "reject!" : "select!");
+    cr_emit_block(b, g, block, 0, recv, name);
+    buf_printf(b, "\n__spa%d.size == __spn%d ? nil : __spa%d\nend)", sa, sn, sa);
+    return 1;
+  }
   /* Ruby's `Array#first(n)`/`#last(n)` raise ArgumentError("negative array
      size") for a negative count, where Crystal raises "Negative count: -1". The
      receiver may be a POLY parameter whose Crystal type is the array at each
@@ -26706,6 +26729,17 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "class TypeError < Exception\n"
     "end\n\n");
 
+  if (g.uses_sel_bang) buf_puts(&b,
+    "def sp_reject_bang(a : Array, &block : T -> Bool) : Array(T)? forall T\n"
+    "  n = a.size\n"
+    "  a.reject! { |x| yield x }\n"
+    "  a.size == n ? nil : a\n"
+    "end\n"
+    "def sp_select_bang(a : Array, &block : T -> Bool) : Array(T)? forall T\n"
+    "  n = a.size\n"
+    "  a.select! { |x| yield x }\n"
+    "  a.size == n ? nil : a\n"
+    "end\n\n");
   if (g.uses_arr_head_tail) buf_puts(&b,
     "def sp_arr_head(a, n : Int)\n"
     "  raise ArgumentError.new(\"negative array size\") if n < 0\n"

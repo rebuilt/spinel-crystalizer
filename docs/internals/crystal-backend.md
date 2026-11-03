@@ -7798,6 +7798,34 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 563: in-place filters answer nil when nothing was removed (1 DIFF→PASS) (2026-11-03)
+
+`test_poly_filter_bang_stmt_block` differed on one line:
+`b.reject! { … }.nil?` is true in CRuby when the block removes nothing (reject!
+answers nil), while Crystal's `Array#reject!`/`select!` always answer the
+receiver and the emitted program printed false. A helper taking
+`&block : T -> Bool` with `forall T` does not compile here (`undefined constant
+T` for the block restriction), so the VALUE-position emission is inline with
+temps that evaluate the receiver once:
+
+```crystal
+(begin
+__spa3 = <recv>
+__spn4 = __spa3.size
+__spa3.reject! do |x| … end
+__spa3.size == __spn4 ? nil : __spa3
+end)
+```
+
+gated on the VALUE position plus an array-ish/POLY receiver, so the statement form
+(`items.reject! do … end`) keeps the plain spelling; `delete_if`/`keep_if` always
+answer the receiver in Ruby and are untouched. Manifest delta is exactly one
+program, which goes **DIFF→PASS** (byte-identical to CRuby). Its inventory row is
+owed. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at
+HEAD: **PASS 1,500 / DIFF 70 (0 fixable, 4 rows owed) / EXITDIFF 2 / BUILDFAIL
+311 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-in-place-filter-nil-when-unchanged.md`.
+
 ### M3 iteration 562: `first(n)` / `last(n)` answer Ruby's negative-count error (1 DIFF→PASS) (2026-11-03)
 
 `test_poly_array_readers` differed on one line: `a.first(-1)` must raise

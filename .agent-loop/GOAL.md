@@ -1213,6 +1213,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       Manifest delta is 21 programs, the target `test_poly_array_readers`
       **DIFF→PASS** with no regressions, so the next adoption should read
       **1,499 PASS, DIFF 71** (3 rows owed), BUILDFAIL **311**, REFUSED **7,276**.
+      Iteration 563 gives Ruby's in-place filter answer in VALUE position: a
+      `reject!`/`select!`/`filter!` answers nil when nothing was removed, spelled
+      inline with temps that evaluate the receiver once (the statement form keeps
+      the plain spelling, and `delete_if`/`keep_if` always answer the receiver in
+      both languages). Manifest delta is exactly one program, which goes
+      **DIFF→PASS** (`test_poly_filter_bang_stmt_block`), so the next adoption
+      should read **1,500 PASS, DIFF 70** (4 rows owed), BUILDFAIL **311**,
+      REFUSED **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

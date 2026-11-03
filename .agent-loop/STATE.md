@@ -1,14 +1,41 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 562: `first(n)`/`last(n)` answer Ruby's
-negative-count error — 1 DIFF→PASS)
-Base commit: `47ebc84cb` (iteration 561, `message` on an override-less exception)
+Last updated: 2026-11-03 (iteration 563: in-place filters answer nil when nothing
+was removed — 1 DIFF→PASS)
+Base commit: `b07b30db2` (iteration 562, `first(n)`/`last(n)` negative count)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,496** adopted from `20261103-143658` (0 regressions against the 1,494
-baseline), **1,499 expected at HEAD** (559 +2, 562 +1); DIFF **74** adopted (**0
-fixable**, 56 structural / 18 environmental, **3 rows owed at HEAD**); BUILDFAIL
-**311** adopted, **311 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**
-adopted, **7,276 at HEAD**. Corpus is **9,159** programs.
+baseline), **1,500 expected at HEAD** (559 +2, 562 +1, 563 +1); DIFF **74**
+adopted (**0 fixable**, 56 structural / 18 environmental, **4 rows owed at
+HEAD**); BUILDFAIL **311** adopted, **311 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **7,276** adopted, **7,276 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 563, 2026-11-03): **in-place filters answer nil when nothing was
+removed (1 DIFF→PASS).** `test_poly_filter_bang_stmt_block` differed on one line:
+`b.reject! { … }.nil?` is true in CRuby when the block removes nothing, while
+Crystal's `Array#reject!`/`select!` always answer the receiver. A helper with
+`&block : T -> Bool forall T` does not compile here, so the VALUE-position
+emission is inline with temps that evaluate the receiver once
+(`(begin; __spa = recv; __spn = __spa.size; __spa.reject! do … end;
+__spa.size == __spn ? nil : __spa; end)`), gated on `g->cur_ctx.value` plus an
+array-ish/POLY receiver; the statement form keeps the plain spelling and
+`delete_if`/`keep_if` (always the receiver in Ruby) are untouched. Manifest delta
+is exactly one program (DIFF→PASS, byte-identical to CRuby). Its inventory row is
+owed. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at
+HEAD: **PASS 1,500 / DIFF 70 (0 fixable, 4 rows owed) / EXITDIFF 2 / BUILDFAIL
+311 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-in-place-filter-nil-when-unchanged.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm
+**1,500 PASS / DIFF 70 / BUILDFAIL 311 / REFUSED 7,276**, and at that adoption the
+FOUR owed rows (`test_exception_nonstring_message`,
+`test_call_plan_renderer_result`, `test_poly_array_readers`,
+`test_poly_filter_bang_stmt_block`) are removed; (2) the regexp-error family
+(`test_regexp_error_catchable`, `test_regex_posix_class`: CRuby raises
+`RegexpError` with its own text where Crystal raises `ArgumentError`) is the next
+measured seam; (3) `uniq`/`eql?` for a class that DOES define `eql?`; (4) the
+parked class-value model; (5) the remaining `setbyte` exposures need parked
+models; (6) the boxed-container model (PARKED).
 
 Status (iteration 562, 2026-11-03): **`first(n)`/`last(n)` answer Ruby's
 negative-count error (1 DIFF→PASS).** `test_poly_array_readers` differed on one
