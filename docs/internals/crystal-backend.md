@@ -7798,6 +7798,28 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 548: `.class` on a BUILTIN module answers Module (1 DIFF→PASS) (2026-11-03)
+
+`test_class_named_like_builtin_module_path` differed on one line:
+`puts Comparable.class` answers Module in CRuby and Class in the emitted program.
+A USER module already rendered Module (`comp_class_is_module` in the `.class`
+arm), but a BUILTIN module constant fell through to
+`sp_class_of_exc(Comparable)`, and `sp_ruby_class_name` reads
+`Comparable.class.name`, which Crystal spells "Class" for a module's metaclass.
+A `cr_builtin_module_name` table now answers `SpClassName.new("Module")` for the
+names that are modules in BOTH languages — `Comparable`, `Enumerable`, `Math`,
+`GC`, `Process`, `Signal` (each verified to compile in a value position) — with a
+user class of the same name still winning (`comp_class_index` runs first). Names
+that are Ruby modules but not Crystal identifiers (`Kernel`, `FileTest`,
+`Marshal`, ...) are deliberately left out: they do not build in a value position
+today, so answering Module there would be an unmeasured change. Manifest delta is
+exactly that one program, which goes **DIFF→PASS** (byte-identical to CRuby); the
+three co-checked class-rendering programs keep their verdicts. Its inventory row
+is owed. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at
+HEAD: **PASS 1,490 / DIFF 80 (0 fixable, 4 rows owed) / EXITDIFF 2 / BUILDFAIL
+311 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-builtin-module-class.md`.
+
 ### M3 iteration 547: exception `to_s` reads the INTERNAL message (1 DIFF→PASS) (2026-11-03)
 
 `test_exception_interpolated_user_to_s` differed on one line: a class that

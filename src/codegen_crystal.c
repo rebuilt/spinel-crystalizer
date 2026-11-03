@@ -13869,6 +13869,18 @@ static int cr_recv_is_io_pipe_element(CrGen *g, int recv) {
          sp_streq(nt_str(g->nt, pr, "name") ? nt_str(g->nt, pr, "name") : "", "IO");
 }
 
+/* Ruby core modules that Crystal also spells as modules: the constant compiles
+   in a value position, but Ruby's `.class` is Module there while Crystal's is
+   Class. Only names that are modules in BOTH languages belong here. */
+static int cr_builtin_module_name(const char *n) {
+  static const char *const mods[] = {
+    "Comparable", "Enumerable", "Math", "GC", "Process", "Signal", NULL };
+  if (!n) return 0;
+  for (int i = 0; mods[i]; i++)
+    if (sp_streq(n, mods[i])) return 1;
+  return 0;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -18607,6 +18619,14 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       const char *cn = nt_str(g->nt, recv, "name");
       int ci = cn ? comp_class_index(g->c, cn) : -1;
       if (ci >= 0 && comp_class_is_module(g->c, &g->c->classes[ci])) {
+        buf_puts(b, "SpClassName.new(\"Module\")");
+        return 1;
+      }
+      /* A BUILTIN module used as a value answers Module in Ruby, while
+         Crystal's module `.class` is Class. Only names that are modules in
+         BOTH languages are listed here (each already compiles in a value
+         position, so this only changes the rendered answer). */
+      if (ci < 0 && cn && cr_builtin_module_name(cn)) {
         buf_puts(b, "SpClassName.new(\"Module\")");
         return 1;
       }

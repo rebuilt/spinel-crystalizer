@@ -1104,7 +1104,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       its own `to_s`); all 39 were re-run and the only transition is the target
       **DIFF→PASS** (`test_exception_interpolated_user_to_s`, byte-identical to
       CRuby), 0 regressions, so the next adoption should read **1,489 PASS, DIFF
-      81** (3 rows owed), BUILDFAIL **311**, REFUSED **7,276**.
+      81** (3 rows owed), BUILDFAIL **311**, REFUSED **7,276**. Iteration 548
+      answers `.class` on a BUILTIN module as Module (Ruby's module metaclass
+      name; Crystal spells it Class) for the names that are modules in both
+      languages (`Comparable`, `Enumerable`, `Math`, `GC`, `Process`, `Signal`),
+      with a user class of the same name still winning — manifest delta exactly
+      one program, which goes **DIFF→PASS**
+      (`test_class_named_like_builtin_module_path`), so the next adoption should
+      read **1,490 PASS, DIFF 80** (4 rows owed), BUILDFAIL **311**, REFUSED
+      **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

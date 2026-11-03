@@ -1,15 +1,46 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 547: exception `to_s` reads the INTERNAL
-message — 1 DIFF→PASS)
-Base commit: `d491bf512` (iteration 546, `Dir#entries`/`#children` rewind first)
+Last updated: 2026-11-03 (iteration 548: `.class` on a BUILTIN module answers
+Module — 1 DIFF→PASS)
+Base commit: `aeeb060d2` (iteration 547, exception `to_s` reads the internal
+message)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,485** adopted from `20261103-110723` (0 regressions against the 1,475
-baseline), **1,489 expected at HEAD** (544 +2, 546 +1, 547 +1); DIFF **84**
-adopted (**0 fixable**, 63 structural / 21 environmental, **3 rows owed at
+baseline), **1,490 expected at HEAD** (544 +2, 546 +1, 547 +1, 548 +1); DIFF **84**
+adopted (**0 fixable**, 63 structural / 21 environmental, **4 rows owed at
 HEAD**); BUILDFAIL **312** adopted, **311 expected at HEAD**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,276** adopted, **7,276 at HEAD**. Corpus is **9,159**
 programs.
+
+Status (iteration 548, 2026-11-03): **`.class` on a BUILTIN module answers
+Module (1 DIFF→PASS).** `test_class_named_like_builtin_module_path` differed on
+one line: `puts Comparable.class` is Module in CRuby and Class in the emitted
+program. A USER module already rendered Module (`comp_class_is_module`), but a
+BUILTIN module constant fell through to `sp_class_of_exc(Comparable)`, whose
+`sp_ruby_class_name` reads `Comparable.class.name` — Crystal spells a module's
+metaclass "Class". A `cr_builtin_module_name` table now answers
+`SpClassName.new("Module")` for the names that are modules in BOTH languages
+(`Comparable`, `Enumerable`, `Math`, `GC`, `Process`, `Signal`, each verified to
+compile in a value position); a user class of the same name still wins. Ruby
+modules that are not Crystal identifiers (`Kernel`, `FileTest`, `Marshal`, ...)
+stay out: they do not build in a value position today, so answering Module there
+would be an unmeasured change. Manifest delta is exactly that one program
+(DIFF→PASS, byte-identical to CRuby) and the three co-checked class-rendering
+programs keep their verdicts. Gate green (`JOBS=12`, ledger agree=107 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,490 / DIFF 80 (0 fixable, 4 rows owed) /
+EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-builtin-module-class.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm
+**1,490 PASS / DIFF 80 / BUILDFAIL 311 / REFUSED 7,276**, and at that adoption the
+FOUR owed rows (`test_enumerator_with_index_gc`, `test_dir_handle_objects`,
+`test_exception_interpolated_user_to_s`, `test_class_named_like_builtin_module_path`)
+are removed; (2) the two remaining class-rendering DIFFs
+(`test_class_in_collection`, `test_root_constant_shadowed_by_module`) need the
+BUILTIN-class VALUE surface (`Integer` prints `Int`, `Array` prints `Array(T)`);
+(3) exception `inspect` still uses Crystal's rendering (not a measured corpus
+gain); (4) the remaining `setbyte` exposures need parked models; (5) the
+boxed-container model (PARKED); (6) union dispatch — the emitted-member list.
 
 Status (iteration 547, 2026-11-03): **exception `to_s` reads the INTERNAL message
 (1 DIFF→PASS).** `test_exception_interpolated_user_to_s` differed on one line: a
