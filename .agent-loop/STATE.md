@@ -1,15 +1,45 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 520: modifier `rescue` StandardError filter
-measured and PARKED; no change)
+Last updated: 2026-11-02 (iteration 521: modifier `rescue` catches StandardError
+only; DIFF→PASS)
 Base commit: `827924fce` (iteration 515, `detailed_message` reverted and parked)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,464** adopted from `20261102-161018` (0 regressions against the 1,431
-baseline), **1,466 expected at HEAD** (iteration 519 +2);
-DIFF **88** (1 fixable, 66 structural / 21 environmental; **0 rows owed**);
+baseline), **1,467 expected at HEAD** (519 +2, 521 +1);
+DIFF **88** adopted; **87 expected at HEAD**, with **1 row owed**
+(`test_modifier_rescue_standard_error` is DIFF→PASS; its inventory row stays until
+the full run re-baselines);
 BUILDFAIL **319** adopted, **317 expected at HEAD** (519 −2); EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,286**.
 Corpus is **9,159** programs.
+
+Status (iteration 521, 2026-11-02): **modifier `rescue` catches StandardError
+only (DIFF→PASS).** Retry of iteration 520's parked item; the blocker fell without
+an analyzer change: `ClassInfo.parent` is -1 for a BUILTIN parent, but the class's
+own declaration is in the AST, so `cr_class_ruby_parent` reads the
+`class X < Parent` header's `superclass` ref (walking a constant PATH to its last
+segment) and `cr_class_non_std_exc` walks that chain against Ruby's
+non-StandardError roots (Exception, ScriptError, SyntaxError, LoadError,
+NotImplementedError, NoMemoryError, SystemExit, SignalException, Interrupt,
+SystemStackError, SecurityError, fatal). The filter is emitted only when the
+program defines such a class AND contains a modifier `rescue` — exactly one corpus
+program: the arm re-raises with `raise _sp_rm unless sp_std_error?(_sp_rm)` and
+the gated `sp_std_error?` names each non-standard class. `rescue NotStd => e`
+still catches it; the modifier form no longer does.
+`test_modifier_rescue_standard_error` **DIFF→PASS**; manifest delta is exactly that
+one program (verified PASS by the subset). Its inventory row is OWED to the next
+adoption. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at
+HEAD: **PASS 1,467 / DIFF 87 (1 row owed) / EXITDIFF 2 / BUILDFAIL 317 / REFUSED
+7,286**. Recorded in
+`experiments/2026-11-02-modifier-rescue-std-filter-landed.md`.
+
+Next item: (1) the driver's next full run must confirm **1,467 PASS / DIFF 87 /
+BUILDFAIL 317 / REFUSED 7,286** and re-baseline, removing the owed inventory row;
+(2) the same StandardError-lineage fact now available in the emitter also lets a
+BARE `rescue` (block form) be filtered the same way (the modifier arm is done;
+the block form catches Exception too) — measure the bare-`rescue` PASS subset;
+(3) the frontier is otherwise PARKED (iteration 517's audit; BLOCKERS.md carries
+each item and its cheapest unblock).
 
 Status (iteration 520, 2026-11-02): **modifier `rescue` StandardError filter —
 measured and PARKED (no change).** `test_modifier_rescue_standard_error` (a DIFF):

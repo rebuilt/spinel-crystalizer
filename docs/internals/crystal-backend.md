@@ -7798,6 +7798,27 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 521: modifier `rescue` catches StandardError only (DIFF→PASS) (2026-11-02)
+
+Retry of iteration 520's parked item; the blocker (the emitter could not answer a
+user class's RUBY ancestry) fell without an analyzer change: `ClassInfo.parent` is
+-1 for a BUILTIN parent, but the class's own declaration is in the AST, so
+`cr_class_ruby_parent` reads the `class X < Parent` header's `superclass` ref
+(walking a constant PATH to its last segment) and `cr_class_non_std_exc` walks that
+chain against Ruby's non-StandardError roots (Exception, ScriptError, SyntaxError,
+LoadError, NotImplementedError, NoMemoryError, SystemExit, SignalException,
+Interrupt, SystemStackError, SecurityError, fatal). The filter is emitted only when
+the program defines such a class AND contains a modifier `rescue` (one corpus
+program): the arm re-raises with `raise _sp_rm unless sp_std_error?(_sp_rm)` and
+the gated `sp_std_error?` names each non-standard class. `rescue NotStd => e`
+still catches it; the modifier form no longer does.
+`test_modifier_rescue_standard_error` **DIFF→PASS**, manifest delta exactly that
+one program. Its inventory row is OWED to the next adoption (the baseline still
+records it as DIFF). Gate green (`JOBS=12`, ledger agree=107 refuse=19
+diverge=2). Expected at HEAD: **PASS 1,467**, DIFF **87** (1 row owed), BUILDFAIL
+**317**, REFUSED **7,286**. Recorded in
+`experiments/2026-11-02-modifier-rescue-std-filter-landed.md`.
+
 ### M3 iteration 520: modifier `rescue` StandardError filter — measured and PARKED (no change) (2026-11-02)
 
 `test_modifier_rescue_standard_error` (a DIFF) has

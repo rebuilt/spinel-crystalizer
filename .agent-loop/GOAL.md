@@ -913,7 +913,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `rescue` StandardError filter (a re-raise guard with `sp_std_error?`) and
       parked it: the emitter cannot answer a user exception class's RUBY ancestry
       because every class has the same Crystal base and `ClassInfo.parent` is -1
-      for a builtin parent — the unblock is to record that parent name.
+      for a builtin parent — the unblock is to record that parent name. Iteration
+      521 lands it WITHOUT an analyzer change (the class's `class X < Parent`
+      header in the AST supplies the Ruby parent name): a modifier `rescue` now
+      re-raises a non-StandardError exception, so
+      `test_modifier_rescue_standard_error` is DIFF→PASS with a one-program
+      manifest delta and its inventory row owed, so the next adoption should read
+      **1,467 PASS, DIFF 87**, BUILDFAIL **317**, REFUSED **7,286**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
