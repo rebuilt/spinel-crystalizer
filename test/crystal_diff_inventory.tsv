@@ -4,7 +4,6 @@
 test_array_eql_to_ary_operand	coercion	structural
 test_array_literal_range_past_end	nil-boundary	structural
 test_array_nil_bit_after_shift_and_backtrack	nil-extension	structural
-test_array_pad_through_sequence_receiver	array-index-semantics	fixable
 test_array_sum_kahan	float-math	environmental
 test_block_autosplat	core-semantics	structural
 test_call_plan_renderer_result	method-version	structural

@@ -7798,6 +7798,24 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 533: run `20261102-230352` adopted (1,475 PASS) (2026-11-02)
+
+The driver's full run at the iteration-532 HEAD is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,475 / DIFF 85
+/ EXITDIFF 2 / BUILDFAIL 312 / BUILDTIMEOUT 0 / REFUSED 7,285** over 9,159
+programs, `crystal_corpus_gate.sh` reporting PASS (1,475 baselined, 0
+regressions) and `crystal_diff_inventory.sh` a clean ledger (85/85 DIFFs: 0
+fixable, 64 structural, 21 environmental, 0 rows owed). Its nine transitions are
+exactly iterations 525 and 528–532: the three class-body REFUSED→PASS of 525, the
+`test_array_pad_through_sequence_receiver` DIFF→PASS of 528, the
+`test_catch_throw_string_value` and `test_else_runs_ensure` BUILDFAIL→PASS of 529
+and 530, the `test_exception_subclass_result_slot` BUILDFAIL→PASS of 531, and the
+two BUILDFAIL→REFUSED of the typed-Hash argument rung at 532. The baseline diff is
+those nine status rows only (9,159 rows, order preserved), and the
+`test_array_pad_through_sequence_receiver` inventory row — stale since 528 — is
+removed here. Gate green (`JOBS=12`). Next item: the boxed-spelling rung the 532
+refusal exposes, bounded by that iteration's 35-program experiment.
+
 ### M3 iteration 532: a typed Hash argument to a widened parameter is refused by name (2 BUILDFAIL→REFUSED) (2026-11-02)
 
 The typed-container store family (`expected argument #N to 'Hash(…)#[]=' to be

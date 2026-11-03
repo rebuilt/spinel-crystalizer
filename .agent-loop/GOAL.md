@@ -977,6 +977,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       **2 BUILDFAIL→REFUSED**, manifest delta exactly those two programs, 0
       regressions over all 587 hash-named programs, so the next adoption should
       read **1,475 PASS, DIFF 85**, BUILDFAIL **312**, REFUSED **7,285**.
+      Iteration 533 adopts run `20261102-230352`: **1,475 PASS / DIFF 85 (0
+      fixable) / EXITDIFF 2 / BUILDFAIL 312 / REFUSED 7,285**, 0 regressions
+      against the 1,468 baseline, its nine transitions exactly iterations 525 and
+      528–532 (seven PASS gains, two refusals); the baseline is re-baselined
+      (9,159 rows, order preserved) and the stale
+      `test_array_pad_through_sequence_receiver` inventory row is removed.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

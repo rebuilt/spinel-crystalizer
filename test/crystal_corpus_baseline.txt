@@ -279,7 +279,7 @@ REFUSED     test_array_pack_native_ints
 REFUSED     test_array_pack_pointer_count
 PASS        test_array_pack_returns_string
 REFUSED     test_array_pack_string_unpack
-DIFF        test_array_pad_through_sequence_receiver
+PASS        test_array_pad_through_sequence_receiver
 PASS        test_array_param_push_beside_user_shift
 REFUSED     test_array_pattern_element_check
 REFUSED     test_array_pattern_match_basic
@@ -718,7 +718,7 @@ PASS        test_block_value_cond_boxed
 REFUSED     test_block_yield_keyword_param
 REFUSED     test_block_yield_optional_param
 REFUSED     test_bm_instance_eval
-REFUSED     test_body_local_invented_name_spelling
+PASS        test_body_local_invented_name_spelling
 PASS        test_bool_case_equality
 PASS        test_bool_is_a_true_false
 BUILDFAIL   test_bool_local_bitwise_op_assign
@@ -1358,7 +1358,7 @@ PASS        test_catch_local_written_before_throw
 REFUSED     test_catch_nil_and_boolean_tags
 REFUSED     test_catch_throw_ensure
 REFUSED     test_catch_throw_string_tag_identity
-BUILDFAIL   test_catch_throw_string_value
+PASS        test_catch_throw_string_value
 REFUSED     test_catch_throw_tags_values
 PASS        test_catch_throw_through_loop
 REFUSED     test_c_compile_gaps
@@ -2277,7 +2277,7 @@ REFUSED     test_elem_assign_non_string_value
 REFUSED     test_element_string_handed_on_to_appender
 REFUSED     test_elem_mutation_through_param_and_builtin
 REFUSED     test_elem_read_past_end_nil
-BUILDFAIL   test_else_runs_ensure
+PASS        test_else_runs_ensure
 REFUSED     test_elsif_condition_args_wait_for_their_branch
 PASS        test_elsif_isa_chain
 REFUSED     test_embedded_nul_method_partition
@@ -2545,7 +2545,7 @@ PASS        test_error_protocol_edges
 REFUSED     test_escaping_block_captures_self
 REFUSED     test_escaping_proc_captures_value_self
 PASS        test_eval_block_wide_body
-REFUSED     test_eval_with_method_block
+PASS        test_eval_with_method_block
 PASS        test_ewi_map_next_boxed_value
 REFUSED     test_ewi_terminal_poly_name
 REFUSED     test_ewo_empty_memo_mixed_push
@@ -2631,7 +2631,7 @@ PASS        test_exception_subclass_ivar_reraise
 REFUSED     test_exception_subclass_ivars_unset
 PASS        test_exception_subclass_p_inspect
 PASS        test_exception_subclass_raise_2arg
-BUILDFAIL   test_exception_subclass_result_slot
+PASS        test_exception_subclass_result_slot
 PASS        test_exception_super_interpolated_message
 PASS        test_exception_super_message
 PASS        test_exception_uncaught_class_display
@@ -3132,7 +3132,7 @@ REFUSED     test_global_multi_assign
 PASS        test_global_nil_guard
 PASS        test_global_nil_slot
 REFUSED     test_global_or_write_value
-REFUSED     test_global_read_by_class_body_call
+PASS        test_global_read_by_class_body_call
 REFUSED     test_global_unset_reads_nil
 REFUSED     test_global_var
 REFUSED     test_global_var_punct
@@ -3347,7 +3347,7 @@ REFUSED     test_hash_nul_comparisons
 REFUSED     test_hash_numeric_wave11
 PASS        test_hash_one_class_values
 BUILDFAIL   test_hash_one_class_values_bounds
-BUILDFAIL   test_hash_one_class_values_param
+REFUSED     test_hash_one_class_values_param
 BUILDFAIL   test_hash_one_class_value_unbox
 REFUSED     test_hash_opassign_missing_key_nil
 REFUSED     test_hash_op_assign_one_probe
@@ -8894,7 +8894,7 @@ REFUSED     test_unsupported_feature_diagnostics
 REFUSED     test_untyped_conditional_tail_return
 REFUSED     test_untyped_receiver_builtin_match_beside_user_match
 REFUSED     test_untyped_recv_multiset_ops
-BUILDFAIL   test_update_typed_and_boxed_param_sources
+REFUSED     test_update_typed_and_boxed_param_sources
 PASS        test_upto_downto_block
 REFUSED     test_upto_downto_blockless_lazy_kwarg
 REFUSED     test_uri_decode_bad_escape

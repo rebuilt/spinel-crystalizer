@@ -1,18 +1,37 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 532: a typed Hash argument to a widened
-parameter is refused by name — 2 BUILDFAIL→REFUSED; the real widening was
-measured and reverted)
-Base commit: `4d679f029` (iteration 531, a StopIteration subclass attaches to the
-synthetic class)
+Last updated: 2026-11-02 (iteration 533: run `20261102-230352` adopted — 1,475
+PASS re-baselined, 0 regressions, the stale inventory row removed)
+Base commit: `03f03a733` (iteration 532, the typed-Hash argument refusal)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,468** adopted from `20261102-174632` (0 regressions against the 1,464
-baseline), **1,475 expected at HEAD** (528 +4, 529 +1, 530 +1, 531 +1 over the
-adopted count); DIFF **86** adopted, **85 expected at HEAD** (**0 fixable**, 64
-structural / 21 environmental; the stale inventory row is removed at the next
-adoption); BUILDFAIL **317** adopted, **312 expected at HEAD**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,286** adopted, **7,285 expected at HEAD**.
-Corpus is **9,159** programs.
+PASS **1,475** adopted from `20261102-230352` (0 regressions against the 1,468
+baseline); DIFF **85** (**0 fixable**, 64 structural / 21 environmental, 0 rows
+owed); BUILDFAIL **312**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,285**.
+Corpus is **9,159** programs. HEAD equals the adopted counts.
+
+Status (iteration 533, 2026-11-02): **run `20261102-230352` adopted (1,475
+PASS).** The driver's full run at the iteration-532 HEAD is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,475 / DIFF
+85 / EXITDIFF 2 / BUILDFAIL 312 / BUILDTIMEOUT 0 / REFUSED 7,285** over 9,159
+programs, with `crystal_corpus_gate.sh` reporting PASS (1,475 baselined, 0
+regressions) and a clean inventory (85/85: 0 fixable, 64 structural, 21
+environmental). Its nine transitions are exactly iterations 525 and 528–532:
+seven gains — three class-body REFUSED→PASS (525), `test_array_pad_through_
+sequence_receiver` DIFF→PASS (528), `test_catch_throw_string_value` and
+`test_else_runs_ensure` BUILDFAIL→PASS (529, 530),
+`test_exception_subclass_result_slot` BUILDFAIL→PASS (531) — plus two
+BUILDFAIL→REFUSED in the typed-Hash family (532). The baseline diff is those
+nine status rows only, order and row count unchanged (9,159), and the stale
+`test_array_pad_through_sequence_receiver` inventory row is removed.
+
+Next item, evidence-ordered: (1) the measured rung the iteration-532 refusal
+exposes — make the CALLER's hash take the boxed spelling from the `push_widened`
+evidence only (not from every poly-typed literal), which the 35-program
+experiment bounds; the aliasing rule then holds because the caller's hash IS the
+boxed one, so the refusal can lift; (2) the ivar gap residual (a second write to
+a gap ivar; a caller consuming the widened answer concretely); (3) the remaining
+singleton seams are syscall/class-value rungs (`IO#readpartial`,
+`wait_readable`, class-value `new`); (4) the class-body shapes the gates exclude.
 
 Status (iteration 532, 2026-11-02): **a typed Hash argument to a widened
 parameter is refused by name (2 BUILDFAIL→REFUSED).** Measured first: an EMPTY
@@ -6247,11 +6266,13 @@ remains parked.
 
 ## Corpus re-baseline debt
 
-None. Run `20261102-063120` (2026-11-02) is adopted: PASS 1,431, 0
-regressions, 90 DIFFs classified, baseline re-baselined in place (9,159 rows;
-35 changed status rows, order preserved). Its 35 transitions are iterations
-481–487 plus the older rungs, and the tree at HEAD matches it. The previous
-adoption was run `20261031-131033` (iteration 395: PASS 1,265); before that
+None. Run `20261102-230352` (2026-11-02) is adopted: PASS 1,475, 0
+regressions, 85 DIFFs classified (0 fixable), baseline re-baselined in place
+(9,159 rows; 9 changed status rows, order preserved). Its nine transitions are
+iterations 525 and 528–532 (seven PASS gains, two BUILDFAIL→REFUSED), and the
+tree at HEAD matches it. The previous adoption was run `20261102-174632`
+(iteration 528's base: PASS 1,468); before that `20261031-131033` (iteration
+395: PASS 1,265); before that
 run `20261031-121604`
 (iteration 390: PASS 1,264, 66 DIFFs, baseline re-baselined); before that
 `20261031-100955`
