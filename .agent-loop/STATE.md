@@ -1,17 +1,31 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 522: a bare `rescue` catches StandardError
-only; probe-verified, no corpus move)
-Base commit: `827924fce` (iteration 515, `detailed_message` reverted and parked)
+Last updated: 2026-11-02 (adoption of run `20261102-174632`: 1,468 PASS, 86 DIFF,
+the two owed inventory rows removed)
+Base commit: `edc764c27` (iteration 522, the bare-`rescue` StandardError filter)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,464** adopted from `20261102-161018` (0 regressions against the 1,431
-baseline), **1,467 expected at HEAD** (519 +2, 521 +1);
-DIFF **88** adopted; **87 expected at HEAD**, with **1 row owed**
-(`test_modifier_rescue_standard_error` is DIFF→PASS; its inventory row stays until
-the full run re-baselines);
-BUILDFAIL **319** adopted, **317 expected at HEAD** (519 −2); EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,286**.
+PASS **1,468** adopted from `20261102-174632` (0 regressions against the 1,464
+baseline);
+DIFF **86** (1 fixable, 64 structural / 21 environmental; **0 rows owed**);
+BUILDFAIL **317**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,286**.
 Corpus is **9,159** programs.
+
+Status (adoption, 2026-11-02): **run `20261102-174632` adopted; the two owed
+inventory rows are removed.** The driver's delta run at HEAD `edc764c27` reports
+**PASS 1,468 / DIFF 86 / EXITDIFF 2 / BUILDFAIL 317 / BUILDTIMEOUT 0 / REFUSED
+7,286** over 9,159 programs (9,031 verdicts reused, 128 re-run). The corpus gate
+reports **PASS (1,464 PASS baselined, 0 regressions)**; its 4 transitions are all
+gains — 2 BUILDFAIL→PASS (`test_exception_detailed_message`,
+`test_exception_message_nul` — iteration 519's `SpNamedError`) and 2 DIFF→PASS
+(`test_modifier_rescue_standard_error` — iteration 521's modifier-rescue filter —
+and `test_raise_reraise_in_def`, an extra gain the loop had not credited). The
+baseline is re-baselined IN PLACE (4 changed status rows only, order preserved)
+and the two owed inventory rows are removed, leaving **86 classified rows: 1
+fixable, 64 structural, 21 environmental** with a clean inventory check. Note the
+loop had expected 1,467/87: the run is authoritative (it also gained
+`test_raise_reraise_in_def`). Gate green (`JOBS=12`, ledger agree=107 refuse=19
+diverge=2). Recorded in `docs/internals/crystal-backend.md`; no experiment note (no
+source change).
 
 Status (iteration 522, 2026-11-02): **a bare `rescue` catches StandardError only
 (probe-verified, no corpus move).** The BLOCK form of `rescue` is the same rule the

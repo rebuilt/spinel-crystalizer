@@ -922,7 +922,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       **1,467 PASS, DIFF 87**, BUILDFAIL **317**, REFUSED **7,286**. Iteration 522
       applies the same rule to the BLOCK form of `rescue` (a bare clause re-raises
       a non-StandardError exception through the same `sp_std_error?` helper),
-      probe-verified with no corpus emission change.
+      probe-verified with no corpus emission change. Run `20261102-174632` is now
+      adopted at **1,468 PASS / DIFF 86 / EXITDIFF 2 / BUILDFAIL 317 / REFUSED
+      7,286** (0 regressions against 1,464; 4 gains, including an uncredited
+      `test_raise_reraise_in_def`), the baseline re-baselined in place and the two
+      owed inventory rows removed (86 rows: 1 fixable, 64 structural, 21
+      environmental).
       The
       previous adoptions were 1,090 from
       `20261029-014342`

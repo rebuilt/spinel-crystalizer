@@ -45,7 +45,6 @@ test_main_singleton_versions	method-version	structural
 test_method_version_body_interval	method-version	structural
 test_method_version_entry_body	method-version	structural
 test_method_version_name_clash	method-version	structural
-test_modifier_rescue_standard_error	exception-control-flow	structural
 test_nested_while_shared_header	analysis-hoisting	structural
 test_or_default_never_nil	nil-flow	structural
 test_paren_def_body_versions	method-version	structural
@@ -54,7 +53,6 @@ test_poly_array_readers	poly-container	structural
 test_poly_enumerator_size	enumerator-values	structural
 test_poly_filter_bang_stmt_block	poly-container	structural
 test_poly_recv_hash_dup	poly-container	structural
-test_raise_reraise_in_def	exception-control-flow	structural
 test_random_float_seed	random	environmental
 test_random_inspect	random	environmental
 test_reduce_symbol_versions	method-version	structural

@@ -7798,6 +7798,20 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### Adoption: run `20261102-174632` re-baselined (1,468 PASS), owed inventory rows removed (2026-11-02)
+
+The driver's delta run at HEAD `edc764c27` is adopted: **PASS 1,468 / DIFF 86 /
+EXITDIFF 2 / BUILDFAIL 317 / BUILDTIMEOUT 0 / REFUSED 7,286** over 9,159 programs
+(9,031 verdicts reused, 128 re-run). The corpus gate reports **PASS (1,464 PASS
+baselined, 0 regressions)**; its 4 transitions are all gains — 2 BUILDFAIL→PASS
+(`test_exception_detailed_message`, `test_exception_message_nul`, iteration 519's
+`SpNamedError`) and 2 DIFF→PASS (`test_modifier_rescue_standard_error`, iteration
+521's modifier-rescue filter, and `test_raise_reraise_in_def`, an extra gain the
+loop had not credited). The baseline is re-baselined IN PLACE (4 changed status
+rows only, order preserved) and the two owed inventory rows are removed, leaving
+86 classified rows (1 fixable, 64 structural, 21 environmental) with a clean
+inventory check. The run is authoritative over the loop's 1,467/87 expectation.
+
 ### M3 iteration 522: a bare `rescue` catches StandardError only (no corpus move) (2026-11-02)
 
 The BLOCK form of `rescue` has the same semantics the modifier form got at

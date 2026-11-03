@@ -2579,7 +2579,7 @@ REFUSED     test_exception_copy_receiver_held
 REFUSED     test_exception_detailed_highlight
 REFUSED     test_exception_detailed_highlight_override
 REFUSED     test_exception_detailed_highlight_receivers
-BUILDFAIL   test_exception_detailed_message
+PASS        test_exception_detailed_message
 REFUSED     test_exception_detailed_message_identity
 REFUSED     test_exception_detailed_message_text
 REFUSED     test_exception_empty_message
@@ -2595,7 +2595,7 @@ DIFF        test_exception_interpolated_user_to_s
 REFUSED     test_exception_introspection_accessors
 REFUSED     test_exception_is_a_class_value
 REFUSED     test_exception_ivar_reflection
-BUILDFAIL   test_exception_message_nul
+PASS        test_exception_message_nul
 REFUSED     test_exception_message_override
 REFUSED     test_exception_message_private_helper
 REFUSED     test_exception_message_super_private_def
@@ -5100,7 +5100,7 @@ PASS        test_mixin_to_s_inspect
 REFUSED     test_modifier_rescue_frame
 REFUSED     test_modifier_rescue_keeps_cause
 REFUSED     test_modifier_rescue_return_pops
-DIFF        test_modifier_rescue_standard_error
+PASS        test_modifier_rescue_standard_error
 PASS        test_modifier_rescue_valueless_fallback
 REFUSED     test_module_acc_dispatch_param_box
 REFUSED     test_module_accessor_delete_chain
@@ -6616,7 +6616,7 @@ REFUSED     test_raise_only_method_value
 REFUSED     test_raise_only_method_value_overridden
 PASS        test_raise_receiver_typed_local
 REFUSED     test_raise_rejects_invalid_arguments
-DIFF        test_raise_reraise_in_def
+PASS        test_raise_reraise_in_def
 REFUSED     test_raise_shortform_default_args
 PASS        test_raise_unless_isa_narrow
 PASS        test_raise_user_subclass
