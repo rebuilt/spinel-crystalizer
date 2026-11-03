@@ -1233,6 +1233,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       (exit 139, before any emission) although the C emitter reaches the same
       function, so the unblock is a helper that initialises the engine — recorded
       with that measurement, counts unchanged at **1,500 PASS, DIFF 70**.
+      Iteration 566 disproved two hypotheses for it (the node-table length was not
+      the cause; an ISOLATED program linked against the same objects answers
+      CRuby's exact text for `[invalid`, yet the same call at the top of
+      `codegen_program_crystal` still crashes while the C target's `re_lit_index`
+      succeeds in the same binary) — so the difference is compiler PROCESS STATE,
+      and the unblock is a `sp_re_check_literal` helper called from `main` before
+      codegen.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

@@ -1,17 +1,44 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 565: a `RegexpError` for a literal
-`Regexp.new` pattern attempted, the engine call SEGFAULTS the compiler — no
-source change)
-Base commit: `35f973260` (iteration 564, run `20261103-152509` adopted)
+Last updated: 2026-11-03 (iteration 566: the regexp-error engine check — two
+hypotheses disproved, still SEGFAULTS in the compiler, no source change)
+Base commit: `cf83f6d6e` (iteration 565, the regexp rung attempted and reverted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,500** adopted from `20261103-152509` (0 regressions against the 1,496
 baseline), **1,500 at HEAD**; DIFF **70** (**0 fixable**, 51 structural / 19
 environmental, **0 rows owed**); BUILDFAIL **311**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,276**. Corpus is **9,159** programs.
 
-Status (iteration 565, 2026-11-03): **the `RegexpError` rung attempted and
-REVERTED (no source change).** `test_regexp_error_catchable` and
+Status (iteration 566, 2026-11-03): **the regexp-error engine check — two
+hypotheses disproved, still SEGFAULTS in the compiler (no source change).**
+Follow-up on 565. Hypothesis 1 (wrong length: `strlen` on a node-table slice) was
+re-tested with the stored length (`nt_str_len`) — still SEGFAULTS. Hypothesis 2
+(the engine needs a prior successful compile / init) was tested with an ISOLATED
+program linked against the same objects: it answers `valid=(null)` and then
+exactly CRuby's text (`premature end of char-class: /[invalid/`), so the function
+works — yet the same call at the very TOP of `codegen_program_crystal` (with a
+flushed print before it) still crashes, while the C target's `re_lit_index`
+reaches it successfully in the same binary. The difference is compiler PROCESS
+STATE, not the call shape. Cheapest next step: a tiny `sp_re_check_literal`
+helper called from `main` BEFORE codegen (reproducing the standalone context), or
+diffing the engine's TLS state against the C path's first successful call. No
+source change, tree at HEAD. Gate green (`JOBS=12`, ledger agree=107 refuse=19
+diverge=2). Counts unchanged: **PASS 1,500 / DIFF 70 (0 fixable, 0 rows owed) /
+EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-regexp-error-engine-context.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,500
+PASS / DIFF 70 / BUILDFAIL 311 / REFUSED 7,276**; (2) the regexp-error rung's
+unblock is now precisely named: a `sp_re_check_literal` helper called from `main`
+before codegen (the standalone context works); (3) the auto-splat nil-fill for a
+block with MORE parameters than the element carries (`test_block_autosplat`'s
+`triple`, measured this turn: the `splat` path destructures with Crystal's
+raising form where `sp_masgn_at` is needed); (4) `uniq`/`eql?` for a class that
+DOES define `eql?`; (5) the parked class-value model; (6) the boxed-container
+model (PARKED).
+
+Status (iteration 565, 2026-11-03): **RegexpError from a literal `Regexp.new`
+pattern — attempted, compiler SEGFAULTS (no source change).** `test_regexp_error_catchable` and
 `test_regex_posix_class` call `Regexp.new("<invalid literal>")`: CRuby raises
 `RegexpError` with the engine's text (`premature end of char-class: /[invalid/`,
 `invalid POSIX bracket type: /[[:bogus:]]/`) where Crystal's `Regex.new` raises

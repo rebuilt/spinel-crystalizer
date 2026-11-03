@@ -7798,6 +7798,25 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 566: the regexp-error engine check — two hypotheses disproved, still SEGFAULTS in the compiler (no source change) (2026-11-03)
+
+Follow-up on iteration 565. Hypothesis 1 (the wrong length: `strlen` on a node-table
+slice) was re-tested with the stored length (`nt_str_len`) — the call still
+SEGFAULTS. Hypothesis 2 (the engine needs a prior successful compile / some init)
+was tested with an ISOLATED program linked against the same objects: it answers
+`valid=(null)` and then exactly CRuby's text, `premature end of char-class:
+/[invalid/`, so the function works — yet the same call placed at the very TOP of
+`codegen_program_crystal` (no emission yet, with a flushed print before it) still
+crashes, while the C target's `re_lit_index` reaches it successfully in the same
+binary for `/[invalid/`. The difference is therefore compiler PROCESS STATE, not
+the call shape; the cheapest next step is a tiny `sp_re_check_literal` helper
+called from `main` BEFORE codegen (reproducing the standalone context), or
+diffing the engine's TLS state against the C path's first successful call. No
+source change; tree at HEAD. Gate green (`JOBS=12`, ledger agree=107 refuse=19
+diverge=2). Counts unchanged: **PASS 1,500 / DIFF 70 (0 fixable, 0 rows owed) /
+EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-regexp-error-engine-context.md`.
+
 ### M3 iteration 565: RegexpError from a literal `Regexp.new` pattern — attempted, compiler SEGFAULTS (no source change) (2026-11-03)
 
 `test_regexp_error_catchable` and `test_regex_posix_class` call
