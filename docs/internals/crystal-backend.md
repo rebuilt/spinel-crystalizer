@@ -7798,6 +7798,26 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 549: `String#[range]` is the nilable read (1 DIFF→PASS) (2026-11-03)
+
+`test_int_min_range_begin` died with Crystal's `IndexError` at `p s[(m..)]`
+(`s = "abcdef"`, `m = -2**63`): Ruby answers nil when a String slice's range
+starts outside `[-len, len]`, and Crystal's `String#[]?` with a Range agrees on
+all six probed shapes (`[-9..]`, `[9..]`, `[2..]`, `[-4..-2]`, `[2..7]`,
+`[-9..-2]`), while `[]` raises. The emitter already widened the RANGE-index read
+for ARRAY receivers under `nil_ok`; String receivers were excluded, so a
+print-position String slice kept the raising form. The same rule now covers
+`TY_STRING`/`TY_STRBUF` with a Range index (a nil-intolerant use keeps the
+raising `[]`, the array rule's existing discipline). Manifest delta is 6
+programs; all were re-run and the only transition is the target **DIFF→PASS**
+(byte-identical to CRuby), 0 regressions (`test_string_index_multibyte_offsets`
+keeps its own unrelated DIFF). Its inventory row is owed. The two remaining
+class-rendering DIFFs were examined and need the parked builtin-class VALUE
+surface (a class constant stored in a container), not a render rewrite. Gate
+green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS
+1,491 / DIFF 79 (0 fixable, 5 rows owed) / EXITDIFF 2 / BUILDFAIL 311 / REFUSED
+7,276**. Recorded in `experiments/2026-11-03-string-range-nilable-read.md`.
+
 ### M3 iteration 548: `.class` on a BUILTIN module answers Module (1 DIFF→PASS) (2026-11-03)
 
 `test_class_named_like_builtin_module_path` differed on one line:

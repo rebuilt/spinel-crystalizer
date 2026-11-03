@@ -12926,6 +12926,15 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
     int nilable = g->nil_ok && argc == 1 &&
                   nt_kind(g->nt, argv[0]) != NK_RangeNode &&
                   (ty_is_hash(rt) || ty_is_array(rt));
+    /* Ruby's String#[range] answers nil when the range starts outside
+       [-len, len] and the slice otherwise -- exactly Crystal's String#[]?
+       (probed: [-9..], [9..], [2..], [-4..-2], [2..7], [-9..-2] all agree),
+       while Crystal's `[]` raises IndexError. */
+    if (g->nil_ok && argc == 1 &&
+        (rt == TY_STRING || rt == TY_STRBUF) &&
+        (nt_kind(g->nt, argv[0]) == NK_RangeNode ||
+         comp_ntype(g->c, argv[0]) == TY_RANGE))
+      nilable = 1;
     /* Ruby's Array#[range] answers nil when the range starts past the end, and
        Crystal's Array#[]? with a Range does exactly that (probed: [4..], [-9..],
        [4..6], [2..0], [..1], [3..] all agree). */

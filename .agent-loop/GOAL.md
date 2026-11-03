@@ -1112,7 +1112,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       one program, which goes **DIFF→PASS**
       (`test_class_named_like_builtin_module_path`), so the next adoption should
       read **1,490 PASS, DIFF 80** (4 rows owed), BUILDFAIL **311**, REFUSED
-      **7,276**.
+      **7,276**. Iteration 549 widens the RANGE-index nilable read to a String
+      receiver: Ruby's `String#[range]` answers nil when the range starts outside
+      `[-len, len]`, and Crystal's `String#[]?` agrees on all six probed shapes
+      while `[]` raises — manifest delta 6 programs, the only transition being
+      `test_int_min_range_begin` **DIFF→PASS**, 0 regressions, so the next
+      adoption should read **1,491 PASS, DIFF 79** (5 rows owed), BUILDFAIL
+      **311**, REFUSED **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

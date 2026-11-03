@@ -1,16 +1,46 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 548: `.class` on a BUILTIN module answers
-Module — 1 DIFF→PASS)
-Base commit: `aeeb060d2` (iteration 547, exception `to_s` reads the internal
-message)
+Last updated: 2026-11-03 (iteration 549: `String#[range]` is the nilable read —
+1 DIFF→PASS)
+Base commit: `ce6cad0d9` (iteration 548, `.class` on a builtin module)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,485** adopted from `20261103-110723` (0 regressions against the 1,475
-baseline), **1,490 expected at HEAD** (544 +2, 546 +1, 547 +1, 548 +1); DIFF **84**
-adopted (**0 fixable**, 63 structural / 21 environmental, **4 rows owed at
-HEAD**); BUILDFAIL **312** adopted, **311 expected at HEAD**; EXITDIFF 2;
+baseline), **1,491 expected at HEAD** (544 +2, 546 +1, 547 +1, 548 +1, 549 +1);
+DIFF **84** adopted (**0 fixable**, 63 structural / 21 environmental, **5 rows
+owed at HEAD**); BUILDFAIL **312** adopted, **311 expected at HEAD**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,276** adopted, **7,276 at HEAD**. Corpus is **9,159**
 programs.
+
+Status (iteration 549, 2026-11-03): **`String#[range]` is the nilable read
+(1 DIFF→PASS).** `test_int_min_range_begin` died with Crystal's `IndexError` at
+`p s[(m..)]` (`s = "abcdef"`, `m = -2**63`): Ruby answers nil when a String
+slice's range starts outside `[-len, len]`, and Crystal's `String#[]?` with a
+Range agrees on all six probed shapes, while `[]` raises. The emitter already
+widened the RANGE-index read for ARRAY receivers under `nil_ok`; String receivers
+were excluded, so a print-position String slice kept the raising form. The same
+rule now covers `TY_STRING`/`TY_STRBUF` with a Range index (a nil-intolerant use
+keeps the raising `[]`, the array rule's discipline). Manifest delta is 6
+programs; all were re-run and the only transition is the target (DIFF→PASS,
+byte-identical to CRuby), **0 regressions**. Its inventory row is owed. The two
+remaining class-rendering DIFFs were examined and need the parked builtin-class
+VALUE surface (a class constant stored in a container), not a render rewrite.
+Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at HEAD:
+**PASS 1,491 / DIFF 79 (0 fixable, 5 rows owed) / EXITDIFF 2 / BUILDFAIL 311 /
+REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-string-range-nilable-read.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm
+**1,491 PASS / DIFF 79 / BUILDFAIL 311 / REFUSED 7,276**, and at that adoption the
+FIVE owed rows (`test_enumerator_with_index_gc`, `test_dir_handle_objects`,
+`test_exception_interpolated_user_to_s`,
+`test_class_named_like_builtin_module_path`, `test_int_min_range_begin`) are
+removed; (2) the builtin-class VALUE surface (a class constant stored in a
+Hash/Array literal becomes `SpClassName`; `.class` on a container value renders
+the Ruby name) would close `test_class_in_collection` and
+`test_root_constant_shadowed_by_module` — measured this turn as the blocker;
+(3) exception `inspect` still uses Crystal's rendering; (4) the remaining
+`setbyte` exposures need parked models; (5) the boxed-container model (PARKED);
+(6) union dispatch — the emitted-member list.
 
 Status (iteration 548, 2026-11-03): **`.class` on a BUILTIN module answers
 Module (1 DIFF→PASS).** `test_class_named_like_builtin_module_path` differed on
