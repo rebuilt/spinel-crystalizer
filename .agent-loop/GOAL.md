@@ -1155,6 +1155,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       **DIFF→PASS**, so the next adoption should read **1,495 PASS, DIFF 75** (5
       rows owed), BUILDFAIL **311**, REFUSED **7,276**. (The turn also corrected
       iteration 553's residual note: `x.is_a?(TrueClass)` is already folded.)
+      The driver's delta run `20261103-134719` (at the iteration-553 HEAD) is then
+      ADOPTED: **1,494 PASS / DIFF 76 / EXITDIFF 2 / BUILDFAIL 311 / REFUSED
+      7,276**, 0 regressions against the 1,490 baseline, its 4 transitions exactly
+      iterations 549–553 (all DIFF→PASS); the baseline is re-baselined in place
+      and the four stale inventory rows the run named are removed (76 classified
+      rows: 0 fixable, 56 structural, 20 environmental). Iteration 554 landed after
+      the run, so HEAD expects **1,495 PASS, DIFF 75** (1 row owed), BUILDFAIL
+      **311**, REFUSED **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

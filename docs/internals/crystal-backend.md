@@ -7798,6 +7798,22 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 555: run `20261103-134719` adopted (1,494 PASS) (2026-11-03)
+
+The driver's delta run at the iteration-553 HEAD (`7105d9f7f`) is adopted:
+**PASS 1,494 / DIFF 76 / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276** over 9,159
+programs (9 emit-changed), with `crystal_corpus_gate.sh` reporting **PASS (1,490
+PASS baselined, 0 regressions)**. Its 4 transitions are exactly iterations
+549–553: `test_int_min_range_begin`, `test_class_in_collection`,
+`test_issue_2884` and `test_issue_2966`, all DIFF→PASS. The baseline is
+re-baselined IN PLACE (4 changed status rows, order and row count unchanged) and
+the four stale inventory rows the run named are removed, leaving **76 classified
+rows: 0 fixable, 56 structural, 20 environmental** with a clean inventory check.
+Iteration 554's `rand` gain landed after the run, so HEAD expects **PASS 1,495 /
+DIFF 75 / BUILDFAIL 311 / REFUSED 7,276**, with one owed row
+(`test_issue_3221`). Gate green (`JOBS=12`, ledger agree=107 refuse=19
+diverge=2). No experiment note: this step changed no emitter or runtime code.
+
 ### M3 iteration 554: `rand` over an empty integer range answers nil (1 DIFF→PASS) (2026-11-03)
 
 `test_issue_3221` lost its last two lines: `b = (5..2); p rand(b)` is nil in

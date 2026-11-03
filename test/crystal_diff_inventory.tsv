@@ -8,7 +8,6 @@ test_array_sum_kahan	float-math	environmental
 test_block_autosplat	core-semantics	structural
 test_call_plan_renderer_result	method-version	structural
 test_call_plan_target_view	method-version	structural
-test_class_in_collection	class-display-name	structural
 test_class_own_to_s_inspect_display	display	structural
 test_cmethod_yield_method_object_block	core-semantics	structural
 test_dir_glob_slash_and_dedup	fs-engine	environmental
@@ -27,10 +26,7 @@ test_hoisted_arg_keeps_nil	analysis-hoisting	structural
 test_hoisted_store_clears_nil_bit	analysis-hoisting	structural
 test_inject_symbol_root	nil-boundary	structural
 test_interp_single_buffer	float-format	environmental
-test_int_min_range_begin	crash:overflow	structural
 test_issue_2873	inspect:tuple-as-pair	structural
-test_issue_2884	core-semantics	structural
-test_issue_2966	core-semantics	structural
 test_issue_2983	error-class-diverge	environmental
 test_issue_3221	random	environmental
 test_loop_bounded_index_read	nil-extension	structural

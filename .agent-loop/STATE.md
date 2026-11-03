@@ -1,15 +1,38 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 554: `rand` over an empty integer range
-answers nil — 1 DIFF→PASS)
-Base commit: `7105d9f7f` (iteration 553, `TrueClass`/`FalseClass` `===`)
+Last updated: 2026-11-03 (iteration 555: run `20261103-134719` adopted at
+1,494 PASS; four stale inventory rows removed)
+Base commit: `a2c8cd4e0` (iteration 554, `rand` over an empty integer range)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,490** adopted from `20261103-125748` (0 regressions against the 1,485
-baseline), **1,495 expected at HEAD** (549 +1, 550 +1, 552 +1, 553 +1, 554 +1);
-DIFF **80** adopted (**0 fixable**, 60 structural / 20 environmental, **5 rows
-owed at HEAD**); BUILDFAIL **311** adopted, **311 at HEAD**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,276** adopted, **7,276 at HEAD**. Corpus is **9,159**
-programs.
+PASS **1,494** adopted from `20261103-134719` (0 regressions against the 1,490
+baseline), **1,495 expected at HEAD** (554 +1); DIFF **76** adopted (**0
+fixable**, 56 structural / 20 environmental, **1 row owed at HEAD**); BUILDFAIL
+**311** adopted, **311 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**
+adopted, **7,276 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 555, 2026-11-03): **run `20261103-134719` adopted (1,494
+PASS).** The driver's delta run at the iteration-553 HEAD `7105d9f7f` reports
+**PASS 1,494 / DIFF 76 / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276** over 9,159
+programs (9 emit-changed) and `crystal_corpus_gate.sh` reports **PASS (1,490 PASS
+baselined, 0 regressions)**. Its 4 transitions are exactly iterations 549–553
+(`test_int_min_range_begin`, `test_class_in_collection`, `test_issue_2884`,
+`test_issue_2966`, all DIFF→PASS). The baseline is re-baselined IN PLACE (4
+changed status rows, order and row count unchanged) and the four stale inventory
+rows the run named are removed, leaving **76 classified rows: 0 fixable, 56
+structural, 20 environmental** with a clean inventory check. Iteration 554's
+`rand` gain landed after the run, so HEAD expects **PASS 1,495 / DIFF 75 /
+BUILDFAIL 311 / REFUSED 7,276**, with one owed row (`test_issue_3221`). Gate
+green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). No experiment note (no
+source change).
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm
+**1,495 PASS / DIFF 75 / BUILDFAIL 311 / REFUSED 7,276**, and at that adoption the
+owed `test_issue_3221` row is removed; (2) `uniq`/`eql?` for a class that DOES
+define `eql?`, and for a non-literal receiver, still dedupe with `==`; (3)
+`.class` of a CONTAINER VALUE renders Crystal's generic spelling
+(`Hash(SpValue, SpValue)`); (4) exception `inspect` still uses Crystal's
+rendering; (5) the remaining `setbyte` exposures need parked models; (6) the
+boxed-container model (PARKED).
 
 Status (iteration 554, 2026-11-03): **`rand` over an empty integer range answers
 nil (1 DIFF→PASS).** `test_issue_3221` lost its last two lines: `b = (5..2);

@@ -1456,7 +1456,7 @@ REFUSED     test_class_hierarchy_builtin
 REFUSED     test_class_hierarchy_module
 PASS        test_class_includes_builtin_module
 REFUSED     test_class_include_user_return
-DIFF        test_class_in_collection
+PASS        test_class_in_collection
 REFUSED     test_class_inherited_extend_struct
 REFUSED     test_class_inherited_hook
 REFUSED     test_class_inherited_hook_begin_order
@@ -3888,7 +3888,7 @@ REFUSED     test_int_min_overflow_raises
 REFUSED     test_int_min_param_return
 REFUSED     test_int_min_plain_locals
 REFUSED     test_int_min_produced_forms
-DIFF        test_int_min_range_begin
+PASS        test_int_min_range_begin
 REFUSED     test_int_min_range_iteration
 REFUSED     test_int_min_sign_mask
 REFUSED     test_int_named_division_boxed_divisor
@@ -4077,7 +4077,7 @@ REFUSED     test_issue_2880
 REFUSED     test_issue_2881
 REFUSED     test_issue_2882
 REFUSED     test_issue_2883
-DIFF        test_issue_2884
+PASS        test_issue_2884
 REFUSED     test_issue_2885
 REFUSED     test_issue_2886
 PASS        test_issue_2887
@@ -4147,7 +4147,7 @@ REFUSED     test_issue_2962
 REFUSED     test_issue_2963
 REFUSED     test_issue_2964
 REFUSED     test_issue_2965
-DIFF        test_issue_2966
+PASS        test_issue_2966
 REFUSED     test_issue_2967
 PASS        test_issue_2968
 PASS        test_issue_2969
