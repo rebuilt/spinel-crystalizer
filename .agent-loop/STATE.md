@@ -1,17 +1,53 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 529: `sum` on a boxed catch value —
-1 BUILDFAIL→PASS, the catch rung's last translation seam)
-Base commit: `b3e8d54e3` (iteration 528, the nil-gap widening through computed
-indices, `<<` chains and ivars)
+Last updated: 2026-11-02 (iteration 530: `return` inside `ensure` rewritten —
+1 BUILDFAIL→PASS; the emit also fixes Crystal's skipped ensure for a raising
+`else`)
+Base commit: `87887d013` (iteration 529, `sum` on a boxed catch value)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,468** adopted from `20261102-174632` (0 regressions against the 1,464
-baseline), **1,473 expected at HEAD** (iteration 528 +4, 529 +1 over the adopted
+baseline), **1,474 expected at HEAD** (528 +4, 529 +1, 530 +1 over the adopted
 count); DIFF **86** adopted, **85 expected at HEAD** (**0 fixable**, 64
 structural / 21 environmental; the stale inventory row is removed at the next
-adoption); BUILDFAIL **317** adopted, **316 expected at HEAD**; EXITDIFF 2;
+adoption); BUILDFAIL **317** adopted, **315 expected at HEAD**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,286** adopted, **7,283 expected at HEAD**.
 Corpus is **9,159** programs.
+
+Status (iteration 530, 2026-11-02): **`return` inside `ensure`
+(1 BUILDFAIL→PASS), plus Crystal's else+ensure bug.** Two Crystal 1.21 facts were
+measured first: an ensure's raise replaces a BODY exception, but is discarded when
+the same begin's `else` raised — and, worse, **the ensure does not run at all**
+when that else raises (`begin 1 rescue; else raise "x" end ensure puts "e" end`
+prints nothing; Ruby prints `e`). So `cr_emit_rescue` now puts the ensure on a
+begin of its own whenever the clause set has both an `else` and an `ensure`
+(W holds the ensure, I is the body with its rescue/else). A `return` in the
+ensure is rewritten as `raise SpEnsureReturn.new(<boxed value>)` with an outer
+`C` level whose `rescue __sp_er : SpEnsureReturn` answers the value — the raise
+also stops the rest of the ensure body, as Ruby's return does. Gated by
+`cr_ensure_returns_ok`: every same-scope return in the ensure must carry a
+scalar-unboxable value and they must agree, else today's build error stays.
+`cr_return_in_wrapped_ensure` marks exactly those nodes; a Symbol value is
+unboxed by cast (Crystal 1.21 has no `String#to_sym`, so the old `sp_unbox_sym`
+string arm was dead). The program's `p value, $!` also exposed a nil-boundary
+bug: `$!` asserted `.not_nil!` for the SECOND and later print arguments; a print
+argument position is now nil-tolerant by itself. Manifest delta exactly four
+programs (the canary BUILDFAIL→PASS plus three baselined PASSes that still
+PASS); a 176-program `*begin*`/`*ensure*`/`*rescue*` subset re-measured
+**1 BUILDFAIL→PASS, 0 regressions**. Gate green (`JOBS=12`, ledger agree=107
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,474 / DIFF 85 (0 fixable) /
+EXITDIFF 2 / BUILDFAIL 315 / REFUSED 7,283**. Recorded in
+`experiments/2026-11-02-return-inside-ensure.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run must confirm **1,474
+PASS / DIFF 85 / BUILDFAIL 315 / REFUSED 7,283**, and at that adoption the stale
+`test_array_pad_through_sequence_receiver` inventory row is removed; (2) the
+ensure rewrite's residual gates — a bare `return`, a mixed-type set of ensure
+returns, a non-scalar value (each keeps today's build error, so they are
+named-refusal candidates); (3) the ivar gap residual (a second write to a gap
+ivar; a caller consuming the widened answer concretely); (4) the largest measured
+BUILDFAIL clusters are value-model rungs (boxed-container `[]=` stores ~12
+programs and boxed `.n`/`.walk` dispatch) and stay parked; (5) the class-body
+shapes the gates exclude.
 
 Status (iteration 529, 2026-11-02): **`sum` on a boxed catch value
 (1 BUILDFAIL→PASS).** The catch/throw rung's last translation seam:

@@ -957,7 +957,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `uses_sum_boxed_any`-gated `sp_sum_boxed(v : SpValue)` overload) —
       **1 BUILDFAIL→PASS**, manifest delta exactly that program, 0 regressions,
       so the next adoption should read **1,473 PASS, DIFF 85**, BUILDFAIL
-      **316**, REFUSED **7,283**.
+      **316**, REFUSED **7,283**. Iteration 530 rewrites `return` inside an
+      `ensure` as a raise the wrapper answers, and puts the ensure on a begin of
+      its own whenever the clauses have both an `else` and an `ensure` (measured:
+      Crystal 1.21 skips the ensure entirely when that else raises) —
+      **1 BUILDFAIL→PASS** (`test_else_runs_ensure`) plus a `$!` print-argument
+      nil fix, manifest delta four programs, 0 regressions over a 176-program
+      begin/ensure/rescue subset, so the next adoption should read **1,474 PASS,
+      DIFF 85**, BUILDFAIL **315**, REFUSED **7,283**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

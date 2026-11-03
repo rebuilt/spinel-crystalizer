@@ -546,6 +546,13 @@ typedef struct {
                            can never be caught and would answer Ruby's
                            UncaughtThrowError (a class/equality surface this
                            backend does not model), so it stays refused. */
+  int uses_ensure_return; /* a `return` inside an `ensure` was rewritten as a
+                           raise of SpEnsureReturn (Crystal forbids `return`
+                           from an ensure); the class is appended only then. */
+  int ens_ret_stk[8];  /* the ensure bodies currently emitted under that
+                           rewrite, innermost last: a ReturnNode whose ancestor
+                           chain reaches one of these is the rewritten one. */
+  int n_ens_ret;
   int uses_store_any;  /* a push/insert on a receiver whose emitted array may
                           be the boxed carrier was emitted; the overload pair
                           that boxes only for Array(SpValue) is appended. */
@@ -7121,6 +7128,63 @@ static int cr_hoistable_assign(CrGen *g, int id) {
   }
 }
 
+/* Ruby lets a `return` sit in an `ensure` body: it answers the method's value
+   and discards the pending return/exception. Crystal rejects the form outright
+   ("can't return from ensure"), so the return is rewritten as a raise of
+   SpEnsureReturn and the begin/ensure is wrapped in a rescue that answers it —
+   which also runs the rest of the unwinding first, exactly Ruby's order.
+
+   Walks a subtree for returns that belong to `sc` (a nested def's return is its
+   own). Answers 1 when at least one such return exists and EVERY one of them can
+   carry its value through the box (a single scalar unbox helper for all of
+   them), 0 otherwise: a mixed or unboxable set keeps today's build error rather
+   than guess. */
+static int cr_ensure_returns_ok(CrGen *g, int node, Scope *sc, const char **uf,
+                                TyKind *uty, int *found, int depth) {
+  if (node < 0 || depth > 24) return 1;
+  NodeKind k = nt_kind(g->nt, node);
+  if (k == NK_DefNode || k == NK_LambdaNode) return 1;   /* its own return */
+  if (k == NK_ReturnNode) {
+    if (comp_scope_of(g->c, node) != sc) return 1;
+    int args = nt_ref(g->nt, node, "arguments");
+    int an = 0; const int *av = args >= 0 ? nt_arr(g->nt, args, "arguments", &an) : NULL;
+    if (an != 1 || !av) return 0;                  /* a bare/valued-array return */
+    TyKind t = comp_ntype(g->c, av[0]);
+    const char *f = cr_unbox_fn(t);
+    if (!f) return 0;
+    if (*uf && !sp_streq(*uf, f)) return 0;
+    *uf = f;
+    *uty = t;
+    *found = 1;
+    return 1;
+  }
+  int nr = nt_num_refs(g->nt, node);
+  for (int i = 0; i < nr; i++)
+    if (!cr_ensure_returns_ok(g, nt_ref_at(g->nt, node, i), sc, uf, uty, found, depth + 1))
+      return 0;
+  int na = nt_num_arrs(g->nt, node);
+  for (int i = 0; i < na; i++) {
+    int n = 0; const int *av = nt_arr_at(g->nt, node, i, &n);
+    for (int j = 0; j < n; j++)
+      if (!cr_ensure_returns_ok(g, av[j], sc, uf, uty, found, depth + 1)) return 0;
+  }
+  return 1;
+}
+
+/* True when `id` (a ReturnNode being emitted) sits inside one of the ensure
+   bodies currently rewritten by cr_emit_rescue. */
+static int cr_return_in_wrapped_ensure(CrGen *g, int id) {
+  if (g->n_ens_ret <= 0) return 0;
+  int cur = id;
+  for (int guard = 0; cur >= 0 && guard < 4096; guard++) {
+    for (int i = 0; i < g->n_ens_ret; i++)
+      if (g->ens_ret_stk[i] == cur) return 1;
+    if (nt_kind(g->nt, cur) == NK_DefNode) return 0;
+    cur = g->parent ? g->parent[cur] : -1;
+  }
+  return 0;
+}
+
 /* begin/rescue/else/ensure. `indent` is the indentation of the `begin` keyword.
    A BeginNode with no rescue/else/ensure protects nothing, so it is emitted as
    plain statements -- that also keeps the `begin ... end while cond` do-while
@@ -7140,6 +7204,38 @@ static void cr_emit_rescue(CrGen *g, int id, Buf *b, int indent) {
     cr_emit_stmts(g, body, b, indent);
     return;
   }
+
+  /* A `return` inside this ensure (Ruby answers it; Crystal rejects the form).
+     The whole begin/ensure is wrapped in a rescue of the rewrite's exception. */
+  const char *er_uf = NULL;
+  TyKind er_ty = TY_UNKNOWN;
+  int er_found = 0;
+  Scope *ersc = comp_scope_of(g->c, id);
+  int wrap_er = ens_stmts >= 0 && g->cur_meth && ersc &&
+                cr_ensure_returns_ok(g, ens_stmts, ersc, &er_uf, &er_ty, &er_found, 0) &&
+                er_found;
+  /* Crystal 1.21 does not run an `ensure` when the SAME begin's `else` body
+     raises (probe: `begin 1 rescue; else raise "x" end ensure puts "e" end`
+     prints nothing and the exception escapes), where Ruby always runs it. An
+     ensure therefore belongs on a begin of its own whenever the clause set has
+     an else, and the rewrite's return needs one more level to catch its
+     exception. Levels: C (catches SpEnsureReturn) -> W (holds the ensure) ->
+     I (the body with its rescue/else, the original begin). */
+  int wrap_else = ens_stmts >= 0 && else_c >= 0;
+  int cx = -1, wx = -1;
+  int ind = indent;
+  if (wrap_er) {
+    cx = ind;
+    cr_indent(b, cx); buf_puts(b, "begin\n");
+    ind++;
+    g->uses_ensure_return = 1;
+  }
+  if (wrap_er || wrap_else) {
+    wx = ind;
+    cr_indent(b, wx); buf_puts(b, "begin\n");
+    ind++;
+  }
+  indent = ind;
 
   /* Hoist a provably evaluated first assignment so the rescue/ensure clauses
      read it as non-nil (see cr_hoistable_assign). */
@@ -7245,12 +7341,41 @@ static void cr_emit_rescue(CrGen *g, int id, Buf *b, int indent) {
     if (en == 0) { cr_indent(b, indent + 1); buf_puts(b, "nil\n"); }
     else cr_emit_stmts(g, else_stmts, b, indent + 1);
   }
-  if (ens_stmts >= 0) {
-    cr_indent(b, indent); buf_puts(b, "ensure\n");
-    cr_emit_stmts(g, ens_stmts, b, indent + 1);
+  if (wx < 0) {
+    if (ens_stmts >= 0) {
+      cr_indent(b, indent); buf_puts(b, "ensure\n");
+      int pushed = 0;
+      if (wrap_er && g->n_ens_ret < 8) {
+        g->ens_ret_stk[g->n_ens_ret++] = ens_stmts; pushed = 1;
+      }
+      cr_emit_stmts(g, ens_stmts, b, indent + 1);
+      if (pushed) g->n_ens_ret--;
+    }
+    cr_indent(b, indent);
+    buf_puts(b, "end\n");
+  } else {
+    cr_indent(b, indent); buf_puts(b, "end\n");           /* close I */
+    if (ens_stmts >= 0) {
+      cr_indent(b, wx); buf_puts(b, "ensure\n");          /* W's ensure */
+      int pushed = 0;
+      if (wrap_er && g->n_ens_ret < 8) {
+        g->ens_ret_stk[g->n_ens_ret++] = ens_stmts; pushed = 1;
+      }
+      cr_emit_stmts(g, ens_stmts, b, wx + 1);
+      if (pushed) g->n_ens_ret--;
+      cr_indent(b, wx); buf_puts(b, "end\n");             /* close W */
+    }
+    if (cx >= 0) {
+      cr_indent(b, cx); buf_puts(b, "rescue __sp_er : SpEnsureReturn\n");
+      cr_indent(b, cx + 1);
+      /* A Symbol is a Raw member, so the cast is enough; Crystal 1.21 has no
+         String#to_sym (and symbols cannot be made at run time anyway), which is
+         why sp_unbox_sym is not used here. */
+      if (er_ty == TY_SYMBOL) buf_puts(b, "return __sp_er.val.raw.as(Symbol)\n");
+      else buf_printf(b, "return %s(__sp_er.val)\n", er_uf);
+      cr_indent(b, cx); buf_puts(b, "end\n");
+    }
   }
-  cr_indent(b, indent);
-  buf_puts(b, "end\n");
 }
 
 /* True when ANY user scope or accessor in the program defines a method named `n`.
@@ -8856,7 +8981,21 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
          Every other global is outside the subset. */
       const char *n = nt_str(g->nt, id, "name");
       if (n && sp_streq(n, "$!")) {
-        buf_puts(b, saved_nil_ok ? "SpErr.last" : "SpErr.last.not_nil!");
+        /* A `p`/`puts` argument is nil-tolerant by POSITION alone: the flag is
+           not set on every path that reaches an argument (`p x, $!` is not the
+           same emission path as `p $!`), and Ruby prints nil for either. */
+        int prt = 0;
+        int p1 = g->parent ? g->parent[id] : -1;
+        if (p1 >= 0 && nt_type(g->nt, p1) &&
+            sp_streq(nt_type(g->nt, p1), "ArgumentsNode")) {
+          int p2 = g->parent[p1];
+          const char *pcn = (p2 >= 0 && nt_kind(g->nt, p2) == NK_CallNode)
+                            ? nt_str(g->nt, p2, "name") : NULL;
+          if (pcn && (sp_streq(pcn, "p") || sp_streq(pcn, "puts") ||
+                      sp_streq(pcn, "print") || sp_streq(pcn, "pp")))
+            prt = 1;
+        }
+        buf_puts(b, (saved_nil_ok || prt) ? "SpErr.last" : "SpErr.last.not_nil!");
         return;
       }
       /* `$stdout` / `$stderr` / `$stdin` are Ruby's IO globals; Crystal's
@@ -21060,6 +21199,21 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
           "a return at the top level (Crystal's main is not a method)");
         return;
       }
+      /* A `return` in an `ensure`: Crystal rejects it, so it raises the
+         rewrite's exception and the wrapped begin/ensure answers it (see
+         cr_emit_rescue). The value rides the box like `throw`'s. */
+      if (cr_return_in_wrapped_ensure(g, id)) {
+        int rargs = nt_ref(g->nt, id, "arguments");
+        int ran = 0;
+        const int *rav = rargs >= 0 ? nt_arr(g->nt, rargs, "arguments", &ran) : NULL;
+        g->uses_ensure_return = 1;
+        cr_indent(b, indent);
+        buf_puts(b, "raise SpEnsureReturn.new(");
+        if (ran == 1 && rav) cr_emit_boxed(g, rav[0], b);
+        else buf_puts(b, "SpValue.new(nil)");
+        buf_puts(b, ")\n");
+        return;
+      }
       cr_indent(b, indent); buf_puts(b, "return");
       cr_emit_ctl_value(g, id, b);
       buf_puts(b, "\n");
@@ -25822,6 +25976,17 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  rescue t : SpThrow\n"
     "    raise t unless t.tag == tag\n"
     "    t.val\n"
+    "  end\n"
+    "end\n\n");
+
+  /* A `return` inside an `ensure`: Crystal forbids the form, so it raises this
+     dedicated exception and the wrapped begin/ensure answers it (see
+     cr_emit_rescue / cr_ensure_returns_ok). The value rides the box. */
+  if (g.uses_ensure_return) buf_puts(&b,
+    "class SpEnsureReturn < Exception\n"
+    "  getter val : SpValue\n"
+    "  def initialize(@val : SpValue)\n"
+    "    super(\"return from ensure\")\n"
     "  end\n"
     "end\n\n");
 

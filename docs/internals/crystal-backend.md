@@ -7798,6 +7798,44 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 530: `return` inside `ensure` (1 BUILDFAIL→PASS), and Crystal's else+ensure bug (2026-11-02)
+
+`test_else_runs_ensure` — the program that exercises every begin/rescue/else/
+ensure combination — built up to `can't return from ensure`. Two Crystal 1.21
+facts were measured first (probes in the experiment note): raising from an ensure
+DOES replace an exception raised by the begin BODY, but (a) it is DISCARDED when
+the same begin's `else` raised, and (b) worse, **Crystal does not run the ensure
+at all when the same begin's else raises** (`begin 1 rescue; else raise "x" end
+ensure puts "e" end` prints nothing where Ruby prints `e`).
+
+So the emitter now gives the ensure a begin of its own whenever the clause set
+has both an `else` and an `ensure` (`W` holds the ensure, `I` is the body with
+its rescue/else), which turns the else's exception into an ordinary body
+exception of `W` — the case Crystal handles correctly. On top of that, a
+`return` in the ensure is rewritten as `raise SpEnsureReturn.new(<boxed value>)`
+and the whole thing is wrapped in a `C` level whose `rescue __sp_er :
+SpEnsureReturn` answers the value; the raise also stops the rest of the ensure
+body, as Ruby's return does. Gates: the rewrite applies only when every
+same-scope return in that ensure carries a value a scalar unbox can spell and
+they agree (`cr_ensure_returns_ok`); otherwise the program keeps today's build
+error. The class is emitted behind `uses_ensure_return`, and a Symbol value is
+unboxed by cast (Crystal 1.21 has no `String#to_sym`, so the old `sp_unbox_sym`
+string arm was dead code).
+
+The program's last line also exposed a separate nil-boundary bug: `p value, $!`
+asserted `.not_nil!` on `$!` for the SECOND and later print arguments (that call
+shape does not go through the p/puts `nil_ok` path). A print-argument position is
+now nil-tolerant by itself, which is what Ruby prints (`nil`).
+
+Manifest delta is exactly four programs: the canary (BUILDFAIL→**PASS**) and
+`test_begin_else_value`, `test_begin_rescue_else_clause`,
+`test_rescue_return_with_ensure` (all baselined PASS, all still PASS). A
+176-program targeted subset (`*begin*`, `*ensure*`, `*rescue*`) re-measured
+**1 BUILDFAIL→PASS, 0 regressions**. Gate green (`JOBS=12`, ledger agree=107
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,474 / DIFF 85 (0 fixable) /
+EXITDIFF 2 / BUILDFAIL 315 / REFUSED 7,283**. Recorded in
+`experiments/2026-11-02-return-inside-ensure.md`.
+
 ### M3 iteration 529: `sum` on a boxed catch value (1 BUILDFAIL→PASS) (2026-11-02)
 
 The last open seam of the `catch`/`throw` rung (iteration 171) except the
