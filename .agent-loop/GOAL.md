@@ -934,7 +934,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       rung as a two-phase DETACH (Pass 1 records, Pass 2 reopens the type at the
       class statement's position), gated off include/prepend/extend and method
       VERSIONS — **3 REFUSED→PASS** with 1 exposure, so the next adoption should
-      read **1,471 PASS, DIFF 86**, BUILDFAIL **318**, REFUSED **7,282**.
+      read **1,471 PASS, DIFF 86**, BUILDFAIL **318**, REFUSED **7,282**. Iteration
+      526 removes that rung's single exposure: a top-level method named like a
+      Crystal macro (`record`) is refused by name after measuring that the broader
+      list and a `class_id`-based top-level test each broke baselined PASSes — the
+      rung now reads 3 PASS / 0 exposures, so the next adoption should read
+      **1,471 PASS, DIFF 86**, BUILDFAIL **317**, REFUSED **7,283**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

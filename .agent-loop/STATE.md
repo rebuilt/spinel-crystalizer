@@ -1,15 +1,40 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 525: class-body statements at their source
-position; 3 REFUSED→PASS, 1 exposure)
+Last updated: 2026-11-02 (iteration 526: a top-level macro-named method is
+refused; the class-body rung now reads 3 PASS / 0 exposures)
 Base commit: `edc764c27` (iteration 522, the bare-`rescue` StandardError filter)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,468** adopted from `20261102-174632` (0 regressions against the 1,464
 baseline), **1,471 expected at HEAD** (iteration 525 +3);
 DIFF **86** (1 fixable, 64 structural / 21 environmental; **0 rows owed**);
-BUILDFAIL **317** adopted, **318 expected at HEAD** (525 +1); EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,286** adopted, **7,282 expected at HEAD**.
+BUILDFAIL **317** adopted, **317 expected at HEAD** (525 +1, 526 −1); EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,286** adopted, **7,283 expected at HEAD**.
 Corpus is **9,159** programs.
+
+Status (iteration 526, 2026-11-02): **a top-level method named like a Crystal
+macro is named (exposure → refusal).** Iteration 525's exposure
+(`test_const_hash_seed_widened_by_store`) was measured again: the emitted failure
+is a macro EXPANSION, not the `struct a` line — Crystal's built-in `record` macro
+expands at every call site of the program's top-level `def record(name, v)`, so the
+method can never be called. A top-level method named like a Crystal macro is now
+refused by name, and the class-body risky gate refuses a body statement that calls
+one. Two cuts were MEASURED and discarded: the first (a list including
+`getter`/`setter`/`property`/`delegate`) turned FIVE baselined PASSes into refusals
+— Crystal's class-body macros do not expand at a top-level call — and the second
+used `class_id <= 0` for "top level", which also matched class-method scopes
+(`def self.record`). The landed form is `record` only with `class_id < 0`.
+`test_const_hash_seed_widened_by_store` is REFUSED again, so iteration 525's rung
+reads **3 REFUSED→PASS and 0 exposures**. Gate green (`JOBS=12`, ledger agree=107
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,471 / DIFF 86 / EXITDIFF 2 /
+BUILDFAIL 317 / REFUSED 7,283**. Recorded in
+`experiments/2026-11-02-crystal-macro-named-def-refusal.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run must confirm **1,471
+PASS / DIFF 86 / BUILDFAIL 317 / REFUSED 7,283**; (2) the remaining class-body
+shapes the gates exclude (a class body mixing a statement with include/prepend/
+extend, or with a method version — both need analyzer order-awareness); (3) the
+frontier is otherwise PARKED (iteration 517's audit) — BLOCKERS.md carries each
+item with its measured blocker and cheapest unblock.
 
 Status (iteration 525, 2026-11-02): **class-body statements at their source
 position (3 REFUSED→PASS, 1 exposure).** The class/module-body statement rung (164

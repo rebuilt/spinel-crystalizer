@@ -7798,6 +7798,24 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 526: a top-level method named like a Crystal macro is named (exposure → refusal) (2026-11-02)
+
+Iteration 525's exposure (`test_const_hash_seed_widened_by_store`) was measured
+again: the emitted failure is a macro EXPANSION, not the `struct a` line —
+Crystal's built-in `record` macro expands at every call site of the program's
+top-level `def record(name, v)`, so that method can never be called. A top-level
+method named like a Crystal macro is now refused by name, and the class-body risky
+gate refuses a body statement that calls one. Two cuts were MEASURED and discarded:
+the first listed `record`/`getter`/`setter`/`property`/`delegate`/… and turned FIVE
+baselined PASSes into refusals (the class-body macros do not expand at a top-level
+call), and the second used `class_id <= 0` for "top level", which also matched
+class-method scopes (`def self.record`). The landed form is `record` only with
+`class_id < 0`. `test_const_hash_seed_widened_by_store` is REFUSED again, so
+iteration 525's rung now reads 3 REFUSED→PASS and 0 exposures. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Expected at HEAD: **PASS
+1,471**, DIFF **86**, BUILDFAIL **317**, REFUSED **7,283**. Recorded in
+`experiments/2026-11-02-crystal-macro-named-def-refusal.md`.
+
 ### M3 iteration 525: class-body statements at their source position (3 REFUSED→PASS, 1 exposure) (2026-11-02)
 
 The class/module-body statement rung (164 sole-obstacle programs), which iteration

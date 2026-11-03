@@ -20866,6 +20866,23 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
       "a user-defined `!` (Crystal's ! is a pseudo-method that cannot be redefined)");
     return;
   }
+  /* A TOP-LEVEL method named like a Crystal MACRO: the macro wins at every call
+     site, so the emitted call expands instead of calling the method
+     (`test_const_hash_seed_widened_by_store`'s `def record` + `record("a", 1)`
+     expanded Crystal's `record` macro). */
+  if (s->class_id < 0 && s->name) {
+    /* Only `record` is measured: Crystal's class-body macros (getter/property/
+       delegate) do not expand at a top level call, which the programs that use
+       those names as methods PASS on. */
+    static const char *const MACROS8[] = { "record", NULL };
+    for (int i = 0; MACROS8[i]; i++)
+      if (sp_streq(s->name, MACROS8[i])) {
+        cr_mark_unsupported(g, s->def_node,
+          "a top-level method named like a Crystal macro (the macro wins at every "
+          "call site, so the method could never be called)");
+        return;
+      }
+  }
   /* Crystal's method names are lowercase: an uppercase name is a CONSTANT
      there, and `def Foo` is a parse error ("expecting any of these tokens ...
      (not 'Foo')"). Ruby has no such restriction (`def Integer(m)`), so name the
@@ -22115,6 +22132,22 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
           if (cn9 && (sp_streq(cn9, "include") || sp_streq(cn9, "prepend") ||
                       sp_streq(cn9, "extend")))
             risky = 1;
+        }
+        /* A bare call whose name is a Crystal MACRO (`record`, `getter`,
+           `property`, `delegate`, ...) cannot be emitted as a plain call at all:
+           the macro wins. Measured: `test_const_hash_seed_widened_by_store`'s
+           class-body `record("a", "1")` expanded Crystal's `record` macro. */
+        {
+          static const char *const MACROS9[] = { "record", NULL };
+          for (int j = 0; j < bn && !risky; j++) {
+            if (nt_kind(g->nt, arr[j]) != NK_CallNode) continue;
+            int rc9 = nt_ref(g->nt, arr[j], "receiver");
+            if (rc9 >= 0) continue;
+            const char *cn9b = nt_str(g->nt, arr[j], "name");
+            if (!cn9b) continue;
+            for (int i9 = 0; MACROS9[i9]; i9++)
+              if (sp_streq(cn9b, MACROS9[i9])) { risky = 1; break; }
+          }
         }
         /* A method VERSION (the same name defined twice on this class, here or in
            a later reopening) is resolved by the analyzer ahead of emission, so a
