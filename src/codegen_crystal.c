@@ -533,6 +533,8 @@ typedef struct {
                           sp_concat_n_any snapshots and boxes each argument. */
   int uses_uniq_eql;   /* uniq/uniq! on a poly receiver: the eql?-comparing
                            dedupe helper is appended then. */
+  int uses_uniq_ident; /* `uniq` on a literal of user objects whose
+                          class defines no eql?: Ruby's eql? is identity. */
   int uses_min_cmp;    /* min/max with a comparator block; the fold helper is
                            appended then (Crystal's min/max take no block). */
   int uses_ident;      /* `equal?` was translated; the identity helper (same?
@@ -19274,6 +19276,41 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       return 1;
     }
   }
+  /* `[A.new(1), A.new(1), A.new(2)].uniq` where A overrides only `==`: Ruby's
+     Object#eql? is IDENTITY for such a class, so BOTH equal-looking objects
+     survive, while the eql?-helper dedupe (which compares with `==`) collapses
+     them. The literal's own elements prove the element class, and the class's
+     chain must define no `eql?` of its own (that is its own decision) and must
+     not be a value type (a Struct keeps Ruby's value eql?). */
+  if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "uniq") &&
+      (srt == TY_POLY || srt == TY_UNKNOWN || srt == TY_POLY_ARRAY) &&
+      nt_kind(g->nt, recv) == NK_ArrayNode &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    int n = 0;
+    const int *els = nt_arr(g->nt, recv, "elements", &n);
+    int ci = -1, ok = n > 0;
+    for (int i = 0; i < n && ok; i++) {
+      int e = els[i];
+      if (nt_kind(g->nt, e) != NK_CallNode) { ok = 0; break; }
+      const char *en = nt_str(g->nt, e, "name");
+      int er = nt_ref(g->nt, e, "receiver");
+      if (!en || !sp_streq(en, "new") || er < 0 ||
+          nt_kind(g->nt, er) != NK_ConstantReadNode) { ok = 0; break; }
+      const char *cn = nt_str(g->nt, er, "name");
+      int cix = cn ? comp_class_index(g->c, cn) : -1;
+      if (cix < 0 || (ci >= 0 && cix != ci)) { ok = 0; break; }
+      ci = cix;
+    }
+    if (ok && ci >= 0 && !g->c->classes[ci].is_struct &&
+        !g->c->classes[ci].is_data &&
+        !cr_method_scope_in_chain(g, "eql?", ci)) {
+      g->uses_uniq_ident = 1;
+      buf_puts(b, "sp_uniq_ident(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")");
+      return 1;
+    }
+  }
   /* Ruby's uniq/uniq! dedupe with hash+eql?; Crystal's with ==, so `[2.0, 2]`
      keeps both elements in Ruby and collapses to `[2.0]` in Crystal. A
      receiver the analyzer left poly is monomorphized per call site, so its
@@ -26559,6 +26596,23 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n\n");
 
   /* Ruby's Array#uniq/uniq! dedupe with hash+eql? (see the uniq arm). */
+  /* `uniq` over objects whose class overrides only `==`: Ruby's eql? is
+     IDENTITY, so two equal-looking objects both survive. */
+  if (g.uses_uniq_ident) buf_puts(&b,
+    "def sp_uniq_ident(a : Array) : Array\n"
+    "  r = Array(typeof(a[0])).new\n"
+    "  a.each do |x|\n"
+    "    hit = false\n"
+    "    r.each do |y|\n"
+    "      if x.object_id == y.object_id\n"
+    "        hit = true\n"
+    "        break\n"
+    "      end\n"
+    "    end\n"
+    "    r << x unless hit\n"
+    "  end\n"
+    "  r\n"
+    "end\n\n");
   if (g.uses_uniq_eql) buf_puts(&b,
     "def sp_uniq_eql(a : Array) : Array\n"
     "  r = Array(typeof(a[0])).new\n"

@@ -1,15 +1,45 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 551: run `20261103-125748` adopted at
-1,490 PASS; four stale inventory rows removed)
-Base commit: `ab152aeca` (iteration 550, a builtin class constant stored in a
-literal is a class value)
+Last updated: 2026-11-03 (iteration 552: `uniq` on objects that override only
+`==` keeps both — 1 DIFF→PASS)
+Base commit: `e4b3072bf` (iteration 551, run `20261103-125748` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,490** adopted from `20261103-125748` (0 regressions against the 1,485
-baseline), **1,492 expected at HEAD** (549 +1, 550 +1); DIFF **80** adopted (**0
-fixable**, 60 structural / 20 environmental, **2 rows owed at HEAD**); BUILDFAIL
-**311** adopted, **311 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**
-adopted, **7,276 at HEAD**. Corpus is **9,159** programs.
+baseline), **1,493 expected at HEAD** (549 +1, 550 +1, 552 +1); DIFF **80**
+adopted (**0 fixable**, 60 structural / 20 environmental, **3 rows owed at
+HEAD**); BUILDFAIL **311** adopted, **311 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **7,276** adopted, **7,276 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 552, 2026-11-03): **`uniq` on objects that override only `==`
+keeps both (1 DIFF→PASS).** `test_issue_2884` differed on one line:
+`[Point.new(1), Point.new(1), Point.new(2)].uniq` answers `[1, 1, 2]` in CRuby
+because `Object#eql?` is IDENTITY for a class that overrides only `==`, while
+`sp_uniq_eql`/`sp_eql` deduped with `==` and collapsed the pair. The first
+attempt (identity fallback inside the shared `sp_eql` for Crystal `Reference`s)
+was measured over all 26 changed programs and REVERTED: three baselined PASSes
+became DIFF (`test_issue_3040`, `test_regexp_eql_hash_by_source`,
+`test_struct_value_equality`) — Crystal `Regex` and the emitted Struct are
+`Reference`s too, and a class that DEFINES `eql?` keeps its own answer. Landed at
+the CALL SITE instead: `uniq` on an ARRAY LITERAL of `<UserClass>.new(...)`
+calls, all one class, where the class is not a Struct/Data and defines no
+`eql?`, emits the gated `sp_uniq_ident` (dedupe by `object_id`). Manifest delta is
+exactly that one program (DIFF→PASS, byte-identical to CRuby) and the three
+programs the reverted change had broken are PASS again. Its inventory row is
+owed. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at
+HEAD: **PASS 1,493 / DIFF 77 (0 fixable, 3 rows owed) / EXITDIFF 2 / BUILDFAIL
+311 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-uniq-identity-for-eq-only-class.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm
+**1,493 PASS / DIFF 77 / BUILDFAIL 311 / REFUSED 7,276**, and at that adoption the
+three owed rows (`test_int_min_range_begin`, `test_class_in_collection`,
+`test_issue_2884`) are removed; (2) `uniq`/`eql?` for a class that DOES define
+`eql?`, and for a non-literal receiver, still dedupe with `==` (the measured
+residual of 552); (3) `.class` of a CONTAINER VALUE renders Crystal's generic
+spelling (`Hash(SpValue, SpValue)`) — the blocker of
+`test_root_constant_shadowed_by_module`; (4) exception `inspect` still uses
+Crystal's rendering; (5) the remaining `setbyte` exposures need parked models;
+(6) the boxed-container model (PARKED).
 
 Status (iteration 551, 2026-11-03): **run `20261103-125748` adopted (1,490
 PASS).** The driver's delta run at the iteration-548 HEAD `ce6cad0d9` reports

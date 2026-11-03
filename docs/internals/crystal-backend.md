@@ -7798,6 +7798,27 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 552: `uniq` on objects that override only `==` keeps both (1 DIFF→PASS) (2026-11-03)
+
+`test_issue_2884` differed on one line: `[Point.new(1), Point.new(1),
+Point.new(2)].uniq` answers `[1, 1, 2]` in CRuby because `Object#eql?` is
+IDENTITY for a class that overrides only `==`, while the emitter's
+`sp_uniq_eql`/`sp_eql` dedupe compared with `==` and collapsed the pair. The
+first attempt — making `sp_eql`'s fallback identity-based for Crystal
+`Reference`s — was measured over all 26 programs whose emission changed and
+REVERTED: three baselined PASSes went to DIFF (`test_issue_3040`,
+`test_regexp_eql_hash_by_source`, `test_struct_value_equality`), because Crystal
+`Regex` and the emitted Struct are `Reference`s too and a class that DOES define
+`eql?` keeps its own answer. Landed instead at the CALL SITE: `uniq` on an ARRAY
+LITERAL of `<UserClass>.new(...)` calls, all one class, where the class is not a
+Struct/Data and defines no `eql?`, emits the gated `sp_uniq_ident` (dedupe by
+`object_id`, Ruby's identity rule). Manifest delta is exactly that one program,
+which goes **DIFF→PASS** (byte-identical to CRuby), and the three programs the
+reverted change had broken are PASS again. Its inventory row is owed. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,493 /
+DIFF 77 (0 fixable, 3 rows owed) / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276**.
+Recorded in `experiments/2026-11-03-uniq-identity-for-eq-only-class.md`.
+
 ### M3 iteration 551: run `20261103-125748` adopted (1,490 PASS) (2026-11-03)
 
 The driver's delta run at the iteration-548 HEAD (`ce6cad0d9`) is adopted:

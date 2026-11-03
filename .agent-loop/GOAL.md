@@ -1135,6 +1135,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       named are removed (80 classified rows: 0 fixable, 60 structural, 20
       environmental). Iterations 549–550 landed after the run, so HEAD expects
       **1,492 PASS, DIFF 78** (2 rows owed), BUILDFAIL **311**, REFUSED **7,276**.
+      Iteration 552 makes `uniq` on an array literal of one user class that
+      overrides only `==` dedupe by IDENTITY (Ruby's `Object#eql?`), through a
+      gated `sp_uniq_ident`: the first attempt at the shared `sp_eql` fallback was
+      measured over 26 changed programs and reverted (three baselined PASSes went
+      DIFF — Crystal `Regex` and the emitted Struct are References too, and a
+      class defining `eql?` keeps its own answer). Manifest delta is exactly one
+      program, which goes **DIFF→PASS** (`test_issue_2884`), so the next adoption
+      should read **1,493 PASS, DIFF 77** (3 rows owed), BUILDFAIL **311**,
+      REFUSED **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
