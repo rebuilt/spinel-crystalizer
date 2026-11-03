@@ -7798,6 +7798,33 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 531: a StopIteration subclass attaches to the synthetic class (1 BUILDFAIL→PASS) (2026-11-02)
+
+`test_exception_subclass_result_slot` (`class BoundedStop < StopIteration`, then
+`e.result`) was picked from the survey's singleton tail after measuring that
+iteration 530's ensure-return residual gates are unreachable in the corpus (the
+run's build logs name exactly one program for `can't return from ensure`, and it
+is now PASS). Two misses: a user class with a BUILTIN Ruby parent was emitted
+`< Exception` even when the backend defines that parent itself (the runtime's
+synthetic `StopIteration` from the Enumerator shim), losing both the
+`rescue StopIteration` relationship and the parent's accessors; and the synthetic
+class had no `result`.
+
+`cr_exception_superclass` now spells `< StopIteration` when the class's Ruby
+parent is that one name (every other builtin parent keeps `Exception`, the base
+carrying the message constructor), and a `uses_stop_iter_result` pre-pass emits a
+CONDITIONAL reopen with Ruby's `getter result : SpValue?` and an
+`initialize(msg = "iteration reached an end", @result = nil)` the subclass's
+`super("stop")` reaches. A conditional block, not a `src/crystal_runtime.h` edit,
+so no other program's runtime text moves.
+
+The program prints CRuby's two lines exactly. Manifest delta exactly one program;
+an 18-program exception-subclass / `.result` subset re-measured **1
+BUILDFAIL→PASS, 0 regressions**. Gate green (`JOBS=12`, ledger agree=107
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,475 / DIFF 85 (0 fixable) /
+EXITDIFF 2 / BUILDFAIL 314 / REFUSED 7,283**. Recorded in
+`experiments/2026-11-02-stopiteration-subclass-result.md`.
+
 ### M3 iteration 530: `return` inside `ensure` (1 BUILDFAIL→PASS), and Crystal's else+ensure bug (2026-11-02)
 
 `test_else_runs_ensure` — the program that exercises every begin/rescue/else/

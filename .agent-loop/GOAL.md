@@ -964,7 +964,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       **1 BUILDFAIL→PASS** (`test_else_runs_ensure`) plus a `$!` print-argument
       nil fix, manifest delta four programs, 0 regressions over a 176-program
       begin/ensure/rescue subset, so the next adoption should read **1,474 PASS,
-      DIFF 85**, BUILDFAIL **315**, REFUSED **7,283**.
+      DIFF 85**, BUILDFAIL **315**, REFUSED **7,283**. Iteration 531 attaches a
+      program class whose Ruby parent is StopIteration to the runtime's synthetic
+      class (the header spells `< StopIteration` and a conditional reopen adds
+      Ruby's `result` accessor) — **1 BUILDFAIL→PASS**, manifest delta exactly
+      that program, 0 regressions over an 18-program exception-subclass subset,
+      so the next adoption should read **1,475 PASS, DIFF 85**, BUILDFAIL **314**,
+      REFUSED **7,283**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
