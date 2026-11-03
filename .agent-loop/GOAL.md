@@ -930,7 +930,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       environmental). Iteration 524 built the `Array#insert(index, obj)` helper
       and reverted it: over the four `insert` programs it buys 0 PASS and costs 2
       exposures (none reaches it as its last blocker), and its past-the-end case
-      needs the nil-extension rung.
+      needs the nil-extension rung. Iteration 525 lands the class-body statement
+      rung as a two-phase DETACH (Pass 1 records, Pass 2 reopens the type at the
+      class statement's position), gated off include/prepend/extend and method
+      VERSIONS — **3 REFUSED→PASS** with 1 exposure, so the next adoption should
+      read **1,471 PASS, DIFF 86**, BUILDFAIL **318**, REFUSED **7,282**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

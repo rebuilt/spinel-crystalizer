@@ -7798,6 +7798,28 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 525: class-body statements at their source position (3 REFUSED→PASS, 1 exposure) (2026-11-02)
+
+The class/module-body statement rung (164 sole-obstacle programs), which iteration
+470 prototyped and reverted (5 PASS / 1 BUILDFAIL / 3 DIFF). Pass 1 now RECORDS a
+top-level class body's non-declaration statements (`cb_cls`/`cb_node`, capped at
+64; more keeps the refusal) and Pass 2, walking the top-level statements in source
+order, reopens the type at the class statement's own position and emits them inside
+`class <emitted> … end`. Probed: `puts "before"; class Foo; puts "in body"; def x
+= 1; end; puts "after"` prints `before / in body / after`, exactly CRuby (emitting
+inside the HOISTED body printed `in body` first — the reorder the detach exists to
+avoid). Gating, each MEASURED against iteration 470's degradations: a class whose
+body mentions `include`/`prepend`/`extend`, or that declares the same method name
+twice (a method VERSION), keeps the refusal — the analyzer resolves both ahead of
+emission — and nested classes keep it too. Manifest delta is 5 programs, all
+REFUSED: **3 REFUSED→PASS** (`test_body_local_invented_name_spelling`,
+`test_eval_with_method_block`, `test_global_read_by_class_body_call`) and 1
+REFUSED→BUILDFAIL exposure (`test_const_hash_seed_widened_by_store`, a `struct a`
+body statement Crystal rejects); `test_method_version_poly_class` stays REFUSED via
+the version gate. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2).
+Expected at HEAD: **PASS 1,471**, DIFF **86**, BUILDFAIL **318**, REFUSED **7,282**.
+Recorded in `experiments/2026-11-02-class-body-statements-two-phase.md`.
+
 ### M3 iteration 524: `Array#insert(index, obj)` helper — measured and REVERTED (no change) (2026-11-02)
 
 A gated `sp_arr_insert(a, i, v)` spelling Ruby's rule (a negative index counts

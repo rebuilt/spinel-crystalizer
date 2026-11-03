@@ -266,6 +266,13 @@ typedef struct {
   int uses_map_live;    /* a `map`/`each` whose block mutates the receiver went
                            through the index-driven walk (Ruby re-reads the
                            length each step). */
+  int uses_class_body_stmt; /* a class/module body's statement runs at the
+                               class statement's own position (recorded in
+                               cb_cls/cb_node during Pass 1). */
+  int cb_cls[64];        /* class index of a detached body statement */
+  int cb_node[64];       /* the statement node */
+  int ncb;               /* how many are recorded */
+  int cb_overflow;       /* more than 64: the class keeps the refusal */
   int uses_std_filter;  /* a modifier `rescue` in a program that defines a
                            NON-StandardError exception class filters with
                            sp_std_error? (Ruby's modifier rescue catches
@@ -22096,10 +22103,49 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
         continue;
       } else {
         /* Any other statement (a call with side effects, a local write, ...) runs
-           at definition time in Ruby. The two-pass emission hoists types before
-           top-level code, so it would run out of order -- refuse rather than
-           silently reorder the program's output. */
-        cr_mark_unsupported(g, arr[i], "a side-effecting statement in a class/module body");
+           at definition time in Ruby, and Crystal runs expressions in a type body
+           at the same point, so it is emitted in place. A class whose body mixes
+           this with `include`/`prepend`/`extend` keeps the refusal: the analyzer
+           resolves those ahead of emission (iteration 470 measured 3 DIFFs on
+           exactly those programs). */
+        int risky = 0;
+        for (int j = 0; j < bn && !risky; j++) {
+          if (nt_kind(g->nt, arr[j]) != NK_CallNode) continue;
+          const char *cn9 = nt_str(g->nt, arr[j], "name");
+          if (cn9 && (sp_streq(cn9, "include") || sp_streq(cn9, "prepend") ||
+                      sp_streq(cn9, "extend")))
+            risky = 1;
+        }
+        /* A method VERSION (the same name defined twice on this class, here or in
+           a later reopening) is resolved by the analyzer ahead of emission, so a
+           body statement beside one would observe a different version (iteration
+           470 measured the DIFF; `test_method_version_poly_class`). */
+        for (int s9 = 1; s9 < g->c->nscopes && !risky; s9++) {
+          Scope *a9 = &g->c->scopes[s9];
+          if (a9->class_id != (int)(ci - g->c->classes) || !a9->name || a9->def_node < 0)
+            continue;
+          for (int s10 = s9 + 1; s10 < g->c->nscopes; s10++) {
+            Scope *b9 = &g->c->scopes[s10];
+            if (b9->class_id == a9->class_id && b9->def_node >= 0 && b9->name &&
+                sp_streq(b9->name, a9->name) && b9->is_cmethod == a9->is_cmethod) {
+              risky = 1;
+              break;
+            }
+          }
+        }
+        if (!risky && depth == 0 && g->ncb < 64) {
+          /* Record it: Pass 2 emits it at the class statement's own position
+             (a type is hoisted, so emitting here would reorder the output). */
+          g->cb_cls[g->ncb] = (int)(ci - g->c->classes);
+          g->cb_node[g->ncb] = arr[i];
+          g->ncb++;
+          g->uses_class_body_stmt = 1;
+        } else if (!risky && depth == 0) {
+          g->cb_overflow = 1;
+          cr_mark_unsupported(g, arr[i], "a side-effecting statement in a class/module body");
+        } else {
+          cr_mark_unsupported(g, arr[i], "a side-effecting statement in a class/module body");
+        }
       }
     }
   }
@@ -22914,7 +22960,26 @@ char *codegen_program_crystal(const NodeTable *nt) {
   if (tstmts) {
     for (int k = 0; k < tn; k++) {
       NodeKind kk = nt_kind(nt, tstmts[k]);
-      if (kk == NK_ClassNode || kk == NK_ModuleNode || kk == NK_DefNode) continue;
+      if (kk == NK_ClassNode || kk == NK_ModuleNode) {
+        /* A body statement recorded in Pass 1 runs HERE, at the class
+           statement's own position, inside a reopening of the type. */
+        const char *cn8 = NULL;
+        int cp8 = nt_ref(nt, tstmts[k], "constant_path");
+        if (cp8 >= 0) cn8 = nt_str(nt, cp8, "name");
+        int ci8 = cn8 ? comp_class_index(c, cn8) : -1;
+        int any8 = 0;
+        for (int j8 = 0; j8 < g.ncb; j8++) if (g.cb_cls[j8] == ci8) any8 = 1;
+        if (ci8 >= 0 && any8) {
+          char cbuf8[512];
+          cr_emitted_class_name(c, ci8, cbuf8, sizeof cbuf8);
+          buf_printf(&b, "%s %s\n", kk == NK_ModuleNode ? "module" : "class", cbuf8);
+          for (int j8 = 0; j8 < g.ncb; j8++)
+            if (g.cb_cls[j8] == ci8) cr_emit_stmt(&g, g.cb_node[j8], &b, 1);
+          buf_puts(&b, "end\n");
+        }
+        continue;
+      }
+      if (kk == NK_DefNode) continue;
       /* A top-level `include Math` is a marker (see the pre-scan); Crystal has
          no top-level mixin, and the bare calls are mapped at their sites. */
       if (kk == NK_CallNode && g.includes_math) {

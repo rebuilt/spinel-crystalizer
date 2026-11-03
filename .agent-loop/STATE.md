@@ -1,14 +1,45 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 524: `Array#insert(index, obj)` helper
-measured and REVERTED; no change)
+Last updated: 2026-11-02 (iteration 525: class-body statements at their source
+position; 3 REFUSED→PASS, 1 exposure)
 Base commit: `edc764c27` (iteration 522, the bare-`rescue` StandardError filter)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,468** adopted from `20261102-174632` (0 regressions against the 1,464
-baseline);
+baseline), **1,471 expected at HEAD** (iteration 525 +3);
 DIFF **86** (1 fixable, 64 structural / 21 environmental; **0 rows owed**);
-BUILDFAIL **317**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,286**.
+BUILDFAIL **317** adopted, **318 expected at HEAD** (525 +1); EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,286** adopted, **7,282 expected at HEAD**.
 Corpus is **9,159** programs.
+
+Status (iteration 525, 2026-11-02): **class-body statements at their source
+position (3 REFUSED→PASS, 1 exposure).** The class/module-body statement rung (164
+sole-obstacle programs), which iteration 470 prototyped and reverted (5 PASS / 1
+BUILDFAIL / 3 DIFF). Pass 1 RECORDS a top-level class body's non-declaration
+statements (`cb_cls`/`cb_node`, capped at 64; more keeps the refusal) and Pass 2,
+walking the top-level statements in source order, reopens the type at the class
+statement's own position and emits them inside `class <emitted> … end`. Probed:
+`puts "before"; class Foo; puts "in body"; def x = 1; end; puts "after"` prints
+`before / in body / after`, exactly CRuby (emitting inside the HOISTED body printed
+`in body` first — the reorder the detach exists to avoid). Gating, each MEASURED
+against iteration 470's degradations: a class whose body mentions
+`include`/`prepend`/`extend`, or that declares the same method name twice (a method
+VERSION), keeps the refusal; nested classes keep it too. Manifest delta is 5
+programs, all REFUSED at the baseline: **3 REFUSED→PASS**
+(`test_body_local_invented_name_spelling`, `test_eval_with_method_block`,
+`test_global_read_by_class_body_call`) and 1 REFUSED→BUILDFAIL exposure
+(`test_const_hash_seed_widened_by_store`, a `struct a` body statement Crystal
+rejects); `test_method_version_poly_class` (iteration 470's DIFF) stays REFUSED
+via the version gate. Gate green (`JOBS=12`, ledger agree=107 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,471 / DIFF 86 / EXITDIFF 2 / BUILDFAIL 318 /
+REFUSED 7,282**. Recorded in
+`experiments/2026-11-02-class-body-statements-two-phase.md`.
+
+Next item, evidence-ordered: (1) the `struct a` exposure
+(`test_const_hash_seed_widened_by_store`) and the remaining class-body shapes the
+gates exclude; (2) the driver's next full run must confirm **1,471 PASS / DIFF 86 /
+BUILDFAIL 318 / REFUSED 7,282**; (3) the frontier is otherwise PARKED (iteration
+517's audit) — BLOCKERS.md carries each item with its measured blocker and cheapest
+unblock.
 
 Status (iteration 524, 2026-11-02): **`Array#insert(index, obj)` helper —
 measured and REVERTED (no change).** A gated `sp_arr_insert(a, i, v)` spelling
