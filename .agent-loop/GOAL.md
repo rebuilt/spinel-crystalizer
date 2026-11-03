@@ -927,7 +927,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       7,286** (0 regressions against 1,464; 4 gains, including an uncredited
       `test_raise_reraise_in_def`), the baseline re-baselined in place and the two
       owed inventory rows removed (86 rows: 1 fixable, 64 structural, 21
-      environmental).
+      environmental). Iteration 524 built the `Array#insert(index, obj)` helper
+      and reverted it: over the four `insert` programs it buys 0 PASS and costs 2
+      exposures (none reaches it as its last blocker), and its past-the-end case
+      needs the nil-extension rung.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

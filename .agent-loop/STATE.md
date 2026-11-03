@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-11-02 (adoption of run `20261102-174632`: 1,468 PASS, 86 DIFF,
-the two owed inventory rows removed)
+Last updated: 2026-11-02 (iteration 524: `Array#insert(index, obj)` helper
+measured and REVERTED; no change)
 Base commit: `edc764c27` (iteration 522, the bare-`rescue` StandardError filter)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,468** adopted from `20261102-174632` (0 regressions against the 1,464
@@ -9,6 +9,28 @@ baseline);
 DIFF **86** (1 fixable, 64 structural / 21 environmental; **0 rows owed**);
 BUILDFAIL **317**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,286**.
 Corpus is **9,159** programs.
+
+Status (iteration 524, 2026-11-02): **`Array#insert(index, obj)` helper —
+measured and REVERTED (no change).** A gated `sp_arr_insert(a, i, v)` spelling
+Ruby's rule (a negative index counts from the end + 1, the value is inserted
+BEFORE the index, `i == size` appends, the receiver is the answer) plus an arm for
+a two-argument `insert` on an Array receiver was built and measured over the four
+programs that mention `insert`: **0 PASS gained, 2 REFUSED→BUILDFAIL exposures** —
+none of the four reaches it as its last blocker (`test_int_array_full_queue` stops
+on `Array(Int32)#<<` receiving an Int64, `test_shared_string_into_typed_array` on
+`Array(String)#<<` receiving an SpStr, and the other two use String#insert on an
+immutable String, the mutability rung). Note for a later attempt: the helper's
+past-the-end case RAISES where Ruby pads with nils, so it must land with the
+nil-extension rung (or be gated to a statically in-range index, like the
+iteration-513 append slice). Reverted; tree at HEAD, gate green. Recorded in
+`experiments/2026-11-02-array-insert-helper-reverted.md`.
+
+Next item: (1) the driver's next full run should confirm **1,468 PASS / DIFF 86 /
+BUILDFAIL 317 / REFUSED 7,286**; (2) the frontier is otherwise PARKED (iteration
+517's audit) — BLOCKERS.md carries each item with its measured blocker and cheapest
+unblock: the union-member list (`map`/`each`, `sub`/`split`), nil-extension
+(`Array#insert`, the gap programs, the M2 `fixable` row), builtin class values,
+the masgn index-store lowering (analyzer), and the class-body two-phase emission.
 
 Status (adoption, 2026-11-02): **run `20261102-174632` adopted; the two owed
 inventory rows are removed.** The driver's delta run at HEAD `edc764c27` reports

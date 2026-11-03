@@ -7798,6 +7798,21 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 524: `Array#insert(index, obj)` helper — measured and REVERTED (no change) (2026-11-02)
+
+A gated `sp_arr_insert(a, i, v)` spelling Ruby's rule (a negative index counts
+from the end + 1, the value is inserted BEFORE the index, `i == size` appends, the
+receiver is the answer) plus an arm for a two-argument `insert` on an Array
+receiver was built and measured over the four programs that mention `insert`: 0
+PASS gained, 2 REFUSED→BUILDFAIL exposures — none of the four reaches it as its
+last blocker (`test_int_array_full_queue` stops on `Array(Int32)#<<` receiving an
+Int64, `test_shared_string_into_typed_array` on `Array(String)#<<` receiving an
+SpStr, the other two use String#insert on an immutable String). Its past-the-end
+case raises where Ruby pads with nils, so it must land with the nil-extension
+rung. Reverted; counts stand: **PASS 1,468**, DIFF **86**, BUILDFAIL **317**,
+REFUSED **7,286**. Recorded in
+`experiments/2026-11-02-array-insert-helper-reverted.md`.
+
 ### Adoption: run `20261102-174632` re-baselined (1,468 PASS), owed inventory rows removed (2026-11-02)
 
 The driver's delta run at HEAD `edc764c27` is adopted: **PASS 1,468 / DIFF 86 /
