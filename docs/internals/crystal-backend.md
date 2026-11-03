@@ -7798,6 +7798,25 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 554: `rand` over an empty integer range answers nil (1 DIFF→PASS) (2026-11-03)
+
+`test_issue_3221` lost its last two lines: `b = (5..2); p rand(b)` is nil in
+CRuby, while Crystal raises `ArgumentError("Invalid range for rand: 5..2")`.
+Measured first: CRuby answers nil for `rand(5..2)` and `rand(5...5)`, and 5/5/–2
+for `rand(5..5)`, `rand(5...6)`, `rand(-3..-1)` — Crystal agrees on every
+NON-empty shape. The `rand` arm now folds a statically EMPTY integer range to
+`nil` when the argument is a Range literal, directly or through a local whose
+only write is one (`cr_local_single_write_value`); a literal range has no side
+effect to skip. Manifest delta is exactly one program, which goes
+**DIFF→PASS** (byte-identical to CRuby), and two co-checked programs keep their
+PASSes. Its inventory row is owed. The turn also re-checked iteration 553's
+residual note: `x.is_a?(TrueClass)` is ALREADY folded (`(true == false)` is
+emitted) and `test_bool_is_a_true_false` is a baselined PASS — the note was
+wrong. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at
+HEAD: **PASS 1,495 / DIFF 75 (0 fixable, 5 rows owed) / EXITDIFF 2 / BUILDFAIL
+311 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-rand-empty-range.md`.
+
 ### M3 iteration 553: `TrueClass === x` / `FalseClass === x` are exact tests (1 DIFF→PASS) (2026-11-03)
 
 `test_issue_2966` differed on one line: `p(TrueClass === f)` with `f = false`

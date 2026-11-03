@@ -1,14 +1,42 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 553: `TrueClass`/`FalseClass` `===` are exact
-tests — 1 DIFF→PASS)
-Base commit: `3ef334fc0` (iteration 552, `uniq` identity for an `==`-only class)
+Last updated: 2026-11-03 (iteration 554: `rand` over an empty integer range
+answers nil — 1 DIFF→PASS)
+Base commit: `7105d9f7f` (iteration 553, `TrueClass`/`FalseClass` `===`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,490** adopted from `20261103-125748` (0 regressions against the 1,485
-baseline), **1,494 expected at HEAD** (549 +1, 550 +1, 552 +1, 553 +1); DIFF
-**80** adopted (**0 fixable**, 60 structural / 20 environmental, **4 rows owed at
-HEAD**); BUILDFAIL **311** adopted, **311 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,276** adopted, **7,276 at HEAD**. Corpus is **9,159** programs.
+baseline), **1,495 expected at HEAD** (549 +1, 550 +1, 552 +1, 553 +1, 554 +1);
+DIFF **80** adopted (**0 fixable**, 60 structural / 20 environmental, **5 rows
+owed at HEAD**); BUILDFAIL **311** adopted, **311 at HEAD**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,276** adopted, **7,276 at HEAD**. Corpus is **9,159**
+programs.
+
+Status (iteration 554, 2026-11-03): **`rand` over an empty integer range answers
+nil (1 DIFF→PASS).** `test_issue_3221` lost its last two lines: `b = (5..2);
+p rand(b)` is nil in CRuby, while Crystal raises `ArgumentError("Invalid range
+for rand: 5..2")`. Measured first: CRuby answers nil for `rand(5..2)` and
+`rand(5...5)`, and 5/5/–2 for `rand(5..5)`, `rand(5...6)`, `rand(-3..-1)` —
+Crystal agrees on every NON-empty shape. The `rand` arm now folds a statically
+EMPTY integer range to `nil` when the argument is a Range literal, directly or
+through a local whose only write is one (`cr_local_single_write_value`); a
+literal range has no side effect to skip. Manifest delta is exactly one program
+(DIFF→PASS, byte-identical to CRuby) and two co-checked programs keep their
+PASSes. Its inventory row is owed. The turn also corrected iteration 553's
+residual note: `x.is_a?(TrueClass)` is already folded (`(true == false)` is
+emitted) and `test_bool_is_a_true_false` is a baselined PASS. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,495 /
+DIFF 75 (0 fixable, 5 rows owed) / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276**.
+Recorded in `experiments/2026-11-03-rand-empty-range.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm
+**1,495 PASS / DIFF 75 / BUILDFAIL 311 / REFUSED 7,276**, and at that adoption the
+five owed rows (`test_int_min_range_begin`, `test_class_in_collection`,
+`test_issue_2884`, `test_issue_2966`, `test_issue_3221`) are removed; (2) `uniq`/
+`eql?` for a class that DOES define `eql?`, and for a non-literal receiver, still
+dedupe with `==`; (3) `.class` of a CONTAINER VALUE renders Crystal's generic
+spelling (`Hash(SpValue, SpValue)`); (4) exception `inspect` still uses Crystal's
+rendering; (5) the remaining `setbyte` exposures need parked models; (6) the
+boxed-container model (PARKED).
 
 Status (iteration 553, 2026-11-03): **`TrueClass === x` / `FalseClass === x` are
 exact tests (1 DIFF→PASS).** `test_issue_2966` differed on one line:

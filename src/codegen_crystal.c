@@ -19074,6 +19074,31 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      symbol-typed box) has no Crystal overload and is refused here. */
   if (recv < 0 && argc == 1 && sp_streq(name, "rand")) {
     TyKind at = comp_ntype(g->c, argv[0]);
+    /* Ruby's rand over an EMPTY integer range answers nil (`rand(5..2)`,
+       `rand(5...5)`), while Crystal raises ArgumentError("Invalid range").
+       Fold the statically empty literal shape — the argument itself, or a local
+       whose only write is one (a literal range has no side effects to skip). */
+    {
+      int rn = argv[0];
+      if (rn >= 0 && nt_kind(g->nt, rn) == NK_LocalVariableReadNode) {
+        int wv = cr_local_single_write_value(g, rn);
+        if (wv >= 0 && nt_kind(g->nt, wv) == NK_RangeNode) rn = wv;
+      }
+      if (rn >= 0 && nt_kind(g->nt, rn) == NK_RangeNode &&
+          (at == TY_RANGE || at == TY_UNKNOWN || at == TY_POLY)) {
+        int lb = nt_ref(g->nt, rn, "left"), rb = nt_ref(g->nt, rn, "right");
+        if (lb >= 0 && rb >= 0 && nt_kind(g->nt, lb) == NK_IntegerNode &&
+            nt_kind(g->nt, rb) == NK_IntegerNode) {
+          long long lo = nt_int(g->nt, lb, "value", 0);
+          long long hi = nt_int(g->nt, rb, "value", 0);
+          int excl = nt_range_excl(g->nt, rn);
+          if (excl ? (lo >= hi) : (lo > hi)) {
+            buf_puts(b, "nil");
+            return 1;
+          }
+        }
+      }
+    }
     if (at == TY_FLOAT) {
       buf_puts(b, "rand(");
       cr_emit_expr(g, argv[0], b);
