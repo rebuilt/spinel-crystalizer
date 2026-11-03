@@ -919,7 +919,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       re-raises a non-StandardError exception, so
       `test_modifier_rescue_standard_error` is DIFF→PASS with a one-program
       manifest delta and its inventory row owed, so the next adoption should read
-      **1,467 PASS, DIFF 87**, BUILDFAIL **317**, REFUSED **7,286**.
+      **1,467 PASS, DIFF 87**, BUILDFAIL **317**, REFUSED **7,286**. Iteration 522
+      applies the same rule to the BLOCK form of `rescue` (a bare clause re-raises
+      a non-StandardError exception through the same `sp_std_error?` helper),
+      probe-verified with no corpus emission change.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

@@ -7798,6 +7798,24 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 522: a bare `rescue` catches StandardError only (no corpus move) (2026-11-02)
+
+The BLOCK form of `rescue` has the same semantics the modifier form got at
+iteration 521 — Ruby's bare `rescue` catches StandardError and descendants only,
+while the emitted Crystal clause is a catch-all. The catch-all clause now
+re-raises a non-StandardError exception at the top of its handler
+(`raise <vn> unless sp_std_error?(<vn>)`) using the same gated helper, and
+`uses_std_filter` no longer requires a modifier rescue so the block form is
+filtered too; an EXPLICIT `rescue SomeClass => e` is untouched. Probed: a
+`raise NotStd` (a subclass of Exception) now propagates through a bare `rescue`
+exactly as Ruby does, while `raise ArgumentError` is still caught, and
+`test_modifier_rescue_standard_error` still PASSes. The emission manifest is
+UNCHANGED — no corpus program both defines a non-StandardError class and carries a
+bare catch-all clause — so this closes a latent divergence. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts unchanged: **PASS
+1,467**, DIFF **87** (1 row owed), BUILDFAIL **317**, REFUSED **7,286**. Recorded
+in `experiments/2026-11-02-bare-rescue-std-filter.md`.
+
 ### M3 iteration 521: modifier `rescue` catches StandardError only (DIFF→PASS) (2026-11-02)
 
 Retry of iteration 520's parked item; the blocker (the emitter could not answer a

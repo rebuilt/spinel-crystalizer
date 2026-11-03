@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 521: modifier `rescue` catches StandardError
-only; DIFF→PASS)
+Last updated: 2026-11-02 (iteration 522: a bare `rescue` catches StandardError
+only; probe-verified, no corpus move)
 Base commit: `827924fce` (iteration 515, `detailed_message` reverted and parked)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,464** adopted from `20261102-161018` (0 regressions against the 1,431
@@ -12,6 +12,30 @@ the full run re-baselines);
 BUILDFAIL **319** adopted, **317 expected at HEAD** (519 −2); EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,286**.
 Corpus is **9,159** programs.
+
+Status (iteration 522, 2026-11-02): **a bare `rescue` catches StandardError only
+(probe-verified, no corpus move).** The BLOCK form of `rescue` is the same rule the
+modifier form got at 521: Ruby's bare `rescue` catches StandardError and its
+descendants only, while the emitted Crystal clause is a catch-all. The catch-all
+clause now re-raises a non-StandardError exception at the top of its handler
+(`raise <vn> unless sp_std_error?(<vn>)`) with the same gated helper, and
+`uses_std_filter` no longer requires a modifier rescue so the block form is
+filtered too; an EXPLICIT `rescue SomeClass => e` is untouched. Probed: a
+`raise NotStd` (subclass of Exception) propagates through a bare `rescue` exactly
+as Ruby does, `raise ArgumentError` is still caught, and
+`test_modifier_rescue_standard_error` still PASSes. The emission manifest is
+UNCHANGED (no corpus program both defines a non-StandardError class and carries a
+bare catch-all clause), so this closes a latent divergence. Gate green
+(`JOBS=12`). Recorded in `experiments/2026-11-02-bare-rescue-std-filter.md`.
+
+Next item: (1) the driver's next full run must confirm **1,467 PASS / DIFF 87 /
+BUILDFAIL 317 / REFUSED 7,286** and re-baseline, removing the owed
+`test_modifier_rescue_standard_error` inventory row; (2) the frontier is otherwise
+PARKED (iteration 517's audit; BLOCKERS.md carries each item and its cheapest
+unblock — union-member list, nil-extension, builtin class values, masgn
+index-store lowering, class-body two-phase emission); (3) the next slice of the
+exception rung is the `rescue Exception`/`ScriptError` explicit arms, which need
+the same lineage fact at the CLAUSE (only non-standard classes can reach them).
 
 Status (iteration 521, 2026-11-02): **modifier `rescue` catches StandardError
 only (DIFF→PASS).** Retry of iteration 520's parked item; the blocker fell without
