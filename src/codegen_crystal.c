@@ -1154,6 +1154,7 @@ static int cr_boxable_elem(TyKind t) {
    too. A lone `a[0] = v` with no push is left to the empty-literal refusal: it
    has no element type to pin from. */
 static int cr_value_is_spstr(CrGen *g, int id);
+static int cr_seq_local_read(CrGen *g, int id);
 static int cr_subtree_mutates_recv(CrGen *g, int id, const char *nm, int is_ivar);
 static int cr_is_render_param(CrGen *g, int id);
 static int cr_read_is_spstr(CrGen *g, int recv);
@@ -3417,6 +3418,31 @@ static int cr_gap_read_ok(CrGen *g, const int *par, int read) {
       return 1;
   }
   if (k1 == NK_ReturnNode) return 1;
+  /* A read that is the VALUE of a parenthesised sequence used as the receiver of
+     a store (`(log << 1; a)[i] = v`) is the store's array, never an element use:
+     the gap store grows it. */
+  if (t1 && sp_streq(t1, "StatementsNode")) {
+    /* Walk outward through the sequence(s): the read must be each level's last
+       statement and the outermost wrapper must be the receiver of a `[]=`. */
+    int cur = read, node = p1, ok = 1, guard = 0;
+    for (;;) {
+      if (guard++ > 8) { ok = 0; break; }
+      int n = 0; const int *st = nt_arr(nt, node, "body", &n);
+      if (n <= 0 || !st || st[n - 1] != cur) { ok = 0; break; }
+      int paren = par ? par[node] : -1;      /* this sequence's wrapper */
+      if (paren < 0) { ok = 0; break; }
+      int gp = par[paren];                   /* what the wrapper IS */
+      if (gp < 0) { ok = 0; break; }
+      if (nt_kind(nt, gp) == NK_ParenthesesNode ||
+          nt_kind(nt, gp) == NK_StatementsNode) { cur = paren; node = gp; continue; }
+      if (nt_kind(nt, gp) == NK_CallNode) {
+        const char *cn = nt_str(nt, gp, "name");
+        ok = cn && sp_streq(cn, "[]=") && nt_ref(nt, gp, "receiver") == paren;
+      } else ok = 0;
+      break;
+    }
+    if (ok) return 1;
+  }
   /* Prism wraps a call's/return's value in an ArgumentsNode: a read there is
      the value of a `return`, or the predicate/operand of a condition. */
   if (t1 && sp_streq(t1, "ArgumentsNode")) {
@@ -3609,7 +3635,11 @@ static void cr_scan_gap_arrays(CrGen *g) {
       const char *cn = nt_str(nt, x, "name");
       if (!cn || !sp_streq(cn, "[]=")) continue;
       int r = nt_ref(nt, x, "receiver");
-      if (r < 0 || nt_kind(nt, r) != NK_LocalVariableReadNode) continue;
+      if (r < 0) continue;
+      if (nt_kind(nt, r) != NK_LocalVariableReadNode) {
+        r = cr_seq_local_read(g, r);      /* `(stmts; a)[i] = v` */
+        if (r < 0) continue;
+      }
       const char *rn = nt_str(nt, r, "name");
       if (!rn || !sp_streq(rn, nm) || comp_scope_of(g->c, r) != sc) continue;
       int an = 0; const int *av = call_args(nt, x, &an);
@@ -3868,10 +3898,31 @@ static const char *cr_masgn_target(CrGen *g, int t, int *ivar) {
 
 /* True when the receiver is a local cr_scan_gap_arrays widened to Array(T?):
    its store goes through the nil-gap helper. */
+/* The LOCAL READ a receiver's VALUE evaluates to when the receiver is a
+   parenthesised SEQUENCE (`(log << 1; a)`) -- whose value is its last statement.
+   -1 for anything else. */
+static int cr_seq_local_read(CrGen *g, int id) {
+  int guard = 0;
+  while (id >= 0 && guard++ < 8 && nt_kind(g->nt, id) == NK_ParenthesesNode) {
+    int body = nt_ref(g->nt, id, "body");
+    if (body < 0) return -1;
+    int n = 0; const int *st = nt_arr(g->nt, body, "body", &n);
+    if (n <= 0 || !st) return -1;
+    id = st[n - 1];
+  }
+  if (id >= 0 && nt_kind(g->nt, id) == NK_LocalVariableReadNode) return id;
+  return -1;
+}
+
 static int cr_recv_gap_array(CrGen *g, int recv) {
-  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
-  const char *n = nt_str(g->nt, recv, "name");
-  return n && cr_pin_has(g, &g->gap_arrays, recv, n);
+  if (recv < 0) return 0;
+  int lr = recv;
+  if (nt_kind(g->nt, recv) != NK_LocalVariableReadNode) {
+    lr = cr_seq_local_read(g, recv);
+    if (lr < 0) return 0;
+  }
+  const char *n = nt_str(g->nt, lr, "name");
+  return n && cr_pin_has(g, &g->gap_arrays, lr, n);
 }
 
 /* The ivar name (WITHOUT the `@`) that a zero-argument method answers when its

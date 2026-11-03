@@ -939,7 +939,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       Crystal macro (`record`) is refused by name after measuring that the broader
       list and a `class_id`-based top-level test each broke baselined PASSes — the
       rung now reads 3 PASS / 0 exposures, so the next adoption should read
-      **1,471 PASS, DIFF 86**, BUILDFAIL **317**, REFUSED **7,283**.
+      **1,471 PASS, DIFF 86**, BUILDFAIL **317**, REFUSED **7,283**. Iteration 527
+      closes a latent divergence in the same area: a nil-gap store behind a
+      parenthesised SEQUENCE receiver is now seen by the pre-pass, so `a` widens to
+      `Array(T?)` and the store pads like Ruby (probe-verified, no corpus emission
+      change).
       The
       previous adoptions were 1,090 from
       `20261029-014342`

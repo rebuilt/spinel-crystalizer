@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 526: a top-level macro-named method is
-refused; the class-body rung now reads 3 PASS / 0 exposures)
+Last updated: 2026-11-02 (iteration 527: a gap store through a parenthesised
+sequence receiver; latent divergence closed, no corpus move)
 Base commit: `edc764c27` (iteration 522, the bare-`rescue` StandardError filter)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,468** adopted from `20261102-174632` (0 regressions against the 1,464
@@ -10,6 +10,30 @@ DIFF **86** (1 fixable, 64 structural / 21 environmental; **0 rows owed**);
 BUILDFAIL **317** adopted, **317 expected at HEAD** (525 +1, 526 −1); EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,286** adopted, **7,283 expected at HEAD**.
 Corpus is **9,159** programs.
+
+Status (iteration 527, 2026-11-02): **a gap store through a parenthesised
+sequence receiver (latent divergence closed, no corpus move).** Part (1) of the M2
+`fixable` row `test_array_pad_through_sequence_receiver`: a store whose receiver is
+a parenthesised SEQUENCE (`(log << 1; a)[i] = v`) was not seen by the nil-gap
+pre-pass, so `a` stayed `Array(Int64)` and the emitted store raised Crystal's
+IndexError where Ruby pads with nils (a silent divergence). Keyed on a new
+`cr_seq_local_read` (the local read a parenthesised sequence's VALUE is),
+`cr_scan_gap_arrays` looks through the sequence, `cr_recv_gap_array` answers for
+such a receiver (`sp_arr_gap_store(<sequence>, i, v)`, the sequence evaluated
+once), and `cr_gap_read_ok` accepts the sequence's value read. The probe prints
+`[1, nil, nil, 5]`, exactly CRuby; the manifest is UNCHANGED (no corpus program
+emits the shape). RESIDUAL: a DOUBLY parenthesised receiver still misses (the
+read-safety walk does not climb the extra statement layer), and a store through an
+IVAR behind a sequence needs the nilable-ivar gap model. Gate green (`JOBS=12`).
+Recorded in
+`experiments/2026-11-02-gap-store-through-parenthesised-sequence.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run must confirm **1,471
+PASS / DIFF 86 / BUILDFAIL 317 / REFUSED 7,283**; (2) the doubly-parenthesised
+residual above (one more layer in the read-safety walk) and the nilable-IVAR gap
+model that completes the M2 `fixable` row; (3) the class-body shapes the gates
+exclude (include/prepend/extend, method versions — both need analyzer
+order-awareness); (4) the frontier is otherwise PARKED (iteration 517's audit).
 
 Status (iteration 526, 2026-11-02): **a top-level method named like a Crystal
 macro is named (exposure → refusal).** Iteration 525's exposure

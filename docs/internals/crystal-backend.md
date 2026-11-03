@@ -7798,6 +7798,25 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 527: a gap store through a parenthesised sequence receiver (no corpus move) (2026-11-02)
+
+Part (1) of the M2 `fixable` row `test_array_pad_through_sequence_receiver`: a
+store whose receiver is a parenthesised SEQUENCE (`(log << 1; a)[i] = v`) was not
+seen by the nil-gap pre-pass, so `a` stayed `Array(Int64)` and the emitted store
+raised Crystal's IndexError where Ruby pads with nils (a silent divergence, the
+refusal path never involved). Keyed on a new `cr_seq_local_read` (the local read
+that a parenthesised sequence's VALUE is), `cr_scan_gap_arrays` now looks through
+the sequence, `cr_recv_gap_array` answers for such a receiver (emitting
+`sp_arr_gap_store(<sequence>, i, v)` with the sequence evaluated once), and
+`cr_gap_read_ok` accepts the sequence's value read. The probe prints
+`[1, nil, nil, 5]`, exactly CRuby; the emission manifest is UNCHANGED, so this
+closes a latent divergence. Residual: a DOUBLY parenthesised receiver still misses
+(the read-safety walk does not climb the extra statement layer), and a store through
+an IVAR behind a sequence needs the nilable-ivar gap model (parked). Gate green
+(`JOBS=12`). Counts unchanged: **PASS 1,471**, DIFF **86**, BUILDFAIL **317**,
+REFUSED **7,283**. Recorded in
+`experiments/2026-11-02-gap-store-through-parenthesised-sequence.md`.
+
 ### M3 iteration 526: a top-level method named like a Crystal macro is named (exposure → refusal) (2026-11-02)
 
 Iteration 525's exposure (`test_const_hash_seed_widened_by_store`) was measured
