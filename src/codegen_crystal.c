@@ -266,6 +266,12 @@ typedef struct {
   int uses_map_live;    /* a `map`/`each` whose block mutates the receiver went
                            through the index-driven walk (Ruby re-reads the
                            length each step). */
+  int uses_exc_eq;      /* an exception ==/!= went through sp_exc_eq (Ruby's
+                           class+message comparison). */
+  int uses_detailed_message; /* Exception#detailed_message was emitted (Ruby 3.2). */
+  int uses_named_error; /* a builtin exception class whose Crystal spelling is a
+                           DIFFERENT class was raised; SpNamedError (carrying the
+                           RUBY name) and the name helpers are appended then. */
   int uses_step_bad;    /* a numeric `step` with a non-numeric step operand
                            raises Ruby's ArgumentError (gated helper). */
   int uses_puts_val;    /* `puts` on a render-only parameter (whose String|SpStr
@@ -5025,6 +5031,37 @@ static int cr_scan_local_spstr_value(CrGen *g, int id) {
     hit = v >= 0 && cr_value_is_spstr(g, v);
   }
   return seen == 1 && hit;
+}
+
+static const char *cr_exception_name(CrGen *g, const char *ruby);
+static const char *cr_exception_operand(CrGen *g, int id);
+
+/* Does the program RAISE a builtin exception class whose Crystal spelling is a
+   different class (`StandardError`, `ZeroDivisionError`)? Those raise sites emit
+   SpNamedError, and the helpers that render a class name / detailed_message must
+   know BEFORE they are emitted (a method body may appear earlier in the file). */
+static void cr_scan_named_errors(CrGen *g, int id) {
+  if (id < 0) return;
+  if (nt_kind(g->nt, id) == NK_CallNode) {
+    const char *nm = nt_str(g->nt, id, "name");
+    int r = nt_ref(g->nt, id, "receiver");
+    int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+    if (nm && sp_streq(nm, "raise") && r < 0 && argc >= 1 && argv) {
+      int cls = argv[0];
+      if (nt_kind(g->nt, cls) == NK_ConstantReadNode ||
+          nt_kind(g->nt, cls) == NK_ConstantPathNode) {
+        const char *cn_nm = cr_exception_operand(g, cls);
+        const char *cn = cn_nm ? cr_exception_name(g, cn_nm) : NULL;
+        if (cn && *cn && !sp_streq(cn, cn_nm)) g->uses_named_error = 1;
+      }
+    }
+  }
+  for (int i = 0; i < nt_num_refs(g->nt, id); i++)
+    cr_scan_named_errors(g, nt_ref_at(g->nt, id, i));
+  for (int i = 0; i < nt_num_arrs(g->nt, id); i++) {
+    int n = 0; const int *a = nt_arr_at(g->nt, id, i, &n);
+    for (int j = 0; j < n; j++) cr_scan_named_errors(g, a[j]);
+  }
 }
 
 static void cr_scan_globals(CrGen *g, int id) {
@@ -11429,6 +11466,17 @@ static int cr_emit_kernel_call(CrGen *g, const CrCall *c, Buf *b) {
       const char *nm = cr_exception_operand(g, cls);
       const char *cn = nm ? cr_exception_name(g, nm) : NULL;
       if (cn && *cn) {
+        /* A class whose Crystal spelling is a DIFFERENT class (`StandardError`
+           rides `Exception`, `ZeroDivisionError` rides `DivisionByZeroError`)
+           raises the gated SpNamedError carrying the RUBY name, so `e.class`,
+           `e.message`/`e.to_s` and `detailed_message` render Ruby's answer. */
+        if (!sp_streq(cn, nm)) {
+          g->uses_named_error = 1;
+          buf_printf(b, "raise(SpNamedError.new(\"%s\", (", nm);
+          cr_emit_expr(g, argv[1], b);
+          buf_puts(b, ").to_s))");
+          return 1;
+        }
         buf_printf(b, "raise(%s.new(", cn);
         cr_emit_expr(g, argv[1], b);
         buf_puts(b, "))");
@@ -11463,8 +11511,16 @@ static int cr_emit_kernel_call(CrGen *g, const CrCall *c, Buf *b) {
            Crystal spelling is a different class (`StandardError` rides
            `Exception`), pass the Ruby name as the message or the answer renders
            the Crystal class instead (`"Exception"` for `"StandardError"`). */
-        if (!sp_streq(cn, nm)) buf_printf(b, "raise(%s.new(\"%s\"))", cn, nm);
-        else buf_printf(b, "raise(%s.new)", cn);
+        if (!sp_streq(cn, nm)) {
+          g->uses_named_error = 1;
+          buf_printf(b, "raise(SpNamedError.new(\"%s\", \"%s\"))", nm, nm);
+        } else if (comp_class_index(g->c, nm) < 0) {
+          /* A BUILTIN class: Ruby's message for a bare `raise Cls` is the CLASS
+             NAME, while Crystal's own default for ArgumentError is "Argument
+             error". A USER class keeps `Cls.new` -- `raise E` calls its own
+             `initialize` with no arguments (`def initialize(m = "def")`). */
+          buf_printf(b, "raise(%s.new(\"%s\"))", cn, nm);
+        } else buf_printf(b, "raise(%s.new)", cn);
         return 1;
       }
     }
@@ -14423,6 +14479,48 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       }
     }
   }
+  /* Ruby's Exception#== compares the CLASS and the MESSAGE (Crystal's is object
+     identity), which matters for a program that compares a rescued exception
+     with a freshly built one. */
+  if (recv >= 0 && argc == 1 && block < 0 &&
+      (sp_streq(name, "==") || sp_streq(name, "!=")) &&
+      comp_ntype(g->c, recv) == TY_EXCEPTION &&
+      comp_ntype(g->c, argv[0]) == TY_EXCEPTION &&
+      !cr_any_method_named(g, name) &&
+      !cr_user_method_ok(g, name, TY_EXCEPTION, 0)) {
+    g->uses_exc_eq = 1;
+    if (sp_streq(name, "!=")) buf_puts(b, "!");
+    buf_puts(b, "sp_exc_eq(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+  /* `.class` on an EXCEPTION receiver answers the RUBY class name (a raised
+     builtin whose Crystal spelling differs carries it in SpNamedError, which
+     sp_class_of_exc reads first). */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "class") &&
+      comp_ntype(g->c, recv) == TY_EXCEPTION &&
+      !cr_user_method_ok(g, name, TY_EXCEPTION, 0)) {
+    g->uses_class_of_exc = 1;
+    buf_puts(b, "sp_class_of_exc(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
+  /* Ruby 3.2's Exception#detailed_message (no keywords) is
+     "<message> (<class name>)"; Crystal has no such method. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "detailed_message") &&
+      comp_ntype(g->c, recv) == TY_EXCEPTION &&
+      !cr_any_method_named(g, "detailed_message") &&
+      !cr_user_method_ok(g, name, TY_EXCEPTION, 0)) {
+    g->uses_detailed_message = 1;
+    buf_puts(b, "sp_detailed_message(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
   if (recv >= 0 && argc == 0 && block < 0 &&
       (sp_streq(name, "to_s") || sp_streq(name, "message"))) {
     int arg = cr_exception_local_msg_spstr(g, recv);
@@ -14443,7 +14541,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       snprintf(mt, sizeof mt, "__spmsg%d", g->tmp_seq++);
       buf_printf(b, "(%s = (", mt);
       cr_emit_recv(g, recv, b);
-      buf_printf(b, ").%s; %s.nil? || %s.empty? ? sp_ruby_class_name(", name, mt, mt);
+      buf_printf(b, ").%s; %s.nil? ? %s(", name, mt,
+                 g->uses_named_error ? "sp_exc_name" : "sp_ruby_class_name");
       cr_emit_recv(g, recv, b);
       buf_printf(b, ") : %s)", mt);
       return 1;
@@ -22176,6 +22275,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
      around each rescue clause are emitted only when it is actually mentioned. */
   g.uses_last_error = cr_mentions_last_error(&g, c->scopes[0].body);
   cr_scan_globals(&g, c->scopes[0].body);
+  cr_scan_named_errors(&g, c->scopes[0].body);
 
   Buf b; memset(&b, 0, sizeof b);
   buf_puts(&b, "# Generated by Spinel (Crystal proof-of-concept backend)\n");
@@ -23385,7 +23485,10 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n\n");
   if (g.uses_class_of_exc) {
     buf_puts(&b,
-      "def sp_class_of_exc(x) : SpClassName\n"
+      "def sp_class_of_exc(x) : SpClassName\n");
+    if (g.uses_named_error) buf_puts(&b,
+      "  return SpClassName.new(x.rname) if x.is_a?(SpNamedError)\n");
+    buf_puts(&b,
       "  n = sp_demangle_class_name(sp_ruby_class_name(x))\n");
     if (g.uses_io_seek) buf_puts(&b,
       "  n = \"Errno::EINVAL\" if n == \"SpEINVAL\"\n");
@@ -23526,6 +23629,38 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "  a\n"
     "end\n\n");
+
+  /* A raised builtin exception class whose Crystal spelling is a different class
+     carries its RUBY name in SpNamedError, so class/message/detailed_message
+     render Ruby's answer (see the raise arms). Appended only when used. */
+  if (g.uses_named_error) buf_puts(&b,
+    "class SpNamedError < Exception\n"
+    "  getter rname : String\n"
+    "  def initialize(@rname : String, msg : String)\n"
+    "    super(msg)\n"
+    "  end\n"
+    "end\n"
+    "def sp_exc_name(e) : String\n"
+    "  e.is_a?(SpNamedError) ? e.rname : sp_ruby_class_name(e)\n"
+    "end\n\n");
+  /* Exception#== / #!= : Ruby's class+message comparison. */
+  if (g.uses_exc_eq) buf_puts(&b,
+    "def sp_exc_eq(a, b) : Bool\n"
+    "  return false unless a.class == b.class\n"
+    "  a.message == b.message\n"
+    "end\n\n");
+
+  /* Ruby 3.2's detailed_message: "<message> (<ClassName>)", the class name from
+     the named-error helper when a mapped builtin class was raised. */
+  if (g.uses_detailed_message) {
+    const char *nm5 = g.uses_named_error ? "sp_exc_name" : "sp_ruby_class_name";
+    buf_printf(&b,
+      "def sp_detailed_message(e) : String\n"
+      "  m = e.message\n"
+      "  m = %s(e) if m.nil?\n"
+      "  \"#{m} (#{%s(e)})\"\n"
+      "end\n\n", nm5, nm5);
+  }
 
   /* A numeric `step` with a non-numeric step operand raises Ruby's comparison
      ArgumentError (see the step arm). Appended only when used. */

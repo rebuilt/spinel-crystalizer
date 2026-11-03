@@ -7798,6 +7798,30 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 519: `SpNamedError` — a raised builtin keeps its RUBY class name (2 BUILDFAIL→PASS) (2026-11-02)
+
+The backend maps Ruby's builtin exception classes onto Crystal's
+(`cr_exception_name`: `StandardError` → `Exception`, `ZeroDivisionError` →
+`DivisionByZeroError`), so `raise StandardError, "bad state"` produced an object
+whose class rendered `Exception` — `e.class`, `detailed_message` and the
+message-less fallback all answered Crystal's name. All of it is now GATED (no
+unconditional runtime edit): a pre-pass (`cr_scan_named_errors`) finds such a
+raise BEFORE emission and a raise site emits `SpNamedError.new("<Ruby name>",
+<msg>.to_s)`; a bare `raise <builtin>` passes the Ruby name as the message (Ruby's
+answer — Crystal's default for ArgumentError is "Argument error") while a USER
+class keeps `Cls.new` (measured: passing the name there regressed
+`test_exception_super_message`, whose `raise E` must call E's own
+`initialize(m = "def")`). `sp_exc_name`/`sp_class_of_exc` read the stored name,
+the `message`/`to_s` fallback now tests `nil?` only (an EXPLICIT `""` stays empty,
+as Ruby has it), and `Exception#==`/`#!=` on two exception receivers goes through
+`sp_exc_eq` (Ruby compares class and message; Crystal's `==` is identity).
+`test_exception_detailed_message` and `test_exception_message_nul`
+BUILDFAIL→**PASS**; manifest delta is 100 programs, re-run in full through the
+corpus harness with the two gains and no PASS regression and no new DIFF. Gate
+green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Expected at HEAD: **PASS
+1,466**, DIFF **88**, BUILDFAIL **317**, REFUSED **7,286**. Recorded in
+`experiments/2026-11-02-named-exception-class.md`.
+
 ### M3 iteration 518: restoring the regressed baseline — a user `to_s` may return a Symbol (1 PASS restored) (2026-11-02)
 
 The driver's run `20261102-165321` reported `REGRESSION test_exception_own_to_s:

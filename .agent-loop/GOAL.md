@@ -903,6 +903,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       because its guard could not see the override; it is now claimed only when no
       method of that name exists anywhere, restoring the 1,464-PASS baseline
       (verified over the whole 100-program affected set with zero transitions).
+      Iteration 519 lands the per-name exception class as a GATED `SpNamedError`:
+      a mapped builtin raise carries its Ruby name, so `e.class`,
+      `detailed_message` and the message fallback answer Ruby's name (plus a
+      `nil?`-only message fallback and an `sp_exc_eq` for Exception#==). Two
+      BUILDFAIL→PASS with a 100-program manifest delta re-run in full and no
+      regression, so the next adoption should read **1,466 PASS, DIFF 88**,
+      BUILDFAIL **317**, REFUSED **7,286**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

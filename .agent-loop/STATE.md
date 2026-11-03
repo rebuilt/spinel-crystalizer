@@ -1,14 +1,44 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 518: the `test_exception_own_to_s`
-regression is FIXED — a user `to_s` may return a Symbol; baseline restored)
+Last updated: 2026-11-02 (iteration 519: `SpNamedError` — a raised builtin keeps
+its RUBY class name; 2 BUILDFAIL→PASS)
 Base commit: `827924fce` (iteration 515, `detailed_message` reverted and parked)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,464** adopted from `20261102-161018` (0 regressions against the 1,431
-baseline);
+baseline), **1,466 expected at HEAD** (iteration 519 +2);
 DIFF **88** (1 fixable, 66 structural / 21 environmental; **0 rows owed**);
-BUILDFAIL **319**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,286**.
+BUILDFAIL **319** adopted, **317 expected at HEAD** (519 −2); EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,286**.
 Corpus is **9,159** programs.
+
+Status (iteration 519, 2026-11-02): **`SpNamedError` — a raised builtin keeps
+its RUBY class name (2 BUILDFAIL→PASS).** The backend maps Ruby's builtin
+exception classes onto Crystal's (`StandardError` → `Exception`,
+`ZeroDivisionError` → `DivisionByZeroError`), so `raise StandardError, "bad
+state"` produced an object whose class rendered `Exception`. Everything is
+GATED (no unconditional runtime edit): a pre-pass (`cr_scan_named_errors`) finds
+such a raise BEFORE emission and the raise site emits
+`SpNamedError.new("<Ruby name>", <msg>.to_s)`; a bare `raise <builtin>` passes the
+Ruby name as the message (Crystal's default for ArgumentError is "Argument
+error"), while a USER class keeps `Cls.new` — measured: passing the name there
+regressed `test_exception_super_message`, whose `raise E` must call E's own
+`initialize(m = "def")`. `sp_exc_name`/`sp_class_of_exc` read the stored name; the
+`message`/`to_s` fallback now tests `nil?` only (an EXPLICIT `""` stays empty, as
+Ruby has it); `Exception#==`/`#!=` on two exception receivers goes through
+`sp_exc_eq` (Ruby compares class and message). `test_exception_detailed_message`
+and `test_exception_message_nul` BUILDFAIL→**PASS**. Manifest delta is 100
+programs, all re-run through the corpus harness: 75 PASS / 7 DIFF / 18 BUILDFAIL,
+exactly the two gains, **no PASS regression and no new DIFF**. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-02-named-exception-class.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run must confirm the
+counts and re-baseline; (2) the frontier is otherwise PARKED (iteration 517's
+audit; BLOCKERS.md carries each item with its measured blocker and cheapest
+unblock — union-member list, nil-extension, builtin class values, masgn
+index-store lowering in the analyzer, class-body two-phase emission); (3) the
+remaining `detailed_message`/`e.class` shapes on a POLY exception receiver (the
+arm requires the static `TY_EXCEPTION` kind) are the next slice of this rung.
 
 Status (iteration 518, 2026-11-02): **the `test_exception_own_to_s` regression is
 FIXED; baseline restored (1,464 PASS).** The driver's run `20261102-165321`
