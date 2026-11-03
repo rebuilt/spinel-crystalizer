@@ -10679,10 +10679,62 @@ static int cr_is_multiline_ctl(NodeKind k) {
      start a new line, which Crystal reads as a closed call
      (`expecting token ')', not ','`). The trailing `)` alone is fine, so a
      multiline form as the LAST argument also needs the wrap for uniformity. */
+/* True when the argument `a` is certainly emitted in a CONCRETE Hash(K, V)
+   spelling -- the shape a poly-keyed parameter cannot take. Only the shapes
+   whose spelling is decided here qualify: a NON-EMPTY hash literal (the emitter
+   keeps its own key/value types) and a local every one of whose writes is such
+   a literal. A pinned poly-hash slot, an empty literal, `Hash.new`, a method's
+   answer and a boxed carrier all keep the boxed spelling, so they answer 0 and
+   the call is left alone. */
+static int cr_hash_arg_concrete(CrGen *g, int a) {
+  if (a < 0) return 0;
+  NodeKind k = nt_kind(g->nt, a);
+  if (k == NK_HashNode) {
+    int n = 0;
+    nt_arr(g->nt, a, "elements", &n);
+    return n > 0;
+  }
+  if (k != NK_LocalVariableReadNode) return 0;
+  if (cr_recv_pin_kind(g, a) == 2) return 0;      /* the boxed slot */
+  const char *n = nt_str(g->nt, a, "name");
+  Scope *sc = comp_scope_of(g->c, a);
+  if (!n || !sc) return 0;
+  int saw = 0;
+  for (int x = 0; x < g->nt->count; x++) {
+    if (nt_kind(g->nt, x) != NK_LocalVariableWriteNode) continue;
+    const char *xn = nt_str(g->nt, x, "name");
+    if (!xn || !sp_streq(xn, n) || comp_scope_of(g->c, x) != sc) continue;
+    int v = nt_ref(g->nt, x, "value");
+    if (v < 0 || nt_kind(g->nt, v) != NK_HashNode) return 0;
+    int en = 0;
+    nt_arr(g->nt, v, "elements", &en);
+    if (en == 0) return 0;                        /* the boxed spelling */
+    saw = 1;
+  }
+  return saw;
+}
+
 static void cr_emit_arg1(CrGen *g, int a, Scope *callee, int idx, Buf *b) {
   if (CR_POLY_BOXED && callee && cr_param_poly(callee, idx)) {
     cr_emit_boxed(g, a, b);
     return;
+  }
+  /* A CONCRETE Hash argument handed to a parameter the callee stores foreign
+     key/value kinds into (the analyzer widened the parameter to the poly-keyed
+     variant): Ruby widens the caller's hash, while the emitted Hash(K, V) cannot
+     hold the callee's pairs, so the call cannot type check. Name it instead of
+     shipping the build error. An argument already emitted as
+     Hash(SpValue, SpValue) (a poly-typed literal or a pinned local) is the
+     spelling the parameter takes and is left alone. */
+  if (callee && idx >= 0 && idx < callee->nparams && callee->pnames) {
+    LocalVar *lv = scope_local(callee, callee->pnames[idx]);
+    if (lv && lv->is_param && !lv->is_block_param &&
+        lv->type == TY_POLY_POLY_HASH && lv->push_widened &&
+        ty_is_hash(comp_ntype(g->c, a)) && cr_hash_arg_concrete(g, a))
+      cr_mark_unsupported(g, a,
+        "a typed Hash passed to a parameter that stores keys or values of "
+        "other kinds (Ruby widens the hash; Crystal's Hash(K, V) cannot hold "
+        "the pair)");
   }
   if (callee && idx >= 0 && idx < callee->nparams &&
       callee->pnames && cr_param_is_spstr(g, callee, callee->pnames[idx]) &&

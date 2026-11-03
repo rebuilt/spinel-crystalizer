@@ -970,7 +970,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       Ruby's `result` accessor) — **1 BUILDFAIL→PASS**, manifest delta exactly
       that program, 0 regressions over an 18-program exception-subclass subset,
       so the next adoption should read **1,475 PASS, DIFF 85**, BUILDFAIL **314**,
-      REFUSED **7,283**.
+      REFUSED **7,283**. Iteration 532 measured the typed-Hash widening (boxing
+      every poly-typed non-empty literal: 35 programs, +3 PASS but 7
+      PASS→BUILDFAIL and 2 PASS→DIFF) and reverted it, landing instead a NAMED
+      REFUSAL gated on the callee parameter's `push_widened` evidence —
+      **2 BUILDFAIL→REFUSED**, manifest delta exactly those two programs, 0
+      regressions over all 587 hash-named programs, so the next adoption should
+      read **1,475 PASS, DIFF 85**, BUILDFAIL **312**, REFUSED **7,285**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

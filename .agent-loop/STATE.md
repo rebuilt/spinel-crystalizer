@@ -1,51 +1,49 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 531: a StopIteration subclass attaches to the
-runtime's synthetic class — 1 BUILDFAIL→PASS)
-Base commit: `26f9cf75b` (iteration 530, `return` inside `ensure`)
+Last updated: 2026-11-02 (iteration 532: a typed Hash argument to a widened
+parameter is refused by name — 2 BUILDFAIL→REFUSED; the real widening was
+measured and reverted)
+Base commit: `4d679f029` (iteration 531, a StopIteration subclass attaches to the
+synthetic class)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,468** adopted from `20261102-174632` (0 regressions against the 1,464
 baseline), **1,475 expected at HEAD** (528 +4, 529 +1, 530 +1, 531 +1 over the
 adopted count); DIFF **86** adopted, **85 expected at HEAD** (**0 fixable**, 64
 structural / 21 environmental; the stale inventory row is removed at the next
-adoption); BUILDFAIL **317** adopted, **314 expected at HEAD**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,286** adopted, **7,283 expected at HEAD**.
+adoption); BUILDFAIL **317** adopted, **312 expected at HEAD**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,286** adopted, **7,285 expected at HEAD**.
 Corpus is **9,159** programs.
 
-Status (iteration 531, 2026-11-02): **a StopIteration subclass attaches to the
-runtime's synthetic class (1 BUILDFAIL→PASS).** `test_exception_subclass_result_slot`
-(`class BoundedStop < StopIteration` then `e.result`) exposed two misses: a user
-class with a BUILTIN Ruby parent was emitted `< Exception` even when the backend
-defines that parent itself (the synthetic `StopIteration` of the Enumerator
-shim), losing `rescue StopIteration` and the parent's accessors; and the
-synthetic class had no `result`. `cr_exception_superclass` now spells
-`< StopIteration` for that one parent name (every other builtin parent keeps
-`Exception`, the base that carries the message constructor), and a
-`uses_stop_iter_result` pre-pass emits a CONDITIONAL reopen with Ruby's
-`getter result : SpValue?` and `initialize(msg = "iteration reached an end",
-@result = nil)` — a conditional block, not a `src/crystal_runtime.h` edit, so no
-other program's runtime text moves. Manifest delta exactly one program; an
-18-program exception-subclass / `.result` subset re-measured **1 BUILDFAIL→PASS,
-0 regressions**. This iteration also MEASURED (and closed) the previous item's
-residual question: the ensure-rewrite gates (bare return, mixed types, non-scalar
-value) are unreachable in the corpus — the run's build logs name exactly one
-program for `can't return from ensure` and it is now PASS. Gate green
+Status (iteration 532, 2026-11-02): **a typed Hash argument to a widened
+parameter is refused by name (2 BUILDFAIL→REFUSED).** Measured first: an EMPTY
+literal at a widened hash slot already works (`Hash(SpValue, SpValue).new`), while
+a non-empty literal / `h = {a: 1}` / a sequence / a method answer all fail even
+though the analyzer types them `TY_POLY_POLY_HASH` — the emitter's non-empty
+literal arm keeps the literal's own key/value types. The obvious fix (box every
+poly-typed non-empty literal) was BUILT and MEASURED: 35 programs change, +3 PASS
+but 7 PASS→BUILDFAIL and 2 PASS→DIFF, because the analyzer marks many literals
+poly for reasons a widened slot never sees; reverted. The landed step is a NAMED
+REFUSAL in `cr_emit_arg1`, gated on the callee parameter being
+`TY_POLY_POLY_HASH` AND `push_widened` (the analyzer's "a store through this
+parameter could not fit" flag) AND the argument being a non-empty literal or a
+local whose only writes are such literals (and not a pinned boxed slot). Manifest
+delta exactly two programs, both baselined BUILDFAIL; re-measured over all 587
+hash-named corpus programs: **2 BUILDFAIL→REFUSED, 0 regressions**. Gate green
 (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,475 /
-DIFF 85 (0 fixable) / EXITDIFF 2 / BUILDFAIL 314 / REFUSED 7,283**. Recorded in
-`experiments/2026-11-02-stopiteration-subclass-result.md`.
+DIFF 85 (0 fixable) / EXITDIFF 2 / BUILDFAIL 312 / REFUSED 7,285**. Recorded in
+`experiments/2026-11-02-typed-hash-arg-widened-param-refusal.md`.
 
 Next item, evidence-ordered: (1) the driver's next full run must confirm **1,475
-PASS / DIFF 85 / BUILDFAIL 314 / REFUSED 7,283**, and at that adoption the stale
+PASS / DIFF 85 / BUILDFAIL 312 / REFUSED 7,285**, and at that adoption the stale
 `test_array_pad_through_sequence_receiver` inventory row is removed; (2) the
-survey's next singleton seams (each measured, cheapest first: `IO#readpartial`
-with a negative length, `wait_readable`/`IO.select` — both need a syscall-level
-shim, so they are rungs not steps; the `StopIteration`/`result` sibling
-`exception_subclass_ivar_reraise`-style shapes are now unblocked, re-survey them
-next); (3) the ivar gap residual (a second write to a gap ivar; a caller
-consuming the widened answer concretely); (4) the largest measured BUILDFAIL
-clusters are value-model rungs (boxed-container `[]=` stores ~12 programs and
-boxed `.n`/`.walk` dispatch) and stay parked; (5) the class-body shapes the gates
-exclude.
+measured rung this refusal exposes: make the CALLER's hash take the boxed
+spelling from the `push_widened` evidence only (not from every poly-typed
+literal), which the 35-program experiment bounds — the aliasing rule then holds
+because the caller's hash IS the boxed one, so the refusal can lift; (3) the ivar
+gap residual (a second write to a gap ivar; a caller consuming the widened answer
+concretely); (4) the remaining singleton seams are syscall/class-value rungs
+(`IO#readpartial`, `wait_readable`, class-value `new`); (5) the class-body shapes
+the gates exclude.
 
 Status (iteration 530, 2026-11-02): **`return` inside `ensure`
 (1 BUILDFAIL→PASS), plus Crystal's else+ensure bug.** Two Crystal 1.21 facts were

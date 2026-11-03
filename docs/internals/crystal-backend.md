@@ -7798,6 +7798,32 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 532: a typed Hash argument to a widened parameter is refused by name (2 BUILDFAIL→REFUSED) (2026-11-02)
+
+The typed-container store family (`expected argument #N to 'Hash(…)#[]=' to be
+…`, ~12 programs). Measured first: `p st({})` already works (an empty literal at
+a widened slot is emitted `Hash(SpValue, SpValue).new`), while `p st({a: 1})`,
+`h = {a: 1}; p st(h)`, the sequence form and the method-answer form all fail, even
+though the analyzer types the literal AND the local `TY_POLY_POLY_HASH` — the
+emitter's non-empty literal arm keeps the literal's own key/value types. A
+candidate fix (box every poly-typed non-empty literal) was built and MEASURED:
+35 programs change and it answers +3 PASS / 7 PASS→BUILDFAIL / 2 PASS→DIFF, since
+the analyzer marks many literals poly for reasons a widened slot never sees
+(`{1 => 2, "a" => "b"}`, `Hash#to_a`, `==`, regexp keys). Reverted.
+
+The interim honest step is a named refusal in `cr_emit_arg1`, fired only when the
+callee parameter is `TY_POLY_POLY_HASH` AND carries `push_widened` (the flag set
+when a store THROUGH the parameter could not fit its variant) AND the argument is
+a non-empty hash literal / a local whose only writes are such literals and is not
+a pinned boxed slot — the shapes whose emitted spelling is a concrete
+`Hash(K, V)`. Manifest delta exactly two programs, both baselined BUILDFAIL
+(`test_hash_one_class_values_param`,
+`test_update_typed_and_boxed_param_sources`); re-measured over all 587
+hash-named corpus programs: **2 BUILDFAIL→REFUSED, 0 regressions**. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,475 /
+DIFF 85 (0 fixable) / EXITDIFF 2 / BUILDFAIL 312 / REFUSED 7,285**. Recorded in
+`experiments/2026-11-02-typed-hash-arg-widened-param-refusal.md`.
+
 ### M3 iteration 531: a StopIteration subclass attaches to the synthetic class (1 BUILDFAIL→PASS) (2026-11-02)
 
 `test_exception_subclass_result_slot` (`class BoundedStop < StopIteration`, then
