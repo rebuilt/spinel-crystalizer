@@ -122,6 +122,10 @@ typedef struct {
   NameSet spvalue_locals; /* locals whose first write emits an SpValue although
                          the analyzer typed them a user object class (a boxed
                          hash's element): a read unboxes back to the class. */
+  NameSet catch_boxed;   /* locals bound from `catch(...)` whose analyzer type has
+                         no scalar unbox (an Array, say): the helper answers a
+                         boxed SpValue, so a boxed-only method (sum) dispatches
+                         through the boxed fold. Keyed scope@name. */
   NameSet nilable_locals; /* locals whose emitted value may be nil although the
                          analyzer type is concrete (a `match`/`gets` result):
                          a receiver read in a nil-intolerant position asserts
@@ -564,6 +568,8 @@ typedef struct {
                            helper (and RangeError) are appended only then. */
   int uses_sum_block;   /* a block (or poly-array) `sum` was folded through the
                            boxed sp_add_any; the helper is appended only then. */
+  int uses_sum_boxed_any; /* `sum` on a boxed catch value: the SpValue overload
+                             of the fold is appended only then. */
   int uses_hash_sum;    /* a Hash#sum was emitted; Ruby's seed rule and
                            TypeError are appended only then. */
   int uses_puts_array;  /* Kernel#puts on an Array was emitted; the flattening
@@ -3401,10 +3407,18 @@ static int cr_pin_has(CrGen *g, NameSet *s, int node, const char *name) {
   return nameset_has(s, k);
 }
 
+/* True when `recv` is a read of a local a `catch(...)` call bound to a value the
+   scalar unbox helpers cannot spell (an Array, say), so the local is an SpValue
+   at run time (pinned into g->catch_boxed by the local-write wedge). */
+static int cr_recv_catch_boxed(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, recv, "name");
+  return n && cr_pin_has(g, &g->catch_boxed, recv, n);
+}
+
 /* The value node of a body: its last statement, or the node itself when the
    parser left a single expression unwrapped (Prism does that for a lone
-   statement's ParenthesesNode body). */
-static int cr_body_value(CrGen *g, int body) {
+   statement's ParenthesesNode body). */static int cr_body_value(CrGen *g, int body) {
   if (body < 0) return -1;
   if (nt_kind(g->nt, body) != NK_StatementsNode) return body;
   int n = 0; const int *a = nt_arr(g->nt, body, "body", &n);
@@ -13891,9 +13905,13 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      compile. Fold through the boxed `sp_add_any` instead, which reproduces
      both the promotion (0 + Float is a Float) and Ruby's TypeError. */
   if (recv >= 0 && sp_streq(name, "sum") && argc <= 1 &&
-      (srt == TY_POLY_ARRAY || cr_recv_pin_kind(g, recv) == 1 || ty_is_array(srt)) &&
+      (srt == TY_POLY_ARRAY || cr_recv_pin_kind(g, recv) == 1 ||
+       cr_recv_catch_boxed(g, recv) || ty_is_array(srt)) &&
       !cr_user_method_ok(g, name, TY_POLY, 0)) {
-    int poly_recv = cr_recv_pin_kind(g, recv) == 1;
+    /* A boxed catch value is an SpValue at run time, so the fold has to open
+       the box first (the SpValue overload below). */
+    int catch_recv = cr_recv_catch_boxed(g, recv);
+    int poly_recv = cr_recv_pin_kind(g, recv) == 1 || catch_recv;
     int sized_recv = poly_recv || srt == TY_STR_ARRAY;
     TyKind seedt = argc == 1 ? comp_ntype(g->c, argv[0]) : TY_UNKNOWN;
     int str_seed = seedt == TY_STRING || seedt == TY_STRBUF;
@@ -13906,6 +13924,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     if (block < 0 && box_seed_ok && sized_recv) {
       g->uses_add_any = 1;
       g->uses_sum_block = 1;
+      if (catch_recv) g->uses_sum_boxed_any = 1;
       if (argc == 1) {
         buf_puts(b, "sp_sum_seed_boxed(");
         cr_emit_recv(g, recv, b);
@@ -20752,6 +20771,21 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
           buf_puts(b, "\n");
           return;
         }
+        /* A local bound from `catch(...)` answers a BOXED value: the helper
+           carries whatever was thrown, and only the scalar kinds have an unbox
+           helper. Register a container destination so a method only the box
+           can answer (`sum`) dispatches instead of emitting on an SpValue. */
+        if (name && val >= 0 && nt_kind(g->nt, val) == NK_CallNode) {
+          const char *capn = nt_str(g->nt, val, "name");
+          int cargc = 0;
+          call_args(g->nt, val, &cargc);
+          if (capn && sp_streq(capn, "catch") &&
+              nt_ref(g->nt, val, "receiver") < 0 &&
+              nt_ref(g->nt, val, "block") >= 0 && cargc == 1 &&
+              !cr_user_method_ok(g, capn, TY_UNKNOWN, 1) &&
+              !cr_unbox_fn(comp_ntype(g->c, val)))
+            cr_pin_add_local(g, &g->catch_boxed, id, name);
+        }
         TyKind vt = comp_ntype(g->c, val);
         Buf ann; memset(&ann, 0, sizeof ann);
         /* Declare `T?` only when a later expression asks whether this local is
@@ -26245,6 +26279,28 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    acc = sp_add_any(acc, sp_box(yield x))\n"
     "  end\n"
     "  acc\n"
+    "end\n\n");
+
+  /* `sum` on a BOXED catch value: the catch answers an SpValue whatever was
+     thrown, so the fold opens the box first and adds each element through the
+     boxed add (which raises Ruby's TypeError for a non-numeric element).
+     Appended only when used. */
+  if (g.uses_sum_boxed_any) buf_puts(&b,
+    "def sp_sum_boxed(v : SpValue) : SpValue\n"
+    "  r = v.raw\n"
+    "  raise TypeError.new(\"nil can't be coerced into Integer\") if r.nil?\n"
+    "  case a = r.as(SpBox).val\n"
+    "  when Array\n"
+    "    acc = sp_box(0)\n"
+    "    a.each { |x| acc = sp_add_any(acc, sp_box(x)) }\n"
+    "    acc\n"
+    "  when Hash\n"
+    "    acc = sp_box(0)\n"
+    "    a.each { |k, val| acc = sp_add_any(acc, sp_box([k, val])) }\n"
+    "    acc\n"
+    "  else\n"
+    "    raise TypeError.new(\"#{sp_coerce_name(v)} can't be coerced into Integer\")\n"
+    "  end\n"
     "end\n\n");
 
   /* Hash#sum: Ruby folds [key, value] pairs from an Integer 0, so only an empty

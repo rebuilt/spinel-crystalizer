@@ -1,17 +1,46 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 528: the nil-gap widening reaches computed
-indices, `<<` chains and ivars — 1 DIFF→PASS, the M2 `fixable` row is closed)
-Base commit: `a794232e3` (iteration 527, the gap store through a parenthesised
-sequence receiver)
+Last updated: 2026-11-02 (iteration 529: `sum` on a boxed catch value —
+1 BUILDFAIL→PASS, the catch rung's last translation seam)
+Base commit: `b3e8d54e3` (iteration 528, the nil-gap widening through computed
+indices, `<<` chains and ivars)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,468** adopted from `20261102-174632` (0 regressions against the 1,464
-baseline), **1,472 expected at HEAD** (iteration 528 +4 over the adopted count);
-DIFF **86** adopted, **85 expected at HEAD** (**0 fixable**, 64 structural / 21
-environmental; the stale inventory row is removed at the next adoption);
-BUILDFAIL **317** adopted, **317 expected at HEAD**; EXITDIFF 2;
+baseline), **1,473 expected at HEAD** (iteration 528 +4, 529 +1 over the adopted
+count); DIFF **86** adopted, **85 expected at HEAD** (**0 fixable**, 64
+structural / 21 environmental; the stale inventory row is removed at the next
+adoption); BUILDFAIL **317** adopted, **316 expected at HEAD**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,286** adopted, **7,283 expected at HEAD**.
 Corpus is **9,159** programs.
+
+Status (iteration 529, 2026-11-02): **`sum` on a boxed catch value
+(1 BUILDFAIL→PASS).** The catch/throw rung's last translation seam:
+`n = catch(:num) { throw :num, [1,2,3] }` then `n.sum`. `sp_catch` answers a
+boxed `SpValue` whatever was thrown, and the catch arm unboxes only the scalar
+kinds (`cr_unbox_fn`), so a container destination stayed an `SpValue` while the
+analyzer typed it `Array(Int64)` — `n.sum()` was invalid Crystal. The local-write
+wedge now pins such a `catch(...)` destination into `g->catch_boxed`
+(scope-keyed; a user-defined `catch` excluded), the `sum` arm treats it as a
+boxed carrier, and a `uses_sum_boxed_any`-gated `sp_sum_boxed(v : SpValue)`
+overload opens the box and folds through `sp_add_any` from Ruby's Integer 0
+(empty array 0, Float promotion, Ruby's `TypeError` text for a non-numeric
+element or a nil raw; the Hash arm folds `[k,v]` pairs, which is exactly the
+non-coercible pair Ruby raises on). Manifest delta exactly one program; 0
+regressions over the 63-program `*catch*`/`*sum*` subset. Gate green (`JOBS=12`,
+ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,473 / DIFF 85
+(0 fixable) / EXITDIFF 2 / BUILDFAIL 316 / REFUSED 7,283**. The catch family is
+now 7 PASS / 1 BUILDFAIL. Recorded in
+`experiments/2026-11-02-sum-on-a-boxed-catch-value.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run must confirm **1,473
+PASS / DIFF 85 / BUILDFAIL 316 / REFUSED 7,283**, and at that adoption the stale
+`test_array_pad_through_sequence_receiver` inventory row is removed; (2) the
+catch family's remainder — `test_else_runs_ensure` (`return` inside `ensure`
+needs the structural "slot + unwind + return" transform); (3) the ivar gap
+residual (a second write to a gap ivar; a caller consuming the widened answer
+concretely); (4) the largest measured BUILDFAIL clusters are value-model rungs
+(boxed-container `[]=` stores ~12 programs and boxed `.n`/`.walk` dispatch) and
+stay parked; (5) the class-body shapes the gates exclude.
 
 Status (iteration 528, 2026-11-02): **the nil-gap widening: computed indices,
 `<<` chains and ivars (1 DIFF→PASS; the M2 `fixable` row closes).** Iteration

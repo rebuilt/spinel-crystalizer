@@ -7798,6 +7798,37 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 529: `sum` on a boxed catch value (1 BUILDFAIL→PASS) (2026-11-02)
+
+The last open seam of the `catch`/`throw` rung (iteration 171) except the
+`return`-inside-`ensure` transform: `n = catch(:num) { throw :num, [1, 2, 3] }`
+then `n.sum`. `sp_catch` answers a boxed `SpValue` whatever was thrown, and the
+catch arm unboxes only the scalar kinds (`cr_unbox_fn` has no Array spelling), so
+`n` is an `SpValue` at run time while the analyzer types it `Array(Int64)` — the
+emitted `n.sum()` was invalid Crystal.
+
+Two pieces, each gated so no other program's emission moves:
+
+1. the local-write wedge pins a `catch(...)` destination whose analyzer type has
+   no scalar unbox into `g->catch_boxed` (scope-keyed, user-`catch` excluded), and
+   the `sum` arm treats such a receiver as a boxed carrier;
+2. a `uses_sum_boxed_any`-gated `sp_sum_boxed(v : SpValue)` overload opens the box
+   and folds through the existing `sp_add_any`, starting from Ruby's Integer 0 —
+   so an empty array answers 0, a Float element promotes, and a non-numeric
+   element raises Ruby's `TypeError` text (a nil raw included). The Hash arm
+   folds `[k, v]` pairs, which is exactly the non-coercible pair `Hash#sum`
+   raises on, and an empty Hash answers 0.
+
+The canary prints CRuby's output byte-identically. Manifest delta is exactly that
+one program (the overload's block is behind its own switch, so the programs that
+already emit `sp_sum_boxed` keep byte-identical emission). Re-measured over the
+63-program `*catch*`/`*sum*` subset: **1 BUILDFAIL→PASS, 0 regressions**. Gate
+green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS
+1,473 / DIFF 85 (0 fixable) / EXITDIFF 2 / BUILDFAIL 316 / REFUSED 7,283**, so the
+`catch` family is 7 PASS / 1 BUILDFAIL (`test_else_runs_ensure`, the parked
+`return`-inside-`ensure` transform). Recorded in
+`experiments/2026-11-02-sum-on-a-boxed-catch-value.md`.
+
 ### M3 iteration 528: the nil-gap widening reaches computed indices, `<<` chains and ivars (1 DIFF→PASS, M2 `fixable` row closed) (2026-11-02)
 
 Iteration 527 closed only the literal-index half of the M2 `fixable` row

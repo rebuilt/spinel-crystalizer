@@ -951,7 +951,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       **1 DIFF→PASS** over a 10-program manifest delta with no regression and no
       new DIFF, so the next adoption should read **1,472 PASS, DIFF 85 (0
       fixable)**, BUILDFAIL **317**, REFUSED **7,283**, and the stale inventory
-      row for that program is removed there.
+      row for that program is removed there. Iteration 529 closes the catch rung's
+      last translation seam: `sum` on a boxed catch value opens the box and folds
+      through `sp_add_any` (a `catch_boxed` local pin plus a
+      `uses_sum_boxed_any`-gated `sp_sum_boxed(v : SpValue)` overload) —
+      **1 BUILDFAIL→PASS**, manifest delta exactly that program, 0 regressions,
+      so the next adoption should read **1,473 PASS, DIFF 85**, BUILDFAIL
+      **316**, REFUSED **7,283**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
