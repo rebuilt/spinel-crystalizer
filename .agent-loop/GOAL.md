@@ -883,7 +883,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       Ruby's answer for a message-less exception (the class name) and makes the
       read non-nil, verified over all 100 affected programs with 0 PASS
       regressions and 0 new DIFF; `test_exception_message_nul` moves to
-      `detailed_message`.
+      `detailed_message`. Iteration 515 built that `detailed_message` helper
+      (Ruby 3.2's `"<message> (<ClassName>)"`) and reverted it: both affected
+      programs then DIFF on the CLASS NAME alone, because `raise StandardError` is
+      emitted as `Exception.new(...)`. It is now parked in BLOCKERS together with
+      its unblock, a per-name exception class (an unconditional runtime edit that
+      wants a full-run rung).
       The
       previous adoptions were 1,090 from
       `20261029-014342`

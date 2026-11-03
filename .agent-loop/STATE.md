@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 514: `Exception#message`/`to_s` answer
-Ruby's class-name fallback; no status change, 100-program subset green)
+Last updated: 2026-11-02 (iteration 515: `Exception#detailed_message` built and
+REVERTED; parked on the per-name exception class)
 Base commit: `699acaf56` (adoption of run `20261102-063120`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,431** adopted from `20261102-063120` (0 regressions against the 1,405
@@ -19,6 +19,35 @@ REFUSED **7,316** adopted, **7,285 expected at HEAD** (489 −3, 490 −2, 491 +
 492 −6, 493 −1, 494 −1, 495 +2, 496 −8, 498 +1, 502 −1, 505 −3, 507 −2, 509 −1,
 510 −14).
 Corpus is **9,159** programs.
+
+Status (iteration 515, 2026-11-02): **`Exception#detailed_message` built and
+REVERTED (blocked on the exception-class rung).** Ruby 3.2's `detailed_message`
+(no keywords) is `"<message> (<ClassName>)"` with the class-name fallback (probed:
+`RuntimeError.new("q\0r").detailed_message` is 18 bytes; `E2.new` renders
+`"E2 (E2)"`). A gated `sp_detailed_message` helper and an arm for the read on a
+pure exception receiver made BOTH affected programs build — and both then DIFFed
+on the CLASS NAME alone (`"bad state (StandardError)"` vs
+`"bad state (Exception)"`), because `raise StandardError` is emitted as
+`Exception.new(...)` (Ruby's builtin exception classes ride Crystal's). That is the
+parked missing-exception-classes rung, so the change was reverted and PARKED in
+BLOCKERS.md with its unblock: land it together with a per-name exception class
+(`SpNamedError < Exception` carrying the Ruby name, `sp_ruby_class_name` reading
+it) — an UNCONDITIONAL runtime edit needing a full loop-owned run. Recorded in
+`experiments/2026-11-02-detailed-message-reverted.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run must re-baseline and
+the TWO owed inventory rows removed then; (2) the per-name exception class
+(`SpNamedError`) would unlock `detailed_message`, `e.class` fidelity for
+`raise StandardError` and the parked missing-exception-classes rung — it is a
+runtime edit, so it wants a deliberate full-run rung; (3) the nil-extension
+representation rung (an index PAST the length pads with nils) blocks
+`Array#insert`, `array_gap_is_nil`, `test_int_elem_operand_order`,
+`test_loop_bounded_index_read` and the M2 `fixable` row
+`test_array_pad_through_sequence_receiver`; (4) the union-member list fact would
+unblock the `map`/`each` dispatch (parked at 512) and the older `sub`/`split`
+union row; (5) the class-body two-phase emission (parked with its measured 5 PASS
+/ 1 BUILDFAIL / 3 DIFF split). The driver's next full run must confirm **1,464
+PASS, DIFF 88, BUILDFAIL 320, REFUSED 7,285** and re-baseline.
 
 Status (iteration 514, 2026-11-02): **`Exception#message`/`to_s` answer Ruby's
 class-name fallback (no status change).** Measured: Ruby's message/to_s for a

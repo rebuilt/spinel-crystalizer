@@ -7798,6 +7798,24 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 515: `Exception#detailed_message` built and REVERTED (blocked on the exception-class rung) (2026-11-02)
+
+Ruby 3.2's `detailed_message` (no keywords) is `"<message> (<ClassName>)"` with
+the class-name fallback for a message-less exception (probed:
+`RuntimeError.new("q\0r").detailed_message` is 18 bytes; `E2.new` renders
+`"E2 (E2)"`). A gated `sp_detailed_message` helper emitting exactly that, plus an
+arm for the read on a pure exception receiver, made BOTH affected programs build —
+and both then DIFFed on the CLASS NAME alone (`"bad state (StandardError)"` vs
+`"bad state (Exception)"`), because `raise StandardError` is emitted as
+`Exception.new(...)` (the backend maps Ruby's builtin exception classes onto
+Crystal's). That is the parked missing-exception-classes rung, and a new DIFF is
+not landable, so the change was reverted and PARKED in BLOCKERS.md with its
+unblock: land it together with a per-name exception class (`SpNamedError <
+Exception` carrying the Ruby name, `sp_ruby_class_name` reading it) — an
+UNCONDITIONAL runtime edit needing a full loop-owned run. No source change; counts
+unchanged: **PASS 1,464**, DIFF **88** (2 rows owed), BUILDFAIL **320**, REFUSED
+**7,285**. Recorded in `experiments/2026-11-02-detailed-message-reverted.md`.
+
 ### M3 iteration 514: `Exception#message`/`to_s` answer Ruby's class-name fallback (no status change) (2026-11-02)
 
 Measured: Ruby's message/to_s for a message-less user exception is the CLASS NAME
