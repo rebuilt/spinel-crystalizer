@@ -7798,6 +7798,34 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 534: the caller's hash takes the boxed spelling from the callee's store (1 BUILDFAIL→PASS) (2026-11-02)
+
+The rung iteration 532's refusal exposed. Instrumenting the parameter showed the
+analyzer cannot separate the two shapes by its own evidence (`def st(z) =
+(z["k"] = "v"; z)` and `def poly_poly(h) = h.to_a` both reach `TY_POLY_POLY_HASH`
+with `push_widened` clear): the discriminating fact is the callee BODY. So
+`cr_scan_hash_arg_boxing` walks every call, resolves the callee, and for an
+argument whose parameter is `TY_POLY_POLY_HASH` AND is stored into by the callee
+(`cr_callee_stores_into_param`: a `[]=` on that parameter in the callee's scopes)
+marks the argument's boxed spelling: a non-empty hash literal (through
+parentheses/sequences) joins `hash_box_lits`; a local whose every write is such a
+literal joins `hash_box_locals` and the `poly_hashes` pin (so its stores box the
+key/value and its index reads box the key — the empty-`{}` pin's policy). The
+literal arm emits `{ sp_box(k) => sp_box(v), … }`; the value is the caller's hash
+object, so the callee's stores stay visible (a copy would break that, iteration
+170). Iteration 532's refusal is REMOVED — its premise no longer holds.
+
+Manifest delta 5 programs. Over all 587 hash-named corpus programs: **1
+BUILDFAIL→PASS** (`test_hash_store_through_widened_param`) and 2
+REFUSED→BUILDFAIL — the two programs 532 refused, which are now boxed and fail at
+their real next seam, so the old refusal would be a false statement. No PASS
+regression. The method-answer / mixed-write arguments of the family cannot be
+boxed here (a method's return spelling is its own decision) and stay BUILDFAILs.
+Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at HEAD:
+**PASS 1,476 / DIFF 85 (0 fixable) / EXITDIFF 2 / BUILDFAIL 313 / REFUSED
+7,283**. Recorded in
+`experiments/2026-11-02-caller-hash-boxed-from-store-evidence.md`.
+
 ### M3 iteration 533: run `20261102-230352` adopted (1,475 PASS) (2026-11-02)
 
 The driver's full run at the iteration-532 HEAD is adopted and

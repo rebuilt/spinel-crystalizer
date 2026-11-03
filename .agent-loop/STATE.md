@@ -1,13 +1,46 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 533: run `20261102-230352` adopted — 1,475
-PASS re-baselined, 0 regressions, the stale inventory row removed)
-Base commit: `03f03a733` (iteration 532, the typed-Hash argument refusal)
+Last updated: 2026-11-02 (iteration 534: the caller's hash takes the boxed
+spelling from the callee's store — 1 BUILDFAIL→PASS, iteration 532's refusal
+lifted)
+Base commit: `57e7955be` (iteration 533, run `20261102-230352` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,475** adopted from `20261102-230352` (0 regressions against the 1,468
-baseline); DIFF **85** (**0 fixable**, 64 structural / 21 environmental, 0 rows
-owed); BUILDFAIL **312**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,285**.
-Corpus is **9,159** programs. HEAD equals the adopted counts.
+baseline), **1,476 expected at HEAD** (534 +1); DIFF **85** (**0 fixable**, 64
+structural / 21 environmental, 0 rows owed); BUILDFAIL **312** adopted, **313
+expected at HEAD** (533 lifted two refusals whose premise 534 implements);
+EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,285** adopted, **7,283 expected at HEAD**.
+Corpus is **9,159** programs.
+
+Status (iteration 534, 2026-11-02): **the caller's hash takes the boxed spelling
+from the callee's store (1 BUILDFAIL→PASS).** Iteration 532 refused a concrete
+hash argument handed to a parameter that stores foreign kinds; this implements
+the translation instead. Measured first: the analyzer's own evidence does not
+separate the two shapes (a storing parameter and a merely-reading one are both
+`TY_POLY_POLY_HASH` with `push_widened` clear), so the gate is the callee BODY.
+`cr_scan_hash_arg_boxing` resolves each call's callee, and for an argument whose
+parameter is `TY_POLY_POLY_HASH` AND is stored into by the callee
+(`cr_callee_stores_into_param`) marks the argument's boxed spelling: a non-empty
+hash literal joins `hash_box_lits`; a local whose every write is one joins
+`hash_box_locals` and the `poly_hashes` pin (its stores box key/value, its index
+reads box the key). The literal arm emits `{ sp_box(k) => sp_box(v), … }` — the
+caller's hash object, so the callee's stores stay visible. 532's refusal is
+removed (its premise no longer holds). Manifest delta 5 programs; over all 587
+hash-named programs: **1 BUILDFAIL→PASS** and the two 532 refusals return to
+BUILDFAIL at their real next seam (so BUILDFAIL 312→313 while PASS +1). Gate
+green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS
+1,476 / DIFF 85 (0 fixable) / EXITDIFF 2 / BUILDFAIL 313 / REFUSED 7,283**.
+Recorded in `experiments/2026-11-02-caller-hash-boxed-from-store-evidence.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run must confirm **1,476
+PASS / DIFF 85 / BUILDFAIL 313 / REFUSED 7,283**; (2) the two programs the lifted
+refusal exposed fail on a BOXED VALUE stored into a typed hash
+(`Hash(Symbol, Int64)#[]=` given `Sp_Box`) and on `Array(Int64)#push` given a
+String — the boxed-element store seams, each now a concrete next rung; (3) the
+method-answer / mixed-write arguments of the hash family cannot be boxed here (a
+method's return spelling is its own decision) and stay BUILDFAILs; (4) the ivar
+gap residual; (5) the syscall/class-value singleton rungs (`IO#readpartial`,
+`wait_readable`, class-value `new`).
 
 Status (iteration 533, 2026-11-02): **run `20261102-230352` adopted (1,475
 PASS).** The driver's full run at the iteration-532 HEAD is adopted and

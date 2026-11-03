@@ -983,6 +983,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       528–532 (seven PASS gains, two refusals); the baseline is re-baselined
       (9,159 rows, order preserved) and the stale
       `test_array_pad_through_sequence_receiver` inventory row is removed.
+      Iteration 534 implements the spelled-out rung instead of refusing it: the
+      caller's hash takes the boxed spelling when the callee's BODY stores into
+      the parameter (`cr_scan_hash_arg_boxing` + `cr_callee_stores_into_param`,
+      the poly_hashes pin for a literal-backed local) — **1 BUILDFAIL→PASS** with
+      the 532 refusal lifted, manifest delta 5 programs, 0 PASS regressions, so
+      the next adoption should read **1,476 PASS, DIFF 85**, BUILDFAIL **313**,
+      REFUSED **7,283** (BUILDFAIL +1: the two lifted refusals are honest
+      BUILDFAILs at their real next seam).
       The
       previous adoptions were 1,090 from
       `20261029-014342`

@@ -77,6 +77,14 @@ typedef struct {
                          `{}` or `Hash.new`): a store to one boxes the key AND
                          the value, and an index read boxes the key. Keyed by
                          name for the same reason as poly_arrays. */
+  NameSet hash_box_lits;   /* hash LITERAL node ids emitted as the boxed
+                              Hash(SpValue, SpValue) because the literal is
+                              handed to a parameter that stores foreign
+                              key/value kinds (`push_widened`). Keyed "n<id>"
+                              by cr_scan_hash_arg_boxing. */
+  NameSet hash_box_locals; /* the same widening for a local bound to such a
+                              literal and handed to such a parameter: its
+                              literals box and its slot is a poly_hashes pin. */
   NameSet gap_arrays; /* locals bound to a literal array that is stored past its
                          length: Ruby fills the holes with nil, so the local is
                          emitted Array(T?) and the store uses sp_arr_gap_store.
@@ -3761,6 +3769,114 @@ static int cr_ivar_gap_pinned(CrGen *g, int class_id, const char *name) {
    tolerates nil, so the declaration can widen to Array(T?) and the store can use
    sp_arr_gap_store. Anything else keeps today's spelling rather than risk a nil
    leaking into a concrete operation. */
+/* Is this hash LITERAL node emitted as the boxed Hash(SpValue, SpValue)
+   because it is handed to a parameter that stores foreign kinds? See
+   cr_scan_hash_arg_boxing. */
+static int cr_hash_box_lit(CrGen *g, int id) {
+  char k[24];
+  snprintf(k, sizeof k, "n%d", id);
+  return nameset_has(&g->hash_box_lits, k);
+}
+
+/* The value a parenthesised SEQUENCE (`(log << 1; {a: 1})`) evaluates to, or
+   the node itself. */
+static int cr_seq_value(CrGen *g, int id) {
+  for (int guard = 0; id >= 0 && guard < 8 &&
+                      nt_kind(g->nt, id) == NK_ParenthesesNode; guard++)
+    id = cr_body_value(g, nt_ref(g->nt, id, "body"));
+  return id;
+}
+
+/* Mark a hash literal (or a local every one of whose writes is one) as the
+   boxed spelling. */
+static void cr_mark_hash_box(CrGen *g, int v) {
+  if (v < 0) return;
+  if (nt_kind(g->nt, v) == NK_HashNode) {
+    char k[24];
+    snprintf(k, sizeof k, "n%d", v);
+    nameset_add_copy(&g->hash_box_lits, k);
+    return;
+  }
+  if (nt_kind(g->nt, v) != NK_LocalVariableReadNode) return;
+  const char *n = nt_str(g->nt, v, "name");
+  Scope *sc = comp_scope_of(g->c, v);
+  if (!n || !sc) return;
+  int saw = 0;
+  for (int x = 0; x < g->nt->count; x++) {
+    if (nt_kind(g->nt, x) != NK_LocalVariableWriteNode) continue;
+    const char *xn = nt_str(g->nt, x, "name");
+    if (!xn || !sp_streq(xn, n) || comp_scope_of(g->c, x) != sc) continue;
+    int wv = nt_ref(g->nt, x, "value");
+    if (wv < 0 || nt_kind(g->nt, wv) != NK_HashNode) return;   /* mixed writes */
+    int en = 0;
+    nt_arr(g->nt, wv, "elements", &en);
+    if (en == 0) return;                       /* an empty literal already boxes */
+    char k[24];
+    snprintf(k, sizeof k, "n%d", wv);
+    nameset_add_copy(&g->hash_box_lits, k);
+    saw = 1;
+  }
+  if (!saw) return;
+  cr_pin_add_local(g, &g->hash_box_locals, v, n);
+  /* The slot itself is the boxed carrier: stores through it box their key and
+     value, and an index read boxes the key. */
+  cr_pin_add_local(g, &g->poly_hashes, v, n);
+}
+
+/* True when the callee STORES into its parameter `pn` (`pn[k] = v`): its typed
+   variant could not hold the caller's key/value kinds, which is why the analyzer
+   widened the parameter, so the caller's hash has to be the boxed carrier. A
+   callee that only READS the hash leaves the caller's own spelling alone (the
+   analyzer widens those parameters for the argument's own sake, and a blanket
+   box measured 35 programs with 9 wrong at iteration 532). */
+static int cr_callee_stores_into_param(CrGen *g, Scope *callee, const char *pn) {
+  if (!callee || !pn || callee->body < 0) return 0;
+  for (int x = 0; x < g->nt->count; x++) {
+    if (nt_kind(g->nt, x) != NK_CallNode) continue;
+    if (comp_scope_of(g->c, x) != callee) continue;
+    const char *cn = nt_str(g->nt, x, "name");
+    if (!cn || !sp_streq(cn, "[]=")) continue;
+    int r = nt_ref(g->nt, x, "receiver");
+    if (r < 0 || nt_kind(g->nt, r) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, r, "name");
+    if (rn && sp_streq(rn, pn)) return 1;
+  }
+  return 0;
+}
+
+/* The caller's hash takes the boxed Hash(SpValue, SpValue) spelling when it is
+   handed to a parameter the callee STORES foreign key/value kinds into (the
+   analyzer's `push_widened` evidence): Ruby widens the caller's hash, and the
+   boxed carrier is the one spelling both sides agree on — and it is the same
+   hash object, so the callee's stores stay visible to the caller. Gated on that
+   store evidence: a hash the analyzer typed poly for any other reason keeps its
+   concrete spelling (iteration 532 measured the blanket spelling — 35 programs,
+   2 DIFFs and 7 build regressions). */
+static void cr_scan_hash_arg_boxing(CrGen *g) {
+  const NodeTable *nt = g->nt;
+  for (int id = 0; id < nt->count; id++) {
+    if (nt_kind(nt, id) != NK_CallNode) continue;
+    int argc = 0;
+    const int *argv = call_args(nt, id, &argc);
+    if (argc <= 0 || !argv) continue;
+    const char *nm = nt_str(nt, id, "name");
+    if (!nm) continue;
+    int recv = nt_ref(nt, id, "receiver");
+    TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+    Scope *callee = cr_callee_scope(g, nm, rt, recv < 0);
+    if (!callee) callee = cr_constructor_scope(g, nm, recv);
+    if (!callee || !callee->pnames) continue;
+    for (int i = 0; i < argc; i++) {
+      if (i >= callee->nparams || !callee->pnames[i]) continue;
+      LocalVar *pl = scope_local(callee, callee->pnames[i]);
+      if (!pl || !pl->is_param || pl->is_block_param) continue;
+      if (pl->type != TY_POLY_POLY_HASH) continue;
+      if (!cr_callee_stores_into_param(g, callee, callee->pnames[i])) continue;
+      cr_mark_hash_box(g, cr_seq_value(g, argv[i]));
+    }
+  }
+}
+
 static void cr_scan_gap_ivars(CrGen *g) {
   const NodeTable *nt = g->nt;
   const int *par = g->parent;
@@ -9393,14 +9509,32 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       }
       /* A non-empty hash literal also keeps its own key/value types (Crystal
          types it as a concrete Hash, union-valued if heterogeneous), so reads
-         work and no boxing is needed. The boxed Hash(SpValue, SpValue) form is
-         reserved for a later phase. A double-splat element has no Crystal
+         work and no boxing is needed. A double-splat element has no Crystal
          literal form, so it is emitted through the merge-chain helper. */
       int has_splat = 0;
       for (int i = 0; i < n; i++)
         if (nt_kind(g->nt, els[i]) == NK_AssocSplatNode) { has_splat = 1; break; }
       if (has_splat) {
         cr_emit_hash_splat_chain(g, els, n, b);
+        return;
+      }
+      /* This literal is handed to a parameter that stores foreign key/value
+         kinds (cr_scan_hash_arg_boxing), so it takes the boxed spelling both
+         sides agree on. `sp_box(SpValue)` is the identity, so an element that
+         already is one is unaffected. */
+      if (cr_hash_box_lit(g, id)) {
+        buf_puts(b, "{ ");
+        for (int i = 0; i < n; i++) {
+          int key = nt_ref(g->nt, els[i], "key");
+          int val = nt_ref(g->nt, els[i], "value");
+          if (i) buf_puts(b, ", ");
+          buf_puts(b, "sp_box(");
+          cr_emit_expr(g, key, b);
+          buf_puts(b, ") => sp_box(");
+          cr_emit_operand(g, val, b);
+          buf_puts(b, ")");
+        }
+        buf_puts(b, " }");
         return;
       }
       buf_puts(b, "{ ");
@@ -10679,62 +10813,10 @@ static int cr_is_multiline_ctl(NodeKind k) {
      start a new line, which Crystal reads as a closed call
      (`expecting token ')', not ','`). The trailing `)` alone is fine, so a
      multiline form as the LAST argument also needs the wrap for uniformity. */
-/* True when the argument `a` is certainly emitted in a CONCRETE Hash(K, V)
-   spelling -- the shape a poly-keyed parameter cannot take. Only the shapes
-   whose spelling is decided here qualify: a NON-EMPTY hash literal (the emitter
-   keeps its own key/value types) and a local every one of whose writes is such
-   a literal. A pinned poly-hash slot, an empty literal, `Hash.new`, a method's
-   answer and a boxed carrier all keep the boxed spelling, so they answer 0 and
-   the call is left alone. */
-static int cr_hash_arg_concrete(CrGen *g, int a) {
-  if (a < 0) return 0;
-  NodeKind k = nt_kind(g->nt, a);
-  if (k == NK_HashNode) {
-    int n = 0;
-    nt_arr(g->nt, a, "elements", &n);
-    return n > 0;
-  }
-  if (k != NK_LocalVariableReadNode) return 0;
-  if (cr_recv_pin_kind(g, a) == 2) return 0;      /* the boxed slot */
-  const char *n = nt_str(g->nt, a, "name");
-  Scope *sc = comp_scope_of(g->c, a);
-  if (!n || !sc) return 0;
-  int saw = 0;
-  for (int x = 0; x < g->nt->count; x++) {
-    if (nt_kind(g->nt, x) != NK_LocalVariableWriteNode) continue;
-    const char *xn = nt_str(g->nt, x, "name");
-    if (!xn || !sp_streq(xn, n) || comp_scope_of(g->c, x) != sc) continue;
-    int v = nt_ref(g->nt, x, "value");
-    if (v < 0 || nt_kind(g->nt, v) != NK_HashNode) return 0;
-    int en = 0;
-    nt_arr(g->nt, v, "elements", &en);
-    if (en == 0) return 0;                        /* the boxed spelling */
-    saw = 1;
-  }
-  return saw;
-}
-
 static void cr_emit_arg1(CrGen *g, int a, Scope *callee, int idx, Buf *b) {
   if (CR_POLY_BOXED && callee && cr_param_poly(callee, idx)) {
     cr_emit_boxed(g, a, b);
     return;
-  }
-  /* A CONCRETE Hash argument handed to a parameter the callee stores foreign
-     key/value kinds into (the analyzer widened the parameter to the poly-keyed
-     variant): Ruby widens the caller's hash, while the emitted Hash(K, V) cannot
-     hold the callee's pairs, so the call cannot type check. Name it instead of
-     shipping the build error. An argument already emitted as
-     Hash(SpValue, SpValue) (a poly-typed literal or a pinned local) is the
-     spelling the parameter takes and is left alone. */
-  if (callee && idx >= 0 && idx < callee->nparams && callee->pnames) {
-    LocalVar *lv = scope_local(callee, callee->pnames[idx]);
-    if (lv && lv->is_param && !lv->is_block_param &&
-        lv->type == TY_POLY_POLY_HASH && lv->push_widened &&
-        ty_is_hash(comp_ntype(g->c, a)) && cr_hash_arg_concrete(g, a))
-      cr_mark_unsupported(g, a,
-        "a typed Hash passed to a parameter that stores keys or values of "
-        "other kinds (Ruby widens the hash; Crystal's Hash(K, V) cannot hold "
-        "the pair)");
   }
   if (callee && idx >= 0 && idx < callee->nparams &&
       callee->pnames && cr_param_is_spstr(g, callee, callee->pnames[idx]) &&
@@ -23487,6 +23569,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_pin_flow(&g);
   cr_scan_gap_arrays(&g);
   cr_scan_gap_ivars(&g);
+  cr_scan_hash_arg_boxing(&g);
   cr_scan_freeze_facts(&g);
   cr_scan_spstr_params(&g);
   cr_scan_nilable_params(&g);
