@@ -7798,6 +7798,24 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 551: run `20261103-125748` adopted (1,490 PASS) (2026-11-03)
+
+The driver's delta run at the iteration-548 HEAD (`ce6cad0d9`) is adopted:
+**PASS 1,490 / DIFF 80 / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276** over 9,159
+programs (9,084 verdicts reused, 75 re-run), with `crystal_corpus_gate.sh`
+reporting **PASS (1,485 PASS baselined, 0 regressions)**. Its 5 transitions are
+exactly iterations 544–548: `test_with_index_enumerator` BUILDFAIL→PASS and four
+DIFF→PASS (`test_enumerator_with_index_gc`, `test_dir_handle_objects`,
+`test_exception_interpolated_user_to_s`, `test_class_named_like_builtin_module_path`).
+The baseline is re-baselined IN PLACE (5 changed status rows, order and row count
+unchanged) and the four stale inventory rows the run named are removed, leaving
+**80 classified rows: 0 fixable, 60 structural, 20 environmental** with a clean
+inventory check. Iterations 549 and 550 landed after the run, so HEAD expects
+**PASS 1,492 / DIFF 78 / BUILDFAIL 311 / REFUSED 7,276**, with the two owed rows
+(`test_int_min_range_begin`, `test_class_in_collection`). Gate green (`JOBS=12`,
+ledger agree=107 refuse=19 diverge=2). No experiment note: this step changed no
+emitter or runtime code.
+
 ### M3 iteration 550: a builtin class constant STORED IN a literal is a class value (1 DIFF→PASS) (2026-11-03)
 
 `test_class_in_collection` differed on six lines: a class constant in a container

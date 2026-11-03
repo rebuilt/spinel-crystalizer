@@ -1126,7 +1126,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       Crystal's (`Int`, `Array(T)`). Manifest delta is exactly one program,
       `test_class_in_collection` **DIFF→PASS** (byte-identical to CRuby), 0
       regressions, so the next adoption should read **1,492 PASS, DIFF 78** (6
-      rows owed), BUILDFAIL **311**, REFUSED **7,276**.
+      rows owed), BUILDFAIL **311**, REFUSED **7,276**. The driver's delta run
+      `20261103-125748` (at the iteration-548 HEAD) is then ADOPTED: **1,490 PASS
+      / DIFF 80 / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276**, 0 regressions
+      against the 1,485 baseline, its 5 transitions exactly iterations 544–548
+      (`test_with_index_enumerator` BUILDFAIL→PASS and four DIFF→PASS); the
+      baseline is re-baselined in place and the four stale inventory rows the run
+      named are removed (80 classified rows: 0 fixable, 60 structural, 20
+      environmental). Iterations 549–550 landed after the run, so HEAD expects
+      **1,492 PASS, DIFF 78** (2 rows owed), BUILDFAIL **311**, REFUSED **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

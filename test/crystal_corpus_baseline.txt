@@ -1505,7 +1505,7 @@ REFUSED     test_class_module_redeclaration
 PASS        test_class_name_collision_across_modules
 REFUSED     test_class_name_compact_path_builtin
 PASS        test_class_named_like_builtin_module
-DIFF        test_class_named_like_builtin_module_path
+PASS        test_class_named_like_builtin_module_path
 REFUSED     test_class_named_like_monitor
 PASS        test_class_named_like_native_class
 REFUSED     test_class_named_like_open_struct
@@ -2149,7 +2149,7 @@ PASS        test_dir_glob_patterns
 PASS        test_dir_glob_recursive
 DIFF        test_dir_glob_slash_and_dedup
 REFUSED     test_dir_glob_splat_patterns
-DIFF        test_dir_handle_objects
+PASS        test_dir_handle_objects
 PASS        test_dir_methods
 REFUSED     test_dir_mkdir_mode_to_int_allocates
 REFUSED     test_dir_mkdir_permission_mode
@@ -2449,7 +2449,7 @@ REFUSED     test_enumerator_size
 REFUSED     test_enumerator_symbol_proc_step_arity
 REFUSED     test_enumerator_to_a
 REFUSED     test_enumerator_wave10
-DIFF        test_enumerator_with_index_gc
+PASS        test_enumerator_with_index_gc
 REFUSED     test_enumerator_with_index_generator_runs
 REFUSED     test_enumerator_with_object_to_enum_value
 REFUSED     test_enumerator_yielder_forms
@@ -2591,7 +2591,7 @@ REFUSED     test_exception_freeze
 REFUSED     test_exception_full_message_keywords_own_class
 REFUSED     test_exception_inspect
 PASS        test_exception_inspect_empty_message
-DIFF        test_exception_interpolated_user_to_s
+PASS        test_exception_interpolated_user_to_s
 REFUSED     test_exception_introspection_accessors
 REFUSED     test_exception_is_a_class_value
 REFUSED     test_exception_ivar_reflection
@@ -9009,7 +9009,7 @@ REFUSED     test_widened_param_rebind_long_chain
 REFUSED     test_widened_param_rebinds_callees
 PASS        test_with_index
 REFUSED     test_with_index_boxed_dispatch_typed_slot
-BUILDFAIL   test_with_index_enumerator
+PASS   test_with_index_enumerator
 REFUSED     test_with_index_poly_recv_nil_elem
 REFUSED     test_write_payload_untyped
 REFUSED     test_yield

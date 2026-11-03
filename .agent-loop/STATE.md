@@ -1,15 +1,42 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 550: a builtin class constant stored in a
-literal is a class value — 1 DIFF→PASS)
-Base commit: `1759603b5` (iteration 549, `String#[range]` nilable read)
+Last updated: 2026-11-03 (iteration 551: run `20261103-125748` adopted at
+1,490 PASS; four stale inventory rows removed)
+Base commit: `ab152aeca` (iteration 550, a builtin class constant stored in a
+literal is a class value)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,485** adopted from `20261103-110723` (0 regressions against the 1,475
-baseline), **1,492 expected at HEAD** (544 +2, 546 +1, 547 +1, 548 +1, 549 +1,
-550 +1); DIFF **84** adopted (**0 fixable**, 63 structural / 21 environmental,
-**6 rows owed at HEAD**); BUILDFAIL **312** adopted, **311 expected at HEAD**;
-EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276** adopted, **7,276 at HEAD**. Corpus
-is **9,159** programs.
+PASS **1,490** adopted from `20261103-125748` (0 regressions against the 1,485
+baseline), **1,492 expected at HEAD** (549 +1, 550 +1); DIFF **80** adopted (**0
+fixable**, 60 structural / 20 environmental, **2 rows owed at HEAD**); BUILDFAIL
+**311** adopted, **311 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**
+adopted, **7,276 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 551, 2026-11-03): **run `20261103-125748` adopted (1,490
+PASS).** The driver's delta run at the iteration-548 HEAD `ce6cad0d9` reports
+**PASS 1,490 / DIFF 80 / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276** over 9,159
+programs (9,084 verdicts reused, 75 re-run) and `crystal_corpus_gate.sh` reports
+**PASS (1,485 PASS baselined, 0 regressions)**. Its 5 transitions are exactly
+iterations 544–548: `test_with_index_enumerator` BUILDFAIL→PASS and four
+DIFF→PASS (`test_enumerator_with_index_gc`, `test_dir_handle_objects`,
+`test_exception_interpolated_user_to_s`,
+`test_class_named_like_builtin_module_path`). The baseline is re-baselined IN
+PLACE (5 changed status rows, order and row count unchanged) and the four stale
+inventory rows the run named are removed, leaving **80 classified rows: 0
+fixable, 60 structural, 20 environmental** with a clean inventory check.
+Iterations 549 and 550 landed after the run, so HEAD expects **PASS 1,492 / DIFF
+78 / BUILDFAIL 311 / REFUSED 7,276**, with the two owed rows
+(`test_int_min_range_begin`, `test_class_in_collection`). Gate green (`JOBS=12`,
+ledger agree=107 refuse=19 diverge=2). No experiment note (no source change).
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm
+**1,492 PASS / DIFF 78 / BUILDFAIL 311 / REFUSED 7,276**, and at that adoption the
+two owed rows (`test_int_min_range_begin`, `test_class_in_collection`) are
+removed; (2) `.class` of a CONTAINER VALUE renders Crystal's generic spelling
+(`Hash(SpValue, SpValue)`), the measured blocker of
+`test_root_constant_shadowed_by_module`; (3) exception `inspect` still uses
+Crystal's rendering; (4) the remaining `setbyte` exposures need parked models;
+(5) the boxed-container model (PARKED); (6) union dispatch — the emitted-member
+list.
 
 Status (iteration 550, 2026-11-03): **a builtin class constant stored in a
 literal is a class value (1 DIFF→PASS).** `test_class_in_collection` differed on
