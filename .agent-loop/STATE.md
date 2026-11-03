@@ -1,16 +1,46 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 535: the boxed-hash single spelling measured
-and REVERTED — no source change; BLOCKERS gains the poly-hash monomorphization
-row)
-Base commit: `9649b6e34` (iteration 534, the caller's hash boxed from the
-callee's store)
+Last updated: 2026-11-02 (iteration 536: IO readiness — `wait_readable`,
+`IO.select` and the pipe-tuple receiver — 2 BUILDFAIL→PASS)
+Base commit: `9ef9fbd7c` (iteration 535, the boxed-hash single spelling measured
+and reverted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,475** adopted from `20261102-230352` (0 regressions against the 1,468
-baseline), **1,476 expected at HEAD** (534 +1); DIFF **85** (**0 fixable**, 64
-structural / 21 environmental, 0 rows owed); BUILDFAIL **312** adopted, **313
-expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,285** adopted,
-**7,283 expected at HEAD**. Corpus is **9,159** programs.
+baseline), **1,478 expected at HEAD** (534 +1, 536 +2); DIFF **85** (**0
+fixable**, 64 structural / 21 environmental, 0 rows owed); BUILDFAIL **312**
+adopted, **311 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,285**
+adopted, **7,283 expected at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 536, 2026-11-02): **IO readiness (2 BUILDFAIL→PASS).**
+`test_handle_nil_equality` (`r.wait_readable(0)`) and `test_io_pipe_sync_write`
+(`IO.select([r], nil, nil, 0)`) needed Ruby's `io/wait` API, which Crystal has no
+binding for. Measured first: Crystal's `LibC` does not bind `poll`, and the bound
+`select(2)` path with a hand-built `FdSet` returned 0 on a pipe that already held
+a byte (silently never readable); a hand-written `poll(2)` binding (reopening
+`lib LibC` with an 8-byte `PollFd`) answers POLLIN exactly like CRuby. Landed, all
+conditional: the poll binding + `sp_io_readable`/`sp_io_wait_readable`/
+`sp_io_select` (`uses_io_wait`); the `wait_readable` and `IO.select(reads, nil,
+nil, t)` arms; `cr_value_maybe_nil` plus a `nilable_locals` pin for their results
+(the analyzer types them UNKNOWN, which the general rule excludes); `eql?`/
+`equal?` on a NILABLE receiver through `sp_eql`/`sp_ident`; and
+`cr_recv_is_io_pipe_element` (`pair = IO.pipe; w = pair[1]`) so `sync`/`write` take
+the existing IO arms. A BROADER `write` arm was measured first and broke
+`test_share_strings_class_value_builtin_io` (a block parameter over a mixed list
+whose user classes have their own `write`), so the predicate is the pipe-tuple
+shape only. Manifest delta 5 programs (the two targets PASS, three verdicts
+held); over all 828 IO-named programs only `test_io_pipe_sync_write` moved, no
+regressions. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts
+at HEAD: **PASS 1,478 / DIFF 85 (0 fixable) / EXITDIFF 2 / BUILDFAIL 311 /
+REFUSED 7,283**. Recorded in
+`experiments/2026-11-02-io-readiness-wait-readable-select.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,478
+PASS / DIFF 85 / BUILDFAIL 311 / REFUSED 7,283**; (2) `IO#readpartial`
+(`test_io_readpartial_negative_length`) is now one shim away but that program's
+`io = cond ? r : 1` union still needs union dispatch; (3) the boxed-container
+model (PARKED in BLOCKERS, the blocking premise of the whole hash family);
+(4) the ivar gap residual; (5) class-value `new` / `Class#allocate` (PARKED,
+needs class objects).
 
 Status (iteration 535, 2026-11-02): **the boxed-hash single spelling measured and
 REVERTED (no source change).** STATE's item (2) was the two programs iteration

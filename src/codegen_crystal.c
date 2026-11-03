@@ -523,6 +523,8 @@ typedef struct {
                           mapping are appended then. */
   int uses_dir_pos_set;/* Dir#pos = 0 was emitted; the rewind helper is appended
                           then. */
+  int uses_io_wait;    /* IO#wait_readable / IO.select were emitted; the
+                          poll-based readiness helpers are appended only then. */
   int uses_concat_n_any; /* a MULTI-argument `concat` onto the boxed carrier:
                           sp_concat_n_any snapshots and boxes each argument. */
   int uses_uniq_eql;   /* uniq/uniq! on a poly receiver: the eql?-comparing
@@ -6466,7 +6468,9 @@ static int cr_value_maybe_nil(CrGen *g, int id) {
   return nm && (sp_streq(nm, "match") || sp_streq(nm, "gets") ||
                 sp_streq(nm, "fetch") || sp_streq(nm, "index") ||
                 sp_streq(nm, "rindex") || sp_streq(nm, "find_index") ||
-                sp_streq(nm, "find") || sp_streq(nm, "detect"));
+                sp_streq(nm, "find") || sp_streq(nm, "detect") ||
+                /* Ruby answers nil on timeout (see the IO arms). */
+                sp_streq(nm, "wait_readable") || sp_streq(nm, "select"));
 }
 
 /* The CallNode a local read's single write in the same scope is bound from
@@ -13669,6 +13673,26 @@ static void cr_emit_str_append_arg(CrGen *g, int a, Buf *b) {
   cr_emit_expr(g, a, b);
 }
 
+/* True when `recv` is an element of an `IO.pipe` tuple read into a local
+   (`pair = IO.pipe; w = pair[1]`): the emitted value is an IO::FileDescriptor
+   even though the analyzer leaves the index read poly. */
+static int cr_recv_is_io_pipe_element(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  int idx = cr_local_write_call(g, recv);            /* w = pair[1] */
+  if (idx < 0) return 0;
+  const char *n = nt_str(g->nt, idx, "name");
+  if (!n || !(sp_streq(n, "[]") || sp_streq(n, "at"))) return 0;
+  int arr = nt_ref(g->nt, idx, "receiver");
+  if (arr < 0 || nt_kind(g->nt, arr) != NK_LocalVariableReadNode) return 0;
+  int pc = cr_local_write_call(g, arr);               /* pair = IO.pipe */
+  if (pc < 0) return 0;
+  const char *pn = nt_str(g->nt, pc, "name");
+  int pr = nt_ref(g->nt, pc, "receiver");
+  return pn && sp_streq(pn, "pipe") && pr >= 0 &&
+         nt_kind(g->nt, pr) == NK_ConstantReadNode &&
+         sp_streq(nt_str(g->nt, pr, "name") ? nt_str(g->nt, pr, "name") : "", "IO");
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -14103,6 +14127,26 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       !cr_user_method_ok(g, name, srt, 0)) {
     g->uses_eql = 1;
     buf_puts(b, "sp_eql(");
+    cr_emit_recv_nilok(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+  /* A NILABLE receiver (`IO | Nil`, a `wait_readable` answer): Ruby's `eql?`
+     answers false against nil and `equal?` is identity, and both helpers take
+     the nil through their generic `==`/`same?` path, so the nil arm is an
+     ordinary value here. */
+  if (recv >= 0 && argc == 1 && block < 0 &&
+      (sp_streq(name, "eql?") || sp_streq(name, "equal?")) &&
+      (cr_value_maybe_nil(g, recv) ||
+       (nt_kind(g->nt, recv) == NK_LocalVariableReadNode &&
+        cr_pin_has(g, &g->nilable_locals, recv,
+                   nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : ""))) &&
+      !cr_node_is_spvalue(g, recv) && !cr_node_is_spvalue(g, argv[0]) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    if (sp_streq(name, "eql?")) { g->uses_eql = 1; buf_puts(b, "sp_eql("); }
+    else { g->uses_ident = 1; buf_puts(b, "sp_ident("); }
     cr_emit_recv_nilok(g, recv, b);
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[0], b);
@@ -16185,7 +16229,10 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   /* Ruby's IO#write(String) answers the number of bytes written; Crystal's
      IO#write takes a Slice and answers Nil. sp_io_write bridges both. */
   if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "write") &&
-      (srt == TY_IO || cr_recv_is_io_const(g, recv)) &&
+      (srt == TY_IO || cr_recv_is_io_const(g, recv) ||
+       /* the element of an `IO.pipe` tuple (`pair = IO.pipe; w = pair[1]`): a
+          FileDescriptor at run time, though the index read is left poly */
+       cr_recv_is_io_pipe_element(g, recv)) &&
       !cr_user_method_ok(g, name, srt, 0)) {
     /* Ruby's IO#write takes ANY object and writes its to_s (`$stdout.write(99)`
        writes "99"); Crystal's takes a Slice or our SpStr, so a non-String
@@ -16283,10 +16330,49 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   }
   /* Ruby's IO#sync reads the mode; Crystal spells the getter `sync?`. */
   if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "sync") &&
-      (srt == TY_IO || cr_recv_is_io_const(g, recv)) &&
+      (srt == TY_IO || cr_recv_is_io_const(g, recv) ||
+       cr_recv_is_io_pipe_element(g, recv)) &&
       !cr_user_method_ok(g, name, srt, 0)) {
     cr_emit_recv(g, recv, b);
     buf_puts(b, ".sync?");
+    return 1;
+  }
+
+  /* Ruby's IO#wait_readable(timeout = nil) answers the IO when it becomes
+     readable and nil on timeout; Crystal has no wait API on a plain
+     descriptor, so the helper polls it (select(2)). */
+  if (recv >= 0 && argc <= 1 && block < 0 && sp_streq(name, "wait_readable") &&
+      (srt == TY_IO || cr_recv_is_io_const(g, recv)) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_io_wait = 1;
+    buf_puts(b, "sp_io_wait_readable(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    if (argc == 1 && nt_kind(g->nt, argv[0]) != NK_NilNode) {
+      buf_puts(b, "(");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ").try(&.to_f)");
+    } else buf_puts(b, "nil");
+    buf_puts(b, ")");
+    return 1;
+  }
+  /* Ruby's IO.select(reads, nil, nil, timeout) answers the three ready lists or
+     nil on timeout; only the read list is modelled (the corpus shape). */
+  if (recv >= 0 && argc == 4 && block < 0 && sp_streq(name, "select") &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "", "IO") &&
+      nt_kind(g->nt, argv[1]) == NK_NilNode && nt_kind(g->nt, argv[2]) == NK_NilNode &&
+      !cr_user_method_ok(g, name, TY_UNKNOWN, 1)) {
+    g->uses_io_wait = 1;
+    buf_puts(b, "sp_io_select(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ", ");
+    if (nt_kind(g->nt, argv[3]) != NK_NilNode) {
+      buf_puts(b, "(");
+      cr_emit_expr(g, argv[3], b);
+      buf_puts(b, ").try(&.to_f)");
+    } else buf_puts(b, "nil");
+    buf_puts(b, ")");
     return 1;
   }
   /* Ruby's IO#sync= takes ANY value: only its truthiness sets the mode, and
@@ -21105,6 +21191,12 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
            binding. */
         if (name && cr_call_named(g, val, "read") &&
             !cr_all_reads_nil_safe(&g->nil_uses, name))
+          cr_pin_add_local(g, &g->nilable_locals, id, name);
+        /* Ruby's IO#wait_readable / IO.select answer nil on timeout: the
+           emitted value is nilable whatever the analyzer inferred (it types the
+           result UNKNOWN, which the general rule below excludes). */
+        if (name && (cr_call_named(g, val, "wait_readable") ||
+                     cr_call_named(g, val, "select")))
           cr_pin_add_local(g, &g->nilable_locals, id, name);
         if (name && cr_array_has_endless_range(g, val))
           cr_pin_add_local(g, &g->endless_sources, id, name);
@@ -25988,6 +26080,43 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    raise IOError.new(\"closed directory\")\n"
     "  end\n"
     "  0_i64\n"
+    "end\n\n");
+
+  /* IO readiness: Ruby's IO#wait_readable and IO.select on a plain descriptor.
+     Crystal has no select/wait API on FileDescriptor, so poll the descriptor
+     with select(2) (the LibC binding, hence the require). Appended only when
+     used. */
+  if (g.uses_io_wait) buf_puts(&b,
+    "lib LibC\n"
+    "  struct SpPollFd\n"
+    "    fd : Int32\n"
+    "    events : Int16\n"
+    "    revents : Int16\n"
+    "  end\n"
+    "  fun poll(fds : SpPollFd*, nfds : ULong, timeout : Int32) : Int32\n"
+    "end\n"
+    "def sp_io_readable(io : IO::FileDescriptor, timeout : Float64?) : Bool\n"
+    "  pfd = LibC::SpPollFd.new\n"
+    "  pfd.fd = io.fd\n"
+    "  pfd.events = 0x001_i16\n"
+    "  pfd.revents = 0_i16\n"
+    "  ms = -1\n"
+    "  if t = timeout\n"
+    "    ms = (t * 1000).clamp(-1.0, 2_000_000_000.0).to_i32\n"
+    "  end\n"
+    "  LibC.poll(pointerof(pfd), 1_u64, ms) > 0\n"
+    "end\n"
+    "def sp_io_wait_readable(io : IO::FileDescriptor, timeout : Float64?) : IO::FileDescriptor?\n"
+    "  sp_io_readable(io, timeout) ? io : nil\n"
+    "end\n"
+    "def sp_io_select(reads : Array(IO::FileDescriptor), timeout : Float64?) : Array(Array(IO::FileDescriptor))?\n"
+    "  first = reads.first?\n"
+    "  if first\n"
+    "    sp_io_readable(first, timeout)\n"
+    "  end\n"
+    "  ready = reads.select { |io| sp_io_readable(io, 0.0) }\n"
+    "  return nil if ready.empty?\n"
+    "  [ready, [] of IO::FileDescriptor, [] of IO::FileDescriptor]\n"
     "end\n\n");
 
   if (g.uses_concat_any) buf_puts(&b,

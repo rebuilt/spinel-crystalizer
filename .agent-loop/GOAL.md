@@ -998,7 +998,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       monomorphized per call site; the honest refusal cannot fire because the
       emitter boxes the value for another call site. The unblock is one emitted
       spelling per poly-hash parameter (the parked boxed-container model), now
-      recorded in BLOCKERS.
+      recorded in BLOCKERS. Iteration 536 lands the IO readiness rung:
+      `wait_readable`/`IO.select` through a hand-written `poll(2)` binding (the
+      stdlib binds neither usable `poll` nor a working `select` path), the
+      pipe-tuple receiver predicate for `sync`/`write`, and `eql?`/`equal?` on a
+      nilable receiver through `sp_eql`/`sp_ident` — **2 BUILDFAIL→PASS**
+      (`test_handle_nil_equality`, `test_io_pipe_sync_write`), manifest delta 5
+      programs, 0 regressions over all 828 IO-named programs, so the next
+      adoption should read **1,478 PASS, DIFF 85**, BUILDFAIL **311**, REFUSED
+      **7,283**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

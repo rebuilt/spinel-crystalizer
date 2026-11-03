@@ -7798,6 +7798,33 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 536: IO readiness — `wait_readable`, `IO.select`, and the pipe-tuple receiver (2 BUILDFAIL→PASS) (2026-11-02)
+
+`test_handle_nil_equality` failed on `r.wait_readable(0)` and
+`test_io_pipe_sync_write` on `IO.select([r], nil, nil, 0)`: Ruby's `io/wait` API,
+which Crystal has no binding for on a plain descriptor. Measured first: Crystal's
+`LibC` does not bind `poll`, and the bound `select(2)` path with a hand-built
+`FdSet` returned 0 on a pipe that already held a byte (silently never readable),
+while a hand-written `poll(2)` binding (reopening `lib LibC` with a 8-byte
+`PollFd`) answers POLLIN exactly like CRuby. The landed pieces, all conditional:
+the poll binding and `sp_io_readable`/`sp_io_wait_readable`/`sp_io_select`
+(`uses_io_wait`); the `wait_readable` and `IO.select(reads, nil, nil, t)` arms;
+`cr_value_maybe_nil` + a `nilable_locals` pin for their results (the analyzer
+types them UNKNOWN, which the general rule excludes); `eql?`/`equal?` on a
+NILABLE receiver through `sp_eql`/`sp_ident`; and `cr_recv_is_io_pipe_element`
+for `pair = IO.pipe; w = pair[1]`, whose `sync`/`write` take the existing IO arms.
+A BROADER `write` arm was measured first and broke
+`test_share_strings_class_value_builtin_io` (a block parameter over a mixed list
+where the user classes have their own `write`), so the predicate is the
+pipe-tuple shape only.
+
+Manifest delta 5 programs: the two targets BUILDFAIL→**PASS** and three whose
+verdicts hold. Over all 828 IO-named corpus programs only
+`test_io_pipe_sync_write` moved, no regressions. Gate green (`JOBS=12`, ledger
+agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,478 / DIFF 85 (0
+fixable) / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,283**. Recorded in
+`experiments/2026-11-02-io-readiness-wait-readable-select.md`.
+
 ### M3 iteration 535: the boxed-hash single spelling — measured and REVERTED (no change) (2026-11-02)
 
 Iteration 534's lifted refusal left two programs as BUILDFAILs. Three findings,
