@@ -1143,7 +1143,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       class defining `eql?` keeps its own answer). Manifest delta is exactly one
       program, which goes **DIFF→PASS** (`test_issue_2884`), so the next adoption
       should read **1,493 PASS, DIFF 77** (3 rows owed), BUILDFAIL **311**,
-      REFUSED **7,276**.
+      REFUSED **7,276**. Iteration 553 makes `TrueClass === x` /
+      `FalseClass === x` EXACT tests (`x == true` / `x == false`): the emitter
+      maps both classes to Crystal's `Bool`, so `Bool === x` answered true for
+      either boolean. Manifest delta is exactly one program, `test_issue_2966`
+      **DIFF→PASS**, so the next adoption should read **1,494 PASS, DIFF 76** (4
+      rows owed), BUILDFAIL **311**, REFUSED **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

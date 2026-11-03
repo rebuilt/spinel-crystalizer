@@ -1,14 +1,40 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 552: `uniq` on objects that override only
-`==` keeps both — 1 DIFF→PASS)
-Base commit: `e4b3072bf` (iteration 551, run `20261103-125748` adopted)
+Last updated: 2026-11-03 (iteration 553: `TrueClass`/`FalseClass` `===` are exact
+tests — 1 DIFF→PASS)
+Base commit: `3ef334fc0` (iteration 552, `uniq` identity for an `==`-only class)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,490** adopted from `20261103-125748` (0 regressions against the 1,485
-baseline), **1,493 expected at HEAD** (549 +1, 550 +1, 552 +1); DIFF **80**
-adopted (**0 fixable**, 60 structural / 20 environmental, **3 rows owed at
+baseline), **1,494 expected at HEAD** (549 +1, 550 +1, 552 +1, 553 +1); DIFF
+**80** adopted (**0 fixable**, 60 structural / 20 environmental, **4 rows owed at
 HEAD**); BUILDFAIL **311** adopted, **311 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,276** adopted, **7,276 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 553, 2026-11-03): **`TrueClass === x` / `FalseClass === x` are
+exact tests (1 DIFF→PASS).** `test_issue_2966` differed on one line:
+`p(TrueClass === f)` with `f = false` answered true, because the emitter maps
+BOTH `TrueClass` and `FalseClass` to Crystal's `Bool` and `Bool === x` is true for
+either boolean. Measured first: Crystal's `Object#==` is defined across types
+(`5 == true` is false; a `Int64 | Bool | Nil` union compares fine), so
+`x == true` / `x == false` is faithful for any operand kind. The `===` arm now
+emits exactly that for a `TrueClass`/`FalseClass` test (the operand is emitted
+once and nil answers false, as Ruby's `===` does). Manifest delta is exactly one
+program (DIFF→PASS, byte-identical to CRuby) and three co-checked class-test
+programs keep their verdicts. Its inventory row is owed. Residual:
+`x.is_a?(TrueClass)` takes the same Bool fold; no corpus program uses it. Gate
+green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS
+1,494 / DIFF 76 (0 fixable, 4 rows owed) / EXITDIFF 2 / BUILDFAIL 311 / REFUSED
+7,276**. Recorded in `experiments/2026-11-03-trueclass-eqq-exact.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm
+**1,494 PASS / DIFF 76 / BUILDFAIL 311 / REFUSED 7,276**, and at that adoption the
+four owed rows (`test_int_min_range_begin`, `test_class_in_collection`,
+`test_issue_2884`, `test_issue_2966`) are removed; (2) `x.is_a?(TrueClass)` /
+`instance_of?(TrueClass)` take the same Bool fold (no measured program yet);
+(3) `uniq`/`eql?` for a class that DOES define `eql?`, and for a non-literal
+receiver, still dedupe with `==`; (4) `.class` of a CONTAINER VALUE renders
+Crystal's generic spelling (`Hash(SpValue, SpValue)`); (5) the remaining `setbyte`
+exposures need parked models; (6) the boxed-container model (PARKED).
 
 Status (iteration 552, 2026-11-03): **`uniq` on objects that override only `==`
 keeps both (1 DIFF→PASS).** `test_issue_2884` differed on one line:

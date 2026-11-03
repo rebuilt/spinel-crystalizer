@@ -7798,6 +7798,24 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 553: `TrueClass === x` / `FalseClass === x` are exact tests (1 DIFF→PASS) (2026-11-03)
+
+`test_issue_2966` differed on one line: `p(TrueClass === f)` with `f = false`
+answered true. The emitter maps BOTH `TrueClass` and `FalseClass` to Crystal's
+`Bool`, so `TrueClass === x` reached Crystal as `Bool === x`, true for either
+boolean. Measured first: `p(TrueClass === b)` (b = true) was already right by
+coincidence, and Crystal's `Object#==` is defined across types (`5 == true` is
+false, a `Int64 | Bool | Nil` union compares fine), so `x == true` /
+`x == false` is faithful for any operand kind. The `===` arm now emits exactly
+that for a `TrueClass`/`FalseClass` test (operand emitted once, nil answers false
+as Ruby's `===` does). Manifest delta is exactly one program, which goes
+**DIFF→PASS** (byte-identical to CRuby); three co-checked class-test programs keep
+their verdicts. Its inventory row is owed. Residual: `x.is_a?(TrueClass)` takes
+the same Bool fold and no corpus program uses it. Gate green (`JOBS=12`, ledger
+agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,494 / DIFF 76 (0
+fixable, 4 rows owed) / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-trueclass-eqq-exact.md`.
+
 ### M3 iteration 552: `uniq` on objects that override only `==` keeps both (1 DIFF→PASS) (2026-11-03)
 
 `test_issue_2884` differed on one line: `[Point.new(1), Point.new(1),

@@ -19551,6 +19551,18 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     };
     const char *dst = NULL;
     char cbuf[256];
+    /* `TrueClass === x` / `FalseClass === x` are EXACT tests, and Crystal spells
+       BOTH classes as Bool — so the generic fold answers true for either
+       boolean. `x == true` / `x == false` is Ruby's answer for any operand kind
+       (Crystal's Object#== is defined across types and answers false). */
+    if (cn && (sp_streq(cn, "TrueClass") || sp_streq(cn, "FalseClass")) &&
+        !cr_node_is_spvalue(g, argv[0])) {
+      buf_puts(b, "(");
+      cr_emit_expr(g, argv[0], b);
+      buf_printf(b, " == %s)", sp_streq(cn, "TrueClass") ? "true" : "false");
+      g->nil_ok = sav_nok;
+      return 1;
+    }
     /* Ruby's `Object`/`BasicObject`/`Kernel` answer true for every value, but
        the operand still runs (Ruby reads it once), so fold to a begin/end that
        evaluates it. `Numeric` is Crystal's Number. `Comparable` is Crystal's
