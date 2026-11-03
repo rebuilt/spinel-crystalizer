@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 512: a call-site `case` for `map`/`each` on
-a union measured and REVERTED; the item is parked in BLOCKERS)
+Last updated: 2026-11-02 (iteration 513: a store at the literal length appends;
+latent divergence closed, no status change)
 Base commit: `699acaf56` (adoption of run `20261102-063120`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,431** adopted from `20261102-063120` (0 regressions against the 1,405
@@ -19,6 +19,34 @@ REFUSED **7,316** adopted, **7,285 expected at HEAD** (489 −3, 490 −2, 491 +
 492 −6, 493 −1, 494 −1, 495 +2, 496 −8, 498 +1, 502 −1, 505 −3, 507 −2, 509 −1,
 510 −14).
 Corpus is **9,159** programs.
+
+Status (iteration 513, 2026-11-02): **a store at the literal length appends
+(latent divergence closed, no status change).** Crystal's `Array#[]=` does not
+append at `index == size` (`b = [1]; b[1] = 2` raised IndexError; it only appends
+into an EMPTY array, which hid the gap), while Ruby's store GROWS the array — a
+silent divergence in every program storing at the length. The index-store arm now
+emits `recv << value` when the receiver is a LOCAL whose single write is an array
+literal, nothing else mutates that local (no
+`<<`/`push`/`concat`/`unshift`/`insert`/`pop`/`shift`/`clear`/`delete_at`/`[]=`
+and no call that hands it to a callee) and the index is a LITERAL equal to the
+literal's length; an index PAST the length still needs Ruby's nil padding (the
+nil-extension rung) and keeps the old spelling. The probe matches CRuby; the
+manifest check is UNCHANGED (no corpus program emits this shape). Gate green
+(`JOBS=12`). Recorded in
+`experiments/2026-11-02-store-at-literal-length-appends.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run must re-baseline and
+the TWO owed inventory rows removed then; (2) the five iteration-510 exposures
+(exception_message_nul, exception_subclass_result_slot,
+rescue_arms_share_a_name, rescue_module_bare_reader,
+string_handle_initialize_arms); (3) the nil-extension representation rung (index
+PAST the length pads with nils) blocks `Array#insert`, `array_gap_is_nil`,
+`test_int_elem_operand_order`, `test_loop_bounded_index_read` and the M2 `fixable`
+row `test_array_pad_through_sequence_receiver`; (4) the union-member list fact
+would unblock the `map`/`each` dispatch (parked at 512) and the older
+`sub`/`split` union row; (5) the class-body two-phase emission (parked with its
+measured 5 PASS / 1 BUILDFAIL / 3 DIFF split). The driver's next full run must
+confirm **1,464 PASS, DIFF 88, BUILDFAIL 320, REFUSED 7,285** and re-baseline.
 
 Status (iteration 512, 2026-11-02): **a call-site `case` for `map`/`each` on a
 union — measured and REVERTED (no change).** Second attempt at the union-receiver

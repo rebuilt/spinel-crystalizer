@@ -874,7 +874,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       contains a HASH lands in the `else` arm. Both spellings fail for one root
       cause — the emitter does not know the emitted union's MEMBERS — now parked in
       BLOCKERS with the unblock (carry the member list and emit one arm per
-      member).
+      member). Iteration 513 closes a LATENT divergence with the safe half of the
+      nil-extension rung: a store whose literal index equals the receiver's literal
+      length is Ruby's append, and Crystal's `Array#[]=` raises there, so it is now
+      emitted as `recv << value` (gated on a single literal write and no other
+      mutator or callee hand-off); the manifest is unchanged because no corpus
+      program emits the shape.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

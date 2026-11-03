@@ -7798,6 +7798,23 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 513: a store at the literal length is the append Ruby performs (no status change) (2026-11-02)
+
+Crystal's `Array#[]=` does not append at `index == size` (`b = [1]; b[1] = 2`
+raises IndexError; it only appends into an EMPTY array, which hid the gap), while
+Ruby's store GROWS the array — a silent divergence in every program that stores at
+the length. The index-store arm now emits `recv << value` when the receiver is a
+LOCAL whose single write is an array literal, nothing else mutates that local (no
+`<<`/`push`/`concat`/`unshift`/`insert`/`pop`/`shift`/`clear`/`delete_at`/`[]=`
+and no call that hands it to a callee) and the index is a LITERAL equal to the
+literal's length; an index PAST the length still needs Ruby's nil padding (the
+nil-extension rung) and keeps the old spelling. The probe now matches CRuby; the
+manifest check is UNCHANGED (no corpus program emits this shape), so this closes a
+latent divergence rather than moving a status. Gate green (`JOBS=12`, ledger
+agree=107 refuse=19 diverge=2). Counts unchanged: **PASS 1,464**, DIFF **88**
+(2 rows owed), BUILDFAIL **320**, REFUSED **7,285**. Recorded in
+`experiments/2026-11-02-store-at-literal-length-appends.md`.
+
 ### M3 iteration 512: a call-site `case` for `map`/`each` on a union — measured and REVERTED (no change) (2026-11-02)
 
 Second attempt at the union-receiver exposure, with the shape iteration 511

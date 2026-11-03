@@ -12579,6 +12579,62 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
      bracket assignment is an expression that evaluates to the stored value,
      the same as Ruby's, so this holds in statement and value position alike. */
   if (recv >= 0 && sp_streq(name, "[]=") && argc == 2) {
+    /* A store at the receiver's LITERAL length is Ruby's APPEND, and Crystal's
+       Array#[]= raises there (`b = [1]; b[1] = 2`). The length is a static fact
+       when the local's single write is an array literal and nothing else mutates
+       it, so an index that equals it becomes `<< value`. An index PAST the length
+       would need Ruby's nil padding (the nil-extension rung) and keeps the
+       existing spelling. */
+    if (recv >= 0 && nt_kind(g->nt, recv) == NK_LocalVariableReadNode &&
+        nt_kind(g->nt, argv[0]) == NK_IntegerNode && cr_recv_pin_kind(g, recv) == 0) {
+      const char *rnm3 = nt_str(g->nt, recv, "name");
+      Scope *rsc3 = comp_scope_of(g->c, recv);
+      int lit3 = -1, writes3 = 0;
+      for (int w3 = 0; rnm3 && w3 < g->nt->count; w3++) {
+        if (nt_kind(g->nt, w3) != NK_LocalVariableWriteNode) continue;
+        const char *wn3 = nt_str(g->nt, w3, "name");
+        if (!wn3 || !sp_streq(wn3, rnm3) || comp_scope_of(g->c, w3) != rsc3) continue;
+        writes3++;
+        int wv3 = nt_ref(g->nt, w3, "value");
+        if (wv3 >= 0 && nt_kind(g->nt, wv3) == NK_ArrayNode) {
+          int eln3 = 0; nt_arr(g->nt, wv3, "elements", &eln3);
+          lit3 = eln3;
+        }
+      }
+      int mutates3 = 0;
+      for (int w3 = 0; rnm3 && w3 < g->nt->count && !mutates3; w3++) {
+        if (w3 == id) continue;    /* this store is the one being emitted */
+        if (nt_kind(g->nt, w3) != NK_CallNode) continue;
+        int cr3 = nt_ref(g->nt, w3, "receiver");
+        if (cr3 < 0 || nt_kind(g->nt, cr3) != NK_LocalVariableReadNode) continue;
+        const char *cn3 = nt_str(g->nt, cr3, "name");
+        if (!cn3 || !sp_streq(cn3, rnm3) || comp_scope_of(g->c, cr3) != rsc3) continue;
+        /* Passing the array to a call could let the callee change its length. */
+        int ac3 = 0; const int *av3 = call_args(g->nt, w3, &ac3);
+        for (int k3 = 0; av3 && k3 < ac3 && !mutates3; k3++) {
+          int a3 = av3[k3];
+          if (a3 < 0 || nt_kind(g->nt, a3) != NK_LocalVariableReadNode) continue;
+          const char *an3 = nt_str(g->nt, a3, "name");
+          if (an3 && sp_streq(an3, rnm3) && comp_scope_of(g->c, a3) == rsc3) mutates3 = 1;
+        }
+        if (mutates3) break;
+        const char *mn3 = nt_str(g->nt, w3, "name");
+        if (mn3 && (sp_streq(mn3, "<<") || sp_streq(mn3, "push") ||
+                    sp_streq(mn3, "concat") || sp_streq(mn3, "unshift") ||
+                    sp_streq(mn3, "insert") || sp_streq(mn3, "pop") ||
+                    sp_streq(mn3, "shift") || sp_streq(mn3, "clear") ||
+                    sp_streq(mn3, "delete_at") || sp_streq(mn3, "[]=")))
+          mutates3 = 1;
+      }
+      long long ix3 = nt_int(g->nt, argv[0], "value", 0);
+      if (writes3 == 1 && lit3 >= 0 && !mutates3 && ix3 == (long long)lit3) {
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, " << ");
+        cr_emit_expr(g, argv[1], b);
+        buf_puts(b, "\n");
+        return 1;
+      }
+    }
     if (cr_recv_gap_array(g, recv)) {
       g->uses_arr_gap = 1;
       buf_puts(b, "sp_arr_gap_store(");
