@@ -7798,6 +7798,27 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 559: Ruby's `Exception#message` IS `#to_s` (2 DIFF→PASS) (2026-11-03)
+
+`test_exception_nonstring_message` differed on four lines: a class overriding
+`to_s` (returning `:sym`, or `42`) must answer `message` with that SAME value,
+because Ruby's `rb_exc_message` calls `to_s`; Crystal's `message` is the internal
+field, so the emitted program answered the raise-time string ("TS"/"TI"). Routing
+the `.message` READ at the call site was tried first and cannot fire: the existing
+arm's global gate is off whenever ANY class defines `message` (this program's `TM`
+does) and the receiver is typed `TY_EXCEPTION`, so the answering class is not
+statically known. Landed per CLASS instead, next to iteration 547's synthesized
+`to_s(io)`: an exception class that defines `to_s` but not `message` emits
+`def message; to_s; end`, so both answer dynamically; a class defining `message`
+keeps its own and one defining neither keeps the synthesized fallback. Manifest
+delta is 5 programs, all re-run through the corpus harness: **2 DIFF→PASS**
+(`test_exception_nonstring_message`, `test_call_plan_renderer_result`) and the
+three held PASSes include iteration 547's and 518's canaries. Both inventory rows
+are owed. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at
+HEAD: **PASS 1,498 / DIFF 72 (0 fixable, 4 rows owed) / EXITDIFF 2 / BUILDFAIL
+311 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-exception-message-is-to-s.md`.
+
 ### M3 iteration 558: a one-parameter pair block over a POLY receiver (latent divergence closed, no corpus move) (2026-11-03)
 
 The residual measured in iteration 557: a ONE-parameter block over a Hash that

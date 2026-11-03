@@ -1183,6 +1183,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       delta 22 programs, **ZERO transitions** over all 22 through the corpus
       harness, probe byte-identical to CRuby, so a latent divergence is closed
       with no corpus move and the counts stay at **1,496 PASS, DIFF 74**.
+      Iteration 559 spells Ruby's rule that `Exception#message` IS `#to_s`: an
+      exception class that defines `to_s` but not `message` now emits
+      `def message; to_s; end`, so a non-String `to_s` answers `message` with the
+      same value (`test_exception_nonstring_message`) where Crystal's internal
+      field was used. Manifest delta is 5 programs with **2 DIFF→PASS**
+      (`test_exception_nonstring_message`, `test_call_plan_renderer_result`) and
+      three held PASSes (including 547's and 518's canaries), so the next adoption
+      should read **1,498 PASS, DIFF 72** (4 rows owed), BUILDFAIL **311**,
+      REFUSED **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

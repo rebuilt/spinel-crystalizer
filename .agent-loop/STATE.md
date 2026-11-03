@@ -1,14 +1,44 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 558: a one-parameter pair block over a POLY
-receiver — latent divergence closed, no corpus move)
-Base commit: `bf08b173b` (iteration 557, the one-parameter Hash block pair Array)
+Last updated: 2026-11-03 (iteration 559: Ruby's `Exception#message` IS `#to_s` —
+2 DIFF→PASS)
+Base commit: `806825946` (iteration 558, the poly pair block)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,494** adopted from `20261103-134719` (0 regressions against the 1,490
-baseline), **1,496 expected at HEAD** (554 +1, 557 +1); DIFF **76** adopted (**0
-fixable**, 56 structural / 20 environmental, **2 rows owed at HEAD**); BUILDFAIL
-**311** adopted, **311 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**
-adopted, **7,276 at HEAD**. Corpus is **9,159** programs.
+baseline), **1,498 expected at HEAD** (554 +1, 557 +1, 559 +2); DIFF **76**
+adopted (**0 fixable**, 56 structural / 20 environmental, **4 rows owed at
+HEAD**); BUILDFAIL **311** adopted, **311 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **7,276** adopted, **7,276 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 559, 2026-11-03): **Ruby's `Exception#message` IS `#to_s`
+(2 DIFF→PASS).** `test_exception_nonstring_message` differed on four lines: a
+class overriding `to_s` (returning `:sym`, or `42`) must answer `message` with
+that SAME value — Ruby's `rb_exc_message` calls `to_s` — while Crystal's `message`
+is the internal field, so the emitted program answered the raise-time string.
+Routing the `.message` READ at the call site was tried first and cannot fire: the
+existing arm's global gate is off whenever ANY class defines `message` (this
+program's `TM` does) and the receiver is typed `TY_EXCEPTION`, so the answering
+class is not statically known. Landed per CLASS, next to iteration 547's
+synthesized `to_s(io)`: an exception class that defines `to_s` but not `message`
+emits `def message; to_s; end`, so both answer dynamically; a class defining
+`message` keeps its own and one defining neither keeps the synthesized fallback.
+Manifest delta is 5 programs, all re-run: **2 DIFF→PASS**
+(`test_exception_nonstring_message`, `test_call_plan_renderer_result`) and the
+three held PASSes include iteration 547's and 518's canaries. Both inventory rows
+are owed. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at
+HEAD: **PASS 1,498 / DIFF 72 (0 fixable, 4 rows owed) / EXITDIFF 2 / BUILDFAIL
+311 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-exception-message-is-to-s.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm
+**1,498 PASS / DIFF 72 / BUILDFAIL 311 / REFUSED 7,276**, and at that adoption the
+FOUR owed rows (`test_issue_3221`, `test_issue_2873`,
+`test_exception_nonstring_message`, `test_call_plan_renderer_result`) are
+removed; (2) a class that defines only `message` and is read through a
+`TY_EXCEPTION` receiver still answers the internal field (the residual of 559);
+(3) `uniq`/`eql?` for a class that DOES define `eql?` and for a non-literal
+receiver; (4) exception `inspect`; (5) the parked class-value model; (6) the
+boxed-container model (PARKED).
 
 Status (iteration 558, 2026-11-03): **a one-parameter pair block over a POLY
 receiver (latent divergence closed, no corpus move).** Iteration 557's residual:
