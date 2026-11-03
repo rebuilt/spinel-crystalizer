@@ -1118,7 +1118,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       while `[]` raises — manifest delta 6 programs, the only transition being
       `test_int_min_range_begin` **DIFF→PASS**, 0 regressions, so the next
       adoption should read **1,491 PASS, DIFF 79** (5 rows owed), BUILDFAIL
-      **311**, REFUSED **7,276**.
+      **311**, REFUSED **7,276**. Iteration 550 makes a builtin class constant
+      STORED IN a literal (`{ "a" => Integer }`, `[String, Integer]`) a Ruby class
+      VALUE through the `SpClassName` shim, complementing `cr_core_class_name`
+      with the Ruby core CLASS names (a user class wins; hash KEYS stay out): the
+      container then renders Ruby's names (`Integer`, `Array`) instead of
+      Crystal's (`Int`, `Array(T)`). Manifest delta is exactly one program,
+      `test_class_in_collection` **DIFF→PASS** (byte-identical to CRuby), 0
+      regressions, so the next adoption should read **1,492 PASS, DIFF 78** (6
+      rows owed), BUILDFAIL **311**, REFUSED **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

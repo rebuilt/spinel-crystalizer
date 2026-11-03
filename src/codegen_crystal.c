@@ -6937,6 +6937,27 @@ static int cr_str_has_ruby_only_replacement(const char *s) {
    Crystal actually defines are listed; anything else (Module, Data, Comparable
    in a value position, ...) has no Crystal form and is left alone to fail
    loudly rather than be mapped to a guess. */
+/* Ruby core CLASS constants (not modules) whose Crystal spelling is the same or
+   different: a value of one of these names is Ruby's class VALUE. A user class
+   of the same name wins. */
+static int cr_is_builtin_class_name(CrGen *g, const char *n) {
+  if (!n) return 0;
+  for (int i = 0; i < g->c->nclasses; i++)
+    if (sp_streq(g->c->classes[i].name, n)) return 0;
+  static const char *const cls[] = {
+    "Object", "BasicObject", "Numeric", "Integer", "Float", "String",
+    "Symbol", "Array", "Hash", "Range", "NilClass", "TrueClass",
+    "FalseClass", "Time", "Regexp", "MatchData", "Exception",
+    "StandardError", "RuntimeError", "ArgumentError", "TypeError",
+    "NameError", "NoMethodError", "IndexError", "KeyError", "RangeError",
+    "IOError", "EOFError", "ZeroDivisionError", "StopIteration", "Proc",
+    "Method", "Class", "Module", "Struct", "IO", "File", "Dir", "Thread",
+    "Fiber", "Enumerator", "Random", "Complex", "Rational", NULL };
+  for (int i = 0; cls[i]; i++)
+    if (sp_streq(n, cls[i])) return 1;
+  return 0;
+}
+
 static const char *cr_core_class_name(CrGen *g, const char *n) {
   for (int i = 0; i < g->c->nclasses; i++)
     if (sp_streq(g->c->classes[i].name, n)) return NULL;   /* a user class wins */
@@ -9486,6 +9507,23 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
            compile-time "undefined constant"). A user class of the same name
            wins, so this only fires for the names Crystal actually has. */
         const char *m = cr_core_class_name(g, n);
+        /* A builtin class constant STORED IN a literal is Ruby's class VALUE:
+           Crystal spells `Integer` as the type `Int`, so a container of
+           metaclasses renders Crystal's names (`Int`, `Array(T)` where Ruby
+           prints `Integer`, `Array`). Emit the name shim so storage and
+           rendering keep Ruby's name. Array elements and hash VALUES only — a
+           shim as a hash KEY would need Ruby's Class#hash/#eql?. */
+        if (m || cr_is_builtin_class_name(g, n)) {
+          int par = g->parent ? g->parent[id] : -1;
+          int store_elem = par >= 0 &&
+              (nt_kind(g->nt, par) == NK_ArrayNode ||
+               (nt_kind(g->nt, par) == NK_AssocNode &&
+                nt_ref(g->nt, par, "value") == id));
+          if (store_elem) {
+            buf_printf(b, "SpClassName.new(\"%s\")", n);
+            return;
+          }
+        }
         if (m) buf_puts(b, m);
         else if (n[0] == '_' || sp_streq(n, "Value") || sp_streq(n, "Box")) {
           char cbuf[512];

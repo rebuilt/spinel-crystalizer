@@ -7798,6 +7798,29 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 550: a builtin class constant STORED IN a literal is a class value (1 DIFF→PASS) (2026-11-03)
+
+`test_class_in_collection` differed on six lines: a class constant in a container
+was spelled with Crystal's TYPE (`Int`, `Array(T)`, `Hash(SpValue, SpValue)`), so
+the container held metaclasses that render Crystal's names, where Ruby prints
+`Integer`/`Array`/`Hash`. Measured first: `{ "a" => String }` already rendered
+"String" (Crystal's spelling is the same), so only the differently-spelled names
+diverged — the fix is the STORED VALUE, not the render site.
+`cr_is_builtin_class_name` adds the Ruby core CLASS names (a user class of the
+same name wins), complementing `cr_core_class_name`, and a class constant that is
+an ARRAY element or a hash VALUE (the parent map decides; a hash KEY is excluded
+because a shim there would need Ruby's `Class#hash`/`#eql?`) is emitted as
+`SpClassName.new("<Ruby name>")`. `SpClassName` is the existing class-value shim,
+so storage, rendering and equality all keep Ruby's name. Manifest delta is
+exactly one program, which goes **DIFF→PASS** (byte-identical to CRuby), and
+three co-checked class-value programs keep their verdicts. Its inventory row is
+owed. Residual: `test_root_constant_shadowed_by_module` keeps its DIFF on `.class`
+of a CONTAINER VALUE (a raw Crystal `.class` renders `Hash(SpValue, SpValue)`) —
+the next seam. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2).
+Counts at HEAD: **PASS 1,492 / DIFF 78 (0 fixable, 6 rows owed) / EXITDIFF 2 /
+BUILDFAIL 311 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-builtin-class-value-in-literal.md`.
+
 ### M3 iteration 549: `String#[range]` is the nilable read (1 DIFF→PASS) (2026-11-03)
 
 `test_int_min_range_begin` died with Crystal's `IndexError` at `p s[(m..)]`
