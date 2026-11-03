@@ -7798,6 +7798,24 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 514: `Exception#message`/`to_s` answer Ruby's class-name fallback (no status change) (2026-11-02)
+
+Measured: Ruby's message/to_s for a message-less user exception is the CLASS NAME
+(`raise E2` → "E2"), while Crystal's `message` is NILABLE (a caller's `.bytes`
+does not compile) and its `to_s` is `""`. A read of `message`/`to_s` on a pure
+EXCEPTION receiver with no program override now emits
+`(__m = (recv).message; __m.nil? || __m.empty? ? sp_ruby_class_name(recv) : __m)` —
+non-nil, with Ruby's class-name fallback. `test_exception_message_nul` builds past
+its first seam and stops on `detailed_message` (a separate Ruby-3.2 method). The
+change touches **100 programs** (every program reading `e.message` on an
+exception), so all 100 were re-run through the corpus harness: 70 PASS, 9 DIFF, 21
+BUILDFAIL, with the only transitions against the adopted baseline being
+pre-existing gains from iterations 488/493/501/507/510 and iteration 510's two
+exposures — no PASS regression, no new DIFF. Gate green (`JOBS=12`, ledger
+agree=107 refuse=19 diverge=2). Counts unchanged: **PASS 1,464**, DIFF **88**
+(2 rows owed), BUILDFAIL **320**, REFUSED **7,285**. Recorded in
+`experiments/2026-11-02-exception-message-class-name-fallback.md`.
+
 ### M3 iteration 513: a store at the literal length is the append Ruby performs (no status change) (2026-11-02)
 
 Crystal's `Array#[]=` does not append at `index == size` (`b = [1]; b[1] = 2`

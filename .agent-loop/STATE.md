@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 513: a store at the literal length appends;
-latent divergence closed, no status change)
+Last updated: 2026-11-02 (iteration 514: `Exception#message`/`to_s` answer
+Ruby's class-name fallback; no status change, 100-program subset green)
 Base commit: `699acaf56` (adoption of run `20261102-063120`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,431** adopted from `20261102-063120` (0 regressions against the 1,405
@@ -19,6 +19,37 @@ REFUSED **7,316** adopted, **7,285 expected at HEAD** (489 −3, 490 −2, 491 +
 492 −6, 493 −1, 494 −1, 495 +2, 496 −8, 498 +1, 502 −1, 505 −3, 507 −2, 509 −1,
 510 −14).
 Corpus is **9,159** programs.
+
+Status (iteration 514, 2026-11-02): **`Exception#message`/`to_s` answer Ruby's
+class-name fallback (no status change).** Measured: Ruby's message/to_s for a
+message-less user exception is the CLASS NAME (`raise E2` → "E2"), while Crystal's
+`message` is NILABLE (a caller's `.bytes` fails to compile) and its `to_s` is
+`""`. A read of `message`/`to_s` on a pure EXCEPTION receiver with no program
+override now emits `(__m = (recv).message; __m.nil? || __m.empty? ?
+sp_ruby_class_name(recv) : __m)` — non-nil, with Ruby's class-name fallback.
+`test_exception_message_nul` builds past its first seam and stops on
+`detailed_message` (a separate Ruby-3.2 method Crystal lacks). The change touched
+**100 programs**, so all 100 were re-run through the corpus harness: 70 PASS, 9
+DIFF, 21 BUILDFAIL, with the only transitions being pre-existing gains from
+iterations 488/493/501/507/510 plus iteration 510's two exposures — no PASS
+regression, no new DIFF. Gate green (`JOBS=12`, ledger agree=107 refuse=19
+diverge=2). Recorded in
+`experiments/2026-11-02-exception-message-class-name-fallback.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run must re-baseline and
+the TWO owed inventory rows removed then; (2) `Exception#detailed_message` (the
+new first seam of `test_exception_message_nul`; Ruby 3.2 renders
+`<class>: <message>` plus the backtrace marker) and the other iteration-510
+exposures (`exception_subclass_result_slot`, `rescue_arms_share_a_name`,
+`rescue_module_bare_reader`, `string_handle_initialize_arms`); (3) the
+nil-extension representation rung (an index PAST the length pads with nils) blocks
+`Array#insert`, `array_gap_is_nil`, `test_int_elem_operand_order`,
+`test_loop_bounded_index_read` and the M2 `fixable` row
+`test_array_pad_through_sequence_receiver`; (4) the union-member list fact would
+unblock the `map`/`each` dispatch (parked at 512) and the older `sub`/`split`
+union row; (5) the class-body two-phase emission (parked with its measured 5 PASS
+/ 1 BUILDFAIL / 3 DIFF split). The driver's next full run must confirm **1,464
+PASS, DIFF 88, BUILDFAIL 320, REFUSED 7,285** and re-baseline.
 
 Status (iteration 513, 2026-11-02): **a store at the literal length appends
 (latent divergence closed, no status change).** Crystal's `Array#[]=` does not

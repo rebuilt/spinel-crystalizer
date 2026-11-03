@@ -879,7 +879,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       length is Ruby's append, and Crystal's `Array#[]=` raises there, so it is now
       emitted as `recv << value` (gated on a single literal write and no other
       mutator or callee hand-off); the manifest is unchanged because no corpus
-      program emits the shape.
+      program emits the shape. Iteration 514 gives `Exception#message`/`to_s`
+      Ruby's answer for a message-less exception (the class name) and makes the
+      read non-nil, verified over all 100 affected programs with 0 PASS
+      regressions and 0 new DIFF; `test_exception_message_nul` moves to
+      `detailed_message`.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

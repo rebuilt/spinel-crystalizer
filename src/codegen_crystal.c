@@ -14427,6 +14427,22 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       (sp_streq(name, "to_s") || sp_streq(name, "message"))) {
     int arg = cr_exception_local_msg_spstr(g, recv);
     if (arg >= 0) { cr_emit_expr(g, arg, b); return 1; }
+    /* Ruby's Exception#message / #to_s answer a STRING: the stored message, or
+       the CLASS NAME when there is none. Crystal's `message` is `String?` and its
+       `to_s` is "" for a message-less exception, so a pure exception receiver
+       takes the class-name fallback (and the value is non-nil, which is what a
+       caller's `.bytes`/`sub` needs). */
+    if (comp_ntype(g->c, recv) == TY_EXCEPTION && cr_node_is_pure_read(g, recv) &&
+        !cr_user_method_ok(g, name, TY_EXCEPTION, 0)) {
+      char mt[48];
+      snprintf(mt, sizeof mt, "__spmsg%d", g->tmp_seq++);
+      buf_printf(b, "(%s = (", mt);
+      cr_emit_recv(g, recv, b);
+      buf_printf(b, ").%s; %s.nil? || %s.empty? ? sp_ruby_class_name(", name, mt, mt);
+      cr_emit_recv(g, recv, b);
+      buf_printf(b, ") : %s)", mt);
+      return 1;
+    }
   }
   /* A Struct constructor that does not pass every member: Ruby leaves the
      omitted ones nil (`Rec.new` on `Struct.new(:id, :name)` answers a Rec whose
