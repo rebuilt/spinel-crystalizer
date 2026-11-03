@@ -7798,6 +7798,27 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 556: the builtin-class VALUE surface — measured and REVERTED (no change) (2026-11-03)
+
+Frontier item (3), `.class` of a container value
+(`test_root_constant_shadowed_by_module`), was measured twice and left at HEAD.
+First, what the shape DOES: a probe (`def h = [1,2].class` / `p([1].class ==
+Array)`) shows the WHOLE program is REFUSED at HEAD (`method 'class' is not in
+the Crystal subset` on the comparison) — the `.class` name shim only answers in a
+RENDER context, so this is a named refusal, not a silent divergence. Attempt 1
+(container literals always take the shim) had a manifest delta of **ZERO
+programs** and turned the refused comparison into a WRONG answer
+(`sp_class_of_exc([1]) == Array` answers false where Ruby answers true).
+Attempt 2 (exempt comparison operands) merely restored HEAD's refusal. Both were
+reverted: the correct fix is the parked class-value model (every `.class` answers
+an `SpClassName`, and a class constant compared against it is an `SpClassName`
+too). The program also needs a class constant in a method's VALUE position
+(`p(C.new().j())` renders `Int` for `Integer`), i.e. two seams of that one model.
+No source change; gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2).
+Counts unchanged at HEAD: **PASS 1,495 / DIFF 75 (0 fixable, 1 row owed) /
+EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-builtin-class-value-refused.md`.
+
 ### M3 iteration 555: run `20261103-134719` adopted (1,494 PASS) (2026-11-03)
 
 The driver's delta run at the iteration-553 HEAD (`7105d9f7f`) is adopted:

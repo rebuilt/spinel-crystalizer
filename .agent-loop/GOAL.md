@@ -1162,7 +1162,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       and the four stale inventory rows the run named are removed (76 classified
       rows: 0 fixable, 56 structural, 20 environmental). Iteration 554 landed after
       the run, so HEAD expects **1,495 PASS, DIFF 75** (1 row owed), BUILDFAIL
-      **311**, REFUSED **7,276**.
+      **311**, REFUSED **7,276**. Iteration 556 measured the builtin-class VALUE
+      surface (`.class` of a container value) twice and reverted both attempts
+      (no source change): the shape is REFUSED at HEAD on the comparison line, a
+      container-literal fold had a manifest delta of ZERO programs and turned
+      that refusal into a wrong answer, and exempting comparison operands just
+      restored the refusal. The correct fix is the parked class-value model,
+      which is also what `test_root_constant_shadowed_by_module`'s second seam
+      (a class constant in a method VALUE position) needs.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

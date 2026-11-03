@@ -1,14 +1,42 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 555: run `20261103-134719` adopted at
-1,494 PASS; four stale inventory rows removed)
-Base commit: `a2c8cd4e0` (iteration 554, `rand` over an empty integer range)
+Last updated: 2026-11-03 (iteration 556: the builtin-class VALUE surface —
+measured and REVERTED, no source change)
+Base commit: `c1a4d224c` (iteration 555, run `20261103-134719` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,494** adopted from `20261103-134719` (0 regressions against the 1,490
 baseline), **1,495 expected at HEAD** (554 +1); DIFF **76** adopted (**0
 fixable**, 56 structural / 20 environmental, **1 row owed at HEAD**); BUILDFAIL
 **311** adopted, **311 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**
 adopted, **7,276 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 556, 2026-11-03): **the builtin-class VALUE surface measured and
+REVERTED (no change).** Frontier item (3) (`.class` of a container value,
+`test_root_constant_shadowed_by_module`) was measured twice. A probe shows the
+shape is REFUSED at HEAD on the comparison line (`method 'class' is not in the
+Crystal subset`), because the `.class` name shim only answers in a RENDER
+context — so it is a named refusal, not a silent divergence. Attempt 1
+(container literals always take the shim) had a manifest delta of ZERO programs
+and turned the refused comparison into a WRONG answer
+(`sp_class_of_exc([1]) == Array` answers false, Ruby answers true); attempt 2
+(exempt comparison operands) only restored HEAD's refusal. Both reverted. The
+correct fix is the parked class-value model (every `.class` answers
+`SpClassName`, and a class constant compared against it is an `SpClassName`
+too); the program also needs a class constant in a method VALUE position
+(`p(C.new().j())` renders `Int` for `Integer`). No source change, gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts unchanged: **PASS
+1,495 / DIFF 75 (0 fixable, 1 row owed) / EXITDIFF 2 / BUILDFAIL 311 / REFUSED
+7,276**. Recorded in `experiments/2026-11-03-builtin-class-value-refused.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm
+**1,495 PASS / DIFF 75 / BUILDFAIL 311 / REFUSED 7,276**, and at that adoption the
+owed `test_issue_3221` row is removed; (2) `uniq`/`eql?` for a class that DOES
+define `eql?`, and for a non-literal receiver, still dedupe with `==`; (3)
+exception `inspect` still uses Crystal's rendering; (4) the parked class-value
+model (builtin classes as values, `.class` comparisons) is now the measured
+blocker of `test_root_constant_shadowed_by_module` and the remaining
+class-display rows; (5) the remaining `setbyte` exposures need parked models;
+(6) the boxed-container model (PARKED).
 
 Status (iteration 555, 2026-11-03): **run `20261103-134719` adopted (1,494
 PASS).** The driver's delta run at the iteration-553 HEAD `7105d9f7f` reports
