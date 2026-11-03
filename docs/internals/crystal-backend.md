@@ -7798,6 +7798,35 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 539: `String#setbyte` on the mutable-String model (2 REFUSED→PASS) (2026-11-03)
+
+The verbatim sole-obstacle survey at HEAD found `method 'setbyte' is not in the
+Crystal subset` as a 10-program sole-obstacle bucket, and every program in the
+whole 15-program `setbyte` family is a mutable-String (`SpStr`) program.
+`setbyte` was already listed as a String mutator in `cr_local_mutated_string`, so
+the receiver side of the model already existed; only the translation was missing.
+Ruby's rules were measured first: `setbyte(i, v)` writes `v`'s LOW BYTE, answers
+the ARGUMENT (not the byte, and a Float stays a Float), counts a negative index
+from the end, raises `IndexError` naming the ORIGINAL index, and sizes the
+receiver by its byte LENGTH (a NUL-prefixed buffer keeps its stored length). A
+narrow gate (definite `SpStr` only) was measured first and gave **0 PASS**: most
+receivers are typed `String | SpStr` (an ivar read, an `attr_reader` result, an
+`Array#pack` result, a `+` result). The landed form is a gated
+`sp_str_setbyte(s : SpStr, …)` (seek in the `SpStr`'s `IO::Memory`, write one
+byte, restore the position) plus a generic overload that writes when the runtime
+value `is_a?(SpStr)` — the same defensive arm `sp_mut_shovel`/`sp_mut_concat`
+already have — and `cr_local_write_is_spstr_reader`, which follows a local whose
+SINGLE write is a call that may answer the mutable handle (`b = h.buf`).
+Manifest delta is exactly six programs (all REFUSED at the baseline): **2
+REFUSED→PASS** (`test_reader_read_only_no_copy`, `test_setbyte_handle_in_place`)
+and 4 REFUSED→BUILDFAIL exposures that move to their next seam. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,481 /
+DIFF 85 (0 fixable) / EXITDIFF 2 / BUILDFAIL 314 / REFUSED 7,277**. The 9
+remaining `setbyte` refusals have a plain immutable String receiver (a literal, a
+`+`/`pack` result, a multi-write local) — the parked immutable-String mutability
+model, not a second seam. Recorded in
+`experiments/2026-11-03-setbyte-mutable-string.md`.
+
 ### M3 iteration 538: a rescue variable shared by two clauses asserts at its message read (1 BUILDFAIL→PASS) (2026-11-03)
 
 `test_rescue_arms_share_a_name`: two rescue clauses binding the SAME name share

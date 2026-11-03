@@ -1,15 +1,47 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 538: a rescue variable shared by two clauses
-asserts at its message read — 1 BUILDFAIL→PASS; the driver's run
-`20261103-000556` is CORRUPTED and must be re-run)
-Base commit: `609c2a61c` (iteration 537, the array twin measured and reverted)
+Last updated: 2026-11-03 (iteration 539: `String#setbyte` on the mutable-String
+model — 2 REFUSED→PASS)
+Base commit: `991a56c01` (iteration 538, the shared-rescue-variable message assert)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,475** adopted from `20261102-230352` (0 regressions against the 1,468
-baseline), **1,479 expected at HEAD** (534 +1, 536 +2, 538 +1); DIFF **85** (**0
-fixable**, 64 structural / 21 environmental, 0 rows owed); BUILDFAIL **312**
-adopted, **310 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,285**
-adopted, **7,283 expected at HEAD**. Corpus is **9,159** programs.
+baseline), **1,481 expected at HEAD** (534 +1, 536 +2, 538 +1, 539 +2); DIFF **85**
+(**0 fixable**, 64 structural / 21 environmental, 0 rows owed); BUILDFAIL **312**
+adopted, **314 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,285**
+adopted, **7,277 expected at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 539, 2026-11-03): **`String#setbyte` on the mutable-String
+model (2 REFUSED→PASS).** The verbatim sole-obstacle survey at HEAD put
+`setbyte` at a 10-program sole-obstacle bucket, and the whole 15-program family is
+the mutable-String representation. Ruby's rules were probed first (the write is
+`v`'s LOW BYTE, the answer is the ARGUMENT, a negative index counts from the end,
+the `IndexError` text names the ORIGINAL index, and the length is the byte SIZE,
+so a NUL-prefixed buffer works). A narrow gate (definite `SpStr` only) was
+measured first and gave **0 PASS** — most receivers are typed `String | SpStr`
+(an ivar read, an `attr_reader` result, an `Array#pack` result, a `+` result). The
+landed form is a gated `sp_str_setbyte(s : SpStr, …)` (seek in the `SpStr`'s
+`IO::Memory`, write the byte, restore the position) plus a generic overload that
+writes only when the runtime value `is_a?(SpStr)` (the defensive arm
+`sp_mut_shovel`/`sp_mut_concat` already have), and
+`cr_local_write_is_spstr_reader` (a local whose single write is a call that may
+answer the mutable handle — `b = h.buf`). Manifest delta is exactly six programs,
+all REFUSED at the baseline: **2 REFUSED→PASS** (`test_reader_read_only_no_copy`,
+`test_setbyte_handle_in_place`) and 4 REFUSED→BUILDFAIL exposures. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,481 /
+DIFF 85 (0 fixable) / EXITDIFF 2 / BUILDFAIL 314 / REFUSED 7,277**. The 9
+remaining `setbyte` refusals have a plain immutable String receiver (a literal, a
+`+`/`pack` result, a multi-write local) — the parked immutable-String mutability
+model. Recorded in `experiments/2026-11-03-setbyte-mutable-string.md`.
+
+Next item, evidence-ordered: (1) the driver must RE-RUN (the `20261103-000556`
+artifacts are unusable) and confirm **1,481 PASS / DIFF 85 / BUILDFAIL 314 /
+REFUSED 7,277**; (2) the four `setbyte` build exposures are each one seam
+(`SpStr#split`, a mutable-String Hash key, a `Packed` annotation, the self-new
+class pin) — the mutable-String method surface; (3) the boxed-container model
+(PARKED, blocking both container families); (4) union dispatch — the
+emitted-member list, needed by `IO#readpartial`, map/each-on-a-union and the
+class-value singletons; (5) the ivar gap residual; (6) class-value `new` /
+`Class#allocate` (PARKED).
 
 Status (iteration 538, 2026-11-03): **a rescue variable shared by two clauses
 asserts at its message read (1 BUILDFAIL→PASS).** `test_rescue_arms_share_a_name`

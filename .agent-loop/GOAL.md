@@ -1018,6 +1018,18 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       read **1,479 PASS, DIFF 85**, BUILDFAIL **310**, REFUSED **7,283**. (The
       driver's run `20261103-000556` is CORRUPTED — its results/gate/meta files
       are 0 bytes after a server restart — and must be re-run before adopting.)
+      Iteration 539 teaches `String#setbyte` on the mutable-String model: the
+      write is the value's LOW BYTE, the answer is the ARGUMENT, a negative index
+      counts from the end, the `IndexError` text names the ORIGINAL index, and the
+      length is the byte SIZE (a NUL-prefixed buffer works) — a gated
+      `sp_str_setbyte` seeks in the `SpStr`'s buffer, a generic `is_a?(SpStr)` arm
+      covers the `String | SpStr` receivers the narrow gate measured at 0 PASS,
+      and `cr_local_write_is_spstr_reader` follows a local whose single write is a
+      reader of a mutable-string ivar. **2 REFUSED→PASS**
+      (`test_reader_read_only_no_copy`, `test_setbyte_handle_in_place`) and 4
+      REFUSED→BUILDFAIL exposures; manifest delta exactly six programs, so the
+      next adoption should read **1,481 PASS, DIFF 85**, BUILDFAIL **314**,
+      REFUSED **7,277**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

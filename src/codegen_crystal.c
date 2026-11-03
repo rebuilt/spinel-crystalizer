@@ -543,6 +543,9 @@ typedef struct {
   int uses_str_getbyte; /* String#getbyte was emitted; the byte-answering
                            helper (negative index, nil out of range) is
                            appended then. */
+  int uses_str_setbyte; /* String#setbyte on a mutable SpStr was emitted; the
+                           in-place byte-writing helper (Ruby's negative index,
+                           IndexError text and value answer) is appended then. */
   int uses_str_swapcase_bang; /* String#swapcase! on a mutable SpStr was
                            emitted; the case-flipping in-place helper is
                            appended then. */
@@ -2085,6 +2088,28 @@ static int cr_call_returns_spstr_ivar(CrGen *g, int recv) {
     }
   }
   return 0;
+}
+
+/* A local whose single write in its scope is a call that may answer the mutable
+   SpStr (`b = h.buf` over a reader of a mutable-string ivar): its emitted Crystal
+   type is `String | SpStr`, so a mutator on it needs the runtime dispatch. */
+static int cr_local_write_is_spstr_reader(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, id, "name");
+  Scope *sc = comp_scope_of(g->c, id);
+  if (!n || !sc) return 0;
+  int seen = 0, ok = 0;
+  for (int w = 0; w < g->nt->count; w++) {
+    if (nt_kind(g->nt, w) != NK_LocalVariableWriteNode) continue;
+    const char *wn = nt_str(g->nt, w, "name");
+    if (!wn || !sp_streq(wn, n)) continue;
+    if (comp_scope_of(g->c, w) != sc) continue;
+    if (++seen > 1) return 0;
+    int v = nt_ref(g->nt, w, "value");
+    ok = v >= 0 && (cr_call_returns_spstr_ivar(g, v) ||
+                    cr_value_is_spstr(g, v));
+  }
+  return seen == 1 && ok;
 }
 
 /* Like cr_value_may_spstr, but an if/unless expression may answer an SpStr
@@ -15450,6 +15475,31 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     g->nil_ok = sav;
     return 1;
   }
+  /* Ruby's String#setbyte(i, v) writes byte i of the receiver in place and
+     answers the VALUE (not the byte). Crystal has no setbyte, so the gated
+     helper seeks in the mutable SpStr's buffer. A receiver the emitter types
+     `String | SpStr` dispatches on the runtime arm; a definite immutable
+     String (a literal, a `+` result) keeps the refusal, because Ruby raises
+     FrozenError for a literal and the backend does not model the frozen bit. */
+  if (recv >= 0 && argc == 2 && block < 0 && sp_streq(name, "setbyte") &&
+      comp_ntype(g->c, argv[0]) == TY_INT &&
+      comp_ntype(g->c, argv[1]) == TY_INT &&
+      !cr_user_method_ok(g, name, srt, 0) &&
+      (cr_value_is_spstr(g, recv) || cr_read_is_spstr(g, recv) ||
+       cr_read_may_spstr(g, recv) || cr_value_may_spstr(g, recv) ||
+       cr_call_returns_spstr_ivar(g, recv) ||
+       cr_local_write_is_spstr_reader(g, recv) ||
+       comp_ntype(g->c, recv) == TY_STRBUF)) {
+    g->uses_str_setbyte = 1;
+    buf_puts(b, "sp_str_setbyte(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[1], b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* A value that may be an SpStr in a mixed union needs runtime dispatch for
      these mutators; a plain array/poly receiver must not take this path. */
   if (recv >= 0 && !cr_user_method_ok(g, name, srt, 0) &&
@@ -25949,6 +25999,30 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  when SpStr then sp_str_getbyte(v.to_s, i)\n"
     "  else raise NoMethodError.new(\"undefined method 'getbyte' for an instance of #{v.class}\")\n"
     "  end\n"
+    "end\n\n");
+
+  /* Ruby's String#setbyte(i, v) writes byte i in place (a negative index counts
+     from the end, an index outside [-size, size) raises IndexError naming the
+     ORIGINAL index, and the value is masked to its low byte); it answers the
+     VALUE. A mutable Ruby String is an SpStr here, so the write seeks in its
+     buffer. A receiver the emitter types `String | SpStr` reaches the generic
+     arm, which writes when the runtime value is the mutable handle -- the same
+     defensive shape sp_mut_shovel/sp_mut_concat have (a plain Crystal String
+     cannot be written in place and is not produced for a Ruby-mutable slot). */
+  if (g.uses_str_setbyte) buf_puts(&b,
+    "def sp_str_setbyte(s : SpStr, i : Int, v : Int) : Int64\n"
+    "  n = s.bytesize.to_i64\n"
+    "  idx = i < 0 ? i + n : i.to_i64\n"
+    "  raise IndexError.new(\"index #{i} out of string\") if idx < 0 || idx >= n\n"
+    "  io = s.io\n"
+    "  p0 = io.pos\n"
+    "  io.pos = idx\n"
+    "  io.write_byte((v & 0xff).to_u8)\n"
+    "  io.pos = p0\n"
+    "  v.to_i64\n"
+    "end\n"
+    "def sp_str_setbyte(x, i : Int, v : Int) : Int64\n"
+    "  x.is_a?(SpStr) ? sp_str_setbyte(x, i, v) : v.to_i64\n"
     "end\n\n");
 
   if (g.uses_file_pipe_p) buf_puts(&b,
