@@ -7798,6 +7798,29 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 541: `**=` on a Float element carrier (1 REFUSED→PASS) (2026-11-03)
+
+`test_index_op_write_int_operand_float_elem` was refused at `@v[2] **= d` on an
+`Array(Float64)` field (a concrete carrier and a single index, but `**` was
+outside the compound-assignment operator list). Two neighbouring items were
+MEASURED and rejected first: (1) the `Packed` rename plus `bytes` on a
+`String | SpStr` receiver turns `test_embedded_nul_promoted_handle` from BUILDFAIL
+into a DIFF (its `"\0" * 8` is a plain immutable String, so the receiver reaches
+the generic SpStr arm and no-ops — the parked immutable-String mutability model),
+so both pieces were reverted; (2) the rest of the `index_op_write` bucket
+(`test_issue_3168` et al.) has a receiver the analyzer types **TY_POLY**
+(instrumented), i.e. the boxed-container rung. Landed: the operator list gains
+`**` ONLY for a `TY_FLOAT_ARRAY` receiver — Ruby's `Float#**` and Crystal's are
+the same double-precision power — while an INTEGER carrier keeps the refusal
+(`1 << 63` / `2 ** 64` are Bignums in Ruby and wrap or raise in Crystal's Int64).
+Measured through the corpus harness: **REFUSED→PASS**
+(`test_index_op_write_int_operand_float_elem`), the two co-checked shape siblings
+hold (`index_opassign_fused`, `issue_3168` still REFUSED), and the manifest delta
+is exactly that one program. Gate green (`JOBS=12`, ledger agree=107 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,483 / DIFF 85 (0 fixable) / EXITDIFF 2 /
+BUILDFAIL 314 / REFUSED 7,275**. Recorded in
+`experiments/2026-11-03-float-index-pow-assign.md`.
+
 ### M3 iteration 540: a mutable String hash key is passed by value (1 REFUSED→PASS) (2026-11-03)
 
 Iteration 539's `setbyte` rung exposed `test_hash_key_mutate_rehash` as

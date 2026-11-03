@@ -1038,7 +1038,18 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `.cr` was measured byte-identical to CRuby first, the manifest delta is
       exactly one program, and it goes **REFUSED→PASS**
       (`test_hash_key_mutate_rehash`), so the next adoption should read **1,482
-      PASS, DIFF 85**, BUILDFAIL **314**, REFUSED **7,276**.
+      PASS, DIFF 85**, BUILDFAIL **314**, REFUSED **7,276**. Iteration 541 claims
+      `a[i] **= v` on a FLOAT element carrier: Ruby's `Float#**` and Crystal's
+      are the same double-precision power, so `TY_FLOAT_ARRAY` receivers take the
+      native compound assignment — an INTEGER carrier keeps the refusal (`1 << 63`
+      / `2 ** 64` are Bignums in Ruby, wrap or raise in Crystal's Int64). The
+      `Packed`-rename + union-`bytes` variant was measured first and REVERTED (it
+      turns `test_embedded_nul_promoted_handle` BUILDFAIL→DIFF: its `"\0" * 8` is
+      an immutable String, the parked mutability model), as was the whole
+      bitwise/shift operator family (no extra gain). Manifest delta is exactly one
+      program, which goes **REFUSED→PASS**
+      (`test_index_op_write_int_operand_float_elem`), so the next adoption should
+      read **1,483 PASS, DIFF 85**, BUILDFAIL **314**, REFUSED **7,275**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

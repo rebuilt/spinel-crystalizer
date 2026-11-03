@@ -1,16 +1,46 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 540: a mutable String hash key is passed by
-value — 1 REFUSED→PASS)
-Base commit: `811dea885` (iteration 539, `String#setbyte` on the mutable-String
-model)
+Last updated: 2026-11-03 (iteration 541: `**=` on a Float element carrier —
+1 REFUSED→PASS)
+Base commit: `826cb0e61` (iteration 540, a mutable String hash key by value)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,475** adopted from `20261102-230352` (0 regressions against the 1,468
-baseline), **1,482 expected at HEAD** (534 +1, 536 +2, 538 +1, 539 +2, 540 +1);
-DIFF **85** (**0 fixable**, 64 structural / 21 environmental, 0 rows owed);
-BUILDFAIL **312** adopted, **314 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,285** adopted, **7,276 expected at HEAD**. Corpus is **9,159**
-programs.
+baseline), **1,483 expected at HEAD** (534 +1, 536 +2, 538 +1, 539 +2, 540 +1,
+541 +1); DIFF **85** (**0 fixable**, 64 structural / 21 environmental, 0 rows
+owed); BUILDFAIL **312** adopted, **314 expected at HEAD**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,285** adopted, **7,275 expected at HEAD**. Corpus is
+**9,159** programs.
+
+Status (iteration 541, 2026-11-03): **`**=` on a Float element carrier
+(1 REFUSED→PASS).** `test_index_op_write_int_operand_float_elem` was refused at
+`@v[2] **= d` on an `Array(Float64)` field: a concrete carrier and a single
+index, but `**` was outside the compound-assignment operator list. Two
+neighbouring frontier items were MEASURED and rejected first: (1) the `Packed`
+rename plus `bytes` on a `String | SpStr` receiver turns
+`test_embedded_nul_promoted_handle` BUILDFAIL→DIFF (its `"\0" * 8` is a plain
+immutable String, so the receiver reaches the generic SpStr arm and no-ops — the
+parked immutable-String mutability model), so both pieces were reverted; (2) the
+rest of the `index_op_write` bucket has a receiver the analyzer types TY_POLY
+(instrumented), i.e. the boxed-container rung. The landed operator arm claims
+`**` ONLY for a `TY_FLOAT_ARRAY` receiver (Ruby's and Crystal's `Float#**` are
+the same double-precision power); an INTEGER carrier keeps the refusal because
+`1 << 63` / `2 ** 64` are Bignums in Ruby and wrap or raise in Crystal's Int64.
+Manifest delta is exactly the one program, which goes REFUSED→PASS; the two
+co-checked shape siblings hold. Gate green (`JOBS=12`, ledger agree=107 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,483 / DIFF 85 (0 fixable) / EXITDIFF 2 /
+BUILDFAIL 314 / REFUSED 7,275**. Recorded in
+`experiments/2026-11-03-float-index-pow-assign.md`.
+
+Next item, evidence-ordered: (1) the driver must RE-RUN (the `20261103-000556`
+artifacts are unusable) and confirm **1,483 PASS / DIFF 85 / BUILDFAIL 314 /
+REFUSED 7,275**; (2) the two remaining `setbyte` build exposures need the parked
+models — `test_embedded_nul_promoted_handle` the immutable-String mutability
+model (`*`/`+`/`pack` results) and `test_invalid_utf8_split_one_and_setbyte` the
+invalid-UTF-8 `ArgumentError` rule; (3) `test_self_new_pins_its_own_class` (a
+constructor parameter given a `String | SpStr`) needs the scan-time reader
+evidence in the SpStr parameter marking; (4) the boxed-container model (PARKED,
+blocking both container families and the whole `index_op_write` poly bucket);
+(5) union dispatch — the emitted-member list; (6) class-value `new` (PARKED).
 
 Status (iteration 540, 2026-11-03): **a mutable String hash key is passed by
 value (1 REFUSED→PASS).** Iteration 539's `setbyte` rung exposed

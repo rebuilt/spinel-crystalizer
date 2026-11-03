@@ -21528,7 +21528,14 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
       if (irecv >= 0 && iop && ival >= 0 && in == 1 && iav && concrete_ct &&
           cr_recv_pin_kind(g, irecv) == 0 &&
           (sp_streq(iop, "+") || sp_streq(iop, "-") || sp_streq(iop, "*") ||
-           sp_streq(iop, "/") || sp_streq(iop, "%"))) {
+           sp_streq(iop, "/") || sp_streq(iop, "%") ||
+           /* `**=` is claimed only on a FLOAT element carrier: Ruby's
+              Float#** and Crystal's agree for a Float base (both are the
+              double-precision power), while an INTEGER carry can leave 64
+              bits (`2 ** 64` is a Bignum in Ruby), which would diverge
+              silently. The shift/bitwise forms are deliberately NOT claimed
+              for the same reason (`1 << 63` is a Bignum too). */
+           (sp_streq(iop, "**") && irt == TY_FLOAT_ARRAY))) {
         cr_indent(b, indent);
         cr_emit_recv(g, irecv, b);
         buf_puts(b, "[");
