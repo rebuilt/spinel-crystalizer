@@ -7798,6 +7798,25 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 561: `message` on an override-less exception answers `to_s` (latent divergence closed, no corpus move) (2026-11-03)
+
+Iteration 559's residual: `Exception#message` IS `#to_s`, so a class with NO
+`message` override answers `to_s` — the program's own, or the message/class-name
+fallback. 559 covered only a class that overrides `to_s`; a class with neither
+kept Crystal's internal field, which is **nil** for a bare `raise A` while CRuby
+answers the class name (`begin; raise A; rescue => e; p e.message; end` → "A",
+and `raise A, "x"` → "x"). The per-class rule is widened: ANY user exception
+class that does not define `message` emits `def message; to_s; end`, which is
+exactly Ruby's answer (the user's `to_s` where there is one, otherwise 547's
+synthesized message/class-name fallback); a class defining `message` keeps its
+own. Manifest delta is 34 programs, all re-run through the corpus harness with
+**ZERO transitions** (no PASS lost, no new DIFF, no gain), and the probe is
+byte-identical to CRuby. A latent divergence closed with no corpus move. Gate
+green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at HEAD
+unchanged: **PASS 1,498 / DIFF 72 (0 fixable, 2 rows owed) / EXITDIFF 2 /
+BUILDFAIL 311 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-message-is-to-s-all-exceptions.md`.
+
 ### M3 iteration 560: run `20261103-143658` adopted (1,496 PASS) (2026-11-03)
 
 The driver's delta run at the iteration-558 HEAD (`bf08b173b`) is adopted:

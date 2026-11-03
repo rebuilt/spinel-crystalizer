@@ -23041,15 +23041,14 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
                 "  end\n");
   }
   /* Ruby's Exception#message IS #to_s (`rb_exc_message` calls `to_s`), so a
-     class that overrides `to_s` but not `message` answers BOTH with the same
-     value — a non-String included (`class TS < StandardError; def to_s; :sym;
-     end` answers :sym from #message). Crystal's `message` is the internal
-     field, so the override is spelled here. A class that defines `message`
-     keeps its own, and one that defines neither keeps the synthesized `to_s`
-     above (and the emitter's message fallback). */
+     class that does not override `message` answers it with `to_s`: the program's
+     own override (`class TS < StandardError; def to_s; :sym; end` answers :sym
+     from #message, a non-String included) or the synthesized message/class-name
+     fallback above. Crystal's `message` is the internal field (nil for a bare
+     `raise E`), which is why the spelling is emitted here. A class that defines
+     `message` keeps its own. */
   if (!is_module && !ci->is_struct && !ci->is_data &&
       (int)(ci - g->c->classes) >= 0 && cr_exception_superclass(g, ci) != NULL &&
-      cr_method_scope_in_chain(g, "to_s", (int)(ci - g->c->classes)) &&
       !cr_method_scope_in_chain(g, "message", (int)(ci - g->c->classes))) {
     buf_puts(b, "  def message\n    to_s\n  end\n");
   }

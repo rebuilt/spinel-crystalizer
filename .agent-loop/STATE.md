@@ -1,14 +1,37 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 560: run `20261103-143658` adopted at
-1,496 PASS; two stale inventory rows removed)
-Base commit: `013de7246` (iteration 559, `Exception#message` IS `#to_s`)
+Last updated: 2026-11-03 (iteration 561: `message` on an override-less exception
+answers `to_s` — latent divergence closed, no corpus move)
+Base commit: `7413d1f71` (iteration 560, run `20261103-143658` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,496** adopted from `20261103-143658` (0 regressions against the 1,494
 baseline), **1,498 expected at HEAD** (559 +2); DIFF **74** adopted (**0
 fixable**, 56 structural / 18 environmental, **2 rows owed at HEAD**); BUILDFAIL
 **311** adopted, **311 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**
 adopted, **7,276 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 561, 2026-11-03): **`message` on an override-less exception
+answers `to_s` (latent divergence closed, no corpus move).** Iteration 559's
+residual: `Exception#message` IS `#to_s`, so a class with NO `message` override
+answers `to_s`; 559 covered only a class that overrides `to_s`, while a class
+with neither kept Crystal's internal field — nil for a bare `raise A` where CRuby
+answers the class name. The per-class rule is widened: ANY user exception class
+that does not define `message` emits `def message; to_s; end` (the user's `to_s`
+where there is one, otherwise 547's synthesized message/class-name fallback); a
+class defining `message` keeps its own. Manifest delta is 34 programs, all re-run
+through the corpus harness with **ZERO transitions** (no PASS lost, no new DIFF,
+no gain), and the probe is byte-identical to CRuby. Gate green (`JOBS=12`, ledger
+agree=107 refuse=19 diverge=2). Counts at HEAD unchanged: **PASS 1,498 / DIFF 72
+(0 fixable, 2 rows owed) / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276**.
+Recorded in `experiments/2026-11-03-message-is-to-s-all-exceptions.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm
+**1,498 PASS / DIFF 72 / BUILDFAIL 311 / REFUSED 7,276**, and at that adoption the
+two owed rows (`test_exception_nonstring_message`,
+`test_call_plan_renderer_result`) are removed; (2) `uniq`/`eql?` for a class that
+DOES define `eql?` and for a non-literal receiver; (3) exception `inspect` uses
+Crystal's rendering; (4) the parked class-value model; (5) the remaining
+`setbyte` exposures need parked models; (6) the boxed-container model (PARKED).
 
 Status (iteration 560, 2026-11-03): **run `20261103-143658` adopted (1,496
 PASS).** The driver's delta run at the iteration-558 HEAD `bf08b173b` reports

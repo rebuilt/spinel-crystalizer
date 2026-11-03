@@ -1199,7 +1199,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       named are removed (74 classified rows: 0 fixable, 56 structural, 18
       environmental). Iteration 559's two gains landed after the run, so HEAD
       expects **1,498 PASS, DIFF 72** (2 rows owed), BUILDFAIL **311**, REFUSED
-      **7,276**.
+      **7,276**. Iteration 561 widens 559's per-class rule: ANY user exception
+      class that does not define `message` emits `def message; to_s; end`, so a
+      class with NEITHER override answers `to_s` (the synthesized class-name
+      fallback) where Crystal's internal field was nil for a bare `raise A`.
+      Manifest delta 34 programs, **ZERO transitions**, probe byte-identical to
+      CRuby — a latent divergence closed, counts unchanged at **1,498 PASS, DIFF
+      72**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
