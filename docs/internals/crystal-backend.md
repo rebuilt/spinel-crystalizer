@@ -7798,6 +7798,28 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 540: a mutable String hash key is passed by value (1 REFUSED→PASS) (2026-11-03)
+
+Iteration 539's `setbyte` rung exposed `test_hash_key_mutate_rehash` as
+`expected argument #1 to 'Hash(String, Int64)#[]=' to be String, not SpStr`. The
+program is exactly Ruby's hash-key rule: `Hash#[]=` duplicates and freezes a
+String key and every lookup compares by CONTENT, so a key mutated afterwards
+(`s.setbyte(0, 66)`) is stored as the SNAPSHOT taken at the store — the emitted
+`Hash(String, Int64)` simply rejects the `SpStr` handle. Hand-patching the
+emitted `.cr` to `h[(s).to_s]` / `h[(s).to_s] = 9` (and the same for the later
+`replace` key) was measured first: it builds and its stdout/exit status are
+byte-identical to CRuby. `cr_str_keyed_hash(TyKind)` now names the kinds spelled
+`Hash(String, V)` (`TY_STR_INT_HASH`, `TY_STR_STR_HASH`, `TY_STR_POLY_HASH`) and
+the index READ and STORE sites pass a definite `SpStr` key by value; the boxed
+`box_key` spellings are untouched. Manifest delta is exactly one program, which
+goes **REFUSED→PASS** (`test_hash_key_mutate_rehash`); the four co-checked
+programs keep their statuses. The same conversion for `fetch`/`key?`/`delete`/
+`include?`/`dig` is measured as not a corpus gain today and stays untouched.
+Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at HEAD:
+**PASS 1,482 / DIFF 85 (0 fixable) / EXITDIFF 2 / BUILDFAIL 314 / REFUSED
+7,276**. Recorded in
+`experiments/2026-11-03-hash-key-mutable-string-snapshot.md`.
+
 ### M3 iteration 539: `String#setbyte` on the mutable-String model (2 REFUSED→PASS) (2026-11-03)
 
 The verbatim sole-obstacle survey at HEAD found `method 'setbyte' is not in the

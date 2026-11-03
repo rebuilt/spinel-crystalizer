@@ -1029,7 +1029,16 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       (`test_reader_read_only_no_copy`, `test_setbyte_handle_in_place`) and 4
       REFUSED→BUILDFAIL exposures; manifest delta exactly six programs, so the
       next adoption should read **1,481 PASS, DIFF 85**, BUILDFAIL **314**,
-      REFUSED **7,277**.
+      REFUSED **7,277**. Iteration 540 passes a mutable String HASH KEY by value:
+      Ruby's `Hash#[]=` duplicates and freezes a String key and every lookup
+      compares by content, so `(key).to_s` is exactly Ruby's key — a
+      `cr_str_keyed_hash(TyKind)` gate now names the kinds spelled
+      `Hash(String, V)` and the index READ and STORE sites convert a definite
+      `SpStr` key (the boxed spellings are untouched). The hand-patched emitted
+      `.cr` was measured byte-identical to CRuby first, the manifest delta is
+      exactly one program, and it goes **REFUSED→PASS**
+      (`test_hash_key_mutate_rehash`), so the next adoption should read **1,482
+      PASS, DIFF 85**, BUILDFAIL **314**, REFUSED **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

@@ -1,14 +1,43 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 539: `String#setbyte` on the mutable-String
-model — 2 REFUSED→PASS)
-Base commit: `991a56c01` (iteration 538, the shared-rescue-variable message assert)
+Last updated: 2026-11-03 (iteration 540: a mutable String hash key is passed by
+value — 1 REFUSED→PASS)
+Base commit: `811dea885` (iteration 539, `String#setbyte` on the mutable-String
+model)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,475** adopted from `20261102-230352` (0 regressions against the 1,468
-baseline), **1,481 expected at HEAD** (534 +1, 536 +2, 538 +1, 539 +2); DIFF **85**
-(**0 fixable**, 64 structural / 21 environmental, 0 rows owed); BUILDFAIL **312**
-adopted, **314 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,285**
-adopted, **7,277 expected at HEAD**. Corpus is **9,159** programs.
+baseline), **1,482 expected at HEAD** (534 +1, 536 +2, 538 +1, 539 +2, 540 +1);
+DIFF **85** (**0 fixable**, 64 structural / 21 environmental, 0 rows owed);
+BUILDFAIL **312** adopted, **314 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **7,285** adopted, **7,276 expected at HEAD**. Corpus is **9,159**
+programs.
+
+Status (iteration 540, 2026-11-03): **a mutable String hash key is passed by
+value (1 REFUSED→PASS).** Iteration 539's `setbyte` rung exposed
+`test_hash_key_mutate_rehash` as `Hash(String, Int64)#[]= given SpStr`. Ruby's
+`Hash#[]=` duplicates and FREEZES a String key and every lookup compares by
+content, so a key mutated afterwards is stored as the snapshot taken at the
+store — `(key).to_s` is exactly Ruby's key, not a lossy copy. Measured first by
+hand-patching the emitted `.cr`: it builds and is byte-identical to CRuby,
+including the `replace`-then-store section and the cached-hit loop. Landed:
+`cr_str_keyed_hash(TyKind)` names the kinds spelled `Hash(String, V)`
+(`TY_STR_INT_HASH`, `TY_STR_STR_HASH`, `TY_STR_POLY_HASH`) and the index READ and
+STORE sites pass a definite `SpStr` key by value; the boxed `box_key` spellings
+are untouched. Manifest delta is exactly ONE program (REFUSED→PASS); the four
+co-checked programs hold. Gate green (`JOBS=12`, ledger agree=107 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,482 / DIFF 85 (0 fixable) / EXITDIFF 2 /
+BUILDFAIL 314 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-hash-key-mutable-string-snapshot.md`.
+
+Next item, evidence-ordered: (1) the driver must RE-RUN (the `20261103-000556`
+artifacts are unusable) and confirm **1,482 PASS / DIFF 85 / BUILDFAIL 314 /
+REFUSED 7,276**; (2) the three remaining `setbyte` build exposures —
+`test_invalid_utf8_split_one_and_setbyte` (`SpStr#split`),
+`test_embedded_nul_promoted_handle` (a user class named `Packed`, then `bytes` on
+a `String | SpStr` union) and `test_self_new_pins_its_own_class` (a constructor
+parameter given a `String | SpStr`) — each is one seam; (3) the boxed-container
+model (PARKED, blocking both container families); (4) union dispatch — the
+emitted-member list; (5) the ivar gap residual; (6) class-value `new` (PARKED).
 
 Status (iteration 539, 2026-11-03): **`String#setbyte` on the mutable-String
 model (2 REFUSED→PASS).** The verbatim sole-obstacle survey at HEAD put

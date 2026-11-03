@@ -2273,6 +2273,15 @@ static int cr_str_literal_value(CrGen *g, int node) {
   return seen == 1 && lit;
 }
 
+/* A hash the emitter spells `Hash(String, V)`: a Ruby String key is a plain
+   Crystal String there. A mutable SpStr key must be passed BY VALUE, because
+   Ruby copies and freezes a String key on insertion and every later lookup
+   compares by content (so `h[s] = 9` after `s.setbyte` stores a snapshot). */
+static int cr_str_keyed_hash(TyKind t) {
+  return t == TY_STR_INT_HASH || t == TY_STR_STR_HASH ||
+         t == TY_STR_POLY_HASH;
+}
+
 /* The key/value kinds a typed hash kind holds, or 0 when the kind carries a
    boxed (poly) side or is not a hash at all. */
 static int cr_hash_kv(TyKind t, TyKind *k, TyKind *v) {
@@ -12989,6 +12998,12 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       int gi = cr_glob_index(g, nt_str(g->nt, recv, "name"));
       box_key = gi >= 0 && g->glob_types[gi] == TY_POLY_POLY_HASH;
     }
+    /* A mutable SpStr key on a String-keyed hash is passed by VALUE (Ruby copies
+       and freezes a String key on insertion, and every lookup compares by
+       content); the emitted Hash(String, V) rejects the SpStr handle. */
+    int str_key = !box_key && argc == 1 &&
+                  cr_str_keyed_hash(comp_ntype(g->c, recv)) &&
+                  cr_value_is_spstr(g, argv[0]);
     /* Ruby's Hash#[] answers nil for a missing key. A widened hash holds
        SpValue, so a nil-intolerant read -- one whose surrounding context would
        not take a nilable answer -- still has to answer Ruby's nil rather than
@@ -13031,6 +13046,10 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, "sp_box(");
       cr_emit_expr(g, argv[0], b);
       buf_puts(b, ")");
+    } else if (str_key) {
+      buf_puts(b, "(");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ").to_s");
     } else {
       cr_emit_args(g, argv, argc, b);
     }
@@ -13437,6 +13456,12 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
     int pin = cr_recv_pin_kind(g, recv);
     if (pin == 1) box_val = 1;
     else if (pin == 2) { box_val = 1; box_key = 1; }
+    /* A mutable SpStr key on a String-keyed hash is stored BY VALUE (Ruby copies
+       and freezes a String key on insertion): the emitted Hash(String, V)
+       rejects the SpStr handle, and the snapshot is exactly Ruby's key. */
+    int str_key = !box_key && argc == 2 &&
+                  cr_str_keyed_hash(comp_ntype(g->c, recv)) &&
+                  cr_value_is_spstr(g, argv[0]);
     /* A Ruby index store on a pinned array grows the array with nils and
        counts a negative index from the end, and raises IndexError below -len;
        Crystal's own []= raises on every out-of-bounds index and can hold no nil
@@ -13495,6 +13520,10 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, "sp_box(");
       cr_emit_expr(g, argv[0], b);
       buf_puts(b, ")");
+    } else if (str_key) {
+      buf_puts(b, "(");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ").to_s");
     } else {
       cr_emit_expr(g, argv[0], b);
     }
