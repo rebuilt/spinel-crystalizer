@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 517: frontier audited — every remaining item
-is parked; no change)
+Last updated: 2026-11-02 (iteration 518: the `test_exception_own_to_s`
+regression is FIXED — a user `to_s` may return a Symbol; baseline restored)
 Base commit: `827924fce` (iteration 515, `detailed_message` reverted and parked)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,464** adopted from `20261102-161018` (0 regressions against the 1,431
@@ -9,6 +9,31 @@ baseline);
 DIFF **88** (1 fixable, 66 structural / 21 environmental; **0 rows owed**);
 BUILDFAIL **319**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,286**.
 Corpus is **9,159** programs.
+
+Status (iteration 518, 2026-11-02): **the `test_exception_own_to_s` regression is
+FIXED; baseline restored (1,464 PASS).** The driver's run `20261102-165321`
+reported `PASS → BUILDFAIL` for that program. Cause: iteration 514's
+`Exception#message`/`#to_s` class-name fallback guards on
+`!cr_user_method_ok(g, name, TY_EXCEPTION, 0)`, which does NOT see a method defined
+on the receiver's own user class when the analyzer types the receiver as the
+generic `TY_EXCEPTION`; `test/exception_own_to_s.rb` defines
+`def to_s; :sym; end`, so the emitted `__m.empty?` ran on a Symbol
+(`undefined method 'empty?' for Symbol`). The fallback is now claimed only when the
+program defines no method of that NAME anywhere
+(`!cr_any_method_named(g, name)`): a user `to_s`/`message` may answer anything, so
+wrapping it is unsound, and the narrowing costs nothing because iteration 514
+gained no status. Verified: the program is PASS again; its two co-changed
+programs hold their statuses; and the WHOLE 100-program set iteration 514 touched
+re-runs through the corpus harness with **zero transitions** against the adopted
+baseline. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts
+restored: **PASS 1,464 / DIFF 88 / EXITDIFF 2 / BUILDFAIL 319 / REFUSED 7,286**.
+Recorded in `experiments/2026-11-02-restore-baseline-exception-own-to-s.md`.
+
+Next item: the frontier remains PARKED end to end (see iteration 517's audit);
+BLOCKERS.md carries each item with its measured blocker and cheapest unblock —
+per-name exception class, union-member list, nil-extension, builtin class values,
+masgn index-store lowering (analyzer), class-body two-phase emission. **The
+driver's next full run must confirm 0 regressions** over the restored baseline.
 
 Status (iteration 517, 2026-11-02): **frontier audited — every remaining item
 is parked (no change).** After the adoption of run `20261102-161018` the frontier

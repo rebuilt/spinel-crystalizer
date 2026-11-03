@@ -897,7 +897,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       its measured blocker and cheapest unblock in BLOCKERS.md (per-name exception
       class, union-member list, nil-extension, builtin class values, masgn
       index-store lowering in the analyzer, class-body two-phase emission); no
-      source change.
+      source change. Iteration 518 FIXES the driver's reported regression
+      (`test_exception_own_to_s`: PASS→BUILDFAIL): iteration 514's
+      `message`/`to_s` fallback wrapped a user `to_s` that answers a Symbol
+      because its guard could not see the override; it is now claimed only when no
+      method of that name exists anywhere, restoring the 1,464-PASS baseline
+      (verified over the whole 100-program affected set with zero transitions).
       The
       previous adoptions were 1,090 from
       `20261029-014342`

@@ -7798,6 +7798,26 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 518: restoring the regressed baseline — a user `to_s` may return a Symbol (1 PASS restored) (2026-11-02)
+
+The driver's run `20261102-165321` reported `REGRESSION test_exception_own_to_s:
+PASS → BUILDFAIL` against the adopted 1,464-PASS baseline. Cause: iteration 514's
+`Exception#message`/`#to_s` class-name fallback emits
+`(__m = (e).to_s; __m.nil? || __m.empty? ? sp_ruby_class_name(e) : __m)` and its
+guard `!cr_user_method_ok(g, name, TY_EXCEPTION, 0)` does NOT see a method on the
+receiver's own user class when the analyzer types the receiver as the generic
+`TY_EXCEPTION`; `class TS < StandardError; def to_s; :sym; end` therefore sent a
+SYMBOL through `__m.empty?` (`undefined method 'empty?' for Symbol`). The fallback
+is now claimed only when the program defines no method of that NAME anywhere
+(`!cr_any_method_named(g, name)`) — a user `to_s`/`message` may answer anything, so
+wrapping it is unsound; the narrowing costs nothing measurable because iteration
+514 gained no status. Verified: the program is PASS again, the three programs whose
+emission changed hold their baseline statuses, and the WHOLE 100-program set
+iteration 514 touched re-runs with ZERO transitions. Gate green (`JOBS=12`, ledger
+agree=107 refuse=19 diverge=2). Baseline restored: **PASS 1,464**, DIFF **88**,
+EXITDIFF 2, BUILDFAIL **319**, REFUSED **7,286**. Recorded in
+`experiments/2026-11-02-restore-baseline-exception-own-to-s.md`.
+
 ### M3 iteration 517: frontier audit — every remaining item is parked (no change) (2026-11-02)
 
 After the adoption of run `20261102-161018` the frontier was audited with the repo's

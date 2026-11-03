@@ -14432,7 +14432,12 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
        `to_s` is "" for a message-less exception, so a pure exception receiver
        takes the class-name fallback (and the value is non-nil, which is what a
        caller's `.bytes`/`sub` needs). */
+    /* A program-defined `to_s`/`message` (on any class) answers whatever it
+       likes -- a Symbol included -- so the fallback is only claimed when the
+       program defines neither anywhere (`test_exception_own_to_s` regressed on
+       exactly that). */
     if (comp_ntype(g->c, recv) == TY_EXCEPTION && cr_node_is_pure_read(g, recv) &&
+        !cr_any_method_named(g, name) &&
         !cr_user_method_ok(g, name, TY_EXCEPTION, 0)) {
       char mt[48];
       snprintf(mt, sizeof mt, "__spmsg%d", g->tmp_seq++);
