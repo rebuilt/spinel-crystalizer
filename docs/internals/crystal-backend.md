@@ -7798,6 +7798,22 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 564: run `20261103-152509` adopted (1,500 PASS) (2026-11-03)
+
+The driver's delta run at the iteration-563 HEAD (`67403b0d3`) is adopted:
+**PASS 1,500 / DIFF 70 / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276** over 9,159
+programs, with `crystal_corpus_gate.sh` reporting **PASS (1,496 PASS baselined, 0
+regressions)**. Its 4 transitions are exactly iterations 559, 562 and 563:
+`test_exception_nonstring_message` and `test_call_plan_renderer_result` (559),
+`test_poly_array_readers` (562) and `test_poly_filter_bang_stmt_block` (563), all
+DIFF→PASS. The baseline is re-baselined IN PLACE (4 changed status rows, order and
+row count unchanged) and the four stale inventory rows the run named are removed,
+leaving **70 classified rows: 0 fixable, 51 structural, 19 environmental** with a
+clean inventory check. HEAD equals the adopted run (no iteration landed after it),
+so the counts read **PASS 1,500 / DIFF 70 / BUILDFAIL 311 / REFUSED 7,276** with
+**0 rows owed**. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). No
+experiment note: this step changed no emitter or runtime code.
+
 ### M3 iteration 563: in-place filters answer nil when nothing was removed (1 DIFF→PASS) (2026-11-03)
 
 `test_poly_filter_bang_stmt_block` differed on one line:

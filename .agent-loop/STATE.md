@@ -1,14 +1,37 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 563: in-place filters answer nil when nothing
-was removed — 1 DIFF→PASS)
-Base commit: `b07b30db2` (iteration 562, `first(n)`/`last(n)` negative count)
+Last updated: 2026-11-03 (iteration 564: run `20261103-152509` adopted at
+1,500 PASS; four stale inventory rows removed; **0 rows owed**)
+Base commit: `67403b0d3` (iteration 563, in-place filters nil when unchanged)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,496** adopted from `20261103-143658` (0 regressions against the 1,494
-baseline), **1,500 expected at HEAD** (559 +2, 562 +1, 563 +1); DIFF **74**
-adopted (**0 fixable**, 56 structural / 18 environmental, **4 rows owed at
-HEAD**); BUILDFAIL **311** adopted, **311 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,276** adopted, **7,276 at HEAD**. Corpus is **9,159** programs.
+PASS **1,500** adopted from `20261103-152509` (0 regressions against the 1,496
+baseline), **1,500 at HEAD**; DIFF **70** (**0 fixable**, 51 structural / 19
+environmental, **0 rows owed**); BUILDFAIL **311**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 564, 2026-11-03): **run `20261103-152509` adopted (1,500
+PASS).** The driver's delta run at the iteration-563 HEAD `67403b0d3` reports
+**PASS 1,500 / DIFF 70 / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276** and
+`crystal_corpus_gate.sh` reports **PASS (1,496 PASS baselined, 0 regressions)**.
+Its 4 transitions are exactly iterations 559, 562 and 563
+(`test_exception_nonstring_message`, `test_call_plan_renderer_result`,
+`test_poly_array_readers`, `test_poly_filter_bang_stmt_block`, all DIFF→PASS). The
+baseline is re-baselined IN PLACE (4 changed status rows, order and row count
+unchanged) and the four stale inventory rows the run named are removed, leaving
+**70 classified rows: 0 fixable, 51 structural, 19 environmental** with a clean
+inventory check. HEAD equals the adopted run, so the counts read **PASS 1,500 /
+DIFF 70 / BUILDFAIL 311 / REFUSED 7,276** with **0 rows owed**. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). No experiment note (no source
+change).
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,500
+PASS / DIFF 70 / BUILDFAIL 311 / REFUSED 7,276** (no rows owed); (2) the
+regexp-error family (`test_regexp_error_catchable`: `Regexp.new("[invalid")` must
+raise a catchable `RegexpError`; `test_regex_posix_class`: a bogus POSIX class
+name) — CRuby raises `RegexpError` with its own text where Crystal raises
+`ArgumentError`; (3) `uniq`/`eql?` for a class that DOES define `eql?`; (4) the
+parked class-value model; (5) the remaining `setbyte` exposures need parked
+models; (6) the boxed-container model (PARKED).
 
 Status (iteration 563, 2026-11-03): **in-place filters answer nil when nothing was
 removed (1 DIFF→PASS).** `test_poly_filter_bang_stmt_block` differed on one line:

@@ -1220,7 +1220,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       both languages). Manifest delta is exactly one program, which goes
       **DIFF→PASS** (`test_poly_filter_bang_stmt_block`), so the next adoption
       should read **1,500 PASS, DIFF 70** (4 rows owed), BUILDFAIL **311**,
-      REFUSED **7,276**.
+      REFUSED **7,276**. The driver's delta run `20261103-152509` (at the
+      iteration-563 HEAD) is then ADOPTED: **1,500 PASS / DIFF 70 / EXITDIFF 2 /
+      BUILDFAIL 311 / REFUSED 7,276**, 0 regressions against the 1,496 baseline,
+      its 4 transitions exactly iterations 559, 562 and 563 (all DIFF→PASS); the
+      baseline is re-baselined in place and the four stale inventory rows the run
+      named are removed (70 classified rows: 0 fixable, 51 structural, 19
+      environmental, **0 rows owed**). HEAD equals the adopted run.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

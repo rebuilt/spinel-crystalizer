@@ -1256,7 +1256,7 @@ PASS        test_call_plan_reader_target
 REFUSED     test_call_plan_rebound_output
 REFUSED     test_call_plan_reflection_override
 PASS        test_call_plan_reflection_target
-DIFF        test_call_plan_renderer_result
+PASS        test_call_plan_renderer_result
 REFUSED     test_call_plan_reopened_splat
 DIFF        test_call_plan_target_view
 REFUSED     test_call_positional_layout
@@ -2604,7 +2604,7 @@ REFUSED     test_exception_module_hierarchy
 PASS        test_exception_namespaced_default_message
 REFUSED     test_exception_nested_builtin_name
 REFUSED     test_exception_new_nil_message
-DIFF        test_exception_nonstring_message
+PASS        test_exception_nonstring_message
 PASS        test_exception_nonstring_message_typed
 REFUSED     test_exception_nonstring_to_s
 REFUSED     test_exception_nullable_message
@@ -5746,7 +5746,7 @@ REFUSED     test_poly_array_pop_under_user_name
 REFUSED     test_poly_array_product_block
 BUILDFAIL   test_poly_array_push_with_user_push
 PASS        test_poly_array_range_aref
-DIFF        test_poly_array_readers
+PASS        test_poly_array_readers
 REFUSED     test_poly_array_rindex_combination_block
 REFUSED     test_poly_array_set_eql
 REFUSED     test_poly_array_set_inline
@@ -5950,7 +5950,7 @@ REFUSED     test_poly_file_size_beside_user_size
 REFUSED     test_poly_file_size_truncate
 REFUSED     test_poly_fill_boxed_recv_in_place
 REFUSED     test_poly_fill_boxed_recv_value_gc_root
-DIFF        test_poly_filter_bang_stmt_block
+PASS        test_poly_filter_bang_stmt_block
 REFUSED     test_poly_filter_block_pred_beside_user
 REFUSED     test_poly_find_index_block
 REFUSED     test_poly_first_hash_count
