@@ -888,7 +888,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       programs then DIFF on the CLASS NAME alone, because `raise StandardError` is
       emitted as `Exception.new(...)`. It is now parked in BLOCKERS together with
       its unblock, a per-name exception class (an unconditional runtime edit that
-      wants a full-run rung).
+      wants a full-run rung). Run `20261102-161018` is now adopted at exactly
+      **1,464 PASS / DIFF 88 / EXITDIFF 2 / BUILDFAIL 319 / REFUSED 7,286**
+      (0 regressions against the 1,431 baseline, 47 forward transitions), the
+      baseline is re-baselined from it and the two owed inventory rows are
+      removed (88 classified rows: 1 fixable, 66 structural, 21 environmental).
       The
       previous adoptions were 1,090 from
       `20261029-014342`

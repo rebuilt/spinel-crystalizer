@@ -47,7 +47,6 @@ test_method_version_entry_body	method-version	structural
 test_method_version_name_clash	method-version	structural
 test_modifier_rescue_standard_error	exception-control-flow	structural
 test_nested_while_shared_header	analysis-hoisting	structural
-test_obj_array_map_element_root	array-index-semantics	structural
 test_or_default_never_nil	nil-flow	structural
 test_paren_def_body_versions	method-version	structural
 test_parentheses_hash_fallback	poly-container	structural
@@ -87,7 +86,6 @@ test_tail_ivar_write_nullable_number	nil-flow	structural
 test_times_chain_boxed_receiver	enumerator-values	structural
 test_time_year_zero_padded	time-range	structural
 test_top_level_call_before_def_raises	load-graph	structural
-test_yield_block_tail_num_iter	yield-value	structural
 test_yield_receiver_builtin_itself_hash_and_case_methods	yield-value	structural
 test_hash_nil_key_local_copy	array-index-semantics	structural
 test_nested_table_iter	nil-extension	structural

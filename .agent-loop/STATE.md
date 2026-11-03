@@ -1,24 +1,36 @@
 # Loop state
 
-Last updated: 2026-11-02 (iteration 515: `Exception#detailed_message` built and
-REVERTED; parked on the per-name exception class)
-Base commit: `699acaf56` (adoption of run `20261102-063120`)
+Last updated: 2026-11-02 (adoption of run `20261102-161018`: 1,464 PASS, the two
+owed inventory rows removed)
+Base commit: `827924fce` (iteration 515, `detailed_message` reverted and parked)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,431** adopted from `20261102-063120` (0 regressions against the 1,405
-baseline), **1,464 expected at HEAD** (488 +1, 489 +3, 490 +1, 492 +4, 493 +1,
-494 +1, 496 +4, 500 +1, 501 +1, 502 +1, 505 +3, 507 +2, 509 +1, 510 +9);
-DIFF **90** adopted; **88 expected at HEAD**, with **2 rows owed** to the next
-adoption (`test_yield_block_tail_num_iter` and `test_obj_array_map_element_root`
-are DIFF→PASS, but their inventory rows must stay until the full run
-re-baselines the corpus);
-BUILDFAIL **320** adopted, **320 expected at HEAD** (488 −1, 489 −3, 490 +1,
-491 −5, 492 +2, 493 ±0, 494 ±0, 495 −2, 496 +4, 498 −1, 500 −1, 501 −1, 507 −1,
-510 +5);
-EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,316** adopted, **7,285 expected at HEAD** (489 −3, 490 −2, 491 +5,
-492 −6, 493 −1, 494 −1, 495 +2, 496 −8, 498 +1, 502 −1, 505 −3, 507 −2, 509 −1,
-510 −14).
+PASS **1,464** adopted from `20261102-161018` (0 regressions against the 1,431
+baseline);
+DIFF **88** (1 fixable, 66 structural / 21 environmental; **0 rows owed**);
+BUILDFAIL **319**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,286**.
 Corpus is **9,159** programs.
+
+Status (adoption, 2026-11-02): **run `20261102-161018` adopted; the two owed
+inventory rows are removed.** The driver's delta run at HEAD `827924fce` reports
+**PASS 1,464 / DIFF 88 / EXITDIFF 2 / BUILDFAIL 319 / BUILDTIMEOUT 0 / REFUSED
+7,286** over 9,159 programs (it reused 9,144 verdicts and ran the 15 whose emitted
+`.cr` or source changed). `crystal_corpus_gate.sh` reports **PASS (1,464 PASS
+baselined, 0 regressions)** against the previous 1,431 baseline; its **47
+transitions are all forward** — 39 earlier REFUSED→PASS, 3 BUILDFAIL→PASS
+(`test_share_strings_boxed_puts`, `test_step_boxed_operands`,
+`test_string_mutation_plus`), 2 DIFF→PASS
+(`test_obj_array_map_element_root`, `test_yield_block_tail_num_iter`) and 9
+REFUSED→BUILDFAIL/REFUSED exposures from iterations 496–510; no PASS was lost and
+no new DIFF appeared. The baseline is re-baselined in place from the run (47 changed
+status rows only, order preserved) and the two owed inventory rows are removed
+(`test_obj_array_map_element_root`, `test_yield_block_tail_num_iter`), leaving
+**88 classified rows: 1 fixable, 66 structural, 21 environmental** — the
+inventory check is clean. NOTE: this run reads **BUILDFAIL 319 / REFUSED 7,286**,
+one better than the loop's own count (320 / 7,285): the loop had counted
+`test_time_in_container_accessors` as a BUILDFAIL exposure while the harness
+records it as REFUSED, so the run is authoritative. Gate green (`JOBS=12`, ledger
+agree=107 refuse=19 diverge=2). Recorded in
+`docs/internals/crystal-backend.md`; no experiment note (no source change).
 
 Status (iteration 515, 2026-11-02): **`Exception#detailed_message` built and
 REVERTED (blocked on the exception-class rung).** Ruby 3.2's `detailed_message`

@@ -7798,6 +7798,25 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### Adoption: run `20261102-161018` re-baselined (1,464 PASS), owed inventory rows removed (2026-11-02)
+
+The driver's delta run at HEAD `827924fce` is adopted: **PASS 1,464 / DIFF 88 /
+EXITDIFF 2 / BUILDFAIL 319 / BUILDTIMEOUT 0 / REFUSED 7,286** over 9,159
+programs (9,144 verdicts reused, the 15 programs whose emitted `.cr` or source
+changed re-run). `crystal_corpus_gate.sh` reports **PASS (1,464 PASS baselined, 0
+regressions)** against the 1,431 baseline; the 47 transitions are all forward — 39
+earlier REFUSED→PASS, 3 BUILDFAIL→PASS (`test_share_strings_boxed_puts`,
+`test_step_boxed_operands`, `test_string_mutation_plus`), 2 DIFF→PASS
+(`test_obj_array_map_element_root`, `test_yield_block_tail_num_iter`) and 9
+REFUSED→BUILDFAIL/REFUSED exposures from iterations 496–510, with no PASS lost and
+no new DIFF. `test/crystal_corpus_baseline.txt` is re-baselined IN PLACE from the run (47
+changed status rows only, order preserved) and the two OWED inventory rows are
+removed, leaving 88 classified rows (1 fixable, 66 structural, 21 environmental)
+with a clean inventory check. The run reads BUILDFAIL **319** / REFUSED **7,286**,
+one better than the loop's own count: `test_time_in_container_accessors` was
+counted as a build-failure exposure by the loop but the harness records REFUSED,
+so the run is authoritative. Recorded here; no experiment note (no source change).
+
 ### M3 iteration 515: `Exception#detailed_message` built and REVERTED (blocked on the exception-class rung) (2026-11-02)
 
 Ruby 3.2's `detailed_message` (no keywords) is `"<message> (<ClassName>)"` with
