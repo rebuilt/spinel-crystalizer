@@ -1,13 +1,40 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 564: run `20261103-152509` adopted at
-1,500 PASS; four stale inventory rows removed; **0 rows owed**)
-Base commit: `67403b0d3` (iteration 563, in-place filters nil when unchanged)
+Last updated: 2026-11-03 (iteration 565: a `RegexpError` for a literal
+`Regexp.new` pattern attempted, the engine call SEGFAULTS the compiler — no
+source change)
+Base commit: `35f973260` (iteration 564, run `20261103-152509` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,500** adopted from `20261103-152509` (0 regressions against the 1,496
 baseline), **1,500 at HEAD**; DIFF **70** (**0 fixable**, 51 structural / 19
 environmental, **0 rows owed**); BUILDFAIL **311**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 565, 2026-11-03): **the `RegexpError` rung attempted and
+REVERTED (no source change).** `test_regexp_error_catchable` and
+`test_regex_posix_class` call `Regexp.new("<invalid literal>")`: CRuby raises
+`RegexpError` with the engine's text (`premature end of char-class: /[invalid/`,
+`invalid POSIX bracket type: /[[:bogus:]]/`) where Crystal's `Regex.new` raises
+`ArgumentError` with a different message. The pattern is a compile-time constant,
+so the plan was to ask the repo's own engine (`sp_re_literal_error`, which the C
+backend links from `re_lit_index`) and emit a gated `class RegexpError <
+Exception` plus `(raise RegexpError.new("<engine text>"))`. The arm fires (a
+StringNode argument whose `content` holds the pattern), but the engine call
+**SEGFAULTS the compiler** (exit 139) on both programs before any emission; the C
+backend reaches the same function from its own emitter, so the engine's state is
+initialised there but not on the Crystal path. Reverted. The cheapest unblock is a
+small `sp_re_check_literal` helper that performs the init itself. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts unchanged: **PASS
+1,500 / DIFF 70 (0 fixable, 0 rows owed) / EXITDIFF 2 / BUILDFAIL 311 / REFUSED
+7,276**. Recorded in `experiments/2026-11-03-regexp-error-check-segfault.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,500
+PASS / DIFF 70 / BUILDFAIL 311 / REFUSED 7,276**; (2) the regexp-error rung's
+unblock — a `sp_re_check_literal` helper that initialises the engine — would close
+`test_regexp_error_catchable` and `test_regex_posix_class` (both measured);
+(3) `uniq`/`eql?` for a class that DOES define `eql?`; (4) the parked class-value
+model; (5) the remaining `setbyte` exposures need parked models; (6) the
+boxed-container model (PARKED).
 
 Status (iteration 564, 2026-11-03): **run `20261103-152509` adopted (1,500
 PASS).** The driver's delta run at the iteration-563 HEAD `67403b0d3` reports

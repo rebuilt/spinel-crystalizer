@@ -7798,6 +7798,28 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 565: RegexpError from a literal `Regexp.new` pattern — attempted, compiler SEGFAULTS (no source change) (2026-11-03)
+
+`test_regexp_error_catchable` and `test_regex_posix_class` call
+`Regexp.new("<invalid literal>")`: CRuby raises `RegexpError` with the engine's
+text (`premature end of char-class: /[invalid/`, `invalid POSIX bracket type:
+/[[:bogus:]]/`) while Crystal's `Regex.new` raises `ArgumentError` with a
+different message. The pattern is a compile-time constant, so the plan was to ask
+the repo's own engine (`sp_re_literal_error`, the checker the C backend links from
+`re_lit_index`) and emit a gated `class RegexpError < Exception` plus
+`(raise RegexpError.new("<engine text>"))`. MEASURED: the arm fires (the argument
+is a StringNode whose `content` holds the pattern — Prism omits `unescaped` when
+the literal has no escapes), but the `sp_re_literal_error` call **SEGFAULTS the
+compiler** (exit 139, no output) on both programs, before any emission; the C
+backend calls the same function from its own emitter, so the engine's state is
+initialised there but not on the Crystal path. Reverted; the tree is at HEAD. The
+cheapest unblock is a small `sp_re_check_literal` helper that performs the
+engine's init itself (or mirroring whatever the C emitter path initialises).
+Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts unchanged:
+**PASS 1,500 / DIFF 70 (0 fixable, 0 rows owed) / EXITDIFF 2 / BUILDFAIL 311 /
+REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-regexp-error-check-segfault.md`.
+
 ### M3 iteration 564: run `20261103-152509` adopted (1,500 PASS) (2026-11-03)
 
 The driver's delta run at the iteration-563 HEAD (`67403b0d3`) is adopted:

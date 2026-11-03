@@ -1226,7 +1226,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       its 4 transitions exactly iterations 559, 562 and 563 (all DIFF→PASS); the
       baseline is re-baselined in place and the four stale inventory rows the run
       named are removed (70 classified rows: 0 fixable, 51 structural, 19
-      environmental, **0 rows owed**). HEAD equals the adopted run.
+      environmental, **0 rows owed**). HEAD equals the adopted run. Iteration 565
+      attempted the regexp-error rung (`RegexpError` text from the repo's own
+      engine for a literal `Regexp.new` pattern) and REVERTED it: the
+      `sp_re_literal_error` call SEGFAULTS the compiler on the Crystal path
+      (exit 139, before any emission) although the C emitter reaches the same
+      function, so the unblock is a helper that initialises the engine — recorded
+      with that measurement, counts unchanged at **1,500 PASS, DIFF 70**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
