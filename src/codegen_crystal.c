@@ -22835,6 +22835,23 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
       }
     }
 
+  /* Ruby's Exception#to_s answers the INTERNAL message and falls back to the
+     RECEIVER's class name; a program-defined `#message` does NOT change it
+     (`class G < StandardError; def message; "msg"; end; end` interpolates as
+     "G", where the emitted Crystal `to_s` would dispatch to the override).
+     A user exception class rooted at a builtin exception therefore gets its own
+     `to_s(io)` reading `@message` directly, unless the program defines `to_s`
+     for it; subclasses inherit it and the fallback name is the receiver's. */
+  if (!is_module && !ci->is_struct && !ci->is_data &&
+      cr_emitted_parent(g, ci) < 0 && cr_exception_superclass(g, ci) != NULL &&
+      (int)(ci - g->c->classes) >= 0 &&
+      !cr_method_scope_in_chain(g, "to_s", (int)(ci - g->c->classes))) {
+    buf_puts(b, "  def to_s(io : IO) : Nil\n"
+                "    m = @message\n"
+                "    io << (m.nil? ? sp_ruby_class_name(self) : m)\n"
+                "  end\n");
+  }
+
   if (synth_init) {
     int any = 0;
     for (int i = 0; i < ci->nivars; i++) {

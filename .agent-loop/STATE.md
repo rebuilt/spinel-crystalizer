@@ -1,14 +1,45 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 546: `Dir#entries`/`#children` rewind first —
-1 DIFF→PASS)
-Base commit: `e3bcd2d41` (iteration 545, run `20261103-110723` adopted)
+Last updated: 2026-11-03 (iteration 547: exception `to_s` reads the INTERNAL
+message — 1 DIFF→PASS)
+Base commit: `d491bf512` (iteration 546, `Dir#entries`/`#children` rewind first)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,485** adopted from `20261103-110723` (0 regressions against the 1,475
-baseline), **1,488 expected at HEAD** (544 +2, 546 +1); DIFF **84** adopted (**0
-fixable**, 63 structural / 21 environmental, **2 rows owed at HEAD**); BUILDFAIL
-**312** adopted, **311 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
-**7,276** adopted, **7,276 at HEAD**. Corpus is **9,159** programs.
+baseline), **1,489 expected at HEAD** (544 +2, 546 +1, 547 +1); DIFF **84**
+adopted (**0 fixable**, 63 structural / 21 environmental, **3 rows owed at
+HEAD**); BUILDFAIL **312** adopted, **311 expected at HEAD**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,276** adopted, **7,276 at HEAD**. Corpus is **9,159**
+programs.
+
+Status (iteration 547, 2026-11-03): **exception `to_s` reads the INTERNAL message
+(1 DIFF→PASS).** `test_exception_interpolated_user_to_s` differed on one line: a
+class that overrides only `message` keeps Ruby's DEFAULT `to_s`, and
+`Exception#to_s` reads the exception's INTERNAL message (nil → the receiver's
+class name), where Crystal's `Exception#to_s(io)` dispatches to the overridable
+`message` and printed "msg". A user exception class whose EMITTED superclass is
+the builtin exception base (`cr_emitted_parent < 0 && cr_exception_superclass !=
+NULL`) and that has no `to_s` of its own now gets a synthesized `to_s(io)` reading
+`@message` directly and falling back to `sp_ruby_class_name(self)` on nil
+(`nil?`, not `empty?`, so an explicit `""` stays empty); subclasses inherit it and
+the fallback name is the receiver's. Manifest delta is 39 programs (every emitted
+user exception class without its own `to_s`); all 39 were re-run through the
+corpus harness and the only transition is the target (DIFF→PASS, byte-identical
+to CRuby), **0 regressions**. Its inventory row is owed. Gate green (`JOBS=12`,
+ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,489 / DIFF 81 (0
+fixable, 3 rows owed) / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-exception-to-s-internal-message.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm
+**1,489 PASS / DIFF 81 / BUILDFAIL 311 / REFUSED 7,276**, and at that adoption the
+THREE owed rows (`test_enumerator_with_index_gc`, `test_dir_handle_objects`,
+`test_exception_interpolated_user_to_s`) are removed; (2) exception `inspect`
+still uses Crystal's rendering and `Exception#message` keeps iteration 514/518's
+global gate — neither is a measured corpus gain; (3) the remaining `setbyte`
+exposures (`test_invalid_utf8_split_one_and_setbyte`,
+`test_embedded_nul_promoted_handle`) need parked models; (4) the boxed-container
+model (PARKED, blocking both container families and the whole `index_op_write`
+poly bucket); (5) union dispatch — the emitted-member list; (6) class-value `new`
+(PARKED).
 
 Status (iteration 546, 2026-11-03): **`Dir#entries`/`#children` rewind first
 (1 DIFF→PASS).** `test_dir_handle_objects` differed on one line: after

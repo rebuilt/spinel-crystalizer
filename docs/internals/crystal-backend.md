@@ -7798,6 +7798,26 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 547: exception `to_s` reads the INTERNAL message (1 DIFF→PASS) (2026-11-03)
+
+`test_exception_interpolated_user_to_s` differed on one line: a class that
+overrides only `message` (`class G < StandardError; def message; "msg"; end`)
+keeps Ruby's DEFAULT `to_s`, and `Exception#to_s` reads the exception's INTERNAL
+message (nil → the receiver's class name), where Crystal's `Exception#to_s(io)`
+dispatches to the overridable `message` and printed "msg". A user exception class
+whose EMITTED superclass is the builtin exception base
+(`cr_emitted_parent < 0 && cr_exception_superclass != NULL`) and that has no
+`to_s` of its own now gets a synthesized `to_s(io)` reading `@message` directly
+and falling back to `sp_ruby_class_name(self)` on nil (`nil?`, not `empty?`, so
+an explicit `""` stays empty). Subclasses inherit it and the fallback name is the
+receiver's. Manifest delta is 39 programs (every emitted user exception class
+without its own `to_s`); all 39 were re-run through the corpus harness and the
+only transition is the target **DIFF→PASS** (byte-identical to CRuby), with 0
+regressions. Its inventory row is owed. Gate green (`JOBS=12`, ledger agree=107
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,489 / DIFF 81 (0 fixable, 3 rows
+owed) / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-exception-to-s-internal-message.md`.
+
 ### M3 iteration 546: `Dir#entries` / `Dir#children` rewind first (1 DIFF→PASS) (2026-11-03)
 
 `test_dir_handle_objects` differed on one line: after `d2.each_child { }`,

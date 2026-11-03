@@ -1096,7 +1096,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       exactly one program, which goes **DIFF→PASS**
       (`test_dir_handle_objects`, byte-identical to CRuby), so the next adoption
       should read **1,488 PASS, DIFF 82** (2 rows owed), BUILDFAIL **311**,
-      REFUSED **7,276**.
+      REFUSED **7,276**. Iteration 547 makes a user exception class's `to_s` read
+      the INTERNAL Crystal `@message` and fall back to `sp_ruby_class_name(self)`
+      on nil: Ruby's `Exception#to_s` ignores a program-defined `#message`, so
+      `class G < StandardError; def message; "msg"; end` interpolates as "G".
+      Manifest delta is 39 programs (every emitted user exception class without
+      its own `to_s`); all 39 were re-run and the only transition is the target
+      **DIFF→PASS** (`test_exception_interpolated_user_to_s`, byte-identical to
+      CRuby), 0 regressions, so the next adoption should read **1,489 PASS, DIFF
+      81** (3 rows owed), BUILDFAIL **311**, REFUSED **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
