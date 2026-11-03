@@ -1050,6 +1050,16 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       program, which goes **REFUSED→PASS**
       (`test_index_op_write_int_operand_float_elem`), so the next adoption should
       read **1,483 PASS, DIFF 85**, BUILDFAIL **314**, REFUSED **7,275**.
+      Iteration 542 teaches the SpStr parameter marking to follow a READER of a
+      mutable-string ivar: `cr_scan_ivar_written_spstr` walks the ivar's own
+      write nodes inside the receiver's class chain (so the forwarding
+      constructor `@buf = buf` is answered from the call-site walk's source
+      order) and `cr_scan_call_returns_spstr_ivar` accepts a declared reader or a
+      hand-written single-ivar body — `Ctx#initialize(buf : String | SpStr)` and
+      `@buf : String | SpStr` now carry the live handle. Manifest delta is
+      exactly one program, which goes **REFUSED→PASS**
+      (`test_self_new_pins_its_own_class`), so the next adoption should read
+      **1,484 PASS, DIFF 85**, BUILDFAIL **314**, REFUSED **7,274**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

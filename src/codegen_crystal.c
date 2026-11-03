@@ -2445,6 +2445,55 @@ static int cr_read_mut_container(CrGen *g, int recv) {
 /* Pre-emission scan: does this expression evaluate to an SpStr? The scan uses
    its own scope-qualified local set because the emission-time set is built as
    scopes are emitted. */
+static int cr_scan_is_spstr(CrGen *g, int id, NameSet *locals);
+
+/* A zero-argument reader of a mutable-string ivar (`h.buf`), scanned from the
+   ivar's own WRITE nodes in the receiver's class chain: the `spstr_ivars`
+   pre-pass runs after this scan, so a forwarding constructor (`@buf = buf`)
+   is answered from the source order the call-site walk already has. */
+static int cr_scan_ivar_written_spstr(CrGen *g, int cid, const char *iv,
+                                      NameSet *locals) {
+  if (!iv || cid < 0) return 0;
+  for (int w = 0; w < g->nt->count; w++) {
+    if (nt_kind(g->nt, w) != NK_InstanceVariableWriteNode) continue;
+    const char *wn = nt_str(g->nt, w, "name");
+    if (!wn || !sp_streq(wn, iv)) continue;
+    Scope *sc = comp_scope_of(g->c, w);
+    if (!sc || sc->class_id != cid) continue;
+    if (cr_scan_is_spstr(g, nt_ref(g->nt, w, "value"), locals)) return 1;
+  }
+  return 0;
+}
+
+static int cr_scan_call_returns_spstr_ivar(CrGen *g, int id, NameSet *locals) {
+  int recv = nt_ref(g->nt, id, "receiver");
+  if (recv < 0) return 0;
+  TyKind rt = comp_ntype(g->c, recv);
+  if (!ty_is_object(rt)) return 0;
+  int cid = ty_object_class(rt);
+  int argc = 0;
+  call_args(g->nt, id, &argc);
+  if (argc != 0) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm) return 0;
+  for (int c = cid; c >= 0 && c < g->c->nclasses;
+       c = cr_emitted_parent(g, &g->c->classes[c])) {
+    ClassInfo *cl = &g->c->classes[c];
+    char iv[136];
+    snprintf(iv, sizeof iv, "@%s", nm);
+    for (int i = 0; i < cl->nreaders; i++)
+      if (cl->readers[i] && sp_streq(cl->readers[i], nm) &&
+          cr_scan_ivar_written_spstr(g, c, iv, locals))
+        return 1;
+    Scope *gs = cr_method_scope_in_chain(g, nm, c);
+    if (gs && gs->class_id == c) {
+      const char *giv = cr_single_ivar_body(g, gs);
+      if (giv && cr_scan_ivar_written_spstr(g, c, giv, locals)) return 1;
+    }
+  }
+  return 0;
+}
+
 static int cr_scan_is_spstr(CrGen *g, int id, NameSet *locals) {
   if (id < 0) return 0;
   NodeKind k = nt_kind(g->nt, id);
@@ -2471,6 +2520,9 @@ static int cr_scan_is_spstr(CrGen *g, int id, NameSet *locals) {
     if (nm && recv >= 0) {
       TyKind rt = comp_ntype(g->c, recv);
       if (sp_streq(nm, "+@") && (rt == TY_STRING || rt == TY_STRBUF)) return 1;
+      /* A reader/method of a mutable-string ivar: its emitted answer is
+         `String | SpStr`, so passing it on keeps the mutable handle. */
+      if (cr_scan_call_returns_spstr_ivar(g, id, locals)) return 1;
       if (sp_streq(nm, "dup") && cr_scan_is_spstr(g, recv, locals)) return 1;
       if (sp_streq(nm, "+") && cr_scan_is_spstr(g, recv, locals)) return 1;
       if (sp_streq(nm, "new") &&

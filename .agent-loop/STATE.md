@@ -1,15 +1,47 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 541: `**=` on a Float element carrier —
-1 REFUSED→PASS)
-Base commit: `826cb0e61` (iteration 540, a mutable String hash key by value)
+Last updated: 2026-11-03 (iteration 542: a reader of a mutable-string ivar marks
+a String parameter — 1 REFUSED→PASS)
+Base commit: `3aadcec85` (iteration 541, `**=` on a Float element carrier)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,475** adopted from `20261102-230352` (0 regressions against the 1,468
-baseline), **1,483 expected at HEAD** (534 +1, 536 +2, 538 +1, 539 +2, 540 +1,
-541 +1); DIFF **85** (**0 fixable**, 64 structural / 21 environmental, 0 rows
-owed); BUILDFAIL **312** adopted, **314 expected at HEAD**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,285** adopted, **7,275 expected at HEAD**. Corpus is
+baseline), **1,484 expected at HEAD** (534 +1, 536 +2, 538 +1, 539 +2, 540 +1,
+541 +1, 542 +1); DIFF **85** (**0 fixable**, 64 structural / 21 environmental, 0
+rows owed); BUILDFAIL **312** adopted, **314 expected at HEAD**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,285** adopted, **7,274 expected at HEAD**. Corpus is
 **9,159** programs.
+
+Status (iteration 542, 2026-11-03): **a reader of a mutable-string ivar marks a
+String parameter (1 REFUSED→PASS).** `test_self_new_pins_its_own_class` failed on
+`Ctx.new(h.buf, 1, 2)` (`Ctx#initialize(buf : String)` given `String | SpStr`).
+Copying at the call site would be wrong — Ruby keeps the live handle and the
+program asserts it (`w.poke(0, 66)` visible through `ctx.peek(0)`) — so the
+parameter must carry the union. The parameter marking's `cr_scan_is_spstr` knew
+`+@`/`dup`/`+`/`String.new`/`spstr_returns` but not a reader of a mutable-string
+ivar, and the emission-time twin reads `spstr_ivars`, which the scan fills after
+its call-site walk. Landed a scan-time pair instead of reordering:
+`cr_scan_ivar_written_spstr` walks the ivar's own write nodes in the receiver's
+class chain (the forwarding constructor `@buf = buf` is answered from the
+call-site walk's source order) and `cr_scan_call_returns_spstr_ivar` accepts a
+declared reader or a hand-written single-ivar body. The parameter and ivar become
+`String | SpStr`; the program BUILDS and is byte-identical to CRuby. Manifest
+delta is exactly that one program (REFUSED→PASS) and four co-checked `SpStr`
+programs hold. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2).
+Counts at HEAD: **PASS 1,484 / DIFF 85 (0 fixable) / EXITDIFF 2 / BUILDFAIL 314 /
+REFUSED 7,274**. Recorded in
+`experiments/2026-11-03-spstr-reader-param-marking.md`.
+
+Next item, evidence-ordered: (1) the driver must RE-RUN (the `20261103-000556`
+artifacts are unusable) and confirm **1,484 PASS / DIFF 85 / BUILDFAIL 314 /
+REFUSED 7,274**; (2) the remaining `setbyte` exposure
+`test_invalid_utf8_split_one_and_setbyte` needs `SpStr#split` plus the
+invalid-UTF-8 `ArgumentError` rule (parked); (3) make the SpStr call-site marking
+a real FIXPOINT (measured as not needed by any corpus program yet, but it removes
+the source-order dependence the 542 rung carries); (4) the boxed-container model
+(PARKED, blocking both container families and the whole `index_op_write` poly
+bucket); (5) union dispatch — the emitted-member list; (6) class-value `new`
+(PARKED); (7) `test_embedded_nul_promoted_handle` needs the immutable-String
+mutability model (`*`/`+`/`pack` results).
 
 Status (iteration 541, 2026-11-03): **`**=` on a Float element carrier
 (1 REFUSED→PASS).** `test_index_op_write_int_operand_float_elem` was refused at

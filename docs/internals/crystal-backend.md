@@ -7798,6 +7798,29 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 542: a reader of a mutable-string ivar marks a String parameter (1 REFUSED→PASS) (2026-11-03)
+
+Iteration 539's third `setbyte` exposure, `test_self_new_pins_its_own_class`,
+failed on `Ctx.new(h.buf, 1, 2)`: `Ctx#initialize(buf : String)` while the
+argument is `String | SpStr`. Copying at the call site would be wrong — Ruby
+keeps the live handle, and the program asserts it (`w.poke(0, 66)` is then
+visible through `ctx.peek(0)`) — so the parameter has to carry the union. The
+parameter marking (`cr_scan_spstr_params` via `cr_scan_is_spstr`) knew `+@`,
+`dup`, `+`, `String.new` and `spstr_returns`, but not a READER of a
+mutable-string ivar; the emission-time twin it could reuse reads `spstr_ivars`,
+which the scan fills after its call-site walk. Landed a scan-time pair instead
+of reordering: `cr_scan_ivar_written_spstr` walks the ivar's own write nodes in
+the receiver's class chain (so the forwarding constructor `@buf = buf` is
+answered from the call-site walk's source order) and
+`cr_scan_call_returns_spstr_ivar` accepts a declared reader or a hand-written
+single-ivar body. Measured: the parameter and ivar become `String | SpStr`, the
+program BUILDS and is byte-identical to CRuby, the manifest delta is exactly
+that one program (**REFUSED→PASS**), and four co-checked `SpStr` programs hold.
+Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at HEAD:
+**PASS 1,484 / DIFF 85 (0 fixable) / EXITDIFF 2 / BUILDFAIL 314 / REFUSED
+7,274**. Recorded in
+`experiments/2026-11-03-spstr-reader-param-marking.md`.
+
 ### M3 iteration 541: `**=` on a Float element carrier (1 REFUSED→PASS) (2026-11-03)
 
 `test_index_op_write_int_operand_float_elem` was refused at `@v[2] **= d` on an
