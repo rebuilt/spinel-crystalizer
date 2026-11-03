@@ -523,6 +523,10 @@ typedef struct {
                           mapping are appended then. */
   int uses_dir_pos_set;/* Dir#pos = 0 was emitted; the rewind helper is appended
                           then. */
+  NameSet dup_rescue;  /* rescue-clause variable names bound by MORE THAN ONE
+                          clause of the same begin: Crystal infers the shared
+                          local as `T?` (an arm need not assign it), so a read in
+                          an arm asserts with `.not_nil!`. */
   int uses_io_wait;    /* IO#wait_readable / IO.select were emitted; the
                           poll-based readiness helpers are appended only then. */
   int uses_concat_n_any; /* a MULTI-argument `concat` onto the boxed carrier:
@@ -7389,6 +7393,19 @@ static void cr_emit_rescue(CrGen *g, int id, Buf *b, int indent) {
      the shape a Crystal reader expects. Crystal does not care about columns, but
      the emitted file is meant to be read. */
   int saw_catchall = 0;
+  /* Two clauses binding the same name share one local, which Crystal types
+     `T?`: remember it so the reads inside an arm assert (see the message arm). */
+  for (int c1 = clause; c1 >= 0; c1 = nt_ref(g->nt, c1, "subsequent")) {
+    int r1 = nt_ref(g->nt, c1, "reference");
+    const char *v1 = (r1 >= 0) ? nt_str(g->nt, r1, "name") : NULL;
+    if (!v1) continue;
+    for (int c2 = nt_ref(g->nt, c1, "subsequent"); c2 >= 0;
+         c2 = nt_ref(g->nt, c2, "subsequent")) {
+      int r2 = nt_ref(g->nt, c2, "reference");
+      const char *v2 = (r2 >= 0) ? nt_str(g->nt, r2, "name") : NULL;
+      if (v2 && sp_streq(v1, v2)) { nameset_add_copy(&g->dup_rescue, v1); break; }
+    }
+  }
   while (clause >= 0) {
     int ref = nt_ref(g->nt, clause, "reference");
     const char *vn = (ref >= 0) ? nt_str(g->nt, ref, "name") : NULL;
@@ -15195,6 +15212,37 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         !cr_user_method_ok(g, name, TY_EXCEPTION, 0)) {
       char mt[48];
       snprintf(mt, sizeof mt, "__spmsg%d", g->tmp_seq++);
+      /* A receiver that may be nil (a rescue variable no arm assigned, an
+         exception read out of a nilable slot): Ruby raises NoMethodError on
+         `nil.message`, Crystal has no method on Nil at all, so the guard names
+         it and the value below is then non-nil. */
+      const char *rn = nt_kind(g->nt, recv) == NK_LocalVariableReadNode
+                       ? nt_str(g->nt, recv, "name") : NULL;
+      int dup_var = rn && nameset_has(&g->dup_rescue, rn);
+      int maybe_nil = cr_value_maybe_nil(g, recv) ||
+                      (rn && cr_pin_has(g, &g->nilable_locals, recv, rn));
+      if (dup_var) {
+        /* the shared rescue local is `T?`: THIS arm assigned it, so assert. */
+        buf_printf(b, "(%s = (", mt);
+        cr_emit_recv(g, recv, b);
+        buf_printf(b, ").not_nil!.%s; %s.nil? ? %s(", name, mt,
+                   g->uses_named_error ? "sp_exc_name" : "sp_ruby_class_name");
+        cr_emit_recv(g, recv, b);
+        buf_printf(b, ") : %s)", mt);
+        return 1;
+      }
+      if (maybe_nil) {
+        buf_printf(b, "(%s = (", mt);
+        cr_emit_recv(g, recv, b);
+        buf_printf(b, ").nil? ? (raise NoMethodError.new(\"undefined method '%s' "
+                   "for nil\")) : (", name);
+        cr_emit_recv(g, recv, b);
+        buf_printf(b, ").not_nil!.%s; %s.nil? ? %s(", name, mt,
+                   g->uses_named_error ? "sp_exc_name" : "sp_ruby_class_name");
+        cr_emit_recv(g, recv, b);
+        buf_printf(b, ") : %s)", mt);
+        return 1;
+      }
       buf_printf(b, "(%s = (", mt);
       cr_emit_recv(g, recv, b);
       buf_printf(b, ").%s; %s.nil? ? %s(", name, mt,

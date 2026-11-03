@@ -1010,7 +1010,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       it (no source change): a parameter whose call sites disagree collapses to
       the poly scalar, where the scan skips it and the body's raw `push` would
       not type check even if the argument were boxed — the same boxed-container
-      model blocker, now recorded with its array side in BLOCKERS.
+      model blocker, now recorded with its array side in BLOCKERS. Iteration 538
+      asserts at the `message`/`to_s` read of a rescue variable bound by more than
+      one clause of the same chain (`g->dup_rescue`; Crystal types the shared
+      local `T?`) — **1 BUILDFAIL→PASS**, manifest delta exactly that program, 0
+      regressions over all 93 `*rescue*` programs, so the next adoption should
+      read **1,479 PASS, DIFF 85**, BUILDFAIL **310**, REFUSED **7,283**. (The
+      driver's run `20261103-000556` is CORRUPTED — its results/gate/meta files
+      are 0 bytes after a server restart — and must be re-run before adopting.)
       The
       previous adoptions were 1,090 from
       `20261029-014342`

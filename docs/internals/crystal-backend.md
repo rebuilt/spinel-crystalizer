@@ -7798,6 +7798,26 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 538: a rescue variable shared by two clauses asserts at its message read (1 BUILDFAIL→PASS) (2026-11-03)
+
+`test_rescue_arms_share_a_name`: two rescue clauses binding the SAME name share
+one Crystal local, which Crystal types `T?` (an arm need not assign it), so the
+emitted `(e).message` did not compile. The emitter cannot see that nilability (the
+analyzer says TY_EXCEPTION and the local is not in `nilable_locals`), so
+`cr_emit_rescue` now records the clause names bound by more than one clause of the
+same chain (`g->dup_rescue`), and the exception `message`/`to_s` arm asserts
+(`.not_nil!`) exactly for those — the arm that runs HAS bound the variable, so the
+assert is exact. Manifest delta is exactly that one program; over all 93
+`*rescue*` programs: **1 BUILDFAIL→PASS, 0 regressions**. Note: the driver's run
+`20261103-000556` is CORRUPTED (`results.txt`, `corpus-gate.txt`, `delta-run.log`
+and `meta.tsv` all 0 bytes after a server restart, though `COMPLETE` exists and the
+driver log records PASS 1,478 / BUILDFAIL 311 / DIFF 85 / EXITDIFF 2 / REFUSED
+7,283); it is not adopted and the next driver run must re-produce a usable
+`results.txt`. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts
+at HEAD: **PASS 1,479 / DIFF 85 (0 fixable) / EXITDIFF 2 / BUILDFAIL 310 / REFUSED
+7,283**. Recorded in
+`experiments/2026-11-03-shared-rescue-var-message-assert.md`.
+
 ### M3 iteration 537: the array twin of the widened-parameter call site — measured and REVERTED (no change) (2026-11-03)
 
 The array half of iteration 534's rung (`Array(Int64)#push given String`). The

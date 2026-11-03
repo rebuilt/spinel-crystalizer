@@ -1,15 +1,40 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 537: the array twin of the widened-parameter
-call site measured and REVERTED — no source change; BLOCKERS gains the array side
-of the boxed-container row)
-Base commit: `2bbd718a3` (iteration 536, IO readiness via poll(2))
+Last updated: 2026-11-03 (iteration 538: a rescue variable shared by two clauses
+asserts at its message read — 1 BUILDFAIL→PASS; the driver's run
+`20261103-000556` is CORRUPTED and must be re-run)
+Base commit: `609c2a61c` (iteration 537, the array twin measured and reverted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,475** adopted from `20261102-230352` (0 regressions against the 1,468
-baseline), **1,478 expected at HEAD** (534 +1, 536 +2); DIFF **85** (**0
+baseline), **1,479 expected at HEAD** (534 +1, 536 +2, 538 +1); DIFF **85** (**0
 fixable**, 64 structural / 21 environmental, 0 rows owed); BUILDFAIL **312**
-adopted, **311 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,285**
+adopted, **310 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,285**
 adopted, **7,283 expected at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 538, 2026-11-03): **a rescue variable shared by two clauses
+asserts at its message read (1 BUILDFAIL→PASS).** `test_rescue_arms_share_a_name`
+binds the same name in two rescue clauses; they share one Crystal local typed
+`T?`, so the emitted `(e).message` did not compile (the analyzer says
+TY_EXCEPTION and the local is not in `nilable_locals`). `cr_emit_rescue` now
+records the names bound by MORE THAN ONE clause of the same chain
+(`g->dup_rescue`) and the exception `message`/`to_s` arm asserts `.not_nil!`
+exactly for those — the arm that runs HAS bound the variable. Manifest delta
+exactly one program; over all 93 `*rescue*` corpus programs **1 BUILDFAIL→PASS, 0
+regressions**. CORPUS NOTE: the driver's run `20261103-000556` is CORRUPTED —
+`results.txt`, `corpus-gate.txt`, `delta-run.log` and `meta.tsv` are all 0 bytes
+(the server restarted while it was working), although `COMPLETE` exists and the
+driver log line records PASS 1,478 / BUILDFAIL 311 / DIFF 85 / EXITDIFF 2 /
+REFUSED 7,283. It is NOT adopted; the next driver run must produce a usable
+`results.txt`, and it should then confirm **1,479 PASS / DIFF 85 / BUILDFAIL 310 /
+REFUSED 7,283**. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2).
+Recorded in `experiments/2026-11-03-shared-rescue-var-message-assert.md`.
+
+Next item, evidence-ordered: (1) the driver must RE-RUN (the `20261103-000556`
+artifacts are unusable) and confirm **1,479 PASS / DIFF 85 / BUILDFAIL 310 /
+REFUSED 7,283**; (2) the boxed-container model (PARKED, now blocking both
+container families); (3) union dispatch — the emitted-member list, needed by
+`IO#readpartial`, map/each-on-a-union and the class-value singletons; (4) the ivar
+gap residual; (5) class-value `new` / `Class#allocate` (PARKED).
 
 Status (iteration 537, 2026-11-03): **the array twin of the widened-parameter
 call site measured and REVERTED (no source change).** The array half of 534's
