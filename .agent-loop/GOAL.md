@@ -1081,7 +1081,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       changed programs: `test_with_index_enumerator` **BUILDFAIL→PASS** and
       `test_enumerator_with_index_gc` **DIFF→PASS**, 0 regressions, so the next
       adoption should read **1,487 PASS, DIFF 83** (2 inventory rows owed),
-      BUILDFAIL **313**, REFUSED **7,274**.
+      BUILDFAIL **313**, REFUSED **7,274**. The driver's full run
+      `20261103-110723` (at the iteration-543 HEAD) is then ADOPTED: **1,485
+      PASS / DIFF 84 / EXITDIFF 2 / BUILDFAIL 312 / REFUSED 7,276**, 0
+      regressions against the 1,475 baseline, its 14 transitions exactly
+      iterations 534–543 (nine gains and four `setbyte` exposures); the baseline
+      is re-baselined in place and the stale `test_poly_enumerator_size` row is
+      removed (84 classified rows: 0 fixable, 63 structural, 21 environmental).
+      Iteration 544's two gains landed after the run, so HEAD expects **1,487
+      PASS, DIFF 83** (1 row owed), BUILDFAIL **311**, REFUSED **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

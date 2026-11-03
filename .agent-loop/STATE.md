@@ -1,15 +1,41 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 544: the pair-Enumerator family — Int64
-index, materialized value, eager map — 2 PASS)
-Base commit: `212f3b06b` (iteration 543, `Enumerator#size` from the traced source)
+Last updated: 2026-11-03 (iteration 545: run `20261103-110723` adopted at
+1,485 PASS; the stale inventory row is removed)
+Base commit: `5bac3ff3d` (iteration 544, the pair-Enumerator family)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,475** adopted from `20261102-230352` (0 regressions against the 1,468
-baseline), **1,487 expected at HEAD** (534 +1, 536 +2, 538 +1, 539 +2, 540 +1,
-541 +1, 542 +1, 543 +1, 544 +2); DIFF **83** (**0 fixable**, 62 structural / 21
-environmental, **2 rows owed**); BUILDFAIL **312** adopted, **313 expected at
-HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,285** adopted, **7,274 expected
-at HEAD**. Corpus is **9,159** programs.
+PASS **1,485** adopted from `20261103-110723` (0 regressions against the 1,475
+baseline), **1,487 expected at HEAD** (544 +2); DIFF **84** adopted (**0
+fixable**, 63 structural / 21 environmental, **1 row owed at HEAD**); BUILDFAIL
+**312** adopted, **311 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+**7,276** adopted, **7,276 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 545, 2026-11-03): **run `20261103-110723` adopted (1,485
+PASS).** The driver's full run at the iteration-543 HEAD `212f3b06b` reports
+**PASS 1,485 / DIFF 84 / EXITDIFF 2 / BUILDFAIL 312 / REFUSED 7,276** over 9,159
+programs and `crystal_corpus_gate.sh` reports **PASS (1,475 PASS baselined, 0
+regressions)** against the previous baseline. Its 14 transitions are exactly
+iterations 534–543: nine gains (4 BUILDFAIL→PASS, 5 REFUSED→PASS, 1 DIFF→PASS)
+and four REFUSED→BUILDFAIL exposures from the `setbyte` rung. The baseline is
+re-baselined IN PLACE (14 changed status rows, order and row count unchanged) and
+the stale `test_poly_enumerator_size` inventory row is removed, leaving **84
+classified rows: 0 fixable, 63 structural, 21 environmental** with a clean
+inventory check. Iteration 544's two gains landed after the run, so HEAD expects
+**PASS 1,487 / DIFF 83 / BUILDFAIL 311 / REFUSED 7,276**, with
+`test_enumerator_with_index_gc`'s inventory row owed to the next adoption. Gate
+green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). No experiment note (no
+source change).
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm
+**1,487 PASS / DIFF 83 / BUILDFAIL 311 / REFUSED 7,276**, and at that adoption the
+owed `test_enumerator_with_index_gc` row is removed; (2) `select`/`reject` on a
+blockless pair chain stay lazy (Ruby answers an Array of pair ARRAYS — the
+measured residual of iteration 544); (3) the remaining `setbyte` exposure
+`test_invalid_utf8_split_one_and_setbyte` needs `SpStr#split` plus the
+invalid-UTF-8 rule (parked), and `test_embedded_nul_promoted_handle` the parked
+immutable-String mutability model; (4) the boxed-container model (PARKED,
+blocking both container families and the whole `index_op_write` poly bucket);
+(5) union dispatch — the emitted-member list; (6) class-value `new` (PARKED).
 
 Status (iteration 544, 2026-11-03): **the pair-Enumerator family (2 PASS).**
 Three measured pieces. (1) Crystal's `*_with_index` yields its index as Int32

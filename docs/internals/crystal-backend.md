@@ -7798,6 +7798,30 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 545: run `20261103-110723` adopted (1,485 PASS) (2026-11-03)
+
+The driver's full run at the iteration-543 HEAD (`212f3b06b`, started one minute
+after that commit) is adopted: **PASS 1,485 / DIFF 84 / EXITDIFF 2 / BUILDFAIL
+312 / REFUSED 7,276** over 9,159 programs, with `crystal_corpus_gate.sh`
+reporting **PASS (1,475 PASS baselined, 0 regressions)** against the previous
+1,475 baseline. Its 14 transitions are exactly iterations 534–543: nine gains
+(BUILDFAIL→PASS: `test_handle_nil_equality`, `test_hash_store_through_widened_param`,
+`test_io_pipe_sync_write`, `test_rescue_arms_share_a_name`; REFUSED→PASS:
+`test_hash_key_mutate_rehash`, `test_index_op_write_int_operand_float_elem`,
+`test_reader_read_only_no_copy`, `test_self_new_pins_its_own_class`,
+`test_setbyte_handle_in_place`; DIFF→PASS: `test_poly_enumerator_size`) plus four
+REFUSED→BUILDFAIL exposures from the `setbyte` rung
+(`test_embedded_nul_promoted_handle`, `test_hash_one_class_values_param`,
+`test_invalid_utf8_split_one_and_setbyte`,
+`test_update_typed_and_boxed_param_sources`). The baseline is re-baselined IN
+PLACE (14 changed status rows, order and row count unchanged) and the stale
+`test_poly_enumerator_size` inventory row is removed, leaving **84 classified
+rows: 0 fixable, 63 structural, 21 environmental**. Iteration 544's two gains
+landed after the run, so HEAD expects **PASS 1,487 / DIFF 83 / BUILDFAIL 311 /
+REFUSED 7,276**, with `test_enumerator_with_index_gc`'s row owed to the next
+adoption. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). No
+experiment note: this step changed no emitter or runtime code.
+
 ### M3 iteration 544: the pair-Enumerator family — Int64 index, materialized value, eager map (2 PASS) (2026-11-03)
 
 Three measured pieces close the blockless pair-`Enumerator` family.
