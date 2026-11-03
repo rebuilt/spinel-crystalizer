@@ -10651,6 +10651,20 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
     snprintf(hpk, sizeof hpk, "__spk%d", g->tmp_seq++);
     snprintf(hpv, sizeof hpv, "__spv%d", g->tmp_seq++);
   }
+  /* The same one-parameter shape over a POLY/UNKNOWN receiver: Crystal knows the
+     yield kind at each instantiation, so test for the Tuple at run time and
+     rebuild the pair Array only then (an Array element, or a scalar, is Ruby's
+     value unchanged). */
+  int poly_pair = !splat && !widen_block && pn == 1 && recv >= 0 && meth &&
+                  (recv_ty == TY_POLY || recv_ty == TY_UNKNOWN) &&
+                  (sp_streq(meth, "each") || sp_streq(meth, "map") ||
+                   sp_streq(meth, "collect") || sp_streq(meth, "select") ||
+                   sp_streq(meth, "filter") || sp_streq(meth, "reject") ||
+                   sp_streq(meth, "each_pair") || sp_streq(meth, "sort_by") ||
+                   sp_streq(meth, "min_by") || sp_streq(meth, "max_by") ||
+                   sp_streq(meth, "filter_map"));
+  char ppp[48] = "";
+  if (poly_pair) snprintf(ppp, sizeof ppp, "__spp%d", g->tmp_seq++);
   buf_puts(b, (splat || pn > 0) ? " do |" : " do");
   if (splat) buf_puts(b, elem);
   if (widen_block && !splat) {
@@ -10659,6 +10673,8 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
     buf_puts(b, elem);
   } else if (hash_pair) {
     buf_printf(b, "%s, %s", hpk, hpv);
+  } else if (poly_pair) {
+    buf_puts(b, ppp);
   } else {
     for (int i = 0; i < pn && !splat; i++) {
       const char *rn = nt_str(g->nt, preqs[i], "name");
@@ -10765,6 +10781,13 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
     cr_indent(b, indent + 1);
     buf_printf(b, "%s = [%s, %s]\n",
                cr_local(nt_str(g->nt, preqs[0], "name")), hpk, hpv);
+  }
+  if (poly_pair) {
+    /* Ruby's one-parameter pair block sees the [key, value] Array; the yield is
+       a Crystal Tuple only on the hash instantiations. */
+    cr_indent(b, indent + 1);
+    buf_printf(b, "%s = %s.is_a?(Tuple) ? [%s[0], %s[1]] : %s\n",
+               cr_local(nt_str(g->nt, preqs[0], "name")), ppp, ppp, ppp, ppp);
   }
   int saved_tail = g->tail_value;
   g->tail_value = cr_tail_stmt(g, body);

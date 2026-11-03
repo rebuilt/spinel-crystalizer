@@ -7798,6 +7798,26 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 558: a one-parameter pair block over a POLY receiver (latent divergence closed, no corpus move) (2026-11-03)
+
+The residual measured in iteration 557: a ONE-parameter block over a Hash that
+reaches the emitter through a POLY/UNKNOWN receiver kept the Crystal Tuple, so
+Ruby's `[key, value]` rendering was wrong whenever the receiver's static kind was
+not a hash. Crystal resolves the block parameter per INSTANTIATION, so a
+run-time test suffices — probed with a Tuple, an Array and an Int instantiation
+(and inside `map`): `x.is_a?(Tuple) ? [x[0], x[1]] : x` compiles for all three
+and the impossible branch is pruned by `is_a?` narrowing. `cr_emit_block` now
+emits exactly that for the same pair-yielding method list, gated to a
+POLY/UNKNOWN receiver with ONE required parameter. Manifest delta is 22 programs;
+all 22 were re-run through the corpus harness and give **ZERO transitions** (no
+PASS lost, no new DIFF, no gain — those programs were already answering Ruby's
+value or are non-PASS for other reasons), while the probe is byte-identical to
+CRuby. A latent divergence closed with no corpus move, like iterations
+513/522/527. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts
+at HEAD unchanged: **PASS 1,496 / DIFF 74 (0 fixable, 2 rows owed) / EXITDIFF 2 /
+BUILDFAIL 311 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-poly-pair-block-array.md`.
+
 ### M3 iteration 557: a one-parameter Hash block sees the pair Array (1 DIFF→PASS) (2026-11-03)
 
 `test_issue_2873` differed on one line: `p h.map { |pair| pair.inspect }` answers

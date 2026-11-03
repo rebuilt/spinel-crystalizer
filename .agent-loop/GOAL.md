@@ -1177,6 +1177,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       Array at the top of the body. Manifest delta is exactly one program, which
       goes **DIFF→PASS** (`test_issue_2873`), so the next adoption should read
       **1,496 PASS, DIFF 74** (2 rows owed), BUILDFAIL **311**, REFUSED **7,276**.
+      Iteration 558 closes 557's residual — the same one-parameter pair block
+      over a POLY/UNKNOWN receiver — with a run-time Tuple test
+      (`x.is_a?(Tuple) ? [x[0], x[1]] : x`, resolved per instantiation): manifest
+      delta 22 programs, **ZERO transitions** over all 22 through the corpus
+      harness, probe byte-identical to CRuby, so a latent divergence is closed
+      with no corpus move and the counts stay at **1,496 PASS, DIFF 74**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

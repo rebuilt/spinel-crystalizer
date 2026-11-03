@@ -1,15 +1,40 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 557: a one-parameter Hash block sees the pair
-Array — 1 DIFF→PASS)
-Base commit: `aa9e2dfb9` (iteration 556, the class-value surface measured and
-reverted)
+Last updated: 2026-11-03 (iteration 558: a one-parameter pair block over a POLY
+receiver — latent divergence closed, no corpus move)
+Base commit: `bf08b173b` (iteration 557, the one-parameter Hash block pair Array)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,494** adopted from `20261103-134719` (0 regressions against the 1,490
 baseline), **1,496 expected at HEAD** (554 +1, 557 +1); DIFF **76** adopted (**0
 fixable**, 56 structural / 20 environmental, **2 rows owed at HEAD**); BUILDFAIL
 **311** adopted, **311 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**
 adopted, **7,276 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 558, 2026-11-03): **a one-parameter pair block over a POLY
+receiver (latent divergence closed, no corpus move).** Iteration 557's residual:
+a ONE-parameter block over a Hash behind a POLY/UNKNOWN receiver kept the Crystal
+Tuple, so Ruby's `[key, value]` rendering was wrong whenever the receiver's
+static kind was not a hash. Crystal resolves the block parameter per
+INSTANTIATION, so a run-time test suffices — probed with Tuple/Array/Int
+instantiations (and inside `map`): `x.is_a?(Tuple) ? [x[0], x[1]] : x` compiles
+for all three and the impossible branch is pruned by `is_a?` narrowing.
+`cr_emit_block` now emits exactly that for the same pair-yielding method list,
+gated to a POLY/UNKNOWN receiver with ONE required parameter. Manifest delta is 22
+programs; all 22 were re-run through the corpus harness with **ZERO transitions**
+(no PASS lost, no new DIFF, no gain), and the probe is byte-identical to CRuby.
+Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at HEAD
+unchanged: **PASS 1,496 / DIFF 74 (0 fixable, 2 rows owed) / EXITDIFF 2 /
+BUILDFAIL 311 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-poly-pair-block-array.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm
+**1,496 PASS / DIFF 74 / BUILDFAIL 311 / REFUSED 7,276**, and at that adoption the
+two owed rows (`test_issue_3221`, `test_issue_2873`) are removed; (2) the
+`uniq`/`eql?` residual for a class that DOES define `eql?` and for a non-literal
+receiver; (3) exception `inspect` still uses Crystal's rendering; (4) the parked
+class-value model (builtin classes as values, `.class` comparisons); (5) the
+remaining `setbyte` exposures need parked models; (6) the boxed-container model
+(PARKED).
 
 Status (iteration 557, 2026-11-03): **a one-parameter Hash block sees the pair
 Array (1 DIFF→PASS).** `test_issue_2873` differed on one line:
