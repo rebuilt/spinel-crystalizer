@@ -1,14 +1,56 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 629: poly-receiver
-`first`/`shift`/`flatten`/`slice`/`assoc`/`rassoc` — 1 BUILDFAIL→PASS)
-Base commit: `7b8eb30c8` (iteration 628, run `20261104-135404` adopted)
+Last updated: 2026-11-04 (iteration 630: SpStr prefix/suffix predicates and
+`delete` — 1 BUILDFAIL→PASS)
+Base commit: `d580efb9a` (iteration 629, poly-receiver pair-array helpers)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,543** adopted from `20261104-135404` (0 regressions against the 1,538
-baseline), **1,544 expected at HEAD** (629 +1); DIFF **37** adopted (**0
+baseline), **1,545 expected at HEAD** (629 +1, 630 +1); DIFF **37** adopted (**0
 fixable**, 31 structural / 6 environmental, **0 rows owed**); BUILDFAIL **301**
-adopted (**300 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+adopted (**299 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
 **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 630, 2026-11-04): **SpStr prefix/suffix predicates and
+`delete` (1 BUILDFAIL→PASS).** The backend's mutable Ruby String is `SpStr`,
+whose curated read surface lacks `start_with?`/`end_with?` and `delete`. The
+frozen-NUL program stores the result of `a + "pad\0"` into an array typed
+`Array(SpStr)`, so `s.start_with?(...)` and `res[0].delete("\0")` failed to
+build. A gated `class SpStr` reopen (emitted when a
+`start_with?`/`end_with?` call is emitted) supplies
+`starts_with?`/`start_with?`/`ends_with?`/`end_with?` (Ruby accepts several
+candidates; Crystal's predicate takes one, so `any?` over them on `@io.to_s`)
+and `delete(*others)` (chained deletes, answering a fresh String as Ruby does).
+The target is byte-identical to CRuby; manifest delta 17 programs (every
+`start_with?`/`end_with?` user gets the small reopen), the targeted run keeps
+its 11 PASSes and 5 other BUILDFAILs and moves the target **BUILDFAIL→PASS**,
+**0 regressions**. Gate green (`JOBS=12`; ledger agree=107 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,545 / DIFF 37 (0 fixable; 0 rows owed) /
+EXITDIFF 2 / BUILDFAIL 299 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-04-spstr-prefix-delete.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,545
+PASS / DIFF 37 / BUILDFAIL 299 / REFUSED 7,276**; (2) the reopened-builtin
+DISPATCH model — a user method on a reopened builtin (`Int#abs = "int-abs"`)
+currently overrides the stdlib method Crystal itself calls
+(`self >> count.abs`), so it must be emitted under a helper name with the
+program's own calls routed to it (`test_yield_receiver_builtin_reopened`; the
+struct spelling of 627 is the first, insufficient piece); (3) the remaining
+`yield_receiver_builtin_*` worksheet row
+`array_hash_string_more_shared` — String/Hash `clear`, Hash
+`compact`/`to_a`/`entries`/`fetch_values`, Array-only
+`concat`/`deconstruct`/`difference`/`intersection`/`to_ary`/`union`, succ's
+`next` alias, `flatten(n)`/`max(n)`/`min(n)`/`insert(n)`; (4) the RE-ITERABLE
+enumerator value (`enumerator-values` family); (5) the remaining class-display
+row `test_class_own_to_s_inspect_display` (the class-value surface, parked);
+(6) a first-class `method(:m)` VALUE (`test_method_obj_bare_resolves_like_call`,
+`test_combination_blockless_boxed_enumerator`); (7) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header` (caller-side
+`Array(SpValue)`/`Array(T?)` widening — measured in 614); (8)
+`test_hoisted_arg_keeps_nil` (nilable element read + dynamic `+` raising
+NoMethodError); (9) the local gap model's typed-read wall
+(`test_loop_bounded_index_read`, alias copy in
+`test_nil_narrowing_flag_window`); (10) the method-version family (11 DIFF
+rows); (11) the BUILDFAIL frontier (299, largest first-error cluster 3).
 
 Status (iteration 629, 2026-11-04): **poly-receiver
 `first`/`shift`/`flatten`/`slice`/`assoc`/`rassoc` (1 BUILDFAIL→PASS).** A

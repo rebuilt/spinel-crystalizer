@@ -7798,6 +7798,23 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 630: SpStr prefix/suffix predicates and `delete` (1 BUILDFAIL→PASS) (2026-11-04)
+
+The backend's mutable Ruby String is `SpStr`, whose curated read surface lacks
+`start_with?`/`end_with?` and `delete`. The frozen-NUL program stores the
+result of `a + "pad\0"` into an array typed `Array(SpStr)`, so
+`s.start_with?(...)` and `res[0].delete("\0")` failed to build. A gated
+`class SpStr` reopen (emitted when a `start_with?`/`end_with?` call is emitted)
+supplies `starts_with?`/`start_with?`/`ends_with?`/`end_with?` (Ruby accepts
+several candidates; Crystal's predicate takes one, so `any?` over them on
+`@io.to_s`) and `delete(*others)` (chained deletes, answering a fresh String as
+Ruby does). The target is byte-identical to CRuby; manifest delta 17 programs
+(every `start_with?`/`end_with?` user gets the small reopen), the targeted run
+keeps its 11 PASSes and 5 other BUILDFAILs and moves the target
+**BUILDFAIL→PASS**, **0 regressions**. Gate green (`JOBS=12`; ledger
+agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-04-spstr-prefix-delete.md`.
+
 ### M3 iteration 629: poly-receiver `first`/`shift`/`flatten`/`slice`/`assoc`/`rassoc` (1 BUILDFAIL→PASS) (2026-11-04)
 
 A method whose `yield` has a Hash site beside Array sites is emitted once and

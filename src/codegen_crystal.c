@@ -361,6 +361,8 @@ typedef struct {
   int uses_poly_any_receivers; /* a poly/unknown receiver's first/shift/
                            flatten/slice/assoc/rassoc went through the
                            sp_*_any kind-dispatch helpers; appended only then. */
+  int uses_spstr_prefix; /* start_with?/end_with? on a mutable SpStr: the
+                           String read surface is reopened only then. */
   int uses_mut_aset;    /* a mutable-String index store was emitted; the
                            sp_mut_aset helper (Ruby's out-of-string IndexError
                            and its value answer) is appended only then. */
@@ -14700,6 +14702,15 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
   TyKind srt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+  /* A mutable SpStr is the backend's Ruby String handle; its curated read
+     surface lacks the prefix/suffix predicates. Mark the gated reopen, then
+     let the ordinary call emit the Crystal spelling (`starts_with?`). The
+     receiver may be a block parameter whose SpStr-ness is only known at the
+     call site, so the reopen is unconditional for these names (an unused
+     reopen is harmless). */
+  if (recv >= 0 &&
+      (sp_streq(name, "start_with?") || sp_streq(name, "end_with?")))
+    g->uses_spstr_prefix = 1;
   /* Ruby's Array#dig answers nil when a step is missing (or the value being
      dug into is nil) and raises TypeError when an intermediate value has no
      #dig at all; Crystal's Array#dig raises IndexError for both. Route an
@@ -25925,6 +25936,26 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    return e if e.is_a?(Array) && e.size >= 2 && e[1] == k\n"
     "  end\n"
     "  nil\n"
+    "end\n\n");
+
+  /* A mutable SpStr's Ruby String surface has no prefix/suffix predicate;
+     reopen it only when such a call was emitted. Ruby accepts several
+     candidates; Crystal's String predicate takes one, so any? over them. */
+  if (g.uses_spstr_prefix) buf_puts(&b,
+    "class SpStr\n"
+    "  def starts_with?(*others) : Bool\n"
+    "    s = @io.to_s; others.any? { |p| s.starts_with?(p) }\n"
+    "  end\n"
+    "  def start_with?(*others) : Bool; starts_with?(*others); end\n"
+    "  def ends_with?(*others) : Bool\n"
+    "    s = @io.to_s; others.any? { |p| s.ends_with?(p) }\n"
+    "  end\n"
+    "  def end_with?(*others) : Bool; ends_with?(*others); end\n"
+    "  def delete(*others) : String\n"
+    "    s = @io.to_s\n"
+    "    others.each { |o| s = s.delete(o.to_s) }\n"
+    "    s\n"
+    "  end\n"
     "end\n\n");
 
   /* Array#dig with Ruby's answers: a missing index (or a nil value being dug

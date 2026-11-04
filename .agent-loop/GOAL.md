@@ -1669,6 +1669,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       **BUILDFAIL→PASS** over a 6-program manifest delta (2 PASSes and 3
       BUILDFAILs unchanged, 0 regressions), so the next adoption should read
       **1,544 PASS, DIFF 37, BUILDFAIL 300**.
+      Iteration 630 reopens the mutable-String `SpStr` (gated on a
+      `start_with?`/`end_with?` call) with the Ruby prefix/suffix predicates
+      (any? over the candidates) and `delete(*others)` — the frozen-NUL
+      program's `Array(SpStr)` reads now build and answer CRuby
+      (`test_frozen_nul_literal_cache` **BUILDFAIL→PASS** over a 17-program
+      manifest delta: 11 PASSes and 5 other BUILDFAILs unchanged, 0
+      regressions), so the next adoption should read **1,545 PASS, DIFF 37,
+      BUILDFAIL 299**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
