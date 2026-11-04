@@ -7798,6 +7798,22 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 627: a reopened builtin struct is emitted as `struct` (1 BUILDFAIL→PASS) (2026-11-04)
+
+Crystal's `Symbol` and `Float64` are structs, so a Ruby reopen
+(`class Symbol …`, `class Float …`) emitted as `class <name>` failed with
+"Symbol is not a class, it's a struct". The builtin-reopen header already
+special-cased `Integer` → `struct Int`; it now also spells `Float` →
+`struct Float64` and `Symbol` → `struct Symbol`.
+`test_symbol_reopen_string_names` is byte-identical to CRuby (its reopen's own
+`index`/`<`/`count`/`[]` answer and the untouched Symbol methods keep their
+String-rewrite answers); manifest delta 2 programs, the targeted run gives the
+target **BUILDFAIL→PASS** and leaves `test_yield_receiver_builtin_reopened`
+BUILDFAIL one step later (its `Int#abs` reopen breaks Crystal's internal
+`abs` call — the reopened-builtin dispatch model), **0 regressions**. Gate
+green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-04-reopened-builtin-struct.md`.
+
 ### M3 iteration 626: a local bound from a nilable getter asserts at a receiver read (1 BUILDFAIL→PASS) (2026-11-04)
 
 `m = hh.h` binds a local to a getter over a nilable ivar, so the emitted type

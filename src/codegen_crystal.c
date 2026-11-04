@@ -23993,6 +23993,13 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
     cr_class_type_name(ci->name, depth > 0, cbuf, sizeof cbuf);
     if (!is_module && ci->name && sp_streq(ci->name, "Integer"))
       buf_puts(b, "struct Int\n");
+    /* Ruby's `class Float` is Crystal's Float64 and `class Symbol` is
+       Crystal's Symbol, both STRUCTS: `class Float`/`class Symbol` fail with
+       "X is not a class, it's a struct". */
+    else if (!is_module && ci->name && sp_streq(ci->name, "Float"))
+      buf_puts(b, "struct Float64\n");
+    else if (!is_module && ci->name && sp_streq(ci->name, "Symbol"))
+      buf_puts(b, "struct Symbol\n");
     /* The `class Class` reopening carries the program's own Class methods,
        which are called on a CLASS VALUE (`K === v`); extending the module
        makes them callable as module functions (`Class__reopen.===(v)`). */

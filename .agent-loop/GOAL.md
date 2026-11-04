@@ -1647,6 +1647,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       **BUILDFAIL→PASS** over a 1-program HASH-only manifest delta, 0
       regressions, so the next adoption should read **1,543 PASS, DIFF 37,
       BUILDFAIL 301**.
+      Iteration 627 spells a reopened builtin STRUCT as `struct`, not `class`:
+      `Float` → `struct Float64`, `Symbol` → `struct Symbol` (beside the
+      existing `Integer` → `struct Int`), because Crystal rejects
+      `class Symbol` with "not a class, it's a struct" —
+      `test_symbol_reopen_string_names` **BUILDFAIL→PASS** over a 2-program
+      manifest delta (the other still BUILDFAIL one step later, 0
+      regressions), so the next adoption should read **1,544 PASS, DIFF 37,
+      BUILDFAIL 300**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

@@ -1,15 +1,54 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 626: a local bound from a nilable getter
-asserts at a receiver read — 1 BUILDFAIL→PASS)
-Base commit: `b6cfba8ed` (iteration 625, `Hash#uniq` pairs)
+Last updated: 2026-11-04 (iteration 627: a reopened builtin struct is emitted
+as `struct` — 1 BUILDFAIL→PASS)
+Base commit: `fdf06d1fd` (iteration 626, getter-bound local assert)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,538** adopted from `20261104-124609` (0 regressions against the 1,534
-baseline), **1,543 expected at HEAD** (624 +3, 625 +1, 626 +1); DIFF **38**
-adopted (**0 fixable**, 31 structural / 7 environmental, **1 row owed at the
-next adoption**: REMOVE `test_issue_2983`); BUILDFAIL **305** adopted (**301
-expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is
-**9,159** programs.
+baseline), **1,544 expected at HEAD** (624 +3, 625 +1, 626 +1, 627 +1); DIFF
+**38** adopted (**0 fixable**, 31 structural / 7 environmental, **1 row owed at
+the next adoption**: REMOVE `test_issue_2983`); BUILDFAIL **305** adopted
+(**300 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**.
+Corpus is **9,159** programs.
+
+Status (iteration 627, 2026-11-04): **a reopened builtin struct is emitted as
+`struct` (1 BUILDFAIL→PASS).** Crystal's `Symbol` and `Float64` are structs, so
+a Ruby reopen (`class Symbol …`, `class Float …`) emitted as `class <name>`
+failed with "Symbol is not a class, it's a struct". The builtin-reopen header
+already special-cased `Integer` → `struct Int`; it now also spells `Float` →
+`struct Float64` and `Symbol` → `struct Symbol`.
+`test_symbol_reopen_string_names` is byte-identical to CRuby (its reopen's own
+`index`/`<`/`count`/`[]` answer and the untouched Symbol methods keep their
+String-rewrite answers); manifest delta is 2 programs (the other is
+`test_yield_receiver_builtin_reopened`, which still fails one step later — its
+`Int#abs` reopen breaks Crystal's internal `abs` call), the targeted run gives
+the target **BUILDFAIL→PASS**, **0 regressions**. Gate green (`JOBS=12`; ledger
+agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,544 / DIFF 37 (0
+fixable; 1 row owed) / EXITDIFF 2 / BUILDFAIL 300 / REFUSED 7,276**. Recorded
+in `experiments/2026-11-04-reopened-builtin-struct.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,544
+PASS / DIFF 37 / BUILDFAIL 300 / REFUSED 7,276**; at that adoption REMOVE the
+`test_issue_2983` row; (2) the reopened-builtin DISPATCH model — a user method
+on a reopened builtin (`Int#abs = "int-abs"`) currently overrides the stdlib
+method Crystal itself calls (`self >> count.abs`), so it must be emitted under
+a helper name with the program's own calls routed to it
+(`test_yield_receiver_builtin_reopened`; the struct/struct spelling of 627 is
+the first, insufficient piece); (3) the `yield_receiver_builtin_*` worksheet
+family (`more_array_hash_shared`, `array_hash_string_more_shared`) — Hash-site
+`flatten`/`first`/`shift`, poly `slice`, Array `assoc`/`rassoc`; (4) the
+RE-ITERABLE enumerator value (`enumerator-values` family); (5) the remaining
+class-display row `test_class_own_to_s_inspect_display` (the class-value
+surface, parked); (6) a first-class `method(:m)` VALUE
+(`test_method_obj_bare_resolves_like_call`,
+`test_combination_blockless_boxed_enumerator`); (7) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header` (caller-side
+`Array(SpValue)`/`Array(T?)` widening — measured in 614); (8)
+`test_hoisted_arg_keeps_nil` (nilable element read + dynamic `+` raising
+NoMethodError); (9) the local gap model's typed-read wall
+(`test_loop_bounded_index_read`, alias copy in
+`test_nil_narrowing_flag_window`); (10) the method-version family (11 DIFF
+rows); (11) the BUILDFAIL frontier (300, largest first-error cluster 3).
 
 Status (iteration 626, 2026-11-04): **a local bound from a nilable getter
 asserts at a receiver read (1 BUILDFAIL→PASS).** `m = hh.h` binds a local to a
