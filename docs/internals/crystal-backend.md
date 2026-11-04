@@ -7798,6 +7798,26 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 572: the regexp-engine crash depends on the PROGRAM, not the call site (no source change) (2026-11-03)
+
+Third probe of the regexp-error rung. New finding: the crash is a property of the
+PARSED PROGRAM. `sp_re_literal_error("[invalid", 8, 0)` returns CRuby's text from
+`main`'s frame before parsing, and from right after `sp_parse_file` for a program
+whose only regexp is a LITERAL — but it SEGFAULTS for
+`test/regexp_error_catchable.rb` (the program that calls
+`Regexp.new("[invalid")`), at every call site including a pre-pass in `main` just
+before codegen. A valid `Regexp.new("hello")` in the same engine works (the
+pre-pass answered NULL), so only the ERROR path dies. The pre-pass design (scan
+after parsing, store the engine message, let the emitter emit the raise) is sound
+in shape but cannot be exercised: the engine call dies for exactly the programs it
+would serve. The next probe should separate "the compile fails" from "the
+longjmp/handler is unsafe here" by calling the engine on an invalid pattern with
+NO handler installed (the engine then prints and exits) on the same program.
+Reverted; tree at HEAD. Gate green (`JOBS=12`, ledger agree=107 refuse=19
+diverge=2). Counts unchanged at HEAD: **PASS 1,504 / DIFF 66 (0 fixable, 4 rows
+owed) / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-regexp-engine-crash-is-program-dependent.md`.
+
 ### M3 iteration 571: auto-splat nil-fill for `each` over pairs, via the nil-use analysis (2 DIFF→PASS) (2026-11-03)
 
 Iteration 567 measured this rung as blocked (nilable splat parameters regressed 22

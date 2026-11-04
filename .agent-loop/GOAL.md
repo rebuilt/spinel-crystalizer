@@ -1270,7 +1270,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_nested_table_iter`) with 0 regressions, so the next adoption should read
       **1,504 PASS, DIFF 66** (4 rows owed), BUILDFAIL **311**, REFUSED **7,276**.
       (The driver's run `20261103-162333` was a NULL run: counts equal the adopted
-      baseline with 0 transitions.)
+      baseline with 0 transitions.) Iteration 572 made a third probe of the
+      regexp-error rung and found the crash is a property of the PARSED PROGRAM:
+      the engine answers CRuby's text from `main` before parsing and for a
+      regexp-literal-only program, but SEGFAULTS on `test/regexp_error_catchable.rb`
+      at every call site (a VALID pattern through the same engine works, so only the
+      error path dies) — the pre-pass design cannot be exercised, and the next
+      probe is named (no-handler vs handler on the same program).
       The
       previous adoptions were 1,090 from
       `20261029-014342`
