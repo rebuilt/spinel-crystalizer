@@ -7798,6 +7798,24 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 615: a blockless Integer-iterator `map` is materialized (3 PASS: 1 DIFF→PASS, 2 BUILDFAIL→PASS) (2026-11-04)
+
+Ruby's `Enumerator#map`/`#collect` is EAGER, while Crystal's `Iterator#map`
+is lazy and answers a `MapIterator` that `p` renders as the iterator object.
+A blockless Integer-iterator chain (`n.times`, `a.upto(b)`, `b.downto(a)`, and
+the same through `.each`/`.with_index`) is exactly such a lazy source, so
+`test_times_chain_boxed_receiver` printed `Iterator::MapIterator(...)` where
+CRuby prints `[10, 8, 6, 4]` / `[0, 2, 4]`. `cr_chain_over_int_iter()`
+recognises the chain (a concrete Integer receiver under the pairing links) and
+the `map`/`collect` arm appends `.to_a`, beside the existing blockless
+`with_index` materialization. Manifest delta is 4 programs, all HASH-only (no
+status flips); the targeted 4-program run gives the target **DIFF→PASS**,
+`test_each_cons_with_index_map_no_double_gets` and
+`test_struct_member_size_reader` **BUILDFAIL→PASS**, and
+`test_int_step_blockless_enumerator` stays BUILDFAIL (a `step` seam), **0
+regressions**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
+Recorded in `experiments/2026-11-04-blockless-int-iterator-map-eager.md`.
+
 ### M3 iteration 614: `String#[Integer]` answers nil at `index == length` (1 DIFF→PASS) (2026-11-04)
 
 Ruby's one-character String read `s[i]` answers nil exactly at `i == length`

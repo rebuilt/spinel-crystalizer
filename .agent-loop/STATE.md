@@ -1,14 +1,54 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 614: `String#[Integer]` is nil at
-`index == length` — 1 DIFF→PASS)
-Base commit: `145ff7b4e` (iteration 613, run `20261104-005506` adopted)
+Last updated: 2026-11-04 (iteration 615: blockless Integer-iterator `map` is
+materialized — 3 PASS: 1 DIFF→PASS, 2 BUILDFAIL→PASS)
+Base commit: `a1fbdbc07` (iteration 614, `String#[Integer]` one-past-end)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,528** adopted from `20261104-005506` (0 regressions against the 1,525
-baseline), **1,529 expected at HEAD** (614 +1); DIFF **46** adopted (**0
-fixable**, 38 structural / 8 environmental, **1 row owed at the next adoption**:
-REMOVE `test_string_index_multibyte_offsets`); BUILDFAIL **307**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+baseline), **1,532 expected at HEAD** (614 +1, 615 +3); DIFF **46** adopted
+(**0 fixable**, 38 structural / 8 environmental, **2 rows owed at the next
+adoption**: REMOVE `test_string_index_multibyte_offsets`, REMOVE
+`test_times_chain_boxed_receiver`); BUILDFAIL **307** adopted (**305 expected at
+HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159**
+programs.
+
+Status (iteration 615, 2026-11-04): **a blockless Integer-iterator `map` is
+materialized (3 PASS: 1 DIFF→PASS, 2 BUILDFAIL→PASS).** Ruby's
+`Enumerator#map`/`#collect` is EAGER while Crystal's `Iterator#map` is lazy and
+answers a `MapIterator` that `p` renders as the iterator object; a blockless
+`n.times` / `a.upto(b)` / `b.downto(a)` chain (and the same through
+`.each`/`.with_index`) is exactly such a lazy source, which made
+`test_times_chain_boxed_receiver` print `Iterator::MapIterator(...)` where CRuby
+prints `[10, 8, 6, 4]` / `[0, 2, 4]`. `cr_chain_over_int_iter()` recognises the
+chain (a concrete Integer receiver under the pairing links) and the
+`map`/`collect` arm appends `.to_a`, beside the existing blockless `with_index`
+materialization. Manifest delta is 4 programs, all HASH-only (no status flips);
+the targeted 4-program run gives the target **DIFF→PASS**,
+`test_each_cons_with_index_map_no_double_gets` and
+`test_struct_member_size_reader` **BUILDFAIL→PASS**, and
+`test_int_step_blockless_enumerator` stays BUILDFAIL (a `step` seam), **0
+regressions**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
+Counts at HEAD: **PASS 1,532 / DIFF 44 (0 fixable; 2 rows owed) / EXITDIFF 2 /
+BUILDFAIL 305 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-04-blockless-int-iterator-map-eager.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,532
+PASS / DIFF 44 / BUILDFAIL 305 / REFUSED 7,276**; at that adoption REMOVE the
+`test_string_index_multibyte_offsets` and `test_times_chain_boxed_receiver`
+rows; (2) the SAME `__enum_` link for `value_leaves_logic` /
+`nested_while_shared_header`, which need a per-call-site
+`Array(SpValue)`/`Array(T?)` conversion for a PARAMETER receiver (caller
+widening) — measured in 614: hand-patching each to the widened shape makes both
+byte-identical; (3) `test_hoisted_arg_keeps_nil` needs the nilable element read
+plus a dynamic `+` that raises Ruby's NoMethodError; (4) the local gap model's
+typed-read wall (`test_loop_bounded_index_read`: the `v` name is reused across
+bindings, so the per-name tally cannot widen one binding; measured, two
+pieces); (5) the other blockless-enumerator rows (`enum_reverse_each_answer`,
+`enumerator_each_entry_receiver`, `enumerator_block_returns_self`,
+`test_int_step_blockless_enumerator` — the `step` chain is the next lazy
+source); (6) the RE-ITERABLE enumerator representation; (7) the method-version
+family (11 DIFF rows); (8) the BUILDFAIL frontier (305, largest first-error
+cluster 3).
 
 Status (iteration 614, 2026-11-04): **`String#[Integer]` answers nil at
 `index == length` (1 DIFF→PASS).** Ruby's one-character String read is nil at

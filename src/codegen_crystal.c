@@ -11475,6 +11475,27 @@ static int cr_emit_with_index(CrGen *g, int id, Buf *b) {
   return 1;
 }
 
+/* A chain whose bottom is a BLOCKLESS Integer iterator (`n.times`,
+   `a.upto(b)`, `b.downto(a)`), through the pairing links that keep Crystal's
+   form lazy. The value is a Crystal Iterator, so a Ruby-eager consumer such as
+   `map` must materialize its answer with `.to_a`. */
+static int cr_chain_over_int_iter(CrGen *g, int id, int depth) {
+  if (depth > 4 || id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  if (nt_ref(g->nt, id, "block") >= 0) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm) return 0;
+  if (sp_streq(nm, "times") || sp_streq(nm, "upto") || sp_streq(nm, "downto")) {
+    int recv = nt_ref(g->nt, id, "receiver");
+    if (recv < 0) return 0;
+    TyKind rt = comp_ntype(g->c, recv);
+    return rt == TY_INT || rt == TY_BIGINT;
+  }
+  if (sp_streq(nm, "each") || sp_streq(nm, "with_index") ||
+      sp_streq(nm, "each_with_index"))
+    return cr_chain_over_int_iter(g, nt_ref(g->nt, id, "receiver"), depth + 1);
+  return 0;
+}
+
 /* True when `id` is a blockless `arr.<stage>.with_index(...)` chain, whose
    Crystal value is an Iterator of {element, index} Tuples (cr_emit_with_index). */
 static int cr_is_blockless_wi(CrGen *g, int id) {
@@ -18234,6 +18255,21 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         return 1;
       }
     }
+  }
+  /* Ruby's `Enumerator#map` is EAGER; Crystal's `Iterator#map` is lazy and
+     answers a MapIterator, which `p` would render as the iterator object. A
+     blockless Integer-iterator chain (`n.times.map { }`,
+     `a.upto(b).map { }`, `b.downto(a).map { }`, and the same through
+     `.each`/`.with_index`) is such a lazy source, so its `map` materializes. */
+  if (recv >= 0 && block >= 0 && argc == 0 &&
+      (sp_streq(name, "map") || sp_streq(name, "collect")) &&
+      cr_chain_over_int_iter(g, recv, 0) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".map");
+    cr_emit_block(b, g, block, 0, recv, "map");
+    buf_puts(b, ".to_a");
+    return 1;
   }
   /* Ruby's `Enumerator#map` is EAGER: it answers an Array of the block's
      values. The lazy `each_with_index` Iterator the emitter uses for a

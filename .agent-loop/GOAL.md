@@ -1556,6 +1556,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       **DIFF→PASS** over a targeted 18-program run (15 PASS / 1 DIFF / 2
       BUILDFAIL against 14 / 2 / 2, 0 regressions), so the next adoption
       should read **1,529 PASS, DIFF 45** (removing that row).
+      Iteration 615 materializes a blockless Integer-iterator `map`: Ruby's
+      `map` is eager while Crystal's `Iterator#map` answers a lazy
+      `MapIterator`, so a `map` over `n.times`/`a.upto(b)`/`b.downto(a)` (and
+      the same through `.each`/`.with_index`) now appends `.to_a` —
+      `test_times_chain_boxed_receiver` **DIFF→PASS** plus two
+      **BUILDFAIL→PASS** (`test_each_cons_with_index_map_no_double_gets`,
+      `test_struct_member_size_reader`) over a 4-program HASH-only manifest
+      delta, 0 regressions, so the next adoption should read **1,532 PASS,
+      DIFF 44, BUILDFAIL 305** (removing that row too).
       The
       previous adoptions were 1,090 from
       `20261029-014342`
