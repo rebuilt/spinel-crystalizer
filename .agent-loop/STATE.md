@@ -1,16 +1,42 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 567: the auto-splat nil-fill — blanket nilable
-params measured, 22 PASS regressions, REVERTED, no source change)
-Base commit: `79b069659` (iteration 566, the regexp engine check disproved)
+Last updated: 2026-11-03 (iteration 568: Float exponent padding — call-site hooks
+regress 19 programs, REVERTED, no source change)
+Base commit: `c04148a5c` (iteration 567, the auto-splat nil-fill reverted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,500** adopted from `20261103-152509` (0 regressions against the 1,496
 baseline), **1,500 at HEAD**; DIFF **70** (**0 fixable**, 51 structural / 19
 environmental, **0 rows owed**); BUILDFAIL **311**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,276**. Corpus is **9,159** programs.
 
-Status (iteration 567, 2026-11-03): **the auto-splat nil-fill measured and
-REVERTED (no source change).** `test_block_autosplat`'s `triple([["p", 1]])` — a
+Status (iteration 568, 2026-11-03): **Float exponent padding measured and REVERTED
+(no source change).** Ruby's `Float#to_s` writes at least TWO exponent digits
+(`1.0e-05`) where Crystal writes one (`1.0e-5`); the exponent-digit rule alone is
+exact. A gated `sp_flt_s(x : Float64)` padding a single-digit exponent was wired
+into interpolation (WORKS), `p`/`puts`/`print`/`pp` with one statically-Float
+argument, and an explicit `Float#to_s`. With all three the target
+`test_interp_single_buffer` is byte-identical to CRuby, but the 79-program sweep
+shows **19 regressions** (18 PASS→BUILDFAIL): the `to_s`/print hooks fire where a
+helper cannot stand in for the VALUE (`to_s` answers a String where the site
+expects the Float; `p`/`puts` interact with the array/nil rendering arms).
+Reverted: the padding belongs in a `to_s(io)`-level shim (a RENDER-ONLY fact), not
+in call-site rewrites. Gate green (`JOBS=12`, ledger agree=107 refuse=19
+diverge=2). Counts unchanged: **PASS 1,500 / DIFF 70 (0 fixable, 0 rows owed) /
+EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-float-exponent-padding-reverted.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,500
+PASS / DIFF 70 / BUILDFAIL 311 / REFUSED 7,276**; (2) the Float exponent padding
+needs a `to_s(io)`-level shim in the emitted program (the interpolation-only hook
+works; the call-site `to_s`/print hooks regress 19 programs — measured);
+(3) `cr_target_all_nil_safe` must accept an array-literal / `sp_box([...])` element
+use before the auto-splat nil-fill can land (measured); (4) the regexp-error rung's
+`sp_re_check_literal` unblock called from `main` before codegen (the standalone
+context works); (5) the parked class-value model; (6) the boxed-container model
+(PARKED).
+
+Status (iteration 567, 2026-11-03): **the auto-splat nil-fill — blanket nilable
+params measured and REVERTED (no source change).** `test_block_autosplat`'s `triple([["p", 1]])` — a
 THREE-parameter block over 2-element elements — binds `c = nil` in Ruby while the
 emitter's `splat` path keeps the plain Crystal destructure, which raises
 IndexError. Two variants were measured: `slice_row = splat` with assertions kept

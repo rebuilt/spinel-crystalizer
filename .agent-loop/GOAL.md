@@ -1246,7 +1246,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `each_slice`/`each_cons` window row needs concrete parameters), and keeping
       the assertions fires `.not_nil!` because `cr_target_all_nil_safe` calls the
       array-literal element use unsafe — so the rung needs that shared analysis
-      first.
+      first. Iteration 568 measured Float exponent padding (Ruby writes at least
+      two exponent digits, Crystal one) and REVERTED it: the interpolation hook
+      works and makes `test_interp_single_buffer` byte-identical, but the
+      call-site `to_s`/`p`/`puts` hooks regress **19 programs** (the helper cannot
+      stand in for the VALUE) — the padding needs a `to_s(io)`-level shim instead.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

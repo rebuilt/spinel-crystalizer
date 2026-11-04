@@ -7798,6 +7798,24 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 568: Float exponent padding — the call-site hooks regress 19 programs (REVERTED, no source change) (2026-11-03)
+
+The float-format family (`test_interp_single_buffer`, `test_float_to_s_fixed_1e15`):
+Ruby's `Float#to_s` writes at least TWO exponent digits (`1.0e-05`) where Crystal
+writes one (`1.0e-5`), and the exponent-digit rule alone is exact. A gated
+`sp_flt_s(x : Float64)` padding a single-digit exponent was wired into three
+places: interpolation of a Float (WORKS), `p`/`puts`/`print`/`pp` with one
+statically-Float argument, and an explicit `Float#to_s`. With all three the target
+`test_interp_single_buffer` is byte-identical to CRuby, but the 79-program sweep
+shows **19 regressions** (18 PASS→BUILDFAIL): the `to_s`/print hooks fire where a
+helper cannot stand in for the VALUE (`to_s` answers a String where the site
+expects the Float, and `p`/`puts` interact with the array/nil rendering arms).
+Reverted: the padding belongs in a `to_s(io)`-level shim for the emitted program
+(a RENDER-ONLY fact), not in call-site rewrites. No source change; gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts unchanged: **PASS 1,500 /
+DIFF 70 (0 fixable, 0 rows owed) / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276**.
+Recorded in `experiments/2026-11-03-float-exponent-padding-reverted.md`.
+
 ### M3 iteration 567: the auto-splat nil-fill — blanket nilable params measured and REVERTED (no source change) (2026-11-03)
 
 `test_block_autosplat`'s `triple([["p", 1]])` is a THREE-parameter block over
