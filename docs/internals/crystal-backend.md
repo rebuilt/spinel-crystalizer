@@ -7798,6 +7798,25 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 567: the auto-splat nil-fill — blanket nilable params measured and REVERTED (no source change) (2026-11-03)
+
+`test_block_autosplat`'s `triple([["p", 1]])` is a THREE-parameter block over
+2-element elements: Ruby binds `c = nil`, while the emitter's `splat` path keeps
+the plain Crystal destructure (`a, b, c = __cr_elem`), which raises IndexError.
+Two variants were measured. (1) `slice_row = splat` (every splat row uses
+`sp_masgn_at`, assertions kept): the program BUILDS but a `.not_nil!` fires where
+Ruby nil-fills, because `cr_target_all_nil_safe` answers "unsafe" for
+`out << [a, b, c]` (an array-literal element use). (2) `slice_row = splat` with
+no assertion: the target is byte-identical to CRuby, but the corpus run over the
+38 changed programs shows **22 PASS→BUILDFAIL regressions** — every window row
+(`each_slice`/`each_cons` chains) needs CONCRETE parameters. Reverted: the rung
+needs `cr_target_all_nil_safe` to accept the array-literal / `sp_box([...])`
+element use, a change to the shared nil-use analysis rather than a gate. No
+source change; gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2).
+Counts unchanged: **PASS 1,500 / DIFF 70 (0 fixable, 0 rows owed) / EXITDIFF 2 /
+BUILDFAIL 311 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-autosplat-nil-fill-reverted.md`.
+
 ### M3 iteration 566: the regexp-error engine check — two hypotheses disproved, still SEGFAULTS in the compiler (no source change) (2026-11-03)
 
 Follow-up on iteration 565. Hypothesis 1 (the wrong length: `strlen` on a node-table

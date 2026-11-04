@@ -1,13 +1,36 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 566: the regexp-error engine check — two
-hypotheses disproved, still SEGFAULTS in the compiler, no source change)
-Base commit: `cf83f6d6e` (iteration 565, the regexp rung attempted and reverted)
+Last updated: 2026-11-03 (iteration 567: the auto-splat nil-fill — blanket nilable
+params measured, 22 PASS regressions, REVERTED, no source change)
+Base commit: `79b069659` (iteration 566, the regexp engine check disproved)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,500** adopted from `20261103-152509` (0 regressions against the 1,496
 baseline), **1,500 at HEAD**; DIFF **70** (**0 fixable**, 51 structural / 19
 environmental, **0 rows owed**); BUILDFAIL **311**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 567, 2026-11-03): **the auto-splat nil-fill measured and
+REVERTED (no source change).** `test_block_autosplat`'s `triple([["p", 1]])` — a
+THREE-parameter block over 2-element elements — binds `c = nil` in Ruby while the
+emitter's `splat` path keeps the plain Crystal destructure, which raises
+IndexError. Two variants were measured: `slice_row = splat` with assertions kept
+BUILDS but fires `.not_nil!` (because `cr_target_all_nil_safe` answers "unsafe"
+for the array-literal element use), and with no assertion the target is
+byte-identical to CRuby but the 38-program sweep shows **22 PASS→BUILDFAIL
+regressions** (every `each_slice`/`each_cons` window row needs CONCRETE
+parameters). Reverted: the rung needs the shared nil-use analysis to accept the
+array-literal / `sp_box([...])` element use. Gate green (`JOBS=12`, ledger
+agree=107 refuse=19 diverge=2). Counts unchanged: **PASS 1,500 / DIFF 70 (0
+fixable, 0 rows owed) / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-autosplat-nil-fill-reverted.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,500
+PASS / DIFF 70 / BUILDFAIL 311 / REFUSED 7,276**; (2) the nil-use analysis
+(`cr_target_all_nil_safe`) must accept an array-literal / `sp_box([...])` element
+use before the auto-splat nil-fill can land (measured); (3) the regexp-error rung's
+`sp_re_check_literal` unblock called from `main` before codegen (measured: the
+standalone context works); (4) `uniq`/`eql?` for a class that DOES define `eql?`;
+(5) the parked class-value model; (6) the boxed-container model (PARKED).
 
 Status (iteration 566, 2026-11-03): **the regexp-error engine check — two
 hypotheses disproved, still SEGFAULTS in the compiler (no source change).**

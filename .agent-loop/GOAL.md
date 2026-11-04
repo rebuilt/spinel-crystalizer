@@ -1239,7 +1239,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `codegen_program_crystal` still crashes while the C target's `re_lit_index`
       succeeds in the same binary) — so the difference is compiler PROCESS STATE,
       and the unblock is a `sp_re_check_literal` helper called from `main` before
-      codegen.
+      codegen. Iteration 567 measured the auto-splat nil-fill
+      (`test_block_autosplat`'s `triple`: a three-parameter block over 2-element
+      elements, where Ruby binds `c = nil`) and REVERTED it: making the splat
+      parameters nilable fixes the target but breaks **22 baselined PASSes** (every
+      `each_slice`/`each_cons` window row needs concrete parameters), and keeping
+      the assertions fires `.not_nil!` because `cr_target_all_nil_safe` calls the
+      array-literal element use unsafe — so the rung needs that shared analysis
+      first.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
