@@ -1510,6 +1510,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_user_eq_on_nil_slot` into a refusal) — `test_or_default_never_nil`
       **DIFF→PASS**, manifest delta exactly that program, so the next adoption
       should read **1,525 PASS, DIFF 49**, BUILDFAIL **307**, REFUSED **7,276**.
+      Iteration 607 measured the local half and changed no source:
+      `nested_while_shared_header`'s growth store is on a PARAMETER (the same
+      caller-widening wall as `value_leaves_logic`), and a `cr_gap_read_ok` arm
+      for nil-TEST reads (`a[i] == nil`) regenerates ZERO changed programs, so it
+      is corpus-dead and was reverted. The three block-parameter rungs are one
+      analyzer piece. Counts unchanged: **1,525 PASS / DIFF 49 / BUILDFAIL 307 /
+      REFUSED 7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

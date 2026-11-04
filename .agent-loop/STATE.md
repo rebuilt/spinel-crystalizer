@@ -1,14 +1,40 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 606: the gap-ivar path learns `[x] * n` and
-an element-read arm; the `||` right operand is nil-safe; +1 DIFF→PASS)
-Base commit: `f88a09841` (iteration 605, gap-ivar measurement)
+Last updated: 2026-11-03 (iteration 607: the local gap model meets the parameter
+wall; a nil-test read rule is corpus-dead; measured, no source change)
+Base commit: `dad83ccbd` (iteration 606, gap-ivar `[x] * n`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,524** adopted from `20261103-234328` (0 regressions against the 1,523
 baseline), **1,525 expected at HEAD** (606 +1); DIFF **50** adopted (**0
 fixable**, 41 structural / 9 environmental, **1 row owed at the next adoption**:
 REMOVE `test_or_default_never_nil`); BUILDFAIL **307**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 607, 2026-11-03): **the local gap model meets the parameter
+wall, and a nil-test read rule is corpus-dead (measured, no source change).**
+`test_nested_while_shared_header`'s growth store lives in `def grow(a, n)` — `a`
+is a PARAMETER, so `Array(T?)` needs every call site widened (the caller-widening
+wall `value_leaves_logic` hits), which the local gap scan cannot decide alone.
+And the local gap shape `test_user_eq_on_nil_slot` (`a[2] = ...` then
+`a[1] == nil`) is driven by nil TESTS: adding a `cr_gap_read_ok` arm for
+`a[i] == nil` / `!= nil` / `.nil?` / `.equal?(nil)` / `.eql?(nil)` (at the read
+and one level up through its `[]` call) compiles and regenerates ZERO changed
+programs — the rule never alters an emission, so it is churn and was reverted.
+Both canaries stayed green (`or_default_never_nil` byte-identical,
+`test_user_eq_on_nil_slot` PASS). Reverted; tree at HEAD. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts unchanged: **PASS 1,525
+/ DIFF 49 (0 fixable; 1 row owed) / EXITDIFF 2 / BUILDFAIL 307 / REFUSED
+7,276**. Recorded in `experiments/2026-11-03-gap-local-param-wall.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,525
+PASS / DIFF 49 / BUILDFAIL 307 / REFUSED 7,276**; at that adoption REMOVE the
+`test_or_default_never_nil` row; (2) ONE analyzer piece serves the three
+block-parameter rungs: the element-iterator binding flag plus a per-call-site
+`Array(SpValue)`/`Array(T?)` conversion (`value_leaves_logic`,
+`nested_while_shared_header`, `hash_nil_key_local_copy` — all measured as the same
+caller-widening wall); (3) a dynamic `+` raising `NoMethodError` for nil
+(`test_hoisted_arg_keeps_nil`); (4) the RE-ITERABLE enumerator representation;
+(5) the method-version family (11 DIFF rows); (6) the BUILDFAIL frontier (307).
 
 Status (iteration 606, 2026-11-03): **the gap-ivar path learns `[x] * n` and an
 element-read arm; the `||` right operand is nil-safe (1 DIFF→PASS).** Two pieces,

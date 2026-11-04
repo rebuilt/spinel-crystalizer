@@ -7798,6 +7798,23 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 607: the local gap model meets the parameter wall; a nil-test read rule is corpus-dead (measured; no source change) (2026-11-03)
+
+`test_nested_while_shared_header`'s growth store `a[a.size + j] = a[i] + j` lives
+in `def grow(a, n)`, so `a` is a PARAMETER: `Array(T?)` there needs every call
+site widened, the same caller-widening wall `value_leaves_logic` hits, which the
+local gap scan cannot decide alone. The local gap shape that DOES exist
+(`test_user_eq_on_nil_slot`: `a[2] = Tag.new(4)` then `a[1] == nil`) is driven by
+nil TESTS; a `cr_gap_read_ok` arm tolerating `a[i] == nil` / `!= nil` / `.nil?` /
+`.equal?(nil)` / `.eql?(nil)` (at the read and one level up through its `[]` call)
+compiles and regenerates ZERO changed programs — those reads never occur inside a
+gap-pinned local — so it is churn and was reverted. Both canaries stayed green.
+Conclusion: the three block-parameter rungs (`value_leaves_logic`,
+`nested_while_shared_header`, `hash_nil_key_local_copy`) are ONE analyzer piece
+(element-iterator binding flag + per-call-site `Array(SpValue)`/`Array(T?)`
+conversion), not emitter patches. Recorded in
+`experiments/2026-11-03-gap-local-param-wall.md`.
+
 ### M3 iteration 606: the gap-ivar path learns `[x] * n` and an element-read arm, and the `||` right operand is nil-safe (1 DIFF→PASS) (2026-11-03)
 
 Two pieces, both proved by 605's hand-patch. (A) A post-pass
