@@ -1439,7 +1439,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       prints `x reads=7 safe=6` — the `x` in `p x.size if x` is visited TWICE as
       unsafe, and `cr_mark_narrowed_reads` only bumps `safe`, so the second visit
       can never balance. Counts unchanged: **1,521 PASS / DIFF 53 / BUILDFAIL
-      307 / REFUSED 7,276**.
+      307 / REFUSED 7,276**. Iteration 595 gives `Dir.glob` its trailing-separator
+      facts: a non-`**` directory pattern globs the base and keeps
+      `File.directory?` entries (following symlinks) with the separator appended,
+      and `**/` runs a recursive walk that lists but does not DESCEND a symlinked
+      directory (Crystal's own trailing-slash glob raises `Unreachable`) —
+      `test_dir_glob_slash_and_dedup` **DIFF→PASS**, 7-program manifest delta
+      re-run with 0 regressions, so the next adoption should read **1,522 PASS,
+      DIFF 52** (removing that row), BUILDFAIL **307**, REFUSED **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

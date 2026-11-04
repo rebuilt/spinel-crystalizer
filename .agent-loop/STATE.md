@@ -1,13 +1,40 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 594: the nil-use tally counts a guarded read
-twice — measured, no source change)
-Base commit: `de86f82ef` (iteration 593, run `20261103-214926` adopted)
+Last updated: 2026-11-03 (iteration 595: `Dir.glob` with a trailing separator
+follows symlinked dirs and walks `**/`; +1 DIFF→PASS)
+Base commit: `0e9b92eeb` (iteration 594, nil-use tally measurement)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,521** adopted from `20261103-214926` (0 regressions against the 1,519
-baseline), **1,521 at HEAD**; DIFF **53** adopted (**0 fixable**, 43 structural /
-10 environmental, **0 rows owed**); BUILDFAIL **307**; EXITDIFF 2;
+baseline), **1,522 expected at HEAD** (595 +1); DIFF **53** adopted (**0
+fixable**, 43 structural / 10 environmental, **1 row owed at the next adoption**:
+REMOVE `test_dir_glob_slash_and_dedup`); BUILDFAIL **307**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 595, 2026-11-03): **`Dir.glob` with a trailing separator
+follows symlinked dirs and walks `**/` (1 DIFF→PASS).**
+`test_dir_glob_slash_and_dedup` needed two CRuby glob facts the gated `sp_glob`
+helper missed: `a/*/` keeps the separator and FOLLOWS a symlinked directory
+(Crystal's trailing-slash glob lists only real directories), and `**/` lists
+every directory below the prefix once with the separator WITHOUT descending a
+symlink (Crystal's own trailing-slash glob raises `Unreachable`). `sp_glob` now
+handles a separator-ending pattern itself (non-`**`: glob the base, keep
+`File.directory?` entries, append the separator; `**/`: a recursive walk using
+`File.info(path, follow_symlinks: false)`); a `**` pattern not ending in a
+separator keeps Crystal's walk. Manifest delta 7 programs (every `Dir.glob` user),
+all re-run: 6 PASS stay PASS, the target **DIFF→PASS**, **0 regressions**. Gate
+green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS
+1,522 / DIFF 52 (0 fixable; 1 row owed) / EXITDIFF 2 / BUILDFAIL 307 / REFUSED
+7,276**. Recorded in `experiments/2026-11-03-dir-glob-trailing-separator.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,522
+PASS / DIFF 52 / BUILDFAIL 307 / REFUSED 7,276**; at that adoption REMOVE the
+`test_dir_glob_slash_and_dedup` row; (2) the nil-use tally: make the narrowed
+region counted ONCE (walk it in place with `safe=1`, or mark the body handled AND
+make the mark bump `reads` too) — 594 measured that the `x` in `p x.size if x` is
+visited twice as unsafe; (3) `test_value_leaves_logic` needs the `Array(SpValue)`
+parameter annotation plus the source widening together; (4) the RE-ITERABLE
+enumerator representation; (5) the nil-extension model; (6) the method-version
+family (11 DIFF rows).
 
 Status (iteration 594, 2026-11-03): **the nil-use tally counts a guarded read
 twice (measured, no source change).** The nil-flow machinery is already in place:

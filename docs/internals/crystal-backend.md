@@ -7798,6 +7798,25 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 595: `Dir.glob` with a trailing separator follows symlinked dirs and walks `**/` (1 DIFF→PASS) (2026-11-03)
+
+`test_dir_glob_slash_and_dedup` (issue #4258) needed two CRuby glob facts the
+gated `sp_glob` helper missed: `a/*/` keeps the separator and FOLLOWS a symlinked
+directory (`["a/b/", "a/link/"]`, where Crystal's trailing-slash glob lists only
+real directories), and `**/` lists every directory below the prefix once with the
+separator, WITHOUT descending a symlink, where Crystal's own trailing-slash glob
+raises `Unreachable`. `sp_glob` now handles a pattern ending in a separator
+itself: a non-`**` one globs the base and keeps the entries `File.directory?`
+accepts (following symlinks), appending the separator; a `**/` one runs a
+recursive walk that uses `File.info(path, follow_symlinks: false)` so a symlinked
+directory is listed but not descended. A `**` pattern not ending in a separator
+keeps Crystal's walk (those lines already matched). `test_dir_glob_slash_and_dedup`
+is byte-identical to CRuby; the manifest delta is 7 programs (every `Dir.glob`
+user), all re-run — 6 PASS stay PASS, the target **DIFF→PASS**, 0 regressions. The
+next adoption should read **1,522 PASS / DIFF 52** and must REMOVE the
+`test_dir_glob_slash_and_dedup` row. Recorded in
+`experiments/2026-11-03-dir-glob-trailing-separator.md`.
+
 ### M3 iteration 594: the nil-use tally counts a guarded read twice (measured; no source change) (2026-11-03)
 
 The nil-flow machinery is already in place: the statement-write arm declares
