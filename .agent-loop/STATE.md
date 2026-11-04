@@ -1,13 +1,47 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 583: run `20261103-201552` adopted — 1,515
-PASS, 0 regressions)
-Base commit: `fb6d6ddf5` (iteration 582, regexp unknown-escape dialect)
+Last updated: 2026-11-03 (iteration 584: a block over a concrete array receiver
+stops unboxing; +1 BUILDFAIL→PASS, 1 BUILDFAIL→DIFF)
+Base commit: `244f13a21` (iteration 583, run `20261103-201552` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,515** adopted from `20261103-201552` (0 regressions against the 1,511
-baseline), **1,515 at HEAD**; DIFF **57** adopted (**0 fixable**, 43 structural /
-14 environmental, **0 rows owed**); BUILDFAIL **309**; EXITDIFF 2;
+baseline), **1,516 expected at HEAD** (584 +1); DIFF **57** adopted (**0
+fixable**, 43 structural / 14 environmental, **1 row owed TO ADD at the next
+adoption**: `test_nil_narrowing_flag_window` is BUILDFAIL in the baseline and
+DIFF at HEAD); BUILDFAIL **309** (308 expected at HEAD); EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 584, 2026-11-03): **a block over a concrete array receiver
+stops unboxing a concrete element (1 BUILDFAIL→PASS).** The BUILDFAIL survey on
+run `20261103-201552` showed a two-program cluster
+`expected argument #1 to 'sp_unbox_i' to be SpValue, not Int64` — the shape 581
+fixed for an identity-forwarder CALL receiver, here with a plain array PARAMETER
+(`arr.sort_by { |x| … }`). `cr_emit_block` widens a block parameter when
+`(recv_ty == TY_POLY_ARRAY && yt[0] == TY_POLY) || recv_pinned`, and `recv_pinned`
+can carry a stale boxing decision: the analyzer type is already the concrete
+`TY_INT_ARRAY`, so the emitted array is `Array(Int64)` and the yielded element is
+an `Int64`. The pinned arm now requires that the receiver is NOT a concrete array
+kind; a genuinely boxed carrier keeps `TY_POLY_ARRAY` and its unbox.
+`test_array_sort_by_schwartzian` is byte-identical to CRuby
+(**BUILDFAIL→PASS**). The manifest delta is exactly two programs: the other,
+`test_nil_narrowing_flag_window`, now BUILDS and differs only on `b[5] = 9`
+growing the array an `each_slice`/`each_cons` block answers (nil gaps — the
+parked nil-extension model), so it is a BUILDFAIL→DIFF step whose inventory row
+must be ADDED at the next adoption (the baseline still says BUILDFAIL, and the
+gate's inventory check would call the row stale today). Gate green (`JOBS=12`,
+ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,516 / DIFF 58 (0
+fixable; 57 adopted rows + 1 owed) / EXITDIFF 2 / BUILDFAIL 308 / REFUSED
+7,276**. Recorded in `experiments/2026-11-03-concrete-array-block-receiver.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,516
+PASS / DIFF 58 / BUILDFAIL 308 / REFUSED 7,276**; at that adoption ADD the
+`test_nil_narrowing_flag_window` inventory row (nil-extension, structural) and
+re-baseline; (2) the nil-extension model (array index writes past the end pad
+with nil) is now the measured blocker of `test_nil_narrowing_flag_window` and the
+`Index out of bounds` write cluster; (3) the auto-splat residual is the WINDOW
+rows; (4) `uniq`/`eql?` for a class that DOES define `eql?`; (5) the
+method-version family (11 DIFF rows, needs the analyzer's version table); (6) the
+parked class-value and boxed-container models.
 
 Status (iteration 583, 2026-11-03): **run `20261103-201552` adopted (1,515
 PASS).** The driver's full run at the iteration-582 HEAD (`fb6d6ddf5`) reports

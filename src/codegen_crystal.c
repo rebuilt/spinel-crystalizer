@@ -10911,13 +10911,19 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
      a String/Int method on it. Every other iterator over a pinned array yields
      the raw SpValue and is unboxed here. */
   int map_bang = meth && (sp_streq(meth, "map!") || sp_streq(meth, "collect!"));
+  /* A receiver whose analyzer type is a CONCRETE array kind is emitted with
+     that array's own element type, so a STALE pin (from a boxing decision the
+     emitted signature no longer takes) must not make the block unbox an element
+     that is already concrete (`x = elem`, not `x = sp_unbox_i(elem)`). A
+     genuinely boxed carrier keeps TY_POLY_ARRAY and its unbox. */
+  int recv_concrete_arr = ty_is_array(recv_ty) && recv_ty != TY_POLY_ARRAY;
   int widen_block = CR_POLY_CONTAINERS && pn == 1 && nyield == 1 && !map_bang &&
-                    ((recv_ty == TY_POLY_ARRAY && yt[0] == TY_POLY) || recv_pinned);
+                    ((recv_ty == TY_POLY_ARRAY && yt[0] == TY_POLY) ||
+                     (recv_pinned && !recv_concrete_arr));
   /* A call that hands its parameter back unchanged (`def f(x); x; end`) is
      emitted with the PARAMETER's type, but the analyzer leaves the call's own
      result poly. When that parameter is a concrete array, the yielded element is
-     concrete, so the block parameter must NOT be unboxed (`x = elem`, not
-     `x = sp_unbox_i(elem)`); a pinned receiver keeps its own boxing. */
+     concrete, so the block parameter must NOT be unboxed either. */
   if (widen_block) {
     TyKind pty = cr_call_param_array_ty(g, recv);
     if (pty != TY_UNKNOWN) widen_block = 0;

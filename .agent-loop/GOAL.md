@@ -1358,7 +1358,17 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       7,276**, 0 regressions against the 1,511 baseline, its four transitions
       exactly the owed steps (two DIFF→PASS, two BUILDFAIL→PASS); the baseline is
       re-baselined in place and the two stale inventory rows removed, leaving
-      57 classified rows (0 fixable, 43 structural, 14 environmental).
+      57 classified rows (0 fixable, 43 structural, 14 environmental). Iteration
+      584 fixes the two-program `sp_unbox_i … not Int64` cluster the BUILDFAIL
+      survey named: `cr_emit_block` no longer widens a block parameter when the
+      receiver's analyzer type is a CONCRETE array kind (a stale pin), so
+      `arr.sort_by { |x| … }` binds the element directly —
+      `test_array_sort_by_schwartzian` **BUILDFAIL→PASS**, and
+      `test_nil_narrowing_flag_window` (same fix) now BUILDS but diverges on
+      array growth (`b[5] = 9`), a BUILDFAIL→DIFF step whose inventory row is
+      ADDED at adoption. Manifest delta exactly those two programs; next
+      adoption should read **1,516 PASS, DIFF 58**, BUILDFAIL **308**, REFUSED
+      **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
