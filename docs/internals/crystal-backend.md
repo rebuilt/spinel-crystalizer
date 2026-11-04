@@ -7798,6 +7798,24 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 611: the `recv` block call belongs to the `builtins/enumerator.rb` TEMPLATE (measured; no source change) (2026-11-03)
+
+The last two iterations walked the node table (literal → its `[]` caller → a
+`recv` local → the block-bearing `each`) looking for the block that binds an
+array-literal element. The probe found where `recv` comes from:
+`builtins/enumerator.rb` has `def __enumw_map(recv); recv.each { |x| acc <<
+yield(x) }`, and those helpers are spliced into every program that uses them. The
+block-bearing `each` is therefore the TEMPLATE's body, not the user's call (whose
+node names no block — 600's `blk=-1`), so every node-table route was walking the
+wrong call. The element-iterator binding exists only in the ANALYZER, which
+rewrote the call: it must be recorded there (`desugar_builtin_enum_calls` /
+`desugar_enum_walk_calls`) and exposed as a node flag; no emitter walk can
+substitute. That one flag plus a per-call-site `Array(SpValue)`/`Array(T?)`
+conversion is the single piece behind `value_leaves_logic`,
+`nested_while_shared_header` and `hash_nil_key_local_copy`. No source change;
+counts unchanged. Recorded in
+`experiments/2026-11-03-recv-is-enumerator-template.md`.
+
 ### M3 iteration 610: `String#split` on a REGEXP separator gets CRuby's field rules (1 DIFF→PASS) (2026-11-03)
 
 Seven of `test_regexp_split_compat`'s sixteen lines differed with a regex

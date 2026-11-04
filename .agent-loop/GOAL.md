@@ -1532,7 +1532,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       negative limit keeps them, an empty subject is `[]`, `//` splits into
       characters) — `test_regexp_split_compat` **DIFF→PASS**, 6-program manifest
       delta re-run with 0 regressions, so the next adoption should read **1,527
-      PASS, DIFF 47**, BUILDFAIL **307**, REFUSED **7,276**.
+      PASS, DIFF 47**, BUILDFAIL **307**, REFUSED **7,276**. Iteration 611 found
+      why the element-iterator walk kept failing and changed no source: `recv` is
+      the parameter of the `builtins/enumerator.rb` template (`__enumw_map(recv)`
+      → `recv.each { }`), so the block-bearing `each` the emitter can see belongs
+      to that TEMPLATE, not the user's call — the binding exists only in the
+      analyzer, which must carry it. Counts unchanged: **1,527 PASS / DIFF 47 /
+      BUILDFAIL 307 / REFUSED 7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

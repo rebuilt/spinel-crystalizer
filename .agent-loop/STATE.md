@@ -1,14 +1,43 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 610: `String#split` on a REGEXP separator
-gets CRuby's field rules; +1 DIFF→PASS)
-Base commit: `b74583cc8` (iteration 609, anchored regex `m`)
+Last updated: 2026-11-03 (iteration 611: the `recv` block call belongs to the
+`builtins/enumerator.rb` TEMPLATE, not the user's call; measured, no source
+change)
+Base commit: `28a834f43` (iteration 610, regex-split fields)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,525** adopted from `20261104-001804` (0 regressions against the 1,524
 baseline), **1,527 expected at HEAD** (609 +1, 610 +1); DIFF **48** adopted (**0
 fixable**, 40 structural / 9 environmental, **1 row owed at the next adoption**:
 REMOVE `test_regexp_split_compat`); BUILDFAIL **307**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 611, 2026-11-03): **the `recv` block call belongs to the
+`builtins/enumerator.rb` TEMPLATE (measured, no source change).** The last two
+iterations walked the node table (literal -> its `[]` caller -> a `recv` local ->
+the block-bearing `each`) looking for the block that binds an array-literal
+element; today's probe shows `recv`/`acc` are the parameters of the builtin
+enumerator helpers (`builtins/enumerator.rb`: `def __enumw_map(recv); recv.each {
+|x| acc << yield(x) }`), spliced into every program that uses them. The
+block-bearing `each` is therefore the TEMPLATE's body, not the user's call (whose
+node names no block — 600's `blk=-1`), so every node-table route was walking the
+wrong call. The element-iterator binding exists only in the ANALYZER, which
+rewrote the call: it must be recorded there (`desugar_builtin_enum_calls` /
+`desugar_enum_walk_calls`) and exposed as a node flag; no emitter walk can
+substitute. No source change; tree at HEAD. Gate green (`JOBS=12`, ledger
+agree=107 refuse=19 diverge=2). Counts unchanged: **PASS 1,527 / DIFF 47 (0
+fixable; 1 row owed) / EXITDIFF 2 / BUILDFAIL 307 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-recv-is-enumerator-template.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,527
+PASS / DIFF 47 / BUILDFAIL 307 / REFUSED 7,276**; at that adoption REMOVE the
+`test_regexp_split_compat` row; (2) the ANALYZER flag for the element-iterator
+binding (now proven the only route) plus a per-call-site
+`Array(SpValue)`/`Array(T?)` conversion — the single piece behind
+`value_leaves_logic`, `nested_while_shared_header` and
+`hash_nil_key_local_copy`; (3) the local gap model's typed-read wall
+(`test_loop_bounded_index_read`: the array grows but every read is Int); (4) a
+dynamic `+` raising `NoMethodError` for nil; (5) the RE-ITERABLE enumerator
+representation; (6) the method-version family (11 DIFF rows).
 
 Status (iteration 610, 2026-11-03): **`String#split` on a REGEXP separator gets
 CRuby's field rules (1 DIFF→PASS).** Seven of the row's sixteen lines differed:
