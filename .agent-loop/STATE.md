@@ -1,13 +1,38 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 608: run `20261104-001804` adopted — 1,525
-PASS, 0 regressions)
-Base commit: `dad83ccbd` (iteration 606, gap-ivar `[x] * n`)
+Last updated: 2026-11-03 (iteration 609: an anchored regex literal takes
+PCRE2's `m`; +1 DIFF→PASS)
+Base commit: `521036d33` (iteration 608, run `20261104-001804` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,525** adopted from `20261104-001804` (0 regressions against the 1,524
-baseline), **1,525 at HEAD**; DIFF **49** adopted (**0 fixable**, 40 structural /
-9 environmental, **0 rows owed**); BUILDFAIL **307**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,276**. Corpus is **9,159** programs.
+baseline), **1,526 expected at HEAD** (609 +1); DIFF **49** adopted (**0
+fixable**, 40 structural / 9 environmental, **1 row owed at the next adoption**:
+REMOVE `test_regexp_pike_capture_and_bol`); BUILDFAIL **307**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 609, 2026-11-03): **an anchored regex literal takes PCRE2's
+`m` (1 DIFF→PASS).** Ruby's `^`/`$` are ALWAYS line anchors (`\A`/`\z` are the
+absolute ones) while PCRE2's are the string ends unless MULTILINE is on, so
+`"a\nb\n".scan(/^/)` found 1 where CRuby finds 2 and `"a\nb".scan(/^./)` found
+["a"] where CRuby finds ["a","b"]. `cr_regex_has_line_anchor()` scans a literal
+pattern (skipping escapes and character classes) for `^`/`$`, and the literal
+emission appends `m` when it finds one (Ruby's /m bit was already mapped). A
+literal without anchors keeps its exact spelling, so the blast radius is only
+programs whose literals use anchors; Ruby's /m is DOTALL and Crystal has no `s`
+flag (probed), so that mapping is unchanged. Manifest delta 8 programs, all
+re-run: 7 keep their PASS, the target **DIFF→PASS**, **0 regressions**. Gate
+green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS
+1,526 / DIFF 48 (0 fixable; 1 row owed) / EXITDIFF 2 / BUILDFAIL 307 / REFUSED
+7,276**. Recorded in `experiments/2026-11-03-ruby-line-anchor-m.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,526
+PASS / DIFF 48 / BUILDFAIL 307 / REFUSED 7,276**; at that adoption REMOVE the
+`test_regexp_pike_capture_and_bol` row; (2) the remaining regexp rows
+(`test_regexp_split_compat`: a `split` on an empty-matching pattern) are dialect
+work in the split helper, not anchors; (3) the analyzer element-iterator binding
+plus a per-call-site conversion (the three block-parameter rungs); (4) a dynamic
+`+` raising `NoMethodError` for nil; (5) the RE-ITERABLE enumerator
+representation; (6) the method-version family (11 DIFF rows).
 
 Status (iteration 608, 2026-11-04): **run `20261104-001804` adopted (1,525
 PASS).** The driver's full run at the iteration-606 HEAD (`dad83ccbd`) reports

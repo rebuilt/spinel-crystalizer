@@ -6100,6 +6100,22 @@ static void cr_emit_charset_literal(Buf *b, const char *s, int expand) {
    unescaped source resolves \/ and %r{} slashes to a bare /, which would close
    the Crystal literal early; re-escape it. Backslashes are left as-is -- they
    are regex syntax in both Ruby and Crystal, not string escapes. */
+/* Does the pattern use Ruby's LINE anchors `^` / `$` (outside a character
+   class)? Ruby's `^`/`$` are always line anchors, while PCRE2's are the string
+   ends unless the MULTILINE option is on, so such a literal needs Crystal's `m`
+   (PCRE2's `m` affects ONLY `^`/`$`; Ruby's own /m is dotall and stays a
+   separate mapping). `\A`/`\z` are absolute in both and are left alone. */
+static int cr_regex_has_line_anchor(const char *s) {
+  int in_class = 0;
+  for (const char *p = s ? s : ""; *p; p++) {
+    if (*p == '\\' && p[1]) { p++; continue; }
+    if (in_class) { if (*p == ']') in_class = 0; continue; }
+    if (*p == '[') { in_class = 1; continue; }
+    if (*p == '^' || *p == '$') return 1;
+  }
+  return 0;
+}
+
 static void cr_emit_regex_pat(Buf *b, const char *s) {
   int in_class = 0;
   for (const unsigned char *p = (const unsigned char *)(s ? s : ""); *p; p++) {
@@ -10476,7 +10492,10 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       cr_emit_regex_pat(b, pat);
       buf_puts(b, "/");
       if (flags & 4)  buf_puts(b, "i");
-      if (flags & 16) buf_puts(b, "m");
+      /* Ruby's `^`/`$` are line anchors; PCRE2 needs `m` for that (its `m`
+         touches only those two). Appended only when the pattern uses one, so a
+         literal without anchors keeps its spelling. */
+      if ((flags & 16) || cr_regex_has_line_anchor(pat)) buf_puts(b, "m");
       if (flags & 8)  buf_puts(b, "x");
       return;
     }

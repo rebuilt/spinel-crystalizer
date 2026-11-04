@@ -1520,7 +1520,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       REFUSED 7,276**, 0 regressions against the 1,524 baseline, its single
       transition exactly the owed row (`test_or_default_never_nil`); the baseline
       is re-baselined in place and the stale inventory row removed, leaving 49
-      classified rows (0 fixable, 40 structural, 9 environmental).
+      classified rows (0 fixable, 40 structural, 9 environmental). Iteration 609
+      gives an ANCHORED regex literal PCRE2's `m`: Ruby's `^`/`$` are always line
+      anchors (probed that Crystal's `/^/m` agrees and `\A` is unaffected), and
+      the literal emission appends `m` only when the pattern uses one —
+      `test_regexp_pike_capture_and_bol` **DIFF→PASS**, 8-program manifest delta
+      re-run with 0 regressions, so the next adoption should read **1,526 PASS,
+      DIFF 48** (removing that row), BUILDFAIL **307**, REFUSED **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

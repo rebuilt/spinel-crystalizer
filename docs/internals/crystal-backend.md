@@ -7798,6 +7798,23 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 609: an anchored regex literal takes PCRE2's `m` (1 DIFF→PASS) (2026-11-03)
+
+Ruby's `^`/`$` are ALWAYS line anchors (`\A`/`\z` are the absolute ones) while
+PCRE2's are the string ends unless MULTILINE is on, so `"a\nb\n".scan(/^/)`
+found 1 where CRuby finds 2 and `"a\nb".scan(/^./)` found `["a"]` where CRuby
+finds `["a", "b"]`. `cr_regex_has_line_anchor()` scans a literal pattern
+(skipping `\` escapes and character classes) for `^`/`$`, and the literal
+emission appends `m` when it finds one (Ruby's /m bit was already mapped); a
+literal without anchors keeps its exact spelling, so only programs whose regex
+literals use anchors change. Probed: Crystal's `/^/m` agrees with Ruby on
+`"a\nb\n"` (2, no spurious match at the very end) and `\A` is unaffected;
+Ruby's /m is DOTALL and Crystal has no `s` flag ("unknown regex option: s"), so
+that mapping is unchanged. `test_regexp_pike_capture_and_bol` is byte-identical
+to CRuby; the manifest delta is 8 programs, all re-run — 7 keep their PASS, the
+target **DIFF→PASS**, 0 regressions. The next adoption should read **1,526 PASS /
+DIFF 48**. Recorded in `experiments/2026-11-03-ruby-line-anchor-m.md`.
+
 ### M3 iteration 608: run `20261104-001804` adopted (1,525 PASS) (2026-11-04)
 
 The driver's full run at the iteration-606 HEAD (`dad83ccbd`) is adopted and
