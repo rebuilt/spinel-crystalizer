@@ -1460,7 +1460,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       local emit its value nil-tolerantly — `test_array_literal_range_past_end`
       **DIFF→PASS**, 11-program manifest delta re-run with 0 regressions, so the
       next adoption should read **1,523 PASS, DIFF 51** (removing that row and
-      595's), BUILDFAIL **307**, REFUSED **7,276**.
+      595's), BUILDFAIL **307**, REFUSED **7,276**. Run `20261103-223716` (the
+      driver's full run at the 597 HEAD) is then ADOPTED: **1,523 PASS / DIFF 51 /
+      EXITDIFF 2 / BUILDFAIL 307 / REFUSED 7,276**, 0 regressions against the
+      1,521 baseline, its two transitions exactly the owed rows
+      (`test_dir_glob_slash_and_dedup`, `test_array_literal_range_past_end`); the
+      baseline is re-baselined in place and the two stale inventory rows removed,
+      leaving 51 classified rows (0 fixable, 42 structural, 9 environmental).
       The
       previous adoptions were 1,090 from
       `20261029-014342`

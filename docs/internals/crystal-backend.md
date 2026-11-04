@@ -7798,6 +7798,21 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 598: run `20261103-223716` adopted (1,523 PASS) (2026-11-03)
+
+The driver's full run at the iteration-597 HEAD (`81d84db14`) is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,523 /
+DIFF 51 / EXITDIFF 2 / BUILDFAIL 307 / BUILDTIMEOUT 0 / REFUSED 7,276** over
+9,159 programs, with `crystal_corpus_gate.sh` reporting 0 regressions against the
+1,521 baseline. Its two transitions are exactly the owed rows:
+`test_dir_glob_slash_and_dedup` (iteration 595) and
+`test_array_literal_range_past_end` (iteration 597), both DIFF→PASS. The baseline
+is re-baselined IN PLACE (two changed status rows, order and row count unchanged)
+and the two stale inventory rows are removed, leaving **51 classified rows: 0
+fixable, 42 structural, 9 environmental** with a clean inventory check. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). No experiment note (no source
+change).
+
 ### M3 iteration 597: the nil-use tally is re-keyed by read node, and a `T?` local keeps its nil-tolerant reads (1 DIFF→PASS) (2026-11-03)
 
 The tally the last two iterations measured is redesigned as 596 named:

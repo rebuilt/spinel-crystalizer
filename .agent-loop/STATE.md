@@ -1,15 +1,37 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 597: the nil-use tally is re-keyed by read
-node; a `T?` local keeps its nil-tolerant reads; +1 DIFF→PASS)
-Base commit: `bfa4448b3` (iteration 596, nil-use tally measurement)
+Last updated: 2026-11-03 (iteration 598: run `20261103-223716` adopted — 1,523
+PASS, 0 regressions)
+Base commit: `81d84db14` (iteration 597, nil-use tally by read node)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,521** adopted from `20261103-214926` (0 regressions against the 1,519
-baseline), **1,523 expected at HEAD** (595 +1, 597 +1); DIFF **53** adopted (**0
-fixable**, 43 structural / 10 environmental, **2 rows owed at the next adoption**:
-REMOVE `test_dir_glob_slash_and_dedup`, REMOVE
-`test_array_literal_range_past_end`); BUILDFAIL **307**; EXITDIFF 2;
+PASS **1,523** adopted from `20261103-223716` (0 regressions against the 1,521
+baseline), **1,523 at HEAD**; DIFF **51** adopted (**0 fixable**, 42 structural /
+9 environmental, **0 rows owed**); BUILDFAIL **307**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 598, 2026-11-03): **run `20261103-223716` adopted (1,523
+PASS).** The driver's full run at the iteration-597 HEAD (`81d84db14`) reports
+**PASS 1,523 / DIFF 51 / EXITDIFF 2 / BUILDFAIL 307 / REFUSED 7,276** over 9,159
+programs and `crystal_corpus_gate.sh` reports **PASS (1,523 baselined after the
+in-place re-baseline, 0 regressions)**. Its two transitions are exactly the owed
+rows: `test_dir_glob_slash_and_dedup` (595) and
+`test_array_literal_range_past_end` (597), both DIFF→PASS. The baseline is
+re-baselined IN PLACE (two changed status rows, order and row count unchanged) and
+the two stale inventory rows are removed, leaving **51 classified rows: 0
+fixable, 42 structural, 9 environmental** with a clean inventory check. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). No experiment note (no source
+change).
+
+Next item, evidence-ordered: (1) the rest of the `Index out of bounds` crash
+cluster now shares the per-read nil machinery (`test_or_default_never_nil`,
+`test_hash_nil_key_program_last_print`, `test_hoisted_arg_keeps_nil`) — each needs
+its own measured missing piece (a nil-extension WRITE for `or_default_never_nil`'s
+`@ram[6] = 5`, a hash-key flow for the `hash_nil_key_*` rows); (2)
+`test_value_leaves_logic` needs the `Array(SpValue)` parameter annotation plus the
+source widening together; (3) the RE-ITERABLE enumerator representation
+(`test_enum_with_index_value`); (4) the nil-extension model (index writes past the
+end); (5) the method-version family (11 DIFF rows); (6) the BUILDFAIL frontier
+(307, largest first-error cluster 3).
 
 Status (iteration 597, 2026-11-03): **the nil-use tally is re-keyed by read node,
 and a `T?` local keeps its nil-tolerant reads (1 DIFF→PASS).** `NilUseTally` now

@@ -226,7 +226,7 @@ PASS        test_array_literal_empty_elem
 REFUSED     test_array_literal_minmax_float
 REFUSED     test_array_literal_minmax_inline
 BUILDFAIL   test_array_literal_minmax_splat
-DIFF        test_array_literal_range_past_end
+PASS        test_array_literal_range_past_end
 PASS        test_array_literal_splat_keeps_nil
 REFUSED     test_array_local_append_prepend_widen
 PASS        test_array_map_bang
@@ -2147,7 +2147,7 @@ REFUSED     test_dir_glob_flags_and_keywords
 REFUSED     test_dir_glob_keyword_options
 PASS        test_dir_glob_patterns
 PASS        test_dir_glob_recursive
-DIFF        test_dir_glob_slash_and_dedup
+PASS        test_dir_glob_slash_and_dedup
 REFUSED     test_dir_glob_splat_patterns
 PASS        test_dir_handle_objects
 PASS        test_dir_methods
