@@ -1478,7 +1478,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `nt_ref(call, "block")` is -1 for this shape even though the emitted call
       carries the block (the analyzer's block lowering names it only on the
       emitted call), so a pre-pass keyed on the original call cannot see it.
-      Counts unchanged: **1,524 PASS / DIFF 50 / BUILDFAIL 307 / REFUSED 7,276**.
+      Iteration 601 found where the block really goes: the analyzer's iterator
+      lowering replaces the source call with a block-bearing `each` whose receiver
+      is a synthetic `recv` call, while the literal's parent is a blockless `[]`
+      call, so the chain `literal -> [] -> recv -> each{}` is not walkable from
+      either end in one hop. The durable fix is an analyzer node flag for the
+      element-iterator binding. Counts unchanged: **1,524 PASS / DIFF 50 /
+      BUILDFAIL 307 / REFUSED 7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

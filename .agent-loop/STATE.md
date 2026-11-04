@@ -1,14 +1,42 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 600: the array-literal element flow — the
-call's `block` ref is absent for this shape; measured, no source change)
-Base commit: `aa640782e` (iteration 599, hash-key nil-safe read)
+Last updated: 2026-11-03 (iteration 601: the iterator lowering hides the literal
+— the block-bearing call is `each` over a synthetic `recv`; measured, no source
+change)
+Base commit: `7a0adfd7f` (iteration 600, array-literal element flow)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,523** adopted from `20261103-223716` (0 regressions against the 1,521
 baseline), **1,524 expected at HEAD** (599 +1); DIFF **51** adopted (**0
 fixable**, 42 structural / 9 environmental, **1 row owed at the next adoption**:
 REMOVE `test_hash_nil_key_program_last_print`); BUILDFAIL **307**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 601, 2026-11-03): **the iterator lowering hides the literal
+(measured, no source change).** Listing every block-bearing CallNode with its
+receiver showed `[DBG iter call=8 name=each recv=9 rk=CallNode rname=recv]` — the
+analyzer's iterator lowering replaces `[...].each_with_index { |x, i| … }` with a
+block-bearing `each` call whose receiver is a SYNTHETIC call named `recv`, while
+the literal's parent is an `[]` call with no block. Neither the parent map nor the
+block-bearing call's receiver reaches both ends of `literal -> [] -> recv -> each{}`
+in one hop, so a post-pass keyed on the literal's parent never fires (600's
+`blk=-1`). The durable fix is to record the element-iterator binding in the
+ANALYZER's block lowering (where the original call, block and receiver are in
+hand) and expose it as a node flag the emitter reads — the same place
+`enum_self_result` comes from — which the `value_leaves_logic` block-parameter
+widening needs too. Reverted; tree at HEAD. Gate green (`JOBS=12`, ledger
+agree=107 refuse=19 diverge=2). Counts unchanged: **PASS 1,524 / DIFF 50 (0
+fixable; 1 row owed) / EXITDIFF 2 / BUILDFAIL 307 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-iterator-lowering-hides-literal.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,524
+PASS / DIFF 50 / BUILDFAIL 307 / REFUSED 7,276**; at that adoption REMOVE the
+`test_hash_nil_key_program_last_print` row; (2) an ANALYZER node flag for
+"element-iterator binding" (`literal -> [] -> recv -> each{}`), which unblocks
+`test_hash_nil_key_local_copy` AND the `value_leaves_logic` block-parameter
+widening; (3) `test_or_default_never_nil` needs a nil-extension WRITE plus a
+nil-safe `||` right operand; (4) the `Array(SpValue)` parameter annotation plus
+the source widening together; (5) the RE-ITERABLE enumerator representation; (6)
+the method-version family (11 DIFF rows).
 
 Status (iteration 600, 2026-11-03): **the array-literal element flow needs the
 call's block, which the original node does not name (measured, no source change).**

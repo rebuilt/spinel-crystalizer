@@ -7798,6 +7798,27 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 601: the iterator lowering hides the literal — the block-bearing call is `each` over a synthetic `recv` (measured; no source change) (2026-11-03)
+
+Listing every block-bearing `CallNode` with its receiver explained 600's
+`blk=-1`:
+
+```
+[DBG iter call=8  name=each recv=9  rk=CallNode rname=recv lit=9  lk=CallNode]
+```
+
+The analyzer's iterator lowering replaces `[...].each_with_index { |x, i| … }`
+with a block-bearing **`each`** call whose receiver is a SYNTHETIC call named
+`recv`, while the literal's parent is an `[]` call with no block. The chain is
+`literal -> [] -> recv -> each{}`; neither the parent map nor the block-bearing
+call's receiver reaches both ends in one hop, so a post-pass keyed on the
+literal's parent never fires. The durable fix is to record the element-iterator
+binding in the ANALYZER's block lowering (where the original call, block and
+receiver are in hand) and expose it as a node flag — the same place
+`enum_self_result` comes from — which the `value_leaves_logic` block-parameter
+widening needs as well. Reverted; the tree is at HEAD and the counts unchanged.
+Recorded in `experiments/2026-11-03-iterator-lowering-hides-literal.md`.
+
 ### M3 iteration 600: the array-literal element flow — the call's `block` ref is absent for this shape (measured; no source change) (2026-11-03)
 
 `test_hash_nil_key_local_copy`'s `b` is only read as an ELEMENT of `[3, b]`,
