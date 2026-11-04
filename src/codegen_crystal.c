@@ -5096,8 +5096,20 @@ static int cr_scan_nocap_pattern(CrGen *g, int id) {
     p = cr_tail_stmt(g, body);
   }
   if (p >= 0 && nt_kind(g->nt, p) == NK_StatementsNode) p = cr_tail_stmt(g, p);
-  if (p < 0 || nt_kind(g->nt, p) != NK_RegularExpressionNode) return 0;
-  return cr_regex_ncaps(nt_str(g->nt, p, "unescaped")) == 0;
+  if (p < 0) return 0;
+  if (nt_kind(g->nt, p) == NK_RegularExpressionNode)
+    return cr_regex_ncaps(nt_str(g->nt, p, "unescaped")) == 0;
+  /* A String pattern is converted to a regex verbatim, so the same capture
+     count decides whether the block gets the whole match or the capture row.
+     A local whose only write is such a value answers it, so
+     `pat = "an"; s.scan(pat) { }` is still statically known. */
+  if (nt_kind(g->nt, p) == NK_LocalVariableReadNode) {
+    int v = cr_local_single_write_value(g, p);
+    if (v >= 0) p = v;
+  }
+  if (p >= 0 && nt_kind(g->nt, p) == NK_StringNode)
+    return cr_regex_ncaps(nt_str(g->nt, p, "content")) == 0;
+  return 0;
 }
 
 /* Pre-emission: a String#scan with a no-capture literal pattern and a block
@@ -24036,10 +24048,8 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  entries\n"
     "end\n"
     "def sp_scan_ruby_scanstr(s : String, pat : String, &)\n"
-    "  ents = [] of SpScanEnt\n"
     "  s.scan(Regex.new(pat)) { |m| a = m.to_a\n"
-    "    ents << (a.size == 1 ? a[0].not_nil! : a[1..]) }\n"
-    "  ents\n"
+    "    yield(a.size == 1 ? a[0].not_nil! : a[1..]) }\n"
     "end\n\n");
   /* match?: Ruby answers a Bool and leaves $~ untouched. The four overloads
      cover the String/Regex receiver swap and the pos offset (a byte offset,
@@ -26781,6 +26791,12 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_scan_ruby_nocap(s : Int64, re : Regex, &)\n"
     "  raise NoMethodError.new(\"undefined method 'scan' for an instance of Integer\")\n"
+    "end\n"
+    "def sp_scan_ruby_nocap(s : String, pat : String, &)\n"
+    "  sp_scan_ruby_nocap(s, Regex.new(pat)) { |e| yield e }\n"
+    "end\n"
+    "def sp_scan_ruby_nocap(s : SpStr, pat : String, &)\n"
+    "  sp_scan_ruby_nocap(s, Regex.new(pat)) { |e| yield e }\n"
     "end\n\n");
 
   if (g.uses_then) buf_puts(&b,

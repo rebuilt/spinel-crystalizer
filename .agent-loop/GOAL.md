@@ -1308,7 +1308,17 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `bus.lines = maybe(n)` answers the argument once — `test_setter_value_oint_temp_per_call`
       **DIFF→PASS**, 7-program manifest delta re-run with 0 regressions, so the
       next adoption should read **1,510 PASS, DIFF 60** (10 rows owed),
-      BUILDFAIL **311**, REFUSED **7,276**.
+      BUILDFAIL **311**, REFUSED **7,276**. Iteration 577 fixes the `String#scan`
+      block form for a String pattern: the emitted block helper collected its
+      entries and never yielded, so the block ran zero times and was never
+      type-checked; it now yields (mirroring the Regex sibling),
+      `cr_scan_nocap_pattern` reads a String literal (or a single-write local) as
+      the verbatim regex Ruby converts it to, and `sp_scan_ruby_nocap` gains
+      String-pattern overloads — `test_string_scan_literal` **DIFF→PASS**, 44
+      non-REFUSED `scan` programs re-run with 0 regressions. The helpers are in
+      the unconditional prelude, so all 1,883 emitted programs re-emitted and the
+      next FULL run must re-baseline: it should read **1,511 PASS, DIFF 59**
+      (11 rows owed), BUILDFAIL **311**, REFUSED **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

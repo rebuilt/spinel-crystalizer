@@ -1,14 +1,45 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 576: a setter assignment in value position
-answers its call-valued argument, via `tap`)
-Base commit: `5556d7816` (iteration 575, nested-class flattening)
+Last updated: 2026-11-03 (iteration 577: `String#scan` with a String pattern
+and a block yields its matches; prelude-wide re-emission)
+Base commit: `f01d25486` (iteration 576, setter value via `tap`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,500** adopted from `20261103-152509` (0 regressions against the 1,496
-baseline), **1,510 expected at HEAD** (569 +1, 570 +1, 571 +2, 573 +3, 574 +1,
-575 +1, 576 +1); DIFF **60** adopted (**0 fixable**, 51 structural / 19
-environmental, **10 rows owed at HEAD**); BUILDFAIL **311**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+baseline), **1,511 expected at HEAD** (569 +1, 570 +1, 571 +2, 573 +3, 574 +1,
+575 +1, 576 +1, 577 +1); DIFF **59** adopted (**0 fixable**, 51 structural / 19
+environmental, **11 rows owed at HEAD**); BUILDFAIL **311**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs. NOTE: iteration
+577 edited the UNCONDITIONAL prelude, so the emission manifest changed for all
+1,883 emitted programs; the next full run must re-baseline it.
+
+Status (iteration 577, 2026-11-03): **`String#scan` with a String pattern and a
+block yields its matches (1 DIFF→PASS).** The queued `\K` `=~` model was passed
+over (measured last turn as a match-semantics rung); this was the same +1 for two
+lines. `"cababa".scan("ba") { |m| ... }` printed `[]` because the emitted
+`sp_scan_ruby_scanstr(s, pat, &)` collected entries and returned them without
+yielding, so `sp_scan_ruby(s, pat) { |e| yield e }` iterated over nothing (and
+the user block was never type-checked, which is why it built). It now yields,
+mirroring the Regex sibling; `cr_scan_nocap_pattern` answers the capture count
+for a String LITERAL and for a local with one write, so a no-capture String
+pattern takes the existing `sp_scan_ruby_nocap` path (mutable `SpStr` entries),
+which gains String-pattern overloads. `test_string_scan_literal` is
+byte-identical to CRuby; the 44 non-REFUSED `scan` programs were re-run with **0
+PASS regressions** and three DIFF→PASS (this one plus 573/574's owed regexp
+rows). The scan helpers live in the UNCONDITIONAL prelude, so all 1,883 emitted
+programs changed text; the manifest was regenerated (diff = the three helpers).
+Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at HEAD:
+**PASS 1,511 / DIFF 59 (0 fixable, 11 rows owed) / EXITDIFF 2 / BUILDFAIL 311 /
+REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-scan-string-block-yield.md`.
+
+Next item, evidence-ordered: (1) the driver's next FULL run is required now (the
+prelude edit re-emitted every program): it should confirm **1,511 PASS / DIFF 59 /
+BUILDFAIL 311 / REFUSED 7,276** and re-baseline the manifest; at that adoption
+the ELEVEN owed rows are removed; (2) `\K`'s `=~` position model is the last
+regexp rung (`test_regexp_unsupported_escapes` needs it before its seven
+translatable lines); (3) the auto-splat residual is the WINDOW rows; (4)
+`uniq`/`eql?` for a class that DOES define `eql?`; (5) the parked class-value
+model; (6) the boxed-container model (PARKED).
 
 Status (iteration 576, 2026-11-03): **a setter assignment in value position
 answers its argument even when the argument is a call (1 DIFF→PASS).** The

@@ -7798,6 +7798,29 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 577: `String#scan` with a String pattern and a block yields its matches (1 DIFF→PASS) (2026-11-03)
+
+The queued item (`\K`'s `=~` position model) was measured last turn as a
+match-semantics rung; this turn took the `String#scan` block defect instead —
+same +1, two lines of runtime plus a static-shape extension, and a measurable
+surface (151 programs use `scan`). `"cababa".scan("ba") { |m| ... }` printed
+`[]`: the emitted block helper `sp_scan_ruby_scanstr(s, pat, &)` collected its
+entries and returned them without ever calling `yield`, so
+`sp_scan_ruby(s, pat) { |e| yield e }` iterated over nothing (which is also why
+the block was never type-checked). It now yields each entry, mirroring the Regex
+sibling. A String pattern is converted to a regex verbatim, so
+`cr_scan_nocap_pattern` now answers the capture count for a String LITERAL and
+for a local whose only write is one; with no captures the program takes the
+existing `sp_scan_ruby_nocap` path (mutable `SpStr` entries), which gains
+String-pattern overloads. `test_string_scan_literal` is byte-identical to CRuby;
+the 44 non-REFUSED `scan` programs were re-run with **0 PASS regressions** and
+three DIFF→PASS (this one plus 573/574's owed regexp rows). The scan helpers sit
+in the UNCONDITIONAL prelude, so this edit re-emits all 1,883 emitted programs;
+the manifest was regenerated (the diff is exactly the three helpers) and the next
+loop-owned FULL run must confirm the baseline. The next adoption should read
+**1,511 PASS / DIFF 59** (11 rows owed), BUILDFAIL 311, REFUSED 7,276. Recorded
+in `experiments/2026-11-03-scan-string-block-yield.md`.
+
 ### M3 iteration 576: a setter assignment in value position answers its argument even when the argument is a call (1 DIFF→PASS) (2026-11-03)
 
 The queued item (`test_regexp_unsupported_escapes`) was measured first and is
