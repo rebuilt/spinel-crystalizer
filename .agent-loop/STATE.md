@@ -1,8 +1,9 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 591: a seedless symbol fold answers nil on an
-empty receiver; +1 DIFF→PASS)
-Base commit: `1622c978b` (iteration 590, two measured dead ends)
+Last updated: 2026-11-03 (iteration 592: two more measured dead ends — the static
+array length is not a `nil_ok` fact, and a parameter widening needs the emitter
+annotation too; no source change)
+Base commit: `84b105590` (iteration 591, seedless symbol fold)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,519** adopted from `20261103-205854` (0 regressions against the 1,515
 baseline), **1,521 expected at HEAD** (589 +1, 591 +1); DIFF **55** adopted (**0
@@ -10,6 +11,35 @@ fixable**, 44 structural / 11 environmental, **2 rows owed at the next adoption*
 REMOVE `test_struct_index_dynamic`, REMOVE `test_inject_symbol_root`); BUILDFAIL
 **307**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159**
 programs.
+
+Status (iteration 592, 2026-11-03): **two more measured dead ends (no source
+change).** (A) Giving a local whose only write is an array literal the same known
+length the CONSTANT rule uses (so `x = a[4..]` takes `[]?`) fixes the crash in
+`test_array_literal_range_past_end` but REGRESSES six programs — four baselined
+PASSes to BUILDFAIL and two DIFFs to BUILDFAIL — because `[]?` makes the read
+`T?` and only a nil-TOLERANT use can accept that; `nil_ok` is the emitter's
+call-site answer to that question, and a static length is not it. (B)
+`test_value_leaves_logic`: adding "widen the callers' arguments" where the
+push-evidence pass widens a `TY_POLY_ARRAY` parameter (via
+`widen_boxed_local_sources`) compiles but changes nothing — the emitter leaves a
+`TY_POLY_ARRAY` parameter UNANNOTATED, so Crystal still monomorphizes it from
+concrete call sites; the rung needs the `Array(SpValue)` annotation as well, a
+broad change. Both reverted; the tree is at HEAD. Gate green (`JOBS=12`, ledger
+agree=107 refuse=19 diverge=2). Counts unchanged: **PASS 1,521 / DIFF 53 (0
+fixable; 2 rows owed) / EXITDIFF 2 / BUILDFAIL 307 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-static-length-and-param-widening-measured.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,521
+PASS / DIFF 53 / BUILDFAIL 307 / REFUSED 7,276**; at that adoption REMOVE the
+`test_struct_index_dynamic` and `test_inject_symbol_root` rows; (2) the
+NIL-FLOW-THROUGH-LOCALS fact is now the measured blocker of the whole
+`Index out of bounds` crash cluster (`test_array_literal_range_past_end`,
+`test_or_default_never_nil`, `test_hash_nil_key_program_last_print`, ...): a local
+whose reads are all nil-tested must take its writes nil-tolerantly; (3)
+`test_value_leaves_logic` needs the `Array(SpValue)` parameter annotation plus
+the source widening together; (4) the RE-ITERABLE enumerator representation; (5)
+the nil-extension model (index writes past the end); (6) the method-version
+family (11 DIFF rows).
 
 Status (iteration 591, 2026-11-03): **a seedless symbol fold answers nil on an
 empty receiver (1 DIFF→PASS).** `test/inject_symbol_root`'s edge block died with

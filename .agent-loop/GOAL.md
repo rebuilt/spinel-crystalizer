@@ -1418,7 +1418,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `[]?` — `test_inject_symbol_root` **DIFF→PASS**, 21-program manifest delta
       re-run with 0 regressions, so the next adoption should read **1,521 PASS,
       DIFF 53** (removing that row and 589's), BUILDFAIL **307**, REFUSED
-      **7,276**.
+      **7,276**. Iteration 592 measured two more dead ends and changed no source:
+      the statically-out-of-range rule must NOT be extended to a local with a
+      literal length (`[]?` makes the read `T?`, and only a nil-tolerant USE can
+      accept that — `nil_ok` is a call-site fact, not a static length; the change
+      regressed four PASSes and two DIFFs), and widening a `TY_POLY_ARRAY`
+      parameter's sources has no effect while the parameter is still emitted
+      UNANNOTATED. The nil-FLOW-THROUGH-LOCALS fact is now the measured blocker of
+      the whole `Index out of bounds` crash cluster. Counts unchanged: **1,521
+      PASS / DIFF 53 / BUILDFAIL 307 / REFUSED 7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

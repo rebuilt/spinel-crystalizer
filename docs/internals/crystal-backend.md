@@ -7798,6 +7798,27 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 592: two more measured dead ends — the static array length is not a `nil_ok` fact, and a parameter widening needs the emitter annotation too (no source change) (2026-11-03)
+
+(A) `test_array_literal_range_past_end` crashes on `x = a[4..]` (`a = [1, 2,
+3]`): Ruby answers nil, Crystal's `[]` raises. Extending the index arm's
+statically-out-of-range rule — which today reads only a CONSTANT's literal
+length — to a LOCAL whose only write is an array literal fixes the crash but
+REGRESSES six programs (four baselined PASSes to BUILDFAIL, two DIFFs to
+BUILDFAIL: `test_int_array_array`, `test_issue_3151`,
+`test_issue_3227_container_read_mutation`, `test_string_array_insert_element`,
+`test_hoisted_arg_keeps_nil`, `test_tail_ivar_write_nullable_number`). The
+reason is structural: `[]?` makes the read `T?`, which only a nil-TOLERANT use
+accepts, and `nil_ok` is the emitter's call-site answer to that question — a
+static length is not. (B) `test_value_leaves_logic`: adding "also widen the
+callers' arguments" where the push-evidence pass widens a `TY_POLY_ARRAY`
+parameter (via `widen_boxed_local_sources`) compiles but changes nothing, because
+the emitter leaves a `TY_POLY_ARRAY` parameter UNANNOTATED — Crystal still
+monomorphizes it from concrete call sites. The rung needs the `Array(SpValue)`
+annotation as well. Both reverted; the tree is at HEAD and the counts are
+unchanged. Recorded in
+`experiments/2026-11-03-static-length-and-param-widening-measured.md`.
+
 ### M3 iteration 591: a seedless symbol fold answers nil on an empty receiver (1 DIFF→PASS) (2026-11-03)
 
 `test/inject_symbol_root`'s edge block (`make_empty.inject(:+)`) died with
