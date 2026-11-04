@@ -1,14 +1,45 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 579: `Array#sum` on a float array is
-Neumaier-compensated)
-Base commit: `27c9574c2` (iteration 578, run `20261103-185540` adopted)
+Last updated: 2026-11-03 (iteration 580: an empty array literal takes the
+callee's array type, and a string-seed `sum` keeps its seed)
+Base commit: `f46ebecfb` (iteration 579, Neumaier float `sum`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,511** adopted from `20261103-185540` (0 regressions against the 1,500
-baseline), **1,512 expected at HEAD** (579 +1); DIFF **58** adopted (**0
-fixable**, 44 structural / 15 environmental, **1 row owed at HEAD**); BUILDFAIL
-**311**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159**
-programs.
+baseline), **1,513 expected at HEAD** (579 +1, 580 +1); DIFF **58** adopted (**0
+fixable**, 44 structural / 15 environmental, **2 rows owed at HEAD**); BUILDFAIL
+**311** (310 expected at HEAD); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**.
+Corpus is **9,159** programs.
+
+Status (iteration 580, 2026-11-03): **an empty array literal takes the callee's
+array type, and a string-seed `sum` keeps its seed (1 BUILDFAIL→PASS).** Entered
+from `test_array_sum_float_init`, whose first error was `ai(Array(SpValue).new)`
+where `ai` is monomorphized `x : Array(Int64)` from its non-empty call sites: the
+EMPTY literal at `ai([])` fell through to the boxed carrier because the analyzer
+left that node poly. The empty-literal arm now asks the callee's own parameter
+type (`cr_arg_param_type`) and emits `Array(<elem>).new` for a concrete array
+type. That row did not pass (a second obstacle appeared: its block forms bind
+their parameter boxed while the receiver emits concrete), but running every
+emission-changed program showed `test_reduce_seed_kinds` now builds and then
+crashed at `[1,2,3].sum("") { |x| x.to_s }`: the block-fold arm emitted
+`sp_sum_block(recv)` and IGNORED the seed, folding from Integer 0. It now emits a
+new gated `sp_sum_block_seed(recv, seed)` (`sp_box(init)` accumulator), so Ruby's
+String seed concatenates. `test_reduce_seed_kinds` is byte-identical to CRuby
+(**BUILDFAIL→PASS**). Manifest delta 12 programs, all re-run: five held PASSes
+stay PASS (including the other two seed-`sum` programs), the target PASS, five
+BUILDFAILs unchanged, **0 regressions**. Gate green (`JOBS=12`, ledger agree=107
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,513 / DIFF 58 (0 fixable, 2 rows
+owed) / EXITDIFF 2 / BUILDFAIL 310 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-empty-array-arg-pin-and-sum-seed.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,513
+PASS / DIFF 58 / BUILDFAIL 310 / REFUSED 7,276**, and at that adoption the TWO
+owed rows (`test_array_sum_kahan`, `test_reduce_seed_kinds`) are removed;
+(2) `test_array_sum_float_init`'s block forms bind their parameter through
+`sp_unbox_i` while the emitted receiver is `Array(Int64)` — a
+concrete-receiver/poly-analyzer mismatch, the measured next rung; (3) `\K`'s
+`=~` position model is the last regexp rung; (4) the auto-splat residual is the
+WINDOW rows; (5) `uniq`/`eql?` for a class that DOES define `eql?`; (6) the
+method-version family (11 DIFF rows).
 
 Status (iteration 579, 2026-11-03): **`Array#sum` on a float array is
 Neumaier-compensated (1 DIFF→PASS).** Measured before writing anything: a naive

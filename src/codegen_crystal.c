@@ -789,6 +789,7 @@ static int cr_param_is_spstr(CrGen *g, Scope *s, const char *name);
 static int cr_param_is_spstr_array(CrGen *g, Scope *s, const char *name);
 static int cr_param_is_poly_array(CrGen *g, Scope *s, const char *name);
 static int cr_param_is_nilable(CrGen *g, Scope *s, const char *name);
+static TyKind cr_arg_param_type(CrGen *g, int id);
 static void cr_scan_spstr_params(CrGen *g);
 static void cr_scan_nilable_params(CrGen *g);
 static int cr_program_defines_method(CrGen *g, const char *name);
@@ -2986,6 +2987,35 @@ static int cr_param_is_poly_array(CrGen *g, Scope *s, const char *name) {
   char key[192];
   cr_pin_scope_key(key, sizeof key, s, name);
   return nameset_has(&g->poly_array_params, key);
+}
+
+/* The analyzer type of the callee's parameter for the direct argument `id`, or
+   TY_UNKNOWN when `id` is not a plain argument of a resolvable call. Used to
+   spell an EMPTY array literal the way the callee's signature will read it:
+   `def f(x); x; end; f([1, 2, 3]); f([])` types the parameter `Array(Int64)`
+   from the non-empty call sites, so the empty literal there must be
+   `Array(Int64).new` and not the boxed carrier (which does not match the
+   signature). */
+static TyKind cr_arg_param_type(CrGen *g, int id) {
+  if (id < 0 || !g->parent) return TY_UNKNOWN;
+  int par = g->parent[id];
+  if (par < 0 || !nt_type(g->nt, par) ||
+      !sp_streq(nt_type(g->nt, par), "ArgumentsNode")) return TY_UNKNOWN;
+  int call = g->parent[par];
+  if (call < 0 || nt_kind(g->nt, call) != NK_CallNode) return TY_UNKNOWN;
+  int argc = 0; const int *argv = call_args(g->nt, call, &argc);
+  int ai = -1;
+  for (int i = 0; i < argc; i++) if (argv[i] == id) { ai = i; break; }
+  if (ai < 0) return TY_UNKNOWN;
+  const char *nm = nt_str(g->nt, call, "name");
+  int recv = nt_ref(g->nt, call, "receiver");
+  if (!nm) return TY_UNKNOWN;
+  TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+  Scope *callee = cr_callee_scope(g, nm, rt, recv < 0);
+  if (!callee) callee = cr_constructor_scope(g, nm, recv);
+  if (!callee || !callee->pnames || ai >= callee->nparams) return TY_UNKNOWN;
+  LocalVar *lv = scope_local(callee, callee->pnames[ai]);
+  return lv ? lv->type : TY_UNKNOWN;
 }
 
 /* True when `id` is a direct argument whose callee parameter is emitted
@@ -9754,6 +9784,20 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
           buf_puts(b, "Array(SpStr).new");
           return;
         }
+        /* The callee's own signature may already fix the element type: a
+           parameter typed `Array(Int64)` from its non-empty call sites must
+           receive the same spelling at an empty-literal call site, or the call
+           cannot typecheck (`f([])` emitted `Array(SpValue).new`). */
+        {
+          TyKind pt = cr_arg_param_type(g, id);
+          if (pt != TY_UNKNOWN && ty_is_array(pt) &&
+              pt != TY_POLY_ARRAY && cr_array_elem_type(g, pt, &el)) {
+            buf_printf(b, "Array(%s).new", el.p);
+            free(el.p);
+            return;
+          }
+          free(el.p);
+        }
         if (cr_array_elem_type(g, comp_ntype(g->c, id), &el)) {
           buf_printf(b, "Array(%s).new", el.p);
           free(el.p);
@@ -14741,8 +14785,18 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       if (box_seed_ok && zless && !snum && !obj_elem && !ty_is_obj_array(srt)) {
         g->uses_add_any = 1;
         g->uses_sum_block = 1;
-        buf_puts(b, "sp_sum_block(");
-        cr_emit_recv(g, recv, b);
+        /* A SEED starts the fold, and Ruby's String seed concatenates
+           (`[1,2,3].sum("") { |x| x.to_s }` is "123"); dropping it folded from
+           Integer 0 and raised TypeError. */
+        if (argc == 1) {
+          buf_puts(b, "sp_sum_block_seed(");
+          cr_emit_recv(g, recv, b);
+          buf_puts(b, ", ");
+          cr_emit_expr(g, argv[0], b);
+        } else {
+          buf_puts(b, "sp_sum_block(");
+          cr_emit_recv(g, recv, b);
+        }
         buf_puts(b, ")");
         cr_emit_block(b, g, block, 0, recv, name);
         return 1;
@@ -27694,6 +27748,13 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_sum_block(xs) : SpValue\n"
     "  acc = sp_box(0)\n"
+    "  xs.each do |x|\n"
+    "    acc = sp_add_any(acc, sp_box(yield x))\n"
+    "  end\n"
+    "  acc\n"
+    "end\n"
+    "def sp_sum_block_seed(xs, init) : SpValue\n"
+    "  acc = sp_box(init)\n"
     "  xs.each do |x|\n"
     "    acc = sp_add_any(acc, sp_box(yield x))\n"
     "  end\n"

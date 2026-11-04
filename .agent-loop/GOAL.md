@@ -1329,7 +1329,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `sum + c`) and lands a gated `TY_FLOAT_ARRAY` arm emitting `sp_sum_f`:
       `test_array_sum_kahan` **DIFF→PASS**, 9-program manifest delta re-run with 0
       regressions, so the next adoption should read **1,512 PASS, DIFF 58**
-      (1 row owed), BUILDFAIL **311**, REFUSED **7,276**.
+      (1 row owed), BUILDFAIL **311**, REFUSED **7,276**. Iteration 580 enters
+      from the sibling `test_array_sum_float_init` (whose empty-literal call
+      `ai([])` emitted the boxed carrier against a monomorphized
+      `Array(Int64)` signature): an empty array literal now takes the callee's
+      own parameter type, and the block-fold arm of `sum` keeps a STRING seed
+      (`sp_sum_block_seed`) instead of folding from Integer 0 —
+      `test_reduce_seed_kinds` **BUILDFAIL→PASS**, 12-program manifest delta
+      re-run with 0 regressions, so the next adoption should read **1,513 PASS,
+      DIFF 58** (2 rows owed), BUILDFAIL **310**, REFUSED **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

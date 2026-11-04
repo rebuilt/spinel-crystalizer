@@ -7798,6 +7798,29 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 580: an empty array literal takes the callee's array type, and a string-seed `sum` keeps its seed (1 BUILDFAIL→PASS) (2026-11-03)
+
+Entered from `test_array_sum_float_init`, whose first error was
+`ai(Array(SpValue).new)` where `ai` is monomorphized `x : Array(Int64)` from its
+non-empty call sites: the EMPTY literal at `ai([])` fell through to the boxed
+carrier because the analyzer left that node poly. The empty-literal arm now asks
+the callee's own parameter type (`cr_arg_param_type`: parent ArgumentsNode →
+CallNode → callee scope → param LocalVar type) and emits `Array(<elem>).new`
+when it maps to a concrete array. That did NOT make the row pass (it exposed a
+second obstacle: the block forms bind their parameter as a boxed element while
+the receiver emits concrete), but running every emission-changed program showed
+`test_reduce_seed_kinds` now builds, and then crashed at
+`[1,2,3].sum("") { |x| x.to_s }`: the block-fold arm emitted `sp_sum_block(recv)`
+and IGNORED the seed, starting from Integer 0. It now emits a new gated
+`sp_sum_block_seed(recv, seed)` (`sp_box(init)` accumulator; `sp_add_any`'s String
+arm concatenates), so Ruby's String seed works. `test_reduce_seed_kinds` is
+byte-identical to CRuby (**BUILDFAIL→PASS**). Manifest delta 12 programs, all
+re-run: five held PASSes stay PASS (including the other two seed-`sum` programs),
+the target PASS, five BUILDFAILs unchanged, 0 regressions. The next adoption
+should read **1,513 PASS / DIFF 58** (2 rows owed), BUILDFAIL 311→310, REFUSED
+7,276. Recorded in
+`experiments/2026-11-03-empty-array-arg-pin-and-sum-seed.md`.
+
 ### M3 iteration 579: `Array#sum` on a float array is Neumaier-compensated (1 DIFF→PASS) (2026-11-03)
 
 CRuby's float `sum` is compensated; the rule was measured before writing any
