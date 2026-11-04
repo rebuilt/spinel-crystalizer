@@ -1515,8 +1515,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       caller-widening wall as `value_leaves_logic`), and a `cr_gap_read_ok` arm
       for nil-TEST reads (`a[i] == nil`) regenerates ZERO changed programs, so it
       is corpus-dead and was reverted. The three block-parameter rungs are one
-      analyzer piece. Counts unchanged: **1,525 PASS / DIFF 49 / BUILDFAIL 307 /
-      REFUSED 7,276**.
+      analyzer piece. Run `20261104-001804` (the driver's full run at the 606 HEAD)
+      is then ADOPTED: **1,525 PASS / DIFF 49 / EXITDIFF 2 / BUILDFAIL 307 /
+      REFUSED 7,276**, 0 regressions against the 1,524 baseline, its single
+      transition exactly the owed row (`test_or_default_never_nil`); the baseline
+      is re-baselined in place and the stale inventory row removed, leaving 49
+      classified rows (0 fixable, 40 structural, 9 environmental).
       The
       previous adoptions were 1,090 from
       `20261029-014342`

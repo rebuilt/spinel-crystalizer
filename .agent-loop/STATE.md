@@ -1,14 +1,34 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 607: the local gap model meets the parameter
-wall; a nil-test read rule is corpus-dead; measured, no source change)
+Last updated: 2026-11-04 (iteration 608: run `20261104-001804` adopted — 1,525
+PASS, 0 regressions)
 Base commit: `dad83ccbd` (iteration 606, gap-ivar `[x] * n`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,524** adopted from `20261103-234328` (0 regressions against the 1,523
-baseline), **1,525 expected at HEAD** (606 +1); DIFF **50** adopted (**0
-fixable**, 41 structural / 9 environmental, **1 row owed at the next adoption**:
-REMOVE `test_or_default_never_nil`); BUILDFAIL **307**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+PASS **1,525** adopted from `20261104-001804` (0 regressions against the 1,524
+baseline), **1,525 at HEAD**; DIFF **49** adopted (**0 fixable**, 40 structural /
+9 environmental, **0 rows owed**); BUILDFAIL **307**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 608, 2026-11-04): **run `20261104-001804` adopted (1,525
+PASS).** The driver's full run at the iteration-606 HEAD (`dad83ccbd`) reports
+**PASS 1,525 / DIFF 49 / EXITDIFF 2 / BUILDFAIL 307 / REFUSED 7,276** over 9,159
+programs and `crystal_corpus_gate.sh` reports **PASS (1,525 baselined after the
+in-place re-baseline, 0 regressions)**. Its single transition is exactly the owed
+row: `test_or_default_never_nil` (606), DIFF→PASS. The baseline is re-baselined IN
+PLACE (one changed status row, order and row count unchanged) and the stale
+inventory row is removed, leaving **49 classified rows: 0 fixable, 40 structural,
+9 environmental** with a clean inventory check. Gate green (`JOBS=12`, ledger
+agree=107 refuse=19 diverge=2). No experiment note (no source change).
+
+Next item, evidence-ordered: (1) ONE analyzer piece serves the three
+block-parameter rungs (measured as the same caller-widening wall in 607): an
+element-iterator binding flag plus a per-call-site `Array(SpValue)`/`Array(T?)`
+conversion (`value_leaves_logic`, `nested_while_shared_header`,
+`hash_nil_key_local_copy`); (2) a dynamic `+` raising `NoMethodError` for nil
+(`test_hoisted_arg_keeps_nil`); (3) the RE-ITERABLE enumerator representation
+(`test_enum_with_index_value`); (4) the method-version family (11 DIFF rows); (5)
+the `Array(SpValue)` parameter annotation plus source widening; (6) the BUILDFAIL
+frontier (307).
 
 Status (iteration 607, 2026-11-03): **the local gap model meets the parameter
 wall, and a nil-test read rule is corpus-dead (measured, no source change).**

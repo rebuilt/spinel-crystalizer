@@ -7798,6 +7798,20 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 608: run `20261104-001804` adopted (1,525 PASS) (2026-11-04)
+
+The driver's full run at the iteration-606 HEAD (`dad83ccbd`) is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,525 /
+DIFF 49 / EXITDIFF 2 / BUILDFAIL 307 / BUILDTIMEOUT 0 / REFUSED 7,276** over
+9,159 programs, with `crystal_corpus_gate.sh` reporting 0 regressions against the
+1,524 baseline. Its single transition is exactly the owed row:
+`test_or_default_never_nil` (iteration 606), DIFF→PASS. The baseline is
+re-baselined IN PLACE (one changed status row, order and row count unchanged) and
+the stale inventory row is removed, leaving **49 classified rows: 0 fixable, 40
+structural, 9 environmental** with a clean inventory check. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). No experiment note (no source
+change).
+
 ### M3 iteration 607: the local gap model meets the parameter wall; a nil-test read rule is corpus-dead (measured; no source change) (2026-11-03)
 
 `test_nested_while_shared_header`'s growth store `a[a.size + j] = a[i] + j` lives

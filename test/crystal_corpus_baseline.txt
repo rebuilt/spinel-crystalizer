@@ -5586,7 +5586,7 @@ REFUSED     test_or_abort_noreturn
 REFUSED     test_or_and_write_captured_local
 PASS        test_or_and_write_may
 REFUSED     test_or_assign_composite_rhs_once
-DIFF        test_or_default_never_nil
+PASS        test_or_default_never_nil
 REFUSED     test_ordered_recv_splice_writeback
 BUILDFAIL   test_ordered_string_recv_byte_face_writeback
 PASS        test_or_empty_container_literal_type

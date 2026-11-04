@@ -24,7 +24,6 @@ test_method_version_body_interval	method-version	structural
 test_method_version_entry_body	method-version	structural
 test_method_version_name_clash	method-version	structural
 test_nested_while_shared_header	analysis-hoisting	structural
-test_or_default_never_nil	nil-flow	structural
 test_paren_def_body_versions	method-version	structural
 test_parentheses_hash_fallback	poly-container	structural
 test_poly_recv_hash_dup	poly-container	structural
