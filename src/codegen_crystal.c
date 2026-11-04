@@ -533,6 +533,9 @@ typedef struct {
                           sp_concat_n_any snapshots and boxes each argument. */
   int uses_uniq_eql;   /* uniq/uniq! on a poly receiver: the eql?-comparing
                            dedupe helper is appended then. */
+  int uses_flt_pad;    /* a Float was rendered (print position, interpolation
+                          or to_s); the two-digit-exponent to_s shim is
+                          appended then. */
   int uses_sel_bang; /* `reject!`/`select!` in VALUE position was emitted;
                         the nil-when-unchanged helper pair is appended. */
   int uses_arr_head_tail; /* `first(n)`/`last(n)` on an array was emitted;
@@ -9081,6 +9084,10 @@ static void cr_emit_interp_parts(CrGen *g, int id, Buf *b) {
       buf_puts(b, "#{");
       int e = cr_single_expr(g->nt, stmts);
       if (e >= 0) {
+        /* Ruby's Float#to_s writes at least TWO exponent digits (`1.0e-05`)
+           where Crystal writes one; the program-level to_s shim pads it, so a
+           rendered Float only has to ASK for it. */
+        if (comp_ntype(g->c, e) == TY_FLOAT) g->uses_flt_pad = 1;
         cr_emit_expr(g, e, b);
       } else {
         /* Several statements (run for side effects; the value is the last).
@@ -16398,6 +16405,16 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* A rendered Float asks for the two-digit-exponent `to_s` shim (see
+     uses_flt_pad): a print position of any kind, and an explicit `Float#to_s`. */
+  if (((recv < 0 && argc == 1 && block < 0 &&
+        (sp_streq(name, "p") || sp_streq(name, "puts") || sp_streq(name, "print") ||
+         sp_streq(name, "pp")) &&
+        comp_ntype(g->c, argv[0]) == TY_FLOAT && !cr_user_method_ok(g, name, TY_UNKNOWN, 1)) ||
+       (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "to_s") &&
+        comp_ntype(g->c, recv) == TY_FLOAT &&
+        !cr_user_method_ok(g, name, TY_FLOAT, 0))))
+    g->uses_flt_pad = 1;
   /* Ruby's in-place filters answer the receiver when something was removed and
      NIL when nothing was (`[7, 8.5].reject! { false }.nil?` is true), while
      Crystal's `reject!`/`select!` always answer the receiver. The VALUE shape
@@ -26729,6 +26746,26 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "class TypeError < Exception\n"
     "end\n\n");
 
+  /* Ruby's Float#to_s / #inspect write at least TWO exponent digits
+     (`1.0e-05`); Crystal writes one (`1.0e-5`). The padding is exact (Ruby never
+     writes a single-digit exponent), so the program's Float64 to_s is widened
+     once, via previous_def, for every render site. */
+  if (g.uses_flt_pad) buf_puts(&b,
+    "struct Float64\n"
+    "  def to_s(io : IO) : Nil\n"
+    "    s = String.build { |b| previous_def(b) }\n"
+    "    e = s.rindex('e')\n"
+    "    if e && e + 2 < s.size && (s[e + 1]? == '+' || s[e + 1]? == '-') &&\n"
+    "       s.size - e - 2 == 1\n"
+    "      io << s[0, e + 2] << '0' << s[e + 2..]\n"
+    "    else\n"
+    "      io << s\n"
+    "    end\n"
+    "  end\n"
+    "  def to_s : String\n"
+    "    String.build { |b| to_s(b) }\n"
+    "  end\n"
+    "end\n\n");
   if (g.uses_sel_bang) buf_puts(&b,
     "def sp_reject_bang(a : Array, &block : T -> Bool) : Array(T)? forall T\n"
     "  n = a.size\n"

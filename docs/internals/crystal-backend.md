@@ -7798,6 +7798,26 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 569: a `Float64#to_s` shim pads Ruby's two-digit exponent (1 DIFF→PASS) (2026-11-03)
+
+Iteration 568's call-site rewrite regressed 19 programs because a helper answers a
+String where the site may need the VALUE. The padding is a RENDER-ONLY fact, so it
+belongs to the type: a gated `struct Float64` reopen emits `to_s(io)` (computing
+Crystal's own text with `previous_def`, then padding a single-digit exponent to
+two) plus a no-arg `to_s` (Crystal's `Float64#to_s : String` does not route
+through `to_s(io)`). It is emitted ONCE, when the program renders a Float
+anywhere — a print position, an interpolation, or an explicit `Float#to_s` — which
+is the same detection 568 used, now only setting a flag. Probed against CRuby on
+`p 1.0e-5`, `p 1.5`, `p 1.0e-15`, `p 1.5e+20`, an interpolation, `puts
+1.0e-5.to_s` and `2.5e-7.to_s`: byte-identical. Manifest delta is 81 programs; all
+were re-run through the corpus harness and the only transition is
+`test_interp_single_buffer` **DIFF→PASS** with **ZERO regressions**. Its inventory
+row is owed. Residual: `test_float_to_s_fixed_1e15` also needs the
+fixed-vs-scientific THRESHOLD. Gate green (`JOBS=12`, ledger agree=107 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,501 / DIFF 69 (0 fixable, 1 row owed) /
+EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-float-to-s-shim.md`.
+
 ### M3 iteration 568: Float exponent padding — the call-site hooks regress 19 programs (REVERTED, no source change) (2026-11-03)
 
 The float-format family (`test_interp_single_buffer`, `test_float_to_s_fixed_1e15`):

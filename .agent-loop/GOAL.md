@@ -1251,6 +1251,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       works and makes `test_interp_single_buffer` byte-identical, but the
       call-site `to_s`/`p`/`puts` hooks regress **19 programs** (the helper cannot
       stand in for the VALUE) — the padding needs a `to_s(io)`-level shim instead.
+      Iteration 569 lands exactly that: a gated `struct Float64` reopen emits
+      `to_s(io)` (Crystal's own text via `previous_def`, then a single-digit
+      exponent padded to two) plus a no-arg `to_s`, once per program that renders a
+      Float. Manifest delta 81 programs, the only transition being
+      `test_interp_single_buffer` **DIFF→PASS** with zero regressions, so the next
+      adoption should read **1,501 PASS, DIFF 69** (1 row owed), BUILDFAIL **311**,
+      REFUSED **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

@@ -1,16 +1,45 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 568: Float exponent padding — call-site hooks
-regress 19 programs, REVERTED, no source change)
-Base commit: `c04148a5c` (iteration 567, the auto-splat nil-fill reverted)
+Last updated: 2026-11-03 (iteration 569: a `Float64#to_s` shim pads Ruby's
+two-digit exponent — 1 DIFF→PASS)
+Base commit: `c946acb0c` (iteration 568, the call-site float hooks reverted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,500** adopted from `20261103-152509` (0 regressions against the 1,496
-baseline), **1,500 at HEAD**; DIFF **70** (**0 fixable**, 51 structural / 19
-environmental, **0 rows owed**); BUILDFAIL **311**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,276**. Corpus is **9,159** programs.
+baseline), **1,501 expected at HEAD** (569 +1); DIFF **70** adopted (**0
+fixable**, 51 structural / 19 environmental, **1 row owed at HEAD**); BUILDFAIL
+**311**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159**
+programs.
 
-Status (iteration 568, 2026-11-03): **Float exponent padding measured and REVERTED
-(no source change).** Ruby's `Float#to_s` writes at least TWO exponent digits
+Status (iteration 569, 2026-11-03): **a `Float64#to_s` shim pads Ruby's two-digit
+exponent (1 DIFF→PASS).** 568's call-site rewrite regressed 19 programs because a
+helper answers a String where the site may need the VALUE. The padding is a
+RENDER-ONLY fact, so it belongs to the type: a gated `struct Float64` reopen emits
+`to_s(io)` (Crystal's own text via `previous_def`, then a single-digit exponent
+padded to two) plus a no-arg `to_s` (Crystal's `Float64#to_s : String` does not
+route through `to_s(io)`), emitted ONCE when the program renders a Float anywhere
+(print position, interpolation, explicit `Float#to_s` — the same detection 568
+used, now only setting a flag). Probed byte-identical to CRuby on `p 1.0e-5`,
+`p 1.5`, `p 1.0e-15`, `p 1.5e+20`, an interpolation, `puts 1.0e-5.to_s` and
+`2.5e-7.to_s`. Manifest delta is 81 programs; all re-run through the corpus
+harness: the only transition is `test_interp_single_buffer` **DIFF→PASS** with
+**ZERO regressions**. Its inventory row is owed. Residual:
+`test_float_to_s_fixed_1e15` needs the fixed-vs-scientific THRESHOLD too. Gate
+green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS
+1,501 / DIFF 69 (0 fixable, 1 row owed) / EXITDIFF 2 / BUILDFAIL 311 / REFUSED
+7,276**. Recorded in `experiments/2026-11-03-float-to-s-shim.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,501
+PASS / DIFF 69 / BUILDFAIL 311 / REFUSED 7,276**, and at that adoption the owed
+`test_interp_single_buffer` row is removed; (2) the fixed-vs-scientific THRESHOLD
+in the same shim would close `test_float_to_s_fixed_1e15` (Ruby prints 16-digit
+fractional values in plain decimal); (3) `cr_target_all_nil_safe` must accept an
+array-literal / `sp_box([...])` element use before the auto-splat nil-fill can
+land; (4) the regexp-error rung's `sp_re_check_literal` unblock called from `main`
+before codegen; (5) the parked class-value model; (6) the boxed-container model
+(PARKED).
+
+Status (iteration 568, 2026-11-03): **Float exponent padding — the call-site hooks
+regress 19 programs (REVERTED, no source change).** Ruby's `Float#to_s` writes at least TWO exponent digits
 (`1.0e-05`) where Crystal writes one (`1.0e-5`); the exponent-digit rule alone is
 exact. A gated `sp_flt_s(x : Float64)` padding a single-digit exponent was wired
 into interpolation (WORKS), `p`/`puts`/`print`/`pp` with one statically-Float
