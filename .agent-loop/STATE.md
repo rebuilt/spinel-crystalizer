@@ -1,14 +1,43 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 590: two measured dead ends — the
-push-evidence widening chain and `with_index`'s value; no source change)
-Base commit: `5424cf212` (iteration 589, Struct index message)
+Last updated: 2026-11-03 (iteration 591: a seedless symbol fold answers nil on an
+empty receiver; +1 DIFF→PASS)
+Base commit: `1622c978b` (iteration 590, two measured dead ends)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,519** adopted from `20261103-205854` (0 regressions against the 1,515
-baseline), **1,520 expected at HEAD** (589 +1); DIFF **55** adopted (**0
-fixable**, 44 structural / 11 environmental, **1 row owed at the next adoption**:
-REMOVE `test_struct_index_dynamic`); BUILDFAIL **307**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+baseline), **1,521 expected at HEAD** (589 +1, 591 +1); DIFF **55** adopted (**0
+fixable**, 44 structural / 11 environmental, **2 rows owed at the next adoption**:
+REMOVE `test_struct_index_dynamic`, REMOVE `test_inject_symbol_root`); BUILDFAIL
+**307**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159**
+programs.
+
+Status (iteration 591, 2026-11-03): **a seedless symbol fold answers nil on an
+empty receiver (1 DIFF→PASS).** `test/inject_symbol_root`'s edge block died with
+`Enumerable::EmptyError` (Crystal's seedless `reduce` raises where CRuby answers
+nil). Three pieces, each measured: (1) a seedless symbol fold emits the gated
+`sp_reduce_sym_opt`; a receiver that is a literal with elements and no splat is
+never empty and keeps the plain `reduce` with its NON-nil type (routing the
+literal shapes through the helper regressed `test_inject_symbol_to_proc` and
+`test_reduce_symbol_only_method` with `undefined method 'size' for Nil`), and a
+seeded fold keeps `reduce(seed)`; (2) a callee parameter receiving a fold is
+nilable only when the callee's body TESTS it for nil; (3) a two-argument
+String/SpStr slice under `nil_ok` emits `[]?` and an INTERPOLATED expression sets
+`nil_ok` (Ruby renders nil as ""). `test_inject_symbol_root` is byte-identical to
+CRuby; manifest delta 21 programs, all re-run, the only transition the target
+**DIFF→PASS**, 0 regressions. Gate green (`JOBS=12`, ledger agree=107 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,521 / DIFF 53 (0 fixable; 2 rows owed) /
+EXITDIFF 2 / BUILDFAIL 307 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-seedless-symbol-fold-nil.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,521
+PASS / DIFF 53 / BUILDFAIL 307 / REFUSED 7,276**; at that adoption REMOVE the
+`test_struct_index_dynamic` and `test_inject_symbol_root` rows; (2)
+`value_leaves_logic` needs two coordinated pieces — annotate `TY_POLY_ARRAY`
+parameters `Array(SpValue)`/box their call sites, then widen block-parameter
+sources; (3) the RE-ITERABLE enumerator representation (`test_enum_with_index_value`);
+(4) the nil-extension model (an array index write past the end pads with nil) for
+`test_nil_narrowing_flag_window` and the `Index out of bounds` write cluster;
+(5) the auto-splat WINDOW residual; (6) the method-version family (11 DIFF rows).
 
 Status (iteration 590, 2026-11-03): **two measured dead ends, no source change.**
 (A) `value_leaves_logic`: instrumenting `push_escape_widen` showed ZERO calls for

@@ -617,6 +617,8 @@ typedef struct {
                            helper (and RangeError) are appended only then. */
   int uses_sum_block;   /* a block (or poly-array) `sum` was folded through the
                            boxed sp_add_any; the helper is appended only then. */
+  int uses_reduce_opt;  /* a SEEDLESS symbol fold (inject(:+)) was emitted: the
+                           nil-on-empty helper is appended only then. */
   int uses_sum_f;       /* `sum` on a statically FLOAT array: Ruby's
                            Neumaier-compensated fold; appended only then. */
   int uses_sum_boxed_any; /* `sum` on a boxed catch value: the SpValue overload
@@ -829,6 +831,9 @@ static TyKind cr_call_param_array_ty(CrGen *g, int recv);
 static int cr_rb_bt_frame(CrGen *g, int id, Buf *b);
 static void cr_scan_rb_backtrace(CrGen *g);
 static void cr_scan_random(CrGen *g);
+static int cr_node_is_pure_read(CrGen *g, int id);
+static int cr_is_binop(const char *n);
+static int cr_is_seedless_sym_fold(CrGen *g, int id);
 static int cr_map_type(CrGen *g, TyKind t, Buf *b);
 static void cr_class_type_name(const char *qname, int nested, char *out, size_t cap);
 /* True when some visible call site of a scope omits positional param `pi`
@@ -3092,6 +3097,28 @@ static int cr_param_is_nilable(CrGen *g, Scope *s, const char *name) {
    literal nil is a trigger -- a nilable local's flow is the analyzer's
    business, and widening every parameter that could be nil would make the
    Crystal dispatch dynamic for no measured gain. */
+/* True when `id` is a SEEDLESS symbol fold (`xs.inject(:+)`,
+   `xs.reduce(&:+)`): Ruby answers nil when xs is empty, so a call site that
+   passes one hands the callee a value that may be nil. */
+static int cr_is_seedless_sym_fold(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm || !(sp_streq(nm, "reduce") || sp_streq(nm, "inject"))) return 0;
+  if (nt_ref(g->nt, id, "receiver") < 0) return 0;
+  int block = nt_ref(g->nt, id, "block");
+  int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+  if (block >= 0 && nt_kind(g->nt, block) == NK_BlockArgumentNode) {
+    int bex = nt_ref(g->nt, block, "expression");
+    const char *sv = bex >= 0 && nt_kind(g->nt, bex) == NK_SymbolNode
+                         ? nt_str(g->nt, bex, "value") : NULL;
+    return argc == 0 && sv && cr_is_binop(sv);
+  }
+  if (block >= 0 || argc != 1 || !argv) return 0;
+  const char *sv = nt_kind(g->nt, argv[0]) == NK_SymbolNode
+                       ? nt_str(g->nt, argv[0], "value") : NULL;
+  return sv && cr_is_binop(sv);
+}
+
 static void cr_scan_nilable_params(CrGen *g) {
   for (int id = 0; id < g->nt->count; id++) {
     if (nt_kind(g->nt, id) != NK_CallNode) continue;
@@ -3101,7 +3128,8 @@ static void cr_scan_nilable_params(CrGen *g) {
     if (!argv || argc <= 0) continue;
     int any_nil = 0;
     for (int a = 0; a < argc && !any_nil; a++)
-      if (nt_kind(g->nt, argv[a]) == NK_NilNode) any_nil = 1;
+      if (nt_kind(g->nt, argv[a]) == NK_NilNode ||
+          cr_is_seedless_sym_fold(g, argv[a])) any_nil = 1;
     if (!any_nil) continue;
     int recv = nt_ref(g->nt, id, "receiver");
     TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
@@ -3121,9 +3149,15 @@ static void cr_scan_nilable_params(CrGen *g) {
     }
     if (!callee || !callee->pnames) continue;
     for (int a = 0; a < argc && a < callee->nparams; a++) {
-      if (nt_kind(g->nt, argv[a]) != NK_NilNode) continue;
+      int lit_nil = nt_kind(g->nt, argv[a]) == NK_NilNode;
+      if (!lit_nil && !cr_is_seedless_sym_fold(g, argv[a])) continue;
       const char *cpn = callee->pnames[a];
       if (!cpn) continue;
+      /* A fold that MAY answer nil only widens a parameter whose own body TESTS
+         it for nil (`show(label, s)` with `if s.nil?`): the else branch narrows
+         it, while a body that uses it unconditionally would stop compiling. A
+         literal nil keeps the older, unconditional rule. */
+      if (!lit_nil && !cr_body_tests_local(g, callee->body, cpn, 0)) continue;
       char ck[192];
       cr_pin_scope_key(ck, sizeof ck, callee, cpn);
       cr_ns_add_key(&g->nilable_params, ck, NULL);
@@ -9398,7 +9432,12 @@ static void cr_emit_interp_parts(CrGen *g, int id, Buf *b) {
            where Crystal writes one; the program-level to_s shim pads it, so a
            rendered Float only has to ASK for it. */
         if (comp_ntype(g->c, e) == TY_FLOAT) g->uses_flt_pad = 1;
+        /* An interpolated expression is a RENDER position: Ruby writes nil as
+           the empty string, so a nilable read there must not assert. */
+        int savn = g->nil_ok;
+        g->nil_ok = 1;
         cr_emit_expr(g, e, b);
+        g->nil_ok = savn;
       } else {
         /* Several statements (run for side effects; the value is the last).
            Crystal's interpolation holds one expression, so `begin ... end`
@@ -13384,6 +13423,11 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
         (rt == TY_STRING || rt == TY_STRBUF) &&
         (nt_kind(g->nt, argv[0]) == NK_RangeNode ||
          comp_ntype(g->c, argv[0]) == TY_RANGE))
+      nilable = 1;
+    /* Ruby's `str[start, len]` answers nil when start is outside [-len, len]
+       and the slice otherwise -- exactly Crystal's two-argument `String#[]?`
+       (probed: "e"[-6, 6] nil, "abcdef"[0, 6] the slice, [4, 6] the tail). */
+    if (g->nil_ok && argc == 2 && (rt == TY_STRING || rt == TY_STRBUF))
       nilable = 1;
     /* Ruby's Array#[range] answers nil when the range starts past the end, and
        Crystal's Array#[]? with a Range does exactly that (probed: [4..], [-9..],
@@ -19063,11 +19107,36 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       int t = g->tmp_seq++;
       snprintf(ra, sizeof ra, "__sp_rd%d_a", t);
       snprintf(rb, sizeof rb, "__sp_rd%d_b", t);
-      cr_emit_recv(g, recv, b);
-      buf_puts(b, ".reduce(");
       int nseed = sym_block >= 0 ? argc : argc - 1;
-      for (int i = 0; i < nseed; i++) { if (i) buf_puts(b, ", "); cr_emit_expr(g, argv[i], b); }
-      buf_printf(b, ") do |%s, %s|\n  %s %s %s\nend", ra, rb, ra, sym, rb);
+      /* A literal with elements and no splat is never empty, so the fold stays
+         the plain `reduce` and keeps its non-nil type (`[[1, 2], [3]].inject(&:&)`
+         needs the Array, not Array?). Only a receiver that may be empty takes
+         the nil-answering helper. */
+      int plain_reduce = 0;
+      if (nt_kind(g->nt, recv) == NK_ArrayNode) {
+        int en = 0;
+        const int *els = nt_arr(g->nt, recv, "elements", &en);
+        plain_reduce = en > 0;
+        for (int i = 0; i < en; i++)
+          if (nt_kind(g->nt, els[i]) == NK_SplatNode) plain_reduce = 0;
+      }
+      if (nseed == 0 && !plain_reduce) {
+        /* Ruby's seedless fold answers NIL for an empty receiver; Crystal's
+           reduce raises Enumerable::EmptyError. The gated helper (emitted
+           once) takes the first element as the accumulator and answers nil
+           when there is none; a seeded fold keeps reduce(seed), which already
+           answers the seed on an empty receiver. */
+        g->uses_reduce_opt = 1;
+        buf_puts(b, "sp_reduce_sym_opt(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ")");
+      } else {
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ".reduce(");
+        for (int i = 0; i < nseed; i++) { if (i) buf_puts(b, ", "); cr_emit_expr(g, argv[i], b); }
+        buf_puts(b, ")");
+      }
+      buf_printf(b, " do |%s, %s|\n  %s %s %s\nend", ra, rb, ra, sym, rb);
       return 1;
     }
   }
@@ -28027,6 +28096,18 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  xs.each do |x|\n"
     "    acc = sp_add_any(acc, sp_box(yield x))\n"
     "  end\n"
+    "  acc\n"
+    "end\n\n");
+
+  /* A SEEDLESS symbol fold over an empty receiver answers nil in Ruby while
+     Crystal's reduce raises Enumerable::EmptyError. Appended only when used. */
+  if (g.uses_reduce_opt) buf_puts(&b,
+    "def sp_reduce_sym_opt(xs : Enumerable(T), &block : T, T -> T) forall T\n"
+    "  it = xs.each\n"
+    "  first = it.next\n"
+    "  return nil if first.is_a?(Iterator::Stop)\n"
+    "  acc = first.as(T)\n"
+    "  it.each { |e| acc = yield acc, e }\n"
     "  acc\n"
     "end\n\n");
 

@@ -1410,7 +1410,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       lines, but the third needs a RE-ITERABLE enumerator (Crystal's `.each`
       iterator is single-use, the "drains the snapshot" model). Both reverted;
       counts unchanged at HEAD: **1,520 PASS / DIFF 54 / BUILDFAIL 307 /
-      REFUSED 7,276**.
+      REFUSED 7,276**. Iteration 591 gives a seedless symbol fold Ruby's
+      nil-on-empty answer: `sp_reduce_sym_opt` for a receiver that may be empty
+      (a literal with elements keeps the non-nil `reduce`), the receiving
+      parameter nilable only when its body nil-tests it, and a two-argument
+      String slice under `nil_ok` (which an interpolation now sets) emitting
+      `[]?` — `test_inject_symbol_root` **DIFF→PASS**, 21-program manifest delta
+      re-run with 0 regressions, so the next adoption should read **1,521 PASS,
+      DIFF 53** (removing that row and 589's), BUILDFAIL **307**, REFUSED
+      **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

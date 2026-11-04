@@ -7798,6 +7798,28 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 591: a seedless symbol fold answers nil on an empty receiver (1 DIFF→PASS) (2026-11-03)
+
+`test/inject_symbol_root`'s edge block (`make_empty.inject(:+)`) died with
+`Enumerable::EmptyError`: Crystal's seedless `reduce` raises on an empty receiver
+where CRuby answers nil. Three pieces, each measured: (1) a seedless symbol fold
+emits the gated `sp_reduce_sym_opt` (first element as accumulator, nil when there
+is none); a receiver that is a literal with elements and no splat is never empty,
+so it keeps the plain `reduce` and its NON-nil type — routing the literal shapes
+through the helper regressed two baselined PASSes
+(`test_inject_symbol_to_proc`, `test_reduce_symbol_only_method`) with
+`undefined method 'size' for Nil`, and a seeded fold keeps `reduce(seed)`;
+(2) a callee parameter that receives a fold at a call site is nilable only when
+the callee's body TESTS it for nil (the broader rule regressed the same two);
+(3) a two-argument String/SpStr slice under `nil_ok` emits `[]?` (Ruby's
+`str[start, len]` is nil exactly there), and an INTERPOLATED expression sets
+`nil_ok` because Ruby renders nil as the empty string. `test_inject_symbol_root`
+is byte-identical to CRuby; the manifest delta is 21 programs, all re-run, the
+only transition the target **DIFF→PASS**, 0 regressions. The next adoption should
+read **1,521 PASS / DIFF 53** and must REMOVE the `test_struct_index_dynamic` and
+`test_inject_symbol_root` rows. Recorded in
+`experiments/2026-11-03-seedless-symbol-fold-nil.md`.
+
 ### M3 iteration 590: two measured dead ends — the push-evidence widening chain and `with_index`'s value (no source change) (2026-11-03)
 
 `value_leaves_logic`: instrumenting `push_escape_widen` showed ZERO calls for that
