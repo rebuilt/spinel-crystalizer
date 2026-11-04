@@ -3340,7 +3340,7 @@ REFUSED     test_hash_nil_key_method_answer_logic
 REFUSED     test_hash_nil_key_method_answer_logic_bare
 REFUSED     test_hash_nil_key_method_answer_rescue_mod
 REFUSED     test_hash_nil_key_method_answer_rescue_mod_bare
-DIFF        test_hash_nil_key_program_last_print
+PASS        test_hash_nil_key_program_last_print
 REFUSED     test_hash_nil_key_stored_into_box
 REFUSED     test_hash_nil_value_walks
 REFUSED     test_hash_nul_comparisons

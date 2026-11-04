@@ -1,14 +1,35 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 602: the lowered iterator's source is a
-synthetic local `recv` whose write does not resolve; measured, no source change)
-Base commit: `67e147e6a` (iteration 601, iterator lowering)
+Last updated: 2026-11-03 (iteration 603: run `20261103-234328` adopted — 1,524
+PASS, 0 regressions)
+Base commit: `aa640782e` (iteration 599, hash-key nil-safe read)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,523** adopted from `20261103-223716` (0 regressions against the 1,521
-baseline), **1,524 expected at HEAD** (599 +1); DIFF **51** adopted (**0
-fixable**, 42 structural / 9 environmental, **1 row owed at the next adoption**:
-REMOVE `test_hash_nil_key_program_last_print`); BUILDFAIL **307**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+PASS **1,524** adopted from `20261103-234328` (0 regressions against the 1,523
+baseline), **1,524 at HEAD**; DIFF **50** adopted (**0 fixable**, 41 structural /
+9 environmental, **0 rows owed**); BUILDFAIL **307**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 603, 2026-11-03): **run `20261103-234328` adopted (1,524
+PASS).** The driver's full run at the iteration-599 HEAD (`aa640782e`) reports
+**PASS 1,524 / DIFF 50 / EXITDIFF 2 / BUILDFAIL 307 / REFUSED 7,276** over 9,159
+programs and `crystal_corpus_gate.sh` reports **PASS (1,524 baselined after the
+in-place re-baseline, 0 regressions)**. Its single transition is exactly the owed
+row: `test_hash_nil_key_program_last_print` (599), DIFF→PASS. The baseline is
+re-baselined IN PLACE (one changed status row, order and row count unchanged) and
+the stale inventory row is removed, leaving **50 classified rows: 0 fixable, 41
+structural, 9 environmental** with a clean inventory check. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). No experiment note (no source
+change).
+
+Next item, evidence-ordered: (1) the ANALYZER node flag for the element-iterator
+binding (602 measured that the desugarer's synthetic `recv` local blocks every
+node-table route) — it unblocks `test_hash_nil_key_local_copy` and the
+`value_leaves_logic` block-parameter widening; (2) `test_or_default_never_nil`
+needs a nil-extension WRITE plus a nil-safe `||` right operand; (3) the
+`Array(SpValue)` parameter annotation plus the source widening together; (4) the
+RE-ITERABLE enumerator representation (`test_enum_with_index_value`); (5) the
+nil-extension model (index writes past the end); (6) the method-version family
+(11 DIFF rows).
 
 Status (iteration 602, 2026-11-03): **the lowered iterator's source is a
 synthetic local `recv` whose write does not resolve (measured, no source change).**

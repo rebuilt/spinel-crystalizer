@@ -7798,6 +7798,20 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 603: run `20261103-234328` adopted (1,524 PASS) (2026-11-03)
+
+The driver's full run at the iteration-599 HEAD (`aa640782e`) is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,524 /
+DIFF 50 / EXITDIFF 2 / BUILDFAIL 307 / BUILDTIMEOUT 0 / REFUSED 7,276** over
+9,159 programs, with `crystal_corpus_gate.sh` reporting 0 regressions against the
+1,523 baseline. Its single transition is exactly the owed row:
+`test_hash_nil_key_program_last_print` (iteration 599), DIFF→PASS. The baseline is
+re-baselined IN PLACE (one changed status row, order and row count unchanged) and
+the stale inventory row is removed, leaving **50 classified rows: 0 fixable, 41
+structural, 9 environmental** with a clean inventory check. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). No experiment note (no source
+change).
+
 ### M3 iteration 602: the lowered iterator's source is a synthetic local `recv`, and its write does not resolve (measured; no source change) (2026-11-03)
 
 One more hop from 601: `[DBG chain call=8 name=each r=9(LocalVariableReadNode)]` —

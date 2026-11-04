@@ -1488,7 +1488,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       local's single write (then its value's receiver, then the literal) compiled
       and did not fire — the synthetic write is not reachable through
       `cr_local_single_write_value`, so the analyzer flag is the only route left.
-      Counts unchanged: **1,524 PASS / DIFF 50 / BUILDFAIL 307 / REFUSED 7,276**.
+      Run `20261103-234328` (the driver's full run at the 599 HEAD) is then
+      ADOPTED: **1,524 PASS / DIFF 50 / EXITDIFF 2 / BUILDFAIL 307 / REFUSED
+      7,276**, 0 regressions against the 1,523 baseline, its single transition
+      exactly the owed row (`test_hash_nil_key_program_last_print`); the baseline
+      is re-baselined in place and the stale inventory row removed, leaving 50
+      classified rows (0 fixable, 41 structural, 9 environmental).
       The
       previous adoptions were 1,090 from
       `20261029-014342`
