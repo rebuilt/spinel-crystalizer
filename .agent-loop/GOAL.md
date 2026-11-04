@@ -1624,6 +1624,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       baseline is re-baselined in place and the four stale inventory rows
       removed, leaving 38 classified rows (0 fixable, 31 structural, 7
       environmental).
+      Iteration 624 gives `Array#dig` Ruby's answers through a gated `sp_dig`
+      (a missing/nil step is nil; a non-diggable intermediate raises TypeError,
+      where Crystal's Array#dig raises IndexError) — `test_issue_2983`
+      **DIFF→PASS** plus two **BUILDFAIL→PASS**
+      (`test_yield_receiver_builtin_dig`,
+      `test_yield_receiver_builtin_hash_pair_enumerable`) over a 3-program
+      HASH-only manifest delta, 0 regressions, so the next adoption should read
+      **1,541 PASS, DIFF 37, BUILDFAIL 303**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

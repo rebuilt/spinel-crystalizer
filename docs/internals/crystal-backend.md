@@ -7798,6 +7798,23 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 624: `Array#dig` has Ruby's answers (3 PASS: 1 DIFF→PASS, 2 BUILDFAIL→PASS) (2026-11-04)
+
+Ruby's `Array#dig` answers nil when a step is missing or the value being dug
+into is nil, and raises TypeError when an intermediate value has no `#dig`
+(`2.dig(3)`); a non-Integer Array index raises the conversion TypeError.
+Crystal's `Array#dig` raises IndexError for the nil/missing cases, so
+`test_issue_2983`'s `rescue => e; e.class` printed `IndexError` and the nil-step
+lines aborted. An Array/poly receiver's `dig` now routes through a gated
+`sp_dig` (one step: nil → nil, Array needs an Int, Hash → `[]?`, else TypeError
+"X does not have #dig method"; the variadic form returns nil on a nil step and
+recurses). A Hash receiver keeps its own path and a program's own `dig` wins.
+Manifest delta 3 programs; the targeted run gives the target **DIFF→PASS** and
+`test_yield_receiver_builtin_dig`,
+`test_yield_receiver_builtin_hash_pair_enumerable` **BUILDFAIL→PASS**, **0
+regressions**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
+Recorded in `experiments/2026-11-04-array-dig-ruby-answers.md`.
+
 ### M3 iteration 623: run `20261104-124609` adopted (1,538 PASS) (2026-11-04)
 
 The driver's full run at the iteration-622 HEAD (`c1108ea0b`) reports **PASS

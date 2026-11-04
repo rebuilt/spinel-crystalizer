@@ -1,13 +1,58 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 623: run `20261104-124609` adopted — 1,538
-PASS, the four owed DIFF→PASS rows)
-Base commit: `c1108ea0b` (iteration 622, method-tail class value)
+Last updated: 2026-11-04 (iteration 624: `Array#dig` has Ruby's answers — 3
+PASS: 1 DIFF→PASS, 2 BUILDFAIL→PASS)
+Base commit: `deaf4d39e` (iteration 623, run `20261104-124609` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,538** adopted from `20261104-124609` (0 regressions against the 1,534
-baseline), **1,538 at HEAD**; DIFF **38** adopted (**0 fixable**, 31 structural /
-7 environmental, **0 rows owed**); BUILDFAIL **305**; EXITDIFF 2; BUILDTIMEOUT
-0; REFUSED **7,276**. Corpus is **9,159** programs.
+baseline), **1,541 expected at HEAD** (624 +3); DIFF **38** adopted (**0
+fixable**, 31 structural / 7 environmental, **1 row owed at the next adoption**:
+REMOVE `test_issue_2983`); BUILDFAIL **305** adopted (**303 expected at HEAD**);
+EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 624, 2026-11-04): **`Array#dig` has Ruby's answers (3 PASS: 1
+DIFF→PASS, 2 BUILDFAIL→PASS).** Ruby's `Array#dig` answers nil when a step is
+missing or the value being dug into is nil, and raises TypeError when an
+intermediate value has no `#dig` (`2.dig(3)`); a non-Integer Array index
+raises the conversion TypeError. Crystal's `Array#dig` raises IndexError for
+the nil/missing cases, so `test_issue_2983`'s `rescue => e; e.class` printed
+`IndexError` and the nil-step lines aborted. An Array/poly receiver's `dig`
+now routes through a gated `sp_dig` (one step: nil → nil, Array needs an Int,
+Hash → `[]?`, else TypeError "X does not have #dig method"; the variadic form
+returns nil on a nil step and recurses). A Hash receiver keeps its own path and
+a program's own `dig` wins. Manifest delta 3 programs; the targeted run gives
+the target **DIFF→PASS** and `test_yield_receiver_builtin_dig`,
+`test_yield_receiver_builtin_hash_pair_enumerable` **BUILDFAIL→PASS**, **0
+regressions**. Also measured and reverted this turn: a MatchData misdispatch
+fix in `cr_expr_may_matchdata` (a user `Router.match` treated as
+`Regexp#match`; fixed the run-time crash but left `test_poly_recv_hash_dup` at
+a build error, no gain) and a Symbol case-mapping arm (Crystal cannot build a
+Symbol from a runtime String). Gate green (`JOBS=12`; ledger agree=107
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,541 / DIFF 37 (0 fixable; 1 row
+owed) / EXITDIFF 2 / BUILDFAIL 303 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-04-array-dig-ruby-answers.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,541
+PASS / DIFF 37 / BUILDFAIL 303 / REFUSED 7,276**; at that adoption REMOVE the
+`test_issue_2983` row; (2) the RE-ITERABLE enumerator value is the whole
+`enumerator-values` family (`test_enumerator_block_returns_self`,
+`test_enum_reverse_each_answer`, `test_enumerator_each_entry_receiver`,
+`test_enum_with_index_value`): each wants the `#<Enumerator: …>` value rather
+than the materialized array (the parked design); (3) the remaining
+class-display row `test_class_own_to_s_inspect_display` (a user-defined class
+`self.to_s`/`self.inspect` must drive implicit puts/interpolation/inspect) —
+the class-value surface, parked; (4) a first-class `method(:m)` VALUE
+(`method(:m).call`, stored) — `test_method_obj_bare_resolves_like_call` and
+`test_combination_blockless_boxed_enumerator` are REFUSED with `method` as
+their sole named blocker; (5) the SAME `__enum_` link for `value_leaves_logic`
+/ `nested_while_shared_header`, which need the caller-side
+`Array(SpValue)`/`Array(T?)` widening — measured in 614: hand-patching each to
+the widened shape makes both byte-identical; (6) `test_hoisted_arg_keeps_nil`
+needs the nilable element read plus a dynamic `+` that raises Ruby's
+NoMethodError; (7) the local gap model's typed-read wall
+(`test_loop_bounded_index_read`, plus the alias-copy wall in
+`test_nil_narrowing_flag_window`); (8) the method-version family (11 DIFF
+rows); (9) the BUILDFAIL frontier (303, largest first-error cluster 3).
 
 Status (iteration 623, 2026-11-04): **run `20261104-124609` adopted (1,538
 PASS).** The driver's full run at the iteration-622 HEAD (`c1108ea0b`) confirms

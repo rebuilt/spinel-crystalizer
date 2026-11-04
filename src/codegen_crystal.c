@@ -355,6 +355,9 @@ typedef struct {
   int uses_idx_check;   /* a negative-literal array store was emitted; the
                            sp_arr_idx_check helper (Ruby's IndexError text)
                            is appended only then. */
+  int uses_dig;         /* Array#dig was emitted through sp_dig (Ruby answers
+                           nil for a missing step, TypeError for a non-diggable
+                           one); the helper is appended only then. */
   int uses_mut_aset;    /* a mutable-String index store was emitted; the
                            sp_mut_aset helper (Ruby's out-of-string IndexError
                            and its value answer) is appended only then. */
@@ -14694,6 +14697,25 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
   TyKind srt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+  /* Ruby's Array#dig answers nil when a step is missing (or the value being
+     dug into is nil) and raises TypeError when an intermediate value has no
+     #dig at all; Crystal's Array#dig raises IndexError for both. Route an
+     Array/poly receiver through sp_dig, which follows Ruby's rules. A Hash
+     receiver keeps its own path (Crystal's Hash#dig has no Array arm). */
+  if (recv >= 0 && argc >= 1 && block < 0 && sp_streq(name, "dig") &&
+      (ty_is_array(srt) || ty_is_obj_array(srt) || cr_is_poly(srt) ||
+       srt == TY_UNKNOWN) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_dig = 1;
+    buf_puts(b, "sp_dig(");
+    cr_emit_recv(g, recv, b);
+    for (int i = 0; i < argc; i++) {
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[i], b);
+    }
+    buf_puts(b, ")");
+    return 1;
+  }
   /* Ruby's String#to_s answers the receiver ITSELF, and the backend's mutable
      String (SpStr) is that String: converting to a Crystal String first would
      hand the callee a COPY, so a mutation it makes would be lost to the
@@ -25810,6 +25832,34 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    raise IndexError.new(\"index #{i} too small for array; minimum: #{a.size > 0 ? -a.size : 0}\")\n"
     "  end\n"
     "end\n\n");
+
+  /* Array#dig with Ruby's answers: a missing index (or a nil value being dug
+     into) is nil, and an intermediate value with no #dig raises TypeError
+     ("X does not have #dig method"), where Crystal's Array#dig raises
+     IndexError for both. A non-Integer Array index raises Ruby's conversion
+     TypeError. Appended only when used. */
+  if (g.uses_dig) {
+    if (!g.uses_add_any && !g.uses_str_plus)
+      buf_puts(&b, "class TypeError < Exception\nend\n");
+    buf_puts(&b,
+    "def sp_dig(x, k)\n"
+    "  if x.nil?\n"
+    "    nil\n"
+    "  elsif x.is_a?(Array)\n"
+    "    raise TypeError.new(\"no implicit conversion into Integer\") unless k.is_a?(Int)\n"
+    "    x[k]?\n"
+    "  elsif x.is_a?(Hash)\n"
+    "    x[k]?\n"
+    "  else\n"
+    "    raise TypeError.new(\"#{x.class} does not have #dig method\")\n"
+    "  end\n"
+    "end\n"
+    "def sp_dig(x, k, *rest)\n"
+    "  v = sp_dig(x, k)\n"
+    "  return nil if v.nil?\n"
+    "  sp_dig(v, *rest)\n"
+    "end\n\n");
+  }
 
   /* A mutable-String single-integer index store checks Ruby's bounds first (see
      the [] = arm): an index outside [-size, size] raises IndexError naming the
