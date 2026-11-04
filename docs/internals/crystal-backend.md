@@ -7798,6 +7798,23 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 616: `&method(:name)` is a real block (1 DIFF→PASS) (2026-11-04)
+
+A call taking `&method(:name)` handed the emitter a BlockArgumentNode, which
+`cr_emit_block` read as a block with no parameters/body and emitted as an EMPTY
+block: `K.go`'s `run("one", &method(:show))` became `run("one") do\nend`, so the
+method was never invoked. Crystal has no Method type, but at a block-taking call
+the conversion is direct. `cr_method_block_arg_target()` recognises
+`&method(:name)` / `&self.method(:name)` with a Symbol argument, and
+`cr_emit_block` emits a real block whose arity is the callee's `yield` arity (a
+user method's scope, or `ty_block_yield`'s single-value form for a builtin) and
+whose body calls `name`. A bare call inside a class method prefers the
+class-method twin of the name for that arity (measured: the scope table returned
+`K#run` beside `K.run`, arity 0). Manifest delta is exactly the target (1
+program, HASH-only); it is byte-identical to CRuby, **0 regressions**. Gate
+green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-04-method-object-block-argument.md`.
+
 ### M3 iteration 615: a blockless Integer-iterator `map` is materialized (3 PASS: 1 DIFF→PASS, 2 BUILDFAIL→PASS) (2026-11-04)
 
 Ruby's `Enumerator#map`/`#collect` is EAGER, while Crystal's `Iterator#map`

@@ -1,16 +1,53 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 615: blockless Integer-iterator `map` is
-materialized — 3 PASS: 1 DIFF→PASS, 2 BUILDFAIL→PASS)
-Base commit: `a1fbdbc07` (iteration 614, `String#[Integer]` one-past-end)
+Last updated: 2026-11-04 (iteration 616: `&method(:name)` is a real block —
+1 DIFF→PASS)
+Base commit: `ab9a7434d` (iteration 615, blockless Integer-iterator `map`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,528** adopted from `20261104-005506` (0 regressions against the 1,525
-baseline), **1,532 expected at HEAD** (614 +1, 615 +3); DIFF **46** adopted
-(**0 fixable**, 38 structural / 8 environmental, **2 rows owed at the next
-adoption**: REMOVE `test_string_index_multibyte_offsets`, REMOVE
-`test_times_chain_boxed_receiver`); BUILDFAIL **307** adopted (**305 expected at
-HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159**
-programs.
+baseline), **1,533 expected at HEAD** (614 +1, 615 +3, 616 +1); DIFF **46**
+adopted (**0 fixable**, 38 structural / 8 environmental, **3 rows owed at the
+next adoption**: REMOVE `test_string_index_multibyte_offsets`, REMOVE
+`test_times_chain_boxed_receiver`, REMOVE
+`test_cmethod_yield_method_object_block`); BUILDFAIL **307** adopted (**305
+expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is
+**9,159** programs.
+
+Status (iteration 616, 2026-11-04): **`&method(:name)` is a real block (1
+DIFF→PASS).** A call taking `&method(:show)` handed the emitter a
+BlockArgumentNode that `cr_emit_block` read as a parameterless, bodyless block
+and emitted as an EMPTY block, so the method was never invoked
+(`run("one", &method(:show))` became `run("one") do\nend`).
+`cr_method_block_arg_target()` recognises `&method(:name)` /
+`&self.method(:name)` with a Symbol argument, and `cr_emit_block` emits a real
+block whose arity is the callee's `yield` arity (a user method's scope, or
+`ty_block_yield`'s single-value form for a builtin) and whose body calls the
+named method. A bare call inside a class method prefers the class-method twin of
+the name for that arity (measured: the scope table returned `K#run` beside
+`K.run`, which gave arity 0). Manifest delta is exactly the target (1 program,
+HASH-only); the one-program corpus run is PASS and byte-identical to CRuby, **0
+regressions**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
+Counts at HEAD: **PASS 1,533 / DIFF 43 (0 fixable; 3 rows owed) / EXITDIFF 2 /
+BUILDFAIL 305 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-04-method-object-block-argument.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,533
+PASS / DIFF 43 / BUILDFAIL 305 / REFUSED 7,276**; at that adoption REMOVE the
+three owed rows; (2) a `method(:m)` used as a VALUE (`method(:m).call`, stored
+in a local) is still refused — `test_method_obj_bare_resolves_like_call` and
+`test_combination_blockless_boxed_enumerator` are REFUSED with `method` as their
+sole named blocker, so a first-class Method value (a callable carrying its
+receiver and scope) is the next rung of this family; (3) the SAME `__enum_`
+link for `value_leaves_logic` / `nested_while_shared_header`, which need a
+per-call-site `Array(SpValue)`/`Array(T?)` conversion for a PARAMETER receiver
+(caller widening) — measured in 614: hand-patching each to the widened shape
+makes both byte-identical; (4) `test_hoisted_arg_keeps_nil` needs the nilable
+element read plus a dynamic `+` that raises Ruby's NoMethodError; (5) the local
+gap model's typed-read wall (`test_loop_bounded_index_read`); (6) the
+RE-ITERABLE enumerator representation (the `enum_*`/`enumerator_*` rows and the
+blockless `step` chain in `test_int_step_blockless_enumerator`); (7) the
+method-version family (11 DIFF rows); (8) the BUILDFAIL frontier (305, largest
+first-error cluster 3).
 
 Status (iteration 615, 2026-11-04): **a blockless Integer-iterator `map` is
 materialized (3 PASS: 1 DIFF→PASS, 2 BUILDFAIL→PASS).** Ruby's

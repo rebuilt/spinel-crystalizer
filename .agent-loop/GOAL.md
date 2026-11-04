@@ -1565,6 +1565,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_struct_member_size_reader`) over a 4-program HASH-only manifest
       delta, 0 regressions, so the next adoption should read **1,532 PASS,
       DIFF 44, BUILDFAIL 305** (removing that row too).
+      Iteration 616 translates `&method(:name)` in block-argument position: it
+      emitted an EMPTY block before, so the method object was never invoked.
+      `cr_method_block_arg_target()` recognises the shape and `cr_emit_block`
+      emits a real block that calls the named method with the callee's yield
+      values — `test_cmethod_yield_method_object_block` **DIFF→PASS** (1-program
+      HASH-only manifest delta, 0 regressions), so the next adoption should read
+      **1,533 PASS, DIFF 43** (removing that row).
       The
       previous adoptions were 1,090 from
       `20261029-014342`

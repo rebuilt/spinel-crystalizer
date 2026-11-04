@@ -10983,8 +10983,82 @@ static int cr_expr_may_hash_scalar(CrGen *g, int id, int depth) {
   return 0;
 }
 
+/* `&method(:name)` / `&self.method(:name)`: the block argument is a bare
+   method object. Crystal has no Method type, but at a call that takes a block
+   the conversion is direct -- a real block that calls `name` with the yielded
+   values. Answers the method name, or NULL for every other expression (a
+   stored proc, `&:sym`, a receiver other than self). */
+static const char *cr_method_block_arg_target(CrGen *g, int block) {
+  if (block < 0 || nt_kind(g->nt, block) != NK_BlockArgumentNode) return NULL;
+  int expr = nt_ref(g->nt, block, "expression");
+  if (expr < 0 || nt_kind(g->nt, expr) != NK_CallNode) return NULL;
+  const char *mn = nt_str(g->nt, expr, "name");
+  if (!mn || !(sp_streq(mn, "method") || sp_streq(mn, "public_method")))
+    return NULL;
+  int mr = nt_ref(g->nt, expr, "receiver");
+  if (mr >= 0 && nt_kind(g->nt, mr) != NK_SelfNode) return NULL;
+  int an = 0; const int *av = call_args(g->nt, expr, &an);
+  if (an != 1 || !av || nt_kind(g->nt, av[0]) != NK_SymbolNode) return NULL;
+  return nt_str(g->nt, av[0], "value");
+}
+
 static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
                           const char *meth) {
+  /* `&method(:name)` as a block: emit a real block that calls the method with
+     the values the callee yields. The yield arity comes from the user method's
+     scope, or from ty_block_yield for a builtin iterator (only its single-value
+     shape is handled; a pair yield would hand a one-parameter method two
+     arguments, which Ruby's Method object rejects differently). */
+  if (block >= 0 && nt_kind(g->nt, block) == NK_BlockArgumentNode) {
+    const char *tgt = cr_method_block_arg_target(g, block);
+    if (tgt) {
+      TyKind rty = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+      Scope *cs = meth ? cr_callee_scope(g, meth, rty, recv < 0) : NULL;
+      /* A bare call inside a class method resolves to the class method and one
+         inside an instance method to the instance method, even when both share
+         the name (`cr_callee_scope` returns the first scope in table order, so
+         it can pick the instance twin). Refine only the arity decision. */
+      if (cs && recv < 0 && meth && g->cur_meth) {
+        int want_cm = g->cur_meth->is_cmethod;
+        for (int s = 1; s < g->c->nscopes; s++) {
+          Scope *sc = &g->c->scopes[s];
+          if (!sc->name || !sp_streq(sc->name, meth)) continue;
+          if (sc->class_id != -1 && sc->class_id != g->cur_class) continue;
+          if (sc->is_cmethod == want_cm) { cs = sc; break; }
+        }
+      }
+      int arity = -1;
+      if (cs) arity = cs->yields ? cr_scope_yield_arity(g, cs) : 0;
+      else if (recv >= 0 && meth) {
+        TyKind yv[4];
+        if (ty_block_yield(rty, meth, yv, 4) == 1) arity = 1;
+      }
+      if (arity >= 0 && arity <= 3) {
+        int t = g->tmp_seq++;
+        cr_indent(b, indent);
+        buf_puts(b, " do");
+        if (arity > 0) {
+          buf_puts(b, " |");
+          for (int i = 0; i < arity; i++) {
+            if (i) buf_puts(b, ", ");
+            buf_printf(b, "__sp_mb%d_%d", t, i);
+          }
+          buf_puts(b, "|");
+        }
+        buf_puts(b, "\n");
+        cr_indent(b, indent + 1);
+        buf_printf(b, "%s(", tgt);
+        for (int i = 0; i < arity; i++) {
+          if (i) buf_puts(b, ", ");
+          buf_printf(b, "__sp_mb%d_%d", t, i);
+        }
+        buf_puts(b, ")\n");
+        cr_indent(b, indent);
+        buf_puts(b, "end");
+        return;
+      }
+    }
+  }
   int params = nt_ref(g->nt, block, "parameters");
   int body   = nt_ref(g->nt, block, "body");
 
