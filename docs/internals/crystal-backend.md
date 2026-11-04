@@ -7798,6 +7798,20 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 632: run `20261104-144734` adopted (1,546 PASS) (2026-11-04)
+
+The driver's full run at the iteration-631 HEAD (`eab4dfe34`) reports **PASS
+1,546 / DIFF 37 / EXITDIFF 2 / BUILDFAIL 298 / REFUSED 7,276** over 9,159
+programs, and `crystal_corpus_gate.sh` reports PASS (1,543 baselined, 0
+regressions). Its three transitions are exactly iterations 629–631, all
+BUILDFAIL→PASS (`test_yield_receiver_builtin_more_array_hash_shared`,
+`test_frozen_nul_literal_cache`, `test_boxed_float_array_empty_sum`). The
+baseline is re-baselined IN PLACE (three changed status rows, order and row
+count unchanged); the DIFF inventory was already clean, so no row is removed
+and it stays at **37 classified rows: 0 fixable, 31 structural, 6
+environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
+No experiment note: this step changed no emitter or runtime code.
+
 ### M3 iteration 631: `sum` on a poly/union receiver starts at Integer 0 (1 BUILDFAIL→PASS) (2026-11-04)
 
 CRuby's `Enumerable#sum` starts its accumulator at Integer 0 and only a Float

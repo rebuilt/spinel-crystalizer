@@ -803,7 +803,7 @@ REFUSED     test_boxed_file_gets_args
 REFUSED     test_boxed_file_printf
 REFUSED     test_boxed_file_write_args
 REFUSED     test_boxed_flatten_depth
-BUILDFAIL   test_boxed_float_array_empty_sum
+PASS        test_boxed_float_array_empty_sum
 REFUSED     test_boxed_float_integer_argument_nonfinite
 REFUSED     test_boxed_float_next_prev
 REFUSED     test_boxed_float_numerator
@@ -3049,7 +3049,7 @@ REFUSED     test_frozen_literal_hash_key
 REFUSED     test_frozen_literal_identity
 REFUSED     test_frozen_literal_warning_op_write
 REFUSED     test_frozen_mutation_arg_eval_order
-BUILDFAIL   test_frozen_nul_literal_cache
+PASS        test_frozen_nul_literal_cache
 REFUSED     test_frozen_string_append_guard
 REFUSED     test_frozen_string_double_shovel
 REFUSED     test_frozen_string_global_survives_gc
@@ -9083,7 +9083,7 @@ PASS        test_yield_receiver_builtin_hash_pair_enumerable
 DIFF        test_yield_receiver_builtin_itself_hash_and_case_methods
 REFUSED     test_yield_receiver_builtin_method
 REFUSED     test_yield_receiver_builtin_minmax_array_and_hash
-BUILDFAIL   test_yield_receiver_builtin_more_array_hash_shared
+PASS        test_yield_receiver_builtin_more_array_hash_shared
 BUILDFAIL   test_yield_receiver_builtin_reopened
 PASS        test_yield_receiver_builtin_reverse_bang
 PASS        test_yield_receiver_builtin_rotate

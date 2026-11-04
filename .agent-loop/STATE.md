@@ -1,14 +1,49 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 631: `sum` on a poly/union receiver starts
-at Integer 0 — 1 BUILDFAIL→PASS)
-Base commit: `b5eaaf823` (iteration 630, SpStr prefix/suffix/delete)
+Last updated: 2026-11-04 (iteration 632: run `20261104-144734` adopted — 1,546
+PASS, the three owed BUILDFAIL→PASS rows)
+Base commit: `eab4dfe34` (iteration 631, poly-receiver `sum`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,543** adopted from `20261104-135404` (0 regressions against the 1,538
-baseline), **1,546 expected at HEAD** (629 +1, 630 +1, 631 +1); DIFF **37**
-adopted (**0 fixable**, 31 structural / 6 environmental, **0 rows owed**);
-BUILDFAIL **301** adopted (**298 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT
+PASS **1,546** adopted from `20261104-144734` (0 regressions against the 1,543
+baseline), **1,546 at HEAD**; DIFF **37** adopted (**0 fixable**, 31 structural /
+6 environmental, **0 rows owed**); BUILDFAIL **298**; EXITDIFF 2; BUILDTIMEOUT
 0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 632, 2026-11-04): **run `20261104-144734` adopted (1,546
+PASS).** The driver's full run at the iteration-631 HEAD (`eab4dfe34`) confirms
+**PASS 1,546 / DIFF 37 / EXITDIFF 2 / BUILDFAIL 298 / REFUSED 7,276** over
+9,159 programs, and `crystal_corpus_gate.sh` reports PASS (1,543 baselined, 0
+regressions). Its three transitions are exactly iterations 629–631, all
+BUILDFAIL→PASS (`test_yield_receiver_builtin_more_array_hash_shared`,
+`test_frozen_nul_literal_cache`, `test_boxed_float_array_empty_sum`). The
+baseline is re-baselined IN PLACE (three changed status rows, order and row
+count unchanged); the DIFF inventory was already clean, so no row is removed
+and it stays at **37 classified rows: 0 fixable, 31 structural, 6
+environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
+No experiment note (no source change).
+
+Next item, evidence-ordered: (1) the reopened-builtin DISPATCH model — a user
+method on a reopened builtin (`Int#abs = "int-abs"`) currently overrides the
+stdlib method Crystal itself calls (`self >> count.abs`), so it must be emitted
+under a helper name with the program's own calls routed to it
+(`test_yield_receiver_builtin_reopened`; the struct spelling of 627 is the
+first, insufficient piece); (2) the remaining `yield_receiver_builtin_*`
+worksheet row `array_hash_string_more_shared` — String/Hash `clear`, Hash
+`compact`/`to_a`/`entries`/`fetch_values`, Array-only
+`concat`/`deconstruct`/`difference`/`intersection`/`to_ary`/`union`, `next`
+(the Symbol arm is impossible: Crystal cannot mint symbols), and
+`flatten(n)`/`max(n)`/`min(n)`/`insert(n)`; (3) the RE-ITERABLE enumerator
+value (`enumerator-values` family); (4) the remaining class-display row
+`test_class_own_to_s_inspect_display` (the class-value surface, parked); (5) a
+first-class `method(:m)` VALUE (`test_method_obj_bare_resolves_like_call`,
+`test_combination_blockless_boxed_enumerator`); (6) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header` (caller-side
+`Array(SpValue)`/`Array(T?)` widening — measured in 614); (7)
+`test_hoisted_arg_keeps_nil` (nilable element read + dynamic `+` raising
+NoMethodError); (8) the local gap model's typed-read wall
+(`test_loop_bounded_index_read`, alias copy in
+`test_nil_narrowing_flag_window`); (9) the method-version family (11 DIFF
+rows); (10) the BUILDFAIL frontier (298, largest first-error cluster 3).
 
 Status (iteration 631, 2026-11-04): **`sum` on a poly/union receiver starts at
 Integer 0 (1 BUILDFAIL→PASS).** CRuby's `Enumerable#sum` starts its accumulator
