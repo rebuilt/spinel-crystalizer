@@ -1,13 +1,52 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 632: run `20261104-144734` adopted — 1,546
-PASS, the three owed BUILDFAIL→PASS rows)
-Base commit: `eab4dfe34` (iteration 631, poly-receiver `sum`)
+Last updated: 2026-11-04 (iteration 633: two measured dead ends around
+poly/union receivers — no source change)
+Base commit: `40a4931ed` (iteration 632, run `20261104-144734` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,546** adopted from `20261104-144734` (0 regressions against the 1,543
 baseline), **1,546 at HEAD**; DIFF **37** adopted (**0 fixable**, 31 structural /
 6 environmental, **0 rows owed**); BUILDFAIL **298**; EXITDIFF 2; BUILDTIMEOUT
 0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 633, 2026-11-04): **two measured dead ends around poly/union
+receivers (no source change).** (A) `test_array_literal_minmax_splat`:
+Crystal's `Array#max` on a union element type (`Int64 | SpValue`) has no
+`<=>`; folding through `sp_cmp_any` fixed that error, but the program then
+failed at the NEXT seam — `tracks.values.map { |bytes, _| bytes.length }`
+binds `bytes` to the pair's union element (`String | Int64`) and the read is
+emitted raw. The fold alone moved 5 programs with no status gain. (B)
+`test_hash_one_class_values_bounds`: teaching `cr_node_is_spvalue` that an
+index read of a `TY_POLY_ARRAY`/pinned carrier is an SpValue fixed
+`@h.values()[0].n`, but the program then failed on
+`sp_hash_fetch(h, "x").n`, a *helper-returned* SpValue the predicate cannot
+see; the broad attempt changed 46 programs (25 PASS, 19 BUILDFAIL, one REFUSED
+now emitting) with no PASS gain. Both were reverted; the tree is at HEAD and
+the durable fix is the boxed-container model in the queue. Recorded in
+`experiments/2026-11-04-minmax-union-and-boxed-element-dead-ends.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,546
+PASS / DIFF 37 / BUILDFAIL 298 / REFUSED 7,276**; (2) the reopened-builtin
+DISPATCH model — a user method on a reopened builtin (`Int#abs = "int-abs"`)
+currently overrides the stdlib method Crystal itself calls
+(`self >> count.abs`), so it must be emitted under a helper name with the
+program's own calls routed to it (`test_yield_receiver_builtin_reopened`; the
+struct spelling of 627 is the first, insufficient piece); (3) the remaining
+`yield_receiver_builtin_*` worksheet row
+`array_hash_string_more_shared` (its Symbol `next` arm is impossible; the
+rest — String/Hash `clear`, Hash `compact`/`to_a`/`entries`/`fetch_values`,
+Array-only `concat`/`deconstruct`/`difference`/`intersection`/`to_ary`/`union`,
+`flatten(n)`/`max(n)`/`min(n)`/`insert(n)` — is helper work); (4) the
+boxed-container model (typed element surface; would also close the 633 dead
+ends and `test_hash_reader_as_key`); (5) the RE-ITERABLE enumerator value
+(`enumerator-values` family); (6) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (7) a first-class `method(:m)` VALUE;
+(8) the SAME `__enum_` link for `value_leaves_logic` /
+`nested_while_shared_header`; (9) `test_hoisted_arg_keeps_nil` (nilable element
+read + dynamic `+`); (10) the local gap model's typed-read wall
+(`test_loop_bounded_index_read`, alias copy in
+`test_nil_narrowing_flag_window`); (11) the method-version family (11 DIFF
+rows); (12) the BUILDFAIL frontier (298).
 
 Status (iteration 632, 2026-11-04): **run `20261104-144734` adopted (1,546
 PASS).** The driver's full run at the iteration-631 HEAD (`eab4dfe34`) confirms

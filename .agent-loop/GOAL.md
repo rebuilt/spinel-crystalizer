@@ -1689,6 +1689,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       629–631 (all BUILDFAIL→PASS). The baseline is re-baselined in place; the
       inventory was already clean at 37 rows (0 fixable, 31 structural, 6
       environmental).
+      Iteration 633 measured and reverted two poly/union rungs (no source
+      change): a `sp_cmp_any` min/max fold fixed
+      `test_array_literal_minmax_splat`'s union comparison but the next seam is
+      a destructured block parameter's union `.size`; teaching
+      `cr_node_is_spvalue` a boxed-array element read fixed
+      `test_hash_one_class_values_bounds`'s first call but the next is a
+      helper-returned SpValue, and the broad form changed 46 programs with no
+      PASS gain. The durable fix is the boxed-container model.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
