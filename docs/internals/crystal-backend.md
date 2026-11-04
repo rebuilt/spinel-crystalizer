@@ -7798,6 +7798,22 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 619: a safe-navigated blockless filter is an Enumerator over its receiver (1 DIFF→PASS) (2026-11-04)
+
+Ruby's blockless `select`/`reject`/`find_all`/`filter_map` answers an
+Enumerator over the receiver's OWN elements, while Crystal's `Hash#select()`
+with no block answers an EMPTY Hash (probed) and its Array form wants a block.
+The safe-navigation arm emitted `v.try { |t| t.select() }`, so the hash branch
+printed `Hash` / `0`. Two pieces: `x.class` on a nilable receiver now emits its
+receiver with `nil_ok = 1` (Ruby's `nil.class` is NilClass), and a blockless
+filter in the safe-nav arm routes through a gated `sp_enum_self` that wraps the
+receiver's own elements in the runtime's `Enumerator` class (`Array(T)` as-is;
+`Hash(K,V)` as `[k, v]` pair Arrays). The target is byte-identical to CRuby;
+manifest delta 7 programs, the targeted 7-program run keeps the three PASSes
+and three BUILDFAILs and moves the target **DIFF→PASS**, **0 regressions**.
+Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-04-safe-nav-blockless-filter-enumerator.md`.
+
 ### M3 iteration 618: run `20261104-114614` adopted (1,534 PASS) (2026-11-04)
 
 The driver's full run at the iteration-617 HEAD (`df784f97c`) reports **PASS

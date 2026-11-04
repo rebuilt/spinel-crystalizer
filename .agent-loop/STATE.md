@@ -1,13 +1,52 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 618: run `20261104-114614` adopted — 1,534
-PASS, four owed DIFF→PASS rows plus the two 615 BUILDFAIL→PASS)
-Base commit: `df784f97c` (iteration 617, safe-nav self-return)
+Last updated: 2026-11-04 (iteration 619: a safe-navigated blockless filter is
+an Enumerator over its receiver — 1 DIFF→PASS)
+Base commit: `a29f153d9` (iteration 618, run `20261104-114614` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,534** adopted from `20261104-114614` (0 regressions against the 1,528
-baseline), **1,534 at HEAD**; DIFF **42** adopted (**0 fixable**, 34 structural /
-8 environmental, **0 rows owed**); BUILDFAIL **305**; EXITDIFF 2; BUILDTIMEOUT
-0; REFUSED **7,276**. Corpus is **9,159** programs.
+baseline), **1,535 expected at HEAD** (619 +1); DIFF **42** adopted (**0
+fixable**, 34 structural / 8 environmental, **1 row owed at the next adoption**:
+REMOVE `test_safe_nav_blockless_enumerator`); BUILDFAIL **305**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 619, 2026-11-04): **a safe-navigated blockless filter is an
+Enumerator over its receiver (1 DIFF→PASS).** Ruby's blockless
+`select`/`reject`/`find_all`/`filter_map` answers an Enumerator over the
+receiver's OWN elements, while Crystal's `Hash#select()` with no block answers
+an EMPTY Hash (probed) and its Array form wants a block — the loop's hash
+branch printed `Hash` / `0`. Two pieces: `x.class` on a nilable receiver now
+emits its receiver with `nil_ok = 1` (Ruby's `nil.class` is NilClass), and a
+blockless filter in the safe-nav arm routes through a gated `sp_enum_self` that
+wraps the receiver's own elements in the runtime's `Enumerator` class
+(`Array(T)` as-is; `Hash(K,V)` as `[k, v]` pair Arrays). The target is
+byte-identical to CRuby; manifest delta is 7 programs, the targeted 7-program
+run keeps the three PASSes and three BUILDFAILs and moves the target
+DIFF→PASS, **0 regressions**. Gate green (`JOBS=12`; ledger agree=107
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,535 / DIFF 41 (0 fixable; 1 row
+owed) / EXITDIFF 2 / BUILDFAIL 305 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-04-safe-nav-blockless-filter-enumerator.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,535
+PASS / DIFF 41 / BUILDFAIL 305 / REFUSED 7,276**; at that adoption REMOVE the
+`test_safe_nav_blockless_enumerator` row; (2) the RE-ITERABLE enumerator value
+is now the whole `enumerator-values` family (`test_enumerator_block_returns_self`,
+`test_enum_reverse_each_answer`, `test_enumerator_each_entry_receiver`,
+`test_enum_with_index_value`): each wants the `#<Enumerator: …>` value rather
+than the materialized array (the parked design); (3) a first-class
+`method(:m)` VALUE (`method(:m).call`, stored) —
+`test_method_obj_bare_resolves_like_call` and
+`test_combination_blockless_boxed_enumerator` are REFUSED with `method` as
+their sole named blocker; (4) the SAME `__enum_` link for `value_leaves_logic`
+/ `nested_while_shared_header`, which need the caller-side
+`Array(SpValue)`/`Array(T?)` widening — measured in 614: hand-patching each to
+the widened shape makes both byte-identical; (5) `test_hoisted_arg_keeps_nil`
+needs the nilable element read plus a dynamic `+` that raises Ruby's
+NoMethodError; (6) the local gap model's typed-read wall
+(`test_loop_bounded_index_read`, plus the alias-copy wall in
+`test_nil_narrowing_flag_window`: `sp_nilable` copies where Ruby aliases);
+(7) the method-version family (11 DIFF rows); (8) the BUILDFAIL frontier (305,
+largest first-error cluster 3).
 
 Status (iteration 618, 2026-11-04): **run `20261104-114614` adopted (1,534
 PASS).** The driver's full run at the iteration-617 HEAD (`df784f97c`) confirms

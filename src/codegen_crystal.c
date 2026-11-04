@@ -349,6 +349,9 @@ typedef struct {
                            sp_arr_gap_store helper is appended only then. */
   int uses_nilable;     /* a call-bound array was widened to Array(T?); the
                            sp_nilable helper is appended only then. */
+  int uses_enum_self;   /* a blockless select/reject/find_all/filter_map was
+                           emitted as an Enumerator over the receiver's own
+                           elements; sp_enum_self is appended only then. */
   int uses_idx_check;   /* a negative-literal array store was emitted; the
                            sp_arr_idx_check helper (Ruby's IndexError text)
                            is appended only then. */
@@ -19700,7 +19703,12 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         g->uses_class_of_exc = 1;
         buf_puts(b, "sp_class_of_exc(");
       }
+      /* Ruby's `nil.class` is NilClass, so a nilable receiver is an ordinary
+         value here (not an assertion). */
+      int savn = g->nil_ok;
+      g->nil_ok = 1;
       cr_emit_recv(g, recv, b);
+      g->nil_ok = savn;
       buf_puts(b, ")");
       return 1;
     }
@@ -21687,6 +21695,14 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
          keeps the plain form (the break VALUE would be the Ruby answer). */
       int selfret = block >= 0 && recv >= 0 && cr_iter_returns_self(name) &&
                     !cr_node_has_kind(g->nt, block, NK_BreakNode, 0);
+      /* Ruby's blockless select/reject/find_all/filter_map answers an
+         Enumerator over the receiver's OWN elements (nothing is filtered
+         without a block), while Crystal's `Hash#select()` with no block
+         answers an empty Hash and its Array form wants a block. Materialize
+         the external-iteration wrapper instead. */
+      int selfenum = block < 0 && argc == 0 &&
+                     (sp_streq(name, "select") || sp_streq(name, "reject") ||
+                      sp_streq(name, "find_all") || sp_streq(name, "filter_map"));
       char srtmp[48];
       srtmp[0] = '\0';
       buf_printf(b, ".try { |%s| ", tmp);
@@ -21694,23 +21710,28 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
         snprintf(srtmp, sizeof srtmp, "__cr_sr%d", g->tmp_seq++);
         buf_printf(b, "%s.tap { |%s| ", tmp, srtmp);
         buf_printf(b, "%s.%s(", srtmp, mname);
+      } else if (selfenum) {
+        g->uses_enum_self = 1;
+        buf_printf(b, "sp_enum_self(%s)", tmp);
       } else {
         buf_printf(b, "%s.%s(", tmp, mname);
       }
-      int sav2 = g->nil_ok;
-      int savcr = g->ctx.class_render;
-      if (sp_streq(name, "p") || sp_streq(name, "puts") || sp_streq(name, "print") ||
-          sp_streq(name, "pp")) {
-        g->nil_ok = 1;
-        g->ctx.class_render = 1;
+      if (!selfenum) {
+        int sav2 = g->nil_ok;
+        int savcr = g->ctx.class_render;
+        if (sp_streq(name, "p") || sp_streq(name, "puts") || sp_streq(name, "print") ||
+            sp_streq(name, "pp")) {
+          g->nil_ok = 1;
+          g->ctx.class_render = 1;
+        }
+        for (int i = 0; i < argc; i++) {
+          if (i) buf_puts(b, ", ");
+          cr_emit_arg1(g, argv[i], callee, i, b);
+        }
+        g->nil_ok = sav2;
+        g->ctx.class_render = savcr;
+        buf_puts(b, ")");
       }
-      for (int i = 0; i < argc; i++) {
-        if (i) buf_puts(b, ", ");
-        cr_emit_arg1(g, argv[i], callee, i, b);
-      }
-      g->nil_ok = sav2;
-      g->ctx.class_render = savcr;
-      buf_puts(b, ")");
       /* The block belongs INSIDE the `try` braces: `x&.m { }` is a call of `m`
          with a block, so it must read `try { |t| t.m() { ... } }`. Appending it
          after the closing brace gave `try { |t| t.m() } do ... end`, which is a
@@ -25701,6 +25722,16 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_masgn_at(x, i : Int32)\n"
     "  return x[i]? if x.is_a?(Indexable)\n"
     "  i == 0 ? x : nil\n"
+    "end\n\n");
+
+  /* A blockless select/reject/find_all/filter_map answers an Enumerator over
+     the receiver's own elements. Appended only when used. */
+  if (g.uses_enum_self) buf_puts(&b,
+    "def sp_enum_self(x : Array(T)) : Enumerator(T) forall T\n"
+    "  Enumerator.new(x.to_a)\n"
+    "end\n"
+    "def sp_enum_self(x : Hash(K, V)) : Enumerator(Array(K | V)) forall K, V\n"
+    "  Enumerator.new(x.to_a.map { |k, v| [k, v] })\n"
     "end\n\n");
 
   /* A call-bound array widened for nil holes (see cr_scan_gap_arrays).

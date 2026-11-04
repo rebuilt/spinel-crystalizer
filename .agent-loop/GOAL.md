@@ -1587,6 +1587,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       615 BUILDFAIL→PASS); the baseline is re-baselined in place and the four
       stale inventory rows removed, leaving 42 classified rows (0 fixable, 34
       structural, 8 environmental).
+      Iteration 619 makes a safe-navigated blockless filter (`v&.select`,
+      `reject`, `find_all`, `filter_map`) an Enumerator over the receiver's own
+      elements, because Crystal's `Hash#select()` with no block answers an
+      empty Hash; `x.class` on a nilable receiver also stopped asserting
+      (`nil.class` is NilClass). `test_safe_nav_blockless_enumerator`
+      **DIFF→PASS** over a 7-program HASH-only manifest delta (three PASSes and
+      three BUILDFAILs unchanged, 0 regressions), so the next adoption should
+      read **1,535 PASS, DIFF 41** (removing that row).
       The
       previous adoptions were 1,090 from
       `20261029-014342`
