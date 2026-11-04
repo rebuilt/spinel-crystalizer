@@ -1,14 +1,44 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 589: a Struct index miss carries CRuby's
-message; +1 DIFF→PASS)
-Base commit: `fba5567ed` (iteration 588, run `20261103-205854` adopted)
+Last updated: 2026-11-03 (iteration 590: two measured dead ends — the
+push-evidence widening chain and `with_index`'s value; no source change)
+Base commit: `5424cf212` (iteration 589, Struct index message)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,519** adopted from `20261103-205854` (0 regressions against the 1,515
 baseline), **1,520 expected at HEAD** (589 +1); DIFF **55** adopted (**0
 fixable**, 44 structural / 11 environmental, **1 row owed at the next adoption**:
 REMOVE `test_struct_index_dynamic`); BUILDFAIL **307**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 590, 2026-11-03): **two measured dead ends, no source change.**
+(A) `value_leaves_logic`: instrumenting `push_escape_widen` showed ZERO calls for
+that program — the store `q << "s"` is folded by the pass that walks pushes
+directly, which does widen a typed array PARAMETER to `TY_POLY_ARRAY`. The gap is
+downstream and has TWO links: the emitted signature for a `TY_POLY_ARRAY`
+parameter is left unannotated (`cr_map_type` has no spelling), so Crystal
+monomorphizes `q` from call sites that still pass `Array(Int64)`; and those call
+sites pass a BLOCK PARAMETER (`[...].each { |a| use(a) }`), which
+`widen_arg_array` returns 0 for. (B) `test_enum_with_index_value`: a stored
+Enumerator's `with_index` now answers its source receiver
+(`src.tap { |s| e.with_index(...) { ... } }`), which fixed two of the three lines
+(`v`/`w` print `[1, 2, 3]`), but `acc` stayed `[]`: Crystal's `[1,2,3].each` is a
+SINGLE-USE Iterator, so the second `with_index` on the same enumerator yields
+nothing where Ruby re-runs the source — the "drains the snapshot" model the test
+names. Both changes were reverted; the tree is at HEAD. Gate green (`JOBS=12`,
+ledger agree=107 refuse=19 diverge=2). Counts unchanged: **PASS 1,520 / DIFF 54
+(0 fixable; 1 row owed) / EXITDIFF 2 / BUILDFAIL 307 / REFUSED 7,276**. Recorded
+in `experiments/2026-11-03-push-evidence-and-with-index-measured.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,520
+PASS / DIFF 54 / BUILDFAIL 307 / REFUSED 7,276**; at that adoption REMOVE the
+`test_struct_index_dynamic` row; (2) `value_leaves_logic` needs TWO coordinated
+pieces — annotate `TY_POLY_ARRAY` parameters `Array(SpValue)` and box their call
+sites, then widen block-parameter sources; (3) `test_enum_with_index_value` needs
+a RE-ITERABLE enumerator representation (a blockless `each` enumerator that
+stores its source, or a factory); (4) the nil-extension model (an array index
+write past the end pads with nil) blocks `test_nil_narrowing_flag_window` and the
+`Index out of bounds` write cluster; (5) the auto-splat WINDOW residual; (6) the
+method-version family (11 DIFF rows).
 
 Status (iteration 589, 2026-11-03): **a Struct index miss carries CRuby's
 message (1 DIFF→PASS).** `test_struct_index_dynamic` asked for four struct

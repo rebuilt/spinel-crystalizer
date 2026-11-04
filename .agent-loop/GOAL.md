@@ -1401,7 +1401,16 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       its own offset — `test_struct_index_dynamic` **DIFF→PASS**, 49-program
       manifest delta (every Struct-using program) re-run with 0 regressions, so
       the next adoption should read **1,520 PASS, DIFF 54** (removing that row),
-      BUILDFAIL **307**, REFUSED **7,276**.
+      BUILDFAIL **307**, REFUSED **7,276**. Iteration 590 measured two dead ends
+      and changed no source: (A) `value_leaves_logic`'s chain breaks in TWO
+      places — a `TY_POLY_ARRAY` parameter is emitted UNANNOTATED (so Crystal
+      monomorphizes it from call sites that still pass a concrete array) and its
+      call site is a block parameter `widen_arg_array` refuses to follow;
+      (B) a stored Enumerator's `with_index` value fix works for two of three
+      lines, but the third needs a RE-ITERABLE enumerator (Crystal's `.each`
+      iterator is single-use, the "drains the snapshot" model). Both reverted;
+      counts unchanged at HEAD: **1,520 PASS / DIFF 54 / BUILDFAIL 307 /
+      REFUSED 7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

@@ -7798,6 +7798,24 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 590: two measured dead ends — the push-evidence widening chain and `with_index`'s value (no source change) (2026-11-03)
+
+`value_leaves_logic`: instrumenting `push_escape_widen` showed ZERO calls for that
+program — the store `q << "s"` is folded by the pass that walks pushes directly,
+which DOES widen a typed array PARAMETER to `TY_POLY_ARRAY`. The gap is
+downstream and has two links: a `TY_POLY_ARRAY` parameter is emitted
+UNANNOTATED (`cr_map_type` has no spelling), so Crystal monomorphizes `q` from
+call sites that still pass `Array(Int64)`; and those call sites pass a BLOCK
+PARAMETER (`[...].each { |a| use(a) }`), which `widen_arg_array` returns 0 for.
+`test_enum_with_index_value`: a stored Enumerator's `with_index` was made to
+answer its source receiver (`src.tap { |s| e.with_index(...) { ... } }`), which
+fixed two of the three lines, but `acc` stayed `[]` — Crystal's `[1,2,3].each` is
+a SINGLE-USE Iterator, so the second `with_index` on the same enumerator yields
+nothing where Ruby re-runs the source (the "drains the snapshot" model the test
+names). Both changes were reverted; the tree is at HEAD and the counts are
+unchanged. Recorded in
+`experiments/2026-11-03-push-evidence-and-with-index-measured.md`.
+
 ### M3 iteration 589: a Struct index miss carries CRuby's message (1 DIFF→PASS) (2026-11-03)
 
 `test_struct_index_dynamic` asked for four struct reads' errors: CRuby answers
