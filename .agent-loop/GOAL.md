@@ -1483,8 +1483,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       is a synthetic `recv` call, while the literal's parent is a blockless `[]`
       call, so the chain `literal -> [] -> recv -> each{}` is not walkable from
       either end in one hop. The durable fix is an analyzer node flag for the
-      element-iterator binding. Counts unchanged: **1,524 PASS / DIFF 50 /
-      BUILDFAIL 307 / REFUSED 7,276**.
+      element-iterator binding. Iteration 602 walked one more hop: the lowered
+      `each` takes a LOCAL READ named `recv`, and a post-pass following that
+      local's single write (then its value's receiver, then the literal) compiled
+      and did not fire — the synthetic write is not reachable through
+      `cr_local_single_write_value`, so the analyzer flag is the only route left.
+      Counts unchanged: **1,524 PASS / DIFF 50 / BUILDFAIL 307 / REFUSED 7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

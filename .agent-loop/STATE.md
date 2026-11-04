@@ -1,15 +1,40 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 601: the iterator lowering hides the literal
-— the block-bearing call is `each` over a synthetic `recv`; measured, no source
-change)
-Base commit: `7a0adfd7f` (iteration 600, array-literal element flow)
+Last updated: 2026-11-03 (iteration 602: the lowered iterator's source is a
+synthetic local `recv` whose write does not resolve; measured, no source change)
+Base commit: `67e147e6a` (iteration 601, iterator lowering)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,523** adopted from `20261103-223716` (0 regressions against the 1,521
 baseline), **1,524 expected at HEAD** (599 +1); DIFF **51** adopted (**0
 fixable**, 42 structural / 9 environmental, **1 row owed at the next adoption**:
 REMOVE `test_hash_nil_key_program_last_print`); BUILDFAIL **307**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 602, 2026-11-03): **the lowered iterator's source is a
+synthetic local `recv` whose write does not resolve (measured, no source change).**
+One more hop from 601: `[DBG chain call=8 name=each r=9(LocalVariableReadNode)]` —
+the block-bearing `each` takes a LOCAL READ named `recv` (the desugarer's
+synthetic receiver slot). A post-pass tried the documented path from there
+(`cr_local_single_write_value` -> the write's value -> its receiver -> the array
+literal, directly or through the `[]` element read), with the block's first
+parameter required all-nil-safe (599's widened-hash-key rule). It compiled and did
+not fire: `b` stayed `Int64`. The synthetic write is not reachable through
+`cr_local_single_write_value` at that point, so the chain cannot be rebuilt from
+the node table by that route. Reverted; tree at HEAD. Gate green (`JOBS=12`,
+ledger agree=107 refuse=19 diverge=2). Counts unchanged: **PASS 1,524 / DIFF 50 (0
+fixable; 1 row owed) / EXITDIFF 2 / BUILDFAIL 307 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-iterator-lowering-recv-local.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,524
+PASS / DIFF 50 / BUILDFAIL 307 / REFUSED 7,276**; at that adoption REMOVE the
+`test_hash_nil_key_program_last_print` row; (2) the ANALYZER node flag for the
+element-iterator binding is now the only route that does not depend on the
+desugarer's synthetic `recv` local — it unblocks
+`test_hash_nil_key_local_copy` and the `value_leaves_logic` block-parameter
+widening; (3) `test_or_default_never_nil` needs a nil-extension WRITE plus a
+nil-safe `||` right operand; (4) the `Array(SpValue)` parameter annotation plus
+the source widening together; (5) the RE-ITERABLE enumerator representation; (6)
+the method-version family (11 DIFF rows).
 
 Status (iteration 601, 2026-11-03): **the iterator lowering hides the literal
 (measured, no source change).** Listing every block-bearing CallNode with its

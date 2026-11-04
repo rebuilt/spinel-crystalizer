@@ -7798,6 +7798,21 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 602: the lowered iterator's source is a synthetic local `recv`, and its write does not resolve (measured; no source change) (2026-11-03)
+
+One more hop from 601: `[DBG chain call=8 name=each r=9(LocalVariableReadNode)]` —
+the block-bearing `each` takes a LOCAL READ named `recv` (the desugarer's
+synthetic receiver slot), not the literal and not the `[]` call. A post-pass
+followed the documented path from there (`cr_local_single_write_value` → the
+write's value → its receiver → the array literal, directly or through the `[]`
+element read), requiring the block's first parameter to be all-nil-safe (599's
+widened-hash-key rule). It compiled and did not fire: `b` stayed `Int64` and
+`[3, b]` stayed `Array(Int64)`. The synthetic write is not reachable through
+`cr_local_single_write_value` at that point, so the chain cannot be rebuilt from
+the node table by that route; the ANALYZER node flag for the element-iterator
+binding is the only remaining route. Reverted; counts unchanged. Recorded in
+`experiments/2026-11-03-iterator-lowering-recv-local.md`.
+
 ### M3 iteration 601: the iterator lowering hides the literal — the block-bearing call is `each` over a synthetic `recv` (measured; no source change) (2026-11-03)
 
 Listing every block-bearing `CallNode` with its receiver explained 600's
