@@ -269,6 +269,10 @@ typedef struct {
   int uses_str_plus;    /* a String `+=` with a non-String operand was emitted;
                            sp_str_plus and its TypeError class are appended
                            only then. */
+  int uses_str_at_exact; /* a single-index String read was emitted through
+                           sp_str_at_exact (Ruby's one-char read answers nil at
+                           index == length, unlike Crystal's `s[i, 1]?`); the
+                           helper is appended only then. */
   int uses_to_i_any;    /* no-argument to_i on a poly/union receiver went
                            through sp_to_i_any (Ruby's lenient parse). */
   int uses_add_any;     /* `+` on a poly/union receiver went through
@@ -13606,8 +13610,9 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
         sp_streq(nt_str(g->nt, recv, "name"), "ENV")) nilable = 1;
     /* Ruby's String#[] with an Integer index answers a one-character String;
        Crystal answers a Char (`"abcdef"[0]` is 'a' and prints like one).
-       sp_str_at carries the String answer -- `s[i, 1]`, whose out-of-bounds
-       nil is Ruby's -- and dispatches at run time over the index forms a
+       sp_str_at_exact carries the String answer -- `s[i, 1]` -- and Ruby's nil
+       at the one boundary where the two-argument slice differs (i == length
+       answers "" there), dispatching at run time over the index forms a
        call site with an unpinned (poly) index can take, the same way a
        pinned array routes its store through a helper. A statically-Range,
        String or Regex index is already exact in the plain form and keeps
@@ -13619,7 +13624,12 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       if (ik == TY_INT || ik == TY_BIGINT || cr_is_poly(ik) || ik == TY_UNKNOWN) {
         int sn = g->nil_ok && nt_kind(g->nt, argv[0]) != NK_RangeNode;
         int sv = g->nil_ok; g->nil_ok = 0;
-        buf_puts(b, "sp_str_at(");
+        /* Ruby's `s[i]` answers nil when i == length; Crystal's `s[i, 1]?`
+           answers "" there (the two-argument slice shape), while the
+           one-argument read raises. sp_str_at_exact keeps the String answer
+           and takes Ruby's nil at that one boundary. */
+        g->uses_str_at_exact = 1;
+        buf_puts(b, "sp_str_at_exact(");
         cr_emit_recv(g, recv, b);
         buf_puts(b, ", ");
         cr_emit_expr(g, argv[0], b);
@@ -25491,6 +25501,26 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    e = KeyError.new(\"key not found: #{k.inspect}\")\n"
     "    e.sp_key = k\n"
     "    raise e\n"
+    "  end\n"
+    "end\n\n");
+
+  /* Ruby's one-character String read (`s[i]`) answers a one-character String
+     and nil exactly at i == length (and past it); Crystal's `s[i, 1]?` answers
+     "" at that boundary (it is the two-argument slice), and the one-argument
+     form raises/answers Char. Appended only when used. */
+  if (g.uses_str_at_exact) buf_puts(&b,
+    "def sp_str_at_exact(s : String, i) : String?\n"
+    "  if i.is_a?(Range)\n"
+    "    s[i]\n"
+    "  elsif i.is_a?(String)\n"
+    "    s[i]\n"
+    "  elsif i.is_a?(Regex)\n"
+    "    s[i]\n"
+    "  elsif i.is_a?(Int)\n"
+    "    return nil if i == s.size\n"
+    "    s[i, 1]?\n"
+    "  else\n"
+    "    nil\n"
     "  end\n"
     "end\n\n");
 

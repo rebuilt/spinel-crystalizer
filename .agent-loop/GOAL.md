@@ -1548,6 +1548,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       its three transitions exactly the owed rows (609, 610, 612); the baseline
       is re-baselined in place and the three stale inventory rows removed,
       leaving 46 classified rows (0 fixable, 38 structural, 8 environmental).
+      Iteration 614 fixes `String#[Integer]`'s one-past-end boundary: Ruby
+      answers nil at `index == length` while the emitter's `s[i, 1]?` spelling
+      answered `""`. A gated `sp_str_at_exact` takes Ruby's nil there and the
+      emitter routes single-index String reads through it (18-program
+      HASH-only manifest delta) — `test_string_index_multibyte_offsets`
+      **DIFF→PASS** over a targeted 18-program run (15 PASS / 1 DIFF / 2
+      BUILDFAIL against 14 / 2 / 2, 0 regressions), so the next adoption
+      should read **1,529 PASS, DIFF 45** (removing that row).
       The
       previous adoptions were 1,090 from
       `20261029-014342`

@@ -1,13 +1,45 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 613: run `20261104-005506` adopted — 1,528
-PASS, three owed DIFF→PASS rows)
-Base commit: `1cfc28acb` (iteration 612, the `__enum_` element-iterator link)
+Last updated: 2026-11-04 (iteration 614: `String#[Integer]` is nil at
+`index == length` — 1 DIFF→PASS)
+Base commit: `145ff7b4e` (iteration 613, run `20261104-005506` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,528** adopted from `20261104-005506` (0 regressions against the 1,525
-baseline), **1,528 at HEAD**; DIFF **46** adopted (**0 fixable**, 38 structural /
-8 environmental, **0 rows owed**); BUILDFAIL **307**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,276**. Corpus is **9,159** programs.
+baseline), **1,529 expected at HEAD** (614 +1); DIFF **46** adopted (**0
+fixable**, 38 structural / 8 environmental, **1 row owed at the next adoption**:
+REMOVE `test_string_index_multibyte_offsets`); BUILDFAIL **307**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 614, 2026-11-04): **`String#[Integer]` answers nil at
+`index == length` (1 DIFF→PASS).** Ruby's one-character String read is nil at
+exactly `i == s.length` (and past it), while the emitter spelled it as Crystal's
+two-argument slice `s[i, 1]?`, which answers the EMPTY STRING there: the whole
+`test_string_index_multibyte_offsets` diff was nine occurrences of `""` where
+CRuby writes `nil` (all other positions, slices, negative indices, NULs and
+multibyte characters already agreed). A gated `sp_str_at_exact(s, i)` keeps the
+String answer and returns nil first when `i == s.size`; the emitter routes a
+single-index String read through it and appends the helper only then. Manifest
+delta is 18 programs, all HASH-only (no status flips); the targeted 18-program
+corpus subset gives 15 PASS / 1 DIFF / 2 BUILDFAIL against 14 / 2 / 2 — the
+target **DIFF→PASS**, `test_str_index_cmp_multibyte` stays DIFF, **0
+regressions**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
+Counts at HEAD: **PASS 1,529 / DIFF 45 (0 fixable; 1 row owed) / EXITDIFF 2 /
+BUILDFAIL 307 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-04-string-index-one-past-end.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,529
+PASS / DIFF 45 / BUILDFAIL 307 / REFUSED 7,276**; at that adoption REMOVE the
+`test_string_index_multibyte_offsets` row; (2) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header`, which need a per-call-site
+`Array(SpValue)`/`Array(T?)` conversion for a PARAMETER receiver (caller
+widening) — measured this session: hand-patching each to the widened shape makes
+both byte-identical, so the model is known and the work is the caller widening;
+(3) `test_hoisted_arg_keeps_nil` needs the nilable element read plus a dynamic
+`+` that raises Ruby's NoMethodError; (4) the local gap model's typed-read wall
+(`test_loop_bounded_index_read`: the `v` name is reused across bindings, so the
+per-name tally cannot widen one binding; measured, two pieces); (5) the
+RE-ITERABLE enumerator representation; (6) the method-version family (11 DIFF
+rows); (7) the BUILDFAIL frontier (307, largest first-error cluster 3).
 
 Status (iteration 613, 2026-11-04): **run `20261104-005506` adopted (1,528
 PASS).** The delta run reran the 15-program manifest delta at the iteration-612

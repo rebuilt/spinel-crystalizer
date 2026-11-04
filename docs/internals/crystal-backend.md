@@ -7798,6 +7798,24 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 614: `String#[Integer]` answers nil at `index == length` (1 DIFF→PASS) (2026-11-04)
+
+Ruby's one-character String read `s[i]` answers nil exactly at `i == length`
+(and past it). The emitter spelled it as Crystal's two-argument slice
+`s[i, 1]?`, which answers the EMPTY STRING at that one boundary; every other
+position, slice, negative index, NUL and multibyte character already agreed
+(the target's whole diff was nine occurrences of `""` where CRuby writes
+`nil`). A gated `sp_str_at_exact(s, i)` keeps the String answer
+(`s[i, 1]`) and returns nil first when `i == s.size`; the emitter routes a
+single-index String read through it and appends the helper only then, so the
+manifest delta is 18 programs, all HASH-only (no status flips). The targeted
+18-program subset gives 15 PASS / 1 DIFF / 2 BUILDFAIL against 14 / 2 / 2:
+`test_string_index_multibyte_offsets` **DIFF→PASS**,
+`test_str_index_cmp_multibyte` stays DIFF (a different comparison seam),
+**0 regressions**. Gate green (`JOBS=12`; ledger agree=107 refuse=19
+diverge=2). Recorded in
+`experiments/2026-11-04-string-index-one-past-end.md`.
+
 ### M3 iteration 613: run `20261104-005506` adopted (1,528 PASS) (2026-11-04)
 
 The delta run at the iteration-612 HEAD (`1cfc28acb`) reran the 15-program
