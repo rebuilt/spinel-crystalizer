@@ -1,14 +1,38 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 609: an anchored regex literal takes
-PCRE2's `m`; +1 DIFF→PASS)
-Base commit: `521036d33` (iteration 608, run `20261104-001804` adopted)
+Last updated: 2026-11-03 (iteration 610: `String#split` on a REGEXP separator
+gets CRuby's field rules; +1 DIFF→PASS)
+Base commit: `b74583cc8` (iteration 609, anchored regex `m`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,525** adopted from `20261104-001804` (0 regressions against the 1,524
-baseline), **1,526 expected at HEAD** (609 +1); DIFF **49** adopted (**0
+baseline), **1,527 expected at HEAD** (609 +1, 610 +1); DIFF **48** adopted (**0
 fixable**, 40 structural / 9 environmental, **1 row owed at the next adoption**:
-REMOVE `test_regexp_pike_capture_and_bol`); BUILDFAIL **307**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+REMOVE `test_regexp_split_compat`); BUILDFAIL **307**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 610, 2026-11-03): **`String#split` on a REGEXP separator gets
+CRuby's field rules (1 DIFF→PASS).** Seven of the row's sixteen lines differed:
+Crystal's `split(re, 0)`/`split(re, -1)` do not split at all, while `split(re)`
+splits and KEEPS the trailing empty, and Ruby's default (0) strips trailing empty
+fields, a negative limit keeps them, an empty subject answers [], and `//` splits
+into characters (plus a trailing empty under a negative limit). A gated
+`sp_regex_split(s, re, limit = nil)` mirrors CRuby (positive limit: Crystal's own
+call, which agrees; negative: no-limit split plus `""` for a zero-width pattern;
+default: no-limit then pop trailing empties), and the emitter routes a
+`String#split` with a REGEX separator and an Integer-or-absent limit through it.
+Manifest delta 6 programs, all re-run: 5 keep their verdicts (4 PASS, 1 DIFF), the
+target **DIFF→PASS**, **0 regressions**. Gate green (`JOBS=12`, ledger agree=107
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,527 / DIFF 47 (0 fixable; 1 row
+owed) / EXITDIFF 2 / BUILDFAIL 307 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-regex-split-fields.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,527
+PASS / DIFF 47 / BUILDFAIL 307 / REFUSED 7,276**; at that adoption REMOVE the
+`test_regexp_split_compat` row; (2) the analyzer element-iterator binding plus a
+per-call-site conversion (the three block-parameter rungs); (3) a dynamic `+`
+raising `NoMethodError` for nil; (4) the RE-ITERABLE enumerator representation;
+(5) the method-version family (11 DIFF rows); (6) the `Array(SpValue)` parameter
+annotation plus source widening.
 
 Status (iteration 609, 2026-11-03): **an anchored regex literal takes PCRE2's
 `m` (1 DIFF→PASS).** Ruby's `^`/`$` are ALWAYS line anchors (`\A`/`\z` are the

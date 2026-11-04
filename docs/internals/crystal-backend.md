@@ -7798,6 +7798,23 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 610: `String#split` on a REGEXP separator gets CRuby's field rules (1 DIFF→PASS) (2026-11-03)
+
+Seven of `test_regexp_split_compat`'s sixteen lines differed with a regex
+separator: Crystal's `split(re, 0)` and `split(re, -1)` do not split at all, while
+`split(re)` splits and KEEPS the trailing empty, and Ruby's default (0) strips
+trailing empty fields, a negative limit keeps them, an empty subject answers
+`[]`, and `//` splits into characters (plus a trailing empty under a negative
+limit). A gated `sp_regex_split(s, re, limit = nil)` mirrors CRuby: a positive
+limit keeps Crystal's own call (which agrees), a negative one uses the no-limit
+split plus `""` for a zero-width pattern, and the default takes the no-limit split
+and pops trailing empty fields; the emitter routes `String#split` with a REGEX
+separator and an Integer-or-absent limit through it. The program is
+byte-identical to CRuby; the manifest delta is 6 programs, all re-run (5 keep
+their verdicts, the target **DIFF→PASS**), 0 regressions. The next adoption should
+read **1,527 PASS / DIFF 47**. Recorded in
+`experiments/2026-11-03-regex-split-fields.md`.
+
 ### M3 iteration 609: an anchored regex literal takes PCRE2's `m` (1 DIFF→PASS) (2026-11-03)
 
 Ruby's `^`/`$` are ALWAYS line anchors (`\A`/`\z` are the absolute ones) while

@@ -1527,6 +1527,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_regexp_pike_capture_and_bol` **DIFF→PASS**, 8-program manifest delta
       re-run with 0 regressions, so the next adoption should read **1,526 PASS,
       DIFF 48** (removing that row), BUILDFAIL **307**, REFUSED **7,276**.
+      Iteration 610 then gives `String#split` on a REGEXP separator CRuby's field
+      rules through a gated `sp_regex_split` (default strips trailing empties, a
+      negative limit keeps them, an empty subject is `[]`, `//` splits into
+      characters) — `test_regexp_split_compat` **DIFF→PASS**, 6-program manifest
+      delta re-run with 0 regressions, so the next adoption should read **1,527
+      PASS, DIFF 47**, BUILDFAIL **307**, REFUSED **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

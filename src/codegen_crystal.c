@@ -624,6 +624,8 @@ typedef struct {
                            helper (and RangeError) are appended only then. */
   int uses_sum_block;   /* a block (or poly-array) `sum` was folded through the
                            boxed sp_add_any; the helper is appended only then. */
+  int uses_regex_split; /* String#split on a REGEXP separator was emitted; the
+                           CRuby-shaped helper is appended only then. */
   int uses_reduce_opt;  /* a SEEDLESS symbol fold (inject(:+)) was emitted: the
                            nil-on-empty helper is appended only then. */
   int uses_sum_f;       /* `sum` on a statically FLOAT array: Ruby's
@@ -18590,6 +18592,27 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's split on a REGEXP separator: the default (limit 0) strips trailing
+     empty fields, a negative limit keeps them, a positive one caps the field
+     count, an empty subject answers [], and `//` splits into characters (with a
+     trailing empty under a negative limit). Crystal's split disagrees on the
+     default/negative limit and on the zero-width forms, so a gated helper
+     mirrors CRuby. */
+  if (recv >= 0 && sp_streq(name, "split") && comp_ntype(g->c, recv) == TY_STRING &&
+      argc >= 1 && argc <= 2 &&
+      (comp_ntype(g->c, argv[0]) == TY_REGEX ||
+       nt_kind(g->nt, cr_peek(g, argv[0])) == NK_RegularExpressionNode) &&
+      (argc == 1 || comp_ntype(g->c, argv[1]) == TY_INT) &&
+      !cr_user_method_ok(g, name, TY_STRING, 0)) {
+    g->uses_regex_split = 1;
+    buf_puts(b, "sp_regex_split(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    if (argc == 2) { buf_puts(b, ", "); cr_emit_expr(g, argv[1], b); }
+    buf_puts(b, ")");
+    return 1;
+  }
   /* `cr_value_emitted_union` recognises a local pinned to a union, a paren and
      a mixed array literal, but not a CALL result the analyzer types poly — and
      that is where most of the union-receiver build errors come from
@@ -28253,6 +28276,24 @@ char *codegen_program_crystal(const NodeTable *nt) {
 
   /* A SEEDLESS symbol fold over an empty receiver answers nil in Ruby while
      Crystal's reduce raises Enumerable::EmptyError. Appended only when used. */
+  /* String#split on a REGEXP separator (see cr_emit_call): CRuby's field rules
+     over Crystal's own scan. Appended only when used. */
+  if (g.uses_regex_split) buf_puts(&b,
+    "def sp_regex_split(s : String, re : Regex, limit : Int64? = nil) : Array(String)\n"
+    "  return [] of String if s.empty?\n"
+    "  lim = limit.nil? ? 0_i64 : limit\n"
+    "  return s.split(re, lim.to_i32) if lim > 0\n"
+    "  arr = s.split(re)\n"
+    "  if lim < 0\n"
+    "    arr << \"\" if re.source.empty?\n"
+    "    return arr\n"
+    "  end\n"
+    "  while !arr.empty? && arr.last == \"\"\n"
+    "    arr.pop\n"
+    "  end\n"
+    "  arr\n"
+    "end\n\n");
+
   if (g.uses_reduce_opt) buf_puts(&b,
     "def sp_reduce_sym_opt(xs : Enumerable(T), &block : T, T -> T) forall T\n"
     "  it = xs.each\n"
