@@ -5584,15 +5584,21 @@ static void cr_scan_nil_uses(CrGen *g, int id, NilUseTally *out, int safe) {
                           sp_streq(nm, "to_s") || sp_streq(nm, "to_a"));
     int is_out  = nm && (sp_streq(nm, "p") || sp_streq(nm, "puts") ||
                          sp_streq(nm, "print") || sp_streq(nm, "pp"));
+    int argc = 0; const int *argv = call_args(g->nt, id, &argc);
     if (is_query && recv >= 0) cr_nil_slot(g, recv, out, handled, &nh);
     else if (is_out) {
-      int argc = 0; const int *argv = call_args(g->nt, id, &argc);
       for (int i = 0; i < argc && nh < 8; i++) cr_nil_slot(g, argv[i], out, handled, &nh);
     }
     /* A SAFE-NAVIGATION call (`x&.size`) skips itself on a nil receiver, so its
        receiver is a nil-safe read exactly as a `.nil?` receiver is. */
     else if (recv >= 0 && nt_safe_nav(g->nt, id))
       cr_nil_slot(g, recv, out, handled, &nh);
+    /* A HASH KEY may be nil: Ruby stores it, and a widened hash boxes it, so a
+       read used as the key of an `[]=` on the boxed carrier is nil-safe. */
+    else if (nm && sp_streq(nm, "[]=") && recv >= 0 && argc >= 1 &&
+             (cr_recv_pin_kind(g, recv) == 2 ||
+              comp_ntype(g->c, recv) == TY_POLY_POLY_HASH))
+      cr_nil_slot(g, argv[0], out, handled, &nh);
   } else if (k == NK_OrNode) {
     cr_nil_slot(g, nt_ref(g->nt, id, "left"), out, handled, &nh);
   } else if (k == NK_IfNode || k == NK_UnlessNode) {

@@ -7798,6 +7798,27 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 599: a read used as a key of a widened hash is nil-safe (1 DIFF→PASS) (2026-11-03)
+
+`test_hash_nil_key_program_last_print`: `b = [5,6][ARGV.size + 7]` is nil, then
+`seen[b] = 1` stores a nil KEY (legal). The emitted program died on the first
+line because `b`'s only read — the key of `seen[...] = ...` — was not on the
+nil-use list, so the read kept the raising form. Measured: `seen = {}` is emitted
+`Hash(SpValue, SpValue).new` and the store goes through `sp_hash_store_any`, but
+the AST node the scan sees is still the `[]=` call; the emitter's boxed-hash pin
+(`cr_recv_pin_kind == 2`) is registered at EMISSION time for an empty literal and
+is not visible to the pre-pass, while the analyzer type `TY_POLY_POLY_HASH` is
+and answers for the same carrier. The nil-use scan now counts a read used as the
+KEY of a `[]=` on such a receiver (pin kind 2 or `TY_POLY_POLY_HASH`) as
+nil-safe; a concrete `Hash(Int64, V)` is untouched. The program is byte-identical
+to CRuby; the manifest delta is exactly that one program, so the one-program
+subset is the whole regression surface (it PASSes). The sibling
+`test_hash_nil_key_local_copy` still differs (the key arrives through a local
+copy) and `test_or_default_never_nil` still needs a nil-extension WRITE plus a
+nil-safe `||` right operand. The next adoption should read **1,524 PASS / DIFF 50**
+and must REMOVE the `test_hash_nil_key_program_last_print` row. Recorded in
+`experiments/2026-11-03-hash-nil-key-nil-safe.md`.
+
 ### M3 iteration 598: run `20261103-223716` adopted (1,523 PASS) (2026-11-03)
 
 The driver's full run at the iteration-597 HEAD (`81d84db14`) is adopted and

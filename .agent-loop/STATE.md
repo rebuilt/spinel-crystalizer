@@ -1,13 +1,40 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 598: run `20261103-223716` adopted — 1,523
-PASS, 0 regressions)
-Base commit: `81d84db14` (iteration 597, nil-use tally by read node)
+Last updated: 2026-11-03 (iteration 599: a read used as a key of a widened hash
+is nil-safe; +1 DIFF→PASS)
+Base commit: `7d03a3770` (iteration 598, run `20261103-223716` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,523** adopted from `20261103-223716` (0 regressions against the 1,521
-baseline), **1,523 at HEAD**; DIFF **51** adopted (**0 fixable**, 42 structural /
-9 environmental, **0 rows owed**); BUILDFAIL **307**; EXITDIFF 2;
+baseline), **1,524 expected at HEAD** (599 +1); DIFF **51** adopted (**0
+fixable**, 42 structural / 9 environmental, **1 row owed at the next adoption**:
+REMOVE `test_hash_nil_key_program_last_print`); BUILDFAIL **307**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 599, 2026-11-03): **a read used as a key of a widened hash is
+nil-safe (1 DIFF→PASS).** `test_hash_nil_key_program_last_print` stores a nil KEY
+(`b = [5,6][ARGV.size+7]; seen[b] = 1`) and died on the first line because `b`'s
+only read was not on the nil-use list. Measured: `seen = {}` is emitted
+`Hash(SpValue, SpValue).new` and the store goes through `sp_hash_store_any`, but
+the scan's AST node is still the `[]=` call, and the boxed-hash pin
+(`cr_recv_pin_kind == 2`) is registered at EMISSION time, so the pre-pass must use
+the analyzer type `TY_POLY_POLY_HASH` instead (same carrier). The nil-use scan now
+counts a read used as the KEY of a `[]=` on such a receiver as nil-safe; a
+concrete `Hash(Int64, V)` is untouched. The program is byte-identical to CRuby;
+manifest delta exactly that one program (one-program subset, PASS), **0
+regressions**. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts
+at HEAD: **PASS 1,524 / DIFF 50 (0 fixable; 1 row owed) / EXITDIFF 2 / BUILDFAIL
+307 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-hash-nil-key-nil-safe.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,524
+PASS / DIFF 50 / BUILDFAIL 307 / REFUSED 7,276**; at that adoption REMOVE the
+`test_hash_nil_key_program_last_print` row; (2) `test_hash_nil_key_local_copy`
+(the sibling: the key arrives through a LOCAL COPY) and
+`test_or_default_never_nil` (a nil-extension WRITE plus a nil-safe `||` right
+operand) are the next measured members of the `Index out of bounds` cluster; (3)
+`test_value_leaves_logic` needs the `Array(SpValue)` parameter annotation plus the
+source widening together; (4) the RE-ITERABLE enumerator representation; (5) the
+nil-extension model; (6) the method-version family (11 DIFF rows).
 
 Status (iteration 598, 2026-11-03): **run `20261103-223716` adopted (1,523
 PASS).** The driver's full run at the iteration-597 HEAD (`81d84db14`) reports

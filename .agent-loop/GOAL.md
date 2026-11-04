@@ -1467,6 +1467,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       (`test_dir_glob_slash_and_dedup`, `test_array_literal_range_past_end`); the
       baseline is re-baselined in place and the two stale inventory rows removed,
       leaving 51 classified rows (0 fixable, 42 structural, 9 environmental).
+      Iteration 599 makes a read used as the KEY of a `[]=` on a WIDENED hash
+      nil-safe (the pre-pass must key on the analyzer type `TY_POLY_POLY_HASH`,
+      since the emitter's boxed-hash pin is registered at emission time) —
+      `test_hash_nil_key_program_last_print` **DIFF→PASS**, manifest delta exactly
+      one program, so the next adoption should read **1,524 PASS, DIFF 50**
+      (removing that row), BUILDFAIL **307**, REFUSED **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
