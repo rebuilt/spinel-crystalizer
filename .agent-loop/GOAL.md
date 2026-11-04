@@ -1324,7 +1324,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       regressions against the 1,500 baseline, its 11 transitions exactly the owed
       rows; the baseline is re-baselined in place and the 11 stale inventory rows
       removed, leaving 59 classified rows (0 fixable, 44 structural, 15
-      environmental).
+      environmental). Iteration 579 measures CRuby's compensated float `sum`
+      (Neumaier: `c += |sum| >= |x| ? (sum - t) + x : (x - t) + sum`, answer
+      `sum + c`) and lands a gated `TY_FLOAT_ARRAY` arm emitting `sp_sum_f`:
+      `test_array_sum_kahan` **DIFF→PASS**, 9-program manifest delta re-run with 0
+      regressions, so the next adoption should read **1,512 PASS, DIFF 58**
+      (1 row owed), BUILDFAIL **311**, REFUSED **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

@@ -1,13 +1,42 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 578: run `20261103-185540` adopted — 1,511
-PASS, 0 regressions; baseline and manifest re-based after the prelude edit)
-Base commit: `750da4c15` (iteration 577, `String#scan` block yield)
+Last updated: 2026-11-03 (iteration 579: `Array#sum` on a float array is
+Neumaier-compensated)
+Base commit: `27c9574c2` (iteration 578, run `20261103-185540` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,511** adopted from `20261103-185540` (0 regressions against the 1,500
-baseline), **1,511 at HEAD**; DIFF **59** adopted (**0 fixable**, 44 structural /
-15 environmental, **0 rows owed**); BUILDFAIL **311**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+baseline), **1,512 expected at HEAD** (579 +1); DIFF **58** adopted (**0
+fixable**, 44 structural / 15 environmental, **1 row owed at HEAD**); BUILDFAIL
+**311**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159**
+programs.
+
+Status (iteration 579, 2026-11-03): **`Array#sum` on a float array is
+Neumaier-compensated (1 DIFF→PASS).** Measured before writing anything: a naive
+fold gives `0.6000000000000001` for `[0.1, 0.2, 0.3]` and `0.9999999999999999`
+for ten `0.1`s; Kahan's `c = (t - sum) - y` still misses `[1e16, 1.0, -1e16]`
+and 12 of 200 random arrays; Neumaier's branch (`c += |sum| >= |x| ? (sum - t) +
+x : (x - t) + sum`, answer `sum + c`) matches CRuby on every probed case,
+including seed and block forms. A gated arm now takes `sum` on a
+`TY_FLOAT_ARRAY` receiver with no argument or a FLOAT seed (and a Float-tailed
+block) and emits `sp_sum_f(recv[, seed])`; `uses_sum_f` appends four overloads.
+An Integer seed is excluded (that is the separate `test_array_sum_float_init`
+rung). `test_array_sum_kahan` is byte-identical to CRuby and a generated
+21-array/84-sum probe is byte-identical. Manifest delta 9 programs, all re-run:
+four held PASSes stay PASS, the target **DIFF→PASS**, four BUILDFAILs unchanged,
+**0 regressions**. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2).
+Counts at HEAD: **PASS 1,512 / DIFF 58 (0 fixable, 1 row owed) / EXITDIFF 2 /
+BUILDFAIL 311 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-array-sum-float-neumaier.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,512
+PASS / DIFF 58 / BUILDFAIL 311 / REFUSED 7,276**, and at that adoption the owed
+`test_array_sum_kahan` row is removed; (2) `test_array_sum_float_init` (an INT
+array with a Float seed accumulates in floating point) is the sibling rung and
+still BUILDFAIL on the boxed-receiver path; (3) `\K`'s `=~` position model is the
+last regexp rung (`test_regexp_unsupported_escapes` needs it before its seven
+translatable lines); (4) the auto-splat residual is the WINDOW rows; (5)
+`uniq`/`eql?` for a class that DOES define `eql?`; (6) the method-version family
+(11 DIFF rows, needs the analyzer's version table).
 
 Status (iteration 578, 2026-11-03): **run `20261103-185540` adopted (1,511
 PASS).** The driver's full run at the iteration-577 HEAD (`750da4c15`) reports

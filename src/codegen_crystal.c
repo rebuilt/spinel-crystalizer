@@ -611,6 +611,8 @@ typedef struct {
                            helper (and RangeError) are appended only then. */
   int uses_sum_block;   /* a block (or poly-array) `sum` was folded through the
                            boxed sp_add_any; the helper is appended only then. */
+  int uses_sum_f;       /* `sum` on a statically FLOAT array: Ruby's
+                           Neumaier-compensated fold; appended only then. */
   int uses_sum_boxed_any; /* `sum` on a boxed catch value: the SpValue overload
                              of the fold is appended only then. */
   int uses_hash_sum;    /* a Hash#sum was emitted; Ruby's seed rule and
@@ -14747,6 +14749,35 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       }
     }
   }
+  /* Ruby's `Array#sum` on a FLOAT array is Neumaier-compensated (rb_ary_sum):
+     the naive left fold answers 0.6000000000000001 where CRuby answers 0.6, and
+     ten 0.1s sum to 0.9999999999999999 where CRuby answers 1.0. Crystal's own
+     `sum` is the naive fold, so a statically float array (and a block whose
+     result is a Float) goes through the compensated helper. A seed must be a
+     Float too: an Integer seed keeps Ruby's Integer answer for an empty array.
+     A user class's own `sum` keeps its method. */
+  if (recv >= 0 && sp_streq(name, "sum") && argc <= 1 && srt == TY_FLOAT_ARRAY &&
+      !cr_user_method_ok(g, name, srt, 0) &&
+      (argc == 0 || comp_ntype(g->c, argv[0]) == TY_FLOAT)) {
+    int tail_float = 1;
+    if (block >= 0) {
+      int sbody = nt_ref(g->nt, block, "body");
+      int stail = cr_tail_stmt(g, sbody);
+      tail_float = stail >= 0 && comp_ntype(g->c, stail) == TY_FLOAT;
+    }
+    if (tail_float) {
+      g->uses_sum_f = 1;
+      buf_puts(b, "sp_sum_f(");
+      cr_emit_recv(g, recv, b);
+      if (argc == 1) {
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[0], b);
+      }
+      buf_puts(b, ")");
+      if (block >= 0) cr_emit_block(b, g, block, 0, recv, name);
+      return 1;
+    }
+  }
   /* Ruby's `Hash#sum` folds the [key, value] PAIRS from an Integer 0: an empty
      hash answers the seed, and a non-empty one raises TypeError because 0 +
      [k, v] is not an addition. Crystal folds the pairs through `Enumerable#sum`,
@@ -27668,6 +27699,30 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "  acc\n"
     "end\n\n");
+
+  /* `sum` on a statically FLOAT array: Ruby's Neumaier-compensated fold (see
+     cr_emit_call_special). Appended only when used. */
+  if (g.uses_sum_f) buf_puts(&b,
+    "def sp_sum_f(a : Array(T)) : Float64 forall T\n"
+    "  sum = 0.0\n  c = 0.0\n"
+    "  a.each do |e|\n    x = e.to_f64\n    t = sum + x\n"
+    "    c += sum.abs >= x.abs ? (sum - t) + x : (x - t) + sum\n"
+    "    sum = t\n  end\n  sum + c\nend\n"
+    "def sp_sum_f(a : Array(T), init : Float64) : Float64 forall T\n"
+    "  sum = init\n  c = 0.0\n"
+    "  a.each do |e|\n    x = e.to_f64\n    t = sum + x\n"
+    "    c += sum.abs >= x.abs ? (sum - t) + x : (x - t) + sum\n"
+    "    sum = t\n  end\n  sum + c\nend\n"
+    "def sp_sum_f(a : Array(T), &block : T -> Float64) : Float64 forall T\n"
+    "  sum = 0.0\n  c = 0.0\n"
+    "  a.each do |e|\n    x = yield e\n    t = sum + x\n"
+    "    c += sum.abs >= x.abs ? (sum - t) + x : (x - t) + sum\n"
+    "    sum = t\n  end\n  sum + c\nend\n"
+    "def sp_sum_f(a : Array(T), init : Float64, &block : T -> Float64) : Float64 forall T\n"
+    "  sum = init\n  c = 0.0\n"
+    "  a.each do |e|\n    x = yield e\n    t = sum + x\n"
+    "    c += sum.abs >= x.abs ? (sum - t) + x : (x - t) + sum\n"
+    "    sum = t\n  end\n  sum + c\nend\n\n");
 
   /* `sum` on a BOXED catch value: the catch answers an SpValue whatever was
      thrown, so the fold opens the box first and adds each element through the

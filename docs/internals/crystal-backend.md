@@ -7798,6 +7798,26 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 579: `Array#sum` on a float array is Neumaier-compensated (1 DIFF→PASS) (2026-11-03)
+
+CRuby's float `sum` is compensated; the rule was measured before writing any
+Crystal. A naive left fold gives `0.6000000000000001` for `[0.1, 0.2, 0.3]` and
+`0.9999999999999999` for ten `0.1`s (the two differing lines). Kahan's
+`c = (t - sum) - y` still misses `[1e16, 1.0, -1e16]` and 12 of 200 random
+arrays; **Neumaier's** branch (`c += |sum| >= |x| ? (sum - t) + x : (x - t) +
+sum`, answering `sum + c`) matches CRuby on every probed case, including the
+seed and block forms. Crystal's `Array#sum` is the naive fold, so a gated arm
+now takes `sum` on a `TY_FLOAT_ARRAY` receiver with no argument or a FLOAT seed
+(and a Float-tailed block) and emits `sp_sum_f(recv[, seed])`; `uses_sum_f`
+appends four overloads implementing the measured fold. An Integer seed is
+excluded (Ruby keeps an Integer answer for an empty array; that is the separate
+`test_array_sum_float_init` rung). `test_array_sum_kahan` is byte-identical to
+CRuby and a generated 21-array/84-sum probe is byte-identical; manifest delta 9
+programs, all re-run: four held PASSes stay PASS, the target **DIFF→PASS**, four
+BUILDFAILs unchanged, 0 regressions. The next adoption should read **1,512 PASS /
+DIFF 58** (1 row owed), BUILDFAIL 311, REFUSED 7,276. Recorded in
+`experiments/2026-11-03-array-sum-float-neumaier.md`.
+
 ### M3 iteration 578: run `20261103-185540` adopted (1,511 PASS) (2026-11-03)
 
 The driver's full run at the iteration-577 HEAD (`750da4c15`) is adopted and
