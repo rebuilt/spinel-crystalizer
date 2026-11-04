@@ -7798,6 +7798,22 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 626: a local bound from a nilable getter asserts at a receiver read (1 BUILDFAIL→PASS) (2026-11-04)
+
+`m = hh.h` binds a local to a getter over a nilable ivar, so the emitted type
+is `Hash(String, String) | Nil`. The next `m["a"]` is a nil-tolerant use (an
+argument of `puts`), so the index arm emitted `m["a"]?` — but `Nil` has no
+`[]?` and the build failed. The local was not registered as nilable, so no
+`.not_nil!` was emitted at the receiver position. The first-binding rule that
+already marks pop/shift/read/wait_readable locals as `nilable_locals` now also
+marks a local whose value `cr_recv_nilable_getter`/`cr_recv_nilable_reader`
+recognises (a getter over a nilable ivar), guarded by "some read is not
+nil-safe"; `cr_emit_recv` then spells `(m).not_nil!["a"]?`.
+`test_str_str_hash_nullable_bracket_assign` is byte-identical to CRuby;
+manifest delta is exactly that program (HASH-only), **0 regressions**. Gate
+green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-04-getter-local-receiver-assert.md`.
+
 ### M3 iteration 625: `Hash#uniq` on a poly receiver answers its pairs (1 BUILDFAIL→PASS) (2026-11-04)
 
 A method whose `yield` has a Hash site beside an Array site is emitted once and

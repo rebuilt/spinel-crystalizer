@@ -1,14 +1,56 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 625: `Hash#uniq` on a poly receiver
-answers its pairs — 1 BUILDFAIL→PASS)
-Base commit: `2c634bbe9` (iteration 624, `Array#dig`)
+Last updated: 2026-11-04 (iteration 626: a local bound from a nilable getter
+asserts at a receiver read — 1 BUILDFAIL→PASS)
+Base commit: `b6cfba8ed` (iteration 625, `Hash#uniq` pairs)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,538** adopted from `20261104-124609` (0 regressions against the 1,534
-baseline), **1,542 expected at HEAD** (624 +3, 625 +1); DIFF **38** adopted (**0
-fixable**, 31 structural / 7 environmental, **1 row owed at the next adoption**:
-REMOVE `test_issue_2983`); BUILDFAIL **305** adopted (**302 expected at HEAD**);
-EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+baseline), **1,543 expected at HEAD** (624 +3, 625 +1, 626 +1); DIFF **38**
+adopted (**0 fixable**, 31 structural / 7 environmental, **1 row owed at the
+next adoption**: REMOVE `test_issue_2983`); BUILDFAIL **305** adopted (**301
+expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is
+**9,159** programs.
+
+Status (iteration 626, 2026-11-04): **a local bound from a nilable getter
+asserts at a receiver read (1 BUILDFAIL→PASS).** `m = hh.h` binds a local to a
+getter over a nilable ivar, so the emitted type is
+`Hash(String, String) | Nil`. The next `m["a"]` is a nil-tolerant use (an
+argument of `puts`), so the index arm emitted `m["a"]?` — but `Nil` has no
+`[]?`, and the build failed ("undefined method '[]?' for Nil"). In Ruby a nil
+RECEIVER is a NoMethodError; only the KEY MISS is the nil answer. The
+first-binding rule that already marks pop/shift/read/wait_readable locals as
+`nilable_locals` now also marks a local whose value
+`cr_recv_nilable_getter`/`cr_recv_nilable_reader` recognises (a getter over a
+nilable ivar), guarded by "some read is not nil-safe"; `cr_emit_recv` then
+spells `(m).not_nil!["a"]?`. The target is byte-identical to CRuby; manifest
+delta is exactly that program (HASH-only), **0 regressions**. Gate green
+(`JOBS=12`; ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS
+1,543 / DIFF 37 (0 fixable; 1 row owed) / EXITDIFF 2 / BUILDFAIL 301 /
+REFUSED 7,276**. Recorded in
+`experiments/2026-11-04-getter-local-receiver-assert.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,543
+PASS / DIFF 37 / BUILDFAIL 301 / REFUSED 7,276**; at that adoption REMOVE the
+`test_issue_2983` row; (2) the reopened-builtin dispatch model — measured in 626:
+`class Integer; def abs = "int-abs"` cannot be emitted as a `struct Int` reopen
+because Crystal's stdlib calls `Int#abs` internally (`self >> count.abs`), so
+the user method must go under a helper name with the program's own calls routed
+to it (`test_yield_receiver_builtin_reopened`; `class Float` → `struct Float64`
+is the first, insufficient piece); (3) the `yield_receiver_builtin_*` worksheet
+family (`more_array_hash_shared`, `array_hash_string_more_shared`) — Hash-site
+`flatten`/`first`/`shift`, poly `slice`, Array `assoc`/`rassoc`; (4) the
+RE-ITERABLE enumerator value (`enumerator-values` family); (5) the remaining
+class-display row `test_class_own_to_s_inspect_display` (the class-value
+surface, parked); (6) a first-class `method(:m)` VALUE
+(`test_method_obj_bare_resolves_like_call`,
+`test_combination_blockless_boxed_enumerator`); (7) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header` (caller-side
+`Array(SpValue)`/`Array(T?)` widening — measured in 614); (8)
+`test_hoisted_arg_keeps_nil` (nilable element read + dynamic `+` raising
+NoMethodError); (9) the local gap model's typed-read wall
+(`test_loop_bounded_index_read`, alias copy in
+`test_nil_narrowing_flag_window`); (10) the method-version family (11 DIFF
+rows); (11) the BUILDFAIL frontier (301, largest first-error cluster 3).
 
 Status (iteration 625, 2026-11-04): **`Hash#uniq` on a poly receiver answers
 its pairs (1 BUILDFAIL→PASS).** A method whose `yield` has a Hash site beside an

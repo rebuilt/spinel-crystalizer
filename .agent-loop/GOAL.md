@@ -1640,6 +1640,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       **BUILDFAIL→PASS** over a 6-program manifest delta (3 PASSes and one
       BUILDFAIL unchanged, 0 regressions), so the next adoption should read
       **1,542 PASS, DIFF 37, BUILDFAIL 302**.
+      Iteration 626 marks a local bound from a GETTER over a nilable ivar as
+      nilable (guarded by "some read is not nil-safe"), so `m = hh.h` then
+      `m["a"]` asserts at the receiver position and the index read keeps its
+      nil-for-a-miss `[]?` — `test_str_str_hash_nullable_bracket_assign`
+      **BUILDFAIL→PASS** over a 1-program HASH-only manifest delta, 0
+      regressions, so the next adoption should read **1,543 PASS, DIFF 37,
+      BUILDFAIL 301**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

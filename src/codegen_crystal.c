@@ -22755,6 +22755,14 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
         if (name && (cr_call_named(g, val, "wait_readable") ||
                      cr_call_named(g, val, "select")))
           cr_pin_add_local(g, &g->nilable_locals, id, name);
+        /* A local bound from a GETTER over a nilable ivar (`m = holder.h`)
+           carries a nilable emitted value; a receiver read then asserts
+           exactly as Ruby's NoMethodError would (the getter itself stays
+           nil-tolerant in a print position). */
+        if (name && val >= 0 && nt_kind(g->nt, val) == NK_CallNode &&
+            (cr_recv_nilable_getter(g, val) || cr_recv_nilable_reader(g, val)) &&
+            !cr_all_reads_nil_safe(&g->nil_uses, name))
+          cr_pin_add_local(g, &g->nilable_locals, id, name);
         if (name && cr_array_has_endless_range(g, val))
           cr_pin_add_local(g, &g->endless_sources, id, name);
         /* A local the analyzer typed as a user class but whose write emits a
