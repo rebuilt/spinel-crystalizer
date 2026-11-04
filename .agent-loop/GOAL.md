@@ -1432,7 +1432,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       against the 1,519 baseline, its two transitions exactly the owed rows
       (`test_struct_index_dynamic`, `test_inject_symbol_root`); the baseline is
       re-baselined in place and the two stale inventory rows removed, leaving 53
-      classified rows (0 fixable, 43 structural, 10 environmental).
+      classified rows (0 fixable, 43 structural, 10 environmental). Iteration 594
+      measured the next rung's exact obstacle and changed no source: the nil-use
+      machinery is already in place (`cr_maybe_missing` covers an ARRAY `[]` read,
+      and the write arm declares `T?` when every read is nil-safe), but the tally
+      prints `x reads=7 safe=6` — the `x` in `p x.size if x` is visited TWICE as
+      unsafe, and `cr_mark_narrowed_reads` only bumps `safe`, so the second visit
+      can never balance. Counts unchanged: **1,521 PASS / DIFF 53 / BUILDFAIL
+      307 / REFUSED 7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

@@ -1,13 +1,42 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 593: run `20261103-214926` adopted — 1,521
-PASS, 0 regressions)
-Base commit: `84b105590` (iteration 591, seedless symbol fold)
+Last updated: 2026-11-03 (iteration 594: the nil-use tally counts a guarded read
+twice — measured, no source change)
+Base commit: `de86f82ef` (iteration 593, run `20261103-214926` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,521** adopted from `20261103-214926` (0 regressions against the 1,519
 baseline), **1,521 at HEAD**; DIFF **53** adopted (**0 fixable**, 43 structural /
 10 environmental, **0 rows owed**); BUILDFAIL **307**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 594, 2026-11-03): **the nil-use tally counts a guarded read
+twice (measured, no source change).** The nil-flow machinery is already in place:
+the statement-write arm declares `T?` and sets `nil_ok` when
+`cr_maybe_missing(val) && cr_all_reads_nil_safe(&g->nil_uses, name)`, and
+`cr_maybe_missing` covers an ARRAY `[]` read. Instrumenting the tally for
+`test_array_literal_range_past_end` printed `x reads=7 safe=6 mm=1`, one read
+short; printing each visit showed the SAME read node (the `x` in `p x.size if
+x`) visited twice with `safe=0`. `cr_mark_narrowed_reads` deliberately bumps only
+`safe` (the generic walk is meant to count the read once), so a second unsafe
+visit can never be balanced. Three individually-correct additions were tried and
+dropped with it (`&.` receiver is nil-safe; the `if x` predicate IS the nil
+test; the child walk dedupes a repeated slot) — none moved the tally, so the
+double visit comes from the narrowed region being walked twice, not from a
+duplicated child slot. Reverted; tree at HEAD. Gate green (`JOBS=12`, ledger
+agree=107 refuse=19 diverge=2). Counts unchanged: **PASS 1,521 / DIFF 53 (0
+fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 307 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-nil-use-tally-double-visit.md`.
+
+Next item, evidence-ordered: (1) the nil-use tally: make the narrowed region
+counted ONCE (walk it in place with `safe=1` instead of a separate mark, or mark
+the body handled AND make the mark bump `reads` too), then re-run the nil-local
+programs (`test_array_literal_range_past_end`, `test_or_default_never_nil`,
+`test_hash_nil_key_program_last_print`, `test_hoisted_arg_keeps_nil`) and require
+0 PASS regressions (592 measured that a nilable read without a nil-tolerant use
+regresses six programs); (2) `test_value_leaves_logic` needs the
+`Array(SpValue)` parameter annotation plus the source widening together; (3) the
+RE-ITERABLE enumerator representation; (4) the nil-extension model; (5) the
+method-version family (11 DIFF rows); (6) the BUILDFAIL frontier (307).
 
 Status (iteration 593, 2026-11-03): **run `20261103-214926` adopted (1,521
 PASS).** The driver's full run at the iteration-591 HEAD (`84b105590`) reports

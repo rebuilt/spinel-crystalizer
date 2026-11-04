@@ -7798,6 +7798,23 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 594: the nil-use tally counts a guarded read twice (measured; no source change) (2026-11-03)
+
+The nil-flow machinery is already in place: the statement-write arm declares
+`T?` and sets `nil_ok` when `cr_maybe_missing(val) &&
+cr_all_reads_nil_safe(&g->nil_uses, name)`, and `cr_maybe_missing` already covers
+an ARRAY `[]` read. Instrumenting the tally for
+`test_array_literal_range_past_end` printed `x reads=7 safe=6 mm=1`; printing each
+visit showed the SAME read node (the `x` in `p x.size if x`) visited twice with
+`safe=0`. `cr_mark_narrowed_reads` deliberately bumps only `safe` for reads the
+plain scan did not mark, relying on the generic walk to count the read once — so
+a second unsafe visit can never be balanced. Three individually-correct additions
+were tried and dropped with it (`&.` receivers are nil-safe; the `if x` predicate
+IS the nil test; the child walk dedupes a repeated slot): none moved the tally,
+so the second visit comes from the narrowed region being walked twice. Reverted;
+the tree is at HEAD and the counts are unchanged. Recorded in
+`experiments/2026-11-03-nil-use-tally-double-visit.md`.
+
 ### M3 iteration 593: run `20261103-214926` adopted (1,521 PASS) (2026-11-03)
 
 The driver's full run at the iteration-591 HEAD (`84b105590`) is adopted and
