@@ -1375,7 +1375,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       the top-level scope — `test_exception_backtrace_empty` **DIFF→PASS**, three
       changed programs re-run with 0 regressions, so the next adoption should
       read **1,517 PASS, DIFF 57** (removing that row, adding the 584 one),
-      BUILDFAIL **308**, REFUSED **7,276**.
+      BUILDFAIL **308**, REFUSED **7,276**. Iteration 586 then renders Ruby's
+      `#<Random:0x...>` for `Random#inspect`/`#to_s` (Crystal's PCG32 shows its
+      own type and 66-character state): a pre-pass on the `Random` constant makes
+      the prelude reopen `class Random::PCG32` (Random is a module) with the
+      28-character Ruby form — `test_random_inspect` **DIFF→PASS**, three
+      changed programs re-run with 0 regressions, so the next adoption should
+      read **1,518 PASS, DIFF 56** (removing that row too), BUILDFAIL **308**,
+      REFUSED **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

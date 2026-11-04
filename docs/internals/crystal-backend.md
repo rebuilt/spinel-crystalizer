@@ -7798,6 +7798,26 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 586: `Random#inspect`/`#to_s` render Ruby's `#<Random:0x...>` (1 DIFF→PASS) (2026-11-03)
+
+`test_random_inspect` asks that `Random.new(5).inspect`/`#to_s` start with
+`#<Random:0x` and that `inspect.length` be 28; Crystal renders its own PCG32
+type and state (66 characters), so all three answers were false. Measured:
+Crystal types `Random.new` (seeded and unseeded) as `Random::PCG32`, and `Random`
+is a MODULE (`class Random` does not reopen) while `class Random::PCG32` does.
+A pre-pass sets `uses_random_inspect` when the program names the `Random`
+constant, and the prelude reopens `Random::PCG32` with Ruby's
+`inspect`/`to_s` (`#<Random:0x` + a 16-digit hex object id + `>`); `rand` keeps
+working and the address itself is never compared. `test_random_inspect` is
+byte-identical to CRuby. Manifest delta is three programs; all re-run: the target
+**DIFF→PASS**, `test_random_float_seed` stays DIFF, `test_box_random_argf` stays
+BUILDFAIL, 0 regressions. The next adoption should read **1,518 PASS / DIFF 56**
+and must REMOVE the `test_exception_backtrace_empty` and `test_random_inspect`
+rows and ADD the `test_nil_narrowing_flag_window` row from 584. Recorded in
+`experiments/2026-11-03-random-inspect-render.md` (which also records the
+`value_leaves_logic` analyzer attempt that was measured and REVERTED: the direct
+store path never reaches `widen_arg_array`'s block-parameter walk).
+
 ### M3 iteration 585: a top-level raise carries Ruby's backtrace frame (1 DIFF→PASS) (2026-11-03)
 
 `test_exception_backtrace_empty` (issue #895) printed Crystal's own call stack

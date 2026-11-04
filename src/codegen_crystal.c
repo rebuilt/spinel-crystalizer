@@ -307,6 +307,9 @@ typedef struct {
   int uses_rb_backtrace; /* the program reads Exception#backtrace: the runtime
                             carries Spinel's Ruby-shaped frame for a top-level
                             raise (the Exception reopen is emitted then). */
+  int uses_random_inspect; /* a `Random` constant is named: Ruby renders
+                              `#<Random:0x...>` where Crystal's PCG32 shows its
+                              type and state (the reopen is emitted then). */
   int uses_step_bad;    /* a numeric `step` with a non-numeric step operand
                            raises Ruby's ArgumentError (gated helper). */
   int uses_puts_val;    /* `puts` on a render-only parameter (whose String|SpStr
@@ -825,6 +828,7 @@ static void cr_pin_scope_key(char *out, size_t n, Scope *sc, const char *name);
 static TyKind cr_call_param_array_ty(CrGen *g, int recv);
 static int cr_rb_bt_frame(CrGen *g, int id, Buf *b);
 static void cr_scan_rb_backtrace(CrGen *g);
+static void cr_scan_random(CrGen *g);
 static int cr_map_type(CrGen *g, TyKind t, Buf *b);
 static void cr_class_type_name(const char *qname, int nested, char *out, size_t cap);
 /* True when some visible call site of a scope omits positional param `pi`
@@ -14336,7 +14340,19 @@ static int cr_builtin_module_name(const char *n) {
   return 0;
 }
 
-  /* Pre-emission: does the program read Exception#backtrace? Then a top-level
+  /* Pre-emission: does the program name the `Random` constant? Then Ruby's
+   `#<Random:0x...>` rendering is emitted for it (Crystal's PCG32 spells its
+   own type and state); a program without Random pays nothing. */
+static void cr_scan_random(CrGen *g) {
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_ConstantReadNode &&
+        nt_kind(g->nt, id) != NK_ConstantPathNode) continue;
+    const char *n = nt_str(g->nt, id, "name");
+    if (n && sp_streq(n, "Random")) { g->uses_random_inspect = 1; return; }
+  }
+}
+
+/* Pre-emission: does the program read Exception#backtrace? Then a top-level
    raise carries Spinel's Ruby-shaped frame (`file:line:in '<main>'`) and the
    Exception reopen is emitted; a program that never asks pays nothing. */
 static void cr_scan_rb_backtrace(CrGen *g) {
@@ -24753,6 +24769,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_gap_ivars(&g);
   cr_scan_hash_arg_boxing(&g);
   cr_scan_rb_backtrace(&g);
+  cr_scan_random(&g);
   cr_scan_freeze_facts(&g);
   cr_scan_spstr_params(&g);
   cr_scan_nilable_params(&g);
@@ -25643,6 +25660,18 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  property sp_bt : Array(String)? = nil\n"
     "  def backtrace : Array(String)\n"
     "    sp_bt || previous_def\n"
+    "  end\n"
+    "end\n\n");
+  /* Ruby's `Random#inspect`/`#to_s` answer `#<Random:0x...>` (16 hex digits of
+     the address, 28 characters); Crystal's PCG32 prints its own type name and
+     state. Appended only when the program names Random. */
+  if (g.uses_random_inspect) buf_puts(&b,
+    "class Random::PCG32\n"
+    "  def inspect(io : IO) : Nil\n"
+    "    io << \"#<Random:0x\" << object_id.to_s(16).rjust(16, '0') << \">\"\n"
+    "  end\n"
+    "  def to_s(io : IO) : Nil\n"
+    "    inspect(io)\n"
     "  end\n"
     "end\n\n");
   /* The modifier-rescue StandardError filter (see the arm): false for a user

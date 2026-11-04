@@ -1,15 +1,45 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 585: a top-level raise carries Ruby's
-backtrace frame; +1 DIFF→PASS)
-Base commit: `8af934241` (iteration 584, concrete-array block receiver)
+Last updated: 2026-11-03 (iteration 586: `Random#inspect`/`#to_s` render Ruby's
+`#<Random:0x...>`; +1 DIFF→PASS)
+Base commit: `d8eac0051` (iteration 585, Ruby backtrace frame)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,515** adopted from `20261103-201552` (0 regressions against the 1,511
-baseline), **1,517 expected at HEAD** (584 +1, 585 +1); DIFF **57** adopted
-(**0 fixable**, 43 structural / 14 environmental, **2 rows owed at the next
-adoption**: REMOVE `test_exception_backtrace_empty`, ADD
-`test_nil_narrowing_flag_window`); BUILDFAIL **309** (308 expected at HEAD);
-EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+baseline), **1,518 expected at HEAD** (584 +1, 585 +1, 586 +1); DIFF **57**
+adopted (**0 fixable**, 43 structural / 14 environmental, **3 rows owed at the
+next adoption**: REMOVE `test_exception_backtrace_empty`, REMOVE
+`test_random_inspect`, ADD `test_nil_narrowing_flag_window`); BUILDFAIL **309**
+(308 expected at HEAD); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is
+**9,159** programs.
+
+Status (iteration 586, 2026-11-03): **`Random#inspect`/`#to_s` render Ruby's
+`#<Random:0x...>` (1 DIFF→PASS).** `test_random_inspect` wants `inspect`/`to_s`
+to start with `#<Random:0x` and `inspect.length` to be 28; Crystal renders its
+own PCG32 type and state (66 chars). Measured: `Random.new` is typed
+`Random::PCG32` (seeded and unseeded) and `Random` is a MODULE, so
+`class Random::PCG32` is what reopens. A pre-pass sets `uses_random_inspect` when
+the program names the `Random` constant; the prelude reopens that class with
+Ruby's `inspect`/`to_s` (`#<Random:0x` + 16 hex digits + `>`), keeping `rand`
+working. Manifest delta is three programs; all re-run: the target **DIFF→PASS**,
+`test_random_float_seed` stays DIFF, `test_box_random_argf` stays BUILDFAIL, **0
+regressions**. The turn also MEASURED and REVERTED an analyzer attempt at the
+`value_leaves_logic` widening (`widen_arg_array` stops at a block parameter and
+the direct path never reaches it). Gate green (`JOBS=12`, ledger agree=107
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,518 / DIFF 56 (0 fixable; 3 rows
+owed) / EXITDIFF 2 / BUILDFAIL 308 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-random-inspect-render.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,518
+PASS / DIFF 56 / BUILDFAIL 308 / REFUSED 7,276**; at that adoption REMOVE the
+`test_exception_backtrace_empty` and `test_random_inspect` rows and ADD the
+`test_nil_narrowing_flag_window` row (nil-extension, structural); (2) the
+`value_leaves_logic` widening gap is measured — the direct store path never
+reaches `widen_arg_array`'s block-parameter walk, so it belongs to the boxed path
+or the emitter's pin flow; (3) the nil-extension model (array index writes past
+the end pad with nil) blocks the `Index out of bounds` write cluster; (4) the
+auto-splat WINDOW residual; (5) `uniq`/`eql?` for a class that DOES define
+`eql?`; (6) the method-version family (11 DIFF rows, needs the analyzer's version
+table).
 
 Status (iteration 585, 2026-11-03): **a top-level raise carries Ruby's backtrace
 frame (1 DIFF→PASS).** `test_exception_backtrace_empty` printed Crystal's call
