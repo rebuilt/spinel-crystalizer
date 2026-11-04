@@ -1,13 +1,42 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 588: run `20261103-205854` adopted — 1,519
-PASS, 0 regressions)
-Base commit: `fcf860919` (iteration 587, Float Random seed)
+Last updated: 2026-11-03 (iteration 589: a Struct index miss carries CRuby's
+message; +1 DIFF→PASS)
+Base commit: `fba5567ed` (iteration 588, run `20261103-205854` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,519** adopted from `20261103-205854` (0 regressions against the 1,515
-baseline), **1,519 at HEAD**; DIFF **55** adopted (**0 fixable**, 44 structural /
-11 environmental, **0 rows owed**); BUILDFAIL **307**; EXITDIFF 2;
+baseline), **1,520 expected at HEAD** (589 +1); DIFF **55** adopted (**0
+fixable**, 44 structural / 11 environmental, **1 row owed at the next adoption**:
+REMOVE `test_struct_index_dynamic`); BUILDFAIL **307**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 589, 2026-11-03): **a Struct index miss carries CRuby's
+message (1 DIFF→PASS).** `test_struct_index_dynamic` asked for four struct
+errors: CRuby answers `offset -9 too small for struct(size:2)` /
+`offset 9 too large for struct(size:2)` for an out-of-range Integer and
+`no member 'zz' in struct` for an unknown key (the `[]=` forms agree; probed
+against ruby 4.0.6 — `offset #{key}` quotes the ORIGINAL index and the bounds are
+`key < -size` / `key >= size`). The generated Struct/Data `[]`/`[]=` wrote
+`IndexError.new("bad index")` and `NameError.new("no member")`; they now write
+CRuby's texts, with the bound check split so each side names its own offset.
+Manifest delta is 49 programs (the methods are generated per type); all re-run:
+31 PASS stay PASS, 18 stay BUILDFAIL, only the target **DIFF→PASS**, **0
+regressions**. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2).
+Counts at HEAD: **PASS 1,520 / DIFF 54 (0 fixable; 1 row owed) / EXITDIFF 2 /
+BUILDFAIL 307 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-struct-index-miss-message.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,520
+PASS / DIFF 54 / BUILDFAIL 307 / REFUSED 7,276**; at that adoption REMOVE the
+`test_struct_index_dynamic` row; (2) the nil-extension model (an array index write
+past the end pads with nil) is the measured blocker of
+`test_nil_narrowing_flag_window` and the `Index out of bounds` write cluster;
+(3) the `value_leaves_logic` widening gap: measured this session — the pass that
+folds push evidence never calls `push_escape_widen` for a parameter receiver (a
+debug print showed zero calls for that program), so the trace continues from the
+pass's local/param branch; (4) the auto-splat WINDOW residual; (5) `uniq`/`eql?`
+for a class that DOES define `eql?`; (6) the method-version family (11 DIFF
+rows).
 
 Status (iteration 588, 2026-11-03): **run `20261103-205854` adopted (1,519
 PASS).** The driver's full run at the iteration-587 HEAD (`fcf860919`) reports

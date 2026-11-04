@@ -23763,13 +23763,14 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
       buf_puts(b, "  def [](key : Symbol)\n    case key\n");
       for (int i = 0; i < ci->nivars; i++)
         buf_printf(b, "    when %s:%s then %s\n", "", ci->ivars[i] + 1, ci->ivars[i]);
-      buf_puts(b, "    else raise NameError.new(\"no member\")\n    end\n  end\n");
+      buf_puts(b, "    else raise NameError.new(\"no member '#{key}' in struct\")\n    end\n  end\n");
       buf_puts(b, "  def [](key : String)\n    case key\n");
       for (int i = 0; i < ci->nivars; i++)
         buf_printf(b, "    when \"%s\" then %s\n", ci->ivars[i] + 1, ci->ivars[i]);
-      buf_puts(b, "    else raise NameError.new(\"no member\")\n    end\n  end\n");
+      buf_puts(b, "    else raise NameError.new(\"no member '#{key}' in struct\")\n    end\n  end\n");
       buf_printf(b, "  def [](key : Int64)\n    i = key < 0 ? key + %d : key\n", ci->nivars);
-      buf_printf(b, "    if i < 0 || i >= %d; raise IndexError.new(\"bad index\"); end\n", ci->nivars);
+      buf_printf(b, "    if i < 0; raise IndexError.new(\"offset #{key} too small for struct(size:%d)\"); end\n", ci->nivars);
+      buf_printf(b, "    if i >= %d; raise IndexError.new(\"offset #{key} too large for struct(size:%d)\"); end\n", ci->nivars, ci->nivars);
       buf_puts(b, "    case i\n");
       for (int i = 0; i < ci->nivars; i++)
         buf_printf(b, "    when %d then %s\n", i, ci->ivars[i]);
@@ -23802,7 +23803,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
             buf_printf(b, "    when :%s then %s = value\n", ci->ivars[i] + 1, ci->ivars[i]);
           free(m.p);
         }
-        buf_puts(b, "    else raise NameError.new(\"no member\")\n    end\n  end\n");
+        buf_puts(b, "    else raise NameError.new(\"no member '#{key}' in struct\")\n    end\n  end\n");
 
         buf_printf(b, "  def []=(key : String, value : %s)\n    case key\n", t.p);
         for (int i = 0; i < ci->nivars; i++) {
@@ -23812,11 +23813,12 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
             buf_printf(b, "    when \"%s\" then %s = value\n", ci->ivars[i] + 1, ci->ivars[i]);
           free(m.p);
         }
-        buf_puts(b, "    else raise NameError.new(\"no member\")\n    end\n  end\n");
+        buf_puts(b, "    else raise NameError.new(\"no member '#{key}' in struct\")\n    end\n  end\n");
 
         buf_printf(b, "  def []=(key : Int64, value : %s)\n", t.p);
         buf_printf(b, "    i = key < 0 ? key + %d : key\n", ci->nivars);
-        buf_printf(b, "    if i < 0 || i >= %d; raise IndexError.new(\"bad index\"); end\n", ci->nivars);
+        buf_printf(b, "    if i < 0; raise IndexError.new(\"offset #{key} too small for struct(size:%d)\"); end\n", ci->nivars);
+      buf_printf(b, "    if i >= %d; raise IndexError.new(\"offset #{key} too large for struct(size:%d)\"); end\n", ci->nivars, ci->nivars);
         buf_puts(b, "    case i\n");
         for (int i = 0; i < ci->nivars; i++) {
           Buf m; memset(&m, 0, sizeof m);

@@ -7798,6 +7798,24 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 589: a Struct index miss carries CRuby's message (1 DIFF→PASS) (2026-11-03)
+
+`test_struct_index_dynamic` asked for four struct reads' errors: CRuby answers
+`offset -9 too small for struct(size:2)` / `offset 9 too large for struct(size:2)`
+for an out-of-range Integer and `no member 'zz' in struct` for an unknown key
+(the `[]=` forms have the same texts; probed against ruby 4.0.6, and
+`offset #{key}` quotes the ORIGINAL index while the bound tests are
+`key < -size` / `key >= size`). The synthesized Struct/Data `[]` and `[]=`
+raised `IndexError.new("bad index")` and `NameError.new("no member")`; they now
+write CRuby's texts, with the bound check split in two so each side names its own
+offset. `test_struct_index_dynamic` is byte-identical to CRuby. The methods are
+generated per type, so the manifest delta is 49 programs (every emitted program
+with a Struct/Data class); all 49 were re-run: 31 PASS stay PASS, 18 stay
+BUILDFAIL, the only transition is the target **DIFF→PASS**, 0 regressions. The
+next adoption should read **1,520 PASS / DIFF 54** and must REMOVE the
+`test_struct_index_dynamic` row. Recorded in
+`experiments/2026-11-03-struct-index-miss-message.md`.
+
 ### M3 iteration 588: run `20261103-205854` adopted (1,519 PASS) (2026-11-03)
 
 The driver's full run at the iteration-587 HEAD (`fcf860919`) is adopted and

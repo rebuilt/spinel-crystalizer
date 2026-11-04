@@ -1394,7 +1394,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       1,515 baseline, its five transitions exactly the owed steps of 584–587; the
       baseline is re-baselined in place (three inventory rows removed, the
       `test_nil_narrowing_flag_window` row added), leaving 55 classified rows
-      (0 fixable, 44 structural, 11 environmental).
+      (0 fixable, 44 structural, 11 environmental). Iteration 589 gives a Struct
+      index miss CRuby's exact message (the generated `[]`/`[]=` wrote "bad
+      index"/"no member"): `offset <key> too small|too large for struct(size:N)`
+      and `no member '<key>' in struct`, the bound check split so each side names
+      its own offset — `test_struct_index_dynamic` **DIFF→PASS**, 49-program
+      manifest delta (every Struct-using program) re-run with 0 regressions, so
+      the next adoption should read **1,520 PASS, DIFF 54** (removing that row),
+      BUILDFAIL **307**, REFUSED **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
