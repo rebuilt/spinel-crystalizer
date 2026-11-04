@@ -7798,6 +7798,26 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 581: a block over an identity-forwarder call binds the concrete element (1 BUILDFAIL→PASS) (2026-11-03)
+
+`test_array_sum_float_init` still failed after 580 because
+`ai([1,2,3]).sum(0.0) { |x| ... }` bound `x` through `sp_unbox_i` while the
+receiver is `Array(Int64)`. `def ai(x); x; end` is monomorphized
+`x : Array(Int64)` and returns that array, so the yielded element is an `Int64`.
+`cr_emit_block` decides `widen_block` from `(recv_ty == TY_POLY_ARRAY &&
+yt[0] == TY_POLY) || recv_pinned`; a debug print showed `recv_ty` is the
+concrete `TY_INT_ARRAY`, but `recv_pinned` (which `cr_recv_pin_kind`'s call-node
+branch reports for a call it believes answers a container) is 1 and wrong for an
+identity forwarder. `cr_call_param_array_ty()` now answers the callee parameter's
+type when a call's whole body is a single read of one parameter and that
+parameter is a CONCRETE array kind, and `widen_block` is turned off for such a
+receiver: the call emits the parameter's own array, so the element is concrete
+and the binding is the identity. `test_array_sum_float_init` is byte-identical to
+CRuby (**BUILDFAIL→PASS**). Manifest delta is exactly that one program, so the
+one-program subset run is the complete regression surface. The next adoption
+should read **1,514 PASS / DIFF 58** (3 rows owed), BUILDFAIL 309, REFUSED 7,276.
+Recorded in `experiments/2026-11-03-identity-forwarder-block-element.md`.
+
 ### M3 iteration 580: an empty array literal takes the callee's array type, and a string-seed `sum` keeps its seed (1 BUILDFAIL→PASS) (2026-11-03)
 
 Entered from `test_array_sum_float_init`, whose first error was

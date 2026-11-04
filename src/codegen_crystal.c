@@ -819,6 +819,7 @@ static int cr_class_inherits_ivar(CrGen *g, ClassInfo *ci, const char *name);
 static Scope *cr_callee_scope(CrGen *g, const char *name, TyKind rt, int bare);
 static int cr_emitted_parent(CrGen *g, ClassInfo *ci);
 static void cr_pin_scope_key(char *out, size_t n, Scope *sc, const char *name);
+static TyKind cr_call_param_array_ty(CrGen *g, int recv);
 static int cr_map_type(CrGen *g, TyKind t, Buf *b);
 static void cr_class_type_name(const char *qname, int nested, char *out, size_t cap);
 /* True when some visible call site of a scope omits positional param `pi`
@@ -4406,6 +4407,39 @@ static int cr_recv_gap_array(CrGen *g, int recv) {
     return sc && sc->class_id >= 0 && cr_ivar_gap_pinned(g, sc->class_id, n);
   }
   return cr_pin_has(g, &g->gap_arrays, lr, n);
+}
+
+/* The analyzer type of the parameter a call hands back unchanged: an identity
+   forwarder `def f(x); x; end` called as `f(a)` emits a value of the
+   PARAMETER's type (`Array(Int64)` from its other call sites), while the
+   analyzer's own type for the call result stays poly. Answers TY_UNKNOWN
+   unless the callee's body is a single read of a parameter and that parameter
+   is a CONCRETE array type (a poly array or a pivot receiver keeps its own
+   path). Used so a block over such a receiver binds the concrete element
+   instead of unboxing it. */
+static TyKind cr_call_param_array_ty(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_CallNode) return TY_UNKNOWN;
+  int r = nt_ref(g->nt, recv, "receiver");
+  const char *nm = nt_str(g->nt, recv, "name");
+  int argc = 0; call_args(g->nt, recv, &argc);
+  if (!nm || r >= 0 || argc < 1) return TY_UNKNOWN;
+  Scope *callee = cr_callee_scope(g, nm, TY_UNKNOWN, 1);
+  if (!callee || callee->is_cmethod || callee->body < 0) return TY_UNKNOWN;
+  int stmt = callee->body;
+  const char *bt = nt_type(g->nt, callee->body);
+  if (bt && sp_streq(bt, "StatementsNode")) {
+    int n = 0; const int *arr = nt_arr(g->nt, callee->body, "body", &n);
+    if (n != 1) return TY_UNKNOWN;
+    stmt = arr[0];
+  }
+  if (stmt < 0 || nt_kind(g->nt, stmt) != NK_LocalVariableReadNode)
+    return TY_UNKNOWN;
+  const char *pn = nt_str(g->nt, stmt, "name");
+  LocalVar *lv = pn ? scope_local(callee, pn) : NULL;
+  if (!lv || !lv->is_param) return TY_UNKNOWN;
+  TyKind t = lv->type;
+  if (!ty_is_array(t) || t == TY_POLY_ARRAY) return TY_UNKNOWN;
+  return t;
 }
 
 /* The ivar name (WITHOUT the `@`) that a zero-argument method answers when its
@@ -10783,6 +10817,15 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
   int map_bang = meth && (sp_streq(meth, "map!") || sp_streq(meth, "collect!"));
   int widen_block = CR_POLY_CONTAINERS && pn == 1 && nyield == 1 && !map_bang &&
                     ((recv_ty == TY_POLY_ARRAY && yt[0] == TY_POLY) || recv_pinned);
+  /* A call that hands its parameter back unchanged (`def f(x); x; end`) is
+     emitted with the PARAMETER's type, but the analyzer leaves the call's own
+     result poly. When that parameter is a concrete array, the yielded element is
+     concrete, so the block parameter must NOT be unboxed (`x = elem`, not
+     `x = sp_unbox_i(elem)`); a pinned receiver keeps its own boxing. */
+  if (widen_block) {
+    TyKind pty = cr_call_param_array_ty(g, recv);
+    if (pty != TY_UNKNOWN) widen_block = 0;
+  }
 
   /* Ruby auto-splats only when the block asks for more values than the iterator
      yields. A parenthesized `|(a, b)|` was already desugared upstream into a

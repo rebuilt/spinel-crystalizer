@@ -1337,7 +1337,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       (`sp_sum_block_seed`) instead of folding from Integer 0 —
       `test_reduce_seed_kinds` **BUILDFAIL→PASS**, 12-program manifest delta
       re-run with 0 regressions, so the next adoption should read **1,513 PASS,
-      DIFF 58** (2 rows owed), BUILDFAIL **310**, REFUSED **7,276**.
+      DIFF 58** (2 rows owed), BUILDFAIL **310**, REFUSED **7,276**. Iteration
+      581 fixes the sibling row's remaining obstacle:
+      `ai([1,2,3]).sum(0.0) { |x| ... }` bound `x` through `sp_unbox_i` while the
+      identity forwarder `def ai(x); x; end` returns its concrete
+      `Array(Int64)` parameter (`cr_call_param_array_ty` turns `widen_block`
+      off for that shape) — `test_array_sum_float_init` **BUILDFAIL→PASS**,
+      manifest delta exactly one program, so the next adoption should read
+      **1,514 PASS, DIFF 58** (3 rows owed), BUILDFAIL **309**, REFUSED
+      **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

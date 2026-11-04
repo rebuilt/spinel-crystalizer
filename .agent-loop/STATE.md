@@ -1,14 +1,43 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 580: an empty array literal takes the
-callee's array type, and a string-seed `sum` keeps its seed)
-Base commit: `f46ebecfb` (iteration 579, Neumaier float `sum`)
+Last updated: 2026-11-03 (iteration 581: a block over an identity-forwarder call
+binds the concrete element)
+Base commit: `af42e48f9` (iteration 580, empty-array argument pin + string-seed
+`sum`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,511** adopted from `20261103-185540` (0 regressions against the 1,500
-baseline), **1,513 expected at HEAD** (579 +1, 580 +1); DIFF **58** adopted (**0
-fixable**, 44 structural / 15 environmental, **2 rows owed at HEAD**); BUILDFAIL
-**311** (310 expected at HEAD); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**.
-Corpus is **9,159** programs.
+baseline), **1,514 expected at HEAD** (579 +1, 580 +1, 581 +1); DIFF **58**
+adopted (**0 fixable**, 44 structural / 15 environmental, **3 rows owed at
+HEAD**); BUILDFAIL **311** (309 expected at HEAD); EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 581, 2026-11-03): **a block over an identity-forwarder call
+binds the concrete element (1 BUILDFAIL→PASS).** After 580,
+`test_array_sum_float_init` still failed because
+`ai([1,2,3]).sum(0.0) { |x| ... }` bound `x` through `sp_unbox_i` while the
+receiver is `Array(Int64)`. `cr_emit_block` decides `widen_block` from
+`(recv_ty == TY_POLY_ARRAY && yt[0] == TY_POLY) || recv_pinned`; a debug print
+showed `recv_ty` is the concrete `TY_INT_ARRAY`, but `recv_pinned` (which
+`cr_recv_pin_kind`'s call-node branch reports for a call it believes answers a
+container) is 1 — wrong for `def ai(x); x; end`, which returns its parameter.
+`cr_call_param_array_ty()` now answers the callee parameter's type when a call's
+whole body is a single read of one parameter and that parameter is a CONCRETE
+array kind, and `widen_block` is turned off for such a receiver, so the binding
+is the identity. `test_array_sum_float_init` is byte-identical to CRuby
+(**BUILDFAIL→PASS**); the manifest delta is exactly that one program. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,514 /
+DIFF 58 (0 fixable, 3 rows owed) / EXITDIFF 2 / BUILDFAIL 309 / REFUSED 7,276**.
+Recorded in `experiments/2026-11-03-identity-forwarder-block-element.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,514
+PASS / DIFF 58 / BUILDFAIL 309 / REFUSED 7,276**, and at that adoption the THREE
+owed rows (`test_array_sum_kahan`, `test_reduce_seed_kinds`,
+`test_array_sum_float_init`) are removed; (2) `\K`'s `=~` position model is the
+last regexp rung (`test_regexp_unsupported_escapes` needs it before its seven
+translatable lines); (3) the auto-splat residual is the WINDOW rows; (4)
+`uniq`/`eql?` for a class that DOES define `eql?`; (5) the method-version family
+(11 DIFF rows, needs the analyzer's version table); (6) the parked class-value
+and boxed-container models.
 
 Status (iteration 580, 2026-11-03): **an empty array literal takes the callee's
 array type, and a string-seed `sum` keeps its seed (1 BUILDFAIL→PASS).** Entered
