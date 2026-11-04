@@ -356,11 +356,11 @@ REFUSED     test_array_subclass_super_fetch_block
 REFUSED     test_array_subclass_typed_poly
 REFUSED     test_array_sum_block_seed_other_class
 PASS        test_array_sum_concat_init
-BUILDFAIL   test_array_sum_float_init
+PASS   test_array_sum_float_init
 REFUSED     test_array_sum_float_seed_compensated
 REFUSED     test_array_sum_float_seed_complex
 REFUSED     test_array_sum_float_seed_non_number
-DIFF        test_array_sum_kahan
+PASS        test_array_sum_kahan
 REFUSED     test_array_sum_mixed_compensated
 REFUSED     test_array_sum_native_paths
 REFUSED     test_array_sum_seed_classes
@@ -6823,7 +6823,7 @@ REFUSED     test_reduce_no_init_hash_merge
 PASS        test_reduce_numeric_promotion
 REFUSED     test_reduce_root
 REFUSED     test_reduce_seed_bitop_bignum
-BUILDFAIL   test_reduce_seed_kinds
+PASS   test_reduce_seed_kinds
 PASS        test_reduce_symbol_only_method
 DIFF        test_reduce_symbol_versions
 REFUSED     test_reduce_tail_element_read
@@ -6945,7 +6945,7 @@ REFUSED     test_regexp_union_splat
 REFUSED     test_regexp_union_splat_scalar
 REFUSED     test_regexp_union_strings
 REFUSED     test_regexp_unknown_group_name
-DIFF        test_regexp_unsupported_escapes
+PASS        test_regexp_unsupported_escapes
 REFUSED     test_regexp_vm_state_first_search
 REFUSED     test_regex_sub_backref
 PASS        test_regex_unanchored_class_seq

@@ -1353,6 +1353,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       from a Ruby error — `test_regexp_unsupported_escapes` **DIFF→PASS**,
       manifest delta exactly one program, so the next adoption should read
       **1,515 PASS, DIFF 57** (4 rows owed), BUILDFAIL **309**, REFUSED **7,276**.
+      Run `20261103-201552` (the driver's full run at the 582 HEAD) is then
+      ADOPTED: **1,515 PASS / DIFF 57 / EXITDIFF 2 / BUILDFAIL 309 / REFUSED
+      7,276**, 0 regressions against the 1,511 baseline, its four transitions
+      exactly the owed steps (two DIFF→PASS, two BUILDFAIL→PASS); the baseline is
+      re-baselined in place and the two stale inventory rows removed, leaving
+      57 classified rows (0 fixable, 43 structural, 14 environmental).
       The
       previous adoptions were 1,090 from
       `20261029-014342`

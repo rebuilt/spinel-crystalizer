@@ -4,7 +4,6 @@
 test_array_eql_to_ary_operand	coercion	structural
 test_array_literal_range_past_end	nil-boundary	structural
 test_array_nil_bit_after_shift_and_backtrack	nil-extension	structural
-test_array_sum_kahan	float-math	environmental
 test_call_plan_target_view	method-version	structural
 test_class_own_to_s_inspect_display	display	structural
 test_cmethod_yield_method_object_block	core-semantics	structural
@@ -39,7 +38,6 @@ test_random_inspect	random	environmental
 test_reduce_symbol_versions	method-version	structural
 test_regexp_pike_capture_and_bol	regexp	structural
 test_regexp_split_compat	regexp	environmental
-test_regexp_unsupported_escapes	regexp	structural
 test_reopen_redef_poly_call_between	method-version	structural
 test_reopen_redef_subclass_override_between	method-version	structural
 test_require_dead_branch_shebang_entry	oracle-drift	environmental

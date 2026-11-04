@@ -7798,6 +7798,22 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 583: run `20261103-201552` adopted (1,515 PASS) (2026-11-03)
+
+The driver's full run at the iteration-582 HEAD (`fb6d6ddf5`) is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,515 /
+DIFF 57 / EXITDIFF 2 / BUILDFAIL 309 / BUILDTIMEOUT 0 / REFUSED 7,276** over
+9,159 programs, with `crystal_corpus_gate.sh` reporting 0 regressions against the
+1,511 baseline. Its four transitions are exactly the owed steps of iterations
+579–582: `test_array_sum_kahan` and `test_regexp_unsupported_escapes` DIFF→PASS,
+`test_reduce_seed_kinds` and `test_array_sum_float_init` BUILDFAIL→PASS. The
+baseline is re-baselined IN PLACE (four changed status rows, order and row count
+unchanged) and the two stale INVENTORY rows (`test_array_sum_kahan`,
+`test_regexp_unsupported_escapes` — the BUILDFAIL→PASS rows never had one) are
+removed, leaving **57 classified rows: 0 fixable, 43 structural, 14
+environmental** with a clean inventory check. Gate green (`JOBS=12`, ledger
+agree=107 refuse=19 diverge=2). No experiment note (no source change).
+
 ### M3 iteration 582: the regexp unknown-escape dialect closes the last regexp row (1 DIFF→PASS) (2026-11-03)
 
 `test_regexp_unsupported_escapes` had eleven escaping differences, each measured

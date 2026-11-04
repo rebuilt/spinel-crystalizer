@@ -1,14 +1,36 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 582: the regexp unknown-escape dialect
-closes the last regexp row)
-Base commit: `308a1f670` (iteration 581, identity-forwarder block element)
+Last updated: 2026-11-03 (iteration 583: run `20261103-201552` adopted — 1,515
+PASS, 0 regressions)
+Base commit: `fb6d6ddf5` (iteration 582, regexp unknown-escape dialect)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,511** adopted from `20261103-185540` (0 regressions against the 1,500
-baseline), **1,515 expected at HEAD** (579 +1, 580 +1, 581 +1, 582 +1); DIFF
-**58** adopted (**0 fixable**, 44 structural / 15 environmental, **4 rows owed at
-HEAD**); BUILDFAIL **311** (309 expected at HEAD); EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,276**. Corpus is **9,159** programs.
+PASS **1,515** adopted from `20261103-201552` (0 regressions against the 1,511
+baseline), **1,515 at HEAD**; DIFF **57** adopted (**0 fixable**, 43 structural /
+14 environmental, **0 rows owed**); BUILDFAIL **309**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 583, 2026-11-03): **run `20261103-201552` adopted (1,515
+PASS).** The driver's full run at the iteration-582 HEAD (`fb6d6ddf5`) reports
+**PASS 1,515 / DIFF 57 / EXITDIFF 2 / BUILDFAIL 309 / REFUSED 7,276** over 9,159
+programs and `crystal_corpus_gate.sh` reports **PASS (1,515 baselined after the
+in-place re-baseline, 0 regressions)**. Its four transitions are exactly the owed
+steps of 579–582: `test_array_sum_kahan` and `test_regexp_unsupported_escapes`
+DIFF→PASS, `test_reduce_seed_kinds` and `test_array_sum_float_init`
+BUILDFAIL→PASS. The baseline is re-baselined IN PLACE (four changed status rows,
+order and row count unchanged) and the two stale inventory rows are removed,
+leaving **57 classified rows: 0 fixable, 43 structural, 14 environmental** with a
+clean inventory check. Gate green (`JOBS=12`, ledger agree=107 refuse=19
+diverge=2). No experiment note (no source change).
+
+Next item, evidence-ordered: (1) the nil-flow-through-locals rung is the measured
+blocker of the largest remaining crash cluster (nine DIFFs die on an
+`Index out of bounds` from a read the analyzer knows may be nil — `a =
+[1, 2][i]` then `a || 0`, and `a` is emitted `Int64` because the write is not
+nil-aware); (2) the auto-splat residual is the WINDOW rows; (3) `uniq`/`eql?`
+for a class that DOES define `eql?`; (4) the method-version family (11 DIFF rows,
+needs the analyzer's version table); (5) the parked class-value and
+boxed-container models; (6) the BUILDFAIL frontier (309, largest first-error
+cluster 3).
 
 Status (iteration 582, 2026-11-03): **the regexp unknown-escape dialect closes
 the last regexp row (1 DIFF→PASS).** Every construct was measured in CRuby and
