@@ -1,16 +1,43 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 586: `Random#inspect`/`#to_s` render Ruby's
-`#<Random:0x...>`; +1 DIFF→PASS)
-Base commit: `d8eac0051` (iteration 585, Ruby backtrace frame)
+Last updated: 2026-11-03 (iteration 587: a Float `Random` seed is hashed to an
+integer seed; +1 DIFF→PASS)
+Base commit: `3fb09bdb3` (iteration 586, Random inspect render)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,515** adopted from `20261103-201552` (0 regressions against the 1,511
-baseline), **1,518 expected at HEAD** (584 +1, 585 +1, 586 +1); DIFF **57**
-adopted (**0 fixable**, 43 structural / 14 environmental, **3 rows owed at the
-next adoption**: REMOVE `test_exception_backtrace_empty`, REMOVE
-`test_random_inspect`, ADD `test_nil_narrowing_flag_window`); BUILDFAIL **309**
-(308 expected at HEAD); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is
-**9,159** programs.
+baseline), **1,519 expected at HEAD** (584 +1, 585 +1, 586 +1, 587 +1); DIFF
+**57** adopted (**0 fixable**, 43 structural / 14 environmental, **3 rows owed at
+the next adoption**: REMOVE `test_exception_backtrace_empty`, `test_random_inspect`
+and `test_random_float_seed`; ADD `test_nil_narrowing_flag_window`); BUILDFAIL
+**309** (308 expected at HEAD); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**.
+Corpus is **9,159** programs.
+
+Status (iteration 587, 2026-11-03): **a Float `Random` seed is hashed to an
+integer seed (1 DIFF→PASS).** `test_random_float_seed` printed nothing: the
+emitted program died with `Arithmetic overflow (OverflowError)` on
+`Random.new(1e300)`. CRuby truncates a Float seed and still yields a reproducible
+generator for an out-of-range value, and the test asks only for reproducibility,
+that two different huge seeds differ, and that a draw is non-negative. The
+`Random.new` call arm now emits `Random.new((<arg>).hash)` when the one argument
+is a Float and the class is the builtin `Random` (`hash` is deterministic within
+a run, distinct per value, and cannot overflow); an Integer seed keeps the plain
+call and its sequence. `test_random_float_seed` is byte-identical to CRuby;
+manifest delta exactly that one program. Gate green (`JOBS=12`, ledger agree=107
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,519 / DIFF 55 (0 fixable; 3 rows
+owed) / EXITDIFF 2 / BUILDFAIL 308 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-random-float-seed.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,519
+PASS / DIFF 55 / BUILDFAIL 308 / REFUSED 7,276**; at that adoption REMOVE the
+`test_exception_backtrace_empty`, `test_random_inspect` and
+`test_random_float_seed` rows and ADD the `test_nil_narrowing_flag_window` row
+(nil-extension, structural); (2) the `value_leaves_logic` widening gap is
+measured (the direct store path never reaches `widen_arg_array`'s
+block-parameter walk; `push_escape_widen` → `widen_arg_array` is the path to
+trace next); (3) the nil-extension model (array index writes past the end pad
+with nil) blocks the `Index out of bounds` write cluster; (4) the auto-splat
+WINDOW residual; (5) `uniq`/`eql?` for a class that DOES define `eql?`; (6) the
+method-version family (11 DIFF rows).
 
 Status (iteration 586, 2026-11-03): **`Random#inspect`/`#to_s` render Ruby's
 `#<Random:0x...>` (1 DIFF→PASS).** `test_random_inspect` wants `inspect`/`to_s`

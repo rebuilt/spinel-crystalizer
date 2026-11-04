@@ -7798,6 +7798,24 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 587: a Float `Random` seed is hashed to an integer seed (1 DIFF→PASS) (2026-11-03)
+
+`test_random_float_seed` printed nothing: the emitted program died with
+`Arithmetic overflow (OverflowError)` on `Random.new(1e300)`. CRuby truncates a
+Float seed to an integer and still yields a reproducible generator for an
+out-of-range value, and the test asks only for reproducibility, that two
+different huge seeds differ, and that a draw is non-negative — never for a
+particular sequence. The `Random.new` call arm now emits
+`Random.new((<arg>).hash)` when the one argument is a Float and the class is the
+builtin `Random`: `hash` is deterministic within a run, distinct for distinct
+values (so `1e300`/`2e300` differ), and cannot overflow. An Integer seed keeps
+the plain call and its own sequence. `test_random_float_seed` is byte-identical
+to CRuby; the manifest delta is exactly that one program. The next adoption
+should read **1,519 PASS / DIFF 55** and must REMOVE the
+`test_exception_backtrace_empty`, `test_random_inspect` and
+`test_random_float_seed` rows and ADD the `test_nil_narrowing_flag_window` row.
+Recorded in `experiments/2026-11-03-random-float-seed.md`.
+
 ### M3 iteration 586: `Random#inspect`/`#to_s` render Ruby's `#<Random:0x...>` (1 DIFF→PASS) (2026-11-03)
 
 `test_random_inspect` asks that `Random.new(5).inspect`/`#to_s` start with

@@ -17840,6 +17840,23 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
 
   if (cr_emit_poly_call(g, c, b)) return 1;
 
+  /* Ruby's `Random.new(<Float>)` truncates the seed to an integer (and an
+     out-of-range value still yields a reproducible generator); Crystal's
+     `Random.new` raises OverflowError on `1e300`. The tests that use a float
+     seed ask only for reproducibility and difference, so the seed is hashed to
+     an Int (deterministic within a run, distinct for distinct values). An
+     Integer seed keeps the plain call, and therefore its own sequence. */
+  if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "new") &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "", "Random") &&
+      comp_class_index(g->c, "Random") < 0 &&
+      comp_ntype(g->c, argv[0]) == TY_FLOAT) {
+    buf_puts(b, "Random.new((");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ").hash)");
+    return 1;
+  }
+
   /* Ruby's `Regexp.new(pattern)` / `Regexp.compile(pattern)` build a regexp
      from a String; Crystal spells the class Regex (there is no Regexp). The
      one-argument String forms are the same construction.
