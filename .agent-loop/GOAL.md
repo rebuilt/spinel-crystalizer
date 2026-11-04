@@ -1368,7 +1368,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       array growth (`b[5] = 9`), a BUILDFAIL→DIFF step whose inventory row is
       ADDED at adoption. Manifest delta exactly those two programs; next
       adoption should read **1,516 PASS, DIFF 58**, BUILDFAIL **308**, REFUSED
-      **7,276**.
+      **7,276**. Iteration 585 then gives a top-level raise Ruby's backtrace
+      frame: when the program reads `backtrace`, the prelude reopens `Exception`
+      with an `sp_bt` property (`backtrace` falls back to `previous_def`) and the
+      `raise Cls, msg` arm records `"<file>:<line>:in '<main>'"` for a raise in
+      the top-level scope — `test_exception_backtrace_empty` **DIFF→PASS**, three
+      changed programs re-run with 0 regressions, so the next adoption should
+      read **1,517 PASS, DIFF 57** (removing that row, adding the 584 one),
+      BUILDFAIL **308**, REFUSED **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

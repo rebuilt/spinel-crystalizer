@@ -304,6 +304,9 @@ typedef struct {
   int uses_named_error; /* a builtin exception class whose Crystal spelling is a
                            DIFFERENT class was raised; SpNamedError (carrying the
                            RUBY name) and the name helpers are appended then. */
+  int uses_rb_backtrace; /* the program reads Exception#backtrace: the runtime
+                            carries Spinel's Ruby-shaped frame for a top-level
+                            raise (the Exception reopen is emitted then). */
   int uses_step_bad;    /* a numeric `step` with a non-numeric step operand
                            raises Ruby's ArgumentError (gated helper). */
   int uses_puts_val;    /* `puts` on a render-only parameter (whose String|SpStr
@@ -820,6 +823,8 @@ static Scope *cr_callee_scope(CrGen *g, const char *name, TyKind rt, int bare);
 static int cr_emitted_parent(CrGen *g, ClassInfo *ci);
 static void cr_pin_scope_key(char *out, size_t n, Scope *sc, const char *name);
 static TyKind cr_call_param_array_ty(CrGen *g, int recv);
+static int cr_rb_bt_frame(CrGen *g, int id, Buf *b);
+static void cr_scan_rb_backtrace(CrGen *g);
 static int cr_map_type(CrGen *g, TyKind t, Buf *b);
 static void cr_class_type_name(const char *qname, int nested, char *out, size_t cap);
 /* True when some visible call site of a scope omits positional param `pi`
@@ -12685,7 +12690,9 @@ static int cr_emit_kernel_call(CrGen *g, const CrCall *c, Buf *b) {
         }
         buf_printf(b, "raise(%s.new(", cn);
         cr_emit_expr(g, argv[1], b);
-        buf_puts(b, "))");
+        buf_puts(b, ")");
+        cr_rb_bt_frame(g, id, b);
+        buf_puts(b, ")");
         return 1;
       }
     }
@@ -12702,7 +12709,7 @@ static int cr_emit_kernel_call(CrGen *g, const CrCall *c, Buf *b) {
     }
   }
 
-  /* Ruby's `raise SomeError` with no message raises a new instance of the
+/* Ruby's `raise SomeError` with no message raises a new instance of the
      class; Crystal's `raise` needs the instance, so a bare exception-class
      constant becomes `raise(Cls.new)`. A non-class argument (`raise obj`) is
      left alone. */
@@ -14327,6 +14334,39 @@ static int cr_builtin_module_name(const char *n) {
   for (int i = 0; mods[i]; i++)
     if (sp_streq(n, mods[i])) return 1;
   return 0;
+}
+
+  /* Pre-emission: does the program read Exception#backtrace? Then a top-level
+   raise carries Spinel's Ruby-shaped frame (`file:line:in '<main>'`) and the
+   Exception reopen is emitted; a program that never asks pays nothing. */
+static void cr_scan_rb_backtrace(CrGen *g) {
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *n = nt_str(g->nt, id, "name");
+    if (n && (sp_streq(n, "backtrace") || sp_streq(n, "backtrace?"))) {
+      g->uses_rb_backtrace = 1;
+      return;
+    }
+  }
+}
+
+/* Emit `["<ruby file>:<line>:in '<main>'"]` for the raise at `id`, or nothing
+   (0) when the raise is not in the top-level scope: a method's frame list has
+   its callers behind it, which the emitter does not model. */
+static int cr_rb_bt_frame(CrGen *g, int id, Buf *b) {
+  if (!g->uses_rb_backtrace) return 0;
+  Scope *sc = comp_scope_of(g->c, id);
+  if (!sc || sc->def_node >= 0) return 0;
+  if (sc->name && *sc->name) return 0;
+  int line = (int)nt_int(g->nt, id, "node_line", 0);
+  int fid = (int)nt_int(g->nt, id, "node_file", 0);
+  const char *file = nt_file_path(g->nt, fid);
+  if (!file || !*file) file = g->nt->source_file;
+  if (!file || !*file) file = "source.rb";
+  buf_puts(b, ".tap { |__spbt| __spbt.sp_bt = [\"");
+  cr_emit_escaped(b, file, strlen(file));
+  buf_printf(b, ":%d:in '<main>'\"] }", line);
+  return 1;
 }
 
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
@@ -24712,6 +24752,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_gap_arrays(&g);
   cr_scan_gap_ivars(&g);
   cr_scan_hash_arg_boxing(&g);
+  cr_scan_rb_backtrace(&g);
   cr_scan_freeze_facts(&g);
   cr_scan_spstr_params(&g);
   cr_scan_nilable_params(&g);
@@ -25592,6 +25633,17 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_exc_name(e) : String\n"
     "  e.is_a?(SpNamedError) ? e.rname : sp_ruby_class_name(e)\n"
+    "end\n\n");
+  /* The Exception reopen for a Ruby-shaped backtrace: a top-level raise records
+     Spinel's frame (`file:line:in '<main>'`) on the exception, and `backtrace`
+     answers it; anything without one keeps Crystal's own call stack. Appended
+     only when the program reads `backtrace`. */
+  if (g.uses_rb_backtrace) buf_puts(&b,
+    "class Exception\n"
+    "  property sp_bt : Array(String)? = nil\n"
+    "  def backtrace : Array(String)\n"
+    "    sp_bt || previous_def\n"
+    "  end\n"
     "end\n\n");
   /* The modifier-rescue StandardError filter (see the arm): false for a user
      class whose Ruby ancestry is NOT under StandardError. */

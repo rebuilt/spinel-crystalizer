@@ -1,15 +1,45 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 584: a block over a concrete array receiver
-stops unboxing; +1 BUILDFAIL→PASS, 1 BUILDFAIL→DIFF)
-Base commit: `244f13a21` (iteration 583, run `20261103-201552` adopted)
+Last updated: 2026-11-03 (iteration 585: a top-level raise carries Ruby's
+backtrace frame; +1 DIFF→PASS)
+Base commit: `8af934241` (iteration 584, concrete-array block receiver)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,515** adopted from `20261103-201552` (0 regressions against the 1,511
-baseline), **1,516 expected at HEAD** (584 +1); DIFF **57** adopted (**0
-fixable**, 43 structural / 14 environmental, **1 row owed TO ADD at the next
-adoption**: `test_nil_narrowing_flag_window` is BUILDFAIL in the baseline and
-DIFF at HEAD); BUILDFAIL **309** (308 expected at HEAD); EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+baseline), **1,517 expected at HEAD** (584 +1, 585 +1); DIFF **57** adopted
+(**0 fixable**, 43 structural / 14 environmental, **2 rows owed at the next
+adoption**: REMOVE `test_exception_backtrace_empty`, ADD
+`test_nil_narrowing_flag_window`); BUILDFAIL **309** (308 expected at HEAD);
+EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 585, 2026-11-03): **a top-level raise carries Ruby's backtrace
+frame (1 DIFF→PASS).** `test_exception_backtrace_empty` printed Crystal's call
+stack where CRuby prints `["test/exception_backtrace_empty.rb:6:in '<main>'"]`,
+and Crystal has no `Exception#set_backtrace` (probed). A pre-pass sets
+`uses_rb_backtrace` when the program names `backtrace`/`backtrace?`; the prelude
+then reopens `Exception` with a `sp_bt` property and a `backtrace` that calls
+`previous_def` when unset, and the `raise Cls, msg` arm appends
+`.tap { |__spbt| __spbt.sp_bt = ["<file>:<line>:in '<main>'"] }` for a raise in the
+TOP-LEVEL scope (file from `nt_file_path`/`source_file`, line from `node_line`; the
+corpus runs oracle and emitter with the same relative path). A raise inside a
+method keeps Crystal's stack — its Ruby frame list has callers behind it, which
+the emitter does not model. Manifest delta is three programs; all re-run: the
+target **DIFF→PASS**, `test_exception_backtrace_wired` keeps its PASS,
+`test_poly_set_backtrace` stays BUILDFAIL, **0 regressions**. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,517 /
+DIFF 57 (0 fixable; 2 rows owed) / EXITDIFF 2 / BUILDFAIL 308 / REFUSED 7,276**.
+Recorded in `experiments/2026-11-03-ruby-backtrace-frame.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,517
+PASS / DIFF 57 / BUILDFAIL 308 / REFUSED 7,276**; at that adoption REMOVE the
+`test_exception_backtrace_empty` row and ADD the
+`test_nil_narrowing_flag_window` row (nil-extension, structural) carried over from
+584; (2) a raise INSIDE a method still needs Ruby's multi-frame list (the
+top-level frame landed here; the caller frames are the next rung); (3) the
+nil-extension model (array index writes past the end pad with nil) is the measured
+blocker of `test_nil_narrowing_flag_window` and the `Index out of bounds` write
+cluster; (4) the auto-splat WINDOW residual; (5) `uniq`/`eql?` for a class that
+DOES define `eql?`; (6) the method-version family (11 DIFF rows, needs the
+analyzer's version table).
 
 Status (iteration 584, 2026-11-03): **a block over a concrete array receiver
 stops unboxing a concrete element (1 BUILDFAIL→PASS).** The BUILDFAIL survey on

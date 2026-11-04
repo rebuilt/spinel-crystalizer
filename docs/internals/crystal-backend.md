@@ -7798,6 +7798,29 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 585: a top-level raise carries Ruby's backtrace frame (1 DIFF→PASS) (2026-11-03)
+
+`test_exception_backtrace_empty` (issue #895) printed Crystal's own call stack
+where CRuby prints `["test/exception_backtrace_empty.rb:6:in '<main>'"]`.
+Crystal has no `Exception#set_backtrace` (probed), so the frame is carried by the
+emitter: a pre-pass sets `uses_rb_backtrace` when the program names
+`backtrace`/`backtrace?`; the prelude then reopens `Exception` with a `sp_bt`
+property and a `backtrace` that calls `previous_def` when it is unset (so every
+other exception keeps Crystal's answer), and the `raise Cls, msg` arm appends
+`.tap { |__spbt| __spbt.sp_bt = ["<file>:<line>:in '<main>'"] }` when the raise is
+in the TOP-LEVEL scope (the file from `nt_file_path`/`source_file`, the line from
+`node_line`; the corpus runs oracle and emitter with the same relative path). A
+raise inside a method keeps Crystal's stack — its Ruby frame list has the callers
+behind it, which the emitter does not model, so no partial list is invented.
+`test_exception_backtrace_empty` is byte-identical to CRuby. Manifest delta is
+three programs; all re-run: the target **DIFF→PASS**,
+`test_exception_backtrace_wired` keeps its PASS, `test_poly_set_backtrace` stays
+BUILDFAIL (`set_backtrace` remains refused), 0 regressions. The next adoption
+should read **1,517 PASS / DIFF 57** and must REMOVE the
+`test_exception_backtrace_empty` row and ADD the `test_nil_narrowing_flag_window`
+row carried over from 584. Recorded in
+`experiments/2026-11-03-ruby-backtrace-frame.md`.
+
 ### M3 iteration 584: a block over a concrete array receiver stops unboxing a concrete element (1 BUILDFAIL→PASS, 1 BUILDFAIL→DIFF) (2026-11-03)
 
 The BUILDFAIL survey on run `20261103-201552` showed a two-program cluster
