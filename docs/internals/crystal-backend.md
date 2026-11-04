@@ -7798,6 +7798,32 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 576: a setter assignment in value position answers its argument even when the argument is a call (1 DIFF→PASS) (2026-11-03)
+
+The queued item (`test_regexp_unsupported_escapes`) was measured first and is
+NOT closeable by a translation table: CRuby's `Regexp#=~` on a `\K` pattern
+answers the start of the matching ATTEMPT (`Regexp.new("a\\Kb") =~ "ab"` is 0)
+where Crystal answers the post-`\K` match start (1). The pattern text is
+identical, so no dialect rewrite moves that line; the program keeps a DIFF until
+`\K`'s `=~` position model exists (the same rung `test_regexp_keep.rb`, REFUSED,
+is parked on). Its other seven lines are each translatable, so it is worth one
+later turn only together with that model.
+
+The landed item is the setter-value family. CRuby answers the assigned value for
+`o.x = v` whatever the writer returns; Crystal answers the writer's return value
+(`nil` when the writer ends in `puts`). The emitter wrapped the assignment form
+only for a side-effect-free argument, because it re-emits the argument as the
+value; `bus.lines = maybe(n)` and `bus.flag = x > 1000` are a call and a
+comparison, so they printed `nil`. In VALUE position, with a non-pure argument
+and a pure receiver, the emitter now emits
+`(<arg>).tap { |__spset| <recv>.x=(__spset) }` — `tap` evaluates the argument
+once and answers it, and the purity gate makes the receiver's later read
+unobservable. Statement position keeps the plain call. Manifest delta is 7
+programs; all re-run: four held PASSes stay PASS, the target goes **DIFF→PASS**,
+two BUILDFAILs stay BUILDFAIL, 0 regressions. The next adoption should read
+**1,510 PASS / DIFF 60** (10 rows owed), BUILDFAIL 311, REFUSED 7,276. Recorded
+in `experiments/2026-11-03-setter-value-tap.md`.
+
 ### M3 iteration 575: nested character classes in `Regexp.new("<literal>")` are flattened (1 DIFF→PASS) (2026-11-03)
 
 Second half of 574's dialect rung. `test_regexp_class_open_bracket` differed on

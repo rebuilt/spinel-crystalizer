@@ -1,14 +1,45 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 575: nested character classes in
-`Regexp.new("<literal>")` flattened to Ruby's union)
-Base commit: `a80ada900` (iteration 574, control-escape rewrite)
+Last updated: 2026-11-03 (iteration 576: a setter assignment in value position
+answers its call-valued argument, via `tap`)
+Base commit: `5556d7816` (iteration 575, nested-class flattening)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,500** adopted from `20261103-152509` (0 regressions against the 1,496
-baseline), **1,509 expected at HEAD** (569 +1, 570 +1, 571 +2, 573 +3, 574 +1,
-575 +1); DIFF **61** adopted (**0 fixable**, 51 structural / 19 environmental,
-**9 rows owed at HEAD**); BUILDFAIL **311**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
-**7,276**. Corpus is **9,159** programs.
+baseline), **1,510 expected at HEAD** (569 +1, 570 +1, 571 +2, 573 +3, 574 +1,
+575 +1, 576 +1); DIFF **60** adopted (**0 fixable**, 51 structural / 19
+environmental, **10 rows owed at HEAD**); BUILDFAIL **311**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 576, 2026-11-03): **a setter assignment in value position
+answers its argument even when the argument is a call (1 DIFF→PASS).** The
+queued regexp row was measured first and skipped: CRuby's `=~` on a `\K` pattern
+answers the matching ATTEMPT's start (`Regexp.new("a\\Kb") =~ "ab"` is 0) while
+Crystal answers the post-`\K` match start (1), and the pattern text is identical,
+so no dialect rewrite can move that line. The landed item: CRuby answers the
+assigned value for `o.x = v` whatever the writer returns, Crystal answers the
+writer's value. The emitter wrapped the assignment form only for a
+side-effect-free argument, so `bus.lines = maybe(n)` and
+`bus.flag = x > 1000` printed `nil`. In VALUE position, with a non-pure argument
+and a pure receiver, it now emits `(<arg>).tap { |__spset| <recv>.x=(__spset) }`
+(the argument runs once and is answered; the purity gate hides the receiver's
+later read); statement position keeps the plain call. Manifest delta is 7
+programs, all re-run: four held PASSes stay PASS, the target **DIFF→PASS**, two
+BUILDFAILs unchanged, **0 regressions**. Gate green (`JOBS=12`, ledger
+agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,510 / DIFF 60 (0
+fixable, 10 rows owed) / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276**. Recorded
+in `experiments/2026-11-03-setter-value-tap.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,510
+PASS / DIFF 60 / BUILDFAIL 311 / REFUSED 7,276**, and at that adoption the TEN
+owed rows (`test_interp_single_buffer`, `test_float_to_s_fixed_1e15`,
+`test_block_autosplat`, `test_nested_table_iter`, `test_regexp_empty_group_quantified`,
+`test_regexp_error_catchable`, `test_regex_posix_class`,
+`test_regexp_control_escape`, `test_regexp_class_open_bracket`,
+`test_setter_value_oint_temp_per_call`) are removed; (2) `test_regexp_unsupported_escapes`
+needs the `\K` `=~` position model FIRST (measured: the pattern is identical and
+`=~` disagrees), then its seven translatable lines; (3) the auto-splat residual
+is the WINDOW rows; (4) `uniq`/`eql?` for a class that DOES define `eql?`; (5)
+the parked class-value model; (6) the boxed-container model (PARKED).
 
 Status (iteration 575, 2026-11-03): **nested character classes in
 `Regexp.new("<literal>")` are flattened (1 DIFF→PASS).** The second half of 574's

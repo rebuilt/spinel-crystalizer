@@ -20069,6 +20069,22 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
     cr_setter_val_active = -1;
     return;
   }
+  /* The same value rule when the argument is NOT a pure read (`o.x = maybe(n)`,
+     `o.x = a > b`): re-emitting it would run its side effects twice, so bind it
+     once with `tap`, which answers the value it was given. The receiver is
+     evaluated after the argument here, not before as in Ruby, so only a
+     side-effect-free receiver takes this form; anything else keeps the writer's
+     own answer (the old behaviour). Statement position needs no wrapper. */
+  if (recv >= 0 && block < 0 && argc == 1 && g->cur_ctx.value &&
+      cr_setter_val_active != id && call_is_setter_assign(g->nt, id) &&
+      !cr_node_is_pure_read(g, argv[0]) && cr_node_is_pure_read(g, recv)) {
+    buf_puts(b, "(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ").tap { |__spset| ");
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, ".%s(__spset) }", name);
+    return;
+  }
   /* Ruby's `fail` IS Kernel#raise under another name, with the same three
      shapes (`fail`, `fail "msg"`, `fail Class, "msg"`); normalise the name
      before the call is built so every raise arm -- and the generic spelling --

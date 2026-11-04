@@ -1299,7 +1299,16 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `[...]` dropped, `[.X.]`/`[=X=]` spliced in as members, POSIX brackets
       verbatim), so `test_regexp_class_open_bracket` is **DIFF→PASS** with 0
       regressions and the next adoption should read **1,509 PASS, DIFF 61**
-      (9 rows owed), BUILDFAIL **311**, REFUSED **7,276**.
+      (9 rows owed), BUILDFAIL **311**, REFUSED **7,276**. Iteration 576 measured
+      the queued regexp row as not closeable by a table (CRuby's `=~` on a `\K`
+      pattern answers the attempt start while Crystal answers the post-`\K`
+      start, and the pattern text is identical), and landed the setter-value
+      family instead: a value-position setter assignment whose argument is NOT a
+      pure read now emits `(<arg>).tap { |__spset| <recv>.x=(__spset) }`, so
+      `bus.lines = maybe(n)` answers the argument once — `test_setter_value_oint_temp_per_call`
+      **DIFF→PASS**, 7-program manifest delta re-run with 0 regressions, so the
+      next adoption should read **1,510 PASS, DIFF 60** (10 rows owed),
+      BUILDFAIL **311**, REFUSED **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
