@@ -5652,7 +5652,7 @@ REFUSED     test_paren_sequence_empty_container
 REFUSED     test_paren_sequence_stays_in_place
 REFUSED     test_paren_string_operand_order
 REFUSED     test_paren_string_store_element_handle
-DIFF        test_parentheses_hash_fallback
+PASS        test_parentheses_hash_fallback
 REFUSED     test_parentheses_lazy_size
 PASS        test_parentheses_rescue_values
 REFUSED     test_parentheses_string_values
@@ -7123,7 +7123,7 @@ REFUSED     test_rightward_assign_destructure
 REFUSED     test_rightward_assign_object_deconstruct
 REFUSED     test_rightward_pattern_checks
 REFUSED     test_rindex_regexp_polypoly_merge
-DIFF        test_root_constant_shadowed_by_module
+PASS        test_root_constant_shadowed_by_module
 REFUSED     test_root_scoped_constant_in_method
 REFUSED     test_round_half_mode
 REFUSED     test_round_precision_keyword_order
@@ -7159,7 +7159,7 @@ REFUSED     test_safe_nav_attr_op_write
 REFUSED     test_safe_nav_attr_writer_nil_recv
 REFUSED     test_safe_nav_block_calls
 REFUSED     test_safe_nav_block_family
-DIFF        test_safe_nav_blockless_enumerator
+PASS        test_safe_nav_blockless_enumerator
 REFUSED     test_safe_nav_block_param_shapes
 REFUSED     test_safe_nav_boxed_recv_own_method
 REFUSED     test_safe_nav_builtin_pointer
@@ -7758,7 +7758,7 @@ REFUSED     test_strh_array_returned_return_sequence
 REFUSED     test_str_hash_key_bytes
 REFUSED     test_strict_arg_conversion
 REFUSED     test_strict_param_nil_raises_at_call
-DIFF        test_str_index_cmp_multibyte
+PASS        test_str_index_cmp_multibyte
 PASS        test_string_alias_accessor_read
 REFUSED     test_string_alias_chain_append
 REFUSED     test_string_alias_conditional_write

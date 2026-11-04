@@ -1,16 +1,47 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 622: a method-tail class value renders
-Ruby's name — 1 DIFF→PASS)
-Base commit: `87716ab82` (iteration 621, equality nil operand)
+Last updated: 2026-11-04 (iteration 623: run `20261104-124609` adopted — 1,538
+PASS, the four owed DIFF→PASS rows)
+Base commit: `c1108ea0b` (iteration 622, method-tail class value)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,534** adopted from `20261104-114614` (0 regressions against the 1,528
-baseline), **1,538 expected at HEAD** (619 +1, 620 +1, 621 +1, 622 +1); DIFF
-**42** adopted (**0 fixable**, 34 structural / 8 environmental, **4 rows owed at
-the next adoption**: REMOVE `test_safe_nav_blockless_enumerator`, REMOVE
-`test_parentheses_hash_fallback`, REMOVE `test_str_index_cmp_multibyte`, REMOVE
-`test_root_constant_shadowed_by_module`); BUILDFAIL **305**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+PASS **1,538** adopted from `20261104-124609` (0 regressions against the 1,534
+baseline), **1,538 at HEAD**; DIFF **38** adopted (**0 fixable**, 31 structural /
+7 environmental, **0 rows owed**); BUILDFAIL **305**; EXITDIFF 2; BUILDTIMEOUT
+0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 623, 2026-11-04): **run `20261104-124609` adopted (1,538
+PASS).** The driver's full run at the iteration-622 HEAD (`c1108ea0b`) confirms
+**PASS 1,538 / DIFF 38 / EXITDIFF 2 / BUILDFAIL 305 / REFUSED 7,276** over
+9,159 programs, and `crystal_corpus_gate.sh` reports PASS (1,534 baselined, 0
+regressions). Its four transitions are exactly iterations 619–622, all
+DIFF→PASS (`test_safe_nav_blockless_enumerator`,
+`test_parentheses_hash_fallback`, `test_str_index_cmp_multibyte`,
+`test_root_constant_shadowed_by_module`). The baseline is re-baselined IN PLACE
+(four changed status rows, order and row count unchanged) and the four stale
+inventory rows are removed, leaving **38 classified rows: 0 fixable, 31
+structural, 7 environmental** with a clean inventory check. Gate green
+(`JOBS=12`; ledger agree=107 refuse=19 diverge=2). No experiment note (no source
+change).
+
+Next item, evidence-ordered: (1) the RE-ITERABLE enumerator value is the whole
+`enumerator-values` family (`test_enumerator_block_returns_self`,
+`test_enum_reverse_each_answer`, `test_enumerator_each_entry_receiver`,
+`test_enum_with_index_value`): each wants the `#<Enumerator: …>` value rather
+than the materialized array (the parked design); (2) the remaining
+class-display row `test_class_own_to_s_inspect_display` (a user-defined class
+`self.to_s`/`self.inspect` must drive implicit puts/interpolation/inspect) —
+the class-value surface, parked; (3) a first-class `method(:m)` VALUE
+(`method(:m).call`, stored) — `test_method_obj_bare_resolves_like_call` and
+`test_combination_blockless_boxed_enumerator` are REFUSED with `method` as
+their sole named blocker; (4) the SAME `__enum_` link for `value_leaves_logic`
+/ `nested_while_shared_header`, which need the caller-side
+`Array(SpValue)`/`Array(T?)` widening — measured in 614: hand-patching each to
+the widened shape makes both byte-identical; (5) `test_hoisted_arg_keeps_nil`
+needs the nilable element read plus a dynamic `+` that raises Ruby's
+NoMethodError; (6) the local gap model's typed-read wall
+(`test_loop_bounded_index_read`, plus the alias-copy wall in
+`test_nil_narrowing_flag_window`); (7) the method-version family (11 DIFF
+rows); (8) the BUILDFAIL frontier (305, largest first-error cluster 3).
 
 Status (iteration 622, 2026-11-04): **a method-tail class value renders Ruby's
 name (1 DIFF→PASS).** `test_root_constant_shadowed_by_module`'s whole diff was

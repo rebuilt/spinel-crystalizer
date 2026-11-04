@@ -1618,6 +1618,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       BUILDFAIL). `test_root_constant_shadowed_by_module` **DIFF→PASS**
       (1-program HASH-only manifest delta, 0 regressions), so the next
       adoption should read **1,538 PASS, DIFF 38** (removing that row).
+      Iteration 623 adopted run `20261104-124609`: **1,538 PASS / DIFF 38 /
+      BUILDFAIL 305 / REFUSED 7,276**, 0 regressions against the 1,534 baseline,
+      its four transitions exactly iterations 619–622 (all DIFF→PASS); the
+      baseline is re-baselined in place and the four stale inventory rows
+      removed, leaving 38 classified rows (0 fixable, 31 structural, 7
+      environmental).
       The
       previous adoptions were 1,090 from
       `20261029-014342`

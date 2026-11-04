@@ -7798,6 +7798,21 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 623: run `20261104-124609` adopted (1,538 PASS) (2026-11-04)
+
+The driver's full run at the iteration-622 HEAD (`c1108ea0b`) reports **PASS
+1,538 / DIFF 38 / EXITDIFF 2 / BUILDFAIL 305 / REFUSED 7,276** over 9,159
+programs, and `crystal_corpus_gate.sh` reports PASS (1,534 baselined, 0
+regressions). Its four transitions are exactly iterations 619–622, all
+DIFF→PASS (`test_safe_nav_blockless_enumerator`,
+`test_parentheses_hash_fallback`, `test_str_index_cmp_multibyte`,
+`test_root_constant_shadowed_by_module`). The baseline is re-baselined IN PLACE
+(four changed status rows, order and row count unchanged) and the four stale
+inventory rows are removed, leaving **38 classified rows: 0 fixable, 31
+structural, 7 environmental** with a clean inventory check. Gate green
+(`JOBS=12`; ledger agree=107 refuse=19 diverge=2). No experiment note: this
+step changed no emitter or runtime code.
+
 ### M3 iteration 622: a method-tail class value renders Ruby's name (1 DIFF→PASS) (2026-11-04)
 
 `test_root_constant_shadowed_by_module`'s whole diff was two rendered class
