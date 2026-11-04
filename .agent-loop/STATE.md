@@ -1,14 +1,46 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 574: Ruby control escapes in
-`Regexp.new("<literal>")` rewritten to the byte they name)
-Base commit: `927051eb4` (iteration 573, RegexpError for invalid literals)
+Last updated: 2026-11-03 (iteration 575: nested character classes in
+`Regexp.new("<literal>")` flattened to Ruby's union)
+Base commit: `a80ada900` (iteration 574, control-escape rewrite)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,500** adopted from `20261103-152509` (0 regressions against the 1,496
-baseline), **1,508 expected at HEAD** (569 +1, 570 +1, 571 +2, 573 +3, 574 +1);
-DIFF **62** adopted (**0 fixable**, 51 structural / 19 environmental, **8 rows
-owed at HEAD**); BUILDFAIL **311**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**.
-Corpus is **9,159** programs.
+baseline), **1,509 expected at HEAD** (569 +1, 570 +1, 571 +2, 573 +3, 574 +1,
+575 +1); DIFF **61** adopted (**0 fixable**, 51 structural / 19 environmental,
+**9 rows owed at HEAD**); BUILDFAIL **311**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+**7,276**. Corpus is **9,159** programs.
+
+Status (iteration 575, 2026-11-03): **nested character classes in
+`Regexp.new("<literal>")` are flattened (1 DIFF→PASS).** The second half of 574's
+dialect rung: `test_regexp_class_open_bracket` differed on `[[a][b]]`,
+`[[.a.]]` and `[[=a=]]`. CRuby reads a nested `[...]` inside a class as the
+union of its members and a collating element `[.X.]` / equivalence class `[=X=]`
+as its characters; PCRE2 reads the inner brackets as MEMBERS (matching nothing)
+and Spinel's engine refuses the collating forms. `cr_re_rewrite_nested_class()`
+rewrites a pattern that is EXACTLY one character class: nested brackets dropped,
+`[.X.]`/`[=X=]` spliced in as escaped members, POSIX brackets copied verbatim;
+anything unbalanced, an empty nested class or a failed POSIX scan returns 0 and
+the original text and verdict stand (and a flattened class that fails the engine
+check reports the ORIGINAL message). Manifest delta is exactly
+`test_regexp_class_open_bracket`, now byte-identical to CRuby; a probe of eight
+further whole-pattern class shapes agrees byte for byte; the six-program regexp
+subset gives 5 PASS / 1 DIFF, **0 regressions**. Gate green (`JOBS=12`, ledger
+agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,509 / DIFF 61 (0
+fixable, 9 rows owed) / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-regexp-nested-class-flatten.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,509
+PASS / DIFF 61 / BUILDFAIL 311 / REFUSED 7,276**, and at that adoption the NINE
+owed rows (`test_interp_single_buffer`, `test_float_to_s_fixed_1e15`,
+`test_block_autosplat`, `test_nested_table_iter`, `test_regexp_empty_group_quantified`,
+`test_regexp_error_catchable`, `test_regex_posix_class`,
+`test_regexp_control_escape`, `test_regexp_class_open_bracket`) are removed;
+(2) the last regexp row, `test_regexp_unsupported_escapes`, needs Ruby's
+unknown-escape table (`\X`, `\K`, bare `\p`, `\pL`, `[^\\P]`) — a measured
+translation table, bigger than the two landed rewrites; (3) the auto-splat
+residual is the WINDOW rows; (4) `uniq`/`eql?` for a class that DOES define
+`eql?`; (5) the parked class-value model; (6) the boxed-container model
+(PARKED).
 
 Status (iteration 574, 2026-11-03): **Ruby control escapes in
 `Regexp.new("<literal>")` are rewritten to the byte they name (1 DIFF→PASS).**

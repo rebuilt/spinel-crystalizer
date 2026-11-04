@@ -1293,7 +1293,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       it names (the engine check still runs on the original and keeps its text in
       any `RegexpError`) — **1 DIFF→PASS**, manifest delta exactly that program,
       0 regressions, so the next adoption should read **1,508 PASS, DIFF 62**
-      (8 rows owed), BUILDFAIL **311**, REFUSED **7,276**.
+      (8 rows owed), BUILDFAIL **311**, REFUSED **7,276**. Iteration 575 closes
+      the other half of the same dialect work: a `Regexp.new` literal that is
+      exactly one character class is flattened to the union Ruby reads (nested
+      `[...]` dropped, `[.X.]`/`[=X=]` spliced in as members, POSIX brackets
+      verbatim), so `test_regexp_class_open_bracket` is **DIFF→PASS** with 0
+      regressions and the next adoption should read **1,509 PASS, DIFF 61**
+      (9 rows owed), BUILDFAIL **311**, REFUSED **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

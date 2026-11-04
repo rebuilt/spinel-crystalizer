@@ -5960,6 +5960,66 @@ static void cr_emit_regex_pat(Buf *b, const char *s) {
   }
 }
 
+/* One member character copied into a rewritten character class: the bytes that
+   would end the class or change its meaning are escaped. */
+static void cr_re_class_char(Buf *o, unsigned char c) {
+  if (c == '\\' || c == ']' || c == '^' || c == '-' || c == '[') buf_puts(o, "\\");
+  buf_putn(o, (const char *)&c, 1);
+}
+
+/* Ruby's character classes nest: `[[a][b]]` is the union {a, b}, `[a[b]c]` is
+   {a, b, c}, and a collating element `[[.ab.]]` or an equivalence class
+   `[[=ab=]]` contributes its characters. PCRE2 reads those inner brackets as
+   MEMBERS instead (`[[a][b]]` matches `[`, `a`, `]`, `b`, and never `a` at 0),
+   and Spinel's own engine refuses the collating and equivalence forms. Only a
+   pattern that is EXACTLY one character class is rewritten: the whole class is
+   flattened to the union Ruby reads. Anything unbalanced or a `[[]]`-like
+   empty nested class returns 0 and the original text (and its engine verdict)
+   stands. */
+static int cr_re_rewrite_nested_class(const char *s, size_t len, Buf *out) {
+  if (len < 4 || s[0] != '[' || s[len - 1] != ']') return 0;
+  size_t i = 1;
+  int changed = 0, depth = 0;
+  int first[8];
+  first[0] = 1;
+  buf_puts(out, "[");
+  if (s[i] == '^') { buf_puts(out, "^"); i++; }
+  while (i < len - 1) {
+    unsigned char c = (unsigned char)s[i];
+    if (c == '\\') {
+      if (i + 1 >= len - 1) return 0;
+      buf_putn(out, s + i, 2); i += 2; first[depth] = 0; continue;
+    }
+    if (c == '[') {
+      if (i + 1 < len - 1 && s[i + 1] == ':') {
+        /* a POSIX bracket keeps its spelling: both engines read it */
+        size_t j = i + 2;
+        while (j + 1 < len - 1 && !(s[j] == ':' && s[j + 1] == ']')) j++;
+        if (j + 1 >= len - 1) return 0;
+        buf_putn(out, s + i, j + 2 - i); i = j + 2; first[depth] = 0; continue;
+      }
+      if (i + 1 < len - 1 && (s[i + 1] == '.' || s[i + 1] == '=')) {
+        unsigned char q = (unsigned char)s[i + 1];
+        size_t j = i + 2;
+        while (j + 1 < len - 1 && !(s[j] == q && s[j + 1] == ']')) j++;
+        if (j + 1 >= len - 1) return 0;
+        for (size_t k = i + 2; k < j; k++) cr_re_class_char(out, (unsigned char)s[k]);
+        i = j + 2; first[depth] = 0; changed = 1; continue;
+      }
+      if (depth + 1 >= 8) return 0;
+      /* an empty nested class is CRuby's error, not a member list */
+      if (i + 1 >= len - 1 || s[i + 1] == ']') return 0;
+      depth++; first[depth] = 1; i++; changed = 1; continue;
+    }
+    if (c == ']' && depth > 0) { depth--; i++; first[depth] = 0; continue; }
+    if (c == ']' && first[depth]) { buf_puts(out, "\\]"); i++; first[depth] = 0; continue; }
+    buf_putn(out, s + i, 1); i++; first[depth] = 0;
+  }
+  if (depth != 0) return 0;
+  buf_puts(out, "]");
+  return changed;
+}
+
 /* Ruby's control escapes in a `Regexp.new` STRING: `\cX` and `\C-X` name the
    control character `X & 0x1f` (`\c?` is DEL), and a `\` after the `\c` opens
    an escape of its own (`\c\n` is a control newline). Spinel's engine reads
@@ -17498,12 +17558,34 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     if (nt_kind(g->nt, argv[0]) == NK_StringNode) {
       const char *pat = nt_str(g->nt, argv[0], "content");
       size_t pat_len = nt_str_len(g->nt, argv[0], "content");
-      const char *re_err = pat ? sp_re_literal_error(pat, (int)pat_len, 0) : NULL;
+      const char *eff = pat;
+      size_t eff_len = pat_len;
+      Buf cl; memset(&cl, 0, sizeof cl);
+      if (pat && cr_re_rewrite_nested_class(pat, pat_len, &cl)) {
+        eff = cl.p; eff_len = cl.len;
+      }
+      else { free(cl.p); cl.p = NULL; }
+      const char *re_err = pat ? sp_re_literal_error(eff, (int)eff_len, 0) : NULL;
+      if (re_err && cl.p) {
+        /* the flattened class did not compile: keep the ORIGINAL verdict and
+           its message, so a genuine CRuby error still reads as it did */
+        free(cl.p); cl.p = NULL;
+        eff = pat; eff_len = pat_len;
+        re_err = sp_re_literal_error(pat, (int)pat_len, 0);
+      }
       if (re_err) {
         g->uses_named_error = 1;
         buf_puts(b, "raise(SpNamedError.new(\"RegexpError\", \"");
         cr_emit_escaped(b, re_err, strlen(re_err));
         buf_puts(b, "\"))");
+        free(cl.p);
+        return 1;
+      }
+      if (cl.p) {
+        buf_puts(b, "Regex.new(\"");
+        cr_emit_escaped(b, eff, eff_len);
+        buf_puts(b, "\")");
+        free(cl.p);
         return 1;
       }
       /* A pattern the engine reads may still use a spelling PCRE2 does not

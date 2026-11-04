@@ -7798,6 +7798,25 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 575: nested character classes in `Regexp.new("<literal>")` are flattened (1 DIFF→PASS) (2026-11-03)
+
+Second half of 574's dialect rung. `test_regexp_class_open_bracket` differed on
+three lines, all character-class shapes CRuby reads as a union and PCRE2 does
+not: `[[a][b]]` and `[a[b]c]` are accepted by Crystal but match nothing (the
+inner brackets become members), and the collating/equivalence forms
+`[[.a.]]`/`[[=a=]]` are refused by Spinel's engine and answered `ArgumentError`
+by PCRE2 (CRuby matches `a` in both). `cr_re_rewrite_nested_class()` rewrites a
+pattern that is EXACTLY one character class: nested brackets are dropped, a
+`[.X.]`/`[=X=]` splices its characters in as escaped members, a POSIX bracket is
+copied verbatim. Anything unbalanced, an empty nested class or a failed POSIX
+scan returns 0 and the original text and verdict stand; if the flattened class
+does not compile, the ORIGINAL message is reported. Manifest delta is exactly
+`test_regexp_class_open_bracket`, now byte-identical to CRuby; a probe of eight
+further class shapes agrees byte for byte, and the six-program subset gives
+5 PASS / 1 DIFF with 0 regressions. The next adoption should read **1,509 PASS /
+DIFF 61** (9 rows owed), BUILDFAIL 311, REFUSED 7,276. Recorded in
+`experiments/2026-11-03-regexp-nested-class-flatten.md`.
+
 ### M3 iteration 574: Ruby control escapes in `Regexp.new("<literal>")` are rewritten to the byte they name (1 DIFF→PASS) (2026-11-03)
 
 573 left `test_regexp_control_escape` DIFF on two lines, and State called it an
