@@ -1,14 +1,44 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 573: `Regexp.new("<literal>")` raises
-CRuby's catchable RegexpError; the "engine crash" was a NULL field read)
-Base commit: `f97c67d65` (iteration 572, the regexp-engine probe)
+Last updated: 2026-11-03 (iteration 574: Ruby control escapes in
+`Regexp.new("<literal>")` rewritten to the byte they name)
+Base commit: `927051eb4` (iteration 573, RegexpError for invalid literals)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,500** adopted from `20261103-152509` (0 regressions against the 1,496
-baseline), **1,507 expected at HEAD** (569 +1, 570 +1, 571 +2, 573 +3); DIFF **63**
-adopted (**0 fixable**, 51 structural / 19 environmental, **7 rows owed at
-HEAD**); BUILDFAIL **311**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**. Corpus
-is **9,159** programs.
+baseline), **1,508 expected at HEAD** (569 +1, 570 +1, 571 +2, 573 +3, 574 +1);
+DIFF **62** adopted (**0 fixable**, 51 structural / 19 environmental, **8 rows
+owed at HEAD**); BUILDFAIL **311**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**.
+Corpus is **9,159** programs.
+
+Status (iteration 574, 2026-11-03): **Ruby control escapes in
+`Regexp.new("<literal>")` are rewritten to the byte they name (1 DIFF→PASS).**
+573's two remaining `test_regexp_control_escape` lines are NOT an engine gap:
+Spinel's engine reads `\C-A` and `\c\n` as CRuby does; Crystal's PCRE2 rejects
+`\C-A` and misreads `\c\n`. `cr_re_rewrite_control()` walks the literal pattern
+(skipping `\\` pairs) and replaces each recognized `\cX`/`\C-X` with the byte it
+names (`X & 0x1f`, `\c?` = DEL, `\` in the X position opening the engine's own
+escape table); an unrecognized X leaves the pattern as written. The engine check
+runs first on the ORIGINAL pattern, so a rejected one keeps its original text in
+the `RegexpError` message. Manifest delta is exactly one program
+(`test_regexp_control_escape`, now byte-identical to CRuby); the other five
+regexp programs keep their verdicts. Subset re-run: 4 PASS / 2 DIFF against an
+all-DIFF baseline, **0 regressions**. Gate green (`JOBS=12`, ledger agree=107
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,508 / DIFF 62 (0 fixable, 8 rows
+owed) / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-regexp-control-escape-rewrite.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,508
+PASS / DIFF 62 / BUILDFAIL 311 / REFUSED 7,276**, and at that adoption the EIGHT
+owed rows (`test_interp_single_buffer`, `test_float_to_s_fixed_1e15`,
+`test_block_autosplat`, `test_nested_table_iter`, `test_regexp_empty_group_quantified`,
+`test_regexp_error_catchable`, `test_regex_posix_class`,
+`test_regexp_control_escape`) are removed; (2) the two remaining regexp rows are
+PCRE2 DIALECT gaps in `Regexp.new` literals (`\X`/`\K`/bare `\p` in
+`test_regexp_unsupported_escapes`, `[a[b]]`/`[.x.]`/`[=x=]` in
+`test_regexp_class_open_bracket`) — the same rewrite hook can carry them, but
+each needs a measured translation table; (3) the auto-splat residual is the
+WINDOW rows; (4) `uniq`/`eql?` for a class that DOES define `eql?`; (5) the
+parked class-value model; (6) the boxed-container model (PARKED).
 
 Status (iteration 573, 2026-11-03): **`Regexp.new("<literal>")` raises CRuby's
 catchable RegexpError (3 DIFF→PASS).** The rung's three "program-dependent

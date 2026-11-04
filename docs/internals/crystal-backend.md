@@ -7798,6 +7798,30 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 574: Ruby control escapes in `Regexp.new("<literal>")` are rewritten to the byte they name (1 DIFF→PASS) (2026-11-03)
+
+573 left `test_regexp_control_escape` DIFF on two lines, and State called it an
+engine gap; the probe says Spinel's engine reads `\C-A` and `\c\n` exactly as
+CRuby does. The gap is at the other end: the emitted program hands the same text
+to Crystal's PCRE2, which answers `\C-A` with ArgumentError and reads `\c\n` as a
+control of the two characters `\` and `n`. Exactly one corpus program passes a
+`\c`/`\C-` escape inside a `Regexp.new` literal, so a rewrite moves one
+program's emission.
+
+`cr_re_rewrite_control()` walks the literal pattern (skipping `\\` pairs) and
+replaces each RECOGNIZED `\cX`/`\C-X` with the byte it names (`X & 0x1f`,
+`\c?` = DEL, and a `\` in the X position opening the same small escape table the
+engine's `parse_control_escape` uses). An unrecognized X (octal, hex,
+multi-byte) returns 0 and the pattern is kept as written. The engine check runs
+FIRST on the original pattern, so a rejected one still raises `RegexpError`
+carrying the original text (`\M-\C-a` keeps `/\\M-\\C-a/`). Manifest delta is
+exactly `test_regexp_control_escape`, now byte-identical to CRuby (its bad lines
+were `new-C-A` and `new-c-esc`); the other five regexp programs from 573 keep
+their verdicts, and the subset re-run gives 4 PASS / 2 DIFF against an all-DIFF
+baseline with 0 regressions. The next adoption should read **1,508 PASS / DIFF
+62** (8 rows owed), BUILDFAIL 311, REFUSED 7,276. Recorded in
+`experiments/2026-11-03-regexp-control-escape-rewrite.md`.
+
 ### M3 iteration 573: `Regexp.new("<literal>")` raises CRuby's catchable RegexpError (3 DIFF→PASS) (2026-11-03)
 
 Fourth probe of the regexp-error rung, and the first with a source change. The

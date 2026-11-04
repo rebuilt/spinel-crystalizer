@@ -1286,7 +1286,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_regex_posix_class`, `test_regexp_empty_group_quantified`) with 0
       regressions over the 6-program manifest delta, so the next adoption should
       read **1,507 PASS, DIFF 63** (7 rows owed), BUILDFAIL **311**, REFUSED
-      **7,276**.
+      **7,276**. Iteration 574 then closes the two lines 573 left in
+      `test_regexp_control_escape`: the engine reads `\C-A`/`\c\n` as CRuby does,
+      but Crystal's PCRE2 rejects the first and misreads the second, so a
+      recognized `\cX`/`\C-X` in a `Regexp.new` literal is rewritten to the byte
+      it names (the engine check still runs on the original and keeps its text in
+      any `RegexpError`) — **1 DIFF→PASS**, manifest delta exactly that program,
+      0 regressions, so the next adoption should read **1,508 PASS, DIFF 62**
+      (8 rows owed), BUILDFAIL **311**, REFUSED **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

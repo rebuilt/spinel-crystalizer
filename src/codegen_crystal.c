@@ -5960,6 +5960,61 @@ static void cr_emit_regex_pat(Buf *b, const char *s) {
   }
 }
 
+/* Ruby's control escapes in a `Regexp.new` STRING: `\cX` and `\C-X` name the
+   control character `X & 0x1f` (`\c?` is DEL), and a `\` after the `\c` opens
+   an escape of its own (`\c\n` is a control newline). Spinel's engine reads
+   those spellings (re_compile.c's parse_control_escape), but the emitted
+   program hands the same text to PCRE2, which answers `\C-A` with
+   ArgumentError and reads `\c\n` as a control escape of the two characters
+   `\` and `n`. Translate each RECOGNIZED control escape into the byte it
+   names, so both engines see the same pattern. Anything this function does not
+   parse exactly returns 0 and the caller keeps the pattern as written; a
+   non-ASCII X is one of those (its mask depends on an encoding this engine
+   does not model). */
+static int cr_re_rewrite_control(const char *s, size_t len, Buf *out) {
+  int changed = 0;
+  for (size_t i = 0; i < len; ) {
+    if (s[i] != '\\' || i + 1 >= len) { buf_putn(out, s + i, 1); i++; continue; }
+    char e = s[i + 1];
+    if (e != 'c' && e != 'C') { buf_putn(out, s + i, 2); i += 2; continue; }
+    size_t j = i + 2;
+    if (e == 'C') {
+      if (j >= len || s[j] != '-') { buf_putn(out, s + i, 2); i += 2; continue; }
+      j++;
+    }
+    if (j >= len) return 0;                 /* `\c` / `\C-` at the end: the
+                                               engine's own error decides */
+    int ch;
+    if (s[j] == '\\') {
+      if (j + 1 >= len) return 0;
+      switch (s[j + 1]) {
+        case 'n': ch = '\n'; break;
+        case 't': ch = '\t'; break;
+        case 'r': ch = '\r'; break;
+        case 'f': ch = '\f'; break;
+        case 'v': ch = '\v'; break;
+        case 'a': ch = '\a'; break;
+        case 'e': ch = 0x1b; break;
+        case 'b': ch = '\b'; break;
+        case '\\': ch = '\\'; break;
+        default: return 0;                  /* octal/hex/other: leave it */
+      }
+      j += 2;
+    }
+    else {
+      unsigned char uc = (unsigned char)s[j];
+      if (uc >= 0x80) return 0;
+      ch = uc;
+      j += 1;
+    }
+    unsigned char byte = (unsigned char)(ch == '?' ? 0x7f : (ch & 0x1f));
+    buf_putn(out, (const char *)&byte, 1);
+    changed = 1;
+    i = j;
+  }
+  return changed;
+}
+
 /* A StatementsNode holding exactly one child -> that child's id, else -1. */
 static int cr_single_expr(const NodeTable *nt, int stmts_id) {
   if (stmts_id < 0) return -1;
@@ -17451,6 +17506,17 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         buf_puts(b, "\"))");
         return 1;
       }
+      /* A pattern the engine reads may still use a spelling PCRE2 does not
+         (`\C-A`, `\c\n`); translate those to the bytes they name. */
+      Buf rb; memset(&rb, 0, sizeof rb);
+      if (pat && cr_re_rewrite_control(pat, pat_len, &rb)) {
+        buf_puts(b, "Regex.new(\"");
+        cr_emit_escaped(b, rb.p, rb.len);
+        buf_puts(b, "\")");
+        free(rb.p);
+        return 1;
+      }
+      free(rb.p);
     }
     buf_puts(b, "Regex.new(");
     cr_emit_expr(g, argv[0], b);
