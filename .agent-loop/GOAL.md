@@ -1453,7 +1453,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       safe=6`), and deduping the visit makes the tally worse (`safe=3`) because
       the narrowed-region mark pairs with those visits. The tally needs to be
       keyed by READ NODE, not by name. Counts unchanged: **1,522 PASS / DIFF 52 /
-      BUILDFAIL 307 / REFUSED 7,276**.
+      BUILDFAIL 307 / REFUSED 7,276**. Iteration 597 does exactly that:
+      `NilUseTally` keeps a record per READ NODE (idempotent, with `nrec`
+      saved/restored), so an `&.` receiver and an `if x` predicate are now
+      correctly nil-safe, and a `miss_locals` set makes a REBIND of a `T?`-declared
+      local emit its value nil-tolerantly — `test_array_literal_range_past_end`
+      **DIFF→PASS**, 11-program manifest delta re-run with 0 regressions, so the
+      next adoption should read **1,523 PASS, DIFF 51** (removing that row and
+      595's), BUILDFAIL **307**, REFUSED **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

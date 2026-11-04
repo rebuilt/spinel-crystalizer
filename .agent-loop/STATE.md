@@ -1,14 +1,43 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 596: the nil-use tally needs a per-read set,
-not incremental patches — measured, no source change)
-Base commit: `f4e7e35bc` (iteration 595, Dir.glob trailing separator)
+Last updated: 2026-11-03 (iteration 597: the nil-use tally is re-keyed by read
+node; a `T?` local keeps its nil-tolerant reads; +1 DIFF→PASS)
+Base commit: `bfa4448b3` (iteration 596, nil-use tally measurement)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,521** adopted from `20261103-214926` (0 regressions against the 1,519
-baseline), **1,522 expected at HEAD** (595 +1); DIFF **53** adopted (**0
-fixable**, 43 structural / 10 environmental, **1 row owed at the next adoption**:
-REMOVE `test_dir_glob_slash_and_dedup`); BUILDFAIL **307**; EXITDIFF 2;
+baseline), **1,523 expected at HEAD** (595 +1, 597 +1); DIFF **53** adopted (**0
+fixable**, 43 structural / 10 environmental, **2 rows owed at the next adoption**:
+REMOVE `test_dir_glob_slash_and_dedup`, REMOVE
+`test_array_literal_range_past_end`); BUILDFAIL **307**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 597, 2026-11-03): **the nil-use tally is re-keyed by read node,
+and a `T?` local keeps its nil-tolerant reads (1 DIFF→PASS).** `NilUseTally` now
+keeps a `NilUseRec { name, node, safe }` per READ NODE (idempotent; a repeat visit
+only turns `safe` on), `nrec` is saved/restored with `n` around a method's
+pre-pass, every safe-marking path hands over the node id, and
+`cr_all_reads_nil_safe` requires ≥1 record with all safe. That makes an `&.`
+call's receiver nil-safe and the `if x` / `unless x` predicate the nil test it is.
+The last piece: a REBIND (`x = a[rng]`) took the raising read again because the
+`missing` logic lives in the first-binding branch; a new `miss_locals` set records
+locals declared `T?` there and a rebind emits its value with `nil_ok`.
+`test_array_literal_range_past_end` is byte-identical to CRuby. Manifest delta 11
+programs, all re-run: 9 PASS stay PASS, 2 DIFF stay DIFF, the target
+**DIFF→PASS**, **0 regressions**. Gate green (`JOBS=12`, ledger agree=107
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,523 / DIFF 51 (0 fixable; 2 rows
+owed) / EXITDIFF 2 / BUILDFAIL 307 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-nil-use-per-read-tally.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,523
+PASS / DIFF 51 / BUILDFAIL 307 / REFUSED 7,276**; at that adoption REMOVE the
+`test_dir_glob_slash_and_dedup` and `test_array_literal_range_past_end` rows;
+(2) the rest of the `Index out of bounds` crash cluster now shares the fixed
+machinery (`test_or_default_never_nil`, `test_hash_nil_key_program_last_print`,
+`test_hoisted_arg_keeps_nil`) — each needs its own measured missing piece (a
+nil-extension WRITE, a hash-key flow); (3) `test_value_leaves_logic` needs the
+`Array(SpValue)` parameter annotation plus the source widening together; (4) the
+RE-ITERABLE enumerator representation; (5) the nil-extension model; (6) the
+method-version family (11 DIFF rows).
 
 Status (iteration 596, 2026-11-03): **the nil-use tally needs a per-read set, not
 incremental patches (measured, no source change).** A walk log pinpointed the

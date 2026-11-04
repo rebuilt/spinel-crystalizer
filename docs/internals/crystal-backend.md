@@ -7798,6 +7798,26 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 597: the nil-use tally is re-keyed by read node, and a `T?` local keeps its nil-tolerant reads (1 DIFF→PASS) (2026-11-03)
+
+The tally the last two iterations measured is redesigned as 596 named:
+`NilUseTally` now keeps a `NilUseRec { name, node, safe }` per READ NODE
+(idempotent — a repeat visit only turns `safe` on), with `nrec` saved/restored
+alongside `n` around a method's pre-pass; every path that marks a read safe hands
+over the node id, and `cr_all_reads_nil_safe` requires at least one record with
+all of them safe. With that, an `&.` call's receiver counts as nil-safe (it skips
+the call on nil) and the predicate of `if x` / `unless x` IS the nil test. The
+remaining piece: `test_array_literal_range_past_end` declares
+`x : Array(Int64)? = a[4..]?` from the first binding, but a REBIND (`x = a[rng]`)
+took the raising read again because the `missing` logic lives in the first-binding
+branch only; a new `miss_locals` set records every local declared `T?` that way
+and a rebind emits its value with `nil_ok`. The program is byte-identical to
+CRuby; the manifest delta is 11 programs, all re-run — 9 PASS stay PASS, 2 DIFF
+stay DIFF, the target **DIFF→PASS**, 0 regressions. The next adoption should read
+**1,523 PASS / DIFF 51** and must REMOVE the `test_dir_glob_slash_and_dedup` and
+`test_array_literal_range_past_end` rows. Recorded in
+`experiments/2026-11-03-nil-use-per-read-tally.md`.
+
 ### M3 iteration 596: the nil-use tally needs a per-read set, not incremental patches (measured; no source change) (2026-11-03)
 
 Follow-up to 594 with a walk log that pinpoints the duplicate: the read `x` in

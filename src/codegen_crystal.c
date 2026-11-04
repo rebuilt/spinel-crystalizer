@@ -63,7 +63,12 @@ int class_is_exc_subclass(Compiler *c, int ci);
 /* ---- emitter state ---- */
 typedef struct { char **names; int n, cap; } NameSet;
 
-typedef struct { char **names; int *reads; int *safe; int n, cap; } NilUseTally;
+/* Per-read records: a read can be reachable from more than one child slot of
+   its parent, and the branch narrowing marks a read from a second path, so the
+   tally is keyed by the READ NODE (idempotent), not by a pair of counters. */
+typedef struct { const char *name; int node; int safe; } NilUseRec;
+typedef struct { char **names; int *reads; int *safe; int n, cap;
+                 NilUseRec *recs; int nrec, rcap; } NilUseTally;
 
 typedef struct {
   Compiler *c;
@@ -139,6 +144,8 @@ typedef struct {
                          no scalar unbox (an Array, say): the helper answers a
                          boxed SpValue, so a boxed-only method (sum) dispatches
                          through the boxed fold. Keyed scope@name. */
+  NameSet miss_locals;   /* locals DECLARED `T?` from a maybe-missing read: a
+                            rebind takes the same nil-tolerant read. */
   NameSet nilable_locals; /* locals whose emitted value may be nil although the
                          analyzer type is concrete (a `match`/`gets` result):
                          a receiver read in a nil-intolerant position asserts
@@ -5104,31 +5111,36 @@ static int cr_maybe_missing(CrGen *g, int id) {
    `x = c.last; p x + 1.0` needs. This is the same consumption-site discipline
    the index-read flag uses: nilability is claimed where it is consumed, not
    everywhere a missing key is theoretically possible. */
-static void cr_tally_bump(NilUseTally *t, const char *name, int safe) {
+/* Add (or re-visit) one READ of `name`; `safe` only ever turns ON. */
+static void cr_tally_read(NilUseTally *t, const char *name, int node, int safe) {
   if (!name) return;
-  for (int i = 0; i < t->n; i++) {
-    if (sp_streq(t->names[i], name)) {
-      t->reads[i]++;
-      if (safe) t->safe[i]++;
-      return;
-    }
+  for (int i = 0; i < t->nrec; i++) {
+    if (t->recs[i].node != node || !sp_streq(t->recs[i].name, name)) continue;
+    if (safe) t->recs[i].safe = 1;
+    return;
   }
-  if (t->n == t->cap) {
-    t->cap = t->cap ? t->cap * 2 : 16;
-    t->names = realloc(t->names, sizeof(char *) * t->cap);
-    t->reads = realloc(t->reads, sizeof(int) * t->cap);
-    t->safe  = realloc(t->safe,  sizeof(int) * t->cap);
+  if (t->nrec == t->rcap) {
+    t->rcap = t->rcap ? t->rcap * 2 : 32;
+    t->recs = realloc(t->recs, sizeof(NilUseRec) * (size_t)t->rcap);
   }
-  t->names[t->n] = (char *)name; t->reads[t->n] = 1; t->safe[t->n] = safe; t->n++;
+  t->recs[t->nrec].name = name;
+  t->recs[t->nrec].node = node;
+  t->recs[t->nrec].safe = safe ? 1 : 0;
+  t->nrec++;
 }
+
 /* A local may be declared `T?` only when EVERY read of it tolerates nil. One
    plain read (`x + 1.0`) means the program relies on the value being there, and
    claiming `T?` would turn a working translation into a build error. */
 static int cr_all_reads_nil_safe(NilUseTally *t, const char *name) {
   if (!name) return 0;
-  for (int i = 0; i < t->n; i++)
-    if (sp_streq(t->names[i], name)) return t->reads[i] > 0 && t->reads[i] == t->safe[i];
-  return 0;
+  int seen = 0;
+  for (int i = 0; i < t->nrec; i++) {
+    if (!t->recs[i].name || !sp_streq(t->recs[i].name, name)) continue;
+    seen++;
+    if (!t->recs[i].safe) return 0;
+  }
+  return seen > 0;
 }
 /* The node id of the last statement of a body, whose value is the body's result. */
 static int cr_tail_stmt(CrGen *g, int body) {
@@ -5490,17 +5502,8 @@ static int cr_local_binds_nonempty_array(CrGen *g, int id) {
 /* Mark one read of `name` as nil-safe WITHOUT counting a new read: the normal
    scan already counted the read, this only balances the safe count for a read
    the branch narrowing proves non-nil. */
-static void cr_tally_safe_only(NilUseTally *t, const char *name) {
-  if (!name) return;
-  for (int i = 0; i < t->n; i++)
-    if (sp_streq(t->names[i], name)) { t->safe[i]++; return; }
-  if (t->n == t->cap) {
-    t->cap = t->cap ? t->cap * 2 : 16;
-    t->names = realloc(t->names, sizeof(char *) * t->cap);
-    t->reads = realloc(t->reads, sizeof(int) * t->cap);
-    t->safe  = realloc(t->safe,  sizeof(int) * t->cap);
-  }
-  t->names[t->n] = (char *)name; t->reads[t->n] = 0; t->safe[t->n] = 1; t->n++;
+static void cr_tally_safe_only(NilUseTally *t, const char *name, int node) {
+  cr_tally_read(t, name, node, 1);
 }
 
 /* `x.nil? ? a : x` (and `if x` / `unless x.nil?` forms) narrow x in one branch:
@@ -5540,7 +5543,7 @@ static void cr_mark_narrowed_reads(CrGen *g, int id, NilUseTally *out,
         }
       }
     }
-    cr_tally_safe_only(out, name);
+    cr_tally_safe_only(out, name, id);
     return;
   }
   for (int i = 0; i < nt_num_refs(g->nt, id); i++)
@@ -5557,7 +5560,7 @@ static void cr_nil_slot(CrGen *g, int a, NilUseTally *out, int *handled, int *nh
   handled[(*nhandled)++] = a;
   if (r < 0) return;
   if (nt_kind(g->nt, r) == NK_LocalVariableReadNode)
-    cr_tally_bump(out, nt_str(g->nt, r, "name"), 1);
+    cr_tally_read(out, nt_str(g->nt, r, "name"), r, 1);
   else
     cr_scan_nil_uses(g, r, out, 0);
 }
@@ -5568,7 +5571,10 @@ static int cr_was_handled(const int *handled, int nhandled, int id) {
 static void cr_scan_nil_uses(CrGen *g, int id, NilUseTally *out, int safe) {
   if (id < 0) return;
   NodeKind k = nt_kind(g->nt, id);
-  if (k == NK_LocalVariableReadNode) { cr_tally_bump(out, nt_str(g->nt, id, "name"), safe); return; }
+  if (k == NK_LocalVariableReadNode) {
+    cr_tally_read(out, nt_str(g->nt, id, "name"), id, safe);
+    return;
+  }
 
   int handled[8]; int nh = 0;   /* children this call already dealt with */
   if (k == NK_CallNode) {
@@ -5583,6 +5589,10 @@ static void cr_scan_nil_uses(CrGen *g, int id, NilUseTally *out, int safe) {
       int argc = 0; const int *argv = call_args(g->nt, id, &argc);
       for (int i = 0; i < argc && nh < 8; i++) cr_nil_slot(g, argv[i], out, handled, &nh);
     }
+    /* A SAFE-NAVIGATION call (`x&.size`) skips itself on a nil receiver, so its
+       receiver is a nil-safe read exactly as a `.nil?` receiver is. */
+    else if (recv >= 0 && nt_safe_nav(g->nt, id))
+      cr_nil_slot(g, recv, out, handled, &nh);
   } else if (k == NK_OrNode) {
     cr_nil_slot(g, nt_ref(g->nt, id, "left"), out, handled, &nh);
   } else if (k == NK_IfNode || k == NK_UnlessNode) {
@@ -5601,6 +5611,7 @@ static void cr_scan_nil_uses(CrGen *g, int id, NilUseTally *out, int safe) {
       nn = nt_str(g->nt, pred, "name");
       then_safe = (k == NK_IfNode);        /* `x ? x.a : b` */
       else_safe = (k == NK_UnlessNode);
+      cr_nil_slot(g, pred, out, handled, &nh);  /* `if x` IS the nil test */
     }
     if (nn) {
       if (then_safe)
@@ -22323,6 +22334,7 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
         int missing = cr_maybe_missing(g, val) && cr_all_reads_nil_safe(&g->nil_uses, name);
         if (missing && cr_map_type(g, vt, &ann)) {
           buf_printf(b, "%s : %s? = ", cr_local(name), ann.p);
+          nameset_add(&g->miss_locals, name);
         } else {
           buf_printf(b, "%s = ", cr_local(name));
         }
@@ -22388,7 +22400,13 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
         buf_printf(b, "%s = ", cr_local(name));
         if (CR_POLY_LOCALS && cr_is_poly(lt)) { cr_emit_boxed(g, val, b); buf_puts(b, "\n"); return; }
       }
+      /* A local declared `T?` keeps taking its nil-tolerant reads on every
+         rebind: `x = a[rng]` after `x : Array(Int64)? = a[4..]?` must not fall
+         back to the raising read. */
+      int savn = g->nil_ok;
+      if (name && nameset_has(&g->miss_locals, name)) g->nil_ok = 1;
       cr_emit_expr(g, val, b);
+      g->nil_ok = savn;
       buf_puts(b, "\n");
       return;
     }
@@ -22881,7 +22899,7 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
     Scope *saved_meth = g->cur_meth;
     g->cur_class = s->class_id;   /* receiverless calls resolve against this class */
     g->cur_meth = s;              /* `super` checks itself against this method */
-    int saved_uses = g->nil_uses.n;   /* pre-pass: which locals are only read nil-safely */
+    int saved_uses = g->nil_uses.n, saved_recs = g->nil_uses.nrec;   /* pre-pass: which locals are only read nil-safely */
     cr_scan_nil_uses(g, s->body, &g->nil_uses, 0);
     int saved_tail = g->tail_value;
     g->tail_value = cr_tail_stmt(g, s->body);
@@ -22890,6 +22908,7 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
     g->cur_meth = saved_meth;
     g->cur_class = saved_class;
     g->nil_uses.n = saved_uses;
+    g->nil_uses.nrec = saved_recs;
     cr_pop_scope(g, saved);
 
     buf_puts(b, "end\n");
