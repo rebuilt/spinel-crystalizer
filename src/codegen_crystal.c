@@ -12291,7 +12291,12 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
       cr_emit_recv(g, recv, b);
       buf_puts(b, ")");
     } else if (cmp_nil) {
+      /* Equality never raises on a nil operand, so a nested read (a
+         maybe-missing `s[i]`) is emitted nil-tolerantly: `.not_nil!` here
+         would raise where Ruby answers false/true. */
+      int savn = g->nil_ok; g->nil_ok = 1;
       cr_emit_operand(g, recv, b);
+      g->nil_ok = savn;
     } else {
       cr_emit_operand_nn(g, recv, b);
     }
@@ -12302,7 +12307,9 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
       cr_emit_recv(g, argv[0], b);
       buf_puts(b, ")");
     } else if (cmp_nil) {
+      int savn = g->nil_ok; g->nil_ok = 1;
       cr_emit_operand(g, argv[0], b);
+      g->nil_ok = savn;
     } else {
       cr_emit_operand_nn(g, argv[0], b);
     }

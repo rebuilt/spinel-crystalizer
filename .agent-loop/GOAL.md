@@ -1602,6 +1602,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       emitting `sp_or(SpGlob.c) do … end` — `test_parentheses_hash_fallback`
       **DIFF→PASS** (1-program HASH-only manifest delta, 0 regressions), so the
       next adoption should read **1,536 PASS, DIFF 40** (removing that row).
+      Iteration 621 makes equality nil-tolerant for a NESTED maybe-missing
+      read: the equality arm avoided `.not_nil!` only on a plain local/ivar, so
+      `"abc"[5] == "b"` asserted instead of answering false. The `cmp_nil`
+      operands now emit with `nil_ok = 1` — `test_str_index_cmp_multibyte`
+      **DIFF→PASS** over a 10-program manifest delta (8 PASSes and one
+      BUILDFAIL unchanged, 0 regressions), so the next adoption should read
+      **1,537 PASS, DIFF 39** (removing that row).
       The
       previous adoptions were 1,090 from
       `20261029-014342`

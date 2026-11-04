@@ -7798,6 +7798,21 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 621: equality never asserts a nil operand (1 DIFF→PASS) (2026-11-04)
+
+Ruby never raises on `nil == x` (false) or `nil != x` (true). The equality arm
+already avoided `.not_nil!` on a LOCAL/ivar operand, but a nested maybe-missing
+read (`s[i]`) is emitted by the `[]` arm, which picks `[]?` vs `[]` from
+`g->nil_ok`; the equality arm never set it, so `"abc"[5] == "b"` emitted
+`sp_str_at_exact(...).not_nil!` and raised NilAssertionError where CRuby prints
+false. The `cmp_nil` branches now emit their operands with `nil_ok = 1` (for
+`==`, `!=`, `===` and the `<=> nil` test); ordering comparisons keep the
+asserting operand. `test_str_index_cmp_multibyte` is byte-identical to CRuby;
+manifest delta 10 programs, the targeted 10-program run keeps its 8 PASSes and
+moves the target **DIFF→PASS**, **0 regressions**. Gate green (`JOBS=12`;
+ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-04-equality-nil-operand.md`.
+
 ### M3 iteration 620: a POLY global is tested for Ruby truthiness in `||` (1 DIFF→PASS) (2026-11-04)
 
 `$c = nil; h = $c || (puts :fb; {})` must evaluate the fallback because Ruby's

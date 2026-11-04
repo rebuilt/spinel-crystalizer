@@ -1,15 +1,56 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 620: a POLY global is tested for Ruby
-truthiness in `||` — 1 DIFF→PASS)
-Base commit: `6521e5cf6` (iteration 619, safe-nav blockless filter enumerator)
+Last updated: 2026-11-04 (iteration 621: equality never asserts a nil operand —
+1 DIFF→PASS)
+Base commit: `d38a8face` (iteration 620, POLY global `||` truthiness)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,534** adopted from `20261104-114614` (0 regressions against the 1,528
-baseline), **1,536 expected at HEAD** (619 +1, 620 +1); DIFF **42** adopted (**0
-fixable**, 34 structural / 8 environmental, **2 rows owed at the next adoption**:
-REMOVE `test_safe_nav_blockless_enumerator`, REMOVE
-`test_parentheses_hash_fallback`); BUILDFAIL **305**; EXITDIFF 2; BUILDTIMEOUT
-0; REFUSED **7,276**. Corpus is **9,159** programs.
+baseline), **1,537 expected at HEAD** (619 +1, 620 +1, 621 +1); DIFF **42**
+adopted (**0 fixable**, 34 structural / 8 environmental, **3 rows owed at the
+next adoption**: REMOVE `test_safe_nav_blockless_enumerator`, REMOVE
+`test_parentheses_hash_fallback`, REMOVE `test_str_index_cmp_multibyte`);
+BUILDFAIL **305**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is
+**9,159** programs.
+
+Status (iteration 621, 2026-11-04): **equality never asserts a nil operand (1
+DIFF→PASS).** Ruby never raises on `nil == x` (false) or `nil != x` (true). The
+equality arm already avoided `.not_nil!` on a LOCAL/ivar operand, but a nested
+maybe-missing read (`s[i]`) is emitted by the `[]` arm, which picks `[]?` vs
+`[]` from `g->nil_ok`; the equality arm never set it, so `"abc"[5] == "b"`
+emitted `sp_str_at_exact(...).not_nil!` and raised NilAssertionError where CRuby
+prints false (lines 1–13 already agreed; line 14 crashed). The `cmp_nil`
+branches now emit their operands with `nil_ok = 1` (for `==`, `!=`, `===` and
+the `<=> nil` test); ordering comparisons keep the asserting operand. The
+target is byte-identical to CRuby; manifest delta is 10 programs, the targeted
+10-program run keeps its 8 PASSes, moves the target **DIFF→PASS**, and leaves
+`test_time_in_container` BUILDFAIL, **0 regressions**. Gate green (`JOBS=12`;
+ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,537 / DIFF 39
+(0 fixable; 3 rows owed) / EXITDIFF 2 / BUILDFAIL 305 / REFUSED 7,276**.
+Recorded in `experiments/2026-11-04-equality-nil-operand.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,537
+PASS / DIFF 39 / BUILDFAIL 305 / REFUSED 7,276**; at that adoption REMOVE the
+three owed rows; (2) the RE-ITERABLE enumerator value is the whole
+`enumerator-values` family (`test_enumerator_block_returns_self`,
+`test_enum_reverse_each_answer`, `test_enumerator_each_entry_receiver`,
+`test_enum_with_index_value`): each wants the `#<Enumerator: …>` value rather
+than the materialized array (the parked design); (3) the class-value display
+surface (`test_class_own_to_s_inspect_display`, `test_root_constant_shadowed_by_module`:
+a builtin class constant in a VALUE position should be `SpClassName.new("Integer")`
+rather than the type `Int`, and `x.class` in a method tail must render Ruby's
+name) — the `store_elem` shim exists; the rest is the value-position gate;
+(4) a first-class `method(:m)` VALUE (`method(:m).call`, stored) —
+`test_method_obj_bare_resolves_like_call` and
+`test_combination_blockless_boxed_enumerator` are REFUSED with `method` as
+their sole named blocker; (5) the SAME `__enum_` link for `value_leaves_logic`
+/ `nested_while_shared_header`, which need the caller-side
+`Array(SpValue)`/`Array(T?)` widening — measured in 614: hand-patching each to
+the widened shape makes both byte-identical; (6) `test_hoisted_arg_keeps_nil`
+needs the nilable element read plus a dynamic `+` that raises Ruby's
+NoMethodError; (7) the local gap model's typed-read wall
+(`test_loop_bounded_index_read`, plus the alias-copy wall in
+`test_nil_narrowing_flag_window`); (8) the method-version family (11 DIFF
+rows); (9) the BUILDFAIL frontier (305, largest first-error cluster 3).
 
 Status (iteration 620, 2026-11-04): **a POLY global is tested for Ruby
 truthiness in `||` (1 DIFF→PASS).** `$c = nil; h = $c || (puts :fb; {})` must
