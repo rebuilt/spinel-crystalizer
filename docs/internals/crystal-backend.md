@@ -7798,6 +7798,21 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 631: `sum` on a poly/union receiver starts at Integer 0 (1 BUILDFAIL→PASS) (2026-11-04)
+
+CRuby's `Enumerable#sum` starts its accumulator at Integer 0 and only a Float
+element promotes it, so an EMPTY Float array answers `0` (Integer) while
+Crystal's `Array#sum` answers `0.0`; a union receiver (`box[0]` with Arrays and
+a scalar) has no single Crystal `sum` to call at all, so
+`test_boxed_float_array_empty_sum` did not build. A poly/union receiver's
+`sum` (zero or one argument) now routes through a gated `sp_sum_any` (no seed:
+`x.empty? ? 0 : x.sum`; with a seed: `x.sum(seed)`; a non-Array arm raises
+Ruby's NoMethodError). The target is byte-identical to CRuby; manifest delta 13
+programs, the targeted run keeps its 12 PASSes and moves the target
+**BUILDFAIL→PASS**, **0 regressions**. Gate green (`JOBS=12`; ledger
+agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-04-poly-receiver-sum-integer-zero.md`.
+
 ### M3 iteration 630: SpStr prefix/suffix predicates and `delete` (1 BUILDFAIL→PASS) (2026-11-04)
 
 The backend's mutable Ruby String is `SpStr`, whose curated read surface lacks

@@ -1677,6 +1677,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       manifest delta: 11 PASSes and 5 other BUILDFAILs unchanged, 0
       regressions), so the next adoption should read **1,545 PASS, DIFF 37,
       BUILDFAIL 299**.
+      Iteration 631 gives `sum` on a poly/union receiver Ruby's Integer-0
+      accumulator through a gated `sp_sum_any` (an empty Float array answers
+      0, not Crystal's 0.0; a non-Array union arm raises NoMethodError) —
+      `test_boxed_float_array_empty_sum` **BUILDFAIL→PASS** over a 13-program
+      manifest delta (12 PASSes unchanged, 0 regressions), so the next adoption
+      should read **1,546 PASS, DIFF 37, BUILDFAIL 298**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

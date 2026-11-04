@@ -363,6 +363,9 @@ typedef struct {
                            sp_*_any kind-dispatch helpers; appended only then. */
   int uses_spstr_prefix; /* start_with?/end_with? on a mutable SpStr: the
                            String read surface is reopened only then. */
+  int uses_sum_any;     /* `sum` on a poly/union receiver went through
+                           sp_sum_any (Ruby starts at Integer 0, so an empty
+                           Float array answers 0, not 0.0). */
   int uses_mut_aset;    /* a mutable-String index store was emitted; the
                            sp_mut_aset helper (Ruby's out-of-string IndexError
                            and its value answer) is appended only then. */
@@ -14730,6 +14733,24 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
+  /* Ruby's Enumerable#sum starts at Integer 0 and only a Float element
+     promotes it, so an EMPTY Float array answers 0 (Integer), where Crystal's
+     Array#sum answers 0.0. A poly/union receiver (`box[0]` with Arrays and a
+     scalar) also has no single Crystal `sum` to call. Route both through
+     sp_sum_any. A concrete receiver keeps its own path. */
+  if (recv >= 0 && block < 0 && argc <= 1 && sp_streq(name, "sum") &&
+      (srt == TY_POLY || srt == TY_UNKNOWN || cr_value_emitted_union(g, recv)) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_sum_any = 1;
+    buf_puts(b, "sp_sum_any(");
+    cr_emit_recv(g, recv, b);
+    if (argc == 1) {
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+    }
+    buf_puts(b, ")");
+    return 1;
+  }
   /* Ruby's first/shift/flatten/slice/assoc/rassoc on a receiver the analyzer
      left poly (a block's `yield`, a widened local) is monomorphized per call
      site; the Crystal spellings differ per kind (Hash#first/#shift answer
@@ -25709,7 +25730,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
 
   /* step on a poly/union receiver. Appended only when used. */
   if (g.uses_step || g.uses_step_iter || g.uses_to_i_any || g.uses_case_op ||
-      g.uses_len_any || g.uses_no_method_error) buf_puts(&b,
+      g.uses_len_any || g.uses_sum_any || g.uses_no_method_error) buf_puts(&b,
     "class NoMethodError < Exception\n"
     "end\n");
   if (g.uses_step) buf_puts(&b,
@@ -25936,6 +25957,20 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    return e if e.is_a?(Array) && e.size >= 2 && e[1] == k\n"
     "  end\n"
     "  nil\n"
+    "end\n\n");
+
+  /* `sum` on a poly/union receiver: Ruby's accumulator starts at Integer 0, so
+     an empty Float array answers 0, not Crystal's 0.0. Appended only when
+     used. */
+  if (g.uses_sum_any) buf_puts(&b,
+    "def sp_sum_any(x : Array)\n"
+    "  x.empty? ? 0 : x.sum\n"
+    "end\n"
+    "def sp_sum_any(x : Array, seed)\n"
+    "  x.sum(seed)\n"
+    "end\n"
+    "def sp_sum_any(x, *args)\n"
+    "  raise NoMethodError.new(\"undefined method 'sum' for an instance of #{x.class}\")\n"
     "end\n\n");
 
   /* A mutable SpStr's Ruby String surface has no prefix/suffix predicate;
