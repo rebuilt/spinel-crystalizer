@@ -1388,7 +1388,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       emits `Random.new((<arg>).hash)` for a Float argument —
       `test_random_float_seed` **DIFF→PASS**, manifest delta exactly one program,
       so the next adoption should read **1,519 PASS, DIFF 55** (removing that row
-      as well), BUILDFAIL **308**, REFUSED **7,276**.
+      as well), BUILDFAIL **308**, REFUSED **7,276**. Run `20261103-205854` (the
+      driver's full run at the 587 HEAD) is then ADOPTED: **1,519 PASS / DIFF 55 /
+      EXITDIFF 2 / BUILDFAIL 307 / REFUSED 7,276**, 0 regressions against the
+      1,515 baseline, its five transitions exactly the owed steps of 584–587; the
+      baseline is re-baselined in place (three inventory rows removed, the
+      `test_nil_narrowing_flag_window` row added), leaving 55 classified rows
+      (0 fixable, 44 structural, 11 environmental).
       The
       previous adoptions were 1,090 from
       `20261029-014342`

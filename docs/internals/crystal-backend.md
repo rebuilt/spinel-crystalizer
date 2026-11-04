@@ -7798,6 +7798,25 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 588: run `20261103-205854` adopted (1,519 PASS) (2026-11-03)
+
+The driver's full run at the iteration-587 HEAD (`fcf860919`) is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,519 /
+DIFF 55 / EXITDIFF 2 / BUILDFAIL 307 / BUILDTIMEOUT 0 / REFUSED 7,276** over
+9,159 programs, with `crystal_corpus_gate.sh` reporting 0 regressions against the
+1,515 baseline. Its five transitions are exactly the owed steps of iterations
+584–587: `test_array_sort_by_schwartzian` BUILDFAIL→PASS,
+`test_exception_backtrace_empty`, `test_random_float_seed` and
+`test_random_inspect` DIFF→PASS, and `test_nil_narrowing_flag_window`
+BUILDFAIL→DIFF (the build now succeeds; the remaining divergence is the parked
+nil-extension model for an index write past the end). The baseline is
+re-baselined IN PLACE (five changed status rows, order and row count unchanged);
+the three stale inventory rows are removed and the
+`test_nil_narrowing_flag_window` row is added, leaving **55 classified rows: 0
+fixable, 44 structural, 11 environmental** with a clean inventory check. Gate
+green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). No experiment note (no
+source change).
+
 ### M3 iteration 587: a Float `Random` seed is hashed to an integer seed (1 DIFF→PASS) (2026-11-03)
 
 `test_random_float_seed` printed nothing: the emitted program died with

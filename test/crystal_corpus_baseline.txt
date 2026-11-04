@@ -327,7 +327,7 @@ PASS        test_array_slice_start_oob_nil
 REFUSED     test_array_slice_unused_block
 PASS        test_array_slice_when_chunk
 PASS        test_array_sort_by_bang
-BUILDFAIL   test_array_sort_by_schwartzian
+PASS   test_array_sort_by_schwartzian
 BUILDFAIL   test_array_spaceship
 REFUSED     test_array_splat_basicobject_to_a
 REFUSED     test_array_splice
@@ -2557,7 +2557,7 @@ BUILDFAIL   test_exception_accessor_dispatch_same_name
 REFUSED     test_exception_alias_to_s
 REFUSED     test_exception_backtrace_as_condition
 REFUSED     test_exception_backtrace_common
-DIFF        test_exception_backtrace_empty
+PASS        test_exception_backtrace_empty
 REFUSED     test_exception_backtrace_is_array
 PASS        test_exception_backtrace_wired
 BUILDFAIL   test_exception_bare_new_in_class_method
@@ -5350,7 +5350,7 @@ PASS        test_nil_match_op_variable
 REFUSED     test_nil_method_scalar_join
 REFUSED     test_nil_narrowing
 REFUSED     test_nil_narrowing_builtin_names
-BUILDFAIL   test_nil_narrowing_flag_window
+DIFF   test_nil_narrowing_flag_window
 REFUSED     test_nil_narrowing_nil_typed_write
 REFUSED     test_nil_narrowing_operands
 REFUSED     test_nil_narrowing_operands_reopened
@@ -6627,8 +6627,8 @@ REFUSED     test_rand_bignum_bound_literal
 REFUSED     test_random_bignum_seed
 REFUSED     test_random_dup_copies_state
 REFUSED     test_random_empty_float_range
-DIFF        test_random_float_seed
-DIFF        test_random_inspect
+PASS        test_random_float_seed
+PASS        test_random_inspect
 REFUSED     test_random_methods
 REFUSED     test_random_rand_argument
 REFUSED     test_random_reopen_block_parameter

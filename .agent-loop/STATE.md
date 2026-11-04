@@ -1,16 +1,37 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 587: a Float `Random` seed is hashed to an
-integer seed; +1 DIFF→PASS)
-Base commit: `3fb09bdb3` (iteration 586, Random inspect render)
+Last updated: 2026-11-03 (iteration 588: run `20261103-205854` adopted — 1,519
+PASS, 0 regressions)
+Base commit: `fcf860919` (iteration 587, Float Random seed)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,515** adopted from `20261103-201552` (0 regressions against the 1,511
-baseline), **1,519 expected at HEAD** (584 +1, 585 +1, 586 +1, 587 +1); DIFF
-**57** adopted (**0 fixable**, 43 structural / 14 environmental, **3 rows owed at
-the next adoption**: REMOVE `test_exception_backtrace_empty`, `test_random_inspect`
-and `test_random_float_seed`; ADD `test_nil_narrowing_flag_window`); BUILDFAIL
-**309** (308 expected at HEAD); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**.
-Corpus is **9,159** programs.
+PASS **1,519** adopted from `20261103-205854` (0 regressions against the 1,515
+baseline), **1,519 at HEAD**; DIFF **55** adopted (**0 fixable**, 44 structural /
+11 environmental, **0 rows owed**); BUILDFAIL **307**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 588, 2026-11-03): **run `20261103-205854` adopted (1,519
+PASS).** The driver's full run at the iteration-587 HEAD (`fcf860919`) reports
+**PASS 1,519 / DIFF 55 / EXITDIFF 2 / BUILDFAIL 307 / REFUSED 7,276** over 9,159
+programs and `crystal_corpus_gate.sh` reports **PASS (1,519 baselined after the
+in-place re-baseline, 0 regressions)**. Its five transitions are exactly the owed
+steps of 584–587: `test_array_sort_by_schwartzian` BUILDFAIL→PASS,
+`test_exception_backtrace_empty` / `test_random_float_seed` /
+`test_random_inspect` DIFF→PASS, and `test_nil_narrowing_flag_window`
+BUILDFAIL→DIFF. The baseline is re-baselined IN PLACE (five changed status rows,
+order and row count unchanged); the three stale inventory rows are removed and
+the `test_nil_narrowing_flag_window` row added, leaving **55 classified rows: 0
+fixable, 44 structural, 11 environmental** with a clean inventory check. Gate
+green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). No experiment note (no
+source change).
+
+Next item, evidence-ordered: (1) the nil-extension model (an array index write
+past the end pads with nil) is the measured blocker of
+`test_nil_narrowing_flag_window` (now a DIFF whose build succeeds) and of the
+`Index out of bounds` write cluster; (2) the `value_leaves_logic` widening gap is
+measured — `push_escape_widen` → `widen_arg_array` is the path to trace (it stops
+at a block parameter); (3) the auto-splat WINDOW residual; (4) `uniq`/`eql?` for
+a class that DOES define `eql?`; (5) the method-version family (11 DIFF rows);
+(6) the BUILDFAIL frontier (307, largest first-error cluster 3).
 
 Status (iteration 587, 2026-11-03): **a Float `Random` seed is hashed to an
 integer seed (1 DIFF→PASS).** `test_random_float_seed` printed nothing: the
