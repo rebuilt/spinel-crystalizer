@@ -28,8 +28,6 @@ test_paren_def_body_versions	method-version	structural
 test_parentheses_hash_fallback	poly-container	structural
 test_poly_recv_hash_dup	poly-container	structural
 test_reduce_symbol_versions	method-version	structural
-test_regexp_pike_capture_and_bol	regexp	structural
-test_regexp_split_compat	regexp	environmental
 test_reopen_redef_poly_call_between	method-version	structural
 test_reopen_redef_subclass_override_between	method-version	structural
 test_require_dead_branch_shebang_entry	oracle-drift	environmental
@@ -48,5 +46,4 @@ test_times_chain_boxed_receiver	enumerator-values	structural
 test_time_year_zero_padded	time-range	structural
 test_top_level_call_before_def_raises	load-graph	structural
 test_yield_receiver_builtin_itself_hash_and_case_methods	yield-value	structural
-test_hash_nil_key_local_copy	array-index-semantics	structural
 test_nil_narrowing_flag_window	nil-extension	structural

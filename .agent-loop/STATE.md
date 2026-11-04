@@ -1,15 +1,35 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 612: the `__enum_` call carries the receiver
-as argument 0 — the element-iterator link; +1 DIFF→PASS)
-Base commit: `72eaa8ff0` (iteration 611, `recv` is the enumerator template)
+Last updated: 2026-11-04 (iteration 613: run `20261104-005506` adopted — 1,528
+PASS, three owed DIFF→PASS rows)
+Base commit: `1cfc28acb` (iteration 612, the `__enum_` element-iterator link)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,525** adopted from `20261104-001804` (0 regressions against the 1,524
-baseline), **1,528 expected at HEAD** (609 +1, 610 +1, 612 +1); DIFF **48**
-adopted (**0 fixable**, 40 structural / 9 environmental, **2 rows owed at the next
-adoption**: REMOVE `test_regexp_split_compat`, REMOVE
-`test_hash_nil_key_local_copy`); BUILDFAIL **307**; EXITDIFF 2; BUILDTIMEOUT 0;
+PASS **1,528** adopted from `20261104-005506` (0 regressions against the 1,525
+baseline), **1,528 at HEAD**; DIFF **46** adopted (**0 fixable**, 38 structural /
+8 environmental, **0 rows owed**); BUILDFAIL **307**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 613, 2026-11-04): **run `20261104-005506` adopted (1,528
+PASS).** The delta run reran the 15-program manifest delta at the iteration-612
+HEAD (`1cfc28acb`) and confirms **PASS 1,528 / DIFF 46 / EXITDIFF 2 / BUILDFAIL
+307 / REFUSED 7,276** over 9,159 programs. Its three transitions are exactly the
+owed rows: `test_regexp_pike_capture_and_bol` (609), `test_regexp_split_compat`
+(610) and `test_hash_nil_key_local_copy` (612), all DIFF→PASS.
+`crystal_corpus_gate.sh` reports PASS (1,525 baselined, 0 regressions); the
+baseline is re-baselined IN PLACE (three changed status rows, order and row count
+unchanged) and the three stale inventory rows are removed, leaving **46
+classified rows: 0 fixable, 38 structural, 8 environmental** with a clean
+inventory check. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2). No
+experiment note (no source change).
+
+Next item, evidence-ordered: (1) the SAME `__enum_` link should serve
+`value_leaves_logic` and `nested_while_shared_header`, which additionally need a
+per-call-site `Array(SpValue)`/`Array(T?)` conversion for a PARAMETER receiver
+(the caller widening); (2) the local gap model's typed-read wall
+(`test_loop_bounded_index_read`); (3) a dynamic `+` raising `NoMethodError` for
+nil (`test_hoisted_arg_keeps_nil`); (4) the RE-ITERABLE enumerator
+representation; (5) the method-version family (11 DIFF rows); (6) the BUILDFAIL
+frontier (307).
 
 Status (iteration 612, 2026-11-03): **the `__enum_` call carries the receiver as
 argument 0, which is the element-iterator link (1 DIFF→PASS).** 600–611's

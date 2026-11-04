@@ -3328,7 +3328,7 @@ REFUSED     test_hash_new_direct_receiver
 REFUSED     test_hash_new_param_default
 REFUSED     test_hash_nil_block_body
 REFUSED     test_hash_nil_key_caller_local
-DIFF        test_hash_nil_key_local_copy
+PASS        test_hash_nil_key_local_copy
 REFUSED     test_hash_nil_key_lookup
 REFUSED     test_hash_nil_key_method_answer
 REFUSED     test_hash_nil_key_method_answer_begin
@@ -6915,7 +6915,7 @@ PASS        test_regexp_non_ascii_first_byte
 REFUSED     test_regexp_not_match_poly_operand
 REFUSED     test_regexp_operand_to_str
 PASS        test_regex_posix_class
-DIFF        test_regexp_pike_capture_and_bol
+PASS        test_regexp_pike_capture_and_bol
 PASS        test_regexp_prop_regional_indicator
 PASS        test_regexp_quantifier_alt_loopback
 REFUSED     test_regexp_quoted_named_group
@@ -6927,7 +6927,7 @@ REFUSED     test_regexp_replacement_named_group
 REFUSED     test_regexp_required_literal
 REFUSED     test_regexp_skipped_search_marks
 PASS        test_regexp_source_options
-DIFF        test_regexp_split_compat
+PASS        test_regexp_split_compat
 PASS        test_regexp_string_interpolation
 PASS        test_regexp_sub_gsub_length
 PASS        test_regexp_sub_gsub_realloc

@@ -1543,6 +1543,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       reads nil-safe when the block parameter is all-nil-safe closes
       `test_hash_nil_key_local_copy` **DIFF→PASS** (manifest delta exactly that
       program, 0 regressions) — next adoption **1,528 PASS, DIFF 46**.
+      Iteration 613 adopted run `20261104-005506`: **1,528 PASS / DIFF 46 /
+      BUILDFAIL 307 / REFUSED 7,276**, 0 regressions against the 1,525 baseline,
+      its three transitions exactly the owed rows (609, 610, 612); the baseline
+      is re-baselined in place and the three stale inventory rows removed,
+      leaving 46 classified rows (0 fixable, 38 structural, 8 environmental).
       The
       previous adoptions were 1,090 from
       `20261029-014342`

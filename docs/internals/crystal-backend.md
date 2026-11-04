@@ -7798,6 +7798,20 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 613: run `20261104-005506` adopted (1,528 PASS) (2026-11-04)
+
+The delta run at the iteration-612 HEAD (`1cfc28acb`) reran the 15-program
+manifest delta and confirms **PASS 1,528 / DIFF 46 / EXITDIFF 2 / BUILDFAIL 307 /
+REFUSED 7,276** over 9,159 programs. Its three transitions are exactly the owed
+rows: `test_regexp_pike_capture_and_bol` (609), `test_regexp_split_compat` (610)
+and `test_hash_nil_key_local_copy` (612), all DIFF→PASS.
+`crystal_corpus_gate.sh` reports PASS (1,525 baselined, 0 regressions); the
+baseline is re-baselined IN PLACE (three changed status rows, order and row
+count unchanged) and the three stale inventory rows are removed, leaving **46
+classified rows: 0 fixable, 38 structural, 8 environmental** with a clean
+inventory check. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
+No experiment note: this step changed no emitter or runtime code.
+
 ### M3 iteration 612: the `__enum_` call carries the receiver as argument 0, which is the element-iterator link (1 DIFF→PASS) (2026-11-03)
 
 600–611 walked the node table (literal → its `[]` caller → a `recv` local → the
