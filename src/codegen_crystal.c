@@ -3724,6 +3724,13 @@ static int cr_gap_read_ok(CrGen *g, const int *par, int read) {
       return 1;
   }
   if (k1 == NK_ReturnNode) return 1;
+  /* An ELEMENT read (`@a[i]`) is nil-tolerant when the `[]` call itself is
+     consumed nil-tolerantly: the same rules, one level up. */
+  if (k1 == NK_CallNode && nt_kind(nt, read) == NK_InstanceVariableReadNode) {
+    const char *cn1 = nt_str(nt, p1, "name");
+    if (cn1 && sp_streq(cn1, "[]") && nt_ref(nt, p1, "receiver") == read)
+      return cr_gap_read_ok(g, par, p1);
+  }
   /* The value of a method body is Ruby's implicit return, so a nil there is a
      legal answer for the same reason an explicit `return a` is. */
   if (t1 && sp_streq(t1, "StatementsNode")) {
@@ -4115,7 +4122,7 @@ static void cr_scan_gap_ivars(CrGen *g) {
       if (cr_class_inherits_ivar(g, c, nm)) continue;
       /* Exactly one write, and it must be a LITERAL in `initialize`: that is
          the write whose spelling this pre-pass can widen. */
-      int writes = 0, en = 0;
+      int writes = 0, en = 0, nel = 0;
       const int *els = NULL;
       for (int x = 0; x < nt->count; x++) {
         if (nt_kind(nt, x) != NK_InstanceVariableWriteNode) continue;
@@ -4126,13 +4133,32 @@ static void cr_scan_gap_ivars(CrGen *g) {
         writes++;
         int v = nt_ref(nt, x, "value");
         if (wsc->name && sp_streq(wsc->name, "initialize") && v >= 0 &&
-            nt_kind(nt, v) == NK_ArrayNode)
+            nt_kind(nt, v) == NK_ArrayNode) {
           els = nt_arr(nt, v, "elements", &en);
+          nel = en;
+        } else if (wsc->name && sp_streq(wsc->name, "initialize") && v >= 0 &&
+                   nt_kind(nt, v) == NK_CallNode) {
+          /* `@a = [0] * 4`: a ONE-element literal repeated a literal number of
+             times is a literal array of that length, so the same gap rule
+             applies (the count is the length). */
+          const char *vn2 = nt_str(nt, v, "name");
+          int vr = nt_ref(nt, v, "receiver");
+          int van = 0;
+          const int *vav = call_args(nt, v, &van);
+          if (vn2 && sp_streq(vn2, "*") && vr >= 0 &&
+              nt_kind(nt, vr) == NK_ArrayNode && van == 1 && vav &&
+              nt_kind(nt, vav[0]) == NK_IntegerNode) {
+            long long rep = nt_int(nt, vav[0], "value", 0);
+            int rn2 = 0;
+            const int *rel = nt_arr(nt, vr, "elements", &rn2);
+            if (rep > 0 && rep < 100000 && rn2 == 1) { els = rel; en = (int)rep; nel = 1; }
+          }
+        }
       }
       if (writes != 1 || !els) continue;
       /* A mutable-String element has its own representation. */
       int spstr = 0;
-      for (int j = 0; j < en && !spstr; j++)
+      for (int j = 0; j < nel && !spstr; j++)
         if (nt_kind(nt, els[j]) == NK_StringNode && cr_value_is_spstr(g, els[j]))
           spstr = 1;
       if (spstr) continue;
@@ -5142,6 +5168,28 @@ static int cr_all_reads_nil_safe(NilUseTally *t, const char *name) {
   }
   return seen > 0;
 }
+static int cr_all_reads_nil_safe(NilUseTally *t, const char *name);
+static void cr_tally_safe_only(NilUseTally *t, const char *name, int node);
+
+/* The RIGHT operand of `||` runs only when the left is falsey, and its value
+   becomes the expression's. When the whole expression is the value of a local
+   whose reads are all nil-safe, a nil from that operand is a legal value, so the
+   operand's read is nil-safe too: `d = [3][ARGV.size]? || a` with `p d`. */
+static void cr_mark_or_right_reads(CrGen *g, NilUseTally *out) {
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_OrNode) continue;
+    int r = nt_ref(g->nt, id, "right");
+    if (r < 0 || nt_kind(g->nt, r) != NK_LocalVariableReadNode) continue;
+    int par = g->parent ? g->parent[id] : -1;
+    while (par >= 0 && nt_kind(g->nt, par) == NK_ParenthesesNode)
+      par = g->parent[par];
+    if (par < 0 || nt_kind(g->nt, par) != NK_LocalVariableWriteNode) continue;
+    const char *nm = nt_str(g->nt, par, "name");
+    if (!nm || !cr_all_reads_nil_safe(out, nm)) continue;
+    cr_tally_safe_only(out, nt_str(g->nt, r, "name"), r);
+  }
+}
+
 /* The node id of the last statement of a body, whose value is the body's result. */
 static int cr_tail_stmt(CrGen *g, int body) {
   if (body < 0 || nt_kind(g->nt, body) != NK_StatementsNode) return -1;
@@ -21479,6 +21527,35 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
    the analyzer kind to take the element from when the literal's own node type
    has none (a user-object literal). Returns 1 when it emitted the literal. */
 static int cr_emit_gap_literal(CrGen *g, int val, TyKind hint, Buf *b) {
+  /* `[x] * n`: a one-element literal repeated a literal number of times. */
+  if (val >= 0 && nt_kind(g->nt, val) == NK_CallNode) {
+    const char *vn = nt_str(g->nt, val, "name");
+    int vr = nt_ref(g->nt, val, "receiver");
+    int van = 0;
+    const int *vav = call_args(g->nt, val, &van);
+    if (vn && sp_streq(vn, "*") && vr >= 0 && nt_kind(g->nt, vr) == NK_ArrayNode &&
+        van == 1 && vav && nt_kind(g->nt, vav[0]) == NK_IntegerNode) {
+      long long rep = nt_int(g->nt, vav[0], "value", 0);
+      int rn = 0;
+      const int *rel = nt_arr(g->nt, vr, "elements", &rn);
+      if (rep > 0 && rep < 100000 && rn == 1) {
+        Buf gel; memset(&gel, 0, sizeof gel);
+        TyKind gelt = comp_ntype(g->c, vr);
+        int gok = cr_array_elem_type(g, gelt, &gel);
+        if (!gok && hint != gelt) {
+          free(gel.p);
+          memset(&gel, 0, sizeof gel);
+          gok = cr_array_elem_type(g, hint, &gel);
+        }
+        if (!gok) { free(gel.p); return 0; }
+        buf_printf(b, "Array(%s?).new(%lld) { ", gel.p, rep);
+        cr_emit_operand(g, rel[0], b);
+        buf_puts(b, " }");
+        free(gel.p);
+        return 1;
+      }
+    }
+  }
   if (val < 0 || nt_kind(g->nt, val) != NK_ArrayNode) return 0;
   Buf gel; memset(&gel, 0, sizeof gel);
   TyKind gelt = comp_ntype(g->c, val);
@@ -22907,6 +22984,7 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
     g->cur_meth = s;              /* `super` checks itself against this method */
     int saved_uses = g->nil_uses.n, saved_recs = g->nil_uses.nrec;   /* pre-pass: which locals are only read nil-safely */
     cr_scan_nil_uses(g, s->body, &g->nil_uses, 0);
+    cr_mark_or_right_reads(g, &g->nil_uses);
     int saved_tail = g->tail_value;
     g->tail_value = cr_tail_stmt(g, s->body);
     cr_emit_stmts(g, s->body, b, 1);
@@ -24936,6 +25014,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   /* Pass 2: executable top-level statements, in source order. */
   ScopeMark saved = cr_push_scope(&g);
   cr_scan_nil_uses(&g, top_body, &g.nil_uses, 0);
+  cr_mark_or_right_reads(&g, &g.nil_uses);
   if (tstmts) {
     for (int k = 0; k < tn; k++) {
       NodeKind kk = nt_kind(nt, tstmts[k]);

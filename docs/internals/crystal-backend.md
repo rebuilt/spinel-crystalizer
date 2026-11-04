@@ -7798,6 +7798,24 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 606: the gap-ivar path learns `[x] * n` and an element-read arm, and the `||` right operand is nil-safe (1 DIFF→PASS) (2026-11-03)
+
+Two pieces, both proved by 605's hand-patch. (A) A post-pass
+(`cr_mark_or_right_reads`) marks the RIGHT operand of a `||` nil-safe when the
+whole expression is the value of a local whose reads are all nil-safe
+(`d = [3][ARGV.size]? || a` with `p d`), giving `a : Int64?`. (B) The nil-gap ivar
+model now reaches `@ram = [0] * 4`: `cr_scan_gap_ivars` accepts a one-element
+literal repeated by a literal count (the count is the length; the member list is
+tracked separately so the SpStr test does not walk past it),
+`cr_emit_gap_literal` emits `Array(T?).new(n) { x }`, and `cr_gap_read_ok` gained
+an arm for an ELEMENT read of an ivar whose `[]` call is consumed nil-tolerantly
+one level up. That arm is gated to IVAR reads: applied to locals too it turned the
+baselined PASS `test_user_eq_on_nil_slot` into a named refusal (measured).
+`test_or_default_never_nil` is byte-identical to CRuby; `test_user_eq_on_nil_slot`
+is PASS again; the manifest delta is exactly the target. The next adoption should
+read **1,525 PASS / DIFF 49**. Recorded in
+`experiments/2026-11-03-gap-ivar-repeated-literal.md`.
+
 ### M3 iteration 605: `or_default_never_nil` needs exactly two pieces, and the gap-ivar machinery does not reach them (measured; no source change) (2026-11-04)
 
 Hand-patching the EMITTED Crystal for `test/or_default_never_nil` with exactly two

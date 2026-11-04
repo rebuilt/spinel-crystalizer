@@ -1,14 +1,43 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 605: `or_default_never_nil` needs exactly
-two pieces; the gap-ivar machinery does not reach them; measured, no source
-change)
-Base commit: `cb314a167` (iteration 604, nil-cluster triage)
+Last updated: 2026-11-03 (iteration 606: the gap-ivar path learns `[x] * n` and
+an element-read arm; the `||` right operand is nil-safe; +1 DIFF→PASS)
+Base commit: `f88a09841` (iteration 605, gap-ivar measurement)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,524** adopted from `20261103-234328` (0 regressions against the 1,523
-baseline), **1,524 at HEAD**; DIFF **50** adopted (**0 fixable**, 41 structural /
-9 environmental, **0 rows owed**); BUILDFAIL **307**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,276**. Corpus is **9,159** programs.
+baseline), **1,525 expected at HEAD** (606 +1); DIFF **50** adopted (**0
+fixable**, 41 structural / 9 environmental, **1 row owed at the next adoption**:
+REMOVE `test_or_default_never_nil`); BUILDFAIL **307**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 606, 2026-11-03): **the gap-ivar path learns `[x] * n` and an
+element-read arm; the `||` right operand is nil-safe (1 DIFF→PASS).** Two pieces,
+both proved by 605's hand-patch. (A) A post-pass (`cr_mark_or_right_reads`) marks
+the RIGHT operand of a `||` nil-safe when the whole expression is the value of a
+local whose reads are all nil-safe (`d = [3][ARGV.size]? || a` with `p d`), which
+makes `a : Int64?`. (B) The nil-gap ivar model now reaches `@ram = [0] * 4`:
+`cr_scan_gap_ivars` accepts a one-element literal repeated by a literal count (the
+count is the length; the member list is tracked separately so the SpStr test does
+not walk past it), `cr_emit_gap_literal` emits `Array(T?).new(n) { x }`, and
+`cr_gap_read_ok` gained an arm for an ELEMENT read of an ivar whose `[]` call is
+consumed nil-tolerantly one level up. That arm is gated to IVAR reads: applied to
+locals too it turned the baselined PASS `test_user_eq_on_nil_slot` into a named
+refusal (measured). `test_or_default_never_nil` is byte-identical to CRuby;
+`test_user_eq_on_nil_slot` is PASS again; manifest delta exactly the target.
+Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at HEAD:
+**PASS 1,525 / DIFF 49 (0 fixable; 1 row owed) / EXITDIFF 2 / BUILDFAIL 307 /
+REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-gap-ivar-repeated-literal.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,525
+PASS / DIFF 49 / BUILDFAIL 307 / REFUSED 7,276**; at that adoption REMOVE the
+`test_or_default_never_nil` row; (2) the same gap-ivar model for LOCALS would
+close `test_nested_while_shared_header` (`a[a.size + j] = ...`) and
+`test_nil_narrowing_flag_window` — the local element-read arm needs the local gap
+scan to know WHICH reads are nil-tolerant (605's refusal shows the blanket arm is
+too strong); (3) the ANALYZER element-iterator flag (602); (4) a dynamic `+`
+raising `NoMethodError` for nil; (5) the RE-ITERABLE enumerator representation;
+(6) the method-version family (11 DIFF rows).
 
 Status (iteration 605, 2026-11-04): **`or_default_never_nil` needs exactly two
 pieces, and the existing gap-ivar machinery does not reach either (measured, no
