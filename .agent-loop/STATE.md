@@ -1,17 +1,47 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 569: a `Float64#to_s` shim pads Ruby's
-two-digit exponent — 1 DIFF→PASS)
-Base commit: `c946acb0c` (iteration 568, the call-site float hooks reverted)
+Last updated: 2026-11-03 (iteration 570: the float `to_s` shim learns Ruby's
+fixed-vs-scientific rule — 1 DIFF→PASS)
+Base commit: `e99019aa0` (iteration 569, the two-digit-exponent shim)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,500** adopted from `20261103-152509` (0 regressions against the 1,496
-baseline), **1,501 expected at HEAD** (569 +1); DIFF **70** adopted (**0
-fixable**, 51 structural / 19 environmental, **1 row owed at HEAD**); BUILDFAIL
+baseline), **1,502 expected at HEAD** (569 +1, 570 +1); DIFF **70** adopted (**0
+fixable**, 51 structural / 19 environmental, **2 rows owed at HEAD**); BUILDFAIL
 **311**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159**
 programs.
 
-Status (iteration 569, 2026-11-03): **a `Float64#to_s` shim pads Ruby's two-digit
-exponent (1 DIFF→PASS).** 568's call-site rewrite regressed 19 programs because a
+Status (iteration 570, 2026-11-03): **the float `to_s` shim learns Ruby's
+fixed-vs-scientific rule (1 DIFF→PASS).** Iteration 569's residual: Ruby prints a
+16-digit FRACTIONAL value in plain decimal where Crystal goes scientific. Measured
+on 24 CRuby values; the rule that fits every row (dtoa terms: `digits` the
+shortest round-trip digits, `decpt` the decimal-point position) is `scientific iff
+decpt < -3 || decpt > 16 || (decpt == 16 && ndigits <= 16)` — below 1e-4 and
+at/above 1e16 scientific, and a 16-digit integer part scientific UNLESS it carries
+fractional digits (`4503599627370495.5` fixed, `1234567890123456.0` scientific).
+The gated `struct Float64` shim now derives `digits`/`decpt` from Crystal's own
+shortest text, applies the rule and renders either form Ruby's way (fixed: zero
+padding for `decpt <= 0`, `digits`+zeros+`.0` for `decpt >= nd`, else a split at
+`decpt`; scientific: `d.dd…e±NN` with at least two exponent digits), keeping
+`-0.0`/`Infinity`/`NaN` verbatim. The 24-value probe is byte-identical to CRuby.
+Manifest delta is the same 81 programs; all re-run: **`test_float_to_s_fixed_1e15`
+DIFF→PASS** (with `test_interp_single_buffer` from 569 also DIFF→PASS against the
+adopted baseline), **0 regressions**. Both rows are owed. Gate green (`JOBS=12`,
+ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,502 / DIFF 68 (0
+fixable, 2 rows owed) / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-float-to-s-threshold.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,502
+PASS / DIFF 68 / BUILDFAIL 311 / REFUSED 7,276**, and at that adoption the TWO
+owed rows (`test_interp_single_buffer`, `test_float_to_s_fixed_1e15`) are removed;
+(2) `cr_target_all_nil_safe` must accept an array-literal / `sp_box([...])`
+element use before the auto-splat nil-fill can land (measured); (3) the
+regexp-error rung's `sp_re_check_literal` unblock called from `main` before
+codegen (the standalone context works); (4) `uniq`/`eql?` for a class that DOES
+define `eql?`; (5) the parked class-value model; (6) the boxed-container model
+(PARKED).
+
+Status (iteration 569, 2026-11-03): **a `Float64#to_s` shim pads Ruby's
+two-digit exponent (1 DIFF→PASS).** 568's call-site rewrite regressed 19 programs because a
 helper answers a String where the site may need the VALUE. The padding is a
 RENDER-ONLY fact, so it belongs to the type: a gated `struct Float64` reopen emits
 `to_s(io)` (Crystal's own text via `previous_def`, then a single-digit exponent

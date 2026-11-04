@@ -7798,6 +7798,28 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 570: the float `to_s` shim learns Ruby's fixed-vs-scientific rule (1 DIFF→PASS) (2026-11-03)
+
+Iteration 569's residual: Ruby prints a 16-digit FRACTIONAL value in plain
+decimal where Crystal goes scientific. Measured first on 24 CRuby values; the rule
+that fits every row (in dtoa terms — `digits` the shortest round-trip digits,
+`decpt` the decimal-point position) is `scientific iff decpt < -3 || decpt > 16 ||
+(decpt == 16 && ndigits <= 16)`: below 1e-4 and at/above 1e16 scientific, and a
+16-digit integer part scientific UNLESS it carries fractional digits
+(`4503599627370495.5` fixed, `1234567890123456.0` scientific). The gated
+`struct Float64` shim now derives `digits`/`decpt` from Crystal's own shortest
+text (leading zeros stripped adjusting `decpt`, trailing zeros stripped), applies
+the rule and renders either form Ruby's way (fixed: zero padding for `decpt <= 0`,
+`digits`+zeros+`.0` for `decpt >= nd`, else a split at `decpt`; scientific:
+`d.dd…e±NN` with at least two exponent digits), keeping `-0.0`/`Infinity`/`NaN`
+verbatim. The 24-value probe is byte-identical to CRuby. Manifest delta is the same
+81 programs; all re-run: **`test_float_to_s_fixed_1e15` DIFF→PASS** (and
+`test_interp_single_buffer`, landed at 569, also reads DIFF→PASS against the
+adopted baseline), **0 regressions**. Both rows are owed. Gate green (`JOBS=12`,
+ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,502 / DIFF 68 (0
+fixable, 2 rows owed) / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-float-to-s-threshold.md`.
+
 ### M3 iteration 569: a `Float64#to_s` shim pads Ruby's two-digit exponent (1 DIFF→PASS) (2026-11-03)
 
 Iteration 568's call-site rewrite regressed 19 programs because a helper answers a

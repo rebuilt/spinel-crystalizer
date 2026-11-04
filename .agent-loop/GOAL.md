@@ -1257,7 +1257,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       Float. Manifest delta 81 programs, the only transition being
       `test_interp_single_buffer` **DIFF→PASS** with zero regressions, so the next
       adoption should read **1,501 PASS, DIFF 69** (1 row owed), BUILDFAIL **311**,
-      REFUSED **7,276**.
+      REFUSED **7,276**. Iteration 570 then teaches the same shim Ruby's
+      fixed-vs-scientific rule (`scientific iff decpt < -3 || decpt > 16 ||
+      (decpt == 16 && ndigits <= 16)`), derived from a 24-value CRuby probe:
+      `test_float_to_s_fixed_1e15` **DIFF→PASS** with 0 regressions over the same
+      81 programs, so the next adoption should read **1,502 PASS, DIFF 68** (2 rows
+      owed), BUILDFAIL **311**, REFUSED **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
