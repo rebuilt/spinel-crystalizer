@@ -358,6 +358,9 @@ typedef struct {
   int uses_dig;         /* Array#dig was emitted through sp_dig (Ruby answers
                            nil for a missing step, TypeError for a non-diggable
                            one); the helper is appended only then. */
+  int uses_poly_any_receivers; /* a poly/unknown receiver's first/shift/
+                           flatten/slice/assoc/rassoc went through the
+                           sp_*_any kind-dispatch helpers; appended only then. */
   int uses_mut_aset;    /* a mutable-String index store was emitted; the
                            sp_mut_aset helper (Ruby's out-of-string IndexError
                            and its value answer) is appended only then. */
@@ -14716,6 +14719,34 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
+  /* Ruby's first/shift/flatten/slice/assoc/rassoc on a receiver the analyzer
+     left poly (a block's `yield`, a widened local) is monomorphized per call
+     site; the Crystal spellings differ per kind (Hash#first/#shift answer
+     Tuples, Hash has no flatten, Array has no slice(i)/assoc). Route those
+     through helpers that dispatch on the concrete kind and answer Ruby's
+     shape. A concrete receiver keeps its own arm above. */
+  if (recv >= 0 && block < 0 &&
+      (srt == TY_POLY || srt == TY_UNKNOWN) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    const char *h = NULL;
+    if (argc == 0 && sp_streq(name, "first")) h = "sp_first_any";
+    else if (argc == 0 && sp_streq(name, "shift")) h = "sp_shift_any";
+    else if (argc == 0 && sp_streq(name, "flatten")) h = "sp_flatten_any";
+    else if (argc == 1 && sp_streq(name, "slice")) h = "sp_slice_any";
+    else if (argc == 1 && sp_streq(name, "assoc")) h = "sp_assoc_any";
+    else if (argc == 1 && sp_streq(name, "rassoc")) h = "sp_rassoc_any";
+    if (h) {
+      g->uses_poly_any_receivers = 1;
+      buf_printf(b, "%s(", h);
+      cr_emit_recv(g, recv, b);
+      for (int i = 0; i < argc; i++) {
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[i], b);
+      }
+      buf_puts(b, ")");
+      return 1;
+    }
+  }
   /* Ruby's String#to_s answers the receiver ITSELF, and the backend's mutable
      String (SpStr) is that String: converting to a Crystal String first would
      hand the callee a COPY, so a mutation it makes would be lost to the
@@ -25846,6 +25877,54 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  if i < 0 && i < -a.size\n"
     "    raise IndexError.new(\"index #{i} too small for array; minimum: #{a.size > 0 ? -a.size : 0}\")\n"
     "  end\n"
+    "end\n\n");
+
+  /* first/shift/flatten/slice/assoc/rassoc on a poly receiver: dispatch on
+     the concrete Crystal kind and answer Ruby's shape (a Hash's pair as an
+     Array, a Hash's flatten as its flat pair list, Array#slice(i) as the index
+     read, the pair-search of assoc/rassoc). Appended only when used. */
+  if (g.uses_poly_any_receivers) buf_puts(&b,
+    "def sp_first_any(a : Array)\n"
+    "  a.first?\n"
+    "end\n"
+    "def sp_first_any(h : Hash)\n"
+    "  kv = h.first?\n"
+    "  kv.nil? ? nil : [kv[0], kv[1]]\n"
+    "end\n"
+    "def sp_shift_any(a : Array)\n"
+    "  a.shift?\n"
+    "end\n"
+    "def sp_shift_any(h : Hash)\n"
+    "  kv = h.first?\n"
+    "  return nil if kv.nil?\n"
+    "  h.delete(kv[0])\n"
+    "  [kv[0], kv[1]]\n"
+    "end\n"
+    "def sp_flatten_any(a : Array)\n"
+    "  a.flatten\n"
+    "end\n"
+    "def sp_flatten_any(h : Hash)\n"
+    "  sp_flatten_any(h.to_a.map { |kv| [kv[0], kv[1]] })\n"
+    "end\n"
+    "def sp_slice_any(x : Array, i)\n"
+    "  x[i]?\n"
+    "end\n"
+    "def sp_slice_any(x : Hash, k)\n"
+    "  r = x.class.new\n"
+    "  r[k] = x[k] if x.has_key?(k)\n"
+    "  r\n"
+    "end\n"
+    "def sp_assoc_any(a : Array, k)\n"
+    "  a.each do |e|\n"
+    "    return e if e.is_a?(Array) && !e.empty? && e[0] == k\n"
+    "  end\n"
+    "  nil\n"
+    "end\n"
+    "def sp_rassoc_any(a : Array, k)\n"
+    "  a.each do |e|\n"
+    "    return e if e.is_a?(Array) && e.size >= 2 && e[1] == k\n"
+    "  end\n"
+    "  nil\n"
     "end\n\n");
 
   /* Array#dig with Ruby's answers: a missing index (or a nil value being dug

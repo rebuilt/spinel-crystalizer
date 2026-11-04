@@ -7798,6 +7798,23 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 629: poly-receiver `first`/`shift`/`flatten`/`slice`/`assoc`/`rassoc` (1 BUILDFAIL→PASS) (2026-11-04)
+
+A method whose `yield` has a Hash site beside Array sites is emitted once and
+monomorphized per call site; the worksheet's calls were emitted RAW on the poly
+`yield`, so the Hash instantiation hit `Hash#flatten` (no such method) and the
+Array instantiations hit `Array#slice(i)`/`assoc`/`rassoc` (none in Crystal).
+A poly/unknown receiver's `first`/`shift`/`flatten`/`slice`/`assoc`/`rassoc`
+now routes through gated `sp_*_any` helpers that dispatch on the concrete kind
+and answer Ruby's shape (a Hash's `first`/`shift` as a `[k, v]` pair Array,
+`Hash#flatten` as the flat pair list, `Array#slice(i)` as the index read,
+`assoc`/`rassoc` as the pair search). A concrete receiver and a program's own
+method keep their paths. The target is byte-identical to CRuby; manifest delta
+6 programs, the targeted run keeps its 2 PASSes and 3 other BUILDFAILs and
+moves the target **BUILDFAIL→PASS**, **0 regressions**. Gate green (`JOBS=12`;
+ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-04-poly-receiver-pair-array-helpers.md`.
+
 ### M3 iteration 628: run `20261104-135404` adopted (1,543 PASS) (2026-11-04)
 
 The driver's full run at the iteration-627 HEAD (`77cff98d7`) reports **PASS

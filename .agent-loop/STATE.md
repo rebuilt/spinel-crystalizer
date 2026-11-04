@@ -1,13 +1,57 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 628: run `20261104-135404` adopted — 1,543
-PASS, the five owed transitions)
-Base commit: `77cff98d7` (iteration 627, reopened builtin struct)
+Last updated: 2026-11-04 (iteration 629: poly-receiver
+`first`/`shift`/`flatten`/`slice`/`assoc`/`rassoc` — 1 BUILDFAIL→PASS)
+Base commit: `7b8eb30c8` (iteration 628, run `20261104-135404` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,543** adopted from `20261104-135404` (0 regressions against the 1,538
-baseline), **1,543 at HEAD**; DIFF **37** adopted (**0 fixable**, 31 structural /
-6 environmental, **0 rows owed**); BUILDFAIL **301**; EXITDIFF 2; BUILDTIMEOUT
-0; REFUSED **7,276**. Corpus is **9,159** programs.
+baseline), **1,544 expected at HEAD** (629 +1); DIFF **37** adopted (**0
+fixable**, 31 structural / 6 environmental, **0 rows owed**); BUILDFAIL **301**
+adopted (**300 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+**7,276**. Corpus is **9,159** programs.
+
+Status (iteration 629, 2026-11-04): **poly-receiver
+`first`/`shift`/`flatten`/`slice`/`assoc`/`rassoc` (1 BUILDFAIL→PASS).** A
+method whose `yield` has a Hash site beside Array sites is emitted once and
+monomorphized per call site; the worksheet's calls were emitted RAW on the poly
+`yield`, so the Hash instantiation hit `Hash#flatten` (no such method) and the
+Array instantiations hit `Array#slice(i)`/`assoc`/`rassoc` (none in Crystal).
+A poly/unknown receiver's `first`/`shift`/`flatten`/`slice`/`assoc`/`rassoc`
+now routes through gated `sp_*_any` helpers that dispatch on the concrete
+Crystal kind and answer Ruby's shape (a Hash's `first`/`shift` as a `[k, v]`
+pair Array, `Hash#flatten` as the flat pair list, `Array#slice(i)` as the index
+read, `assoc`/`rassoc` as the pair search). A concrete receiver and a program's
+own method keep their paths. The target is byte-identical to CRuby; manifest
+delta 6 programs, the targeted run keeps its 2 PASSes and 3 other BUILDFAILs
+and moves the target **BUILDFAIL→PASS**, **0 regressions**. Gate green
+(`JOBS=12`; ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS
+1,544 / DIFF 37 (0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 300 /
+REFUSED 7,276**. Recorded in
+`experiments/2026-11-04-poly-receiver-pair-array-helpers.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,544
+PASS / DIFF 37 / BUILDFAIL 300 / REFUSED 7,276**; (2) the reopened-builtin
+DISPATCH model — a user method on a reopened builtin (`Int#abs = "int-abs"`)
+currently overrides the stdlib method Crystal itself calls
+(`self >> count.abs`), so it must be emitted under a helper name with the
+program's own calls routed to it (`test_yield_receiver_builtin_reopened`; the
+struct spelling of 627 is the first, insufficient piece); (3) the remaining
+`yield_receiver_builtin_*` worksheet row
+`array_hash_string_more_shared` — String/Hash `clear`, Hash
+`compact`/`to_a`/`entries`/`fetch_values`, Array-only
+`concat`/`difference`/`intersection`/`union`, succ's `next` alias,
+`flatten(n)`/`max(n)`/`min(n)`/`insert(n)`; (4) the RE-ITERABLE enumerator
+value (`enumerator-values` family); (5) the remaining class-display row
+`test_class_own_to_s_inspect_display` (the class-value surface, parked); (6) a
+first-class `method(:m)` VALUE (`test_method_obj_bare_resolves_like_call`,
+`test_combination_blockless_boxed_enumerator`); (7) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header` (caller-side
+`Array(SpValue)`/`Array(T?)` widening — measured in 614); (8)
+`test_hoisted_arg_keeps_nil` (nilable element read + dynamic `+` raising
+NoMethodError); (9) the local gap model's typed-read wall
+(`test_loop_bounded_index_read`, alias copy in
+`test_nil_narrowing_flag_window`); (10) the method-version family (11 DIFF
+rows); (11) the BUILDFAIL frontier (300, largest first-error cluster 3).
 
 Status (iteration 628, 2026-11-04): **run `20261104-135404` adopted (1,543
 PASS).** The driver's full run at the iteration-627 HEAD (`77cff98d7`) confirms

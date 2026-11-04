@@ -1661,6 +1661,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       624–627 (one DIFF→PASS and four BUILDFAIL→PASS). The baseline is
       re-baselined in place and the stale inventory row removed, leaving 37
       classified rows (0 fixable, 31 structural, 6 environmental).
+      Iteration 629 routes a poly/unknown receiver's
+      `first`/`shift`/`flatten`/`slice`/`assoc`/`rassoc` through gated
+      `sp_*_any` kind-dispatch helpers (a Hash's pair answers as `[k, v]`,
+      `Hash#flatten` as the flat pair list, `Array#slice(i)` as the index read,
+      the pair search) — `test_yield_receiver_builtin_more_array_hash_shared`
+      **BUILDFAIL→PASS** over a 6-program manifest delta (2 PASSes and 3
+      BUILDFAILs unchanged, 0 regressions), so the next adoption should read
+      **1,544 PASS, DIFF 37, BUILDFAIL 300**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
