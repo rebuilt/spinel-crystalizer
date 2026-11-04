@@ -1595,6 +1595,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       **DIFF→PASS** over a 7-program HASH-only manifest delta (three PASSes and
       three BUILDFAILs unchanged, 0 regressions), so the next adoption should
       read **1,535 PASS, DIFF 41** (removing that row).
+      Iteration 620 tests a POLY global for RUBY truthiness in `||`: its
+      `SpGlob` slot is a boxed SpValue, and a boxed nil is truthy in Crystal,
+      so `$c || (puts :fb; {})` answered nil instead of evaluating the
+      fallback. `cr_or_needs_truthy` now also accepts `cr_recv_boxed_global`,
+      emitting `sp_or(SpGlob.c) do … end` — `test_parentheses_hash_fallback`
+      **DIFF→PASS** (1-program HASH-only manifest delta, 0 regressions), so the
+      next adoption should read **1,536 PASS, DIFF 40** (removing that row).
       The
       previous adoptions were 1,090 from
       `20261029-014342`

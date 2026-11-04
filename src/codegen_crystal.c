@@ -831,6 +831,7 @@ static int cr_emit_bin_fmt(CrGen *g, int id, int fmt_node, const int *argv,
                            int argc, Buf *b);
 static int cr_recv_pin_kind(CrGen *g, int recv);
 static int cr_node_is_spvalue(CrGen *g, int id);
+static int cr_recv_boxed_global(CrGen *g, int id);
 static int cr_getter_answers_boxed_ivar(CrGen *g, int recv);
 static int cr_pin_has(CrGen *g, NameSet *s, int node, const char *name);
 static const char *cr_scope_name(Scope *s);
@@ -1890,7 +1891,11 @@ static int cr_getter_answers_boxed_ivar(CrGen *g, int recv) {
    emitted `[]?` under the nil_ok this lowering sets, so Crystal's own nil
    already answers the truthiness. */
 static int cr_or_needs_truthy(CrGen *g, int id) {
-  if (id < 0 || !cr_node_is_spvalue(g, id)) return 0;
+  if (id < 0) return 0;
+  /* A POLY global's SpGlob slot is an SpValue, and a boxed nil is TRUTHY in
+     Crystal: `$c || fallback` must test Ruby's nil/false through sp_or. */
+  if (cr_recv_boxed_global(g, id)) return 1;
+  if (!cr_node_is_spvalue(g, id)) return 0;
   if (cr_recv_pin_kind(g, id)) return 0;   /* a naked container: truthy, native */
   if (nt_kind(g->nt, id) == NK_CallNode && argc_1_index_read(g, id)) {
     int r = nt_ref(g->nt, id, "receiver");

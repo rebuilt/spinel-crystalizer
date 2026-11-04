@@ -1,14 +1,52 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 619: a safe-navigated blockless filter is
-an Enumerator over its receiver — 1 DIFF→PASS)
-Base commit: `a29f153d9` (iteration 618, run `20261104-114614` adopted)
+Last updated: 2026-11-04 (iteration 620: a POLY global is tested for Ruby
+truthiness in `||` — 1 DIFF→PASS)
+Base commit: `6521e5cf6` (iteration 619, safe-nav blockless filter enumerator)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,534** adopted from `20261104-114614` (0 regressions against the 1,528
-baseline), **1,535 expected at HEAD** (619 +1); DIFF **42** adopted (**0
-fixable**, 34 structural / 8 environmental, **1 row owed at the next adoption**:
-REMOVE `test_safe_nav_blockless_enumerator`); BUILDFAIL **305**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+baseline), **1,536 expected at HEAD** (619 +1, 620 +1); DIFF **42** adopted (**0
+fixable**, 34 structural / 8 environmental, **2 rows owed at the next adoption**:
+REMOVE `test_safe_nav_blockless_enumerator`, REMOVE
+`test_parentheses_hash_fallback`); BUILDFAIL **305**; EXITDIFF 2; BUILDTIMEOUT
+0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 620, 2026-11-04): **a POLY global is tested for Ruby
+truthiness in `||` (1 DIFF→PASS).** `$c = nil; h = $c || (puts :fb; {})` must
+evaluate the fallback because Ruby's nil is falsy, but a POLY global's
+`SpGlob` slot is a boxed `SpValue` and a boxed nil is a TRUTHY object in
+Crystal — the emitted `SpGlob.c || …` answered the boxed nil, and the next
+`h[:k] = 1` reached `[]=` on an SpValue (`undefined method '[]='`).
+`cr_or_needs_truthy` only asked `cr_node_is_spvalue`, which covers boxed
+locals/ivars but not a POLY global; it now also answers true for
+`cr_recv_boxed_global`, so the `||` emits the runtime's
+`sp_or(SpGlob.c) do … end`. The target is byte-identical to CRuby; manifest
+delta is exactly that program (HASH-only), the one-program corpus run is PASS,
+**0 regressions**. Gate green (`JOBS=12`; ledger agree=107 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,536 / DIFF 40 (0 fixable; 2 rows owed) /
+EXITDIFF 2 / BUILDFAIL 305 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-04-poly-global-or-truthiness.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,536
+PASS / DIFF 40 / BUILDFAIL 305 / REFUSED 7,276**; at that adoption REMOVE the
+`test_safe_nav_blockless_enumerator` and `test_parentheses_hash_fallback` rows;
+(2) the RE-ITERABLE enumerator value is the whole `enumerator-values` family
+(`test_enumerator_block_returns_self`, `test_enum_reverse_each_answer`,
+`test_enumerator_each_entry_receiver`, `test_enum_with_index_value`): each
+wants the `#<Enumerator: …>` value rather than the materialized array (the
+parked design); (3) a first-class `method(:m)` VALUE (`method(:m).call`,
+stored) — `test_method_obj_bare_resolves_like_call` and
+`test_combination_blockless_boxed_enumerator` are REFUSED with `method` as
+their sole named blocker; (4) the SAME `__enum_` link for `value_leaves_logic`
+/ `nested_while_shared_header`, which need the caller-side
+`Array(SpValue)`/`Array(T?)` widening — measured in 614: hand-patching each to
+the widened shape makes both byte-identical; (5) `test_hoisted_arg_keeps_nil`
+needs the nilable element read plus a dynamic `+` that raises Ruby's
+NoMethodError; (6) the local gap model's typed-read wall
+(`test_loop_bounded_index_read`, plus the alias-copy wall in
+`test_nil_narrowing_flag_window`: `sp_nilable` copies where Ruby aliases);
+(7) the method-version family (11 DIFF rows); (8) the BUILDFAIL frontier (305,
+largest first-error cluster 3).
 
 Status (iteration 619, 2026-11-04): **a safe-navigated blockless filter is an
 Enumerator over its receiver (1 DIFF→PASS).** Ruby's blockless

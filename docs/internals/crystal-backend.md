@@ -7798,6 +7798,21 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 620: a POLY global is tested for Ruby truthiness in `||` (1 DIFF→PASS) (2026-11-04)
+
+`$c = nil; h = $c || (puts :fb; {})` must evaluate the fallback because Ruby's
+nil is falsy, but a POLY global's `SpGlob` slot is a boxed `SpValue` and a
+boxed nil is a TRUTHY object in Crystal, so the emitted `SpGlob.c || …`
+answered the boxed nil and the next `h[:k] = 1` reached `[]=` on an SpValue
+(`undefined method '[]='`). `cr_or_needs_truthy` only asked
+`cr_node_is_spvalue`, which covers boxed locals/ivars but not a POLY global; it
+now also answers true for `cr_recv_boxed_global`, so the `||` emits the
+runtime's `sp_or(SpGlob.c) do … end`. `test_parentheses_hash_fallback` is
+byte-identical to CRuby; manifest delta is exactly that program (HASH-only),
+**0 regressions**. Gate green (`JOBS=12`; ledger agree=107 refuse=19
+diverge=2). Recorded in
+`experiments/2026-11-04-poly-global-or-truthiness.md`.
+
 ### M3 iteration 619: a safe-navigated blockless filter is an Enumerator over its receiver (1 DIFF→PASS) (2026-11-04)
 
 Ruby's blockless `select`/`reject`/`find_all`/`filter_map` answers an
