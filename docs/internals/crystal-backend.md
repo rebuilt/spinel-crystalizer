@@ -7798,6 +7798,22 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 635: `times` and `*` on a poly/union receiver (1 BUILDFAIL→PASS) (2026-11-04)
+
+`n = [3, "s", nil][i]` has the emitted type `Int64 | String | Nil`;
+`n.times { |i| … }` has no Crystal spelling (only `Int#times`) and `j * 10` has
+no `*` either. A poly/union `times` with a block now routes through
+`sp_times_any` (`n.times { |i| yield i.to_i64 }` for an Int, else Ruby's
+NoMethodError), and `*` through `sp_mul_any` (Int/Float products, String/SpStr
+repeat, Array repeat, else NoMethodError). The Array arm was added after the
+targeted run caught `test_yield_receiver_builtin_star_plusat_prepend_slice_bang`
+regressing (`yield * 2` on an Array); with it that PASS is restored. The target
+is byte-identical to CRuby; manifest delta 43 programs (the `*` arm is broad),
+the targeted run keeps its 27 PASSes and 15 other BUILDFAILs, target
+**BUILDFAIL→PASS**, **0 regressions**. Gate green (`JOBS=12`; ledger
+agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-04-poly-receiver-times-and-mul.md`.
+
 ### M3 iteration 634: Time reads on a maybe-Time union receiver (1 BUILDFAIL→PASS) (2026-11-04)
 
 `b = [t, 1][0]` has the emitted type `Int64 | Time`; the Time field arm requires

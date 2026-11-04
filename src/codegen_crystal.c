@@ -459,6 +459,12 @@ typedef struct {
                            are appended then. */
   int uses_time_ctime;  /* ctime/asctime on a MAYBE-Time union receiver: the
                            Time/generic helper is appended only then. */
+  int uses_times_any;   /* `times` with a block on a poly/union receiver went
+                           through sp_times_any (Integer arm, else
+                           NoMethodError). */
+  int uses_mul_any;     /* `*` on a poly/union receiver went through
+                           sp_mul_any (numeric product, String repeat,
+                           NoMethodError for a nil/other receiver). */
   int uses_time_inspect;/* Time#inspect was emitted; the CRuby-spelling helper
                            is appended only then. */
   int uses_glob;        /* Dir.glob was emitted; the `[!`-fixing wrapper is
@@ -12315,6 +12321,26 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, ")");
       return 1;
     }
+    /* `*` on a POLY/UNION receiver: Crystal cannot multiply a union
+       (`Int64 | String | Nil`); Ruby repeats a String by an Integer, multiplies
+       numerically, and raises NoMethodError for a nil receiver. A
+       program-defined `*` keeps the call path. */
+    if (sp_streq(name, "*") && argc == 1 && block < 0 &&
+        (comp_ntype(g->c, recv) == TY_POLY || cr_value_emitted_union(g, recv)) &&
+        !cr_program_defines_method(g, "*") &&
+        !cr_node_is_spvalue(g, recv) && !cr_node_is_spvalue(g, argv[0]) &&
+        comp_ntype(g->c, argv[0]) != TY_NIL &&
+        !ty_is_array(comp_ntype(g->c, argv[0])) &&
+        !ty_is_hash(comp_ntype(g->c, argv[0]))) {
+      g->uses_mul_any = 1;
+      g->uses_no_method_error = 1;
+      buf_puts(b, "sp_mul_any(");
+      cr_emit_operand(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_operand(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
     /* A concrete receiver against a boxed (poly) operand: box the receiver so
        the SpValue operator runs. `Float64#-(SpValue)` does not exist, but
        `SpValue#-(Raw)` does (the operand overloads). A boxed receiver already
@@ -14836,6 +14862,21 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, ")");
       return 1;
     }
+  }
+  /* `times` on a poly/union receiver (`[3, "s", nil][i]`): Crystal's Int#times
+     is the only spelling, so a union value needs a helper that drives the
+     block for an Integer and raises Ruby's NoMethodError otherwise. The
+     helper yields Int64 (Ruby's index is an Integer). */
+  if (recv >= 0 && block >= 0 && argc == 0 && sp_streq(name, "times") &&
+      (srt == TY_POLY || srt == TY_UNKNOWN || cr_value_emitted_union(g, recv)) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_times_any = 1;
+    g->uses_no_method_error = 1;
+    buf_puts(b, "sp_times_any(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    cr_emit_block(b, g, block, 0, recv, "times");
+    return 1;
   }
   /* Ruby's String#to_s answers the receiver ITSELF, and the backend's mutable
      String (SpStr) is that String: converting to a Crystal String first would
@@ -26051,6 +26092,46 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    return e if e.is_a?(Array) && e.size >= 2 && e[1] == k\n"
     "  end\n"
     "  nil\n"
+    "end\n\n");
+
+  /* `*` on a poly/union receiver: numeric product, String/SpStr repeat, and
+     Ruby's NoMethodError for a nil or other receiver. Appended only when
+     used. */
+  if (g.uses_mul_any) buf_puts(&b,
+    "def sp_mul_any(x : Int, y : Int) : Int64\n"
+    "  x.to_i64 * y.to_i64\n"
+    "end\n"
+    "def sp_mul_any(x : Float, y : Int) : Float64\n"
+    "  x * y.to_f\n"
+    "end\n"
+    "def sp_mul_any(x : Int, y : Float) : Float64\n"
+    "  x.to_f * y\n"
+    "end\n"
+    "def sp_mul_any(x : Float, y : Float) : Float64\n"
+    "  x * y\n"
+    "end\n"
+    "def sp_mul_any(x : String, y : Int) : String\n"
+    "  x * y.to_i32\n"
+    "end\n"
+    "def sp_mul_any(x : SpStr, y : Int) : SpStr\n"
+    "  SpStr.new(x.to_s * y.to_i32)\n"
+    "end\n"
+    "def sp_mul_any(x : Array, y : Int) : Array\n"
+    "  x * y.to_i32\n"
+    "end\n"
+    "def sp_mul_any(x, y)\n"
+    "  raise NoMethodError.new(\"undefined method '*' for an instance of #{x.class}\")\n"
+    "end\n\n");
+
+  /* `times` with a block on a poly/union receiver: Integer#times drives the
+     block (yielding Ruby's Integer index), anything else raises Ruby's
+     NoMethodError. Appended only when used. */
+  if (g.uses_times_any) buf_puts(&b,
+    "def sp_times_any(n : Int, &block : Int64 ->)\n"
+    "  n.times { |i| yield i.to_i64 }\n"
+    "end\n"
+    "def sp_times_any(n, &)\n"
+    "  raise NoMethodError.new(\"undefined method 'times' for an instance of #{n.class}\")\n"
     "end\n\n");
 
   /* `sum` on a poly/union receiver: Ruby's accumulator starts at Integer 0, so

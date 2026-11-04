@@ -1704,6 +1704,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       receiver — `test_boxed_time_round_ctime` **BUILDFAIL→PASS** over a
       3-program manifest delta (2 PASSes hold, 0 regressions), so the next
       adoption should read **1,547 PASS, DIFF 37, BUILDFAIL 297**.
+      Iteration 635 gives a poly/union receiver's `times` a block helper and
+      `*` a kind dispatch (`sp_times_any`, `sp_mul_any`: numeric product,
+      String/SpStr/Array repeat, else NoMethodError) —
+      `test_poly_times_block_param_typed` **BUILDFAIL→PASS** over a 43-program
+      manifest delta (27 PASSes and 15 BUILDFAILs unchanged, 0 regressions), so
+      the next adoption should read **1,548 PASS, DIFF 37, BUILDFAIL 296**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

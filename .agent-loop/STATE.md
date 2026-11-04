@@ -1,14 +1,54 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 634: Time reads on a maybe-Time union
+Last updated: 2026-11-04 (iteration 635: `times` and `*` on a poly/union
 receiver — 1 BUILDFAIL→PASS)
-Base commit: `5f1a9ec75` (iteration 633, measured dead ends)
+Base commit: `67ee46f0a` (iteration 634, maybe-Time union reads)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,546** adopted from `20261104-144734` (0 regressions against the 1,543
-baseline), **1,547 expected at HEAD** (634 +1); DIFF **37** adopted (**0
+baseline), **1,548 expected at HEAD** (634 +1, 635 +1); DIFF **37** adopted (**0
 fixable**, 31 structural / 6 environmental, **0 rows owed**); BUILDFAIL **298**
-adopted (**297 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+adopted (**296 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
 **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 635, 2026-11-04): **`times` and `*` on a poly/union receiver
+(1 BUILDFAIL→PASS).** `n = [3, "s", nil][i]` has the emitted type
+`Int64 | String | Nil`; `n.times { |i| … }` has no Crystal spelling (only
+`Int#times`) and `j * 10` has no `*` either. A poly/union `times` with a block
+now routes through `sp_times_any` (`n.times { |i| yield i.to_i64 }` for an Int,
+else Ruby's NoMethodError), and `*` through `sp_mul_any` (Int/Float products,
+String/SpStr repeat, Array repeat, else NoMethodError). The Array arm was added
+after the targeted run caught
+`test_yield_receiver_builtin_star_plusat_prepend_slice_bang` regressing
+(`yield * 2` on an Array); with it that PASS is restored. The target is
+byte-identical to CRuby; manifest delta 43 programs (the `*` arm is broad), the
+targeted run keeps its 27 PASSes and 15 other BUILDFAILs, target
+**BUILDFAIL→PASS**, **0 regressions**. Gate green (`JOBS=12`; ledger
+agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,548 / DIFF 37 (0
+fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 296 / REFUSED 7,276**.
+Recorded in `experiments/2026-11-04-poly-receiver-times-and-mul.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,548
+PASS / DIFF 37 / BUILDFAIL 296 / REFUSED 7,276**; (2) the reopened-builtin
+DISPATCH model — a user method on a reopened builtin (`Int#abs = "int-abs"`)
+currently overrides the stdlib method Crystal itself calls
+(`self >> count.abs`), so it must be emitted under a helper name with the
+program's own calls routed to it (`test_yield_receiver_builtin_reopened`; the
+struct spelling of 627 is the first, insufficient piece); (3) the remaining
+`yield_receiver_builtin_*` worksheet row
+`array_hash_string_more_shared` (its Symbol `next` arm is impossible; the
+rest — String/Hash `clear`, Hash `compact`/`to_a`/`entries`/`fetch_values`,
+Array-only `concat`/`deconstruct`/`difference`/`intersection`/`to_ary`/`union`,
+`flatten(n)`/`max(n)`/`min(n)`/`insert(n)` — is helper work); (4) the
+boxed-container model (typed element surface; would also close the 633 dead
+ends and `test_hash_reader_as_key`); (5) the RE-ITERABLE enumerator value
+(`enumerator-values` family); (6) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (7) a first-class `method(:m)` VALUE;
+(8) the SAME `__enum_` link for `value_leaves_logic` /
+`nested_while_shared_header`; (9) `test_hoisted_arg_keeps_nil` (nilable element
+read + dynamic `+`); (10) the local gap model's typed-read wall
+(`test_loop_bounded_index_read`, alias copy in
+`test_nil_narrowing_flag_window`); (11) the method-version family (11 DIFF
+rows); (12) the BUILDFAIL frontier (296).
 
 Status (iteration 634, 2026-11-04): **Time reads on a maybe-Time union receiver
 (1 BUILDFAIL→PASS).** `b = [t, 1][0]` has the emitted type `Int64 | Time`; the
