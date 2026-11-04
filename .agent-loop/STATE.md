@@ -1,14 +1,41 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 595: `Dir.glob` with a trailing separator
-follows symlinked dirs and walks `**/`; +1 DIFF→PASS)
-Base commit: `0e9b92eeb` (iteration 594, nil-use tally measurement)
+Last updated: 2026-11-03 (iteration 596: the nil-use tally needs a per-read set,
+not incremental patches — measured, no source change)
+Base commit: `f4e7e35bc` (iteration 595, Dir.glob trailing separator)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,521** adopted from `20261103-214926` (0 regressions against the 1,519
 baseline), **1,522 expected at HEAD** (595 +1); DIFF **53** adopted (**0
 fixable**, 43 structural / 10 environmental, **1 row owed at the next adoption**:
 REMOVE `test_dir_glob_slash_and_dedup`); BUILDFAIL **307**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 596, 2026-11-03): **the nil-use tally needs a per-read set, not
+incremental patches (measured, no source change).** A walk log pinpointed the
+duplicate visit: the read `x` sits in BOTH a REF slot and an array slot of its
+`CallNode` parent (`x.size`'s receiver), so the generic walk counts it twice as
+unsafe and `x` reads `7 / 6`, which `cr_all_reads_nil_safe` (`reads == safe`) can
+never accept. The obvious fix — marking each visited child in the per-call
+`handled` array so the second slot is skipped — makes the tally WORSE
+(`reads=7 safe=3` instead of `7/6`): the narrowed-region mark bumps `safe` only
+by design and pairs with the generic walk's `reads` bumps through exactly those
+visits, so removing one visit drops safe bumps without the matching reads (and
+would turn some nilable locals concrete). The tally is a pair of counters per
+NAME; it needs a per-READ-NODE set (ids, with a safe-id set) instead. Both
+patches reverted; tree at HEAD. Gate green (`JOBS=12`, ledger agree=107
+refuse=19 diverge=2). Counts unchanged: **PASS 1,522 / DIFF 52 (0 fixable; 1 row
+owed) / EXITDIFF 2 / BUILDFAIL 307 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-nil-use-tally-needs-per-read-set.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,522
+PASS / DIFF 52 / BUILDFAIL 307 / REFUSED 7,276**; at that adoption REMOVE the
+`test_dir_glob_slash_and_dedup` row; (2) the nil-use tally: re-key it by READ NODE
+id (a set of ids per name, and a safe-id set), which removes the double-visit and
+double-mark problems at once and makes `if x` / `&.` reads easy to add — then
+re-run the nil-local programs and require 0 PASS regressions; (3)
+`test_value_leaves_logic` needs the `Array(SpValue)` parameter annotation plus the
+source widening together; (4) the RE-ITERABLE enumerator representation; (5) the
+nil-extension model; (6) the method-version family (11 DIFF rows).
 
 Status (iteration 595, 2026-11-03): **`Dir.glob` with a trailing separator
 follows symlinked dirs and walks `**/` (1 DIFF→PASS).**

@@ -1447,6 +1447,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_dir_glob_slash_and_dedup` **DIFF→PASS**, 7-program manifest delta
       re-run with 0 regressions, so the next adoption should read **1,522 PASS,
       DIFF 52** (removing that row), BUILDFAIL **307**, REFUSED **7,276**.
+      Iteration 596 then measured the nil-use tally's next obstacle and changed no
+      source: the read `x` in `p x.size if x` sits in BOTH a REF and an array slot
+      of its `CallNode` parent, so it is counted twice as unsafe (`x reads=7
+      safe=6`), and deduping the visit makes the tally worse (`safe=3`) because
+      the narrowed-region mark pairs with those visits. The tally needs to be
+      keyed by READ NODE, not by name. Counts unchanged: **1,522 PASS / DIFF 52 /
+      BUILDFAIL 307 / REFUSED 7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

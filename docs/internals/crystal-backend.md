@@ -7798,6 +7798,22 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 596: the nil-use tally needs a per-read set, not incremental patches (measured; no source change) (2026-11-03)
+
+Follow-up to 594 with a walk log that pinpoints the duplicate: the read `x` in
+`p x.size if x` sits in BOTH a REF slot and an array slot of its `CallNode`
+parent (`x.size`'s receiver), so the generic nil-use walk counts it twice as
+unsafe and `x` reads `7 / 6` — `cr_all_reads_nil_safe` (`reads == safe`) can
+never accept it. Marking each visited child in the per-call `handled` array (so
+the second slot is skipped) is the obvious fix and makes the tally WORSE:
+`reads=7 safe=3` instead of `7/6`, because the narrowed-region mark bumps `safe`
+only by design and pairs with the generic walk's `reads` bumps through exactly
+those visits. The tally is a pair of counters per NAME; it needs a per-READ-NODE
+set (ids, plus a safe-id set) so a read is counted once wherever it is reachable
+from and the `if x` / `&.` reads can be added correctly. Both patches reverted;
+the tree is at HEAD and the counts are unchanged. Recorded in
+`experiments/2026-11-03-nil-use-tally-needs-per-read-set.md`.
+
 ### M3 iteration 595: `Dir.glob` with a trailing separator follows symlinked dirs and walks `**/` (1 DIFF→PASS) (2026-11-03)
 
 `test_dir_glob_slash_and_dedup` (issue #4258) needed two CRuby glob facts the
