@@ -7798,6 +7798,22 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 605: `or_default_never_nil` needs exactly two pieces, and the gap-ivar machinery does not reach them (measured; no source change) (2026-11-04)
+
+Hand-patching the EMITTED Crystal for `test/or_default_never_nil` with exactly two
+changes makes it byte-identical to CRuby: the first read nilable
+(`a : Int64? = [1_i64, 2_i64][ARGV.size() + 3_i64]?`, the local being used only
+nil-tolerantly) and the ivar store padded (`@ram : Array(Int64?)`, the `[0] * 4`
+initializer as `Array(Int64?).new(4, 0_i64)`, and `@ram[i % 8] = v` through an
+`sp_aset_pad` that grows with nil). Nothing else is missing. The emitter's
+nil-gap ivar model (`cr_scan_gap_ivars` → `Array(T?)`, `cr_emit_gap_literal`,
+`sp_arr_gap_store`) does not fire for two measured reasons: the initialize value
+`[0] * 4` is a CALL, not an `NK_ArrayNode` (accepting the `[x] * n` shape there
+compiled but pinned nothing), and `cr_gap_read_ok` has no arm for an ELEMENT read
+of the ivar (`@ram[i]`, whose parent is the `[]` call) even when that call is
+consumed nil-tolerantly one level up. Reverted; counts unchanged. Recorded in
+`experiments/2026-11-03-or-default-needs-gap-write.md`.
+
 ### M3 iteration 604: the rest of the `Index out of bounds` cluster is the nil-extension WRITE (measured; no source change) (2026-11-03)
 
 Re-running the remaining members and reading their sources puts them all on one

@@ -1498,8 +1498,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       source: every remaining member turns on the nil-EXTENSION WRITE (an array a
       store can grow must have `T?` elements and pad the gaps), plus a dynamic
       `+` for one program — not another tally gap (592 measured that a nilable
-      read alone regresses six programs). Counts unchanged: **1,524 PASS /
-      DIFF 50 / BUILDFAIL 307 / REFUSED 7,276**.
+      read alone regresses six programs). Iteration 605 hand-patched the emitted
+      program for `test_or_default_never_nil` and proved TWO pieces suffice (a
+      nilable `a` read and an `Array(Int64?)` `@ram` with a grow-and-pad store);
+      the emitter's existing nil-gap ivar model misses it because the
+      initialize value `[0] * 4` is a CALL and `cr_gap_read_ok` has no arm for an
+      element read consumed nil-tolerantly one level up. Counts unchanged:
+      **1,524 PASS / DIFF 50 / BUILDFAIL 307 / REFUSED 7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

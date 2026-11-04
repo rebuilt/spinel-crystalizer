@@ -1,13 +1,41 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 604: the rest of the `Index out of bounds`
-cluster is the nil-EXTENSION WRITE; measured, no source change)
-Base commit: `f4d6f4fcd` (iteration 603, run `20261103-234328` adopted)
+Last updated: 2026-11-04 (iteration 605: `or_default_never_nil` needs exactly
+two pieces; the gap-ivar machinery does not reach them; measured, no source
+change)
+Base commit: `cb314a167` (iteration 604, nil-cluster triage)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,524** adopted from `20261103-234328` (0 regressions against the 1,523
 baseline), **1,524 at HEAD**; DIFF **50** adopted (**0 fixable**, 41 structural /
 9 environmental, **0 rows owed**); BUILDFAIL **307**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 605, 2026-11-04): **`or_default_never_nil` needs exactly two
+pieces, and the existing gap-ivar machinery does not reach either (measured, no
+source change).** Hand-patching the EMITTED program with (1)
+`a : Int64? = [1,2][ARGV.size+3]?` and (2) `@ram : Array(Int64?)` + `[0]*4` as
+`Array(Int64?).new(4, 0)` + the store through an `sp_aset_pad` that grows with
+nil makes it byte-identical to CRuby — nothing else is missing. The emitter's
+nil-gap ivar model (`cr_scan_gap_ivars` -> `Array(T?)` declaration,
+`cr_emit_gap_literal`, `sp_arr_gap_store`) does not fire for two measured
+reasons: the initialize value `[0] * 4` is a CALL, not an `NK_ArrayNode` (an
+attempt to accept the `[x] * n` shape there compiled but pinned nothing), and
+`cr_gap_read_ok` has no arm for an ELEMENT read of the ivar (`@ram[i]`, whose
+parent is the `[]` call) even when that call is consumed nil-tolerantly one level
+up. Reverted; tree at HEAD. Gate green (`JOBS=12`, ledger agree=107 refuse=19
+diverge=2). Counts unchanged: **PASS 1,524 / DIFF 50 (0 fixable; 0 rows owed) /
+EXITDIFF 2 / BUILDFAIL 307 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-or-default-needs-gap-write.md`.
+
+Next item, evidence-ordered: (1) finish the gap-ivar path for the measured shape:
+accept the `[x] * n` initialize literal in `cr_scan_gap_ivars` (drafted), emit
+`Array(T?).new(n) { x }` in `cr_emit_gap_literal` (drafted), and add a
+`cr_gap_read_ok` arm for an element read whose `[]` call is consumed
+nil-tolerantly; then `test_or_default_never_nil` should pass with the model the
+emitter already has; (2) the ANALYZER element-iterator flag (602); (3) a dynamic
+`+` raising `NoMethodError` for nil (`test_hoisted_arg_keeps_nil`); (4) the
+RE-ITERABLE enumerator representation; (5) the `Array(SpValue)` parameter
+annotation plus source widening; (6) the method-version family (11 DIFF rows).
 
 Status (iteration 604, 2026-11-03): **the rest of the `Index out of bounds`
 cluster is the nil-extension WRITE (measured, no source change).** Re-running the
