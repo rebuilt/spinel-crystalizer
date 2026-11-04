@@ -7798,6 +7798,20 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 625: `Hash#uniq` on a poly receiver answers its pairs (1 BUILDFAIL→PASS) (2026-11-04)
+
+A method whose `yield` has a Hash site beside an Array site is emitted once and
+monomorphized per call site; the `uniq` arm routes a poly receiver through
+`sp_uniq_eql`, which only accepted an Array, so the Hash instantiation failed
+to build. Ruby's `Hash#uniq` enumerates `[key, value]` pairs, so a gated Hash
+overload now materializes them (`a.to_a.map { |pair| [pair[0], pair[1]] }`)
+and delegates to the Array helper (keeping the eql? dedupe rule and the pair
+Arrays' Ruby shape). `test_yield_receiver_builtin_hash_pair_enumerable` is
+byte-identical to CRuby; manifest delta 6 programs, the targeted run keeps its
+3 PASSes and the other BUILDFAIL, target **BUILDFAIL→PASS**, **0 regressions**.
+Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-04-hash-uniq-pairs.md`.
+
 ### M3 iteration 624: `Array#dig` has Ruby's answers (3 PASS: 1 DIFF→PASS, 2 BUILDFAIL→PASS) (2026-11-04)
 
 Ruby's `Array#dig` answers nil when a step is missing or the value being dug

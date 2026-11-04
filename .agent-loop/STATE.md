@@ -1,14 +1,55 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 624: `Array#dig` has Ruby's answers — 3
-PASS: 1 DIFF→PASS, 2 BUILDFAIL→PASS)
-Base commit: `deaf4d39e` (iteration 623, run `20261104-124609` adopted)
+Last updated: 2026-11-04 (iteration 625: `Hash#uniq` on a poly receiver
+answers its pairs — 1 BUILDFAIL→PASS)
+Base commit: `2c634bbe9` (iteration 624, `Array#dig`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,538** adopted from `20261104-124609` (0 regressions against the 1,534
-baseline), **1,541 expected at HEAD** (624 +3); DIFF **38** adopted (**0
+baseline), **1,542 expected at HEAD** (624 +3, 625 +1); DIFF **38** adopted (**0
 fixable**, 31 structural / 7 environmental, **1 row owed at the next adoption**:
-REMOVE `test_issue_2983`); BUILDFAIL **305** adopted (**303 expected at HEAD**);
+REMOVE `test_issue_2983`); BUILDFAIL **305** adopted (**302 expected at HEAD**);
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 625, 2026-11-04): **`Hash#uniq` on a poly receiver answers
+its pairs (1 BUILDFAIL→PASS).** A method whose `yield` has a Hash site beside an
+Array site is emitted once and monomorphized per call site; the `uniq` arm
+routes a poly receiver through `sp_uniq_eql`, which only accepted an Array, so
+the Hash instantiation failed to build ("expected argument #1 to
+'sp_uniq_eql' to be Array(T), not Hash(Symbol, Int64)"). Ruby's `Hash#uniq`
+enumerates `[key, value]` pairs, so a gated Hash overload now materializes them
+(`a.to_a.map { |pair| [pair[0], pair[1]] }`) and delegates to the Array helper
+(keeping the eql? dedupe rule and the pair Arrays' Ruby shape).
+`test_yield_receiver_builtin_hash_pair_enumerable` is byte-identical to CRuby;
+manifest delta 6 programs, the targeted run keeps its 3 PASSes and the other
+BUILDFAIL, target **BUILDFAIL→PASS**, **0 regressions**. Gate green (`JOBS=12`;
+ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,542 / DIFF 37
+(0 fixable; 1 row owed) / EXITDIFF 2 / BUILDFAIL 302 / REFUSED 7,276**.
+Recorded in `experiments/2026-11-04-hash-uniq-pairs.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,542
+PASS / DIFF 37 / BUILDFAIL 302 / REFUSED 7,276**; at that adoption REMOVE the
+`test_issue_2983` row; (2) the RE-ITERABLE enumerator value is the whole
+`enumerator-values` family (`test_enumerator_block_returns_self`,
+`test_enum_reverse_each_answer`, `test_enumerator_each_entry_receiver`,
+`test_enum_with_index_value`): each wants the `#<Enumerator: …>` value rather
+than the materialized array (the parked design); (3) the remaining
+class-display row `test_class_own_to_s_inspect_display` (a user-defined class
+`self.to_s`/`self.inspect` must drive implicit puts/interpolation/inspect) —
+the class-value surface, parked; (4) the BUILDFAIL family beside 624/625
+(`test_hash_reader_as_key` still builds wrong after the `sp_uniq_eql` Hash
+overload; the `yield_receiver_builtin_*` set has more literal-name gaps); (5) a
+first-class `method(:m)` VALUE (`method(:m).call`, stored) —
+`test_method_obj_bare_resolves_like_call` and
+`test_combination_blockless_boxed_enumerator` are REFUSED with `method` as
+their sole named blocker; (6) the SAME `__enum_` link for `value_leaves_logic`
+/ `nested_while_shared_header`, which need the caller-side
+`Array(SpValue)`/`Array(T?)` widening — measured in 614: hand-patching each to
+the widened shape makes both byte-identical; (7) `test_hoisted_arg_keeps_nil`
+needs the nilable element read plus a dynamic `+` that raises Ruby's
+NoMethodError; (8) the local gap model's typed-read wall
+(`test_loop_bounded_index_read`, plus the alias-copy wall in
+`test_nil_narrowing_flag_window`); (9) the method-version family (11 DIFF
+rows); (10) the BUILDFAIL frontier (302, largest first-error cluster 3).
 
 Status (iteration 624, 2026-11-04): **`Array#dig` has Ruby's answers (3 PASS: 1
 DIFF→PASS, 2 BUILDFAIL→PASS).** Ruby's `Array#dig` answers nil when a step is

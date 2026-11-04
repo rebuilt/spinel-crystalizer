@@ -1632,6 +1632,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_yield_receiver_builtin_hash_pair_enumerable`) over a 3-program
       HASH-only manifest delta, 0 regressions, so the next adoption should read
       **1,541 PASS, DIFF 37, BUILDFAIL 303**.
+      Iteration 625 gives `Hash#uniq` on a poly receiver its pairs: the `uniq`
+      arm's `sp_uniq_eql` only took an Array, so a `yield` with a Hash site
+      beside an Array one failed to build at the Hash instantiation. A gated
+      Hash overload materializes `[key, value]` pair Arrays and delegates to
+      the Array helper — `test_yield_receiver_builtin_hash_pair_enumerable`
+      **BUILDFAIL→PASS** over a 6-program manifest delta (3 PASSes and one
+      BUILDFAIL unchanged, 0 regressions), so the next adoption should read
+      **1,542 PASS, DIFF 37, BUILDFAIL 302**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

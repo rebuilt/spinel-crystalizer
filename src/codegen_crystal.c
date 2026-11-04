@@ -27980,6 +27980,9 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    r << x unless hit\n"
     "  end\n"
     "  r\n"
+    "end\n"
+    "def sp_uniq_eql(a : Hash) : Array\n"
+    "  sp_uniq_eql(a.to_a.map { |pair| [pair[0], pair[1]] })\n"
     "end\n\n");
 
   /* Dir.glob (see the Dir arm): Ruby's `[!...]` is a negated class, Crystal's
