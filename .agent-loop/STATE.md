@@ -1,13 +1,55 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 633: two measured dead ends around
-poly/union receivers — no source change)
-Base commit: `40a4931ed` (iteration 632, run `20261104-144734` adopted)
+Last updated: 2026-11-04 (iteration 634: Time reads on a maybe-Time union
+receiver — 1 BUILDFAIL→PASS)
+Base commit: `5f1a9ec75` (iteration 633, measured dead ends)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,546** adopted from `20261104-144734` (0 regressions against the 1,543
-baseline), **1,546 at HEAD**; DIFF **37** adopted (**0 fixable**, 31 structural /
-6 environmental, **0 rows owed**); BUILDFAIL **298**; EXITDIFF 2; BUILDTIMEOUT
-0; REFUSED **7,276**. Corpus is **9,159** programs.
+baseline), **1,547 expected at HEAD** (634 +1); DIFF **37** adopted (**0
+fixable**, 31 structural / 6 environmental, **0 rows owed**); BUILDFAIL **298**
+adopted (**297 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+**7,276**. Corpus is **9,159** programs.
+
+Status (iteration 634, 2026-11-04): **Time reads on a maybe-Time union receiver
+(1 BUILDFAIL→PASS).** `b = [t, 1][0]` has the emitted type `Int64 | Time`; the
+Time field arm requires a statically Time receiver, so `b.round`/`b.ctime`
+were emitted raw and failed on the union. `cr_expr_may_time()` now recognises a
+Time node, an index read of an array literal carrying a Time element, a
+single-write local bound to either, and the RESULT of round/floor/ceil on one
+(`cr_expr_is_time_result`, which keeps the `to_i` poly arm from rerouting a
+plain union local). A may-Time arm routes round/floor/ceil to
+`sp_time_round_any` (an `is_a?(Time)` branch into the existing
+`sp_time_round`, else Ruby's NoMethodError) and ctime/asctime to
+`sp_time_ctime_any`; the Time field arm accepts a Time-result receiver so
+`.nsec`/`.to_i` on it use the existing translations. The target is
+byte-identical to CRuby; manifest delta 3 programs (2 PASSes hold), target
+**BUILDFAIL→PASS**, **0 regressions**. Gate green (`JOBS=12`; ledger
+agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,547 / DIFF 37 (0
+fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 297 / REFUSED 7,276**.
+Recorded in `experiments/2026-11-04-maybe-time-union-reads.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,547
+PASS / DIFF 37 / BUILDFAIL 297 / REFUSED 7,276**; (2) the reopened-builtin
+DISPATCH model — a user method on a reopened builtin (`Int#abs = "int-abs"`)
+currently overrides the stdlib method Crystal itself calls
+(`self >> count.abs`), so it must be emitted under a helper name with the
+program's own calls routed to it (`test_yield_receiver_builtin_reopened`; the
+struct spelling of 627 is the first, insufficient piece); (3) the remaining
+`yield_receiver_builtin_*` worksheet row
+`array_hash_string_more_shared` (its Symbol `next` arm is impossible; the
+rest — String/Hash `clear`, Hash `compact`/`to_a`/`entries`/`fetch_values`,
+Array-only `concat`/`deconstruct`/`difference`/`intersection`/`to_ary`/`union`,
+`flatten(n)`/`max(n)`/`min(n)`/`insert(n)` — is helper work); (4) the
+boxed-container model (typed element surface; would also close the 633 dead
+ends and `test_hash_reader_as_key`); (5) the RE-ITERABLE enumerator value
+(`enumerator-values` family); (6) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (7) a first-class `method(:m)` VALUE;
+(8) the SAME `__enum_` link for `value_leaves_logic` /
+`nested_while_shared_header`; (9) `test_hoisted_arg_keeps_nil` (nilable element
+read + dynamic `+`); (10) the local gap model's typed-read wall
+(`test_loop_bounded_index_read`, alias copy in
+`test_nil_narrowing_flag_window`); (11) the method-version family (11 DIFF
+rows); (12) the BUILDFAIL frontier (297).
 
 Status (iteration 633, 2026-11-04): **two measured dead ends around poly/union
 receivers (no source change).** (A) `test_array_literal_minmax_splat`:

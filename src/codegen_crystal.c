@@ -457,6 +457,8 @@ typedef struct {
                            nanosecond-literal parser is only code-side. */
   int uses_time_surface;/* a Time field/rounding method was emitted; the helpers
                            are appended then. */
+  int uses_time_ctime;  /* ctime/asctime on a MAYBE-Time union receiver: the
+                           Time/generic helper is appended only then. */
   int uses_time_inspect;/* Time#inspect was emitted; the CRuby-spelling helper
                            is appended only then. */
   int uses_glob;        /* Dir.glob was emitted; the `[!`-fixing wrapper is
@@ -6973,10 +6975,64 @@ static int cr_array_literal_of(CrGen *g, int id) {
   return -1;
 }
 
+/* Does this expression evaluate to a value that MAY be a Time? A statically
+   Time node, an index read of an array literal carrying a Time element, or a
+   local bound (once) to either. Used to route a union receiver's
+   round/floor/ceil/ctime/asctime through the Time helpers. */
+static int cr_expr_may_time(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 6) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode)
+    return cr_expr_may_time(g, nt_ref(g->nt, id, "body"), depth + 1);
+  if (comp_ntype(g->c, id) == TY_TIME) return 1;
+  if (k == NK_CallNode) {
+    const char *nm = nt_str(g->nt, id, "name");
+    int r = nt_ref(g->nt, id, "receiver");
+    if (nm && r >= 0 &&
+        (sp_streq(nm, "round") || sp_streq(nm, "floor") || sp_streq(nm, "ceil")))
+      return cr_expr_may_time(g, r, depth + 1);
+    if (nm && sp_streq(nm, "[]") && r >= 0) {
+      int lit = cr_array_literal_of(g, r);
+      if (lit >= 0) {
+        int n = 0; const int *els = nt_arr(g->nt, lit, "elements", &n);
+        for (int i = 0; i < n; i++)
+          if (comp_ntype(g->c, els[i]) == TY_TIME) return 1;
+      }
+    }
+    return 0;
+  }
+  if (k == NK_LocalVariableReadNode) {
+    const char *rn = nt_str(g->nt, id, "name");
+    Scope *sc = comp_scope_of(g->c, id);
+    int found = -1, nw = 0;
+    for (int w = 0; rn && w < g->nt->count; w++) {
+      if (nt_kind(g->nt, w) != NK_LocalVariableWriteNode) continue;
+      if (sc && comp_scope_of(g->c, w) != sc) continue;
+      const char *wn = nt_str(g->nt, w, "name");
+      if (!wn || !sp_streq(wn, rn)) continue;
+      found = nt_ref(g->nt, w, "value");
+      nw++;
+    }
+    return nw == 1 && found >= 0 && cr_expr_may_time(g, found, depth + 1);
+  }
+  return 0;
+}
+
+/* A call whose RUNTIME result is a Time: round/floor/ceil on a maybe-Time
+   receiver (the helper they route through answers Time). */
+static int cr_expr_is_time_result(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  int r = nt_ref(g->nt, id, "receiver");
+  if (!nm || r < 0) return 0;
+  if (!(sp_streq(nm, "round") || sp_streq(nm, "floor") || sp_streq(nm, "ceil")))
+    return 0;
+  return cr_expr_may_time(g, r, 0);
+}
+
 /* An element read of a heterogeneous array literal, or of a local bound to one
    (its write in the same scope): the read's emitted type is the literal's
-   element union. */
-static int cr_mixed_literal_elem(CrGen *g, int id) {
+   element union. */static int cr_mixed_literal_elem(CrGen *g, int id) {
   if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
   const char *nm = nt_str(g->nt, id, "name");
   if (!nm || !sp_streq(nm, "[]")) return 0;
@@ -8351,9 +8407,11 @@ static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) 
   /* Class-level predicates: Crystal spells these in the plural. */
   if (sp_streq(n, "exist?"))        return "exists?";
   if (sp_streq(n, "chdir"))         return "cd";
-  /* Time#to_i is epoch seconds, which Crystal names to_unix. Only on a Time:
-     Integer#to_i is an identity conversion that Crystal has no need to name. */
-  if (sp_streq(n, "to_i") && recv >= 0 && comp_ntype(g->c, recv) == TY_TIME)
+  /* Time#to_i is epoch seconds, which Crystal names to_unix. Only on a Time
+     (or a value that may be one, e.g. the result of `round`); Integer#to_i is
+     an identity conversion that Crystal has no need to name. */
+  if (sp_streq(n, "to_i") && recv >= 0 &&
+      (comp_ntype(g->c, recv) == TY_TIME || cr_expr_is_time_result(g, recv)))
     return "to_unix";
   /* Time#tv_sec IS Time#to_i (whole epoch seconds), so it takes the same
      spelling; Ruby's `gmt?` IS `utc?` (Crystal's Time spells that `utc?`). A
@@ -14956,11 +15014,46 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* A union receiver that MAY be a Time (`b = [t, 1][0]`): the Time fields
+     arm below requires a statically Time receiver, so its round/floor/ceil and
+     ctime/asctime would be emitted raw and fail on the union. Route those
+     names through the shared Time helpers, which also carry an Integer arm
+     (Ruby's numeric round/floor/ceil); ctime/asctime raise Ruby's
+     NoMethodError on a non-Time. */
+  int may_time = recv >= 0 && cr_expr_may_time(g, recv, 0);
+  if (recv >= 0 && block < 0 && may_time &&
+      comp_ntype(g->c, recv) != TY_TIME &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0) &&
+      (sp_streq(name, "round") || sp_streq(name, "floor") ||
+       sp_streq(name, "ceil") || sp_streq(name, "ctime") ||
+       sp_streq(name, "asctime"))) {
+    if (sp_streq(name, "ctime") || sp_streq(name, "asctime")) {
+      g->uses_time_ctime = 1;
+      g->uses_no_method_error = 1;
+      buf_puts(b, "sp_time_ctime_any(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")");
+      return 1;
+    }
+    if (argc == 0 || (argc == 1 && (comp_ntype(g->c, argv[0]) == TY_INT ||
+                                    comp_ntype(g->c, argv[0]) == TY_BIGINT))) {
+      g->uses_time_surface = 1;
+      buf_puts(b, "sp_time_round_any(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      if (argc == 1) cr_emit_expr(g, argv[0], b);
+      else buf_puts(b, "0");
+      buf_printf(b, ", %d)", sp_streq(name, "round") ? 0 :
+                             sp_streq(name, "floor") ? 1 : 2);
+      return 1;
+    }
+  }
   /* Time fields and rounding. Crystal's Time has `nanosecond`, `to_unix` and
      `location` but no `usec`/`nsec`/`to_f`/`round`/`floor`/`ceil`; the sub-second
      answers are derived from the nanosecond field, and the rounding helpers work
      in whole nanoseconds so Ruby's decimal places are exact. */
-  if (recv >= 0 && block < 0 && comp_ntype(g->c, recv) == TY_TIME &&
+  if (recv >= 0 && block < 0 &&
+      (comp_ntype(g->c, recv) == TY_TIME || cr_expr_is_time_result(g, recv)) &&
       !cr_user_method_ok(g, name, TY_TIME, 0)) {
     /* Time#strftime: Crystal's Time#to_s(format) is the only spelling, and its
        directive language is close to CRuby's but not identical (see
@@ -15569,6 +15662,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   if (recv >= 0 && block < 0 && sp_streq(name, "to_i") &&
       (srt == TY_POLY || srt == TY_UNKNOWN ||
        cr_value_emitted_union(g, recv) || cr_local_binds_yield(g, recv)) &&
+      !cr_expr_is_time_result(g, recv) &&
       !cr_user_method_ok(g, name, TY_POLY, 0)) {
     if (argc == 1) {
       g->uses_to_i_base = 1;
@@ -28503,6 +28597,27 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    v += unit if r > 0\n"
     "  end\n"
     "  Time.unix_ns(v).in(t.location)\n"
+    "end\n"
+    "def sp_time_round_any(x, n : Int, mode : Int) : Time\n"
+    "  if x.is_a?(Time)\n"
+    "    sp_time_round(x, n, mode)\n"
+    "  else\n"
+    "    raise NoMethodError.new(\"undefined method 'round' for an instance of #{x.class}\")\n"
+    "  end\n"
+    "end\n\n");
+
+  /* ctime/asctime on a MAYBE-Time union: the Time arm renders the fixed CRuby
+     layout; a non-Time raises Ruby's NoMethodError. */
+  if (g.uses_time_ctime) buf_puts(&b,
+    "def sp_time_ctime(t : Time) : String\n"
+    "  t.to_s(\"%a %b %e %H:%M:%S %Y\")\n"
+    "end\n"
+    "def sp_time_ctime_any(x) : String\n"
+    "  if x.is_a?(Time)\n"
+    "    sp_time_ctime(x)\n"
+    "  else\n"
+    "    raise NoMethodError.new(\"undefined method 'ctime' for an instance of #{x.class}\")\n"
+    "  end\n"
     "end\n\n");
 
   /* Time compared with a non-Time object (see cr_emit_call_special). */

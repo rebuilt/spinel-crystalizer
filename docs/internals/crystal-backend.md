@@ -7798,6 +7798,23 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 634: Time reads on a maybe-Time union receiver (1 BUILDFAIL→PASS) (2026-11-04)
+
+`b = [t, 1][0]` has the emitted type `Int64 | Time`; the Time field arm requires
+a statically Time receiver, so `b.round`/`b.ctime` were emitted raw and failed
+on the union. `cr_expr_may_time()` now recognises a Time node, an index read of
+an array literal carrying a Time element, a single-write local bound to either,
+and the RESULT of round/floor/ceil on one (`cr_expr_is_time_result`, which keeps
+the `to_i` poly arm from rerouting a plain union local). A may-Time arm routes
+round/floor/ceil to `sp_time_round_any` (an `is_a?(Time)` branch into the
+existing `sp_time_round`, else Ruby's NoMethodError) and ctime/asctime to
+`sp_time_ctime_any`; the Time field arm accepts a Time-result receiver so
+`.nsec`/`.to_i` on it use the existing translations. The target is
+byte-identical to CRuby; manifest delta 3 programs (2 PASSes hold), target
+**BUILDFAIL→PASS**, **0 regressions**. Gate green (`JOBS=12`; ledger
+agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-04-maybe-time-union-reads.md`.
+
 ### M3 iteration 632: run `20261104-144734` adopted (1,546 PASS) (2026-11-04)
 
 The driver's full run at the iteration-631 HEAD (`eab4dfe34`) reports **PASS

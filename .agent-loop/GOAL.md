@@ -1697,6 +1697,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_hash_one_class_values_bounds`'s first call but the next is a
       helper-returned SpValue, and the broad form changed 46 programs with no
       PASS gain. The durable fix is the boxed-container model.
+      Iteration 634 gives a maybe-Time union receiver (`b = [t, 1][0]`) its
+      Time reads: `cr_expr_may_time`/`cr_expr_is_time_result` route
+      round/floor/ceil through `sp_time_round_any` and ctime/asctime through
+      `sp_time_ctime_any`, and the Time field arm accepts a Time-result
+      receiver — `test_boxed_time_round_ctime` **BUILDFAIL→PASS** over a
+      3-program manifest delta (2 PASSes hold, 0 regressions), so the next
+      adoption should read **1,547 PASS, DIFF 37, BUILDFAIL 297**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
