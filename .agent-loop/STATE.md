@@ -1,17 +1,56 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 616: `&method(:name)` is a real block —
-1 DIFF→PASS)
-Base commit: `ab9a7434d` (iteration 615, blockless Integer-iterator `map`)
+Last updated: 2026-11-04 (iteration 617: a safe-navigated self-returning
+iterator answers its receiver — 1 DIFF→PASS)
+Base commit: `bbb82dceb` (iteration 616, `&method(:name)` block argument)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,528** adopted from `20261104-005506` (0 regressions against the 1,525
-baseline), **1,533 expected at HEAD** (614 +1, 615 +3, 616 +1); DIFF **46**
-adopted (**0 fixable**, 38 structural / 8 environmental, **3 rows owed at the
-next adoption**: REMOVE `test_string_index_multibyte_offsets`, REMOVE
+baseline), **1,534 expected at HEAD** (614 +1, 615 +3, 616 +1, 617 +1); DIFF
+**46** adopted (**0 fixable**, 38 structural / 8 environmental, **4 rows owed at
+the next adoption**: REMOVE `test_string_index_multibyte_offsets`, REMOVE
 `test_times_chain_boxed_receiver`, REMOVE
-`test_cmethod_yield_method_object_block`); BUILDFAIL **307** adopted (**305
-expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is
-**9,159** programs.
+`test_cmethod_yield_method_object_block`, REMOVE
+`test_safe_nav_arg_iterators`); BUILDFAIL **307** adopted (**305 expected at
+HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159**
+programs.
+
+Status (iteration 617, 2026-11-04): **a safe-navigated self-returning iterator
+answers its receiver (1 DIFF→PASS).** Ruby's `each_slice`/`each_cons`/`each`/…
+answer their RECEIVER when given a block, while the safe-navigation arm emitted
+`recv.try { |t| t.each_slice(2) { } }` and Crystal's Array/Hash block form
+answers Nil — the four non-nil lines of `test_safe_nav_arg_iterators` printed
+nil. The arm now wraps the call in `tap`
+(`recv.try { |t| t.tap { |r| r.each_slice(2){ } } }`), skipped when the block
+subtree can `break` (Ruby's answer is then the break value). The break test is
+the depth-limited `cr_node_has_kind`: the unbounded `cr_subtree_has_kind`
+SEGFAULTED on this safe-nav subtree (a cycle in the node refs), and the cap
+handles it. Manifest delta is exactly the target (1 program, HASH-only); the
+one-program corpus run is PASS, byte-identical to CRuby, **0 regressions**. Gate
+green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS
+1,534 / DIFF 42 (0 fixable; 4 rows owed) / EXITDIFF 2 / BUILDFAIL 305 /
+REFUSED 7,276**. Recorded in
+`experiments/2026-11-04-safe-nav-self-return-receiver.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,534
+PASS / DIFF 42 / BUILDFAIL 305 / REFUSED 7,276**; at that adoption REMOVE the
+four owed rows; (2) the other blockless-enumerator rows —
+`test_safe_nav_blockless_enumerator` (the no-block twin, run-time Nil) is the
+same family's remaining member, and `test_enumerator_block_returns_self` /
+`test_enum_reverse_each_answer` need the RE-ITERABLE enumerator value (an
+`#<Enumerator: …>` representation), which is the parked design; (3) a
+first-class `method(:m)` VALUE (`method(:m).call`, stored) is still refused —
+`test_method_obj_bare_resolves_like_call` and
+`test_combination_blockless_boxed_enumerator` are REFUSED with `method` as
+their sole named blocker; (4) the SAME `__enum_` link for `value_leaves_logic`
+/ `nested_while_shared_header`, which need the caller-side
+`Array(SpValue)`/`Array(T?)` widening — measured in 614: hand-patching each to
+the widened shape makes both byte-identical; (5) `test_hoisted_arg_keeps_nil`
+needs the nilable element read plus a dynamic `+` that raises Ruby's
+NoMethodError; (6) the local gap model's typed-read wall
+(`test_loop_bounded_index_read`, plus the alias-copy wall in
+`test_nil_narrowing_flag_window`: `sp_nilable` copies where Ruby aliases);
+(7) the method-version family (11 DIFF rows); (8) the BUILDFAIL frontier (305,
+largest first-error cluster 3).
 
 Status (iteration 616, 2026-11-04): **`&method(:name)` is a real block (1
 DIFF→PASS).** A call taking `&method(:show)` handed the emitter a

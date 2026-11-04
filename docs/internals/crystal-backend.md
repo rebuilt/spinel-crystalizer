@@ -7798,6 +7798,20 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 617: a safe-navigated self-returning iterator answers its receiver (1 DIFF→PASS) (2026-11-04)
+
+Ruby's self-returning iterators answer their RECEIVER when given a block, but
+the safe-navigation arm emitted `recv.try { |t| t.each_slice(2) { } }`, and
+Crystal's Array/Hash `each_slice`/`each_cons` with a block answer Nil. The arm
+now wraps the call in `tap` (`recv.try { |t| t.tap { |r| r.each_slice(2){ } } }`),
+skipped when the block subtree can `break` (Ruby's answer is then the break
+value). The break test is the depth-limited `cr_node_has_kind`: the unbounded
+`cr_subtree_has_kind` segfaulted on this safe-nav subtree (a cycle in the node
+refs), and the cap handles it. `test_safe_nav_arg_iterators` is byte-identical
+to CRuby; manifest delta is exactly that program (HASH-only), **0
+regressions**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
+Recorded in `experiments/2026-11-04-safe-nav-self-return-receiver.md`.
+
 ### M3 iteration 616: `&method(:name)` is a real block (1 DIFF→PASS) (2026-11-04)
 
 A call taking `&method(:name)` handed the emitter a BlockArgumentNode, which

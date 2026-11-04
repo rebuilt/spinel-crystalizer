@@ -21680,7 +21680,23 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
       g->nil_ok = 1;
       cr_emit_recv(g, recv, b);
       g->nil_ok = savsn;
-      buf_printf(b, ".try { |%s| %s.%s(", tmp, tmp, mname);
+      /* `v&.each_slice(n) { }` answers v when v is not nil (Ruby's
+         self-returning iterators answer their receiver), while Crystal's
+         Array/Hash `each_slice`/`each_cons` with a block answer Nil. Wrap the
+         call in `tap` so the receiver is the answer; a block that can `break`
+         keeps the plain form (the break VALUE would be the Ruby answer). */
+      int selfret = block >= 0 && recv >= 0 && cr_iter_returns_self(name) &&
+                    !cr_node_has_kind(g->nt, block, NK_BreakNode, 0);
+      char srtmp[48];
+      srtmp[0] = '\0';
+      buf_printf(b, ".try { |%s| ", tmp);
+      if (selfret) {
+        snprintf(srtmp, sizeof srtmp, "__cr_sr%d", g->tmp_seq++);
+        buf_printf(b, "%s.tap { |%s| ", tmp, srtmp);
+        buf_printf(b, "%s.%s(", srtmp, mname);
+      } else {
+        buf_printf(b, "%s.%s(", tmp, mname);
+      }
       int sav2 = g->nil_ok;
       int savcr = g->ctx.class_render;
       if (sp_streq(name, "p") || sp_streq(name, "puts") || sp_streq(name, "print") ||
@@ -21700,6 +21716,7 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
          after the closing brace gave `try { |t| t.m() } do ... end`, which is a
          parse error (`expecting identifier 'end', not 'do'`). */
       if (block >= 0) cr_emit_block(b, g, block, 0, recv, name);
+      if (selfret) buf_puts(b, " }");
       buf_puts(b, " }");
       return;
     }

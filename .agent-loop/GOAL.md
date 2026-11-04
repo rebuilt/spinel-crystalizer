@@ -1572,6 +1572,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       values — `test_cmethod_yield_method_object_block` **DIFF→PASS** (1-program
       HASH-only manifest delta, 0 regressions), so the next adoption should read
       **1,533 PASS, DIFF 43** (removing that row).
+      Iteration 617 wraps a safe-navigated self-returning iterator in `tap`:
+      `v&.each_slice(2) { }` answers v in Ruby while Crystal's Array/Hash
+      block form answers Nil, which made the four non-nil lines print nil. The
+      wrap is skipped when the block can `break` (Ruby then answers the break
+      value), tested with the depth-limited `cr_node_has_kind` after the
+      unbounded `cr_subtree_has_kind` segfaulted on a safe-nav subtree.
+      `test_safe_nav_arg_iterators` **DIFF→PASS** (1-program HASH-only manifest
+      delta, 0 regressions), so the next adoption should read **1,534 PASS,
+      DIFF 42** (removing that row).
       The
       previous adoptions were 1,090 from
       `20261029-014342`
