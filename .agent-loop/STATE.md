@@ -1,14 +1,44 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 570: the float `to_s` shim learns Ruby's
-fixed-vs-scientific rule — 1 DIFF→PASS)
-Base commit: `e99019aa0` (iteration 569, the two-digit-exponent shim)
+Last updated: 2026-11-03 (iteration 571: auto-splat nil-fill for `each` over
+pairs — 2 DIFF→PASS; the driver's run `20261103-162333` was a null run)
+Base commit: `f53da46f7` (iteration 570, the float `to_s` threshold rule)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,500** adopted from `20261103-152509` (0 regressions against the 1,496
-baseline), **1,502 expected at HEAD** (569 +1, 570 +1); DIFF **70** adopted (**0
-fixable**, 51 structural / 19 environmental, **2 rows owed at HEAD**); BUILDFAIL
-**311**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159**
-programs.
+baseline), **1,504 expected at HEAD** (569 +1, 570 +1, 571 +2); DIFF **70**
+adopted (**0 fixable**, 51 structural / 19 environmental, **4 rows owed at
+HEAD**); BUILDFAIL **311**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**. Corpus
+is **9,159** programs.
+
+Status (iteration 571, 2026-11-03): **auto-splat nil-fill for `each` over pairs
+(2 DIFF→PASS).** Iteration 567 measured the rung as blocked (nilable splat
+parameters regressed 22 window-row programs). Two pieces now land it for the
+measured row: `cr_gap_read_ok` accepts an array-literal element read when the
+literal is STORED as a value (`<<`/`push`/`concat`/`unshift`/`insert`) — a legal
+nil carrier — and `slice_row` (the `sp_masgn_at` nil-filling destructure) is taken
+by a `splat` row whose method is `each`, in addition to the existing `each_slice`
+rule. Gating on all `splat` rows still regresses 7 window programs
+(`each_cons`/window bodies with `Int64#+` given `Int64 | Nil`), so the method gate
+stays. With `each` only, `test_block_autosplat` is byte-identical to CRuby and the
+10-program delta gives **2 DIFF→PASS** (`test_block_autosplat`,
+`test_nested_table_iter`) with **0 regressions**. Both rows are owed. NOTE: the
+driver's run `20261103-162333` is a NULL run — its counts equal the adopted
+baseline exactly (1500/70/311/7276) with 0 transitions and a passing inventory, so
+nothing was adopted; the next run should pick up iterations 569–571. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,504 /
+DIFF 66 (0 fixable, 4 rows owed) / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276**.
+Recorded in `experiments/2026-11-03-autosplat-nil-fill-each.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,504
+PASS / DIFF 66 / BUILDFAIL 311 / REFUSED 7,276**, and at that adoption the FOUR
+owed rows (`test_interp_single_buffer`, `test_float_to_s_fixed_1e15`,
+`test_block_autosplat`, `test_nested_table_iter`) are removed; (2) the auto-splat
+nil-fill's residual is the WINDOW rows (`each_cons`/window bodies still need
+concrete parameters — the analysis accepts a nil there today); (3) the
+regexp-error rung's `sp_re_check_literal` unblock called from `main` before
+codegen (the standalone context works); (4) `uniq`/`eql?` for a class that DOES
+define `eql?`; (5) the parked class-value model; (6) the boxed-container model
+(PARKED).
 
 Status (iteration 570, 2026-11-03): **the float `to_s` shim learns Ruby's
 fixed-vs-scientific rule (1 DIFF→PASS).** Iteration 569's residual: Ruby prints a

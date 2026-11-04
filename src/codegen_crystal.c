@@ -3669,6 +3669,13 @@ static int cr_gap_read_ok(CrGen *g, const int *par, int read) {
       if (nc && (sp_streq(nc, "p") || sp_streq(nc, "puts") || sp_streq(nc, "print") ||
                  sp_streq(nc, "pp") || sp_streq(nc, "inspect")))
         return 1;
+      /* The literal is STORED as a value (`out << [a, b, c]`, `push`/`concat`/
+         `unshift`/`insert`): a nil element is a legal value in such a container
+         the way it is in Ruby's, so the read tolerates nil. */
+      if (nc && (sp_streq(nc, "<<") || sp_streq(nc, "push") ||
+                 sp_streq(nc, "concat") || sp_streq(nc, "unshift") ||
+                 sp_streq(nc, "insert")))
+        return 1;
     }
     return 0;
   }
@@ -10713,7 +10720,16 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
     const char *wrow = (meth && sp_streq(meth, "each_slice")) ? meth
                        : (window_yield && recv >= 0) ? cr_window_chain_name(g, recv, 0)
                        : NULL;
-    int slice_row = wrow != NULL && sp_streq(wrow, "each_slice");
+    /* Ruby nil-fills EVERY missing position, not only each_slice's short tail:
+       `[["p", 1]].each { |a, b, c| }` binds c = nil, and so does a 3-parameter
+       block over a Hash pair. The plain Crystal destructure RAISES instead, so
+       every splat row takes sp_masgn_at's `[i]?` form (asserting only where the
+       body needs a non-nil value, the multiple-assignment rule). */
+    /* Only a plain `each` over pairs takes the nil-filling form here: the
+       window rows (each_slice/each_cons) carry their own rule above and their
+       bodies rely on concrete parameters. */
+    int slice_row = sp_streq(wrow ? wrow : "", "each_slice") ||
+                    (splat && meth && sp_streq(meth, "each"));
     /* `each_cons(n)` yields a window of n elements. When n is a VALUE (or a
        literal below the block's arity), a 2+ parameter block asks for more than
        the window carries and Ruby nil-fills the rest -- `each_cons(1) { |q, r| }`

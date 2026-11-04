@@ -7798,6 +7798,26 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 571: auto-splat nil-fill for `each` over pairs, via the nil-use analysis (2 DIFF→PASS) (2026-11-03)
+
+Iteration 567 measured this rung as blocked (nilable splat parameters regressed 22
+window-row programs). Two pieces now land it for the measured row. (1)
+`cr_gap_read_ok` accepts an array-literal element read when the literal is STORED
+as a value — an argument of `<<`/`push`/`concat`/`unshift`/`insert` — because
+`out << [a, b, c]` is a legal nil carrier. (2) `slice_row` (the `sp_masgn_at`
+nil-filling destructure) is taken by a `splat` row whose method is `each`, in
+addition to the existing `each_slice` rule. MEASURED: gating on all `splat` rows
+still regresses 7 programs (`each_cons`/window bodies with `Int64#+` given
+`Int64 | Nil`), so the method gate stays; with `each` only, `test_block_autosplat`
+is byte-identical to CRuby and the 10-program delta gives **2 DIFF→PASS**
+(`test_block_autosplat`, `test_nested_table_iter`) with **0 regressions**. Both
+rows are owed. (The driver's run `20261103-162333` was a NULL run — its counts
+equal the adopted baseline exactly, 0 transitions — so nothing was adopted; the
+next run should pick up iterations 569–571.) Gate green (`JOBS=12`, ledger
+agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,504 / DIFF 66 (0
+fixable, 4 rows owed) / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-autosplat-nil-fill-each.md`.
+
 ### M3 iteration 570: the float `to_s` shim learns Ruby's fixed-vs-scientific rule (1 DIFF→PASS) (2026-11-03)
 
 Iteration 569's residual: Ruby prints a 16-digit FRACTIONAL value in plain

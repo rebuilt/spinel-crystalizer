@@ -1262,7 +1262,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       (decpt == 16 && ndigits <= 16)`), derived from a 24-value CRuby probe:
       `test_float_to_s_fixed_1e15` **DIFF→PASS** with 0 regressions over the same
       81 programs, so the next adoption should read **1,502 PASS, DIFF 68** (2 rows
-      owed), BUILDFAIL **311**, REFUSED **7,276**.
+      owed), BUILDFAIL **311**, REFUSED **7,276**. Iteration 571 then lands the
+      auto-splat nil-fill for `each` over pairs (567 had reverted it): the nil-use
+      analysis accepts an array-literal element read that is STORED as a value, and
+      a `splat` row whose method is `each` takes the `sp_masgn_at` destructure — 10
+      changed programs, **2 DIFF→PASS** (`test_block_autosplat`,
+      `test_nested_table_iter`) with 0 regressions, so the next adoption should read
+      **1,504 PASS, DIFF 66** (4 rows owed), BUILDFAIL **311**, REFUSED **7,276**.
+      (The driver's run `20261103-162333` was a NULL run: counts equal the adopted
+      baseline with 0 transitions.)
       The
       previous adoptions were 1,090 from
       `20261029-014342`
