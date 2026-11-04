@@ -1697,7 +1697,7 @@ PASS        test_cmethod_super_receiving_class
 REFUSED     test_cmethod_tail_class_ivar_write
 PASS        test_cmethod_transitive_specialization
 PASS        test_cmethod_yield_beside_instance_method
-DIFF        test_cmethod_yield_method_object_block
+PASS        test_cmethod_yield_method_object_block
 PASS        test_cmeth_return_nil_or_obj_via_intermediate
 REFUSED     test_cmp_two_elem_reads
 REFUSED     test_cmp_without_comparable
@@ -2239,7 +2239,7 @@ PASS        test_each_codepoint_with_index_boxed
 PASS        test_each_cons_block_destructure
 PASS        test_each_cons_map_types
 REFUSED     test_each_cons_slice_chain_nil_elem
-BUILDFAIL   test_each_cons_with_index_map_no_double_gets
+PASS        test_each_cons_with_index_map_no_double_gets
 REFUSED     test_each_elem_into_mutated_param
 REFUSED     test_each_entry_returns_receiver
 PASS        test_each_entry_reverse_each
@@ -7152,7 +7152,7 @@ BUILDFAIL   test_ruby_version_value
 REFUSED     test_runtime_args_rooted
 REFUSED     test_runtime_condition_single_def
 REFUSED     test_runtime_type_name_classes
-DIFF        test_safe_nav_arg_iterators
+PASS        test_safe_nav_arg_iterators
 REFUSED     test_safe_nav_arg_mutates_receiver
 BUILDFAIL   test_safe_nav_array_returning
 REFUSED     test_safe_nav_attr_op_write
@@ -8009,7 +8009,7 @@ REFUSED     test_string_identity_tap_then
 PASS        test_string_index_assign_forms
 PASS        test_string_index_assign_through_container
 REFUSED     test_string_index_assign_through_reader
-DIFF        test_string_index_multibyte_offsets
+PASS        test_string_index_multibyte_offsets
 PASS        test_string_index_negative_start
 REFUSED     test_string_index_nil_typeerror
 REFUSED     test_string_index_poly_pattern
@@ -8367,7 +8367,7 @@ REFUSED     test_struct_member_named_like_method
 REFUSED     test_struct_member_named_methods
 PASS        test_struct_member_name_no_global_merge
 REFUSED     test_struct_member_shadows_enumerable
-BUILDFAIL   test_struct_member_size_reader
+PASS        test_struct_member_size_reader
 PASS        test_struct_member_write
 REFUSED     test_struct_methods
 REFUSED     test_struct_minmax
@@ -8707,7 +8707,7 @@ BUILDFAIL   test_time_require_alone_stays_native
 REFUSED     test_time_respond_to
 PASS        test_time_round_floor_ceil
 REFUSED     test_time_round_negative_digits
-DIFF        test_times_chain_boxed_receiver
+PASS        test_times_chain_boxed_receiver
 REFUSED     test_time_shift_typeerror
 REFUSED     test_time_singleton_bare_ctor
 REFUSED     test_time_strftime_boxed_receiver_and_format

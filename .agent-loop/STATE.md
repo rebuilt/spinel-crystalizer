@@ -1,18 +1,48 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 617: a safe-navigated self-returning
-iterator answers its receiver — 1 DIFF→PASS)
-Base commit: `bbb82dceb` (iteration 616, `&method(:name)` block argument)
+Last updated: 2026-11-04 (iteration 618: run `20261104-114614` adopted — 1,534
+PASS, four owed DIFF→PASS rows plus the two 615 BUILDFAIL→PASS)
+Base commit: `df784f97c` (iteration 617, safe-nav self-return)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,528** adopted from `20261104-005506` (0 regressions against the 1,525
-baseline), **1,534 expected at HEAD** (614 +1, 615 +3, 616 +1, 617 +1); DIFF
-**46** adopted (**0 fixable**, 38 structural / 8 environmental, **4 rows owed at
-the next adoption**: REMOVE `test_string_index_multibyte_offsets`, REMOVE
-`test_times_chain_boxed_receiver`, REMOVE
-`test_cmethod_yield_method_object_block`, REMOVE
-`test_safe_nav_arg_iterators`); BUILDFAIL **307** adopted (**305 expected at
-HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159**
-programs.
+PASS **1,534** adopted from `20261104-114614` (0 regressions against the 1,528
+baseline), **1,534 at HEAD**; DIFF **42** adopted (**0 fixable**, 34 structural /
+8 environmental, **0 rows owed**); BUILDFAIL **305**; EXITDIFF 2; BUILDTIMEOUT
+0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 618, 2026-11-04): **run `20261104-114614` adopted (1,534
+PASS).** The driver's full run at the iteration-617 HEAD (`df784f97c`) confirms
+**PASS 1,534 / DIFF 42 / EXITDIFF 2 / BUILDFAIL 305 / REFUSED 7,276** over
+9,159 programs, and `crystal_corpus_gate.sh` reports PASS (1,528 baselined, 0
+regressions). Its six transitions are exactly iterations 614–617: four
+DIFF→PASS (`test_string_index_multibyte_offsets`,
+`test_times_chain_boxed_receiver`, `test_cmethod_yield_method_object_block`,
+`test_safe_nav_arg_iterators`) and the two incidental BUILDFAIL→PASS from 615
+(`test_each_cons_with_index_map_no_double_gets`,
+`test_struct_member_size_reader`). The baseline is re-baselined IN PLACE (six
+changed status rows, order and row count unchanged) and the four stale
+inventory rows are removed, leaving **42 classified rows: 0 fixable, 34
+structural, 8 environmental** with a clean inventory check. Gate green
+(`JOBS=12`; ledger agree=107 refuse=19 diverge=2). No experiment note (no source
+change).
+
+Next item, evidence-ordered: (1) `test_safe_nav_blockless_enumerator` (the
+no-block twin of 617; it crashes at run time and is the last DIFF in the
+`blockless-enumerator-value` family), then the RE-ITERABLE enumerator value
+(`test_enumerator_block_returns_self`, `test_enum_reverse_each_answer`,
+`test_enumerator_each_entry_receiver` — an `#<Enumerator: …>` representation,
+the parked design); (2) a first-class `method(:m)` VALUE
+(`method(:m).call`, stored) — `test_method_obj_bare_resolves_like_call` and
+`test_combination_blockless_boxed_enumerator` are REFUSED with `method` as
+their sole named blocker; (3) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header`, which need the caller-side
+`Array(SpValue)`/`Array(T?)` widening — measured in 614: hand-patching each to
+the widened shape makes both byte-identical; (4) `test_hoisted_arg_keeps_nil`
+needs the nilable element read plus a dynamic `+` that raises Ruby's
+NoMethodError; (5) the local gap model's typed-read wall
+(`test_loop_bounded_index_read`, plus the alias-copy wall in
+`test_nil_narrowing_flag_window`: `sp_nilable` copies where Ruby aliases);
+(6) the method-version family (11 DIFF rows); (7) the BUILDFAIL frontier (305,
+largest first-error cluster 3).
 
 Status (iteration 617, 2026-11-04): **a safe-navigated self-returning iterator
 answers its receiver (1 DIFF→PASS).** Ruby's `each_slice`/`each_cons`/`each`/…

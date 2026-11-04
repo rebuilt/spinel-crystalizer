@@ -1581,6 +1581,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_safe_nav_arg_iterators` **DIFF→PASS** (1-program HASH-only manifest
       delta, 0 regressions), so the next adoption should read **1,534 PASS,
       DIFF 42** (removing that row).
+      Iteration 618 adopted run `20261104-114614`: **1,534 PASS / DIFF 42 /
+      BUILDFAIL 305 / REFUSED 7,276**, 0 regressions against the 1,528 baseline,
+      its six transitions exactly iterations 614–617 (four DIFF→PASS, the two
+      615 BUILDFAIL→PASS); the baseline is re-baselined in place and the four
+      stale inventory rows removed, leaving 42 classified rows (0 fixable, 34
+      structural, 8 environmental).
       The
       previous adoptions were 1,090 from
       `20261029-014342`

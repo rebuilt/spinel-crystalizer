@@ -7798,6 +7798,23 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 618: run `20261104-114614` adopted (1,534 PASS) (2026-11-04)
+
+The driver's full run at the iteration-617 HEAD (`df784f97c`) reports **PASS
+1,534 / DIFF 42 / EXITDIFF 2 / BUILDFAIL 305 / REFUSED 7,276** over 9,159
+programs, and `crystal_corpus_gate.sh` reports PASS (1,528 baselined, 0
+regressions). Its six transitions are exactly iterations 614–617: four
+DIFF→PASS (`test_string_index_multibyte_offsets`,
+`test_times_chain_boxed_receiver`, `test_cmethod_yield_method_object_block`,
+`test_safe_nav_arg_iterators`) and the two incidental BUILDFAIL→PASS from 615
+(`test_each_cons_with_index_map_no_double_gets`,
+`test_struct_member_size_reader`). The baseline is re-baselined IN PLACE (six
+changed status rows, order and row count unchanged) and the four stale
+inventory rows are removed, leaving **42 classified rows: 0 fixable, 34
+structural, 8 environmental** with a clean inventory check. Gate green
+(`JOBS=12`; ledger agree=107 refuse=19 diverge=2). No experiment note: this
+step changed no emitter or runtime code.
+
 ### M3 iteration 617: a safe-navigated self-returning iterator answers its receiver (1 DIFF→PASS) (2026-11-04)
 
 Ruby's self-returning iterators answer their RECEIVER when given a block, but
