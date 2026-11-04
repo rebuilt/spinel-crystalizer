@@ -1,14 +1,39 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 599: a read used as a key of a widened hash
-is nil-safe; +1 DIFF→PASS)
-Base commit: `7d03a3770` (iteration 598, run `20261103-223716` adopted)
+Last updated: 2026-11-03 (iteration 600: the array-literal element flow — the
+call's `block` ref is absent for this shape; measured, no source change)
+Base commit: `aa640782e` (iteration 599, hash-key nil-safe read)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,523** adopted from `20261103-223716` (0 regressions against the 1,521
 baseline), **1,524 expected at HEAD** (599 +1); DIFF **51** adopted (**0
 fixable**, 42 structural / 9 environmental, **1 row owed at the next adoption**:
 REMOVE `test_hash_nil_key_program_last_print`); BUILDFAIL **307**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 600, 2026-11-03): **the array-literal element flow needs the
+call's block, which the original node does not name (measured, no source change).**
+`test_hash_nil_key_local_copy`'s `b` is only read as an ELEMENT of `[3, b]`,
+which an element iterator binds to `x` and uses as the key of a widened-hash
+`[]=`. A post-pass found the literal (node 2122, parent CallNode 2121, receiver
+== 2122) but `nt_ref(call, "block")` is **-1** for that call even though the
+emitted program carries the block — the analyzer's block lowering gives the
+emitted call a block the original call node does not name, so a pre-pass keyed on
+the original call cannot see it. `b`'s tally before the attempt was one unsafe
+read (`2136:s0`). Reverted; tree at HEAD. Gate green (`JOBS=12`, ledger
+agree=107 refuse=19 diverge=2). Counts unchanged: **PASS 1,524 / DIFF 50 (0
+fixable; 1 row owed) / EXITDIFF 2 / BUILDFAIL 307 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-array-literal-element-flow-measured.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,524
+PASS / DIFF 50 / BUILDFAIL 307 / REFUSED 7,276**; at that adoption REMOVE the
+`test_hash_nil_key_program_last_print` row; (2) the array-literal element flow:
+reach the iterator block through the SAME path the emission uses (the desugared
+call, or the block scope's `Scope.block_node`), or record the binding during the
+analyzer's block lowering; (3) `test_or_default_never_nil` needs a nil-extension
+WRITE plus a nil-safe `||` right operand; (4) `test_value_leaves_logic` needs the
+`Array(SpValue)` parameter annotation plus the source widening together; (5) the
+RE-ITERABLE enumerator representation; (6) the method-version family (11 DIFF
+rows).
 
 Status (iteration 599, 2026-11-03): **a read used as a key of a widened hash is
 nil-safe (1 DIFF→PASS).** `test_hash_nil_key_program_last_print` stores a nil KEY

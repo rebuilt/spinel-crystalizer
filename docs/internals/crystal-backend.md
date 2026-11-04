@@ -7798,6 +7798,28 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 600: the array-literal element flow — the call's `block` ref is absent for this shape (measured; no source change) (2026-11-03)
+
+`test_hash_nil_key_local_copy`'s `b` is only read as an ELEMENT of `[3, b]`,
+which an element iterator binds to `x` and uses as the key of a widened-hash
+`[]=`. A post-pass (`cr_mark_iterator_element_reads`) found the literal (node
+2122, parent CallNode 2121, receiver == 2122) and then asked the call for its
+block, measured as
+
+```
+[DBG bail blk id=2122 blk=-1 k=-1]
+```
+
+— `nt_ref(call, "block")` is **-1** even though the emitted program carries the
+block (`[3_i64, b].each_with_index() do |x__bp19, __spwi0|`): the analyzer's block
+lowering gives the emitted call a block the original call node does not name, so
+a pre-pass keyed on the original call cannot see it. `b`'s tally before the
+attempt was one unsafe read (`2136:s0`). Next attempt: reach the block through
+the same path the emission uses (the desugared call, or the block scope's
+`Scope.block_node`), or record the element-iterator binding during the analyzer's
+block lowering. Reverted; the tree is at HEAD and the counts are unchanged.
+Recorded in `experiments/2026-11-03-array-literal-element-flow-measured.md`.
+
 ### M3 iteration 599: a read used as a key of a widened hash is nil-safe (1 DIFF→PASS) (2026-11-03)
 
 `test_hash_nil_key_program_last_print`: `b = [5,6][ARGV.size + 7]` is nil, then

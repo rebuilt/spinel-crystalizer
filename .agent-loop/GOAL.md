@@ -1472,7 +1472,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       since the emitter's boxed-hash pin is registered at emission time) —
       `test_hash_nil_key_program_last_print` **DIFF→PASS**, manifest delta exactly
       one program, so the next adoption should read **1,524 PASS, DIFF 50**
-      (removing that row), BUILDFAIL **307**, REFUSED **7,276**.
+      (removing that row), BUILDFAIL **307**, REFUSED **7,276**. Iteration 600
+      measured the array-literal element flow and changed no source: a post-pass
+      found the literal `[3, b]` and its iterator call, but
+      `nt_ref(call, "block")` is -1 for this shape even though the emitted call
+      carries the block (the analyzer's block lowering names it only on the
+      emitted call), so a pre-pass keyed on the original call cannot see it.
+      Counts unchanged: **1,524 PASS / DIFF 50 / BUILDFAIL 307 / REFUSED 7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
