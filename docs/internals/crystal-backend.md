@@ -7798,6 +7798,27 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 578: run `20261103-185540` adopted (1,511 PASS) (2026-11-03)
+
+The driver's full run at the iteration-577 HEAD (`750da4c15`) is adopted and
+`test/crystal_corpus_baseline.txt` is re-baselined from it: **PASS 1,511 /
+DIFF 59 / EXITDIFF 2 / BUILDFAIL 311 / BUILDTIMEOUT 0 / REFUSED 7,276** over
+9,159 programs, with `crystal_corpus_gate.sh` reporting 0 regressions against the
+1,500 baseline. Because iteration 577 edited the unconditional prelude, the run
+re-emitted and re-ran all 1,883 emitted programs (9,084 verdicts reused), so the
+manifest and the ledger are re-based on the same text. Its 11 transitions are
+exactly the owed rows: `test_block_autosplat`, `test_float_to_s_fixed_1e15`,
+`test_interp_single_buffer`, `test_nested_table_iter`,
+`test_regexp_class_open_bracket`, `test_regexp_control_escape`,
+`test_regexp_empty_group_quantified`, `test_regexp_error_catchable`,
+`test_regex_posix_class`, `test_setter_value_oint_temp_per_call` and
+`test_string_scan_literal`, all DIFF→PASS. The baseline is re-baselined IN PLACE
+(11 changed status rows, order and row count unchanged) and the 11 stale
+inventory rows are removed, leaving **59 classified rows: 0 fixable, 44
+structural, 15 environmental** with a clean inventory check. Gate green
+(`JOBS=12`, ledger agree=107 refuse=19 diverge=2). No experiment note (no source
+change).
+
 ### M3 iteration 577: `String#scan` with a String pattern and a block yields its matches (1 DIFF→PASS) (2026-11-03)
 
 The queued item (`\K`'s `=~` position model) was measured last turn as a

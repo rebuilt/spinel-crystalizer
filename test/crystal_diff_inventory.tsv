@@ -5,7 +5,6 @@ test_array_eql_to_ary_operand	coercion	structural
 test_array_literal_range_past_end	nil-boundary	structural
 test_array_nil_bit_after_shift_and_backtrack	nil-extension	structural
 test_array_sum_kahan	float-math	environmental
-test_block_autosplat	core-semantics	structural
 test_call_plan_target_view	method-version	structural
 test_class_own_to_s_inspect_display	display	structural
 test_cmethod_yield_method_object_block	core-semantics	structural
@@ -16,14 +15,12 @@ test_enum_reverse_each_answer	enumerator-values	structural
 test_enum_with_index_value	enumerator-values	structural
 test_exception_backtrace_empty	exception-render	environmental
 test_float_pow_negative_fractional	float-math	environmental
-test_float_to_s_fixed_1e15	float-format	environmental
 test_gc_roots_beyond_array	oracle-drift	environmental
 test_hash_key_user_hash_only	hash-key	structural
 test_hash_nil_key_program_last_print	hash-key	structural
 test_hoisted_arg_keeps_nil	analysis-hoisting	structural
 test_hoisted_store_clears_nil_bit	analysis-hoisting	structural
 test_inject_symbol_root	nil-boundary	structural
-test_interp_single_buffer	float-format	environmental
 test_issue_2983	error-class-diverge	environmental
 test_loop_bounded_index_read	nil-extension	structural
 test_main_singleton_beside_object_versions	method-version	structural
@@ -40,11 +37,6 @@ test_poly_recv_hash_dup	poly-container	structural
 test_random_float_seed	random	environmental
 test_random_inspect	random	environmental
 test_reduce_symbol_versions	method-version	structural
-test_regexp_class_open_bracket	regexp	structural
-test_regexp_control_escape	regexp	structural
-test_regexp_empty_group_quantified	regexp	structural
-test_regexp_error_catchable	regexp	structural
-test_regex_posix_class	regexp	environmental
 test_regexp_pike_capture_and_bol	regexp	structural
 test_regexp_split_compat	regexp	environmental
 test_regexp_unsupported_escapes	regexp	structural
@@ -56,13 +48,11 @@ test_root_constant_shadowed_by_module	class-display-name	structural
 test_ruby_engine_dead_branch	fs-engine	environmental
 test_safe_nav_arg_iterators	blockless-enumerator-value	structural
 test_safe_nav_blockless_enumerator	blockless-enumerator-value	structural
-test_setter_value_oint_temp_per_call	setter-value	structural
 test_str_index_cmp_multibyte	time-env	environmental
 test_string_array_uplus_param	string-faces	structural
 test_string_index_multibyte_offsets	string-faces	structural
 test_string_inspect_nonprint_unicode	string-faces	structural
 test_string_multiply_overflow	error-message-text	environmental
-test_string_scan_literal	regexp	environmental
 test_struct_index_dynamic	error-class-diverge	environmental
 test_tail_ivar_write_nullable_number	nil-flow	structural
 test_times_chain_boxed_receiver	enumerator-values	structural
@@ -70,4 +60,3 @@ test_time_year_zero_padded	time-range	structural
 test_top_level_call_before_def_raises	load-graph	structural
 test_yield_receiver_builtin_itself_hash_and_case_methods	yield-value	structural
 test_hash_nil_key_local_copy	array-index-semantics	structural
-test_nested_table_iter	nil-extension	structural

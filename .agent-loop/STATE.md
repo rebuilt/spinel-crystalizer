@@ -1,16 +1,40 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 577: `String#scan` with a String pattern
-and a block yields its matches; prelude-wide re-emission)
-Base commit: `f01d25486` (iteration 576, setter value via `tap`)
+Last updated: 2026-11-03 (iteration 578: run `20261103-185540` adopted — 1,511
+PASS, 0 regressions; baseline and manifest re-based after the prelude edit)
+Base commit: `750da4c15` (iteration 577, `String#scan` block yield)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,500** adopted from `20261103-152509` (0 regressions against the 1,496
-baseline), **1,511 expected at HEAD** (569 +1, 570 +1, 571 +2, 573 +3, 574 +1,
-575 +1, 576 +1, 577 +1); DIFF **59** adopted (**0 fixable**, 51 structural / 19
-environmental, **11 rows owed at HEAD**); BUILDFAIL **311**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs. NOTE: iteration
-577 edited the UNCONDITIONAL prelude, so the emission manifest changed for all
-1,883 emitted programs; the next full run must re-baseline it.
+PASS **1,511** adopted from `20261103-185540` (0 regressions against the 1,500
+baseline), **1,511 at HEAD**; DIFF **59** adopted (**0 fixable**, 44 structural /
+15 environmental, **0 rows owed**); BUILDFAIL **311**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 578, 2026-11-03): **run `20261103-185540` adopted (1,511
+PASS).** The driver's full run at the iteration-577 HEAD (`750da4c15`) reports
+**PASS 1,511 / DIFF 59 / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276** over 9,159
+programs and `crystal_corpus_gate.sh` reports **PASS (1,511 baselined after the
+in-place re-baseline, 0 regressions)**. Because 577 edited the unconditional
+prelude, the run re-emitted and re-ran all 1,883 emitted programs (9,084 verdicts
+reused), so the manifest and ledger are re-based on the same text. Its 11
+transitions are exactly the owed rows: `test_block_autosplat`,
+`test_float_to_s_fixed_1e15`, `test_interp_single_buffer`,
+`test_nested_table_iter`, `test_regexp_class_open_bracket`,
+`test_regexp_control_escape`, `test_regexp_empty_group_quantified`,
+`test_regexp_error_catchable`, `test_regex_posix_class`,
+`test_setter_value_oint_temp_per_call`, `test_string_scan_literal` — all
+DIFF→PASS. The baseline is re-baselined IN PLACE (11 changed status rows, order
+and row count unchanged) and the 11 stale inventory rows are removed, leaving
+**59 classified rows: 0 fixable, 44 structural, 15 environmental** with a clean
+inventory check. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). No
+experiment note (no source change).
+
+Next item, evidence-ordered: (1) `\K`'s `=~` position model is the last regexp
+rung — CRuby answers the matching ATTEMPT's start while Crystal answers the
+post-`\K` start, and `test_regexp_unsupported_escapes` needs it before its seven
+translatable lines; (2) the auto-splat residual is the WINDOW rows; (3)
+`uniq`/`eql?` for a class that DOES define `eql?`; (4) the parked class-value
+model; (5) the boxed-container model (PARKED); (6) the method-version family
+(11 DIFF rows, needs the analyzer's version table).
 
 Status (iteration 577, 2026-11-03): **`String#scan` with a String pattern and a
 block yields its matches (1 DIFF→PASS).** The queued `\K` `=~` model was passed

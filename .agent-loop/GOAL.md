@@ -1318,7 +1318,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       non-REFUSED `scan` programs re-run with 0 regressions. The helpers are in
       the unconditional prelude, so all 1,883 emitted programs re-emitted and the
       next FULL run must re-baseline: it should read **1,511 PASS, DIFF 59**
-      (11 rows owed), BUILDFAIL **311**, REFUSED **7,276**.
+      (11 rows owed), BUILDFAIL **311**, REFUSED **7,276**. Run
+      `20261103-185540` (the driver's full run at the 577 HEAD) is then ADOPTED:
+      **1,511 PASS / DIFF 59 / EXITDIFF 2 / BUILDFAIL 311 / REFUSED 7,276**, 0
+      regressions against the 1,500 baseline, its 11 transitions exactly the owed
+      rows; the baseline is re-baselined in place and the 11 stale inventory rows
+      removed, leaving 59 classified rows (0 fixable, 44 structural, 15
+      environmental).
       The
       previous adoptions were 1,090 from
       `20261029-014342`

@@ -602,7 +602,7 @@ REFUSED     test_block_arg_poly_symbol_rescue_modifier
 REFUSED     test_block_arg_poly_symbol_unless
 REFUSED     test_block_arg_poly_value
 REFUSED     test_block_arg_poly_value_type_error
-DIFF        test_block_autosplat
+PASS        test_block_autosplat
 REFUSED     test_block_autosplat_collectors
 REFUSED     test_block_autosplat_keywords_posts
 REFUSED     test_block_autosplat_minmax_group
@@ -2926,7 +2926,7 @@ REFUSED     test_float_to_int_boundary
 REFUSED     test_float_to_int_out_of_range
 REFUSED     test_float_to_r
 REFUSED     test_float_to_r_bounded
-DIFF        test_float_to_s_fixed_1e15
+PASS        test_float_to_s_fixed_1e15
 REFUSED     test_float_unbox_nil_sentinel
 BUILDFAIL   test_flock_nonblock_held
 REFUSED     test_flock_wait_leaves_world
@@ -3854,7 +3854,7 @@ PASS        test_interpolation_multistmt
 REFUSED     test_interpolation_operand_order
 PASS        test_interpolation_symbol_name
 REFUSED     test_interp_regexp_arg_runs_once
-DIFF        test_interp_single_buffer
+PASS        test_interp_single_buffer
 REFUSED     test_interp_statements_run_in_place
 REFUSED     test_interp_symbol
 PASS        test_interp_value_obj_default_to_s
@@ -5277,7 +5277,7 @@ REFUSED     test_nested_proc_arg_channel
 PASS        test_nested_send_dispatch
 REFUSED     test_nested_struct_name_collision
 REFUSED     test_nested_table_boxed_by_reference
-DIFF        test_nested_table_iter
+PASS        test_nested_table_iter
 REFUSED     test_nested_thread_body_self
 DIFF        test_nested_while_shared_header
 PASS        test_nested_yield_with_block_param
@@ -6860,20 +6860,20 @@ REFUSED     test_regexp_capture_ceiling
 REFUSED     test_regexp_capture_ivar_hash
 REFUSED     test_regexp_captures_family
 REFUSED     test_regexp_capture_slots_long_subject
-DIFF        test_regexp_class_open_bracket
+PASS        test_regexp_class_open_bracket
 REFUSED     test_regexp_class_set_range
 REFUSED     test_regexp_compile_boxed_source
 BUILDFAIL   test_regexp_compile_regexp
-DIFF        test_regexp_control_escape
+PASS        test_regexp_control_escape
 REFUSED     test_regexp_duplicate_group_name_reads_matched
-DIFF        test_regexp_empty_group_quantified
+PASS        test_regexp_empty_group_quantified
 BUILDFAIL   test_regexp_empty_iteration_capture
 REFUSED     test_regexp_encoding_introspection
 REFUSED     test_regexp_end_anchor_window
 PASS        test_regexp_eql_hash_by_source
 PASS        test_regexp_eq_non_regexp
 PASS        test_regexp_equality_options
-DIFF        test_regexp_error_catchable
+PASS        test_regexp_error_catchable
 REFUSED     test_regexp_error_flag_suffix
 REFUSED     test_regexp_escape_control
 REFUSED     test_regexp_group_name_validation
@@ -6914,7 +6914,7 @@ REFUSED     test_regexp_new_options_string
 PASS        test_regexp_non_ascii_first_byte
 REFUSED     test_regexp_not_match_poly_operand
 REFUSED     test_regexp_operand_to_str
-DIFF        test_regex_posix_class
+PASS        test_regex_posix_class
 DIFF        test_regexp_pike_capture_and_bol
 PASS        test_regexp_prop_regional_indicator
 PASS        test_regexp_quantifier_alt_loopback
@@ -7390,7 +7390,7 @@ REFUSED     test_setter_override_attr_value
 REFUSED     test_setter_temp_beside_block_alias
 BUILDFAIL   test_setter_value_nil_into_typed_writer
 PASS        test_setter_value_nil_int_param_returned
-DIFF        test_setter_value_oint_temp_per_call
+PASS        test_setter_value_oint_temp_per_call
 BUILDFAIL   test_setter_value_poly_root
 PASS        test_setter_value_temp_many_inlines
 REFUSED     test_setter_yields_assigned_value
@@ -8167,7 +8167,7 @@ REFUSED     test_string_return_fresh_after_handle_read
 PASS        test_string_rpartition_empty_separator
 PASS        test_string_rpartition_regex
 PASS        test_string_scan_block_kept_mutation
-DIFF        test_string_scan_literal
+PASS        test_string_scan_literal
 PASS        test_string_scrub
 REFUSED     test_string_scrub_block
 PASS        test_string_search_binary
