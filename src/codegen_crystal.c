@@ -42,6 +42,11 @@ const int *call_args(const NodeTable *nt, int id, int *argc);
    turns a construct outside the subset into a hard error instead of a silent
    `nil` placeholder that would ship as wrong output. */
 __attribute__((noreturn)) void unsupported_feature(Compiler *c, int id, const char *msg);
+/* Compile a regexp's source with Spinel's own engine (re_lit_check.c): NULL
+   when the engine reads the pattern, its own run-time message otherwise. The
+   engine is linked into the compiler for the C backend's literal check, so a
+   pattern that is a compile-time constant can be judged here too. */
+const char *sp_re_literal_error(const char *src, int len, int flags);
 /* True when `val` is a `Struct.new(...)` / `Data.define(...)` call (analyze_scope.c). */
 int is_struct_call(Compiler *c, int val);
 /* True when the class is a module (analyze_scope.c). */
@@ -17424,12 +17429,29 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
 
   /* Ruby's `Regexp.new(pattern)` / `Regexp.compile(pattern)` build a regexp
      from a String; Crystal spells the class Regex (there is no Regexp). The
-     one-argument String forms are the same construction. */
+     one-argument String forms are the same construction.
+     A String LITERAL is a compile-time constant, so Spinel's own engine can
+     say here whether CRuby would accept it. When it would not, CRuby raises a
+     catchable RegexpError carrying the engine's text; Crystal's `Regex.new`
+     raises ArgumentError with a different message, so emit the raise CRuby
+     makes. SpNamedError carries the Ruby class name for `e.class`. */
   if (recv >= 0 && block < 0 && argc == 1 &&
       (sp_streq(name, "new") || sp_streq(name, "compile")) &&
       nt_kind(g->nt, recv) == NK_ConstantReadNode &&
       sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "", "Regexp") &&
       comp_class_index(g->c, "Regexp") < 0) {
+    if (nt_kind(g->nt, argv[0]) == NK_StringNode) {
+      const char *pat = nt_str(g->nt, argv[0], "content");
+      size_t pat_len = nt_str_len(g->nt, argv[0], "content");
+      const char *re_err = pat ? sp_re_literal_error(pat, (int)pat_len, 0) : NULL;
+      if (re_err) {
+        g->uses_named_error = 1;
+        buf_puts(b, "raise(SpNamedError.new(\"RegexpError\", \"");
+        cr_emit_escaped(b, re_err, strlen(re_err));
+        buf_puts(b, "\"))");
+        return 1;
+      }
+    }
     buf_puts(b, "Regex.new(");
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ")");

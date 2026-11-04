@@ -1,14 +1,47 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 572: the regexp-engine crash depends on the
-PROGRAM, not the call site — third probe, no source change)
-Base commit: `e2b8d8dd7` (iteration 571, auto-splat nil-fill for `each`)
+Last updated: 2026-11-03 (iteration 573: `Regexp.new("<literal>")` raises
+CRuby's catchable RegexpError; the "engine crash" was a NULL field read)
+Base commit: `f97c67d65` (iteration 572, the regexp-engine probe)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,500** adopted from `20261103-152509` (0 regressions against the 1,496
-baseline), **1,504 expected at HEAD** (569 +1, 570 +1, 571 +2); DIFF **70**
-adopted (**0 fixable**, 51 structural / 19 environmental, **4 rows owed at
+baseline), **1,507 expected at HEAD** (569 +1, 570 +1, 571 +2, 573 +3); DIFF **63**
+adopted (**0 fixable**, 51 structural / 19 environmental, **7 rows owed at
 HEAD**); BUILDFAIL **311**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**. Corpus
 is **9,159** programs.
+
+Status (iteration 573, 2026-11-03): **`Regexp.new("<literal>")` raises CRuby's
+catchable RegexpError (3 DIFF→PASS).** The rung's three "program-dependent
+SEGFAULT" findings (565, 566, 572) were a NULL field read, not engine state:
+`nt_str(..., "unescaped")` is a `RegularExpressionNode` field and answers NULL on
+a `StringNode`, so the probes' `strlen(NULL)` crashed. With `content` +
+`nt_str_len` the engine answers CRuby's exact text from inside the emitter's
+`Regexp.new`/`Regexp.compile` one-argument String arm. On an engine error the arm
+now emits `raise(SpNamedError.new("RegexpError", "<engine text>"))` (the existing
+carrier, so `e.class` renders RegexpError and `e.message` the engine text) and
+sets `uses_named_error`; a valid pattern keeps `Regex.new(...)`. Emission moves
+for exactly the 6 corpus programs passing a literal invalid pattern: **3
+DIFF→PASS** (`test_regexp_error_catchable`, `test_regex_posix_class`,
+`test_regexp_empty_group_quantified`) with **0 regressions**; the other three
+(`test_regexp_class_open_bracket`, `test_regexp_control_escape`,
+`test_regexp_unsupported_escapes`) stay DIFF because Spinel's engine rejects some
+OTHER construct CRuby accepts (`\X`, `\cA` spellings, `?(...)`-adjacent
+brackets) — a pre-existing engine gap. Manifest delta is the 6 programs. Gate
+green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS
+1,507 / DIFF 63 (0 fixable, 7 rows owed) / EXITDIFF 2 / BUILDFAIL 311 / REFUSED
+7,276**. Recorded in
+`experiments/2026-11-03-regexp-error-literal-string-at-emitter.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,507
+PASS / DIFF 63 / BUILDFAIL 311 / REFUSED 7,276**, and at that adoption the SEVEN
+owed rows (`test_interp_single_buffer`, `test_float_to_s_fixed_1e15`,
+`test_block_autosplat`, `test_nested_table_iter`, `test_regexp_empty_group_quantified`,
+`test_regexp_error_catchable`, `test_regex_posix_class`) are removed; (2) the
+regexp rows' remaining three DIFFs need ENGINE compatibility (`\X`, `\cA`, the
+bracket forms), not emitter work; (3) the auto-splat residual is the WINDOW rows
+(`each_cons`/window bodies still need concrete parameters — the analysis accepts a
+nil there today); (4) `uniq`/`eql?` for a class that DOES define `eql?`; (5) the
+parked class-value model; (6) the boxed-container model (PARKED).
 
 Status (iteration 572, 2026-11-03): **the regexp-engine crash depends on the
 PROGRAM, not the call site (no source change).** Third probe of the regexp-error

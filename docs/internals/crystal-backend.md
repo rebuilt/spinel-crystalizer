@@ -7798,6 +7798,30 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 573: `Regexp.new("<literal>")` raises CRuby's catchable RegexpError (3 DIFF→PASS) (2026-11-03)
+
+Fourth probe of the regexp-error rung, and the first with a source change. The
+three earlier "program-dependent SEGFAULT" findings (565, 566, 572) were a NULL
+field read: `nt_str(..., "unescaped")` is a `RegularExpressionNode` field and
+answers NULL on a `StringNode`, so the probe's `strlen(NULL)` crashed. The engine
+call itself is fine at the emitter: given `content` + `nt_str_len` it answers
+CRuby's exact text from inside `cr_emit_call_special`.
+
+The `Regexp.new`/`Regexp.compile` one-argument String arm now asks
+`sp_re_literal_error()` before emitting. An error emits
+`raise(SpNamedError.new("RegexpError", "<engine text>"))` — the existing carrier
+that makes `e.class` render the Ruby name and `e.message` the engine text — and a
+valid pattern keeps `Regex.new(...)`. Emission moves for exactly the six corpus
+programs that pass a literal invalid pattern: **3 DIFF→PASS**
+(`test_regexp_error_catchable`, `test_regex_posix_class`,
+`test_regexp_empty_group_quantified`) and three held DIFFs whose engine verdict
+disagrees with CRuby on some OTHER construct (`\X`, `\cA` spellings,
+`?(...)`-adjacent brackets) — a pre-existing engine-compatibility gap, not a
+regression. Manifest delta 6 programs, all re-run through the corpus harness
+(0 regressions). The next adoption should read **1,507 PASS / DIFF 63** (7 rows
+owed), BUILDFAIL 311, REFUSED 7,276. Recorded in
+`experiments/2026-11-03-regexp-error-literal-string-at-emitter.md`.
+
 ### M3 iteration 572: the regexp-engine crash depends on the PROGRAM, not the call site (no source change) (2026-11-03)
 
 Third probe of the regexp-error rung. New finding: the crash is a property of the

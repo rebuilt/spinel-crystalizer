@@ -1276,7 +1276,17 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       regexp-literal-only program, but SEGFAULTS on `test/regexp_error_catchable.rb`
       at every call site (a VALID pattern through the same engine works, so only the
       error path dies) — the pre-pass design cannot be exercised, and the next
-      probe is named (no-handler vs handler on the same program).
+      probe is named (no-handler vs handler on the same program). Iteration 573
+      disproved that framing: the crash was a NULL field read (`nt_str(...,
+      "unescaped")` is a regexp-node field, NULL on a `StringNode`, so
+      `strlen(NULL)`), and with `content` + `nt_str_len` the engine works at the
+      emitter. The `Regexp.new`/`Regexp.compile` literal arm now emits
+      `raise(SpNamedError.new("RegexpError", "<engine text>"))` for a pattern the
+      engine rejects — **3 DIFF→PASS** (`test_regexp_error_catchable`,
+      `test_regex_posix_class`, `test_regexp_empty_group_quantified`) with 0
+      regressions over the 6-program manifest delta, so the next adoption should
+      read **1,507 PASS, DIFF 63** (7 rows owed), BUILDFAIL **311**, REFUSED
+      **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
