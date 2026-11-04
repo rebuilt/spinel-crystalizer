@@ -10023,6 +10023,15 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
               (nt_kind(g->nt, par) == NK_ArrayNode ||
                (nt_kind(g->nt, par) == NK_AssocNode &&
                 nt_ref(g->nt, par, "value") == id));
+          /* A class VALUE returned by a method (`def j = ::Integer`) is the
+             caller's value, so it needs Ruby's name too: Crystal would return
+             the type `Int`, which renders "Int". */
+          if (!store_elem && par >= 0 && nt_kind(g->nt, par) == NK_StatementsNode) {
+            int dv = g->parent ? g->parent[par] : -1;
+            if (dv >= 0 && nt_kind(g->nt, dv) == NK_DefNode &&
+                nt_ref(g->nt, dv, "body") == par && cr_body_value(g, par) == id)
+              store_elem = 1;
+          }
           if (store_elem) {
             buf_printf(b, "SpClassName.new(\"%s\")", n);
             return;
@@ -19692,6 +19701,21 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         if (pn && pn_argc == 0 && nt_ref(g->nt, par, "block") < 0 &&
             (sp_streq(pn, "to_s") || sp_streq(pn, "name") ||
              sp_streq(pn, "inspect")))
+          render = 1;
+      }
+      /* A `.class` returned by a method (`def h = Hash.new.class`) is the
+         caller's class VALUE, which `p` renders: Crystal's raw `.class` on a
+         container carries the generic arguments (`Hash(SpValue, SpValue)`),
+         where Ruby prints `Hash`. Restricted to CONTAINER receivers: a user
+         object's `.class` tail is a usable class value (callers may call
+         `.new` on it), so the display shim would trade a working value for a
+         build error. */
+      if (!render && par >= 0 && nt_kind(g->nt, par) == NK_StatementsNode) {
+        TyKind rty = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+        int cont = ty_is_hash(rty) || ty_is_array(rty) || ty_is_obj_array(rty);
+        int dv = g->parent[par];
+        if (cont && dv >= 0 && nt_kind(g->nt, dv) == NK_DefNode &&
+            nt_ref(g->nt, dv, "body") == par && cr_body_value(g, par) == id)
           render = 1;
       }
     }

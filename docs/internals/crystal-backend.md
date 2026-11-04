@@ -7798,6 +7798,24 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 622: a method-tail class value renders Ruby's name (1 DIFF→PASS) (2026-11-04)
+
+`test_root_constant_shadowed_by_module`'s whole diff was two rendered class
+values: `::Hash.new.class` in a method tail printed `Hash(SpValue, SpValue)`
+where Ruby prints `Hash`, and `def j = ::Integer` returned the type `Int`
+where Ruby's caller prints `Integer`. The emitter already spells a class
+constant as `SpClassName.new("Name")` inside array elements/hash values and
+uses the name shim for `.class` in `p`/`puts`/`name`/`to_s`; the missing link
+is the method TAIL (a returned value is the caller's value). The
+`ConstantReadNode` `store_elem` rule now also accepts a `DefNode` body tail,
+and a `.class` that is a method tail renders too — gated to CONTAINER
+receivers, because a user object's `.class` tail is a usable class value
+(callers may call `.new`; an ungated version exposed two REFUSED programs as
+BUILDFAIL). The target is byte-identical to CRuby; manifest delta is exactly
+that program (HASH-only), **0 regressions**. Gate green (`JOBS=12`; ledger
+agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-04-method-tail-class-value.md`.
+
 ### M3 iteration 621: equality never asserts a nil operand (1 DIFF→PASS) (2026-11-04)
 
 Ruby never raises on `nil == x` (false) or `nil != x` (true). The equality arm

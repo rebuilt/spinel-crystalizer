@@ -1,16 +1,57 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 621: equality never asserts a nil operand —
-1 DIFF→PASS)
-Base commit: `d38a8face` (iteration 620, POLY global `||` truthiness)
+Last updated: 2026-11-04 (iteration 622: a method-tail class value renders
+Ruby's name — 1 DIFF→PASS)
+Base commit: `87716ab82` (iteration 621, equality nil operand)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,534** adopted from `20261104-114614` (0 regressions against the 1,528
-baseline), **1,537 expected at HEAD** (619 +1, 620 +1, 621 +1); DIFF **42**
-adopted (**0 fixable**, 34 structural / 8 environmental, **3 rows owed at the
-next adoption**: REMOVE `test_safe_nav_blockless_enumerator`, REMOVE
-`test_parentheses_hash_fallback`, REMOVE `test_str_index_cmp_multibyte`);
-BUILDFAIL **305**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is
-**9,159** programs.
+baseline), **1,538 expected at HEAD** (619 +1, 620 +1, 621 +1, 622 +1); DIFF
+**42** adopted (**0 fixable**, 34 structural / 8 environmental, **4 rows owed at
+the next adoption**: REMOVE `test_safe_nav_blockless_enumerator`, REMOVE
+`test_parentheses_hash_fallback`, REMOVE `test_str_index_cmp_multibyte`, REMOVE
+`test_root_constant_shadowed_by_module`); BUILDFAIL **305**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 622, 2026-11-04): **a method-tail class value renders Ruby's
+name (1 DIFF→PASS).** `test_root_constant_shadowed_by_module`'s whole diff was
+two rendered class values: `::Hash.new.class` in a method tail printed
+`Hash(SpValue, SpValue)` where Ruby prints `Hash`, and `def j = ::Integer`
+returned the type `Int` where Ruby's caller prints `Integer`. The emitter
+already spells a class constant as `SpClassName.new("Name")` inside array
+elements/hash values and uses the name shim for `.class` in
+`p`/`puts`/`name`/`to_s`; the missing link is the method TAIL (a returned value
+is the caller's value). The `ConstantReadNode` `store_elem` rule now also
+accepts a `DefNode` body tail, and a `.class` that is a method tail renders too
+— gated to CONTAINER receivers, because a user object's `.class` tail is a
+usable class value (callers may call `.new`; an ungated version exposed two
+REFUSED programs as BUILDFAIL and changed `test_random_rand_argument`'s build
+error). The target is byte-identical to CRuby; manifest delta is exactly that
+program (HASH-only), **0 regressions**. Gate green (`JOBS=12`; ledger agree=107
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,538 / DIFF 38 (0 fixable; 4 rows
+owed) / EXITDIFF 2 / BUILDFAIL 305 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-04-method-tail-class-value.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,538
+PASS / DIFF 38 / BUILDFAIL 305 / REFUSED 7,276**; at that adoption REMOVE the
+four owed rows; (2) the RE-ITERABLE enumerator value is the whole
+`enumerator-values` family (`test_enumerator_block_returns_self`,
+`test_enum_reverse_each_answer`, `test_enumerator_each_entry_receiver`,
+`test_enum_with_index_value`): each wants the `#<Enumerator: …>` value rather
+than the materialized array (the parked design); (3) the remaining
+class-display row `test_class_own_to_s_inspect_display` (a user-defined class
+`self.to_s`/`self.inspect` must drive implicit puts/interpolation/inspect) —
+the class-value surface, parked; (4) a first-class `method(:m)` VALUE
+(`method(:m).call`, stored) — `test_method_obj_bare_resolves_like_call` and
+`test_combination_blockless_boxed_enumerator` are REFUSED with `method` as
+their sole named blocker; (5) the SAME `__enum_` link for `value_leaves_logic`
+/ `nested_while_shared_header`, which need the caller-side
+`Array(SpValue)`/`Array(T?)` widening — measured in 614: hand-patching each to
+the widened shape makes both byte-identical; (6) `test_hoisted_arg_keeps_nil`
+needs the nilable element read plus a dynamic `+` that raises Ruby's
+NoMethodError; (7) the local gap model's typed-read wall
+(`test_loop_bounded_index_read`, plus the alias-copy wall in
+`test_nil_narrowing_flag_window`); (8) the method-version family (11 DIFF
+rows); (9) the BUILDFAIL frontier (305, largest first-error cluster 3).
 
 Status (iteration 621, 2026-11-04): **equality never asserts a nil operand (1
 DIFF→PASS).** Ruby never raises on `nil == x` (false) or `nil != x` (true). The

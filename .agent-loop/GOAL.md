@@ -1609,6 +1609,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       **DIFF→PASS** over a 10-program manifest delta (8 PASSes and one
       BUILDFAIL unchanged, 0 regressions), so the next adoption should read
       **1,537 PASS, DIFF 39** (removing that row).
+      Iteration 622 renders a method-tail class value with Ruby's name: a
+      returned value is the caller's value, so `::Hash.new.class` (a method
+      tail) and `def j = ::Integer` take the `SpClassName` spelling the array
+      element/hash value rules already use; the `.class` half is gated to
+      CONTAINER receivers because a user object's `.class` tail is a usable
+      class value (an ungated version exposed two REFUSED programs as
+      BUILDFAIL). `test_root_constant_shadowed_by_module` **DIFF→PASS**
+      (1-program HASH-only manifest delta, 0 regressions), so the next
+      adoption should read **1,538 PASS, DIFF 38** (removing that row).
       The
       previous adoptions were 1,090 from
       `20261029-014342`
