@@ -1,13 +1,41 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 603: run `20261103-234328` adopted — 1,524
-PASS, 0 regressions)
-Base commit: `aa640782e` (iteration 599, hash-key nil-safe read)
+Last updated: 2026-11-03 (iteration 604: the rest of the `Index out of bounds`
+cluster is the nil-EXTENSION WRITE; measured, no source change)
+Base commit: `f4d6f4fcd` (iteration 603, run `20261103-234328` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,524** adopted from `20261103-234328` (0 regressions against the 1,523
 baseline), **1,524 at HEAD**; DIFF **50** adopted (**0 fixable**, 41 structural /
 9 environmental, **0 rows owed**); BUILDFAIL **307**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 604, 2026-11-03): **the rest of the `Index out of bounds`
+cluster is the nil-extension WRITE (measured, no source change).** Re-running the
+remaining members and reading their sources puts them all on one model:
+`test_or_default_never_nil` fails on `@ram[i % 8] = v` (a WRITE past the end of a
+four-element array; Ruby pads with nil), `test_nested_while_shared_header` on
+`a[a.size + j] = a[i] + j` (a growth write inside a loop),
+`test_hoisted_arg_keeps_nil` on the callee's `a + b` having to raise
+`NoMethodError` for a nil operand (needs a dynamic `+`), and
+`test_hash_nil_key_local_copy` on the analyzer element-iterator flag (602). So the
+remainder is the NIL-EXTENSION representation — an array a store can grow must
+have `T?` elements and the store must grow-and-pad — not another tally gap; 592
+measured that making the READ nilable alone regresses six programs. The cheapest
+next experiment is `@ram : Array(Int64?)` for an ivar whose only write is a
+literal and whose stores can exceed its length, with a `sp_aset_pad` store. No
+source change; tree at HEAD. Gate green (`JOBS=12`, ledger agree=107 refuse=19
+diverge=2). Counts unchanged: **PASS 1,524 / DIFF 50 (0 fixable; 0 rows owed) /
+EXITDIFF 2 / BUILDFAIL 307 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-nil-cluster-remaining-is-writes.md`.
+
+Next item, evidence-ordered: (1) the nil-extension WRITE model, starting with
+`test_or_default_never_nil`'s `@ram` (declare `Array(Int64?)`, store through an
+`sp_aset_pad` helper) and the ivar-array PASS subset; (2) the ANALYZER
+element-iterator flag (602) for `test_hash_nil_key_local_copy` and
+`value_leaves_logic`; (3) a dynamic `+` that raises `NoMethodError` for a nil
+operand for `test_hoisted_arg_keeps_nil`; (4) the RE-ITERABLE enumerator
+representation; (5) the `Array(SpValue)` parameter annotation plus source
+widening; (6) the method-version family (11 DIFF rows).
 
 Status (iteration 603, 2026-11-03): **run `20261103-234328` adopted (1,524
 PASS).** The driver's full run at the iteration-599 HEAD (`aa640782e`) reports

@@ -1493,7 +1493,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       7,276**, 0 regressions against the 1,523 baseline, its single transition
       exactly the owed row (`test_hash_nil_key_program_last_print`); the baseline
       is re-baselined in place and the stale inventory row removed, leaving 50
-      classified rows (0 fixable, 41 structural, 9 environmental).
+      classified rows (0 fixable, 41 structural, 9 environmental). Iteration 604
+      measured what is left of the `Index out of bounds` cluster and changed no
+      source: every remaining member turns on the nil-EXTENSION WRITE (an array a
+      store can grow must have `T?` elements and pad the gaps), plus a dynamic
+      `+` for one program — not another tally gap (592 measured that a nilable
+      read alone regresses six programs). Counts unchanged: **1,524 PASS /
+      DIFF 50 / BUILDFAIL 307 / REFUSED 7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

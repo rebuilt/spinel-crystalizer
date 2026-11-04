@@ -7798,6 +7798,23 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 604: the rest of the `Index out of bounds` cluster is the nil-extension WRITE (measured; no source change) (2026-11-03)
+
+Re-running the remaining members and reading their sources puts them all on one
+missing model: `test_or_default_never_nil` fails on `@ram[i % 8] = v` (a WRITE
+past the end of a four-element array; Ruby pads with nil),
+`test_nested_while_shared_header` on `a[a.size + j] = a[i] + j` (a growth write
+in a loop), `test_hoisted_arg_keeps_nil` on the callee's `a + b` having to raise
+`NoMethodError` for a nil operand (a dynamic `+`), and
+`test_hash_nil_key_local_copy` on the analyzer element-iterator flag (602). So
+the remainder is the NIL-EXTENSION representation — an array a store can grow
+needs `T?` elements and a grow-and-pad store — not another tally gap; 592
+measured that making the READ nilable alone regresses six programs. The cheapest
+next experiment is `@ram : Array(Int64?)` for an ivar whose only write is a
+literal and whose stores can exceed its length, with an `sp_aset_pad` store. No
+source change; counts unchanged. Recorded in
+`experiments/2026-11-03-nil-cluster-remaining-is-writes.md`.
+
 ### M3 iteration 603: run `20261103-234328` adopted (1,524 PASS) (2026-11-03)
 
 The driver's full run at the iteration-599 HEAD (`aa640782e`) is adopted and
