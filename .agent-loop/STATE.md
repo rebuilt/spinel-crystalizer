@@ -1,15 +1,43 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 581: a block over an identity-forwarder call
-binds the concrete element)
-Base commit: `af42e48f9` (iteration 580, empty-array argument pin + string-seed
-`sum`)
+Last updated: 2026-11-03 (iteration 582: the regexp unknown-escape dialect
+closes the last regexp row)
+Base commit: `308a1f670` (iteration 581, identity-forwarder block element)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,511** adopted from `20261103-185540` (0 regressions against the 1,500
-baseline), **1,514 expected at HEAD** (579 +1, 580 +1, 581 +1); DIFF **58**
-adopted (**0 fixable**, 44 structural / 15 environmental, **3 rows owed at
+baseline), **1,515 expected at HEAD** (579 +1, 580 +1, 581 +1, 582 +1); DIFF
+**58** adopted (**0 fixable**, 44 structural / 15 environmental, **4 rows owed at
 HEAD**); BUILDFAIL **311** (309 expected at HEAD); EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 582, 2026-11-03): **the regexp unknown-escape dialect closes
+the last regexp row (1 DIFF→PASS).** Every construct was measured in CRuby and
+Crystal before coding: `\X` and `\p{Hiragana}` are PCRE2 features Spinel's engine
+merely lacks; `\p{Word}` is an Onig name PCRE2 does not know (`Xwd` is the same
+set); a bare `\g`/`\p`/`\P`, `\pL` and in-class `\R`/`\K`/`\X` are the LETTER in
+Ruby; `\K` inside a look-around is refused by PCRE2; and `a\Kb =~ "ab"` is 0 in
+CRuby (the attempt start) versus 1 in Crystal. `cr_re_rewrite_dialect()` does one
+pass over a `Regexp.new`/`Regexp.compile` STRING literal (after 574's control
+escapes and 575's class flattening) translating all of them, and the 573 guard
+now distinguishes an ENGINE GAP from a Ruby error (mask `\X` → `.`, `\p{Name}` →
+`\p{Alpha}`, drop `\K` for the check): if the masked pattern compiles, the
+original text is emitted. `test_regexp_unsupported_escapes` is byte-identical to
+CRuby; the manifest delta is exactly that one program and the six-program regexp
+subset is all PASS with 0 regressions. Gate green (`JOBS=12`, ledger agree=107
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,515 / DIFF 57 (0 fixable, 4 rows
+owed) / EXITDIFF 2 / BUILDFAIL 309 / REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-regexp-unknown-escape-dialect.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,515
+PASS / DIFF 57 / BUILDFAIL 309 / REFUSED 7,276**, and at that adoption the FOUR
+owed rows (`test_array_sum_kahan`, `test_reduce_seed_kinds`,
+`test_array_sum_float_init`, `test_regexp_unsupported_escapes`) are removed;
+(2) the nil-flow-through-locals rung is now the measured blocker of the largest
+crash cluster (nine DIFFs die on an `Index out of bounds` from a read the
+analyzer knows may be nil — `a = [1, 2][i]` then `a || 0`); (3) the auto-splat
+residual is the WINDOW rows; (4) `uniq`/`eql?` for a class that DOES define
+`eql?`; (5) the method-version family (11 DIFF rows, needs the analyzer's version
+table); (6) the parked class-value and boxed-container models.
 
 Status (iteration 581, 2026-11-03): **a block over an identity-forwarder call
 binds the concrete element (1 BUILDFAIL→PASS).** After 580,

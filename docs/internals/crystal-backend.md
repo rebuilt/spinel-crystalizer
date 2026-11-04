@@ -7798,6 +7798,29 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 582: the regexp unknown-escape dialect closes the last regexp row (1 DIFF→PASS) (2026-11-03)
+
+`test_regexp_unsupported_escapes` had eleven escaping differences, each measured
+in CRuby and Crystal first: `\X` and `\p{Hiragana}` are PCRE2 features Spinel's
+engine merely lacks (and the engine-only version differs from Ruby);
+`\p{Word}` is an Onig name PCRE2 does not know (`Xwd` is the same set);
+a bare `\g`/`\p`/`\P`, `\pL` and in-class `\R`/`\K`/`\X` are the LETTER in Ruby;
+`\K` inside a look-around is refused by PCRE2; and `a\Kb =~ "ab"` is 0 in CRuby
+(the matching attempt's start) versus 1 in Crystal (the post-`\K` start).
+`cr_re_rewrite_dialect()` now does one pass over a `Regexp.new`/`Regexp.compile`
+STRING literal (after 574's control escapes and 575's class flattening): bare
+`\g`/`\p`/`\P` become the letter, in-class `\R`/`\K`/`\X` become the letter,
+`\p{Word}` becomes `\p{Xwd}`, and `\K` is dropped inside a look-around and when
+the regex is the receiver of `=~`/`!~`. The 573 guard now distinguishes an ENGINE
+GAP from a Ruby error: if masking the constructs PCRE2 carries (`\X` → `.`,
+`\p{Name}` → `\p{Alpha}`, `\K` removed) makes the engine compile the pattern, the
+original text is emitted; anything else still raises `RegexpError` with the
+engine's message. `test_regexp_unsupported_escapes` is byte-identical to CRuby;
+manifest delta exactly that one program, and the six-program regexp subset is all
+PASS with 0 regressions. It is the last regexp row. The next adoption should read
+**1,515 PASS / DIFF 57** (4 rows owed), BUILDFAIL 309, REFUSED 7,276. Recorded in
+`experiments/2026-11-03-regexp-unknown-escape-dialect.md`.
+
 ### M3 iteration 581: a block over an identity-forwarder call binds the concrete element (1 BUILDFAIL→PASS) (2026-11-03)
 
 `test_array_sum_float_init` still failed after 580 because

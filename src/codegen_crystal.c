@@ -6098,59 +6098,155 @@ static int cr_re_rewrite_nested_class(const char *s, size_t len, Buf *out) {
   return changed;
 }
 
-/* Ruby's control escapes in a `Regexp.new` STRING: `\cX` and `\C-X` name the
-   control character `X & 0x1f` (`\c?` is DEL), and a `\` after the `\c` opens
-   an escape of its own (`\c\n` is a control newline). Spinel's engine reads
-   those spellings (re_compile.c's parse_control_escape), but the emitted
-   program hands the same text to PCRE2, which answers `\C-A` with
-   ArgumentError and reads `\c\n` as a control escape of the two characters
-   `\` and `n`. Translate each RECOGNIZED control escape into the byte it
-   names, so both engines see the same pattern. Anything this function does not
-   parse exactly returns 0 and the caller keeps the pattern as written; a
-   non-ASCII X is one of those (its mask depends on an encoding this engine
-   does not model). */
-static int cr_re_rewrite_control(const char *s, size_t len, Buf *out) {
-  int changed = 0;
+/* One pass over a `Regexp.new`/`Regexp.compile` STRING literal, translating the
+   spellings Ruby and PCRE2 disagree about. `at_match` is the receiver of `=~`/
+   `!~`, where Ruby answers the matching ATTEMPT's start and `\K` moves only the
+   reported match start, so the `\K` is dropped there. Rules (all measured):
+   - `\cX` / `\C-X` name the control byte `X & 0x1f` (see 574).
+   - outside a class, a bare `\g` (no `<`/`'`), `\p` or `\P` (no `{`) is the
+     LETTER in Ruby; PCRE2 reads them as an invalid escape.
+   - inside a class, `\R`, `\K` and `\X` are the LETTER in Ruby; PCRE2 rejects
+     all three.
+   - `\K` inside a look-around is refused by PCRE2 (Ruby allows it and it only
+     moves the reported start), so it is dropped there; so it is at `at_match`.
+   - Ruby's `\p{Word}` is PCRE2's `\p{Xwd}` (PCRE2 rejects the name).
+   Anything not recognized is copied unchanged. Returns 1 when it changed the
+   pattern. */
+static int cr_re_rewrite_dialect(const char *s, size_t len, int at_match,
+                                 Buf *out) {
+  int changed = 0, in_class = 0, depth = 0, nlook = 0;
+  int look_at[16];
   for (size_t i = 0; i < len; ) {
-    if (s[i] != '\\' || i + 1 >= len) { buf_putn(out, s + i, 1); i++; continue; }
-    char e = s[i + 1];
-    if (e != 'c' && e != 'C') { buf_putn(out, s + i, 2); i += 2; continue; }
-    size_t j = i + 2;
-    if (e == 'C') {
-      if (j >= len || s[j] != '-') { buf_putn(out, s + i, 2); i += 2; continue; }
-      j++;
-    }
-    if (j >= len) return 0;                 /* `\c` / `\C-` at the end: the
-                                               engine's own error decides */
-    int ch;
-    if (s[j] == '\\') {
-      if (j + 1 >= len) return 0;
-      switch (s[j + 1]) {
-        case 'n': ch = '\n'; break;
-        case 't': ch = '\t'; break;
-        case 'r': ch = '\r'; break;
-        case 'f': ch = '\f'; break;
-        case 'v': ch = '\v'; break;
-        case 'a': ch = '\a'; break;
-        case 'e': ch = 0x1b; break;
-        case 'b': ch = '\b'; break;
-        case '\\': ch = '\\'; break;
-        default: return 0;                  /* octal/hex/other: leave it */
+    unsigned char c = (unsigned char)s[i];
+    if (c == '\\' && i + 1 < len) {
+      char e = s[i + 1];
+      if (e == 'c' || e == 'C') {
+        size_t j = i + 2;
+        if (e == 'C') {
+          if (j >= len || s[j] != '-') { buf_putn(out, s + i, 2); i += 2; continue; }
+          j++;
+        }
+        if (j >= len) { buf_putn(out, s + i, 2); i += 2; continue; }
+        int ch;
+        if (s[j] == '\\') {
+          if (j + 1 >= len) { buf_putn(out, s + i, 2); i += 2; continue; }
+          switch (s[j + 1]) {
+            case 'n': ch = '\n'; break;
+            case 't': ch = '\t'; break;
+            case 'r': ch = '\r'; break;
+            case 'f': ch = '\f'; break;
+            case 'v': ch = '\v'; break;
+            case 'a': ch = '\a'; break;
+            case 'e': ch = 0x1b; break;
+            case 'b': ch = '\b'; break;
+            case '\\': ch = '\\'; break;
+            default: buf_putn(out, s + i, 2); i += 2; ch = -1; j = i; break;
+          }
+          if (ch < 0) continue;
+          j += 2;
+        } else {
+          unsigned char uc = (unsigned char)s[j];
+          if (uc >= 0x80) { buf_putn(out, s + i, 2); i += 2; continue; }
+          ch = uc;
+          j += 1;
+        }
+        unsigned char byte = (unsigned char)(ch == '?' ? 0x7f : (ch & 0x1f));
+        buf_putn(out, (const char *)&byte, 1);
+        changed = 1;
+        i = j;
+        continue;
       }
-      j += 2;
+      if (e == 'p' || e == 'P') {
+        if (i + 2 < len && s[i + 2] == '{') {
+          size_t j = i + 3;
+          while (j < len && s[j] != '}') j++;
+          if (j >= len) { buf_putn(out, s + i, 2); i += 2; continue; }
+          size_t nl = j - (i + 3);
+          if (nl == 4 && strncmp(s + i + 3, "Word", 4) == 0) {
+            buf_putn(out, s + i, 2);            /* \p or \P */
+            buf_puts(out, "{Xwd}");
+            changed = 1;
+          } else buf_putn(out, s + i, j + 1 - i);
+          i = j + 1;
+          continue;
+        }
+        buf_putn(out, &e, 1);                   /* the bare letter */
+        changed = 1;
+        i += 2;
+        continue;
+      }
+      if (e == 'g' && !(i + 2 < len && (s[i + 2] == '<' || s[i + 2] == '\''))) {
+        buf_putn(out, &e, 1);
+        changed = 1;
+        i += 2;
+        continue;
+      }
+      if (e == 'K' && !in_class && (at_match || nlook > 0)) {
+        i += 2;                                 /* keep-start is dropped */
+        changed = 1;
+        continue;
+      }
+      if (in_class && (e == 'R' || e == 'K' || e == 'X')) {
+        buf_putn(out, &e, 1);                   /* the letter inside [...] */
+        changed = 1;
+        i += 2;
+        continue;
+      }
+      buf_putn(out, s + i, 2);
+      i += 2;
+      continue;
     }
-    else {
-      unsigned char uc = (unsigned char)s[j];
-      if (uc >= 0x80) return 0;
-      ch = uc;
-      j += 1;
-    }
-    unsigned char byte = (unsigned char)(ch == '?' ? 0x7f : (ch & 0x1f));
-    buf_putn(out, (const char *)&byte, 1);
-    changed = 1;
-    i = j;
+    if (!in_class) {
+      if (c == '[') in_class = 1;
+      else if (c == '(') {
+        depth++;
+        if (i + 2 < len && s[i + 1] == '?' &&
+            (s[i + 2] == '=' || s[i + 2] == '!') && nlook < 16)
+          look_at[nlook++] = depth;
+        else if (i + 3 < len && s[i + 1] == '?' && s[i + 2] == '<' &&
+                 (s[i + 3] == '=' || s[i + 3] == '!') && nlook < 16)
+          look_at[nlook++] = depth;
+      }
+      else if (c == ')') {
+        if (nlook > 0 && look_at[nlook - 1] == depth) nlook--;
+        if (depth > 0) depth--;
+      }
+    } else if (c == ']') in_class = 0;
+    buf_putn(out, s + i, 1);
+    i++;
   }
   return changed;
+}
+
+/* A copy of the pattern with the constructs Spinel's engine does not carry but
+   PCRE2 does neutralised: `\X` -> `.`, `\p{Name}`/`\P{Name}` -> `\p{Alpha}`,
+   and `\K` dropped. Used only to VALIDATE: if the masked pattern compiles, the
+   engine's complaint was one of those gaps rather than a pattern CRuby rejects,
+   so the original text (which PCRE2 reads) may be emitted. */
+static void cr_re_mask_gaps(const char *s, size_t len, Buf *out) {
+  int in_class = 0;
+  for (size_t i = 0; i < len; ) {
+    if (s[i] == '\\' && i + 1 < len) {
+      char e = s[i + 1];
+      if (e == 'X') { buf_puts(out, "."); i += 2; continue; }
+      if (e == 'K') { i += 2; continue; }
+      if ((e == 'p' || e == 'P') && i + 2 < len && s[i + 2] == '{') {
+        size_t j = i + 3;
+        while (j < len && s[j] != '}') j++;
+        buf_puts(out, e == 'p' ? "\\p{Alpha}" : "\\P{Alpha}");
+        i = (j < len) ? j + 1 : len;
+        continue;
+      }
+      buf_putn(out, s + i, 2);
+      i += 2;
+      continue;
+    }
+    if (s[i] == '[') in_class = 1;
+    else if (s[i] == ']') in_class = 0;
+    (void)in_class;
+    buf_putn(out, s + i, 1);
+    i++;
+  }
 }
 
 /* A StatementsNode holding exactly one child -> that child's id, else -1. */
@@ -17705,6 +17801,19 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         eff = cl.p; eff_len = cl.len;
       }
       else { free(cl.p); cl.p = NULL; }
+      /* `Regexp.new("a\\Kb") =~ s`: Ruby answers the matching ATTEMPT's start,
+         and `\K` moves only the reported match start, so the same search
+         without the `\K` answers that position. */
+      int at_match = 0;
+      {
+        int par = g->parent ? g->parent[id] : -1;
+        if (par >= 0 && nt_kind(g->nt, par) == NK_CallNode) {
+          const char *mn = nt_str(g->nt, par, "name");
+          if (mn && (sp_streq(mn, "=~") || sp_streq(mn, "!~")) &&
+              nt_ref(g->nt, par, "receiver") == id)
+            at_match = 1;
+        }
+      }
       const char *re_err = pat ? sp_re_literal_error(eff, (int)eff_len, 0) : NULL;
       if (re_err && cl.p) {
         /* the flattened class did not compile: keep the ORIGINAL verdict and
@@ -17714,31 +17823,42 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         re_err = sp_re_literal_error(pat, (int)pat_len, 0);
       }
       if (re_err) {
-        g->uses_named_error = 1;
-        buf_puts(b, "raise(SpNamedError.new(\"RegexpError\", \"");
-        cr_emit_escaped(b, re_err, strlen(re_err));
-        buf_puts(b, "\"))");
-        free(cl.p);
-        return 1;
+        /* An ENGINE gap is not a Ruby error: when masking the constructs PCRE2
+           carries (`\X`, a property name) makes the pattern compile, the
+           engine merely lacks them and the original text may be emitted. */
+        Buf mk; memset(&mk, 0, sizeof mk);
+        if (pat) cr_re_mask_gaps(eff, eff_len, &mk);
+        const char *m_err = pat
+            ? sp_re_literal_error(mk.p ? mk.p : "", (int)mk.len, 0) : NULL;
+        int gap_ok = (m_err == NULL);
+        free(mk.p);
+        if (!gap_ok) {
+          g->uses_named_error = 1;
+          buf_puts(b, "raise(SpNamedError.new(\"RegexpError\", \"");
+          cr_emit_escaped(b, re_err, strlen(re_err));
+          buf_puts(b, "\"))");
+          free(cl.p);
+          return 1;
+        }
       }
-      if (cl.p) {
-        buf_puts(b, "Regex.new(\"");
-        cr_emit_escaped(b, eff, eff_len);
-        buf_puts(b, "\")");
-        free(cl.p);
-        return 1;
-      }
-      /* A pattern the engine reads may still use a spelling PCRE2 does not
-         (`\C-A`, `\c\n`); translate those to the bytes they name. */
-      Buf rb; memset(&rb, 0, sizeof rb);
-      if (pat && cr_re_rewrite_control(pat, pat_len, &rb)) {
-        buf_puts(b, "Regex.new(\"");
-        cr_emit_escaped(b, rb.p, rb.len);
-        buf_puts(b, "\")");
+      /* Ruby/PCRE2 dialect spellings (see cr_re_rewrite_dialect), applied to
+         the class-flattened text when 575 rewrote one. */
+      {
+        Buf rb; memset(&rb, 0, sizeof rb);
+        int dch = pat ? cr_re_rewrite_dialect(eff, eff_len, at_match, &rb) : 0;
+        if (dch || eff != pat) {
+          const char *outp = dch ? rb.p : eff;
+          size_t outn = dch ? rb.len : eff_len;
+          buf_puts(b, "Regex.new(\"");
+          cr_emit_escaped(b, outp, outn);
+          buf_puts(b, "\")");
+          free(rb.p);
+          free(cl.p);
+          return 1;
+        }
         free(rb.p);
-        return 1;
       }
-      free(rb.p);
+      free(cl.p);
     }
     buf_puts(b, "Regex.new(");
     cr_emit_expr(g, argv[0], b);

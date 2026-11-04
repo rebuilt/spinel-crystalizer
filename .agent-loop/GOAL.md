@@ -1345,7 +1345,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       off for that shape) — `test_array_sum_float_init` **BUILDFAIL→PASS**,
       manifest delta exactly one program, so the next adoption should read
       **1,514 PASS, DIFF 58** (3 rows owed), BUILDFAIL **309**, REFUSED
-      **7,276**.
+      **7,276**. Iteration 582 then closes the last regexp row: a measured
+      dialect pass over `Regexp.new` literals translates Ruby's unknown escapes
+      (bare `\g`/`\p`/`\P` and in-class `\R`/`\K`/`\X` are letters, `\p{Word}` is
+      `\p{Xwd}`, `\K` is dropped in a look-around and as the `=~` receiver), and
+      the 573 guard now tells an engine GAP (`\X`, a property name PCRE2 carries)
+      from a Ruby error — `test_regexp_unsupported_escapes` **DIFF→PASS**,
+      manifest delta exactly one program, so the next adoption should read
+      **1,515 PASS, DIFF 57** (4 rows owed), BUILDFAIL **309**, REFUSED **7,276**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
