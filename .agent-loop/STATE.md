@@ -1,14 +1,47 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 635: `times` and `*` on a poly/union
-receiver — 1 BUILDFAIL→PASS)
-Base commit: `67ee46f0a` (iteration 634, maybe-Time union reads)
+Last updated: 2026-11-04 (iteration 636: union `split`/`size` attempts
+measured and reverted — no source change)
+Base commit: `ccca0037a` (iteration 635, poly-receiver `times`/`*`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,546** adopted from `20261104-144734` (0 regressions against the 1,543
-baseline), **1,548 expected at HEAD** (634 +1, 635 +1); DIFF **37** adopted (**0
-fixable**, 31 structural / 6 environmental, **0 rows owed**); BUILDFAIL **298**
-adopted (**296 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
-**7,276**. Corpus is **9,159** programs.
+baseline), **1,548 at HEAD**; DIFF **37** adopted (**0 fixable**, 31 structural /
+6 environmental, **0 rows owed**); BUILDFAIL **296**; EXITDIFF 2; BUILDTIMEOUT
+0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 636, 2026-11-04): **union `split`/`size` attempts measured and
+reverted (no source change).** (A) `v = pick(true)` is `String | Int`;
+`v.split(nil)` emitted raw. A gated `sp_split_any` (String arm → the existing
+`sp_ruby_split`, else NoMethodError) made the split lines compile, but the
+target then failed at `v.size > 100` on the same union; with the split arm
+alone there was no PASS gain and 3 REFUSED programs began to emit. (B)
+Extending the existing `sp_len_any` arm to `TY_POLY`/`TY_UNKNOWN` made the
+target PASS but regressed nine baselined PASSes (a poly receiver may be a user
+object whose own `size` `sp_len_any` cannot answer) and exposed seven REFUSED
+programs. Both reverted; the durable fix is the boxed dispatch/container model
+already queued. Recorded in
+`experiments/2026-11-04-union-split-and-size-dead-ends.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,548
+PASS / DIFF 37 / BUILDFAIL 296 / REFUSED 7,276**; (2) the reopened-builtin
+DISPATCH model — a user method on a reopened builtin (`Int#abs = "int-abs"`)
+currently overrides the stdlib method Crystal itself calls
+(`self >> count.abs`), so it must be emitted under a helper name with the
+program's own calls routed to it (`test_yield_receiver_builtin_reopened`; the
+struct spelling of 627 is the first, insufficient piece); (3) the boxed
+dispatch/container model (a poly receiver's own methods, plus the typed element
+surface; would close the 633/636 dead ends and `test_hash_reader_as_key`); (4)
+the remaining `yield_receiver_builtin_*` worksheet row
+`array_hash_string_more_shared` (its Symbol `next` arm is impossible; the rest
+is helper work); (5) the RE-ITERABLE enumerator value (`enumerator-values`
+family); (6) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (7) a first-class `method(:m)` VALUE;
+(8) the SAME `__enum_` link for `value_leaves_logic` /
+`nested_while_shared_header`; (9) `test_hoisted_arg_keeps_nil` (nilable element
+read + dynamic `+`); (10) the local gap model's typed-read wall
+(`test_loop_bounded_index_read`, alias copy in
+`test_nil_narrowing_flag_window`); (11) the method-version family (11 DIFF
+rows); (12) the BUILDFAIL frontier (296).
 
 Status (iteration 635, 2026-11-04): **`times` and `*` on a poly/union receiver
 (1 BUILDFAIL→PASS).** `n = [3, "s", nil][i]` has the emitted type

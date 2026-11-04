@@ -1710,6 +1710,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_poly_times_block_param_typed` **BUILDFAIL→PASS** over a 43-program
       manifest delta (27 PASSes and 15 BUILDFAILs unchanged, 0 regressions), so
       the next adoption should read **1,548 PASS, DIFF 37, BUILDFAIL 296**.
+      Iteration 636 measured and reverted two union rungs (no source change): a
+      gated `sp_split_any` fixed the union `split` but the next seam was the
+      same union's `size`; extending `sp_len_any` to poly receivers made the
+      target PASS but regressed nine baselined PASSes (a poly receiver may be a
+      user object whose own `size` the helper cannot answer) and exposed seven
+      REFUSED programs. The durable fix is the boxed dispatch model.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
