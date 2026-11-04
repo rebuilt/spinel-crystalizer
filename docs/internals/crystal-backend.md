@@ -7798,6 +7798,22 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 612: the `__enum_` call carries the receiver as argument 0, which is the element-iterator link (1 DIFF→PASS) (2026-11-03)
+
+600–611 walked the node table (literal → its `[]` caller → a `recv` local → the
+block-bearing `each`) and ended at the enumerator TEMPLATE. The link is the
+REWRITTEN call instead: `[DBG enum 2133 name=__enum_each_with_index__0 a0=2134
+k=6]` shows `desugar_builtin_enum_calls` moving the receiver to ARGUMENT 0 (an
+`ArrayNode`) with the block ON the call. `cr_mark_iterator_element_reads()` (a
+post-pass over the nil-use tally) now finds those calls: when argument 0 (directly
+or through the `[]` element read) is an array literal and the block's first
+parameter is all-nil-safe (599's widened-hash-key rule), each element READ is
+marked nil-safe, so `b` in `[3, b]` may be nil and the literal becomes
+`Array(Int64?)`. No analyzer change was needed. `test_hash_nil_key_local_copy` is
+byte-identical to CRuby; the manifest delta is exactly that program, 0
+regressions. The next adoption should read **1,528 PASS / DIFF 46**. Recorded in
+`experiments/2026-11-03-enum-call-carries-receiver.md`.
+
 ### M3 iteration 611: the `recv` block call belongs to the `builtins/enumerator.rb` TEMPLATE (measured; no source change) (2026-11-03)
 
 The last two iterations walked the node table (literal → its `[]` caller → a

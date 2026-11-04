@@ -1537,8 +1537,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       the parameter of the `builtins/enumerator.rb` template (`__enumw_map(recv)`
       → `recv.each { }`), so the block-bearing `each` the emitter can see belongs
       to that TEMPLATE, not the user's call — the binding exists only in the
-      analyzer, which must carry it. Counts unchanged: **1,527 PASS / DIFF 47 /
-      BUILDFAIL 307 / REFUSED 7,276**.
+      analyzer, which must carry it. Iteration 612 found the link after all: the
+      rewritten call `__enum_each_with_index__0` carries the RECEIVER as ARGUMENT 0
+      with the block on the call, so a post-pass that marks the literal's element
+      reads nil-safe when the block parameter is all-nil-safe closes
+      `test_hash_nil_key_local_copy` **DIFF→PASS** (manifest delta exactly that
+      program, 0 regressions) — next adoption **1,528 PASS, DIFF 46**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

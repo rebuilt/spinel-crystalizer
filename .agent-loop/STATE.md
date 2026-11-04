@@ -1,15 +1,43 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 611: the `recv` block call belongs to the
-`builtins/enumerator.rb` TEMPLATE, not the user's call; measured, no source
-change)
-Base commit: `28a834f43` (iteration 610, regex-split fields)
+Last updated: 2026-11-03 (iteration 612: the `__enum_` call carries the receiver
+as argument 0 — the element-iterator link; +1 DIFF→PASS)
+Base commit: `72eaa8ff0` (iteration 611, `recv` is the enumerator template)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,525** adopted from `20261104-001804` (0 regressions against the 1,524
-baseline), **1,527 expected at HEAD** (609 +1, 610 +1); DIFF **48** adopted (**0
-fixable**, 40 structural / 9 environmental, **1 row owed at the next adoption**:
-REMOVE `test_regexp_split_compat`); BUILDFAIL **307**; EXITDIFF 2; BUILDTIMEOUT 0;
+baseline), **1,528 expected at HEAD** (609 +1, 610 +1, 612 +1); DIFF **48**
+adopted (**0 fixable**, 40 structural / 9 environmental, **2 rows owed at the next
+adoption**: REMOVE `test_regexp_split_compat`, REMOVE
+`test_hash_nil_key_local_copy`); BUILDFAIL **307**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 612, 2026-11-03): **the `__enum_` call carries the receiver as
+argument 0, which is the element-iterator link (1 DIFF→PASS).** 600–611's
+node-table walks failed because `recv` belongs to the enumerator TEMPLATE; the
+link is the REWRITTEN call instead: `[DBG enum 2133
+name=__enum_each_with_index__0 a0=2134 k=6]` shows
+`desugar_builtin_enum_calls` moving the receiver to ARGUMENT 0 (an `ArrayNode`)
+with the block ON the call. `cr_mark_iterator_element_reads()` (a post-pass over
+the nil-use tally) now finds those calls: when argument 0 (directly or through the
+`[]` element read) is an array literal and the block's first parameter is
+all-nil-safe (599's widened-hash-key rule), each element READ is marked nil-safe —
+so `b` in `[3, b]` may be nil and the literal becomes `Array(Int64?)`. No analyzer
+change was needed. `test_hash_nil_key_local_copy` is byte-identical to CRuby;
+manifest delta exactly that program (one-program subset, PASS), **0 regressions**.
+Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). Counts at HEAD:
+**PASS 1,528 / DIFF 46 (0 fixable; 2 rows owed) / EXITDIFF 2 / BUILDFAIL 307 /
+REFUSED 7,276**. Recorded in
+`experiments/2026-11-03-enum-call-carries-receiver.md`.
+
+Next item, evidence-ordered: (1) the driver's next full run should confirm **1,528
+PASS / DIFF 46 / BUILDFAIL 307 / REFUSED 7,276**; at that adoption REMOVE the
+`test_regexp_split_compat` and `test_hash_nil_key_local_copy` rows; (2) the SAME
+`__enum_` link should serve `value_leaves_logic` and
+`nested_while_shared_header`, which additionally need a per-call-site
+`Array(SpValue)`/`Array(T?)` conversion for a PARAMETER receiver (the caller
+widening); (3) the local gap model's typed-read wall (`test_loop_bounded_index_read`);
+(4) a dynamic `+` raising `NoMethodError` for nil; (5) the RE-ITERABLE enumerator
+representation; (6) the method-version family (11 DIFF rows).
 
 Status (iteration 611, 2026-11-03): **the `recv` block call belongs to the
 `builtins/enumerator.rb` TEMPLATE (measured, no source change).** The last two

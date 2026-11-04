@@ -5160,6 +5160,52 @@ static void cr_tally_read(NilUseTally *t, const char *name, int node, int safe) 
 /* A local may be declared `T?` only when EVERY read of it tolerates nil. One
    plain read (`x + 1.0`) means the program relies on the value being there, and
    claiming `T?` would turn a working translation into a build error. */
+static int cr_all_reads_nil_safe(NilUseTally *t, const char *name);
+static void cr_tally_safe_only(NilUseTally *t, const char *name, int node);
+
+/* An element of an array literal handed to an ELEMENT ITERATOR is nil-safe when
+   the iterator's block binds it to an all-nil-safe position: in
+   `[3, b].each_with_index { |x, i| seen[x] = i }` the key read of `x` is safe (a
+   widened hash boxes a nil key), so `b` may be nil and `[3, b]` becomes
+   `Array(Int64?)`. The analyzer rewrites the iterator into a call to its
+   `__enum_<name>__<id>` helper with the RECEIVER as argument 0 and the block on
+   the call, so that call IS the link (no node-table walk of the source order is
+   needed). Runs after the scan so the block parameter's record exists. */
+static void cr_mark_iterator_element_reads(CrGen *g, NilUseTally *out) {
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm || strncmp(nm, "__enum_", 7) != 0) continue;
+    int blk = nt_ref(g->nt, id, "block");
+    if (blk < 0 || nt_kind(g->nt, blk) != NK_BlockNode) continue;
+    int argc = 0;
+    const int *argv = call_args(g->nt, id, &argc);
+    if (!argv || argc < 1) continue;
+    int lit = argv[0];
+    if (nt_kind(g->nt, lit) == NK_CallNode) {
+      const char *ln = nt_str(g->nt, lit, "name");
+      if (ln && sp_streq(ln, "[]")) lit = nt_ref(g->nt, lit, "receiver");
+    }
+    if (lit < 0 || nt_kind(g->nt, lit) != NK_ArrayNode) continue;
+    int params = nt_ref(g->nt, blk, "parameters");
+    if (params < 0 || !nt_type(g->nt, params) ||
+        !sp_streq(nt_type(g->nt, params), "BlockParametersNode")) continue;
+    int inner = nt_ref(g->nt, params, "parameters");
+    int pn = 0;
+    const int *preqs = inner >= 0 ? nt_arr(g->nt, inner, "requireds", &pn) : NULL;
+    if (!preqs || pn < 1) continue;
+    const char *p0 = nt_str(g->nt, preqs[0], "name");
+    if (!p0 || !cr_all_reads_nil_safe(out, p0)) continue;
+    int n = 0;
+    const int *els = nt_arr(g->nt, lit, "elements", &n);
+    for (int i = 0; i < n; i++) {
+      int e = els[i];
+      if (e >= 0 && nt_kind(g->nt, e) == NK_LocalVariableReadNode)
+        cr_tally_safe_only(out, nt_str(g->nt, e, "name"), e);
+    }
+  }
+}
+
 static int cr_all_reads_nil_safe(NilUseTally *t, const char *name) {
   if (!name) return 0;
   int seen = 0;
@@ -23026,6 +23072,7 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
     g->cur_meth = s;              /* `super` checks itself against this method */
     int saved_uses = g->nil_uses.n, saved_recs = g->nil_uses.nrec;   /* pre-pass: which locals are only read nil-safely */
     cr_scan_nil_uses(g, s->body, &g->nil_uses, 0);
+    cr_mark_iterator_element_reads(g, &g->nil_uses);
     cr_mark_or_right_reads(g, &g->nil_uses);
     int saved_tail = g->tail_value;
     g->tail_value = cr_tail_stmt(g, s->body);
@@ -25056,6 +25103,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   /* Pass 2: executable top-level statements, in source order. */
   ScopeMark saved = cr_push_scope(&g);
   cr_scan_nil_uses(&g, top_body, &g.nil_uses, 0);
+  cr_mark_iterator_element_reads(&g, &g.nil_uses);
   cr_mark_or_right_reads(&g, &g.nil_uses);
   if (tstmts) {
     for (int k = 0; k < tn; k++) {
