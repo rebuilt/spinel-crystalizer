@@ -1426,7 +1426,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       parameter's sources has no effect while the parameter is still emitted
       UNANNOTATED. The nil-FLOW-THROUGH-LOCALS fact is now the measured blocker of
       the whole `Index out of bounds` crash cluster. Counts unchanged: **1,521
-      PASS / DIFF 53 / BUILDFAIL 307 / REFUSED 7,276**.
+      PASS / DIFF 53 / BUILDFAIL 307 / REFUSED 7,276**. Run `20261103-214926`
+      (the driver's full run at the 591 HEAD) is then ADOPTED: **1,521 PASS /
+      DIFF 53 / EXITDIFF 2 / BUILDFAIL 307 / REFUSED 7,276**, 0 regressions
+      against the 1,519 baseline, its two transitions exactly the owed rows
+      (`test_struct_index_dynamic`, `test_inject_symbol_root`); the baseline is
+      re-baselined in place and the two stale inventory rows removed, leaving 53
+      classified rows (0 fixable, 43 structural, 10 environmental).
       The
       previous adoptions were 1,090 from
       `20261029-014342`

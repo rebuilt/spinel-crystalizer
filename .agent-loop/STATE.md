@@ -1,16 +1,36 @@
 # Loop state
 
-Last updated: 2026-11-03 (iteration 592: two more measured dead ends — the static
-array length is not a `nil_ok` fact, and a parameter widening needs the emitter
-annotation too; no source change)
+Last updated: 2026-11-03 (iteration 593: run `20261103-214926` adopted — 1,521
+PASS, 0 regressions)
 Base commit: `84b105590` (iteration 591, seedless symbol fold)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,519** adopted from `20261103-205854` (0 regressions against the 1,515
-baseline), **1,521 expected at HEAD** (589 +1, 591 +1); DIFF **55** adopted (**0
-fixable**, 44 structural / 11 environmental, **2 rows owed at the next adoption**:
-REMOVE `test_struct_index_dynamic`, REMOVE `test_inject_symbol_root`); BUILDFAIL
-**307**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159**
-programs.
+PASS **1,521** adopted from `20261103-214926` (0 regressions against the 1,519
+baseline), **1,521 at HEAD**; DIFF **53** adopted (**0 fixable**, 43 structural /
+10 environmental, **0 rows owed**); BUILDFAIL **307**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 593, 2026-11-03): **run `20261103-214926` adopted (1,521
+PASS).** The driver's full run at the iteration-591 HEAD (`84b105590`) reports
+**PASS 1,521 / DIFF 53 / EXITDIFF 2 / BUILDFAIL 307 / REFUSED 7,276** over 9,159
+programs and `crystal_corpus_gate.sh` reports **PASS (1,521 baselined after the
+in-place re-baseline, 0 regressions)**. Its two transitions are exactly the owed
+rows: `test_struct_index_dynamic` (589) and `test_inject_symbol_root` (591), both
+DIFF→PASS. The baseline is re-baselined IN PLACE (two changed status rows, order
+and row count unchanged) and the two stale inventory rows are removed, leaving
+**53 classified rows: 0 fixable, 43 structural, 10 environmental** with a clean
+inventory check. Gate green (`JOBS=12`, ledger agree=107 refuse=19 diverge=2). No
+experiment note (no source change).
+
+Next item, evidence-ordered: (1) the nil-FLOW-THROUGH-LOCALS fact is the measured
+blocker of the whole `Index out of bounds` crash cluster
+(`test_array_literal_range_past_end`, `test_or_default_never_nil`,
+`test_hash_nil_key_program_last_print`, ...): a local whose reads are all
+nil-tested must take its writes nil-tolerantly, while a static length is NOT the
+right trigger (measured in 592); (2) `test_value_leaves_logic` needs the
+`Array(SpValue)` parameter annotation plus the source widening together; (3) the
+RE-ITERABLE enumerator representation (`test_enum_with_index_value`); (4) the
+nil-extension model (index writes past the end); (5) the method-version family
+(11 DIFF rows); (6) the BUILDFAIL frontier (307, largest first-error cluster 3).
 
 Status (iteration 592, 2026-11-03): **two more measured dead ends (no source
 change).** (A) Giving a local whose only write is an array literal the same known

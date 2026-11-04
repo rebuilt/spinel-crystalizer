@@ -3646,7 +3646,7 @@ REFUSED     test_inject_seed_keeps_its_class
 REFUSED     test_inject_splat_args
 REFUSED     test_inject_splat_reopened_core
 PASS        test_inject_symbol_op
-DIFF        test_inject_symbol_root
+PASS        test_inject_symbol_root
 PASS        test_inject_symbol_to_proc
 PASS        test_inject_symbol_variable
 REFUSED     test_inline_arg_forwards_caller_block
@@ -8339,7 +8339,7 @@ REFUSED     test_struct_empty_array_member
 REFUSED     test_struct_enumerable_wave8
 REFUSED     test_struct_field_untouched_by_hash_store
 REFUSED     test_struct_float_member_nil
-DIFF        test_struct_index_dynamic
+PASS        test_struct_index_dynamic
 REFUSED     test_struct_index_takes_a_float
 REFUSED     test_struct_inherit
 REFUSED     test_struct_initialize_forwarding_super
