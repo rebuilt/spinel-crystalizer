@@ -14,7 +14,6 @@ test_gc_roots_beyond_array	oracle-drift	environmental
 test_hash_key_user_hash_only	hash-key	structural
 test_hoisted_arg_keeps_nil	analysis-hoisting	structural
 test_hoisted_store_clears_nil_bit	analysis-hoisting	structural
-test_issue_2983	error-class-diverge	environmental
 test_loop_bounded_index_read	nil-extension	structural
 test_main_singleton_beside_object_versions	method-version	structural
 test_main_singleton_entries_beside_object	method-version	structural

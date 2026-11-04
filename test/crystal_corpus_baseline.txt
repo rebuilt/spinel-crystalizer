@@ -4164,7 +4164,7 @@ PASS        test_issue_2979
 PASS        test_issue_2980
 REFUSED     test_issue_2981
 REFUSED     test_issue_2982
-DIFF        test_issue_2983
+PASS        test_issue_2983
 PASS        test_issue_2984
 REFUSED     test_issue_2985
 REFUSED     test_issue_2986
@@ -8290,7 +8290,7 @@ PASS        test_str_split_space_dynamic_limit
 PASS        test_str_split_space_whitespace
 PASS        test_str_split_trailing_empty
 PASS        test_str_squeeze_arg
-BUILDFAIL   test_str_str_hash_nullable_bracket_assign
+PASS        test_str_str_hash_nullable_bracket_assign
 REFUSED     test_strsub_boxed_own_method
 REFUSED     test_strsub_plus_chain_missing_method
 REFUSED     test_strsub_to_s_as_string
@@ -8505,7 +8505,7 @@ REFUSED     test_symbol_proc_absent_method
 REFUSED     test_symbol_proc_pair_block_locals
 REFUSED     test_symbol_range_enum
 REFUSED     test_symbol_reduce_user_method
-BUILDFAIL   test_symbol_reopen_string_names
+PASS        test_symbol_reopen_string_names
 REFUSED     test_symbol_string_methods
 REFUSED     test_symbol_to_proc_after_positional
 PASS        test_symbol_to_proc_call
@@ -9074,12 +9074,12 @@ BUILDFAIL   test_yield_receiver_builtin_array_hash_string_more_shared
 PASS        test_yield_receiver_builtin_clamp
 REFUSED     test_yield_receiver_builtin_clamp_bignum_bound
 PASS        test_yield_receiver_builtin_clamp_range
-BUILDFAIL   test_yield_receiver_builtin_dig
+PASS        test_yield_receiver_builtin_dig
 PASS        test_yield_receiver_builtin_fetch
 PASS        test_yield_receiver_builtin_fetch_default
 PASS        test_yield_receiver_builtin_first_last_n
 REFUSED     test_yield_receiver_builtin_follows_receiver
-BUILDFAIL   test_yield_receiver_builtin_hash_pair_enumerable
+PASS        test_yield_receiver_builtin_hash_pair_enumerable
 DIFF        test_yield_receiver_builtin_itself_hash_and_case_methods
 REFUSED     test_yield_receiver_builtin_method
 REFUSED     test_yield_receiver_builtin_minmax_array_and_hash

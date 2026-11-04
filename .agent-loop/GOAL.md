@@ -1655,6 +1655,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       manifest delta (the other still BUILDFAIL one step later, 0
       regressions), so the next adoption should read **1,544 PASS, DIFF 37,
       BUILDFAIL 300**.
+      Iteration 628 adopted run `20261104-135404`: **1,543 PASS / DIFF 37 /
+      BUILDFAIL 301 / REFUSED 7,276** at the iteration-627 HEAD, 0 regressions
+      against the 1,538 baseline; its five transitions are exactly iterations
+      624–627 (one DIFF→PASS and four BUILDFAIL→PASS). The baseline is
+      re-baselined in place and the stale inventory row removed, leaving 37
+      classified rows (0 fixable, 31 structural, 6 environmental).
       The
       previous adoptions were 1,090 from
       `20261029-014342`

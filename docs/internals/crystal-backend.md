@@ -7798,6 +7798,23 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 628: run `20261104-135404` adopted (1,543 PASS) (2026-11-04)
+
+The driver's full run at the iteration-627 HEAD (`77cff98d7`) reports **PASS
+1,543 / DIFF 37 / EXITDIFF 2 / BUILDFAIL 301 / REFUSED 7,276** over 9,159
+programs, and `crystal_corpus_gate.sh` reports PASS (1,538 baselined, 0
+regressions). Its five transitions are exactly iterations 624–627: the DIFF
+`test_issue_2983` and the four BUILDFAIL→PASS
+(`test_yield_receiver_builtin_dig`,
+`test_yield_receiver_builtin_hash_pair_enumerable`,
+`test_str_str_hash_nullable_bracket_assign`,
+`test_symbol_reopen_string_names`). The baseline is re-baselined IN PLACE
+(five changed status rows, order and row count unchanged) and the stale
+`test_issue_2983` inventory row is removed, leaving **37 classified rows: 0
+fixable, 31 structural, 6 environmental** with a clean inventory check. Gate
+green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2). No experiment note:
+this step changed no emitter or runtime code.
+
 ### M3 iteration 627: a reopened builtin struct is emitted as `struct` (1 BUILDFAIL→PASS) (2026-11-04)
 
 Crystal's `Symbol` and `Float64` are structs, so a Ruby reopen

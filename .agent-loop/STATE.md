@@ -1,15 +1,50 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 627: a reopened builtin struct is emitted
-as `struct` — 1 BUILDFAIL→PASS)
-Base commit: `fdf06d1fd` (iteration 626, getter-bound local assert)
+Last updated: 2026-11-04 (iteration 628: run `20261104-135404` adopted — 1,543
+PASS, the five owed transitions)
+Base commit: `77cff98d7` (iteration 627, reopened builtin struct)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,538** adopted from `20261104-124609` (0 regressions against the 1,534
-baseline), **1,544 expected at HEAD** (624 +3, 625 +1, 626 +1, 627 +1); DIFF
-**38** adopted (**0 fixable**, 31 structural / 7 environmental, **1 row owed at
-the next adoption**: REMOVE `test_issue_2983`); BUILDFAIL **305** adopted
-(**300 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,276**.
-Corpus is **9,159** programs.
+PASS **1,543** adopted from `20261104-135404` (0 regressions against the 1,538
+baseline), **1,543 at HEAD**; DIFF **37** adopted (**0 fixable**, 31 structural /
+6 environmental, **0 rows owed**); BUILDFAIL **301**; EXITDIFF 2; BUILDTIMEOUT
+0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 628, 2026-11-04): **run `20261104-135404` adopted (1,543
+PASS).** The driver's full run at the iteration-627 HEAD (`77cff98d7`) confirms
+**PASS 1,543 / DIFF 37 / EXITDIFF 2 / BUILDFAIL 301 / REFUSED 7,276** over
+9,159 programs, and `crystal_corpus_gate.sh` reports PASS (1,538 baselined, 0
+regressions). Its five transitions are exactly iterations 624–627: the DIFF
+`test_issue_2983` and the four BUILDFAIL→PASS
+(`test_yield_receiver_builtin_dig`,
+`test_yield_receiver_builtin_hash_pair_enumerable`,
+`test_str_str_hash_nullable_bracket_assign`,
+`test_symbol_reopen_string_names`). The baseline is re-baselined IN PLACE
+(five changed status rows, order and row count unchanged) and the stale
+`test_issue_2983` inventory row is removed, leaving **37 classified rows: 0
+fixable, 31 structural, 6 environmental** with a clean inventory check. Gate
+green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2). No experiment note (no
+source change).
+
+Next item, evidence-ordered: (1) the reopened-builtin DISPATCH model — a user
+method on a reopened builtin (`Int#abs = "int-abs"`) currently overrides the
+stdlib method Crystal itself calls (`self >> count.abs`), so it must be emitted
+under a helper name with the program's own calls routed to it
+(`test_yield_receiver_builtin_reopened`; the struct spelling of 627 is the
+first, insufficient piece); (2) the `yield_receiver_builtin_*` worksheet family
+(`more_array_hash_shared`, `array_hash_string_more_shared`) — Hash-site
+`flatten`/`first`/`shift`, poly `slice`, Array `assoc`/`rassoc`; (3) the
+RE-ITERABLE enumerator value (`enumerator-values` family); (4) the remaining
+class-display row `test_class_own_to_s_inspect_display` (the class-value
+surface, parked); (5) a first-class `method(:m)` VALUE
+(`test_method_obj_bare_resolves_like_call`,
+`test_combination_blockless_boxed_enumerator`); (6) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header` (caller-side
+`Array(SpValue)`/`Array(T?)` widening — measured in 614); (7)
+`test_hoisted_arg_keeps_nil` (nilable element read + dynamic `+` raising
+NoMethodError); (8) the local gap model's typed-read wall
+(`test_loop_bounded_index_read`, alias copy in
+`test_nil_narrowing_flag_window`); (9) the method-version family (11 DIFF
+rows); (10) the BUILDFAIL frontier (301, largest first-error cluster 3).
 
 Status (iteration 627, 2026-11-04): **a reopened builtin struct is emitted as
 `struct` (1 BUILDFAIL→PASS).** Crystal's `Symbol` and `Float64` are structs, so
