@@ -7868,6 +7868,29 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 712: boxed-element dispatch — values/keys, fetch, poly bound locals (1 BUILDFAIL→PASS) (2026-11-05)
+
+Iteration 710's three measured patches were landed together. `cr_recv_pin_kind`
+now treats a zero-argument `values`/`keys` on a pinned (boxed) hash as an Array
+of the stored SpValues, so `@h.values()[0].n` becomes `sp_send_any(…)`;
+`cr_recv_boxed` treats a `fetch` on a pinned boxed hash as the stored SpValue, so
+`h.fetch("x").n` dispatches; and a local bound from such a read whose analyzer
+type is POLY/UNKNOWN joins `poly_elems`, so a call on it dispatches (the existing
+`spvalue_locals` registration already handles a user-class-typed read, unboxing
+at the read). Mutable Strings are EXCLUDED from the registration: they are
+`SpStr` handles, and the first version's dispatch on them regressed
+`test_bang_result_through_shared_handle` and
+`test_string_alias_out_of_container` (PASS→BUILDFAIL, caught by the targeted
+subset before landing). `test_hash_one_class_values_bounds` BUILDFAIL→**PASS**,
+byte-identical to CRuby (it covers values()[i].n, each_value, fetch(...).n,
+several classes in one hash, and a nil-storing hash whose reads must raise).
+Manifest delta 3 programs (the gain plus two unchanged BUILDFAILs); targeted
+3-program run clean, no new DIFF. Gate green (`JOBS=12`; manifest PASS, inventory
+PASS at 32 rows, ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS
+1,606 expected / DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 269
+expected / REFUSED 7,250**. Recorded in
+`experiments/2026-11-05-boxed-element-dispatch-landed.md`.
+
 ### M3 iteration 711: run `20261105-110100` adopted (1,605 PASS) (2026-11-05)
 
 The driver's delta run at the iteration-710 HEAD confirms **PASS 1,605 / DIFF 32

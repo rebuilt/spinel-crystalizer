@@ -1890,6 +1890,15 @@ static int cr_recv_boxed(CrGen *g, int recv) {
     int arecv = nt_ref(g->nt, recv, "receiver");
     return cr_recv_pin_kind(g, arecv) != 0;
   }
+  /* A `fetch` on a pinned (boxed) hash answers the stored SpValue, so a call on
+     it dispatches (`h.fetch("x").n`). Unlike the index read it is emitted
+     through sp_hash_fetch, whose result IS the box. */
+  if (CR_POLY_CONTAINERS && nt_kind(g->nt, recv) == NK_CallNode &&
+      sp_streq(nt_str(g->nt, recv, "name"), "fetch") &&
+      nt_ref(g->nt, recv, "block") < 0) {
+    int frecv = nt_ref(g->nt, recv, "receiver");
+    return frecv >= 0 && cr_recv_pin_kind(g, frecv) == 2;
+  }
   return 0;
 }
 
@@ -4857,6 +4866,14 @@ static int cr_recv_pin_kind(CrGen *g, int recv) {
         g->pin_depth--;
       }
     }
+    /* A zero-argument `values`/`keys` on a pinned (boxed) hash answers an
+       Array whose ELEMENTS are the stored SpValues, so an index read of it is
+       a boxed value (`@h.values()[0].n` dispatches). `to_a` is excluded: its
+       elements are Tuples, not SpValues. */
+    if (na == 0 && blk < 0 && rrecv >= 0 &&
+        (sp_streq(cn, "values") || sp_streq(cn, "keys")) &&
+        cr_recv_pin_kind(g, rrecv) == 2)
+      return 1;
     return 0;
   }
   return cr_empty_literal_kind(g, recv);
@@ -24360,6 +24377,14 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
             if (xn && sp_streq(xn, name) && comp_scope_of(g->c, x) == wsc) wn++;
           }
           if (wn == 1) cr_pin_add_local(g, &g->spvalue_locals, id, name);
+        } else if (name && val >= 0 && CR_POLY_CONTAINERS &&
+                   cr_node_is_spvalue(g, val) &&
+                   !cr_value_is_spstr(g, val) && !cr_read_is_spstr(g, val) &&
+                   (comp_ntype(g->c, val) == TY_POLY ||
+                    comp_ntype(g->c, val) == TY_UNKNOWN)) {
+          /* A read the analyzer left POLY holds an SpValue with no class to
+             unbox to: a call on the local DISPATCHES (poly_elems). */
+          cr_pin_add_scope(g, &g->poly_elems, comp_scope_of(g->c, id), name);
         }
         if (name && !missing &&
             (cr_value_maybe_nil(g, val) || nt_kind(g->nt, val) == NK_NilNode)) {

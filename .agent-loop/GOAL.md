@@ -2220,6 +2220,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       7,250**, 0 regressions; its two transitions are exactly iterations
       708–709 (constant container widening, multi-argument push lift), the
       baseline is re-baselined in place, and HEAD equals the adopted counts.
+      Iteration 712 lands the boxed-element dispatch pieces measured at 710:
+      values/keys on a pinned boxed hash yield an array of SpValues, fetch
+      yields the stored SpValue, and a POLY-typed local bound from such a read
+      joins `poly_elems` (mutable Strings excluded — dispatching SpStr handles
+      regressed two PASSes and the targeted subset caught it).
+      `test_hash_one_class_values_bounds` BUILDFAIL→PASS; manifest delta 3
+      programs, targeted run clean, so HEAD should read **1,606 PASS, DIFF 32,
+      BUILDFAIL 269, REFUSED 7,250**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

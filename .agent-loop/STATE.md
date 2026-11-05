@@ -1,14 +1,48 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 711: run `20261105-110100` adopted —
-  1,605 PASS)
-Base commit: `1cc85bca4` (iteration 710, boxed-element dispatch measured)
+Last updated: 2026-11-05 (iteration 712: boxed-element dispatch landed — 1
+  BUILDFAIL→PASS)
+Base commit: `1cc85bca4` (iteration 710, ...) / `57d55ed92` (iteration 711, run
+  adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,605** adopted from `20261105-110100` (0 regressions against the 1,603
-baseline), **1,605 at HEAD** (this run is at HEAD: iterations 708–709 landed
-before it); DIFF **32** adopted (0 fixable, 26 structural / 6 environmental, **0
-rows owed**); BUILDFAIL **270** adopted; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
-**7,250** adopted. Corpus is **9,159** programs.
+PASS **1,605** adopted from `20261105-110100` (0 regressions), **1,606 expected
+at HEAD** (712 +1); DIFF **32** adopted (0 fixable, 26 structural / 6
+environmental, **0 rows owed**); BUILDFAIL **269 expected at HEAD**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,250 expected at HEAD**. Corpus is **9,159**
+programs.
+
+Status (iteration 712, 2026-11-05): **boxed-element dispatch landed (1
+BUILDFAIL→PASS).** Iteration 710's three measured patches were landed together:
+(1) `cr_recv_pin_kind` treats a zero-argument `values`/`keys` on a pinned boxed
+hash as an array of SpValues (so `@h.values()[0].n` dispatches); (2)
+`cr_recv_boxed` treats a `fetch` on a pinned boxed hash as the stored SpValue
+(`h.fetch("x").n` dispatches); (3) a local bound from such a read whose analyzer
+type is POLY/UNKNOWN is registered in `poly_elems` so calls dispatch (the
+existing `spvalue_locals` registration covers a user-class-typed read), with
+mutable Strings excluded — the first version dispatching `SpStr` handles
+regressed `test_bang_result_through_shared_handle` and
+`test_string_alias_out_of_container`, caught by the targeted subset before
+landing. `test_hash_one_class_values_bounds` BUILDFAIL→**PASS**, byte-identical
+to CRuby; manifest delta 3 programs (the gain plus two unchanged BUILDFAILs);
+targeted 3-program run clean, no new DIFF. Gate green (`JOBS=12`; manifest PASS,
+inventory PASS at 32 rows, ledger agree=107 refuse=19 diverge=2). Counts at
+HEAD: **PASS 1,606 expected / DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 /
+BUILDFAIL 269 expected / REFUSED 7,250**. Recorded in
+`experiments/2026-11-05-boxed-element-dispatch-landed.md`.
+
+Next item, evidence-ordered: (1) a fresh builtin-array receiver's widening (needs
+`String#bytes`'s `Array(UInt8)` element arm); (2) the re-iterable enumerator
+value (`peek`/`rewind` source re-evaluation; `test_issue_3229`); (3) the
+`update`-block translation; (4) the bound-method VALUE model (134 programs;
+measured: 385 `.call` + 51 `&` sites); (5) a compile-time `define_method` (needs
+an analyzer-synthesized scope; measured); (6) the METHOD-VERSION family (10 DIFF
+rows); (7) the class-display row `test_class_own_to_s_inspect_display`; (8)
+`value_leaves_logic` / `nested_while_shared_header` (nil-extension / `__enum_`
+link); (9) a class-value `.new` surface for exceptions
+(`test_poly_set_backtrace`); (10) the `Time.parse`/`rfc2822`/`httpdate` class
+parsers, Time#localtime/#utc, Time#to_a and `Time#to_r`; (11) the per-name
+refusal remainder (`<<` 147, `respond_to?` 58); (12) the BUILDFAIL frontier
+(269 — re-run the survey for the next singleton).
 
 Status (iteration 711, 2026-11-05): **run `20261105-110100` adopted (1,605
 PASS).** The driver's delta run at the iteration-710 HEAD confirms **PASS 1,605
