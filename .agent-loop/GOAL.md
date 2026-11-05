@@ -2266,6 +2266,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       needs the parked `sp_hash_merge_any` model; `Hash.new(default)` needs
       key-kind back-propagation from reads; and the File/`gsub`/`spawn`
       keyword-hash shapes each have a further unrelated seam.
+      Iteration 719 routes `Array#assoc`/`#rassoc` through the existing
+      `sp_assoc_any`/`sp_rassoc_any` pair search (the refusal was stale: the
+      helper is Ruby's rule for concrete arrays too), retiring the rejection
+      gate's pin and adding an `expect_agree` ledger case.
+      `test_array_assoc_rassoc`, `test_poly_array_assoc` and
+      `test_typed_array_assoc_nil` REFUSED→PASS with one recorded exposure
+      (`test_splat_typed_scalar_into_builtin`), so HEAD should read **1,613
+      PASS, DIFF 32, BUILDFAIL 271, REFUSED 7,241**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

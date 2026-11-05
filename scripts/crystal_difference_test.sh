@@ -942,6 +942,16 @@ Rec.new.run'
 # folded into a chain of one-argument calls.
 expect_agree "concat_multi_argument" 'p [1].concat([2], [3])
 s = +"a"; p s.concat("b", "c"), s'
+# Array#assoc/#rassoc match the first/second element of each pair; Crystal has
+# no pair search, so the emitted helper walks the receiver and compares the
+# pair's own element (a like-typed pair and a mixed one both work).
+expect_agree "array_assoc_rassoc" 'p [[1, 2], [3, 4]].assoc(3)
+p [[1, 2], [3, 4]].rassoc(2)
+p [[1, 2], [3, 4]].assoc(9)
+p [["a", 1], ["b", 2]].assoc("b")
+p [["a", 1], ["b", 2]].rassoc(1)
+def assoc_of(pairs, key) = pairs.assoc(key)
+p assoc_of([[10, 100], [20, 200]], 20)'
 expect_agree "each_with_object_accumulator" 'p({a: 1}.each_with_object([]) { |x, a| a << x })
 p({a: 1, b: 2}.each_with_object({}) { |x, a| a[x[0]] = x[1] })
 r = [2, 3].each_with_object([1]) { |e, acc| acc << e * 10 }

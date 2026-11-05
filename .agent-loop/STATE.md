@@ -1,14 +1,50 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 718: keyword-hash follow-ups measured — no
-  source change)
-Base commit: `6f5413aa1` (iteration 717, positional keyword-arg hash on a Hash
-  merge)
+Last updated: 2026-11-05 (iteration 719: `Array#assoc`/`#rassoc` — 3
+  REFUSED→PASS, 1 exposure)
+Base commit: `3b4578b55` (iteration 718, keyword-hash follow-ups measured)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,608** adopted from `20261105-120946` (0 regressions), **1,610 at HEAD**
-(717 +2, landed after the run); DIFF **32** adopted (0 fixable, 26 structural / 6
-environmental, **0 rows owed**); BUILDFAIL **270 at HEAD**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,245 at HEAD**. Corpus is **9,159** programs.
+PASS **1,608** adopted from `20261105-120946` (0 regressions), **1,613 expected
+at HEAD** (717 +2 and 719 +3, landed after the run); DIFF **32** adopted (0
+fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **271
+expected at HEAD** (717's two and 719's one recorded exposure); EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,241 expected at HEAD**. Corpus is **9,159**
+programs.
+
+Status (iteration 719, 2026-11-05): **`Array#assoc`/`#rassoc` (3 REFUSED→PASS, 1
+exposure).** The emitter refused the pair search by name although the runtime
+already carried `sp_assoc_any`/`sp_rassoc_any` for POLY receivers; probes showed
+the helper is exactly Ruby's rule for a concrete array too (it skips a non-Array
+element, compares the pair's FIRST/second element with `==`, so like-typed and
+mixed pairs both match). The refusal became an emission through the helper
+(`uses_poly_any_receivers`) for one argument and no block without a user method.
+The rejection gate's stale `expect_refuse "Array#assoc"` pin was removed and the
+construct moved to the difference ledger as `expect_agree "array_assoc_rassoc"`
+(agree=108 refuse=19 diverge=2). `test_array_assoc_rassoc`,
+`test_poly_array_assoc` and `test_typed_array_assoc_nil` REFUSED→**PASS**,
+byte-identical to CRuby; manifest delta 4 programs (the gains plus one recorded
+REFUSED→BUILDFAIL exposure, `test_splat_typed_scalar_into_builtin`); no PASS
+regressions, no new DIFF. Gate green (`JOBS=12`; manifest PASS, inventory PASS
+at 32 rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,613
+expected / DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 271
+expected / REFUSED 7,241**. Recorded in
+`experiments/2026-11-05-array-assoc-rassoc.md`.
+
+Next item, evidence-ordered: (1) `assoc`/`rassoc` on a boxed HASH together with
+the boxed merge argument (the measured pair; `sp_assoc_any` is Array-only) and
+`Hash#to_proc`; (2) the boxed merge-block value model (`sp_hash_merge_any`);
+(3) the mutable-String VALUE model (the `Hash#[]=` cluster's measured
+prerequisite); (4) the re-iterable enumerator value (`peek`/`rewind`;
+`test_issue_3229`); (5) the bound-method VALUE model (134 programs; measured:
+385 `.call` + 51 `&` sites); (6) a compile-time `define_method` (needs an
+analyzer-synthesized scope; measured); (7) the METHOD-VERSION family (10 DIFF
+rows); (8) the class-display row `test_class_own_to_s_inspect_display`; (9)
+`value_leaves_logic` / `nested_while_shared_header` (nil-extension / `__enum_`
+link); (10) a class-value `.new` surface for exceptions
+(`test_poly_set_backtrace`); (11) the `Time.parse`/`rfc2822`/`httpdate` class
+parsers, Time#localtime/#utc, Time#to_a and `Time#to_r`; (12) the per-name
+refusal remainder (`<<` 147, `respond_to?` 58); (13) the BUILDFAIL frontier
+(271 — re-run the survey for the next singleton).
 
 Status (iteration 718, 2026-11-05): **keyword-hash follow-ups measured, nothing
 landed (no source change).** (1) The 717 exposure

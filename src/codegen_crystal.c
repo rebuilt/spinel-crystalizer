@@ -18012,16 +18012,20 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
-  /* Remaining name/arity gaps where Crystal's pair/enumeration model has no
-     exact equivalent. Each is a named refusal rather than a build error; a
-     later value-model rung can turn the individual shape back on. */
-  if (recv >= 0 && !cr_user_method_ok(g, name, srt, 0) &&
+  /* Array#assoc/#rassoc: Crystal has no pair search, so the emitted helper
+     walks the receiver and compares the first/second element of every pair
+     (a non-Array element is Ruby's nil, which the helper answers directly).
+     The element's own kind is what the comparison sees, so a like-typed pair
+     (Array(Int64)) and a mixed one (poly) both work. */
+  if (recv >= 0 && argc == 1 && block < 0 && !cr_user_method_ok(g, name, srt, 0) &&
       (ty_is_array(srt) || ty_is_obj_array(srt)) &&
       (sp_streq(name, "assoc") || sp_streq(name, "rassoc"))) {
-    cr_mark_unsupportedf(g, id,
-      "Array#%s (Crystal has no pair-search; the pair element shape differs)",
-      name);
-    buf_puts(b, "nil");
+    g->uses_poly_any_receivers = 1;
+    buf_printf(b, "sp_%s_any(", name);
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
     return 1;
   }
   /* Struct#values_at is Ruby's member-index surface: Float offsets truncate

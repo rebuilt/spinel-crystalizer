@@ -7868,6 +7868,29 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 719: `Array#assoc`/`#rassoc` through the pair-search helper (3 REFUSED→PASS, 1 exposure) (2026-11-05)
+
+The emitter refused `Array#assoc`/`#rassoc` by name ("Crystal has no
+pair-search; the pair element shape differs") although the runtime already
+carried `sp_assoc_any`/`sp_rassoc_any` for POLY receivers. Probes showed the
+helper is exactly Ruby's rule for a concrete array too: it walks the receiver,
+skips a non-Array element (Ruby's nil), and compares the pair's FIRST (assoc) or
+SECOND (rassoc) element with `==`, so a like-typed pair (`Array(Int64)`) and a
+mixed one (`Array(String | Int64)`) both match. The refusal became an emission
+through the helper (setting `uses_poly_any_receivers`) for one argument and no
+block without a user method. The rejection gate pinned the old refusal
+(`expect_refuse "Array#assoc"`); the pin is now stale, so it was removed and the
+construct moved to the difference ledger as
+`expect_agree "array_assoc_rassoc"` (agree=108 refuse=19 diverge=2).
+`test_array_assoc_rassoc`, `test_poly_array_assoc` and
+`test_typed_array_assoc_nil` REFUSED→**PASS**, byte-identical to CRuby. Manifest
+delta 4 programs: the three gains plus one REFUSED→BUILDFAIL exposure
+(`test_splat_typed_scalar_into_builtin`), no PASS regressions, no new DIFF. Gate
+green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger agree=108
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,613 expected / DIFF 32 (0
+fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 271 expected / REFUSED 7,241**.
+Recorded in `experiments/2026-11-05-array-assoc-rassoc.md`.
+
 ### M3 iteration 718: keyword-hash follow-ups measured (no source change) (2026-11-05)
 
 (1) The 717 exposure `test_polypoly_hash_assoc_to_proc` was measured with a
