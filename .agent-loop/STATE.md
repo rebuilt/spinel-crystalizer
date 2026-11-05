@@ -1,13 +1,32 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 652: run `20261104-183029` adopted —
-  a 1,559-PASS baseline)
-Base commit: `4cb537cb1` (iteration 651, maybe-nil CALL receiver)
+Last updated: 2026-11-04 (iteration 653: a Regexp pattern in the union
+  String-transform dispatch — 2 PASS: 1 BUILDFAIL→PASS, 1 REFUSED→PASS)
+Base commit: `55cabdb6e` (iteration 652, run adoption)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,559** adopted from `20261104-183029` (0 regressions against the 1,555
-baseline); DIFF **37** adopted (**0 fixable**, 31 structural / 6 environmental,
-**0 rows owed**); BUILDFAIL **286**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
-**7,275**. Corpus is **9,159** programs.
+baseline), **1,561 expected at HEAD** (653 +2); DIFF **37**
+adopted (**0 fixable**, 31 structural / 6 environmental, **0 rows owed**);
+BUILDFAIL **286** adopted (**285 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **7,275** adopted (**7,274 expected at HEAD**). Corpus is **9,159**
+programs.
+
+Status (iteration 653, 2026-11-04): **a Regexp pattern in the union
+String-transform dispatch (2 PASS: 1 BUILDFAIL→PASS, 1 REFUSED→PASS).** A
+poly-valued hash read emits the union `Int64 | String`, so `v.gsub(/re/, "_")`
+had no single Crystal method; 640's `sp_strx_any` arm rejected every
+non-plain-String argument. The arm now accepts a `TY_REGEX` argument in
+position 0 for the two-argument `sub`/`gsub` form (Crystal's
+`String#gsub(pattern : Regex, replacement : String)` expands the same
+`\1`-style backreferences), and `sp_strx_any` gains the matching `a : Regex`
+overloads (any non-String receiver raises Ruby's NoMethodError, the same
+fallback the String overloads use). `test_poly_gsub_str_arm`
+**BUILDFAIL→PASS** and `test_poly_sub_regexp_user_method_name`
+**REFUSED→PASS**; manifest delta is exactly 4 programs (two baselined PASSes
+gained only the overloads and re-run PASS), **0 regressions**, no new DIFF. Gate
+green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS
+1,561 / DIFF 37 (0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 285 / REFUSED
+7,274**. Recorded in `experiments/2026-11-04-union-regexp-gsub.md`.
 
 Status (iteration 652, 2026-11-04): **run `20261104-183029` adopted (1,559
 PASS).** The driver's delta run at the iteration-651 HEAD (`4cb537cb1`) confirms
@@ -36,6 +55,19 @@ first-class `method(:m)` VALUE; (6) the SAME `__enum_` link for
 (8) the local gap model's typed-read wall; (9) the method-version family (11
 DIFF rows); (10) a class-value `.new` surface for exceptions
 (`test_poly_set_backtrace`); (11) the BUILDFAIL frontier (286).
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,561
+PASS / DIFF 37 / BUILDFAIL 285 / REFUSED 7,274**; (2) the boxed/kind dispatch
+model (the general form of 649 and the 633/636/646 dead ends: a union's element
+kinds need one branch per kind); (3) the RE-ITERABLE enumerator value
+(`enumerator-values` family, e.g. `test_issue_3229`); (4) the remaining
+class-display row `test_class_own_to_s_inspect_display`; (5) a first-class
+`method(:m)` VALUE; (6) the SAME `__enum_` link for `value_leaves_logic` /
+`nested_while_shared_header`; (7) `test_hoisted_arg_keeps_nil`; (8) the local
+gap model's typed-read wall; (9) the method-version family (11 DIFF rows; needs
+a version model — the backend emits only the last `def`); (10) a class-value
+`.new` surface for exceptions (`test_poly_set_backtrace`); (11) the BUILDFAIL
+frontier (285).
 
 Status (iteration 651, 2026-11-04): **a user-method CALL receiver asserts its
 maybe-nil result (2 BUILDFAIL→PASS).** `def maybe(b) = b ? [1] : nil` makes

@@ -1812,6 +1812,16 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       re-baselined in place (four changed status rows, order and row count
       unchanged); the inventory was already clean at 37 rows (0 fixable, 31
       structural, 6 environmental).
+      Iteration 653 lets a Regexp pattern reach the union String-transform
+      dispatch: the `sp_strx_any` arm accepts a `TY_REGEX` argument in position
+      0 for the two-argument `sub`/`gsub` form and the helper gains the
+      matching `a : Regex` overloads (Crystal's `String#gsub(pattern, String)`
+      expands the same backreferences; any non-String receiver raises Ruby's
+      NoMethodError) — `test_poly_gsub_str_arm` **BUILDFAIL→PASS** and
+      `test_poly_sub_regexp_user_method_name` **REFUSED→PASS** over an exactly
+      4-program manifest delta (two baselined PASSes gained only the overloads
+      and re-run PASS), 0 regressions, so the next adoption should read
+      **1,561 PASS, DIFF 37, BUILDFAIL 285, REFUSED 7,274**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

@@ -7798,6 +7798,26 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 653: a Regexp pattern in the union String-transform dispatch (2 PASS: 1 BUILDFAIL→PASS, 1 REFUSED→PASS) (2026-11-04)
+
+`v = entry[:stream]` reads a poly-valued hash, so `v` emits as the union
+`Int64 | String` and `v.gsub(/[^a-z]/, "_")` had no single Crystal method.
+Iteration 640's `sp_strx_any` arm already dispatched `sub`/`gsub`/`tr`/
+`squeeze`/`delete_prefix` on a poly/union receiver but rejected every
+non-plain-String argument, so the Regexp pattern kept the raw call. Crystal's
+`String#sub/#gsub(pattern : Regex, replacement : String)` expands the same
+`\1`-style backreferences Ruby's replacement text does, so the arm now accepts
+a `TY_REGEX` argument in position 0 for the two-argument `sub`/`gsub` form
+(a one-argument `sub`/`gsub` is Ruby's Enumerator form and stays out), and
+`sp_strx_any` gains the matching `a : Regex` overloads (any non-String
+receiver raises Ruby's NoMethodError, the same fallback the String overloads
+use). Manifest delta is exactly 4 programs: the target
+**BUILDFAIL→PASS** and `test_poly_sub_regexp_user_method_name`
+**REFUSED→PASS**, plus two baselined PASSes that merely gained the overloads
+and re-run PASS. No new DIFF, no inventory row. Gate green (`JOBS=12`; ledger
+agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-04-union-regexp-gsub.md`.
+
 ### M3 iteration 652: run `20261104-183029` adopted (1,559 PASS) (2026-11-04)
 
 The driver's delta run at the iteration-651 HEAD (`4cb537cb1`) reports **PASS

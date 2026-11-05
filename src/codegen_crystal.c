@@ -15085,15 +15085,22 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       (sp_streq(name, "sub") || sp_streq(name, "gsub") || sp_streq(name, "tr") ||
        sp_streq(name, "squeeze") || sp_streq(name, "delete_prefix")) &&
       !cr_user_method_ok(g, name, srt, 0)) {
-    /* Only plain-String arguments: a Regexp pattern, or a mutable SpStr
-       argument, keeps its own path (the user's class method or the existing
-       translation), so a program whose receiver may be a USER OBJECT is not
-       misrouted into this String helper. */
+    /* Only plain-String arguments, plus (for the two-argument sub/gsub form)
+       a Regexp PATTERN in position 0: Crystal's String#sub/#gsub take a Regex
+       with the same backreference expansion Ruby's replacement text uses. A
+       mutable SpStr argument keeps its own path (the user's class method or the
+       existing translation), so a program whose receiver may be a USER OBJECT
+       is not misrouted into this String helper. */
     int args_str = 1;
-    for (int i = 0; i < argc; i++)
-      if (comp_ntype(g->c, argv[i]) != TY_STRING ||
-          cr_value_is_spstr(g, argv[i]) || cr_read_is_spstr(g, argv[i]))
+    for (int i = 0; i < argc; i++) {
+      TyKind at = comp_ntype(g->c, argv[i]);
+      int is_re = i == 0 && argc == 2 && at == TY_REGEX &&
+                  (sp_streq(name, "sub") || sp_streq(name, "gsub"));
+      if (!is_re &&
+          (at != TY_STRING ||
+           cr_value_is_spstr(g, argv[i]) || cr_read_is_spstr(g, argv[i])))
         args_str = 0;
+    }
     if (args_str) {
       g->uses_strx_any = 1;
       g->uses_no_method_error = 1;
@@ -26488,7 +26495,17 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  else raise NoMethodError.new(\"undefined method '#{name}' for an instance of String\")\n"
     "  end\n"
     "end\n"
+    "def sp_strx_any(x : String, name : String, a : Regex, b : String? = nil) : String\n"
+    "  case name\n"
+    "  when \"sub\" then x.sub(a, b.to_s)\n"
+    "  when \"gsub\" then x.gsub(a, b.to_s)\n"
+    "  else raise NoMethodError.new(\"undefined method '#{name}' for an instance of String\")\n"
+    "  end\n"
+    "end\n"
     "def sp_strx_any(x, name : String, a : String, b : String? = nil) : String\n"
+    "  raise NoMethodError.new(\"undefined method '#{name}' for an instance of #{x.class}\")\n"
+    "end\n"
+    "def sp_strx_any(x, name : String, a : Regex, b : String? = nil) : String\n"
     "  raise NoMethodError.new(\"undefined method '#{name}' for an instance of #{x.class}\")\n"
     "end\n\n");
 
