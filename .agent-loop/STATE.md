@@ -1,13 +1,44 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 678: a nilable getter's maybe-nil receiver
-  measured — two candidates, neither landed; no source change)
-Base commit: `e66cf0cb0` (iteration 677, lazy-step measurement)
+Last updated: 2026-11-05 (iteration 679: `Array.new(n) { |i| … }` binds its
+  index as an Integer — 3 BUILDFAIL→PASS)
+Base commit: `f61576dbc` (iteration 678, nilable-getter measurement)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,583** adopted from `20261105-005838` (0 regressions against the 1,579
-baseline); DIFF **32** adopted (0 fixable, 26 structural / 6 environmental, **0
-rows owed**); BUILDFAIL **275**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,267**.
+baseline), **1,586 expected at HEAD** (679 +3); DIFF **32** adopted (0 fixable,
+26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **275** adopted
+(**272 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,267**.
 Corpus is **9,159** programs.
+
+Status (iteration 679, 2026-11-05): **`Array.new(n) { |i| … }` binds its index
+as an Integer (3 BUILDFAIL→PASS).** `200.times { |k| junk << Array.new(64) { |q|
+q + k } }` emitted `Array.new(64_i64) do |q| q + k end` whose index is Crystal's
+Int32 while Ruby's is an Integer (Int64 here), so the element arithmetic stayed
+Int32 and the `Array(Array(Int64))` slot rejected the result.
+`cr_emit_block` now emits the parameter through a temp (`__spaiN`) and binds the
+real parameter as `i = __spaiN.to_i64` when the call is `Array.new` on the Array
+constant. (The first version tested the array's ADDRESS, always true, which
+blanked every block parameter — caught by building the target and fixed.)
+Manifest delta 13 programs, all emitted and run: **three** BUILDFAIL→PASS
+(`test_ivar_recv_before_call_arg`, `test_generator_element_cycle`,
+`test_reader_operands_pure_read`), **0 regressions**. Gate green (`JOBS=12`;
+ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,586 expected /
+DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 272 expected / REFUSED
+7,267**. Recorded in `experiments/2026-11-05-array-new-block-index.md`.
+
+Next item, evidence-ordered: (1) the boxed-container / UNION MEMBER LIST rung —
+the fact behind every remaining dispatch and boxed-store failure measured so far
+(669/670/677/678/649/633/636/646): the receiver pin must see through a getter
+call, a union's members must be carried beside `cr_value_emitted_union`, and
+`cr_call_may_nil` needs a chain-wide bare callee lookup; (2) a first-class
+`method(:m)` VALUE (134 corpus programs mention `.method(:`; 130 are REFUSED);
+(3) a compile-time `define_method` (needs an analyzer-synthesized scope;
+measured); (4) the METHOD-VERSION family (10 DIFF rows); (5) the remaining
+class-display row `test_class_own_to_s_inspect_display`; (6) the SAME `__enum_`
+link for `value_leaves_logic` / `nested_while_shared_header`; (7) a class-value
+`.new` surface for exceptions (`test_poly_set_backtrace`); (8) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers; (9) the BUILDFAIL frontier (272
+— re-run the survey for the next singleton).
 
 Status (iteration 678, 2026-11-05): **a nilable getter's maybe-nil receiver —
 two candidates measured, neither landed (no source change).** Both remaining

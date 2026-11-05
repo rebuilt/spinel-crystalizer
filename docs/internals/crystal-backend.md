@@ -7868,6 +7868,26 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 679: `Array.new(n) { |i| … }` binds its index as an Integer (3 BUILDFAIL→PASS) (2026-11-05)
+
+`junk = []; 200.times { |k| junk << Array.new(64) { |q| q + k } }` emitted an
+`Array.new(64_i64) do |q| q + k end` whose index is Crystal's **Int32** while
+Ruby's is an Integer (this backend's Int64), so the element arithmetic stayed
+Int32 and the `Array(Array(Int64))` slot rejected the result
+(`expected argument #1 to 'Array(Array(Int64))#<<' to be Array(Int64), not
+Array(Int32)`). `cr_emit_block` now emits the parameter through a temp
+(`__spaiN`) and binds the real parameter as `i = __spaiN.to_i64` at the top of
+the block when the call is `Array.new` on the Array constant. (The first version
+tested the array's ADDRESS (`if (array_new_idx && i == 0)`), always true, which
+blanked every block parameter — caught by building the target and fixed to
+`array_new_idx[0]`.) The target is byte-identical to CRuby; the manifest delta is
+13 programs, all emitted and run: 10 PASS, 3 BUILDFAIL at their baseline
+statuses and THREE BUILDFAIL→PASS transitions
+(`test_ivar_recv_before_call_arg`, `test_generator_element_cycle`,
+`test_reader_operands_pure_read`), **0 regressions**. Gate green (`JOBS=12`;
+ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-05-array-new-block-index.md`.
+
 ### M3 iteration 678: a nilable getter's maybe-nil receiver — two candidates measured, neither landed (no source change) (2026-11-05)
 
 Both remaining `undefined method '<<' for Nil` BUILDFAILs have a nilable receiver

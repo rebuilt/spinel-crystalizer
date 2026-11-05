@@ -11828,6 +11828,11 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
   int idx_conv = !splat && !widen_block && pn == 2 && meth &&
                  (sp_streq(meth, "each_with_index") || sp_streq(meth, "with_index"));
   char idx_tmp[48] = "";
+  char array_new_idx[48] = "";
+  if (!splat && !widen_block && pn >= 1 && recv >= 0 && meth &&
+      sp_streq(meth, "new") && nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      nt_str(g->nt, recv, "name") && sp_streq(nt_str(g->nt, recv, "name"), "Array"))
+    snprintf(array_new_idx, sizeof array_new_idx, "__spai%d", g->tmp_seq++);
   if (idx_conv) snprintf(idx_tmp, sizeof idx_tmp, "__spwi%d", g->tmp_seq++);
   /* A Hash iterator yields ONE [key, value] Array per step in Ruby; Crystal's
      yields a {key, value} Tuple, so a single-parameter block holds a Tuple whose
@@ -11875,6 +11880,11 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
       const char *rn = nt_str(g->nt, preqs[i], "name");
       if (i) buf_puts(b, ", ");
       if (idx_conv && i == 1) buf_puts(b, idx_tmp);
+      /* `Array.new(n) { |i| … }`: Crystal yields the index as Int32 while Ruby's
+         is an Integer (our Int64), so `i + other_int` stayed Int32 and an
+         `Array(Array(Int64))` slot rejected the result. Bind through a temp
+         and convert. */
+      else if (array_new_idx[0] && i == 0) buf_puts(b, array_new_idx);
       else buf_puts(b, cr_local(rn));
     }
   }
@@ -11885,6 +11895,11 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
     nameset_add(&g->locals, nt_str(g->nt, preqs[i], "name"));
   if (pn > 0) buf_puts(b, "|");
   buf_puts(b, "\n");
+  if (array_new_idx[0]) {
+    cr_indent(b, indent + 1);
+    buf_printf(b, "%s = %s.to_i64\n",
+               cr_local(nt_str(g->nt, preqs[0], "name")), array_new_idx);
+  }
   if (splat) {
     /* Ruby nil-fills a block parameter the yielded value does not carry -- the
        SHORT TAIL of each_slice(n) is the case that exists at run time (every

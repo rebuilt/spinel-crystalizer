@@ -2003,6 +2003,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       getter's own tail read) and reverted both: the bare-call callee lookup does
       not cross the class chain and the boxed store does not see through a getter
       call. Counts unchanged.
+      Iteration 679 binds `Array.new(n) { |i| … }`'s index as an Integer
+      (`i = __spaiN.to_i64`): Crystal yields Int32 there, so element arithmetic
+      stayed Int32 and an `Array(Array(Int64))` slot rejected it — three
+      **BUILDFAIL→PASS** (`test_ivar_recv_before_call_arg`,
+      `test_generator_element_cycle`, `test_reader_operands_pure_read`), manifest
+      delta 13 programs (all run, 0 regressions), so the next adoption should
+      read **1,586 PASS, DIFF 32, BUILDFAIL 272, REFUSED 7,267**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
