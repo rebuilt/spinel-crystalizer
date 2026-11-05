@@ -7868,6 +7868,23 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 668: an ARGV element's `to_i` reads past the end as nil, then 0 (1 REFUSED→PASS) (2026-11-04)
+
+Iteration 667 left `test_slice_length_overflow` at REFUSED→DIFF: it starts with
+`n = ARGV[0].to_i`, the corpus runs with no arguments, and the emitted
+`sp_to_i_arg(ARGV[0], 10)` raised Crystal's IndexError where Ruby answers nil
+(and `nil.to_i` is 0). The `String#to_i` arm now emits the ARGV element read
+nil-tolerantly (`ARGV[i]?`) when the receiver is an `ARGV[i]` index read, and
+`sp_to_i_arg` gains a `Nil` overload answering 0. The target now agrees with
+live CRuby line for line (its pinned `.expected` assumes `n == INT64_MAX`, an
+ARGV-dependent oracle drift — the corpus judge is the live run). The manifest
+delta is 52 programs, the shared helper block only; all were emitted and run:
+44 PASS, 8 BUILDFAIL (their baseline statuses) and exactly one transition —
+`test_slice_length_overflow` **REFUSED→PASS**, **0 regressions**, and the
+iteration-667 owed inventory row is no longer needed. Gate green (`JOBS=12`;
+ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-04-argv-to-i-nil.md`.
+
 ### M3 iteration 667: `String#byteslice` through Crystal's `byte_slice?` (3 REFUSED→PASS) (2026-11-04)
 
 `byteslice` was refused by the allowlist (12 programs), so those programs

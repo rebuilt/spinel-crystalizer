@@ -1939,6 +1939,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       adoption; cause measured: `ARGV[0].to_i` with no argument), manifest delta
       4 programs, so the next adoption should read **1,578 PASS, DIFF 33 (1 row
       to add), BUILDFAIL 278, REFUSED 7,268**.
+      Iteration 668 turns that exposure into a PASS: an `ARGV[i].to_i` read is
+      emitted nil-tolerantly (`ARGV[i]?`) when the receiver is an ARGV element
+      and `sp_to_i_arg` gains a `Nil` overload answering 0 — the target now
+      agrees with live CRuby (its pinned `.expected` assumes a huge `n`, an
+      ARGV-dependent oracle drift), manifest delta 52 programs (the shared
+      helper block, all run, 0 regressions), so the next adoption should read
+      **1,579 PASS, DIFF 32, BUILDFAIL 278, REFUSED 7,268**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

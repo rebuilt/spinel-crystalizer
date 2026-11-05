@@ -1,15 +1,47 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 667: `String#byteslice` through
-  `byte_slice?` — 3 REFUSED→PASS)
-Base commit: `518f50d05` (iteration 666, run `20261104-225924` adopted)
+Last updated: 2026-11-04 (iteration 668: an ARGV element's `to_i` reads past
+  the end as nil, then 0 — 1 REFUSED→PASS)
+Base commit: `d888b490a` (iteration 667, byteslice)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,575** adopted from `20261104-225924` (0 regressions against the 1,571
-baseline), **1,578 expected at HEAD** (667 +3); DIFF **32** adopted (**33
-expected at HEAD**; 0 fixable, 26 structural / 6 environmental; **1 inventory
-row owed** — `test_slice_length_overflow`, nil-extension/structural); BUILDFAIL
-**278**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,272** adopted (**7,268 expected
-at HEAD**). Corpus is **9,159** programs.
+baseline), **1,579 expected at HEAD** (667 +3, 668 +1); DIFF **32** adopted (0
+fixable, 26 structural / 6 environmental, **0 rows owed** — the iteration-667
+exposure is now a PASS); BUILDFAIL **278**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+**7,272** adopted (**7,268 expected at HEAD**). Corpus is **9,159** programs.
+
+Status (iteration 668, 2026-11-04): **an ARGV element's `to_i` reads past the
+end as nil, then 0 (1 REFUSED→PASS).** Iteration 667 left
+`test_slice_length_overflow` at REFUSED→DIFF because it starts with
+`n = ARGV[0].to_i`: the corpus runs with no arguments, and the emitted
+`sp_to_i_arg(ARGV[0], 10)` raised Crystal's IndexError where Ruby answers nil
+(and `nil.to_i` is 0). The `String#to_i` arm now emits the ARGV element read
+nil-tolerantly (`ARGV[i]?`) when the receiver is an `ARGV[i]` index read, and
+`sp_to_i_arg` gains a `Nil` overload answering 0. The target now agrees with
+live CRuby line for line (its pinned `.expected` assumes `n == INT64_MAX` — an
+ARGV-dependent oracle drift; the corpus judge is the live run). Manifest delta
+52 programs (the shared helper block only), all emitted and run: 44 PASS, 8
+BUILDFAIL (their baseline statuses) and exactly one transition —
+`test_slice_length_overflow` **REFUSED→PASS**, **0 regressions**, and the owed
+inventory row is no longer needed. Gate green (`JOBS=12`; ledger agree=107
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,579 expected / DIFF 32 (0
+fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 278 / REFUSED 7,268**.
+Recorded in `experiments/2026-11-04-argv-to-i-nil.md`.
+
+Next item, evidence-ordered: (1) the boxed/kind dispatch model — the only route
+for the BUILDFAIL survey's clusters (eleven `Hash(…)#[]=`/`sp_store_any`
+operand-kind mismatches), for the 16-method
+`yield_receiver_builtin_array_hash_string_more_shared` row, for
+`test_poly_string_count_object_count`, and for the non-render `.class` family
+(53 programs); (2) a first-class `method(:m)` VALUE (134 corpus programs mention
+`.method(:`; 130 are REFUSED); (3) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (4) the SAME `__enum_` link for
+`value_leaves_logic` (BUILDFAIL — the array-widening walk must follow `&&`/`||`
+operands, an analysis rung) / `nested_while_shared_header` (DIFF); (5) the
+METHOD-VERSION family (10 DIFF rows); (6) the local gap model's typed-read wall;
+(7) a class-value `.new` surface for exceptions (`test_poly_set_backtrace`);
+(8) the `Time.parse`/`rfc2822`/`httpdate` class parsers; (9) the BUILDFAIL
+frontier (278 — re-run the survey for the next singleton).
 
 Status (iteration 667, 2026-11-04): **`String#byteslice` through Crystal's
 `byte_slice?` (3 REFUSED→PASS).** `byteslice` was refused by the allowlist (12

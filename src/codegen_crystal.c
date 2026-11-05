@@ -19432,10 +19432,21 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   if (recv >= 0 && sp_streq(name, "to_i") && argc <= 1 &&
       comp_ntype(g->c, recv) == TY_STRING &&
       !cr_user_method_ok(g, name, TY_STRING, 0)) {
+    /* `ARGV[0].to_i` with no argument: Ruby's ARGV read past its end is nil and
+       nil.to_i is 0, while Crystal's `ARGV[0]` raises IndexError. The read is
+       the nil-tolerant one here, and the runtime's parser has a Nil overload. */
+    int argv_elem = recv >= 0 && nt_kind(g->nt, recv) == NK_CallNode &&
+                    sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "", "[]") &&
+                    nt_ref(g->nt, recv, "receiver") >= 0 &&
+                    nt_kind(g->nt, nt_ref(g->nt, recv, "receiver")) == NK_ConstantReadNode &&
+                    sp_streq(nt_str(g->nt, nt_ref(g->nt, recv, "receiver"), "name") ?
+                             nt_str(g->nt, nt_ref(g->nt, recv, "receiver"), "name") : "", "ARGV");
     if (argc == 1) {
       g->uses_int_conv = 1;
       buf_puts(b, "sp_to_i_arg(");
+      if (argv_elem) g->nil_ok = 1;
       cr_emit_recv(g, recv, b);
+      g->nil_ok = 0;
       buf_puts(b, ", ");
       cr_emit_expr(g, argv[0], b);
       buf_puts(b, ")");
@@ -19443,7 +19454,9 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     }
     g->uses_int_conv = 1;
     buf_puts(b, "sp_to_i_arg(");
+    if (argv_elem) g->nil_ok = 1;
     cr_emit_recv(g, recv, b);
+    g->nil_ok = 0;
     if (argc == 1) {
       buf_puts(b, ", ");
       cr_emit_expr(g, argv[0], b);
@@ -27754,6 +27767,9 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_to_i_arg(s : SpStr, base) : Int64\n"
     "  sp_int_scan(s.to_s, sp_conv_base(base), false, \"Integer\")\n"
+    "end\n"
+    "def sp_to_i_arg(s : Nil, base) : Int64\n"
+    "  0_i64\n"
     "end\n"
     "\n"
     "def sp_to_f_arg(s : String) : Float64\n"
