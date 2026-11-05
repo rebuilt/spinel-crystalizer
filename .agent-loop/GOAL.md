@@ -1958,6 +1958,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       regressions), union-or-poly-SpStr (the same regression) and union-only (no
       transition). All reverted; the durable fix is the emitted union's MEMBER
       LIST (one `case` arm per member), which no gate can substitute for.
+      Iteration 671 adopted run `20261105-000407`: **1,579 PASS / DIFF 32 /
+      EXITDIFF 2 / BUILDFAIL 278 / REFUSED 7,268**, its four transitions exactly
+      iterations 667–668 (all REFUSED→PASS), 0 regressions, the baseline
+      re-baselined in place (four rows); the DIFF inventory is clean at 32 rows.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

@@ -1,14 +1,39 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 670: union String-transform dispatch —
-  three gate variants measured, all REVERTED; no source change)
-Base commit: `0dafc6e74` (iteration 669, render propagation measured/reverted)
+Last updated: 2026-11-05 (iteration 671: run `20261105-000407` adopted —
+  1,579 PASS)
+Base commit: `b37dcdc0d` (iteration 670, union dispatch measured/reverted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,575** adopted from `20261104-225924` (0 regressions against the 1,571
-baseline), **1,579 expected at HEAD** (667 +3, 668 +1); DIFF **32** adopted (0
-fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **278**;
-EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,272** adopted (**7,268 expected at
-HEAD**). Corpus is **9,159** programs.
+PASS **1,579** adopted from `20261105-000407` (0 regressions against the 1,575
+baseline); DIFF **32** adopted (**0 fixable**, 26 structural / 6 environmental,
+**0 rows owed**); BUILDFAIL **278**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+**7,268**. Corpus is **9,159** programs.
+
+Status (iteration 671, 2026-11-05): **run `20261105-000407` adopted (1,579
+PASS).** The driver's delta run at the iteration-670 HEAD (`b37dcdc0d`) confirms
+**PASS 1,579 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 278 / REFUSED 7,268** over
+9,159 programs, and `crystal_corpus_gate.sh` reports PASS (1,575 baselined, 0
+regressions). Its four transitions are exactly iterations 667–668, all
+REFUSED→PASS (`test_string_byteslice`, `test_poly_byteslice_range`,
+`test_source_encoding_binary_literal`, `test_slice_length_overflow`). The
+baseline is re-baselined IN PLACE (four changed status rows, order and row count
+unchanged); the DIFF inventory is already clean at **32 classified rows: 0
+fixable, 26 structural, 6 environmental**. Gate green (`JOBS=12`; ledger
+agree=107 refuse=19 diverge=2). No experiment note (no source change).
+
+Next item, evidence-ordered: (1) the emitted UNION MEMBER LIST — the missing fact
+behind every dispatch rung measured so far (669's render propagation, 670's
+three gates, 649/633/636/646): carry the members beside
+`cr_value_emitted_union` and emit one `case` arm per member; (2) a first-class
+`method(:m)` VALUE (134 corpus programs mention `.method(:`; 130 are REFUSED);
+(3) a compile-time `define_method` (needs an analyzer-synthesized scope;
+measured); (4) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (5) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header`; (6) the METHOD-VERSION
+family (10 DIFF rows); (7) a class-value `.new` surface for exceptions
+(`test_poly_set_backtrace`); (8) the `Time.parse`/`rfc2822`/`httpdate` class
+parsers; (9) the BUILDFAIL frontier (278 — re-run the survey for the next
+singleton).
 
 Status (iteration 670, 2026-11-04): **union String-transform dispatch measured
 in three gate variants, all reverted (no source change).** A zero-argument

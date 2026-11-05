@@ -7868,6 +7868,20 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 671: run `20261105-000407` adopted (1,579 PASS) (2026-11-05)
+
+The driver's delta run at the iteration-670 HEAD (`b37dcdc0d`) confirms **PASS
+1,579 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 278 / REFUSED 7,268** over 9,159
+programs, and `crystal_corpus_gate.sh` reports PASS (1,575 baselined, 0
+regressions). Its four transitions are exactly iterations 667–668, all
+REFUSED→PASS (`test_string_byteslice`, `test_poly_byteslice_range`,
+`test_source_encoding_binary_literal`, `test_slice_length_overflow`). The
+baseline is re-baselined IN PLACE (four changed status rows, order and row count
+unchanged); the DIFF inventory is already clean at **32 classified rows: 0
+fixable, 26 structural, 6 environmental**. Gate green (`JOBS=12`; ledger
+agree=107 refuse=19 diverge=2). No experiment note: this step changed no emitter
+or runtime code.
+
 ### M3 iteration 670: per-kind String transforms on a union receiver — three gate variants measured, all reverted (no source change) (2026-11-04)
 
 The cheapest concrete sub-piece of the boxed/kind dispatch model is a

@@ -5793,7 +5793,7 @@ REFUSED     test_poly_builtin_name_of_toplevel_def
 REFUSED     test_poly_builtin_reader_beside_nil_reader
 REFUSED     test_poly_builtin_vs_unreached_class
 REFUSED     test_poly_builtin_wrong_arity
-REFUSED     test_poly_byteslice_range
+PASS        test_poly_byteslice_range
 REFUSED     test_poly_callable_keywords_user_call
 REFUSED     test_poly_callable_struct_args
 REFUSED     test_poly_call_block_self
@@ -7520,7 +7520,7 @@ BUILDFAIL   test_sleep_return_value
 REFUSED     test_slice_bang_boxed_index_range
 REFUSED     test_slice_bang_boxed_recv_boxed_range
 PASS        test_slice_before_after_block
-REFUSED     test_slice_length_overflow
+PASS        test_slice_length_overflow
 PASS        test_slice_when_first_class
 REFUSED     test_socket_addr_boxed_handle
 REFUSED     test_socket_addrinfo_and_option
@@ -7581,7 +7581,7 @@ PASS        test_sort_min_max_block_comparator
 PASS        test_sort_mixed_type_raises
 REFUSED     test_sort_with_comparator
 REFUSED     test_source_encoding
-REFUSED     test_source_encoding_binary_literal
+PASS        test_source_encoding_binary_literal
 PASS        test_source_encoding_latin1_literal
 PASS        test_source_encoding_magic_comment
 REFUSED     test_source_file
@@ -7825,7 +7825,7 @@ REFUSED     test_string_boxed_to_s_nil_arm
 REFUSED     test_string_byteindex
 REFUSED     test_string_byte_mutators_call_receiver
 REFUSED     test_string_bytes_final_size
-REFUSED     test_string_byteslice
+PASS        test_string_byteslice
 REFUSED     test_string_callee_reader_store
 REFUSED     test_string_casecmp
 PASS        test_string_case_delete_affix
