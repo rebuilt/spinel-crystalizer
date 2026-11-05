@@ -7868,6 +7868,25 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 664: a literal nil step limit takes the lazy step form (1 BUILDFAIL→PASS) (2026-11-04)
+
+The poly/union `step` arm has an EAGER helper family (`sp_step2`, a materialized
+Array) and a LAZY one (`sp_step2_i`, a Crystal Range iterator).
+`int_or_float.step(nil, 3)` — Ruby's endless step — chose the eager form, whose
+Float overload called `limit.to_f` on the nil limit (`undefined method 'to_f' for
+Nil`). The arm now takes the lazy form whenever the LIMIT argument (argv[0]) is
+a literal `nil`, and `sp_step2_i`'s Int/Float overloads return the endless
+iterator (`(x..).step(by)` / `(x..Float64::INFINITY).step(by)`) when the limit is
+nil (a `limit : Nil` overload does not win Crystal's overload resolution against
+the unrestricted one — measured — so the check is in the body). The target is
+byte-identical to CRuby; the manifest delta is exactly 2 programs, both run — the
+target `test_step_nil_limit_boxed_recv` **BUILDFAIL→PASS** and the baselined
+`test_boxed_endless_float_step` holding its PASS, **0 regressions**. Gate green
+(`JOBS=12`; ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-04-step-nil-limit.md` (with three measured dead ends:
+`const_defined?(variable)`, a non-render `.class` inside a block, and zero-arg
+`String#count`).
+
 ### M3 iteration 663: a bare `filter` keeps the program's method and a bare `select()` is qualified (1 BUILDFAIL→PASS) (2026-11-04)
 
 `p([to_s, filter, pick])` emitted `p([self.to_s(), select(), pick()])`: `filter`

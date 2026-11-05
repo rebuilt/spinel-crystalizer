@@ -1913,6 +1913,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       value — `test_inherited_cmethod_self_call_override` **BUILDFAIL→PASS**,
       manifest delta exactly that program, 0 regressions, so the next adoption
       should read **1,573 PASS, DIFF 32, BUILDFAIL 280, REFUSED 7,272**.
+      Iteration 664 sends a `step` with a literal nil LIMIT through the LAZY
+      helper (`sp_step2_i`), whose Int/Float overloads now answer the endless
+      iterator — the eager Float overload called `limit.to_f` on the nil
+      (`test_step_nil_limit_boxed_recv` **BUILDFAIL→PASS**, manifest delta 2
+      programs both run, 0 regressions), so the next adoption should read
+      **1,574 PASS, DIFF 32, BUILDFAIL 279, REFUSED 7,272**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

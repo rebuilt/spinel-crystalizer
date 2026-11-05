@@ -1,14 +1,50 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 663: a bare `filter` keeps the program's
-  method and a bare `select()` is qualified — 1 BUILDFAIL→PASS)
-Base commit: `ef0eaeb78` (iteration 662, module_function instance copy)
+Last updated: 2026-11-04 (iteration 664: a literal nil step limit takes the
+  lazy step form — 1 BUILDFAIL→PASS)
+Base commit: `f56b9914b` (iteration 663, bare filter/select)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,571** adopted from `20261104-220316` (0 regressions against the 1,559
-baseline), **1,573 expected at HEAD** (662 +1, 663 +1); DIFF **32** adopted (0
-fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **282**
-adopted (**280 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+baseline), **1,574 expected at HEAD** (662 +1, 663 +1, 664 +1); DIFF **32**
+adopted (0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL
+**282** adopted (**279 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
 **7,272**. Corpus is **9,159** programs.
+
+Status (iteration 664, 2026-11-04): **a literal nil step limit takes the lazy
+step form (1 BUILDFAIL→PASS).** The poly/union `step` arm has an EAGER helper
+(`sp_step2`, a materialized Array) and a LAZY one (`sp_step2_i`, a Crystal Range
+iterator); `int_or_float.step(nil, 3)` (Ruby's endless step) chose the eager
+form, whose Float overload called `limit.to_f` on the nil limit. The arm now
+takes the lazy form whenever the LIMIT argument is a literal `nil`, and
+`sp_step2_i`'s Int/Float overloads return the endless iterator when the limit is
+nil (a `limit : Nil` overload loses Crystal's overload resolution against the
+unrestricted one — measured — so the check is in the body). Manifest delta
+exactly 2 programs, both run: `test_step_nil_limit_boxed_recv`
+**BUILDFAIL→PASS** and the baselined `test_boxed_endless_float_step` holding its
+PASS, **0 regressions**. Gate green (`JOBS=12`; ledger agree=107 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,574 expected / DIFF 32 (0 fixable; 0 rows
+owed) / EXITDIFF 2 / BUILDFAIL 279 expected / REFUSED 7,272**. Recorded in
+`experiments/2026-11-04-step-nil-limit.md`, with three measured dead ends:
+`const_defined?(variable)` (needs a runtime constant table with per-position
+values; `def Object.present` itself does reopen Crystal's `Object` — probed), a
+non-render `.class` inside a block (53 programs; the SpClassName shim is a
+display value), and zero-arg `String#count` (Crystal's own stdlib cannot compile
+it).
+
+Next item, evidence-ordered: (1) the boxed/kind dispatch model — the only route
+for the BUILDFAIL survey's clusters (eleven `Hash(…)#[]=`/`sp_store_any`
+operand-kind mismatches), for the 16-method
+`yield_receiver_builtin_array_hash_string_more_shared` row, for
+`test_poly_string_count_object_count`, and for the non-render `.class` family;
+(2) a first-class `method(:m)` VALUE (134 corpus programs mention `.method(:`;
+130 are REFUSED); (3) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (4) the SAME `__enum_` link for
+`value_leaves_logic` (BUILDFAIL — the array-widening walk must follow `&&`/`||`
+operands, an analysis rung) / `nested_while_shared_header` (DIFF); (5) the
+METHOD-VERSION family (10 DIFF rows — the backend emits only the last `def`);
+(6) the local gap model's typed-read wall; (7) a class-value `.new` surface for
+exceptions (`test_poly_set_backtrace`); (8) the BUILDFAIL frontier (279 — re-run
+the survey for the next singleton).
 
 Status (iteration 663, 2026-11-04): **a bare `filter` keeps the program's
 method and a bare `select()` is qualified (1 BUILDFAIL→PASS).**

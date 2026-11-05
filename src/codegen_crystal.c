@@ -16264,6 +16264,9 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     int want_iter = cr_value_endless_source(g, recv) ||
                     (g->cur_write_name &&
                      cr_name_uses_next(g, comp_scope_of(g->c, id), g->cur_write_name));
+    /* A literal nil LIMIT is Ruby's endless step (`2.step(nil, 3)` walks
+       forever); materializing it would raise on the nil limit. */
+    if (argc == 2 && nt_kind(g->nt, argv[0]) == NK_NilNode) want_iter = 1;
     if (want_iter) g->uses_step_iter = 1; else g->uses_step = 1;
     buf_printf(b, want_iter ? "sp_step%d_i(" : "sp_step%d(", argc);
     cr_emit_recv(g, recv, b);
@@ -26408,10 +26411,12 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_step2_i(x : Int, limit, by)\n"
     "  raise ArgumentError.new(\"step can't be 0\") if by == 0\n"
+    "  return (x..).step(by) if limit.nil?\n"
     "  (x..limit).step(by)\n"
     "end\n"
     "def sp_step2_i(x : Float, limit, by)\n"
     "  raise ArgumentError.new(\"step can't be 0\") if by == 0\n"
+    "  return (x..Float64::INFINITY).step(by) if limit.nil?\n"
     "  (x..limit.to_f).step(by)\n"
     "end\n"
     "def sp_step2_i(x, limit, by)\n"
