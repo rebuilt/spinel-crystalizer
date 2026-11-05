@@ -26232,7 +26232,28 @@ char *codegen_program_crystal(const NodeTable *nt) {
         if (cp >= 0) nm = nt_str(nt, cp, "name");
         int ci = nm ? comp_class_index(c, nm) : -1;
         if (ci >= 0) {
+          /* A TOP-LEVEL `class Text::Comparable` (its enclosing module declared
+             elsewhere) belongs inside that module: the class body is emitted
+             under its full mangled name (`Text__Comparable`) while every use
+             site spells it `Text::Text__Comparable`, so a declaration placed at
+             the top level left that constant undefined. The nested-in-a-body
+             case opens its declaring module the same way. */
+          int wrapped = 0;
+          int enc = c->classes[ci].enclosing_class;
+          if (enc >= 0 && enc < c->nclasses && cp >= 0 &&
+              nt_kind(nt, cp) == NK_ConstantPathNode) {
+            char encname[256];
+            encname[0] = '\0';
+            cr_emitted_class_name(c, enc, encname, sizeof encname);
+            if (encname[0]) {
+              buf_printf(&b, "%s %s\n",
+                         comp_class_is_module(c, &c->classes[enc]) ? "module" : "class",
+                         encname);
+              wrapped = 1;
+            }
+          }
           cr_emit_class(&g, &c->classes[ci], &b, kk == NK_ModuleNode, 0, tstmts[k]);
+          if (wrapped) buf_puts(&b, "end\n");
           cr_emit_sp_box_overload(c, ci, &b, kk == NK_ModuleNode);
           cr_emit_sp_box_send_overload(c, &c->classes[ci], &b, kk == NK_ModuleNode);
           if (c->classes[ci].name && sp_streq(c->classes[ci].name, "String"))

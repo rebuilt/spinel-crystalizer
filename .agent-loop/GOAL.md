@@ -1876,6 +1876,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_cmethod_default_new_subclass` **REFUSED→PASS**, one recorded
       REFUSED→BUILDFAIL exposure, 0 PASS regressions, so the next adoption
       should read **1,569 PASS, DIFF 32, BUILDFAIL 284, REFUSED 7,272**.
+      Iteration 659 turns that exposure into a PASS: a TOP-LEVEL qualified class
+      declaration (`class Text::Comparable` whose `module Text` is declared
+      elsewhere) was emitted after the module had closed, so the constant
+      `Text::Text__Comparable` every use site spells did not exist — Pass 1 now
+      wraps it in `module <enclosing emitted name>` … `end`, the same shape the
+      nested path already used (manifest delta 3 programs, all run, 0
+      regressions), so the next adoption should read **1,570 PASS, DIFF 32,
+      BUILDFAIL 283, REFUSED 7,271**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

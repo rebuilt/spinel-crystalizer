@@ -7868,6 +7868,25 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 659: a top-level qualified class declaration opens its declaring module (1 REFUSED→PASS) (2026-11-04)
+
+`class Text::Comparable` at the top level (its `module Text` declared elsewhere)
+was emitted as `class Text__Comparable` AFTER the module had closed, while every
+use site spells the constant `Text::Text__Comparable` — the build error
+`undefined constant Text::Text__Comparable` that iteration 658's per-argument
+print fix exposed (the program used to be REFUSED by a later `p` argument). The
+nested-in-a-body path already opens the declaring module for a qualified
+`class D::Foo`; Pass 1's top-level declaration loop now does the same, wrapping
+the class in `module <enclosing emitted name>` … `end` when the constant path is
+qualified and the enclosing type is emitted (the box/`sp_box_send` overloads
+stay at the top level). Manifest delta is exactly 3 programs, all emitted and
+run: `test_namespaced_class_named_like_builtin_module` **REFUSED→PASS**, with
+`test_class_named_like_builtin_module_path` and
+`test_class_named_like_native_class` holding their PASSes — **0 regressions**;
+the iteration-658 exposure is gone. Gate green (`JOBS=12`; ledger agree=107
+refuse=19 diverge=2). Recorded in
+`experiments/2026-11-04-toplevel-qualified-class.md`.
+
 ### M3 iteration 658: per-argument print context and a program `hash` fed to Crystal's hasher (2 PASS) (2026-11-04)
 
 `cr_emit_call`'s output-helper arm set `g->nil_ok` (and `class_render`) ONCE

@@ -1,16 +1,54 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 658: per-argument print context + a
-  program `hash` fed to Crystal's hasher — 2 PASS)
-Base commit: `2991585c4` (iteration 657, blockless select/reject)
+Last updated: 2026-11-04 (iteration 659: a top-level qualified class
+  declaration opens its declaring module — 1 REFUSED→PASS)
+Base commit: `a6f12c054` (iteration 658, per-argument print context + user hash)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,559** adopted from `20261104-183029` (0 regressions against the 1,555
-baseline), **1,569 expected at HEAD** (653 +2, 655 +1, 656 +4, 657 +1, 658 +2);
-DIFF **37** adopted (**32 expected at HEAD**; 0 fixable, 31 structural / 6
-environmental; **5 rows owed for removal** once the driver's full run flips
-them); BUILDFAIL **286** adopted (**284 expected at HEAD**, one is a recorded
-REFUSED→BUILDFAIL exposure); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,275**
-adopted (**7,272 expected at HEAD**). Corpus is **9,159** programs.
+baseline), **1,570 expected at HEAD** (653 +2, 655 +1, 656 +4, 657 +1, 658 +2,
+659 +1); DIFF **37** adopted (**32 expected at HEAD**; 0 fixable, 31 structural
+/ 6 environmental; **5 rows owed for removal** once the driver's full run flips
+them); BUILDFAIL **286** adopted (**283 expected at HEAD**); EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,275** adopted (**7,271 expected at HEAD**). Corpus
+is **9,159** programs.
+
+Status (iteration 659, 2026-11-04): **a top-level qualified class declaration
+opens its declaring module (1 REFUSED→PASS).** `class Text::Comparable` at the
+top level (its `module Text` declared elsewhere) was emitted as
+`class Text__Comparable` AFTER the module closed, while use sites spell
+`Text::Text__Comparable` — the build error iteration 658's per-argument print
+fix exposed (the program had been REFUSED by a later `p` argument). The
+nested-in-a-body path already opened the declaring module for a qualified
+`class D::Foo`; Pass 1's top-level loop now wraps the declaration in
+`module <enclosing emitted name>` … `end` when the constant path is qualified
+and the enclosing type is emitted (box/`sp_box_send` overloads stay at the top
+level). Manifest delta exactly 3 programs, all emitted and run: the target
+**REFUSED→PASS** with `test_class_named_like_builtin_module_path` and
+`test_class_named_like_native_class` holding their PASSes, **0 regressions**;
+the 658 exposure is gone. Gate green (`JOBS=12`; ledger agree=107 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,570 expected / DIFF 32 expected (0
+fixable; 5 inventory rows owed for removal) / EXITDIFF 2 / BUILDFAIL 283
+expected / REFUSED 7,271**. Recorded in
+`experiments/2026-11-04-toplevel-qualified-class.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,570
+PASS / DIFF 32 / BUILDFAIL 283 / REFUSED 7,271**, and that adoption removes the
+five PASS-flipped inventory rows; (2) the boxed/kind dispatch model (the general
+form of 649 and the 633/636/646 dead ends: a union's element kinds need one
+branch per kind); (3) the remaining `yield_receiver_builtin_*` worksheet row
+`array_hash_string_more_shared` (String/Hash `clear`, Hash
+`compact`/`to_a`/`entries`/`fetch_values`, Array-only
+`concat`/`deconstruct`/`difference`/`intersection`/`to_ary`/`union`,
+`flatten(n)`/`max(n)`/`min(n)`/`insert(n)` — helper work); (4) a first-class
+`method(:m)` VALUE (134 corpus programs mention `.method(:`; 130 are REFUSED);
+(5) the remaining class-display row `test_class_own_to_s_inspect_display` (the
+class-value object must carry the class and dispatch the program's own
+`to_s`/`inspect`); (6) the SAME `__enum_` link for `value_leaves_logic`
+(BUILDFAIL) / `nested_while_shared_header` (DIFF); (7) `test_hoisted_arg_keeps_nil`
+(needs nil-at-an-argument + a nilable callee parameter); (8) the local gap
+model's typed-read wall; (9) the method-version family (11 DIFF rows); (10) a
+class-value `.new` surface for exceptions (`test_poly_set_backtrace`); (11) the
+BUILDFAIL frontier (283 — re-run the survey for the next cluster).
 
 Status (iteration 658, 2026-11-04): **per-argument print context and a program
 `hash` fed to Crystal's hasher (2 PASS: 1 DIFF→PASS, 1 REFUSED→PASS, plus one
