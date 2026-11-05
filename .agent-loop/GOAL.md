@@ -2023,6 +2023,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       all 5 affected programs also use the bound value another way, so it gave
       zero gains and five downgrades (four REFUSED→BUILDFAIL, one REFUSED→DIFF) —
       reverted; `method(:m)` needs the VALUE model. Counts unchanged.
+      Iteration 683 implemented `Enumerator#peek` (a by-value `it.next` helper) and
+      a StopIteration class-name mapping for `test_issue_3229`, then reverted both:
+      the name mapping sits in the UNCONDITIONAL prelude (a whole-corpus manifest
+      delta) and `e.rewind` is the next seam, needing the stored enumerator's
+      source. Counts unchanged.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

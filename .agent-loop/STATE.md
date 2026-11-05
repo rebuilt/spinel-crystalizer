@@ -1,13 +1,49 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 682: `obj.method(:m).call(args)` rewritten at
-  the call site — measured and REVERTED; no source change)
-Base commit: `b8cfc2e8a` (iteration 681, run `20261105-014357` adopted)
+Last updated: 2026-11-05 (iteration 683: `Enumerator#peek` + the StopIteration
+  name measured and REVERTED; no source change)
+Base commit: `5150e42e6` (iteration 682, bound-method rewrite measured/reverted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,586** adopted from `20261105-014357` (0 regressions against the 1,583
 baseline); DIFF **32** adopted (0 fixable, 26 structural / 6 environmental, **0
 rows owed**); BUILDFAIL **272**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,267**.
 Corpus is **9,159** programs.
+
+Status (iteration 683, 2026-11-05): **`Enumerator#peek` and the StopIteration
+name measured and reverted (no source change).** `test_issue_3229` uses `next`,
+`peek`, `rewind` and reports the exhausted iterator's class
+(`p (g.next rescue $!.class)` → `StopIteration`). `peek` was implemented as a
+gated helper (`def sp_enum_peek(it); it.next; end` — an iterator's state is its
+STRUCT, so a by-value parameter answers the next element without consuming the
+receiver) with a `TY_ENUMERATOR` arm, and the exhaustion name needed a
+`"StopIteration"` case in `sp_ruby_class_name` (Crystal raises `Iterator::Stop`,
+which the generic `…Iterator…`→Enumerator rule reported as "Enumerator"). Two
+blockers: (1) `sp_ruby_class_name` is UNCONDITIONAL prelude, so the one-line
+mapping changed every emitted program's hash (1,892 rows — a whole-corpus delta)
+and needs its own `uses_…` gate; (2) `e.rewind` is the next seam
+(`undefined method 'rewind' for Range::ItemIterator`) and needs the source
+re-evaluated — the re-iterable enumerator value. With only `peek` the program
+still cannot pass, so both were reverted. Gate green (`--fast`; manifest PASS,
+inventory PASS at 32 rows, ledger agree=107 refuse=19 diverge=2). Counts
+unchanged: **PASS 1,586 / DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 /
+BUILDFAIL 272 / REFUSED 7,267**. Recorded in
+`experiments/2026-11-05-enumerator-peek-and-stop.md`.
+
+Next item, evidence-ordered: (1) the re-iterable / boxed-container VALUE rungs —
+the fact behind every remaining dispatch, boxed-store and enumerator failure
+measured so far (669/670/677/678/680/682/683/649/633/636/646): the receiver pin
+must see through a getter call, a union's members must be carried beside
+`cr_value_emitted_union`, `cr_call_may_nil` needs a chain-wide bare callee
+lookup, and a stored enumerator needs its SOURCE (for `rewind`/`peek`/inspect);
+(2) the bound-method VALUE model (134 programs; measured to need the value, not a
+rewrite; 385 `.call` + 51 `&` sites); (3) a compile-time `define_method` (needs an
+analyzer-synthesized scope; measured); (4) the METHOD-VERSION family (10 DIFF
+rows); (5) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (6) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header`; (7) a class-value `.new`
+surface for exceptions (`test_poly_set_backtrace`); (8) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers; (9) the BUILDFAIL frontier (272
+— re-run the survey for the next singleton).
 
 Status (iteration 682, 2026-11-05): **`obj.method(:m).call(args)` rewritten at
 the call site — measured and reverted (no source change).** Frontier item (2) is

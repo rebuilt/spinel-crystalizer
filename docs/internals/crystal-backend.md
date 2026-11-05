@@ -7868,6 +7868,27 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 683: `Enumerator#peek` and the StopIteration name — measured and reverted (no source change) (2026-11-05)
+
+`test_issue_3229` (BUILDFAIL) uses `next`, `peek`, `rewind` and finally reports
+the exhausted iterator's class (`p (g.next rescue $!.class)` → `StopIteration`).
+`peek` was implemented as a gated helper (`def sp_enum_peek(it); it.next; end`,
+valid because an iterator's state is its STRUCT, so a by-value parameter answers
+the next element without consuming the receiver) plus a `TY_ENUMERATOR` arm, and
+the exhaustion name needed a `"StopIteration"` special case in
+`sp_ruby_class_name` (Crystal raises `Iterator::Stop`, which the generic
+`…Iterator…`→Enumerator rule was reporting as "Enumerator"). Two blockers kept it
+from landing: (1) `sp_ruby_class_name` lives in the UNCONDITIONAL prelude, so the
+one-line name mapping changed EVERY emitted program's hash (1,892 rows — a
+whole-corpus delta that cannot be reviewed or subset-run) and would need its own
+`uses_…` gate; (2) `e.rewind` is the NEXT seam
+(`undefined method 'rewind' for Range::ItemIterator`) and needs the source
+re-evaluated — the re-iterable enumerator value, not a method alias. With only
+`peek` the program still cannot pass, so both edits were reverted. Gate green
+(`--fast`; manifest PASS, inventory PASS at 32 rows). Counts unchanged: **PASS
+1,586 / DIFF 32 / BUILDFAIL 272 / REFUSED 7,267**. Recorded in
+`experiments/2026-11-05-enumerator-peek-and-stop.md`.
+
 ### M3 iteration 682: `obj.method(:m).call(args)` rewritten at the call site — measured and reverted (no source change) (2026-11-05)
 
 Frontier item (2) is the first-class `method(:m)` value (134 corpus programs
