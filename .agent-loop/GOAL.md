@@ -1792,6 +1792,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       because a plain union may hold a builtin whose own method is right
       (`Array#replace`). The dispatch needs the union's element kinds, or a
       narrow `is-an-io-element` predicate for the IO family.
+      Iteration 650 lands that predicate: `cr_recv_is_io_elem` (an index read of
+      an array literal of known IO streams or `TY_IO` elements) gates `putc`,
+      `read` and `write`, with a gated `sp_io_putc` — the IO poly-handle
+      program **BUILDFAIL→PASS** over a 2-program manifest delta (the other
+      PASS holds, 0 regressions), so the next adoption should read **1,557
+      PASS, DIFF 37, BUILDFAIL 288**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

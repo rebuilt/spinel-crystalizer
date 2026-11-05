@@ -1,14 +1,44 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 649: a plain union user-method dispatch
-measured and reverted — no source change)
-Base commit: `8c36156f6` (iteration 648, maybe-nil binding assert)
+Last updated: 2026-11-04 (iteration 650: an IO element of an array literal
+gets the IO method surface — 1 BUILDFAIL→PASS)
+Base commit: `3efaead56` (iteration 649, union dispatch measured)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,555** adopted from `20261104-173625` (0 regressions against the 1,553
-baseline), **1,556 expected at HEAD** (648 +1); DIFF **37** adopted (**0
+baseline), **1,557 expected at HEAD** (648 +1, 650 +1); DIFF **37** adopted (**0
 fixable**, 31 structural / 6 environmental, **0 rows owed**); BUILDFAIL **290**
-adopted (**289 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+adopted (**288 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
 **7,275**. Corpus is **9,159** programs.
+
+Status (iteration 650, 2026-11-04): **an IO element of an array literal gets
+the IO method surface (1 BUILDFAIL→PASS).** `box = [$stdout, $stderr];
+box[0].putc 51` and `pair = [r, w]; pair[0].read` read an IO out of an array
+literal, but the analyzer's TyKind for the element is not `TY_IO`, so the
+IO-only arms did not fire (and the broad `TY_POLY` gate measured in 646
+misroutes other poly receivers). `cr_recv_is_io_elem()` is a precise predicate
+— an `x[i]` whose receiver resolves to an array literal whose elements are
+known IO streams or statically `TY_IO` — added to the `putc`, `read` (both
+arities) and `write` (one and many arguments) arms; `sp_io_putc` is the gated
+helper (Integer codepoint or a String's first character, answering the
+argument). The target is byte-identical to CRuby; manifest delta is 2 programs:
+the target **BUILDFAIL→PASS** and `test_io_pipe_sync_write` holds its PASS, **0
+regressions**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
+Counts at HEAD: **PASS 1,557 / DIFF 37 (0 fixable; 0 rows owed) / EXITDIFF 2 /
+BUILDFAIL 288 / REFUSED 7,275**. Recorded in
+`experiments/2026-11-04-io-element-gate.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,557
+PASS / DIFF 37 / BUILDFAIL 288 / REFUSED 7,275**; (2) the boxed/kind dispatch
+model (the general form of 649 and the 633/636 dead ends; a union's element
+kinds need one branch per kind); (3) the rest of the maybe-nil return model (a
+CALL receiver like `s.set(...)`); (4) the remaining `yield_receiver_builtin_*`
+worksheet row; (5) the RE-ITERABLE enumerator value (`enumerator-values`
+family); (6) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (7) a first-class `method(:m)` VALUE;
+(8) the SAME `__enum_` link for `value_leaves_logic` /
+`nested_while_shared_header`; (9) `test_hoisted_arg_keeps_nil`; (10) the local
+gap model's typed-read wall; (11) the method-version family (11 DIFF rows); (12)
+the BUILDFAIL frontier (288).
 
 Status (iteration 649, 2026-11-04): **a plain union user-method dispatch
 measured and reverted (no source change).** `test_user_method_shared_builtin_name`

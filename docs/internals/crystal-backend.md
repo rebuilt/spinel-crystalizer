@@ -7798,6 +7798,21 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 650: an IO element of an array literal gets the IO method surface (1 BUILDFAIL→PASS) (2026-11-04)
+
+`box = [$stdout, $stderr]; box[0].putc 51` and `pair = [r, w]; pair[0].read`
+read an IO out of an array literal, but the analyzer's TyKind for the element is
+not `TY_IO`, so the IO-only arms did not fire (and the broad `TY_POLY` gate
+measured in 646 misroutes other poly receivers). `cr_recv_is_io_elem()` is a
+precise predicate — an `x[i]` whose receiver resolves to an array literal whose
+elements are known IO streams or statically `TY_IO` — added to the `putc`,
+`read` (both arities) and `write` (one and many arguments) arms;
+`sp_io_putc` is the gated helper (Integer codepoint or a String's first
+character, answering the argument). The target is byte-identical to CRuby;
+manifest delta 2 programs (the target **BUILDFAIL→PASS**, `test_io_pipe_sync_write`
+holds its PASS), **0 regressions**. Gate green (`JOBS=12`; ledger agree=107
+refuse=19 diverge=2). Recorded in `experiments/2026-11-04-io-element-gate.md`.
+
 ### M3 iteration 648: a maybe-nil user-method binding asserts at a receiver read (1 BUILDFAIL→PASS) (2026-11-04)
 
 `cr_local_write_may_nil()` already recognised a local whose single write is a

@@ -468,6 +468,8 @@ typedef struct {
   int uses_readpartial; /* IO#readpartial went through sp_readpartial (Ruby's
                            negative-length ArgumentError before any read, ""
                            for 0, available bytes otherwise). */
+  int uses_io_putc;     /* IO#putc went through sp_io_putc (an Integer
+                           codepoint or a String's first character). */
   int uses_zip_any;     /* `zip` on a poly/union receiver went through
                            sp_zip_any (Array arm = zip? padding, else
                            NoMethodError). */
@@ -7274,6 +7276,26 @@ static int cr_recv_is_io_const(CrGen *g, int recv) {
   if (!n) return 0;
   return sp_streq(n, "STDOUT") || sp_streq(n, "STDERR") || sp_streq(n, "STDIN") ||
          sp_streq(n, "$stdout") || sp_streq(n, "$stderr") || sp_streq(n, "$stdin");
+}
+
+/* An index read of an array literal whose elements are ALL the known IO
+   streams (`box = [$stdout, $stderr]; box[0]`): the element's method surface
+   is the IO family even where the analyzer's TyKind is poly. */
+static int cr_recv_is_io_elem(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_CallNode) return 0;
+  const char *n = nt_str(g->nt, recv, "name");
+  if (!n || !sp_streq(n, "[]")) return 0;
+  int r = nt_ref(g->nt, recv, "receiver");
+  if (r < 0) return 0;
+  int lit = cr_array_literal_of(g, r);
+  if (lit < 0) return 0;
+  int en = 0; const int *els = nt_arr(g->nt, lit, "elements", &en);
+  if (en <= 0) return 0;
+  for (int i = 0; i < en; i++)
+    if (!cr_recv_is_io_const(g, els[i]) &&
+        comp_ntype(g->c, els[i]) != TY_IO)
+      return 0;
+  return 1;
 }
 
 static int cr_value_maybe_nil(CrGen *g, int id) {
@@ -17793,7 +17815,9 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   }
 
   if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "read") &&
-      srt == TY_IO && !cr_user_method_ok(g, name, srt, 0)) {
+      (srt == TY_IO || cr_recv_is_io_const(g, recv) ||
+       cr_recv_is_io_elem(g, recv) || cr_recv_is_io_pipe_element(g, recv)) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
     cr_emit_recv(g, recv, b);
     buf_puts(b, ".gets_to_end");
     return 1;
@@ -17803,7 +17827,9 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      Crystal's IO#read takes a Slice and answers the byte count. sp_io_read
      keeps Ruby's nil/empty-string distinction. */
   if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "read") &&
-      srt == TY_IO && !cr_user_method_ok(g, name, srt, 0)) {
+      (srt == TY_IO || cr_recv_is_io_const(g, recv) ||
+       cr_recv_is_io_elem(g, recv) || cr_recv_is_io_pipe_element(g, recv)) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
     buf_puts(b, "sp_io_read(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ", ");
@@ -17812,10 +17838,27 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's IO#putc writes one character (an Integer codepoint or the first
+     character of a String) and answers its argument; Crystal's FileDescriptor
+     has no putc. Routed for a definite IO, the IO constants, and an element of
+     an array literal of them. */
+  if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "putc") &&
+      (srt == TY_IO || cr_recv_is_io_const(g, recv) ||
+       cr_recv_is_io_elem(g, recv)) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_io_putc = 1;
+    buf_puts(b, "sp_io_putc(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* Ruby's IO#write(String) answers the number of bytes written; Crystal's
      IO#write takes a Slice and answers Nil. sp_io_write bridges both. */
   if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "write") &&
       (srt == TY_IO || cr_recv_is_io_const(g, recv) ||
+       cr_recv_is_io_elem(g, recv) ||
        /* the element of an `IO.pipe` tuple (`pair = IO.pipe; w = pair[1]`): a
           FileDescriptor at run time, though the index read is left poly */
        cr_recv_is_io_pipe_element(g, recv)) &&
@@ -17840,7 +17883,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   /* Ruby's IO#write accepts SEVERAL arguments, writing each in order and
      answering the total byte count; Crystal's takes exactly one. */
   if (recv >= 0 && argc >= 2 && block < 0 && sp_streq(name, "write") &&
-      (srt == TY_IO || cr_recv_is_io_const(g, recv)) &&
+      (srt == TY_IO || cr_recv_is_io_const(g, recv) ||
+       cr_recv_is_io_elem(g, recv)) &&
       !cr_user_method_ok(g, name, srt, 0)) {
     g->uses_io_write_many = 1;
     buf_puts(b, "sp_io_write_many(");
@@ -26430,6 +26474,24 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_strx_any(x, name : String, a : String, b : String? = nil) : String\n"
     "  raise NoMethodError.new(\"undefined method '#{name}' for an instance of #{x.class}\")\n"
+    "end\n\n");
+
+  /* IO#putc: Crystal's FileDescriptor has no putc; Ruby writes the character
+     for an Integer codepoint or a String's first character and answers the
+     argument. Appended only when used. */
+  if (g.uses_io_putc) buf_puts(&b,
+    "def sp_io_putc(io : IO, x : Int) : Int\n"
+    "  io << x.chr\n"
+    "  x\n"
+    "end\n"
+    "def sp_io_putc(io : IO, x : String) : String\n"
+    "  io << x[0]? if !x.empty?\n"
+    "  x\n"
+    "end\n"
+    "def sp_io_putc(io : IO, x : SpStr) : SpStr\n"
+    "  s = x.to_s\n"
+    "  io << s[0]? if !s.empty?\n"
+    "  x\n"
     "end\n\n");
 
   /* IO#readpartial(length): Ruby's negative-length ArgumentError comes before
