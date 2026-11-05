@@ -147,7 +147,7 @@ REFUSED     test_array_cycle_bounded
 PASS        test_array_cycle_enumerator
 REFUSED     test_array_delete_block_float_past_int
 BUILDFAIL   test_array_delete_user_eq_return
-REFUSED     test_array_dig_nested_index_conversion
+PASS        test_array_dig_nested_index_conversion
 REFUSED     test_array_dig_splat_keys
 REFUSED     test_array_dig_splat_trailing_keys
 PASS        test_array_dup_sort_gc
@@ -228,7 +228,7 @@ REFUSED     test_array_literal_minmax_inline
 BUILDFAIL   test_array_literal_minmax_splat
 PASS        test_array_literal_range_past_end
 PASS        test_array_literal_splat_keeps_nil
-REFUSED     test_array_local_append_prepend_widen
+PASS        test_array_local_append_prepend_widen
 PASS        test_array_map_bang
 PASS        test_array_member_empty_var
 REFUSED     test_array_minmax_block
@@ -778,7 +778,7 @@ REFUSED     test_boxed_count_sum_no_enum_raise
 BUILDFAIL   test_boxed_count_value
 REFUSED     test_boxed_cycle_count
 REFUSED     test_boxed_dig_receiver_checked
-REFUSED     test_boxed_dig_splat_keys
+PASS        test_boxed_dig_splat_keys
 BUILDFAIL   test_boxed_dir_inspect
 BUILDFAIL   test_boxed_dir_io_names
 PASS        test_boxed_dispatch_opaque_named_method_param
@@ -1157,7 +1157,7 @@ BUILDFAIL   test_bundle_file_a
 REFUSED     test_bundle_hash
 PASS        test_bundle_hash_b1
 REFUSED     test_bundle_hash_b2
-BUILDFAIL   test_bundle_int_a
+PASS        test_bundle_int_a
 PASS        test_bundle_int_array
 REFUSED     test_bundle_integer
 REFUSED     test_bundle_io_sys
@@ -6159,7 +6159,7 @@ PASS        test_poly_recv_class_value_split_limit
 REFUSED     test_poly_recv_default_ivar
 REFUSED     test_poly_recv_default_ivar_variants
 PASS        test_poly_recv_default_value_type
-REFUSED     test_poly_recv_dig_splat
+PASS        test_poly_recv_dig_splat
 REFUSED     test_poly_recv_dispatch_narrow_module
 REFUSED     test_poly_recv_fetch_arm_incompat
 PASS        test_poly_recv_fetch_hash_arms
@@ -6300,7 +6300,7 @@ BUILDFAIL   test_poly_user_relop_no_coerce
 BUILDFAIL   test_poly_user_relop_object_result
 REFUSED     test_poly_user_two_arg_aref
 BUILDFAIL   test_poly_user_void_arm_nil
-REFUSED     test_poly_value_dig_recv_hold
+PASS        test_poly_value_dig_recv_hold
 REFUSED     test_poly_value_into_str_str_hash
 REFUSED     test_poly_values_at_range
 BUILDFAIL   test_poly_walk_array_kinds
@@ -6553,7 +6553,7 @@ REFUSED     test_ptr_array_nil_elem_store_case
 REFUSED     test_ptr_array_nil_elem_store_case_in
 REFUSED     test_ptr_array_push_poly_local
 REFUSED     test_ptr_array_push_poly_local_defs
-REFUSED     test_ptr_array_push_poly_value
+BUILDFAIL   test_ptr_array_push_poly_value
 PASS        test_ptr_array_set_poly_value
 PASS        test_ptr_array_to_poly_array_at_call
 REFUSED     test_public_method
@@ -8414,7 +8414,7 @@ REFUSED     test_subclass_via_parent_accessor
 REFUSED     test_sub_gsub_hash_any_values
 REFUSED     test_sub_hash_default
 REFUSED     test_sub_hash_default_interp
-REFUSED     test_subjectless_when_truthiness
+PASS        test_subjectless_when_truthiness
 REFUSED     test_sub_poly_pattern_rules
 REFUSED     test_sub_prematch_backref
 REFUSED     test_sum_block_compensated

@@ -7868,6 +7868,24 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 706: run `20261105-094653` adopted (1,603 PASS) (2026-11-05)
+
+The driver's delta run at the iteration-705 HEAD confirms **PASS 1,603 / DIFF 32
+/ EXITDIFF 2 / BUILDFAIL 271 / REFUSED 7,251** over 9,159 programs, and
+`crystal_corpus_gate.sh` reports PASS (1,603 baselined, 0 regressions). Its
+twelve delta programs carry eight status changes against the previous baseline,
+exactly iterations 702–705: `test_array_local_append_prepend_widen`,
+`test_bundle_int_a`, `test_array_dig_nested_index_conversion`,
+`test_boxed_dig_splat_keys`, `test_poly_recv_dig_splat`,
+`test_poly_value_dig_recv_hold` and `test_subjectless_when_truthiness` →
+**PASS**, plus `test_ptr_array_push_poly_value` BUILDFAIL→REFUSED (iteration
+702's exposure, now honestly refused again by the push arm's own gate). The
+baseline is re-baselined IN PLACE with exactly those eight rows; the DIFF
+inventory is clean at **32 classified rows: 0 fixable, 26 structural, 6
+environmental**. Gate green (`JOBS=12`; manifest PASS, inventory PASS, ledger
+agree=107 refuse=19 diverge=2). No experiment note: this step changed no emitter
+or runtime code.
+
 ### M3 iteration 705: a subjectless `case` tests its when conditions for truthiness (1 REFUSED→PASS) (2026-11-05)
 
 `subjectless_when_truthiness` was refused on its `case; when *l2` splat, but

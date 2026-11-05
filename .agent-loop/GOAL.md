@@ -2178,6 +2178,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       one manifest row and no exposure (a container-push widening measured the
       same turn was reverted: +1 PASS but ten new BUILDFAILs), so HEAD should
       read **1,603 PASS, DIFF 32, BUILDFAIL 271, REFUSED 7,251**.
+      Iteration 706 adopted the driver's delta run `20261105-094653`, taken at
+      that HEAD: **1,603 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 271 / REFUSED
+      7,251**, 0 regressions; its eight status changes are exactly iterations
+      702–705 (seven gains plus `test_ptr_array_push_poly_value`
+      BUILDFAIL→REFUSED), the baseline is re-baselined in place, and HEAD equals
+      the adopted counts.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

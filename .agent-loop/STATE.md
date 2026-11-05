@@ -1,14 +1,51 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 705: subjectless `case` truthiness — 1
-  REFUSED→PASS)
-Base commit: `0cefb63ed` (iteration 704, splatted `dig`)
+Last updated: 2026-11-05 (iteration 706: run `20261105-094653` adopted —
+  1,603 PASS)
+Base commit: `5c5c1112d` (iteration 705, subjectless `case` truthiness)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,596** adopted from `20261105-071355` (0 regressions), **1,603 expected
-at HEAD** (702 +1, 703 +1, 704 +4 and 705 +1); DIFF **32** adopted (0 fixable,
-26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **271 expected at
-HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,251 expected at HEAD**. Corpus
-is **9,159** programs.
+PASS **1,603** adopted from `20261105-094653` (0 regressions against the 1,596
+baseline), **1,603 at HEAD** (this run is at HEAD: iterations 702–705 all landed
+before it); DIFF **32** adopted (0 fixable, 26 structural / 6 environmental, **0
+rows owed**); BUILDFAIL **271** adopted; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+**7,251** adopted. Corpus is **9,159** programs.
+
+Status (iteration 706, 2026-11-05): **run `20261105-094653` adopted (1,603
+PASS).** The driver's delta run at the iteration-705 HEAD confirms **PASS 1,603
+/ DIFF 32 / EXITDIFF 2 / BUILDFAIL 271 / REFUSED 7,251** over 9,159 programs,
+and `crystal_corpus_gate.sh` reports PASS (1,603 baselined, 0 regressions). Its
+twelve delta programs carry eight status changes against the previous baseline,
+exactly iterations 702–705: `test_array_local_append_prepend_widen`,
+`test_bundle_int_a`, `test_array_dig_nested_index_conversion`,
+`test_boxed_dig_splat_keys`, `test_poly_recv_dig_splat`,
+`test_poly_value_dig_recv_hold` and `test_subjectless_when_truthiness` →
+**PASS**, plus `test_ptr_array_push_poly_value` BUILDFAIL→REFUSED (iteration
+702's exposure, now honestly refused again). The baseline is re-baselined IN
+PLACE with exactly those eight rows; the DIFF inventory is clean at **32
+classified rows: 0 fixable, 26 structural, 6 environmental**. Gate green
+(`JOBS=12`; manifest PASS, inventory PASS, ledger agree=107 refuse=19
+diverge=2). No experiment note (no source change).
+
+Next item, evidence-ordered: (1) the re-iterable / boxed-container VALUE rungs —
+the fact behind every remaining dispatch (691's poly `count` else arm), boxed-store,
+boxed-merge-block and enumerator failure measured so far
+(669/670/677/678/680/682/683/689/691/649/633/636/646); (2) the boxed-element
+method surface for a CONTAINER pushed into an array (iteration 705 measured: the
+carrier itself works and one program passes, but the ten graded readers need
+`sp_send` on boxed elements first); (3) the fresh obstacle survey's remaining
+`SplatNode` member (`f.printf(…, *a)` — Crystal's printf macro cannot take a
+runtime argument list) and the same lift for a non-literal fresh push receiver
+(`[*a].append("s")`, `("1 2".split << 3)`); (4) the `update`-block translation
+(measured, blocked on (1)); (5) the bound-method VALUE model (134 programs;
+measured: 385 `.call` + 51 `&` sites); (6) a compile-time `define_method` (needs
+an analyzer-synthesized scope; measured); (7) the METHOD-VERSION family (10 DIFF
+rows); (8) the remaining class-display row `test_class_own_to_s_inspect_display`;
+(9) the SAME `__enum_` link for `value_leaves_logic` /
+`nested_while_shared_header`; (10) a class-value `.new` surface for exceptions
+(`test_poly_set_backtrace`); (11) the `Time.parse`/`rfc2822`/`httpdate` class
+parsers, Time#localtime/#utc and Time#to_a; (12) the per-name refusal remainder
+(`<<` 147, `respond_to?` 58); (13) the BUILDFAIL frontier (271 — re-run the
+survey for the next singleton).
 
 Status (iteration 705, 2026-11-05): **subjectless `case` truthiness (1
 REFUSED→PASS).** `subjectless_when_truthiness` was refused on its
