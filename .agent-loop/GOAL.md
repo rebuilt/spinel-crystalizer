@@ -1752,6 +1752,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       638–641 (four BUILDFAIL→PASS and one REFUSED→PASS). The baseline is
       re-baselined in place; the inventory was already clean at 37 rows (0
       fixable, 31 structural, 6 environmental).
+      Iteration 643 measured the reopened-builtin dispatch by hand-patching:
+      skipping the colliding `Int#abs` + a site dispatch + an
+      `Integer#magnitude` alias builds, but `-@` still fails because Crystal's
+      unary minus on Int bypasses a reopened no-arg `-`. Three coordinated
+      pieces are needed, so nothing was landed (no source change).
       The
       previous adoptions were 1,090 from
       `20261029-014342`

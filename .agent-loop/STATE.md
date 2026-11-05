@@ -1,13 +1,44 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 642: run `20261104-164942` adopted — 1,553
-PASS, the five owed transitions)
-Base commit: `d609976f5` (iteration 641, user `hash` reader / `eql?` keys)
+Last updated: 2026-11-04 (iteration 643: reopened-builtin dispatch measured —
+no source change)
+Base commit: `e9effc2fb` (iteration 642, run `20261104-164942` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,553** adopted from `20261104-164942` (0 regressions against the 1,548
 baseline), **1,553 at HEAD**; DIFF **37** adopted (**0 fixable**, 31 structural /
 6 environmental, **0 rows owed**); BUILDFAIL **292**; EXITDIFF 2; BUILDTIMEOUT
 0; REFUSED **7,275**. Corpus is **9,159** programs.
+
+Status (iteration 643, 2026-11-04): **reopened-builtin dispatch measured (no
+source change).** `test_yield_receiver_builtin_reopened` reopens `Integer` with
+literal-bodied `abs`/`itself`/`-@` and `Float` with `magnitude`; the emitter's
+struct reopen makes `Int#abs` override the method Crystal's stdlib calls
+(`self >> count.abs`), breaking the build. A hand-patch shows three coordinated
+pieces are required: (1) skip the colliding literal-bodied method and emit it
+as a helper; (2) a per-name dispatcher with a builtin fallback (plus
+`Integer#magnitude = abs`, which Crystal lacks); (3) route the unary operator
+forms through it — the reopened `Int#-` does NOT take effect for Crystal's
+unary minus (`p(-5)` stays -5 with the reopen present), so `-@` cannot be fixed
+by the reopen alone. Pieces (1)+(2) still leave `-@` wrong, so nothing was
+landed; the tree is at HEAD. Recorded in
+`experiments/2026-11-04-reopened-builtin-dispatch-measured.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,553
+PASS / DIFF 37 / BUILDFAIL 292 / REFUSED 7,275**; (2) the reopened-builtin
+dispatch model as three coordinated pieces above
+(`test_yield_receiver_builtin_reopened`); (3) the boxed dispatch/container model
+(a poly receiver's own methods, plus the typed element surface; would close the
+633/636 dead ends); (4) the remaining `yield_receiver_builtin_*` worksheet row
+`array_hash_string_more_shared` (its Symbol `next` arm is impossible; the rest
+is helper work); (5) the RE-ITERABLE enumerator value (`enumerator-values`
+family); (6) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (7) a first-class `method(:m)` VALUE;
+(8) the SAME `__enum_` link for `value_leaves_logic` /
+`nested_while_shared_header`; (9) `test_hoisted_arg_keeps_nil` (nilable element
+read + dynamic `+`); (10) the local gap model's typed-read wall
+(`test_loop_bounded_index_read`, alias copy in
+`test_nil_narrowing_flag_window`); (11) the method-version family (11 DIFF
+rows); (12) the BUILDFAIL frontier (292).
 
 Status (iteration 642, 2026-11-04): **run `20261104-164942` adopted (1,553
 PASS).** The driver's full run at the iteration-641 HEAD (`d609976f5`) confirms
