@@ -7798,6 +7798,19 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 645: `IO#readpartial` with Ruby's order of checks (1 BUILDFAIL→PASS) (2026-11-04)
+
+Crystal's `IO` has no `readpartial` at all. Ruby's `readpartial(n)` checks a
+negative length FIRST (before reading or checking the stream — even a closed
+handle says the same), answers "" for 0, and otherwise returns the available
+bytes up to n (EOFError at EOF). `readpartial` on an IO/poly receiver now
+routes through a gated `sp_readpartial` (IO overload: negative-length
+ArgumentError, "" for 0, `io.read(buf)` and `IO::EOFError` at EOF; a non-IO
+overload raises Ruby's NoMethodError). The target is byte-identical to CRuby;
+manifest delta is exactly that program (HASH-only), **0 regressions**. Gate
+green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-04-io-readpartial.md`.
+
 ### M3 iteration 644: reopened-builtin methods lifted to helpers (1 BUILDFAIL→PASS) (2026-11-04)
 
 A literal-bodied method of a reopened `Integer`/`Float` must not be re-opened in

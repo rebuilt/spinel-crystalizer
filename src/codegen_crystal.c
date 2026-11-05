@@ -465,6 +465,9 @@ typedef struct {
   int uses_mul_any;     /* `*` on a poly/union receiver went through
                            sp_mul_any (numeric product, String repeat,
                            NoMethodError for a nil/other receiver). */
+  int uses_readpartial; /* IO#readpartial went through sp_readpartial (Ruby's
+                           negative-length ArgumentError before any read, ""
+                           for 0, available bytes otherwise). */
   int uses_zip_any;     /* `zip` on a poly/union receiver went through
                            sp_zip_any (Array arm = zip? padding, else
                            NoMethodError). */
@@ -15075,6 +15078,22 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
+  /* IO#readpartial(length): Ruby checks a negative length FIRST (before any
+     read or stream check) and answers "" for 0; otherwise it returns the bytes
+     available up to the length (EOFError when the stream is at EOF). Crystal's
+     IO has no readpartial at all. */
+  if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "readpartial") &&
+      (srt == TY_IO || srt == TY_POLY || srt == TY_UNKNOWN) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_readpartial = 1;
+    g->uses_no_method_error = 1;
+    buf_puts(b, "sp_readpartial(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* Ruby's String#to_s answers the receiver ITSELF, and the backend's mutable
      String (SpStr) is that String: converting to a Crystal String first would
      hand the callee a COPY, so a mutation it makes would be lost to the
@@ -26396,6 +26415,22 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_strx_any(x, name : String, a : String, b : String? = nil) : String\n"
     "  raise NoMethodError.new(\"undefined method '#{name}' for an instance of #{x.class}\")\n"
+    "end\n\n");
+
+  /* IO#readpartial(length): Ruby's negative-length ArgumentError comes before
+     any read or stream check, 0 answers "", and otherwise the available bytes
+     (up to the length) are returned. Appended only when used. */
+  if (g.uses_readpartial) buf_puts(&b,
+    "def sp_readpartial(io : IO, n : Int) : String\n"
+    "  raise ArgumentError.new(\"negative length #{n} given\") if n < 0\n"
+    "  return \"\" if n == 0\n"
+    "  buf = Bytes.new(n.to_i32)\n"
+    "  got = io.read(buf)\n"
+    "  raise IO::EOFError.new(\"end of file reached\") if got == 0\n"
+    "  String.new(buf[0, got])\n"
+    "end\n"
+    "def sp_readpartial(x, n : Int) : String\n"
+    "  raise NoMethodError.new(\"undefined method 'readpartial' for an instance of #{x.class}\")\n"
     "end\n\n");
 
   /* `zip` on a poly/union receiver: the Array arm uses Crystal's padded `zip?`

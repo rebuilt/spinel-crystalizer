@@ -1,14 +1,44 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 644: reopened-builtin methods lifted to
-helpers — 1 BUILDFAIL→PASS)
-Base commit: `7db8fb194` (iteration 643, reopened-builtin measured)
+Last updated: 2026-11-04 (iteration 645: `IO#readpartial` — 1
+BUILDFAIL→PASS)
+Base commit: `88a5b6f10` (iteration 644, reopened-builtin helpers)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,553** adopted from `20261104-164942` (0 regressions against the 1,548
-baseline), **1,554 expected at HEAD** (644 +1); DIFF **37** adopted (**0
+baseline), **1,555 expected at HEAD** (644 +1, 645 +1); DIFF **37** adopted (**0
 fixable**, 31 structural / 6 environmental, **0 rows owed**); BUILDFAIL **292**
-adopted (**291 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+adopted (**290 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
 **7,275**. Corpus is **9,159** programs.
+
+Status (iteration 645, 2026-11-04): **`IO#readpartial` with Ruby's order of
+checks (1 BUILDFAIL→PASS).** Crystal's `IO` has no `readpartial` at all.
+Ruby's `readpartial(n)` checks a negative length FIRST (before reading or
+checking the stream — even a closed handle says the same), answers "" for 0,
+and otherwise returns the available bytes up to n (EOFError at EOF).
+`readpartial` on an IO/poly receiver now routes through a gated
+`sp_readpartial` (IO overload: negative-length ArgumentError, "" for 0,
+`io.read(buf)` and `IO::EOFError` at EOF; a non-IO overload raises Ruby's
+NoMethodError). The target is byte-identical to CRuby; manifest delta is
+exactly that program (HASH-only), **0 regressions**. Gate green (`JOBS=12`;
+ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,555 / DIFF 37
+(0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 290 / REFUSED 7,275**.
+Recorded in `experiments/2026-11-04-io-readpartial.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,555
+PASS / DIFF 37 / BUILDFAIL 290 / REFUSED 7,275**; (2) the boxed
+dispatch/container model (a poly receiver's own methods, plus the typed element
+surface; would close the 633/636 dead ends and the union `size`/`name` rows);
+(3) the remaining `yield_receiver_builtin_*` worksheet row
+`array_hash_string_more_shared` (its Symbol `next` arm is impossible; the rest
+is helper work); (4) the RE-ITERABLE enumerator value (`enumerator-values`
+family); (5) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (6) a first-class `method(:m)` VALUE;
+(7) the SAME `__enum_` link for `value_leaves_logic` /
+`nested_while_shared_header`; (8) `test_hoisted_arg_keeps_nil` (nilable element
+read + dynamic `+`); (9) the local gap model's typed-read wall
+(`test_loop_bounded_index_read`, alias copy in
+`test_nil_narrowing_flag_window`); (10) the method-version family (11 DIFF
+rows); (11) the BUILDFAIL frontier (290).
 
 Status (iteration 644, 2026-11-04): **reopened-builtin methods lifted to
 helpers (1 BUILDFAIL→PASS).** A literal-bodied method of a reopened

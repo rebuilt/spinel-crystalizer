@@ -1764,6 +1764,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_yield_receiver_builtin_reopened` **BUILDFAIL→PASS** (1-program
       HASH-only manifest delta, 0 regressions), so the next adoption should
       read **1,554 PASS, DIFF 37, BUILDFAIL 291**.
+      Iteration 645 adds `IO#readpartial` through a gated helper (Ruby checks a
+      negative length before any read or stream check, answers "" for 0,
+      otherwise the available bytes; `IO::EOFError` at EOF) —
+      `test_io_readpartial_negative_length` **BUILDFAIL→PASS** (1-program
+      HASH-only manifest delta, 0 regressions), so the next adoption should
+      read **1,555 PASS, DIFF 37, BUILDFAIL 290**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
