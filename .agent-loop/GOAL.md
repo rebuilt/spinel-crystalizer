@@ -2215,6 +2215,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       local-bound-from-boxed-read registration share one `cr_recv_boxed`
       decision, so separate patches re-open each other's paths; the measured
       patches and the single-predicate plan are recorded for the next attempt.
+      Iteration 711 adopted the driver's delta run `20261105-110100`, taken at
+      that HEAD: **1,605 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 270 / REFUSED
+      7,250**, 0 regressions; its two transitions are exactly iterations
+      708–709 (constant container widening, multi-argument push lift), the
+      baseline is re-baselined in place, and HEAD equals the adopted counts.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

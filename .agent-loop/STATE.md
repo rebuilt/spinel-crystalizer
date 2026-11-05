@@ -1,14 +1,45 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 710: boxed-element dispatch measured — no
-  source change)
-Base commit: `09498b5a4` (iteration 709, multi-argument push lift)
+Last updated: 2026-11-05 (iteration 711: run `20261105-110100` adopted —
+  1,605 PASS)
+Base commit: `1cc85bca4` (iteration 710, boxed-element dispatch measured)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,603** adopted from `20261105-094653` (0 regressions), **1,605 at HEAD**
-(708 +1 and 709 +1, landed after the run); DIFF **32** adopted (0 fixable, 26
-structural / 6 environmental, **0 rows owed**); BUILDFAIL **270 at HEAD**;
-EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,250 at HEAD**. Corpus is **9,159**
-programs.
+PASS **1,605** adopted from `20261105-110100` (0 regressions against the 1,603
+baseline), **1,605 at HEAD** (this run is at HEAD: iterations 708–709 landed
+before it); DIFF **32** adopted (0 fixable, 26 structural / 6 environmental, **0
+rows owed**); BUILDFAIL **270** adopted; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+**7,250** adopted. Corpus is **9,159** programs.
+
+Status (iteration 711, 2026-11-05): **run `20261105-110100` adopted (1,605
+PASS).** The driver's delta run at the iteration-710 HEAD confirms **PASS 1,605
+/ DIFF 32 / EXITDIFF 2 / BUILDFAIL 270 / REFUSED 7,250** over 9,159 programs,
+and `crystal_corpus_gate.sh` reports PASS (1,605 baselined, 0 regressions). Its
+two delta programs are exactly iterations 708–709, both gains:
+`test_const_path_array_push_widens` BUILDFAIL→PASS (constant container widening)
+and `test_array_push_lift_root` REFUSED→PASS (multi-argument push lift). The
+baseline is re-baselined IN PLACE with those two rows; the DIFF inventory is
+clean at **32 classified rows: 0 fixable, 26 structural, 6 environmental**. Gate
+green (`JOBS=12`; manifest PASS, inventory PASS, ledger agree=107 refuse=19
+diverge=2). No experiment note (no source change).
+
+Next item, evidence-ordered: (1) the boxed-element method surface as ONE rung —
+a single "emits an SpValue" predicate (builtin reads: values/keys yes, fetch
+no — it unboxes), the local-bound-from-boxed-read registration, and the unbox
+decision at the later call, all keyed off it (the measured patches are in
+`experiments/2026-11-05-boxed-element-dispatch-measured.md`); (2) a fresh
+builtin-array receiver's widening (needs `String#bytes`'s `Array(UInt8)` element
+arm); (3) the re-iterable enumerator value (`peek`/`rewind` source
+re-evaluation; `test_issue_3229`); (4) the `update`-block translation (blocked on
+(1)); (5) the bound-method VALUE model (134 programs; measured: 385 `.call` + 51
+`&` sites); (6) a compile-time `define_method` (needs an analyzer-synthesized
+scope; measured); (7) the METHOD-VERSION family (10 DIFF rows); (8) the
+class-display row `test_class_own_to_s_inspect_display`; (9) `value_leaves_logic`
+/ `nested_while_shared_header` (nil-extension / `__enum_` link); (10) a
+class-value `.new` surface for exceptions (`test_poly_set_backtrace`); (11) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc, Time#to_a
+and `Time#to_r`; (12) the per-name refusal remainder (`<<` 147, `respond_to?`
+58); (13) the BUILDFAIL frontier (270 — re-run the survey for the next
+singleton).
 
 Status (iteration 710, 2026-11-05): **boxed-element dispatch measured, nothing
 landed (no source change).** The frontier's top item was measured on

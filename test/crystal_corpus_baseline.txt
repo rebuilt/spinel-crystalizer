@@ -295,7 +295,7 @@ PASS        test_array_product
 REFUSED     test_array_product_boxed_operand
 REFUSED     test_array_product_flatten_combination_wave10
 REFUSED     test_array_product_multi_arg
-REFUSED     test_array_push_lift_root
+PASS        test_array_push_lift_root
 REFUSED     test_array_push_lift_splat
 PASS        test_array_push_multi_arg
 REFUSED     test_array_push_recv_root
@@ -1888,7 +1888,7 @@ REFUSED     test_const_lookup_prepend_on_collision
 PASS        test_const_nil_and_poly_scan
 REFUSED     test_const_nil_int_element_past_4096_scopes
 REFUSED     test_const_op_assign_kinds
-BUILDFAIL   test_const_path_array_push_widens
+PASS        test_const_path_array_push_widens
 REFUSED     test_const_path_builtin_parent_shadowed
 REFUSED     test_const_path_builtin_scope_computed_mixin
 REFUSED     test_const_path_builtin_scope_no_toplevel

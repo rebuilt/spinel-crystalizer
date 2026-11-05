@@ -7868,6 +7868,19 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 711: run `20261105-110100` adopted (1,605 PASS) (2026-11-05)
+
+The driver's delta run at the iteration-710 HEAD confirms **PASS 1,605 / DIFF 32
+/ EXITDIFF 2 / BUILDFAIL 270 / REFUSED 7,250** over 9,159 programs, and
+`crystal_corpus_gate.sh` reports PASS (1,605 baselined, 0 regressions). Its two
+delta programs are exactly iterations 708–709, both gains:
+`test_const_path_array_push_widens` BUILDFAIL→PASS (constant container widening)
+and `test_array_push_lift_root` REFUSED→PASS (multi-argument push lift). The
+baseline is re-baselined IN PLACE with those two rows; the DIFF inventory is
+clean at **32 classified rows: 0 fixable, 26 structural, 6 environmental**. Gate
+green (`JOBS=12`; manifest PASS, inventory PASS, ledger agree=107 refuse=19
+diverge=2). No experiment note: this step changed no emitter or runtime code.
+
 ### M3 iteration 710: boxed-element dispatch measured (no source change) (2026-11-05)
 
 The frontier's top item — a call on a value read from a boxed hash/array — was
