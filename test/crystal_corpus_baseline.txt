@@ -3989,7 +3989,7 @@ REFUSED     test_io_read_outbuf_binary_nul
 REFUSED     test_io_read_outbuf_eof
 REFUSED     test_io_read_outbuf_other_class
 REFUSED     test_io_read_outbuf_string_handle
-BUILDFAIL   test_io_readpartial_negative_length
+PASS        test_io_readpartial_negative_length
 REFUSED     test_io_read_short_read_rooted
 REFUSED     test_io_reopen_closed_after_failed_reopen
 REFUSED     test_io_reopen_dispatch
@@ -9084,7 +9084,7 @@ DIFF        test_yield_receiver_builtin_itself_hash_and_case_methods
 REFUSED     test_yield_receiver_builtin_method
 REFUSED     test_yield_receiver_builtin_minmax_array_and_hash
 PASS        test_yield_receiver_builtin_more_array_hash_shared
-BUILDFAIL   test_yield_receiver_builtin_reopened
+PASS        test_yield_receiver_builtin_reopened
 PASS        test_yield_receiver_builtin_reverse_bang
 PASS        test_yield_receiver_builtin_rotate
 PASS        test_yield_receiver_builtin_sample_n

@@ -1,14 +1,42 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 646: poly IO dispatch measured — no source
-change)
-Base commit: `ee84481d5` (iteration 645, IO#readpartial)
+Last updated: 2026-11-04 (iteration 647: run `20261104-173625` adopted — 1,555
+PASS, the two owed BUILDFAIL→PASS rows)
+Base commit: `dbd0e51aa` (iteration 646, poly IO measured)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,553** adopted from `20261104-164942` (0 regressions against the 1,548
-baseline), **1,555 expected at HEAD** (644 +1, 645 +1); DIFF **37** adopted (**0
-fixable**, 31 structural / 6 environmental, **0 rows owed**); BUILDFAIL **292**
-adopted (**290 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
-**7,275**. Corpus is **9,159** programs.
+PASS **1,555** adopted from `20261104-173625` (0 regressions against the 1,553
+baseline), **1,555 at HEAD**; DIFF **37** adopted (**0 fixable**, 31 structural /
+6 environmental, **0 rows owed**); BUILDFAIL **290**; EXITDIFF 2; BUILDTIMEOUT
+0; REFUSED **7,275**. Corpus is **9,159** programs.
+
+Status (iteration 647, 2026-11-04): **run `20261104-173625` adopted (1,555
+PASS).** The driver's full run at the iteration-646 HEAD (`dbd0e51aa`) confirms
+**PASS 1,555 / DIFF 37 / EXITDIFF 2 / BUILDFAIL 290 / REFUSED 7,275** over
+9,159 programs, and `crystal_corpus_gate.sh` reports PASS (1,553 baselined, 0
+regressions). Its two transitions are exactly iterations 644–645, both
+BUILDFAIL→PASS (`test_yield_receiver_builtin_reopened`,
+`test_io_readpartial_negative_length`). The baseline is re-baselined IN PLACE
+(two changed status rows, order and row count unchanged); the DIFF inventory
+was already clean at **37 classified rows: 0 fixable, 31 structural, 6
+environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
+No experiment note (no source change).
+
+Next item, evidence-ordered: (1) the boxed dispatch/container model (a run-time
+kind dispatch for poly receivers, plus the typed element surface; would close
+the 633/636/646 dead ends); (2) the maybe-nil RETURN model (a local bound from a
+user method that may answer nil asserts at a receiver read; blocks
+`test_poly_io_handle_methods` and the union `name` row); (3) the remaining
+`yield_receiver_builtin_*` worksheet row
+`array_hash_string_more_shared` (its Symbol `next` arm is impossible; the rest
+is helper work); (4) the RE-ITERABLE enumerator value (`enumerator-values`
+family); (5) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (6) a first-class `method(:m)` VALUE;
+(7) the SAME `__enum_` link for `value_leaves_logic` /
+`nested_while_shared_header`; (8) `test_hoisted_arg_keeps_nil` (nilable element
+read + dynamic `+`); (9) the local gap model's typed-read wall
+(`test_loop_bounded_index_read`, alias copy in
+`test_nil_narrowing_flag_window`); (10) the method-version family (11 DIFF
+rows); (11) the BUILDFAIL frontier (290).
 
 Status (iteration 646, 2026-11-04): **poly IO dispatch measured (no source
 change).** `test_poly_io_handle_methods` reads an IO out of a poly container;

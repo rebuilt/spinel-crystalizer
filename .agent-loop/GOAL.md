@@ -1775,6 +1775,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       needs a maybe-nil RETURN model, while broadening the static type gates
       REGRESSED two baselined PASSes (a poly receiver is not necessarily an
       IO). The durable form is a run-time `is_a?(IO)` dispatch; reverted.
+      Iteration 647 adopted run `20261104-173625`: **1,555 PASS / DIFF 37 /
+      BUILDFAIL 290 / REFUSED 7,275** at the iteration-646 HEAD, 0 regressions
+      against the 1,553 baseline; its two transitions are exactly iterations
+      644–645 (both BUILDFAIL→PASS). The baseline is re-baselined in place; the
+      inventory was already clean at 37 rows (0 fixable, 31 structural, 6
+      environmental).
       The
       previous adoptions were 1,090 from
       `20261029-014342`
