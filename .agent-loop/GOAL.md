@@ -1925,6 +1925,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       **BUILDFAIL→PASS**, manifest delta exactly that program, 0 regressions, so
       the next adoption should read **1,575 PASS, DIFF 32, BUILDFAIL 278,
       REFUSED 7,272**.
+      Iteration 666 adopted run `20261104-225924`: **1,575 PASS / DIFF 32 /
+      EXITDIFF 2 / BUILDFAIL 278 / REFUSED 7,272**, its four transitions exactly
+      iterations 662–665 (all BUILDFAIL→PASS), 0 regressions, the baseline
+      re-baselined in place (four rows); the DIFF inventory is clean at 32 rows
+      (26 structural, 6 environmental).
       The
       previous adoptions were 1,090 from
       `20261029-014342`

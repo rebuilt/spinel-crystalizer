@@ -7868,6 +7868,20 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 666: run `20261104-225924` adopted (1,575 PASS) (2026-11-04)
+
+The driver's delta run at the iteration-665 HEAD (`61a3d0131`) confirms **PASS
+1,575 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 278 / REFUSED 7,272** over 9,159
+programs, and `crystal_corpus_gate.sh` reports PASS (1,571 baselined, 0
+regressions). Its four transitions are exactly iterations 662–665, all
+BUILDFAIL→PASS (`test_module_function_through_nested_include`,
+`test_inherited_cmethod_self_call_override`, `test_step_nil_limit_boxed_recv`,
+`test_time_require_alone_stays_native`). The baseline is re-baselined IN PLACE
+(four changed status rows, order and row count unchanged); the DIFF inventory is
+already clean at **32 classified rows: 0 fixable, 26 structural, 6
+environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2). No
+experiment note: this step changed no emitter or runtime code.
+
 ### M3 iteration 665: `Time.iso8601`/`Time.xmlschema` class parsers (1 BUILDFAIL→PASS) (2026-11-04)
 
 The instance formats (`t.iso8601`, `t.httpdate`, `t.rfc2822`) were already

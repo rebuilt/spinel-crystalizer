@@ -1,14 +1,42 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 665: `Time.iso8601`/`Time.xmlschema` class
-  parsers — 1 BUILDFAIL→PASS)
-Base commit: `276389b27` (iteration 664, nil-limit step)
+Last updated: 2026-11-04 (iteration 666: run `20261104-225924` adopted —
+  1,575 PASS)
+Base commit: `61a3d0131` (iteration 665, Time class parsers)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,571** adopted from `20261104-220316` (0 regressions against the 1,559
-baseline), **1,575 expected at HEAD** (662 +1, 663 +1, 664 +1, 665 +1); DIFF
-**32** adopted (0 fixable, 26 structural / 6 environmental, **0 rows owed**);
-BUILDFAIL **282** adopted (**278 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT
-0; REFUSED **7,272**. Corpus is **9,159** programs.
+PASS **1,575** adopted from `20261104-225924` (0 regressions against the 1,571
+baseline); DIFF **32** adopted (**0 fixable**, 26 structural / 6 environmental,
+**0 rows owed**); BUILDFAIL **278**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+**7,272**. Corpus is **9,159** programs.
+
+Status (iteration 666, 2026-11-04): **run `20261104-225924` adopted (1,575
+PASS).** The driver's delta run at the iteration-665 HEAD (`61a3d0131`) confirms
+**PASS 1,575 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 278 / REFUSED 7,272** over
+9,159 programs, and `crystal_corpus_gate.sh` reports PASS (1,571 baselined, 0
+regressions). Its four transitions are exactly iterations 662–665, all
+BUILDFAIL→PASS (`test_module_function_through_nested_include`,
+`test_inherited_cmethod_self_call_override`, `test_step_nil_limit_boxed_recv`,
+`test_time_require_alone_stays_native`). The baseline is re-baselined IN PLACE
+(four changed status rows, order and row count unchanged); the DIFF inventory is
+already clean at **32 classified rows: 0 fixable, 26 structural, 6
+environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2). No
+experiment note (no source change).
+
+Next item, evidence-ordered: (1) the boxed/kind dispatch model — the only route
+for the BUILDFAIL survey's clusters (eleven `Hash(…)#[]=`/`sp_store_any`
+operand-kind mismatches), for the 16-method
+`yield_receiver_builtin_array_hash_string_more_shared` row, for
+`test_poly_string_count_object_count`, and for the non-render `.class` family
+(53 programs); (2) a first-class `method(:m)` VALUE (134 corpus programs mention
+`.method(:`; 130 are REFUSED); (3) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (4) the SAME `__enum_` link for
+`value_leaves_logic` (BUILDFAIL — the array-widening walk must follow `&&`/`||`
+operands, an analysis rung) / `nested_while_shared_header` (DIFF); (5) the
+METHOD-VERSION family (10 DIFF rows — the backend emits only the last `def`);
+(6) the local gap model's typed-read wall; (7) a class-value `.new` surface for
+exceptions (`test_poly_set_backtrace`); (8) the `Time.parse`/`rfc2822`/`httpdate`
+class parsers (format strings needed); (9) the BUILDFAIL frontier (278 — re-run
+the survey for the next singleton).
 
 Status (iteration 665, 2026-11-04): **`Time.iso8601`/`Time.xmlschema` class
 parsers (1 BUILDFAIL→PASS).** The instance formats were already emitted, but the

@@ -3620,7 +3620,7 @@ REFUSED     test_indirect_writer_nil_integer
 PASS        test_inference_method_set
 PASS        test_infer_trailing_raise_return
 REFUSED     test_inherited_cmethod_bare_new_two_hops
-BUILDFAIL   test_inherited_cmethod_self_call_override
+PASS        test_inherited_cmethod_self_call_override
 REFUSED     test_inherited_cmethod_self_class
 PASS        test_inherited_factory_cmethod_site
 BUILDFAIL   test_inherited_factory_poly_param_narrow_attr
@@ -5146,7 +5146,7 @@ REFUSED     test_module_function_of_alias
 REFUSED     test_module_function_private_on_includer
 REFUSED     test_module_function_shadows_kernel
 PASS        test_module_function_str_method_param
-BUILDFAIL   test_module_function_through_nested_include
+PASS        test_module_function_through_nested_include
 REFUSED     test_module_included_class_and_toplevel
 REFUSED     test_module_include_p
 REFUSED     test_module_include_transitive_ancestry
@@ -7685,7 +7685,7 @@ REFUSED     test_std_stream_stat
 REFUSED     test_step_boxed_nil_limit_endless
 PASS        test_step_boxed_operands
 REFUSED     test_step_keyword_args_source_order
-BUILDFAIL   test_step_nil_limit_boxed_recv
+PASS        test_step_nil_limit_boxed_recv
 BUILDFAIL   test_step_noarg_boxed_recv
 REFUSED     test_step_prelude_order
 REFUSED     test_step_remaining_forms
@@ -8703,7 +8703,7 @@ PASS        test_time_predicates_getgm
 REFUSED     test_time_rational_operator_assignment
 REFUSED     test_time_reopen_boxed_cmp
 REFUSED     test_time_reopen_boxed_operator
-BUILDFAIL   test_time_require_alone_stays_native
+PASS        test_time_require_alone_stays_native
 REFUSED     test_time_respond_to
 PASS        test_time_round_floor_ceil
 REFUSED     test_time_round_negative_digits
