@@ -7868,6 +7868,27 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 674: a 2+-parameter block over a poly receiver auto-splats (1 BUILDFAIL→PASS) (2026-11-05)
+
+`[[[1, 2], [3, 0]]].map { |r| r.reject { |a, b| b == 0 } }` emitted
+`r.reject() do |a, b|` — `r` is a block parameter of the outer `map`, so its
+analyzer type is TY_POLY, and Crystal's `Array(Array(Int64))#reject` yields ONE
+value (the pair Array), so two parameters are an error; Ruby auto-splats that
+element across them. The block emitter already has this shape (`splat`:
+`do |__cr_elemN|` plus `a, b = __cr_elemN`), but its condition asked
+`ty_block_yield(recv_ty, meth, …)`, which answers nothing for a POLY receiver.
+The `splat` condition gained the POLY/UNKNOWN case for the element-yielding
+iterators (`each`/`map`/`collect`/`select`/`filter`/`reject`/`filter_map`) when
+the block has 2+ parameters (a Hash element, a Tuple at run time, destructures
+the same way). The target is byte-identical to CRuby; the manifest delta is 9
+programs, all emitted and run, with exactly one transition —
+`test_issue_2930` **BUILDFAIL→PASS** — and **0 PASS regressions**. Gate green
+(`JOBS=12`; ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-05-poly-block-autosplat.md` (iteration 673's exposure,
+`test_local_read_before_widen`, is measured there as the per-kind dispatch
+family — Integer bit read vs String character read — not a local nilability
+fix).
+
 ### M3 iteration 673: a splat multiple assignment from a non-literal Array value (1 BUILDFAIL→PASS, 1 exposure) (2026-11-05)
 
 `def rest3((a, *r)); [a, r]; end` emitted `a = __destr_…` (the WHOLE array into

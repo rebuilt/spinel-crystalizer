@@ -11786,7 +11786,16 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
      row of 1 would: the hint substitutes for its shape-gapped row. */
   int splat = pn >= 2 && user_yarity < 2 &&
       ((recv >= 0 && meth && ty_block_yield(recv_ty, meth, yields, 4) == 1) ||
-       window_yield || g->blk_splat_hint);
+       window_yield || g->blk_splat_hint ||
+       /* A POLY/unknown receiver (a block parameter holding an array of pairs,
+          `r.reject { |a, b| }`): a 2+ parameter block auto-splats the ONE
+          element Ruby yields, and Crystal's own iterator yields one value
+          there (a Tuple only when the value is a Hash, which this shape
+          destructures the same way). */
+       (recv >= 0 && meth && (recv_ty == TY_POLY || recv_ty == TY_UNKNOWN) &&
+        (sp_streq(meth, "each") || sp_streq(meth, "map") || sp_streq(meth, "collect") ||
+         sp_streq(meth, "select") || sp_streq(meth, "filter") || sp_streq(meth, "reject") ||
+         sp_streq(meth, "filter_map"))));
   char elem[48] = "";
   if (splat) snprintf(elem, sizeof elem, "__cr_elem%d", g->tmp_seq++);
   /* The index a Crystal `*_with_index` iterator yields is an Int32, while

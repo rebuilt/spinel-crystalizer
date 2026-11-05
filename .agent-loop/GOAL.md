@@ -1976,6 +1976,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       (`test_local_read_before_widen`), manifest delta 2 programs, 0 PASS
       regressions, so the next adoption should read **1,581 PASS, DIFF 32,
       BUILDFAIL 278, REFUSED 7,266**.
+      Iteration 674 auto-splats a 2+-parameter block over a POLY receiver
+      (`r.reject { |a, b| }` where `r` is an outer block parameter): the `splat`
+      condition now covers POLY/UNKNOWN receivers for the element-yielding
+      iterators — `test_issue_2930` **BUILDFAIL→PASS**, manifest delta 9 programs
+      (all run, 0 PASS regressions), so the next adoption should read **1,582
+      PASS, DIFF 32, BUILDFAIL 277, REFUSED 7,266**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
