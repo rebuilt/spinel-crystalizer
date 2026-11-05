@@ -25291,6 +25291,18 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
                 !ci->is_struct && ci->name && !cr_rb_builtin_class_name(ci->name))
               buf_puts(b, "  def hash(hasher)\n    hasher.int(hash)\n  end\n");
             if ((CR_POLY_DISPATCH || CR_POLY_LOCALS) && !s->is_cmethod && s->name && ndmeth < 256) dmeth[ndmeth++] = s;
+            /* Ruby's `module_function` makes a method BOTH a module method and a
+               private instance method, so a module that includes this one (or a
+               class that includes an includer) also gets it. Crystal's
+               `def self.x` gives only the first, so the instance copy is emitted
+               beside it -- without it `include Labels` contributed nothing and
+               the includer's own method failed to resolve. */
+            if (is_module && s->is_cmethod && s->is_module_function && s->name) {
+              int was_cm = s->is_cmethod;
+              s->is_cmethod = 0;
+              cr_emit_method(g, s, b);
+              s->is_cmethod = was_cm;
+            }
           }
         }
       } else if (kk == NK_ClassNode || kk == NK_ModuleNode) {

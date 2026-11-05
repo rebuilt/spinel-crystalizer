@@ -1898,6 +1898,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       four BUILDFAIL→PASS), 0 regressions, the baseline re-baselined in place
       (twelve rows) and the five PASS-flipped inventory rows removed (32 rows
       left: 26 structural, 6 environmental).
+      Iteration 662 emits an INSTANCE copy beside a module's `module_function`
+      method (`module_formatting`-style includes gave nothing: `undefined method
+      'short_label' for Registry`) — `test_module_function_through_nested_include`
+      **BUILDFAIL→PASS**, manifest delta 9 programs (all run, 0 regressions), so
+      the next adoption should read **1,572 PASS, DIFF 32, BUILDFAIL 281,
+      REFUSED 7,272**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

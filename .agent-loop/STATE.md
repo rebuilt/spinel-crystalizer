@@ -1,13 +1,49 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 661: run `20261104-220316` adopted —
-  1,571 PASS)
-Base commit: `6e1507804` (iteration 660, included-module initialize)
+Last updated: 2026-11-04 (iteration 662: `module_function` methods get their
+  instance copy — 1 BUILDFAIL→PASS)
+Base commit: `5b9c44b65` (iteration 661, run `20261104-220316` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,571** adopted from `20261104-220316` (0 regressions against the 1,559
-baseline); DIFF **32** adopted (**0 fixable**, 26 structural / 6 environmental,
-**0 rows owed**); BUILDFAIL **282**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
-**7,272**. Corpus is **9,159** programs.
+baseline), **1,572 expected at HEAD** (662 +1); DIFF **32** adopted (0 fixable,
+26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **282** adopted
+(**281 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,272**.
+Corpus is **9,159** programs.
+
+Status (iteration 662, 2026-11-04): **`module_function` methods get their
+instance copy (1 BUILDFAIL→PASS).** A `module_function` method was emitted only
+as `def self.x`, but Ruby makes it BOTH a module method and a private instance
+method: `module Formatting; include Labels; end` +
+`class Registry; include Formatting; end` must see `short_label` through the
+mixin chain, and with only the module-function half the include contributed
+nothing (`undefined method 'short_label' for Registry`). `cr_emit_class`'s
+module body loop now emits such a scope twice — the `def self.x` and an instance
+copy (`s->is_cmethod` cleared for the second `cr_emit_method` and restored) —
+whose bare calls resolve to the module's own instance methods as Ruby's did.
+Manifest delta exactly 9 programs, all emitted and run: the target
+(`test_module_function_through_nested_include`) **BUILDFAIL→PASS**, the eight
+other `module_function`/`define_method` programs holding their status, **0
+regressions**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
+Counts at HEAD: **PASS 1,572 expected / DIFF 32 (0 fixable; 0 rows owed) /
+EXITDIFF 2 / BUILDFAIL 281 expected / REFUSED 7,272**. Recorded in
+`experiments/2026-11-04-module-function-instance-copy.md`.
+
+Next item, evidence-ordered: (1) the boxed/kind dispatch model (the general form
+of 649 and the 633/636/646 dead ends, and the only measured route for the
+16-method `yield_receiver_builtin_array_hash_string_more_shared` worksheet row:
+its receivers are the block-return union, so per-name arms cannot fire; the
+BUILDFAIL survey's clusters are all this model — eleven programs of
+`Hash(…)#[]=`/`sp_store_any` operand-kind mismatches); (2) a first-class
+`method(:m)` VALUE (134 corpus programs mention `.method(:`; 130 are REFUSED);
+(3) the remaining class-display row `test_class_own_to_s_inspect_display`;
+(4) the SAME `__enum_` link for `value_leaves_logic` (BUILDFAIL — the
+array-widening walk must follow `&&`/`||` operands, an analysis rung) /
+`nested_while_shared_header` (DIFF); (5) `test_hoisted_arg_keeps_nil` (needs
+nil-extension element reads + a nilable callee parameter); (6) the local gap
+model's typed-read wall; (7) the method-version family (10 DIFF rows; needs a
+version model — the backend emits only the last `def`); (8) a class-value `.new`
+surface for exceptions (`test_poly_set_backtrace`); (9) the BUILDFAIL frontier
+(281 — re-run the survey for the next singleton/cluster).
 
 Status (iteration 661, 2026-11-04): **run `20261104-220316` adopted (1,571
 PASS).** The driver's delta run at the iteration-660 HEAD (`6e1507804`) confirms

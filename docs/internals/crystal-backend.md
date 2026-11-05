@@ -7868,6 +7868,24 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 662: `module_function` methods get their instance copy (1 BUILDFAIL→PASS) (2026-11-04)
+
+`module_function` methods were emitted only as `def self.x`, but Ruby makes each
+of them BOTH a module method and a private instance method — so `module
+Formatting; include Labels; end` plus `class Registry; include Formatting; end`
+gets `short_label` through the mixin chain, and with only the module-function
+half the include contributed nothing (`undefined method 'short_label' for
+Registry`). `cr_emit_class`'s module body loop now emits a `module_function`
+scope twice: the `def self.x` and an instance copy (`s->is_cmethod` cleared for
+the second `cr_emit_method` and restored), whose bare calls resolve to the
+module's own instance methods as Ruby's did. The target
+(`test_module_function_through_nested_include`) is byte-identical to CRuby; the
+manifest delta is exactly 9 programs, all emitted and run — the target
+**BUILDFAIL→PASS** and the eight other `module_function`/`define_method`
+programs holding their status, **0 regressions**. Gate green (`JOBS=12`;
+ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-04-module-function-instance-copy.md`.
+
 ### M3 iteration 661: run `20261104-220316` adopted (1,571 PASS) (2026-11-04)
 
 The driver's delta run at the iteration-660 HEAD (`6e1507804`) confirms **PASS
