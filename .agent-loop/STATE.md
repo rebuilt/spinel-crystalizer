@@ -1,14 +1,47 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 727: mixed-write local unbox measured — no
-  source change)
-Base commit: `8ac4d36c1` (iteration 726, run `20261105-142040` adopted)
+Last updated: 2026-11-05 (iteration 728: mixed boxed/direct local writes — 1
+  BUILDFAIL→PASS)
+Base commit: `d88388dd2` (iteration 727, mixed-write unbox measured)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,623 at HEAD**
-(725's `test_dig_recv_hold_rest`, landed after the run); DIFF **32** adopted (0
-fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **269 at
-HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,234 at HEAD** (725 moves one to
-PASS, so HEAD reads 7,233). Corpus is **9,159** programs.
+PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,624 at HEAD**
+(725 and 728 landed after the run); DIFF **32** adopted (0 fixable, 26
+structural / 6 environmental, **0 rows owed**); BUILDFAIL **268 at HEAD**;
+EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,233 at HEAD**. Corpus is **9,159**
+programs.
+
+Status (iteration 728, 2026-11-05): **mixed boxed/direct local writes (1
+BUILDFAIL→PASS).** The 727 item: `it = Item.new(-1); it = h["k9"]` emitted
+`it.n()` on `(Item | SpValue)`. The analyzer types the local POLY and
+`CR_POLY_LOCALS` is 0, so the emitted type is the union of the written values;
+the earlier plan (unbox the read to the class) cannot work because the READ is
+POLY too. Instead, at the TOP of the `NK_LocalVariableWriteNode` statement arm,
+the writes are scanned: when SOME write is a boxed container read and EVERY
+other write is a direct value of ONE common object class, the local joins
+`poly_elems` (calls dispatch) and a new `box_write_locals` set, and every direct
+write of such a local is emitted as `sp_box(value)` — the slot is one SpValue on
+both paths. `test_hash_one_class_value_unbox` BUILDFAIL→**PASS**, byte-identical
+to CRuby; manifest delta exactly ONE program; no PASS regressions, no new DIFF.
+Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,624 expected / DIFF 32
+(0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 268 expected / REFUSED
+7,233**. Recorded in
+`experiments/2026-11-05-mixed-write-local-boxing.md`.
+
+Next item, evidence-ordered: (1) the naming model for a top-level `class A::B`
+beside nested module paths (`test_compact_class_path_namespace`); (2)
+`assoc`/`rassoc` on a boxed HASH with `Hash#to_proc`; (3) the boxed merge-block
+value model (`sp_hash_merge_any`); (4) the mutable-String VALUE model; (5) the
+class-value `.new` / raise surface (`test_raise_class_value_user_method`,
+`test_poly_set_backtrace`); (6) the re-iterable enumerator value
+(`peek`/`rewind`; `test_issue_3229`); (7) the bound-method VALUE model (134
+programs); (8) a compile-time `define_method`; (9) the METHOD-VERSION family (10
+DIFF rows); (10) the class-display row `test_class_own_to_s_inspect_display`;
+(11) `value_leaves_logic` / `nested_while_shared_header`; (12) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc, Time#to_a
+and `Time#to_r`; (13) the per-name refusal remainder (`<<` 147, `respond_to?`
+58); (14) the BUILDFAIL frontier (268 — re-run the survey for the next
+singleton).
 
 Status (iteration 727, 2026-11-05): **mixed-write local unbox measured, nothing
 landed (no source change).** `test_hash_one_class_value_unbox` (`it =

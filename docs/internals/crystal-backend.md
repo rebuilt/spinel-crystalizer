@@ -7868,6 +7868,28 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 728: a local with boxed and direct writes becomes one SpValue (1 BUILDFAIL→PASS) (2026-11-05)
+
+The 727 item: `it = Item.new(-1); it = h["k9"]; p it.n` emitted `it.n()` on
+`(Item | SpValue)`. The analyzer types such a local POLY and `CR_POLY_LOCALS` is
+0, so the emitted Crystal type is the UNION of the written values — and the 727
+plan (unbox the read to the class) cannot work because the READ's analyzer type
+is POLY too (the spvalue_locals read arm keys on an object type). Instead, at the
+TOP of the `NK_LocalVariableWriteNode` statement arm (before the branches that
+return early), the local's writes are scanned: when SOME write is a boxed
+container read and EVERY other write is a direct value of ONE common object
+class, the local joins `poly_elems` (calls dispatch) and a new
+`box_write_locals` set, and every DIRECT write of such a local is emitted as
+`sp_box(value)` — the slot is one SpValue on both paths.
+`test_hash_one_class_value_unbox` BUILDFAIL→**PASS**, byte-identical to CRuby
+(the nested-loop sum, the missing-key nil reads, `it = Item.new(…)` then
+`it = h["k9"]`, and the `each_value` totals). Manifest delta exactly ONE
+program; no PASS regressions, no new DIFF. Gate green (`JOBS=12`; manifest PASS,
+inventory PASS at 32 rows, ledger agree=108 refuse=19 diverge=2). Counts at
+HEAD: **PASS 1,624 expected / DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 /
+BUILDFAIL 268 expected / REFUSED 7,233**. Recorded in
+`experiments/2026-11-05-mixed-write-local-boxing.md`.
+
 ### M3 iteration 727: mixed-write local unbox measured (no source change) (2026-11-05)
 
 `test_hash_one_class_value_unbox` (`it = Item.new(-1); it = h["k9"]; p it.n`)

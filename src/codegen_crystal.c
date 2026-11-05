@@ -139,6 +139,10 @@ typedef struct {
   NameSet union_locals;  /* locals whose emitted Crystal type is a UNION (a mixed
                          literal's element read): a call whose receiver-specific
                          meaning differs per arm needs a runtime dispatch. */
+  NameSet box_write_locals; /* locals with a MIXED set of writes (a boxed
+                           container read and a direct object value): every
+                           direct write is boxed, so the local is one SpValue
+                           and calls on it dispatch. */
   NameSet spvalue_locals; /* locals whose first write emits an SpValue although
                          the analyzer typed them a user object class (a boxed
                          hash's element): a read unboxes back to the class. */
@@ -24201,6 +24205,42 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
     case NK_LocalVariableWriteNode: {
       const char *name = nt_str(g->nt, id, "name");
       int val = nt_ref(g->nt, id, "value");
+      /* A local receiving BOTH a boxed container read and a direct object
+         value (`it = Item.new(0); it = h[k]`): the direct writes are boxed so
+         the slot is one SpValue, and calls on it dispatch (poly_elems). The
+         scan runs HERE, before the branches below that return early. */
+      if (name) {
+        Scope *w0 = comp_scope_of(g->c, id);
+        if (w0) {
+          int any_box = 0, all_ok = 1, seen = 0;
+          TyKind cls = TY_UNKNOWN;
+          for (int x = 0; x < g->nt->count; x++) {
+            if (nt_kind(g->nt, x) != NK_LocalVariableWriteNode) continue;
+            const char *xn = nt_str(g->nt, x, "name");
+            if (!xn || !sp_streq(xn, name) || comp_scope_of(g->c, x) != w0) continue;
+            seen = 1;
+            int wv = nt_ref(g->nt, x, "value");
+            if (wv >= 0 && cr_node_is_spvalue(g, wv)) { any_box = 1; continue; }
+            TyKind wt = wv >= 0 ? comp_ntype(g->c, wv) : TY_UNKNOWN;
+            if (!ty_is_object(wt)) { all_ok = 0; break; }
+            if (cls == TY_UNKNOWN) cls = wt;
+            else if (ty_object_class(cls) != ty_object_class(wt)) { all_ok = 0; break; }
+          }
+          if (seen && any_box && all_ok && ty_is_object(cls)) {
+            cr_pin_add_scope(g, &g->poly_elems, w0, name);
+            cr_pin_add_scope(g, &g->box_write_locals, w0, name);
+          }
+        }
+      }
+      if (name && cr_pin_has(g, &g->box_write_locals, id, name) &&
+          val >= 0 && !cr_node_is_spvalue(g, val)) {
+        cr_indent(b, indent);
+        buf_printf(b, "%s = sp_box(", cr_local(name));
+        cr_emit_expr(g, val, b);
+        buf_puts(b, ")\n");
+        nameset_add(&g->locals, name);
+        return;
+      }
       /* Ruby's String#dup/clone is a MUTABLE copy; Crystal's answers an
          immutable String. When the local is later mutated, emit the
          shared-mutable buffer so the mutation is visible through it. */

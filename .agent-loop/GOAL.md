@@ -2322,6 +2322,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       (`it = Item.new(0); it = h[k]; it.n`): the registration must be scanned at
       the TOP of the write arm because the boxed-read write takes an earlier
       returning branch; the patch is recorded, none landed (tree at HEAD).
+      Iteration 728 lands the working form: the analyzer types such a local POLY
+      and `CR_POLY_LOCALS` is 0, so every DIRECT write is boxed
+      (`sp_box(value)`) and the local joins `poly_elems`/`box_write_locals`,
+      making the slot one SpValue on both paths.
+      `test_hash_one_class_value_unbox` BUILDFAIL→PASS with exactly one manifest
+      row, so HEAD should read **1,624 PASS, DIFF 32, BUILDFAIL 268, REFUSED
+      7,233**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
