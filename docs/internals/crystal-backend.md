@@ -7868,6 +7868,28 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 725: struct `dig` with a run-time member name and a boxed intermediate (1 REFUSED→PASS) (2026-11-05)
+
+The 724 exposure's next seam was the STRUCT `dig` arm's bracketed chain
+(`recv[k0][k1]…`), which cannot compile when the struct's `[]` answers the UNION
+of its members' types. A member named by a LITERAL symbol is now read through its
+own getter (`recv.a`), so the following indexes see the member's CONCRETE type; a
+member named at RUN TIME (or a literal member followed by an index) is walked
+through `sp_dig_step`, which dispatches on the value's own kind at run time
+(Array/Hash index; anything else is Ruby's TypeError), still inside the arm's
+`begin … rescue nil`. `sp_dig_step` also unboxes an intermediate
+(`x = x.raw if x.is_a?(SpValue)`, `x = x.val if x.responds_to?(:val)`) — a struct
+member read out of the generic `[]` arrives as an SpValue holding an SpBox, which
+is exactly the value Ruby would index. `test_dig_recv_hold_rest`
+REFUSED→**PASS**, byte-identical to CRuby (all seven loops print 0, including the
+run-time-member loop). Manifest delta 17 programs (every `dig` user shares the
+runtime helper text plus the struct arms); the targeted 17-program run reports
+15 PASS with the others at their baseline status — no PASS regressions, no new
+DIFF. Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,623 expected / DIFF 32
+(0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 269 expected / REFUSED
+7,233**. Recorded in `experiments/2026-11-05-struct-dig-runtime-member.md`.
+
 ### M3 iteration 724: a splatted `dig` on a plain Hash receiver (5 PASS, 1 exposure) (2026-11-05)
 
 `test_dig_splat_receiver_order` showed

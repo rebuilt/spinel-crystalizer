@@ -1,14 +1,47 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 724: splatted `dig` on a plain Hash receiver
-  — 5 PASS, 1 exposure)
-Base commit: `6c420a9e2` (iteration 723, static size fold)
+Last updated: 2026-11-05 (iteration 725: struct `dig` with a run-time member —
+  1 REFUSED→PASS)
+Base commit: `9760f3165` (iteration 724, splatted `dig` on a plain Hash)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,614** adopted from `20261105-131626` (0 regressions), **1,622 expected
-at HEAD** (722 +2, 723 +1 and 724 +5); DIFF **32** adopted (0 fixable, 26
-structural / 6 environmental, **0 rows owed**); BUILDFAIL **270 expected at
+PASS **1,614** adopted from `20261105-131626` (0 regressions), **1,623 expected
+at HEAD** (722 +2, 723 +1, 724 +5 and 725 +1); DIFF **32** adopted (0 fixable,
+26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **269 expected at
 HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,233 expected at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 725, 2026-11-05): **struct `dig` with a run-time member (1
+REFUSED→PASS).** The 724 exposure's next seam was the STRUCT dig arm's bracketed
+chain (`recv[k0][k1]`), which cannot compile when the struct's `[]` answers the
+UNION of its members' types. A member named by a LITERAL symbol is now read
+through its own getter (`recv.a`, the concrete member type); a member named at
+RUN TIME (or a literal member followed by an index) is walked through
+`sp_dig_step`, which dispatches on the value's own kind at run time, inside the
+arm's `begin … rescue nil`. `sp_dig_step` also unboxes an intermediate
+(`x.raw` for an SpValue, `x.val` for an SpBox) — a struct member read out of the
+generic `[]` arrives as an SpValue holding an SpBox. `test_dig_recv_hold_rest`
+REFUSED→**PASS**, byte-identical to CRuby (all seven loops print 0). Manifest
+delta 17 programs (every `dig` user shares the helper text plus the struct
+arms); the targeted 17-program run reports 15 PASS with the others at their
+baseline status — no PASS regressions, no new DIFF. Gate green (`JOBS=12`;
+manifest PASS, inventory PASS at 32 rows, ledger agree=108 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,623 expected / DIFF 32 (0 fixable; 0 rows
+owed) / EXITDIFF 2 / BUILDFAIL 269 expected / REFUSED 7,233**. Recorded in
+`experiments/2026-11-05-struct-dig-runtime-member.md`.
+
+Next item, evidence-ordered: (1) the naming model for a top-level `class A::B`
+beside nested module paths (`test_compact_class_path_namespace`); (2)
+`assoc`/`rassoc` on a boxed HASH with `Hash#to_proc`; (3) the boxed merge-block
+value model (`sp_hash_merge_any`); (4) the mutable-String VALUE model; (5) the
+re-iterable enumerator value (`peek`/`rewind`; `test_issue_3229`); (6) the
+bound-method VALUE model (134 programs); (7) a compile-time `define_method`;
+(8) the METHOD-VERSION family (10 DIFF rows); (9) the class-display row
+`test_class_own_to_s_inspect_display`; (10) `value_leaves_logic` /
+`nested_while_shared_header`; (11) a class-value `.new` surface for exceptions
+(`test_poly_set_backtrace`); (12) the `Time.parse`/`rfc2822`/`httpdate` class
+parsers, Time#localtime/#utc, Time#to_a and `Time#to_r`; (13) the per-name
+refusal remainder (`<<` 147, `respond_to?` 58); (14) the BUILDFAIL frontier
+(269 — re-run the survey for the next singleton).
 
 Status (iteration 724, 2026-11-05): **splatted `dig` on a plain Hash receiver (5
 PASS, 1 exposure).** The `dig` helper arm only took Array/poly/unknown

@@ -2307,6 +2307,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_hash_dig_into_array` plus one re-emission) with one recorded
       exposure, so HEAD should read **1,622 PASS, DIFF 32, BUILDFAIL 270,
       REFUSED 7,233**.
+      Iteration 725 reads a struct `dig` member named by a literal symbol
+      through its getter (the concrete member type) and walks a run-time member
+      name through `sp_dig_step`, which also unboxes an SpValue/SpBox
+      intermediate; `test_dig_recv_hold_rest` REFUSED→PASS with a 17-program
+      shared-helper manifest delta and no regression, so HEAD should read
+      **1,623 PASS, DIFF 32, BUILDFAIL 269, REFUSED 7,233**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

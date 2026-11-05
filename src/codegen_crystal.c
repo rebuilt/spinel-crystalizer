@@ -17326,12 +17326,48 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     TyKind rt = comp_ntype(g->c, recv);
     int ci = ty_is_object(rt) ? ty_object_class(rt) : -1;
     if (ci >= 0 && ci < g->c->nclasses && g->c->classes[ci].is_struct) {
+      /* A member named by a LITERAL symbol is read through its own getter:
+         `S.new([..], 3).dig(:a, 1)` then indexes the member's CONCRETE type,
+         where the struct's generic `[]` answers the union of all member types
+         and the next index does not compile. */
+      const char *m0 = NULL;
+      int start = 0;
+      if (argc >= 1 && nt_kind(g->nt, argv[0]) == NK_SymbolNode) {
+        const char *sn = nt_str(g->nt, argv[0], "value");
+        ClassInfo *sc2 = &g->c->classes[ci];
+        for (int i = 0; sn && i < sc2->nivars; i++)
+          if (sc2->ivars[i] && sp_streq(sc2->ivars[i] + 1, sn)) {
+            m0 = sc2->ivars[i] + 1;
+            start = 1;
+            break;
+          }
+      }
       buf_puts(b, "(begin\n");
-      cr_emit_recv(g, recv, b);
-      for (int i = 0; i < argc; i++) {
+      if (!m0 && argc > 1) {
+        /* The member is named at RUN TIME and an index follows: the struct's
+           `[]` answers the union of its members' types, so the rest of the walk
+           goes through sp_dig_step, which dispatches on the value's own kind at
+           run time (an Array/Hash indexes, anything else is Ruby's TypeError). */
+        g->uses_dig = 1;
+        g->uses_no_method_error = 1;
+        buf_puts(b, "sp_dig_step(");
+        cr_emit_recv(g, recv, b);
         buf_puts(b, "[");
-        cr_emit_expr(g, argv[i], b);
+        cr_emit_expr(g, argv[0], b);
         buf_puts(b, "]");
+        for (int i = 1; i < argc; i++) {
+          buf_puts(b, ", ");
+          cr_emit_expr(g, argv[i], b);
+        }
+        buf_puts(b, ")");
+      } else {
+        cr_emit_recv(g, recv, b);
+        if (m0) buf_printf(b, ".%s", m0);
+        for (int i = start; i < argc; i++) {
+          buf_puts(b, "[");
+          cr_emit_expr(g, argv[i], b);
+          buf_puts(b, "]");
+        }
       }
       buf_puts(b, "\nrescue\nnil\nend)");
       g->uses_class_render_name_error = 1;
@@ -28075,6 +28111,8 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  raise TypeError.new(\"no implicit conversion of #{cn} into Integer\")\n"
     "end\n"
     "def sp_dig_step(x, k)\n"
+    "  x = x.raw if x.is_a?(SpValue)\n"
+    "  x = x.val if x.responds_to?(:val)\n"
     "  if x.is_a?(Array)\n"
     "    i = k.is_a?(Int) ? k.to_i64 : sp_to_int_arg(k)\n"
     "    x[i]?\n"
