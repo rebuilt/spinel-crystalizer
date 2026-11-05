@@ -2318,6 +2318,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       269 / REFUSED 7,234**, 0 regressions; its nine transitions are exactly
       iterations 722–724, the baseline is re-baselined in place, and HEAD
       expects **1,623 PASS** (725 landed after the run).
+      Iteration 727 measured the mixed-write local unbox
+      (`it = Item.new(0); it = h[k]; it.n`): the registration must be scanned at
+      the TOP of the write arm because the boxed-read write takes an earlier
+      returning branch; the patch is recorded, none landed (tree at HEAD).
       The
       previous adoptions were 1,090 from
       `20261029-014342`

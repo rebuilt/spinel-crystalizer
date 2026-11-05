@@ -7868,6 +7868,23 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 727: mixed-write local unbox measured (no source change) (2026-11-05)
+
+`test_hash_one_class_value_unbox` (`it = Item.new(-1); it = h["k9"]; p it.n`)
+emits `it : Item | SpValue` and a typed `it.n()`, because the existing
+`spvalue_locals` unbox registration requires a SINGLE write. Relaxing it to
+"every write is a BOXED read or a direct value of the local's class", plus a
+union-tolerant `sp_unbox_as_or` helper (conditional), did NOT fire: the
+registration sits late in the `NK_LocalVariableWriteNode` arm and the
+boxed-read write takes an earlier returning branch (the dup/SpStr/hash
+first-binding paths). The measured next step is to scan the writes at the TOP of
+the arm, before those returns; that move was not completed before the turn
+ended, so the tree is at HEAD. Gate green (`JOBS=12`; manifest PASS, inventory
+PASS at 32 rows, ledger agree=108 refuse=19 diverge=2). Counts unchanged: **PASS
+1,623 at HEAD / DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 269 /
+REFUSED 7,233**. Recorded in
+`experiments/2026-11-05-mixed-write-local-unbox.md`.
+
 ### M3 iteration 726: run `20261105-142040` adopted (1,622 PASS) (2026-11-05)
 
 The driver's delta run at the iteration-724 HEAD confirms **PASS 1,622 / DIFF 32

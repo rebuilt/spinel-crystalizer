@@ -1,14 +1,45 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 726: run `20261105-142040` adopted —
-  1,622 PASS)
-Base commit: `0a46e97e7` (iteration 725, struct `dig` run-time member)
+Last updated: 2026-11-05 (iteration 727: mixed-write local unbox measured — no
+  source change)
+Base commit: `8ac4d36c1` (iteration 726, run `20261105-142040` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,622** adopted from `20261105-142040` (0 regressions against the 1,614
-baseline), **1,623 expected at HEAD** (725's `test_dig_recv_hold_rest` landed
-after the run); DIFF **32** adopted (0 fixable, 26 structural / 6 environmental,
-**0 rows owed**); BUILDFAIL **269** adopted; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,234** adopted (725 moves one to PASS). Corpus is **9,159** programs.
+PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,623 at HEAD**
+(725's `test_dig_recv_hold_rest`, landed after the run); DIFF **32** adopted (0
+fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **269 at
+HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,234 at HEAD** (725 moves one to
+PASS, so HEAD reads 7,233). Corpus is **9,159** programs.
+
+Status (iteration 727, 2026-11-05): **mixed-write local unbox measured, nothing
+landed (no source change).** `test_hash_one_class_value_unbox` (`it =
+Item.new(-1); it = h["k9"]; p it.n`) emits `it : Item | SpValue` and a typed
+`it.n()`; the `spvalue_locals` unbox registration requires a SINGLE write.
+Relaxing it to "every write is a boxed read or a direct value of the local's
+class" plus a union-tolerant `sp_unbox_as_or` helper did not fire, because the
+registration sits late in the `NK_LocalVariableWriteNode` arm and the boxed-read
+write takes an earlier branch (the dup/SpStr/hash-first-binding paths return
+before it). The measured next step is to scan the writes at the TOP of the arm
+(before those returns) — not completed before the turn ended. Tree at HEAD. Gate
+green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger agree=108
+refuse=19 diverge=2). Counts unchanged: **PASS 1,623 at HEAD / DIFF 32 (0
+fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 269 / REFUSED 7,233**. Recorded
+in `experiments/2026-11-05-mixed-write-local-unbox.md`.
+
+Next item, evidence-ordered: (1) the mixed-write local unbox with the scan at the
+TOP of the write arm (the measured patch); (2) the naming model for a top-level
+`class A::B` beside nested module paths (`test_compact_class_path_namespace`);
+(3) `assoc`/`rassoc` on a boxed HASH with `Hash#to_proc`; (4) the boxed
+merge-block value model (`sp_hash_merge_any`); (5) the mutable-String VALUE
+model; (6) the re-iterable enumerator value (`peek`/`rewind`;
+`test_issue_3229`); (7) the bound-method VALUE model (134 programs); (8) a
+compile-time `define_method`; (9) the METHOD-VERSION family (10 DIFF rows); (10)
+the class-display row `test_class_own_to_s_inspect_display`; (11)
+`value_leaves_logic` / `nested_while_shared_header`; (12) a class-value `.new`
+surface for exceptions (`test_poly_set_backtrace`); (13) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc, Time#to_a
+and `Time#to_r`; (14) the per-name refusal remainder (`<<` 147, `respond_to?`
+58); (15) the BUILDFAIL frontier (269 — re-run the survey for the next
+singleton).
 
 Status (iteration 726, 2026-11-05): **run `20261105-142040` adopted (1,622
 PASS).** The driver's delta run at the iteration-724 HEAD confirms **PASS 1,622
