@@ -2010,6 +2010,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_generator_element_cycle`, `test_reader_operands_pure_read`), manifest
       delta 13 programs (all run, 0 regressions), so the next adoption should
       read **1,586 PASS, DIFF 32, BUILDFAIL 272, REFUSED 7,267**.
+      Iteration 680 makes a zero-argument `String#count` raise Ruby's
+      ArgumentError (Crystal's own stdlib cannot compile that call); the corpus
+      never exercises it (its sites are poly receivers) but the probe is
+      byte-identical to CRuby. Counts unchanged.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

@@ -7868,6 +7868,24 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 680: a zero-argument `String#count` raises Ruby's ArgumentError (corpus-neutral, probe-verified) (2026-11-05)
+
+Crystal's own `String#count` does not COMPILE with no arguments (its stdlib body
+calls `in_set?()`; the compiler rejects it inside `string.cr`), while Ruby raises
+`ArgumentError: wrong number of arguments (given 0, expected 1+)` at run time —
+so `"…".count` was a compiler-crash-shaped BUILDFAIL. The 0-argument `count` arm
+(Array/Hash/Range → `.size`) gained the String/mutable-String case, emitting
+`(raise ArgumentError.new("wrong number of arguments (given 0, expected 1+)"))`
+with Ruby's exact class and text (probed: byte-identical to CRuby). The manifest
+delta is ZERO programs — the corpus's zero-argument `count` sites all sit on
+POLY/union receivers (whose String arm still needs the per-kind dispatch,
+`test_poly_string_count_object_count`) — but the arm is kept because it removes a
+real mistranslation for a construct Ruby answers at run time. Gate green
+(`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger agree=107 refuse=19
+diverge=2). Counts unchanged: **PASS 1,586 expected / DIFF 32 / BUILDFAIL 272
+expected / REFUSED 7,267**. Recorded in
+`experiments/2026-11-05-string-count-zero-args.md`.
+
 ### M3 iteration 679: `Array.new(n) { |i| … }` binds its index as an Integer (3 BUILDFAIL→PASS) (2026-11-05)
 
 `junk = []; 200.times { |k| junk << Array.new(64) { |q| q + k } }` emitted an

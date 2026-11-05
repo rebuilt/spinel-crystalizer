@@ -20016,6 +20016,16 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, ".size");
       return 1;
     }
+    /* A String#count with NO arguments raises Ruby's ArgumentError, while
+       Crystal's own `String#count` does not even COMPILE without a set (a stdlib
+       "wrong number of arguments for 'Char#in_set?'"). Emit Ruby's raise. */
+    if ((rt == TY_STRING || rt == TY_STRBUF) &&
+        !cr_user_method_ok(g, name, rt, 0)) {
+      g->uses_no_method_error = 1;
+      buf_puts(b, "(raise ArgumentError.new(\"wrong number of arguments (given 0, expected 1+)\")");
+      buf_puts(b, ")");
+      return 1;
+    }
   }
 
   /* `default_hash.merge({})`: the empty literal would otherwise be emitted as

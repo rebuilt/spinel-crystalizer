@@ -1,14 +1,48 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 679: `Array.new(n) { |i| … }` binds its
-  index as an Integer — 3 BUILDFAIL→PASS)
-Base commit: `f61576dbc` (iteration 678, nilable-getter measurement)
+Last updated: 2026-11-05 (iteration 680: a zero-argument `String#count` raises
+  Ruby's ArgumentError — corpus-neutral, probe-verified)
+Base commit: `3641c4571` (iteration 679, Array.new block index)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,583** adopted from `20261105-005838` (0 regressions against the 1,579
 baseline), **1,586 expected at HEAD** (679 +3); DIFF **32** adopted (0 fixable,
 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **275** adopted
 (**272 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,267**.
 Corpus is **9,159** programs.
+
+Status (iteration 680, 2026-11-05): **a zero-argument `String#count` raises
+Ruby's ArgumentError (corpus-neutral, probe-verified).** Crystal's own
+`String#count` does not COMPILE with no arguments (its stdlib body calls
+`in_set?()`; the compiler rejects it inside `string.cr`), while Ruby raises
+`ArgumentError: wrong number of arguments (given 0, expected 1+)` — so `"…".count`
+was a compiler-crash-shaped BUILDFAIL. The 0-argument `count` arm
+(Array/Hash/Range → `.size`) gained the String/mutable-String case, emitting the
+same raise with Ruby's exact class and text (probed byte-identical). Manifest
+delta ZERO programs: the corpus's zero-argument `count` sites all sit on
+POLY/union receivers (whose String arm still needs the per-kind dispatch,
+`test_poly_string_count_object_count`). The arm is kept because it removes a real
+mistranslation for a construct Ruby answers at run time. Gate green (`JOBS=12`;
+manifest PASS, inventory PASS at 32 rows, ledger agree=107 refuse=19 diverge=2).
+Counts unchanged: **PASS 1,586 expected / DIFF 32 (0 fixable; 0 rows owed) /
+EXITDIFF 2 / BUILDFAIL 272 expected / REFUSED 7,267**. Recorded in
+`experiments/2026-11-05-string-count-zero-args.md`.
+
+Next item, evidence-ordered: (1) the boxed-container / UNION MEMBER LIST rung —
+the fact behind every remaining dispatch and boxed-store failure measured so far
+(669/670/677/678/680/649/633/636/646): the receiver pin must see through a getter
+call, a union's members must be carried beside `cr_value_emitted_union`, and
+`cr_call_may_nil` needs a chain-wide bare callee lookup; (2) a first-class
+`method(:m)` VALUE (134 corpus programs mention `.method(:`; 130 are REFUSED);
+(3) a compile-time `define_method` (needs an analyzer-synthesized scope;
+measured); (4) the METHOD-VERSION family (10 DIFF rows — measured on
+`test_method_version_name_clash` and `test_reduce_symbol_versions`: the first
+version's body and a class-body constant computed between versions both need real
+version selection); (5) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (6) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header`; (7) a class-value `.new`
+surface for exceptions (`test_poly_set_backtrace`); (8) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers; (9) the BUILDFAIL frontier (272
+— re-run the survey for the next singleton).
 
 Status (iteration 679, 2026-11-05): **`Array.new(n) { |i| … }` binds its index
 as an Integer (3 BUILDFAIL→PASS).** `200.times { |k| junk << Array.new(64) { |q|
