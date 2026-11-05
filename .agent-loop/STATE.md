@@ -1,16 +1,51 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 659: a top-level qualified class
-  declaration opens its declaring module — 1 REFUSED→PASS)
-Base commit: `a6f12c054` (iteration 658, per-argument print context + user hash)
+Last updated: 2026-11-04 (iteration 660: an included module's `initialize` is
+  not shadowed by the nil seed — 1 BUILDFAIL→PASS)
+Base commit: `01ccc8823` (iteration 659, top-level qualified class)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,559** adopted from `20261104-183029` (0 regressions against the 1,555
-baseline), **1,570 expected at HEAD** (653 +2, 655 +1, 656 +4, 657 +1, 658 +2,
-659 +1); DIFF **37** adopted (**32 expected at HEAD**; 0 fixable, 31 structural
-/ 6 environmental; **5 rows owed for removal** once the driver's full run flips
-them); BUILDFAIL **286** adopted (**283 expected at HEAD**); EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,275** adopted (**7,271 expected at HEAD**). Corpus
-is **9,159** programs.
+baseline), **1,571 expected at HEAD** (653 +2, 655 +1, 656 +4, 657 +1, 658 +2,
+659 +1, 660 +1); DIFF **37** adopted (**32 expected at HEAD**; 0 fixable, 31
+structural / 6 environmental; **5 rows owed for removal** once the driver's
+full run flips them); BUILDFAIL **286** adopted (**282 expected at HEAD**);
+EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,275** adopted (**7,271 expected at
+HEAD**). Corpus is **9,159** programs.
+
+Status (iteration 660, 2026-11-04): **an included module's `initialize` is not
+shadowed by the nil seed (1 BUILDFAIL→PASS).** `class Box; include Sized; end`
+with `Sized#initialize(n)`, called as `Box.new(3)` through a class VALUE
+(`[Box].map { |c| c.new(3).n }`, emitted as Crystal's metaclass array), failed
+with `wrong number of arguments for 'Sp_Box.new' (given 1, expected 0)`: the
+class carried the synthesized nil seed `def initialize; @n = nil; end` added for
+a class with ivars but no `initialize` of its own, and that seed SHADOWED the
+mixin's constructor. `cr_class_include_init` walks
+`included_mods`/`prepended_mods` transitively and `synth_init` now requires that
+no such module defines `initialize` (the mixin supplies it; the ivar stays
+`T?`). Manifest delta exactly one program (`test_dynamic_new_skips_modules`
+**BUILDFAIL→PASS**); a 190-program include/inheritance subset shows exactly that
+transition, **0 regressions**. Gate green (`JOBS=12`; ledger agree=107
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,571 expected / DIFF 32 expected
+(0 fixable; 5 inventory rows owed for removal) / EXITDIFF 2 / BUILDFAIL 282
+expected / REFUSED 7,271**. Recorded in
+`experiments/2026-11-04-included-module-initialize.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,571
+PASS / DIFF 32 / BUILDFAIL 282 / REFUSED 7,271**, and that adoption removes the
+five PASS-flipped inventory rows; (2) the boxed/kind dispatch model (the general
+form of 649 and the 633/636/646 dead ends, and the only route for the 16-method
+`yield_receiver_builtin_array_hash_string_more_shared` worksheet row — measured
+this iteration: its receivers are the block-return union, so per-name arms
+cannot fire); (3) a first-class `method(:m)` VALUE (134 corpus programs mention
+`.method(:`; 130 are REFUSED); (4) the remaining class-display row
+`test_class_own_to_s_inspect_display` (the class-value object must carry the
+class and dispatch the program's own `to_s`/`inspect`); (5) the SAME `__enum_`
+link for `value_leaves_logic` (BUILDFAIL — measured: the array-widening walk
+must follow `&&`/`||` operands, an analysis rung) / `nested_while_shared_header`
+(DIFF); (6) `test_hoisted_arg_keeps_nil`; (7) the local gap model's typed-read
+wall; (8) the method-version family (11 DIFF rows); (9) a class-value `.new`
+surface for exceptions (`test_poly_set_backtrace`); (10) the BUILDFAIL frontier
+(282 — re-run the survey for the next cluster).
 
 Status (iteration 659, 2026-11-04): **a top-level qualified class declaration
 opens its declaring module (1 REFUSED→PASS).** `class Text::Comparable` at the

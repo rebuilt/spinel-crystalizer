@@ -1884,6 +1884,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       nested path already used (manifest delta 3 programs, all run, 0
       regressions), so the next adoption should read **1,570 PASS, DIFF 32,
       BUILDFAIL 283, REFUSED 7,271**.
+      Iteration 660 stops the synthesized nil-seed `initialize` from shadowing
+      an INCLUDED module's constructor (`class Box; include Sized; end` with
+      `Sized#initialize(n)` behind a class value `[Box].map { |c| c.new(3).n }`):
+      `cr_class_include_init` walks the include/prepend sets
+      (`experiments/2026-11-04-included-module-initialize.md`) —
+      `test_dynamic_new_skips_modules` **BUILDFAIL→PASS**, manifest delta exactly
+      that program, 0 regressions, so the next adoption should read **1,571
+      PASS, DIFF 32, BUILDFAIL 282, REFUSED 7,271**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

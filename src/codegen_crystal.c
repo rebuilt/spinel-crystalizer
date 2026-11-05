@@ -24727,6 +24727,27 @@ static int cr_body_last_defines(const NodeTable *nt, const int *arr, int n,
   return last;
 }
 
+/* Does a user module this class includes (or prepends), transitively, define an
+   `initialize`? Crystal's mixin then supplies the constructor the class's own
+   body does not, and the synthesized no-arg seed would SHADOW it (`class Box;
+   include Sized; end` with `Sized#initialize(n)` must still answer
+   `Box.new(3)`). */
+static int cr_class_include_init(CrGen *g, ClassInfo *ci, int depth) {
+  if (!ci || depth > 8) return 0;
+  for (int pass = 0; pass < 2; pass++) {
+    int n = pass ? ci->nprepended_mods : ci->nincluded_mods;
+    int *mods = pass ? ci->prepended_mods : ci->included_mods;
+    for (int i = 0; i < n; i++) {
+      int mi = mods[i];
+      if (mi < 0 || mi >= g->c->nclasses) continue;
+      ClassInfo *mc = &g->c->classes[mi];
+      if (comp_method_in_chain(g->c, mi, "initialize", NULL) >= 0) return 1;
+      if (cr_class_include_init(g, mc, depth + 1)) return 1;
+    }
+  }
+  return 0;
+}
+
 /* ---- classes ---- */
 /* A user `class String; def kind; ...; end; end` is emitted as a Crystal String
    reopen. A mutable SpStr must answer the same methods with the underlying
@@ -24915,7 +24936,8 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
        change.) */
     if (cr_class_init_in_body(g, pc) || (pc->is_struct && !pc->is_data)) { inh_init = 1; break; }
   }
-  int synth_init = !is_module && !ci->is_struct && !has_init && !inh_init && ci->nivars > 0;
+  int synth_init = !is_module && !ci->is_struct && !has_init && !inh_init &&
+                   !cr_class_include_init(g, ci, 0) && ci->nivars > 0;
 
   int all_ivars_typed = 1;
   if (!is_module)

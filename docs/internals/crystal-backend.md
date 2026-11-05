@@ -7868,6 +7868,23 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 660: an included module's `initialize` is not shadowed by the nil seed (1 BUILDFAIL→PASS) (2026-11-04)
+
+`class Box; include Sized; end` with `Sized#initialize(n)`, called as
+`Box.new(3)` through a class VALUE (`[Box].map { |c| c.new(3).n }`, emitted as
+Crystal's metaclass array), failed with `wrong number of arguments for
+'Sp_Box.new' (given 1, expected 0)`: the class carried the emitter's synthesized
+nil seed `def initialize; @n = nil; end` (added for a class with ivars but no
+`initialize` of its own), which SHADOWED the mixin's constructor. A new
+`cr_class_include_init` walks `included_mods`/`prepended_mods` transitively and
+`synth_init` now requires no such module to define `initialize` — Crystal's
+mixin already supplies it, and the ivar stays declared `T?`. The target is
+byte-identical to CRuby; the manifest delta is exactly that program
+(`test_dynamic_new_skips_modules` **BUILDFAIL→PASS**) and a 190-program
+include/inheritance subset shows exactly that one transition with **0
+regressions**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
+Recorded in `experiments/2026-11-04-included-module-initialize.md`.
+
 ### M3 iteration 659: a top-level qualified class declaration opens its declaring module (1 REFUSED→PASS) (2026-11-04)
 
 `class Text::Comparable` at the top level (its `module Text` declared elsewhere)
