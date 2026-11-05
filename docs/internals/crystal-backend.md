@@ -7868,6 +7868,20 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 681: run `20261105-014357` adopted (1,586 PASS) (2026-11-05)
+
+The driver's delta run at the iteration-680 HEAD (`94c61037a`) confirms **PASS
+1,586 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 272 / REFUSED 7,267** over 9,159
+programs, and `crystal_corpus_gate.sh` reports PASS (1,583 baselined, 0
+regressions). Its three transitions are exactly iteration 679, all
+BUILDFAIL→PASS (`test_ivar_recv_before_call_arg`, `test_generator_element_cycle`,
+`test_reader_operands_pure_read`); iteration 680's `String#count` arm is
+corpus-neutral as recorded. The baseline is re-baselined IN PLACE (three changed
+status rows, order and row count unchanged); the DIFF inventory is already clean
+at **32 classified rows: 0 fixable, 26 structural, 6 environmental**. Gate green
+(`JOBS=12`; ledger agree=107 refuse=19 diverge=2). No experiment note: this step
+changed no emitter or runtime code.
+
 ### M3 iteration 680: a zero-argument `String#count` raises Ruby's ArgumentError (corpus-neutral, probe-verified) (2026-11-05)
 
 Crystal's own `String#count` does not COMPILE with no arguments (its stdlib body

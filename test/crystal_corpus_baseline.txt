@@ -3120,7 +3120,7 @@ REFUSED     test_gem_toplevel_path
 REFUSED     test_gem_try_activate
 REFUSED     test_gem_version_compare
 REFUSED     test_gem_version_ruby_4
-BUILDFAIL   test_generator_element_cycle
+PASS        test_generator_element_cycle
 REFUSED     test_getter_index_write_evidence
 REFUSED     test_getter_index_write_many_owners
 REFUSED     test_getter_index_write_poly_receiver
@@ -4540,7 +4540,7 @@ REFUSED     test_ivar_presence_remove
 REFUSED     test_ivar_queue_not_array_evidence
 BUILDFAIL   test_ivar_recv_before_boxed_index_hash_block
 BUILDFAIL   test_ivar_recv_before_boxed_index_user_brackets
-BUILDFAIL   test_ivar_recv_before_call_arg
+PASS        test_ivar_recv_before_call_arg
 REFUSED     test_ivar_recv_string_handle
 REFUSED     test_ivar_reflection_object_wide
 REFUSED     test_ivar_reflection_object_wide_super
@@ -6785,7 +6785,7 @@ REFUSED     test_reader_dispatch_struct_member_handle
 REFUSED     test_reader_index_write
 REFUSED     test_reader_named_after_builtin
 REFUSED     test_reader_named_after_string_method
-BUILDFAIL   test_reader_operands_pure_read
+PASS        test_reader_operands_pure_read
 REFUSED     test_reader_or_assign_frozen
 REFUSED     test_reader_over_inherited_def
 REFUSED     test_reader_over_inherited_def_reopened

@@ -1,14 +1,42 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 680: a zero-argument `String#count` raises
-  Ruby's ArgumentError — corpus-neutral, probe-verified)
-Base commit: `3641c4571` (iteration 679, Array.new block index)
+Last updated: 2026-11-05 (iteration 681: run `20261105-014357` adopted —
+  1,586 PASS)
+Base commit: `94c61037a` (iteration 680, zero-arg String#count)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,583** adopted from `20261105-005838` (0 regressions against the 1,579
-baseline), **1,586 expected at HEAD** (679 +3); DIFF **32** adopted (0 fixable,
-26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **275** adopted
-(**272 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,267**.
-Corpus is **9,159** programs.
+PASS **1,586** adopted from `20261105-014357` (0 regressions against the 1,583
+baseline); DIFF **32** adopted (**0 fixable**, 26 structural / 6 environmental,
+**0 rows owed**); BUILDFAIL **272**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+**7,267**. Corpus is **9,159** programs.
+
+Status (iteration 681, 2026-11-05): **run `20261105-014357` adopted (1,586
+PASS).** The driver's delta run at the iteration-680 HEAD (`94c61037a`) confirms
+**PASS 1,586 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 272 / REFUSED 7,267** over
+9,159 programs, and `crystal_corpus_gate.sh` reports PASS (1,583 baselined, 0
+regressions). Its three transitions are exactly iteration 679, all
+BUILDFAIL→PASS (`test_ivar_recv_before_call_arg`, `test_generator_element_cycle`,
+`test_reader_operands_pure_read`); iteration 680's `String#count` arm is
+corpus-neutral as recorded there. The baseline is re-baselined IN PLACE (three
+changed status rows, order and row count unchanged); the DIFF inventory is
+already clean at **32 classified rows: 0 fixable, 26 structural, 6
+environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2). No
+experiment note (no source change).
+
+Next item, evidence-ordered: (1) the boxed-container / UNION MEMBER LIST rung —
+the fact behind every remaining dispatch and boxed-store failure measured so far
+(669/670/677/678/680/649/633/636/646): the receiver pin must see through a getter
+call, a union's members must be carried beside `cr_value_emitted_union`, and
+`cr_call_may_nil` needs a chain-wide bare callee lookup; (2) a first-class
+`method(:m)` VALUE (134 corpus programs mention `.method(:`; 130 are REFUSED);
+(3) a compile-time `define_method` (needs an analyzer-synthesized scope;
+measured); (4) the METHOD-VERSION family (10 DIFF rows — measured: the first
+version's body and a class-body constant computed between versions both need real
+version selection); (5) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (6) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header`; (7) a class-value `.new`
+surface for exceptions (`test_poly_set_backtrace`); (8) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers; (9) the BUILDFAIL frontier (272
+— re-run the survey for the next singleton).
 
 Status (iteration 680, 2026-11-05): **a zero-argument `String#count` raises
 Ruby's ArgumentError (corpus-neutral, probe-verified).** Crystal's own

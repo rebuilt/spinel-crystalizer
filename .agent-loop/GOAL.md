@@ -2014,6 +2014,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       ArgumentError (Crystal's own stdlib cannot compile that call); the corpus
       never exercises it (its sites are poly receivers) but the probe is
       byte-identical to CRuby. Counts unchanged.
+      Iteration 681 adopted run `20261105-014357`: **1,586 PASS / DIFF 32 /
+      EXITDIFF 2 / BUILDFAIL 272 / REFUSED 7,267**, its three transitions
+      exactly iteration 679 (all BUILDFAIL→PASS), 0 regressions, the baseline
+      re-baselined in place (three rows); the DIFF inventory is clean at 32 rows.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
