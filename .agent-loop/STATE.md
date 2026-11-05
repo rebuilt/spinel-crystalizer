@@ -1,13 +1,44 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 676: run `20261105-005838` adopted —
-  1,583 PASS)
-Base commit: `d3b76eeb0` (iteration 675, block void tail)
+Last updated: 2026-11-05 (iteration 677: `.lazy` on a step enumerator measured
+  and REVERTED; two-arg raise checked — no source change)
+Base commit: `2b1f6a657` (iteration 676, run `20261105-005838` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,583** adopted from `20261105-005838` (0 regressions against the 1,579
-baseline); DIFF **32** adopted (**0 fixable**, 26 structural / 6 environmental,
-**0 rows owed**); BUILDFAIL **275**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
-**7,267**. Corpus is **9,159** programs.
+baseline); DIFF **32** adopted (0 fixable, 26 structural / 6 environmental, **0
+rows owed**); BUILDFAIL **275**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,267**.
+Corpus is **9,159** programs.
+
+Status (iteration 677, 2026-11-05): **`.lazy` on a step enumerator measured and
+reverted; two-arg raise checked (no source change).** Crystal's iterators are
+lazy already and `Iterator#lazy` does not exist (probed), so
+`n.step.lazy.map { … }.first(2)` failed at the call. A candidate dropped `.lazy`
+when the receiver is a `step` call; measured, the next error is a UNION-block
+mismatch (`MapIterator(StepIterator(Int64, …), Int64, Float64).new …
+Proc(Float64, Float64)`) — the receiver is a union of two StepIterator
+instantiations and the block parameter carried one instantiation's element type,
+i.e. the member-list problem. No gain (manifest delta exactly that program), so
+it was reverted. Also verified that `raise ArgumentError, "boom"` already emits
+`raise(ArgumentError.new("boom"))` and agrees with CRuby — the corpus's remaining
+`wrong number of arguments for 'raise'` program is the parked class-value
+surface. Gate green (`--fast`; manifest PASS, inventory PASS at 32 rows, ledger
+agree=107 refuse=19 diverge=2). Counts unchanged: **PASS 1,583 / DIFF 32 (0
+fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 275 / REFUSED 7,267**. Recorded in
+`experiments/2026-11-05-lazy-step-measured.md`.
+
+Next item, evidence-ordered: (1) the emitted UNION MEMBER LIST — the missing fact
+behind every dispatch rung measured so far (669/670/677/649/633/636/646): carry
+the members beside `cr_value_emitted_union` and emit one `case` arm per member;
+670 and 677 both confirm a blanket helper is not enough; (2) a first-class
+`method(:m)` VALUE (134 corpus programs mention `.method(:`; 130 are REFUSED);
+(3) a compile-time `define_method` (needs an analyzer-synthesized scope;
+measured); (4) the METHOD-VERSION family (10 DIFF rows — the alias/version tests
+pin "the definition in effect where it appears"); (5) the remaining class-display
+row `test_class_own_to_s_inspect_display`; (6) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header`; (7) a class-value `.new`
+surface for exceptions (`test_poly_set_backtrace`, and the one remaining two-arg
+`raise`); (8) the `Time.parse`/`rfc2822`/`httpdate` class parsers; (9) the
+BUILDFAIL frontier (275 — re-run the survey for the next singleton).
 
 Status (iteration 676, 2026-11-05): **run `20261105-005838` adopted (1,583
 PASS).** The driver's delta run at the iteration-675 HEAD (`d3b76eeb0`) confirms

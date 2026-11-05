@@ -1994,6 +1994,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       iterations 672–675 (four BUILDFAIL→PASS and 673's recorded exposure), 0
       regressions, the baseline re-baselined in place (five rows); the DIFF
       inventory is clean at 32 rows.
+      Iteration 677 measured and REVERTED dropping `.lazy` on a step enumerator
+      (Crystal's iterators are lazy and have no `lazy`; the next error is a
+      union-block member mismatch), and verified `raise ArgumentError, "…"`
+      already agrees with CRuby. Counts unchanged.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

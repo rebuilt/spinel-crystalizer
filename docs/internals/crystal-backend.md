@@ -7868,6 +7868,23 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 677: `.lazy` on a step enumerator measured and reverted; two-arg raise checked (no source change) (2026-11-05)
+
+Crystal's iterators are lazy already and `Iterator#lazy` does not exist (probed),
+so `n.step.lazy.map { … }.first(2)` (`test_step_noarg_boxed_recv`) failed at the
+call. A candidate in `cr_emit_call_special` dropped `.lazy` when the receiver is
+a `step` call; measured, the next error was
+`MapIterator(StepIterator(Int64, …), Int64, Float64).new … Proc(Float64, Float64)`
+— the receiver is a UNION of two StepIterator instantiations and the block
+parameter carried one instantiation's element type, i.e. the member-list problem
+again. The change bought nothing (manifest delta exactly that program) and was
+REVERTED. Also checked: `raise ArgumentError, "boom"` already emits
+`raise(ArgumentError.new("boom"))` and agrees with CRuby, so the corpus's
+remaining `wrong number of arguments for 'raise'` program is the parked
+class-value surface (`k = WidgetError; raise k, "one"`), not this arm. Gate green
+(`--fast`; manifest PASS, inventory PASS at 32 rows). Counts unchanged: **PASS
+1,583 / DIFF 32 / BUILDFAIL 275 / REFUSED 7,267**.
+
 ### M3 iteration 676: run `20261105-005838` adopted (1,583 PASS) (2026-11-05)
 
 The driver's delta run at the iteration-675 HEAD (`d3b76eeb0`) confirms **PASS
