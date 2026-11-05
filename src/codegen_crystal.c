@@ -11462,10 +11462,86 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
 }
 
 /* ---- if / elsif / else (statement and expression) ---- */
+/* A comparison of a PURE container literal's size with an integer literal:
+   -1 unknown, 0 false, 1 true. The splat expansion emits one arm per argument
+   count, so a statically fixed length makes every other arm dead -- Crystal
+   still type-checks the dead arms, and one of them can be the arm that does
+   not compile (a boxed empty splat read as a typed argument). */
+static int cr_static_cmp(CrGen *g, int pred) {
+  pred = cr_peek(g, pred);
+  if (pred < 0 || nt_kind(g->nt, pred) != NK_CallNode) return -1;
+  const char *pn = nt_str(g->nt, pred, "name");
+  if (!pn || !(sp_streq(pn, "==") || sp_streq(pn, "!="))) return -1;
+  int pc = 0; const int *pv = call_args(g->nt, pred, &pc);
+  int recv = nt_ref(g->nt, pred, "receiver");
+  if (pc != 1 || recv < 0) return -1;
+  recv = cr_peek(g, recv);
+  if (nt_kind(g->nt, recv) != NK_CallNode) return -1;
+  const char *sn = nt_str(g->nt, recv, "name");
+  int sac = 0;
+  call_args(g->nt, recv, &sac);
+  if (!sn || !(sp_streq(sn, "size") || sp_streq(sn, "length")) || sac != 0)
+    return -1;
+  int sz = cr_peek(g, nt_ref(g->nt, recv, "receiver"));
+  NodeKind sk = sz >= 0 ? nt_kind(g->nt, sz) : NK_NONE;
+  if (nt_kind(g->nt, pv[0]) != NK_IntegerNode) return -1;
+  long long want = nt_int(g->nt, pv[0], "value", -1);
+  /* An empty container CONSTRUCTOR (`Array(…)`/`Hash(…)` in the desugar's
+     spelling) has size 0. */
+  if (sk == NK_CallNode) {
+    const char *cn2 = nt_str(g->nt, sz, "name");
+    int carg = 0; call_args(g->nt, sz, &carg);
+    int cr2 = nt_ref(g->nt, sz, "receiver");
+    if (!cn2 || !sp_streq(cn2, "new") || carg != 0 || cr2 < 0 ||
+        nt_kind(g->nt, cr2) != NK_ConstantReadNode) return -1;
+    int eq2 = (want == 0);
+    return sp_streq(pn, "!=") ? !eq2 : eq2;
+  }
+  if (sk != NK_ArrayNode && sk != NK_HashNode) return -1;
+  int en = 0; const int *els = nt_arr(g->nt, sz, "elements", &en);
+  for (int i = 0; i < en; i++) {
+    if (nt_kind(g->nt, els[i]) == NK_SplatNode ||
+        nt_kind(g->nt, els[i]) == NK_AssocSplatNode ||
+        nt_kind(g->nt, els[i]) == NK_SplatNode) return -1;
+    if (!cr_node_is_pure_read(g, els[i])) return -1;
+  }
+  int eq = ((long long)en == want);
+  return sp_streq(pn, "!=") ? !eq : eq;
+}
+
+/* Emit ONLY the taken branch of a statically decided `if` (value position is
+   the same: the branch expression is the answer). */
+static void cr_emit_if_folded(CrGen *g, int then, int sub, Buf *b, int indent) {
+  if (then >= 0) { cr_emit_stmts(g, then, b, indent); return; }
+  if (sub >= 0) {
+    NodeKind k = nt_kind(g->nt, sub);
+    if (k == NK_IfNode) { cr_emit_if_folded(g, -1, sub, b, indent); return; }
+    if (k == NK_ElseNode) { cr_emit_stmts(g, nt_ref(g->nt, sub, "statements"), b, indent); return; }
+  }
+  cr_indent(b, indent);
+  buf_puts(b, "nil\n");
+}
+
 static void cr_emit_if(CrGen *g, int id, Buf *b, int indent) {
   int pred = nt_ref(g->nt, id, "predicate");
   int then = nt_ref(g->nt, id, "statements");
   int sub  = nt_ref(g->nt, id, "subsequent");
+  {
+    int fc = cr_static_cmp(g, pred);
+    if (fc >= 0) {
+      int sub_main = sub;
+      if (fc) {
+        cr_emit_if_folded(g, then, -1, b, indent);
+      } else {
+        NodeKind sk = sub >= 0 ? nt_kind(g->nt, sub) : NK_NONE;
+        if (sk == NK_IfNode) cr_emit_if_folded(g, -1, sub_main, b, indent);
+        else if (sk == NK_ElseNode)
+          cr_emit_if_folded(g, nt_ref(g->nt, sub, "statements"), -1, b, indent);
+        else { cr_indent(b, indent); buf_puts(b, "nil\n"); }
+      }
+      return;
+    }
+  }
 
   /* `return x if u.nil?` in a program that gives a class its own `nil?` (see
      cr_def_name): Ruby's answer is the class's method for an instance and

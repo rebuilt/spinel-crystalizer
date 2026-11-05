@@ -7868,6 +7868,29 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 723: a statically decided `literal.size == n` arm is folded (1 BUILDFAIL→PASS) (2026-11-05)
+
+The 719 exposure `test_splat_typed_scalar_into_builtin` showed the splat desugar
+emitting one arm per argument count: when the spread is statically empty only the
+count-0 arm is live, but Crystal still type-checks the dead arms and one of them
+passes a boxed empty-array element to `Array#first`
+(`expected argument #1 … to be Int, not SpValue`). Iteration 722 measured this
+and could not find the arm because PRISM spells the comparison `length` (printed
+as `.size()` only later by the name translation). `cr_emit_if` now folds a
+statically decided predicate (`cr_static_cmp`): `==`/`!=` between
+`<container>.size`/`.length` (with parentheses unwrapped through `cr_peek`) and
+an integer literal, where the container is a splat-free array/hash literal whose
+elements are all PURE reads (so dropping its evaluation is unobservable) or an
+empty container constructor (`Array(…)`/`Hash(…)` with no arguments, the
+desugar's spelling); `cr_emit_if_folded` emits only the taken branch (the else
+chain and `nil` included). `test_splat_typed_scalar_into_builtin`
+BUILDFAIL→**PASS**, byte-identical to CRuby (all five splat shapes, including
+`[1,2].first(*nil)`). Manifest delta exactly ONE program; no PASS regressions, no
+new DIFF. Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,617 expected / DIFF 32
+(0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 270 expected / REFUSED
+7,238**. Recorded in `experiments/2026-11-05-static-size-fold.md`.
+
 ### M3 iteration 722: `include A::B` with a qualified module path (2 REFUSED→PASS, 1 exposure) (2026-11-05)
 
 The `side-effecting statement in a class/module body` sole-obstacle bucket (31

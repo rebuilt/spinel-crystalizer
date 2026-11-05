@@ -2293,6 +2293,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_reader_over_inherited_def_same_leaf` REFUSED→PASS with one recorded
       exposure (`test_compact_class_path_namespace`, the naming model), so HEAD
       should read **1,616 PASS, DIFF 32, BUILDFAIL 271, REFUSED 7,238**.
+      Iteration 723 folds a statically decided `==`/`!=` between a pure
+      container literal's `.size`/`.length` and an integer, so the dead arms of
+      a statically empty splat expansion are not emitted (Prism spells the
+      comparison `length`; that was why the 722 attempt missed).
+      `test_splat_typed_scalar_into_builtin` BUILDFAIL→PASS with exactly one
+      manifest row and no new DIFF, so HEAD should read **1,617 PASS, DIFF 32,
+      BUILDFAIL 270, REFUSED 7,238**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

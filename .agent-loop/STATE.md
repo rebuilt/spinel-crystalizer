@@ -1,14 +1,46 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 722: qualified `include A::B` — 2
-  REFUSED→PASS, 1 exposure)
-Base commit: `ec0310ff7` (iteration 721, run `20261105-131626` adopted)
+Last updated: 2026-11-05 (iteration 723: statically decided `literal.size == n`
+  arm folded — 1 BUILDFAIL→PASS)
+Base commit: `fcde9e625` (iteration 722, qualified `include A::B`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,614** adopted from `20261105-131626` (0 regressions), **1,616 expected
-at HEAD** (722 +2); DIFF **32** adopted (0 fixable, 26 structural / 6
-environmental, **0 rows owed**); BUILDFAIL **271 expected at HEAD** (722's one
-recorded exposure); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,238 expected at
-HEAD**. Corpus is **9,159** programs.
+PASS **1,614** adopted from `20261105-131626` (0 regressions), **1,617 expected
+at HEAD** (722 +2 and 723 +1, landed after the run); DIFF **32** adopted (0
+fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **270
+expected at HEAD** (722's exposure, 723's gain); EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **7,238 expected at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 723, 2026-11-05): **static size fold (1 BUILDFAIL→PASS).** The
+splat desugar emits one arm per argument count; when the spread is statically
+empty the only live arm is count 0, but Crystal still type-checks the dead arms,
+and one passes a boxed empty-array element to `Array#first`. Iteration 722 could
+not find the arm because Prism spells the comparison `length` (printed as
+`.size()` later). `cr_emit_if` now folds a statically decided predicate
+(`cr_static_cmp`): `==`/`!=` between `<container>.size`/`.length` (parentheses
+unwrapped via `cr_peek`) and an integer literal, where the container is a
+splat-free array/hash literal of PURE elements or an empty container constructor;
+the taken branch is emitted alone. `test_splat_typed_scalar_into_builtin`
+BUILDFAIL→**PASS**, byte-identical to CRuby; manifest delta exactly ONE program;
+no PASS regressions, no new DIFF. Gate green (`JOBS=12`; manifest PASS,
+inventory PASS at 32 rows, ledger agree=108 refuse=19 diverge=2). Counts at
+HEAD: **PASS 1,617 expected / DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 /
+BUILDFAIL 270 expected / REFUSED 7,238**. Recorded in
+`experiments/2026-11-05-static-size-fold.md`.
+
+Next item, evidence-ordered: (1) the naming model for a top-level `class A::B`
+beside nested module paths (`test_compact_class_path_namespace`, the 722
+exposure); (2) `assoc`/`rassoc` on a boxed HASH with `Hash#to_proc`; (3) the
+boxed merge-block value model (`sp_hash_merge_any`); (4) the mutable-String VALUE
+model; (5) the re-iterable enumerator value (`peek`/`rewind`;
+`test_issue_3229`); (6) the bound-method VALUE model (134 programs); (7) a
+compile-time `define_method`; (8) the METHOD-VERSION family (10 DIFF rows); (9)
+the class-display row `test_class_own_to_s_inspect_display`; (10)
+`value_leaves_logic` / `nested_while_shared_header`; (11) a class-value `.new`
+surface for exceptions (`test_poly_set_backtrace`); (12) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc, Time#to_a
+and `Time#to_r`; (13) the per-name refusal remainder (`<<` 147, `respond_to?`
+58); (14) the BUILDFAIL frontier (270 — re-run the survey for the next
+singleton).
 
 Status (iteration 722, 2026-11-05): **qualified `include A::B` (2 REFUSED→PASS,
 1 exposure).** `cr_include_decl` refused a `ConstantPathNode` argument (the leaf
