@@ -1,14 +1,49 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 702: one-argument `Array#append` follows
-  `push` — 1 REFUSED→PASS, 1 exposure)
-Base commit: `c1e14b27b` (iteration 701, run `20261105-071355` adopted)
+Last updated: 2026-11-05 (iteration 703: fresh-literal push lift — 1
+  BUILDFAIL→PASS)
+Base commit: `a659fa559` (iteration 702, one-argument `Array#append`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,596** adopted from `20261105-071355` (0 regressions), **1,597 expected
-at HEAD** (702 +1); DIFF **32** adopted (0 fixable, 26 structural / 6
-environmental, **0 rows owed**); BUILDFAIL **272 expected at HEAD** (702's one
-recorded exposure); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,256 expected at
-HEAD**. Corpus is **9,159** programs.
+PASS **1,596** adopted from `20261105-071355` (0 regressions), **1,598 expected
+at HEAD** (702 +1 and 703 +1); DIFF **32** adopted (0 fixable, 26 structural / 6
+environmental, **0 rows owed**); BUILDFAIL **271 expected at HEAD** (702's
+exposure balanced by 703's gain); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,256
+expected at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 703, 2026-11-05): **fresh-literal push lift (1
+BUILDFAIL→PASS).** `p [1, 2].push("x")` emitted
+`[1_i64, 2_i64].tap { |t| sp_store_any(t, "x") }`, and `sp_store_any` has only
+`Array(SpValue)` and `Array(T), x : T` overloads, so a concrete `Array(Int64)`
+receiving a String matched neither. `cr_lit_push_needs_lift` now detects a
+non-empty literal (no splat element) whose mapped element types do not include
+the argument's mapped type (or whose argument has no concrete spelling), and the
+store path emits the literal as the boxed carrier
+`([sp_box(e0), …] of SpValue)`, so Ruby's run-time widening happens and the
+`Array(SpValue)` overload is chosen; element evaluation order is unchanged.
+`test_bundle_int_a` BUILDFAIL→**PASS**, byte-identical to CRuby; manifest delta
+exactly ONE program, **0 regressions**, no new DIFF and no exposure. Same-type
+pushes are untouched. Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32
+rows, ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,598
+expected / DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 271
+expected / REFUSED 7,256**. Recorded in
+`experiments/2026-11-05-fresh-literal-push-lift.md`.
+
+Next item, evidence-ordered: (1) the re-iterable / boxed-container VALUE rungs —
+the fact behind every remaining dispatch (691's poly `count` else arm), boxed-store,
+boxed-merge-block and enumerator failure measured so far
+(669/670/677/678/680/682/683/689/691/649/633/636/646); (2) the same lift for a
+NON-literal fresh receiver (`[*a].append("s")`, `("1 2".split << 3)`) and the
+multi-argument push arm (`[a, 2].push("y", "z")`) — measured, all still
+REFUSED; (3) the `update`-block translation (measured, blocked on (1)); (4) the
+bound-method VALUE model (134 programs; measured: 385 `.call` + 51 `&` sites);
+(5) a compile-time `define_method` (needs an analyzer-synthesized scope;
+measured); (6) the METHOD-VERSION family (10 DIFF rows); (7) the remaining
+class-display row `test_class_own_to_s_inspect_display`; (8) the SAME `__enum_`
+link for `value_leaves_logic` / `nested_while_shared_header`; (9) a class-value
+`.new` surface for exceptions (`test_poly_set_backtrace`); (10) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc and
+Time#to_a; (11) the per-name refusal remainder (`<<` 147, `respond_to?` 58);
+(12) the BUILDFAIL frontier (271 — re-run the survey for the next singleton).
 
 Status (iteration 702, 2026-11-05): **one-argument `Array#append` follows
 `push` (1 REFUSED→PASS, 1 exposure).** Iteration 686 gated the `append`→`push`

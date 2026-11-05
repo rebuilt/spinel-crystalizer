@@ -7868,6 +7868,28 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 703: fresh-literal push lift to the boxed carrier (1 BUILDFAIL→PASS) (2026-11-05)
+
+`p [1, 2].push("x")` emitted `[1_i64, 2_i64].tap { |t| sp_store_any(t, "x") }`,
+but `sp_store_any` has only `Array(SpValue)` (boxes) and `Array(T), x : T`
+(keeps a concrete element) overloads, so a concrete `Array(Int64)` receiving a
+String matched neither — Crystal rejected the call where Ruby widens the fresh
+array at run time. `cr_lit_push_needs_lift` now detects a non-empty `NK_ArrayNode`
+receiver with no splat element whose mapped element types do not include the
+argument's mapped type (or whose argument has no concrete spelling), and the
+store path emits the literal as the boxed carrier
+`([sp_box(e0), sp_box(e1)] of SpValue)`; the elements still evaluate before the
+arguments, preserving Ruby's order. Same-type pushes (`[1,2].push(3)`,
+`["a"].push("b")`) are untouched, keeping the blast radius to genuinely widening
+shapes. `test_bundle_int_a` BUILDFAIL→**PASS**, byte-identical to CRuby; manifest
+delta exactly ONE program, no exposure, no new DIFF. The append residual stays
+REFUSED (`[*a].append("s")`, `("1 2".split << 3)` and the multi-argument push)
+because those need the same lift for a non-literal receiver or a separate arm.
+Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger
+agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,598 expected / DIFF 32
+(0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 271 expected / REFUSED
+7,256**. Recorded in `experiments/2026-11-05-fresh-literal-push-lift.md`.
+
 ### M3 iteration 702: one-argument `Array#append` follows `push` (1 REFUSED→PASS, 1 exposure) (2026-11-05)
 
 Iteration 686 gated the `append`→`push` translation to two or more arguments

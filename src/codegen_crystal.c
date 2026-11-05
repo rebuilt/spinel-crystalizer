@@ -13038,6 +13038,35 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
   return 0;
 }
 
+/* A FRESH non-empty array literal whose concrete element type cannot hold a
+   pushed argument: the analyzer widened the array, so Ruby widens it at run
+   time, and the emitted concrete literal must be rebuilt as the boxed carrier
+   before a store. True only for a literal with no splat element (a splat's
+   elements are spread by the literal emitter, not boxed here) whose mapped
+   element type differs from the argument's mapped type. */
+static int cr_lit_push_needs_lift(CrGen *g, int recv, int arg) {
+  if (recv < 0 || arg < 0 || nt_kind(g->nt, recv) != NK_ArrayNode) return 0;
+  int en = 0; const int *els = nt_arr(g->nt, recv, "elements", &en);
+  if (en <= 0) return 0;
+  for (int i = 0; i < en; i++)
+    if (nt_kind(g->nt, els[i]) == NK_SplatNode) return 0;
+  Buf ab; memset(&ab, 0, sizeof ab);
+  int have_arg = cr_map_type(g, comp_ntype(g->c, arg), &ab) && ab.p;
+  /* An argument with no concrete spelling (a union/opaque value) cannot be
+     typed into a concrete array, so the boxed carrier is the only home. */
+  if (!have_arg) { free(ab.p); return 1; }
+  int matches = 0;
+  for (int i = 0; i < en && !matches; i++) {
+    Buf eb; memset(&eb, 0, sizeof eb);
+    if (cr_map_type(g, comp_ntype(g->c, els[i]), &eb) && eb.p &&
+        strcmp(eb.p, ab.p) == 0)
+      matches = 1;
+    free(eb.p);
+  }
+  free(ab.p);
+  return !matches;
+}
+
 /* A call on a widened (poly) receiver, and the boxed push into a widened
    array: nil?, the sp_send dynamic dispatch with its unbox, and the boxing
    push. Returns 1 when it emitted the call. */
@@ -13544,7 +13573,9 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
     if (append_name && !param_spstr_array && !(elem_read && strish_arg) &&
         (pt == TY_POLY_ARRAY || poly_arrayish ||
          (local_empty_array && spstr_arg) ||
-         cr_value_emitted_union(g, recv))) {
+         cr_value_emitted_union(g, recv) ||
+         (nt_kind(g->nt, recv) == NK_ArrayNode && argc == 1 &&
+          cr_lit_push_needs_lift(g, recv, argv[0])))) {
       g->uses_store_any = 1;
       if (spstr_arg) g->uses_box_spstr = 1;
       /* `sp_store_any` answers Nil; Ruby's push/`<<` answer the receiver, so
@@ -13552,7 +13583,25 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
          answers it, and each argument is stored in order. */
       char tz1[32];
       snprintf(tz1, sizeof tz1, "__spz%d", g->tmp_seq++);
-      cr_emit_recv(g, recv, b);
+      /* A FRESH non-empty literal whose concrete element type cannot hold the
+         argument (the analyzer widened the array, Ruby widens it at run time)
+         cannot pass the concrete array to sp_store_any: no overload accepts
+         `Array(Int64)` with a String. Spell the literal as the boxed carrier
+         instead -- Ruby's widening -- so the store has its `Array(SpValue)`
+         overload. The elements are evaluated before the arguments, as in
+         Ruby's left-to-right order. */
+      if (nt_kind(g->nt, recv) == NK_ArrayNode && argc == 1 &&
+          cr_lit_push_needs_lift(g, recv, argv[0])) {
+        int en = 0; const int *els = nt_arr(g->nt, recv, "elements", &en);
+        buf_puts(b, "([");
+        for (int i = 0; i < en; i++) {
+          if (i) buf_puts(b, ", ");
+          cr_emit_boxed(g, els[i], b);
+        }
+        buf_puts(b, "] of SpValue)");
+      } else {
+        cr_emit_recv(g, recv, b);
+      }
       buf_printf(b, ".tap { |%s| ", tz1);
       for (int i = 0; i < argc; i++) {
         buf_printf(b, "sp_store_any(%s, ", tz1);

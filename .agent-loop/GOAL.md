@@ -2152,6 +2152,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       REFUSED→BUILDFAIL exposure (`test_ptr_array_push_poly_value`, whose push
       form fails identically), so HEAD should read **1,597 PASS, DIFF 32,
       BUILDFAIL 272, REFUSED 7,256**.
+      Iteration 703 lifts a FRESH non-empty typed array literal pushed a foreign
+      element to the boxed carrier
+      (`([sp_box(e0), …] of SpValue)`), because `sp_store_any` has no overload
+      for `Array(Int64)` + String; `cr_lit_push_needs_lift` gates it on the
+      element types, so same-type pushes are untouched.
+      `test_bundle_int_a` BUILDFAIL→PASS with exactly one manifest row, no
+      exposure, so HEAD should read **1,598 PASS, DIFF 32, BUILDFAIL 271,
+      REFUSED 7,256**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
