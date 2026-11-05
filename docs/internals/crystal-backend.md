@@ -7868,6 +7868,31 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 699: `sort_by!` through the Ruby comparator + Bool/nil `<=>` (1 BUILDFAIL→PASS) (2026-11-05)
+
+`test_sort_by_bool_key`'s `b.sort_by! { |x| false }` failed inside Crystal's own
+stdlib (`crystal/src/array.cr:1765`: `undefined method '<=>' for Bool`), because
+Crystal's `sort_by!` compares its keys with `<=>`. Ruby's `sort_by` is a STABLE
+Schwartzian transform that calls the key block once per element in input order,
+and the backend already spells that as `sp_sort_by_any`. `sort_by!` with a block
+on an Array now emits `sp_sort_by_bang_any(recv) { … }`, which sorts a fresh
+array with that lowering and `replace`s the receiver's contents, so the
+receiver's identity, aliases and self-answer all hold. Completing the comparator:
+`sp_cmp_any` gained the Bool arm (0 for equal values, the cmp_failed
+ArgumentError otherwise — Ruby's Object#<=>) and the two-nil arm, `sp_cmp_user`
+renders `true`/`false`/`nil` on the right by inspect, and a value-position
+Bool-pair `<=>` is spelled `(recv == arg ? 0 : nil)` in `cr_emit_binop_call`.
+Manifest delta 40 programs (the shared comparator prelude plus the `sort_by!`
+route); a targeted 40-program corpus run reports 36 PASS / 4 BUILDFAIL and the
+target is the ONLY status change against the baseline (BUILDFAIL→PASS) — **0
+PASS regressions**, no new DIFF. Gate green (`JOBS=12`; manifest PASS, inventory
+PASS at 32 rows, ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS
+1,595 expected / DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 271
+expected / REFUSED 7,259**. Measured residual, recorded in the note: Crystal's
+`sort` invokes the comparator in the opposite operand order from CRuby's on a
+two-element receiver, so an incomparable pair's error text names the operands
+reversed; no corpus program prints one through the new arms.
+
 ### M3 iteration 698: Ruby's Object#<=> rule for user-object operands (1 BUILDFAIL→PASS) (2026-11-05)
 
 `test_object_spaceship_default` (`o <=> o`, `o <=> C.new`, `o <=> D.new`) could

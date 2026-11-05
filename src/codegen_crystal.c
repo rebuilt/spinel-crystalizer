@@ -531,6 +531,8 @@ typedef struct {
                            append helper is appended only then. */
   int uses_sort_by_any; /* sort_by with a block over a poly array was emitted;
                            the stable Schwartzian lowering is appended then. */
+  int uses_sort_by_bang_any; /* sort_by! with a block was emitted; the in-place
+                           wrapper over the same lowering is appended then. */
   int uses_arr_new_ruby; /* Array.new with a dynamic size was emitted; the
                            helper answering Ruby's "negative array size"
                            message is appended then. */
@@ -12466,6 +12468,16 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
   if (recv >= 0 && argc == 1 && sp_streq(name, "<=>") &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
     TyKind a = comp_ntype(g->c, recv), b2 = comp_ntype(g->c, argv[0]);
+    /* Ruby's true/false inherit Object#<=>: 0 for the equal value, nil
+       otherwise. Crystal's Bool has no `<=>` at all. */
+    if (a == TY_BOOL && b2 == TY_BOOL) {
+      buf_puts(b, "(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, " == ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, " ? 0 : nil)");
+      return 1;
+    }
     if (ty_is_object(a) && ty_is_object(b2)) {
       int same_cls = ty_object_class(a) == ty_object_class(b2);
       int has_eq = cr_user_method_ok(g, "==", a, 0) ||
@@ -21547,6 +21559,22 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       cr_mark_unsupported(g, id, "sort_by! without a block");
       buf_puts(b, "nil");
       return 1;
+    } else if (sp_streq(name, "sort_by!") && block >= 0) {
+      /* Ruby's sort_by is a STABLE Schwartzian transform and calls the key
+         block once per element in input order; Crystal's own sort_by! is
+         unstable and compares the keys with `<=>`, which a Bool (or any other
+         non-Comparable key) does not define -- a build error inside Crystal's
+         stdlib. Route the in-place form through the same Ruby lowering: the
+         helper sorts a fresh array and replaces the receiver's contents, so
+         aliases observe the new order and the call still answers the receiver. */
+      g->uses_cmp_any = 1;
+      g->uses_sort_by_any = 1;
+      g->uses_sort_by_bang_any = 1;
+      buf_puts(b, "sp_sort_by_bang_any(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ") ");
+      cr_emit_block(b, g, block, 0, recv, "sort_by!");
+      return 1;
     } else if (sp_streq(name, "uniq!") && g->cur_ctx.value) {
       cr_mark_unsupported(g, id, "the value of a uniq! (Ruby answers nil when "
                                  "nothing was removed; Crystal answers the receiver)");
@@ -28998,6 +29026,10 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "   .sort { |x, y| r = sp_cmp_any(x[0], y[0]); r != 0 ? r : (x[1] <=> y[1]) }\n"
     "   .map { |t| t[2] }\n"
     "end\n\n");
+  if (g.uses_sort_by_bang_any) buf_puts(&b,
+    "def sp_sort_by_bang_any(a : Array(E), &block : E -> K) : Array(E) forall E, K\n"
+    "  a.replace(sp_sort_by_any(a) { |e| block.call(e) })\n"
+    "end\n\n");
 
   /* Ruby's Array.new raises ArgumentError("negative array size"); Crystal's
      text is "Negative array size: -1". Both arguments are evaluated before the
@@ -29036,14 +29068,21 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    return xi <=> yi if xi.is_a?(Int64) && yi.is_a?(Int64)\n"
     "    r = xi.to_f64 <=> yi.to_f64\n"
     "    return r unless r.nil?\n"
+    "  elsif x.is_a?(Bool) && y.is_a?(Bool)\n"
+    "    # Ruby's Object#<=>: 0 for the equal value, nil otherwise (which the\n"
+    "    # sort/min/max comparator position turns into the cmp_failed raise).\n"
+    "    return 0 if x == y\n"
+    "  elsif x.nil? && y.nil?\n"
+    "    # NilClass#<=> answers 0 for the two-nil pair.\n"
+    "    return 0\n"
     "  end\n"
     "  return sp_cmp_user(x, y)\n"
     "end\n\n"
     "def sp_cmp_user(x, y) : Int32\n"
     "  # Ruby's cmp_failed renders the RIGHT operand by VALUE for the immediate\n"
-    "  # kinds (Integer/Float/Symbol: `99`, `1.5`, `:sym`) and by CLASS name for\n"
-    "  # everything else (`String`), and the left one by class either way.\n"
-    "  d = y.is_a?(Int) || y.is_a?(Float) || y.is_a?(Symbol) ? y.inspect : sp_ruby_class_name(y)\n"
+    "  # kinds (Integer/Float/Symbol/true/false/nil: `99`, `1.5`, `:sym`) and by\n"
+    "  # CLASS name for everything else (`String`), and the left one by class.\n"
+    "  d = y.is_a?(Int) || y.is_a?(Float) || y.is_a?(Symbol) || y.is_a?(Bool) || y.nil? ? y.inspect : sp_ruby_class_name(y)\n"
     "  raise ArgumentError.new(\"comparison of #{sp_ruby_class_name(x)} with #{d} failed\")\n"
     "end\n\n");
   /* A user class that defines `<=>` answers the comparison; the helper is

@@ -1,15 +1,56 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 698: Ruby's Object#<=> fallback for
-  user-object operands — 1 BUILDFAIL→PASS)
-Base commit: `d5d43c1a6` (iteration 697, run `20261105-055305` adopted)
+Last updated: 2026-11-05 (iteration 699: `sort_by!` through the Ruby
+  comparator + Bool/nil `<=>` — 1 BUILDFAIL→PASS)
+Base commit: `9d6632c3e` (iteration 698, Ruby's Object#<=> rule)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,592** adopted from `20261105-055305` (0 regressions), **1,594 expected
-at HEAD** (696 +1 and 698 +1, landed after the run); DIFF **32** adopted (0
-fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **272
-expected at HEAD** (273 at the run's HEAD, 696's splat gain moved one); EXITDIFF
-2; BUILDTIMEOUT 0; REFUSED **7,259 expected at HEAD**. Corpus is **9,159**
-programs.
+PASS **1,592** adopted from `20261105-055305` (0 regressions), **1,595 expected
+at HEAD** (696 +1, 698 +1 and 699 +1, landed after the run); DIFF **32** adopted
+(0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **271
+expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,259 expected at
+HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 699, 2026-11-05): **`sort_by!` through the Ruby comparator +
+Bool/nil `<=>` (1 BUILDFAIL→PASS).** `test_sort_by_bool_key`'s
+`b.sort_by! { |x| false }` failed inside Crystal's stdlib `sort_by!`
+(`undefined method '<=>' for Bool`). `sort_by!` with a block on an Array now
+emits `sp_sort_by_bang_any(recv) { … }`, which sorts a fresh array with the
+existing stable `sp_sort_by_any` lowering and `replace`s the receiver's
+contents (identity, aliases and the self-answer all hold; Ruby's `sort_by` is
+stable, Crystal's stdlib one is not). `sp_cmp_any` gained the Bool arm (0 for
+equal values, the cmp_failed ArgumentError otherwise — Ruby's Object#<=>) and
+the two-nil arm, and `sp_cmp_user` renders `true`/`false`/`nil` on the right by
+inspect. `cr_emit_binop_call` also spells a Bool-pair `<=>` in VALUE position as
+`(recv == arg ? 0 : nil)`. Manifest delta 40 programs (the shared comparator
+prelude plus the `sort_by!` route); a 40-program targeted corpus run reports 36
+PASS / 4 BUILDFAIL with the target the ONLY status change against the baseline
+(BUILDFAIL→PASS) — **0 PASS regressions**, no new DIFF. Gate green (`JOBS=12`;
+manifest PASS, inventory PASS at 32 rows, ledger agree=107 refuse=19 diverge=2).
+Counts at HEAD: **PASS 1,595 expected / DIFF 32 (0 fixable; 0 rows owed) /
+EXITDIFF 2 / BUILDFAIL 271 expected / REFUSED 7,259**. Measured residual: Crystal's
+`sort` calls the comparator in the opposite operand order from CRuby's on a
+two-element receiver, so an incomparable pair's error message names the operands
+reversed (recorded in the note; no corpus program prints one through the new
+arms). Recorded in `experiments/2026-11-05-sortby-bang-noncomparable-keys.md`.
+
+Next item, evidence-ordered: (1) the re-iterable / boxed-container VALUE rungs —
+the fact behind every remaining dispatch (691's poly `count` else arm), boxed-store,
+boxed-merge-block and enumerator failure measured so far
+(669/670/677/678/680/682/683/689/691/649/633/636/646); (2) the one-argument
+`Array#append` remainder (5 measured exposures) and the `update`-block
+translation (measured, blocked on (1)); (3) the bound-method VALUE model (134
+programs; measured: 385 `.call` + 51 `&` sites); (4) a compile-time
+`define_method` (needs an analyzer-synthesized scope; measured); (5) the
+METHOD-VERSION family (10 DIFF rows); (6) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (7) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header`; (8) a class-value `.new`
+surface for exceptions (`test_poly_set_backtrace`); (9) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc and
+Time#to_a; (10) `Hash#flatten`'s negative depth; (11) the per-name refusal
+remainder (`<<` 147, `respond_to?` 58); (12) the BUILDFAIL frontier (271 — the
+`20261105-035440` survey's largest cluster is 3 (`Hash(…)#[]=` key kind), then
+singletons dominated by `#[]=` key/value kinds and `Array(SpValue)` stores — the
+boxed container model of (1)).
 
 Status (iteration 698, 2026-11-05): **Ruby's Object#<=> fallback (1
 BUILDFAIL→PASS).** `test_object_spaceship_default` (`o <=> o`, `o <=> C.new`,

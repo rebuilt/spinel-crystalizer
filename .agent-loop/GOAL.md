@@ -2118,6 +2118,18 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       manifest row and no new DIFF, so HEAD should read **1,594 PASS, DIFF 32,
       BUILDFAIL 272, REFUSED 7,259**. (The `sort_by_bool_key` singleton is a
       different seam: Crystal's stdlib `sort_by!` needs a Comparable key.)
+      Iteration 699 routes `sort_by!` with a block on an Array through
+      `sp_sort_by_bang_any` (the stable `sp_sort_by_any` lowering plus an
+      in-place `replace`), adds the Bool and two-nil arms to `sp_cmp_any` (with
+      `sp_cmp_user` rendering true/false/nil on the right by inspect), and
+      spells a value-position Bool-pair `<=>` as `(recv == arg ? 0 : nil)`.
+      `test_sort_by_bool_key` BUILDFAIL→PASS; manifest delta 40 programs, a
+      40-program targeted run 36 PASS / 4 BUILDFAIL with the target the only
+      status change (0 regressions), so HEAD should read **1,595 PASS, DIFF 32,
+      BUILDFAIL 271, REFUSED 7,259**. Measured residual: Crystal's `sort` calls
+      the comparator in the opposite operand order from CRuby's on a two-element
+      receiver, so an incomparable pair's error text names the operands reversed
+      (recorded; no corpus program prints one through the new arms).
       The
       previous adoptions were 1,090 from
       `20261029-014342`
