@@ -7868,6 +7868,27 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 722: `include A::B` with a qualified module path (2 REFUSED→PASS, 1 exposure) (2026-11-05)
+
+The `side-effecting statement in a class/module body` sole-obstacle bucket (31
+programs) contained qualified module includes. `cr_include_decl` refused a
+`ConstantPathNode` argument, its comment noting that the leaf alone is ambiguous
+with a same-named top-level module and that the analyzer's transplant used the
+flat name — so a class body with `include A::B` was refused wholesale. It now
+emits `include <full path>` through a new `cr_emit_const_path_text` (which walks
+the parent chain and prints `A::B`), naming exactly the module the analyzer
+resolved; builtin mixins keep their existing handling. `test_include_constant_path`
+and `test_reader_over_inherited_def_same_leaf` REFUSED→**PASS**, byte-identical
+to CRuby (a `module A; module B; …; class C; include A::B; end` probe prints
+"hi" in both languages). Manifest delta 3 programs: the two gains plus one
+REFUSED→BUILDFAIL exposure (`test_compact_class_path_namespace`, whose next seam
+is the naming model — a top-level `class WebPush::Connections` declaration
+versus the path `WebPush::Connections::Stages`). No PASS regressions, no new
+DIFF. Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,616 expected / DIFF 32
+(0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 271 expected / REFUSED
+7,238**. Recorded in `experiments/2026-11-05-qualified-include.md`.
+
 ### M3 iteration 721: run `20261105-131626` adopted (1,614 PASS) (2026-11-05)
 
 The driver's delta run at the iteration-720 HEAD confirms **PASS 1,614 / DIFF 32

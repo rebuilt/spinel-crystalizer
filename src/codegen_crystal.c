@@ -25205,6 +25205,29 @@ static int cr_name_reopened(CrGen *g, const char *name) {
    `Math`, `Forwardable`, ...) is skipped instead: Crystal's versions need a type
    argument or have a different method surface, and the analyzer has already
    resolved the calls. Returns 1 when the statement was consumed. */
+/* The Crystal text of a constant path (`A::B`), walking the parent chain.
+   Returns 0 when a segment is not a plain constant. */
+static int cr_emit_const_path_text(CrGen *g, int id, Buf *b) {
+  if (id < 0) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ConstantReadNode) {
+    const char *n = nt_str(g->nt, id, "name");
+    if (!n || !n[0]) return 0;
+    buf_puts(b, n);
+    return 1;
+  }
+  if (k != NK_ConstantPathNode) return 0;
+  int par = nt_ref(g->nt, id, "parent");
+  const char *n = nt_str(g->nt, id, "name");
+  if (par >= 0) {
+    if (!cr_emit_const_path_text(g, par, b)) return 0;
+    buf_puts(b, "::");
+  }
+  if (!n || !n[0]) return 0;
+  buf_puts(b, n);
+  return 1;
+}
+
 static int cr_include_decl(CrGen *g, ClassInfo *ci, int id, Buf *b) {
   const char *nm = nt_str(g->nt, id, "name");
   if (!nm || !sp_streq(nm, "include")) return 0;
@@ -25215,12 +25238,17 @@ static int cr_include_decl(CrGen *g, ClassInfo *ci, int id, Buf *b) {
   for (int i = 0; i < argc; i++) {
     NodeKind k = nt_kind(g->nt, argv[i]);
     if (k != NK_ConstantReadNode && k != NK_ConstantPathNode) return 0;
-    /* A constant-path include (`include A::B`) names the module through a
-       parent chain; the leaf alone is ambiguous with a same-named top-level
-       module, and the analyzer's transplant used the flat `A_B` name. Emitting
-       the leaf would include the wrong type (or none), so refuse it rather than
-       mistranslate. */
-    if (k == NK_ConstantPathNode) return 0;
+    /* A constant-path include (`include A::B`) is emitted with its FULL path:
+       the leaf alone is ambiguous with a same-named top-level module, but the
+       path names exactly the module the analyzer resolved. */
+    if (k == NK_ConstantPathNode) {
+      if (emitted) buf_puts(b, "\n");
+      cr_indent(b, 1);
+      buf_puts(b, "include ");
+      if (!cr_emit_const_path_text(g, argv[i], b)) return 0;
+      emitted = 1;
+      continue;
+    }
     const char *mn = nt_str(g->nt, argv[i], "name");
     /* `include Comparable`: Crystal's Comparable is generic, so a bare include
        is a build error. Ruby's Comparable (even reopened by the program) adds

@@ -1,14 +1,50 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 721: run `20261105-131626` adopted —
-  1,614 PASS)
-Base commit: `f0aa55bab` (iteration 720, poly/nilable array-literal splat)
+Last updated: 2026-11-05 (iteration 722: qualified `include A::B` — 2
+  REFUSED→PASS, 1 exposure)
+Base commit: `ec0310ff7` (iteration 721, run `20261105-131626` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,614** adopted from `20261105-131626` (0 regressions against the 1,608
-baseline), **1,614 at HEAD** (this run is at HEAD: iterations 717–720 landed
-before it); DIFF **32** adopted (0 fixable, 26 structural / 6 environmental, **0
-rows owed**); BUILDFAIL **270** adopted; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
-**7,241** adopted. Corpus is **9,159** programs.
+PASS **1,614** adopted from `20261105-131626` (0 regressions), **1,616 expected
+at HEAD** (722 +2); DIFF **32** adopted (0 fixable, 26 structural / 6
+environmental, **0 rows owed**); BUILDFAIL **271 expected at HEAD** (722's one
+recorded exposure); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,238 expected at
+HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 722, 2026-11-05): **qualified `include A::B` (2 REFUSED→PASS,
+1 exposure).** `cr_include_decl` refused a `ConstantPathNode` argument (the leaf
+alone is ambiguous; the analyzer's transplant used the flat name), so a whole
+class body with `include A::B` was refused. It now emits `include <full path>`
+through a new `cr_emit_const_path_text` (walking the parent chain), which names
+exactly the module the analyzer resolved; builtin mixins keep their handling.
+`test_include_constant_path` and `test_reader_over_inherited_def_same_leaf`
+REFUSED→**PASS**, byte-identical to CRuby; a `module A; module B; …; class C;
+include A::B` probe prints "hi" in both. Manifest delta 3 programs: the gains
+plus one recorded REFUSED→BUILDFAIL exposure
+(`test_compact_class_path_namespace`, whose next seam is the naming model for a
+top-level `class A::B` declaration vs a nested module path). No PASS regressions,
+no new DIFF. Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows,
+ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,616 expected /
+DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 271 expected / REFUSED
+7,238**. Recorded in `experiments/2026-11-05-qualified-include.md`.
+
+Next item, evidence-ordered: (1) the CALL-splat path for builtins
+(`first(*nil)`, `fetch(*k)`): the dead size-arms of a statically empty splat are
+still type-checked — a peephole was measured this turn (the arm predicate's
+`.size` receiver is not the literal the emitter prints, so the fold missed; see
+the note in STATE's history) — the arm needs the boxed element unboxed at the
+builtin's parameter type instead; (2) the naming model for a top-level
+`class A::B` beside nested module paths (`test_compact_class_path_namespace`);
+(3) `assoc`/`rassoc` on a boxed HASH with `Hash#to_proc`; (4) the boxed
+merge-block value model; (5) the mutable-String VALUE model; (6) the re-iterable
+enumerator value (`peek`/`rewind`; `test_issue_3229`); (7) the bound-method VALUE
+model (134 programs); (8) a compile-time `define_method`; (9) the METHOD-VERSION
+family (10 DIFF rows); (10) the class-display row
+`test_class_own_to_s_inspect_display`; (11) `value_leaves_logic` /
+`nested_while_shared_header`; (12) a class-value `.new` surface for exceptions
+(`test_poly_set_backtrace`); (13) the `Time.parse`/`rfc2822`/`httpdate` class
+parsers, Time#localtime/#utc, Time#to_a and `Time#to_r`; (14) the per-name
+refusal remainder (`<<` 147, `respond_to?` 58); (15) the BUILDFAIL frontier
+(271 — re-run the survey for the next singleton).
 
 Status (iteration 721, 2026-11-05): **run `20261105-131626` adopted (1,614
 PASS).** The driver's delta run at the iteration-720 HEAD confirms **PASS 1,614

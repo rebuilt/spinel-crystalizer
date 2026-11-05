@@ -2287,6 +2287,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       717–720 (six REFUSED→PASS, one BUILDFAIL→PASS, three recorded
       REFUSED→BUILDFAIL exposures), the baseline is re-baselined in place, and
       HEAD equals the adopted counts.
+      Iteration 722 emits `include A::B` with its FULL constant path (the leaf
+      was ambiguous, but the path names exactly the module the analyzer
+      resolved). `test_include_constant_path` and
+      `test_reader_over_inherited_def_same_leaf` REFUSED→PASS with one recorded
+      exposure (`test_compact_class_path_namespace`, the naming model), so HEAD
+      should read **1,616 PASS, DIFF 32, BUILDFAIL 271, REFUSED 7,238**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
