@@ -2259,6 +2259,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_sym_int_hash_merge` REFUSED→PASS with two recorded
       REFUSED→BUILDFAIL exposures, manifest delta 4, no new DIFF, so HEAD
       should read **1,610 PASS, DIFF 32, BUILDFAIL 270, REFUSED 7,245**.
+      Iteration 718 measured the follow-ups (no source change): the boxed merge
+      argument fixes `polypoly`'s merge seam but its next seam is
+      `Hash#assoc` on a boxed hash (no Crystal form; `sp_assoc_any` is
+      Array-only), so the two belong to one rung; the merge-with-block form
+      needs the parked `sp_hash_merge_any` model; `Hash.new(default)` needs
+      key-kind back-propagation from reads; and the File/`gsub`/`spawn`
+      keyword-hash shapes each have a further unrelated seam.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

@@ -1,14 +1,50 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 717: positional keyword-arg hash on a Hash
-  merge — 2 REFUSED→PASS, 2 exposures)
-Base commit: `b3dbf35f6` (iteration 716, run `20261105-120946` adopted)
+Last updated: 2026-11-05 (iteration 718: keyword-hash follow-ups measured — no
+  source change)
+Base commit: `6f5413aa1` (iteration 717, positional keyword-arg hash on a Hash
+  merge)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,608** adopted from `20261105-120946` (0 regressions), **1,610 expected
-at HEAD** (717 +2); DIFF **32** adopted (0 fixable, 26 structural / 6
-environmental, **0 rows owed**); BUILDFAIL **270 expected at HEAD** (717's two
-recorded exposures); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,245 expected at
-HEAD**. Corpus is **9,159** programs.
+PASS **1,608** adopted from `20261105-120946` (0 regressions), **1,610 at HEAD**
+(717 +2, landed after the run); DIFF **32** adopted (0 fixable, 26 structural / 6
+environmental, **0 rows owed**); BUILDFAIL **270 at HEAD**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,245 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 718, 2026-11-05): **keyword-hash follow-ups measured, nothing
+landed (no source change).** (1) The 717 exposure
+`test_polypoly_hash_assoc_to_proc` was measured with a boxed MERGE ARGUMENT arm
+(`h.merge!({ sp_box(:foo) => sp_box(:bar) })`): the merge error is gone and the
+next seam is `undefined method 'assoc' for Hash(SpValue, SpValue)` (Ruby's
+`Hash#assoc` has no Crystal form; `sp_assoc_any` handles Arrays only), so the
+manifest delta was that one still-BUILDFAIL program — reverted; the argument
+boxing belongs to the same rung as `assoc`/`rassoc` on a boxed hash. (2)
+`hash_merge_block_value_widens_user_merge` needs the parked boxed merge-block
+value model (`sp_hash_merge_any` over Hash(SpValue, SpValue) with a boxed block
+result). (3) `Hash.new(default)` in value position (53 programs, 24 sole) needs
+key-kind back-propagation from every read — the boxed-default-hash rung the
+constructor's comment already names. (4) `File.read(path, encoding:)`,
+`gsub(re, hash)` and `Process.spawn(..., out:)` each have a further unrelated
+seam, so gating the keyword-hash emission to them would only create exposures.
+Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger
+agree=107 refuse=19 diverge=2). Counts unchanged: **PASS 1,610 / DIFF 32 (0
+fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 270 / REFUSED 7,245**. Recorded
+in `experiments/2026-11-05-keyword-hash-followups.md`.
+
+Next item, evidence-ordered: (1) `assoc`/`rassoc` on a boxed hash TOGETHER with
+the boxed merge argument (the measured pair; one rung); (2) the boxed merge-block
+value model (`sp_hash_merge_any`); (3) the mutable-String VALUE model (the
+`Hash#[]=` cluster's measured prerequisite); (4) the re-iterable enumerator value
+(`peek`/`rewind`; `test_issue_3229`); (5) the bound-method VALUE model (134
+programs; measured: 385 `.call` + 51 `&` sites); (6) a compile-time
+`define_method` (needs an analyzer-synthesized scope; measured); (7) the
+METHOD-VERSION family (10 DIFF rows); (8) the class-display row
+`test_class_own_to_s_inspect_display`; (9) `value_leaves_logic` /
+`nested_while_shared_header` (nil-extension / `__enum_` link); (10) a class-value
+`.new` surface for exceptions (`test_poly_set_backtrace`); (11) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc, Time#to_a
+and `Time#to_r`; (12) the per-name refusal remainder (`<<` 147, `respond_to?`
+58); (13) the BUILDFAIL frontier (270 — re-run the survey for the next
+singleton).
 
 Status (iteration 717, 2026-11-05): **positional keyword-argument hash on a Hash
 receiver's merge (2 REFUSED→PASS, 2 exposures).** The refusal survey's

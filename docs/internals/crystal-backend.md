@@ -7868,6 +7868,30 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 718: keyword-hash follow-ups measured (no source change) (2026-11-05)
+
+(1) The 717 exposure `test_polypoly_hash_assoc_to_proc` was measured with a
+boxed MERGE ARGUMENT arm (`h.merge!({ sp_box(:foo) => sp_box(:bar) })`): the
+`Hash(Symbol, Symbol) can't be merged into Hash(SpValue, SpValue)` error is gone,
+and the program's next seam is `undefined method 'assoc' for Hash(SpValue,
+SpValue)` (Ruby's `Hash#assoc` has no Crystal form; the existing `sp_assoc_any`
+handles Arrays only). The manifest delta was exactly that one still-BUILDFAIL
+program, so the arm was reverted — the argument boxing belongs to the same rung
+as `assoc`/`rassoc` on a boxed hash. (2)
+`test_hash_merge_block_value_widens_user_merge` needs the parked boxed
+merge-block value model (`sp_hash_merge_any` over Hash(SpValue, SpValue) with a
+boxed block result). (3) `Hash.new(default)` in value position (53 programs, 24
+sole-obstacle) needs key-kind back-propagation from every read
+(`Hash.new(9)[:missing]`, a caller's `h["k"] = "v"`, `e.fetch(5)`), i.e. the
+boxed-default-hash / store-plumbing rung the constructor's own comment names.
+(4) `File.read(path, encoding:)`, `gsub(re, hash)` and `Process.spawn(..., out:)`
+each have at least one further unrelated seam, so gating the keyword-hash
+emission to those names would only create exposures. Gate green (`JOBS=12`;
+manifest PASS, inventory PASS at 32 rows, ledger agree=107 refuse=19 diverge=2).
+Counts unchanged: **PASS 1,610 / DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 /
+BUILDFAIL 270 / REFUSED 7,245**. Recorded in
+`experiments/2026-11-05-keyword-hash-followups.md`.
+
 ### M3 iteration 717: a positional keyword-argument hash on a Hash merge (2 REFUSED→PASS, 2 exposures) (2026-11-05)
 
 The refusal survey's `keyword-argument hash in a positional position` bucket
