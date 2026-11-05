@@ -1822,6 +1822,16 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       4-program manifest delta (two baselined PASSes gained only the overloads
       and re-run PASS), 0 regressions, so the next adoption should read
       **1,561 PASS, DIFF 37, BUILDFAIL 285, REFUSED 7,274**.
+      Iteration 654 fixes an emitter CRASH: fifteen programs (the `time`/`uri`/
+      `date` packages' readers and a few reader pairs of their own) drove the
+      pre-emission "is this a mutable String?" scan into unbounded mutual
+      recursion (`cr_scan_is_spstr` ↔ `cr_scan_ivar_written_spstr`) and
+      segfaulted instead of refusing. The scan now threads a depth and answers
+      "not a mutable String" past `CR_SCAN_DEPTH` (16); the manifest is
+      unchanged over all 9,159 programs, the 15 now refuse with a named first
+      obstacle (zero stdout), and a 45-program targeted run reports 30 PASS / 15
+      REFUSED, 0 regressions — no PASS count moves, so the next adoption should
+      still read **1,561 PASS, DIFF 37, BUILDFAIL 285, REFUSED 7,274**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

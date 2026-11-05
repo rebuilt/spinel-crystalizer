@@ -2535,8 +2535,13 @@ static int cr_read_mut_container(CrGen *g, int recv) {
 
 /* Pre-emission scan: does this expression evaluate to an SpStr? The scan uses
    its own scope-qualified local set because the emission-time set is built as
-   scopes are emitted. */
-static int cr_scan_is_spstr(CrGen *g, int id, NameSet *locals);
+   scopes are emitted. `depth` bounds the mutual recursion through an ivar
+   reader (CR_SCAN_DEPTH): a class whose reader is written from another reader
+   of the same class (`def buf = nb` / `def nb = buf`) recursed forever and
+   crashed the emitter with a stack overflow, so a cycle answers "no" now --
+   the answer every unrelated String gets. */
+#define CR_SCAN_DEPTH 16
+static int cr_scan_is_spstr_d(CrGen *g, int id, NameSet *locals, int depth);
 
 /* The value node of local `read`'s single write in its own scope, or -1 when
    the local has zero or several writes there. */
@@ -2562,7 +2567,7 @@ static int cr_local_single_write_value(CrGen *g, int read) {
    pre-pass runs after this scan, so a forwarding constructor (`@buf = buf`)
    is answered from the source order the call-site walk already has. */
 static int cr_scan_ivar_written_spstr(CrGen *g, int cid, const char *iv,
-                                      NameSet *locals) {
+                                      NameSet *locals, int depth) {
   if (!iv || cid < 0) return 0;
   for (int w = 0; w < g->nt->count; w++) {
     if (nt_kind(g->nt, w) != NK_InstanceVariableWriteNode) continue;
@@ -2570,12 +2575,14 @@ static int cr_scan_ivar_written_spstr(CrGen *g, int cid, const char *iv,
     if (!wn || !sp_streq(wn, iv)) continue;
     Scope *sc = comp_scope_of(g->c, w);
     if (!sc || sc->class_id != cid) continue;
-    if (cr_scan_is_spstr(g, nt_ref(g->nt, w, "value"), locals)) return 1;
+    if (cr_scan_is_spstr_d(g, nt_ref(g->nt, w, "value"), locals, depth + 1))
+      return 1;
   }
   return 0;
 }
 
-static int cr_scan_call_returns_spstr_ivar(CrGen *g, int id, NameSet *locals) {
+static int cr_scan_call_returns_spstr_ivar(CrGen *g, int id, NameSet *locals,
+                                           int depth) {
   int recv = nt_ref(g->nt, id, "receiver");
   if (recv < 0) return 0;
   TyKind rt = comp_ntype(g->c, recv);
@@ -2593,22 +2600,23 @@ static int cr_scan_call_returns_spstr_ivar(CrGen *g, int id, NameSet *locals) {
     snprintf(iv, sizeof iv, "@%s", nm);
     for (int i = 0; i < cl->nreaders; i++)
       if (cl->readers[i] && sp_streq(cl->readers[i], nm) &&
-          cr_scan_ivar_written_spstr(g, c, iv, locals))
+          cr_scan_ivar_written_spstr(g, c, iv, locals, depth + 1))
         return 1;
     Scope *gs = cr_method_scope_in_chain(g, nm, c);
     if (gs && gs->class_id == c) {
       const char *giv = cr_single_ivar_body(g, gs);
-      if (giv && cr_scan_ivar_written_spstr(g, c, giv, locals)) return 1;
+      if (giv && cr_scan_ivar_written_spstr(g, c, giv, locals, depth + 1))
+        return 1;
     }
   }
   return 0;
 }
 
-static int cr_scan_is_spstr(CrGen *g, int id, NameSet *locals) {
-  if (id < 0) return 0;
+static int cr_scan_is_spstr_d(CrGen *g, int id, NameSet *locals, int depth) {
+  if (id < 0 || depth > CR_SCAN_DEPTH) return 0;
   NodeKind k = nt_kind(g->nt, id);
   if (k == NK_ParenthesesNode)
-    return cr_scan_is_spstr(g, nt_ref(g->nt, id, "body"), locals);
+    return cr_scan_is_spstr_d(g, nt_ref(g->nt, id, "body"), locals, depth + 1);
   if (k == NK_LocalVariableReadNode) {
     const char *n = nt_str(g->nt, id, "name");
     if (!n) return 0;
@@ -2632,9 +2640,9 @@ static int cr_scan_is_spstr(CrGen *g, int id, NameSet *locals) {
       if (sp_streq(nm, "+@") && (rt == TY_STRING || rt == TY_STRBUF)) return 1;
       /* A reader/method of a mutable-string ivar: its emitted answer is
          `String | SpStr`, so passing it on keeps the mutable handle. */
-      if (cr_scan_call_returns_spstr_ivar(g, id, locals)) return 1;
-      if (sp_streq(nm, "dup") && cr_scan_is_spstr(g, recv, locals)) return 1;
-      if (sp_streq(nm, "+") && cr_scan_is_spstr(g, recv, locals)) return 1;
+      if (cr_scan_call_returns_spstr_ivar(g, id, locals, depth + 1)) return 1;
+      if (sp_streq(nm, "dup") && cr_scan_is_spstr_d(g, recv, locals, depth + 1)) return 1;
+      if (sp_streq(nm, "+") && cr_scan_is_spstr_d(g, recv, locals, depth + 1)) return 1;
       if (sp_streq(nm, "new") &&
           nt_kind(g->nt, recv) == NK_ConstantReadNode &&
           sp_streq(nt_str(g->nt, recv, "name"), "String")) {
@@ -2654,6 +2662,10 @@ static int cr_scan_is_spstr(CrGen *g, int id, NameSet *locals) {
     }
   }
   return 0;
+}
+
+static int cr_scan_is_spstr(CrGen *g, int id, NameSet *locals) {
+  return cr_scan_is_spstr_d(g, id, locals, 0);
 }
 
 /* If a user method receives an SpStr at a String parameter, emit the parameter

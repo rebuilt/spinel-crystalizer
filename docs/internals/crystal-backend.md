@@ -7798,6 +7798,26 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 654: the emitter's unbounded SpStr scan (15 crashes → named refusals) (2026-11-04)
+
+Fifteen corpus programs crashed the emitter with SIGSEGV instead of refusing
+(the runner logs them REFUSED with an empty reason). `gdb` shows the same
+alternating stack on every one: the pre-emission "is this expression a mutable
+String?" scan recursed without a bound —
+`cr_scan_is_spstr` → `cr_scan_call_returns_spstr_ivar` →
+`cr_scan_ivar_written_spstr` → `cr_scan_is_spstr` — so a class whose readers are
+written from each other (`@buf = nb` / `@nb = buf`, or the same shape inside a
+required `time`/`uri`/`date` package) exhausted the process stack. The scan is
+now a wrapper over a depth-carrying `cr_scan_is_spstr_d`; past
+`CR_SCAN_DEPTH` (16) the answer is "not a mutable String", the only answer a
+cyclic definition can support. The emission manifest is **unchanged over all
+9,159 programs** (no program's answer moved) and each of the 15 now exits 1 with
+zero stdout and a named first obstacle. A 45-program targeted run (the 15 plus
+30 baselined PASSes with mutable-string/scan names) reports 30 PASS / 15
+REFUSED, **0 regressions**; no PASS count moves. Gate green (`JOBS=12`; ledger
+agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-04-emitter-stack-overflow.md`.
+
 ### M3 iteration 653: a Regexp pattern in the union String-transform dispatch (2 PASS: 1 BUILDFAIL→PASS, 1 REFUSED→PASS) (2026-11-04)
 
 `v = entry[:stream]` reads a poly-valued hash, so `v` emits as the union

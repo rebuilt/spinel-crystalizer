@@ -1,8 +1,8 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 653: a Regexp pattern in the union
-  String-transform dispatch — 2 PASS: 1 BUILDFAIL→PASS, 1 REFUSED→PASS)
-Base commit: `55cabdb6e` (iteration 652, run adoption)
+Last updated: 2026-11-04 (iteration 654: the emitter's unbounded SpStr scan —
+  15 crashes become named refusals, no PASS change)
+Base commit: `b1a613e28` (iteration 653, union Regexp dispatch)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,559** adopted from `20261104-183029` (0 regressions against the 1,555
 baseline), **1,561 expected at HEAD** (653 +2); DIFF **37**
@@ -10,6 +10,43 @@ adopted (**0 fixable**, 31 structural / 6 environmental, **0 rows owed**);
 BUILDFAIL **286** adopted (**285 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,275** adopted (**7,274 expected at HEAD**). Corpus is **9,159**
 programs.
+
+Status (iteration 654, 2026-11-04): **the emitter's unbounded SpStr scan (15
+crashes → named refusals, no PASS change).** Fifteen corpus programs segfaulted
+the emitter instead of refusing (the runner logged them REFUSED with an empty
+reason). `gdb` shows the same alternating stack on each: the pre-emission "is
+this expression a mutable String?" scan recursed without a bound —
+`cr_scan_is_spstr` → `cr_scan_call_returns_spstr_ivar` →
+`cr_scan_ivar_written_spstr` → `cr_scan_is_spstr` — so a class whose readers are
+written from each other (or the same shape inside a required `time`/`uri`/`date`
+package) exhausted the process stack. The scan now threads a depth through a
+`cr_scan_is_spstr_d` worker; past `CR_SCAN_DEPTH` (16) the answer is "not a
+mutable String", the only answer a cyclic definition can support. The emission
+manifest is **unchanged over all 9,159 programs**; each of the 15 now exits 1
+with zero stdout and a named first obstacle. A 45-program targeted run (the 15
+plus 30 baselined PASSes with mutable-string/scan names) reports 30 PASS / 15
+REFUSED, **0 regressions**. Gate green (`JOBS=12`; ledger agree=107 refuse=19
+diverge=2). Counts at HEAD unchanged: **PASS 1,561 / DIFF 37 (0 fixable; 0 rows
+owed) / EXITDIFF 2 / BUILDFAIL 285 / REFUSED 7,274**. Recorded in
+`experiments/2026-11-04-emitter-stack-overflow.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,561
+PASS / DIFF 37 / BUILDFAIL 285 / REFUSED 7,274**; (2) the boxed/kind dispatch
+model (the general form of 649 and the 633/636/646 dead ends: a union's element
+kinds need one branch per kind); (3) the RE-ITERABLE enumerator value: two
+`enumerator-values` DIFFs differ only in the Enumerator `inspect` label
+(`#<Enumerator: 1..3:each>`), the third (`test_enum_with_index_value`) needs a
+stored enumerator's with_index to drain and answer its source receiver — the
+emitter holds only the Crystal Iterator, so it needs a source mapping; (4) the
+remaining class-display row `test_class_own_to_s_inspect_display` (needs
+class-value display); (5) a first-class `method(:m)` VALUE; (6) the SAME
+`__enum_` link for `value_leaves_logic` / `nested_while_shared_header`; (7)
+`test_hoisted_arg_keeps_nil` (needs nil-at-an-argument + a nilable callee
+parameter: the boundary model); (8) the local gap model's typed-read wall; (9)
+the method-version family (11 DIFF rows; the backend emits only the last `def`);
+(10) a class-value `.new` surface for exceptions (`test_poly_set_backtrace`);
+(11) the BUILDFAIL frontier (285; largest first-error cluster 3, so singleton
+work).
 
 Status (iteration 653, 2026-11-04): **a Regexp pattern in the union
 String-transform dispatch (2 PASS: 1 BUILDFAIL→PASS, 1 REFUSED→PASS).** A
