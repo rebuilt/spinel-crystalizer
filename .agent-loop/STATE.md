@@ -1,16 +1,45 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 660: an included module's `initialize` is
-  not shadowed by the nil seed — 1 BUILDFAIL→PASS)
-Base commit: `01ccc8823` (iteration 659, top-level qualified class)
+Last updated: 2026-11-04 (iteration 661: run `20261104-220316` adopted —
+  1,571 PASS)
+Base commit: `6e1507804` (iteration 660, included-module initialize)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,559** adopted from `20261104-183029` (0 regressions against the 1,555
-baseline), **1,571 expected at HEAD** (653 +2, 655 +1, 656 +4, 657 +1, 658 +2,
-659 +1, 660 +1); DIFF **37** adopted (**32 expected at HEAD**; 0 fixable, 31
-structural / 6 environmental; **5 rows owed for removal** once the driver's
-full run flips them); BUILDFAIL **286** adopted (**282 expected at HEAD**);
-EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,275** adopted (**7,271 expected at
-HEAD**). Corpus is **9,159** programs.
+PASS **1,571** adopted from `20261104-220316` (0 regressions against the 1,559
+baseline); DIFF **32** adopted (**0 fixable**, 26 structural / 6 environmental,
+**0 rows owed**); BUILDFAIL **282**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+**7,272**. Corpus is **9,159** programs.
+
+Status (iteration 661, 2026-11-04): **run `20261104-220316` adopted (1,571
+PASS).** The driver's delta run at the iteration-660 HEAD (`6e1507804`) confirms
+**PASS 1,571 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 282 / REFUSED 7,272** over
+9,159 programs, and `crystal_corpus_gate.sh` reports PASS (1,559 baselined, 0
+regressions). Its twelve transitions are exactly iterations 653 and 655–660:
+three REFUSED→PASS (`test_poly_sub_regexp_user_method_name`,
+`test_cmethod_default_new_subclass`,
+`test_namespaced_class_named_like_builtin_module`), five DIFF→PASS (the four
+enumerator programs and `test_hash_key_user_hash_only`) and four BUILDFAIL→PASS
+(`test_poly_gsub_str_arm`, `test_io_puts_print_binary`, `test_issue_3062`,
+`test_dynamic_new_skips_modules`). The baseline is re-baselined IN PLACE (twelve
+changed status rows, order and row count unchanged) and the five PASS-flipped
+inventory rows are removed — the DIFF inventory is now **32 classified rows: 0
+fixable, 26 structural, 6 environmental**. Gate green (`JOBS=12`; ledger
+agree=107 refuse=19 diverge=2). No experiment note (no source change).
+
+Next item, evidence-ordered: (1) the boxed/kind dispatch model (the general form
+of 649 and the 633/636/646 dead ends, and the only measured route for the
+16-method `yield_receiver_builtin_array_hash_string_more_shared` worksheet row:
+its receivers are the block-return union, so per-name arms cannot fire); (2) a
+first-class `method(:m)` VALUE (134 corpus programs mention `.method(:`; 130 are
+REFUSED); (3) the remaining class-display row `test_class_own_to_s_inspect_display`
+(the class-value object must carry the class and dispatch the program's own
+`to_s`/`inspect`); (4) the SAME `__enum_` link for `value_leaves_logic`
+(BUILDFAIL — measured: the array-widening walk must follow `&&`/`||` operands,
+an analysis rung) / `nested_while_shared_header` (DIFF); (5)
+`test_hoisted_arg_keeps_nil` (needs nil-at-an-argument + a nilable callee
+parameter); (6) the local gap model's typed-read wall; (7) the method-version
+family (10 DIFF rows); (8) a class-value `.new` surface for exceptions
+(`test_poly_set_backtrace`); (9) the BUILDFAIL frontier (282 — re-run the survey
+for the next cluster).
 
 Status (iteration 660, 2026-11-04): **an included module's `initialize` is not
 shadowed by the nil seed (1 BUILDFAIL→PASS).** `class Box; include Sized; end`

@@ -7868,6 +7868,25 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 661: run `20261104-220316` adopted (1,571 PASS) (2026-11-04)
+
+The driver's delta run at the iteration-660 HEAD (`6e1507804`) confirms **PASS
+1,571 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 282 / REFUSED 7,272** over 9,159
+programs, and `crystal_corpus_gate.sh` reports PASS (1,559 baselined, 0
+regressions). Its twelve transitions are exactly iterations 653 and 655–660:
+`test_poly_sub_regexp_user_method_name` and
+`test_cmethod_default_new_subclass` and
+`test_namespaced_class_named_like_builtin_module` REFUSED→PASS, the four
+`enumerator-values`/`blockless-enumerator-value` DIFF→PASSes,
+`test_hash_key_user_hash_only` DIFF→PASS, and
+`test_poly_gsub_str_arm`/`test_io_puts_print_binary`/`test_issue_3062`/
+`test_dynamic_new_skips_modules` BUILDFAIL→PASS. The baseline is re-baselined IN
+PLACE (twelve changed status rows, order and row count unchanged) and the five
+PASS-flipped inventory rows are removed: the DIFF inventory is now **32
+classified rows: 0 fixable, 26 structural, 6 environmental**. Gate green
+(`JOBS=12`; ledger agree=107 refuse=19 diverge=2). No experiment note: this step
+changed no emitter or runtime code.
+
 ### M3 iteration 660: an included module's `initialize` is not shadowed by the nil seed (1 BUILDFAIL→PASS) (2026-11-04)
 
 `class Box; include Sized; end` with `Sized#initialize(n)`, called as

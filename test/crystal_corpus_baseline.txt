@@ -1676,7 +1676,7 @@ BUILDFAIL   test_cmethod_bare_new_beside_yielding_instance_new
 REFUSED     test_cmethod_block_self_proc_form
 PASS        test_cmethod_chain_reachability
 REFUSED     test_cmethod_cvar_reflection_self
-REFUSED     test_cmethod_default_new_subclass
+PASS        test_cmethod_default_new_subclass
 PASS        test_cmethod_fanout_specialization
 PASS        test_cmethod_inline_yield_sibling_self_cls
 REFUSED     test_cmethod_ivar_op_assign_expr
@@ -2210,7 +2210,7 @@ REFUSED     test_dynamic_method_name
 REFUSED     test_dynamic_new_initialize_proc_form_super
 REFUSED     test_dynamic_new_module_operators
 REFUSED     test_dynamic_new_post_params_reach
-BUILDFAIL   test_dynamic_new_skips_modules
+PASS        test_dynamic_new_skips_modules
 REFUSED     test_dynamic_new_toplevel_ivar
 REFUSED     test_dynamic_send
 REFUSED     test_dynamic_send_block
@@ -2410,13 +2410,13 @@ REFUSED     test_enumerator_bare_yield
 REFUSED     test_enumerator_block_break
 REFUSED     test_enumerator_block_driving
 BUILDFAIL   test_enumerator_blockless_regroup
-DIFF        test_enumerator_block_returns_self
+PASS        test_enumerator_block_returns_self
 REFUSED     test_enumerator_boxed_endless_walk
 REFUSED     test_enumerator_chain_new
 REFUSED     test_enumerator_dup_frozen
 REFUSED     test_enumerator_each_blockless_self
 REFUSED     test_enumerator_each_block_result
-DIFF        test_enumerator_each_entry_receiver
+PASS        test_enumerator_each_entry_receiver
 REFUSED     test_enumerator_each_two_params_scalar_step
 REFUSED     test_enumerator_each_underlying
 REFUSED     test_enumerator_endless_boxed_reads
@@ -2492,7 +2492,7 @@ REFUSED     test_enum_reader_names
 REFUSED     test_enum_renamed_reader
 PASS        test_enum_renamed_reader_implicit
 REFUSED     test_enum_renamed_reader_poly
-DIFF        test_enum_reverse_each_answer
+PASS        test_enum_reverse_each_answer
 REFUSED     test_enum_reverse_each_chain
 REFUSED     test_enum_stored_enumerator_reader
 REFUSED     test_enum_sum_count_first_no_collection
@@ -2503,7 +2503,7 @@ PASS        test_enum_window_of_window
 REFUSED     test_enum_with_index_bare_next
 REFUSED     test_enum_with_index_map
 REFUSED     test_enum_with_index_source_root
-DIFF        test_enum_with_index_value
+PASS        test_enum_with_index_value
 PASS        test_enum_with_object
 REFUSED     test_env_assoc_argument
 REFUSED     test_env_as_value
@@ -3274,7 +3274,7 @@ REFUSED     test_hash_key_from_appended_copy
 PASS     test_hash_key_mutate_rehash
 REFUSED     test_hash_key_no_string_block_param_store
 PASS        test_hash_keys_each_shadow
-DIFF        test_hash_key_user_hash_only
+PASS        test_hash_key_user_hash_only
 PASS        test_hash_key_via_intermediate_local
 PASS        test_hash_literal_conditional_receiver_key
 REFUSED     test_hash_literal_foreign_key
@@ -3978,7 +3978,7 @@ REFUSED     test_io_pread_negative_length
 REFUSED     test_io_pread_negative_offset
 PASS        test_io_puts_compound_arg
 REFUSED     test_io_puts_nul_boxed
-BUILDFAIL   test_io_puts_print_binary
+PASS        test_io_puts_print_binary
 PASS        test_io_pwrite_binary_seek_errno
 REFUSED     test_io_reader_forwards
 REFUSED     test_io_readiness_and_dir_fd
@@ -4242,7 +4242,7 @@ REFUSED     test_issue_3058
 REFUSED     test_issue_3059
 REFUSED     test_issue_3060
 PASS        test_issue_3061
-BUILDFAIL   test_issue_3062
+PASS        test_issue_3062
 REFUSED     test_issue_3063
 BUILDFAIL   test_issue_3064
 REFUSED     test_issue_3065
@@ -5221,7 +5221,7 @@ REFUSED     test_mutex_uncontended_paths
 REFUSED     test_named_captures_symbolize
 REFUSED     test_name_reach_arity
 REFUSED     test_name_reader_two_types
-REFUSED     test_namespaced_class_named_like_builtin_module
+PASS        test_namespaced_class_named_like_builtin_module
 PASS        test_namespaced_exception_boxed_method
 REFUSED     test_nan_compare_unordered
 PASS        test_narrow_and_predicate
@@ -5969,7 +5969,7 @@ PASS        test_poly_global_scalar_assign
 REFUSED     test_poly_gsub_block
 REFUSED     test_poly_gsub_boxed_replacement
 REFUSED     test_poly_gsub_runtime_regexp
-BUILDFAIL   test_poly_gsub_str_arm
+PASS        test_poly_gsub_str_arm
 REFUSED     test_poly_gsub_str_str_hash
 REFUSED     test_poly_handle_face
 REFUSED     test_poly_handle_reader_name_with_args
@@ -6252,7 +6252,7 @@ REFUSED     test_poly_str_transform_receiver_error_first
 BUILDFAIL   test_poly_struct_long_class_name_aset
 REFUSED     test_poly_struct_member_write
 REFUSED     test_poly_sub_boxed_to_s_replacement
-REFUSED     test_poly_sub_regexp_user_method_name
+PASS        test_poly_sub_regexp_user_method_name
 REFUSED     test_poly_sub_runtime_regexp
 REFUSED     test_poly_sum_non_numeric_elements
 PASS        test_poly_symbol_range_slice

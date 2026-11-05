@@ -1892,6 +1892,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_dynamic_new_skips_modules` **BUILDFAIL→PASS**, manifest delta exactly
       that program, 0 regressions, so the next adoption should read **1,571
       PASS, DIFF 32, BUILDFAIL 282, REFUSED 7,271**.
+      Iteration 661 adopted run `20261104-220316`: **1,571 PASS / DIFF 32 /
+      EXITDIFF 2 / BUILDFAIL 282 / REFUSED 7,272**, its twelve transitions
+      exactly iterations 653 and 655–660 (three REFUSED→PASS, five DIFF→PASS,
+      four BUILDFAIL→PASS), 0 regressions, the baseline re-baselined in place
+      (twelve rows) and the five PASS-flipped inventory rows removed (32 rows
+      left: 26 structural, 6 environmental).
       The
       previous adoptions were 1,090 from
       `20261029-014342`
