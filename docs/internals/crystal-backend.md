@@ -7798,6 +7798,22 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 638: `zip` on a union receiver, and Ruby's padding (1 BUILDFAIL→PASS) (2026-11-04)
+
+Two seams in `zip_many_operands`: `[[0,1], "s"][0].zip(…)` has the type
+`Array(Int64) | String` and no single Crystal `zip`, and Crystal's concrete
+`Array#zip` raises IndexError when an operand is SHORTER than the receiver
+while Ruby pads with nil. A poly/union `zip` (no block) now routes through
+`sp_zip_any` (an Array arm uses Crystal's padded `zip?(*others).map(&.to_a)`,
+anything else raises Ruby's NoMethodError); and in the typed Array arm a
+statically shorter literal operand (fresh literal or a local bound to one, via
+`cr_lit_array_len`) selects the `zip?` padding form (a longer operand is
+truncated by both languages, so it does not need it). The target is
+byte-identical to CRuby; manifest delta 3 programs (one PASS holds, one
+BUILDFAIL stays), target **BUILDFAIL→PASS**, **0 regressions**. Gate green
+(`JOBS=12`; ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-04-union-zip-and-padding.md`.
+
 ### M3 iteration 637: run `20261104-155711` adopted (1,548 PASS) (2026-11-04)
 
 The driver's full run at the iteration-635 HEAD (`ccca0037a`) reports **PASS

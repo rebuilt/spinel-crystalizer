@@ -1,13 +1,52 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 637: run `20261104-155711` adopted — 1,548
-PASS, the two owed BUILDFAIL→PASS rows)
-Base commit: `e1c32cf45` (iteration 636, union split/size dead ends)
+Last updated: 2026-11-04 (iteration 638: `zip` on a union receiver and Ruby's
+padding — 1 BUILDFAIL→PASS)
+Base commit: `515ada808` (iteration 637, run `20261104-155711` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,548** adopted from `20261104-155711` (0 regressions against the 1,546
-baseline), **1,548 at HEAD**; DIFF **37** adopted (**0 fixable**, 31 structural /
-6 environmental, **0 rows owed**); BUILDFAIL **296**; EXITDIFF 2; BUILDTIMEOUT
-0; REFUSED **7,276**. Corpus is **9,159** programs.
+baseline), **1,549 expected at HEAD** (638 +1); DIFF **37** adopted (**0
+fixable**, 31 structural / 6 environmental, **0 rows owed**); BUILDFAIL **296**
+adopted (**295 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+**7,276**. Corpus is **9,159** programs.
+
+Status (iteration 638, 2026-11-04): **`zip` on a union receiver and Ruby's
+padding (1 BUILDFAIL→PASS).** Two seams in `zip_many_operands`:
+`[[0,1], "s"][0].zip(…)` has the type `Array(Int64) | String` and no single
+Crystal `zip`, and Crystal's concrete `Array#zip` raises IndexError when an
+operand is SHORTER than the receiver while Ruby pads with nil. A poly/union
+`zip` (no block) now routes through `sp_zip_any` (an Array arm uses Crystal's
+padded `zip?(*others).map(&.to_a)`, anything else raises Ruby's
+NoMethodError); and in the typed Array arm a statically shorter literal operand
+(fresh literal or a local bound to one, via `cr_lit_array_len`) selects the
+`zip?` padding form (a longer operand is truncated by both languages). The
+target is byte-identical to CRuby; manifest delta 3 programs (one PASS holds,
+one BUILDFAIL stays), target **BUILDFAIL→PASS**, **0 regressions**. Gate green
+(`JOBS=12`; ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS
+1,549 / DIFF 37 (0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 295 /
+REFUSED 7,276**. Recorded in
+`experiments/2026-11-04-union-zip-and-padding.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,549
+PASS / DIFF 37 / BUILDFAIL 295 / REFUSED 7,276**; (2) the reopened-builtin
+DISPATCH model — a user method on a reopened builtin (`Int#abs = "int-abs"`)
+currently overrides the stdlib method Crystal itself calls
+(`self >> count.abs`), so it must be emitted under a helper name with the
+program's own calls routed to it (`test_yield_receiver_builtin_reopened`; the
+struct spelling of 627 is the first, insufficient piece); (3) the boxed
+dispatch/container model (a poly receiver's own methods, plus the typed element
+surface; would close the 633/636 dead ends and `test_hash_reader_as_key`); (4)
+the remaining `yield_receiver_builtin_*` worksheet row
+`array_hash_string_more_shared` (its Symbol `next` arm is impossible; the rest
+is helper work); (5) the RE-ITERABLE enumerator value (`enumerator-values`
+family); (6) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (7) a first-class `method(:m)` VALUE;
+(8) the SAME `__enum_` link for `value_leaves_logic` /
+`nested_while_shared_header`; (9) `test_hoisted_arg_keeps_nil` (nilable element
+read + dynamic `+`); (10) the local gap model's typed-read wall
+(`test_loop_bounded_index_read`, alias copy in
+`test_nil_narrowing_flag_window`); (11) the method-version family (11 DIFF
+rows); (12) the BUILDFAIL frontier (295).
 
 Status (iteration 637, 2026-11-04): **run `20261104-155711` adopted (1,548
 PASS).** The driver's full run at the iteration-635 HEAD (`ccca0037a`) confirms

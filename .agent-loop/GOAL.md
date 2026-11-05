@@ -1722,6 +1722,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       634–635 (both BUILDFAIL→PASS). The baseline is re-baselined in place; the
       inventory was already clean at 37 rows (0 fixable, 31 structural, 6
       environmental).
+      Iteration 638 gives a union receiver's `zip` a helper and Ruby's padding:
+      `sp_zip_any` (Array arm = padded `zip?`, else NoMethodError) and a
+      statically-shorter literal operand selects `zip?` in the typed arm —
+      `test_zip_many_operands` **BUILDFAIL→PASS** over a 3-program manifest
+      delta (one PASS holds, one BUILDFAIL stays, 0 regressions), so the next
+      adoption should read **1,549 PASS, DIFF 37, BUILDFAIL 295**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

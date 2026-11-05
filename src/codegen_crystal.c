@@ -465,6 +465,9 @@ typedef struct {
   int uses_mul_any;     /* `*` on a poly/union receiver went through
                            sp_mul_any (numeric product, String repeat,
                            NoMethodError for a nil/other receiver). */
+  int uses_zip_any;     /* `zip` on a poly/union receiver went through
+                           sp_zip_any (Array arm = zip? padding, else
+                           NoMethodError). */
   int uses_time_inspect;/* Time#inspect was emitted; the CRuby-spelling helper
                            is appended only then. */
   int uses_glob;        /* Dir.glob was emitted; the `[!`-fixing wrapper is
@@ -6977,6 +6980,27 @@ static int cr_array_literal_of(CrGen *g, int id) {
     int v = nt_ref(g->nt, w, "value");
     if (wn && sp_streq(wn, rn) && v >= 0 && nt_kind(g->nt, v) == NK_ArrayNode)
       return v;
+  }
+  return -1;
+}
+
+/* The element count of a fresh array literal or a local bound to one, or -1
+   when the length is not statically known. */
+static int cr_lit_array_len(CrGen *g, int id) {
+  if (id < 0) return -1;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ArrayNode) {
+    int n = 0;
+    nt_arr(g->nt, id, "elements", &n);
+    return n;
+  }
+  if (k == NK_LocalVariableReadNode) {
+    int lit = cr_array_literal_of(g, id);
+    if (lit >= 0) {
+      int n = 0;
+      nt_arr(g->nt, lit, "elements", &n);
+      return n;
+    }
   }
   return -1;
 }
@@ -19174,6 +19198,24 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         zip_hash_arg = 1;
     }
   }
+  /* `zip` on a POLY/UNION receiver (`[[0,1], "s"][0]`): the union has no
+     single Crystal `zip`, so dispatch in a helper. Ruby pads every shorter
+     operand with nil, which Crystal's `zip?` does for any number of operands;
+     the result is materialized as Ruby's pair Arrays. */
+  if (recv >= 0 && block < 0 && argc >= 1 && sp_streq(name, "zip") &&
+      (srt == TY_POLY || srt == TY_UNKNOWN || cr_value_emitted_union(g, recv)) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_zip_any = 1;
+    g->uses_no_method_error = 1;
+    buf_puts(b, "sp_zip_any(");
+    cr_emit_recv(g, recv, b);
+    for (int i = 0; i < argc; i++) {
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[i], b);
+    }
+    buf_puts(b, ")");
+    return 1;
+  }
   if (recv >= 0 && block < 0 &&
       (sp_streq(name, "values_at") || sp_streq(name, "zip")) &&
       (ty_is_array(comp_ntype(g->c, recv)) ||
@@ -19206,6 +19248,18 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
             nt_kind(g->nt, ai) == NK_HashNode) any_hash = 1;
       }
       if (any_hash) m = "zip?";
+      /* A statically shorter literal operand makes Crystal's concrete zip
+         raise IndexError where Ruby pads with nil; select the `zip?` form when
+         the lengths prove the padding is needed (a fresh literal or a local
+         bound to one). Only a SHORTER operand needs it: a longer one is
+         truncated at the receiver's length by both languages. */
+      int rlen = cr_lit_array_len(g, recv);
+      if (rlen >= 0) {
+        for (int i = 0; i < argc; i++) {
+          int alen = cr_lit_array_len(g, argv[i]);
+          if (alen >= 0 && alen < rlen) m = "zip?";
+        }
+      }
     }
     cr_emit_recv(g, recv, b);
     buf_printf(b, ".%s(", m);
@@ -26092,6 +26146,19 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    return e if e.is_a?(Array) && e.size >= 2 && e[1] == k\n"
     "  end\n"
     "  nil\n"
+    "end\n\n");
+
+  /* `zip` on a poly/union receiver: the Array arm uses Crystal's padded `zip?`
+     (Ruby pads every shorter operand with nil, for any number of operands) and
+     materializes Ruby's pair Arrays; anything else raises Ruby's
+     NoMethodError. Appended only when used. */
+  if (g.uses_zip_any) buf_puts(&b,
+    "def sp_zip_any(x, *others)\n"
+    "  if x.is_a?(Array)\n"
+    "    x.zip?(*others).map(&.to_a)\n"
+    "  else\n"
+    "    raise NoMethodError.new(\"undefined method 'zip' for an instance of #{x.class}\")\n"
+    "  end\n"
     "end\n\n");
 
   /* `*` on a poly/union receiver: numeric product, String/SpStr repeat, and
