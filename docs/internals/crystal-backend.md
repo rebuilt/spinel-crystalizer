@@ -7798,6 +7798,23 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 651: a user-method CALL receiver asserts its maybe-nil result at the use site (2 BUILDFAIL→PASS) (2026-11-04)
+
+`def maybe(b) = b ? [1] : nil` makes Crystal infer `T | Nil` for the call's
+value even though the analyzer typed it `T`. Iteration 648 landed the assert for
+a local bound to such a call; the direct call receiver (`maybe(1).m`,
+`s.set(x).name`) still emitted the raw union and failed to compile. `cr_call_
+may_nil(call)` is now checked in `cr_emit_recv` for a receiver whose analyzer
+type is a user object, appending the same `.not_nil!` (Ruby raises
+`NoMethodError` there; the assert raises before the doomed call). The first
+attempt let `cr_local_write_may_nil()` accept a `CallNode`, which widened the
+**concat** nil guard and reordered argument/receiver evaluation (three PASS
+regressions), so the predicate was split out and the concat arm kept local-only.
+Manifest delta 32 programs, two **BUILDFAIL→PASS**
+(`test_setter_value_nil_into_typed_writer`, `test_nil_tested_recv_root`), **0
+regressions**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
+Recorded in `experiments/2026-11-04-call-receiver-maybe-nil.md`.
+
 ### M3 iteration 650: an IO element of an array literal gets the IO method surface (1 BUILDFAIL→PASS) (2026-11-04)
 
 `box = [$stdout, $stderr]; box[0].putc 51` and `pair = [r, w]; pair[0].read`

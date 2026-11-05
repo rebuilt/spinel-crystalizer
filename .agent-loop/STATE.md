@@ -1,14 +1,41 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 650: an IO element of an array literal
-gets the IO method surface — 1 BUILDFAIL→PASS)
-Base commit: `3efaead56` (iteration 649, union dispatch measured)
+Last updated: 2026-11-04 (iteration 651: a user-method CALL receiver asserts
+  its maybe-nil result — 2 BUILDFAIL→PASS)
+Base commit: `a6eff3a07` (iteration 650, IO element gate)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,555** adopted from `20261104-173625` (0 regressions against the 1,553
-baseline), **1,557 expected at HEAD** (648 +1, 650 +1); DIFF **37** adopted (**0
-fixable**, 31 structural / 6 environmental, **0 rows owed**); BUILDFAIL **290**
-adopted (**288 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
-**7,275**. Corpus is **9,159** programs.
+baseline), **1,559 expected at HEAD** (648 +1, 650 +1, 651 +2); DIFF **37**
+adopted (**0 fixable**, 31 structural / 6 environmental, **0 rows owed**);
+BUILDFAIL **290** adopted (**286 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **7,275**. Corpus is **9,159** programs.
+
+Status (iteration 651, 2026-11-04): **a user-method CALL receiver asserts its
+maybe-nil result (2 BUILDFAIL→PASS).** `def maybe(b) = b ? [1] : nil` makes
+Crystal infer `T | Nil` for the call value; 648 asserted this for a local, but
+a direct call receiver still emitted the raw union. `cr_call_may_nil(call)` now
+runs in `cr_emit_recv` when the receiver's analyzer type is a user object and
+appends `.not_nil!` (`s.set(x).name`, `parent.churn(arg)`). The first attempt
+let `cr_local_write_may_nil()` accept a `CallNode`, which widened the concat nil
+guard and reordered argument/receiver evaluation (3 PASS regressions); the
+predicate was split out and the concat arm kept local-only. Manifest delta 32
+programs; gains `test_setter_value_nil_into_typed_writer` and
+`test_nil_tested_recv_root`, **0 regressions**. Gate green (`JOBS=12`; ledger
+agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,559 / DIFF 37 (0
+fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 286 / REFUSED 7,275**. Recorded
+in `experiments/2026-11-04-call-receiver-maybe-nil.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,559
+PASS / DIFF 37 / BUILDFAIL 286 / REFUSED 7,275**; (2) the boxed/kind dispatch
+model (the general form of 649 and the 633/636 dead ends); (3) the remaining
+`yield_receiver_builtin_*` worksheet row; (4) the RE-ITERABLE enumerator value
+(`enumerator-values` family, e.g. `test_issue_3229`); (5) the remaining
+class-display row `test_class_own_to_s_inspect_display`; (6) a first-class
+`method(:m)` VALUE; (7) the SAME `__enum_` link for `value_leaves_logic` /
+`nested_while_shared_header`; (8) `test_hoisted_arg_keeps_nil`; (9) the local
+gap model's typed-read wall; (10) the method-version family (11 DIFF rows); (11)
+a class-value `.new` surface for exceptions (`test_poly_set_backtrace`); (12)
+the BUILDFAIL frontier (286).
 
 Status (iteration 650, 2026-11-04): **an IO element of an array literal gets
 the IO method surface (1 BUILDFAIL→PASS).** `box = [$stdout, $stderr];

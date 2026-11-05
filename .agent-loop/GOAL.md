@@ -1798,6 +1798,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       program **BUILDFAIL→PASS** over a 2-program manifest delta (the other
       PASS holds, 0 regressions), so the next adoption should read **1,557
       PASS, DIFF 37, BUILDFAIL 288**.
+      Iteration 651 finished the maybe-nil model for a direct CALL receiver:
+      `cr_call_may_nil` runs in `cr_emit_recv` for a user-object receiver and
+      appends `.not_nil!` (`s.set(x).name`, `parent.churn(arg)`), while the
+      concat arm keeps the local-only predicate so evaluation order is not
+      reordered — 2 **BUILDFAIL→PASS** over a 32-program manifest delta, 0
+      regressions, so the next adoption should read **1,559 PASS, DIFF 37,
+      BUILDFAIL 286**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

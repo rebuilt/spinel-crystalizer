@@ -7336,6 +7336,23 @@ static int cr_local_write_call(CrGen *g, int id) {
   return (v >= 0 && nt_kind(g->nt, v) == NK_CallNode) ? v : -1;
 }
 
+/* True when `call` (a bare or receiver-qualified user method call, no block)
+   may answer nil: its tail is a nil path. Crystal types the value nilable even
+   though the analyzer typed the call concretely. */
+static int cr_call_may_nil(CrGen *g, int call) {
+  if (call < 0 || nt_kind(g->nt, call) != NK_CallNode) return 0;
+  if (nt_ref(g->nt, call, "block") >= 0) return 0;
+  const char *nm = nt_str(g->nt, call, "name");
+  if (!nm) return 0;
+  int rrecv = nt_ref(g->nt, call, "receiver");
+  Scope *cs = cr_callee_scope(g, nm,
+                              rrecv >= 0 ? comp_ntype(g->c, rrecv) : TY_UNKNOWN,
+                              rrecv < 0);
+  if (!cs || cs->body < 0) return 0;
+  int mi = (int)(cs - g->c->scopes);
+  return an_tail_answers_nil(g->c, mi) || cs->ret_obj_may_nil;
+}
+
 /* True when the local's single write is a bare call to a user method whose
    tail may answer nil (`def maybe(b) = b ? [1] : nil`): Crystal types the
    local's value nilable even though the analyzer typed the call concretely. */
@@ -7348,14 +7365,7 @@ static int cr_local_write_may_nil(CrGen *g, int id) {
   } else {
     call = cr_local_write_call(g, id);
   }
-  if (call < 0 || nt_ref(g->nt, call, "block") >= 0) return 0;
-  if (nt_ref(g->nt, call, "receiver") >= 0) return 0;
-  const char *nm = nt_str(g->nt, call, "name");
-  if (!nm) return 0;
-  Scope *cs = cr_callee_scope(g, nm, TY_UNKNOWN, 1);
-  if (!cs || cs->body < 0) return 0;
-  int mi = (int)(cs - g->c->scopes);
-  return an_tail_answers_nil(g->c, mi) || cs->ret_obj_may_nil;
+  return cr_call_may_nil(g, call);
 }
 
 /* A blockless `Range#sort_by` call -- the Enumerator Ruby answers (Crystal's
@@ -7578,6 +7588,12 @@ static void cr_emit_recv(CrGen *g, int recv, Buf *b) {
       const char *rn = nt_str(g->nt, recv, "name");
       assert_nil = rn && cr_pin_has(g, &g->nilable_locals, recv, rn);
     }
+    /* A CALL receiver whose user method may answer nil (`s.set(...).name`
+       where the method's tail is the assigned value): Crystal infers `T | Nil`
+       and Ruby raises NoMethodError on the nil at this receiver use. */
+    if (!assert_nil && recv >= 0 && nt_kind(g->nt, recv) == NK_CallNode &&
+        ty_is_object(comp_ntype(g->c, recv)))
+      assert_nil = cr_call_may_nil(g, recv);
     if (assert_nil) buf_puts(b, ".not_nil!");
   }
 }
