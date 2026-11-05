@@ -4115,7 +4115,7 @@ PASS        test_issue_2926
 REFUSED     test_issue_2927
 PASS        test_issue_2928
 PASS        test_issue_2929
-BUILDFAIL   test_issue_2930
+PASS        test_issue_2930
 REFUSED     test_issue_2931
 REFUSED     test_issue_2932
 REFUSED     test_issue_2933
@@ -4751,7 +4751,7 @@ REFUSED     test_load_word_in_text
 PASS        test_local_empty_array_push_promotion_propagates
 REFUSED     test_local_op_assign_reads_slot_first
 REFUSED     test_local_or_write_first_assign
-REFUSED     test_local_read_before_widen
+BUILDFAIL   test_local_read_before_widen
 PASS        test_local_rebind_after_self_returning_mutator
 PASS        test_local_type_sees_arm_local
 PASS        test_logical_pointer_guard
@@ -5030,7 +5030,7 @@ REFUSED     test_method_obj_undefined_constant
 REFUSED     test_method_out_of_container
 REFUSED     test_method_owner_module
 REFUSED     test_method_owner_receiver
-BUILDFAIL   test_method_param_destructure
+PASS        test_method_param_destructure
 REFUSED     test_method_parameters_every_kind_through_param
 REFUSED     test_method_parameters_keywords_through_param
 REFUSED     test_method_query_leaves_target_unreached
@@ -6611,7 +6611,7 @@ PASS        test_raise_constant_exception_instance
 REFUSED     test_raise_drops_catch_entries
 REFUSED     test_raise_non_exception
 REFUSED     test_raise_non_exception_typeerror
-BUILDFAIL   test_raise_only_method_more_positions
+PASS        test_raise_only_method_more_positions
 REFUSED     test_raise_only_method_value
 REFUSED     test_raise_only_method_value_overridden
 PASS        test_raise_receiver_typed_local
@@ -9001,7 +9001,7 @@ PASS        test_when_string_range
 PASS        test_while_break_value
 REFUSED     test_while_break_value_tail
 REFUSED     test_while_hoist_skips_block
-BUILDFAIL   test_while_tail_return_type
+PASS        test_while_tail_return_type
 PASS        test_while_until_as_value
 REFUSED     test_widened_param_reaches_its_callee
 REFUSED     test_widened_param_rebind_ivar

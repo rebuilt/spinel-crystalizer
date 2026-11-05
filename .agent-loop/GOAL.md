@@ -1989,6 +1989,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_raise_only_method_more_positions` **BUILDFAIL→PASS**, manifest delta
       12 programs (all run), so the next adoption should read **1,583 PASS,
       DIFF 32, BUILDFAIL 276, REFUSED 7,266**.
+      Iteration 676 adopted run `20261105-005838`: **1,583 PASS / DIFF 32 /
+      EXITDIFF 2 / BUILDFAIL 275 / REFUSED 7,267**, its five transitions exactly
+      iterations 672–675 (four BUILDFAIL→PASS and 673's recorded exposure), 0
+      regressions, the baseline re-baselined in place (five rows); the DIFF
+      inventory is clean at 32 rows.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

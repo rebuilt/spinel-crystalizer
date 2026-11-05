@@ -7868,6 +7868,21 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 676: run `20261105-005838` adopted (1,583 PASS) (2026-11-05)
+
+The driver's delta run at the iteration-675 HEAD (`d3b76eeb0`) confirms **PASS
+1,583 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 275 / REFUSED 7,267** over 9,159
+programs, and `crystal_corpus_gate.sh` reports PASS (1,579 baselined, 0
+regressions). Its five transitions are exactly iterations 672–675:
+`test_while_tail_return_type`, `test_method_param_destructure`, `test_issue_2930`
+and `test_raise_only_method_more_positions` BUILDFAIL→PASS, plus iteration 673's
+recorded REFUSED→BUILDFAIL exposure (`test_local_read_before_widen`). The
+baseline is re-baselined IN PLACE (five changed status rows, order and row count
+unchanged); the DIFF inventory is already clean at **32 classified rows: 0
+fixable, 26 structural, 6 environmental**. Gate green (`JOBS=12`; ledger
+agree=107 refuse=19 diverge=2). No experiment note: this step changed no emitter
+or runtime code.
+
 ### M3 iteration 675: a block whose value is built from a raise-only call answers nil (1 BUILDFAIL→PASS) (2026-11-05)
 
 `def version = raise(NotImplementedError, …)` is typed VOID (every path raises),

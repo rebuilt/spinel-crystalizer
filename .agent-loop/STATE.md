@@ -1,15 +1,42 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 675: a block whose value is built from a
-  raise-only call answers nil — 1 BUILDFAIL→PASS)
-Base commit: `de6a0ef22` (iteration 674, poly block auto-splat)
+Last updated: 2026-11-05 (iteration 676: run `20261105-005838` adopted —
+  1,583 PASS)
+Base commit: `d3b76eeb0` (iteration 675, block void tail)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,579** adopted from `20261105-000407` (0 regressions against the 1,575
-baseline), **1,583 expected at HEAD** (672 +1, 673 +1, 674 +1, 675 +1); DIFF
-**32** adopted (0 fixable, 26 structural / 6 environmental, **0 rows owed**);
-BUILDFAIL **278** adopted (**276 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT
-0; REFUSED **7,268** adopted (**7,266 expected at HEAD**). Corpus is **9,159**
-programs.
+PASS **1,583** adopted from `20261105-005838` (0 regressions against the 1,579
+baseline); DIFF **32** adopted (**0 fixable**, 26 structural / 6 environmental,
+**0 rows owed**); BUILDFAIL **275**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+**7,267**. Corpus is **9,159** programs.
+
+Status (iteration 676, 2026-11-05): **run `20261105-005838` adopted (1,583
+PASS).** The driver's delta run at the iteration-675 HEAD (`d3b76eeb0`) confirms
+**PASS 1,583 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 275 / REFUSED 7,267** over
+9,159 programs, and `crystal_corpus_gate.sh` reports PASS (1,579 baselined, 0
+regressions). Its five transitions are exactly iterations 672–675:
+`test_while_tail_return_type`, `test_method_param_destructure`,
+`test_issue_2930` and `test_raise_only_method_more_positions`
+BUILDFAIL→PASS, plus iteration 673's recorded REFUSED→BUILDFAIL exposure
+(`test_local_read_before_widen`). The baseline is re-baselined IN PLACE (five
+changed status rows, order and row count unchanged); the DIFF inventory is
+already clean at **32 classified rows: 0 fixable, 26 structural, 6
+environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2). No
+experiment note (no source change).
+
+Next item, evidence-ordered: (1) the emitted UNION MEMBER LIST — the missing fact
+behind every dispatch rung measured so far (669/670/649/633/636/646), and the
+route for `test_local_read_before_widen` (Integer bit read vs String character
+read); note 670 measured that the union-only gate is neutral alone, so the member
+list must come with a per-arm rewrite; (2) a first-class `method(:m)` VALUE (134
+corpus programs mention `.method(:`; 130 are REFUSED); (3) a compile-time
+`define_method` (needs an analyzer-synthesized scope; measured); (4) the
+METHOD-VERSION family (10 DIFF rows — the alias/version tests pin "the definition
+in effect where it appears"); (5) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (6) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header`; (7) a class-value `.new`
+surface for exceptions (`test_poly_set_backtrace`); (8) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers; (9) the BUILDFAIL frontier (275
+— re-run the survey for the next singleton).
 
 Status (iteration 675, 2026-11-05): **a block whose value is built from a
 raise-only call answers nil (1 BUILDFAIL→PASS).**
