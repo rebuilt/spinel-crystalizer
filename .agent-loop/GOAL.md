@@ -1770,6 +1770,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_io_readpartial_negative_length` **BUILDFAIL→PASS** (1-program
       HASH-only manifest delta, 0 regressions), so the next adoption should
       read **1,555 PASS, DIFF 37, BUILDFAIL 290**.
+      Iteration 646 measured the poly IO receiver (no source change): `putc`
+      and the Slice-taking `write` need helpers and the nullable slot still
+      needs a maybe-nil RETURN model, while broadening the static type gates
+      REGRESSED two baselined PASSes (a poly receiver is not necessarily an
+      IO). The durable form is a run-time `is_a?(IO)` dispatch; reverted.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

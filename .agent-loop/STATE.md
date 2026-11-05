@@ -1,14 +1,47 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 645: `IO#readpartial` — 1
-BUILDFAIL→PASS)
-Base commit: `88a5b6f10` (iteration 644, reopened-builtin helpers)
+Last updated: 2026-11-04 (iteration 646: poly IO dispatch measured — no source
+change)
+Base commit: `ee84481d5` (iteration 645, IO#readpartial)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,553** adopted from `20261104-164942` (0 regressions against the 1,548
 baseline), **1,555 expected at HEAD** (644 +1, 645 +1); DIFF **37** adopted (**0
 fixable**, 31 structural / 6 environmental, **0 rows owed**); BUILDFAIL **292**
 adopted (**290 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
 **7,275**. Corpus is **9,159** programs.
+
+Status (iteration 646, 2026-11-04): **poly IO dispatch measured (no source
+change).** `test_poly_io_handle_methods` reads an IO out of a poly container;
+`box[0].puts`/`print`/`flush` compile on the emitted IO::FileDescriptor, but
+`putc` and the Slice-taking `write` need helpers, and after adding
+`sp_io_putc` and broadening the `read`/`write` arms to `TY_POLY`/`TY_UNKNOWN`
+the program still fails at `s.puts` where `s = maybe(true)` is a maybe-nil
+user-method result (`IO::FileDescriptor | Nil`) — a receiver read must assert,
+which needs the maybe-nil RETURN model. Worse, the broadened type gates
+REGRESSED two baselined PASSes
+(`test_share_strings_class_value_builtin_io`,
+`test_share_strings_class_value_mutating_read`): a poly receiver is not
+necessarily an IO, so the durable form is a run-time `is_a?(IO)` dispatch, not a
+static type gate. Reverted; tree at HEAD. Recorded in
+`experiments/2026-11-04-poly-io-dispatch-measured.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,555
+PASS / DIFF 37 / BUILDFAIL 290 / REFUSED 7,275**; (2) the boxed
+dispatch/container model (a run-time kind dispatch for poly receivers, plus the
+typed element surface; would close the 633/636/646 dead ends); (3) the
+maybe-nil RETURN model (a local bound from a user method that may answer nil
+asserts at a receiver read; blocks `test_poly_io_handle_methods` and the union
+`name` row); (4) the remaining `yield_receiver_builtin_*` worksheet row
+`array_hash_string_more_shared` (its Symbol `next` arm is impossible; the rest
+is helper work); (5) the RE-ITERABLE enumerator value (`enumerator-values`
+family); (6) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (7) a first-class `method(:m)` VALUE;
+(8) the SAME `__enum_` link for `value_leaves_logic` /
+`nested_while_shared_header`; (9) `test_hoisted_arg_keeps_nil` (nilable element
+read + dynamic `+`); (10) the local gap model's typed-read wall
+(`test_loop_bounded_index_read`, alias copy in
+`test_nil_narrowing_flag_window`); (11) the method-version family (11 DIFF
+rows); (12) the BUILDFAIL frontier (290).
 
 Status (iteration 645, 2026-11-04): **`IO#readpartial` with Ruby's order of
 checks (1 BUILDFAIL→PASS).** Crystal's `IO` has no `readpartial` at all.
