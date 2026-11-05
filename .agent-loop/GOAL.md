@@ -1787,6 +1787,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       node) — `test_poly_string_aref_regexp` **BUILDFAIL→PASS** over an
       81-program manifest delta (56 PASSes hold, 0 regressions), so the next
       adoption should read **1,556 PASS, DIFF 37, BUILDFAIL 289**.
+      Iteration 649 measured and reverted a plain union user-method dispatch:
+      testing `when Frag` and raising otherwise regressed two baselined PASSes
+      because a plain union may hold a builtin whose own method is right
+      (`Array#replace`). The dispatch needs the union's element kinds, or a
+      narrow `is-an-io-element` predicate for the IO family.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

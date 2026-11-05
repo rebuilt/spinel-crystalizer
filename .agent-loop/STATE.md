@@ -1,14 +1,43 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 648: a maybe-nil user-method binding
-asserts at a receiver read — 1 BUILDFAIL→PASS)
-Base commit: `61de805ff` (iteration 647, run `20261104-173625` adopted)
+Last updated: 2026-11-04 (iteration 649: a plain union user-method dispatch
+measured and reverted — no source change)
+Base commit: `8c36156f6` (iteration 648, maybe-nil binding assert)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,555** adopted from `20261104-173625` (0 regressions against the 1,553
 baseline), **1,556 expected at HEAD** (648 +1); DIFF **37** adopted (**0
 fixable**, 31 structural / 6 environmental, **0 rows owed**); BUILDFAIL **290**
 adopted (**289 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
 **7,275**. Corpus is **9,159** programs.
+
+Status (iteration 649, 2026-11-04): **a plain union user-method dispatch
+measured and reverted (no source change).** `test_user_method_shared_builtin_name`
+calls `f2.replace("sel") { }` where `f2` is `Frag | String`; a raw-union arm
+that tested `when Frag` and raised for everything else fixed the block call but
+REGRESSED two baselined PASSes to DIFF
+(`test_chain_append_captured_strbuf`, `test_inlined_method_celled_local`) and
+exposed three BUILDFAILs as DIFF: a plain union may hold a builtin whose own
+method is the right answer (`Array#replace` for `arrs[1].replace([3,4])`), and
+the else arm raises instead. The dispatch must know the union's ELEMENT KINDS
+(one branch per kind, the boxed/kind-dispatch model), not a single class-name
+test. Reverted; tree at HEAD. Recorded in
+`experiments/2026-11-04-union-user-method-dispatch-measured.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,556
+PASS / DIFF 37 / BUILDFAIL 289 / REFUSED 7,275**; (2) an `is-an-io-element`
+predicate (an index read of an array literal of IO constants, or an `IO.pipe`
+pair element) to gate `putc`/`write`/`read` without the broad `TY_POLY` gate
+that regressed two programs in 646 — a narrow path toward
+`test_poly_io_handle_methods`; (3) the boxed/kind dispatch model (the general
+form of 649 and the 633/636/646 dead ends); (4) the rest of the maybe-nil return
+model (a CALL receiver like `s.set(...)`); (5) the remaining
+`yield_receiver_builtin_*` worksheet row; (6) the RE-ITERABLE enumerator value
+(`enumerator-values` family); (7) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (8) a first-class `method(:m)` VALUE;
+(9) the SAME `__enum_` link for `value_leaves_logic` /
+`nested_while_shared_header`; (10) `test_hoisted_arg_keeps_nil`; (11) the local
+gap model's typed-read wall; (12) the method-version family (11 DIFF rows); (13)
+the BUILDFAIL frontier (289).
 
 Status (iteration 648, 2026-11-04): **a maybe-nil user-method binding asserts
 at a receiver read (1 BUILDFAIL→PASS).** `cr_local_write_may_nil()` already
