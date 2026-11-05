@@ -7868,6 +7868,25 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 667: `String#byteslice` through Crystal's `byte_slice?` (3 REFUSED→PASS) (2026-11-04)
+
+`byteslice` was refused by the allowlist (12 programs), so those programs
+emitted nothing. Ruby's forms were probed on the live oracle (Ruby 4.0.6): the
+(start, count) pair and a Range slice exactly as Crystal's `byte_slice?` does
+(same nil past the end), while the ONE-integer form is the single byte at that
+index (`"hello".byteslice(1)` is `"e"`, nil out of range). A definite-String
+receiver's `byteslice` with one or two arguments now emits
+`recv.byte_slice?(a [, b])`, spelling the count as `, 1` for the single
+non-Range argument. Manifest delta 4 NEW-EMIT programs, all run:
+`test_string_byteslice`, `test_poly_byteslice_range` and
+`test_source_encoding_binary_literal` **REFUSED→PASS**, and
+`test_slice_length_overflow` REFUSED→DIFF whose inventory row is **owed** to the
+adoption iteration (it is REFUSED in the committed baseline, so the row would be
+stale now; the cause is measured: `ARGV[0].to_i` with no argument raises where
+Ruby answers nil — a nil-tolerant `ARGV[i]` read plus an `sp_to_i_arg(s : Nil,
+base)` overload fixes it). Gate green (`JOBS=12`; ledger agree=107 refuse=19
+diverge=2). Recorded in `experiments/2026-11-04-byteslice.md`.
+
 ### M3 iteration 666: run `20261104-225924` adopted (1,575 PASS) (2026-11-04)
 
 The driver's delta run at the iteration-665 HEAD (`61a3d0131`) confirms **PASS

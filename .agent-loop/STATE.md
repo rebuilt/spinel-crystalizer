@@ -1,13 +1,53 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 666: run `20261104-225924` adopted —
-  1,575 PASS)
-Base commit: `61a3d0131` (iteration 665, Time class parsers)
+Last updated: 2026-11-04 (iteration 667: `String#byteslice` through
+  `byte_slice?` — 3 REFUSED→PASS)
+Base commit: `518f50d05` (iteration 666, run `20261104-225924` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,575** adopted from `20261104-225924` (0 regressions against the 1,571
-baseline); DIFF **32** adopted (**0 fixable**, 26 structural / 6 environmental,
-**0 rows owed**); BUILDFAIL **278**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
-**7,272**. Corpus is **9,159** programs.
+baseline), **1,578 expected at HEAD** (667 +3); DIFF **32** adopted (**33
+expected at HEAD**; 0 fixable, 26 structural / 6 environmental; **1 inventory
+row owed** — `test_slice_length_overflow`, nil-extension/structural); BUILDFAIL
+**278**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,272** adopted (**7,268 expected
+at HEAD**). Corpus is **9,159** programs.
+
+Status (iteration 667, 2026-11-04): **`String#byteslice` through Crystal's
+`byte_slice?` (3 REFUSED→PASS).** `byteslice` was refused by the allowlist (12
+programs), so they emitted nothing. Ruby's forms were probed on the live oracle
+(Ruby 4.0.6): a (start, count) pair or a Range slice exactly as Crystal's
+`byte_slice?` does (same nil past the end), while the ONE-integer form is the
+single byte at that index (`"hello".byteslice(1)` is `"e"`, nil out of range). A
+definite-String receiver's `byteslice` with one or two arguments now emits
+`recv.byte_slice?(a [, b])`, spelling the count as `, 1` for the single
+non-Range argument. Manifest delta 4 NEW-EMIT programs, all run:
+`test_string_byteslice`, `test_poly_byteslice_range` and
+`test_source_encoding_binary_literal` **REFUSED→PASS**, plus
+`test_slice_length_overflow` REFUSED→DIFF whose inventory row is **owed** to the
+adoption iteration (the baseline still says REFUSED, so adding it now makes the
+inventory check report a stale row; the cause is measured: `ARGV[0].to_i` with
+no argument raises IndexError where Ruby answers nil — a nil-tolerant `ARGV[i]`
+read plus `sp_to_i_arg(s : Nil, base)` fixes it). Gate green (`JOBS=12`; ledger
+agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,578 expected / DIFF 33
+expected (0 fixable; 1 row owed) / EXITDIFF 2 / BUILDFAIL 278 / REFUSED 7,268**.
+Recorded in `experiments/2026-11-04-byteslice.md`.
+
+Next item, evidence-ordered: (1) the adoption iteration must re-baseline and add
+the owed `test_slice_length_overflow` row — landing the measured two-step fix
+(nil-tolerant `ARGV[i]` + `sp_to_i_arg(s : Nil, base)`) first would remove the
+exposure entirely; (2) the boxed/kind dispatch model — the only route for the
+BUILDFAIL survey's clusters (eleven `Hash(…)#[]=`/`sp_store_any` operand-kind
+mismatches), for the 16-method
+`yield_receiver_builtin_array_hash_string_more_shared` row, for
+`test_poly_string_count_object_count`, and for the non-render `.class` family
+(53 programs); (3) a first-class `method(:m)` VALUE (134 corpus programs mention
+`.method(:`; 130 are REFUSED); (4) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (5) the SAME `__enum_` link for
+`value_leaves_logic` (BUILDFAIL — the array-widening walk must follow `&&`/`||`
+operands, an analysis rung) / `nested_while_shared_header` (DIFF); (6) the
+METHOD-VERSION family (10 DIFF rows); (7) the local gap model's typed-read wall;
+(8) a class-value `.new` surface for exceptions (`test_poly_set_backtrace`); (9)
+the `Time.parse`/`rfc2822`/`httpdate` class parsers; (10) the BUILDFAIL frontier
+(278 — re-run the survey for the next singleton).
 
 Status (iteration 666, 2026-11-04): **run `20261104-225924` adopted (1,575
 PASS).** The driver's delta run at the iteration-665 HEAD (`61a3d0131`) confirms

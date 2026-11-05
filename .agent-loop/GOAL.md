@@ -1930,6 +1930,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       iterations 662–665 (all BUILDFAIL→PASS), 0 regressions, the baseline
       re-baselined in place (four rows); the DIFF inventory is clean at 32 rows
       (26 structural, 6 environmental).
+      Iteration 667 routes a definite String's `byteslice` through Crystal's
+      `byte_slice?` (the (start, count) pair and Range forms agree; the ONE-index
+      form is Ruby 4.0's single byte, spelled `, 1`) — three **REFUSED→PASS**
+      (`test_string_byteslice`, `test_poly_byteslice_range`,
+      `test_source_encoding_binary_literal`) and one REFUSED→DIFF
+      (`test_slice_length_overflow`, whose inventory row is owed at the next
+      adoption; cause measured: `ARGV[0].to_i` with no argument), manifest delta
+      4 programs, so the next adoption should read **1,578 PASS, DIFF 33 (1 row
+      to add), BUILDFAIL 278, REFUSED 7,268**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

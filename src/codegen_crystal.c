@@ -21982,6 +21982,28 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
       buf_puts(b, ")");
       return;
     }
+  /* Ruby's String#byteslice is a byte-indexed read: with a Range or a
+     (start, count) pair it is a slice answering nil past the end, and with ONE
+     integer index it is the single byte there (Ruby 4.0; `"hello".byteslice(1)`
+     is "e"). Crystal's byte_slice? takes the pair or the Range and answers the
+     same nil, so the one-index form spells the count as 1. */
+  if (block < 0 && !user_meth && recv >= 0 && (argc == 1 || argc == 2) &&
+      sp_streq(name, "byteslice") && cr_recv_definite_str(g, recv)) {
+    TyKind bt = comp_ntype(g->c, argv[0]);
+    int range_arg = (bt == TY_RANGE || bt == TY_FLOAT_RANGE || bt == TY_STR_RANGE ||
+                     nt_kind(g->nt, argv[0]) == NK_RangeNode);
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".byte_slice?(");
+    cr_emit_expr(g, argv[0], b);
+    if (argc == 2) {
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[1], b);
+    } else if (!range_arg) {
+      buf_puts(b, ", 1");
+    }
+    buf_puts(b, ")");
+    return;
+  }
   /* Ruby's String#chomp/ord/chop have no Crystal form that answers the same
        values. Crystal's own `chomp` leaves a lone trailing "\r" in place where
        Ruby removes it, has no paragraph mode (`chomp("")` removes ALL trailing
