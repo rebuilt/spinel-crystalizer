@@ -2247,6 +2247,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_push_onto_fresh_typed_array` REFUSED→PASS with 2 manifest rows (the
       other a neutral re-emission), so HEAD should read **1,608 PASS, DIFF 32,
       BUILDFAIL 268, REFUSED 7,249**.
+      Iteration 716 adopted the driver's delta run `20261105-120946`, taken at
+      that HEAD: **1,608 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 268 / REFUSED
+      7,249**, 0 regressions; its three transitions are exactly iterations
+      712, 713 and 715 (all gains), the baseline is re-baselined in place, and
+      HEAD equals the adopted counts.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

@@ -3173,7 +3173,7 @@ REFUSED     test_handle_shape_v18_poly_tap_masgn
 REFUSED     test_hangs_548
 BUILDFAIL   test_harness_batch_2453_2456
 PASS        test_hash_all_pattern
-BUILDFAIL   test_hash_arg_through_sequence
+PASS        test_hash_arg_through_sequence
 REFUSED     test_hash_array_string_batch8
 REFUSED     test_hash_blockless_enumerator
 PASS        test_hash_block_methods_variants
@@ -3346,7 +3346,7 @@ REFUSED     test_hash_nil_value_walks
 REFUSED     test_hash_nul_comparisons
 REFUSED     test_hash_numeric_wave11
 PASS        test_hash_one_class_values
-BUILDFAIL   test_hash_one_class_values_bounds
+PASS        test_hash_one_class_values_bounds
 BUILDFAIL     test_hash_one_class_values_param
 BUILDFAIL   test_hash_one_class_value_unbox
 REFUSED     test_hash_opassign_missing_key_nil
@@ -6562,7 +6562,7 @@ REFUSED     test_public_send_computed_name_empty_part
 REFUSED     test_public_send_computed_name_shape
 REFUSED     test_public_send_visibility
 REFUSED     test_push_onto_boxed_builtin_array
-REFUSED     test_push_onto_fresh_typed_array
+PASS        test_push_onto_fresh_typed_array
 REFUSED     test_push_splat_poly_receiver
 BUILDFAIL   test_push_through_boxed_param_into_literal
 BUILDFAIL   test_push_widens_through_boxed_and_sequence

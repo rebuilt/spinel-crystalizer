@@ -7868,6 +7868,21 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 716: run `20261105-120946` adopted (1,608 PASS) (2026-11-05)
+
+The driver's delta run at the iteration-715 HEAD confirms **PASS 1,608 / DIFF 32
+/ EXITDIFF 2 / BUILDFAIL 268 / REFUSED 7,249** over 9,159 programs, and
+`crystal_corpus_gate.sh` reports PASS (1,608 baselined, 0 regressions). Its
+transitions are exactly iterations 712, 713 and 715, all gains:
+`test_hash_one_class_values_bounds` BUILDFAIL→PASS (boxed-element dispatch),
+`test_hash_arg_through_sequence` BUILDFAIL→PASS (a widening hash argument
+reached through a method's answer) and `test_push_onto_fresh_typed_array`
+REFUSED→PASS (fresh builtin-array receiver widening). The baseline is
+re-baselined IN PLACE with those three rows; the DIFF inventory is clean at **32
+classified rows: 0 fixable, 26 structural, 6 environmental**. Gate green
+(`JOBS=12`; manifest PASS, inventory PASS, ledger agree=107 refuse=19
+diverge=2). No experiment note: this step changed no emitter or runtime code.
+
 ### M3 iteration 715: a fresh builtin-array receiver widened by a push (1 REFUSED→PASS) (2026-11-05)
 
 `cr_fresh_call_push_lift` widens a brand-new array that a builtin call just

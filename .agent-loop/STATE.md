@@ -1,14 +1,44 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 715: fresh builtin-array receiver widening
-  — 1 REFUSED→PASS)
-Base commit: `2c3edd2e7` (iteration 714, `Hash#[]=` cluster re-measured)
+Last updated: 2026-11-05 (iteration 716: run `20261105-120946` adopted —
+  1,608 PASS)
+Base commit: `bea3ab12c` (iteration 715, fresh builtin-array receiver widening)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,605** adopted from `20261105-110100` (0 regressions), **1,608 expected
-at HEAD** (712 +1, 713 +1 and 715 +1); DIFF **32** adopted (0 fixable, 26
-structural / 6 environmental, **0 rows owed**); BUILDFAIL **268 expected at
-HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,249 expected at HEAD**. Corpus
-is **9,159** programs.
+PASS **1,608** adopted from `20261105-120946` (0 regressions against the 1,605
+baseline), **1,608 at HEAD** (this run is at HEAD: iterations 712, 713 and 715
+landed before it); DIFF **32** adopted (0 fixable, 26 structural / 6
+environmental, **0 rows owed**); BUILDFAIL **268** adopted; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,249** adopted. Corpus is **9,159** programs.
+
+Status (iteration 716, 2026-11-05): **run `20261105-120946` adopted (1,608
+PASS).** The driver's delta run at the iteration-715 HEAD confirms **PASS 1,608
+/ DIFF 32 / EXITDIFF 2 / BUILDFAIL 268 / REFUSED 7,249** over 9,159 programs,
+and `crystal_corpus_gate.sh` reports PASS (1,608 baselined, 0 regressions). Its
+transitions are exactly iterations 712, 713 and 715, all gains:
+`test_hash_one_class_values_bounds` BUILDFAIL→PASS (boxed-element dispatch),
+`test_hash_arg_through_sequence` BUILDFAIL→PASS (widening hash argument via a
+method's answer) and `test_push_onto_fresh_typed_array` REFUSED→PASS (fresh
+builtin-array receiver widening). The baseline is re-baselined IN PLACE with
+those three rows; the DIFF inventory is clean at **32 classified rows: 0
+fixable, 26 structural, 6 environmental**. Gate green (`JOBS=12`; manifest PASS,
+inventory PASS, ledger agree=107 refuse=19 diverge=2). No experiment note (no
+source change).
+
+Next item, evidence-ordered: (1) the mutable-String VALUE model (a stored value
+shared as an SpStr handle, mutation visible through the hash) — the measured
+blocker for the whole `Hash#[]=` cluster (three DIFFs otherwise); (2) the
+re-iterable enumerator value (`peek`/`rewind` source re-evaluation;
+`test_issue_3229`); (3) the `update`-block translation; (4) the bound-method
+VALUE model (134 programs; measured: 385 `.call` + 51 `&` sites); (5) a
+compile-time `define_method` (needs an analyzer-synthesized scope; measured);
+(6) the METHOD-VERSION family (10 DIFF rows); (7) the class-display row
+`test_class_own_to_s_inspect_display`; (8) `value_leaves_logic` /
+`nested_while_shared_header` (nil-extension / `__enum_` link); (9) a class-value
+`.new` surface for exceptions (`test_poly_set_backtrace`); (10) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc, Time#to_a
+and `Time#to_r`; (11) the per-name refusal remainder (`<<` 147, `respond_to?`
+58); (12) the BUILDFAIL frontier (268 — re-run the survey for the next
+singleton).
 
 Status (iteration 715, 2026-11-05): **fresh builtin-array receiver widening (1
 REFUSED→PASS).** `cr_fresh_call_push_lift` widens a brand-new array a builtin
