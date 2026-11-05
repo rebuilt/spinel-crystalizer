@@ -1,13 +1,47 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 677: `.lazy` on a step enumerator measured
-  and REVERTED; two-arg raise checked — no source change)
-Base commit: `2b1f6a657` (iteration 676, run `20261105-005838` adopted)
+Last updated: 2026-11-05 (iteration 678: a nilable getter's maybe-nil receiver
+  measured — two candidates, neither landed; no source change)
+Base commit: `e66cf0cb0` (iteration 677, lazy-step measurement)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,583** adopted from `20261105-005838` (0 regressions against the 1,579
 baseline); DIFF **32** adopted (0 fixable, 26 structural / 6 environmental, **0
 rows owed**); BUILDFAIL **275**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,267**.
 Corpus is **9,159** programs.
+
+Status (iteration 678, 2026-11-05): **a nilable getter's maybe-nil receiver —
+two candidates measured, neither landed (no source change).** Both remaining
+`undefined method '<<' for Nil` BUILDFAILs have a nilable receiver at a
+non-nil-safe use (`errors().<< "…"` from an inherited lazy-init getter, and
+`h[:k].<< "!"` from a hash element). (1) Widening `cr_emit_recv`'s maybe-nil
+assert gate to array/object-array/hash and then `TY_POLY_ARRAY`/`TY_POLY` did not
+help: the callee lookup for a BARE call to an INHERITED getter does not find the
+callee scope, so `cr_call_may_nil` returns 0. (2) A lazy-init assert on the
+getter's own tail read (`cr_body_lazy_inits` recognises `@n = <v> if @n.nil?`)
+DID emit `@errors.not_nil!`, but the program's next error is the push into the
+boxed element (`no overload matches 'Array(T)#<<(value : T)'`) because the
+receiver is a CALL over a pinned `Array(SpValue)` and `cr_recv_pin_kind` cannot
+see through a getter call. Manifest delta exactly one program, no status change;
+both reverted. These need the boxed-element store seen through a getter call plus
+a chain-wide bare-call callee lookup — the boxed-container model. Gate green
+(`--fast`; manifest PASS, inventory PASS at 32 rows, ledger agree=107 refuse=19
+diverge=2). Counts unchanged: **PASS 1,583 / DIFF 32 (0 fixable; 0 rows owed) /
+EXITDIFF 2 / BUILDFAIL 275 / REFUSED 7,267**. Recorded in
+`experiments/2026-11-05-nilable-getter-receiver.md`.
+
+Next item, evidence-ordered: (1) the boxed-container / UNION MEMBER LIST rung —
+the fact behind every remaining dispatch and boxed-store failure measured so far
+(669/670/677/678/649/633/636/646): the receiver pin must see through a getter
+call, a union's members must be carried beside `cr_value_emitted_union`, and
+`cr_call_may_nil` needs a chain-wide bare callee lookup; (2) a first-class
+`method(:m)` VALUE (134 corpus programs mention `.method(:`; 130 are REFUSED);
+(3) a compile-time `define_method` (needs an analyzer-synthesized scope;
+measured); (4) the METHOD-VERSION family (10 DIFF rows); (5) the remaining
+class-display row `test_class_own_to_s_inspect_display`; (6) the SAME `__enum_`
+link for `value_leaves_logic` / `nested_while_shared_header`; (7) a class-value
+`.new` surface for exceptions (`test_poly_set_backtrace`); (8) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers; (9) the BUILDFAIL frontier (275
+— re-run the survey for the next singleton).
 
 Status (iteration 677, 2026-11-05): **`.lazy` on a step enumerator measured and
 reverted; two-arg raise checked (no source change).** Crystal's iterators are

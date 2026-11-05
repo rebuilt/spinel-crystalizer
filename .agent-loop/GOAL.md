@@ -1998,6 +1998,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       (Crystal's iterators are lazy and have no `lazy`; the next error is a
       union-block member mismatch), and verified `raise ArgumentError, "…"`
       already agrees with CRuby. Counts unchanged.
+      Iteration 678 measured two candidates for the remaining `<<`-on-nil
+      programs (a container-wide maybe-nil assert gate; a lazy-init assert on the
+      getter's own tail read) and reverted both: the bare-call callee lookup does
+      not cross the class chain and the boxed store does not see through a getter
+      call. Counts unchanged.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

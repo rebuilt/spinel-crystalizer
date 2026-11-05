@@ -7868,6 +7868,26 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 678: a nilable getter's maybe-nil receiver — two candidates measured, neither landed (no source change) (2026-11-05)
+
+Both remaining `undefined method '<<' for Nil` BUILDFAILs have a nilable receiver
+at a non-nil-safe use (`errors().<< "…"` from an inherited lazy-init getter, and
+`h[:k].<< "!"` from a hash element). Two candidates were measured:
+(1) widening `cr_emit_recv`'s maybe-nil assert gate to array/object-array/hash
+and then to `TY_POLY_ARRAY`/`TY_POLY` — the assert still did not fire because the
+callee lookup for a BARE call to an INHERITED getter does not find the callee
+scope, so `cr_call_may_nil` returns 0; (2) a lazy-init assert on the getter's own
+tail read (`cr_body_lazy_inits` recognises `@n = <v> if @n.nil?`), which DID emit
+`@errors.not_nil!` and made the getter non-nilable, but the program's next error
+is the push into the boxed element (`no overload matches 'Array(T)#<<(value : T)'`)
+because the receiver is a CALL over a pinned `Array(SpValue)` and
+`cr_recv_pin_kind` cannot see through a getter call. Manifest delta exactly one
+program, no status change; both reverted. Conclusion: these need the boxed-element
+store seen through a getter call plus a chain-wide bare-call callee lookup — the
+boxed-container model, not a standalone assert. Gate green (`--fast`; manifest
+PASS, inventory PASS at 32 rows). Counts unchanged: **PASS 1,583 / DIFF 32 /
+BUILDFAIL 275 / REFUSED 7,267**.
+
 ### M3 iteration 677: `.lazy` on a step enumerator measured and reverted; two-arg raise checked (no source change) (2026-11-05)
 
 Crystal's iterators are lazy already and `Iterator#lazy` does not exist (probed),
