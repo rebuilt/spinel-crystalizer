@@ -2071,6 +2071,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       Array/Hash → size): the else arm cannot name the method (Object's reopen is
       not a top-level def) and a receiver-typed call hits the same wall, so it was
       reverted — the shape needs `sp_box_send`. Counts unchanged.
+      Iteration 692 makes `Hash#value?` an alias of `has_value?` (a pure name
+      translation): `test_hash_value_p` **REFUSED→PASS** plus one recorded
+      REFUSED→BUILDFAIL exposure (`test_splat_builtin_predicate_family`, then a
+      two-argument `Hash#delete`), manifest delta 2 programs, so the next
+      adoption should read **1,592 PASS, DIFF 32, BUILDFAIL 274, REFUSED
+      7,259**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

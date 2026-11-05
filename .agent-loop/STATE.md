@@ -1,15 +1,46 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 691: a poly `count` dispatched in a `case`
-  measured and REVERTED; no source change)
-Base commit: `8339223f1` (iteration 690, run `20261105-023427` adopted)
+Last updated: 2026-11-05 (iteration 692: `Hash#value?` is `has_value?` —
+  1 REFUSED→PASS, 1 exposure)
+Base commit: `8bc17f07f` (iteration 691, poly count measured/reverted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,588** adopted from `20261105-023427` (0 regressions against the 1,586
-baseline), **1,591 expected at HEAD** (686 +1, 687 +2, not yet in a run); DIFF
-**32** adopted (0 fixable, 26 structural / 6 environmental, **0 rows owed**);
-BUILDFAIL **272** adopted (**273 expected at HEAD** — 687's exposure); EXITDIFF
-2; BUILDTIMEOUT 0; REFUSED **7,265** adopted (**7,261 expected at HEAD**).
+baseline), **1,592 expected at HEAD** (686 +1, 687 +2, 692 +1); DIFF **32**
+adopted (0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL
+**272** adopted (**274 expected at HEAD** — 687's and 692's exposures); EXITDIFF
+2; BUILDTIMEOUT 0; REFUSED **7,265** adopted (**7,259 expected at HEAD**).
 Corpus is **9,159** programs.
+
+Status (iteration 692, 2026-11-05): **`Hash#value?` is `has_value?` (1
+REFUSED→PASS, 1 exposure).** Ruby's `Hash#value?(v)` IS `Hash#has_value?(v)`,
+which Crystal defines — a pure alias (20 programs name it). The Hash `value?`
+refusal entry was removed and `cr_translate_name` maps `value?` → `has_value?`
+for a hash receiver with no user method of the name (probe: `{a: 1,
+b: 2}.value?(2)` → true, `value?(3)` → false, identical to CRuby). Manifest delta
+2 programs: `test_hash_value_p` **REFUSED→PASS** plus one recorded
+REFUSED→BUILDFAIL exposure (`test_splat_builtin_predicate_family`, which then
+fails at a two-argument `Hash#delete`), **0 PASS regressions**. Gate green
+(`JOBS=12`; ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,592
+expected / DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 274 expected
+/ REFUSED 7,259**. Recorded in `experiments/2026-11-05-hash-value-alias.md`.
+
+Next item, evidence-ordered: (1) the re-iterable / boxed-container VALUE rungs —
+the fact behind every remaining dispatch (including iteration 691's poly `count`
+else arm), boxed-store, boxed-merge-block and enumerator failure measured so far
+(669/670/677/678/680/682/683/689/691/649/633/636/646); (2) the one-argument
+`Array#append` remainder (5 measured exposures), the `update`-block translation
+and `test_splat_builtin_predicate_family`'s two-argument `Hash#delete` (all
+measured); (3) the bound-method VALUE model (134 programs; measured: 385 `.call`
++ 51 `&` sites); (4) a compile-time `define_method` (needs an
+analyzer-synthesized scope; measured); (5) the METHOD-VERSION family (10 DIFF
+rows); (6) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (7) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header`; (8) a class-value `.new`
+surface for exceptions (`test_poly_set_backtrace`); (9) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc and
+Time#to_a (needs the boxed carrier); (10) `Hash#flatten`'s negative depth; (11)
+the per-name refusal remainder (`<<` 147, `respond_to?` 58); (12) the BUILDFAIL
+frontier (272 — re-run the survey for the next singleton).
 
 Status (iteration 691, 2026-11-05): **a poly `count` dispatched in a `case`
 measured and reverted (no source change).** `test_poly_string_count_object_count`

@@ -8688,6 +8688,11 @@ static int cr_any_method_named(CrGen *g, const char *n) {
 }
 
 static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) {
+  /* Ruby's Hash#value? is Hash#has_value?. */
+  if (sp_streq(n, "value?") && recv >= 0) {
+    TyKind vt = comp_ntype(g->c, recv);
+    if (ty_is_hash(vt) && !cr_user_method_ok(g, n, vt, 0)) return "has_value?";
+  }
   /* Ruby's Array#append is Array#push; Crystal spells only push. Only the
      MULTI-argument form is translated (the one-argument receivers still hit
      shapes the push arm does not cover). */
@@ -9247,7 +9252,7 @@ static const char *cr_missing_method(CrGen *g, int id, int recv, const char *nam
     }
     if (sp_streq(name, "fetch_values")) return "Crystal's Hash has no fetch_values";
     if (sp_streq(name, "flatten"))  return "Crystal's Hash has no flatten";
-    if (sp_streq(name, "value?"))   return "Crystal's Hash has no value?";
+    /* `value?` IS `has_value?` (see cr_translate_name). */
 
   }
   if (rt == TY_MUTEX && sp_streq(name, "locked?"))

@@ -7868,6 +7868,23 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 692: `Hash#value?` is `has_value?` (1 REFUSED→PASS, 1 exposure) (2026-11-05)
+
+Ruby's `Hash#value?(v)` IS `Hash#has_value?(v)`, which Crystal defines — a pure
+alias, no helper. The Hash `value?` refusal entry was removed from
+`cr_missing_method` (20 programs name it) and `cr_translate_name` maps
+`value?` → `has_value?` for a hash receiver with no user method of the name.
+Probe: `{a: 1, b: 2}.value?(2)` → `true`, `value?(3)` → `false`, identical to
+CRuby. Manifest delta 2 programs: `test_hash_value_p` **REFUSED→PASS** plus one
+recorded REFUSED→BUILDFAIL exposure (`test_splat_builtin_predicate_family`, which
+then fails at `Hash(Symbol, Int64)#delete` with two arguments — a different
+seam), **0 PASS regressions**. Gate green (`JOBS=12`; ledger agree=107 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,592 expected / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 274 expected / REFUSED 7,259** (the 1,588/272/7,265 adopted baseline
+plus iterations 686, 687 and 692). Recorded in
+`experiments/2026-11-05-hash-value-alias.md` (only two of the naming programs
+reach the alias; the rest refuse earlier).
+
 ### M3 iteration 691: a poly `count` dispatched in a `case` — measured and reverted (no source change) (2026-11-05)
 
 `test_poly_string_count_object_count` needs a runtime dispatch for a
