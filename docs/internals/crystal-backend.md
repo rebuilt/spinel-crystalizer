@@ -7868,6 +7868,27 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 717: a positional keyword-argument hash on a Hash merge (2 REFUSED→PASS, 2 exposures) (2026-11-05)
+
+The refusal survey's `keyword-argument hash in a positional position` bucket
+(110 first-obstacle programs) had no walker case, so `h.merge(c: 3)` — Ruby
+passes a `{c: 3}` Hash — was a named refusal. Emitting EVERY positional keyword
+hash as its Symbol-keyed Hash literal was measured first over the 47 affected
+programs: **1 REFUSED→PASS** and **~40 REFUSED→BUILDFAIL** exposures (each
+exposing its own next seam: File options, `Process.spawn`, `String#gsub(re,
+hash)`, IO arguments, …), so that trade was refused and the emission gated.
+`cr_emit_expr` now emits the Hash literal ONLY when the enclosing call is a
+`merge`/`update`/`merge!` on a HASH receiver (located through the node's
+ArgumentsNode parent). `test_hash_dispatch_missing_cells` and
+`test_sym_int_hash_merge` REFUSED→**PASS**, byte-identical to CRuby. Manifest
+delta 4 programs: the two gains plus two recorded REFUSED→BUILDFAIL exposures
+(`test_hash_merge_block_value_widens_user_merge`,
+`test_polypoly_hash_assoc_to_proc`), no PASS regressions, no new DIFF. Gate
+green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger agree=107
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,610 expected / DIFF 32 (0
+fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 270 expected / REFUSED 7,245**.
+Recorded in `experiments/2026-11-05-positional-keyword-hash-merge.md`.
+
 ### M3 iteration 716: run `20261105-120946` adopted (1,608 PASS) (2026-11-05)
 
 The driver's delta run at the iteration-715 HEAD confirms **PASS 1,608 / DIFF 32

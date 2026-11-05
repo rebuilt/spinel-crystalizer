@@ -1,14 +1,50 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 716: run `20261105-120946` adopted —
-  1,608 PASS)
-Base commit: `bea3ab12c` (iteration 715, fresh builtin-array receiver widening)
+Last updated: 2026-11-05 (iteration 717: positional keyword-arg hash on a Hash
+  merge — 2 REFUSED→PASS, 2 exposures)
+Base commit: `b3dbf35f6` (iteration 716, run `20261105-120946` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,608** adopted from `20261105-120946` (0 regressions against the 1,605
-baseline), **1,608 at HEAD** (this run is at HEAD: iterations 712, 713 and 715
-landed before it); DIFF **32** adopted (0 fixable, 26 structural / 6
-environmental, **0 rows owed**); BUILDFAIL **268** adopted; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,249** adopted. Corpus is **9,159** programs.
+PASS **1,608** adopted from `20261105-120946` (0 regressions), **1,610 expected
+at HEAD** (717 +2); DIFF **32** adopted (0 fixable, 26 structural / 6
+environmental, **0 rows owed**); BUILDFAIL **270 expected at HEAD** (717's two
+recorded exposures); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,245 expected at
+HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 717, 2026-11-05): **positional keyword-argument hash on a Hash
+receiver's merge (2 REFUSED→PASS, 2 exposures).** The refusal survey's
+`keyword-argument hash in a positional position` bucket (110 programs) had no
+walker case. Emitting EVERY positional keyword hash as its Symbol-keyed Hash
+literal was measured first: **1 PASS and ~40 REFUSED→BUILDFAIL** exposures (File
+options, `Process.spawn`, `gsub(re, hash)`, IO args, …), so that trade was
+refused and the emission gated. `cr_emit_expr` now converts the node ONLY when
+the enclosing call is a `merge`/`update`/`merge!` on a HASH receiver (found
+through the ArgumentsNode parent). `test_hash_dispatch_missing_cells` and
+`test_sym_int_hash_merge` REFUSED→**PASS**, byte-identical to CRuby; manifest
+delta 4 programs (the two gains plus two recorded REFUSED→BUILDFAIL exposures —
+`test_hash_merge_block_value_widens_user_merge` and
+`test_polypoly_hash_assoc_to_proc`), no PASS regressions, no new DIFF. Gate green
+(`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger agree=107
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,610 expected / DIFF 32 (0
+fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 270 expected / REFUSED 7,245**.
+Recorded in
+`experiments/2026-11-05-positional-keyword-hash-merge.md`.
+
+Next item, evidence-ordered: (1) the two exposures' next seams
+(`hash_merge_block_value_widens_user_merge`: the boxed merge-block value;
+`polypoly_hash_assoc_to_proc`), and the other positional keyword-hash shapes
+with the same gating discipline (`gsub(re, hash)`, File/IO options); (2) the
+mutable-String VALUE model (the measured blocker for the `Hash#[]=` cluster);
+(3) the re-iterable enumerator value (`peek`/`rewind`; `test_issue_3229`); (4)
+the bound-method VALUE model (134 programs; measured: 385 `.call` + 51 `&`
+sites); (5) a compile-time `define_method` (needs an analyzer-synthesized scope;
+measured); (6) the METHOD-VERSION family (10 DIFF rows); (7) the class-display
+row `test_class_own_to_s_inspect_display`; (8) `value_leaves_logic` /
+`nested_while_shared_header` (nil-extension / `__enum_` link); (9) a class-value
+`.new` surface for exceptions (`test_poly_set_backtrace`); (10) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc, Time#to_a
+and `Time#to_r`; (11) the per-name refusal remainder (`<<` 147, `respond_to?`
+58); (12) the BUILDFAIL frontier (270 — re-run the survey for the next
+singleton).
 
 Status (iteration 716, 2026-11-05): **run `20261105-120946` adopted (1,608
 PASS).** The driver's delta run at the iteration-715 HEAD confirms **PASS 1,608

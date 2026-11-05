@@ -2252,6 +2252,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       7,249**, 0 regressions; its three transitions are exactly iterations
       712, 713 and 715 (all gains), the baseline is re-baselined in place, and
       HEAD equals the adopted counts.
+      Iteration 717 converts a POSITIONAL keyword-argument hash to its
+      Symbol-keyed Hash literal only for a `merge`/`update`/`merge!` on a Hash
+      receiver (the general emission was measured: 1 PASS for ~40 exposures and
+      refused). `test_hash_dispatch_missing_cells` and
+      `test_sym_int_hash_merge` REFUSED→PASS with two recorded
+      REFUSED→BUILDFAIL exposures, manifest delta 4, no new DIFF, so HEAD
+      should read **1,610 PASS, DIFF 32, BUILDFAIL 270, REFUSED 7,245**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

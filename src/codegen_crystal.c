@@ -10900,6 +10900,49 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       g->nil_ok = sav_nil;
       return;
     }
+    case NK_KeywordHashNode: {
+      /* A keyword-argument hash used as a POSITIONAL value. Ruby passes a Hash
+         whose keys are Symbols; Crystal's `h.merge(c: 3)` takes it as keywords,
+         so only the Hash RECEIVER's merge forms are converted here (the rest of
+         the shapes have their own unrelated seams and stay named). */
+      int *kpar = an_parent_map(g->nt);
+      int kok = 0;
+      int kp = kpar ? kpar[id] : -1;
+      /* The node's parent is its ArgumentsNode; the call is one level up. */
+      if (kp >= 0) {
+        const char *pty0 = nt_type(g->nt, kp);
+        if (pty0 && sp_streq(pty0, "ArgumentsNode") && kpar[kp] >= 0)
+          kp = kpar[kp];
+      }
+      if (kp >= 0 && nt_kind(g->nt, kp) == NK_CallNode) {
+        const char *kcn = nt_str(g->nt, kp, "name");
+        int kr = nt_ref(g->nt, kp, "receiver");
+        TyKind krt = kr >= 0 ? comp_ntype(g->c, kr) : TY_UNKNOWN;
+        if (kcn && ty_is_hash(krt) &&
+            (sp_streq(kcn, "merge") || sp_streq(kcn, "update") ||
+             sp_streq(kcn, "merge!")))
+          kok = 1;
+      }
+      free(kpar);
+      if (!kok) {
+        cr_mark_unsupported(g, id, cr_kind_why(NK_KeywordHashNode,
+                                               nt_type(g->nt, id)));
+        buf_puts(b, "nil");
+        return;
+      }
+      int n = 0; const int *els = nt_arr(g->nt, id, "elements", &n);
+      buf_puts(b, "{ ");
+      for (int i = 0; i < n; i++) {
+        int key = nt_ref(g->nt, els[i], "key");
+        int val = nt_ref(g->nt, els[i], "value");
+        if (i) buf_puts(b, ", ");
+        cr_emit_expr(g, key, b);
+        buf_puts(b, " => ");
+        cr_emit_operand(g, val, b);
+      }
+      buf_puts(b, " }");
+      return;
+    }
     case NK_HashNode: {
       int n = 0; const int *els = nt_arr(g->nt, id, "elements", &n);
       if (n == 0) {
