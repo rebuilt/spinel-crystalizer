@@ -2077,6 +2077,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       two-argument `Hash#delete`), manifest delta 2 programs, so the next
       adoption should read **1,592 PASS, DIFF 32, BUILDFAIL 274, REFUSED
       7,259**.
+      Iteration 693 tried Hash wrong-arity raises for a splatted `delete`/`[]`/
+      `fetch`/`key?`: the first subset run showed ELEVEN PASS→DIFF regressions
+      (`fetch(key, default)` legitimately takes two), so it was reverted
+      immediately. The correction for the next attempt is a per-name arity table,
+      not a blanket count. Counts unchanged.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

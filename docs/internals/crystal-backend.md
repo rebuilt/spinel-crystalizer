@@ -7868,6 +7868,31 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 693: Hash wrong-arity raises for a splatted call — measured, REGRESSED, reverted (no source change) (2026-11-05)
+
+`test_splat_builtin_predicate_family` fails at compile time where Ruby raises at
+run time: a splatted `Hash#delete(*[a, b])` / `Hash#[](*[a, b])` expands to two
+arguments and Crystal's own methods reject the extra one (Ruby answers
+`ArgumentError: wrong number of arguments (given N, expected 1)`). An arm
+emitting that raise for a Hash receiver whose `delete`/`[]`/`fetch`/`key?` call
+had a count other than one was measured: the first subset run reported ELEVEN
+PASS→DIFF regressions (`test_empty_hash_key_context`,
+`test_hash_fetch_block_nil_int_key`, `test_hash_fetch_keyerror`,
+`test_hash_fetch_keyerror_message`, `test_hash_literal_conditional_receiver_key`,
+`test_issue_3028`, `test_poly_arg_int_keyed_hash`,
+`test_poly_hash_fetch_with_default`,
+`test_poly_recv_string_shortcut_beside_class_method`,
+`test_poly_recv_str_transform_class_method`,
+`test_yield_receiver_builtin_hash_pair_enumerable`) plus two
+REFUSED→BUILDFAIL exposures — `fetch(key, default)` legitimately takes two
+arguments, and the blanket rule misfired on shapes the emitting paths already
+lower. Reverted immediately (never land a regression). The next attempt must key
+on a per-name ARITY TABLE (Ruby's `[]`/`key?` are 1, `fetch` is 1..2, `delete`
+is 1), not a blanket count. Gate green (`--fast`; manifest PASS, inventory PASS
+at 32 rows). Counts unchanged: **PASS 1,592 expected / DIFF 32 / BUILDFAIL 274
+expected / REFUSED 7,259**. Recorded in
+`experiments/2026-11-05-hash-arity-raises.md`.
+
 ### M3 iteration 692: `Hash#value?` is `has_value?` (1 REFUSED→PASS, 1 exposure) (2026-11-05)
 
 Ruby's `Hash#value?(v)` IS `Hash#has_value?(v)`, which Crystal defines — a pure

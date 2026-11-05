@@ -1,8 +1,8 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 692: `Hash#value?` is `has_value?` —
-  1 REFUSED→PASS, 1 exposure)
-Base commit: `8bc17f07f` (iteration 691, poly count measured/reverted)
+Last updated: 2026-11-05 (iteration 693: Hash wrong-arity raises for a splatted
+  call — measured, REGRESSED (11 PASS→DIFF), reverted; no source change)
+Base commit: `059105d2e` (iteration 692, Hash#value? alias)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,588** adopted from `20261105-023427` (0 regressions against the 1,586
 baseline), **1,592 expected at HEAD** (686 +1, 687 +2, 692 +1); DIFF **32**
@@ -10,6 +10,43 @@ adopted (0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL
 **272** adopted (**274 expected at HEAD** — 687's and 692's exposures); EXITDIFF
 2; BUILDTIMEOUT 0; REFUSED **7,265** adopted (**7,259 expected at HEAD**).
 Corpus is **9,159** programs.
+
+Status (iteration 693, 2026-11-05): **Hash wrong-arity raises for a splatted call
+— measured, REGRESSED, reverted (no source change).**
+`test_splat_builtin_predicate_family` fails at compile time where Ruby raises at
+run time: a splatted `Hash#delete(*[a, b])` / `Hash#[](*[a, b])` expands to two
+arguments and Crystal's own methods reject the extra one. An arm emitting Ruby's
+`ArgumentError` for a Hash receiver whose `delete`/`[]`/`fetch`/`key?` call had a
+count other than one was measured and the first subset run reported **ELEVEN
+PASS→DIFF regressions** plus two REFUSED→BUILDFAIL exposures — `fetch(key,
+default)` legitimately takes two arguments and the blanket rule misfired on
+shapes the emitting paths already lower. Reverted immediately (never land a
+regression). The next attempt must key on a per-name ARITY TABLE (Ruby's
+`[]`/`key?` are 1, `fetch` is 1..2, `delete` is 1), not a blanket count. Gate
+green (`--fast`; manifest PASS, inventory PASS at 32 rows, ledger agree=107
+refuse=19 diverge=2). Counts unchanged: **PASS 1,592 expected / DIFF 32 (0
+fixable; 0 rows owed) / BUILDFAIL 274 expected / REFUSED 7,259**. Recorded in
+`experiments/2026-11-05-hash-arity-raises.md`.
+
+Next item, evidence-ordered: (1) the re-iterable / boxed-container VALUE rungs —
+the fact behind every remaining dispatch (iteration 691's poly `count` else arm),
+boxed-store, boxed-merge-block and enumerator failure measured so far
+(669/670/677/678/680/682/683/689/691/649/633/636/646); (2) a per-name ARITY TABLE
+for the splatted-builtin raises (693's measured correction —
+`[]`/`key?` 1, `fetch` 1..2, `delete` 1) so `test_splat_builtin_predicate_family`
+can proceed past its `split`-limit type error; (3) the one-argument
+`Array#append` remainder (5 measured exposures) and the `update`-block
+translation (measured, blocked on (1)); (4) the bound-method VALUE model (134
+programs; measured: 385 `.call` + 51 `&` sites); (5) a compile-time
+`define_method` (needs an analyzer-synthesized scope; measured); (6) the
+METHOD-VERSION family (10 DIFF rows); (7) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (8) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header`; (9) a class-value `.new`
+surface for exceptions (`test_poly_set_backtrace`); (10) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc and
+Time#to_a (needs the boxed carrier); (11) `Hash#flatten`'s negative depth; (12)
+the per-name refusal remainder (`<<` 147, `respond_to?` 58); (13) the BUILDFAIL
+frontier (272 — re-run the survey for the next singleton).
 
 Status (iteration 692, 2026-11-05): **`Hash#value?` is `has_value?` (1
 REFUSED→PASS, 1 exposure).** Ruby's `Hash#value?(v)` IS `Hash#has_value?(v)`,
