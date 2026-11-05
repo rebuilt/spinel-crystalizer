@@ -7868,6 +7868,24 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 665: `Time.iso8601`/`Time.xmlschema` class parsers (1 BUILDFAIL→PASS) (2026-11-04)
+
+The instance formats (`t.iso8601`, `t.httpdate`, `t.rfc2822`) were already
+emitted through the Time-field arm and `sp_time_iso`/`sp_time_rfc2822`, but the
+`require "time"` CLASS parsers had no arm, so `Time.iso8601("…")` emitted a
+Crystal call that does not exist. `cr_call_remap` now emits
+`Time.parse_rfc3339(<arg>)` for `Time.iso8601`/`Time.xmlschema` with one
+argument and no block (a program's own class method of the name wins): Crystal's
+RFC 3339 parser reads the same text the ISO 8601 dialect uses, offsets and
+fractional seconds included, and keeps the string's own offset as Ruby does. The
+target is byte-identical to CRuby; the manifest delta is exactly that program
+(`test_time_require_alone_stays_native` **BUILDFAIL→PASS**) and a 17-program
+`iso8601`/`xmlschema` subset shows exactly that one transition with **0
+regressions**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
+Recorded in `experiments/2026-11-04-time-class-parsers.md` (the `Time.parse` /
+`rfc2822` / `httpdate` class parsers remain: Crystal has no free-form or
+RFC 2822/HTTP-date readers, so they need their own format strings).
+
 ### M3 iteration 664: a literal nil step limit takes the lazy step form (1 BUILDFAIL→PASS) (2026-11-04)
 
 The poly/union `step` arm has an EAGER helper family (`sp_step2`, a materialized

@@ -1919,6 +1919,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       (`test_step_nil_limit_boxed_recv` **BUILDFAIL→PASS**, manifest delta 2
       programs both run, 0 regressions), so the next adoption should read
       **1,574 PASS, DIFF 32, BUILDFAIL 279, REFUSED 7,272**.
+      Iteration 665 maps the `require "time"` class parsers
+      `Time.iso8601`/`Time.xmlschema(str)` to `Time.parse_rfc3339` (the instance
+      formats already worked) — `test_time_require_alone_stays_native`
+      **BUILDFAIL→PASS**, manifest delta exactly that program, 0 regressions, so
+      the next adoption should read **1,575 PASS, DIFF 32, BUILDFAIL 278,
+      REFUSED 7,272**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

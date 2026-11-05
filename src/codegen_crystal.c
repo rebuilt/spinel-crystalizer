@@ -9356,6 +9356,20 @@ static int cr_call_remap(CrGen *g, int id, int recv, const char *name, Buf *b) {
     buf_puts(b, "Time.local");
     return 1;
   }
+  /* CRuby's `require "time"` class parsers for the ISO 8601 dialect
+     (Time.iso8601 / Time.xmlschema). Crystal has no `iso8601` class method but
+     its RFC 3339 parser reads the same text (offsets and fractional seconds
+     included); Ruby answers a Time in the string's own offset, which is what
+     the parser keeps. A program's own class method of the name wins (the
+     caller has already checked that). */
+  if (sp_streq(mod, "Time") && (sp_streq(name, "iso8601") || sp_streq(name, "xmlschema")) &&
+      argc == 1 && nt_ref(g->nt, id, "block") < 0 &&
+      !cr_user_method_ok(g, name, TY_TIME, 0)) {
+    buf_puts(b, "Time.parse_rfc3339(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
   if (sp_streq(mod, "Dir") && sp_streq(name, "rmdir")) {
     buf_printf(b, "Dir.delete(");
     for (int i = 0; i < argc; i++) {

@@ -1,14 +1,48 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 664: a literal nil step limit takes the
-  lazy step form — 1 BUILDFAIL→PASS)
-Base commit: `f56b9914b` (iteration 663, bare filter/select)
+Last updated: 2026-11-04 (iteration 665: `Time.iso8601`/`Time.xmlschema` class
+  parsers — 1 BUILDFAIL→PASS)
+Base commit: `276389b27` (iteration 664, nil-limit step)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,571** adopted from `20261104-220316` (0 regressions against the 1,559
-baseline), **1,574 expected at HEAD** (662 +1, 663 +1, 664 +1); DIFF **32**
-adopted (0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL
-**282** adopted (**279 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
-**7,272**. Corpus is **9,159** programs.
+baseline), **1,575 expected at HEAD** (662 +1, 663 +1, 664 +1, 665 +1); DIFF
+**32** adopted (0 fixable, 26 structural / 6 environmental, **0 rows owed**);
+BUILDFAIL **282** adopted (**278 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT
+0; REFUSED **7,272**. Corpus is **9,159** programs.
+
+Status (iteration 665, 2026-11-04): **`Time.iso8601`/`Time.xmlschema` class
+parsers (1 BUILDFAIL→PASS).** The instance formats were already emitted, but the
+`require "time"` CLASS parsers had no arm, so `Time.iso8601("…")` emitted a
+Crystal call that does not exist (`undefined method 'iso8601' for Time.class`).
+`cr_call_remap` now emits `Time.parse_rfc3339(<arg>)` for
+`Time.iso8601`/`Time.xmlschema` with one argument and no block (a program's own
+class method of the name wins): Crystal's RFC 3339 parser reads the same text
+the ISO 8601 dialect uses, offsets and fractional seconds included, and keeps
+the string's own offset as Ruby does. Manifest delta exactly one program
+(`test_time_require_alone_stays_native` **BUILDFAIL→PASS**); a 17-program
+`iso8601`/`xmlschema` subset shows exactly that transition, **0 regressions**.
+Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2). Counts at HEAD:
+**PASS 1,575 expected / DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 /
+BUILDFAIL 278 expected / REFUSED 7,272**. Recorded in
+`experiments/2026-11-04-time-class-parsers.md`; the `Time.parse` / `rfc2822` /
+`httpdate` class parsers remain (Crystal has no free-form or RFC 2822/HTTP-date
+readers).
+
+Next item, evidence-ordered: (1) the boxed/kind dispatch model — the only route
+for the BUILDFAIL survey's clusters (eleven `Hash(…)#[]=`/`sp_store_any`
+operand-kind mismatches), for the 16-method
+`yield_receiver_builtin_array_hash_string_more_shared` row, for
+`test_poly_string_count_object_count`, and for the non-render `.class` family
+(53 programs); (2) a first-class `method(:m)` VALUE (134 corpus programs mention
+`.method(:`; 130 are REFUSED); (3) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (4) the SAME `__enum_` link for
+`value_leaves_logic` (BUILDFAIL — the array-widening walk must follow `&&`/`||`
+operands, an analysis rung) / `nested_while_shared_header` (DIFF); (5) the
+METHOD-VERSION family (10 DIFF rows — the backend emits only the last `def`);
+(6) the local gap model's typed-read wall; (7) a class-value `.new` surface for
+exceptions (`test_poly_set_backtrace`); (8) the `Time.parse`/`rfc2822`/`httpdate`
+class parsers (format strings needed); (9) the BUILDFAIL frontier (278 — re-run
+the survey for the next singleton).
 
 Status (iteration 664, 2026-11-04): **a literal nil step limit takes the lazy
 step form (1 BUILDFAIL→PASS).** The poly/union `step` arm has an EAGER helper
