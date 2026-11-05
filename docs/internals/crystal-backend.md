@@ -7868,6 +7868,23 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 689: `Hash#update` with a block as `merge!` — implemented, measured and reverted (no source change) (2026-11-05)
+
+Ruby's `Hash#update` IS `merge!` — with or without a conflict block, whose
+callback is `|key, old, new|` in both languages (probed: Crystal's
+`merge!(other) { |k, o, n| }` answers the same values), while Crystal's own
+`update` yields only the old value. The block form of `update` on a Hash receiver
+was therefore translated to `merge!` in `cr_translate_name`; the probe matched
+CRuby (`{a: 1}` updated with `{a: 5}` under `o - n` → `{a: -4}`). Manifest delta
+3 programs, all emitted and run: **zero gains** — `test_hash_block_valued_next`
+(687's exposure, the target) then fails at `argument #2 of yield expected to be
+SpValue, not (Int64 | SpValue)` (the boxed merge-block value model) and the second
+program exposes a new seam — three downgrades and no PASS, so it was reverted.
+The translation is exact but cannot land before the value-model rung; recorded
+for it. Gate green (`--fast`; manifest PASS, inventory PASS at 32 rows). Counts
+unchanged: **PASS 1,591 / DIFF 32 / BUILDFAIL 273 / REFUSED 7,261**. Recorded in
+`experiments/2026-11-05-hash-update-block.md`.
+
 ### M3 iteration 688: `Hash#flatten` implemented, measured and REVERTED (no source change) (2026-11-05)
 
 Ruby's `Hash#flatten(depth = 1)` answers its `[key, value]` pairs flattened (the

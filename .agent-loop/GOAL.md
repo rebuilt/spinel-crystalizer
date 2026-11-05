@@ -2055,6 +2055,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       0/1/2), then reverted it: the only program that reaches the arm needs
       `flatten(-1)` (unbounded), so the delta was one REFUSED→BUILDFAIL exposure
       and no gain. Counts unchanged.
+      Iteration 689 translated the BLOCK form of `Hash#update` to `merge!` (the
+      conflict block is |key, old, new| in both languages; the probe matched
+      CRuby), then reverted it: all three affected programs are boxed/union merge
+      blocks that then fail at `yield expected to be SpValue, not (Int64 |
+      SpValue)` — three REFUSED→BUILDFAIL exposures, no gain. Counts unchanged.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
