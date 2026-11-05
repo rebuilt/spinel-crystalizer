@@ -7868,6 +7868,27 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 724: a splatted `dig` on a plain Hash receiver (5 PASS, 1 exposure) (2026-11-05)
+
+`test_dig_splat_receiver_order` showed
+`hash_receiver.dig(*(print "K"; GC.start; [:key, 1]))` refused: the `dig` helper
+arm only took Array/poly/unknown receivers, so a plain (non-boxed) HASH receiver
+fell to Crystal's own `Hash#dig`, whose argument walker cannot take a spread.
+The receiver gate now also accepts a HASH receiver with a splat argument when the
+hash is NOT the boxed carrier (`cr_recv_pin_kind(recv) != 2`):
+`sp_dig_keys`/`sp_dig_step` already walk a Hash by key, and the split of fixed
+keys and the spread is the same as for an Array (a boxed Hash keeps its own
+boxing arm). Five gains, byte-identical to CRuby:
+`test_array_dig_splat_trailing_keys`, `test_dig_splat_receiver_order` and
+`test_dig_with_splat_keys` REFUSED→PASS plus `test_hash_dig_into_array`
+BUILDFAIL→PASS. Manifest delta 7 programs: the gains, one recorded
+REFUSED→BUILDFAIL exposure (`test_dig_recv_hold_rest`, whose next seam is a union
+receiver read) and one re-emission at its baseline status. No PASS regressions,
+no new DIFF. Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows,
+ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,622 expected /
+DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 270 expected / REFUSED
+7,233**. Recorded in `experiments/2026-11-05-dig-splat-hash-receiver.md`.
+
 ### M3 iteration 723: a statically decided `literal.size == n` arm is folded (1 BUILDFAIL→PASS) (2026-11-05)
 
 The 719 exposure `test_splat_typed_scalar_into_builtin` showed the splat desugar

@@ -2300,6 +2300,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_splat_typed_scalar_into_builtin` BUILDFAIL→PASS with exactly one
       manifest row and no new DIFF, so HEAD should read **1,617 PASS, DIFF 32,
       BUILDFAIL 270, REFUSED 7,238**.
+      Iteration 724 routes a splatted `dig` on a PLAIN (non-boxed) Hash receiver
+      through the same helper (Crystal's `Hash#dig` cannot take a spread),
+      giving five gains (`test_array_dig_splat_trailing_keys`,
+      `test_dig_splat_receiver_order`, `test_dig_with_splat_keys`,
+      `test_hash_dig_into_array` plus one re-emission) with one recorded
+      exposure, so HEAD should read **1,622 PASS, DIFF 32, BUILDFAIL 270,
+      REFUSED 7,233**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

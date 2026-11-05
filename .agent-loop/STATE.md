@@ -1,14 +1,48 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 723: statically decided `literal.size == n`
-  arm folded — 1 BUILDFAIL→PASS)
-Base commit: `fcde9e625` (iteration 722, qualified `include A::B`)
+Last updated: 2026-11-05 (iteration 724: splatted `dig` on a plain Hash receiver
+  — 5 PASS, 1 exposure)
+Base commit: `6c420a9e2` (iteration 723, static size fold)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,614** adopted from `20261105-131626` (0 regressions), **1,617 expected
-at HEAD** (722 +2 and 723 +1, landed after the run); DIFF **32** adopted (0
-fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **270
-expected at HEAD** (722's exposure, 723's gain); EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,238 expected at HEAD**. Corpus is **9,159** programs.
+PASS **1,614** adopted from `20261105-131626` (0 regressions), **1,622 expected
+at HEAD** (722 +2, 723 +1 and 724 +5); DIFF **32** adopted (0 fixable, 26
+structural / 6 environmental, **0 rows owed**); BUILDFAIL **270 expected at
+HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,233 expected at HEAD**. Corpus
+is **9,159** programs.
+
+Status (iteration 724, 2026-11-05): **splatted `dig` on a plain Hash receiver (5
+PASS, 1 exposure).** The `dig` helper arm only took Array/poly/unknown
+receivers, so `hash_receiver.dig(*(print "K"; …; [:key, 1]))` fell to Crystal's
+own `Hash#dig`, whose argument walker cannot take a spread. The gate now also
+accepts a HASH receiver with a splat argument when the hash is NOT the boxed
+carrier (`cr_recv_pin_kind != 2`) — `sp_dig_keys`/`sp_dig_step` already walk a
+Hash by key, with the same fixed-keys-then-spread split. Five gains,
+byte-identical to CRuby: `test_array_dig_splat_trailing_keys`,
+`test_dig_splat_receiver_order`, `test_dig_with_splat_keys` REFUSED→PASS and
+`test_hash_dig_into_array` BUILDFAIL→PASS. Manifest delta 7 programs: the gains,
+one recorded REFUSED→BUILDFAIL exposure (`test_dig_recv_hold_rest`, next seam a
+union receiver read) and one re-emission at its baseline status. No PASS
+regressions, no new DIFF. Gate green (`JOBS=12`; manifest PASS, inventory PASS
+at 32 rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,622
+expected / DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 270
+expected / REFUSED 7,233**. Recorded in
+`experiments/2026-11-05-dig-splat-hash-receiver.md`.
+
+Next item, evidence-ordered: (1) the union receiver read
+(`test_dig_recv_hold_rest`: `undefined method '[]' for Int64
+(Array(String) | Int64)`); (2) the naming model for a top-level `class A::B`
+beside nested module paths (`test_compact_class_path_namespace`); (3)
+`assoc`/`rassoc` on a boxed HASH with `Hash#to_proc`; (4) the boxed merge-block
+value model; (5) the mutable-String VALUE model; (6) the re-iterable enumerator
+value (`peek`/`rewind`; `test_issue_3229`); (7) the bound-method VALUE model
+(134 programs); (8) a compile-time `define_method`; (9) the METHOD-VERSION
+family (10 DIFF rows); (10) the class-display row
+`test_class_own_to_s_inspect_display`; (11) `value_leaves_logic` /
+`nested_while_shared_header`; (12) a class-value `.new` surface for exceptions
+(`test_poly_set_backtrace`); (13) the `Time.parse`/`rfc2822`/`httpdate` class
+parsers, Time#localtime/#utc, Time#to_a and `Time#to_r`; (14) the per-name
+refusal remainder (`<<` 147, `respond_to?` 58); (15) the BUILDFAIL frontier
+(270 — re-run the survey for the next singleton).
 
 Status (iteration 723, 2026-11-05): **static size fold (1 BUILDFAIL→PASS).** The
 splat desugar emits one arm per argument count; when the spread is statically
