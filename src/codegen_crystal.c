@@ -19800,11 +19800,41 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
                 (recv >= 0 && comp_ntype(g->c, argv[0]) == TY_STRING);
   if (recv >= 0 && sp_streq(name, "split") && comp_ntype(g->c, recv) == TY_STRING &&
       argc <= 2 && str_sep) {
+    /* Ruby's limit goes through `to_int`: an Integer (or nil, the default),
+       or a Float, which is truncated; a String or a Symbol raises TypeError
+       with the operand's class named. `sp_ruby_split` declares the limit
+       Int64?`, so a non-integer limit that Ruby REJECTS must raise here
+       rather than be emitted into the slot (a Crystal build error). */
+    TyKind lty = argc == 2 ? comp_ntype(g->c, argv[1]) : TY_UNKNOWN;
+    int lraise = argc == 2 &&
+                 (lty == TY_STRING || lty == TY_STRBUF || lty == TY_SYMBOL ||
+                  lty == TY_NIL || nt_kind(g->nt, argv[1]) == NK_NilNode);
+    if (lraise) {
+      const char *cn = lty == TY_SYMBOL ? "Symbol"
+                     : (lty == TY_NIL || nt_kind(g->nt, argv[1]) == NK_NilNode)
+                           ? NULL : "String";
+      if (cn)
+        buf_printf(b, "(raise TypeError.new(\"no implicit conversion of %s "
+                      "into Integer\"))", cn);
+      else
+        buf_puts(b, "(raise TypeError.new(\"no implicit conversion from nil "
+                    "to integer\"))");
+      return 1;
+    }
     buf_puts(b, "sp_ruby_split(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ", ");
     if (argc >= 1) cr_emit_expr(g, argv[0], b); else buf_puts(b, "nil");
-    if (argc == 2) { buf_puts(b, ", "); cr_emit_expr(g, argv[1], b); }
+    if (argc == 2) {
+      buf_puts(b, ", ");
+      if (lty == TY_FLOAT) {
+        buf_puts(b, "(");
+        cr_emit_expr(g, argv[1], b);
+        buf_puts(b, ").to_i64");
+      } else {
+        cr_emit_expr(g, argv[1], b);
+      }
+    }
     buf_puts(b, ")");
     if (block >= 0) { buf_puts(b, ".each"); cr_emit_block(b, g, block, 0, recv, "each"); }
     return 1;
@@ -21886,6 +21916,34 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
      applies unchanged. A receiverless call only: `x.fail` is a user method. */
   if (recv < 0 && sp_streq(name, "fail") &&
       !cr_user_method_ok(g, name, TY_UNKNOWN, 1)) name = "raise";
+  /* Ruby validates a builtin's argument COUNT at run time; Crystal rejects the
+     call at compile time. The splat expansion (analyze.c) emits one arm per
+     count of a name whose arity it can only WIDEN across the classes that
+     spell it -- `delete` is String#delete's "1+" as well as Hash#delete's
+     "exactly 1" -- so a Hash arm can carry a count Ruby answers with
+     ArgumentError. Emit that raise, with Ruby's own text, instead of a call
+     Crystal cannot compile. The per-name table is Ruby's own arity for the
+     Hash builtins (a blanket rule regressed fetch's legitimate 2-argument
+     form). */
+  if (recv >= 0 && block < 0 && ty_is_hash(comp_ntype(g->c, recv)) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    int alo = -1, ahi = -1;
+    if (sp_streq(name, "fetch")) { alo = 1; ahi = 2; }
+    else if (sp_streq(name, "[]") || sp_streq(name, "key?") ||
+             sp_streq(name, "has_key?") || sp_streq(name, "include?") ||
+             sp_streq(name, "member?") || sp_streq(name, "delete") ||
+             sp_streq(name, "key") || sp_streq(name, "value?") ||
+             sp_streq(name, "has_value?")) { alo = 1; ahi = 1; }
+    if (alo >= 0 && (argc < alo || argc > ahi)) {
+      if (ahi > alo)
+        buf_printf(b, "raise ArgumentError.new(\"wrong number of arguments "
+                      "(given %d, expected %d..%d)\")", argc, alo, ahi);
+      else
+        buf_printf(b, "raise ArgumentError.new(\"wrong number of arguments "
+                      "(given %d, expected %d)\")", argc, alo);
+      return;
+    }
+  }
   CrCall c = { id, name, recv, argc, argv, block };
   if (cr_emit_call_special(g, &c, b)) return;
   /* Ruby's self-returning element iterators (each, times, upto, ...) answer the

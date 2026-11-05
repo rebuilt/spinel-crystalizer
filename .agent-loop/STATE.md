@@ -1,15 +1,50 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 695: run `20261105-035440` adopted —
-  1,591 PASS)
-Base commit: `545ccc3ae` (iteration 694, arity table measured/reverted)
+Last updated: 2026-11-05 (iteration 696: Hash arity table + splat-expanded
+  `split` limit — 1 REFUSED→PASS)
+Base commit: `910b7f96a` (iteration 695, run `20261105-035440` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,591** adopted from `20261105-035440` (0 regressions against the 1,588
-baseline), **1,592 expected at HEAD** (692 +1, landed after the run); DIFF **32**
-adopted (0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL
-**273** adopted (**274 expected at HEAD** — 692's exposure); EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,261** adopted (**7,259 expected at HEAD**). Corpus is
-**9,159** programs.
+baseline), **1,593 expected at HEAD** (692 +1 and 696 +1, landed after the run);
+DIFF **32** adopted (0 fixable, 26 structural / 6 environmental, **0 rows
+owed**); BUILDFAIL **273** adopted (**274 expected at HEAD** — 692's exposure);
+EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,261** adopted (**7,258 expected at
+HEAD**). Corpus is **9,159** programs.
+
+Status (iteration 696, 2026-11-05): **Hash arity table + splat-expanded `split`
+limit (1 REFUSED→PASS).** Iteration 694's recorded pair was landed together: (1)
+`cr_emit_call` emits Ruby's `ArgumentError: wrong number of arguments (given N,
+expected X)` for a Hash receiver whose call count is outside the name's own Ruby
+arity (`[]`/`key?`/`has_key?`/`include?`/`member?`/`delete`/`key`/`value?`/
+`has_value?` exactly 1, `fetch` 1..2), because the splat desugar widens a name's
+arity across the classes that spell it (`delete` is String#delete's "1+" too);
+and (2) the `String#split` arm now emits Ruby's `TypeError` for a String/mutable
+String/Symbol/nil limit (`no implicit conversion of <class> into Integer`, the
+nil wording special-cased) and truncates a Float limit with `.to_i64`, since
+Ruby's limit goes through `to_int`. Manifest delta exactly ONE program
+(`test_splat_builtin_predicate_family` **REFUSED→PASS**), byte-identical to
+CRuby (both exit 0), **0 PASS regressions**, no new DIFF. Gate green (`JOBS=12`;
+manifest PASS, inventory PASS at 32 rows, ledger agree=107 refuse=19 diverge=2).
+Counts at HEAD: **PASS 1,593 expected / DIFF 32 (0 fixable; 0 rows owed) /
+EXITDIFF 2 / BUILDFAIL 274 expected / REFUSED 7,258**. Recorded in
+`experiments/2026-11-05-hash-arity-table-split-limit.md`.
+
+Next item, evidence-ordered: (1) the re-iterable / boxed-container VALUE rungs —
+the fact behind every remaining dispatch (691's poly `count` else arm), boxed-store,
+boxed-merge-block and enumerator failure measured so far
+(669/670/677/678/680/682/683/689/691/649/633/636/646); (2) the one-argument
+`Array#append` remainder (5 measured exposures) and the `update`-block
+translation (measured, blocked on (1)); (3) the bound-method VALUE model (134
+programs; measured: 385 `.call` + 51 `&` sites); (4) a compile-time
+`define_method` (needs an analyzer-synthesized scope; measured); (5) the
+METHOD-VERSION family (10 DIFF rows); (6) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (7) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header`; (8) a class-value `.new`
+surface for exceptions (`test_poly_set_backtrace`); (9) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc and
+Time#to_a; (10) `Hash#flatten`'s negative depth; (11) the per-name refusal
+remainder (`<<` 147, `respond_to?` 58); (12) the BUILDFAIL frontier (274 — re-run
+the survey for the next singleton).
 
 Status (iteration 695, 2026-11-05): **run `20261105-035440` adopted (1,591
 PASS).** The driver's delta run at the iteration-689 HEAD confirms **PASS 1,591 /

@@ -7868,6 +7868,30 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 696: Hash arity table + splat-expanded `split` limit (1 REFUSED→PASS) (2026-11-05)
+
+The splat desugar widens a builtin name's arity across every class that spells
+it (`delete` is `String#delete`'s "1+" as well as `Hash#delete`'s exactly 1), so
+a splatted Hash call gets one arm per count and Crystal rejects the extra
+argument at compile time where Ruby raises `ArgumentError` at run time.
+`cr_emit_call` now emits Ruby's `wrong number of arguments (given N, expected
+X)` for a Hash receiver whose count is outside the name's own arity — `[]`,
+`key?`, `has_key?`, `include?`, `member?`, `delete`, `key`, `value?`,
+`has_value?` exactly 1, `fetch` 1..2 (a blanket count rule regressed `fetch`'s
+legitimate two-argument form at iteration 693, so the table is per name). The
+same program's next seam was the splat-expanded `String#split` limit: Ruby's
+limit goes through `to_int`, so the split arm now emits Ruby's `TypeError`
+(`no implicit conversion of String/Symbol into Integer`,
+`no implicit conversion from nil to integer`) for a String/mutable
+String/Symbol/nil limit and truncates a Float limit with `.to_i64`; every other
+limit type keeps the old emission. Manifest delta exactly ONE program,
+`test_splat_builtin_predicate_family` **REFUSED→PASS**, and the emitted program
+is byte-identical to CRuby (both exit 0); no new DIFF. Gate green (`JOBS=12`;
+manifest PASS, inventory PASS at 32 rows, ledger agree=107 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,593 expected / DIFF 32 (0 fixable; 0 rows
+owed) / EXITDIFF 2 / BUILDFAIL 274 expected / REFUSED 7,258**. Recorded in
+`experiments/2026-11-05-hash-arity-table-split-limit.md`.
+
 ### M3 iteration 695: run `20261105-035440` adopted (1,591 PASS) (2026-11-05)
 
 The driver's delta run at the iteration-689 HEAD confirms **PASS 1,591 / DIFF 32

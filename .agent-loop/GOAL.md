@@ -2092,7 +2092,16 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       7,261**, its four transitions exactly iterations 686–687, 0 regressions,
       the baseline re-baselined in place (four rows); iteration 692 landed after
       the run, so HEAD expects **1,592 PASS, DIFF 32, BUILDFAIL 274, REFUSED
-      7,259**.
+      7,259**. Iteration 696 landed iteration 694's recorded PAIR: the per-name
+      Hash arity table emits Ruby's `ArgumentError` for a splatted call count
+      outside `[]`/`key?`/`has_key?`/`include?`/`member?`/`delete`/`key`/
+      `value?`/`has_value?` (exactly 1) and `fetch` (1..2), and the
+      splat-expanded `String#split` limit emits Ruby's `TypeError` for a
+      String/mutable String/Symbol/nil limit (truncating a Float with
+      `.to_i64`). Manifest delta exactly ONE program,
+      `test_splat_builtin_predicate_family` REFUSED→PASS, byte-identical to
+      CRuby, no new DIFF, so the next adoption should read **1,593 PASS, DIFF
+      32, BUILDFAIL 274, REFUSED 7,258**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
