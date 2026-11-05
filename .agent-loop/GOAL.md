@@ -1832,6 +1832,17 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       obstacle (zero stdout), and a 45-program targeted run reports 30 PASS / 15
       REFUSED, 0 regressions — no PASS count moves, so the next adoption should
       still read **1,561 PASS, DIFF 37, BUILDFAIL 285, REFUSED 7,274**.
+      Iteration 655 answers IO#print/puts/close on a union receiver: a hash
+      literal holding an IO beside another kind (`{ 3 => File.open(…), 4 => "s"
+      }`) emits `Hash(Int64, File | String)`, which has no single Crystal
+      `print`/`puts`/`close`. `cr_recv_is_io_hash_elem()` recognises the read
+      (any number of bindings — the test re-binds `h` per block), and the three
+      calls go through `sp_io_print_any` / `sp_io_puts_any` (an `IO` overload
+      writes the stream binary-safely, a fallback repeats Kernel's own) and
+      `sp_io_close_any` (NoMethodError for a non-IO, as Ruby) —
+      `test_io_puts_print_binary` **BUILDFAIL→PASS**, manifest delta exactly that
+      program, 0 regressions, so the next adoption should read **1,562 PASS,
+      DIFF 37, BUILDFAIL 284, REFUSED 7,274**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

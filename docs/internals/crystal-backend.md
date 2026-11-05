@@ -7798,6 +7798,22 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 655: IO#print/puts/close on a union receiver (1 BUILDFAIL→PASS) (2026-11-04)
+
+`h = { 3 => File.open(path, "w"), 4 => "s" }` emits `Hash(Int64, File |
+String)`, so `h[3]` has the union type and has neither `print`, `puts` nor
+`close` as a single Crystal method. A new `cr_recv_is_io_hash_elem()` predicate
+recognises an `x[i]` read of a hash literal (or of a local bound to one, however
+many times) whose values mix a known IO stream with another kind; `print`/`puts`
+on such a receiver route through `sp_io_print_any` / `sp_io_puts_any` (an `IO`
+overload writes the stream — binary-safe, so the embedded NUL survives — and a
+fallback repeats Kernel's own print/puts), and `close` through
+`sp_io_close_any` (IO closes; anything else raises Ruby's NoMethodError). The
+target is byte-identical to CRuby; the manifest delta is exactly that program,
+the one-program corpus run is PASS, **0 regressions**, no new DIFF. Gate green
+(`JOBS=12`; ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-04-io-union-print.md`.
+
 ### M3 iteration 654: the emitter's unbounded SpStr scan (15 crashes → named refusals) (2026-11-04)
 
 Fifteen corpus programs crashed the emitter with SIGSEGV instead of refusing

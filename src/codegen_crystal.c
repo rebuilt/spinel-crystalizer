@@ -453,6 +453,10 @@ typedef struct {
                             object can be frozen and `frozen?` is not static */
   int uses_io_write_many; /* IO#write with more than one argument was emitted;
                            the variadic wrapper is appended only then. */
+  int uses_io_print_any; /* IO#print on a union receiver was emitted; the
+                            IO/other overload pair is appended only then. */
+  int uses_io_puts_any;  /* IO#puts on a union receiver was emitted. */
+  int uses_io_close_any;  /* IO#close on a union receiver was emitted. */
   int uses_time_at;     /* Time.at with a sub-second argument was emitted; the
                            nanosecond-literal parser is only code-side. */
   int uses_time_surface;/* a Time field/rounding method was emitted; the helpers
@@ -7310,6 +7314,58 @@ static int cr_recv_is_io_elem(CrGen *g, int recv) {
   return 1;
 }
 
+/* An index read of a hash literal that holds BOTH a known IO stream and a
+   non-IO value (`h = { 3 => File.open(…), 4 => "s" }; h[3].print(s)`): the
+   read's emitted Crystal type is the union of the value kinds, so Ruby's
+   Kernel#print/puts (which every object answers) has no single Crystal method.
+   The IO overloads below dispatch on the VALUE's own type at run time: an IO
+   gets the binary-safe stream write, anything else Ruby's Kernel#print/puts. */
+static int cr_recv_is_io_hash_elem(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_CallNode) return 0;
+  const char *n = nt_str(g->nt, recv, "name");
+  if (!n || !sp_streq(n, "[]")) return 0;
+  int r = nt_ref(g->nt, recv, "receiver");
+  if (r >= 0 && nt_kind(g->nt, r) == NK_ParenthesesNode)
+    r = cr_single_expr(g->nt, nt_ref(g->nt, r, "body"));
+  if (r < 0) return 0;
+  int lit = -1;
+  if (nt_kind(g->nt, r) == NK_HashNode) lit = r;
+  else if (nt_kind(g->nt, r) == NK_LocalVariableReadNode) {
+    /* a local bound to a hash literal: any of its writes in this scope (the
+       same local is often re-bound to a fresh literal per I/O block) */
+    const char *rn = nt_str(g->nt, r, "name");
+    Scope *sc = comp_scope_of(g->c, r);
+    for (int w = 0; rn && sc && w < g->nt->count; w++) {
+      if (nt_kind(g->nt, w) != NK_LocalVariableWriteNode) continue;
+      if (comp_scope_of(g->c, w) != sc) continue;
+      const char *wn = nt_str(g->nt, w, "name");
+      if (!wn || !sp_streq(wn, rn)) continue;
+      int v = nt_ref(g->nt, w, "value");
+      if (v < 0 || nt_kind(g->nt, v) != NK_HashNode) continue;
+      int en = 0; const int *els = nt_arr(g->nt, v, "elements", &en);
+      int nio = 0, nnon = 0;
+      for (int i = 0; i < en; i++) {
+        int ev = nt_ref(g->nt, els[i], "value");
+        if (ev < 0) continue;
+        if (comp_ntype(g->c, ev) == TY_IO || cr_recv_is_io_const(g, ev)) nio++;
+        else nnon++;
+      }
+      if (nio > 0 && nnon > 0) return 1;
+    }
+    return 0;
+  }
+  if (lit < 0) return 0;
+  int en = 0; const int *els = nt_arr(g->nt, lit, "elements", &en);
+  int nio = 0, nnon = 0;
+  for (int i = 0; i < en; i++) {
+    int v = nt_ref(g->nt, els[i], "value");
+    if (v < 0) return 0;
+    if (comp_ntype(g->c, v) == TY_IO || cr_recv_is_io_const(g, v)) nio++;
+    else nnon++;
+  }
+  return nio > 0 && nnon > 0;
+}
+
 static int cr_value_maybe_nil(CrGen *g, int id) {
   if (id < 0) return 0;
   NodeKind k = nt_kind(g->nt, id);
@@ -7324,7 +7380,6 @@ static int cr_value_maybe_nil(CrGen *g, int id) {
                 /* Ruby answers nil on timeout (see the IO arms). */
                 sp_streq(nm, "wait_readable") || sp_streq(nm, "select"));
 }
-
 /* The CallNode a local read's single write in the same scope is bound from
    (through parentheses), or -1: `x = maybe_array(b)` makes x's emitted value
    whatever the call answers, including its nilable answer. */
@@ -17915,6 +17970,38 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
+  /* Ruby's IO#print/puts on a UNION receiver (`h = { 3 => File.open(…), 4 =>
+     "s" }; h[3].print(s)`): the read's emitted type mixes an IO with another
+     kind, so neither Crystal method exists on it. Every object answers Ruby's
+     Kernel#print/puts, so the helper has an IO overload (the stream write) and
+     a fallback that repeats Kernel's own. */
+  if (recv >= 0 && block < 0 && argc >= 1 &&
+      (sp_streq(name, "print") || sp_streq(name, "puts")) &&
+      cr_recv_is_io_hash_elem(g, recv) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    if (sp_streq(name, "print")) g->uses_io_print_any = 1;
+    else g->uses_io_puts_any = 1;
+    buf_printf(b, "%s(", sp_streq(name, "print") ? "sp_io_print_any"
+                                                 : "sp_io_puts_any");
+    cr_emit_recv(g, recv, b);
+    for (int i = 0; i < argc; i++) {
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[i], b);
+    }
+    buf_puts(b, ")");
+    return 1;
+  }
+  /* IO#close on the same union (Ruby's NoMethodError for the other arm). */
+  if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "close") &&
+      cr_recv_is_io_hash_elem(g, recv) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_io_close_any = 1;
+    g->uses_no_method_error = 1;
+    buf_puts(b, "sp_io_close_any(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* Ruby's IO#write accepts SEVERAL arguments, writing each in order and
      answering the total byte count; Crystal's takes exactly one. */
   if (recv >= 0 && argc >= 2 && block < 0 && sp_streq(name, "write") &&
@@ -27823,6 +27910,30 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  n = 0_i64\n"
     "  args.each { |a| n += sp_io_write(io, a.to_s) }\n"
     "  n\n"
+    "end\n\n");
+
+  /* IO#print / IO#puts on a union receiver: the IO arm writes the stream
+     (Ruby's binary-safe print), anything else repeats Kernel#print/puts. */
+  if (g.uses_io_print_any) buf_puts(&b,
+    "def sp_io_print_any(x : IO, *args) : Nil\n"
+    "  args.each { |a| x.print(a) }\n"
+    "end\n"
+    "def sp_io_print_any(x, *args) : Nil\n"
+    "  args.each { |a| print(a) }\n"
+    "end\n\n");
+  if (g.uses_io_puts_any) buf_puts(&b,
+    "def sp_io_puts_any(x : IO, *args) : Nil\n"
+    "  args.each { |a| x.puts(a) }\n"
+    "end\n"
+    "def sp_io_puts_any(x, *args) : Nil\n"
+    "  args.each { |a| puts(a) }\n"
+    "end\n\n");
+  if (g.uses_io_close_any) buf_puts(&b,
+    "def sp_io_close_any(x : IO) : Nil\n"
+    "  x.close\n"
+    "end\n"
+    "def sp_io_close_any(x) : Nil\n"
+    "  raise NoMethodError.new(\"undefined method 'close' for an instance of #{x.class}\")\n"
     "end\n\n");
 
   /* Ruby's Array#delete_at (see the delete_at arm): nil past either end. */
