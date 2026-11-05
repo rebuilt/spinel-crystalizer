@@ -5383,7 +5383,7 @@ REFUSED     test_nil_string_join
 REFUSED     test_nil_string_receiver_raises
 REFUSED     test_nil_string_slot_reads
 REFUSED     test_nil_tested_once_guards
-BUILDFAIL   test_nil_tested_recv_root
+PASS        test_nil_tested_recv_root
 PASS        test_nil_time_return_guard_narrow
 PASS        test_nil_time_return_narrow_arms
 PASS        test_nil_time_return_narrow_begin
@@ -6016,7 +6016,7 @@ REFUSED     test_poly_io_beside_owner_class
 REFUSED     test_poly_io_descriptor_surface
 REFUSED     test_poly_io_each_iterators
 REFUSED     test_poly_io_file_seek
-BUILDFAIL   test_poly_io_handle_methods
+PASS        test_poly_io_handle_methods
 REFUSED     test_poly_io_native_class_def
 REFUSED     test_poly_io_print_puts
 REFUSED     test_poly_io_reader_arms
@@ -6218,7 +6218,7 @@ REFUSED     test_poly_str_append
 BUILDFAIL   test_poly_str_delete_chain
 BUILDFAIL   test_poly_str_hash_keys_boxed
 PASS        test_poly_string_append_integer
-BUILDFAIL   test_poly_string_aref_regexp
+PASS        test_poly_string_aref_regexp
 REFUSED     test_poly_string_arm
 REFUSED     test_poly_string_aset_beside_struct
 REFUSED     test_poly_string_aset_keys
@@ -7388,7 +7388,7 @@ REFUSED     test_set_string_member_frozen
 REFUSED     test_setter_nullable_result
 REFUSED     test_setter_override_attr_value
 REFUSED     test_setter_temp_beside_block_alias
-BUILDFAIL   test_setter_value_nil_into_typed_writer
+PASS        test_setter_value_nil_into_typed_writer
 PASS        test_setter_value_nil_int_param_returned
 PASS        test_setter_value_oint_temp_per_call
 BUILDFAIL   test_setter_value_poly_root

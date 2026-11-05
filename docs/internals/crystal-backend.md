@@ -7798,6 +7798,20 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 652: run `20261104-183029` adopted (1,559 PASS) (2026-11-04)
+
+The driver's delta run at the iteration-651 HEAD (`4cb537cb1`) reports **PASS
+1,559 / DIFF 37 / EXITDIFF 2 / BUILDFAIL 286 / REFUSED 7,275** over 9,159
+programs, and `crystal_corpus_gate.sh` reports PASS (1,555 baselined, 0
+regressions). Its four transitions are exactly iterations 648, 650 and 651, all
+BUILDFAIL→PASS (`test_poly_string_aref_regexp`,
+`test_poly_io_handle_methods`, `test_setter_value_nil_into_typed_writer`,
+`test_nil_tested_recv_root`). The baseline is re-baselined IN PLACE (four
+changed status rows, order and row count unchanged); the DIFF inventory was
+already clean at **37 classified rows: 0 fixable, 31 structural, 6
+environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
+No experiment note: this step changed no emitter or runtime code.
+
 ### M3 iteration 651: a user-method CALL receiver asserts its maybe-nil result at the use site (2 BUILDFAIL→PASS) (2026-11-04)
 
 `def maybe(b) = b ? [1] : nil` makes Crystal infer `T | Nil` for the call's

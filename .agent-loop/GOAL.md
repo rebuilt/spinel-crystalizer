@@ -1805,6 +1805,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       reordered — 2 **BUILDFAIL→PASS** over a 32-program manifest delta, 0
       regressions, so the next adoption should read **1,559 PASS, DIFF 37,
       BUILDFAIL 286**.
+      Iteration 652 adopted run `20261104-183029`: **1,559 PASS / DIFF 37 /
+      BUILDFAIL 286 / REFUSED 7,275** at the iteration-651 HEAD (`4cb537cb1`),
+      0 regressions against the 1,555 baseline; its four transitions are exactly
+      iterations 648, 650 and 651 (all BUILDFAIL→PASS). The baseline is
+      re-baselined in place (four changed status rows, order and row count
+      unchanged); the inventory was already clean at 37 rows (0 fixable, 31
+      structural, 6 environmental).
       The
       previous adoptions were 1,090 from
       `20261029-014342`

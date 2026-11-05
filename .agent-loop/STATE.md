@@ -1,14 +1,41 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 651: a user-method CALL receiver asserts
-  its maybe-nil result — 2 BUILDFAIL→PASS)
-Base commit: `a6eff3a07` (iteration 650, IO element gate)
+Last updated: 2026-11-04 (iteration 652: run `20261104-183029` adopted —
+  a 1,559-PASS baseline)
+Base commit: `4cb537cb1` (iteration 651, maybe-nil CALL receiver)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,555** adopted from `20261104-173625` (0 regressions against the 1,553
-baseline), **1,559 expected at HEAD** (648 +1, 650 +1, 651 +2); DIFF **37**
-adopted (**0 fixable**, 31 structural / 6 environmental, **0 rows owed**);
-BUILDFAIL **290** adopted (**286 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,275**. Corpus is **9,159** programs.
+PASS **1,559** adopted from `20261104-183029` (0 regressions against the 1,555
+baseline); DIFF **37** adopted (**0 fixable**, 31 structural / 6 environmental,
+**0 rows owed**); BUILDFAIL **286**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+**7,275**. Corpus is **9,159** programs.
+
+Status (iteration 652, 2026-11-04): **run `20261104-183029` adopted (1,559
+PASS).** The driver's delta run at the iteration-651 HEAD (`4cb537cb1`) confirms
+**PASS 1,559 / DIFF 37 / EXITDIFF 2 / BUILDFAIL 286 / REFUSED 7,275** over
+9,159 programs, and `crystal_corpus_gate.sh` reports PASS (1,555 baselined, 0
+regressions). Its four transitions are exactly iterations 648, 650 and 651, all
+BUILDFAIL→PASS (`test_poly_string_aref_regexp`,
+`test_poly_io_handle_methods`, `test_setter_value_nil_into_typed_writer`,
+`test_nil_tested_recv_root`). The baseline is re-baselined IN PLACE (four
+changed status rows, order and row count unchanged); the DIFF inventory was
+already clean at **37 classified rows: 0 fixable, 31 structural, 6
+environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
+No experiment note (no source change).
+
+Next item, evidence-ordered: (1) the boxed/kind dispatch model (the general
+form of 649 and the 633/636/646 dead ends: a union's element kinds need one
+branch per kind); (2) the remaining `yield_receiver_builtin_*` worksheet row
+`array_hash_string_more_shared` (String/Hash `clear`, Hash
+`compact`/`to_a`/`entries`/`fetch_values`, Array-only
+`concat`/`deconstruct`/`difference`/`intersection`/`to_ary`/`union`,
+`flatten(n)`/`max(n)`/`min(n)`/`insert(n)` — helper work); (3) the RE-ITERABLE
+enumerator value (`enumerator-values` family, e.g. `test_issue_3229`); (4) the
+remaining class-display row `test_class_own_to_s_inspect_display`; (5) a
+first-class `method(:m)` VALUE; (6) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header`; (7) `test_hoisted_arg_keeps_nil`;
+(8) the local gap model's typed-read wall; (9) the method-version family (11
+DIFF rows); (10) a class-value `.new` surface for exceptions
+(`test_poly_set_backtrace`); (11) the BUILDFAIL frontier (286).
 
 Status (iteration 651, 2026-11-04): **a user-method CALL receiver asserts its
 maybe-nil result (2 BUILDFAIL→PASS).** `def maybe(b) = b ? [1] : nil` makes
