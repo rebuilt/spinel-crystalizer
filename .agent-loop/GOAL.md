@@ -2082,6 +2082,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       (`fetch(key, default)` legitimately takes two), so it was reverted
       immediately. The correction for the next attempt is a per-name arity table,
       not a blanket count. Counts unchanged.
+      Iteration 694 implemented exactly that arity table: the eleven 693
+      regressions are GONE (as predicted), but the target still stops at its next
+      seam (a splatted String `limit` into `split`, which Ruby answers with a
+      TypeError), so no gain and one exposure — reverted. The pair (arity table +
+      split-limit TypeError) is now the frontier's first item. Counts unchanged.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

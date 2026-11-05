@@ -7868,6 +7868,25 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 694: Hash per-name arity table for the splatted-builtin raises — measured and reverted (no source change) (2026-11-05)
+
+Iteration 693's recorded correction was implemented: instead of a blanket "count
+other than one", each Hash name's own Ruby arity decides (`[]`/`key?`/
+`has_key?`/`include?`/`member?`/`delete`/`key`/`value?`/`has_value?` exactly 1,
+`fetch` 1..2), and a call outside its range emits Ruby's
+`ArgumentError: wrong number of arguments (given N, expected X)`. Manifest delta:
+exactly ONE program (`test_splat_builtin_predicate_family`), and the eleven
+PASS→DIFF regressions of 693 are GONE — the arity table fixed them as predicted.
+But the target still does not pass: it moves REFUSED→BUILDFAIL and stops at its
+next seam (`expected argument #3 to 'sp_ruby_split' to be (Int64 | Nil), not
+String`, a splatted String limit that Ruby answers with a TypeError). No gain,
+one exposure ⇒ reverted. Conclusion: the arity table is correct but needs to
+land TOGETHER with the splat-expanded `split` limit type check (Ruby's TypeError)
+so the program reaches PASS instead of a new exposure. Gate green (`--fast`;
+manifest PASS, inventory PASS at 32 rows). Counts unchanged: **PASS 1,592 / DIFF
+32 / BUILDFAIL 274 / REFUSED 7,259**. Recorded in
+`experiments/2026-11-05-hash-arity-table.md`.
+
 ### M3 iteration 693: Hash wrong-arity raises for a splatted call — measured, REGRESSED, reverted (no source change) (2026-11-05)
 
 `test_splat_builtin_predicate_family` fails at compile time where Ruby raises at

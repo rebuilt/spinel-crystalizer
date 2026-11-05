@@ -1,8 +1,8 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 693: Hash wrong-arity raises for a splatted
-  call — measured, REGRESSED (11 PASS→DIFF), reverted; no source change)
-Base commit: `059105d2e` (iteration 692, Hash#value? alias)
+Last updated: 2026-11-05 (iteration 694: Hash per-name arity table for the
+  splatted-builtin raises — measured and reverted; no source change)
+Base commit: `74230fcad` (iteration 693, arity raises measured/regressed/reverted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,588** adopted from `20261105-023427` (0 regressions against the 1,586
 baseline), **1,592 expected at HEAD** (686 +1, 687 +2, 692 +1); DIFF **32**
@@ -10,6 +10,43 @@ adopted (0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL
 **272** adopted (**274 expected at HEAD** — 687's and 692's exposures); EXITDIFF
 2; BUILDTIMEOUT 0; REFUSED **7,265** adopted (**7,259 expected at HEAD**).
 Corpus is **9,159** programs.
+
+Status (iteration 694, 2026-11-05): **Hash per-name arity table for the
+splatted-builtin raises — measured and reverted (no source change).**
+Iteration 693's correction was implemented: each Hash name's own Ruby arity
+decides (`[]`/`key?`/`has_key?`/`include?`/`member?`/`delete`/`key`/`value?`/
+`has_value?` exactly 1, `fetch` 1..2), with Ruby's `ArgumentError` emitted for a
+call outside its range. Manifest delta: exactly ONE program
+(`test_splat_builtin_predicate_family`), and the eleven PASS→DIFF regressions of
+693 are GONE (the table fixed them as predicted) — but the target still moves
+REFUSED→BUILDFAIL and stops at its next seam
+(`expected argument #3 to 'sp_ruby_split' to be (Int64 | Nil), not String`), so no
+gain and one exposure ⇒ reverted. The arity table must land TOGETHER with the
+splat-expanded `split` limit type check (Ruby's TypeError) so the program reaches
+PASS. Gate green (`--fast`; manifest PASS, inventory PASS at 32 rows, ledger
+agree=107 refuse=19 diverge=2). Counts unchanged: **PASS 1,592 expected / DIFF 32
+(0 fixable; 0 rows owed) / BUILDFAIL 274 expected / REFUSED 7,259**. Recorded in
+`experiments/2026-11-05-hash-arity-table.md`.
+
+Next item, evidence-ordered: (1) the splat-expanded `split` limit type check
+(Ruby's TypeError for a non-Integer limit) TOGETHER with the measured-correct Hash
+arity table — the pair turns `test_splat_builtin_predicate_family` into a PASS;
+(2) the re-iterable / boxed-container VALUE rungs — the fact behind every
+remaining dispatch (691's poly `count` else arm), boxed-store, boxed-merge-block
+and enumerator failure measured so far
+(669/670/677/678/680/682/683/689/691/649/633/636/646); (3) the one-argument
+`Array#append` remainder (5 measured exposures) and the `update`-block
+translation (measured, blocked on (2)); (4) the bound-method VALUE model (134
+programs; measured: 385 `.call` + 51 `&` sites); (5) a compile-time
+`define_method` (needs an analyzer-synthesized scope; measured); (6) the
+METHOD-VERSION family (10 DIFF rows); (7) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (8) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header`; (9) a class-value `.new`
+surface for exceptions (`test_poly_set_backtrace`); (10) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc and
+Time#to_a; (11) `Hash#flatten`'s negative depth; (12) the per-name refusal
+remainder (`<<` 147, `respond_to?` 58); (13) the BUILDFAIL frontier (272 — re-run
+the survey for the next singleton).
 
 Status (iteration 693, 2026-11-05): **Hash wrong-arity raises for a splatted call
 — measured, REGRESSED, reverted (no source change).**
