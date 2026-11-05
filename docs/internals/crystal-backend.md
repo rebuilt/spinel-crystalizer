@@ -7798,6 +7798,22 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 641: a user `hash` reader and `eql?` keyed Hash (1 BUILDFAIL→PASS) (2026-11-04)
+
+Crystal's Hash calls the key's 0-argument `hash` and requires an Integer, so a
+class whose `hash` is an `attr_reader` over `@hash = nil` (`Int64?`) failed to
+build for every key type; Ruby raises TypeError ("no implicit conversion of nil
+into Integer"), which the test rescues. And Ruby's Hash compares keys with
+`eql?` while Crystal's uses `==`, so a class defining `eql?` with Object's
+identity `==` had structurally-equal keys looking distinct. A generated reader
+named `hash` over a nilable ivar now answers through a guard raising Ruby's
+TypeError (with a gated `class TypeError`), and a class that defines `eql?` and
+no `==` gets a synthesized `def ==(other); eql?(other); end`. The target is
+byte-identical to CRuby; manifest delta 2 programs (one PASS holds), target
+**BUILDFAIL→PASS**, **0 regressions**. Gate green (`JOBS=12`; ledger
+agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-04-hash-reader-eql-key.md`.
+
 ### M3 iteration 640: String transforms on a union receiver (2 PASS: 1 BUILDFAIL→PASS, 1 REFUSED→PASS) (2026-11-04)
 
 `value = options.fetch(:protocol, "http")` reads a `Hash(Symbol,

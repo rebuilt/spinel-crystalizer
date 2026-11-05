@@ -1741,6 +1741,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_poly_recv_string_shortcut_beside_class_method` **REFUSED→PASS**
       over a 2-program manifest delta, 0 regressions, so the next adoption
       should read **1,552 PASS, DIFF 37, BUILDFAIL 293, REFUSED 7,275**.
+      Iteration 641 gives a user `hash` reader Ruby's TypeError on nil and
+      synthesizes `==` from a class's `eql?` (the key protocol Ruby's Hash
+      uses) — `test_hash_reader_as_key` **BUILDFAIL→PASS** over a 2-program
+      manifest delta (one PASS holds, 0 regressions), so the next adoption
+      should read **1,553 PASS, DIFF 37, BUILDFAIL 292**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

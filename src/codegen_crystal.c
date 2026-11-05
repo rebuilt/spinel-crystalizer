@@ -471,6 +471,8 @@ typedef struct {
   int uses_strx_any;    /* sub/gsub/tr/squeeze/delete_prefix on a poly/union
                            receiver went through sp_strx_any (String arm,
                            else NoMethodError). */
+  int uses_hash_reader_guard; /* a generated `hash` reader over a nilable ivar
+                           raises Ruby's TypeError; the class is emitted then. */
   int uses_time_inspect;/* Time#inspect was emitted; the CRuby-spelling helper
                            is appended only then. */
   int uses_glob;        /* Dir.glob was emitted; the `[!`-fixing wrapper is
@@ -24814,6 +24816,23 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
        parent's own reader already answers it (and reads the same ivar), so
        re-emitting it would shadow a module this class includes. */
     if (cr_ancestor_has_reader(g, ci, ci->readers[i])) continue;
+    /* A generated reader named `hash` over a NILABLE ivar: Crystal's Hash
+       requires an Integer hash, and Ruby raises TypeError ("no implicit
+       conversion of nil into Integer") when the method answers nil. Guard it
+       so `{N.new(nil) => 1}` raises the rescuable TypeError instead of a
+       Crystal build error on `Int64?`. */
+    if (sp_streq(ci->readers[i], "hash")) {
+      char ivn2[128], key2[176];
+      snprintf(ivn2, sizeof ivn2, "@%s", ci->readers[i]);
+      snprintf(key2, sizeof key2, "c%d@%s", (int)(ci - g->c->classes), ivn2);
+      if (nameset_has(&g->nilable_ivars, key2)) {
+        g->uses_hash_reader_guard = 1;
+        buf_puts(b, "  def hash\n    v = @hash\n"
+                    "    raise TypeError.new(\"no implicit conversion of nil into Integer\") if v.nil?\n"
+                    "    v\n  end\n");
+        continue;
+      }
+    }
     buf_printf(b, "  def %s\n    @%s\n  end\n", ci->readers[i], ci->readers[i]);
   }
   for (int i = 0; i < ci->nwriters; i++) {
@@ -24822,6 +24841,21 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
     int win = cr_body_last_defines(g->nt, barr, bn, wname);
     if (win >= 0 && nt_kind(g->nt, barr[win]) == NK_DefNode) continue;
     buf_printf(b, "  def %s=(v)\n    @%s = v\n  end\n", ci->writers[i], ci->writers[i]);
+  }
+  /* Ruby's Hash keys compare with eql?, while Crystal's Hash uses ==; a class
+     that defines eql? and leaves == at Object's identity must therefore answer
+     == through its own eql? so key lookups agree. Only the synthesized case
+     (no program-defined ==) is emitted. */
+  if (!is_module && !ci->is_struct) {
+    int cid = (int)(ci - g->c->classes), has_eql = 0, has_eq = 0;
+    for (int si = 1; si < g->c->nscopes; si++) {
+      Scope *sc2 = &g->c->scopes[si];
+      if (sc2->class_id != cid || sc2->is_cmethod || !sc2->name) continue;
+      if (sp_streq(sc2->name, "eql?")) has_eql = 1;
+      else if (sp_streq(sc2->name, "==")) has_eq = 1;
+    }
+    if (has_eql && !has_eq)
+      buf_puts(b, "  def ==(other)\n    eql?(other)\n  end\n");
   }
 
   /* Dynamic dispatch: a widened value whose run-time kind is this class answers
@@ -25965,6 +25999,8 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n\n");
 
   /* step on a poly/union receiver. Appended only when used. */
+  if (g.uses_hash_reader_guard && !g.uses_add_any && !g.uses_str_plus)
+    buf_puts(&b, "class TypeError < Exception\nend\n");
   if (g.uses_step || g.uses_step_iter || g.uses_to_i_any || g.uses_case_op ||
       g.uses_len_any || g.uses_sum_any || g.uses_no_method_error) buf_puts(&b,
     "class NoMethodError < Exception\n"
