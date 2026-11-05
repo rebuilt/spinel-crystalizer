@@ -1,14 +1,48 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 720: poly/nilable array-literal splat — 1
-  BUILDFAIL→PASS)
-Base commit: `80c93b39f` (iteration 719, `Array#assoc`/`#rassoc`)
+Last updated: 2026-11-05 (iteration 721: run `20261105-131626` adopted —
+  1,614 PASS)
+Base commit: `f0aa55bab` (iteration 720, poly/nilable array-literal splat)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,608** adopted from `20261105-120946` (0 regressions), **1,614 expected
-at HEAD** (717 +2, 719 +3 and 720 +1); DIFF **32** adopted (0 fixable, 26
-structural / 6 environmental, **0 rows owed**); BUILDFAIL **271 expected at
-HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,240 expected at HEAD**. Corpus
-is **9,159** programs.
+PASS **1,614** adopted from `20261105-131626` (0 regressions against the 1,608
+baseline), **1,614 at HEAD** (this run is at HEAD: iterations 717–720 landed
+before it); DIFF **32** adopted (0 fixable, 26 structural / 6 environmental, **0
+rows owed**); BUILDFAIL **270** adopted; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+**7,241** adopted. Corpus is **9,159** programs.
+
+Status (iteration 721, 2026-11-05): **run `20261105-131626` adopted (1,614
+PASS).** The driver's delta run at the iteration-720 HEAD confirms **PASS 1,614
+/ DIFF 32 / EXITDIFF 2 / BUILDFAIL 270 / REFUSED 7,241** over 9,159 programs,
+and `crystal_corpus_gate.sh` reports PASS (1,614 baselined, 0 regressions). Its
+nine transitions are exactly iterations 717–720: six REFUSED→PASS
+(`test_hash_dispatch_missing_cells`, `test_sym_int_hash_merge`,
+`test_array_assoc_rassoc`, `test_poly_array_assoc`,
+`test_typed_array_assoc_nil` from 717/719) plus
+`test_splat_poly_in_array_literal` BUILDFAIL→PASS (720), and three recorded
+REFUSED→BUILDFAIL exposures (`test_hash_merge_block_value_widens_user_merge`,
+`test_polypoly_hash_assoc_to_proc`, `test_splat_typed_scalar_into_builtin`). The
+baseline is re-baselined IN PLACE with those nine rows; the DIFF inventory is
+clean at **32 classified rows: 0 fixable, 26 structural, 6 environmental**. Gate
+green (`JOBS=12`; manifest PASS, inventory PASS, ledger agree=108 refuse=19
+diverge=2). No experiment note (no source change).
+
+Next item, evidence-ordered: (1) the CALL-splat path for builtins
+(`first(*nil)`, `fetch(*k)`): its arms read the splat array's element as an
+SpValue when the source was poly/nilable — the measured next seam of
+`test_splat_typed_scalar_into_builtin`; (2) `assoc`/`rassoc` on a boxed HASH with
+the boxed merge argument and `Hash#to_proc`; (3) the boxed merge-block value
+model (`sp_hash_merge_any`); (4) the mutable-String VALUE model (the `Hash#[]=`
+cluster's prerequisite); (5) the re-iterable enumerator value (`peek`/`rewind`;
+`test_issue_3229`); (6) the bound-method VALUE model (134 programs; measured: 385
+`.call` + 51 `&` sites); (7) a compile-time `define_method` (needs an
+analyzer-synthesized scope; measured); (8) the METHOD-VERSION family (10 DIFF
+rows); (9) the class-display row `test_class_own_to_s_inspect_display`; (10)
+`value_leaves_logic` / `nested_while_shared_header` (nil-extension / `__enum_`
+link); (11) a class-value `.new` surface for exceptions
+(`test_poly_set_backtrace`); (12) the `Time.parse`/`rfc2822`/`httpdate` class
+parsers, Time#localtime/#utc, Time#to_a and `Time#to_r`; (13) the per-name
+refusal remainder (`<<` 147, `respond_to?` 58); (14) the BUILDFAIL frontier
+(270 — re-run the survey for the next singleton).
 
 Status (iteration 720, 2026-11-05): **poly/nilable array-literal splat (1
 BUILDFAIL→PASS).** A CALL splat expands to an array literal `[*(k)]`, and

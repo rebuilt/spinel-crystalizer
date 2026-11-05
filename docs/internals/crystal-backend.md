@@ -7868,6 +7868,23 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 721: run `20261105-131626` adopted (1,614 PASS) (2026-11-05)
+
+The driver's delta run at the iteration-720 HEAD confirms **PASS 1,614 / DIFF 32
+/ EXITDIFF 2 / BUILDFAIL 270 / REFUSED 7,241** over 9,159 programs, and
+`crystal_corpus_gate.sh` reports PASS (1,614 baselined, 0 regressions). Its nine
+transitions are exactly iterations 717–720: `test_hash_dispatch_missing_cells`
+and `test_sym_int_hash_merge` REFUSED→PASS (717),
+`test_array_assoc_rassoc`/`test_poly_array_assoc`/`test_typed_array_assoc_nil`
+REFUSED→PASS (719), `test_splat_poly_in_array_literal` BUILDFAIL→PASS (720), and
+the three recorded REFUSED→BUILDFAIL exposures
+(`test_hash_merge_block_value_widens_user_merge`, `test_polypoly_hash_assoc_to_proc`,
+`test_splat_typed_scalar_into_builtin`). The baseline is re-baselined IN PLACE
+with those nine rows (line formatting preserved); the DIFF inventory is clean at
+**32 classified rows: 0 fixable, 26 structural, 6 environmental**. Gate green
+(`JOBS=12`; manifest PASS, inventory PASS, ledger agree=108 refuse=19
+diverge=2). No experiment note: this step changed no emitter or runtime code.
+
 ### M3 iteration 720: a poly/nilable array-literal splat spreads at run time (1 BUILDFAIL→PASS) (2026-11-05)
 
 The 719 exposure `test_splat_typed_scalar_into_builtin` showed a CALL splat

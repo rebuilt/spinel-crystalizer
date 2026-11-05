@@ -2281,6 +2281,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       Crystal's `*`. `test_splat_poly_in_array_literal` BUILDFAIL→PASS with the
       719 exposure still at its next seam, so HEAD should read **1,614 PASS,
       DIFF 32, BUILDFAIL 271, REFUSED 7,240**.
+      Iteration 721 adopted the driver's delta run `20261105-131626`, taken at
+      that HEAD: **1,614 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 270 / REFUSED
+      7,241**, 0 regressions; its nine transitions are exactly iterations
+      717–720 (six REFUSED→PASS, one BUILDFAIL→PASS, three recorded
+      REFUSED→BUILDFAIL exposures), the baseline is re-baselined in place, and
+      HEAD equals the adopted counts.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

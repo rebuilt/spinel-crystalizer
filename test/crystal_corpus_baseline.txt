@@ -96,7 +96,7 @@ REFUSED     test_argv_strings_frozen
 REFUSED     test_arity_keyword_argument_errors
 REFUSED     test_array_arg_through_sequence
 BUILDFAIL   test_array_aset_boxed_index_widens
-REFUSED     test_array_assoc_rassoc
+PASS        test_array_assoc_rassoc
 PASS        test_array_at_out_of_bounds
 REFUSED     test_array_at_runtime_range_index
 REFUSED     test_array_bad_literal_argument
@@ -3210,7 +3210,7 @@ PASS        test_hash_delete_returns_value
 BUILDFAIL   test_hash_dig
 REFUSED     test_hash_dig_and_hash_key
 BUILDFAIL   test_hash_dig_into_array
-REFUSED     test_hash_dispatch_missing_cells
+PASS        test_hash_dispatch_missing_cells
 PASS        test_hash_double_splat
 PASS        test_hash_double_splat_update_kinds
 REFUSED     test_hash_dup_recursive_poly_param
@@ -3291,7 +3291,7 @@ REFUSED     test_hash_merge_block_rest
 REFUSED     test_hash_merge_block_rest_general
 REFUSED     test_hash_merge_block_rooted
 REFUSED     test_hash_merge_block_rooted_stress
-REFUSED     test_hash_merge_block_value_widens_user_merge
+BUILDFAIL   test_hash_merge_block_value_widens_user_merge
 REFUSED     test_hash_merge_boxed_argument
 REFUSED     test_hash_merge_cross_layout
 PASS        test_hash_merge_default_proc_own_hash
@@ -5724,7 +5724,7 @@ REFUSED     test_poly_arm_leading_optional
 PASS        test_poly_arms_chain_receiver
 PASS        test_poly_arm_subclass_attr_reader_over_inherited_def
 REFUSED     test_poly_arm_unbound_keywords
-REFUSED     test_poly_array_assoc
+PASS        test_poly_array_assoc
 REFUSED     test_poly_array_at_user_at
 REFUSED     test_poly_array_boxed_index
 REFUSED     test_poly_array_break_no_setjmp
@@ -6091,7 +6091,7 @@ REFUSED     test_poly_own_method_truthy_value
 REFUSED     test_poly_pack_forwarded_block
 REFUSED     test_poly_pack_result
 REFUSED     test_poly_plan_memo_after_type_edit
-REFUSED     test_polypoly_hash_assoc_to_proc
+BUILDFAIL   test_polypoly_hash_assoc_to_proc
 REFUSED     test_poly_poly_hash_delete_in_place
 PASS        test_poly_poly_hash_each_value
 REFUSED     test_poly_poly_hash_fetch_dup
@@ -7620,7 +7620,7 @@ REFUSED     test_splat_nil_scalar_into_rest
 REFUSED     test_splat_nil_scalar_rest
 REFUSED     test_splat_params_instance
 REFUSED     test_splat_param_with_block
-BUILDFAIL   test_splat_poly_in_array_literal
+PASS        test_splat_poly_in_array_literal
 REFUSED     test_splat_print_builtins
 REFUSED     test_splat_range_and_enumerator_into_array_literal
 REFUSED     test_splat_range_into_method_arguments
@@ -7631,7 +7631,7 @@ REFUSED     test_splat_spreads_boxed_range_and_enumerator
 REFUSED     test_splat_string_elem_handle_param
 REFUSED     test_splat_then_positional_args
 REFUSED     test_splat_trailing_positional_keywords
-REFUSED     test_splat_typed_scalar_into_builtin
+BUILDFAIL   test_splat_typed_scalar_into_builtin
 REFUSED     test_splat_user_to_a
 REFUSED     test_splat_value_positions
 REFUSED     test_spliced_tail_case_published_call
@@ -8515,7 +8515,7 @@ REFUSED     test_symbol_upcase_interpolation
 PASS        test_sym_hash_cross_variant_merge
 REFUSED     test_sym_hash_default_through_poly_receiver
 REFUSED     test_sym_intern_hashed
-REFUSED     test_sym_int_hash_merge
+PASS        test_sym_int_hash_merge
 REFUSED     test_sym_int_hash_missing_key_nil
 REFUSED     test_sym_poly_hash_merge
 PASS        test_sym_poly_hash_merge_sym_int
@@ -8809,7 +8809,7 @@ REFUSED     test_try_convert_boxed_argument
 PASS        test_tuple_elem_local
 PASS        test_tuple_inspect
 REFUSED     test_typed_array_adapter_method_ret
-REFUSED     test_typed_array_assoc_nil
+PASS        test_typed_array_assoc_nil
 REFUSED     test_typed_array_boxed_source_held
 REFUSED     test_typed_array_boxed_source_own_index
 REFUSED     test_typed_array_boxed_source_widen
