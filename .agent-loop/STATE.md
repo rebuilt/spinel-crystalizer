@@ -1,14 +1,54 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 662: `module_function` methods get their
-  instance copy — 1 BUILDFAIL→PASS)
-Base commit: `5b9c44b65` (iteration 661, run `20261104-220316` adopted)
+Last updated: 2026-11-04 (iteration 663: a bare `filter` keeps the program's
+  method and a bare `select()` is qualified — 1 BUILDFAIL→PASS)
+Base commit: `ef0eaeb78` (iteration 662, module_function instance copy)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,571** adopted from `20261104-220316` (0 regressions against the 1,559
-baseline), **1,572 expected at HEAD** (662 +1); DIFF **32** adopted (0 fixable,
-26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **282** adopted
-(**281 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,272**.
-Corpus is **9,159** programs.
+baseline), **1,573 expected at HEAD** (662 +1, 663 +1); DIFF **32** adopted (0
+fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **282**
+adopted (**280 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+**7,272**. Corpus is **9,159** programs.
+
+Status (iteration 663, 2026-11-04): **a bare `filter` keeps the program's
+method and a bare `select()` is qualified (1 BUILDFAIL→PASS).**
+`p([to_s, filter, pick])` emitted `p([self.to_s(), select(), pick()])` — `filter`
+renamed to Crystal's `select`, and a BARE `select()` parses as Crystal's
+channel-`select` keyword (`unexpected token: "("`). Qualifying it then exposed
+that the call and the `def self.filter` definition disagreed, and the
+receiverless form still renamed because `cr_user_method_ok` was asked with
+`bare = 0`. The bare-call arm now emits `self.select(...)` when the emitted name
+is Crystal's `select` and the enclosing method's class chain defines the Ruby
+name (singleton chain for a cmethod, instance chain otherwise), and the
+`filter`/`filter!` translation asks with `recv < 0` and consults the named
+class's singleton/instance chains for a CONSTANT (class value) receiver.
+Manifest delta exactly one program
+(`test_inherited_cmethod_self_call_override` **BUILDFAIL→PASS**); a 36-program
+filter/select/cmethod subset shows exactly that transition, **0 regressions**.
+Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2). Counts at HEAD:
+**PASS 1,573 expected / DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 /
+BUILDFAIL 280 expected / REFUSED 7,272**. Recorded in
+`experiments/2026-11-04-bare-select-and-filter.md`. Three measured dead ends are
+recorded there: `test_string_multiply_overflow` and
+`test_float_pow_negative_fractional` are ORACLE-DRIFT rows (live CRuby answers
+NoMemoryError and a Complex respectively — neither matches the pinned
+`.expected`), and `test_poly_string_count_object_count` needs the per-kind
+dispatch model.
+
+Next item, evidence-ordered: (1) the boxed/kind dispatch model — the only route
+for the BUILDFAIL survey's clusters (eleven `Hash(…)#[]=`/`sp_store_any`
+operand-kind mismatches), for the 16-method
+`yield_receiver_builtin_array_hash_string_more_shared` row, and now for
+`test_poly_string_count_object_count`; (2) a first-class `method(:m)` VALUE (134
+corpus programs mention `.method(:`; 130 are REFUSED); (3) the remaining
+class-display row `test_class_own_to_s_inspect_display`; (4) the SAME `__enum_`
+link for `value_leaves_logic` (BUILDFAIL — the array-widening walk must follow
+`&&`/`||` operands, an analysis rung) / `nested_while_shared_header` (DIFF); (5)
+the METHOD-VERSION family (10 DIFF rows — the backend emits only the last `def`;
+`test_method_version_*` pin per-position versions); (6) the local gap model's
+typed-read wall; (7) a class-value `.new` surface for exceptions
+(`test_poly_set_backtrace`); (8) the BUILDFAIL frontier (280 — re-run the survey
+for the next singleton).
 
 Status (iteration 662, 2026-11-04): **`module_function` methods get their
 instance copy (1 BUILDFAIL→PASS).** A `module_function` method was emitted only

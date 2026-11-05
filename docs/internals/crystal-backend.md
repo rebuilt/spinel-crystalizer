@@ -7868,6 +7868,25 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 663: a bare `filter` keeps the program's method and a bare `select()` is qualified (1 BUILDFAIL→PASS) (2026-11-04)
+
+`p([to_s, filter, pick])` emitted `p([self.to_s(), select(), pick()])`: `filter`
+was renamed to Crystal's `select`, and a BARE `select()` parses as Crystal's
+channel-`select` keyword (`unexpected token: "("`); qualifying it then exposed
+that the call and the `def self.filter` definition disagreed (the call renamed,
+the def not); and the receiverless form still renamed because
+`cr_user_method_ok` was asked with `bare = 0`. The bare-call arm now emits
+`self.select(...)` when the emitted name is Crystal's `select` and the enclosing
+method's class chain defines the Ruby name (singleton chain for a cmethod,
+instance chain otherwise), and the `filter`/`filter!` translation asks
+`cr_user_method_ok` with `recv < 0` and consults the named class's
+singleton/instance chains for a CONSTANT (class value) receiver. The target is
+byte-identical to CRuby; the manifest delta is exactly that program
+(`test_inherited_cmethod_self_call_override` **BUILDFAIL→PASS**) and a
+36-program filter/select/cmethod subset shows exactly that one transition with
+**0 regressions**. Gate green (`JOBS=12`; ledger agree=107 refuse=19
+diverge=2). Recorded in `experiments/2026-11-04-bare-select-and-filter.md`.
+
 ### M3 iteration 662: `module_function` methods get their instance copy (1 BUILDFAIL→PASS) (2026-11-04)
 
 `module_function` methods were emitted only as `def self.x`, but Ruby makes each

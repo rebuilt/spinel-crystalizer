@@ -8812,7 +8812,18 @@ static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) 
      user class that defines its own keeps the name. */
   if (sp_streq(n, "filter") || sp_streq(n, "filter!")) {
     TyKind frt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
-    if (cr_user_method_ok(g, n, frt, 0)) return n;
+    if (cr_user_method_ok(g, n, frt, recv < 0)) return n;
+    /* A class VALUE receiver (`AddTest.filter`): the analyzer types the
+       constant as a class, not an instance, so the lookup above misses the
+       singleton method the program defines and the call was renamed to
+       Crystal's `select` against a `def self.filter` that does not exist. */
+    if (recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode) {
+      const char *cn = nt_str(g->nt, recv, "name");
+      int ci = cn ? comp_class_index(g->c, cn) : -1;
+      if (ci >= 0 && ci < g->c->nclasses &&
+          (comp_cmethod_in_chain(g->c, ci, n, NULL) >= 0 ||
+           comp_method_in_chain(g->c, ci, n, NULL) >= 0)) return n;
+    }
     return sp_streq(n, "filter!") ? "select!" : "select";
   }
   /* Ruby's Range#cover?(other_range) walks the other Range's endpoints;
@@ -22666,7 +22677,21 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
     g->nil_ok = sav;
     buf_printf(b, ".%s", mname);
   }
-  else buf_puts(b, mname);
+  else {
+    /* A bare call whose name is a CRYSTAL keyword parses as that keyword
+       (`select()` starts Crystal's channel `select`), so a class's own method
+       of the name must be qualified. Only a name the analyzer resolved to the
+       enclosing class chain takes `self.`; a top-level `def select` cannot be
+       reached that way and is refused instead (its own def site is a parse
+       error anyway). */
+    if (sp_streq(mname, "select") && g->cur_meth &&
+        g->cur_meth->class_id >= 0 &&
+        (g->cur_meth->is_cmethod
+             ? comp_cmethod_in_chain(g->c, g->cur_meth->class_id, name, NULL) >= 0
+             : comp_method_in_chain(g->c, g->cur_meth->class_id, name, NULL) >= 0))
+      buf_puts(b, "self.");
+    buf_puts(b, mname);
+  }
   buf_puts(b, "(");
   /* Ruby's output helpers all accept nil (p prints it, puts/print skip it), and
      Crystal's do too, so a possibly-missing read must not raise before the print. */

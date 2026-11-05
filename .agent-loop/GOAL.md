@@ -1904,6 +1904,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       **BUILDFAIL→PASS**, manifest delta 9 programs (all run, 0 regressions), so
       the next adoption should read **1,572 PASS, DIFF 32, BUILDFAIL 281,
       REFUSED 7,272**.
+      Iteration 663 fixes a bare `filter` call: it was renamed to Crystal's
+      `select`, where a BARE `select()` parses as Crystal's channel-`select`
+      keyword (`unexpected token: "("`); the bare-call arm now emits
+      `self.select(...)` when the enclosing class chain defines the Ruby name
+      and the `filter`/`filter!` translation consults the enclosing chain
+      (`recv < 0`) and the named class's singleton/instance chains for a class
+      value — `test_inherited_cmethod_self_call_override` **BUILDFAIL→PASS**,
+      manifest delta exactly that program, 0 regressions, so the next adoption
+      should read **1,573 PASS, DIFF 32, BUILDFAIL 280, REFUSED 7,272**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
