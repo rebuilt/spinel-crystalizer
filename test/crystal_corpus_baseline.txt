@@ -297,7 +297,7 @@ REFUSED     test_array_product_flatten_combination_wave10
 REFUSED     test_array_product_multi_arg
 REFUSED     test_array_push_lift_root
 REFUSED     test_array_push_lift_splat
-REFUSED     test_array_push_multi_arg
+PASS        test_array_push_multi_arg
 REFUSED     test_array_push_recv_root
 REFUSED     test_array_push_stmt_ctor_aliased
 REFUSED     test_array_push_stmt_ivar_set_by_name
@@ -3177,7 +3177,7 @@ BUILDFAIL   test_hash_arg_through_sequence
 REFUSED     test_hash_array_string_batch8
 REFUSED     test_hash_blockless_enumerator
 PASS        test_hash_block_methods_variants
-REFUSED     test_hash_block_valued_next
+BUILDFAIL   test_hash_block_valued_next
 BUILDFAIL   test_hash_boxed_with_nullable_user_hash
 PASS        test_hash_brackets_mixed_pairs
 REFUSED     test_hash_brackets_own_cmethod
@@ -3380,7 +3380,7 @@ REFUSED     test_hash_reopen_block_fold_names
 REFUSED     test_hash_replace_default
 REFUSED     test_hash_replace_empty_block
 REFUSED     test_hash_replace_self
-REFUSED     test_hash_replace_variants
+PASS        test_hash_replace_variants
 REFUSED     test_hash_replace_widens_receiver
 REFUSED     test_hash_respond_to_to_hash
 REFUSED     test_hash_return_backprop_polypoly
@@ -3441,7 +3441,7 @@ PASS        test_hash_to_h_block_one_param
 PASS        test_hash_to_h_identity
 REFUSED     test_hash_to_proc_foreign_key
 REFUSED     test_hash_transform_group
-REFUSED     test_hash_transform_keys_bang
+PASS        test_hash_transform_keys_bang
 PASS        test_hash_transform_keys_cross
 PASS        test_hash_transform_values_boxed_next
 REFUSED     test_hash_update_block_value_widens

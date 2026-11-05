@@ -2087,6 +2087,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       seam (a splatted String `limit` into `split`, which Ruby answers with a
       TypeError), so no gain and one exposure — reverted. The pair (arity table +
       split-limit TypeError) is now the frontier's first item. Counts unchanged.
+      Iteration 695 adopted run `20261105-035440` (taken at the iteration-689
+      HEAD): **1,591 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 273 / REFUSED
+      7,261**, its four transitions exactly iterations 686–687, 0 regressions,
+      the baseline re-baselined in place (four rows); iteration 692 landed after
+      the run, so HEAD expects **1,592 PASS, DIFF 32, BUILDFAIL 274, REFUSED
+      7,259**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

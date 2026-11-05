@@ -1,15 +1,50 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 694: Hash per-name arity table for the
-  splatted-builtin raises — measured and reverted; no source change)
-Base commit: `74230fcad` (iteration 693, arity raises measured/regressed/reverted)
+Last updated: 2026-11-05 (iteration 695: run `20261105-035440` adopted —
+  1,591 PASS)
+Base commit: `545ccc3ae` (iteration 694, arity table measured/reverted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,588** adopted from `20261105-023427` (0 regressions against the 1,586
-baseline), **1,592 expected at HEAD** (686 +1, 687 +2, 692 +1); DIFF **32**
+PASS **1,591** adopted from `20261105-035440` (0 regressions against the 1,588
+baseline), **1,592 expected at HEAD** (692 +1, landed after the run); DIFF **32**
 adopted (0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL
-**272** adopted (**274 expected at HEAD** — 687's and 692's exposures); EXITDIFF
-2; BUILDTIMEOUT 0; REFUSED **7,265** adopted (**7,259 expected at HEAD**).
-Corpus is **9,159** programs.
+**273** adopted (**274 expected at HEAD** — 692's exposure); EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,261** adopted (**7,259 expected at HEAD**). Corpus is
+**9,159** programs.
+
+Status (iteration 695, 2026-11-05): **run `20261105-035440` adopted (1,591
+PASS).** The driver's delta run at the iteration-689 HEAD confirms **PASS 1,591 /
+DIFF 32 / EXITDIFF 2 / BUILDFAIL 273 / REFUSED 7,261** over 9,159 programs, and
+`crystal_corpus_gate.sh` reports PASS (1,588 baselined, 0 regressions). Its four
+transitions are exactly iterations 686–687: `test_array_push_multi_arg`,
+`test_hash_replace_variants` and `test_hash_transform_keys_bang` REFUSED→PASS
+plus 687's recorded REFUSED→BUILDFAIL exposure
+(`test_hash_block_valued_next`). Iteration 692 (`Hash#value?` → `has_value?`) and
+its exposure landed after this run's HEAD, so HEAD expects **PASS 1,592 /
+BUILDFAIL 274 / REFUSED 7,259**. The baseline is re-baselined IN PLACE (four
+changed status rows, order and row count unchanged); the DIFF inventory is
+already clean at **32 classified rows: 0 fixable, 26 structural, 6
+environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2). No
+experiment note (no source change).
+
+Next item, evidence-ordered: (1) the splat-expanded `split` limit type check
+(Ruby's TypeError for a non-Integer limit) TOGETHER with the measured-correct Hash
+arity table — the pair turns `test_splat_builtin_predicate_family` into a PASS;
+(2) the re-iterable / boxed-container VALUE rungs — the fact behind every
+remaining dispatch (691's poly `count` else arm), boxed-store, boxed-merge-block
+and enumerator failure measured so far
+(669/670/677/678/680/682/683/689/691/649/633/636/646); (3) the one-argument
+`Array#append` remainder (5 measured exposures) and the `update`-block
+translation (measured, blocked on (2)); (4) the bound-method VALUE model (134
+programs; measured: 385 `.call` + 51 `&` sites); (5) a compile-time
+`define_method` (needs an analyzer-synthesized scope; measured); (6) the
+METHOD-VERSION family (10 DIFF rows); (7) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (8) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header`; (9) a class-value `.new`
+surface for exceptions (`test_poly_set_backtrace`); (10) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc and
+Time#to_a; (11) `Hash#flatten`'s negative depth; (12) the per-name refusal
+remainder (`<<` 147, `respond_to?` 58); (13) the BUILDFAIL frontier (273 — re-run
+the survey for the next singleton).
 
 Status (iteration 694, 2026-11-05): **Hash per-name arity table for the
 splatted-builtin raises — measured and reverted (no source change).**

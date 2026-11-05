@@ -7868,6 +7868,22 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 695: run `20261105-035440` adopted (1,591 PASS) (2026-11-05)
+
+The driver's delta run at the iteration-689 HEAD confirms **PASS 1,591 / DIFF 32
+/ EXITDIFF 2 / BUILDFAIL 273 / REFUSED 7,261** over 9,159 programs, and
+`crystal_corpus_gate.sh` reports PASS (1,588 baselined, 0 regressions). Its four
+transitions are exactly iterations 686–687: `test_array_push_multi_arg`,
+`test_hash_replace_variants` and `test_hash_transform_keys_bang`
+REFUSED→PASS plus 687's recorded REFUSED→BUILDFAIL exposure
+(`test_hash_block_valued_next`). Iteration 692 (`Hash#value?` → `has_value?`) and
+692's exposure landed after this run's HEAD, so HEAD expects **PASS 1,592 /
+BUILDFAIL 274 / REFUSED 7,259**. The baseline is re-baselined IN PLACE (four
+changed status rows, order and row count unchanged); the DIFF inventory is
+already clean at **32 classified rows: 0 fixable, 26 structural, 6
+environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2). No
+experiment note: this step changed no emitter or runtime code.
+
 ### M3 iteration 694: Hash per-name arity table for the splatted-builtin raises — measured and reverted (no source change) (2026-11-05)
 
 Iteration 693's recorded correction was implemented: instead of a blanket "count
