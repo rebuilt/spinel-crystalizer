@@ -1,14 +1,55 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 639: `[].transpose` on a boxed empty
-literal — 1 BUILDFAIL→PASS)
-Base commit: `85a117893` (iteration 638, union `zip`/padding)
+Last updated: 2026-11-04 (iteration 640: String transforms on a union receiver
+— 2 PASS: 1 BUILDFAIL→PASS, 1 REFUSED→PASS)
+Base commit: `a34e6ff1e` (iteration 639, empty `transpose`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,548** adopted from `20261104-155711` (0 regressions against the 1,546
-baseline), **1,550 expected at HEAD** (638 +1, 639 +1); DIFF **37** adopted (**0
-fixable**, 31 structural / 6 environmental, **0 rows owed**); BUILDFAIL **296**
-adopted (**294 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
-**7,276**. Corpus is **9,159** programs.
+baseline), **1,552 expected at HEAD** (638 +1, 639 +1, 640 +2); DIFF **37**
+adopted (**0 fixable**, 31 structural / 6 environmental, **0 rows owed**);
+BUILDFAIL **296** adopted (**293 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT
+0; REFUSED **7,276** adopted (**7,275 expected at HEAD**). Corpus is **9,159**
+programs.
+
+Status (iteration 640, 2026-11-04): **String transforms on a union receiver (2
+PASS: 1 BUILDFAIL→PASS, 1 REFUSED→PASS).**
+`value = options.fetch(:protocol, "http")` reads a `Hash(Symbol,
+Int64|String)`, so `value` emits as `Int64 | String`; `value.sub(…)` and its
+siblings had no single Crystal method on the union. A poly/union receiver's
+`sub`/`gsub`/`tr`/`squeeze`/`delete_prefix` (one or two plain-String arguments,
+no block) now routes through a gated `sp_strx_any` (String arm uses Crystal's
+spellings, `delete_prefix` is `lchop`; anything else raises Ruby's
+NoMethodError). The first version misrouted a user class's `squeeze(value)` with
+an SpStr argument (`test_share_strings_builtin_fallback_arguments` regressed to
+BUILDFAIL) and a Regexp `sub`, so the arm now requires plain `TY_STRING`
+arguments — that PASS is restored and the Regexp program stays refused.
+Manifest delta is 2 programs: the target **BUILDFAIL→PASS** and
+`test_poly_recv_string_shortcut_beside_class_method` **REFUSED→PASS**, **0
+regressions**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
+Counts at HEAD: **PASS 1,552 / DIFF 37 (0 fixable; 0 rows owed) / EXITDIFF 2 /
+BUILDFAIL 293 / REFUSED 7,275**. Recorded in
+`experiments/2026-11-04-union-string-transforms.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,552
+PASS / DIFF 37 / BUILDFAIL 293 / REFUSED 7,275**; (2) the reopened-builtin
+DISPATCH model — a user method on a reopened builtin (`Int#abs = "int-abs"`)
+currently overrides the stdlib method Crystal itself calls
+(`self >> count.abs`), so it must be emitted under a helper name with the
+program's own calls routed to it (`test_yield_receiver_builtin_reopened`; the
+struct spelling of 627 is the first, insufficient piece); (3) the boxed
+dispatch/container model (a poly receiver's own methods, plus the typed element
+surface; would close the 633/636 dead ends and `test_hash_reader_as_key`); (4)
+the remaining `yield_receiver_builtin_*` worksheet row
+`array_hash_string_more_shared` (its Symbol `next` arm is impossible; the rest
+is helper work); (5) the RE-ITERABLE enumerator value (`enumerator-values`
+family); (6) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (7) a first-class `method(:m)` VALUE;
+(8) the SAME `__enum_` link for `value_leaves_logic` /
+`nested_while_shared_header`; (9) `test_hoisted_arg_keeps_nil` (nilable element
+read + dynamic `+`); (10) the local gap model's typed-read wall
+(`test_loop_bounded_index_read`, alias copy in
+`test_nil_narrowing_flag_window`); (11) the method-version family (11 DIFF
+rows); (12) the BUILDFAIL frontier (293).
 
 Status (iteration 639, 2026-11-04): **`[].transpose` on a boxed empty literal
 (1 BUILDFAIL→PASS).** Crystal's `Array#transpose` derives its element type with

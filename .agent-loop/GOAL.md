@@ -1734,6 +1734,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_issue_3223` **BUILDFAIL→PASS** (1-program HASH-only manifest delta,
       0 regressions), so the next adoption should read **1,550 PASS, DIFF 37,
       BUILDFAIL 294**.
+      Iteration 640 gives a union receiver's `sub`/`gsub`/`tr`/`squeeze`/
+      `delete_prefix` a helper (`sp_strx_any`, plain-String arguments only, so
+      a user class's same-named method and a Regexp pattern keep their paths) —
+      `test_poly_recv_str_transform_class_method` **BUILDFAIL→PASS** and
+      `test_poly_recv_string_shortcut_beside_class_method` **REFUSED→PASS**
+      over a 2-program manifest delta, 0 regressions, so the next adoption
+      should read **1,552 PASS, DIFF 37, BUILDFAIL 293, REFUSED 7,275**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

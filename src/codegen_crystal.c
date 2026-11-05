@@ -468,6 +468,9 @@ typedef struct {
   int uses_zip_any;     /* `zip` on a poly/union receiver went through
                            sp_zip_any (Array arm = zip? padding, else
                            NoMethodError). */
+  int uses_strx_any;    /* sub/gsub/tr/squeeze/delete_prefix on a poly/union
+                           receiver went through sp_strx_any (String arm,
+                           else NoMethodError). */
   int uses_time_inspect;/* Time#inspect was emitted; the CRuby-spelling helper
                            is appended only then. */
   int uses_glob;        /* Dir.glob was emitted; the `[!`-fixing wrapper is
@@ -14912,6 +14915,40 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     nt_arr(g->nt, recv, "elements", &ten);
     if (ten == 0) { buf_puts(b, "([] of Int64)"); return 1; }
   }
+  /* String transforms on a POLY/UNION receiver (`options.fetch(:protocol,
+     "http")` beside an Integer value): the union has no single Crystal
+     `sub`/`gsub`/`tr`/`squeeze`/`delete_prefix`, so dispatch in a helper. The
+     String arm uses Crystal's own spellings (delete_prefix is `lchop`); any
+     other receiver raises Ruby's NoMethodError. */
+  if (recv >= 0 && block < 0 &&
+      (srt == TY_POLY || srt == TY_UNKNOWN || cr_value_emitted_union(g, recv)) &&
+      (argc == 1 || argc == 2) &&
+      (sp_streq(name, "sub") || sp_streq(name, "gsub") || sp_streq(name, "tr") ||
+       sp_streq(name, "squeeze") || sp_streq(name, "delete_prefix")) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    /* Only plain-String arguments: a Regexp pattern, or a mutable SpStr
+       argument, keeps its own path (the user's class method or the existing
+       translation), so a program whose receiver may be a USER OBJECT is not
+       misrouted into this String helper. */
+    int args_str = 1;
+    for (int i = 0; i < argc; i++)
+      if (comp_ntype(g->c, argv[i]) != TY_STRING ||
+          cr_value_is_spstr(g, argv[i]) || cr_read_is_spstr(g, argv[i]))
+        args_str = 0;
+    if (args_str) {
+      g->uses_strx_any = 1;
+      g->uses_no_method_error = 1;
+      buf_puts(b, "sp_strx_any(");
+      cr_emit_recv(g, recv, b);
+      buf_printf(b, ", \"%s\"", name);
+      for (int i = 0; i < argc; i++) {
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[i], b);
+      }
+      buf_puts(b, ")");
+      return 1;
+    }
+  }
   /* Ruby's String#to_s answers the receiver ITSELF, and the backend's mutable
      String (SpStr) is that String: converting to a Crystal String first would
      hand the callee a COPY, so a mutation it makes would be lost to the
@@ -26156,6 +26193,24 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    return e if e.is_a?(Array) && e.size >= 2 && e[1] == k\n"
     "  end\n"
     "  nil\n"
+    "end\n\n");
+
+  /* String transforms on a poly/union receiver: the String arm uses Crystal's
+     own spellings, anything else raises Ruby's NoMethodError. Appended only
+     when used. */
+  if (g.uses_strx_any) buf_puts(&b,
+    "def sp_strx_any(x : String, name : String, a : String, b : String? = nil) : String\n"
+    "  case name\n"
+    "  when \"sub\" then x.sub(a, b.to_s)\n"
+    "  when \"gsub\" then x.gsub(a, b.to_s)\n"
+    "  when \"tr\" then x.tr(a, b.to_s)\n"
+    "  when \"squeeze\" then x.squeeze(a)\n"
+    "  when \"delete_prefix\" then x.lchop(a)\n"
+    "  else raise NoMethodError.new(\"undefined method '#{name}' for an instance of String\")\n"
+    "  end\n"
+    "end\n"
+    "def sp_strx_any(x, name : String, a : String, b : String? = nil) : String\n"
+    "  raise NoMethodError.new(\"undefined method '#{name}' for an instance of #{x.class}\")\n"
     "end\n\n");
 
   /* `zip` on a poly/union receiver: the Array arm uses Crystal's padded `zip?`

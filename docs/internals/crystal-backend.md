@@ -7798,6 +7798,23 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 640: String transforms on a union receiver (2 PASS: 1 BUILDFAIL→PASS, 1 REFUSED→PASS) (2026-11-04)
+
+`value = options.fetch(:protocol, "http")` reads a `Hash(Symbol,
+Int64|String)`, so `value` emits as `Int64 | String`; `value.sub(…)` and its
+siblings had no single Crystal method on the union. A poly/union receiver's
+`sub`/`gsub`/`tr`/`squeeze`/`delete_prefix` (one or two plain-String arguments,
+no block) now routes through a gated `sp_strx_any` (String arm uses Crystal's
+spellings, `delete_prefix` is `lchop`; anything else raises Ruby's
+NoMethodError). The first version misrouted a user class's `squeeze(value)` with
+an SpStr argument (`test_share_strings_builtin_fallback_arguments` regressed)
+and a Regexp `sub`, so the arm now requires plain `TY_STRING` arguments —
+that PASS is restored and the Regexp program stays refused. Manifest delta 2
+programs: the target **BUILDFAIL→PASS** and
+`test_poly_recv_string_shortcut_beside_class_method` **REFUSED→PASS**, **0
+regressions**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
+Recorded in `experiments/2026-11-04-union-string-transforms.md`.
+
 ### M3 iteration 639: `[].transpose` on a boxed empty literal (1 BUILDFAIL→PASS) (2026-11-04)
 
 Crystal's `Array#transpose` derives its element type with
