@@ -2130,6 +2130,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       the comparator in the opposite operand order from CRuby's on a two-element
       receiver, so an incomparable pair's error text names the operands reversed
       (recorded; no corpus program prints one through the new arms).
+      Iteration 700 implements `Hash#flatten(depth)` as Ruby's
+      `to_a.flatten(depth)`: the pairs array (Ruby `[k, v]` Arrays) plus one
+      one-level `flat_map` spread per literal depth level (0 = the pairs) and
+      Crystal's full `.flatten` for a negative depth; a non-literal depth is
+      refused by name. `test_hash_flatten_depth` REFUSED→PASS with exactly one
+      manifest row and no new DIFF, so HEAD should read **1,596 PASS, DIFF 32,
+      BUILDFAIL 271, REFUSED 7,258**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

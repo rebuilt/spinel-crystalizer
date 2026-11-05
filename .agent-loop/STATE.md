@@ -1,14 +1,49 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 699: `sort_by!` through the Ruby
-  comparator + Bool/nil `<=>` — 1 BUILDFAIL→PASS)
-Base commit: `9d6632c3e` (iteration 698, Ruby's Object#<=> rule)
+Last updated: 2026-11-05 (iteration 700: `Hash#flatten(depth)` — 1
+  REFUSED→PASS)
+Base commit: `1978c818c` (iteration 699, `sort_by!` + Bool/nil `<=>`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,592** adopted from `20261105-055305` (0 regressions), **1,595 expected
-at HEAD** (696 +1, 698 +1 and 699 +1, landed after the run); DIFF **32** adopted
-(0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **271
-expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,259 expected at
-HEAD**. Corpus is **9,159** programs.
+PASS **1,592** adopted from `20261105-055305` (0 regressions), **1,596 expected
+at HEAD** (696 +1, 698 +1, 699 +1 and 700 +1, landed after the run); DIFF **32**
+adopted (0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL
+**271 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,258 expected
+at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 700, 2026-11-05): **`Hash#flatten(depth)` (1
+REFUSED→PASS).** Iteration 688 measured that Ruby's `Hash#flatten(depth)` IS
+`to_a.flatten(depth)` and reverted a `.flatten`-chained spelling because a
+negative depth ("flatten completely") has no bounded Crystal spelling. The
+emitted form is now `(recv.to_a.map { |kv| [kv[0], kv[1]] })` followed by one
+`flat_map { |e| e.is_a?(Array) ? e : [e] }` round per literal depth level (0
+levels = the pairs array), and Crystal's full `.flatten` for a negative depth.
+`flat_map` was probed to flatten one level on a union containing an Array and on
+the nested pairs array, so no boxed carrier is needed; a NON-literal depth is
+refused by name (the round count must be static). Manifest delta exactly ONE
+program (`test_hash_flatten_depth`, NEW-EMIT) and its seven `p` lines are
+byte-identical to CRuby; **0 PASS regressions**, no new DIFF. Gate green
+(`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger agree=107
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,596 expected / DIFF 32 (0
+fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 271 / REFUSED 7,258**. Recorded
+in `experiments/2026-11-05-hash-flatten-depth.md`.
+
+Next item, evidence-ordered: (1) the re-iterable / boxed-container VALUE rungs —
+the fact behind every remaining dispatch (691's poly `count` else arm), boxed-store,
+boxed-merge-block and enumerator failure measured so far
+(669/670/677/678/680/682/683/689/691/649/633/636/646); (2) the one-argument
+`Array#append` remainder (5 measured exposures) and the `update`-block
+translation (measured, blocked on (1)); (3) the bound-method VALUE model (134
+programs; measured: 385 `.call` + 51 `&` sites); (4) a compile-time
+`define_method` (needs an analyzer-synthesized scope; measured); (5) the
+METHOD-VERSION family (10 DIFF rows); (6) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (7) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header`; (8) a class-value `.new`
+surface for exceptions (`test_poly_set_backtrace`); (9) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc and
+Time#to_a; (10) the per-name refusal remainder (`<<` 147, `respond_to?` 58);
+(11) the BUILDFAIL frontier (271 — the `20261105-035440` survey's largest
+cluster is 3 (`Hash(…)#[]=` key kind), then singletons dominated by `#[]=`
+key/value kinds and `Array(SpValue)` stores — the boxed container model of (1)).
 
 Status (iteration 699, 2026-11-05): **`sort_by!` through the Ruby comparator +
 Bool/nil `<=>` (1 BUILDFAIL→PASS).** `test_sort_by_bool_key`'s

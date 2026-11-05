@@ -19828,6 +19828,42 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's Hash#flatten(depth = 1) is `to_a.flatten(depth)`: 0 keeps the
+     [key, value] pairs, 1 (the default) interleaves them, a deeper count
+     expands Array values, and a negative count flattens completely. Crystal's
+     Hash has no flatten and its Array#flatten takes no depth, so the pairs
+     array is built as Ruby's Arrays and flattened with a literal number of
+     one-level `flat_map` rounds (each round spreads one Array level); a
+     negative depth uses Crystal's own full flatten. A NON-literal depth has no
+     static round count, so it is named. */
+  if (recv >= 0 && block < 0 && sp_streq(name, "flatten") && argc <= 1 &&
+      ty_is_hash(comp_ntype(g->c, recv)) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    long long depth = 1;
+    if (argc == 1) {
+      int a0 = cr_peek(g, argv[0]);
+      if (a0 < 0 || nt_kind(g->nt, a0) != NK_IntegerNode) {
+        cr_mark_unsupported(g, id, "a Hash#flatten depth that is not an integer "
+                                   "literal (Ruby's count needs a static number "
+                                   "of Array levels to spread)");
+        buf_puts(b, "nil");
+        return 1;
+      }
+      depth = nt_int(g->nt, a0, "value", 1);
+    }
+    buf_puts(b, "(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".to_a.map { |__spkv| [__spkv[0], __spkv[1]] }");
+    if (depth < 0) {
+      buf_puts(b, ".flatten");
+    } else {
+      for (long long d = 0; d < depth; d++)
+        buf_puts(b, ".flat_map { |__spfe| __spfe.is_a?(Array) ? __spfe : [__spfe] }");
+    }
+    buf_puts(b, ")");
+    return 1;
+  }
+
   /* Ruby's String#split differs from Crystal's on all three of whitespace (awk)
      mode for a single-space separator, trailing-empty dropping under the default
      limit, and the positive-cap / negative-keep limit rule. Route a String (or

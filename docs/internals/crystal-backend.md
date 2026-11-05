@@ -7868,6 +7868,28 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 700: `Hash#flatten(depth)` through one-level `flat_map` rounds (1 REFUSED→PASS) (2026-11-05)
+
+Ruby's `Hash#flatten(depth = 1)` IS `to_a.flatten(depth)`: 0 keeps the
+`[key, value]` pairs, 1 (the default) interleaves them, a deeper count expands
+Array values one level per count, and a negative count flattens completely.
+Crystal's Hash has no `flatten` and its `Array#flatten` takes no depth (probed:
+`given 1, expected 0`), which is why iteration 688 reverted a `.flatten`-chained
+spelling — the negative depth had no bounded form. The emitted form now builds
+the pairs as Ruby Arrays (`recv.to_a.map { |kv| [kv[0], kv[1]] }`) and applies
+one `flat_map { |e| e.is_a?(Array) ? e : [e] }` round per literal depth level
+(zero rounds = the pairs array), using Crystal's full `.flatten` for a negative
+depth. `flat_map` was probed to flatten exactly one level on a union that
+contains an Array member and on the nested pairs array, so no boxed carrier is
+introduced and the result keeps its element union. A NON-literal depth is
+refused by name (the round count must be static). Manifest delta exactly ONE
+program (`test_hash_flatten_depth`, NEW-EMIT) and its seven `p` lines are
+byte-identical to CRuby; no new DIFF. Gate green (`JOBS=12`; manifest PASS,
+inventory PASS at 32 rows, ledger agree=107 refuse=19 diverge=2). Counts at
+HEAD: **PASS 1,596 expected / DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 /
+BUILDFAIL 271 / REFUSED 7,258**. Recorded in
+`experiments/2026-11-05-hash-flatten-depth.md`.
+
 ### M3 iteration 699: `sort_by!` through the Ruby comparator + Bool/nil `<=>` (1 BUILDFAIL→PASS) (2026-11-05)
 
 `test_sort_by_bool_key`'s `b.sort_by! { |x| false }` failed inside Crystal's own
