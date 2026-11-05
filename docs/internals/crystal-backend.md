@@ -7868,6 +7868,29 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 702: one-argument `Array#append` follows `push` (1 REFUSED→PASS, 1 exposure) (2026-11-05)
+
+Iteration 686 gated the `append`→`push` translation to two or more arguments
+after the one-argument forms exposed five failures. Re-measured, the decisive
+seam is the BOXED-STORE arm's receiver-name map: it renamed `prepend`→`unshift`
+but left `append` spelled `append`, which Crystal does not define; and the
+emitter's own name-keyed SCANS (`cr_find_pushed_elem` and the related push
+scans) listed `push`/`<<`/`unshift` but not `append`, so a typed literal pushed
+a foreign value with `append` was never widened to the boxed carrier. The map
+now spells `append`→`push` and every push name-keyed scan also accepts
+`append`; the EMISSION arms are otherwise untouched, so an `append` whose
+push-shaped receiver the push arm does not cover keeps the named refusal.
+`test_array_local_append_prepend_widen` REFUSED→**PASS**, byte-identical to
+CRuby. Manifest delta exactly TWO programs: that PASS plus one recorded
+REFUSED→BUILDFAIL exposure (`test_ptr_array_push_poly_value`; replacing its
+`append` line with `push` emits the same failing code, so the alias now behaves
+exactly like its target). The other three measured programs stay REFUSED
+because the push arm does not cover their shapes either. Gate green
+(`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger agree=107
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,597 expected / DIFF 32 (0
+fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 272 expected / REFUSED 7,256**.
+Recorded in `experiments/2026-11-05-array-append-one-arg.md`.
+
 ### M3 iteration 701: run `20261105-071355` adopted (1,596 PASS) (2026-11-05)
 
 The driver's full corpus run at the iteration-700 HEAD confirms **PASS 1,596 /

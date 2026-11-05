@@ -1,14 +1,57 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 701: run `20261105-071355` adopted —
-  1,596 PASS)
-Base commit: `f58b9ae9e` (iteration 700, `Hash#flatten(depth)`)
+Last updated: 2026-11-05 (iteration 702: one-argument `Array#append` follows
+  `push` — 1 REFUSED→PASS, 1 exposure)
+Base commit: `c1e14b27b` (iteration 701, run `20261105-071355` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,596** adopted from `20261105-071355` (0 regressions against the 1,592
-baseline), **1,596 at HEAD** (this run is at HEAD: iterations 696, 698, 699 and
-700 all landed before it); DIFF **32** adopted (0 fixable, 26 structural / 6
-environmental, **0 rows owed**); BUILDFAIL **271** adopted; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,258** adopted. Corpus is **9,159** programs.
+PASS **1,596** adopted from `20261105-071355` (0 regressions), **1,597 expected
+at HEAD** (702 +1); DIFF **32** adopted (0 fixable, 26 structural / 6
+environmental, **0 rows owed**); BUILDFAIL **272 expected at HEAD** (702's one
+recorded exposure); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,256 expected at
+HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 702, 2026-11-05): **one-argument `Array#append` follows
+`push` (1 REFUSED→PASS, 1 exposure).** Iteration 686 gated the `append`→`push`
+translation to two or more arguments because the one-argument forms exposed
+five failures. Re-measured, the decisive seam is the BOXED-STORE arm's
+receiver-name map: it renamed `prepend`→`unshift` but left `append` spelled
+`append` (Crystal has no such method), and the emitter's own name-keyed SCANS
+(`cr_find_pushed_elem` and the related push scans) did not list `append`, so a
+typed literal pushed a foreign value with `append` was never widened to the
+boxed carrier. The map now spells `append`→`push`, and every push/`<<`/`unshift`
+name-keyed scan also accepts `append`; the EMISSION arms are otherwise
+untouched, so an `append` whose push-shaped receiver the push arm does not cover
+keeps the named refusal. `test_array_local_append_prepend_widen`
+REFUSED→**PASS**, byte-identical to CRuby. Manifest delta exactly TWO programs:
+that PASS plus one recorded REFUSED→BUILDFAIL exposure
+(`test_ptr_array_push_poly_value`, whose push form fails identically — verified
+by replacing its `append` line with `push`); the other three measured programs
+stay REFUSED. Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows,
+ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,597 expected /
+DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 272 expected /
+REFUSED 7,256**. Recorded in
+`experiments/2026-11-05-array-append-one-arg.md`.
+
+Next item, evidence-ordered: (1) the re-iterable / boxed-container VALUE rungs —
+the fact behind every remaining dispatch (691's poly `count` else arm), boxed-store,
+boxed-merge-block and enumerator failure measured so far
+(669/670/677/678/680/682/683/689/691/649/633/636/646); (2) the one-argument
+`Array#append` RESIDUAL: the parameter/local lift form
+(`test_array_push_lift_root`), the splat-literal form
+(`test_array_push_lift_splat`) and `test_push_onto_fresh_typed_array` — all
+refused because the push arm itself does not cover those shapes; (3) the
+`update`-block translation (measured, blocked on (1)); (4) the bound-method
+VALUE model (134 programs; measured: 385 `.call` + 51 `&` sites); (5) a
+compile-time `define_method` (needs an analyzer-synthesized scope; measured);
+(6) the METHOD-VERSION family (10 DIFF rows); (7) the remaining class-display
+row `test_class_own_to_s_inspect_display`; (8) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header`; (9) a class-value `.new`
+surface for exceptions (`test_poly_set_backtrace`); (10) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc and
+Time#to_a; (11) the per-name refusal remainder (`<<` 147, `respond_to?` 58);
+(12) the BUILDFAIL frontier (272 — the `20261105-035440` survey's largest
+cluster is 3 (`Hash(…)#[]=` key kind), then singletons dominated by `#[]=`
+key/value kinds and `Array(SpValue)` stores — the boxed container model of (1)).
 
 Status (iteration 701, 2026-11-05): **run `20261105-071355` adopted (1,596
 PASS).** The driver's full corpus run at the iteration-700 HEAD confirms **PASS

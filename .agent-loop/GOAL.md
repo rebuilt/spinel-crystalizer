@@ -2144,6 +2144,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_object_spaceship_default`, `test_sort_by_bool_key`,
       `test_hash_flatten_depth`), the baseline is re-baselined in place with
       those four rows, and HEAD now equals the adopted counts.
+      Iteration 702 makes the ONE-argument `Array#append` follow `push`: the
+      boxed-store arm's receiver-name map spells `append`→`push` and every
+      push/`<<`/`unshift` name-keyed scan also accepts `append`, so a typed
+      literal pushed a foreign value widens to the boxed carrier.
+      `test_array_local_append_prepend_widen` REFUSED→PASS with one recorded
+      REFUSED→BUILDFAIL exposure (`test_ptr_array_push_poly_value`, whose push
+      form fails identically), so HEAD should read **1,597 PASS, DIFF 32,
+      BUILDFAIL 272, REFUSED 7,256**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

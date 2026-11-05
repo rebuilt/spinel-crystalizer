@@ -1339,7 +1339,7 @@ static void cr_find_pushed_elem(CrGen *g, const char *varname, Scope *decl_scope
     for (int id = 0; id < g->nt->count; id++) {
       if (nt_kind(g->nt, id) != NK_CallNode) continue;
       const char *nm = nt_str(g->nt, id, "name");
-      if (!nm || !(sp_streq(nm, "<<") || sp_streq(nm, "push") || sp_streq(nm, "unshift"))) continue;
+      if (!nm || !(sp_streq(nm, "<<") || sp_streq(nm, "push") || sp_streq(nm, "append") || sp_streq(nm, "unshift"))) continue;
       int recv = nt_ref(g->nt, id, "receiver");
       if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) continue;
       const char *rn = nt_str(g->nt, recv, "name");
@@ -1361,7 +1361,7 @@ static void cr_find_pushed_elem(CrGen *g, const char *varname, Scope *decl_scope
   for (int id = 0; id < g->nt->count; id++) {
     if (nt_kind(g->nt, id) != NK_CallNode) continue;
     const char *nm = nt_str(g->nt, id, "name");
-    if (!nm || !(sp_streq(nm, "<<") || sp_streq(nm, "push") || sp_streq(nm, "unshift"))) continue;
+    if (!nm || !(sp_streq(nm, "<<") || sp_streq(nm, "push") || sp_streq(nm, "append") || sp_streq(nm, "unshift"))) continue;
     int recv = nt_ref(g->nt, id, "receiver");
     if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) continue;
     const char *rn = nt_str(g->nt, recv, "name");
@@ -1479,7 +1479,7 @@ static int cr_literal_store_widens(CrGen *g, int val, const char *name, int decl
   for (int id = 0; id < g->nt->count; id++) {
     if (nt_kind(g->nt, id) != NK_CallNode) continue;
     const char *nm = nt_str(g->nt, id, "name");
-    if (!nm || !(sp_streq(nm, "push") || sp_streq(nm, "<<") ||
+    if (!nm || !(sp_streq(nm, "push") || sp_streq(nm, "append") || sp_streq(nm, "<<") ||
                  sp_streq(nm, "unshift") || sp_streq(nm, "prepend") ||
                  sp_streq(nm, "insert") || sp_streq(nm, "concat") ||
                  sp_streq(nm, "[]=") || sp_streq(nm, "map!") ||
@@ -2448,7 +2448,7 @@ static int cr_pushed_spstr(CrGen *g, const char *varname) {
   for (int id = 0; id < g->nt->count; id++) {
     if (nt_kind(g->nt, id) != NK_CallNode) continue;
     const char *nm = nt_str(g->nt, id, "name");
-    if (!nm || !(sp_streq(nm, "<<") || sp_streq(nm, "push") || sp_streq(nm, "unshift"))) continue;
+    if (!nm || !(sp_streq(nm, "<<") || sp_streq(nm, "push") || sp_streq(nm, "append") || sp_streq(nm, "unshift"))) continue;
     int recv = nt_ref(g->nt, id, "receiver");
     if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) continue;
     const char *rn = nt_str(g->nt, recv, "name");
@@ -3753,7 +3753,7 @@ static int cr_store_seq_value(CrGen *g, const int *par, int read) {
     if (nt_kind(nt, gp) != NK_CallNode) return 0;
     const char *cn = nt_str(nt, gp, "name");
     if (cn && sp_streq(cn, "[]=") && nt_ref(nt, gp, "receiver") == cur) return 1;
-    if (cn && (sp_streq(cn, "<<") || sp_streq(cn, "push")) &&
+    if (cn && (sp_streq(cn, "<<") || sp_streq(cn, "push") || sp_streq(cn, "append")) &&
         nt_ref(nt, gp, "receiver") == cur && nt_ref(nt, gp, "block") < 0) {
       cur = gp;                              /* the call's value is the receiver */
       continue;
@@ -3843,7 +3843,7 @@ static int cr_gap_read_ok(CrGen *g, const int *par, int read) {
       /* The literal is STORED as a value (`out << [a, b, c]`, `push`/`concat`/
          `unshift`/`insert`): a nil element is a legal value in such a container
          the way it is in Ruby's, so the read tolerates nil. */
-      if (nc && (sp_streq(nc, "<<") || sp_streq(nc, "push") ||
+      if (nc && (sp_streq(nc, "<<") || sp_streq(nc, "push") || sp_streq(nc, "append") ||
                  sp_streq(nc, "concat") || sp_streq(nc, "unshift") ||
                  sp_streq(nc, "insert")))
         return 1;
@@ -4532,7 +4532,7 @@ static int cr_seq_local_read_d(CrGen *g, int id, int depth) {
                                depth + 1);
   if (k == NK_CallNode) {
     const char *n = nt_str(g->nt, id, "name");
-    if (n && (sp_streq(n, "<<") || sp_streq(n, "push")) &&
+    if (n && (sp_streq(n, "<<") || sp_streq(n, "push") || sp_streq(n, "append")) &&
         nt_ref(g->nt, id, "block") < 0)
       return cr_seq_local_read_d(g, nt_ref(g->nt, id, "receiver"), depth + 1);
     return -1;
@@ -5443,7 +5443,7 @@ static void cr_scan_spstr_array_params(CrGen *g) {
   for (int id = 0; id < g->nt->count; id++) {
     if (nt_kind(g->nt, id) != NK_CallNode) continue;
     const char *nm = nt_str(g->nt, id, "name");
-    if (!nm || !(sp_streq(nm, "<<") || sp_streq(nm, "push"))) continue;
+    if (!nm || !(sp_streq(nm, "<<") || sp_streq(nm, "push") || sp_streq(nm, "append"))) continue;
     int recv = nt_ref(g->nt, id, "receiver");
     if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) continue;
     const char *rn = nt_str(g->nt, recv, "name");
@@ -5474,7 +5474,7 @@ static int cr_param_element_written(CrGen *g, Scope *sc, const char *pn) {
   for (int id = 0; id < g->nt->count; id++) {
     if (nt_kind(g->nt, id) != NK_CallNode) continue;
     const char *nm = nt_str(g->nt, id, "name");
-    if (!nm || !(sp_streq(nm, "<<") || sp_streq(nm, "push") ||
+    if (!nm || !(sp_streq(nm, "<<") || sp_streq(nm, "push") || sp_streq(nm, "append") ||
                  sp_streq(nm, "unshift") || sp_streq(nm, "prepend") ||
                  sp_streq(nm, "insert") || sp_streq(nm, "concat") ||
                  sp_streq(nm, "[]=") || sp_streq(nm, "map!") ||
@@ -13470,7 +13470,7 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
      been pinned to the boxed form, and boxing a concrete container's write is
      the read/write coupling that P22 (read-side unboxing) resolves. */
   if (CR_POLY_CONTAINERS && recv >= 0 &&
-      (sp_streq(name, "<<") || sp_streq(name, "push") ||
+      (sp_streq(name, "<<") || sp_streq(name, "push") || sp_streq(name, "append") ||
        sp_streq(name, "unshift") || sp_streq(name, "prepend"))) {
     /* Box only when the receiver IS the boxed carrier -- a registered local or
        ivar pin, a constant whose initializer emitted Array(SpValue) (see
@@ -13493,7 +13493,8 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
       if (en == 0 && !concrete) box_push = 1;
     }
     if (box_push) {
-      const char *bm = sp_streq(name, "prepend") ? "unshift" : name;
+      const char *bm = sp_streq(name, "prepend") ? "unshift"
+                     : sp_streq(name, "append") ? "push" : name;
       cr_emit_recv(g, recv, b);
       buf_printf(b, ".%s(", bm);
       cr_emit_boxed_args(g, argv, argc, b);
@@ -13835,7 +13836,7 @@ static int cr_subtree_mutates_recv(CrGen *g, int id, const char *nm, int is_ivar
     if (cn && r >= 0 && cr_reads_name(g, r, nm, is_ivar) &&
         (sp_streq(cn, "clear") || sp_streq(cn, "pop") || sp_streq(cn, "shift") ||
          sp_streq(cn, "delete") || sp_streq(cn, "delete_at") ||
-         sp_streq(cn, "push") || sp_streq(cn, "<<") ||
+         sp_streq(cn, "push") || sp_streq(cn, "append") || sp_streq(cn, "<<") ||
          sp_streq(cn, "concat") || sp_streq(cn, "unshift") ||
          sp_streq(cn, "insert") || sp_streq(cn, "[]=")))
       return 1;
@@ -14104,7 +14105,7 @@ static int cr_const_array_len(CrGen *g, int recv) {
        contents. A read (`LUT[i]`, `LUT.sum`, `LUT.each`) is not one. */
     size_t cl = strlen(cn);
     if ((cl > 0 && cn[cl - 1] == '!') || sp_streq(cn, "<<") ||
-        sp_streq(cn, "push") || sp_streq(cn, "append") || sp_streq(cn, "concat") ||
+        sp_streq(cn, "push") || sp_streq(cn, "append") || sp_streq(cn, "append") || sp_streq(cn, "concat") ||
         sp_streq(cn, "unshift") || sp_streq(cn, "prepend") || sp_streq(cn, "insert") ||
         sp_streq(cn, "[]=") || sp_streq(cn, "fill") || sp_streq(cn, "clear") ||
         sp_streq(cn, "replace") || sp_streq(cn, "pop") || sp_streq(cn, "shift") ||
@@ -14946,7 +14947,7 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
         }
         if (mutates3) break;
         const char *mn3 = nt_str(g->nt, w3, "name");
-        if (mn3 && (sp_streq(mn3, "<<") || sp_streq(mn3, "push") ||
+        if (mn3 && (sp_streq(mn3, "<<") || sp_streq(mn3, "push") || sp_streq(mn3, "append") ||
                     sp_streq(mn3, "concat") || sp_streq(mn3, "unshift") ||
                     sp_streq(mn3, "insert") || sp_streq(mn3, "pop") ||
                     sp_streq(mn3, "shift") || sp_streq(mn3, "clear") ||
