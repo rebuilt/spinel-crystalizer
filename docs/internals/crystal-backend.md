@@ -7868,6 +7868,24 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 688: `Hash#flatten` implemented, measured and REVERTED (no source change) (2026-11-05)
+
+Ruby's `Hash#flatten(depth = 1)` answers its `[key, value]` pairs flattened (the
+pairs array at depth 0, one level down by default, deeper for a larger depth).
+Crystal's `Hash#to_a` yields Tuples (which `Array#flatten` does not descend) and
+its `flatten` takes NO depth argument (probed), so the emission was
+`(h).to_a.map { |kv| [kv[0], kv[1]] }.flatten` repeated `depth` times for a
+literal depth; the probe matched CRuby at depths 0/1/2. Manifest delta: exactly
+ONE program — `test_hash_flatten_depth`, REFUSED→BUILDFAIL, because its
+`h.flatten(-1)` (Ruby's "flatten completely") has no bounded Crystal spelling and
+fell through to the raw call. The other `Hash#flatten`-refusing programs never
+reach the arm (an earlier obstacle), so the change had no gain and one exposure;
+reverted. Conclusion: `Hash#flatten` is corpus-neutral today and needs either an
+explicit refusal of the negative depth or a small recursive helper. Gate green
+(`--fast`; manifest PASS, inventory PASS at 32 rows). Counts unchanged: **PASS
+1,591 / DIFF 32 / BUILDFAIL 273 / REFUSED 7,261**. Recorded in
+`experiments/2026-11-05-hash-flatten-measured.md`.
+
 ### M3 iteration 687: `Hash#replace` with matching K/V goes through a helper (2 REFUSED→PASS, 1 exposure) (2026-11-05)
 
 Ruby's `Hash#replace(other)` swaps the receiver's CONTENTS in place and answers

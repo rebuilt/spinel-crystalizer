@@ -1,8 +1,8 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 687: `Hash#replace` with matching K/V goes
-  through a helper — 2 REFUSED→PASS, 1 exposure)
-Base commit: `566f5aa1e` (iteration 686, multi-arg Array#append)
+Last updated: 2026-11-05 (iteration 688: `Hash#flatten` implemented, measured and
+  REVERTED; no source change)
+Base commit: `1015f1693` (iteration 687, Hash#replace)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,586** adopted from `20261105-014357` (0 regressions against the 1,583
 baseline), **1,591 expected at HEAD** (684 +2, 686 +1, 687 +2); DIFF **32**
@@ -10,6 +10,40 @@ adopted (0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL
 **272** adopted (**273 expected at HEAD**, one is 687's exposure); EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,267** adopted (**7,261 expected at HEAD**). Corpus is
 **9,159** programs.
+
+Status (iteration 688, 2026-11-05): **`Hash#flatten` implemented, measured and
+reverted (no source change).** Ruby's `Hash#flatten(depth = 1)` answers its
+`[key, value]` pairs flattened; Crystal's `Hash#to_a` yields Tuples (which
+`Array#flatten` does not descend) and its `flatten` takes no depth argument
+(probed), so the emission was the pairs array with `.flatten` chained `depth`
+times for a literal depth (the probe matched CRuby at depths 0/1/2). Manifest
+delta: exactly ONE program — `test_hash_flatten_depth`, REFUSED→BUILDFAIL,
+because its `h.flatten(-1)` (flatten completely) has no bounded Crystal spelling
+and fell through. The other `Hash#flatten`-refusing programs never reach the arm,
+so no gain and one exposure; reverted. Conclusion recorded: `Hash#flatten` needs
+either an explicit refusal of the negative depth or a small recursive helper.
+Gate green (`--fast`; manifest PASS, inventory PASS at 32 rows, ledger agree=107
+refuse=19 diverge=2). Counts unchanged: **PASS 1,591 / DIFF 32 (0 fixable; 0 rows
+owed) / EXITDIFF 2 / BUILDFAIL 273 / REFUSED 7,261**. Recorded in
+`experiments/2026-11-05-hash-flatten-measured.md`.
+
+Next item, evidence-ordered: (1) the re-iterable / boxed-container VALUE rungs —
+the fact behind every remaining dispatch, boxed-store and enumerator failure
+measured so far (669/670/677/678/680/682/683/649/633/636/646); (2) the
+one-argument `Array#append` remainder (5 measured exposures) and
+`test_hash_block_valued_next` (687's exposure); (3) the bound-method VALUE model
+(134 programs; measured: 385 `.call` + 51 `&` sites); (4) a compile-time
+`define_method` (needs an analyzer-synthesized scope; measured); (5) the
+METHOD-VERSION family (10 DIFF rows); (6) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (7) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header`; (8) a class-value `.new`
+surface for exceptions (`test_poly_set_backtrace`); (9) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers and Time#localtime/#utc (Ruby
+mutates the receiver; Crystal's Time is immutable); (10) `Hash#flatten`'s negative
+depth (measured: needs an explicit refusal or a recursive helper); (11) the
+per-name refusal remainder (`<<` 147, `respond_to?` 58 — measured as
+risky/needing the value model); (12) the BUILDFAIL frontier (273 — re-run the
+survey for the next singleton).
 
 Status (iteration 687, 2026-11-05): **`Hash#replace` with matching K/V goes
 through a helper (2 REFUSED→PASS, 1 exposure).** Ruby's `Hash#replace(other)`

@@ -2050,6 +2050,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       REFUSED→BUILDFAIL exposure (`test_hash_block_valued_next`), manifest delta
       3 programs, 0 PASS regressions, so the next adoption should read **1,591
       PASS, DIFF 32, BUILDFAIL 273, REFUSED 7,261**.
+      Iteration 688 implemented `Hash#flatten` (the pairs array with Crystal's
+      one-level flatten chained per literal depth; probed against CRuby at depths
+      0/1/2), then reverted it: the only program that reaches the arm needs
+      `flatten(-1)` (unbounded), so the delta was one REFUSED→BUILDFAIL exposure
+      and no gain. Counts unchanged.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
