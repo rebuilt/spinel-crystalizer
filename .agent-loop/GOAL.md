@@ -2274,6 +2274,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_typed_array_assoc_nil` REFUSED→PASS with one recorded exposure
       (`test_splat_typed_scalar_into_builtin`), so HEAD should read **1,613
       PASS, DIFF 32, BUILDFAIL 271, REFUSED 7,241**.
+      Iteration 720 teaches the array-literal splat the Ruby rules: a definite
+      non-nil scalar source is the one-element literal, a poly/unknown or
+      nilable source goes through the gated `sp_splat_list` runtime dispatch
+      (Array → itself, Nil → nothing, other → itself), and an array source keeps
+      Crystal's `*`. `test_splat_poly_in_array_literal` BUILDFAIL→PASS with the
+      719 exposure still at its next seam, so HEAD should read **1,614 PASS,
+      DIFF 32, BUILDFAIL 271, REFUSED 7,240**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

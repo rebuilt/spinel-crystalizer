@@ -392,6 +392,8 @@ typedef struct {
   int uses_no_method_error; /* a Ruby call that CRuby 4.0 answers with
                            NoMethodError was emitted; the class is appended
                            only then. */
+  int uses_splat_list; /* a poly/nilable array-literal splat was emitted; the
+                           runtime spread dispatch is appended only then. */
   int uses_truthy_pred; /* a subjectless `case`/`when` condition was emitted;
                            Ruby's truthiness predicate is appended only then. */
   int uses_range_minmax; /* Range#min(n)/max(n) was emitted; the helper is
@@ -10889,9 +10891,33 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
            (the element types must unify, as they must in Ruby's widening). */
         if (nt_kind(g->nt, els[i]) == NK_SplatNode) {
           int ex = nt_ref(g->nt, els[i], "expression");
-          buf_puts(b, "*(");
-          if (ex >= 0) cr_emit_expr(g, ex, b);
-          buf_puts(b, ")");
+          /* Ruby spreads a non-Array scalar as ITSELF (`*3` is `3`) and an
+             Array as its elements; a splat of a definite non-nil scalar is
+             therefore the one-element literal, not Crystal's `*scalar` (which
+             does not compile). A poly/unknown or nilable source keeps the
+             spread spelling. */
+          TyKind xt = ex >= 0 ? comp_ntype(g->c, ex) : TY_UNKNOWN;
+          int scalar = xt != TY_UNKNOWN && xt != TY_POLY &&
+                       !ty_is_array(xt) && !ty_is_obj_array(xt) &&
+                       !cr_node_maybe_nil(g, ex);
+          if (scalar) {
+            buf_puts(b, "[");
+            if (ex >= 0) cr_emit_expr(g, ex, b);
+            buf_puts(b, "]");
+          } else if (xt == TY_UNKNOWN || xt == TY_POLY ||
+                     cr_node_maybe_nil(g, ex)) {
+            /* A poly/unknown or nilable source: Ruby spreads an Array's
+               elements, nothing for nil and the scalar itself otherwise, which
+               the runtime dispatch answers. */
+            g->uses_splat_list = 1;
+            buf_puts(b, "*(sp_splat_list(");
+            if (ex >= 0) cr_emit_expr(g, ex, b);
+            buf_puts(b, "))");
+          } else {
+            buf_puts(b, "*(");
+            if (ex >= 0) cr_emit_expr(g, ex, b);
+            buf_puts(b, ")");
+          }
           continue;
         }
         cr_emit_operand(g, els[i], b);
@@ -27506,6 +27532,18 @@ char *codegen_program_crystal(const NodeTable *nt) {
   if (g.uses_step || g.uses_step_iter || g.uses_to_i_any || g.uses_case_op ||
       g.uses_len_any || g.uses_sum_any || g.uses_no_method_error) buf_puts(&b,
     "class NoMethodError < Exception\n"
+    "end\n");
+  /* Ruby's array-literal splat of a POLY value: an Array spreads its elements,
+     nil spreads nothing and any other value spreads itself. */
+  if (g.uses_splat_list) buf_puts(&b,
+    "def sp_splat_list(x : Array) : Array\n"
+    "  x\n"
+    "end\n"
+    "def sp_splat_list(x : Nil) : Array(NoReturn)\n"
+    "  [] of NoReturn\n"
+    "end\n"
+    "def sp_splat_list(x : T) : Array(T) forall T\n"
+    "  [x]\n"
     "end\n");
   /* Ruby truthiness: only nil and false are falsy. Used by a subjectless
      `case`/`when`, where each condition (and each item of a splatted one) is

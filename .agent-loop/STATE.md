@@ -1,15 +1,48 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 719: `Array#assoc`/`#rassoc` — 3
-  REFUSED→PASS, 1 exposure)
-Base commit: `3b4578b55` (iteration 718, keyword-hash follow-ups measured)
+Last updated: 2026-11-05 (iteration 720: poly/nilable array-literal splat — 1
+  BUILDFAIL→PASS)
+Base commit: `80c93b39f` (iteration 719, `Array#assoc`/`#rassoc`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,608** adopted from `20261105-120946` (0 regressions), **1,613 expected
-at HEAD** (717 +2 and 719 +3, landed after the run); DIFF **32** adopted (0
-fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **271
-expected at HEAD** (717's two and 719's one recorded exposure); EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,241 expected at HEAD**. Corpus is **9,159**
-programs.
+PASS **1,608** adopted from `20261105-120946` (0 regressions), **1,614 expected
+at HEAD** (717 +2, 719 +3 and 720 +1); DIFF **32** adopted (0 fixable, 26
+structural / 6 environmental, **0 rows owed**); BUILDFAIL **271 expected at
+HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,240 expected at HEAD**. Corpus
+is **9,159** programs.
+
+Status (iteration 720, 2026-11-05): **poly/nilable array-literal splat (1
+BUILDFAIL→PASS).** A CALL splat expands to an array literal `[*(k)]`, and
+Crystal's `*scalar` does not compile. The literal-splat arm now distinguishes: a
+definite non-nil SCALAR source becomes the one-element literal `[e]` (Ruby's `*3`
+is `3`); a poly/unknown or nilable source goes through the new gated
+`sp_splat_list` helper (Array answers itself, Nil answers `[] of NoReturn`, any
+other `T` answers `[e]`, with Crystal resolving the union at run time); an array
+source keeps `*(e)`. `test_splat_poly_in_array_literal` BUILDFAIL→**PASS**,
+byte-identical to CRuby; manifest delta 4 programs (the gain, the 719 exposure
+`test_splat_typed_scalar_into_builtin` still BUILDFAIL at `first(*nil)`, and two
+splat programs re-ran at their baseline status); no PASS regressions, no new
+DIFF. Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,614 expected / DIFF 32
+(0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 271 expected / REFUSED
+7,240**. Recorded in `experiments/2026-11-05-poly-splat-list.md`.
+
+Next item, evidence-ordered: (1) the CALL-splat path for builtins
+(`first(*nil)`, `fetch(*k)`): its arms read the splat array's element as an
+SpValue when the source was poly/nilable — the measured next seam of the 719
+exposure; (2) `assoc`/`rassoc` on a boxed HASH with the boxed merge argument and
+`Hash#to_proc`; (3) the boxed merge-block value model (`sp_hash_merge_any`);
+(4) the mutable-String VALUE model (the `Hash#[]=` cluster's prerequisite);
+(5) the re-iterable enumerator value (`peek`/`rewind`; `test_issue_3229`);
+(6) the bound-method VALUE model (134 programs; measured: 385 `.call` + 51 `&`
+sites); (7) a compile-time `define_method` (needs an analyzer-synthesized scope;
+measured); (8) the METHOD-VERSION family (10 DIFF rows); (9) the class-display
+row `test_class_own_to_s_inspect_display`; (10) `value_leaves_logic` /
+`nested_while_shared_header` (nil-extension / `__enum_` link); (11) a class-value
+`.new` surface for exceptions (`test_poly_set_backtrace`); (12) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc, Time#to_a
+and `Time#to_r`; (13) the per-name refusal remainder (`<<` 147, `respond_to?`
+58); (14) the BUILDFAIL frontier (271 — re-run the survey for the next
+singleton).
 
 Status (iteration 719, 2026-11-05): **`Array#assoc`/`#rassoc` (3 REFUSED→PASS, 1
 exposure).** The emitter refused the pair search by name although the runtime

@@ -7868,6 +7868,25 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 720: a poly/nilable array-literal splat spreads at run time (1 BUILDFAIL→PASS) (2026-11-05)
+
+The 719 exposure `test_splat_typed_scalar_into_builtin` showed a CALL splat
+expanding to an array literal `[*(k)]`, and Crystal's `*scalar` does not compile
+(`undefined method 'each' for Int64`); Ruby spreads an Array's elements, nil as
+nothing and any other value as itself. The literal-splat arm now distinguishes: a
+DEFINITE non-nil scalar source becomes the one-element literal `[e]`; a
+poly/unknown or nilable source goes through the new gated `sp_splat_list` helper
+(`Array` answers itself, `Nil` answers `[] of NoReturn`, any other `T` answers
+`[e]`, with Crystal resolving the union at run time); an array source keeps
+Crystal's own `*(e)`. `test_splat_poly_in_array_literal` BUILDFAIL→**PASS**,
+byte-identical to CRuby. Manifest delta 4 programs: the gain, the 719 exposure
+(still a REFUSED→BUILDFAIL, now stopping at `first(*nil)`'s SpValue argument), and
+two splat programs re-ran at their baseline status. No PASS regressions, no new
+DIFF. Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,614 expected / DIFF 32
+(0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 271 expected / REFUSED
+7,240**. Recorded in `experiments/2026-11-05-poly-splat-list.md`.
+
 ### M3 iteration 719: `Array#assoc`/`#rassoc` through the pair-search helper (3 REFUSED→PASS, 1 exposure) (2026-11-05)
 
 The emitter refused `Array#assoc`/`#rassoc` by name ("Crystal has no
