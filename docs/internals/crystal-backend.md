@@ -7868,6 +7868,22 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 701: run `20261105-071355` adopted (1,596 PASS) (2026-11-05)
+
+The driver's full corpus run at the iteration-700 HEAD confirms **PASS 1,596 /
+DIFF 32 / EXITDIFF 2 / BUILDFAIL 271 / REFUSED 7,258** over 9,159 programs, and
+`crystal_corpus_gate.sh` reports PASS (1,596 baselined, 0 regressions). Its four
+transitions against the previous baseline are exactly iterations 696–700:
+`test_splat_builtin_predicate_family` (REFUSED→PASS, the Hash arity table + split
+limit), `test_object_spaceship_default` (BUILDFAIL→PASS, Ruby's Object#<=> rule),
+`test_sort_by_bool_key` (BUILDFAIL→PASS, `sort_by!` via the Ruby comparator) and
+`test_hash_flatten_depth` (REFUSED→PASS, the literal-depth `flat_map` lowering).
+The baseline is re-baselined IN PLACE with exactly those four rows; the DIFF
+inventory is clean at **32 classified rows: 0 fixable, 26 structural, 6
+environmental**. Gate green (`JOBS=12`; manifest PASS, inventory PASS, ledger
+agree=107 refuse=19 diverge=2). No experiment note: this step changed no emitter
+or runtime code.
+
 ### M3 iteration 700: `Hash#flatten(depth)` through one-level `flat_map` rounds (1 REFUSED→PASS) (2026-11-05)
 
 Ruby's `Hash#flatten(depth = 1)` IS `to_a.flatten(depth)`: 0 keeps the

@@ -2137,6 +2137,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       refused by name. `test_hash_flatten_depth` REFUSED→PASS with exactly one
       manifest row and no new DIFF, so HEAD should read **1,596 PASS, DIFF 32,
       BUILDFAIL 271, REFUSED 7,258**.
+      Iteration 701 adopted the driver's FULL run `20261105-071355`, taken at
+      that HEAD: **1,596 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 271 / REFUSED
+      7,258**, 0 regressions against the 1,592 baseline; its four transitions
+      are exactly iterations 696–700 (`test_splat_builtin_predicate_family`,
+      `test_object_spaceship_default`, `test_sort_by_bool_key`,
+      `test_hash_flatten_depth`), the baseline is re-baselined in place with
+      those four rows, and HEAD now equals the adopted counts.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

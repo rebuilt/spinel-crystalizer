@@ -1,14 +1,45 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 700: `Hash#flatten(depth)` — 1
-  REFUSED→PASS)
-Base commit: `1978c818c` (iteration 699, `sort_by!` + Bool/nil `<=>`)
+Last updated: 2026-11-05 (iteration 701: run `20261105-071355` adopted —
+  1,596 PASS)
+Base commit: `f58b9ae9e` (iteration 700, `Hash#flatten(depth)`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,592** adopted from `20261105-055305` (0 regressions), **1,596 expected
-at HEAD** (696 +1, 698 +1, 699 +1 and 700 +1, landed after the run); DIFF **32**
-adopted (0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL
-**271 expected at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,258 expected
-at HEAD**. Corpus is **9,159** programs.
+PASS **1,596** adopted from `20261105-071355` (0 regressions against the 1,592
+baseline), **1,596 at HEAD** (this run is at HEAD: iterations 696, 698, 699 and
+700 all landed before it); DIFF **32** adopted (0 fixable, 26 structural / 6
+environmental, **0 rows owed**); BUILDFAIL **271** adopted; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,258** adopted. Corpus is **9,159** programs.
+
+Status (iteration 701, 2026-11-05): **run `20261105-071355` adopted (1,596
+PASS).** The driver's full corpus run at the iteration-700 HEAD confirms **PASS
+1,596 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 271 / REFUSED 7,258** over 9,159
+programs, and `crystal_corpus_gate.sh` reports PASS (1,596 baselined, 0
+regressions). Its four transitions against the previous baseline are exactly
+iterations 696–700: `test_splat_builtin_predicate_family` (REFUSED→PASS),
+`test_object_spaceship_default` (BUILDFAIL→PASS), `test_sort_by_bool_key`
+(BUILDFAIL→PASS) and `test_hash_flatten_depth` (REFUSED→PASS). The baseline is
+re-baselined IN PLACE with exactly those four rows; the DIFF inventory is clean
+at **32 classified rows: 0 fixable, 26 structural, 6 environmental**. Gate
+green (`JOBS=12`; manifest PASS, inventory PASS, ledger agree=107 refuse=19
+diverge=2). No experiment note (no source change).
+
+Next item, evidence-ordered: (1) the re-iterable / boxed-container VALUE rungs —
+the fact behind every remaining dispatch (691's poly `count` else arm), boxed-store,
+boxed-merge-block and enumerator failure measured so far
+(669/670/677/678/680/682/683/689/691/649/633/636/646); (2) the one-argument
+`Array#append` remainder (5 measured exposures) and the `update`-block
+translation (measured, blocked on (1)); (3) the bound-method VALUE model (134
+programs; measured: 385 `.call` + 51 `&` sites); (4) a compile-time
+`define_method` (needs an analyzer-synthesized scope; measured); (5) the
+METHOD-VERSION family (10 DIFF rows); (6) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (7) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header`; (8) a class-value `.new`
+surface for exceptions (`test_poly_set_backtrace`); (9) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc and
+Time#to_a; (10) the per-name refusal remainder (`<<` 147, `respond_to?` 58);
+(11) the BUILDFAIL frontier (271 — the `20261105-035440` survey's largest
+cluster is 3 (`Hash(…)#[]=` key kind), then singletons dominated by `#[]=`
+key/value kinds and `Array(SpValue)` stores — the boxed container model of (1)).
 
 Status (iteration 700, 2026-11-05): **`Hash#flatten(depth)` (1
 REFUSED→PASS).** Iteration 688 measured that Ruby's `Hash#flatten(depth)` IS
