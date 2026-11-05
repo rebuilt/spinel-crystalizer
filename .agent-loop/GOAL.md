@@ -2018,6 +2018,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       EXITDIFF 2 / BUILDFAIL 272 / REFUSED 7,267**, its three transitions
       exactly iteration 679 (all BUILDFAIL→PASS), 0 regressions, the baseline
       re-baselined in place (three rows); the DIFF inventory is clean at 32 rows.
+      Iteration 682 implemented and measured a call-site rewrite for
+      `obj.method(:m).call(args)` (the corpus has 385 `.call` and 51 `&` sites):
+      all 5 affected programs also use the bound value another way, so it gave
+      zero gains and five downgrades (four REFUSED→BUILDFAIL, one REFUSED→DIFF) —
+      reverted; `method(:m)` needs the VALUE model. Counts unchanged.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

@@ -1,13 +1,44 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 681: run `20261105-014357` adopted —
-  1,586 PASS)
-Base commit: `94c61037a` (iteration 680, zero-arg String#count)
+Last updated: 2026-11-05 (iteration 682: `obj.method(:m).call(args)` rewritten at
+  the call site — measured and REVERTED; no source change)
+Base commit: `b8cfc2e8a` (iteration 681, run `20261105-014357` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,586** adopted from `20261105-014357` (0 regressions against the 1,583
-baseline); DIFF **32** adopted (**0 fixable**, 26 structural / 6 environmental,
-**0 rows owed**); BUILDFAIL **272**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
-**7,267**. Corpus is **9,159** programs.
+baseline); DIFF **32** adopted (0 fixable, 26 structural / 6 environmental, **0
+rows owed**); BUILDFAIL **272**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,267**.
+Corpus is **9,159** programs.
+
+Status (iteration 682, 2026-11-05): **`obj.method(:m).call(args)` rewritten at
+the call site — measured and reverted (no source change).** Frontier item (2) is
+the first-class `method(:m)` value (134 corpus programs mention `.method(:`; 130
+REFUSED); its corpus shapes are **385 `.call` sites** and **51 `&` sites**. A
+call-site rewrite (`X.method(:lit).call(args)` → the direct dispatch `X.m(args)`,
+block carried through; probe prints 8 like CRuby) was implemented and measured
+over the manifest's 5 affected programs: **zero gains** — each also uses the
+bound value another way (stored, passed, `&`-converted, `arity`/`name` read), so
+the rewrite only exposed the next seam (four REFUSED→BUILDFAIL exposures, one
+REFUSED→DIFF). Reverted; the shape counts and conclusion are recorded.
+`method(:m)` needs the VALUE model (receiver + name + arity with
+`call`/`to_proc`/`arity`). Gate green (`--fast`; manifest PASS, inventory PASS at
+32 rows, ledger agree=107 refuse=19 diverge=2). Counts unchanged: **PASS 1,586 /
+DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 272 / REFUSED 7,267**.
+Recorded in `experiments/2026-11-05-bound-method-call-rewrite.md`.
+
+Next item, evidence-ordered: (1) the boxed-container / UNION MEMBER LIST rung —
+the fact behind every remaining dispatch and boxed-store failure measured so far
+(669/670/677/678/680/682/649/633/636/646): the receiver pin must see through a
+getter call, a union's members must be carried beside `cr_value_emitted_union`,
+and `cr_call_may_nil` needs a chain-wide bare callee lookup; (2) the
+bound-method VALUE model (134 programs; measured to need the value, not a
+rewrite; 385 `.call` + 51 `&` sites); (3) a compile-time `define_method` (needs an
+analyzer-synthesized scope; measured); (4) the METHOD-VERSION family (10 DIFF
+rows); (5) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (6) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header`; (7) a class-value `.new`
+surface for exceptions (`test_poly_set_backtrace`); (8) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers; (9) the BUILDFAIL frontier (272
+— re-run the survey for the next singleton).
 
 Status (iteration 681, 2026-11-05): **run `20261105-014357` adopted (1,586
 PASS).** The driver's delta run at the iteration-680 HEAD (`94c61037a`) confirms

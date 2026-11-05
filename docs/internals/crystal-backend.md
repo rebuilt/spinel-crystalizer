@@ -7868,6 +7868,24 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 682: `obj.method(:m).call(args)` rewritten at the call site — measured and reverted (no source change) (2026-11-05)
+
+Frontier item (2) is the first-class `method(:m)` value (134 corpus programs
+mention `.method(:`; 130 are REFUSED); the corpus uses it in **385 `.call` sites**
+and **51 `&` sites**. Since Crystal has no Method value, the smallest faithful
+piece is a call-site rewrite: `X.method(:lit).call(args)` (a literal Symbol, no
+block) emits the direct dispatch `X.m(args)`, with the call's own block carried
+through (probed: `A.new.method(:f).call(4)` prints 8 like CRuby). Measured over
+the manifest's 5 affected programs: **zero gains** — every one of them ALSO uses
+the bound value in another way (stored, passed, `&`-converted, `arity`/`name`
+read), so the rewrite only unblocks them into their next seam: four
+REFUSED→BUILDFAIL exposures and one REFUSED→DIFF. Reverted. Conclusion:
+`method(:m)` needs the VALUE model (receiver + name + arity, with
+`call`/`to_proc`/`arity`), not a call-site rewrite; the measured shape counts are
+recorded in `experiments/2026-11-05-bound-method-call-rewrite.md`. Gate green
+(`--fast`; manifest PASS, inventory PASS at 32 rows). Counts unchanged: **PASS
+1,586 / DIFF 32 / BUILDFAIL 272 / REFUSED 7,267**.
+
 ### M3 iteration 681: run `20261105-014357` adopted (1,586 PASS) (2026-11-05)
 
 The driver's delta run at the iteration-680 HEAD (`94c61037a`) confirms **PASS
