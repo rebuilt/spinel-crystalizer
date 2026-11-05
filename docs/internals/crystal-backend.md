@@ -7868,6 +7868,26 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 673: a splat multiple assignment from a non-literal Array value (1 BUILDFAIL→PASS, 1 exposure) (2026-11-05)
+
+`def rest3((a, *r)); [a, r]; end` emitted `a = __destr_…` (the WHOLE array into
+`a`, `r` never bound): the analyzer's destructuring desugar produced the right
+MultiWriteNode (`lefts=[a]`, `rest=*r`), but the emitter's splat arm is gated on
+a LITERAL array RHS and on `cr_masgn_real()`, which deliberately answers 0 for
+the synthesized `__destr_*` parameter masgn, so the fallthrough emitted only the
+plain lefts. A new case handles a splat assignment whose RHS is a non-literal
+Array VALUE (a real masgn or the `__destr_*` source) with a rest and no post
+targets: the RHS is evaluated once into a temp and Ruby's rule is emitted per
+element — `a = __sp_mwN[0]?` (nil past the end) and
+`r = __sp_mwN.size > 1 ? __sp_mwN[1..] : __sp_mwN[0, 0]` (an empty Array of the
+same element type). The target is byte-identical to CRuby; the manifest delta is
+exactly 2 programs: the target **BUILDFAIL→PASS** and one recorded
+REFUSED→BUILDFAIL exposure (`test_local_read_before_widen`, unblocked by the same
+shape and then failing at `undefined method '[]' for Int64` — a nilable/union
+read, not this arm), **0 PASS regressions**. Gate green (`JOBS=12`; ledger
+agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-05-splat-masgn-value.md`.
+
 ### M3 iteration 672: a maybe-nil method call asserts at an arithmetic operand; a loop tail answers nil (1 BUILDFAIL→PASS) (2026-11-05)
 
 `def count_up(x); until false; return x * 2 if x > 3; x += 1; end; end` then

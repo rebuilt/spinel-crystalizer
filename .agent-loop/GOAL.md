@@ -1968,6 +1968,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       answers nil — `test_while_tail_return_type` **BUILDFAIL→PASS**, manifest
       delta 44 programs (all run, 0 PASS regressions), so the next adoption
       should read **1,580 PASS, DIFF 32, BUILDFAIL 277, REFUSED 7,268**.
+      Iteration 673 emits Ruby's element-by-element form for a SPLAT multiple
+      assignment whose RHS is a non-literal Array value (the `__destr_*`
+      destructured-parameter source among them): the rest was dropped because the
+      splat arm required a literal RHS — `test_method_param_destructure`
+      **BUILDFAIL→PASS**, plus one recorded REFUSED→BUILDFAIL exposure
+      (`test_local_read_before_widen`), manifest delta 2 programs, 0 PASS
+      regressions, so the next adoption should read **1,581 PASS, DIFF 32,
+      BUILDFAIL 278, REFUSED 7,266**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

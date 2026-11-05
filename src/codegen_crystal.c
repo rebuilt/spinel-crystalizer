@@ -23153,6 +23153,48 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
          pre target already took, which is CRuby's rule. A destructuring BLOCK
          parameter is the same node kind but not real (cr_masgn_real), so it
          keeps the old lowering. */
+      /* A SPLAT multiple assignment from a non-literal Array VALUE (`a, *r =
+         __destr_…` from a destructured parameter): the literal arm below needs
+         a literal RHS, so the indexed form is emitted from the value itself.
+         Ruby's rule: each pre target takes its element (nil past the end) and
+         the rest takes everything after them (an empty Array of the same
+         element type). */
+      int destr_src = 0;
+      if (val >= 0 && nt_kind(g->nt, val) == NK_LocalVariableReadNode) {
+        const char *dv = nt_str(g->nt, val, "name");
+        if (dv && strncmp(dv, "__destr_", 8) == 0) destr_src = 1;
+      }
+      if ((cr_masgn_real(g, id) || destr_src) && val >= 0 && tn > 0 &&
+          mrest >= 0 && mpost == 0 &&
+          nt_kind(g->nt, val) != NK_ArrayNode &&
+          (ty_is_array(comp_ntype(g->c, val)) ||
+           ty_is_obj_array(comp_ntype(g->c, val)))) {
+        int tgt_ok = 1, rest_tgt = -1;
+        for (int i = 0; i < tn && tgt_ok; i++) {
+          int iv; if (!cr_masgn_target(g, targets[i], &iv)) tgt_ok = 0;
+        }
+        rest_tgt = nt_ref(g->nt, mrest, "expression");
+        { int iv; if (rest_tgt < 0 || !cr_masgn_target(g, rest_tgt, &iv)) tgt_ok = 0; }
+        if (tgt_ok) {
+          int tmp = g->tmp_seq++;
+          cr_indent(b, indent);
+          buf_printf(b, "__sp_mw%d = ", tmp);
+          cr_emit_expr(g, val, b);
+          buf_puts(b, "\n");
+          for (int i = 0; i < tn; i++) {
+            int iv; const char *nm = cr_masgn_target(g, targets[i], &iv);
+            cr_indent(b, indent);
+            buf_printf(b, "%s = __sp_mw%d[%d]?\n", iv ? nm : cr_local(nm), tmp, i);
+          }
+          {
+            int iv; const char *nm = cr_masgn_target(g, rest_tgt, &iv);
+            cr_indent(b, indent);
+            buf_printf(b, "%s = __sp_mw%d.size > %d ? __sp_mw%d[%d..] : __sp_mw%d[0, 0]\n",
+                       iv ? nm : cr_local(nm), tmp, tn, tmp, tn, tmp);
+          }
+          return;
+        }
+      }
       if (cr_masgn_real(g, id) && val >= 0 && nt_kind(g->nt, val) == NK_ArrayNode) {
         int rest_n = nt_ref(g->nt, id, "rest");
         int post_n = 0; const int *rights = nt_arr(g->nt, id, "rights", &post_n);

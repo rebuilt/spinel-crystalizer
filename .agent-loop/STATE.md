@@ -1,14 +1,50 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 672: a maybe-nil call asserts at an
-  arithmetic operand; a loop tail answers nil — 1 BUILDFAIL→PASS)
-Base commit: `256fb226e` (iteration 671, run `20261105-000407` adopted)
+Last updated: 2026-11-05 (iteration 673: a splat multiple assignment from a
+  non-literal Array value — 1 BUILDFAIL→PASS, 1 exposure)
+Base commit: `3ddfaad41` (iteration 672, maybe-nil operand + loop tail)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,579** adopted from `20261105-000407` (0 regressions against the 1,575
-baseline), **1,580 expected at HEAD** (672 +1); DIFF **32** adopted (0 fixable,
-26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **278** adopted
-(**277 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,268**.
+baseline), **1,581 expected at HEAD** (672 +1, 673 +1); DIFF **32** adopted (0
+fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **278**
+adopted (**278 expected at HEAD** — 672 closed one, 673 exposed one); EXITDIFF
+2; BUILDTIMEOUT 0; REFUSED **7,268** adopted (**7,266 expected at HEAD**).
 Corpus is **9,159** programs.
+
+Status (iteration 673, 2026-11-05): **a splat multiple assignment from a
+non-literal Array value (1 BUILDFAIL→PASS, 1 exposure).** `def rest3((a, *r));
+[a, r]; end` emitted `a = __destr_…` (the whole array into `a`, `r` never
+bound): the analyzer's destructuring desugar produced the right MultiWriteNode
+(`lefts=[a]`, `rest=*r`), but the emitter's splat arm is gated on a LITERAL
+array RHS and on `cr_masgn_real()`, which answers 0 for the synthesized
+`__destr_*` parameter masgn, so the fallthrough emitted only the plain lefts. A
+new case handles a splat assignment whose RHS is a non-literal Array VALUE (a
+real masgn or the `__destr_*` source) with a rest and no post targets: the RHS is
+evaluated once into a temp and Ruby's rule is emitted per element —
+`a = __sp_mwN[0]?` (nil past the end), and
+`r = __sp_mwN.size > 1 ? __sp_mwN[1..] : __sp_mwN[0, 0]`. Manifest delta exactly
+2 programs: the target `test_method_param_destructure` **BUILDFAIL→PASS** and one
+recorded REFUSED→BUILDFAIL exposure (`test_local_read_before_widen`, which the
+same shape unblocked and which then fails at `undefined method '[]' for Int64`),
+**0 PASS regressions**. Gate green (`JOBS=12`; ledger agree=107 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,581 expected / DIFF 32 (0 fixable; 0 rows
+owed) / EXITDIFF 2 / BUILDFAIL 278 expected / REFUSED 7,266**. Recorded in
+`experiments/2026-11-05-splat-masgn-value.md`.
+
+Next item, evidence-ordered: (1) `test_local_read_before_widen`'s next seam
+(`b3[0]` on an Int64 — a nilable/union read at an index store, the same family as
+672's operand assert); (2) the emitted UNION MEMBER LIST — the missing fact
+behind every dispatch rung measured so far (669/670/649/633/636/646); note 670
+measured that the union-only gate is neutral alone, so the member list must come
+with a per-arm rewrite; (3) a first-class `method(:m)` VALUE (134 corpus programs
+mention `.method(:`; 130 are REFUSED); (4) a compile-time `define_method` (needs
+an analyzer-synthesized scope; measured); (5) the METHOD-VERSION family (10 DIFF
+rows — the alias/version tests pin "the definition in effect where it appears");
+(6) the remaining class-display row `test_class_own_to_s_inspect_display`; (7)
+the SAME `__enum_` link for `value_leaves_logic` / `nested_while_shared_header`;
+(8) a class-value `.new` surface for exceptions (`test_poly_set_backtrace`); (9)
+the `Time.parse`/`rfc2822`/`httpdate` class parsers; (10) the BUILDFAIL frontier
+(278 — re-run the survey for the next singleton).
 
 Status (iteration 672, 2026-11-05): **a maybe-nil method call asserts at an
 arithmetic operand; a loop tail answers nil (1 BUILDFAIL→PASS).**
