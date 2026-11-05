@@ -1,14 +1,53 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 713: widening hash argument via a method's
-  answer — 1 BUILDFAIL→PASS)
-Base commit: `e4c6adb73` (iteration 712, boxed-element dispatch)
+Last updated: 2026-11-05 (iteration 714: `Hash#[]=` cluster re-measured — no
+  source change)
+Base commit: `659d71aab` (iteration 713, widening hash argument via a method's
+  answer)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,605** adopted from `20261105-110100` (0 regressions), **1,607 expected
-at HEAD** (712 +1 and 713 +1); DIFF **32** adopted (0 fixable, 26 structural / 6
-environmental, **0 rows owed**); BUILDFAIL **268 expected at HEAD**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,250 expected at HEAD**. Corpus is **9,159**
+PASS **1,605** adopted from `20261105-110100` (0 regressions), **1,607 at HEAD**
+(712 +1 and 713 +1, landed after the run); DIFF **32** adopted (0 fixable, 26
+structural / 6 environmental, **0 rows owed**); BUILDFAIL **268 at HEAD**;
+EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,250 at HEAD**. Corpus is **9,159**
 programs.
+
+Status (iteration 714, 2026-11-05): **`Hash#[]=` cluster re-measured, nothing
+landed (no source change).** (1) `cr_hash_values_mutated` counted ANY
+`cr_spstr_mutator` call in a hash's each-block, and that list contains `[]`/`[]=`
+— so a store into ANOTHER hash made the iterated hash's values mutable Strings.
+The corrected receiver-narrowed scan is right but **corpus-neutral** (7 programs
+re-emit, no status moves; the target then fails at union dispatch). Excluding
+`[]`/`[]=` alone was also neutral (4 programs). (2) A scan that widens a
+non-empty hash literal from a later foreign `[]=` store (`options = {dirs: []}`;
+`options[:name] = v`) was implemented and measured over 12 programs: NO PASS
+gain and THREE DIFF downgrades (`test_hash_poly_value_local` REFUSED→DIFF,
+`test_string_hash_alias_block_param_store` and
+`test_string_hash_key_block_param_store` BUILDFAIL→DIFF), each blocked on
+mutable-String IDENTITY (`options[:dirs] << "x"` must be visible through the
+hash, so the stored value must be an SpStr handle, not a copy). (3)
+`test_range_local_passed_to_call` needs a run-time Range-kind dispatch (union
+ends make Crystal's `Range#each` macro non-comparable). All patches reverted;
+the tree is at HEAD. Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32
+rows, ledger agree=107 refuse=19 diverge=2). Counts unchanged: **PASS 1,607 /
+DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 268 / REFUSED 7,250**.
+Recorded in `experiments/2026-11-05-hash-store-cluster-measured.md`.
+
+Next item, evidence-ordered: (1) the mutable-String VALUE model (a stored value
+shared as an SpStr handle, mutation visible through the hash) — the measured
+blocker for the whole `Hash#[]=` cluster (three DIFFs otherwise); (2) a fresh
+builtin-array receiver's widening (needs `String#bytes`'s `Array(UInt8)` element
+arm); (3) the re-iterable enumerator value (`peek`/`rewind` source
+re-evaluation; `test_issue_3229`); (4) the `update`-block translation; (5) the
+bound-method VALUE model (134 programs; measured: 385 `.call` + 51 `&` sites);
+(6) a compile-time `define_method` (needs an analyzer-synthesized scope;
+measured); (7) the METHOD-VERSION family (10 DIFF rows); (8) the class-display
+row `test_class_own_to_s_inspect_display`; (9) `value_leaves_logic` /
+`nested_while_shared_header` (nil-extension / `__enum_` link); (10) a class-value
+`.new` surface for exceptions (`test_poly_set_backtrace`); (11) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc, Time#to_a
+and `Time#to_r`; (12) the per-name refusal remainder (`<<` 147, `respond_to?`
+58); (13) the BUILDFAIL frontier (268 — re-run the survey for the next
+singleton).
 
 Status (iteration 713, 2026-11-05): **widening hash argument via a method's
 answer (1 BUILDFAIL→PASS).** The survey's largest `Hash#[]=` cluster needs a

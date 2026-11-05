@@ -2234,6 +2234,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_hash_arg_through_sequence` BUILDFAIL→PASS with exactly one manifest
       row and no new DIFF, so HEAD should read **1,607 PASS, DIFF 32, BUILDFAIL
       268, REFUSED 7,250**.
+      Iteration 714 re-measured the `Hash#[]=` cluster (no source change): the
+      mutable-value scan's container-op exclusion is correct but corpus-neutral,
+      and a hash-literal widening from a foreign `[]=` store buys no PASS and
+      turns three programs into DIFFs because the stored value needs mutable-
+      String IDENTITY (an SpStr handle shared through the hash). The
+      mutable-String VALUE model is therefore the cluster's real prerequisite.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

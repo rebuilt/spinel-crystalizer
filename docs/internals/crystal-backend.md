@@ -7868,6 +7868,34 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 714: `Hash#[]=` cluster and mutable-value scan re-measured (no source change) (2026-11-05)
+
+Three candidate fixes for the survey's largest `Hash(…)#[]=` cluster were
+implemented and measured; none gained a PASS without a regression, so all were
+reverted. (1) `cr_hash_values_mutated` counted ANY `cr_spstr_mutator` call in a
+hash's each-block, and that list contains `[]`/`[]=` — so a store into ANOTHER
+hash (`source.each { |k, v| target[k] = v }`) made the iterated hash's values
+mutable Strings (`{ "field" => SpStr.wrap("Ada") }`), failing a
+`Hash(String, String)#[]=` store with an SpStr. The receiver-narrowed scan is
+correct (the block parameters live under `BlockParametersNode.parameters.
+requireds`; the first read missed them and reverted two PASSes) but
+**corpus-neutral** — 7 programs re-emit, no status moves, and the target then
+fails at union dispatch. Excluding `[]`/`[]=` alone was also neutral (4
+programs). (2) A scan that widens a non-empty hash literal from a later foreign
+`[]=` store (`options = {dirs: []}`; `options[:name] = v`) was implemented over
+12 programs: NO PASS gain and THREE DIFF downgrades
+(`test_hash_poly_value_local` REFUSED→DIFF,
+`test_string_hash_alias_block_param_store` and
+`test_string_hash_key_block_param_store` BUILDFAIL→DIFF), each blocked on
+mutable-String IDENTITY (`options[:dirs] << "x"` must be visible through the
+hash, so the stored value must be an SpStr handle, not a copy). (3)
+`test_range_local_passed_to_call` needs a run-time Range-kind dispatch (union
+ends make Crystal's `Range#each` macro non-comparable). Gate green (`JOBS=12`;
+manifest PASS, inventory PASS at 32 rows, ledger agree=107 refuse=19 diverge=2).
+Counts unchanged: **PASS 1,607 / DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 /
+BUILDFAIL 268 / REFUSED 7,250**. Recorded in
+`experiments/2026-11-05-hash-store-cluster-measured.md`.
+
 ### M3 iteration 713: a widening hash argument reached through a method's answer (1 BUILDFAIL→PASS) (2026-11-05)
 
 The survey's largest cluster (`expected argument #1 to 'Hash(…)#[]=' to be
