@@ -7868,6 +7868,27 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 709: multi-argument push/append onto a widening fresh literal (1 REFUSED→PASS) (2026-11-05)
+
+Iteration 703's lift was gated on ONE argument, so `test_array_push_lift_root`'s
+`[ints.first, 2].push("y", "z")` still took neither the lift nor the store path.
+`cr_lit_push_needs_lift` now takes `(argv, argc)` and checks EVERY pushed
+argument against the literal's element types (a splat argument is skipped), and
+both the store-path condition and the lift emission drop their `argc == 1`
+gate; `append` (Ruby's alias) takes the same route only on this widening shape.
+Measured first and REVERTED: a lift for a FRESH builtin-call receiver
+(`"1 2".split << 3`, `[1,2].map{…}.push(:s)`) is byte-identical on a probe but
+corpus-neutral, and with the `append` route it exposed
+`test_push_onto_fresh_typed_array` at `String#bytes` (an `Array(UInt8)` needs its
+own element arm), so it was dropped. `test_array_push_lift_root` REFUSED→**PASS**,
+byte-identical to CRuby (200 iterations of the GC-rooted multi-argument forms);
+manifest delta exactly ONE program and the targeted 4-program run keeps every
+other baseline status, no new DIFF, no exposure. Gate green (`JOBS=12`; manifest
+PASS, inventory PASS at 32 rows, ledger agree=107 refuse=19 diverge=2). Counts
+at HEAD: **PASS 1,605 expected / DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 /
+BUILDFAIL 270 expected / REFUSED 7,250**. Recorded in
+`experiments/2026-11-05-multi-arg-push-lift.md`.
+
 ### M3 iteration 708: a constant array/hash widened by a store (1 BUILDFAIL→PASS) (2026-11-05)
 
 `test_const_path_array_push_widens` (`module H; L = ["a"]; T = {"k" => 1};

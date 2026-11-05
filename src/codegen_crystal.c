@@ -13206,27 +13206,31 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
    before a store. True only for a literal with no splat element (a splat's
    elements are spread by the literal emitter, not boxed here) whose mapped
    element type differs from the argument's mapped type. */
-static int cr_lit_push_needs_lift(CrGen *g, int recv, int arg) {
-  if (recv < 0 || arg < 0 || nt_kind(g->nt, recv) != NK_ArrayNode) return 0;
+static int cr_lit_push_needs_lift(CrGen *g, int recv, const int *argv, int argc) {
+  if (recv < 0 || argc < 1 || nt_kind(g->nt, recv) != NK_ArrayNode) return 0;
   int en = 0; const int *els = nt_arr(g->nt, recv, "elements", &en);
   if (en <= 0) return 0;
   for (int i = 0; i < en; i++)
     if (nt_kind(g->nt, els[i]) == NK_SplatNode) return 0;
-  Buf ab; memset(&ab, 0, sizeof ab);
-  int have_arg = cr_map_type(g, comp_ntype(g->c, arg), &ab) && ab.p;
-  /* An argument with no concrete spelling (a union/opaque value) cannot be
-     typed into a concrete array, so the boxed carrier is the only home. */
-  if (!have_arg) { free(ab.p); return 1; }
-  int matches = 0;
-  for (int i = 0; i < en && !matches; i++) {
-    Buf eb; memset(&eb, 0, sizeof eb);
-    if (cr_map_type(g, comp_ntype(g->c, els[i]), &eb) && eb.p &&
-        strcmp(eb.p, ab.p) == 0)
-      matches = 1;
-    free(eb.p);
+  for (int a = 0; a < argc; a++) {
+    if (argv[a] < 0 || nt_kind(g->nt, argv[a]) == NK_SplatNode) continue;
+    Buf ab; memset(&ab, 0, sizeof ab);
+    int have_arg = cr_map_type(g, comp_ntype(g->c, argv[a]), &ab) && ab.p;
+    /* An argument with no concrete spelling (a union/opaque value) cannot be
+       typed into a concrete array, so the boxed carrier is the only home. */
+    if (!have_arg) { free(ab.p); return 1; }
+    int matches = 0;
+    for (int i = 0; i < en && !matches; i++) {
+      Buf eb; memset(&eb, 0, sizeof eb);
+      if (cr_map_type(g, comp_ntype(g->c, els[i]), &eb) && eb.p &&
+          strcmp(eb.p, ab.p) == 0)
+        matches = 1;
+      free(eb.p);
+    }
+    free(ab.p);
+    if (!matches) return 1;
   }
-  free(ab.p);
-  return !matches;
+  return 0;
 }
 
 /* A call on a widened (poly) receiver, and the boxed push into a widened
@@ -13707,6 +13711,11 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
         comp_ntype(g->c, argv[0]) != TY_STRBUF &&
         !cr_value_is_spstr(g, argv[0]) && !cr_value_may_spstr(g, argv[0]);
     int append_name = sp_streq(name, "<<") || sp_streq(name, "push");
+    /* `append` is `push`; only the widening shapes take this store path (a
+       fresh literal or a fresh builtin-array result), because every other
+       one-argument append keeps its named refusal. */
+    int append_lift = sp_streq(name, "append") && argc >= 1 &&
+        cr_lit_push_needs_lift(g, recv, argv, argc);
     /* A container-element read (`rows[i] << "!"`) is the String#<< shape unless
        the argument is a non-string element: the arm above already owns it, and
        an `Array(SpStr)` element has no boxing to do. */
@@ -13732,12 +13741,12 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
     for (int i = 0; i < argc; i++)
       if (cr_value_is_spstr(g, argv[i]) || cr_read_is_spstr(g, argv[i]))
         spstr_arg = 1;
-    if (append_name && !param_spstr_array && !(elem_read && strish_arg) &&
+    if ((append_name || append_lift) && !param_spstr_array && !(elem_read && strish_arg) &&
         (pt == TY_POLY_ARRAY || poly_arrayish ||
          (local_empty_array && spstr_arg) ||
          cr_value_emitted_union(g, recv) ||
-         (nt_kind(g->nt, recv) == NK_ArrayNode && argc == 1 &&
-          cr_lit_push_needs_lift(g, recv, argv[0])))) {
+         (nt_kind(g->nt, recv) == NK_ArrayNode &&
+          cr_lit_push_needs_lift(g, recv, argv, argc)))) {
       g->uses_store_any = 1;
       if (spstr_arg) g->uses_box_spstr = 1;
       /* `sp_store_any` answers Nil; Ruby's push/`<<` answer the receiver, so
@@ -13752,8 +13761,8 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
          instead -- Ruby's widening -- so the store has its `Array(SpValue)`
          overload. The elements are evaluated before the arguments, as in
          Ruby's left-to-right order. */
-      if (nt_kind(g->nt, recv) == NK_ArrayNode && argc == 1 &&
-          cr_lit_push_needs_lift(g, recv, argv[0])) {
+      if (nt_kind(g->nt, recv) == NK_ArrayNode &&
+          cr_lit_push_needs_lift(g, recv, argv, argc)) {
         int en = 0; const int *els = nt_arr(g->nt, recv, "elements", &en);
         buf_puts(b, "([");
         for (int i = 0; i < en; i++) {

@@ -2202,6 +2202,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       version regressed two PASSes by short-circuiting that pin; the targeted
       subset caught it before landing), so HEAD should read **1,604 PASS, DIFF
       32, BUILDFAIL 270, REFUSED 7,251**.
+      Iteration 709 makes the widening lift take MULTIPLE arguments:
+      `cr_lit_push_needs_lift` checks every pushed argument (splats skipped) and
+      both the store-path condition and the lift drop their `argc == 1` gate;
+      `append` takes the route only on that widening shape.
+      `test_array_push_lift_root` REFUSED→PASS with exactly one manifest row and
+      no exposure (a fresh builtin-call receiver lift was measured and dropped:
+      corpus-neutral, and it exposed `String#bytes`), so HEAD should read
+      **1,605 PASS, DIFF 32, BUILDFAIL 270, REFUSED 7,250**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

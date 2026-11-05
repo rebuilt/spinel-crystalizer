@@ -1,14 +1,50 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 708: constant array/hash widening — 1
-  BUILDFAIL→PASS)
-Base commit: `0fa3c3003` (iteration 707, frontier re-measured)
+Last updated: 2026-11-05 (iteration 709: multi-argument push/append lift — 1
+  REFUSED→PASS)
+Base commit: `23199a923` (iteration 708, constant container widening)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,603** adopted from `20261105-094653` (0 regressions), **1,604 expected
-at HEAD** (708 +1); DIFF **32** adopted (0 fixable, 26 structural / 6
+PASS **1,603** adopted from `20261105-094653` (0 regressions), **1,605 expected
+at HEAD** (708 +1 and 709 +1); DIFF **32** adopted (0 fixable, 26 structural / 6
 environmental, **0 rows owed**); BUILDFAIL **270 expected at HEAD**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,251 expected at HEAD**. Corpus is **9,159**
+BUILDTIMEOUT 0; REFUSED **7,250 expected at HEAD**. Corpus is **9,159**
 programs.
+
+Status (iteration 709, 2026-11-05): **multi-argument push/append lift (1
+REFUSED→PASS).** `test_array_push_lift_root`'s `[ints.first, 2].push("y", "z")`
+took neither iteration 703's lift nor the store path because both were gated on
+one argument. `cr_lit_push_needs_lift` now takes `(argv, argc)` and checks every
+pushed argument against the literal's element types (splats skipped), and both
+the store-path condition and the lift emission drop the `argc == 1` gate;
+`append` takes the same route only on this widening shape. Measured first and
+REVERTED: a lift for a FRESH builtin-call receiver (`"1 2".split << 3`) is
+corpus-neutral and exposed `test_push_onto_fresh_typed_array` at
+`String#bytes`, so it was dropped. The target is REFUSED→**PASS**,
+byte-identical to CRuby (200 iterations of the GC-rooted multi-arg forms);
+manifest delta exactly ONE program; the targeted 4-program run keeps every other
+baseline status, no new DIFF, no exposure. Gate green (`JOBS=12`; manifest PASS,
+inventory PASS at 32 rows, ledger agree=107 refuse=19 diverge=2). Counts at
+HEAD: **PASS 1,605 expected / DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 /
+BUILDFAIL 270 expected / REFUSED 7,250**. Recorded in
+`experiments/2026-11-05-multi-arg-push-lift.md`.
+
+Next item, evidence-ordered: (1) the boxed-element method surface (`sp_send` on
+a value read from a widened `Array(SpValue)`) — the measured blocker that holds
+the container-element widening (one PASS and ten exposures) and most remaining
+dispatch failures; (2) a fresh builtin-array receiver's widening (measured:
+corpus-neutral alone; needs `String#bytes`'s `Array(UInt8)` element arm and the
+`[(…).split << 3]` chain); (3) the re-iterable enumerator value (`peek`/`rewind`
+source re-evaluation; `test_issue_3229`); (4) the `update`-block translation
+(blocked on (1)); (5) the bound-method VALUE model (134 programs; measured: 385
+`.call` + 51 `&` sites); (6) a compile-time `define_method` (needs an
+analyzer-synthesized scope; measured); (7) the METHOD-VERSION family (10 DIFF
+rows); (8) the class-display row `test_class_own_to_s_inspect_display`; (9)
+`value_leaves_logic` / `nested_while_shared_header` (nil-extension / `__enum_`
+link); (10) a class-value `.new` surface for exceptions (`test_poly_set_backtrace`);
+(11) the `Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc,
+Time#to_a and `Time#to_r`; (12) the per-name refusal remainder (`<<` 147,
+`respond_to?` 58); (13) the BUILDFAIL frontier (270 — re-run the survey for the
+next singleton).
 
 Status (iteration 708, 2026-11-05): **constant array/hash widening (1
 BUILDFAIL→PASS).** `test_const_path_array_push_widens` emitted `L = ["a"]` and
