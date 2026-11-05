@@ -7868,6 +7868,22 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 684: `x.freeze` on an immutable String is a no-op (2 REFUSED→PASS) (2026-11-05)
+
+`freeze` was refused by the "not available on this receiver" gate (84 programs
+name it as their first obstacle). In this model an IMMUTABLE String cannot be
+mutated in place — mutation goes through the mutable `SpStr` handle or is refused
+— so the frozen bit is unobservable except through `frozen?`, and a program
+containing a `freeze` call already gets `frozen?` refused for a
+String/Range/Regexp receiver (iteration 480's deliberate split). A zero-argument
+`freeze` on a definite immutable String/Integer/Float/Symbol receiver (not an
+`SpStr`, not a user method) now emits its receiver unchanged; a mutable `SpStr`
+receiver keeps the refusal, since Ruby's `FrozenError` on a later mutation is not
+modelled. Manifest delta exactly 2 programs, both **REFUSED→PASS**
+(`test_frozen_string_global_survives_gc`, `test_string_dedup_frozen_self`), **0
+PASS regressions**, no exposures. Gate green (`JOBS=12`; ledger agree=107
+refuse=19 diverge=2). Recorded in `experiments/2026-11-05-freeze-noop.md`.
+
 ### M3 iteration 683: `Enumerator#peek` and the StopIteration name — measured and reverted (no source change) (2026-11-05)
 
 `test_issue_3229` (BUILDFAIL) uses `next`, `peek`, `rewind` and finally reports

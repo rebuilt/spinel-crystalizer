@@ -2028,6 +2028,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       the name mapping sits in the UNCONDITIONAL prelude (a whole-corpus manifest
       delta) and `e.rewind` is the next seam, needing the stored enumerator's
       source. Counts unchanged.
+      Iteration 684 emits `x.freeze` on an immutable String/Integer/Float/Symbol
+      receiver as a no-op (the frozen bit is unobservable there; a mutable SpStr
+      keeps the refusal) — two **REFUSED→PASS**
+      (`test_frozen_string_global_survives_gc`, `test_string_dedup_frozen_self`),
+      manifest delta exactly 2 programs, 0 regressions, so the next adoption
+      should read **1,588 PASS, DIFF 32, BUILDFAIL 272, REFUSED 7,265**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

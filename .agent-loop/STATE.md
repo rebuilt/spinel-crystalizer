@@ -1,13 +1,51 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 683: `Enumerator#peek` + the StopIteration
-  name measured and REVERTED; no source change)
-Base commit: `5150e42e6` (iteration 682, bound-method rewrite measured/reverted)
+Last updated: 2026-11-05 (iteration 684: `x.freeze` on an immutable String is a
+  no-op — 2 REFUSED→PASS)
+Base commit: `d63a346bb` (iteration 683, peek/StopIteration measured/reverted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,586** adopted from `20261105-014357` (0 regressions against the 1,583
-baseline); DIFF **32** adopted (0 fixable, 26 structural / 6 environmental, **0
-rows owed**); BUILDFAIL **272**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,267**.
-Corpus is **9,159** programs.
+baseline), **1,588 expected at HEAD** (684 +2); DIFF **32** adopted (0 fixable,
+26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **272**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,267** adopted (**7,265 expected at HEAD**). Corpus is
+**9,159** programs.
+
+Status (iteration 684, 2026-11-05): **`x.freeze` on an immutable String is a
+no-op (2 REFUSED→PASS).** `freeze` was refused by the "not available on this
+receiver" gate (84 programs name it); in this model an IMMUTABLE String cannot be
+mutated in place (mutation goes through the mutable `SpStr` handle or is
+refused), so the frozen bit is unobservable except through `frozen?`, and a
+program containing a `freeze` call already gets `frozen?` refused for a
+String/Range/Regexp receiver (iteration 480's split — the probe confirms it). A
+zero-argument `freeze` on a definite immutable String/Integer/Float/Symbol
+receiver (not an `SpStr`, not a user method) now emits its receiver unchanged; a
+mutable `SpStr` receiver keeps the refusal (Ruby's `FrozenError` on a later
+mutation is not modelled). Manifest delta exactly 2 programs, both
+REFUSED→PASS (`test_frozen_string_global_survives_gc`,
+`test_string_dedup_frozen_self`), **0 PASS regressions**, no exposures. Gate
+green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS
+1,588 expected / DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 272 /
+REFUSED 7,265**. Recorded in `experiments/2026-11-05-freeze-noop.md`.
+
+Next item, evidence-ordered: (1) the re-iterable / boxed-container VALUE rungs —
+the fact behind every remaining dispatch, boxed-store and enumerator failure
+measured so far (669/670/677/678/680/682/683/649/633/636/646): the receiver pin
+must see through a getter call, a union's members must be carried beside
+`cr_value_emitted_union`, `cr_call_may_nil` needs a chain-wide bare callee
+lookup, and a stored enumerator needs its SOURCE (for `rewind`/`peek`/inspect);
+(2) the bound-method VALUE model (134 programs; measured to need the value, not a
+rewrite; 385 `.call` + 51 `&` sites); (3) a compile-time `define_method` (needs an
+analyzer-synthesized scope; measured); (4) the METHOD-VERSION family (10 DIFF
+rows); (5) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (6) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header`; (7) a class-value `.new`
+surface for exceptions (`test_poly_set_backtrace`); (8) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers; (9) the `freeze` remainder (a
+mutable `SpStr` needs a frozen bit) and the other per-name refusals
+(`respond_to?` 58 programs — a static fold is possible only for a concrete
+receiver and a literal name, and the tables are approximations — measured as
+risky); (10) the BUILDFAIL frontier (272 — re-run the survey for the next
+singleton).
 
 Status (iteration 683, 2026-11-05): **`Enumerator#peek` and the StopIteration
 name measured and reverted (no source change).** `test_issue_3229` uses `next`,

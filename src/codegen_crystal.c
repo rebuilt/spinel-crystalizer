@@ -15373,6 +15373,22 @@ static int cr_rb_bt_frame(CrGen *g, int id, Buf *b) {
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
+  /* `x.freeze` on an IMMUTABLE String (or another immediate kind) is a no-op
+     in this model: the value cannot be mutated in place (mutation goes through
+     the mutable SpStr handle or is refused), so the frozen bit is unobservable
+     except through `frozen?`, which a program containing a freeze call already
+     gets refused for a String/Range/Regexp receiver. A mutable SpStr keeps the
+     refusal: Ruby's FrozenError on a later mutation is not modelled. */
+  if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "freeze")) {
+    TyKind frz = comp_ntype(g->c, recv);
+    if ((frz == TY_STRING || frz == TY_INT || frz == TY_FLOAT ||
+         frz == TY_SYMBOL) &&
+        !cr_value_is_spstr(g, recv) && !cr_read_is_spstr(g, recv) &&
+        !cr_user_method_ok(g, name, frz, 0)) {
+      cr_emit_recv(g, recv, b);
+      return 1;
+    }
+  }
   TyKind srt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
   /* A mutable SpStr is the backend's Ruby String handle; its curated read
      surface lacks the prefix/suffix predicates. Mark the gated reopen, then
