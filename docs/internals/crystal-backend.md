@@ -7868,6 +7868,25 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 726: run `20261105-142040` adopted (1,622 PASS) (2026-11-05)
+
+The driver's delta run at the iteration-724 HEAD confirms **PASS 1,622 / DIFF 32
+/ EXITDIFF 2 / BUILDFAIL 269 / REFUSED 7,234** over 9,159 programs, and
+`crystal_corpus_gate.sh` reports PASS (1,622 baselined, 0 regressions). Its nine
+transitions are exactly iterations 722–724:
+`test_include_constant_path`/`test_reader_over_inherited_def_same_leaf`
+REFUSED→PASS with `test_compact_class_path_namespace` REFUSED→BUILDFAIL (722);
+`test_splat_typed_scalar_into_builtin` BUILDFAIL→PASS (723);
+`test_array_dig_splat_trailing_keys`, `test_dig_splat_receiver_order`,
+`test_dig_with_splat_keys` REFUSED→PASS and `test_hash_dig_into_array`
+BUILDFAIL→PASS (724). Iteration 725's `test_dig_recv_hold_rest` REFUSED→PASS
+landed after the run, so HEAD expects **1,623 PASS / BUILDFAIL 269 / REFUSED
+7,233**. The baseline is re-baselined IN PLACE with those nine rows; the DIFF
+inventory is clean at **32 classified rows: 0 fixable, 26 structural, 6
+environmental**. Gate green (`JOBS=12`; manifest PASS, inventory PASS, ledger
+agree=108 refuse=19 diverge=2). No experiment note: this step changed no emitter
+or runtime code.
+
 ### M3 iteration 725: struct `dig` with a run-time member name and a boxed intermediate (1 REFUSED→PASS) (2026-11-05)
 
 The 724 exposure's next seam was the STRUCT `dig` arm's bracketed chain

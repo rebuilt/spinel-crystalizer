@@ -1,14 +1,45 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 725: struct `dig` with a run-time member —
-  1 REFUSED→PASS)
-Base commit: `9760f3165` (iteration 724, splatted `dig` on a plain Hash)
+Last updated: 2026-11-05 (iteration 726: run `20261105-142040` adopted —
+  1,622 PASS)
+Base commit: `0a46e97e7` (iteration 725, struct `dig` run-time member)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,614** adopted from `20261105-131626` (0 regressions), **1,623 expected
-at HEAD** (722 +2, 723 +1, 724 +5 and 725 +1); DIFF **32** adopted (0 fixable,
-26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **269 expected at
-HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,233 expected at HEAD**. Corpus
-is **9,159** programs.
+PASS **1,622** adopted from `20261105-142040` (0 regressions against the 1,614
+baseline), **1,623 expected at HEAD** (725's `test_dig_recv_hold_rest` landed
+after the run); DIFF **32** adopted (0 fixable, 26 structural / 6 environmental,
+**0 rows owed**); BUILDFAIL **269** adopted; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **7,234** adopted (725 moves one to PASS). Corpus is **9,159** programs.
+
+Status (iteration 726, 2026-11-05): **run `20261105-142040` adopted (1,622
+PASS).** The driver's delta run at the iteration-724 HEAD confirms **PASS 1,622
+/ DIFF 32 / EXITDIFF 2 / BUILDFAIL 269 / REFUSED 7,234** over 9,159 programs,
+and `crystal_corpus_gate.sh` reports PASS (1,622 baselined, 0 regressions). Its
+nine transitions are exactly iterations 722–724:
+`test_include_constant_path` and `test_reader_over_inherited_def_same_leaf`
+REFUSED→PASS with `test_compact_class_path_namespace` REFUSED→BUILDFAIL (722);
+`test_splat_typed_scalar_into_builtin` BUILDFAIL→PASS (723);
+`test_array_dig_splat_trailing_keys`, `test_dig_splat_receiver_order`,
+`test_dig_with_splat_keys` REFUSED→PASS and `test_hash_dig_into_array`
+BUILDFAIL→PASS (724). Iteration 725's `test_dig_recv_hold_rest` REFUSED→PASS
+landed after the run, so HEAD expects **1,623 PASS / BUILDFAIL 269 / REFUSED
+7,233**. The baseline is re-baselined IN PLACE with those nine rows; the DIFF
+inventory is clean at **32 classified rows: 0 fixable, 26 structural, 6
+environmental**. Gate green (`JOBS=12`; manifest PASS, inventory PASS, ledger
+agree=108 refuse=19 diverge=2). No experiment note (no source change).
+
+Next item, evidence-ordered: (1) the naming model for a top-level `class A::B`
+beside nested module paths (`test_compact_class_path_namespace`); (2)
+`assoc`/`rassoc` on a boxed HASH with `Hash#to_proc`; (3) the boxed merge-block
+value model (`sp_hash_merge_any`); (4) the mutable-String VALUE model; (5) the
+re-iterable enumerator value (`peek`/`rewind`; `test_issue_3229`); (6) the
+bound-method VALUE model (134 programs); (7) a compile-time `define_method`;
+(8) the METHOD-VERSION family (10 DIFF rows); (9) the class-display row
+`test_class_own_to_s_inspect_display`; (10) `value_leaves_logic` /
+`nested_while_shared_header`; (11) a class-value `.new` surface for exceptions
+(`test_poly_set_backtrace`); (12) the `Time.parse`/`rfc2822`/`httpdate` class
+parsers, Time#localtime/#utc, Time#to_a and `Time#to_r`; (13) the per-name
+refusal remainder (`<<` 147, `respond_to?` 58); (14) the BUILDFAIL frontier
+(269 — re-run the survey for the next singleton).
 
 Status (iteration 725, 2026-11-05): **struct `dig` with a run-time member (1
 REFUSED→PASS).** The 724 exposure's next seam was the STRUCT dig arm's bracketed

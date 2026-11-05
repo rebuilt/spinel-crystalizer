@@ -2313,6 +2313,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       intermediate; `test_dig_recv_hold_rest` REFUSED→PASS with a 17-program
       shared-helper manifest delta and no regression, so HEAD should read
       **1,623 PASS, DIFF 32, BUILDFAIL 269, REFUSED 7,233**.
+      Iteration 726 adopted the driver's delta run `20261105-142040`, taken at
+      the iteration-724 HEAD: **1,622 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL
+      269 / REFUSED 7,234**, 0 regressions; its nine transitions are exactly
+      iterations 722–724, the baseline is re-baselined in place, and HEAD
+      expects **1,623 PASS** (725 landed after the run).
       The
       previous adoptions were 1,090 from
       `20261029-014342`

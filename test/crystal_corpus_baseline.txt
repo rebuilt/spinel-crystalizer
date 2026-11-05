@@ -149,7 +149,7 @@ REFUSED     test_array_delete_block_float_past_int
 BUILDFAIL   test_array_delete_user_eq_return
 PASS        test_array_dig_nested_index_conversion
 REFUSED     test_array_dig_splat_keys
-REFUSED     test_array_dig_splat_trailing_keys
+PASS        test_array_dig_splat_trailing_keys
 PASS        test_array_dup_sort_gc
 REFUSED     test_array_each_nil_receiver_raises
 REFUSED     test_array_element_set_bad_index
@@ -1718,7 +1718,7 @@ BUILDFAIL   test_combination_each_spread_value
 REFUSED     test_combination_returns_enumerator
 BUILDFAIL   test_combinations_yield_ivar
 REFUSED     test_compact_class_alias_head_scope
-REFUSED     test_compact_class_path_namespace
+BUILDFAIL   test_compact_class_path_namespace
 REFUSED     test_compact_class_path_same_leaf
 BUILDFAIL   test_compact_path_ancestor_parent
 REFUSED     test_compact_path_builtin_parent_const_reads
@@ -2125,9 +2125,9 @@ PASS        test_destructure_typed_ptr_array_return
 REFUSED     test_desugar_builtin_calls_beside_reopen
 REFUSED     test_devirt_call_return_box
 REFUSED     test_dig_multi_step_typeerror
-REFUSED     test_dig_recv_hold_rest
-REFUSED     test_dig_splat_receiver_order
-REFUSED     test_dig_with_splat_keys
+PASS        test_dig_recv_hold_rest
+PASS        test_dig_splat_receiver_order
+PASS        test_dig_with_splat_keys
 REFUSED     test_dir_argf_each_value_shared_entry
 REFUSED     test_dir_block_forms_answer_nil
 REFUSED     test_dir_chdir_forwarded_block
@@ -3209,7 +3209,7 @@ REFUSED     test_hash_delete_order
 PASS        test_hash_delete_returns_value
 BUILDFAIL   test_hash_dig
 REFUSED     test_hash_dig_and_hash_key
-BUILDFAIL   test_hash_dig_into_array
+PASS        test_hash_dig_into_array
 PASS        test_hash_dispatch_missing_cells
 PASS        test_hash_double_splat
 PASS        test_hash_double_splat_update_kinds
@@ -3545,7 +3545,7 @@ REFUSED     test_include_attrs_through_nested_module
 REFUSED     test_include_builtin_reopen_self_class
 REFUSED     test_include_chain_const_lookup
 PASS        test_include_chain_module_nested_const
-REFUSED     test_include_constant_path
+PASS        test_include_constant_path
 REFUSED     test_include_copy_name_own_method
 REFUSED     test_included_bare_builtin_call
 REFUSED     test_included_hook_class_eval
@@ -6789,7 +6789,7 @@ PASS        test_reader_operands_pure_read
 REFUSED     test_reader_or_assign_frozen
 REFUSED     test_reader_over_inherited_def
 REFUSED     test_reader_over_inherited_def_reopened
-REFUSED     test_reader_over_inherited_def_same_leaf
+PASS        test_reader_over_inherited_def_same_leaf
 REFUSED     test_reader_override_nil_dispatch
 REFUSED     test_reader_override_struct_member
 REFUSED     test_reader_override_through_self
@@ -7631,7 +7631,7 @@ REFUSED     test_splat_spreads_boxed_range_and_enumerator
 REFUSED     test_splat_string_elem_handle_param
 REFUSED     test_splat_then_positional_args
 REFUSED     test_splat_trailing_positional_keywords
-BUILDFAIL   test_splat_typed_scalar_into_builtin
+PASS        test_splat_typed_scalar_into_builtin
 REFUSED     test_splat_user_to_a
 REFUSED     test_splat_value_positions
 REFUSED     test_spliced_tail_case_published_call
