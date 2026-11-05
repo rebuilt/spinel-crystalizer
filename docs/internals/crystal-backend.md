@@ -7868,6 +7868,26 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 670: per-kind String transforms on a union receiver — three gate variants measured, all reverted (no source change) (2026-11-04)
+
+The cheapest concrete sub-piece of the boxed/kind dispatch model is a
+zero-argument String transform (`strip`/`lstrip`/`rstrip`/`upcase`/`downcase`/
+`capitalize`) on a poly/union receiver, dispatched with a runtime
+`case` (probed standalone: it compiles and dispatches even when neither arm is in
+the static type). Three gates were measured:
+poly/unknown/union (20 programs; **two PASS→DIFF** regressions —
+`test_poly_dispatch_mutated_string`, `test_toplevel_def_private_on_object`),
+union-or-poly-SpStr (5 programs; the same `test_poly_dispatch_mutated_string`
+regression), and union-only (3 programs, **no transition at all** — neutral).
+All three were reverted. The poly gates are unsafe because a widened/`SpValue`
+receiver's own runtime method surface is what answers those names today; the
+union-only gate is safe but buys nothing, since Crystal's own static union
+dispatch already answers the corpus's shapes arm by arm when every arm has the
+method. The durable fix needs the emitted union's MEMBER LIST (one `case` arm per
+member), not just the boolean `cr_value_emitted_union`. Recorded in
+`experiments/2026-11-04-union-string-transform-dispatch.md`. Counts unchanged:
+**PASS 1,579 expected / DIFF 32 / BUILDFAIL 278 / REFUSED 7,268**.
+
 ### M3 iteration 669: render propagation into a block measured and reverted; three dead ends recorded (no source change) (2026-11-04)
 
 The non-render `.class` family (53 programs) includes the very common

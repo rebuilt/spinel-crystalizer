@@ -1,14 +1,45 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 669: render propagation into a block
-  measured and REVERTED — no source change; three dead ends recorded)
-Base commit: `13ab85fe3` (iteration 668, ARGV `to_i` nil tolerance)
+Last updated: 2026-11-04 (iteration 670: union String-transform dispatch —
+  three gate variants measured, all REVERTED; no source change)
+Base commit: `0dafc6e74` (iteration 669, render propagation measured/reverted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,575** adopted from `20261104-225924` (0 regressions against the 1,571
 baseline), **1,579 expected at HEAD** (667 +3, 668 +1); DIFF **32** adopted (0
 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **278**;
 EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,272** adopted (**7,268 expected at
 HEAD**). Corpus is **9,159** programs.
+
+Status (iteration 670, 2026-11-04): **union String-transform dispatch measured
+in three gate variants, all reverted (no source change).** A zero-argument
+String transform (`strip`/`lstrip`/`rstrip`/`upcase`/`downcase`/`capitalize`) on
+a poly/union receiver routed through a runtime-`case` helper (`sp_str1_any`,
+probed standalone to compile and dispatch even with neither arm in the static
+type) was gated three ways: poly/unknown/union (20 programs, **two PASS→DIFF**
+regressions), union-or-poly-SpStr (5 programs, the same
+`test_poly_dispatch_mutated_string` regression) and union-only (3 programs, **no
+transition at all**). All reverted. The poly gates regress because a
+widened/`SpValue` receiver's own runtime method surface answers those names
+today; the union-only gate is safe but buys nothing (Crystal's static union
+dispatch already answers those shapes when every arm has the method). The
+durable fix needs the emitted union's MEMBER LIST. Gate green (`--fast`;
+manifest PASS, inventory PASS at 32 rows). Counts at HEAD unchanged: **PASS
+1,579 expected / DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 278 /
+REFUSED 7,268**. Recorded in
+`experiments/2026-11-04-union-string-transform-dispatch.md`.
+
+Next item, evidence-ordered: (1) the emitted UNION MEMBER LIST — the missing
+fact behind every dispatch rung measured so far (669's render propagation,
+670's three gates, 649/633/636/646): carry the members beside
+`cr_value_emitted_union` and emit one `case` arm per member; (2) a first-class
+`method(:m)` VALUE (134 corpus programs mention `.method(:`; 130 are REFUSED);
+(3) a compile-time `define_method` (needs an analyzer-synthesized scope;
+measured); (4) the remaining class-display row `test_class_own_to_s_inspect_display`;
+(5) the SAME `__enum_` link for `value_leaves_logic` / `nested_while_shared_header`;
+(6) the METHOD-VERSION family (10 DIFF rows); (7) a class-value `.new` surface
+for exceptions (`test_poly_set_backtrace`); (8) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers; (9) the BUILDFAIL frontier (278
+— re-run the survey for the next singleton).
 
 Status (iteration 669, 2026-11-04): **render propagation into a block measured
 and reverted (no source change).** The non-render `.class` family (53 programs)

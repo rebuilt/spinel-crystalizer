@@ -1953,6 +1953,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       further dead ends (compile-time `define_method` needs an analyzer scope,
       nil `<<` on a hash element needs nil-extension, and a raise for unknown
       poly names is unsound) are recorded. Counts unchanged.
+      Iteration 670 measured three gates for a runtime-`case` String-transform
+      dispatch on a poly/union receiver: poly/unknown/union (two PASS→DIFF
+      regressions), union-or-poly-SpStr (the same regression) and union-only (no
+      transition). All reverted; the durable fix is the emitted union's MEMBER
+      LIST (one `case` arm per member), which no gate can substitute for.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
