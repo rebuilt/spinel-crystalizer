@@ -1,16 +1,54 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 697: run `20261105-055305` adopted —
-  1,592 PASS)
-Base commit: `434693d1e` (iteration 696, Hash arity table + split limit)
+Last updated: 2026-11-05 (iteration 698: Ruby's Object#<=> fallback for
+  user-object operands — 1 BUILDFAIL→PASS)
+Base commit: `d5d43c1a6` (iteration 697, run `20261105-055305` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,592** adopted from `20261105-055305` (0 regressions against the 1,591
-baseline), **1,593 expected at HEAD** (696 +1, landed after the run); DIFF **32**
-adopted (0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL
-**273** at HEAD (the run observed 274: `test_splat_builtin_predicate_family` was
-still BUILDFAIL at the run's HEAD and 696 moved it to PASS); EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,259 expected at HEAD** (the run observed 7,259).
-Corpus is **9,159** programs.
+PASS **1,592** adopted from `20261105-055305` (0 regressions), **1,594 expected
+at HEAD** (696 +1 and 698 +1, landed after the run); DIFF **32** adopted (0
+fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **272
+expected at HEAD** (273 at the run's HEAD, 696's splat gain moved one); EXITDIFF
+2; BUILDTIMEOUT 0; REFUSED **7,259 expected at HEAD**. Corpus is **9,159**
+programs.
+
+Status (iteration 698, 2026-11-05): **Ruby's Object#<=> fallback (1
+BUILDFAIL→PASS).** `test_object_spaceship_default` (`o <=> o`, `o <=> C.new`,
+`o <=> D.new`) emitted a native `<=>`, which Crystal's Object does not define.
+`cr_emit_binop_call` now emits Ruby's Object#<=> rule for a pair of user objects
+whose class defines no `<=>` of its own: `(recv == arg ? 0 : nil)` when the
+classes match or either defines `==`, and the static `nil` when the classes
+differ and neither does (Ruby's Object#== is identity there). CRuby probe:
+`Object#<=>` answers 0 for `self == other` and nil otherwise (verified with a
+class whose `==` is always true). Manifest delta exactly ONE program,
+byte-identical to CRuby, **0 PASS regressions**, no new DIFF. Gate green
+(`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger agree=107
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,594 expected / DIFF 32 (0
+fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 272 expected / REFUSED 7,259**.
+Recorded in `experiments/2026-11-05-object-spaceship-default.md`. (The
+`test_sort_by_bool_key` singleton is NOT this fix: it fails inside Crystal's
+stdlib `sort_by!`, which needs a Comparable key — a separate seam.)
+
+Next item, evidence-ordered: (1) the re-iterable / boxed-container VALUE rungs —
+the fact behind every remaining dispatch (691's poly `count` else arm), boxed-store,
+boxed-merge-block and enumerator failure measured so far
+(669/670/677/678/680/682/683/689/691/649/633/636/646); (2) a `sort_by`/`sort_by!`
+whose block answers a NON-Comparable key (Bool, Array, a user object) must route
+through the `sp_sort_by_any` helper (Ruby's comparator), not Crystal's stdlib
+`sort_by!` (`test_sort_by_bool_key`, one measured singleton); (3) the
+one-argument `Array#append` remainder (5 measured exposures) and the
+`update`-block translation (measured, blocked on (1)); (4) the bound-method VALUE
+model (134 programs; measured: 385 `.call` + 51 `&` sites); (5) a compile-time
+`define_method` (needs an analyzer-synthesized scope; measured); (6) the
+METHOD-VERSION family (10 DIFF rows); (7) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (8) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header`; (9) a class-value `.new`
+surface for exceptions (`test_poly_set_backtrace`); (10) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc and
+Time#to_a; (11) `Hash#flatten`'s negative depth; (12) the per-name refusal
+remainder (`<<` 147, `respond_to?` 58); (13) the BUILDFAIL frontier (272 — the
+`20261105-035440` survey's largest cluster is 3 (`Hash(…)#[]=` key kind), then
+248 singletons dominated by `#[]=` key/value kinds and `Array(SpValue)` stores —
+the boxed container model of (1)).
 
 Status (iteration 697, 2026-11-05): **run `20261105-055305` adopted (1,592
 PASS).** The driver's delta run at the iteration-695 HEAD (`910b7f96a`) confirms

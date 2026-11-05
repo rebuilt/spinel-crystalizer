@@ -7868,6 +7868,26 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 698: Ruby's Object#<=> rule for user-object operands (1 BUILDFAIL→PASS) (2026-11-05)
+
+`test_object_spaceship_default` (`o <=> o`, `o <=> C.new`, `o <=> D.new`) could
+not build: the emitter's `<=>` matrix deliberately kept an object-kind pair on
+the native call ("an object kind has Ruby's Object#<=>"), but Crystal's Object
+defines no `<=>` at all. CRuby's rule (probed: a class whose `==` is always true
+answers 0 for two distinct instances, so it is `self == other ? 0 : nil`, not
+identity) is now emitted for a pair of user objects whose class defines no
+`<=>` of its own: `(recv == arg ? 0 : nil)` when the classes match or either
+side defines `==`, and the static `nil` for different classes with no `==` of
+their own. The Bool key case in `test_sort_by_bool_key` is a different seam —
+Crystal's own stdlib `sort_by!` requires a Comparable key — so nothing there
+changed. Manifest delta exactly ONE program,
+`test_object_spaceship_default` **BUILDFAIL→PASS**, byte-identical to CRuby; no
+new DIFF. Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows,
+ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,594 expected /
+DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 272 expected /
+REFUSED 7,259**. Recorded in
+`experiments/2026-11-05-object-spaceship-default.md`.
+
 ### M3 iteration 697: run `20261105-055305` adopted (1,592 PASS) (2026-11-05)
 
 The driver's delta run at the iteration-695 HEAD (`910b7f96a`) confirms **PASS

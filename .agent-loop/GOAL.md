@@ -2111,7 +2111,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       PASS, DIFF 32, BUILDFAIL 273, REFUSED 7,259**. The
       BUILDFAIL survey over `20261105-035440` shows the largest cluster is 3
       (`Hash(…)#[]=` key kind), then 248 singletons dominated by `#[]=` key/value
-      kinds and `Array(SpValue)` stores.
+      kinds and `Array(SpValue)` stores. Iteration 698 lands Ruby's Object#<=>
+      rule for a pair of user objects whose class defines no `<=>`:
+      `(recv == arg ? 0 : nil)` (static nil for different classes with no `==`),
+      fixing `test_object_spaceship_default` BUILDFAIL→PASS with exactly one
+      manifest row and no new DIFF, so HEAD should read **1,594 PASS, DIFF 32,
+      BUILDFAIL 272, REFUSED 7,259**. (The `sort_by_bool_key` singleton is a
+      different seam: Crystal's stdlib `sort_by!` needs a Comparable key.)
       The
       previous adoptions were 1,090 from
       `20261029-014342`

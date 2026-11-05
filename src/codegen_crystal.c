@@ -12456,6 +12456,32 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, "nil");
     return 1;
   }
+  /* Ruby's Object#<=> answers 0 when `self == other` and nil otherwise. Crystal
+     has no `<=>` on Object at all, so a pair of user objects (whose class
+     defines no `<=>`) kept the native call and failed to build. Emit Ruby's
+     rule instead: the class's own `==` where it has one, reference equality
+     otherwise (the emitted spelling is the same expression either way).
+     Objects of DIFFERENT classes with no `==` of their own answer nil
+     statically, as Ruby's Object#== does. */
+  if (recv >= 0 && argc == 1 && sp_streq(name, "<=>") &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    TyKind a = comp_ntype(g->c, recv), b2 = comp_ntype(g->c, argv[0]);
+    if (ty_is_object(a) && ty_is_object(b2)) {
+      int same_cls = ty_object_class(a) == ty_object_class(b2);
+      int has_eq = cr_user_method_ok(g, "==", a, 0) ||
+                   cr_user_method_ok(g, "==", b2, 0);
+      if (same_cls || has_eq) {
+        buf_puts(b, "(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, " == ");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, " ? 0 : nil)");
+        return 1;
+      }
+      buf_puts(b, "nil");
+      return 1;
+    }
+  }
   /* An ORDERED comparison of a String with a definite non-String operand: Ruby
      asks `<=>`, which answers nil, and raises ArgumentError
      ("comparison of String with <operand> failed"). Crystal's String#< takes
