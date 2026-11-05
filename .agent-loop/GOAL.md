@@ -1728,6 +1728,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_zip_many_operands` **BUILDFAIL→PASS** over a 3-program manifest
       delta (one PASS holds, one BUILDFAIL stays, 0 regressions), so the next
       adoption should read **1,549 PASS, DIFF 37, BUILDFAIL 295**.
+      Iteration 639 special-cases `[].transpose`: the boxed empty literal made
+      Crystal's `Enumerable.element_type` macro run on an `SpValue`; an empty
+      array literal receiver now emits `([] of Int64)` —
+      `test_issue_3223` **BUILDFAIL→PASS** (1-program HASH-only manifest delta,
+      0 regressions), so the next adoption should read **1,550 PASS, DIFF 37,
+      BUILDFAIL 294**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

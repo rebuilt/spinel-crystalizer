@@ -14902,6 +14902,16 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     cr_emit_block(b, g, block, 0, recv, "times");
     return 1;
   }
+  /* `[].transpose`: Crystal's Array#transpose derives the element type from
+     the elements (`Enumerable.element_type`), and an EMPTY boxed literal
+     (`Array(SpValue).new`) makes it call that macro on an SpValue and fail to
+     compile. Ruby's answer is simply []. */
+  if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "transpose") &&
+      nt_kind(g->nt, recv) == NK_ArrayNode) {
+    int ten = 0;
+    nt_arr(g->nt, recv, "elements", &ten);
+    if (ten == 0) { buf_puts(b, "([] of Int64)"); return 1; }
+  }
   /* Ruby's String#to_s answers the receiver ITSELF, and the backend's mutable
      String (SpStr) is that String: converting to a Crystal String first would
      hand the callee a COPY, so a mutation it makes would be lost to the

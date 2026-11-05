@@ -7798,6 +7798,19 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 639: `[].transpose` on a boxed empty literal (1 BUILDFAIL→PASS) (2026-11-04)
+
+Crystal's `Array#transpose` derives its element type with
+`Enumerable.element_type`, which calls `each` on an element; the emitter boxes
+an empty literal (`[]`) as `Array(SpValue).new` in that call context, so
+`[].transpose` ran the macro on an `SpValue` and failed to compile. A
+`transpose` call whose receiver is a provably empty array literal now emits
+`([] of Int64)` — Ruby's empty answer, with no element type for the library
+macro to inspect. `test_issue_3223` is byte-identical to CRuby; manifest delta
+is exactly that program (HASH-only), **0 regressions**. Gate green
+(`JOBS=12`; ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-04-empty-transpose.md`.
+
 ### M3 iteration 638: `zip` on a union receiver, and Ruby's padding (1 BUILDFAIL→PASS) (2026-11-04)
 
 Two seams in `zip_many_operands`: `[[0,1], "s"][0].zip(…)` has the type
