@@ -1,13 +1,50 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 647: run `20261104-173625` adopted — 1,555
-PASS, the two owed BUILDFAIL→PASS rows)
-Base commit: `dbd0e51aa` (iteration 646, poly IO measured)
+Last updated: 2026-11-04 (iteration 648: a maybe-nil user-method binding
+asserts at a receiver read — 1 BUILDFAIL→PASS)
+Base commit: `61de805ff` (iteration 647, run `20261104-173625` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,555** adopted from `20261104-173625` (0 regressions against the 1,553
-baseline), **1,555 at HEAD**; DIFF **37** adopted (**0 fixable**, 31 structural /
-6 environmental, **0 rows owed**); BUILDFAIL **290**; EXITDIFF 2; BUILDTIMEOUT
-0; REFUSED **7,275**. Corpus is **9,159** programs.
+baseline), **1,556 expected at HEAD** (648 +1); DIFF **37** adopted (**0
+fixable**, 31 structural / 6 environmental, **0 rows owed**); BUILDFAIL **290**
+adopted (**289 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+**7,275**. Corpus is **9,159** programs.
+
+Status (iteration 648, 2026-11-04): **a maybe-nil user-method binding asserts
+at a receiver read (1 BUILDFAIL→PASS).** `cr_local_write_may_nil()` already
+recognised a local whose single write is a bare call to a user method whose
+tail may answer nil (`def maybe(b) = b ? io : nil`), but it was only consulted
+for an array `concat` argument. Crystal infers such a local as `T | Nil` while
+the analyzer typed the call concretely, so a receiver read (`s.puts`) had no
+method on Nil. The function now accepts a WRITE node as well as a read, and the
+first-binding rule that marks pop/shift/read/wait_readable/getter locals as
+`nilable_locals` also marks such a call binding (guarded by "some read is not
+nil-safe"), so a receiver read asserts (Ruby's NoMethodError on nil) and a
+nil-tolerant read keeps the union. Manifest delta 81 programs (the pin changes
+`.not_nil!` emission), the targeted run keeps its 56 PASSes and moves
+`test_poly_string_aref_regexp` **BUILDFAIL→PASS**, **0 regressions**.
+`test_poly_io_handle_methods` still needs its `putc`/`write`/`read` run-time
+dispatch. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2). Counts
+at HEAD: **PASS 1,556 / DIFF 37 (0 fixable; 0 rows owed) / EXITDIFF 2 /
+BUILDFAIL 289 / REFUSED 7,275**. Recorded in
+`experiments/2026-11-04-maybe-nil-return-binding.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,556
+PASS / DIFF 37 / BUILDFAIL 289 / REFUSED 7,275**; (2) the boxed dispatch /
+container model (a run-time kind dispatch for poly receivers, plus the typed
+element surface; would close the 633/636/646 dead ends); (3) the rest of the
+maybe-nil return model (a CALL receiver like `s.set(...)` in a receiver
+position); (4) the remaining `yield_receiver_builtin_*` worksheet row
+`array_hash_string_more_shared` (its Symbol `next` arm is impossible; the rest
+is helper work); (5) the RE-ITERABLE enumerator value (`enumerator-values`
+family); (6) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (7) a first-class `method(:m)` VALUE;
+(8) the SAME `__enum_` link for `value_leaves_logic` /
+`nested_while_shared_header`; (9) `test_hoisted_arg_keeps_nil` (nilable element
+read + dynamic `+`); (10) the local gap model's typed-read wall
+(`test_loop_bounded_index_read`, alias copy in
+`test_nil_narrowing_flag_window`); (11) the method-version family (11 DIFF
+rows); (12) the BUILDFAIL frontier (289).
 
 Status (iteration 647, 2026-11-04): **run `20261104-173625` adopted (1,555
 PASS).** The driver's full run at the iteration-646 HEAD (`dbd0e51aa`) confirms

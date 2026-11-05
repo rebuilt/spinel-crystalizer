@@ -1781,6 +1781,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       644–645 (both BUILDFAIL→PASS). The baseline is re-baselined in place; the
       inventory was already clean at 37 rows (0 fixable, 31 structural, 6
       environmental).
+      Iteration 648 marks a local bound from a user method whose tail may
+      answer nil as nilable (the receiver read asserts), reusing the
+      `nilable_locals` pin and `cr_local_write_may_nil` (now accepting a write
+      node) — `test_poly_string_aref_regexp` **BUILDFAIL→PASS** over an
+      81-program manifest delta (56 PASSes hold, 0 regressions), so the next
+      adoption should read **1,556 PASS, DIFF 37, BUILDFAIL 289**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

@@ -7318,7 +7318,14 @@ static int cr_local_write_call(CrGen *g, int id) {
    tail may answer nil (`def maybe(b) = b ? [1] : nil`): Crystal types the
    local's value nilable even though the analyzer typed the call concretely. */
 static int cr_local_write_may_nil(CrGen *g, int id) {
-  int call = cr_local_write_call(g, id);
+  int call;
+  if (id >= 0 && nt_kind(g->nt, id) == NK_LocalVariableWriteNode) {
+    call = nt_ref(g->nt, id, "value");
+    while (call >= 0 && nt_kind(g->nt, call) == NK_ParenthesesNode)
+      call = cr_single_expr(g->nt, nt_ref(g->nt, call, "body"));
+  } else {
+    call = cr_local_write_call(g, id);
+  }
   if (call < 0 || nt_ref(g->nt, call, "block") >= 0) return 0;
   if (nt_ref(g->nt, call, "receiver") >= 0) return 0;
   const char *nm = nt_str(g->nt, call, "name");
@@ -23210,6 +23217,14 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
            result UNKNOWN, which the general rule below excludes). */
         if (name && (cr_call_named(g, val, "wait_readable") ||
                      cr_call_named(g, val, "select")))
+          cr_pin_add_local(g, &g->nilable_locals, id, name);
+        /* A FIRST BINDING from a user method whose tail may answer nil
+           (`s = maybe(true)` with `def maybe(b) = b ? io : nil`): Crystal
+           types the local nilable while the analyzer typed the call
+           concretely, so a receiver read must assert (Ruby's NoMethodError on
+           nil) and a nil-tolerant read keeps the union. */
+        if (name && cr_local_write_may_nil(g, id) &&
+            !cr_all_reads_nil_safe(&g->nil_uses, name))
           cr_pin_add_local(g, &g->nilable_locals, id, name);
         /* A local bound from a GETTER over a nilable ivar (`m = holder.h`)
            carries a nilable emitted value; a receiver read then asserts

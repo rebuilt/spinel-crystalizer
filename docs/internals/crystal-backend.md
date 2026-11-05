@@ -7798,6 +7798,24 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 648: a maybe-nil user-method binding asserts at a receiver read (1 BUILDFAIL→PASS) (2026-11-04)
+
+`cr_local_write_may_nil()` already recognised a local whose single write is a
+bare call to a user method whose tail may answer nil (`def maybe(b) = b ? io :
+nil`), but it was only consulted for an array `concat` argument. Crystal infers
+such a local as `T | Nil` while the analyzer typed the call concretely, so a
+receiver read (`s.puts`) had no method on Nil. The function now accepts a WRITE
+node as well as a read, and the first-binding rule that marks
+pop/shift/read/wait_readable/getter locals as `nilable_locals` also marks such a
+call binding (guarded by "some read is not nil-safe"), so a receiver read
+asserts (Ruby's NoMethodError on nil) and a nil-tolerant read keeps the union.
+Manifest delta 81 programs (the pin changes `.not_nil!` emission), the targeted
+run keeps its 56 PASSes and moves `test_poly_string_aref_regexp`
+**BUILDFAIL→PASS**, **0 regressions**. `test_poly_io_handle_methods` still needs
+its `putc`/`write`/`read` run-time dispatch. Gate green (`JOBS=12`; ledger
+agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-04-maybe-nil-return-binding.md`.
+
 ### M3 iteration 647: run `20261104-173625` adopted (1,555 PASS) (2026-11-04)
 
 The driver's full run at the iteration-646 HEAD (`dbd0e51aa`) reports **PASS
