@@ -6741,7 +6741,12 @@ static int cr_local_binds_yield(CrGen *g, int id) {
 /* An operator operand that is a nilable slot (an ivar declared `T?` or a local
    bound to a maybe-nil call) asserts `.not_nil!`: Ruby fails on a nil receiver
    or operand at exactly that use. */
+static void cr_emit_operand_nn_cmp(CrGen *g, int id, Buf *b, int cmp);
+static int cr_call_may_nil(CrGen *g, int call);
 static void cr_emit_operand_nn(CrGen *g, int id, Buf *b) {
+  cr_emit_operand_nn_cmp(g, id, b, 0);
+}
+static void cr_emit_operand_nn_cmp(CrGen *g, int id, Buf *b, int cmp) {
   int paren = cr_needs_parens(g, id) || cr_node_is_blockcall(g, id);
   if (paren) buf_puts(b, "(");
   cr_emit_expr(g, id, b);
@@ -6758,6 +6763,11 @@ static void cr_emit_operand_nn(CrGen *g, int id, Buf *b) {
   /* A method whose tail iterator has a valued break answers that value in
      Ruby; Crystal's inferred type may add Nil around the no-break path. */
   if (!assert_nil) assert_nil = cr_call_valued_break(g, id);
+  /* A user method whose tail may answer nil (an `until`/`while` loop tail, an
+     if without an else) is emitted as `T | Nil`; Ruby raises NoMethodError on
+     the nil arm at an arithmetic operand, so it asserts there. A COMPARISON
+     keeps the union (`x == nil` is legal). */
+  if (!assert_nil && !cmp) assert_nil = cr_call_may_nil(g, id);
   if (assert_nil) buf_puts(b, ".not_nil!");
 }
 
@@ -7423,6 +7433,15 @@ static int cr_call_may_nil(CrGen *g, int call) {
                               rrecv < 0);
   if (!cs || cs->body < 0) return 0;
   int mi = (int)(cs - g->c->scopes);
+  /* A method whose TAIL is a `while`/`until` loop answers nil on its normal
+     exit (a `break` value is the only other answer), so Crystal types the call
+     `T | Nil` even when the analyzer's shared-handle tail walk says otherwise. */
+  if (cs->body >= 0) {
+    int tail = cr_tail_stmt(g, cs->body);
+    if (tail >= 0 && (nt_kind(g->nt, tail) == NK_WhileNode ||
+                      nt_kind(g->nt, tail) == NK_UntilNode))
+      return 1;
+  }
   return an_tail_answers_nil(g->c, mi) || cs->ret_obj_may_nil;
 }
 

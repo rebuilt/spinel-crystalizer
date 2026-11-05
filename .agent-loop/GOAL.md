@@ -1962,6 +1962,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       EXITDIFF 2 / BUILDFAIL 278 / REFUSED 7,268**, its four transitions exactly
       iterations 667–668 (all REFUSED→PASS), 0 regressions, the baseline
       re-baselined in place (four rows); the DIFF inventory is clean at 32 rows.
+      Iteration 672 asserts a maybe-nil user-method CALL at an ARITHMETIC operand
+      (`cr_emit_operand_nn`'s last resort is `cr_call_may_nil`; comparisons keep
+      the union) and teaches `cr_call_may_nil` that a `while`/`until` body TAIL
+      answers nil — `test_while_tail_return_type` **BUILDFAIL→PASS**, manifest
+      delta 44 programs (all run, 0 PASS regressions), so the next adoption
+      should read **1,580 PASS, DIFF 32, BUILDFAIL 277, REFUSED 7,268**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

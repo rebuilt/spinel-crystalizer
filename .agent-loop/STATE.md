@@ -1,13 +1,51 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 671: run `20261105-000407` adopted —
-  1,579 PASS)
-Base commit: `b37dcdc0d` (iteration 670, union dispatch measured/reverted)
+Last updated: 2026-11-05 (iteration 672: a maybe-nil call asserts at an
+  arithmetic operand; a loop tail answers nil — 1 BUILDFAIL→PASS)
+Base commit: `256fb226e` (iteration 671, run `20261105-000407` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,579** adopted from `20261105-000407` (0 regressions against the 1,575
-baseline); DIFF **32** adopted (**0 fixable**, 26 structural / 6 environmental,
-**0 rows owed**); BUILDFAIL **278**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
-**7,268**. Corpus is **9,159** programs.
+baseline), **1,580 expected at HEAD** (672 +1); DIFF **32** adopted (0 fixable,
+26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **278** adopted
+(**277 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,268**.
+Corpus is **9,159** programs.
+
+Status (iteration 672, 2026-11-05): **a maybe-nil method call asserts at an
+arithmetic operand; a loop tail answers nil (1 BUILDFAIL→PASS).**
+`def count_up(x); until false; return x * 2 if x > 3; x += 1; end; end` then
+`puts count_up(1) + 10` failed with `undefined method '+' for Nil` — Crystal
+types a loop tail `T | Nil` (the normal exit answers nil) while the analyzer's
+shared-handle tail walk said the tail answers no nil. Two probes pinned the
+halves: an explicit-nil tail DID assert at the operand, a `until` tail did not,
+and no maybe-nil user-method CALL was asserted at a binop at all.
+`cr_emit_operand_nn` is split (`cr_emit_operand_nn_cmp(..., cmp)`, the old name
+kept as the `cmp = 0` wrapper) and its last resort is `cr_call_may_nil(g, id)` —
+a user method whose tail may answer nil asserts at an arithmetic operand exactly
+where Ruby raises NoMethodError, while a COMPARISON keeps the union (`x == nil`
+is legal). `cr_call_may_nil` now also answers maybe-nil when the callee's body
+TAIL is a `while`/`until` node (its normal exit is nil; a `break` value is the
+only other answer). Manifest delta 44 programs (the operand assert is broad),
+all emitted and run: exactly one transition — `test_while_tail_return_type`
+**BUILDFAIL→PASS** — and **0 PASS regressions**. Gate green (`JOBS=12`; ledger
+agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,580 expected / DIFF 32
+(0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 277 expected / REFUSED
+7,268**. Recorded in
+`experiments/2026-11-05-maybe-nil-operand-and-loop-tail.md`.
+
+Next item, evidence-ordered: (1) the emitted UNION MEMBER LIST — the missing fact
+behind every dispatch rung measured so far (669/670/649/633/636/646); note 670
+measured that the union-only gate is neutral alone, so the member list must come
+with a per-arm rewrite, not a blanket helper; (2) a first-class `method(:m)`
+VALUE (134 corpus programs mention `.method(:`; 130 are REFUSED); (3) a
+compile-time `define_method` (needs an analyzer-synthesized scope; measured);
+(4) the METHOD-VERSION family (10 DIFF rows — the alias/version tests pin
+"the definition in effect where it appears", so an alias needs the same version
+selection); (5) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (6) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header`; (7) a class-value `.new`
+surface for exceptions (`test_poly_set_backtrace`); (8) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers; (9) the BUILDFAIL frontier (277
+— re-run the survey for the next singleton).
 
 Status (iteration 671, 2026-11-05): **run `20261105-000407` adopted (1,579
 PASS).** The driver's delta run at the iteration-670 HEAD (`b37dcdc0d`) confirms

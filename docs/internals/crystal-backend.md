@@ -7868,6 +7868,26 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 672: a maybe-nil method call asserts at an arithmetic operand; a loop tail answers nil (1 BUILDFAIL→PASS) (2026-11-05)
+
+`def count_up(x); until false; return x * 2 if x > 3; x += 1; end; end` then
+`puts count_up(1) + 10` failed with `undefined method '+' for Nil`: Crystal types
+a loop tail `T | Nil` (the normal exit answers nil) while the analyzer's
+shared-handle tail walk said the tail answers no nil. Two probes pinned the
+halves — `def f(x) = x > 0 ? 1 : nil` DID assert at the operand, a `until` tail
+did not, and no maybe-nil user-method CALL was asserted at a binop at all.
+`cr_emit_operand_nn` is split (`cr_emit_operand_nn_cmp(..., cmp)`, old name kept
+as the `cmp = 0` wrapper) and its last resort is `cr_call_may_nil(g, id)` — a
+user method whose tail may answer nil asserts at an arithmetic operand exactly
+where Ruby raises NoMethodError, while a COMPARISON keeps the union (`x == nil`
+is legal). `cr_call_may_nil` now also answers maybe-nil when the callee's body
+TAIL is a `while`/`until` node (its normal exit is nil; a `break` value is the
+only other answer). The target is byte-identical to CRuby; the manifest delta is
+44 programs (the operand assert is broad), all emitted and run, with exactly one
+transition — `test_while_tail_return_type` **BUILDFAIL→PASS** — and **0 PASS
+regressions**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
+Recorded in `experiments/2026-11-05-maybe-nil-operand-and-loop-tail.md`.
+
 ### M3 iteration 671: run `20261105-000407` adopted (1,579 PASS) (2026-11-05)
 
 The driver's delta run at the iteration-670 HEAD (`b37dcdc0d`) confirms **PASS
