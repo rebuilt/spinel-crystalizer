@@ -1,15 +1,46 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 641: a user `hash` reader and `eql?`
-keyed Hash — 1 BUILDFAIL→PASS)
-Base commit: `8bc78422a` (iteration 640, union String transforms)
+Last updated: 2026-11-04 (iteration 642: run `20261104-164942` adopted — 1,553
+PASS, the five owed transitions)
+Base commit: `d609976f5` (iteration 641, user `hash` reader / `eql?` keys)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,548** adopted from `20261104-155711` (0 regressions against the 1,546
-baseline), **1,553 expected at HEAD** (638 +1, 639 +1, 640 +2, 641 +1); DIFF
-**37** adopted (**0 fixable**, 31 structural / 6 environmental, **0 rows
-owed**); BUILDFAIL **296** adopted (**292 expected at HEAD**); EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,276** adopted (**7,275 expected at HEAD**). Corpus
-is **9,159** programs.
+PASS **1,553** adopted from `20261104-164942` (0 regressions against the 1,548
+baseline), **1,553 at HEAD**; DIFF **37** adopted (**0 fixable**, 31 structural /
+6 environmental, **0 rows owed**); BUILDFAIL **292**; EXITDIFF 2; BUILDTIMEOUT
+0; REFUSED **7,275**. Corpus is **9,159** programs.
+
+Status (iteration 642, 2026-11-04): **run `20261104-164942` adopted (1,553
+PASS).** The driver's full run at the iteration-641 HEAD (`d609976f5`) confirms
+**PASS 1,553 / DIFF 37 / EXITDIFF 2 / BUILDFAIL 292 / REFUSED 7,275** over
+9,159 programs, and `crystal_corpus_gate.sh` reports PASS (1,548 baselined, 0
+regressions). Its five transitions are exactly iterations 638–641:
+`test_zip_many_operands`, `test_issue_3223`,
+`test_poly_recv_str_transform_class_method` and `test_hash_reader_as_key`
+BUILDFAIL→PASS, plus
+`test_poly_recv_string_shortcut_beside_class_method` REFUSED→PASS. The baseline
+is re-baselined IN PLACE (five changed status rows, order and row count
+unchanged); the DIFF inventory was already clean at **37 classified rows: 0
+fixable, 31 structural, 6 environmental**. Gate green (`JOBS=12`; ledger
+agree=107 refuse=19 diverge=2). No experiment note (no source change).
+
+Next item, evidence-ordered: (1) the reopened-builtin DISPATCH model — a user
+method on a reopened builtin (`Int#abs = "int-abs"`) currently overrides the
+stdlib method Crystal itself calls (`self >> count.abs`), so it must be emitted
+under a helper name with the program's own calls routed to it
+(`test_yield_receiver_builtin_reopened`; the struct spelling of 627 is the
+first, insufficient piece); (2) the boxed dispatch/container model (a poly
+receiver's own methods, plus the typed element surface; would close the
+633/636 dead ends); (3) the remaining `yield_receiver_builtin_*` worksheet row
+`array_hash_string_more_shared` (its Symbol `next` arm is impossible; the rest
+is helper work); (4) the RE-ITERABLE enumerator value (`enumerator-values`
+family); (5) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (6) a first-class `method(:m)` VALUE;
+(7) the SAME `__enum_` link for `value_leaves_logic` /
+`nested_while_shared_header`; (8) `test_hoisted_arg_keeps_nil` (nilable element
+read + dynamic `+`); (9) the local gap model's typed-read wall
+(`test_loop_bounded_index_read`, alias copy in
+`test_nil_narrowing_flag_window`); (10) the method-version family (11 DIFF
+rows); (11) the BUILDFAIL frontier (292).
 
 Status (iteration 641, 2026-11-04): **a user `hash` reader and `eql?` keyed
 Hash (1 BUILDFAIL→PASS).** Crystal's Hash calls the key's 0-argument `hash` and

@@ -1746,6 +1746,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       uses) — `test_hash_reader_as_key` **BUILDFAIL→PASS** over a 2-program
       manifest delta (one PASS holds, 0 regressions), so the next adoption
       should read **1,553 PASS, DIFF 37, BUILDFAIL 292**.
+      Iteration 642 adopted run `20261104-164942`: **1,553 PASS / DIFF 37 /
+      BUILDFAIL 292 / REFUSED 7,275** at the iteration-641 HEAD, 0 regressions
+      against the 1,548 baseline; its five transitions are exactly iterations
+      638–641 (four BUILDFAIL→PASS and one REFUSED→PASS). The baseline is
+      re-baselined in place; the inventory was already clean at 37 rows (0
+      fixable, 31 structural, 6 environmental).
       The
       previous adoptions were 1,090 from
       `20261029-014342`

@@ -3371,7 +3371,7 @@ REFUSED     test_hash_predicates_merge_minby_wave10
 REFUSED     test_hash_range_enum_extensions
 REFUSED     test_hash_range_key
 REFUSED     test_hash_range_reopen_enum_names
-BUILDFAIL   test_hash_reader_as_key
+PASS        test_hash_reader_as_key
 REFUSED     test_hash_reader_dispatch
 REFUSED     test_hash_reduce_inject_ewi
 REFUSED     test_hash_reduce_predicate
@@ -4386,7 +4386,7 @@ REFUSED     test_issue_3219
 REFUSED     test_issue_3220
 PASS        test_issue_3221
 BUILDFAIL   test_issue_3222
-BUILDFAIL   test_issue_3223
+PASS        test_issue_3223
 REFUSED     test_issue_3224
 PASS        test_issue_3225
 REFUSED     test_issue_3226
@@ -6171,8 +6171,8 @@ PASS        test_poly_recv_map_join
 PASS        test_poly_recv_range_sym_hash_dispatch
 REFUSED     test_poly_recv_repeated_each_index
 REFUSED     test_poly_recv_runtime_regex_scan
-REFUSED     test_poly_recv_string_shortcut_beside_class_method
-BUILDFAIL   test_poly_recv_str_transform_class_method
+PASS        test_poly_recv_string_shortcut_beside_class_method
+PASS        test_poly_recv_str_transform_class_method
 REFUSED     test_poly_recv_to_i_user
 REFUSED     test_poly_recv_two_arg_slice
 REFUSED     test_poly_recv_user_operator_arg
@@ -9142,7 +9142,7 @@ PASS        test_zip_block_nil_elem
 PASS        test_zip_block_tuples
 PASS        test_zip_block_unrelated_method
 REFUSED     test_zip_boxed_receiver_argument_order
-BUILDFAIL   test_zip_many_operands
+PASS        test_zip_many_operands
 REFUSED     test_zip_poly_operands
 REFUSED     test_zip_product_splat
 PASS        test_zip_range_stops_at_receiver

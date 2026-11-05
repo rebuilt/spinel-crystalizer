@@ -7798,6 +7798,22 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 642: run `20261104-164942` adopted (1,553 PASS) (2026-11-04)
+
+The driver's full run at the iteration-641 HEAD (`d609976f5`) reports **PASS
+1,553 / DIFF 37 / EXITDIFF 2 / BUILDFAIL 292 / REFUSED 7,275** over 9,159
+programs, and `crystal_corpus_gate.sh` reports PASS (1,548 baselined, 0
+regressions). Its five transitions are exactly iterations 638–641:
+`test_zip_many_operands`, `test_issue_3223`,
+`test_poly_recv_str_transform_class_method` and `test_hash_reader_as_key`
+BUILDFAIL→PASS, plus
+`test_poly_recv_string_shortcut_beside_class_method` REFUSED→PASS. The baseline
+is re-baselined IN PLACE (five changed status rows, order and row count
+unchanged); the DIFF inventory was already clean at **37 classified rows: 0
+fixable, 31 structural, 6 environmental**. Gate green (`JOBS=12`; ledger
+agree=107 refuse=19 diverge=2). No experiment note: this step changed no
+emitter or runtime code.
+
 ### M3 iteration 641: a user `hash` reader and `eql?` keyed Hash (1 BUILDFAIL→PASS) (2026-11-04)
 
 Crystal's Hash calls the key's 0-argument `hash` and requires an Integer, so a
