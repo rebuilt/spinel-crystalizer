@@ -7868,6 +7868,26 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 710: boxed-element dispatch measured (no source change) (2026-11-05)
+
+The frontier's top item — a call on a value read from a boxed hash/array — was
+measured on `test_hash_one_class_values_bounds` and found to be THREE coupled
+facts behind one first error. (1) A zero-argument `values`/`keys` on a pinned
+boxed hash answers an Array of SpValues; adding that arm to `cr_recv_pin_kind`
+makes `@h.values()[0].n` emit `sp_send_any(…)` correctly (patch recorded).
+(2) `h.fetch(…)` is a DIFFERENT shape: the fetch path already UNBOXES to the
+analyzer type (`sp_unbox_as(w, Item)`), so it must not be claimed as boxed.
+(3) A local bound from a boxed index read (`v = h[k]`) holds the SpValue and
+needs the `poly_elems` registration, but that shares `cr_recv_boxed` with the
+fetch-unbox decision and re-opens `w.not_nil!.n`; the program then fails one line
+later. Landing the pieces separately regresses a path the other relies on, so the
+correct fix is one "this expression emits an SpValue" predicate with the fetch
+exception plus the local registration. All patches were reverted; the tree is at
+HEAD. Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger
+agree=107 refuse=19 diverge=2). Counts unchanged: **PASS 1,605 / DIFF 32 (0
+fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 270 / REFUSED 7,250**. Recorded in
+`experiments/2026-11-05-boxed-element-dispatch-measured.md`.
+
 ### M3 iteration 709: multi-argument push/append onto a widening fresh literal (1 REFUSED→PASS) (2026-11-05)
 
 Iteration 703's lift was gated on ONE argument, so `test_array_push_lift_root`'s

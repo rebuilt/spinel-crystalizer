@@ -2210,6 +2210,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       no exposure (a fresh builtin-call receiver lift was measured and dropped:
       corpus-neutral, and it exposed `String#bytes`), so HEAD should read
       **1,605 PASS, DIFF 32, BUILDFAIL 270, REFUSED 7,250**.
+      Iteration 710 measured the boxed-element dispatch rung and landed nothing:
+      the `values()[i]` fix, `fetch`'s (already-unboxing) exception and the
+      local-bound-from-boxed-read registration share one `cr_recv_boxed`
+      decision, so separate patches re-open each other's paths; the measured
+      patches and the single-predicate plan are recorded for the next attempt.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
