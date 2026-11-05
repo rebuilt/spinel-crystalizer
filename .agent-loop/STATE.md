@@ -1,16 +1,60 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 657: blockless select/reject answers
-  Ruby's Enumerator — 1 BUILDFAIL→PASS)
-Base commit: `2aaae03e8` (iteration 656, the first-class Enumerator value)
+Last updated: 2026-11-04 (iteration 658: per-argument print context + a
+  program `hash` fed to Crystal's hasher — 2 PASS)
+Base commit: `2991585c4` (iteration 657, blockless select/reject)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,559** adopted from `20261104-183029` (0 regressions against the 1,555
-baseline), **1,567 expected at HEAD** (653 +2, 655 +1, 656 +4, 657 +1); DIFF
-**37** adopted (**33 expected at HEAD**; 0 fixable, 31 structural / 6
-environmental; **4 rows owed for removal** once the driver's full run flips
-them); BUILDFAIL **286** adopted (**283 expected at HEAD**); EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,275** adopted (**7,274 expected at HEAD**). Corpus
-is **9,159** programs.
+baseline), **1,569 expected at HEAD** (653 +2, 655 +1, 656 +4, 657 +1, 658 +2);
+DIFF **37** adopted (**32 expected at HEAD**; 0 fixable, 31 structural / 6
+environmental; **5 rows owed for removal** once the driver's full run flips
+them); BUILDFAIL **286** adopted (**284 expected at HEAD**, one is a recorded
+REFUSED→BUILDFAIL exposure); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,275**
+adopted (**7,272 expected at HEAD**). Corpus is **9,159** programs.
+
+Status (iteration 658, 2026-11-04): **per-argument print context and a program
+`hash` fed to Crystal's hasher (2 PASS: 1 DIFF→PASS, 1 REFUSED→PASS, plus one
+REFUSED→BUILDFAIL exposure).** `cr_emit_call`'s output-helper arm set
+`g->nil_ok`/`class_render` once before the argument loop, but every child
+emission clears the flag, so every argument after the first lost Ruby's
+nil-tolerant read — `p h[:missing]` emitted `h[:missing]?` while
+`p 0, h[:missing]` emitted `h[:missing]` and raised KeyError; the flags are now
+set per ARGUMENT. And a program's 0-parameter `def hash` was emitted as
+`def hash()`, which Crystal's Hash never calls (it calls `hash(hasher)`), so it
+never ran; a program class now also emits
+`def hash(hasher); hasher.int(hash); end` (gated by
+`cr_rb_builtin_class_name` so a reopened Crystal builtin keeps its own hasher,
+and skipped for Structs), which buckets with the program's own hash and runs its
+side effects. Manifest delta 24 programs, all emitted and run:
+`test_hash_key_user_hash_only` **DIFF→PASS**,
+`test_cmethod_default_new_subclass` **REFUSED→PASS**, and one recorded
+REFUSED→BUILDFAIL exposure
+(`test_namespaced_class_named_like_builtin_module`), **0 PASS regressions**. Gate
+green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS
+1,569 expected / DIFF 32 expected (0 fixable; 5 inventory rows owed for
+removal) / EXITDIFF 2 / BUILDFAIL 284 expected / REFUSED 7,272**. Recorded in
+`experiments/2026-11-04-print-args-and-user-hash.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,569
+PASS / DIFF 32 / BUILDFAIL 284 / REFUSED 7,272**, and that adoption removes the
+five PASS-flipped inventory rows; (2) the boxed/kind dispatch model (the general
+form of 649 and the 633/636/646 dead ends: a union's element kinds need one
+branch per kind); (3) the remaining `yield_receiver_builtin_*` worksheet row
+`array_hash_string_more_shared` (String/Hash `clear`, Hash
+`compact`/`to_a`/`entries`/`fetch_values`, Array-only
+`concat`/`deconstruct`/`difference`/`intersection`/`to_ary`/`union`,
+`flatten(n)`/`max(n)`/`min(n)`/`insert(n)` — helper work); (4) a first-class
+`method(:m)` VALUE (134 corpus programs mention `.method(:`; 130 are REFUSED);
+(5) the remaining class-display row `test_class_own_to_s_inspect_display` (the
+class-value object must carry the class and dispatch the program's own
+`to_s`/`inspect`); (6) `test_namespaced_class_named_like_builtin_module` (the
+exposure above: `.class` of a namespaced user class in a print position); (7)
+the SAME `__enum_` link for `value_leaves_logic` (BUILDFAIL) /
+`nested_while_shared_header` (DIFF); (8) `test_hoisted_arg_keeps_nil`; (9) the
+local gap model's typed-read wall; (10) the method-version family (11 DIFF
+rows); (11) a class-value `.new` surface for exceptions
+(`test_poly_set_backtrace`); (12) the BUILDFAIL frontier (284 — re-run the
+survey for the next cluster).
 
 Status (iteration 657, 2026-11-04): **blockless `select`/`reject` answers
 Ruby's Enumerator (1 BUILDFAIL→PASS).** Ruby's blockless

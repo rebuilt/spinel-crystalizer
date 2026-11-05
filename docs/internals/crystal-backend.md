@@ -7868,6 +7868,27 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 658: per-argument print context and a program `hash` fed to Crystal's hasher (2 PASS) (2026-11-04)
+
+`cr_emit_call`'s output-helper arm set `g->nil_ok` (and `class_render`) ONCE
+before the argument loop, but every child emission clears the flag, so every
+argument after the first lost Ruby's nil-tolerant read: `p h[:missing]` emitted
+`h[:missing]?` while `p 0, h[:missing]` emitted `h[:missing]` and raised
+KeyError. The flags are now set per ARGUMENT. Separately, a program's
+0-parameter `def hash` was emitted as `def hash()` — which Crystal's Hash never
+calls (it calls `hash(hasher)`, answered by the default Object implementation) —
+so it never ran and its side effects (a counter) never happened; a program class
+(`cr_rb_builtin_class_name` keeps a reopened builtin's own hasher) now also
+emits `def hash(hasher); hasher.int(hash); end`, which buckets with the
+program's own hash (Ruby's collisions included). The manifest delta is 24
+programs, all emitted and run: `test_hash_key_user_hash_only` **DIFF→PASS**,
+`test_cmethod_default_new_subclass` **REFUSED→PASS** (its `method 'class' is not
+in the Crystal subset` refusal came from a non-first `p` argument), and one
+recorded REFUSED→BUILDFAIL exposure
+(`test_namespaced_class_named_like_builtin_module`), **0 PASS regressions**. Gate
+green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2). Recorded in
+`experiments/2026-11-04-print-args-and-user-hash.md`.
+
 ### M3 iteration 657: blockless `select`/`reject` answers Ruby's Enumerator (1 BUILDFAIL→PASS) (2026-11-04)
 
 Ruby's blockless `select`/`reject`/`find_all`/`filter` answers an Enumerator

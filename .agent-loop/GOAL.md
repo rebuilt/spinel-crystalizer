@@ -1864,6 +1864,18 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_issue_3062` **BUILDFAIL→PASS**, manifest delta exactly that program,
       0 regressions, so the next adoption should read **1,567 PASS, DIFF 33,
       BUILDFAIL 283, REFUSED 7,274**.
+      Iteration 658 fixes two per-argument gaps: the print helpers set
+      `nil_ok`/`class_render` once for ALL `p`/`puts`/`print` arguments, so
+      every argument after the first lost Ruby's nil-tolerant read
+      (`p 0, h[:missing]` raised KeyError) — the flags are now set per ARGUMENT;
+      and a program's 0-parameter `def hash` is emitted as `def hash()` where
+      Crystal's Hash calls `hash(hasher)`, so it never ran — a program class now
+      also emits `def hash(hasher); hasher.int(hash); end` (a reopened Crystal
+      builtin and a Struct keep their own). Manifest delta 24 programs, all run:
+      `test_hash_key_user_hash_only` **DIFF→PASS**,
+      `test_cmethod_default_new_subclass` **REFUSED→PASS**, one recorded
+      REFUSED→BUILDFAIL exposure, 0 PASS regressions, so the next adoption
+      should read **1,569 PASS, DIFF 32, BUILDFAIL 284, REFUSED 7,272**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

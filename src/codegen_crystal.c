@@ -15210,6 +15210,21 @@ static int cr_builtin_module_name(const char *n) {
   return 0;
 }
 
+/* A class Crystal already defines: a `class X` reopening it is emitted onto
+   Crystal's own type (struct Int for Integer, ...), so its methods must not be
+   given the extra Hasher overload a program class gets. */
+static int cr_rb_builtin_class_name(const char *n) {
+  static const char *const names[] = {
+    "Integer", "Float", "Symbol", "String", "Array", "Hash", "Range",
+    "Regexp", "MatchData", "Proc", "Method", "Exception", "StandardError",
+    "RuntimeError", "Object", "Class", "Module", "NilClass", "TrueClass",
+    "FalseClass", "Time", "Dir", "File", "IO", NULL };
+  if (!n) return 0;
+  for (int i = 0; names[i]; i++)
+    if (sp_streq(n, names[i])) return 1;
+  return 0;
+}
+
   /* Pre-emission: does the program name the `Random` constant? Then Ruby's
    `#<Random:0x...>` rendering is emitted for it (Crystal's PCG32 spells its
    own type and state); a program without Random pays nothing. */
@@ -22657,13 +22672,18 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
      Crystal's do too, so a possibly-missing read must not raise before the print. */
   int sav2 = g->nil_ok;
   int savcr = g->ctx.class_render;
-  if (sp_streq(name, "p") || sp_streq(name, "puts") || sp_streq(name, "print") ||
-      sp_streq(name, "pp")) {
-    g->nil_ok = 1;
-    g->ctx.class_render = 1;
-  }
+  int prt = sp_streq(name, "p") || sp_streq(name, "puts") ||
+            sp_streq(name, "print") || sp_streq(name, "pp");
   for (int i = 0; i < argc; i++) {
     if (i) buf_puts(b, ", ");
+    /* Per ARGUMENT: a child emission clears the flag, so setting it once
+       before the loop left every argument after the first without Ruby's
+       nil-tolerant read (`p 0, h[:missing]` raised KeyError where `p h[:missing]`
+       answered nil). */
+    if (prt) {
+      g->nil_ok = 1;
+      g->ctx.class_render = 1;
+    }
     cr_emit_arg1(g, argv[i], callee, i, b);
   }
   g->nil_ok = sav2;
@@ -25237,6 +25257,17 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
             cr_reopen_emit_helper(g, s->name);
           } else {
             cr_emit_method(g, s, b);
+            /* Ruby's `hash` answers the Integer the container hashes with, but
+               Crystal's Hash never calls a 0-argument `hash` -- it calls
+               `hash(hasher)`, which the default Object implementation answers
+               -- so a program-defined hash was invisible to every Hash (and its
+               side effects, like a counter, never ran). Feed it to the hasher:
+               Ruby's collisions are kept exactly, and `hash` runs where Ruby
+               runs it. A reopened Crystal builtin keeps its own hasher. */
+            if (!s->is_cmethod && s->name && sp_streq(s->name, "hash") &&
+                s->nparams == 0 && s->rest_idx < 0 && s->kwrest_idx < 0 &&
+                !ci->is_struct && ci->name && !cr_rb_builtin_class_name(ci->name))
+              buf_puts(b, "  def hash(hasher)\n    hasher.int(hash)\n  end\n");
             if ((CR_POLY_DISPATCH || CR_POLY_LOCALS) && !s->is_cmethod && s->name && ndmeth < 256) dmeth[ndmeth++] = s;
           }
         }
