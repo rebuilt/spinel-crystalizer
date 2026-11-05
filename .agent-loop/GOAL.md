@@ -2043,6 +2043,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_array_push_multi_arg` **REFUSED→PASS**, manifest delta exactly that
       program, 0 regressions, so the next adoption should read **1,589 PASS,
       DIFF 32, BUILDFAIL 272, REFUSED 7,264**.
+      Iteration 687 routes a `Hash#replace` whose single argument shares the
+      receiver's K/V through `sp_hash_replace` (clear + refill, preserving the
+      receiver's identity): `test_hash_replace_variants` and
+      `test_hash_transform_keys_bang` **REFUSED→PASS**, one recorded
+      REFUSED→BUILDFAIL exposure (`test_hash_block_valued_next`), manifest delta
+      3 programs, 0 PASS regressions, so the next adoption should read **1,591
+      PASS, DIFF 32, BUILDFAIL 273, REFUSED 7,261**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

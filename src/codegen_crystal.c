@@ -479,6 +479,7 @@ typedef struct {
   int uses_zip_any;     /* `zip` on a poly/union receiver went through
                            sp_zip_any (Array arm = zip? padding, else
                            NoMethodError). */
+  int uses_hash_replace;/* Hash#replace with matching K/V went through sp_hash_replace. */
   int uses_strx_any;    /* sub/gsub/tr/squeeze/delete_prefix on a poly/union
                            receiver went through sp_strx_any (String arm,
                            else NoMethodError). */
@@ -9237,7 +9238,13 @@ static const char *cr_missing_method(CrGen *g, int id, int recv, const char *nam
     if (sp_streq(name, "sort"))     return "Hash has no sort; collect the pairs and sort those";
     if (sp_streq(name, "sort_by"))  return "Hash has no sort_by; collect the pairs and sort those";
     if (sp_streq(name, "default=")) return "Crystal's Hash has no default= (use fetch with a block)";
-    if (sp_streq(name, "replace"))  return "Crystal's Hash has no replace";
+    if (sp_streq(name, "replace")) {
+      /* Emitted through sp_hash_replace when the argument's K/V match the
+         receiver's (cr_emit_call_special); a mismatch keeps the refusal. */
+      int ran = 0; const int *rav = call_args(g->nt, id, &ran);
+      int argt = ran == 1 ? comp_ntype(g->c, rav[0]) : TY_UNKNOWN;
+      if (!(ran == 1 && argt == rt)) return "Crystal's Hash has no replace";
+    }
     if (sp_streq(name, "fetch_values")) return "Crystal's Hash has no fetch_values";
     if (sp_streq(name, "flatten"))  return "Crystal's Hash has no flatten";
     if (sp_streq(name, "value?"))   return "Crystal's Hash has no value?";
@@ -15388,6 +15395,22 @@ static int cr_rb_bt_frame(CrGen *g, int id, Buf *b) {
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
+  /* Ruby's Hash#replace swaps the receiver's CONTENTS in place and answers the
+     receiver; Crystal's Hash has no such method. A same-K/V argument takes the
+     gated helper (clear + copy, so the receiver's identity is preserved); a
+     mismatched K/V keeps the refusal above. */
+  if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "replace") &&
+      ty_is_hash(comp_ntype(g->c, recv)) &&
+      comp_ntype(g->c, argv[0]) == comp_ntype(g->c, recv) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 1)) {
+    g->uses_hash_replace = 1;
+    buf_puts(b, "sp_hash_replace(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* `x.freeze` on an IMMUTABLE String (or another immediate kind) is a no-op
      in this model: the value cannot be mutated in place (mutation goes through
      the mutable SpStr handle or is refused), so the frozen bit is unobservable
@@ -27131,6 +27154,14 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  nil\n"
     "end\n\n");
 
+  /* Hash#replace with matching K/V (see cr_emit_call_special). Appended only
+     when used. */
+  if (g.uses_hash_replace) buf_puts(&b,
+    "def sp_hash_replace(h : Hash(K, V), other : Hash(K, V)) : Hash(K, V) forall K, V\n"
+    "  h.clear\n"
+    "  other.each { |k, v| h[k] = v }\n"
+    "  h\n"
+    "end\n\n");
   /* String transforms on a poly/union receiver: the String arm uses Crystal's
      own spellings, anything else raises Ruby's NoMethodError. Appended only
      when used. */

@@ -1,14 +1,49 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 686: a multi-argument `Array#append` is
-  `push` — 1 REFUSED→PASS)
-Base commit: `78ef947ba` (iteration 685, literal frozen?)
+Last updated: 2026-11-05 (iteration 687: `Hash#replace` with matching K/V goes
+  through a helper — 2 REFUSED→PASS, 1 exposure)
+Base commit: `566f5aa1e` (iteration 686, multi-arg Array#append)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,586** adopted from `20261105-014357` (0 regressions against the 1,583
-baseline), **1,589 expected at HEAD** (684 +2, 686 +1); DIFF **32** adopted (0
-fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **272**;
-EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,267** adopted (**7,264 expected at
-HEAD**). Corpus is **9,159** programs.
+baseline), **1,591 expected at HEAD** (684 +2, 686 +1, 687 +2); DIFF **32**
+adopted (0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL
+**272** adopted (**273 expected at HEAD**, one is 687's exposure); EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,267** adopted (**7,261 expected at HEAD**). Corpus is
+**9,159** programs.
+
+Status (iteration 687, 2026-11-05): **`Hash#replace` with matching K/V goes
+through a helper (2 REFUSED→PASS, 1 exposure).** Ruby's `Hash#replace(other)`
+swaps the receiver's CONTENTS in place and answers the receiver; Crystal's Hash
+has no such method (10 programs first-refused on it). `sp_hash_replace`
+(`h.clear; other.each { |k, v| h[k] = v }; h`, one K/V pair) is exact: the
+receiver's identity and aliases stay valid and it answers the receiver. The Hash
+`replace` refusal now stands only when the single argument does not share the
+receiver's analyzer type, and a matching `replace` routes through the gated
+helper. Manifest delta 3 programs: `test_hash_replace_variants` and
+`test_hash_transform_keys_bang` **REFUSED→PASS**, plus one recorded
+REFUSED→BUILDFAIL exposure (`test_hash_block_valued_next`), **0 PASS
+regressions**. Gate green (`JOBS=12`; the first run reported the documented
+difference-test flake — `GATE FAIL: difference ledger` — and the re-run with
+`--jobs 12` passed, agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,591
+expected / DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 273
+expected / REFUSED 7,261**. Recorded in
+`experiments/2026-11-05-hash-replace.md`.
+
+Next item, evidence-ordered: (1) the re-iterable / boxed-container VALUE rungs —
+the fact behind every remaining dispatch, boxed-store and enumerator failure
+measured so far (669/670/677/678/680/682/683/649/633/636/646); (2) the
+one-argument `Array#append` remainder (5 measured exposures) and
+`test_hash_block_valued_next` (687's exposure); (3) the bound-method VALUE model
+(134 programs; measured: 385 `.call` + 51 `&` sites); (4) a compile-time
+`define_method` (needs an analyzer-synthesized scope; measured); (5) the
+METHOD-VERSION family (10 DIFF rows); (6) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (7) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header`; (8) a class-value `.new`
+surface for exceptions (`test_poly_set_backtrace`); (9) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers and Time#localtime/#utc; (10) the
+per-name refusal remainder (`<<` 147, `respond_to?` 58 — measured as
+risky/needing the value model); (11) the BUILDFAIL frontier (273 — re-run the
+survey for the next singleton).
 
 Status (iteration 686, 2026-11-05): **a multi-argument `Array#append` is `push`
 (1 REFUSED→PASS).** `append` was refused by the container table with the

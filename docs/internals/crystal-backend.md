@@ -7868,6 +7868,26 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 687: `Hash#replace` with matching K/V goes through a helper (2 REFUSED→PASS, 1 exposure) (2026-11-05)
+
+Ruby's `Hash#replace(other)` swaps the receiver's CONTENTS in place and answers
+the receiver; Crystal's Hash has no such method (10 programs first-refused on
+it). A helper over one K/V pair — `h.clear; other.each { |k, v| h[k] = v }; h` —
+is exact: the receiver is cleared and refilled, so its identity and every alias
+stay valid and it answers the receiver as in CRuby. `cr_missing_method` now keeps
+the Hash `replace` refusal only when the call's single argument does not share the
+RECEIVER's analyzer type (a mismatched K/V would not compile through the helper),
+and `cr_emit_call_special` routes a matching `replace` through the gated
+`sp_hash_replace`. Probe: `h.replace({b: 2, c: 3})` prints `{b: 2, c: 3}` /
+`true` for `r.equal?(h)`, exactly CRuby. Manifest delta 3 programs:
+`test_hash_replace_variants` and `test_hash_transform_keys_bang`
+**REFUSED→PASS**, plus one recorded REFUSED→BUILDFAIL exposure
+(`test_hash_block_valued_next`, unblocked by the same shape and failing later),
+**0 PASS regressions**. Gate green (`JOBS=12`; ledger agree=107 refuse=19
+diverge=2 — the first run hit the documented difference-test flake and passed on
+the re-run with `--jobs 12`). Recorded in
+`experiments/2026-11-05-hash-replace.md`.
+
 ### M3 iteration 686: a multi-argument `Array#append` is `push` (1 REFUSED→PASS) (2026-11-05)
 
 `append` was refused by the container table with the self-contradictory message
