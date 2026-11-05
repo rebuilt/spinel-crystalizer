@@ -7798,6 +7798,19 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 637: run `20261104-155711` adopted (1,548 PASS) (2026-11-04)
+
+The driver's full run at the iteration-635 HEAD (`ccca0037a`) reports **PASS
+1,548 / DIFF 37 / EXITDIFF 2 / BUILDFAIL 296 / REFUSED 7,276** over 9,159
+programs, and `crystal_corpus_gate.sh` reports PASS (1,546 baselined, 0
+regressions). Its two transitions are exactly iterations 634–635, both
+BUILDFAIL→PASS (`test_boxed_time_round_ctime`,
+`test_poly_times_block_param_typed`). The baseline is re-baselined IN PLACE
+(two changed status rows, order and row count unchanged); the DIFF inventory
+was already clean at **37 classified rows: 0 fixable, 31 structural, 6
+environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
+No experiment note: this step changed no emitter or runtime code.
+
 ### M3 iteration 635: `times` and `*` on a poly/union receiver (1 BUILDFAIL→PASS) (2026-11-04)
 
 `n = [3, "s", nil][i]` has the emitted type `Int64 | String | Nil`;

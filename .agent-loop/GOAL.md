@@ -1716,6 +1716,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       target PASS but regressed nine baselined PASSes (a poly receiver may be a
       user object whose own `size` the helper cannot answer) and exposed seven
       REFUSED programs. The durable fix is the boxed dispatch model.
+      Iteration 637 adopted run `20261104-155711`: **1,548 PASS / DIFF 37 /
+      BUILDFAIL 296 / REFUSED 7,276** at the iteration-635 HEAD, 0 regressions
+      against the 1,546 baseline; its two transitions are exactly iterations
+      634–635 (both BUILDFAIL→PASS). The baseline is re-baselined in place; the
+      inventory was already clean at 37 rows (0 fixable, 31 structural, 6
+      environmental).
       The
       previous adoptions were 1,090 from
       `20261029-014342`

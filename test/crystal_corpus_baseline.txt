@@ -946,7 +946,7 @@ REFUSED     test_boxed_sym_proc_user_map
 REFUSED     test_boxed_systemexit_status
 REFUSED     test_boxed_time_asctime_to_a
 REFUSED     test_boxed_time_deconstruct_keys
-BUILDFAIL   test_boxed_time_round_ctime
+PASS        test_boxed_time_round_ctime
 REFUSED     test_boxed_tms_times
 REFUSED     test_boxed_to_a_reverse_each
 REFUSED     test_boxed_to_h_block
@@ -6260,7 +6260,7 @@ PASS        test_poly_sym_index_with_user_aref
 REFUSED     test_poly_thread_join_timeout
 REFUSED     test_poly_time_answer_unbuilt_class
 REFUSED     test_poly_time_iso8601_frac
-BUILDFAIL   test_poly_times_block_param_typed
+PASS        test_poly_times_block_param_typed
 REFUSED     test_poly_time_strftime_beside_user_strftime
 REFUSED     test_poly_time_surface
 REFUSED     test_poly_to_c_flags

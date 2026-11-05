@@ -1,13 +1,45 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 636: union `split`/`size` attempts
-measured and reverted — no source change)
-Base commit: `ccca0037a` (iteration 635, poly-receiver `times`/`*`)
+Last updated: 2026-11-04 (iteration 637: run `20261104-155711` adopted — 1,548
+PASS, the two owed BUILDFAIL→PASS rows)
+Base commit: `e1c32cf45` (iteration 636, union split/size dead ends)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,546** adopted from `20261104-144734` (0 regressions against the 1,543
+PASS **1,548** adopted from `20261104-155711` (0 regressions against the 1,546
 baseline), **1,548 at HEAD**; DIFF **37** adopted (**0 fixable**, 31 structural /
 6 environmental, **0 rows owed**); BUILDFAIL **296**; EXITDIFF 2; BUILDTIMEOUT
 0; REFUSED **7,276**. Corpus is **9,159** programs.
+
+Status (iteration 637, 2026-11-04): **run `20261104-155711` adopted (1,548
+PASS).** The driver's full run at the iteration-635 HEAD (`ccca0037a`) confirms
+**PASS 1,548 / DIFF 37 / EXITDIFF 2 / BUILDFAIL 296 / REFUSED 7,276** over
+9,159 programs, and `crystal_corpus_gate.sh` reports PASS (1,546 baselined, 0
+regressions). Its two transitions are exactly iterations 634–635, both
+BUILDFAIL→PASS (`test_boxed_time_round_ctime`,
+`test_poly_times_block_param_typed`). The baseline is re-baselined IN PLACE
+(two changed status rows, order and row count unchanged); the DIFF inventory
+was already clean at **37 classified rows: 0 fixable, 31 structural, 6
+environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
+No experiment note (no source change).
+
+Next item, evidence-ordered: (1) the reopened-builtin DISPATCH model — a user
+method on a reopened builtin (`Int#abs = "int-abs"`) currently overrides the
+stdlib method Crystal itself calls (`self >> count.abs`), so it must be emitted
+under a helper name with the program's own calls routed to it
+(`test_yield_receiver_builtin_reopened`; the struct spelling of 627 is the
+first, insufficient piece); (2) the boxed dispatch/container model (a poly
+receiver's own methods, plus the typed element surface; would close the
+633/636 dead ends and `test_hash_reader_as_key`); (3) the remaining
+`yield_receiver_builtin_*` worksheet row
+`array_hash_string_more_shared` (its Symbol `next` arm is impossible; the rest
+is helper work); (4) the RE-ITERABLE enumerator value (`enumerator-values`
+family); (5) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (6) a first-class `method(:m)` VALUE;
+(7) the SAME `__enum_` link for `value_leaves_logic` /
+`nested_while_shared_header`; (8) `test_hoisted_arg_keeps_nil` (nilable element
+read + dynamic `+`); (9) the local gap model's typed-read wall
+(`test_loop_bounded_index_read`, alias copy in
+`test_nil_narrowing_flag_window`); (10) the method-version family (11 DIFF
+rows); (11) the BUILDFAIL frontier (296).
 
 Status (iteration 636, 2026-11-04): **union `split`/`size` attempts measured and
 reverted (no source change).** (A) `v = pick(true)` is `String | Int`;
