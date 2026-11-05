@@ -473,6 +473,11 @@ typedef struct {
                            else NoMethodError). */
   int uses_hash_reader_guard; /* a generated `hash` reader over a nilable ivar
                            raises Ruby's TypeError; the class is emitted then. */
+  Buf reopen_helpers;   /* top-level helpers for a literal-bodied method of a
+                           REOPENED BUILTIN (flushed after the user code). */
+  NameSet reopen_emitted; /* helper names already appended. */
+  int uses_int_magnitude; /* `magnitude` was called: Integer#magnitude (Ruby's
+                           alias of abs) is absent from Crystal. */
   int uses_time_inspect;/* Time#inspect was emitted; the CRuby-spelling helper
                            is appended only then. */
   int uses_glob;        /* Dir.glob was emitted; the `[!`-fixing wrapper is
@@ -7008,6 +7013,110 @@ static int cr_lit_array_len(CrGen *g, int id) {
     }
   }
   return -1;
+}
+
+/* The literal tail of a method body (`def abs = "x"`), or -1 when the body is
+   not a single literal. Used to lift a literal-bodied method of a REOPENED
+   BUILTIN into a helper instead of overriding the stdlib method in place. */
+static int cr_literal_body(CrGen *g, Scope *s) {
+  if (!s || s->body < 0) return -1;
+  int v = cr_body_value(g, s->body);
+  if (v < 0) return -1;
+  switch (nt_kind(g->nt, v)) {
+    case NK_StringNode: case NK_IntegerNode: case NK_FloatNode:
+    case NK_SymbolNode: case NK_TrueNode: case NK_FalseNode:
+    case NK_NilNode: case NK_ArrayNode:
+      return v;
+    default:
+      return -1;
+  }
+}
+
+/* A literal-bodied zero-parameter INSTANCE method of a reopened Integer/Float
+   named `name`: answers the literal node, and *cls = 1 (Integer) / 2 (Float). */
+static int cr_reopen_literal_method(CrGen *g, const char *name, int *cls) {
+  for (int si = 1; si < g->c->nscopes; si++) {
+    Scope *sc = &g->c->scopes[si];
+    if (!sc->name || !sp_streq(sc->name, name) || sc->is_cmethod) continue;
+    if (sc->class_id < 0 || sc->class_id >= g->c->nclasses) continue;
+    ClassInfo *ci = &g->c->classes[sc->class_id];
+    int k = ci->name && sp_streq(ci->name, "Integer") ? 1 :
+            ci->name && sp_streq(ci->name, "Float") ? 2 : 0;
+    if (!k) continue;
+    int lit = cr_literal_body(g, sc);
+    if (lit < 0) continue;
+    if (cls) *cls = k;
+    return lit;
+  }
+  return -1;
+}
+
+/* Does a reopened Integer define an instance method `name` at all? */
+static int cr_int_reopen_defines(CrGen *g, const char *name) {
+  for (int si = 1; si < g->c->nscopes; si++) {
+    Scope *sc = &g->c->scopes[si];
+    if (!sc->name || !sp_streq(sc->name, name) || sc->is_cmethod) continue;
+    if (sc->class_id < 0 || sc->class_id >= g->c->nclasses) continue;
+    ClassInfo *ci = &g->c->classes[sc->class_id];
+    if (ci->name && sp_streq(ci->name, "Integer")) return 1;
+  }
+  return 0;
+}
+
+/* The names whose literal-bodied reopened-builtin definitions are LIFTED into a
+   top-level helper (never re-opening the stdlib method in place). `abs` is the
+   measured collision (Crystal's own Int#>> calls `abs`); `-@` cannot be reached
+   through a reopened Int method at all (the unary operator bypasses it);
+   `itself`/`magnitude` complete the reopened-builtin test family. */
+static int cr_reopen_lift_name(const char *name) {
+  return name && (sp_streq(name, "abs") || sp_streq(name, "itself") ||
+                  sp_streq(name, "-@") || sp_streq(name, "magnitude"));
+}
+
+static void cr_reopen_helper_name(const char *name, char *out, size_t n) {
+  if (sp_streq(name, "-@")) { snprintf(out, n, "sp_rp_neg"); return; }
+  if (sp_streq(name, "+@")) { snprintf(out, n, "sp_rp_pos"); return; }
+  snprintf(out, n, "sp_rp_%s", name);
+  for (char *p = out; *p; p++)
+    if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
+          (*p >= '0' && *p <= '9') || *p == '_'))
+      *p = '_';
+}
+
+/* Emit (once) the helper for a lifted reopened-builtin method: an overload per
+   builtin class answering that class's literal body, plus Ruby's fallback for
+   every other receiver (identity for `itself`, `abs` for `abs`/`magnitude`,
+   unary minus for `-@`, the method's own name otherwise). */
+static void cr_reopen_emit_helper(CrGen *g, const char *name) {
+  char hn[128];
+  cr_reopen_helper_name(name, hn, sizeof hn);
+  if (nameset_has(&g->reopen_emitted, hn)) return;
+  nameset_add_copy(&g->reopen_emitted, hn);
+  for (int si = 1; si < g->c->nscopes; si++) {
+    Scope *sc = &g->c->scopes[si];
+    if (!sc->name || !sp_streq(sc->name, name) || sc->is_cmethod) continue;
+    if (sc->class_id < 0 || sc->class_id >= g->c->nclasses) continue;
+    ClassInfo *ci = &g->c->classes[sc->class_id];
+    const char *ct = ci->name && sp_streq(ci->name, "Integer") ? "Int64" :
+                     ci->name && sp_streq(ci->name, "Float") ? "Float64" : NULL;
+    if (!ct) continue;
+    int lit = cr_literal_body(g, sc);
+    if (lit < 0) continue;
+    Buf h; memset(&h, 0, sizeof h);
+    cr_emit_expr(g, lit, &h);
+    buf_printf(&g->reopen_helpers, "def %s(x : %s)\n  %s\nend\n", hn, ct,
+               h.p ? h.p : "nil");
+    free(h.p);
+  }
+  if (sp_streq(name, "itself"))
+    buf_printf(&g->reopen_helpers, "def %s(x)\n  x\nend\n", hn);
+  else if (sp_streq(name, "abs") || sp_streq(name, "magnitude"))
+    buf_printf(&g->reopen_helpers, "def %s(x)\n  x.abs\nend\n", hn);
+  else if (sp_streq(name, "-@"))
+    buf_printf(&g->reopen_helpers, "def %s(x)\n  -x\nend\n", hn);
+  else
+    buf_printf(&g->reopen_helpers, "def %s(x)\n  x.%s\nend\n", hn, name);
+  buf_puts(&g->reopen_helpers, "\n");
 }
 
 /* Does this expression evaluate to a value that MAY be a Time? A statically
@@ -14951,6 +15060,21 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       return 1;
     }
   }
+  /* A literal-bodied method of a REOPENED Integer/Float (`class Integer; def
+     abs = "x"; end`) is lifted to a helper (see cr_reopen_lift_name) and its
+     zero-argument calls dispatch there: the reopened stdlib method would
+     override what Crystal's own stdlib calls (`Int#abs`), and `-@` bypasses a
+     reopened `-` entirely. */
+  if (recv >= 0 && block < 0 && argc == 0 && cr_reopen_lift_name(name) &&
+      !sp_streq(name, "-@") && cr_reopen_literal_method(g, name, NULL) >= 0) {
+    char hn[128];
+    cr_reopen_helper_name(name, hn, sizeof hn);
+    cr_reopen_emit_helper(g, name);
+    buf_printf(b, "%s(", hn);
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* Ruby's String#to_s answers the receiver ITSELF, and the backend's mutable
      String (SpStr) is that String: converting to a Crystal String first would
      hand the callee a COPY, so a mutation it makes would be lost to the
@@ -18150,6 +18274,18 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       }
       /* Every other `+x` is Ruby's identity. */
       cr_emit_expr(g, recv, b);
+      return 1;
+    }
+    /* A literal-bodied `-@` on a reopened builtin: Crystal's unary minus
+       bypasses a reopened no-arg `-` entirely (probed), so the call must go
+       through the lifted helper. */
+    if (name[0] == '-' && cr_reopen_literal_method(g, "-@", NULL) >= 0) {
+      char hn[128];
+      cr_reopen_helper_name("-@", hn, sizeof hn);
+      cr_reopen_emit_helper(g, "-@");
+      buf_printf(b, "%s(", hn);
+      cr_emit_expr(g, recv, b);
+      buf_puts(b, ")");
       return 1;
     }
     /* Ruby's `-@` on a String answers a FROZEN, deduplicated COPY. Crystal's
@@ -24669,8 +24805,21 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
            instance methods -- so it always emits. */
         int win = (s && s->name && !s->is_cmethod) ? cr_body_last_defines(g->nt, arr, n, s->name) : i;
         if (s && win == i) {
-          cr_emit_method(g, s, b);
-          if ((CR_POLY_DISPATCH || CR_POLY_LOCALS) && !s->is_cmethod && s->name && ndmeth < 256) dmeth[ndmeth++] = s;
+          /* A literal-bodied method of a reopened Integer/Float is LIFTED to a
+             top-level helper: the in-place reopen would override a stdlib
+             method Crystal itself calls (`Int#abs`), and the unary operator
+             cannot reach a reopened `-` at all. Its calls are routed in
+             cr_emit_call_special / the unary arm. */
+          int lifted = !s->is_cmethod && s->name && cr_reopen_lift_name(s->name) &&
+                       ci->name &&
+                       (sp_streq(ci->name, "Integer") || sp_streq(ci->name, "Float")) &&
+                       cr_literal_body(g, s) >= 0;
+          if (lifted) {
+            cr_reopen_emit_helper(g, s->name);
+          } else {
+            cr_emit_method(g, s, b);
+            if ((CR_POLY_DISPATCH || CR_POLY_LOCALS) && !s->is_cmethod && s->name && ndmeth < 256) dmeth[ndmeth++] = s;
+          }
         }
       } else if (kk == NK_ClassNode || kk == NK_ModuleNode) {
         /* nested class/module: emit recursively (Crystal is lenient about the
@@ -29391,6 +29540,10 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "  out\n"
     "end\n\n");
+
+  /* Literal-bodied reopened-builtin methods lifted to top-level helpers (see
+     cr_reopen_lift_name). Top-level methods may be defined after their uses. */
+  if (g.reopen_helpers.p && g.reopen_helpers.p[0]) buf_puts(&b, g.reopen_helpers.p);
 
   fprintf(stderr, "[spinel-crystal] classes=%d methods=%d poly_sites=%d unsupported=%d\n",
           g.nclasses, g.nmethods, g.poly_sites, g.unsupported);

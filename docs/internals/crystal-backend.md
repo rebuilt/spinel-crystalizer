@@ -7798,6 +7798,24 @@ Gate green (`JOBS=12`; build, refusal gate, emission manifest unchanged — no
 source change — diff inventory, ledger agree=107 refuse=19 diverge=2). No
 experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 644: reopened-builtin methods lifted to helpers (1 BUILDFAIL→PASS) (2026-11-04)
+
+A literal-bodied method of a reopened `Integer`/`Float` must not be re-opened in
+place: `Int#abs` overrides the method Crystal's own stdlib calls
+(`self >> count.abs`, a build error), and Crystal's unary minus bypasses a
+reopened no-arg `-` entirely (probed: `p(-5)` stays -5 with the def present).
+`cr_literal_body()` recognises a single-literal body and
+`cr_reopen_literal_method()` a literal-bodied zero-parameter method of a
+reopened builtin; such a method named `abs`, `itself`, `-@` or `magnitude` is
+lifted to a top-level helper (an overload per builtin class answering its
+literal, plus Ruby's fallback: identity for `itself`, `abs` for
+`abs`/`magnitude`, unary minus for `-@`), and its zero-argument calls route
+there (the `-@` routing in the unary-operator arm, so the receiver is evaluated
+once). The helpers are flushed at the end of the program. The target is
+byte-identical to CRuby; manifest delta is exactly that program (HASH-only),
+**0 regressions**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
+Recorded in `experiments/2026-11-04-reopened-builtin-helpers.md`.
+
 ### M3 iteration 642: run `20261104-164942` adopted (1,553 PASS) (2026-11-04)
 
 The driver's full run at the iteration-641 HEAD (`d609976f5`) reports **PASS

@@ -1757,6 +1757,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `Integer#magnitude` alias builds, but `-@` still fails because Crystal's
       unary minus on Int bypasses a reopened no-arg `-`. Three coordinated
       pieces are needed, so nothing was landed (no source change).
+      Iteration 644 lands them together: literal-bodied `abs`/`itself`/`-@`/
+      `magnitude` methods of a reopened Integer/Float are lifted to top-level
+      helpers (an overload per builtin class plus Ruby's fallback) and their
+      zero-argument calls route there, including the unary `-@` arm —
+      `test_yield_receiver_builtin_reopened` **BUILDFAIL→PASS** (1-program
+      HASH-only manifest delta, 0 regressions), so the next adoption should
+      read **1,554 PASS, DIFF 37, BUILDFAIL 291**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

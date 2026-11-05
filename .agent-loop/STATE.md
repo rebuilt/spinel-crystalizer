@@ -1,13 +1,49 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 643: reopened-builtin dispatch measured —
-no source change)
-Base commit: `e9effc2fb` (iteration 642, run `20261104-164942` adopted)
+Last updated: 2026-11-04 (iteration 644: reopened-builtin methods lifted to
+helpers — 1 BUILDFAIL→PASS)
+Base commit: `7db8fb194` (iteration 643, reopened-builtin measured)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,553** adopted from `20261104-164942` (0 regressions against the 1,548
-baseline), **1,553 at HEAD**; DIFF **37** adopted (**0 fixable**, 31 structural /
-6 environmental, **0 rows owed**); BUILDFAIL **292**; EXITDIFF 2; BUILDTIMEOUT
-0; REFUSED **7,275**. Corpus is **9,159** programs.
+baseline), **1,554 expected at HEAD** (644 +1); DIFF **37** adopted (**0
+fixable**, 31 structural / 6 environmental, **0 rows owed**); BUILDFAIL **292**
+adopted (**291 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+**7,275**. Corpus is **9,159** programs.
+
+Status (iteration 644, 2026-11-04): **reopened-builtin methods lifted to
+helpers (1 BUILDFAIL→PASS).** A literal-bodied method of a reopened
+`Integer`/`Float` must not be re-opened in place: `Int#abs` overrides the
+method Crystal's own stdlib calls (`self >> count.abs`, a build error), and
+Crystal's unary minus bypasses a reopened no-arg `-` entirely (probed:
+`p(-5)` stays -5 with the def present). `cr_literal_body()` recognises a
+single-literal body and `cr_reopen_literal_method()` a literal-bodied
+zero-parameter method of a reopened builtin; such a method named `abs`,
+`itself`, `-@` or `magnitude` is lifted to a top-level helper (an overload per
+builtin class answering its literal, plus Ruby's fallback: identity for
+`itself`, `abs` for `abs`/`magnitude`, unary minus for `-@`), and its
+zero-argument calls route there (the `-@` routing in the unary-operator arm, so
+the receiver is evaluated once). The helpers are flushed at the end of the
+program. The target is byte-identical to CRuby; manifest delta is exactly that
+program (HASH-only), **0 regressions**. Gate green (`JOBS=12`; ledger
+agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,554 / DIFF 37 (0
+fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 291 / REFUSED 7,275**.
+Recorded in `experiments/2026-11-04-reopened-builtin-helpers.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,554
+PASS / DIFF 37 / BUILDFAIL 291 / REFUSED 7,275**; (2) the boxed
+dispatch/container model (a poly receiver's own methods, plus the typed element
+surface; would close the 633/636 dead ends and the union `size`/`name` rows);
+(3) the remaining `yield_receiver_builtin_*` worksheet row
+`array_hash_string_more_shared` (its Symbol `next` arm is impossible; the rest
+is helper work); (4) the RE-ITERABLE enumerator value (`enumerator-values`
+family); (5) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (6) a first-class `method(:m)` VALUE;
+(7) the SAME `__enum_` link for `value_leaves_logic` /
+`nested_while_shared_header`; (8) `test_hoisted_arg_keeps_nil` (nilable element
+read + dynamic `+`); (9) the local gap model's typed-read wall
+(`test_loop_bounded_index_read`, alias copy in
+`test_nil_narrowing_flag_window`); (10) the method-version family (11 DIFF
+rows); (11) the BUILDFAIL frontier (291).
 
 Status (iteration 643, 2026-11-04): **reopened-builtin dispatch measured (no
 source change).** `test_yield_receiver_builtin_reopened` reopens `Integer` with
