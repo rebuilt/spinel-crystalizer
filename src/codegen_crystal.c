@@ -77,6 +77,8 @@ typedef struct {
                          multiple assignment can tell a real one from the
                          synthetic MultiWriteNode a destructuring block
                          parameter lowers to. */
+  int enum_no;        /* set while an Enumerator label's own chain is emitted,
+                         so the label hook cannot re-enter on it */
   NameSet locals;     /* declared local names in the current scope (stacked) */
   NameSet poly_arrays;/* locals declared Array(SpValue) (a widened empty `[]`):
                          a push to one boxes, but a push to a concrete array --
@@ -870,6 +872,10 @@ static int cr_cond_empty_literal_kind(CrGen *g, int id);
 /* Ruby's %b/%B binary formatter rewrite (see the definition). */
 static int cr_emit_bin_fmt(CrGen *g, int id, int fmt_node, const int *argv,
                            int argc, Buf *b);
+/* Ruby's first-class Enumerator VALUE (see cr_enum_value_src). */
+static int cr_enum_value_src(CrGen *g, int id, const char **label);
+static int cr_enum_local_src(CrGen *g, int id, const char **label);
+static int cr_emit_enum_label(CrGen *g, int id, Buf *b);
 static int cr_recv_pin_kind(CrGen *g, int recv);
 static int cr_node_is_spvalue(CrGen *g, int id);
 static int cr_recv_boxed_global(CrGen *g, int id);
@@ -7485,6 +7491,133 @@ static int cr_local_binds_blockless_rng_sort_by(CrGen *g, int id) {
   return cr_value_blockless_rng_sort_by(g, nt_ref(g->nt, w, "value"));
 }
 
+/* ---- Ruby's first-class Enumerator VALUE ----
+   A blockless `each`/`each_index`/`each_with_index` on a literal collection
+   answers an Enumerator in Ruby, and so does a receiver-returning stage
+   (`reverse_each`, `each_slice`, `each_cons`, `each_entry`) applied to one
+   with a block. The emitter's spelling of the chain is the SOURCE collection
+   (a `tap` around it for a block form), so the value prints as the source
+   where Ruby prints `#<Enumerator: [1, 2, 3]:each>`, and a STORED one answers
+   Nil from `with_index` where Ruby answers the source. Both need the source
+   node, and only a LITERAL source can be re-spelled without re-running
+   something with side effects -- so the shape is gated to literals. */
+
+/* A literal Array/Range node, through the parentheses a desugar may wrap it in. */
+static int cr_enum_literal_source(CrGen *g, int id) {
+  for (int h = 0; h < 8 && id >= 0 && nt_kind(g->nt, id) == NK_ParenthesesNode; h++) {
+    int inner = cr_single_expr(g->nt, nt_ref(g->nt, id, "body"));
+    if (inner < 0) break;
+    id = inner;
+  }
+  return id >= 0 && (nt_kind(g->nt, id) == NK_ArrayNode || nt_kind(g->nt, id) == NK_RangeNode);
+}
+
+/* The literal source the Enumerator VALUE `id` is over, or -1 when `id` is not
+   one. `label` receives the method name Ruby puts in the inspect form (the
+   enumerator's own `each`-family name, not the stage applied to it). */
+static int cr_enum_value_src(CrGen *g, int id, const char **label) {
+  static const char *const selfret[] = {
+    "reverse_each", "each_slice", "each_cons", "each_entry", NULL };
+  for (int h = 0; h < 64 && id >= 0; h++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) return -1;
+    /* Two desugar hops carry the Enumerator value: `enum_self_result` names
+       the receiver a self-answering iterator has to answer (`each_entry`,
+       each_slice), and the `enum_recv` marker makes an interposed `to_a` answer
+       its own receiver (the reverse_each chain). Both are transparent here. */
+    int selfres = nt_int(g->nt, id, "enum_self_result", -1);
+    if (selfres >= 0 && selfres != id) {
+      id = selfres;
+      continue;
+    }
+    if (nt_str(g->nt, id, "enum_recv")) {
+      int innr = nt_ref(g->nt, id, "receiver");
+      if (innr < 0) return -1;
+      id = innr;
+      continue;
+    }
+    const char *nm = nt_str(g->nt, id, "name");
+    int recv = nt_ref(g->nt, id, "receiver");
+    int block = nt_ref(g->nt, id, "block");
+    if (!nm || recv < 0) return -1;
+    if (block < 0) {
+      if (!sp_streq(nm, "each") && !sp_streq(nm, "each_index") &&
+          !sp_streq(nm, "each_with_index")) return -1;
+      if (!cr_enum_literal_source(g, recv)) return -1;
+      if (label) *label = nm;
+      return recv;
+    }
+    /* A block form of a receiver-returning stage keeps the Enumerator value.
+       A block form over the literal ITSELF answers the literal (Ruby's
+       `[1, 2].each_entry { }` is `[1, 2]`), so the walk stops there. */
+    int k = 0;
+    while (selfret[k] && !sp_streq(nm, selfret[k])) k++;
+    if (!selfret[k] || cr_enum_literal_source(g, recv)) return -1;
+    id = recv;
+  }
+  return -1;
+}
+
+/* The same for a local whose single write is such a value (the stored
+   enumerator of `e = [1, 2, 3].each`, which the emitter spells as the
+   source's `each` iterator). */
+static int cr_enum_local_src(CrGen *g, int id, const char **label) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_LocalVariableReadNode) return -1;
+  const char *rn = nt_str(g->nt, id, "name");
+  Scope *sc = comp_scope_of(g->c, id);
+  if (!rn || !sc) return -1;
+  int w = -1, nw = 0;
+  for (int x = 0; x < g->nt->count; x++) {
+    if (nt_kind(g->nt, x) != NK_LocalVariableWriteNode) continue;
+    if (comp_scope_of(g->c, x) != sc) continue;
+    const char *xn = nt_str(g->nt, x, "name");
+    if (!xn || !sp_streq(xn, rn)) continue;
+    w = x;
+    nw++;
+  }
+  if (nw != 1 || w < 0) return -1;
+  return cr_enum_value_src(g, nt_ref(g->nt, w, "value"), label);
+}
+
+/* Render a `p`/`puts`/`print` argument that is an Enumerator VALUE. `p` prints
+   the label through `inspect` and `puts`/`print` through `to_s`, so the
+   SpClassName shim (which writes its name for both) carries it; a non-local
+   chain is still evaluated first so its blocks run in Ruby's order. */
+static int cr_emit_enum_label(CrGen *g, int id, Buf *b) {
+  if (g->enum_no) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k != NK_LocalVariableReadNode && k != NK_CallNode) return 0;
+  int par = g->parent ? g->parent[id] : -1;
+  if (par >= 0 && nt_kind(g->nt, par) == NK_ArgumentsNode)
+    par = g->parent[par]; /* the argument is a child of the call's arguments */
+  if (par < 0 || nt_kind(g->nt, par) != NK_CallNode) return 0;
+  const char *pn = nt_str(g->nt, par, "name");
+  if (!pn || (!sp_streq(pn, "p") && !sp_streq(pn, "puts") && !sp_streq(pn, "print")))
+    return 0;
+  if (nt_ref(g->nt, par, "block") >= 0) return 0;
+  int an = 0;
+  const int *av = call_args(g->nt, par, &an);
+  int isarg = 0;
+  for (int i = 0; i < an; i++)
+    if (av[i] == id) isarg = 1;
+  if (!isarg) return 0;
+  const char *label = NULL;
+  int src = k == NK_LocalVariableReadNode ? cr_enum_local_src(g, id, &label)
+                                          : cr_enum_value_src(g, id, &label);
+  if (src < 0 || !label) return 0;
+  buf_puts(b, "(");
+  if (k != NK_LocalVariableReadNode) {
+    g->enum_no = 1; /* do not re-enter this hook on the same node */
+    cr_emit_expr(g, id, b);
+    g->enum_no = 0;
+    buf_puts(b, "; ");
+  }
+  buf_puts(b, "SpClassName.new(\"#<Enumerator: \" + (");
+  cr_emit_expr(g, src, b);
+  buf_printf(b, ").inspect + \":%s>\")", label);
+  buf_puts(b, ")");
+  return 1;
+}
+
 /* Is this ivar's DECLARATION nilable-typed (the class never assigns it in an
    initialize, so the emitter writes `T?`)? Keyed by class index so the same
    name in another class cannot answer. */
@@ -10046,6 +10179,10 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
     return;
   }
 
+  /* Ruby prints a first-class Enumerator as a labelled value, not as the
+     collection it walks (see cr_emit_enum_label). */
+  if (cr_emit_enum_label(g, id, b)) return;
+
   switch (k) {
     case NK_IntegerNode: {
       /* TY_INT maps to Int64; Crystal literals default to Int32, so pin the
@@ -11794,6 +11931,28 @@ static int cr_emit_with_index(CrGen *g, int id, Buf *b) {
   int block = nt_ref(g->nt, id, "block");
   int argc = 0; const int *argv = call_args(g->nt, id, &argc);
   if (nt_kind(g->nt, recv) != NK_CallNode || nt_ref(g->nt, recv, "block") >= 0) {
+    /* A STORED Enumerator over a literal source (`e = [1, 2, 3].each`): Ruby's
+       with_index drains the enumerator and answers the receiver of its each --
+       the source -- while Crystal's Iterator#with_index answers Nil. */
+    if (block >= 0) {
+      const char *elabel = NULL;
+      int src = cr_enum_local_src(g, recv, &elabel);
+      if (src >= 0) {
+        char tmp[32];
+        snprintf(tmp, sizeof tmp, "__cr_enum%d", g->tmp_seq++);
+        buf_printf(b, "(%s = ", tmp);
+        cr_emit_expr(g, src, b);
+        buf_printf(b, "; %s.each_with_index(", tmp);
+        if (argc >= 1) {
+          cr_emit_expr(g, argv[0], b);
+          buf_puts(b, ".to_i32");
+        }
+        buf_puts(b, ")");
+        cr_emit_block(b, g, block, 0, recv, "each_with_index");
+        buf_printf(b, "; %s)", tmp);
+        return 1;
+      }
+    }
     /* a stored Enumerator (or any other receiver): Crystal's Iterator#with_index
        takes an Int32 offset, so an Int64 offset literal needs the cast. With no
        offset the generic path is already correct. */

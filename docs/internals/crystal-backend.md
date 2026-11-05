@@ -7868,6 +7868,34 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 656: the first-class Enumerator value — its inspect label and a stored `with_index` (4 DIFF→PASS) (2026-11-04)
+
+Ruby prints a blockless `[1, 2, 3].each` as `#<Enumerator: [1, 2, 3]:each>`,
+while the emitter's spelling of the same chain is the SOURCE collection (a
+`tap` for a block form, Crystal's iterator otherwise), so `p v` printed the
+collection; and a STORED enumerator's `with_index { }` answered `nil`
+(Crystal's `Iterator#with_index`) where Ruby answers the source receiver of its
+`each`. Both need only the (literal source, `each`-family label) pair:
+`cr_enum_value_src` walks block forms of `reverse_each`/`each_slice`/
+`each_cons`/`each_entry` down to a blockless `each`/`each_index`/
+`each_with_index` over a literal array or range, following the two desugar hops
+transparently (`enum_self_result`, which names the enumerator an `each_entry`
+rewrite answers, and the `enum_recv` marker of the `to_a` interposed by the
+`reverse_each` fold). `cr_emit_enum_label` renders a `p`/`puts`/`print`
+argument of that shape as `SpClassName.new("#<Enumerator: " + <src>.inspect +
+":<label>>")` (the class-name shim already writes its name for both `inspect`
+and `to_s`), emitting a non-local chain first so its blocks still run; and
+`cr_emit_with_index` emits `(tmp = <src>; tmp.each_with_index(off) { … }; tmp)`
+for a local bound to one, Ruby's answer instead of Nil. Gated to LITERAL
+sources so nothing with side effects is re-evaluated. Manifest delta exactly 4
+programs — `test_enumerator_block_returns_self`,
+`test_enumerator_each_entry_receiver`, `test_enum_reverse_each_answer` and
+`test_enum_with_index_value`, all **DIFF→PASS** — and a 291-program `*enum*`
+run reports 27 PASS with the status diff exactly those four transitions and
+**0 regressions**. Their inventory rows stay until the driver's full run
+re-baselines. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
+Recorded in `experiments/2026-11-04-enumerator-value-label.md`.
+
 ### M3 iteration 651: a user-method CALL receiver asserts its maybe-nil result at the use site (2 BUILDFAIL→PASS) (2026-11-04)
 
 `def maybe(b) = b ? [1] : nil` makes Crystal infer `T | Nil` for the call's

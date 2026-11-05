@@ -1843,6 +1843,18 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_io_puts_print_binary` **BUILDFAIL→PASS**, manifest delta exactly that
       program, 0 regressions, so the next adoption should read **1,562 PASS,
       DIFF 37, BUILDFAIL 284, REFUSED 7,274**.
+      Iteration 656 renders the first-class Enumerator value the way Ruby does:
+      a blockless `[1, 2, 3].each` prints `#<Enumerator: [1, 2, 3]:each>` (the
+      emitter's spelling is the SOURCE collection, so `p v` printed the
+      collection), and a STORED enumerator's `with_index { }` answers the source
+      receiver where Crystal's `Iterator#with_index` answers Nil
+      (`cr_enum_value_src` walks the `each`-family chain over a literal source
+      and through the `enum_self_result` / `enum_recv` desugar hops;
+      `cr_emit_enum_label` renders the label through the `SpClassName` shim for
+      `p`/`puts`/`print`; `cr_emit_with_index` drains and answers the source) —
+      four **DIFF→PASS** with a manifest delta exactly those four programs, 0
+      regressions, so the next adoption should read **1,566 PASS, DIFF 33,
+      BUILDFAIL 284, REFUSED 7,274**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

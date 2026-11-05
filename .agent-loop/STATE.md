@@ -1,15 +1,59 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 655: IO#print/puts/close on a union
-  receiver — 1 BUILDFAIL→PASS)
-Base commit: `c2d6a9e02` (iteration 654, bounded SpStr scan)
+Last updated: 2026-11-04 (iteration 656: the first-class Enumerator value —
+  4 DIFF→PASS)
+Base commit: `b79af8e82` (iteration 655, IO#print/puts/close on a union
+  receiver)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,559** adopted from `20261104-183029` (0 regressions against the 1,555
-baseline), **1,562 expected at HEAD** (653 +2, 655 +1); DIFF **37**
-adopted (**0 fixable**, 31 structural / 6 environmental, **0 rows owed**);
-BUILDFAIL **286** adopted (**284 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,275** adopted (**7,274 expected at HEAD**). Corpus is **9,159**
-programs.
+baseline), **1,566 expected at HEAD** (653 +2, 655 +1, 656 +4); DIFF **37**
+adopted (**33 expected at HEAD**; 0 fixable, 31 structural / 6 environmental;
+**4 rows owed for removal** once the driver's full run flips them); BUILDFAIL
+**286** adopted (**284 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+**7,275** adopted (**7,274 expected at HEAD**). Corpus is **9,159** programs.
+
+Status (iteration 656, 2026-11-04): **the first-class Enumerator value — its
+inspect label and a stored `with_index` (4 DIFF→PASS).** Ruby prints a
+blockless `[1, 2, 3].each` as `#<Enumerator: [1, 2, 3]:each>`, but the
+emitter's spelling of the chain is the SOURCE collection (a `tap` for a block
+form), so `p v` printed the collection; and a stored enumerator's
+`with_index { }` answered `nil` (Crystal's `Iterator#with_index`) where Ruby
+answers the source receiver of its `each`. `cr_enum_value_src` walks block
+forms of `reverse_each`/`each_slice`/`each_cons`/`each_entry` (and the two
+desugar hops `enum_self_result` / `enum_recv` transparently) down to a
+blockless `each`/`each_index`/`each_with_index` over a LITERAL array or range,
+answering the source node and the `each`-family label; `cr_emit_enum_label`
+renders a `p`/`puts`/`print` argument of that shape as
+`SpClassName.new("#<Enumerator: " + <src>.inspect + ":<label>>")` (the
+class-name shim writes its name for both `inspect` and `to_s`), emitting a
+non-local chain first so its blocks still run; `cr_emit_with_index` emits
+`(tmp = <src>; tmp.each_with_index(off) { … }; tmp)` for a local bound to one.
+Manifest delta is exactly 4 programs, all **DIFF→PASS**
+(`test_enumerator_block_returns_self`, `test_enumerator_each_entry_receiver`,
+`test_enum_reverse_each_answer`, `test_enum_with_index_value`); a 291-program
+`*enum*` run reports 27 PASS with the status diff exactly those four and **0
+regressions**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
+Counts at HEAD: **PASS 1,566 expected / DIFF 33 expected (0 fixable; 4
+inventory rows owed for removal) / EXITDIFF 2 / BUILDFAIL 284 / REFUSED
+7,274**. Recorded in `experiments/2026-11-04-enumerator-value-label.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,566
+PASS / DIFF 33 / BUILDFAIL 284 / REFUSED 7,274**, and that adoption removes the
+four enumerator inventory rows; (2) the boxed/kind dispatch model (the general
+form of 649 and the 633/636/646 dead ends: a union's element kinds need one
+branch per kind); (3) the remaining `yield_receiver_builtin_*` worksheet row
+`array_hash_string_more_shared` (String/Hash `clear`, Hash
+`compact`/`to_a`/`entries`/`fetch_values`, Array-only
+`concat`/`deconstruct`/`difference`/`intersection`/`to_ary`/`union`,
+`flatten(n)`/`max(n)`/`min(n)`/`insert(n)` — helper work); (4) a first-class
+`method(:m)` VALUE; (5) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (6) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header`; (7) `test_hoisted_arg_keeps_nil`
+(needs nil-at-an-argument + a nilable callee parameter); (8) the local gap
+model's typed-read wall; (9) the method-version family (11 DIFF rows); (10) a
+class-value `.new` surface for exceptions (`test_poly_set_backtrace`); (11) the
+BUILDFAIL frontier (284; the largest first-error cluster is 3, so singleton
+work).
 
 Status (iteration 655, 2026-11-04): **IO#print/puts/close on a union receiver (1
 BUILDFAIL→PASS).** `h = { 3 => File.open(path, "w"), 4 => "s" }` emits
