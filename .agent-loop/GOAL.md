@@ -2240,6 +2240,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       turns three programs into DIFFs because the stored value needs mutable-
       String IDENTITY (an SpStr handle shared through the hash). The
       mutable-String VALUE model is therefore the cluster's real prerequisite.
+      Iteration 715 widens a brand-new array a builtin call just built when a
+      pushed argument is foreign (`(<call>).map { sp_box }`, with
+      `String#bytes`'s UInt8→Integer arm and multi-argument stores); iteration
+      709's version had required no call arguments and one pushed argument.
+      `test_push_onto_fresh_typed_array` REFUSED→PASS with 2 manifest rows (the
+      other a neutral re-emission), so HEAD should read **1,608 PASS, DIFF 32,
+      BUILDFAIL 268, REFUSED 7,249**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

@@ -1,15 +1,47 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 714: `Hash#[]=` cluster re-measured — no
-  source change)
-Base commit: `659d71aab` (iteration 713, widening hash argument via a method's
-  answer)
+Last updated: 2026-11-05 (iteration 715: fresh builtin-array receiver widening
+  — 1 REFUSED→PASS)
+Base commit: `2c3edd2e7` (iteration 714, `Hash#[]=` cluster re-measured)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,605** adopted from `20261105-110100` (0 regressions), **1,607 at HEAD**
-(712 +1 and 713 +1, landed after the run); DIFF **32** adopted (0 fixable, 26
-structural / 6 environmental, **0 rows owed**); BUILDFAIL **268 at HEAD**;
-EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,250 at HEAD**. Corpus is **9,159**
-programs.
+PASS **1,605** adopted from `20261105-110100` (0 regressions), **1,608 expected
+at HEAD** (712 +1, 713 +1 and 715 +1); DIFF **32** adopted (0 fixable, 26
+structural / 6 environmental, **0 rows owed**); BUILDFAIL **268 expected at
+HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,249 expected at HEAD**. Corpus
+is **9,159** programs.
+
+Status (iteration 715, 2026-11-05): **fresh builtin-array receiver widening (1
+REFUSED→PASS).** `cr_fresh_call_push_lift` widens a brand-new array a builtin
+call just built when a pushed argument is foreign: the store path emits
+`(<call>).map { |e| sp_box(e) }` (or `sp_box(e.to_i64)` for `String#bytes`,
+whose Crystal elements are UInt8) before the `tap { sp_store_any }` store.
+Nothing else observes such an array, so the widening is exact. Iteration 709's
+version was corpus-neutral because it required zero call arguments (so
+`scan(re)` missed) and one pushed argument; both restrictions are gone, and the
+`bytes` element arm is new. `test_push_onto_fresh_typed_array`
+REFUSED→**PASS**, byte-identical to CRuby; manifest delta 2 programs (the gain
+plus `test_concat_value_unheld_receiver`, a neutral re-emission that re-ran
+BUILDFAIL); targeted 4-program run clean, no new DIFF. Gate green (`JOBS=12`;
+manifest PASS, inventory PASS at 32 rows, ledger agree=107 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,608 expected / DIFF 32 (0 fixable; 0 rows
+owed) / EXITDIFF 2 / BUILDFAIL 268 expected / REFUSED 7,249**. Recorded in
+`experiments/2026-11-05-fresh-call-push-lift.md`.
+
+Next item, evidence-ordered: (1) the mutable-String VALUE model (a stored value
+shared as an SpStr handle, mutation visible through the hash) — the measured
+blocker for the whole `Hash#[]=` cluster (three DIFFs otherwise); (2) the
+re-iterable enumerator value (`peek`/`rewind` source re-evaluation;
+`test_issue_3229`); (3) the `update`-block translation; (4) the bound-method
+VALUE model (134 programs; measured: 385 `.call` + 51 `&` sites); (5) a
+compile-time `define_method` (needs an analyzer-synthesized scope; measured);
+(6) the METHOD-VERSION family (10 DIFF rows); (7) the class-display row
+`test_class_own_to_s_inspect_display`; (8) `value_leaves_logic` /
+`nested_while_shared_header` (nil-extension / `__enum_` link); (9) a class-value
+`.new` surface for exceptions (`test_poly_set_backtrace`); (10) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc, Time#to_a
+and `Time#to_r`; (11) the per-name refusal remainder (`<<` 147, `respond_to?`
+58); (12) the BUILDFAIL frontier (268 — re-run the survey for the next
+singleton).
 
 Status (iteration 714, 2026-11-05): **`Hash#[]=` cluster re-measured, nothing
 landed (no source change).** (1) `cr_hash_values_mutated` counted ANY

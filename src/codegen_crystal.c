@@ -13237,12 +13237,47 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
   return 0;
 }
 
-/* A FRESH non-empty array literal whose concrete element type cannot hold a
-   pushed argument: the analyzer widened the array, so Ruby widens it at run
-   time, and the emitted concrete literal must be rebuilt as the boxed carrier
-   before a store. True only for a literal with no splat element (a splat's
-   elements are spread by the literal emitter, not boxed here) whose mapped
-   element type differs from the argument's mapped type. */
+/* A FRESH array-returning BUILTIN call whose element type cannot hold the
+   pushed argument: Ruby widens that brand-new array in place and nothing else
+   observes it, so the boxed carrier is exact. Returns 0 when no lift applies,
+   1 for a plain box-mapping, 2 when the source elements are Crystal UInt8
+   (`String#bytes`) and must be widened to Ruby's Integer first. */
+static int cr_fresh_call_push_lift(CrGen *g, int recv, const int *argv, int argc) {
+  if (recv < 0 || argc < 1 || nt_kind(g->nt, recv) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, recv, "name");
+  if (!nm) return 0;
+  static const char *const fresh[] = {
+    "split", "chars", "lines", "scan", "map", "collect", "select", "filter",
+    "reject", "sort", "sort_by", "uniq", "compact", "flatten", "to_a", NULL };
+  int is_bytes = sp_streq(nm, "bytes");
+  int ok = is_bytes;
+  for (int i = 0; fresh[i]; i++) if (sp_streq(nm, fresh[i])) ok = 1;
+  if (!ok || cr_any_method_named(g, nm)) return 0;
+  TyKind rt = comp_ntype(g->c, recv);
+  if (!(ty_is_array(rt) || ty_is_obj_array(rt))) return 0;
+  TyKind et = ty_array_elem(rt);
+  if (et == TY_UNKNOWN || et == TY_POLY) {
+    /* `String#bytes` is typed by the analyzer as an Integer array; a receiver
+       the inference left unknown keeps its own path. */
+    return 0;
+  }
+  Buf eb; memset(&eb, 0, sizeof eb);
+  if (!cr_array_elem_type(g, et, &eb) || !eb.p) { free(eb.p); return 0; }
+  int need = 0;
+  for (int a = 0; a < argc && !need; a++) {
+    if (argv[a] < 0 || nt_kind(g->nt, argv[a]) == NK_SplatNode) continue;
+    Buf ab; memset(&ab, 0, sizeof ab);
+    int have = cr_map_type(g, comp_ntype(g->c, argv[a]), &ab) && ab.p;
+    if (!have || strcmp(ab.p, eb.p) != 0) need = 1;
+    free(ab.p);
+  }
+  free(eb.p);
+  if (!need) return 0;
+  return is_bytes ? 2 : 1;
+}
+
+/* A FRESH non-empty array literal whose concrete element type cannot hold a}
+   pushed argument ... */
 static int cr_lit_push_needs_lift(CrGen *g, int recv, const int *argv, int argc) {
   if (recv < 0 || argc < 1 || nt_kind(g->nt, recv) != NK_ArrayNode) return 0;
   int en = 0; const int *els = nt_arr(g->nt, recv, "elements", &en);
@@ -13752,7 +13787,8 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
        fresh literal or a fresh builtin-array result), because every other
        one-argument append keeps its named refusal. */
     int append_lift = sp_streq(name, "append") && argc >= 1 &&
-        cr_lit_push_needs_lift(g, recv, argv, argc);
+        (cr_lit_push_needs_lift(g, recv, argv, argc) ||
+         cr_fresh_call_push_lift(g, recv, argv, argc));
     /* A container-element read (`rows[i] << "!"`) is the String#<< shape unless
        the argument is a non-string element: the arm above already owns it, and
        an `Array(SpStr)` element has no boxing to do. */
@@ -13783,7 +13819,8 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
          (local_empty_array && spstr_arg) ||
          cr_value_emitted_union(g, recv) ||
          (nt_kind(g->nt, recv) == NK_ArrayNode &&
-          cr_lit_push_needs_lift(g, recv, argv, argc)))) {
+          cr_lit_push_needs_lift(g, recv, argv, argc)) ||
+         cr_fresh_call_push_lift(g, recv, argv, argc))) {
       g->uses_store_any = 1;
       if (spstr_arg) g->uses_box_spstr = 1;
       /* `sp_store_any` answers Nil; Ruby's push/`<<` answer the receiver, so
@@ -13808,7 +13845,18 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
         }
         buf_puts(b, "] of SpValue)");
       } else {
-        cr_emit_recv(g, recv, b);
+        int fl = cr_fresh_call_push_lift(g, recv, argv, argc);
+        if (fl) {
+          /* A brand-new array a builtin just built: nothing else observes it,
+             so widening it to the boxed carrier is exact. `String#bytes`
+             yields UInt8, which is widened to Ruby's Integer first. */
+          buf_puts(b, "(");
+          cr_emit_recv(g, recv, b);
+          if (fl == 2) buf_puts(b, ").map { |__spfc| sp_box(__spfc.to_i64) }");
+          else          buf_puts(b, ").map { |__spfc| sp_box(__spfc) }");
+        } else {
+          cr_emit_recv(g, recv, b);
+        }
       }
       buf_printf(b, ".tap { |%s| ", tz1);
       for (int i = 0; i < argc; i++) {

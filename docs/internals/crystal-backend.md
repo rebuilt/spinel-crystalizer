@@ -7868,6 +7868,28 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 715: a fresh builtin-array receiver widened by a push (1 REFUSED→PASS) (2026-11-05)
+
+`cr_fresh_call_push_lift` widens a brand-new array that a builtin call just
+built when a pushed argument is foreign. The call must be a fresh-array-returning
+builtin (`split`, `chars`, `lines`, `scan`, `map`, `collect`, `select`,
+`filter`, `reject`, `sort`, `sort_by`, `uniq`, `compact`, `flatten`, `to_a`,
+`bytes`) with no program-defined method of the name; its element kind must map;
+and every pushed argument (splats skipped) must be untypable or of a different
+mapped type. The store path then emits `(<call>).map { |e| sp_box(e) }` — or
+`sp_box(e.to_i64)` for `String#bytes`, whose Crystal elements are UInt8 and must
+become Ruby Integers — before the `tap { sp_store_any }` store. Nothing else
+observes such an array, so the widening is exact. Iteration 709's version was
+corpus-neutral because it required zero call arguments (so `scan(re)` missed) and
+one pushed argument; both restrictions are gone. `test_push_onto_fresh_typed_array`
+REFUSED→**PASS**, byte-identical to CRuby; manifest delta 2 programs (the gain
+plus `test_concat_value_unheld_receiver`, a neutral re-emission that re-ran
+BUILDFAIL); targeted 4-program run clean, no new DIFF. Gate green (`JOBS=12`;
+manifest PASS, inventory PASS at 32 rows, ledger agree=107 refuse=19 diverge=2).
+Counts at HEAD: **PASS 1,608 expected / DIFF 32 (0 fixable; 0 rows owed) /
+EXITDIFF 2 / BUILDFAIL 268 expected / REFUSED 7,249**. Recorded in
+`experiments/2026-11-05-fresh-call-push-lift.md`.
+
 ### M3 iteration 714: `Hash#[]=` cluster and mutable-value scan re-measured (no source change) (2026-11-05)
 
 Three candidate fixes for the survey's largest `Hash(…)#[]=` cluster were
