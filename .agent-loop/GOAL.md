@@ -1855,6 +1855,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       four **DIFF→PASS** with a manifest delta exactly those four programs, 0
       regressions, so the next adoption should read **1,566 PASS, DIFF 33,
       BUILDFAIL 284, REFUSED 7,274**.
+      Iteration 657 answers Ruby's blockless `select`/`reject`/`find_all`/
+      `filter` as the Enumerator it is: until a block is given it walks the
+      receiver's own elements, and Crystal's blockless `each` iterator is
+      exactly that value (`next`/`class`/`to_a` agree), so the call emits
+      `<recv>.each` and the `.class` arm names Enumerator
+      (`cr_blockless_enum_sel` / `cr_local_binds_blockless_enum_sel`) —
+      `test_issue_3062` **BUILDFAIL→PASS**, manifest delta exactly that program,
+      0 regressions, so the next adoption should read **1,567 PASS, DIFF 33,
+      BUILDFAIL 283, REFUSED 7,274**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

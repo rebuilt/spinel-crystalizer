@@ -1,16 +1,57 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 656: the first-class Enumerator value —
-  4 DIFF→PASS)
-Base commit: `b79af8e82` (iteration 655, IO#print/puts/close on a union
-  receiver)
+Last updated: 2026-11-04 (iteration 657: blockless select/reject answers
+  Ruby's Enumerator — 1 BUILDFAIL→PASS)
+Base commit: `2aaae03e8` (iteration 656, the first-class Enumerator value)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,559** adopted from `20261104-183029` (0 regressions against the 1,555
-baseline), **1,566 expected at HEAD** (653 +2, 655 +1, 656 +4); DIFF **37**
-adopted (**33 expected at HEAD**; 0 fixable, 31 structural / 6 environmental;
-**4 rows owed for removal** once the driver's full run flips them); BUILDFAIL
-**286** adopted (**284 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
-**7,275** adopted (**7,274 expected at HEAD**). Corpus is **9,159** programs.
+baseline), **1,567 expected at HEAD** (653 +2, 655 +1, 656 +4, 657 +1); DIFF
+**37** adopted (**33 expected at HEAD**; 0 fixable, 31 structural / 6
+environmental; **4 rows owed for removal** once the driver's full run flips
+them); BUILDFAIL **286** adopted (**283 expected at HEAD**); EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,275** adopted (**7,274 expected at HEAD**). Corpus
+is **9,159** programs.
+
+Status (iteration 657, 2026-11-04): **blockless `select`/`reject` answers
+Ruby's Enumerator (1 BUILDFAIL→PASS).** Ruby's blockless
+`select`/`reject`/`find_all`/`filter` answers an Enumerator over the receiver's
+own elements (until a block is given, its `each` re-runs the method, so `next`
+walks every element and `class` is Enumerator); Crystal's
+`Array#select`/`Range#select` refuse to be called without a block, so
+`x = (1..3).select` was a build error. Crystal's blockless `each` iterator IS
+that enumerator, so `cr_emit_call_special` emits `<recv>.each` for a blockless,
+argument-less call on a concrete Array/object-array/Range with no user
+override, and `cr_blockless_enum_sel` /
+`cr_local_binds_blockless_enum_sel` make the `.class` arm answer
+`SpClassName.new("Enumerator")` (the shape the blockless `Range#sort_by`
+sibling already had). Manifest delta is exactly one program
+(`test_issue_3062` **BUILDFAIL→PASS**); a 345-program
+select/reject/find_all/filter subset shows exactly that one transition, **0
+regressions**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
+Counts at HEAD: **PASS 1,567 expected / DIFF 33 expected (0 fixable; 4
+inventory rows owed for removal) / EXITDIFF 2 / BUILDFAIL 283 expected /
+REFUSED 7,274**. Recorded in
+`experiments/2026-11-04-blockless-select-enumerator.md`.
+
+Next item, evidence-ordered: (1) the driver's next run should confirm **1,567
+PASS / DIFF 33 / BUILDFAIL 283 / REFUSED 7,274**, and that adoption removes the
+four enumerator inventory rows; (2) the boxed/kind dispatch model (the general
+form of 649 and the 633/636/646 dead ends: a union's element kinds need one
+branch per kind); (3) the remaining `yield_receiver_builtin_*` worksheet row
+`array_hash_string_more_shared` (String/Hash `clear`, Hash
+`compact`/`to_a`/`entries`/`fetch_values`, Array-only
+`concat`/`deconstruct`/`difference`/`intersection`/`to_ary`/`union`,
+`flatten(n)`/`max(n)`/`min(n)`/`insert(n)` — helper work); (4) a first-class
+`method(:m)` VALUE (134 corpus programs mention `.method(:`; 130 are REFUSED —
+measured this iteration as the largest unstarted family); (5) the remaining
+class-display row `test_class_own_to_s_inspect_display` (needs the class-value
+object to carry the class and dispatch the program's own `to_s`/`inspect`); (6)
+the SAME `__enum_` link for `value_leaves_logic` (BUILDFAIL) /
+`nested_while_shared_header` (DIFF); (7) `test_hoisted_arg_keeps_nil` (needs
+nil-at-an-argument + a nilable callee parameter); (8) the local gap model's
+typed-read wall; (9) the method-version family (11 DIFF rows); (10) a
+class-value `.new` surface for exceptions (`test_poly_set_backtrace`); (11) the
+BUILDFAIL frontier (283 — re-run the survey for the next cluster).
 
 Status (iteration 656, 2026-11-04): **the first-class Enumerator value — its
 inspect label and a stored `with_index` (4 DIFF→PASS).** Ruby prints a

@@ -7868,6 +7868,25 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 657: blockless `select`/`reject` answers Ruby's Enumerator (1 BUILDFAIL→PASS) (2026-11-04)
+
+Ruby's blockless `select`/`reject`/`find_all`/`filter` answers an Enumerator
+over the receiver's own elements (until a block is given its `each` re-runs the
+method, so `next` walks every element and `class` is Enumerator), while
+Crystal's `Array#select`/`Range#select` refuse to be called without a block —
+`x = (1..3).select` was a build error. Crystal's blockless `each` iterator IS
+that enumerator, so `cr_emit_call_special` emits `<recv>.each` for a blockless,
+argument-less `select`/`reject`/`find_all`/`filter` on a concrete
+Array/object-array/Range with no user override, and
+`cr_blockless_enum_sel` / `cr_local_binds_blockless_enum_sel` make the `.class`
+arm answer `SpClassName.new("Enumerator")` for the immediate or single-write
+local shape (as the blockless `Range#sort_by` sibling already did). The target
+is byte-identical to CRuby; the manifest delta is exactly that program
+(`test_issue_3062` **BUILDFAIL→PASS**) and a 345-program
+select/reject/find_all/filter subset shows exactly that one transition with **0
+regressions**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
+Recorded in `experiments/2026-11-04-blockless-select-enumerator.md`.
+
 ### M3 iteration 656: the first-class Enumerator value — its inspect label and a stored `with_index` (4 DIFF→PASS) (2026-11-04)
 
 Ruby prints a blockless `[1, 2, 3].each` as `#<Enumerator: [1, 2, 3]:each>`,

@@ -7491,6 +7491,45 @@ static int cr_local_binds_blockless_rng_sort_by(CrGen *g, int id) {
   return cr_value_blockless_rng_sort_by(g, nt_ref(g->nt, w, "value"));
 }
 
+/* A blockless `select`/`reject`/`find_all`/`filter` on an Array/Range: Ruby's
+   Enumerator over the receiver's own elements, which the emitter spells as
+   Crystal's blockless `each` iterator (see cr_emit_call_special). Only the
+   places that ask about the VALUE rather than the elements (`.class`) need to
+   recognise the shape, the same way the blockless `sort_by` above does. */
+static int cr_blockless_enum_sel(CrGen *g, int call) {
+  if (call < 0 || nt_kind(g->nt, call) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, call, "name");
+  int an = 0;
+  int args = nt_ref(g->nt, call, "arguments");
+  if (args >= 0) nt_arr(g->nt, args, "arguments", &an);
+  if (!nm || an != 0 || nt_ref(g->nt, call, "block") >= 0) return 0;
+  if (!sp_streq(nm, "select") && !sp_streq(nm, "reject") &&
+      !sp_streq(nm, "find_all") && !sp_streq(nm, "filter")) return 0;
+  int r = nt_ref(g->nt, call, "receiver");
+  if (r < 0) return 0;
+  TyKind rt = comp_ntype(g->c, r);
+  if (!ty_is_array(rt) && !ty_is_obj_array(rt) && rt != TY_RANGE) return 0;
+  return !cr_user_method_ok(g, nm, rt, 0);
+}
+
+/* A local whose single write (in this scope) is such a call. */
+static int cr_local_binds_blockless_enum_sel(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_LocalVariableReadNode) return 0;
+  const char *rn = nt_str(g->nt, id, "name");
+  Scope *sc = comp_scope_of(g->c, id);
+  if (!rn || !sc) return 0;
+  int w = -1, nw = 0;
+  for (int x = 0; x < g->nt->count; x++) {
+    if (nt_kind(g->nt, x) != NK_LocalVariableWriteNode) continue;
+    if (comp_scope_of(g->c, x) != sc) continue;
+    const char *xn = nt_str(g->nt, x, "name");
+    if (!xn || !sp_streq(xn, rn)) continue;
+    w = x; nw++;
+  }
+  if (nw != 1 || w < 0) return 0;
+  return cr_blockless_enum_sel(g, nt_ref(g->nt, w, "value"));
+}
+
 /* ---- Ruby's first-class Enumerator VALUE ----
    A blockless `each`/`each_index`/`each_with_index` on a literal collection
    answers an Enumerator in Ruby, and so does a receiver-returning stage
@@ -12974,6 +13013,25 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, ".cycle(");
       cr_emit_expr(g, argv[0], b);
       buf_puts(b, ").to_a)");
+      return 1;
+    }
+  }
+
+  /* A blockless `select`/`reject`/`find_all`/`filter` answers an Enumerator in
+     Ruby: until a block is given it yields the receiver's own elements (that is
+     what its `each` re-runs, and what `next` walks). Crystal's Array#select and
+     Range#select refuse to be called without a block, so the blockless call was
+     a build error. The blockless `each` iterator IS that Enumerator (`next`,
+     `class`, `to_a`, a later `map { }` all agree); `.class` reads it through
+     cr_blockless_enum_sel in the class-value arm. */
+  if (recv >= 0 && block < 0 && argc == 0 &&
+      (sp_streq(name, "select") || sp_streq(name, "reject") ||
+       sp_streq(name, "find_all") || sp_streq(name, "filter"))) {
+    TyKind sert = comp_ntype(g->c, recv);
+    if ((ty_is_array(sert) || ty_is_obj_array(sert) || sert == TY_RANGE) &&
+        !cr_user_method_ok(g, name, sert, 0)) {
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ".each");
       return 1;
     }
   }
@@ -20534,7 +20592,9 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
          materialized sorted Array (see the sort_by arm), so name the Ruby
          class directly, as the module case above does. */
       if (cr_local_binds_blockless_rng_sort_by(g, recv) ||
-          cr_blockless_rng_sort_by(g, recv)) {
+          cr_blockless_rng_sort_by(g, recv) ||
+          cr_local_binds_blockless_enum_sel(g, recv) ||
+          cr_blockless_enum_sel(g, recv)) {
         buf_puts(b, "SpClassName.new(\"Enumerator\")");
         return 1;
       }
