@@ -3052,7 +3052,7 @@ REFUSED     test_frozen_mutation_arg_eval_order
 PASS        test_frozen_nul_literal_cache
 REFUSED     test_frozen_string_append_guard
 REFUSED     test_frozen_string_double_shovel
-REFUSED     test_frozen_string_global_survives_gc
+PASS        test_frozen_string_global_survives_gc
 REFUSED     test_frozen_string_literal_default
 PASS        test_frozen_string_literal_gc_root
 REFUSED     test_frozen_string_literal_per_file
@@ -7866,7 +7866,7 @@ REFUSED     test_string_container_store_unaffected
 REFUSED     test_string_crypt
 REFUSED     test_string_cvar_boxed_param
 REFUSED     test_string_dedup_fresh_gc_root
-REFUSED     test_string_dedup_frozen_self
+PASS        test_string_dedup_frozen_self
 REFUSED     test_string_dedup_intern
 REFUSED     test_string_delete_prefix_suffix_bang
 REFUSED     test_string_duplicate_keyword

@@ -7868,6 +7868,22 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 690: run `20261105-023427` adopted (1,588 PASS) (2026-11-05)
+
+The driver's delta run at the iteration-684 HEAD (`e3d73c4b3`) confirms **PASS
+1,588 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 272 / REFUSED 7,265** over 9,159
+programs, and `crystal_corpus_gate.sh` reports PASS (1,586 baselined, 0
+regressions). Its two transitions are exactly iteration 684
+(`test_frozen_string_global_survives_gc`, `test_string_dedup_frozen_self`, both
+REFUSED→PASS); iterations 686 (multi-argument `Array#append`) and 687
+(`Hash#replace` with matching K/V) landed AFTER this run's HEAD and are still to
+be confirmed by the next one — expected at HEAD: **PASS 1,591 / BUILDFAIL 273
+(687's one exposure) / REFUSED 7,261**. The baseline is re-baselined IN PLACE
+(two changed status rows, order and row count unchanged); the DIFF inventory is
+already clean at **32 classified rows: 0 fixable, 26 structural, 6
+environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2). No
+experiment note: this step changed no emitter or runtime code.
+
 ### M3 iteration 689: `Hash#update` with a block as `merge!` — implemented, measured and reverted (no source change) (2026-11-05)
 
 Ruby's `Hash#update` IS `merge!` — with or without a conflict block, whose

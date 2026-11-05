@@ -1,15 +1,45 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 689: `Hash#update` with a block as `merge!`
-  implemented, measured and REVERTED; no source change)
-Base commit: `b2dc4d37c` (iteration 688, Hash#flatten measured/reverted)
+Last updated: 2026-11-05 (iteration 690: run `20261105-023427` adopted —
+  1,588 PASS)
+Base commit: `9eda40113` (iteration 689, Hash#update measured/reverted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,586** adopted from `20261105-014357` (0 regressions against the 1,583
-baseline), **1,591 expected at HEAD** (684 +2, 686 +1, 687 +2); DIFF **32**
-adopted (0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL
-**272** adopted (**273 expected at HEAD**, one is 687's exposure); EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,267** adopted (**7,261 expected at HEAD**). Corpus is
-**9,159** programs.
+PASS **1,588** adopted from `20261105-023427` (0 regressions against the 1,586
+baseline), **1,591 expected at HEAD** (686 +1, 687 +2, not yet in a run); DIFF
+**32** adopted (0 fixable, 26 structural / 6 environmental, **0 rows owed**);
+BUILDFAIL **272** adopted (**273 expected at HEAD** — 687's exposure); EXITDIFF
+2; BUILDTIMEOUT 0; REFUSED **7,265** adopted (**7,261 expected at HEAD**).
+Corpus is **9,159** programs.
+
+Status (iteration 690, 2026-11-05): **run `20261105-023427` adopted (1,588
+PASS).** The driver's delta run at the iteration-684 HEAD (`e3d73c4b3`) confirms
+**PASS 1,588 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 272 / REFUSED 7,265** over
+9,159 programs, and `crystal_corpus_gate.sh` reports PASS (1,586 baselined, 0
+regressions). Its two transitions are exactly iteration 684
+(`test_frozen_string_global_survives_gc`, `test_string_dedup_frozen_self`, both
+REFUSED→PASS); iteration 686 (multi-argument `Array#append`) and 687
+(`Hash#replace` with matching K/V) landed AFTER this run's HEAD and are still to
+be confirmed — expected at HEAD: **PASS 1,591 / BUILDFAIL 273 / REFUSED 7,261**.
+The baseline is re-baselined IN PLACE (two changed status rows, order and row
+count unchanged); the DIFF inventory is already clean at **32 classified rows: 0
+fixable, 26 structural, 6 environmental**. Gate green (`JOBS=12`; ledger
+agree=107 refuse=19 diverge=2). No experiment note (no source change).
+
+Next item, evidence-ordered: (1) the re-iterable / boxed-container VALUE rungs —
+the fact behind every remaining dispatch, boxed-store, boxed-merge-block and
+enumerator failure measured so far (669/670/677/678/680/682/683/689/649/633/636/646);
+(2) the one-argument `Array#append` remainder (5 measured exposures) and the
+`update`-block translation (measured, blocked on (1)); (3) the bound-method VALUE
+model (134 programs; measured: 385 `.call` + 51 `&` sites); (4) a compile-time
+`define_method` (needs an analyzer-synthesized scope; measured); (5) the
+METHOD-VERSION family (10 DIFF rows); (6) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (7) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header`; (8) a class-value `.new`
+surface for exceptions (`test_poly_set_backtrace`); (9) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers and Time#localtime/#utc; (10)
+`Hash#flatten`'s negative depth; (11) the per-name refusal remainder (`<<` 147,
+`respond_to?` 58 — measured as risky/needing the value model); (12) the BUILDFAIL
+frontier (272 — re-run the survey for the next singleton).
 
 Status (iteration 689, 2026-11-05): **`Hash#update` with a block as `merge!`
 implemented, measured and reverted (no source change).** Ruby's `Hash#update` IS

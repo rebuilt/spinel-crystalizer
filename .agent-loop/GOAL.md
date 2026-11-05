@@ -2060,6 +2060,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       CRuby), then reverted it: all three affected programs are boxed/union merge
       blocks that then fail at `yield expected to be SpValue, not (Int64 |
       SpValue)` — three REFUSED→BUILDFAIL exposures, no gain. Counts unchanged.
+      Iteration 690 adopted run `20261105-023427` (taken at the iteration-684
+      HEAD): **1,588 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 272 / REFUSED
+      7,265**, its two transitions exactly iteration 684's frozen gains, 0
+      regressions, the baseline re-baselined in place (two rows); iterations 686
+      and 687 are still to be confirmed, so HEAD expects **1,591 PASS, DIFF 32,
+      BUILDFAIL 273, REFUSED 7,261**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`
