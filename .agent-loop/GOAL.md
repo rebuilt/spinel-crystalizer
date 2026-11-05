@@ -2066,6 +2066,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       regressions, the baseline re-baselined in place (two rows); iterations 686
       and 687 are still to be confirmed, so HEAD expects **1,591 PASS, DIFF 32,
       BUILDFAIL 273, REFUSED 7,261**.
+      Iteration 691 measured a call-site `case` dispatch for a poly `count` with
+      the program's own `Object#count` (String arms raising Ruby's ArgumentError,
+      Array/Hash → size): the else arm cannot name the method (Object's reopen is
+      not a top-level def) and a receiver-typed call hits the same wall, so it was
+      reverted — the shape needs `sp_box_send`. Counts unchanged.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

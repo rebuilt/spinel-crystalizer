@@ -1,8 +1,8 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 690: run `20261105-023427` adopted —
-  1,588 PASS)
-Base commit: `9eda40113` (iteration 689, Hash#update measured/reverted)
+Last updated: 2026-11-05 (iteration 691: a poly `count` dispatched in a `case`
+  measured and REVERTED; no source change)
+Base commit: `8339223f1` (iteration 690, run `20261105-023427` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,588** adopted from `20261105-023427` (0 regressions against the 1,586
 baseline), **1,591 expected at HEAD** (686 +1, 687 +2, not yet in a run); DIFF
@@ -10,6 +10,41 @@ baseline), **1,591 expected at HEAD** (686 +1, 687 +2, not yet in a run); DIFF
 BUILDFAIL **272** adopted (**273 expected at HEAD** — 687's exposure); EXITDIFF
 2; BUILDTIMEOUT 0; REFUSED **7,265** adopted (**7,261 expected at HEAD**).
 Corpus is **9,159** programs.
+
+Status (iteration 691, 2026-11-05): **a poly `count` dispatched in a `case`
+measured and reverted (no source change).** `test_poly_string_count_object_count`
+needs a runtime dispatch for a zero-argument `count` on a poly receiver whose
+program defines its own `Object#count`: String/mutable-String arms raise Ruby's
+ArgumentError (iteration 680's arm), Array/Hash arms are the size, and everything
+else answers the program's own method. A `case` emitted at the CALL SITE (so the
+else arm could name the program's method) fired correctly, but the else arm
+`count()` does not resolve: the program's `class Object; def count = …; end` is
+emitted as an instance method inside a `class Object` reopen, not a top-level
+function, and a receiver-typed call in the else arm hits the same wall (no common
+`count` on the union). Reverted; the shape needs the boxed/kind dispatch
+(`sp_box_send`). Gate green (`--fast`; manifest PASS, inventory PASS at 32 rows,
+ledger agree=107 refuse=19 diverge=2). Counts unchanged from iteration 690:
+**PASS 1,588 adopted / 1,591 expected at HEAD / DIFF 32 (0 fixable; 0 rows owed) /
+BUILDFAIL 272 adopted (273 expected) / REFUSED 7,265 adopted (7,261 expected)**.
+Recorded in `experiments/2026-11-05-poly-count-dispatch.md`.
+
+Next item, evidence-ordered: (1) the re-iterable / boxed-container VALUE rungs —
+the fact behind every remaining dispatch (including the poly `count` else arm),
+boxed-store, boxed-merge-block and enumerator failure measured so far
+(669/670/677/678/680/682/683/689/691/649/633/636/646); (2) the one-argument
+`Array#append` remainder (5 measured exposures) and the `update`-block
+translation (measured, blocked on (1)); (3) the bound-method VALUE model (134
+programs; measured: 385 `.call` + 51 `&` sites); (4) a compile-time
+`define_method` (needs an analyzer-synthesized scope; measured); (5) the
+METHOD-VERSION family (10 DIFF rows); (6) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (7) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header`; (8) a class-value `.new`
+surface for exceptions (`test_poly_set_backtrace`); (9) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc and
+Time#to_a (a heterogeneous 10-field array — needs the boxed carrier); (10)
+`Hash#flatten`'s negative depth; (11) the per-name refusal remainder (`<<` 147,
+`respond_to?` 58); (12) the BUILDFAIL frontier (272 — re-run the survey for the
+next singleton).
 
 Status (iteration 690, 2026-11-05): **run `20261105-023427` adopted (1,588
 PASS).** The driver's delta run at the iteration-684 HEAD (`e3d73c4b3`) confirms

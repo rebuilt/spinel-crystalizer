@@ -7868,6 +7868,25 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 691: a poly `count` dispatched in a `case` — measured and reverted (no source change) (2026-11-05)
+
+`test_poly_string_count_object_count` needs a runtime dispatch for a
+zero-argument `count` on a poly receiver whose program defines its own
+`Object#count`: String/mutable-String arms raise Ruby's ArgumentError (Crystal's
+`String#count` cannot compile without a set — iteration 680's definite-String
+arm), an Array/Hash arm is the size, and everything else answers the program's
+own method. A `case` was emitted at the CALL SITE (not a helper, so the else arm
+could name the program's method), gated on a scope named `count` that is an
+instance method of `Object` (or a top-level def). The arm fired and the emitted
+`case` covered the arms, but the else arm `count()` does not resolve: the
+program's `class Object; def count = …; end` is emitted as an instance method
+inside a `class Object` reopen, not as a top-level function, and a
+receiver-typed call in the else arm is the same wall (no common `count` on the
+union). Reverted. This shape needs the boxed/kind dispatch model
+(`sp_box_send` on the value's run-time class). Gate green (`--fast`; manifest
+PASS, inventory PASS at 32 rows). Recorded in
+`experiments/2026-11-05-poly-count-dispatch.md`.
+
 ### M3 iteration 690: run `20261105-023427` adopted (1,588 PASS) (2026-11-05)
 
 The driver's delta run at the iteration-684 HEAD (`e3d73c4b3`) confirms **PASS
