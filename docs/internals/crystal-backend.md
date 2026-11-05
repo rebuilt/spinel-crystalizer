@@ -7868,6 +7868,22 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 686: a multi-argument `Array#append` is `push` (1 REFUSED→PASS) (2026-11-05)
+
+`append` was refused by the container table with the self-contradictory message
+`Crystal spells Array#append `push`` — the emitter knew the translation but
+refused it, because the push arm's boxed/lifted receiver machinery came later.
+Translating EVERY `Array#append` was measured first: 7 programs moved with one
+REFUSED→PASS (`test_array_push_multi_arg`) and FIVE REFUSED→BUILDFAIL exposures
+(the one-argument receivers still hit lifted/boxed shapes the push arm does not
+cover). The translation is therefore gated to the MULTI-argument form
+(`argc >= 2`), where Ruby's `append(a, b, …)` and Crystal's `push(a, b, …)` agree
+exactly: `cr_missing_method` keeps the named refusal below two arguments and
+`cr_translate_name` maps `append` → `push` for an Array/object-array receiver
+with two or more. Manifest delta exactly 1 program, REFUSED→PASS, **0
+regressions**, no exposures. Gate green (`JOBS=12`; ledger agree=107 refuse=19
+diverge=2). Recorded in `experiments/2026-11-05-array-append-multi-arg.md`.
+
 ### M3 iteration 685: `"lit".frozen?` answers from the literal's frozen flag (corpus-neutral, probe-verified) (2026-11-05)
 
 The static `frozen?` arm (iteration 480) answers `true` for the immediate kinds

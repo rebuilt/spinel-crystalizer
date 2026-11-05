@@ -1,14 +1,51 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 685: `"lit".frozen?` answers from the
-  literal's frozen flag — corpus-neutral, probe-verified)
-Base commit: `e3d73c4b3` (iteration 684, freeze no-op)
+Last updated: 2026-11-05 (iteration 686: a multi-argument `Array#append` is
+  `push` — 1 REFUSED→PASS)
+Base commit: `78ef947ba` (iteration 685, literal frozen?)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,586** adopted from `20261105-014357` (0 regressions against the 1,583
-baseline), **1,588 expected at HEAD** (684 +2); DIFF **32** adopted (0 fixable,
-26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **272**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,267** adopted (**7,265 expected at HEAD**). Corpus is
-**9,159** programs.
+baseline), **1,589 expected at HEAD** (684 +2, 686 +1); DIFF **32** adopted (0
+fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **272**;
+EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,267** adopted (**7,264 expected at
+HEAD**). Corpus is **9,159** programs.
+
+Status (iteration 686, 2026-11-05): **a multi-argument `Array#append` is `push`
+(1 REFUSED→PASS).** `append` was refused by the container table with the
+self-contradictory message `Crystal spells Array#append `push`` — the emitter
+knew the translation but refused it, because the push arm's boxed/lifted receiver
+machinery came later. Translating EVERY `Array#append` was measured first: 7
+programs moved with one REFUSED→PASS and FIVE REFUSED→BUILDFAIL exposures (the
+one-argument receivers still hit lifted/boxed shapes the push arm does not
+cover). The change therefore gates the translation to the MULTI-argument form
+(`argc >= 2`), where Ruby's `append(a, b, …)` and Crystal's `push(a, b, …)` agree
+exactly: `cr_missing_method` keeps the named refusal below two arguments and
+`cr_translate_name` maps `append` → `push` for an Array/object-array receiver with
+two or more. Manifest delta exactly 1 program
+(`test_array_push_multi_arg` REFUSED→PASS), **0 regressions**, no exposures. Gate
+green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS
+1,589 expected / DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 272 /
+REFUSED 7,264**. Recorded in
+`experiments/2026-11-05-array-append-multi-arg.md`.
+
+Next item, evidence-ordered: (1) the re-iterable / boxed-container VALUE rungs —
+the fact behind every remaining dispatch, boxed-store and enumerator failure
+measured so far (669/670/677/678/680/682/683/649/633/636/646): the receiver pin
+must see through a getter call, a union's members must be carried beside
+`cr_value_emitted_union`, `cr_call_may_nil` needs a chain-wide bare callee
+lookup, and a stored enumerator needs its SOURCE (for `rewind`/`peek`/inspect);
+(2) the one-argument `Array#append` remainder (5 measured exposures: the push
+arm's lifted/boxed receiver shapes); (3) the bound-method VALUE model (134
+programs; measured: 385 `.call` + 51 `&` sites, needs the value not a rewrite);
+(4) a compile-time `define_method` (needs an analyzer-synthesized scope;
+measured); (5) the METHOD-VERSION family (10 DIFF rows); (6) the remaining
+class-display row `test_class_own_to_s_inspect_display`; (7) the SAME `__enum_`
+link for `value_leaves_logic` / `nested_while_shared_header`; (8) a class-value
+`.new` surface for exceptions (`test_poly_set_backtrace`); (9) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers and Time#localtime/#utc; (10) the
+per-name refusal remainder (`<<` 147, `respond_to?` 58 — measured as
+risky/needing the value model); (11) the BUILDFAIL frontier (272 — re-run the
+survey for the next singleton).
 
 Status (iteration 685, 2026-11-05): **`"lit".frozen?` answers from the literal's
 frozen flag (corpus-neutral, probe-verified).** Iteration 480's static `frozen?`

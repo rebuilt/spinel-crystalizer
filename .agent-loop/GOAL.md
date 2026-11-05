@@ -2038,6 +2038,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       (Prism records `# frozen_string_literal: true`), keeping the refusal for any
       computed/SpStr value; the corpus never asks a literal, so the delta is zero
       and the arm is kept as an exact answer. Counts unchanged.
+      Iteration 686 translates a MULTI-argument `Array#append` to `push` (the
+      one-argument forms keep their refusal after measuring five exposures):
+      `test_array_push_multi_arg` **REFUSED→PASS**, manifest delta exactly that
+      program, 0 regressions, so the next adoption should read **1,589 PASS,
+      DIFF 32, BUILDFAIL 272, REFUSED 7,264**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

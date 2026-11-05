@@ -8687,6 +8687,15 @@ static int cr_any_method_named(CrGen *g, const char *n) {
 }
 
 static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) {
+  /* Ruby's Array#append is Array#push; Crystal spells only push. Only the
+     MULTI-argument form is translated (the one-argument receivers still hit
+     shapes the push arm does not cover). */
+  if (sp_streq(n, "append") && recv >= 0) {
+    TyKind art = comp_ntype(g->c, recv);
+    int aan = 0; call_args(g->nt, id, &aan);
+    if ((ty_is_array(art) || ty_is_obj_array(art)) && aan >= 2 &&
+        !cr_user_method_ok(g, n, art, 0)) return "push";
+  }
   /* Ruby's Array#prepend IS #unshift (same variadic prepend-and-return-self);
      Crystal spells only unshift. A String receiver keeps `prepend` (a Ruby
      mutator with no Crystal form), so the rewrite is keyed on the receiver. */
@@ -9190,7 +9199,13 @@ static const char *cr_missing_method(CrGen *g, int id, int recv, const char *nam
   /* Container methods Crystal lacks (keyed on the container family, so every
      element type is covered without listing each TyKind). */
   if (ty_is_array(rt)) {
-    if (sp_streq(name, "append")) return "Crystal spells Array#append `push`";
+    /* A MULTI-argument `append` is translated to push (see cr_translate_name);
+       the one-argument forms keep their refusal until the push arm covers the
+       lifted/boxed receiver shapes (measured: five exposures otherwise). */
+    if (sp_streq(name, "append")) {
+      int aan = 0; call_args(g->nt, id, &aan);
+      if (aan < 2) return "Crystal spells Array#append `push`";
+    }
   }
   /* Ruby's Array#insert(index, *objs) GROWS the array: an index past the end
      pads with nils (and a negative index counts from the end + 1). A concrete

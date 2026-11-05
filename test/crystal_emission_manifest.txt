@@ -298,7 +298,7 @@ fa2d42fe331fb97a97e34f922d7fe3a986790da64d1a09767a9aaf0bae44b738	test_array_prod
 -	test_array_product_multi_arg
 -	test_array_push_lift_root
 -	test_array_push_lift_splat
--	test_array_push_multi_arg
+3b0ef8a3eaeac02913c37ab96683acd88858928c208f53b4684fc920a4657f71	test_array_push_multi_arg
 -	test_array_push_recv_root
 -	test_array_push_stmt_ctor_aliased
 -	test_array_push_stmt_ivar_set_by_name
