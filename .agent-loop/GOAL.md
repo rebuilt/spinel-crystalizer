@@ -2228,6 +2228,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_hash_one_class_values_bounds` BUILDFAIL→PASS; manifest delta 3
       programs, targeted run clean, so HEAD should read **1,606 PASS, DIFF 32,
       BUILDFAIL 269, REFUSED 7,250**.
+      Iteration 713 boxes a widening hash argument that arrives as a METHOD's
+      answer (`st((lg(:b); mkhash))`): the scan follows a zero-argument bare call
+      whose callee tail is a hash literal and marks that literal.
+      `test_hash_arg_through_sequence` BUILDFAIL→PASS with exactly one manifest
+      row and no new DIFF, so HEAD should read **1,607 PASS, DIFF 32, BUILDFAIL
+      268, REFUSED 7,250**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

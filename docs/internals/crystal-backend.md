@@ -7868,6 +7868,29 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 713: a widening hash argument reached through a method's answer (1 BUILDFAIL→PASS) (2026-11-05)
+
+The survey's largest cluster (`expected argument #1 to 'Hash(…)#[]=' to be
+Symbol, not String`) needs a hash passed to a widening parameter to be boxed
+WHERE IT IS BUILT. `cr_scan_hash_arg_boxing` already followed a parenthesised
+sequence (`cr_seq_value`) and boxed a literal argument — measured: `st({a: 1})`
+and `st((1; {a: 1}))` both emit `{ sp_box(:a) => sp_box(1_i64) }`. The failing
+argument was `st((lg(:b); mkhash))`, whose value is a METHOD's answer
+(`def mkhash = {a: 1}`): `cr_mark_hash_box` handles only a HashNode or a local,
+so a CallNode argument was ignored and the callee's stores hit a concrete
+`Hash(Symbol, Int64)`. The scan now follows a zero-argument bare call whose
+callee body TAIL is a hash literal and marks that literal (the answer and the
+argument are the same object, so the callee's widening stores must see the boxed
+spelling). Manifest delta exactly ONE program:
+`test_hash_arg_through_sequence` BUILDFAIL→**PASS**, byte-identical to CRuby
+(all four lines, including the `$log` sequence order), with the two sibling
+`Hash#[]=` BUILDFAIL programs unchanged in the targeted 3-program run — no
+regressions, no new DIFF. Gate green (`JOBS=12`; manifest PASS, inventory PASS
+at 32 rows, ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,607
+expected / DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 268
+expected / REFUSED 7,250**. Recorded in
+`experiments/2026-11-05-hash-arg-method-answer.md`.
+
 ### M3 iteration 712: boxed-element dispatch — values/keys, fetch, poly bound locals (1 BUILDFAIL→PASS) (2026-11-05)
 
 Iteration 710's three measured patches were landed together. `cr_recv_pin_kind`

@@ -4182,7 +4182,27 @@ static void cr_scan_hash_arg_boxing(CrGen *g) {
       if (!pl || !pl->is_param || pl->is_block_param) continue;
       if (pl->type != TY_POLY_POLY_HASH) continue;
       if (!cr_callee_stores_into_param(g, callee, callee->pnames[i])) continue;
-      cr_mark_hash_box(g, cr_seq_value(g, argv[i]));
+      int a0 = cr_seq_value(g, argv[i]);
+      cr_mark_hash_box(g, a0);
+      /* A method's ANSWER that is a hash literal (`def mkhash = {a: 1}` handed
+         to a widening parameter) is widened at its own literal: the answer and
+         the argument are the same object, so the callee's stores must see the
+         boxed spelling. Only a zero-argument bare call whose tail is a literal
+         is followed. */
+      if (a0 >= 0 && nt_kind(nt, a0) == NK_CallNode) {
+        const char *an = nt_str(nt, a0, "name");
+        int ar = nt_ref(nt, a0, "receiver");
+        int aac = 0;
+        call_args(nt, a0, &aac);
+        if (an && ar < 0 && aac == 0) {
+          Scope *ac = cr_callee_scope(g, an, TY_UNKNOWN, 1);
+          if (ac && ac->body >= 0) {
+            int tail = cr_tail_stmt(g, ac->body);
+            if (tail >= 0 && nt_kind(nt, tail) == NK_HashNode)
+              cr_mark_hash_box(g, tail);
+          }
+        }
+      }
     }
   }
 }

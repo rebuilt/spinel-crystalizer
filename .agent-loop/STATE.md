@@ -1,15 +1,50 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 712: boxed-element dispatch landed — 1
-  BUILDFAIL→PASS)
-Base commit: `1cc85bca4` (iteration 710, ...) / `57d55ed92` (iteration 711, run
-  adopted)
+Last updated: 2026-11-05 (iteration 713: widening hash argument via a method's
+  answer — 1 BUILDFAIL→PASS)
+Base commit: `e4c6adb73` (iteration 712, boxed-element dispatch)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,605** adopted from `20261105-110100` (0 regressions), **1,606 expected
-at HEAD** (712 +1); DIFF **32** adopted (0 fixable, 26 structural / 6
-environmental, **0 rows owed**); BUILDFAIL **269 expected at HEAD**; EXITDIFF 2;
+PASS **1,605** adopted from `20261105-110100` (0 regressions), **1,607 expected
+at HEAD** (712 +1 and 713 +1); DIFF **32** adopted (0 fixable, 26 structural / 6
+environmental, **0 rows owed**); BUILDFAIL **268 expected at HEAD**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,250 expected at HEAD**. Corpus is **9,159**
 programs.
+
+Status (iteration 713, 2026-11-05): **widening hash argument via a method's
+answer (1 BUILDFAIL→PASS).** The survey's largest `Hash#[]=` cluster needs a
+hash passed to a widening parameter boxed where it is BUILT.
+`cr_scan_hash_arg_boxing` already followed a parenthesised sequence and boxed a
+literal argument (measured), but `st((lg(:b); mkhash))` — the value is a METHOD's
+answer — was ignored because `cr_mark_hash_box` handles only a HashNode or a
+local. The scan now follows a zero-argument bare call whose callee body TAIL is
+a hash literal and marks that literal (the answer and the argument are the same
+object, so the callee's stores must see the boxed spelling). Manifest delta
+exactly ONE program; `test_hash_arg_through_sequence` BUILDFAIL→**PASS**,
+byte-identical to CRuby, and the targeted 3-program run leaves the two sibling
+`Hash#[]=` programs unchanged — no regressions, no new DIFF. Gate green
+(`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger agree=107
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,607 expected / DIFF 32 (0
+fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 268 expected / REFUSED 7,250**.
+Recorded in `experiments/2026-11-05-hash-arg-method-answer.md`.
+
+Next item, evidence-ordered: (1) the rest of the `Hash(…)#[]=` cluster — keys and
+values widened on a boxed hash whose RECEIVER is a parameter/ivar with a
+concrete spelling (measured siblings: `test_hash_store_boxed_returns`,
+`test_hash_each_store_beside_appending_aset`, `test_string_hash_alias_block_param_store`,
+`test_array_aset_boxed_index_widens`); (2) a fresh builtin-array receiver's
+widening (needs `String#bytes`'s `Array(UInt8)` element arm); (3) the
+re-iterable enumerator value (`peek`/`rewind` source re-evaluation;
+`test_issue_3229`); (4) the `update`-block translation; (5) the bound-method
+VALUE model (134 programs; measured: 385 `.call` + 51 `&` sites); (6) a
+compile-time `define_method` (needs an analyzer-synthesized scope; measured);
+(7) the METHOD-VERSION family (10 DIFF rows); (8) the class-display row
+`test_class_own_to_s_inspect_display`; (9) `value_leaves_logic` /
+`nested_while_shared_header` (nil-extension / `__enum_` link); (10) a class-value
+`.new` surface for exceptions (`test_poly_set_backtrace`); (11) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc, Time#to_a
+and `Time#to_r`; (12) the per-name refusal remainder (`<<` 147, `respond_to?`
+58); (13) the BUILDFAIL frontier (268 — re-run the survey for the next
+singleton).
 
 Status (iteration 712, 2026-11-05): **boxed-element dispatch landed (1
 BUILDFAIL→PASS).** Iteration 710's three measured patches were landed together:
