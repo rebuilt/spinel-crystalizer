@@ -1,14 +1,53 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 706: run `20261105-094653` adopted —
-  1,603 PASS)
-Base commit: `5c5c1112d` (iteration 705, subjectless `case` truthiness)
+Last updated: 2026-11-05 (iteration 707: boxed-container / append / DIFF rungs
+  re-measured — no source change)
+Base commit: `2eae9fc8d` (iteration 706, run `20261105-094653` adopted)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,603** adopted from `20261105-094653` (0 regressions against the 1,596
-baseline), **1,603 at HEAD** (this run is at HEAD: iterations 702–705 all landed
-before it); DIFF **32** adopted (0 fixable, 26 structural / 6 environmental, **0
-rows owed**); BUILDFAIL **271** adopted; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
-**7,251** adopted. Corpus is **9,159** programs.
+PASS **1,603** adopted from `20261105-094653` (0 regressions), **1,603 at HEAD**;
+DIFF **32** adopted (0 fixable, 26 structural / 6 environmental, **0 rows
+owed**); BUILDFAIL **271** adopted; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,251**
+adopted. Corpus is **9,159** programs.
+
+Status (iteration 707, 2026-11-05): **frontier re-measured, nothing landed (no
+source change).** (1) The container-element widening from iteration 705 was
+re-applied and re-measured over its twelve changed programs: **1
+REFUSED→PASS** but **ten REFUSED→BUILDFAIL** exposures and one REFUSED→DIFF,
+with ten DIFFERENT first seams (the boxed-element `sp_send` surface, `collect!`
+on `Array(Array(Int64))`, `peek` on a Hash iterator, a union `merge`,
+`sp_str_mul` with Int64, a nilable index into `Array(SpValue)`, `permutation`,
+…), so it was reverted again — the widening cannot land before the
+boxed-element dispatch. (2) `test_string_multiply_overflow`: CRuby 4.0.6 raises
+NoMemoryError for `"x" * (1 << 60)` (its "string size too big" text is the C
+backend's), so the deliberate `error-message-text` difference stands. (3) The
+Time-container, Dir-NoMethodError and `+s`-identity singletons were triaged:
+each needs a larger rung (poly-array element typing + Rational, a complete Dir
+method allowlist, or mutable-String identity). (4) The next bounded candidate is
+recorded with evidence: CONSTANT array widening (`H::L = ["a"]; H::L << 64`),
+the constant counterpart of iteration 703's fresh-literal lift. Gate green
+(`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger agree=107 refuse=19
+diverge=2). Counts unchanged: **PASS 1,603 / DIFF 32 (0 fixable; 0 rows owed) /
+EXITDIFF 2 / BUILDFAIL 271 / REFUSED 7,251**. Recorded in
+`experiments/2026-11-05-boxed-container-retriage.md`.
+
+Next item, evidence-ordered: (1) the boxed-element method surface (`sp_send` on
+a value read from a widened `Array(SpValue)`) — the measured blocker that holds
+the container-element widening (one PASS and ten exposures) and most remaining
+dispatch failures; (2) CONSTANT array widening from a pushed element
+(`test_const_path_array_push_widens`, measured); (3) the same lift for a
+non-literal fresh push receiver (`("1 2".split << 3)`) and the multi-argument
+push arm; (4) the re-iterable enumerator value (`peek`/`rewind` source
+re-evaluation; `test_issue_3229`); (5) the `update`-block translation (blocked on
+(1)); (6) the bound-method VALUE model (134 programs; measured: 385 `.call` + 51
+`&` sites); (7) a compile-time `define_method` (needs an analyzer-synthesized
+scope; measured); (8) the METHOD-VERSION family (10 DIFF rows); (9) the
+class-display row `test_class_own_to_s_inspect_display`; (10) `value_leaves_logic`
+/ `nested_while_shared_header` (nil-extension / `__enum_` link); (11) a
+class-value `.new` surface for exceptions (`test_poly_set_backtrace`); (12) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc, Time#to_a
+and `Time#to_r`; (13) the per-name refusal remainder (`<<` 147, `respond_to?`
+58); (14) the BUILDFAIL frontier (271 — re-run the survey for the next
+singleton).
 
 Status (iteration 706, 2026-11-05): **run `20261105-094653` adopted (1,603
 PASS).** The driver's delta run at the iteration-705 HEAD confirms **PASS 1,603

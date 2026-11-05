@@ -2184,6 +2184,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       702–705 (seven gains plus `test_ptr_array_push_poly_value`
       BUILDFAIL→REFUSED), the baseline is re-baselined in place, and HEAD equals
       the adopted counts.
+      Iteration 707 re-measured the frontier (no source change): the
+      container-element widening is still blocked by ten DIFFERENT boxed-element
+      seams (1 PASS for 10 exposures, reverted again); `test_string_*_overflow`
+      is a deliberate oracle difference (CRuby 4.0.6 raises NoMemoryError); the
+      Time-container / Dir / `+s` singletons each need a larger rung. The next
+      bounded candidate is CONSTANT array widening from a pushed element
+      (`test_const_path_array_push_widens`, the constant counterpart of
+      iteration 703's fresh-literal lift).
       The
       previous adoptions were 1,090 from
       `20261029-014342`

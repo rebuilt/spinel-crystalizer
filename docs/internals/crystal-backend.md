@@ -7868,6 +7868,30 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 707: boxed-container / append / DIFF rungs re-measured (no source change) (2026-11-05)
+
+The frontier's remaining bounded candidates were re-measured at HEAD.
+(1) Iteration 705's container-element widening (an empty array pushed a
+Hash/Array → `Array(SpValue)`) was re-applied over its twelve changed programs:
+**1 REFUSED→PASS** (`test_empty_array_push_container_elem`) but **ten
+REFUSED→BUILDFAIL** exposures and one REFUSED→DIFF, with ten DIFFERENT first
+seams (`undefined method 'number'/'n'/'fetch'/'[]?' for SpValue`, `collect!` on
+`Array(Array(Int64))`, `peek` on a Hash iterator, a union `merge`, `sp_str_mul`
+with Int64, a nilable index into `Array(SpValue)`, `permutation`, …). No single
+fix, so it was reverted again — it cannot land before the boxed-element
+dispatch. (2) `test_string_multiply_overflow` is a deliberate oracle difference:
+CRuby 4.0.6 raises NoMemoryError for `"x" * (1 << 60)` (its "string size too
+big" text is the C backend's). (3) The Time-container, Dir-NoMethodError and
+`+s`-identity singletons were triaged: each needs a larger rung (poly-array
+element typing + Rational; a complete Dir method allowlist; mutable-String
+identity). (4) The next bounded candidate was recorded with its evidence:
+CONSTANT array widening (`H::L = ["a"]; H::L << 64`), the constant counterpart
+of iteration 703's fresh-literal lift. Gate green (`JOBS=12`; manifest PASS,
+inventory PASS at 32 rows, ledger agree=107 refuse=19 diverge=2). Counts
+unchanged: **PASS 1,603 / DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 /
+BUILDFAIL 271 / REFUSED 7,251**. Recorded in
+`experiments/2026-11-05-boxed-container-retriage.md`.
+
 ### M3 iteration 706: run `20261105-094653` adopted (1,603 PASS) (2026-11-05)
 
 The driver's delta run at the iteration-705 HEAD confirms **PASS 1,603 / DIFF 32
