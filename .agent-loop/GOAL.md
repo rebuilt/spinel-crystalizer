@@ -2160,6 +2160,16 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_bundle_int_a` BUILDFAIL→PASS with exactly one manifest row, no
       exposure, so HEAD should read **1,598 PASS, DIFF 32, BUILDFAIL 271,
       REFUSED 7,256**.
+      Iteration 704 makes a splatted `dig` (`dig(*keys)`, `dig(a, *b, c)`) walk
+      one collected key array (`sp_dig_keys(recv, [a, *(b), c])`) and, measured
+      alongside, makes the `uses_dig` helper Ruby-faithful: the `to_int`
+      protocol for Array indices (Integer/Float/`to_int`/nil/named-class
+      TypeError) and NoMethodError for a receiver with no dig (only an
+      INTERMEDIATE nil ends a dig). Four REFUSED→PASS
+      (`array_dig_nested_index_conversion`, `boxed_dig_splat_keys`,
+      `poly_recv_dig_splat`, `poly_value_dig_recv_hold`), manifest delta 8
+      programs, targeted 8-program run all PASS with 0 regressions, so HEAD
+      should read **1,602 PASS, DIFF 32, BUILDFAIL 271, REFUSED 7,252**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

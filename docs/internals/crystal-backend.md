@@ -7868,6 +7868,30 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 704: splatted `dig` + Ruby-faithful index conversion (4 REFUSED→PASS) (2026-11-05)
+
+The fresh obstacle survey's `SplatNode` sole-obstacle bucket led to
+`array_dig_nested_index_conversion`, whose only refused construct was
+`p [[1]].dig(*keys)` — the rest of the program emitted but was never validated
+because the refusal stopped it. A `dig` with a splat now collects every key
+(fixed and spread, in source order) into one array literal and calls
+`sp_dig_keys(recv, [a, *(b), c])`, since Crystal's own splat call takes a Tuple
+only. Measuring against the program's expectations also exposed that the helper
+was not Ruby-faithful, so: `sp_to_int_arg` implements the `to_int` protocol for
+Array indices (Integer, Float truncation, a user `to_int`, `no implicit
+conversion from nil to integer`, and `of <name> into Integer`), `sp_dig_step`
+uses it and raises `TypeError: <class> does not have #dig method` otherwise, and
+`sp_dig_nm` raises Ruby's NoMethodError for a receiver that has no dig (only an
+INTERMEDIATE nil ends a dig as nil; a nil/`String` receiver raises). Four
+programs are REFUSED→**PASS** byte-identical to CRuby
+(`array_dig_nested_index_conversion`, `boxed_dig_splat_keys`,
+`poly_recv_dig_splat`, `poly_value_dig_recv_hold`); manifest delta 8 programs and
+the targeted 8-program corpus run reports **8 PASS**, 0 regressions, no new
+DIFF. Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger
+agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,602 expected / DIFF 32
+(0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 271 expected / REFUSED
+7,252**. Recorded in `experiments/2026-11-05-dig-splat-and-conversion.md`.
+
 ### M3 iteration 703: fresh-literal push lift to the boxed carrier (1 BUILDFAIL→PASS) (2026-11-05)
 
 `p [1, 2].push("x")` emitted `[1_i64, 2_i64].tap { |t| sp_store_any(t, "x") }`,

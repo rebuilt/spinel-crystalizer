@@ -1,14 +1,54 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 703: fresh-literal push lift — 1
-  BUILDFAIL→PASS)
-Base commit: `a659fa559` (iteration 702, one-argument `Array#append`)
+Last updated: 2026-11-05 (iteration 704: splatted `dig` + Ruby-faithful index
+  conversion/NoMethodError — 4 REFUSED→PASS)
+Base commit: `d95f46c16` (iteration 703, fresh-literal push lift)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,596** adopted from `20261105-071355` (0 regressions), **1,598 expected
-at HEAD** (702 +1 and 703 +1); DIFF **32** adopted (0 fixable, 26 structural / 6
-environmental, **0 rows owed**); BUILDFAIL **271 expected at HEAD** (702's
-exposure balanced by 703's gain); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,256
-expected at HEAD**. Corpus is **9,159** programs.
+PASS **1,596** adopted from `20261105-071355` (0 regressions), **1,602 expected
+at HEAD** (702 +1, 703 +1 and 704 +4); DIFF **32** adopted (0 fixable, 26
+structural / 6 environmental, **0 rows owed**); BUILDFAIL **271 expected at
+HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,252 expected at HEAD**. Corpus
+is **9,159** programs.
+
+Status (iteration 704, 2026-11-05): **splatted `dig` + Ruby-faithful
+conversion (4 REFUSED→PASS).** The fresh obstacle survey's `SplatNode`
+sole-obstacle bucket led to `array_dig_nested_index_conversion`, whose only
+refused construct was `[[1]].dig(*keys)`. A `dig` with a splat now collects
+every key — fixed and spread, in source order — into one array literal and calls
+`sp_dig_keys(recv, [a, *(b), c])` (Crystal's splat call takes a Tuple only). The
+`uses_dig` helper block was also made Ruby-faithful: `sp_to_int_arg` implements
+the `to_int` protocol (Integer/Float truncation, a user `to_int`, the nil
+wording and the named-class TypeError), `sp_dig_step` uses it for Array indices
+and raises `TypeError: <class> does not have #dig method` otherwise, and
+`sp_dig_nm` raises Ruby's NoMethodError for a receiver with no dig (only an
+INTERMEDIATE nil ends a dig as nil). Manifest delta 8 programs;
+`array_dig_nested_index_conversion`, `boxed_dig_splat_keys`,
+`poly_recv_dig_splat` and `poly_value_dig_recv_hold` are REFUSED→**PASS**
+byte-identical to CRuby, and the targeted 8-program corpus run reports **8
+PASS**, **0 regressions**, no new DIFF. Gate green (`JOBS=12`; manifest PASS,
+inventory PASS at 32 rows, ledger agree=107 refuse=19 diverge=2). Counts at
+HEAD: **PASS 1,602 expected / DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 /
+BUILDFAIL 271 expected / REFUSED 7,252**. Recorded in
+`experiments/2026-11-05-dig-splat-and-conversion.md`.
+
+Next item, evidence-ordered: (1) the re-iterable / boxed-container VALUE rungs —
+the fact behind every remaining dispatch (691's poly `count` else arm), boxed-store,
+boxed-merge-block and enumerator failure measured so far
+(669/670/677/678/680/682/683/689/691/649/633/636/646); (2) the fresh obstacle
+survey's remaining `SplatNode` members (`f.printf(…, *a)` and
+`case; when *l2`), the same lift for a non-literal fresh push receiver
+(`[*a].append("s")`, `("1 2".split << 3)`) and the multi-argument push arm —
+measured, all still REFUSED; (3) the `update`-block translation (measured,
+blocked on (1)); (4) the bound-method VALUE model (134 programs; measured: 385
+`.call` + 51 `&` sites); (5) a compile-time `define_method` (needs an
+analyzer-synthesized scope; measured); (6) the METHOD-VERSION family (10 DIFF
+rows); (7) the remaining class-display row `test_class_own_to_s_inspect_display`;
+(8) the SAME `__enum_` link for `value_leaves_logic` /
+`nested_while_shared_header`; (9) a class-value `.new` surface for exceptions
+(`test_poly_set_backtrace`); (10) the `Time.parse`/`rfc2822`/`httpdate` class
+parsers, Time#localtime/#utc and Time#to_a; (11) the per-name refusal remainder
+(`<<` 147, `respond_to?` 58); (12) the BUILDFAIL frontier (271 — re-run the
+survey for the next singleton).
 
 Status (iteration 703, 2026-11-05): **fresh-literal push lift (1
 BUILDFAIL→PASS).** `p [1, 2].push("x")` emitted

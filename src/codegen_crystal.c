@@ -15539,7 +15539,52 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       (ty_is_array(srt) || ty_is_obj_array(srt) || cr_is_poly(srt) ||
        srt == TY_UNKNOWN) &&
       !cr_user_method_ok(g, name, srt, 0)) {
+    /* A splat argument (`dig(*keys)`) spreads at run time; the helper's
+       varargs form takes the same spread, and the zero-key overload raises
+       Ruby's ArgumentError. Only an Array-ish spread source can be emitted
+       (`*nil` and `*scalar` still spread nothing in Ruby, but their element
+       type is not statically known here), so anything else keeps the general
+       path's refusal. */
+    int dig_splat = 0;
+    for (int i = 0; i < argc; i++)
+      if (nt_kind(g->nt, argv[i]) == NK_SplatNode) dig_splat = 1;
+    if (dig_splat) {
+      for (int i = 0; i < argc; i++) {
+        if (nt_kind(g->nt, argv[i]) != NK_SplatNode) continue;
+        int ex = nt_ref(g->nt, argv[i], "expression");
+        TyKind xt = ex >= 0 ? comp_ntype(g->c, ex) : TY_UNKNOWN;
+        if (!(ty_is_array(xt) || ty_is_obj_array(xt) || xt == TY_POLY_ARRAY ||
+              xt == TY_POLY || xt == TY_UNKNOWN))
+          return 0;
+      }
+    }
     g->uses_dig = 1;
+    g->uses_no_method_error = 1;
+    if (dig_splat) {
+      /* Every key (fixed or spread, in source order) is collected into one
+         array and walked by the helper: Crystal's own splat call takes a Tuple
+         only, not an Array, so `dig(a, *b, c)` is one array literal
+         `[a, *(b), c]` evaluated left to right. */
+      buf_puts(b, "sp_dig_keys(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", [");
+      int anyfixed = 0;
+      for (int i = 0; i < argc; i++)
+        if (nt_kind(g->nt, argv[i]) != NK_SplatNode) anyfixed = 1;
+      for (int i = 0; i < argc; i++) {
+        if (i) buf_puts(b, ", ");
+        if (nt_kind(g->nt, argv[i]) == NK_SplatNode) {
+          buf_puts(b, "*(");
+          cr_emit_expr(g, nt_ref(g->nt, argv[i], "expression"), b);
+          buf_puts(b, ")");
+        } else {
+          cr_emit_expr(g, argv[i], b);
+        }
+      }
+      (void)anyfixed;
+      buf_puts(b, "])");
+      return 1;
+    }
     buf_puts(b, "sp_dig(");
     cr_emit_recv(g, recv, b);
     for (int i = 0; i < argc; i++) {
@@ -27523,22 +27568,54 @@ char *codegen_program_crystal(const NodeTable *nt) {
     if (!g.uses_add_any && !g.uses_str_plus)
       buf_puts(&b, "class TypeError < Exception\nend\n");
     buf_puts(&b,
-    "def sp_dig(x, k)\n"
-    "  if x.nil?\n"
-    "    nil\n"
-    "  elsif x.is_a?(Array)\n"
-    "    raise TypeError.new(\"no implicit conversion into Integer\") unless k.is_a?(Int)\n"
-    "    x[k]?\n"
+    "def sp_dig_nm(x)\n"
+    "  cn = x.nil? ? \"nil\" : \"an instance of #{sp_ruby_class_name(x)}\"\n"
+    "  raise NoMethodError.new(\"undefined method 'dig' for #{cn}\")\n"
+    "end\n"
+    "def sp_to_int_arg(k)\n"
+    "  return k.to_i64 if k.is_a?(Int)\n"
+    "  return k.to_i64 if k.is_a?(Float)\n"
+    "  if k.responds_to?(:to_int)\n"
+    "    v = k.to_int\n"
+    "    raise TypeError.new(\"can't convert #{k.class} to Integer (#{k.class}#to_int gives #{v.class})\") unless v.is_a?(Int)\n"
+    "    return v.to_i64\n"
+    "  end\n"
+    "  raise TypeError.new(\"no implicit conversion from nil to integer\") if k.nil?\n"
+    "  cn = k.is_a?(Bool) ? (k ? \"true\" : \"false\") : k.class.to_s\n"
+    "  raise TypeError.new(\"no implicit conversion of #{cn} into Integer\")\n"
+    "end\n"
+    "def sp_dig_step(x, k)\n"
+    "  if x.is_a?(Array)\n"
+    "    i = k.is_a?(Int) ? k.to_i64 : sp_to_int_arg(k)\n"
+    "    x[i]?\n"
     "  elsif x.is_a?(Hash)\n"
     "    x[k]?\n"
     "  else\n"
-    "    raise TypeError.new(\"#{x.class} does not have #dig method\")\n"
+    "    raise TypeError.new(\"#{sp_ruby_class_name(x)} does not have #dig method\")\n"
     "  end\n"
     "end\n"
+    "def sp_dig(x, k)\n"
+    "  sp_dig_nm(x) unless x.is_a?(Array) || x.is_a?(Hash)\n"
+    "  sp_dig_step(x, k)\n"
+    "end\n"
     "def sp_dig(x, k, *rest)\n"
-    "  v = sp_dig(x, k)\n"
-    "  return nil if v.nil?\n"
-    "  sp_dig(v, *rest)\n"
+    "  sp_dig_nm(x) unless x.is_a?(Array) || x.is_a?(Hash)\n"
+    "  v = sp_dig_step(x, k)\n"
+    "  rest.each do |k2|\n"
+    "    return nil if v.nil?\n"
+    "    v = sp_dig_step(v, k2)\n"
+    "  end\n"
+    "  v\n"
+    "end\n"
+    "def sp_dig_keys(x, keys : Array)\n"
+    "  sp_dig_nm(x) unless x.is_a?(Array) || x.is_a?(Hash)\n"
+    "  raise ArgumentError.new(\"wrong number of arguments (given 0, expected 1+)\") if keys.empty?\n"
+    "  v = x\n"
+    "  keys.each do |k|\n"
+    "    return nil if v.nil?\n"
+    "    v = sp_dig_step(v, k)\n"
+    "  end\n"
+    "  v\n"
     "end\n\n");
   }
 
