@@ -1946,6 +1946,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       ARGV-dependent oracle drift), manifest delta 52 programs (the shared
       helper block, all run, 0 regressions), so the next adoption should read
       **1,579 PASS, DIFF 32, BUILDFAIL 278, REFUSED 7,268**.
+      Iteration 669 measured and REVERTED a render-propagation candidate for the
+      non-render `.class` family (`p a.map { |x| x.class }`): it made the probe
+      print `[Float]` like CRuby but its four-program manifest delta produced no
+      gain and one REFUSED→BUILDFAIL exposure, so the tree stayed at HEAD; three
+      further dead ends (compile-time `define_method` needs an analyzer scope,
+      nil `<<` on a hash element needs nil-extension, and a raise for unknown
+      poly names is unsound) are recorded. Counts unchanged.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

@@ -1,14 +1,54 @@
 # Loop state
 
-Last updated: 2026-11-04 (iteration 668: an ARGV element's `to_i` reads past
-  the end as nil, then 0 — 1 REFUSED→PASS)
-Base commit: `d888b490a` (iteration 667, byteslice)
+Last updated: 2026-11-04 (iteration 669: render propagation into a block
+  measured and REVERTED — no source change; three dead ends recorded)
+Base commit: `13ab85fe3` (iteration 668, ARGV `to_i` nil tolerance)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,575** adopted from `20261104-225924` (0 regressions against the 1,571
 baseline), **1,579 expected at HEAD** (667 +3, 668 +1); DIFF **32** adopted (0
-fixable, 26 structural / 6 environmental, **0 rows owed** — the iteration-667
-exposure is now a PASS); BUILDFAIL **278**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
-**7,272** adopted (**7,268 expected at HEAD**). Corpus is **9,159** programs.
+fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **278**;
+EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,272** adopted (**7,268 expected at
+HEAD**). Corpus is **9,159** programs.
+
+Status (iteration 669, 2026-11-04): **render propagation into a block measured
+and reverted (no source change).** The non-render `.class` family (53 programs)
+includes the common `p a.map { |x| x.class }`: the class-name shim is a DISPLAY
+value and the block body sees `class_render = 0`. A candidate capturing
+`g->cur_ctx.class_render` at the top of `cr_emit_call` (the children clobber
+`cur_ctx`) and re-setting it around `cr_emit_block` for
+`map`/`collect`/`each`/`select`/`reject`/`filter`/`flat_map`/`each_with_index`
+made the probe print `[Float]` like CRuby, but its four-program manifest delta
+produced NO gain (`test_boxed_tms_times` REFUSED→BUILDFAIL — it then fails at
+Process::Tms `utime`) and one exposure, so it was reverted; the tree is at HEAD.
+Three more dead ends are recorded: a compile-time `define_method` needs an
+analyzer-side scope (the analyzer reports `methods=0`, so an emission arm cannot
+make the call sites resolve), `nil << x` on a HASH-ELEMENT receiver needs the
+parked nil-extension model (no assert site covers a hash element), and emitting
+a raise for "a name that is neither a builtin nor a program method" is unsound
+because the emitter's allowlist is deliberately incomplete. Gate green
+(`--fast`; manifest PASS, inventory PASS at 32 rows, ledger agree=107 refuse=19
+diverge=2 on the last full run). Counts at HEAD unchanged: **PASS 1,579 expected
+/ DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 278 / REFUSED
+7,268**. Recorded in
+`experiments/2026-11-04-render-propagation-measured.md`.
+
+Next item, evidence-ordered: (1) the boxed/kind dispatch model — the only route
+for the BUILDFAIL survey's clusters (eleven `Hash(…)#[]=`/`sp_store_any`
+operand-kind mismatches), the 16-method
+`yield_receiver_builtin_array_hash_string_more_shared` row,
+`test_poly_string_count_object_count`, the non-render `.class` family, and the
+nil-element assert sites; its first measured sub-piece is the per-kind `case`
+over a union's member list (`cr_value_emitted_union` already answers the
+boolean); (2) a first-class `method(:m)` VALUE (134 corpus programs mention
+`.method(:`; 130 are REFUSED); (3) a compile-time `define_method` (needs an
+analyzer-synthesized scope; measured); (4) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (5) the SAME `__enum_` link for
+`value_leaves_logic` (BUILDFAIL — the array-widening walk must follow `&&`/`||`
+operands, an analysis rung) / `nested_while_shared_header` (DIFF); (6) the
+METHOD-VERSION family (10 DIFF rows); (7) a class-value `.new` surface for
+exceptions (`test_poly_set_backtrace`); (8) the `Time.parse`/`rfc2822`/`httpdate`
+class parsers; (9) the BUILDFAIL frontier (278 — re-run the survey for the next
+singleton).
 
 Status (iteration 668, 2026-11-04): **an ARGV element's `to_i` reads past the
 end as nil, then 0 (1 REFUSED→PASS).** Iteration 667 left

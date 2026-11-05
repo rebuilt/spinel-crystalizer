@@ -7868,6 +7868,28 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 669: render propagation into a block measured and reverted; three dead ends recorded (no source change) (2026-11-04)
+
+The non-render `.class` family (53 programs) includes the very common
+`p a.map { |x| x.class }`: the class-name shim is a DISPLAY value and the block
+body sees `class_render = 0`. A candidate that captures
+`g->cur_ctx.class_render` at the top of `cr_emit_call` (the children clobber
+`cur_ctx`) and re-sets it around `cr_emit_block` for
+`map`/`collect`/`each`/`select`/`reject`/`filter`/`flat_map`/`each_with_index`
+made the probe print `[Float]` like CRuby, but the manifest delta's four
+programs produced NO gain (`test_boxed_tms_times` REFUSED→BUILDFAIL — it then
+fails at its next seam, Process::Tms `utime`) and one exposure, so it was
+REVERTED. Three more dead ends are recorded in
+`experiments/2026-11-04-render-propagation-measured.md`: a compile-time
+`define_method` needs an analyzer-side scope (the analyzer reports `methods=0`,
+so an emission arm alone cannot make the call sites resolve); `nil << x` on a
+hash-element receiver needs the parked nil-extension model (no assert site
+covers a hash element); and emitting a raise for "a name that is neither a
+builtin nor a program method" is unsound because the emitter's allowlist is
+deliberately incomplete. Gate green (`--fast`; manifest PASS, inventory PASS at
+32 rows). Counts unchanged: **PASS 1,579 expected / DIFF 32 / BUILDFAIL 278 /
+REFUSED 7,268**.
+
 ### M3 iteration 668: an ARGV element's `to_i` reads past the end as nil, then 0 (1 REFUSED→PASS) (2026-11-04)
 
 Iteration 667 left `test_slice_length_overflow` at REFUSED→DIFF: it starts with
