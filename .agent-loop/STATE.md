@@ -1,14 +1,48 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 684: `x.freeze` on an immutable String is a
-  no-op — 2 REFUSED→PASS)
-Base commit: `d63a346bb` (iteration 683, peek/StopIteration measured/reverted)
+Last updated: 2026-11-05 (iteration 685: `"lit".frozen?` answers from the
+  literal's frozen flag — corpus-neutral, probe-verified)
+Base commit: `e3d73c4b3` (iteration 684, freeze no-op)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,586** adopted from `20261105-014357` (0 regressions against the 1,583
 baseline), **1,588 expected at HEAD** (684 +2); DIFF **32** adopted (0 fixable,
 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **272**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,267** adopted (**7,265 expected at HEAD**). Corpus is
 **9,159** programs.
+
+Status (iteration 685, 2026-11-05): **`"lit".frozen?` answers from the literal's
+frozen flag (corpus-neutral, probe-verified).** Iteration 480's static `frozen?`
+arm answers `true` for the immediate kinds and `false` for every other kind once
+the program has no `freeze` call, but EXCLUDED a String receiver because the
+`# frozen_string_literal: true` pragma was thought invisible; it is not — Prism
+records it per literal in the node's `fzl` flag. A `NK_StringNode` receiver now
+answers from that flag (still gated on no `freeze` call), while any other String
+value (computed, `dup`, `SpStr`) keeps its refusal. Manifest delta ZERO programs
+(no corpus program asks a literal); kept as an exact answer, like 680's arm.
+Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2). Counts unchanged:
+**PASS 1,588 expected / DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 /
+BUILDFAIL 272 / REFUSED 7,265**. Recorded in
+`experiments/2026-11-05-string-literal-frozen.md`.
+
+Next item, evidence-ordered: (1) the re-iterable / boxed-container VALUE rungs —
+the fact behind every remaining dispatch, boxed-store and enumerator failure
+measured so far (669/670/677/678/680/682/683/649/633/636/646): the receiver pin
+must see through a getter call, a union's members must be carried beside
+`cr_value_emitted_union`, `cr_call_may_nil` needs a chain-wide bare callee
+lookup, and a stored enumerator needs its SOURCE (for `rewind`/`peek`/inspect);
+(2) the bound-method VALUE model (134 programs; measured: 385 `.call` + 51 `&`
+sites, needs the value not a rewrite); (3) a compile-time `define_method` (needs
+an analyzer-synthesized scope; measured); (4) the METHOD-VERSION family (10 DIFF
+rows); (5) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (6) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header`; (7) a class-value `.new`
+surface for exceptions (`test_poly_set_backtrace`); (8) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, and Time#localtime/#utc (Ruby
+mutates the receiver; Crystal's Time is immutable — a value-model rung); (9) the
+`freeze` remainder (a mutable `SpStr` needs a frozen bit) and other per-name
+refusals (`<<` 147, `respond_to?` 58 — both measured as risky/needing the value
+model); (10) the BUILDFAIL frontier (272 — re-run the survey for the next
+singleton).
 
 Status (iteration 684, 2026-11-05): **`x.freeze` on an immutable String is a
 no-op (2 REFUSED→PASS).** `freeze` was refused by the "not available on this

@@ -2034,6 +2034,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       (`test_frozen_string_global_survives_gc`, `test_string_dedup_frozen_self`),
       manifest delta exactly 2 programs, 0 regressions, so the next adoption
       should read **1,588 PASS, DIFF 32, BUILDFAIL 272, REFUSED 7,265**.
+      Iteration 685 answers `"lit".frozen?` from the literal's own `fzl` flag
+      (Prism records `# frozen_string_literal: true`), keeping the refusal for any
+      computed/SpStr value; the corpus never asks a literal, so the delta is zero
+      and the arm is kept as an exact answer. Counts unchanged.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

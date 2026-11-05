@@ -22615,6 +22615,15 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
         buf_puts(b, "true");
         return;
       }
+      /* A String LITERAL answers from its own frozen flag (Prism records the
+         `# frozen_string_literal: true` pragma per literal); any other String
+         value (a computed one, a dup, an SpStr) is unbounded and keeps the
+         refusal. */
+      if (!g->has_freeze_call && frt == TY_STRING &&
+          nt_kind(g->nt, recv) == NK_StringNode) {
+        buf_puts(b, nt_int(g->nt, recv, "fzl", 0) ? "true" : "false");
+        return;
+      }
       if (!g->has_freeze_call && frt != TY_UNKNOWN && frt != TY_VOID &&
           frt != TY_POLY && frt != TY_STRING && frt != TY_STRBUF &&
           frt != TY_RANGE && frt != TY_FLOAT_RANGE && frt != TY_STR_RANGE &&

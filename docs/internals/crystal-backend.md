@@ -7868,6 +7868,24 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 685: `"lit".frozen?` answers from the literal's frozen flag (corpus-neutral, probe-verified) (2026-11-05)
+
+The static `frozen?` arm (iteration 480) answers `true` for the immediate kinds
+and `false` for every other kind once the program contains no `freeze` call, but
+deliberately EXCLUDES a String receiver because the source-level
+`# frozen_string_literal: true` pragma was thought invisible to the emitter. It
+is not: Prism records the pragma per literal in the node's `fzl` flag, so a String
+LITERAL's answer is exact — the arm now answers `true`/`false` from
+`nt_int(g->nt, recv, "fzl", 0)` for a `NK_StringNode` receiver (still gated on no
+`freeze` call anywhere), while any other String value (computed, `dup`, `SpStr`)
+keeps its refusal since its frozen-ness is unbounded. Manifest delta: ZERO
+programs (no corpus program calls `frozen?` on a direct literal); kept and
+documented as corpus-neutral, exactly as iteration 680's `String#count` arm.
+Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger
+agree=107 refuse=19 diverge=2). Counts unchanged: **PASS 1,588 expected / DIFF
+32 / BUILDFAIL 272 / REFUSED 7,265**. Recorded in
+`experiments/2026-11-05-string-literal-frozen.md`.
+
 ### M3 iteration 684: `x.freeze` on an immutable String is a no-op (2 REFUSED→PASS) (2026-11-05)
 
 `freeze` was refused by the "not available on this receiver" gate (84 programs
