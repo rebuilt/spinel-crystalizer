@@ -7868,6 +7868,24 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 675: a block whose value is built from a raise-only call answers nil (1 BUILDFAIL→PASS) (2026-11-05)
+
+`def version = raise(NotImplementedError, …)` is typed VOID (every path raises),
+so `ms.map { |mm| mm.version.size + 1 }` emitted a block whose value Crystal
+cannot type (`NoReturn`): `can't infer block return type`. Ruby never reaches
+that value (the call raises), so any concrete type is faithful.
+`cr_subtree_has_void_call` scans a whole subtree (single refs AND array
+children) for a CallNode typed TY_VOID, and `cr_emit_block` appends a trailing
+`nil` statement when the block's TAIL contains one. The rescue shapes are
+EXCLUDED (`RescueModifierNode`/`RescueNode` in the tail): a tail that is a
+rescue answers the rescue's value, and appending nil there regressed
+`test_block_body_rescue` and `test_block_tail_rescue_modifier` in the first
+measurement (both restored and re-run PASS). The target is byte-identical to
+CRuby; the manifest delta is 12 programs, all emitted and run, with exactly one
+transition — `test_raise_only_method_more_positions` **BUILDFAIL→PASS** — and
+**0 PASS regressions**. Gate green (`JOBS=12`; ledger agree=107 refuse=19
+diverge=2). Recorded in `experiments/2026-11-05-block-void-tail.md`.
+
 ### M3 iteration 674: a 2+-parameter block over a poly receiver auto-splats (1 BUILDFAIL→PASS) (2026-11-05)
 
 `[[[1, 2], [3, 0]]].map { |r| r.reject { |a, b| b == 0 } }` emitted

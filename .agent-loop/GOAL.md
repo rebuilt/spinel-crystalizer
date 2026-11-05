@@ -1982,6 +1982,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       iterators — `test_issue_2930` **BUILDFAIL→PASS**, manifest delta 9 programs
       (all run, 0 PASS regressions), so the next adoption should read **1,582
       PASS, DIFF 32, BUILDFAIL 277, REFUSED 7,266**.
+      Iteration 675 appends a trailing `nil` to a block whose TAIL contains a
+      call typed VOID (a method every path of which raises) — Crystal cannot
+      infer such a block's return type — while EXCLUDING rescue tails, which
+      answer the rescue's value (two PASS regressions caught and restored):
+      `test_raise_only_method_more_positions` **BUILDFAIL→PASS**, manifest delta
+      12 programs (all run), so the next adoption should read **1,583 PASS,
+      DIFF 32, BUILDFAIL 276, REFUSED 7,266**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

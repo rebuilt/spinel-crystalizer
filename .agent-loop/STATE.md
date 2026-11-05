@@ -1,14 +1,49 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 674: a 2+-parameter block over a poly
-  receiver auto-splats — 1 BUILDFAIL→PASS)
-Base commit: `e0637af5d` (iteration 673, splat masgn from a value)
+Last updated: 2026-11-05 (iteration 675: a block whose value is built from a
+  raise-only call answers nil — 1 BUILDFAIL→PASS)
+Base commit: `de6a0ef22` (iteration 674, poly block auto-splat)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,579** adopted from `20261105-000407` (0 regressions against the 1,575
-baseline), **1,582 expected at HEAD** (672 +1, 673 +1, 674 +1); DIFF **32**
-adopted (0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL
-**278** adopted (**277 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
-**7,268** adopted (**7,266 expected at HEAD**). Corpus is **9,159** programs.
+baseline), **1,583 expected at HEAD** (672 +1, 673 +1, 674 +1, 675 +1); DIFF
+**32** adopted (0 fixable, 26 structural / 6 environmental, **0 rows owed**);
+BUILDFAIL **278** adopted (**276 expected at HEAD**); EXITDIFF 2; BUILDTIMEOUT
+0; REFUSED **7,268** adopted (**7,266 expected at HEAD**). Corpus is **9,159**
+programs.
+
+Status (iteration 675, 2026-11-05): **a block whose value is built from a
+raise-only call answers nil (1 BUILDFAIL→PASS).**
+`def version = raise(NotImplementedError, …)` is typed VOID (every path raises),
+so `ms.map { |mm| mm.version.size + 1 }` emitted a block whose value Crystal
+cannot type (`NoReturn`): `can't infer block return type`. Ruby never reaches
+that value (the call raises), so any concrete type is faithful.
+`cr_subtree_has_void_call` scans a whole subtree (single refs AND array
+children) for a CallNode typed TY_VOID, and `cr_emit_block` appends a trailing
+`nil` when the block's TAIL contains one. The rescue shapes are EXCLUDED
+(`RescueModifierNode`/`RescueNode` in the tail) because a rescue tail answers the
+rescue's value — appending nil there regressed `test_block_body_rescue` and
+`test_block_tail_rescue_modifier` in the first measurement (both restored and
+re-run PASS). Manifest delta 12 programs, all emitted and run: exactly one
+transition — `test_raise_only_method_more_positions` **BUILDFAIL→PASS** — and
+**0 PASS regressions**. Gate green (`JOBS=12`; ledger agree=107 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,583 expected / DIFF 32 (0 fixable; 0 rows
+owed) / EXITDIFF 2 / BUILDFAIL 276 expected / REFUSED 7,266**. Recorded in
+`experiments/2026-11-05-block-void-tail.md`.
+
+Next item, evidence-ordered: (1) the emitted UNION MEMBER LIST — the missing fact
+behind every dispatch rung measured so far (669/670/649/633/636/646), and the
+route for `test_local_read_before_widen` (Integer bit read vs String character
+read); note 670 measured that the union-only gate is neutral alone, so the member
+list must come with a per-arm rewrite; (2) a first-class `method(:m)` VALUE (134
+corpus programs mention `.method(:`; 130 are REFUSED); (3) a compile-time
+`define_method` (needs an analyzer-synthesized scope; measured); (4) the
+METHOD-VERSION family (10 DIFF rows — the alias/version tests pin "the definition
+in effect where it appears"); (5) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (6) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header`; (7) a class-value `.new`
+surface for exceptions (`test_poly_set_backtrace`); (8) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers; (9) the BUILDFAIL frontier (276
+— re-run the survey for the next singleton).
 
 Status (iteration 674, 2026-11-05): **a 2+-parameter block over a poly receiver
 auto-splats (1 BUILDFAIL→PASS).** `[[[1, 2], [3, 0]]].map { |r| r.reject { |a, b|

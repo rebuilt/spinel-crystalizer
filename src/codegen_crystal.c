@@ -11567,6 +11567,27 @@ static const char *cr_method_block_arg_target(CrGen *g, int block) {
   return nt_str(g->nt, av[0], "value");
 }
 
+/* Does this expression contain a call whose analyzer type is VOID (a method
+   every path of which raises)? Crystal gives such a call NoReturn, and a block
+   whose value is built from one has no inferable type (`can't infer block
+   return type`); Ruby never reaches the value because the call raises. */
+static int cr_node_has_kind(const NodeTable *nt, int id, NodeKind want, int depth);
+static int cr_subtree_has_void_call(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 48) return 0;
+  if (nt_kind(g->nt, id) == NK_CallNode && comp_ntype(g->c, id) == TY_VOID) return 1;
+  int nr = nt_num_refs(g->nt, id);
+  for (int i = 0; i < nr; i++)
+    if (cr_subtree_has_void_call(g, nt_ref_at(g->nt, id, i), depth + 1)) return 1;
+  int na = nt_num_arrs(g->nt, id);
+  for (int i = 0; i < na; i++) {
+    int n = 0;
+    const int *arr = nt_arr_at(g->nt, id, i, &n);
+    for (int j = 0; j < n; j++)
+      if (cr_subtree_has_void_call(g, arr[j], depth + 1)) return 1;
+  }
+  return 0;
+}
+
 static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
                           const char *meth) {
   /* `&method(:name)` as a block: emit a real block that calls the method with
@@ -11975,6 +11996,17 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
   int saved_tail = g->tail_value;
   g->tail_value = cr_tail_stmt(g, body);
   cr_emit_stmts(g, body, b, indent + 1);
+  /* A block whose TAIL is a call to a raise-only method (typed void: every path
+     raises) has no value type for Crystal to infer -- `map` then fails with
+     "can't infer block return type". Ruby never reaches the block's value (the
+     call raises), so the block answers nil after it. */
+  if (g->tail_value >= 0 &&
+      !cr_node_has_kind(g->nt, g->tail_value, NK_RescueModifierNode, 0) &&
+      !cr_node_has_kind(g->nt, g->tail_value, NK_RescueNode, 0) &&
+      cr_subtree_has_void_call(g, g->tail_value, 0)) {
+    cr_indent(b, indent + 1);
+    buf_puts(b, "nil\n");
+  }
   g->tail_value = saved_tail;
   cr_indent(b, indent);
   buf_puts(b, "end\n");
