@@ -2192,6 +2192,16 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       bounded candidate is CONSTANT array widening from a pushed element
       (`test_const_path_array_push_widens`, the constant counterpart of
       iteration 703's fresh-literal lift).
+      Iteration 708 lands it: `cr_const_push_widens` / `cr_const_hash_widens` /
+      `cr_const_init_value` scan the program for stores on a constant by LEAF
+      name and box a widened array literal, mark a widened hash literal with
+      `cr_mark_hash_box`, and make `cr_recv_pin_kind` report the constant as the
+      boxed carrier (falling through when neither matches, so the empty-literal
+      constant pin is untouched). `test_const_path_array_push_widens`
+      BUILDFAIL→PASS with exactly one manifest row and no new DIFF (a first
+      version regressed two PASSes by short-circuiting that pin; the targeted
+      subset caught it before landing), so HEAD should read **1,604 PASS, DIFF
+      32, BUILDFAIL 270, REFUSED 7,251**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

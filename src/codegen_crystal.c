@@ -4630,6 +4630,103 @@ static Scope *cr_method_scope_in_chain(CrGen *g, const char *name, int cid) {
   return NULL;
 }
 
+/* A CONSTANT array whose pushed element widens it: Ruby's in-place widening
+   (`L = ["a"]; H::L << 64`). The initializer literal must then be the boxed
+   carrier, or every store fails with no sp_store_any overload. The push sites
+   are matched by the constant's LEAF name (a bare read inside the declaring
+   module and a `H::L` path both carry it); `append`/`push`/`<<` are the store
+   names, and a splat argument is left alone. */
+static int cr_const_push_widens(CrGen *g, const char *leaf, int init) {
+  if (!leaf || init < 0 || nt_kind(g->nt, init) != NK_ArrayNode) return 0;
+  int en = 0; const int *els = nt_arr(g->nt, init, "elements", &en);
+  if (en <= 0) return 0;
+  for (int i = 0; i < en; i++)
+    if (nt_kind(g->nt, els[i]) == NK_SplatNode) return 0;
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm || !(sp_streq(nm, "push") || sp_streq(nm, "<<") ||
+                 sp_streq(nm, "append"))) continue;
+    int recv = nt_ref(g->nt, id, "receiver");
+    if (recv < 0) continue;
+    NodeKind rk = nt_kind(g->nt, recv);
+    if (rk != NK_ConstantReadNode && rk != NK_ConstantPathNode) continue;
+    const char *rn = nt_str(g->nt, recv, "name");
+    if (!rn || !sp_streq(rn, leaf)) continue;
+    int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+    for (int a = 0; a < argc; a++) {
+      if (nt_kind(g->nt, argv[a]) == NK_SplatNode) continue;
+      Buf ab; memset(&ab, 0, sizeof ab);
+      int have = cr_map_type(g, comp_ntype(g->c, argv[a]), &ab) && ab.p;
+      int matches = 0;
+      for (int i = 0; i < en && !matches; i++) {
+        Buf eb; memset(&eb, 0, sizeof eb);
+        if (cr_map_type(g, comp_ntype(g->c, els[i]), &eb) && eb.p &&
+            have && strcmp(eb.p, ab.p) == 0)
+          matches = 1;
+        free(eb.p);
+      }
+      free(ab.p);
+      if (!matches) return 1;
+    }
+  }
+  return 0;
+}
+
+/* The initializer of the CONSTANT named `leaf` (the last write wins in Ruby, so
+   the last ConstantWriteNode with that name), or -1. */
+static int cr_const_init_value(CrGen *g, const char *leaf) {
+  if (!leaf) return -1;
+  int val = -1;
+  for (int w = 0; w < g->nt->count; w++) {
+    if (nt_kind(g->nt, w) != NK_ConstantWriteNode) continue;
+    const char *wn = nt_str(g->nt, w, "name");
+    if (wn && sp_streq(wn, leaf)) val = nt_ref(g->nt, w, "value");
+  }
+  return val;
+}
+
+/* A CONSTANT hash whose `[]=` store carries a foreign key or value kind
+   (`T = {"k" => 1}; H::T[:s] = "v"`): Ruby's in-place widening means the
+   literal must be the boxed carrier, or the store cannot type. Matched by the
+   constant's leaf name, like cr_const_push_widens. */
+static int cr_const_hash_widens(CrGen *g, const char *leaf, int init) {
+  if (!leaf || init < 0 || nt_kind(g->nt, init) != NK_HashNode) return 0;
+  int en = 0; const int *els = nt_arr(g->nt, init, "elements", &en);
+  if (en <= 0) return 0;
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm || !sp_streq(nm, "[]=")) continue;
+    int recv = nt_ref(g->nt, id, "receiver");
+    if (recv < 0) continue;
+    NodeKind rk = nt_kind(g->nt, recv);
+    if (rk != NK_ConstantReadNode && rk != NK_ConstantPathNode) continue;
+    const char *rn = nt_str(g->nt, recv, "name");
+    if (!rn || !sp_streq(rn, leaf)) continue;
+    int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+    if (argc != 2) continue;
+    for (int side = 0; side < 2; side++) {
+      int arg = argv[side];
+      Buf ab; memset(&ab, 0, sizeof ab);
+      int have = cr_map_type(g, comp_ntype(g->c, arg), &ab) && ab.p;
+      int matches = 0;
+      for (int i = 0; i < en && !matches; i++) {
+        int part = nt_ref(g->nt, els[i], side == 0 ? "key" : "value");
+        if (part < 0) continue;
+        Buf eb; memset(&eb, 0, sizeof eb);
+        if (have && cr_map_type(g, comp_ntype(g->c, part), &eb) && eb.p &&
+            strcmp(eb.p, ab.p) == 0)
+          matches = 1;
+        free(eb.p);
+      }
+      free(ab.p);
+      if (!matches) return 1;
+    }
+  }
+  return 0;
+}
+
 static int cr_recv_pin_kind(CrGen *g, int recv) {
   if (recv < 0) return 0;
   NodeKind k = nt_kind(g->nt, recv);
@@ -4655,6 +4752,17 @@ static int cr_recv_pin_kind(CrGen *g, int recv) {
     if (cr_pin_has_ivar(g, &g->poly_arrays, recv)) return 1;
     if (cr_pin_has_ivar(g, &g->poly_hashes, recv)) return 2;
     return 0;
+  }
+  /* A CONSTANT array widened by a pushed element (see cr_const_push_widens)
+     is emitted as the boxed carrier, so its stores box and its reads unbox. */
+  if (k == NK_ConstantReadNode || k == NK_ConstantPathNode) {
+    const char *cn = nt_str(g->nt, recv, "name");
+    if (cn) {
+      int cv = cr_const_init_value(g, cn);
+      if (cr_const_hash_widens(g, cn, cv)) return 2;
+      if (cr_const_push_widens(g, cn, cv)) return 1;
+    }
+    /* Fall through: an EMPTY-literal constant keeps its own pin below. */
   }
   /* A global whose SpGlob slot is a poly container holds the naked
      Array(SpValue)/Hash(K, SpValue) spelling (see cr_glob_slot_type), so it is
@@ -23406,6 +23514,26 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
             free(kb.p); free(vb.p);
           }
         }
+      }
+      /* A constant HASH widened by a foreign `[]=` kind takes the boxed
+         spelling, which both sides agree on (cr_const_hash_widens). */
+      if (name && val >= 0 && nt_kind(g->nt, val) == NK_HashNode &&
+          cr_const_hash_widens(g, name, val))
+        cr_mark_hash_box(g, val);
+      /* A constant ARRAY widened by a pushed element (Ruby's in-place
+         widening, `L = ["a"]; H::L << 64`): spell the boxed carrier, or every
+         store fails with no sp_store_any overload. The elements are boxed
+         explicitly; Crystal constants take no annotation. */
+      if (name && val >= 0 && nt_kind(g->nt, val) == NK_ArrayNode &&
+          cr_const_push_widens(g, name, val)) {
+        int en = 0; const int *els = nt_arr(g->nt, val, "elements", &en);
+        buf_printf(b, "%s = [", name);
+        for (int i = 0; i < en; i++) {
+          if (i) buf_puts(b, ", ");
+          cr_emit_boxed(g, els[i], b);
+        }
+        buf_puts(b, "] of SpValue\n");
+        return;
       }
       buf_printf(b, "%s = ", name ? name : "");
       cr_emit_expr(g, val, b);

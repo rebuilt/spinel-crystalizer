@@ -7868,6 +7868,30 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 708: a constant array/hash widened by a store (1 BUILDFAIL→PASS) (2026-11-05)
+
+`test_const_path_array_push_widens` (`module H; L = ["a"]; T = {"k" => 1};
+end; H::L << 64; H::T[:s] = "v"`) emitted `L = ["a"]` with
+`sp_store_any(H::L, 64)` over `Array(String)` — no matching overload — and a
+`Hash(String, Int64)` receiving a Symbol key. Three helpers next to
+`cr_recv_pin_kind` now scan the program for stores on a constant by LEAF name
+(a bare read inside the declaring module and a `H::L` path both carry it):
+`cr_const_push_widens` (a foreign pushed element boxes the array literal),
+`cr_const_hash_widens` (a foreign `[]=` key/value kind marks the hash literal
+with the existing `cr_mark_hash_box`), and `cr_const_init_value` (the last
+initializer). `cr_recv_pin_kind` reports the constant as the boxed carrier
+(1/2) so stores box and reads unbox; when neither predicate matches it FALLS
+THROUGH, keeping the existing empty-literal constant pin — the first version
+returned 0 there and regressed `test_empty_array_const` and
+`test_gc_str_major_interval`, which the targeted subset caught before landing.
+The target is BUILDFAIL→**PASS**, byte-identical to CRuby; manifest delta
+exactly ONE program and the targeted 4-program run reports 4 PASS, 0
+regressions, no new DIFF. Gate green (`JOBS=12`; manifest PASS, inventory PASS
+at 32 rows, ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,604
+expected / DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 270
+expected / REFUSED 7,251**. Recorded in
+`experiments/2026-11-05-constant-container-widening.md`.
+
 ### M3 iteration 707: boxed-container / append / DIFF rungs re-measured (no source change) (2026-11-05)
 
 The frontier's remaining bounded candidates were re-measured at HEAD.

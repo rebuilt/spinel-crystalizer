@@ -1,13 +1,52 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 707: boxed-container / append / DIFF rungs
-  re-measured — no source change)
-Base commit: `2eae9fc8d` (iteration 706, run `20261105-094653` adopted)
+Last updated: 2026-11-05 (iteration 708: constant array/hash widening — 1
+  BUILDFAIL→PASS)
+Base commit: `0fa3c3003` (iteration 707, frontier re-measured)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,603** adopted from `20261105-094653` (0 regressions), **1,603 at HEAD**;
-DIFF **32** adopted (0 fixable, 26 structural / 6 environmental, **0 rows
-owed**); BUILDFAIL **271** adopted; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,251**
-adopted. Corpus is **9,159** programs.
+PASS **1,603** adopted from `20261105-094653` (0 regressions), **1,604 expected
+at HEAD** (708 +1); DIFF **32** adopted (0 fixable, 26 structural / 6
+environmental, **0 rows owed**); BUILDFAIL **270 expected at HEAD**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,251 expected at HEAD**. Corpus is **9,159**
+programs.
+
+Status (iteration 708, 2026-11-05): **constant array/hash widening (1
+BUILDFAIL→PASS).** `test_const_path_array_push_widens` emitted `L = ["a"]` and
+`sp_store_any(H::L, 64)` with `Array(String)` (no matching overload), and
+`H::T[:s] = "v"` with `Hash(String, Int64)`. New `cr_const_push_widens` /
+`cr_const_hash_widens` / `cr_const_init_value` scan the program for stores on a
+constant by LEAF name (bare read and `H::L` path): a foreign pushed element
+boxes the constant's array literal, a foreign `[]=` kind marks its hash literal
+with the existing `cr_mark_hash_box`, and `cr_recv_pin_kind` reports the
+constant as the boxed carrier (falling THROUGH when neither matches so the
+existing empty-literal constant pin still applies — the first measurement
+returned 0 there and regressed `test_empty_array_const` and
+`test_gc_str_major_interval`; caught by the targeted subset and fixed before
+landing). The target is BUILDFAIL→**PASS**, byte-identical to CRuby; manifest
+delta exactly ONE program; the targeted 4-program run reports **4 PASS**, 0
+regressions, no new DIFF. Gate green (`JOBS=12`; manifest PASS, inventory PASS
+at 32 rows, ledger agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,604
+expected / DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 270
+expected / REFUSED 7,251**. Recorded in
+`experiments/2026-11-05-constant-container-widening.md`.
+
+Next item, evidence-ordered: (1) the boxed-element method surface (`sp_send` on
+a value read from a widened `Array(SpValue)`) — the measured blocker that holds
+the container-element widening (one PASS and ten exposures) and most remaining
+dispatch failures; (2) the same lift for a non-literal fresh push receiver
+(`("1 2".split << 3)`) and the multi-argument push arm; (3) the re-iterable
+enumerator value (`peek`/`rewind` source re-evaluation; `test_issue_3229`);
+(4) the `update`-block translation (blocked on (1)); (5) the bound-method VALUE
+model (134 programs; measured: 385 `.call` + 51 `&` sites); (6) a compile-time
+`define_method` (needs an analyzer-synthesized scope; measured); (7) the
+METHOD-VERSION family (10 DIFF rows); (8) the class-display row
+`test_class_own_to_s_inspect_display`; (9) `value_leaves_logic` /
+`nested_while_shared_header` (nil-extension / `__enum_` link); (10) a class-value
+`.new` surface for exceptions (`test_poly_set_backtrace`); (11) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc, Time#to_a
+and `Time#to_r`; (12) the per-name refusal remainder (`<<` 147, `respond_to?`
+58); (13) the BUILDFAIL frontier (270 — re-run the survey for the next
+singleton).
 
 Status (iteration 707, 2026-11-05): **frontier re-measured, nothing landed (no
 source change).** (1) The container-element widening from iteration 705 was
