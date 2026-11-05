@@ -7868,6 +7868,30 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 705: a subjectless `case` tests its when conditions for truthiness (1 REFUSED→PASS) (2026-11-05)
+
+`subjectless_when_truthiness` was refused on its `case; when *l2` splat, but
+measuring the rest of the program exposed a second, hidden gap: a subjectless
+case was emitted as `case nil when <cond>`, and Crystal's `===` answers false
+for a true condition (`true === nil`), so the earlier `when Object` / `when 0` /
+`when []` lines would have diverged too. `cr_emit_case` now emits a subjectless
+case as an if/elsif chain testing each when condition for Ruby TRUTHINESS in
+source order (a when with several conditions is their `or`): a statically
+truthy/falsy literal folds (`cr_lit_truthiness`, and an empty array/hash literal
+folds to true), a splat condition takes the arm when any item is truthy
+(`(expr).any? { |w| sp_truthy(w) }`), and everything else goes through the new
+`sp_truthy` helper (Bool answers itself, Nil false, every other Object true;
+gated on `uses_truthy_pred`). `subjectless_when_truthiness` REFUSED→**PASS**,
+byte-identical to CRuby; manifest delta exactly ONE program, no new DIFF, no
+exposure. The same turn measured and REVERTED a container-element widening for
+an empty-array push: it gained `test_empty_array_push_container_elem` but turned
+ten REFUSED programs into BUILDFAIL exposures and one into a DIFF (the
+boxed-element method surface is the missing piece), so the trade was refused.
+Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger
+agree=107 refuse=19 diverge=2). Counts at HEAD: **PASS 1,603 expected / DIFF 32
+(0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 271 expected / REFUSED
+7,251**. Recorded in `experiments/2026-11-05-subjectless-case-truthiness.md`.
+
 ### M3 iteration 704: splatted `dig` + Ruby-faithful index conversion (4 REFUSED→PASS) (2026-11-05)
 
 The fresh obstacle survey's `SplatNode` sole-obstacle bucket led to

@@ -1,14 +1,57 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 704: splatted `dig` + Ruby-faithful index
-  conversion/NoMethodError — 4 REFUSED→PASS)
-Base commit: `d95f46c16` (iteration 703, fresh-literal push lift)
+Last updated: 2026-11-05 (iteration 705: subjectless `case` truthiness — 1
+  REFUSED→PASS)
+Base commit: `0cefb63ed` (iteration 704, splatted `dig`)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,596** adopted from `20261105-071355` (0 regressions), **1,602 expected
-at HEAD** (702 +1, 703 +1 and 704 +4); DIFF **32** adopted (0 fixable, 26
-structural / 6 environmental, **0 rows owed**); BUILDFAIL **271 expected at
-HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,252 expected at HEAD**. Corpus
+PASS **1,596** adopted from `20261105-071355` (0 regressions), **1,603 expected
+at HEAD** (702 +1, 703 +1, 704 +4 and 705 +1); DIFF **32** adopted (0 fixable,
+26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **271 expected at
+HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,251 expected at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 705, 2026-11-05): **subjectless `case` truthiness (1
+REFUSED→PASS).** `subjectless_when_truthiness` was refused on its
+`case; when *l2` splat, but measuring the rest showed a hidden gap: a subjectless
+case was emitted as `case nil when <cond>`, where Crystal's `===` answers false
+for a true condition. `cr_emit_case` now emits a subjectless case as an
+if/elsif chain testing each when condition for Ruby TRUTHINESS in source order
+(a when with several conditions is their `or`): literal conditions fold
+(`cr_lit_truthiness`, plus empty array/hash literals → true), a splat condition
+takes the arm when any item is truthy (`(expr).any? { |w| sp_truthy(w) }`), and
+everything else goes through the new `sp_truthy` helper (Bool answers itself,
+Nil false, every other Object true; gated on `uses_truthy_pred`).
+`subjectless_when_truthiness` REFUSED→**PASS**, byte-identical to CRuby. Manifest
+delta exactly ONE program (`NEW-EMIT`), no new DIFF, no exposure, **0
+regressions**. Measured this turn and REVERTED: widening an empty-array push of
+a CONTAINER element to the boxed carrier — it gained `test_empty_array_push_container_elem`
+but turned ten other REFUSED programs into BUILDFAIL exposures and one into a
+DIFF (the boxed-element method surface), so the trade was refused. Gate green
+(`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger agree=107 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,603 expected / DIFF 32 (0 fixable; 0 rows
+owed) / EXITDIFF 2 / BUILDFAIL 271 expected / REFUSED 7,251**. Recorded in
+`experiments/2026-11-05-subjectless-case-truthiness.md`.
+
+Next item, evidence-ordered: (1) the re-iterable / boxed-container VALUE rungs —
+the fact behind every remaining dispatch (691's poly `count` else arm), boxed-store,
+boxed-merge-block and enumerator failure measured so far
+(669/670/677/678/680/682/683/689/691/649/633/636/646); (2) the boxed-element
+method surface for a CONTAINER pushed into an array (measured this turn: the
+carrier itself works and one program passes, but the ten graded readers need
+`sp_send` on boxed elements first); (3) the fresh obstacle survey's remaining
+`SplatNode` member (`f.printf(…, *a)` — Crystal's printf macro cannot take a
+runtime argument list) and the same lift for a non-literal fresh push receiver
+(`[*a].append("s")`, `("1 2".split << 3)`); (4) the `update`-block translation
+(measured, blocked on (1)); (5) the bound-method VALUE model (134 programs;
+measured: 385 `.call` + 51 `&` sites); (6) a compile-time `define_method` (needs
+an analyzer-synthesized scope; measured); (7) the METHOD-VERSION family (10 DIFF
+rows); (8) the remaining class-display row `test_class_own_to_s_inspect_display`;
+(9) the SAME `__enum_` link for `value_leaves_logic` /
+`nested_while_shared_header`; (10) a class-value `.new` surface for exceptions
+(`test_poly_set_backtrace`); (11) the `Time.parse`/`rfc2822`/`httpdate` class
+parsers, Time#localtime/#utc and Time#to_a; (12) the per-name refusal remainder
+(`<<` 147, `respond_to?` 58); (13) the BUILDFAIL frontier (271 — re-run the
+survey for the next singleton).
 
 Status (iteration 704, 2026-11-05): **splatted `dig` + Ruby-faithful
 conversion (4 REFUSED→PASS).** The fresh obstacle survey's `SplatNode`

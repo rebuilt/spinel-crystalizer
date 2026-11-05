@@ -2170,6 +2170,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `poly_recv_dig_splat`, `poly_value_dig_recv_hold`), manifest delta 8
       programs, targeted 8-program run all PASS with 0 regressions, so HEAD
       should read **1,602 PASS, DIFF 32, BUILDFAIL 271, REFUSED 7,252**.
+      Iteration 705 emits a SUBJECTLESS `case` as an if/elsif chain testing each
+      when condition for Ruby truthiness (literal folds, a splat condition via
+      `any? { sp_truthy }`, else the new `sp_truthy` helper), because Crystal's
+      `case nil when <cond>` compares with `===` and answers false for a true
+      condition. `test_subjectless_when_truthiness` REFUSED→PASS with exactly
+      one manifest row and no exposure (a container-push widening measured the
+      same turn was reverted: +1 PASS but ten new BUILDFAILs), so HEAD should
+      read **1,603 PASS, DIFF 32, BUILDFAIL 271, REFUSED 7,251**.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

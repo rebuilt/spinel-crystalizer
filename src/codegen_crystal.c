@@ -392,6 +392,8 @@ typedef struct {
   int uses_no_method_error; /* a Ruby call that CRuby 4.0 answers with
                            NoMethodError was emitted; the class is appended
                            only then. */
+  int uses_truthy_pred; /* a subjectless `case`/`when` condition was emitted;
+                           Ruby's truthiness predicate is appended only then. */
   int uses_range_minmax; /* Range#min(n)/max(n) was emitted; the helper is
                            appended only then. */
   int uses_bsearch_range; /* Range#bsearch over an Integer range was emitted;
@@ -11382,6 +11384,58 @@ static void cr_emit_case(CrGen *g, int id, Buf *b, int indent) {
   int subj = nt_ref(g->nt, id, "predicate");
   int wn = 0; const int *whens = nt_arr(g->nt, id, "conditions", &wn);
   int els = nt_ref(g->nt, id, "else_clause");
+
+  /* A SUBJECTLESS `case` (`case; when cond …`) tests each when condition for
+     Ruby truthiness, in source order; a when with several conditions is their
+     `or`. Crystal's `case nil when <cond>` compares with `===`, which answers
+     false for a true condition (`true === nil`), so the form is emitted as an
+     if/elsif chain instead. A splat condition spreads its array's items and
+     takes the arm when ANY is truthy. */
+  if (subj < 0) {
+    for (int i = 0; i < wn; i++) {
+      int cn = 0; const int *conds = nt_arr(g->nt, whens[i], "conditions", &cn);
+      int body = nt_ref(g->nt, whens[i], "statements");
+      cr_indent(b, indent);
+      buf_puts(b, i == 0 ? "if (" : "elsif (");
+      for (int j = 0; j < cn; j++) {
+        if (j) buf_puts(b, " || ");
+        int c = conds[j];
+        if (nt_kind(g->nt, c) == NK_SplatNode) {
+          int ex = nt_ref(g->nt, c, "expression");
+          g->uses_truthy_pred = 1;
+          buf_puts(b, "(");
+          cr_emit_expr(g, ex, b);
+          buf_puts(b, ").any? { |__spw| sp_truthy(__spw) }");
+          continue;
+        }
+        /* A statically truthy/falsy literal folds; an empty container literal
+           is truthy and has no Crystal type to name, so it folds too. */
+        int lt = cr_lit_truthiness(g, c);
+        if (lt < 0 && (nt_kind(g->nt, c) == NK_ArrayNode ||
+                       nt_kind(g->nt, c) == NK_HashNode)) {
+          int len0 = 0;
+          nt_arr(g->nt, c, nt_kind(g->nt, c) == NK_ArrayNode ? "elements" : "elements", &len0);
+          if (len0 == 0) lt = 1;
+        }
+        if (lt >= 0) { buf_puts(b, lt ? "true" : "false"); continue; }
+        g->uses_truthy_pred = 1;
+        buf_puts(b, "sp_truthy(");
+        cr_emit_expr(g, c, b);
+        buf_puts(b, ")");
+      }
+      buf_puts(b, ")\n");
+      cr_emit_stmts(g, body, b, indent + 1);
+    }
+    if (els >= 0 && nt_kind(g->nt, els) == NK_ElseNode) {
+      int ebody = nt_ref(g->nt, els, "statements");
+      cr_indent(b, indent);
+      buf_puts(b, "else\n");
+      cr_emit_stmts(g, ebody, b, indent + 1);
+    }
+    cr_indent(b, indent);
+    buf_puts(b, "end\n");
+    return;
+  }
 
   cr_indent(b, indent);
   buf_puts(b, "case ");
@@ -27175,6 +27229,19 @@ char *codegen_program_crystal(const NodeTable *nt) {
   if (g.uses_step || g.uses_step_iter || g.uses_to_i_any || g.uses_case_op ||
       g.uses_len_any || g.uses_sum_any || g.uses_no_method_error) buf_puts(&b,
     "class NoMethodError < Exception\n"
+    "end\n");
+  /* Ruby truthiness: only nil and false are falsy. Used by a subjectless
+     `case`/`when`, where each condition (and each item of a splatted one) is
+     tested for it. */
+  if (g.uses_truthy_pred) buf_puts(&b,
+    "def sp_truthy(v : Bool) : Bool\n"
+    "  v\n"
+    "end\n"
+    "def sp_truthy(v : Nil) : Bool\n"
+    "  false\n"
+    "end\n"
+    "def sp_truthy(v) : Bool\n"
+    "  true\n"
     "end\n");
   if (g.uses_step) buf_puts(&b,
     "def sp_step1(x : Range, a)\n"
