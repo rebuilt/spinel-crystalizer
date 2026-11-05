@@ -1,15 +1,50 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 696: Hash arity table + splat-expanded
-  `split` limit — 1 REFUSED→PASS)
-Base commit: `910b7f96a` (iteration 695, run `20261105-035440` adopted)
+Last updated: 2026-11-05 (iteration 697: run `20261105-055305` adopted —
+  1,592 PASS)
+Base commit: `434693d1e` (iteration 696, Hash arity table + split limit)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,591** adopted from `20261105-035440` (0 regressions against the 1,588
-baseline), **1,593 expected at HEAD** (692 +1 and 696 +1, landed after the run);
-DIFF **32** adopted (0 fixable, 26 structural / 6 environmental, **0 rows
-owed**); BUILDFAIL **273** adopted (**274 expected at HEAD** — 692's exposure);
-EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,261** adopted (**7,258 expected at
-HEAD**). Corpus is **9,159** programs.
+PASS **1,592** adopted from `20261105-055305` (0 regressions against the 1,591
+baseline), **1,593 expected at HEAD** (696 +1, landed after the run); DIFF **32**
+adopted (0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL
+**273** at HEAD (the run observed 274: `test_splat_builtin_predicate_family` was
+still BUILDFAIL at the run's HEAD and 696 moved it to PASS); EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,259 expected at HEAD** (the run observed 7,259).
+Corpus is **9,159** programs.
+
+Status (iteration 697, 2026-11-05): **run `20261105-055305` adopted (1,592
+PASS).** The driver's delta run at the iteration-695 HEAD (`910b7f96a`) confirms
+**PASS 1,592 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 274 / REFUSED 7,259** over
+9,159 programs, and `crystal_corpus_gate.sh` reports PASS (1,592 baselined, 0
+regressions). Its two delta programs are `test_hash_value_p` (692's alias,
+**REFUSED→PASS**) and `test_splat_builtin_predicate_family` (694's exposure,
+still BUILDFAIL at that HEAD; iteration 696 turned it into a PASS afterwards).
+The baseline is re-baselined IN PLACE with exactly ONE row
+(`test_hash_value_p` REFUSED→PASS); the splat row is deliberately left REFUSED
+because the run's BUILDFAIL state predates 696, so HEAD reads PASS 1,593 /
+BUILDFAIL 273 / REFUSED 7,259. The DIFF inventory is clean at **32 classified
+rows: 0 fixable, 26 structural, 6 environmental**. Gate green (`JOBS=12`;
+ledger agree=107 refuse=19 diverge=2). No experiment note (no source change).
+
+Next item, evidence-ordered: (1) the re-iterable / boxed-container VALUE rungs —
+the fact behind every remaining dispatch (691's poly `count` else arm), boxed-store,
+boxed-merge-block and enumerator failure measured so far
+(669/670/677/678/680/682/683/689/691/649/633/636/646); (2) the one-argument
+`Array#append` remainder (5 measured exposures) and the `update`-block
+translation (measured, blocked on (1)); (3) the bound-method VALUE model (134
+programs; measured: 385 `.call` + 51 `&` sites); (4) a compile-time
+`define_method` (needs an analyzer-synthesized scope; measured); (5) the
+METHOD-VERSION family (10 DIFF rows); (6) the remaining class-display row
+`test_class_own_to_s_inspect_display`; (7) the SAME `__enum_` link for
+`value_leaves_logic` / `nested_while_shared_header`; (8) a class-value `.new`
+surface for exceptions (`test_poly_set_backtrace`); (9) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc and
+Time#to_a; (10) `Hash#flatten`'s negative depth; (11) the per-name refusal
+remainder (`<<` 147, `respond_to?` 58); (12) the BUILDFAIL frontier (273 — the
+`20261105-035440` survey's largest cluster is 3
+(`Hash(…)#[]=` key kind mismatch), then 248 singletons: the `#[]=` key/value
+kind clusters and `Array(SpValue)` stores are the bulk — mostly the boxed
+container model of (1)).
 
 Status (iteration 696, 2026-11-05): **Hash arity table + splat-expanded `split`
 limit (1 REFUSED→PASS).** Iteration 694's recorded pair was landed together: (1)

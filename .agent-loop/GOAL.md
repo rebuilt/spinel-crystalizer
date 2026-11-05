@@ -2102,6 +2102,16 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_splat_builtin_predicate_family` REFUSED→PASS, byte-identical to
       CRuby, no new DIFF, so the next adoption should read **1,593 PASS, DIFF
       32, BUILDFAIL 274, REFUSED 7,258**.
+      Iteration 697 adopted run `20261105-055305` (a driver delta run taken at
+      the iteration-695 HEAD `910b7f96a`): **1,592 PASS / DIFF 32 / EXITDIFF 2 /
+      BUILDFAIL 274 / REFUSED 7,259**, 0 regressions; its two delta programs are
+      692's `test_hash_value_p` REFUSED→PASS and 694's exposure still BUILDFAIL.
+      The baseline is re-baselined in place with that one row only (the splat row
+      is left REFUSED because the run predates 696's fix), so HEAD reads **1,593
+      PASS, DIFF 32, BUILDFAIL 273, REFUSED 7,259**. The
+      BUILDFAIL survey over `20261105-035440` shows the largest cluster is 3
+      (`Hash(…)#[]=` key kind), then 248 singletons dominated by `#[]=` key/value
+      kinds and `Array(SpValue)` stores.
       The
       previous adoptions were 1,090 from
       `20261029-014342`

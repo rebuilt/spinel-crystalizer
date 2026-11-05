@@ -3455,7 +3455,7 @@ PASS        test_hash_value_array_element_bang
 REFUSED     test_hash_value_block_poly_setter_class_fact
 REFUSED     test_hash_value_into_appended_ivar
 REFUSED     test_hash_value_method_answer_appending_writer
-REFUSED     test_hash_value_p
+PASS        test_hash_value_p
 PASS        test_hash_value_poly_appending_writer
 PASS        test_hash_values_at_appending_block
 PASS        test_hash_values_at_fetch_values

@@ -7868,6 +7868,23 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 697: run `20261105-055305` adopted (1,592 PASS) (2026-11-05)
+
+The driver's delta run at the iteration-695 HEAD (`910b7f96a`) confirms **PASS
+1,592 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 274 / REFUSED 7,259** over 9,159
+programs, and `crystal_corpus_gate.sh` reports PASS (0 regressions). Its two
+delta programs are `test_hash_value_p` (iteration 692's `value?` → `has_value?`
+alias, **REFUSED→PASS**) and `test_splat_builtin_predicate_family` (iteration
+694's recorded exposure, still BUILDFAIL at that HEAD; iteration 696 turned it
+into a PASS afterwards). The baseline is re-baselined IN PLACE with exactly ONE
+changed row (`test_hash_value_p` REFUSED→PASS); the splat row is left REFUSED
+because the run's BUILDFAIL state predates 696, so HEAD reads **PASS 1,593 /
+BUILDFAIL 273 / REFUSED 7,259** (the corpus gate only floors baselined PASSes,
+and `test_splat_builtin_predicate_family` is now a PASS at HEAD). The DIFF
+inventory is clean at **32 classified rows: 0 fixable, 26 structural, 6
+environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
+No experiment note: this step changed no emitter or runtime code.
+
 ### M3 iteration 696: Hash arity table + splat-expanded `split` limit (1 REFUSED→PASS) (2026-11-05)
 
 The splat desugar widens a builtin name's arity across every class that spells
