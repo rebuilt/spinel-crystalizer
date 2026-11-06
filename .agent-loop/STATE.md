@@ -1,15 +1,26 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 778: Kernel#sleep return value — 1 BUILDFAIL→PASS)
-Base commit: `daf2e6878` (iteration 777)
+Last updated: 2026-11-06 (iteration 779: adopted driver run 20261106-073033 — baseline 1,687 PASS = HEAD)
+Base commit: `ed678c644` (iteration 778)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,683** adopted from `20261106-063737` (a delta over `20261106-054403`
-that ran its 4 emission-changed programs; its 4 gains are exactly iterations
-769, 770, 772 and 773). **1,687 at HEAD** (775 +1, 776 +1, 777 +1 and 778 +1 after the run); DIFF
+PASS **1,687** adopted from `20261106-073033` (a delta over `20261106-063737`
+that ran its 231 emission-changed programs; its 4 gains are exactly iterations
+775, 776, 777 and 778). **1,687 at HEAD** (no later iteration); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**; the run's
 DIFF set matches the inventory exactly); BUILDFAIL
 **230 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 779, 2026-11-06): **adopted driver run `20261106-073033`**
+(delta over `20261106-063737`, ran 231 emission-changed programs;
+`crystal_corpus_gate.sh` PASS with 1,687 PASS baselined, 0 regressions;
+`crystal_diff_inventory.sh` PASS with the run's 32 DIFF programs matching the 32
+inventory rows). Its transitions are exactly the 4 measured gains of iterations
+775, 776, 777 and 778, with no exposures or regressions:
+`test_poly_dispatch_hash_param_variant`, `test_boxed_dir_inspect`,
+`test_nil_free_method_version`, `test_sleep_return_value` (all
+BUILDFAIL→PASS). Baseline and HEAD are both **PASS 1,687 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 230 / REFUSED 7,208**. Fast gate green (`JOBS=12`).
 
 Status (iteration 778, 2026-11-06): **Kernel#sleep answers the Integer seconds
 slept (1 BUILDFAIL→PASS).**

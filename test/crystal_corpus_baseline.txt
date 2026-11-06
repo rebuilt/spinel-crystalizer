@@ -779,7 +779,7 @@ BUILDFAIL   test_boxed_count_value
 REFUSED     test_boxed_cycle_count
 REFUSED     test_boxed_dig_receiver_checked
 PASS        test_boxed_dig_splat_keys
-BUILDFAIL   test_boxed_dir_inspect
+PASS        test_boxed_dir_inspect
 BUILDFAIL   test_boxed_dir_io_names
 PASS        test_boxed_dispatch_opaque_named_method_param
 REFUSED     test_boxed_dispatch_self_class_arg
@@ -5331,7 +5331,7 @@ REFUSED     test_nil_default_param_unsupplied
 REFUSED     test_nil_default_param_widens_to_poly
 PASS        test_nil_default_range_param
 REFUSED     test_nil_fact_guard_loop_narrowing
-BUILDFAIL   test_nil_free_method_version
+PASS        test_nil_free_method_version
 REFUSED     test_nilfree_operand_nil_recv
 REFUSED     test_nil_from_int_container_arithmetic
 PASS        test_nil_guard_narrows_int_or_nil
@@ -5862,7 +5862,7 @@ REFUSED     test_poly_dispatch_comparator_slot
 REFUSED     test_poly_dispatch_default_blockless_group_by
 REFUSED     test_poly_dispatch_default_reads_param
 REFUSED     test_poly_dispatch_empty_kwrest
-BUILDFAIL   test_poly_dispatch_hash_param_variant
+PASS        test_poly_dispatch_hash_param_variant
 PASS        test_poly_dispatch_inherited_attr_reader
 PASS        test_poly_dispatch_inherited_method
 REFUSED     test_poly_dispatch_keyword_args
@@ -7516,7 +7516,7 @@ REFUSED     test_sized_queue_inspect_class
 REFUSED     test_size_nil_by_receiver
 REFUSED     test_size_nil_receivers
 PASS        test_sleep_poly_arg
-BUILDFAIL   test_sleep_return_value
+PASS        test_sleep_return_value
 REFUSED     test_slice_bang_boxed_index_range
 REFUSED     test_slice_bang_boxed_recv_boxed_range
 PASS        test_slice_before_after_block
