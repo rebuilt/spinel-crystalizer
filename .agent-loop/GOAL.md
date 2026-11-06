@@ -2436,6 +2436,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       one-program manifest delta (0 PASS regressions, 0 new DIFF), so the next
       adoption should read **1,631 PASS, DIFF 31**, BUILDFAIL **265**, REFUSED
       **7,230**.
+      Iteration 733 opens the mutable-String VALUE model with its cheapest
+      slice: `cr_scan_is_spstr_d` now answers through a parenthesised
+      sequence's last statement and through a binding's assigned value, so
+      `pair(x = +"l")` widens the callee's parameter to `String | SpStr`:
+      `test_paren_call_fresh_string_value` and `test_strbuf_write_as_arg`
+      BUILDFAIL→PASS plus `test_string_inline_yield_sequence_tail`
+      REFUSED→PASS over a 3-program manifest delta (0 PASS regressions, 0 new
+      DIFF), so the next adoption should read **1,634 PASS, DIFF 31**,
+      BUILDFAIL **263**, REFUSED **7,229**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

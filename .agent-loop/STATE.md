@@ -1,13 +1,50 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 732: Hash#merge conflict-block widening — 1 BUILDFAIL→PASS)
-Base commit: `490a2df51` (iteration 731)
+Last updated: 2026-11-05 (iteration 733: parenthesised values in the SpStr scans — 3 PASS)
+Base commit: `dd3e5e9b3` (iteration 732)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,631 at HEAD**
-(725, 728–731 and 732 landed after the run); DIFF **31 at HEAD** (32 adopted:
+PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,634 at HEAD**
+(725, 728–732 and 733 landed after the run); DIFF **31 at HEAD** (32 adopted:
 0 fixable, 26 structural / 6 environmental; the `display` row is now stale and
-is removed at adoption); BUILDFAIL **265 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,230 at HEAD**. Corpus is **9,159** programs.
+is removed at adoption); BUILDFAIL **263 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **7,229 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 733, 2026-11-05): **parenthesised assignment values feed the
+mutable-String scans (3 PASS).** First bounded slice of the mutable-String
+VALUE model. `cr_scan_spstr_params` — the pre-pass that widens a `String`
+parameter receiving a mutable handle to `String | SpStr` — asks
+`cr_scan_is_spstr` per argument; that walk already unwrapped a
+ParenthesesNode but not the `StatementsNode`/`LocalVariableWriteNode` pair a
+parenthesised binding produces, so `pair(x = +"l")` emitted `SpStr` against a
+`String` parameter and failed to build. The scan now answers through a
+StatementsNode (its last statement) and a LocalVariableWriteNode (its assigned
+value) — the value shapes the statement emitter already accepts since 489.
+Manifest delta exactly 3 programs, all gains, byte-identical to CRuby:
+`test_paren_call_fresh_string_value` and `test_strbuf_write_as_arg`
+BUILDFAIL→**PASS**, `test_string_inline_yield_sequence_tail` REFUSED→**PASS**;
+no PASS regression, no new DIFF. Gate green (`JOBS=12`; manifest PASS,
+inventory PASS at 32 rows with the one stale `display` row, ledger agree=108
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,634 expected / DIFF 31 /
+EXITDIFF 2 / BUILDFAIL 263 expected / REFUSED 7,229**. Recorded in
+`experiments/2026-11-05-spstr-parenthesised-value.md`.
+
+Next item, evidence-ordered: (1) the rest of the mutable-String VALUE model
+(the Hash-value identity cluster:
+`test_hash_each_store_beside_appending_aset`,
+`test_hash_each_value_into_mutable_string_param`,
+`test_string_hash_alias_block_param_store`,
+`test_string_hash_key_block_param_store`; the measured 714 blocker is that a
+value mutated through a hash must be the SpStr HANDLE); (2) the class-value
+`.new` / raise surface (`test_raise_class_value_user_method`,
+`test_poly_set_backtrace`); (3) the re-iterable enumerator value
+(`peek`/`rewind`; `test_issue_3229`); (4) the bound-method VALUE model (134
+programs); (5) a compile-time `define_method`; (6) the METHOD-VERSION family
+(11 DIFF rows); (7) `value_leaves_logic` / `nested_while_shared_header`;
+(8) the `Time.parse`/`rfc2822`/`httpdate` class parsers,
+Time#localtime/#utc, Time#to_a and `Time#to_r`; (9) the per-name refusal
+remainder (`<<` 147, `respond_to?` 58); (10) the sibling-namespace compact path
+(`compact_path_ancestor_parent`) needs a hoisted class-declaration pass;
+(11) the BUILDFAIL frontier (263 — re-run the survey for the next singleton).
 
 Status (iteration 732, 2026-11-05): **Hash#merge conflict-block widening (1
 BUILDFAIL→PASS).** Crystal's `Hash#merge(other) { |k,old,new| }` requires the

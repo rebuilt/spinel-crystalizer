@@ -7877,6 +7877,27 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 733: parenthesised assignment values feed the mutable-String scans (3 PASS) (2026-11-05)
+
+The mutable-String VALUE model's first bounded slice: three programs passed an
+SpStr to a parameter the analyzer typed `String`, because
+`cr_scan_spstr_params` — the pre-pass that widens such a parameter to
+`String | SpStr` — did not see an SpStr through the `StatementsNode` /
+`LocalVariableWriteNode` pair a parenthesised binding produces. `(k += 1;
+pair(x = +"l", y = +"r"))` emitted `pair((x = SpStr.wrap("l")), …)` against
+`def pair(a : String, b : String)`, a build error. `cr_scan_is_spstr_d` now
+answers through a `StatementsNode` (its last statement is the sequence's
+value) and through a `LocalVariableWriteNode` (the binding answers its
+assigned value) — the same value shapes the statement emitter already accepts
+(iteration 489). Manifest delta exactly 3 programs, all gains, byte-identical
+to CRuby: `test_paren_call_fresh_string_value` and `test_strbuf_write_as_arg`
+BUILDFAIL→**PASS**, `test_string_inline_yield_sequence_tail`
+REFUSED→**PASS**. No PASS regression, no new DIFF. Gate green (`JOBS=12`;
+manifest PASS, inventory PASS at 32 rows with the one stale `display` row,
+ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,634 expected /
+DIFF 31 / EXITDIFF 2 / BUILDFAIL 263 expected / REFUSED 7,229**. Recorded in
+`experiments/2026-11-05-spstr-parenthesised-value.md`.
+
 ### M3 iteration 732: a Hash#merge conflict block that widens the value kind (1 BUILDFAIL→PASS) (2026-11-05)
 
 `test_hash_merge_block_value_widens_user_merge` calls

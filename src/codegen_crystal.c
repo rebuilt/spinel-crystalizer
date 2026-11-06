@@ -2654,6 +2654,16 @@ static int cr_scan_is_spstr_d(CrGen *g, int id, NameSet *locals, int depth) {
   NodeKind k = nt_kind(g->nt, id);
   if (k == NK_ParenthesesNode)
     return cr_scan_is_spstr_d(g, nt_ref(g->nt, id, "body"), locals, depth + 1);
+  /* A parenthesised sequence (`(k += 1; x = +"l")`) answers its last
+     statement, and a binding in value position answers the assigned value --
+     the same shapes the statement emitter already accepts. */
+  if (k == NK_StatementsNode) {
+    int n = 0;
+    const int *b = nt_arr(g->nt, id, "body", &n);
+    return n > 0 ? cr_scan_is_spstr_d(g, b[n - 1], locals, depth + 1) : 0;
+  }
+  if (k == NK_LocalVariableWriteNode)
+    return cr_scan_is_spstr_d(g, nt_ref(g->nt, id, "value"), locals, depth + 1);
   if (k == NK_LocalVariableReadNode) {
     const char *n = nt_str(g->nt, id, "name");
     if (!n) return 0;
