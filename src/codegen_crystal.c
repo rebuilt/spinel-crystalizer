@@ -373,6 +373,8 @@ typedef struct {
                              runtime flag table (top-level constants). */
   int uses_hash_key;    /* a Hash#key(value) lookup went through sp_hash_key. */
   int uses_range_pct;   /* Range#% (Ruby's step alias) went through sp_range_pct. */
+  int uses_nilint_op;   /* an arithmetic op-assign on a NILABLE Integer ivar went
+                           through sp_nilint_op (Ruby's NoMethodError on nil). */
   int uses_object_new;  /* `Object.new` was emitted as SpObject.new (Crystal's
                            Object is abstract and cannot be instantiated). */
   int uses_respond_any; /* `respond_to?(:name)` on a boxed value went through
@@ -26768,6 +26770,32 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
         buf_puts(b, "\n");
         return;
       }
+      {
+        /* A NILABLE ivar is declared `T?`, so Crystal's compound form has no
+           non-nil receiver. Expand it with Ruby's runtime semantics: a nil
+           receiver raises NoMethodError naming the operator (`nil & 7` is the
+           coerced TypeError instead). */
+        int cid0 = g->cur_class;
+        Scope *sc0 = comp_scope_of(g->c, id);
+        if (sc0 && sc0->class_id >= 0) cid0 = sc0->class_id;
+        char key[176];
+        int nilable = 0;
+        if (name && cid0 >= 0) {
+          snprintf(key, sizeof key, "c%d@%s", cid0, name);
+          nilable = nameset_has(&g->nilable_ivars, key);
+        }
+        int iarith = sp_streq(op, "+") || sp_streq(op, "-") || sp_streq(op, "*") ||
+                     sp_streq(op, "/") || sp_streq(op, "%") || sp_streq(op, "&");
+        if (nilable && vt == TY_INT && iarith) {
+          g->uses_nilint_op = 1;
+          g->uses_no_method_error = 1;
+          g->uses_class_render_type_error = 1;
+          buf_printf(b, "%s = sp_nilint_op(%s, ", name, name);
+          cr_emit_operand_nn(g, val, b);
+          buf_printf(b, ", \"%s\")\n", op);
+          return;
+        }
+      }
       buf_printf(b, "%s %s= ", name ? name : "", op);
       cr_emit_expr(g, val, b);
       buf_puts(b, "\n");
@@ -30211,6 +30239,28 @@ char *codegen_program_crystal(const NodeTable *nt) {
      when a call exists. */
   if (g.uses_object_new) buf_puts(&b,
     "class SpRbObject < Reference\n"
+    "end\n\n");
+
+  /* A compound arithmetic assignment on a NILABLE Integer ivar: Ruby raises
+     NoMethodError naming the operator for a nil receiver (`nil & 7` is the
+     coerced TypeError), else answers the Integer arithmetic (floor division
+     for `/`). Appended only when used. */
+  if (g.uses_nilint_op) buf_puts(&b,
+    "def sp_nilint_op(x, y, op : String) : Int64\n"
+    "  if x.nil?\n"
+    "    raise TypeError.new(\"nil can't be coerced into Integer\") if op == \"&\"\n"
+    "    raise NoMethodError.new(\"undefined method '#{op}' for nil\")\n"
+    "  end\n"
+    "  raise TypeError.new(\"nil can't be coerced into Integer\") if y.nil?\n"
+    "  case op\n"
+    "  when \"+\" then x.to_i64 + y.to_i64\n"
+    "  when \"-\" then x.to_i64 - y.to_i64\n"
+    "  when \"*\" then x.to_i64 * y.to_i64\n"
+    "  when \"/\" then x.to_i64 // y.to_i64\n"
+    "  when \"%\" then x.to_i64 % y.to_i64\n"
+    "  when \"&\" then x.to_i64 & y.to_i64\n"
+    "  else raise ArgumentError.new(\"bad operator\")\n"
+    "  end\n"
     "end\n\n");
 
   /* Ruby's Range#% is Range#step: Crystal's Range#step answers the same

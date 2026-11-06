@@ -7877,6 +7877,26 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 777: a compound arithmetic assignment on a nilable Integer ivar answers Ruby's nil semantics (1 BUILDFAIL→PASS) (2026-11-06)
+
+`test_nil_free_method_version` fails on `@timer -= @rate`: the emitter declares
+a nilable ivar `@timer : Int64?` but emits the compound form unchanged, which
+Crystal rejects on the nilable left side. The method's other operations already
+insert `.not_nil!`; at runtime only the FIRST one (before `reset`) meets nil,
+where CRuby answers `NoMethodError: undefined method '-' for nil` (class and
+message are both printed), and `.not_nil!` would raise NilAssertionError with a
+different message. The `InstanceVariableOperatorWriteNode` arm now expands a
+compound `+ - * / % &` on a NILABLE `TY_INT` ivar to
+`@x = sp_nilint_op(@x, val, "op")`; the helper raises Ruby's NoMethodError for a
+nil receiver (`nil & 7` is the coerced `TypeError: nil can't be coerced into
+Integer` instead), Ruby's TypeError for a nil operand, and otherwise answers the
+Integer arithmetic with floor division for `/`. Manifest delta exactly one
+program: the target BUILDFAIL→**PASS**, byte-identical to CRuby. No PASS
+regression, no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32
+rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,686
+expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 231 expected / REFUSED 7,208**.
+Recorded in `experiments/2026-11-06-nilable-ivar-opassign.md`.
+
 ### M3 iteration 776: a method Dir does not define raises Ruby's NoMethodError instead of failing the build (1 BUILDFAIL→PASS) (2026-11-06)
 
 `test_boxed_dir_inspect` calls a method Dir does not define inside a rescue and

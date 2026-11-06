@@ -1,15 +1,35 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 776: Dir undefined-method NoMethodError — 1 BUILDFAIL→PASS)
-Base commit: `bae9fc713` (iteration 775)
+Last updated: 2026-11-06 (iteration 777: nilable Integer ivar op-assign — 1 BUILDFAIL→PASS)
+Base commit: `862a5a63b` (iteration 776)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,683** adopted from `20261106-063737` (a delta over `20261106-054403`
 that ran its 4 emission-changed programs; its 4 gains are exactly iterations
-769, 770, 772 and 773). **1,685 at HEAD** (775 +1 and 776 +1 after the run); DIFF
+769, 770, 772 and 773). **1,686 at HEAD** (775 +1, 776 +1 and 777 +1 after the run); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**; the run's
 DIFF set matches the inventory exactly); BUILDFAIL
-**232 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
+**231 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 777, 2026-11-06): **a compound arithmetic assignment on a
+nilable Integer ivar answers Ruby's nil semantics (1 BUILDFAIL→PASS).**
+`test_nil_free_method_version` fails on `@timer -= @rate`: the emitter declares
+a nilable ivar `@timer : Int64?` but emits the compound form unchanged, which
+Crystal rejects on the nilable left side. The method's other operations already
+insert `.not_nil!`; at runtime only the FIRST one (before `reset`) meets nil,
+where CRuby answers `NoMethodError: undefined method '-' for nil` (class and
+message are both printed), and `.not_nil!` would raise NilAssertionError with a
+different message. The `InstanceVariableOperatorWriteNode` arm now expands a
+compound `+ - * / % &` on a NILABLE `TY_INT` ivar to
+`@x = sp_nilint_op(@x, val, "op")`; the helper raises Ruby's NoMethodError for a
+nil receiver (`nil & 7` is the coerced `TypeError: nil can't be coerced into
+Integer` instead), Ruby's TypeError for a nil operand, and otherwise answers the
+Integer arithmetic with floor division for `/`. Manifest delta exactly one
+program: the target BUILDFAIL→**PASS**, byte-identical to CRuby. No PASS
+regression, no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32
+rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,686
+expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 231 expected / REFUSED 7,208**.
+Recorded in `experiments/2026-11-06-nilable-ivar-opassign.md`.
 
 Status (iteration 776, 2026-11-06): **a method Dir does not define raises
 Ruby's NoMethodError instead of failing the build (1 BUILDFAIL→PASS).**
