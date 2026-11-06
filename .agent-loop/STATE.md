@@ -1,16 +1,35 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 799: adopted driver run 20261106-115433 — baseline 1,709 PASS = HEAD)
-Base commit: `c8576c127` (iteration 798)
+Last updated: 2026-11-06 (iteration 800: sort_by.with_index pair Tuple — 1 BUILDFAIL→PASS)
+Base commit: `f7f594010` (iteration 799)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,709** adopted from `20261106-115433` (a delta over `20261106-105102`
 that ran its 22 emission-changed programs; its transitions are exactly
 iterations 795 and 798: the poly-local String arms and the lazy-init getter
-boxed-array push/read). **1,709 at HEAD** (no later iteration); DIFF
+boxed-array push/read). **1,710 at HEAD** (800 +1 after the run); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**; the run's
 DIFF set matches the inventory exactly); BUILDFAIL
-**219 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,197 at HEAD**. Corpus
+**218 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,197 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 800, 2026-11-06): **the `sort_by.with_index` pair is a Tuple;
+blockless `sort_by` is an Enumerator (1 BUILDFAIL→PASS).**
+`test_sort_by_with_index_offset` fails on `-i` in a `sort_by.with_index` key
+block (`Int32 | String`): the analyzer's desugar builds 2-element pair Arrays
+`<__wi_v_TAG>, (__wi_i_TAG + k)`, and an Array's element union types BOTH
+destructured params. A Crystal TUPLE destructures positionally (verified:
+`a, b = {1, "a"}`) and `pair[0_i64]` still reads (verified). The array-literal
+emission recognises exactly the desugar pair shape (`cr_wi_pair_shape`) and
+emits a Tuple. A second seam: blockless `sort_by` emitted Crystal's `sort_by`
+(needs a block); CRuby answers an Enumerator over the receiver's elements in
+their ORIGINAL order (probed), which the runtime `Enumerator` shim wraps, so a
+blockless `sort_by` emits `Enumerator.new(<recv>)`. Manifest delta exactly one
+program: the target BUILDFAIL→**PASS**, byte-identical to CRuby (all five chain
+outputs and the two `Enumerator` class checks). No PASS regression, no new
+DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,710 expected / DIFF 32
+/ EXITDIFF 2 / BUILDFAIL 218 expected / REFUSED 7,197**. Recorded in
+`experiments/2026-11-06-sort-by-with-index-tuple.md`.
 
 Status (iteration 799, 2026-11-06): **adopted driver run `20261106-115433`**
 (delta over `20261106-105102`, ran its 22 emission-changed programs;

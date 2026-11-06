@@ -7877,6 +7877,25 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 800: the `sort_by.with_index` pair is a Tuple; blockless `sort_by` is an Enumerator (1 BUILDFAIL→PASS) (2026-11-06)
+
+`test_sort_by_with_index_offset` fails on `-i` in a `sort_by.with_index` key
+block (`Int32 | String`): the analyzer's desugar builds 2-element pair Arrays
+`<__wi_v_TAG>, (__wi_i_TAG + k)`, and an Array's element union types BOTH
+destructured params. A Crystal TUPLE destructures positionally (verified) and
+`pair[0_i64]` still reads (verified). The array-literal emission recognises
+exactly the desugar pair shape (`cr_wi_pair_shape`) and emits a Tuple. A second
+seam: blockless `sort_by` emitted Crystal's `sort_by` (needs a block); CRuby
+answers an Enumerator over the receiver's elements in their ORIGINAL order
+(probed), which the runtime `Enumerator` shim wraps, so a blockless `sort_by`
+emits `Enumerator.new(<recv>)`. Manifest delta exactly one program: the target
+BUILDFAIL→**PASS**, byte-identical to CRuby (all five chain outputs and the two
+`Enumerator` class checks). No PASS regression, no new DIFF. Gate green
+(`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,710 expected / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 218 expected / REFUSED 7,197**. Recorded in
+`experiments/2026-11-06-sort-by-with-index-tuple.md`.
+
 ### M3 iteration 798: a bare lazy-init getter answers a naked boxed Array — assert, push, read (1 BUILDFAIL→PASS) (2026-11-06)
 
 `test_ivar_lazy_init_push_via_inherited_getter` pushes through an inherited

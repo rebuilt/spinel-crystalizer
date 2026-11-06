@@ -10935,6 +10935,26 @@ static int cr_ret_empty_array_class(CrGen *g, int id) {
   return ci;
 }
 
+/* The analyzer's `sort_by.with_index` desugar pair: `[__wi_v_TAG,
+   (__wi_i_TAG + k)]`. Only that exact generated spelling takes the Tuple form;
+   user pair literals keep their Array shape. */
+static int cr_wi_pair_shape(CrGen *g, int a, int b) {
+  a = cr_peek(g, a);
+  if (a < 0 || nt_kind(g->nt, a) != NK_LocalVariableReadNode) return 0;
+  const char *an = nt_str(g->nt, a, "name");
+  if (!an || strncmp(an, "__wi_v_", 7) != 0) return 0;
+  int e = cr_peek(g, b);
+  if (e < 0 || nt_kind(g->nt, e) != NK_CallNode) return 0;
+  const char *en = nt_str(g->nt, e, "name");
+  if (!en || !sp_streq(en, "+")) return 0;
+  int r = cr_peek(g, nt_ref(g->nt, e, "receiver"));
+  if (r < 0 || nt_kind(g->nt, r) != NK_LocalVariableReadNode) return 0;
+  const char *rn = nt_str(g->nt, r, "name");
+  if (!rn || strncmp(rn, "__wi_i_", 7) != 0) return 0;
+  int ac = 0; const int *av = call_args(g->nt, e, &ac);
+  return ac == 1 && av && nt_kind(g->nt, av[0]) == NK_IntegerNode;
+}
+
 static void cr_emit_expr(CrGen *g, int id, Buf *b) {
   if (id < 0) { buf_puts(b, "nil"); return; }
   /* Record whether THIS node's value is used (read by a call handler: a
@@ -11431,6 +11451,19 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       }
       int sav_nil = g->nil_ok;
       if (print_arg) g->nil_ok = 1;
+      /* The analyzer's `sort_by.with_index` desugar builds 2-element pair
+         Arrays `<__wi_v_TAG>, (__wi_i_TAG + k)`. Keep them as Crystal TUPLES:
+         a Tuple destructures POSITIONALLY in the key block's `|s, i|` (an
+         Array's element union types both params) and `pair[0]` still reads. */
+      if (n == 2 && cr_wi_pair_shape(g, els[0], els[1])) {
+        buf_puts(b, "{");
+        cr_emit_operand(g, els[0], b);
+        buf_puts(b, ", ");
+        cr_emit_operand(g, els[1], b);
+        buf_puts(b, "}");
+        g->nil_ok = sav_nil;
+        return;
+      }
       buf_puts(b, "[");
       for (int i = 0; i < n; i++) {
         if (i) buf_puts(b, ", ");
@@ -20828,6 +20861,17 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      Schwartzian transform that calls the key block once per element in input
      order; sp_sort_by_any spells exactly that with the Ruby comparator, so an
      incomparable key pair raises ArgumentError as it does in Ruby. */
+  /* Blockless `sort_by`: Ruby answers an Enumerator over the receiver's
+     elements in their ORIGINAL order (probed: `[3,1,2].sort_by.each` yields
+     3,1,2). The runtime Enumerator wraps that array. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "sort_by") &&
+      (ty_is_array(srt) || ty_is_obj_array(srt) || srt == TY_POLY_ARRAY) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    buf_puts(b, "Enumerator.new(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
   if (recv >= 0 && argc == 0 && block >= 0 &&
       (ty_is_array(srt) || ty_is_obj_array(srt) || srt == TY_POLY_ARRAY) &&
       sp_streq(name, "sort_by") && !cr_user_method_ok(g, name, srt, 0)) {

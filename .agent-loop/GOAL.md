@@ -2902,6 +2902,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       (`crystal_corpus_gate.sh` PASS, 0 regressions; its 32 DIFF programs match
       the inventory; its transitions are exactly iterations 795 and 798).
       Baseline and HEAD are the same; the next adoption should read it.
+      Iteration 800 emits the analyzer's `sort_by.with_index` desugar pair as a
+      Crystal Tuple (positional key-block destructuring) and a blockless
+      `sort_by` as `Enumerator.new(recv)` (Ruby's original-order Enumerator):
+      `test_sort_by_with_index_offset` BUILDFAIL→PASS over a 1-program manifest
+      delta (0 PASS regressions, 0 new DIFF), so the next adoption should read
+      **1,710 PASS, DIFF 32**, BUILDFAIL **218**, REFUSED **7,197**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made
