@@ -1,13 +1,46 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 734: narrowed hash-value mutation predicate — no status move)
-Base commit: `33b8b923d` (iteration 733)
+Last updated: 2026-11-05 (iteration 735: Range#each next/peek/rewind — 1 BUILDFAIL→PASS)
+Base commit: `d7d6bf767` (iteration 734)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,634 at HEAD**
-(725, 728–733 and 734 landed after the run); DIFF **31 at HEAD** (32 adopted:
+PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,635 at HEAD**
+(725, 728–734 and 735 landed after the run); DIFF **31 at HEAD** (32 adopted:
 0 fixable, 26 structural / 6 environmental; the `display` row is now stale and
-is removed at adoption); BUILDFAIL **263 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+is removed at adoption); BUILDFAIL **262 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,229 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 735, 2026-11-05): **blockless Range#each next/peek/rewind (1
+BUILDFAIL→PASS).** `e = (1..).each; e.next; e.peek; e.rewind` hit Crystal's
+`Range::ItemIterator`, which has no peek/rewind and whose `next` returns the
+`Iterator::Stop` sentinel instead of raising `StopIteration`. An endless range
+cannot be materialized, so the emitter now wraps a local whose ONLY reads are
+the zero-argument `next`/`peek`/`rewind` receivers in the runtime
+`SpIterRange`, which holds the RANGE: `take_next` converts
+`Iterator::Stop` into Ruby's StopIteration, `next` buffers-then-delegates,
+`peek` fills the buffer without consuming, and `rewind` re-creates the
+iterator from the range. `cr_range_iter_local` leaves every other use on the
+native iterator. `test_issue_3229` BUILDFAIL→**PASS**, byte-identical to CRuby;
+manifest delta exactly ONE program; no PASS regression, no new DIFF. Gate green
+(`JOBS=12`; manifest PASS, inventory PASS at 32 rows with the stale `display`
+row; the difference ledger ran separately and PASSed, agree=108 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,635 expected / DIFF 31 / EXITDIFF 2 /
+BUILDFAIL 262 expected / REFUSED 7,229**. Recorded in
+`experiments/2026-11-05-range-iterator-peek-rewind.md`.
+
+Next item, evidence-ordered: (1) the value-identity half of the mutable-String
+VALUE model (the ivar `Hash(String, String)` receiving a `String | SpStr`
+parameter; the union `[]`/`[]=` on an object-or-int receiver); (2) the
+class-value `.new` / raise surface (`test_raise_class_value_user_method`,
+`test_poly_set_backtrace`; `test_string_handle_initialize_arms` additionally
+needs `raise k, msg` and the value-position ivar `.to_i64` for a size read);
+(3) the bound-method VALUE model (134 programs); (4) a compile-time
+`define_method`; (5) the METHOD-VERSION family (11 DIFF rows);
+(6) `value_leaves_logic` / `nested_while_shared_header`; (7) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc,
+Time#to_a and `Time#to_r`; (8) the per-name refusal remainder (`<<` 147,
+`respond_to?` 58); (9) the sibling-namespace compact path
+(`compact_path_ancestor_parent`) needs a hoisted class-declaration pass;
+(10) the BUILDFAIL frontier (262 — re-run the survey for the next singleton).
 
 Status (iteration 734, 2026-11-05): **narrowed hash-value mutation predicate
 (no status move).** `cr_hash_values_mutated` marked a hash's values mutable

@@ -7877,6 +7877,27 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 735: a blockless Range#each gets Ruby's next/peek/rewind (1 BUILDFAIL→PASS) (2026-11-05)
+
+`test_issue_3229` binds `e = (1..).each` and calls `next`/`peek`/`rewind`;
+Crystal's `Range::ItemIterator` has no peek/rewind and answers the
+`Iterator::Stop` sentinel from `next` instead of raising `StopIteration`. An
+endless range cannot be materialized into the runtime `Enumerator(T)`, so the
+emitter now wraps a local whose only reads are the zero-argument
+`next`/`peek`/`rewind` receivers in `SpIterRange`, a runtime class holding the
+RANGE (not its iterator): `next` buffers-then-delegates, `take_next` converts
+`Iterator::Stop` into Ruby's `StopIteration`, `peek` fills the buffer without
+consuming, and `rewind` re-creates the iterator from the range. The detector
+(`cr_range_iter_local`) leaves every other use on Crystal's native iterator, so
+only the one program re-emits. Manifest delta exactly ONE program:
+`test_issue_3229` **BUILDFAIL→PASS**, byte-identical to CRuby. No PASS
+regression, no new DIFF; the difference ledger PASSed separately
+(agree=108 refuse=19 diverge=2). Gate green (`JOBS=12`; manifest PASS,
+inventory PASS at 32 rows with the stale `display` row). Counts at HEAD:
+**PASS 1,635 expected / DIFF 31 / EXITDIFF 2 / BUILDFAIL 262 expected /
+REFUSED 7,229**. Recorded in
+`experiments/2026-11-05-range-iterator-peek-rewind.md`.
+
 ### M3 iteration 734: a hash's values are mutable only when the block mutates them (no status move) (2026-11-05)
 
 `test_hash_each_store_beside_appending_aset` emitted `source = { "field" =>

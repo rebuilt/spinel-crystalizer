@@ -2454,6 +2454,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `Hash(String, String)` storing a `String | SpStr` parameter and the union
       `[]`/`[]=` on an object-or-int receiver. Counts stay **1,634 PASS /
       DIFF 31**, BUILDFAIL **263**, REFUSED **7,229**.
+      Iteration 735 gives a blockless `RANGE.each` stored in a local read only
+      through `next`/`peek`/`rewind` Ruby's external-iteration surface: a
+      runtime `SpIterRange` holds the RANGE, converts `Iterator::Stop` into
+      `StopIteration`, buffers `peek` and re-creates the iterator on `rewind`
+      (an endless range cannot be materialized): `test_issue_3229`
+      BUILDFAIL→PASS over a one-program manifest delta (0 PASS regressions, 0
+      new DIFF), so the next adoption should read **1,635 PASS, DIFF 31**,
+      BUILDFAIL **262**, REFUSED **7,229**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

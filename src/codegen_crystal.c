@@ -365,6 +365,9 @@ typedef struct {
   int uses_dig;         /* Array#dig was emitted through sp_dig (Ruby answers
                            nil for a missing step, TypeError for a non-diggable
                            one); the helper is appended only then. */
+  int uses_sp_iter_range; /* a local bound to a blockless Range#each and read
+                             only through next/peek/rewind (the Ruby
+                             external-iteration surface). */
   int uses_hash_merge_any; /* a Hash#merge with a conflict block whose value
                               widens went through sp_hash_merge_any. */
   int uses_hash_assoc;  /* Hash#assoc/#rassoc went through sp_assoc_any's
@@ -12167,6 +12170,37 @@ static int cr_local_hash_new_block(CrGen *g, int recv) {
   if (!rn || !sp_streq(rn, "Hash") || nt_ref(g->nt, val, "block") < 0) return 0;
   return !ty_is_hash(comp_ntype(g->c, val)) ||
          comp_ntype(g->c, val) == TY_POLY_POLY_HASH;
+}
+
+/* A local bound to a blockless `RANGE.each` and read ONLY through
+   `next`/`peek`/`rewind`: Ruby's external-iteration Enumerator. Any other use
+   keeps Crystal's native iterator (whose surface differs), so the wrapper is
+   chosen only where its whole API is the needed one. */
+static int cr_range_iter_local(CrGen *g, int write) {
+  const char *n = nt_str(g->nt, write, "name");
+  Scope *sc = comp_scope_of(g->c, write);
+  if (!n || !sc) return 0;
+  int *par = an_parent_map(g->nt);
+  if (!par) return 0;
+  int reads = 0, ok = 1;
+  for (int r = 0; r < g->nt->count && ok; r++) {
+    if (nt_kind(g->nt, r) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, r, "name");
+    if (!rn || !sp_streq(rn, n) || comp_scope_of(g->c, r) != sc) continue;
+    reads++;
+    int p = (r >= 0 && r < g->nt->count) ? par[r] : -1;
+    if (p < 0 || nt_kind(g->nt, p) != NK_CallNode ||
+        nt_ref(g->nt, p, "receiver") != r) { ok = 0; break; }
+    const char *mn = nt_str(g->nt, p, "name");
+    int ac = 0;
+    call_args(g->nt, p, &ac);
+    if (!mn || ac != 0 ||
+        !(sp_streq(mn, "next") || sp_streq(mn, "peek") || sp_streq(mn, "rewind"))) {
+      ok = 0; break;
+    }
+  }
+  free(par);
+  return ok && reads > 0;
 }
 
 /* The hash expression of a `HASH.to_proc` node, or -1 when `val` is not that
@@ -24585,6 +24619,29 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
     case NK_LocalVariableWriteNode: {
       const char *name = nt_str(g->nt, id, "name");
       int val = nt_ref(g->nt, id, "value");
+      /* A local bound to a blockless `RANGE.each` whose only reads are
+         next/peek/rewind: Ruby's external-iteration Enumerator. Crystal's
+         iterator answers Iterator::Stop from `next` instead of raising
+         StopIteration, and has peek/rewind only after materialization (an
+         endless range cannot be materialized), so wrap the RANGE itself and
+         re-create its iterator on rewind. */
+      if (name && val >= 0 && nt_kind(g->nt, val) == NK_CallNode &&
+          nt_ref(g->nt, val, "block") < 0) {
+        const char *en = nt_str(g->nt, val, "name");
+        int eac = 0;
+        call_args(g->nt, val, &eac);
+        int erecv = nt_ref(g->nt, val, "receiver");
+        if (en && sp_streq(en, "each") && eac == 0 && erecv >= 0 &&
+            comp_ntype(g->c, erecv) == TY_RANGE && cr_range_iter_local(g, id)) {
+          g->uses_sp_iter_range = 1;
+          cr_indent(b, indent);
+          buf_printf(b, "%s = SpIterRange.new(", cr_local(name));
+          cr_emit_expr(g, erecv, b);
+          buf_puts(b, ")\n");
+          nameset_add(&g->locals, name);
+          return;
+        }
+      }
       /* A local receiving BOTH a boxed container read and a direct object
          value (`it = Item.new(0); it = h[k]`): the direct writes are boxed so
          the slot is one SpValue, and calls on it dispatch (poly_elems). The
@@ -28490,6 +28547,41 @@ char *codegen_program_crystal(const NodeTable *nt) {
 
   /* Hash#replace with matching K/V (see cr_emit_call_special). Appended only
      when used. */
+  /* A blockless RANGE#each read only through next/peek/rewind: the Ruby
+     external-iteration Enumerator. `next` raises Ruby's StopIteration where
+     Crystal's iterator returns the Iterator::Stop sentinel, `peek` buffers
+     one value, and `rewind` re-creates the iterator from the range. Appended
+     only when used. */
+  if (g.uses_sp_iter_range) buf_puts(&b,
+    "class SpIterRange(B, E)\n"
+    "  @src : Range(B, E)\n"
+    "  @it : Iterator(B)\n"
+    "  @buf : B?\n"
+    "  @has : Bool\n"
+    "  def initialize(@src : Range(B, E)); @it = @src.each; @buf = nil; @has = false; end\n"
+    "  def take_next\n"
+    "    v = @it.next\n"
+    "    raise StopIteration.new(\"iteration reached an end\") if v.is_a?(Iterator::Stop)\n"
+    "    v\n"
+    "  end\n"
+    "  def next\n"
+    "    if @has\n"
+    "      @has = false\n"
+    "      @buf.not_nil!\n"
+    "    else\n"
+    "      take_next\n"
+    "    end\n"
+    "  end\n"
+    "  def peek\n"
+    "    unless @has\n"
+    "      @buf = take_next\n"
+    "      @has = true\n"
+    "    end\n"
+    "    @buf.not_nil!\n"
+    "  end\n"
+    "  def rewind; @it = @src.each; @has = false; self; end\n"
+    "end\n\n");
+
   /* A Hash#merge whose conflict block widens the value type (see
      cr_emit_call_special): the boxed hash Ruby's widened result is, with the
      block called on the receiver's and argument's own typed values (Ruby's
