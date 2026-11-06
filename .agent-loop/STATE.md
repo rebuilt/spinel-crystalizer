@@ -1,13 +1,50 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 735: Range#each next/peek/rewind — 1 BUILDFAIL→PASS)
-Base commit: `d7d6bf767` (iteration 734)
+Last updated: 2026-11-05 (iteration 736: dup into a widened hash slot — 2 BUILDFAIL→PASS)
+Base commit: `38d84366c` (iteration 735)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,635 at HEAD**
-(725, 728–734 and 735 landed after the run); DIFF **31 at HEAD** (32 adopted:
+PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,637 at HEAD**
+(725, 728–735 and 736 landed after the run); DIFF **31 at HEAD** (32 adopted:
 0 fixable, 26 structural / 6 environmental; the `display` row is now stale and
-is removed at adoption); BUILDFAIL **262 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+is removed at adoption); BUILDFAIL **260 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,229 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 736, 2026-11-05): **a concrete hash dup'd into a widened
+slot gets the boxed carrier (2 BUILDFAIL→PASS).** `merged =
+m.path_params.dup` (Hash(String, String)) followed by `merged["x"] = 1` makes
+the analyzer widen the local's slot to `TY_STR_POLY_HASH`
+(`Hash(String, SpValue)`), but the init kept the concrete hash the `.dup`
+answers, so the store (routed to the generic `sp_hash_store_any`) could not
+type-check. The local statement-write arm now emits that shape as
+`sp_str_hash_to_poly((<expr>).dup)` (a copy, so it does not alias the source),
+with a more specific `sp_hash_store_any(Hash(String, SpValue), k, v)` that
+keeps the String key and boxes the value; both helpers are emitted only behind
+`uses_str_hash_to_poly`, so no other program's text changes. The fully boxed
+`TY_POLY_POLY_HASH` twin was already handled by the same arm. Manifest delta
+exactly 2 programs, both gains: `test_str_poly_hash_dup_widen` and
+`test_str_poly_hash_dup_widen_from_int` BUILDFAIL→**PASS**, byte-identical to
+CRuby; no PASS regression, no new DIFF. Gate green (`JOBS=12`; manifest PASS,
+inventory PASS at 32 rows with the stale `display` row, ledger agree=108
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,637 expected / DIFF 31 /
+EXITDIFF 2 / BUILDFAIL 260 expected / REFUSED 7,229**. Recorded in
+`experiments/2026-11-05-dup-hash-poly-slot.md`.
+
+Next item, evidence-ordered: (1) the value-identity half of the mutable-String
+VALUE model (the ivar `Hash(String, String)` receiving a `String | SpStr`
+parameter — after widening, the generic `sp_hash_store_any` else arm must take
+the value; and the union `[]`/`[]=` on an object-or-int receiver needs
+per-kind dispatch); (2) the class-value `.new` / raise surface
+(`test_raise_class_value_user_method`, `test_poly_set_backtrace`;
+`test_string_handle_initialize_arms` additionally needs `raise k, msg` and the
+value-position ivar `.to_i64` for a size read); (3) the bound-method VALUE
+model (134 programs); (4) a compile-time `define_method`; (5) the
+METHOD-VERSION family (11 DIFF rows); (6) `value_leaves_logic` /
+`nested_while_shared_header`; (7) the `Time.parse`/`rfc2822`/`httpdate` class
+parsers, Time#localtime/#utc, Time#to_a and `Time#to_r`; (8) the per-name
+refusal remainder (`<<` 147, `respond_to?` 58); (9) the sibling-namespace
+compact path (`compact_path_ancestor_parent`) needs a hoisted class-declaration
+pass; (10) the BUILDFAIL frontier (260 — re-run the survey for the next
+singleton).
 
 Status (iteration 735, 2026-11-05): **blockless Range#each next/peek/rewind (1
 BUILDFAIL→PASS).** `e = (1..).each; e.next; e.peek; e.rewind` hit Crystal's

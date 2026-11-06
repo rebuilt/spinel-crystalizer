@@ -2462,6 +2462,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       BUILDFAIL→PASS over a one-program manifest delta (0 PASS regressions, 0
       new DIFF), so the next adoption should read **1,635 PASS, DIFF 31**,
       BUILDFAIL **262**, REFUSED **7,229**.
+      Iteration 736 spells a concrete hash `dup`'d into a slot the analyzer
+      widened to `str_poly_hash` as the partially boxed
+      `sp_str_hash_to_poly((expr).dup)` (a copy), with a more specific
+      `sp_hash_store_any(Hash(String, SpValue), …)` overload, both gated:
+      `test_str_poly_hash_dup_widen` and `test_str_poly_hash_dup_widen_from_int`
+      BUILDFAIL→PASS over a 2-program manifest delta (0 PASS regressions, 0 new
+      DIFF), so the next adoption should read **1,637 PASS, DIFF 31**,
+      BUILDFAIL **260**, REFUSED **7,229**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

@@ -7877,6 +7877,29 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 736: a concrete hash dup'd into a widened slot gets the boxed carrier (2 BUILDFAIL→PASS) (2026-11-05)
+
+`test_str_poly_hash_dup_widen` binds `merged = m.path_params.dup` (a
+`Hash(String, String)`), then stores `merged["x"] = 1`, which makes the
+analyzer widen the local's slot to `TY_STR_POLY_HASH`
+(`Hash(String, SpValue)`). The init was still spelled with the concrete hash
+the `.dup` answers, so the store — routed to the generic `sp_hash_store_any`
+— could not type-check (`Hash(String, String)#[]= not Int64`). The local
+statement-write arm now emits a `local = <concrete hash>.dup` whose slot is
+`TY_STR_POLY_HASH` as `sp_str_hash_to_poly((<expr>).dup)` (a copy, so it does
+not alias the source), and the two helpers (`sp_str_hash_to_poly`, plus a more
+specific `sp_hash_store_any` for `Hash(String, SpValue)` that keeps the String
+key and boxes the value) are emitted only behind `uses_str_hash_to_poly` — no
+other program's text changes. The fully boxed `TY_POLY_POLY_HASH` twin was
+already handled by the same arm. Manifest delta exactly 2 programs, both gains,
+byte-identical to CRuby: `test_str_poly_hash_dup_widen` and
+`test_str_poly_hash_dup_widen_from_int` BUILDFAIL→**PASS**. No PASS
+regression, no new DIFF. Gate green (`JOBS=12`; manifest PASS, inventory PASS
+at 32 rows with the stale `display` row, ledger agree=108 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,637 expected / DIFF 31 / EXITDIFF 2 /
+BUILDFAIL 260 expected / REFUSED 7,229**. Recorded in
+`experiments/2026-11-05-dup-hash-poly-slot.md`.
+
 ### M3 iteration 735: a blockless Range#each gets Ruby's next/peek/rewind (1 BUILDFAIL→PASS) (2026-11-05)
 
 `test_issue_3229` binds `e = (1..).each` and calls `next`/`peek`/`rewind`;

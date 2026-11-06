@@ -365,6 +365,10 @@ typedef struct {
   int uses_dig;         /* Array#dig was emitted through sp_dig (Ruby answers
                            nil for a missing step, TypeError for a non-diggable
                            one); the helper is appended only then. */
+  int uses_str_hash_to_poly; /* a String-keyed concrete Hash widened to
+                                Hash(String, SpValue) at a poly-slot local. */
+  int uses_hash_to_boxed; /* a concrete Hash widened to the boxed carrier at a
+                             local whose slot the analyzer made poly. */
   int uses_sp_iter_range; /* a local bound to a blockless Range#each and read
                              only through next/peek/rewind (the Ruby
                              external-iteration surface). */
@@ -24619,6 +24623,42 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
     case NK_LocalVariableWriteNode: {
       const char *name = nt_str(g->nt, id, "name");
       int val = nt_ref(g->nt, id, "value");
+      /* A local whose SLOT the analyzer widened to the boxed Hash(SpValue,
+         SpValue) (a later foreign `[]=` store did it) but whose write is a
+         concrete hash's `dup`: the init must be the same boxed carrier the
+         store and reads use, or Crystal's invariant Hash rejects both. The
+         source is copied first (`dup`), so the boxed copy does not alias the
+         original. */
+      if (name && val >= 0 && nt_kind(g->nt, val) == NK_CallNode) {
+        const char *dn = nt_str(g->nt, val, "name");
+        int dac = 0;
+        call_args(g->nt, val, &dac);
+        int drc = nt_ref(g->nt, val, "receiver");
+        Scope *dsc = comp_scope_of(g->c, id);
+        LocalVar *dlv = dsc ? scope_local(dsc, name) : NULL;
+        if (dn && sp_streq(dn, "dup") && dac == 0 && drc >= 0 && dlv &&
+            ty_is_hash(comp_ntype(g->c, drc))) {
+          if (dlv->type == TY_POLY_POLY_HASH) {
+            g->uses_hash_to_boxed = 1;
+            cr_pin_add_scope(g, &g->poly_hashes, dsc, name);
+            cr_indent(b, indent);
+            buf_printf(b, "%s = sp_hash_to_boxed((", cr_local(name));
+            cr_emit_expr(g, drc, b);
+            buf_puts(b, ").dup)\n");
+            nameset_add(&g->locals, name);
+            return;
+          }
+          if (dlv->type == TY_STR_POLY_HASH) {
+            g->uses_str_hash_to_poly = 1;
+            cr_indent(b, indent);
+            buf_printf(b, "%s = sp_str_hash_to_poly((", cr_local(name));
+            cr_emit_expr(g, drc, b);
+            buf_puts(b, ").dup)\n");
+            nameset_add(&g->locals, name);
+            return;
+          }
+        }
+      }
       /* A local bound to a blockless `RANGE.each` whose only reads are
          next/peek/rewind: Ruby's external-iteration Enumerator. Crystal's
          iterator answers Iterator::Stop from `next` instead of raising
@@ -28547,6 +28587,31 @@ char *codegen_program_crystal(const NodeTable *nt) {
 
   /* Hash#replace with matching K/V (see cr_emit_call_special). Appended only
      when used. */
+  /* A concrete hash widened into the boxed Hash(SpValue, SpValue) carrier (see
+     the dup local-write arm). Appended only when used. */
+  if (g.uses_hash_to_boxed) buf_puts(&b,
+    "def sp_hash_to_boxed(h : Hash) : Hash(SpValue, SpValue)\n"
+    "  r = Hash(SpValue, SpValue).new\n"
+    "  h.each { |k, v| r[sp_box(k)] = sp_box(v) }\n"
+    "  r\n"
+    "end\n\n");
+
+  /* A String-keyed concrete hash widened into the partially boxed
+     Hash(String, SpValue) carrier (a later foreign-value store did it). The
+     store overload keeps the String key and boxes the value; the runtime's
+     generic sp_hash_store_any cannot store into that slot. Appended only when
+     used. */
+  if (g.uses_str_hash_to_poly) buf_puts(&b,
+    "def sp_str_hash_to_poly(h : Hash(String, V)) : Hash(String, SpValue) forall V\n"
+    "  r = Hash(String, SpValue).new\n"
+    "  h.each { |k, v| r[k] = sp_box(v) }\n"
+    "  r\n"
+    "end\n"
+    "def sp_hash_store_any(h : Hash(String, SpValue), k, v) : SpValue\n"
+    "  h[k.to_s] = sp_box(v)\n"
+    "  sp_box(v)\n"
+    "end\n\n");
+
   /* A blockless RANGE#each read only through next/peek/rewind: the Ruby
      external-iteration Enumerator. `next` raises Ruby's StopIteration where
      Crystal's iterator returns the Iterator::Stop sentinel, `peek` buffers
