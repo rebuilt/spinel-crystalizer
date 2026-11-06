@@ -2695,6 +2695,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_user_method_shared_builtin_name`) over a 77-program manifest delta,
       all re-run (0 PASS regressions, 0 new DIFF), so the next adoption should
       read **1,679 PASS, DIFF 32**, BUILDFAIL **239**, REFUSED **7,208**.
+      Iteration 766 translates Range#% as Range#step with CRuby's measured
+      answers (negative step → `[]`) and its two coercion TypeErrors plus
+      `step can't be 0`, recognizing both the folded local write and the inline
+      mixed-array read that select a Range: `test_boxed_range_percent`
+      BUILDFAIL→PASS over a 1-program manifest delta (0 PASS regressions, 0 new
+      DIFF), so the next adoption should read **1,680 PASS, DIFF 32**,
+      BUILDFAIL **238**, REFUSED **7,208**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

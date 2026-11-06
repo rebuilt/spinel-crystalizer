@@ -7877,6 +7877,28 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 766: Range#% is Range#step, with Ruby's coercion errors (1 BUILDFAIL→PASS) (2026-11-06)
+
+`test_boxed_range_percent` takes a Range out of a mixed array and applies `%`.
+CRuby's answers were captured first: `%` is `step` (`(1..10) % 3` →
+`[1, 4, 7, 10]`, a negative step → `[]`), a zero step raises ArgumentError
+`"step can't be 0"`, and a String/nil step raises TypeError
+`"… can't be coerced into Integer"`. Crystal's `Range#step` answers the same
+values but raises `"Zero step size"` and does not compile a String/nil step.
+The receiver reaches the emitter as a TY_POLY union in two shapes whose Crystal
+value is already a Range: a local whose single write is the folded
+`[(1..10), 5][0]` read (`cr_local_folded_range`, related to a block's read by
+subtree containment because the block has its own Scope) and the inline
+`[(1...10), 5][0] % 3` read (`cr_fresh_read_range`). Both now emit
+`sp_range_pct(recv, arg)`, which raises Ruby's two TypeError texts and
+`step can't be 0` and otherwise answers `Range#step(n).to_a`. Manifest delta
+exactly one program: the target BUILDFAIL→**PASS**, byte-identical to CRuby
+(all twelve lines, error classes and messages included). No PASS regression, no
+new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,680 expected / DIFF 32
+/ EXITDIFF 2 / BUILDFAIL 238 expected / REFUSED 7,208**. Recorded in
+`experiments/2026-11-06-range-percent-step.md`.
+
 ### M3 iteration 765: the plain-class local-literal cast rung — SpStr hash keys and boxed equal? (4 BUILDFAIL→PASS) (2026-11-06)
 
 Iteration 763's local-literal cast was struct-only because the wider version

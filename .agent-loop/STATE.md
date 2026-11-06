@@ -1,14 +1,35 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 765: plain-class local cast rung — 4 BUILDFAIL→PASS)
-Base commit: `8f1b098e3` (iteration 764)
+Last updated: 2026-11-06 (iteration 766: Range#% is Range#step — 1 BUILDFAIL→PASS)
+Base commit: `7fdbc1c7d` (iteration 765)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,660** adopted from `20261105-233409` (0 regressions vs the 1,622
-baseline), **1,679 at HEAD** (754–755 and 757–765 landed after the run, plus the
+baseline), **1,680 at HEAD** (754–755 and 757–766 landed after the run, plus the
 latent `test_split_nil_poly_receiver` and `test_boxed_range_iterators`); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL
-**239 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
+**238 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 766, 2026-11-06): **Range#% is Range#step, with Ruby's
+coercion errors (1 BUILDFAIL→PASS).**
+`test_boxed_range_percent` takes a Range out of a mixed array and applies `%`.
+CRuby's answers were captured first: `%` is `step` (a negative step → `[]`), a
+zero step raises ArgumentError `"step can't be 0"`, and a String/nil step raises
+TypeError `"… can't be coerced into Integer"`. Crystal's `Range#step` answers
+the same values but raises `"Zero step size"` and does not compile a String/nil
+step. The receiver reaches the emitter as a TY_POLY union in two shapes whose
+Crystal value is already a Range: a local whose single write is the folded
+`[(1..10), 5][0]` read (`cr_local_folded_range`, related to a block's read by
+subtree containment) and the inline `[(1...10), 5][0] % 3` read
+(`cr_fresh_read_range`). Both now emit `sp_range_pct(recv, arg)`, which raises
+Ruby's two TypeError texts and `step can't be 0` and otherwise answers
+`Range#step(n).to_a`. Manifest delta exactly one program: the target
+BUILDFAIL→**PASS**, byte-identical to CRuby (all twelve lines, error classes and
+messages included). No PASS regression, no new DIFF. Gate green (`JOBS=12`;
+manifest, inventory PASS at 32 rows, ledger agree=108 refuse=19 diverge=2).
+Counts at HEAD: **PASS 1,680 expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 238
+expected / REFUSED 7,208**. Recorded in
+`experiments/2026-11-06-range-percent-step.md`.
 
 Status (iteration 765, 2026-11-06): **the plain-class local-literal cast rung:
 SpStr hash keys and boxed equal? (4 BUILDFAIL→PASS).**

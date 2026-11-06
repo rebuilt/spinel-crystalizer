@@ -370,6 +370,7 @@ typedef struct {
   int uses_const_defined; /* dynamic `const_defined?(sym)` went through the
                              runtime flag table (top-level constants). */
   int uses_hash_key;    /* a Hash#key(value) lookup went through sp_hash_key. */
+  int uses_range_pct;   /* Range#% (Ruby's step alias) went through sp_range_pct. */
   int uses_object_new;  /* `Object.new` was emitted as SpObject.new (Crystal's
                            Object is abstract and cannot be instantiated). */
   int uses_respond_any; /* `respond_to?(:name)` on a boxed value went through
@@ -13525,6 +13526,86 @@ static int cr_node_is_pure_read(CrGen *g, int id) {
   }
 }
 
+/* Is `want` a node in the subtree rooted at `root`? Used to relate a block
+   body's read to the enclosing scope's single write (blocks get their own
+   Scope, so the scope identity check alone misses a captured local). */
+static int cr_node_subtree_has(const NodeTable *nt, int root, int want, int depth) {
+  if (root < 0 || depth > 64) return 0;
+  if (root == want) return 1;
+  int nr = nt_num_refs(nt, root);
+  for (int i = 0; i < nr; i++)
+    if (cr_node_subtree_has(nt, nt_ref_at(nt, root, i), want, depth + 1)) return 1;
+  int na = nt_num_arrs(nt, root);
+  for (int i = 0; i < na; i++) {
+    int n = 0;
+    const int *a = nt_arr_at(nt, root, i, &n);
+    for (int k = 0; k < n; k++)
+      if (cr_node_subtree_has(nt, a[k], want, depth + 1)) return 1;
+  }
+  return 0;
+}
+
+/* An INLINE mixed-array literal read at a constant index that selects a Range
+   (`[(1...10), 5][0]`): the read is folded to the selected Range at emission,
+   so its Crystal type is a Range even though the analyzer calls it a union. */
+static int cr_fresh_read_range(CrGen *g, int recv) {
+  recv = cr_peek(g, recv);
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_CallNode) return 0;
+  const char *n = nt_str(g->nt, recv, "name");
+  int ac = 0;
+  const int *av = call_args(g->nt, recv, &ac);
+  if (!n || !sp_streq(n, "[]") || ac != 1 || !av) return 0;
+  int r = nt_ref(g->nt, recv, "receiver");
+  r = cr_peek(g, r);
+  if (r < 0 || nt_kind(g->nt, r) != NK_ArrayNode) return 0;
+  if (nt_kind(g->nt, av[0]) != NK_IntegerNode) return 0;
+  int en = 0; const int *els = nt_arr(g->nt, r, "elements", &en);
+  if (en == 0) return 0;
+  long long ix = nt_int(g->nt, av[0], "value", -1);
+  if (ix < 0) ix += en;
+  if (ix < 0 || ix >= en) return 0;
+  int sel = cr_def_recv_peel(g->nt, els[(int)ix]);
+  return sel >= 0 && nt_kind(g->nt, sel) == NK_RangeNode;
+}
+
+/* A local whose only write is a mixed-array literal read at a constant index
+   that selects a Range (`x = [(1..10), 5][0]`): the write itself is emitted as
+   the selected Range, so the local's CRYSTAL type is a Range even when the
+   analyzer calls it a union. The read may sit in a block (its own Scope), so
+   the single write is related by subtree containment. */
+static int cr_local_folded_range(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  const char *rn = nt_str(g->nt, recv, "name");
+  if (!rn) return 0;
+  int wv = -1, seen = 0;
+  for (int w = 0; w < g->nt->count; w++) {
+    if (nt_kind(g->nt, w) != NK_LocalVariableWriteNode) continue;
+    const char *wn = nt_str(g->nt, w, "name");
+    if (!wn || !sp_streq(wn, rn)) continue;
+    Scope *wsc = comp_scope_of(g->c, w);
+    if (!wsc || wsc->body < 0 || !cr_node_subtree_has(g->nt, wsc->body, recv, 0))
+      continue;
+    if (++seen > 1) return 0;
+    wv = nt_ref(g->nt, w, "value");
+  }
+  if (seen != 1 || wv < 0) return 0;
+  wv = cr_peek(g, wv);
+  if (wv < 0 || nt_kind(g->nt, wv) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, wv, "name");
+  if (!nm || !sp_streq(nm, "[]")) return 0;
+  int r = nt_ref(g->nt, wv, "receiver");
+  int ac = 0; const int *av = call_args(g->nt, wv, &ac);
+  if (r < 0 || nt_kind(g->nt, r) != NK_ArrayNode || ac != 1 || !av) return 0;
+  if (nt_kind(g->nt, av[0]) != NK_IntegerNode) return 0;
+  int en = 0; const int *els = nt_arr(g->nt, r, "elements", &en);
+  if (en == 0) return 0;
+  long long ix = nt_int(g->nt, av[0], "value", -1);
+  if (ix < 0) ix += en;
+  if (ix < 0 || ix >= en) return 0;
+  int sel = cr_def_recv_peel(g->nt, els[(int)ix]);
+  return sel >= 0 && nt_kind(g->nt, sel) == NK_RangeNode;
+}
+
 static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -13778,6 +13859,28 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
       int ri = (rt == TY_INT || rt == TY_BIGINT);
       int ai = (at == TY_INT || at == TY_BIGINT);
       if (ri && ai) op = "//";
+    }
+    /* Ruby's Range#% is an alias of Range#step: `(1..10) % 3` answers the
+       stepped values. Crystal's Range has no %, and its Range#step already
+       answers Ruby's values (a negative step yields [], a zero step raises) but
+       with a different zero-step MESSAGE and no coercion error for a
+       String/nil step. */
+    {
+      int pr = recv >= 0 ? cr_peek(g, recv) : -1;
+      TyKind prt = pr >= 0 ? comp_ntype(g->c, pr) : TY_UNKNOWN;
+      if (sp_streq(name, "%") && argc == 1 && block < 0 && recv >= 0 &&
+          (prt == TY_RANGE || prt == TY_FLOAT_RANGE ||
+           cr_local_folded_range(g, recv) || cr_fresh_read_range(g, recv)) &&
+          !cr_user_method_ok(g, name, prt, 1)) {
+        g->uses_range_pct = 1;
+        g->uses_class_render_type_error = 1;   /* the coercion TypeError */
+        buf_puts(b, "sp_range_pct(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ")");
+        return 1;
+      }
     }
     /* Ruby's Float#% is floored and keeps the DIVIDEND's sign on a zero result
        (-2.0 % 2.0 is -0.0), where Crystal's Float#% answers +0.0; a mixed
@@ -29762,6 +29865,18 @@ char *codegen_program_crystal(const NodeTable *nt) {
      when a call exists. */
   if (g.uses_object_new) buf_puts(&b,
     "class SpRbObject < Reference\n"
+    "end\n\n");
+
+  /* Ruby's Range#% is Range#step: Crystal's Range#step answers the same
+     values, but its zero-step message differs and a String/nil step needs
+     Ruby's coercion TypeError (measured against CRuby). Appended only when
+     used. */
+  if (g.uses_range_pct) buf_puts(&b,
+    "def sp_range_pct(r, n)\n"
+    "  raise TypeError.new(\"nil can't be coerced into Integer\") if n.nil?\n"
+    "  raise TypeError.new(\"String can't be coerced into Integer\") if n.is_a?(String)\n"
+    "  raise ArgumentError.new(\"step can't be 0\") if n.is_a?(Number) && n == 0\n"
+    "  r.step(n).to_a\n"
     "end\n\n");
 
   /* Ruby's Hash#key(value): the first key whose value answers `==` (nil on a
