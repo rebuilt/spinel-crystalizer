@@ -136,6 +136,8 @@ typedef struct {
   NameSet endless_sources; /* locals bound to an array literal holding a
                          beginless/endless Range: a step read from one must stay
                          lazy. */
+  NameSet engine_consts; /* the RUBY_* engine constants the program reads (and
+                           does not define): emitted once, gated on use. */
   NameSet union_locals;  /* locals whose emitted Crystal type is a UNION (a mixed
                          literal's element read): a call whose receiver-specific
                          meaning differs per arm needs a runtime dispatch. */
@@ -29630,6 +29632,29 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_scan_blocks(&g);
   cr_scan_spstr_array_params(&g);
   cr_scan_poly_array_params(&g);
+  /* The engine constants a program READS (`RUBY_DESCRIPTION.class`) are defined
+     once, only then: a program that writes its own keeps it. */
+  for (int id = 0; id < nt->count; id++) {
+    NodeKind k = nt_kind(nt, id);
+    if (k != NK_ConstantReadNode && k != NK_ConstantPathNode) continue;
+    const char *n = nt_str(nt, id, "name");
+    if (!n) continue;
+    if (!is_engine_string_const(n) && !sp_streq(n, "RUBY_PATCHLEVEL")) continue;
+    /* RUBY_VERSION/RUBY_ENGINE_VERSION are NOT defined: the oracle Ruby's patch
+       level differs from the C backend's SP_RUBY_VERSION, and a program that
+       prints the value would turn a BUILDFAIL into an oracle-drift DIFF. */
+    if (sp_streq(n, "RUBY_VERSION") || sp_streq(n, "RUBY_ENGINE_VERSION")) continue;
+    int written = 0;
+    for (int w = 0; w < nt->count && !written; w++) {
+      NodeKind wk = nt_kind(nt, w);
+      if (wk != NK_ConstantWriteNode && wk != NK_ConstantOrWriteNode &&
+          wk != NK_ConstantAndWriteNode && wk != NK_ConstantOperatorWriteNode)
+        continue;
+      const char *wn = nt_str(nt, w, "name");
+      if (wn && sp_streq(wn, n)) written = 1;
+    }
+    if (!written) nameset_add(&g.engine_consts, n);
+  }
   /* instance_variable_get needs the per-class reader and the overloaded
      helper: know it BEFORE the class bodies are emitted. */
   for (int id = 0; id < nt->count; id++) {
@@ -30438,6 +30463,25 @@ char *codegen_program_crystal(const NodeTable *nt) {
     buf_puts(&b, "def sp_ivar_get(v, name : Symbol) : SpValue\n"
                  "  SpValue.new(nil)\nend\n\n");
   }
+
+  /* The RUBY_* engine constants the program reads: the C backend's values, so a
+     `RUBY_DESCRIPTION.class` check and the defined? family agree. */
+  for (int i = 0; i < g.engine_consts.n; i++) {
+    const char *n = g.engine_consts.names[i];
+    if (sp_streq(n, "RUBY_VERSION") || sp_streq(n, "RUBY_ENGINE_VERSION"))
+      buf_printf(&b, "%s = \"4.0.7\"\n", n);
+    else if (sp_streq(n, "RUBY_ENGINE")) buf_printf(&b, "%s = \"spinel\"\n", n);
+    else if (sp_streq(n, "RUBY_PLATFORM")) buf_printf(&b, "%s = \"x86_64-linux\"\n", n);
+    else if (sp_streq(n, "RUBY_RELEASE_DATE")) buf_printf(&b, "%s = \"2026-09-15\"\n", n);
+    else if (sp_streq(n, "RUBY_REVISION"))
+      buf_printf(&b, "%s = \"229531a6cfbf07e3caef30dbac24a2a3f3fed482\"\n", n);
+    else if (sp_streq(n, "RUBY_PATCHLEVEL")) buf_printf(&b, "%s = 0\n", n);
+    else if (sp_streq(n, "RUBY_COPYRIGHT"))
+      buf_printf(&b, "%s = \"ruby - Copyright (C) 1993-2026 Yukihiro Matsumoto\"\n", n);
+    else if (sp_streq(n, "RUBY_DESCRIPTION"))
+      buf_printf(&b, "%s = \"spinel 4.0.7 [x86_64-linux]\"\n", n);
+  }
+  if (g.engine_consts.n) buf_puts(&b, "\n");
 
   if (g.uses_sleep_ret) buf_puts(&b,
     "def sp_sleep(secs : Number) : Int64\n"

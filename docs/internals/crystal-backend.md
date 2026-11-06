@@ -7877,6 +7877,26 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 782: the RUBY_* engine constants a program reads are defined once, gated on use (2 BUILDFAIL→PASS) (2026-11-06)
+
+`test_symbol_id2name_ruby_desc_minmax` (`undefined constant RUBY_DESCRIPTION`)
+and the sibling `test_ruby_revision` failed because the Crystal emitter defined
+none of the engine constants the C backend answers. Defining them
+unconditionally would re-emit every program, so a pre-scan collects the
+`RUBY_*`/`RUBY_PATCHLEVEL` names the program READS and does not itself write
+(`g.engine_consts`), and the helper section emits one Crystal constant per
+collected name with the C backend's values. `RUBY_VERSION`/`RUBY_ENGINE_VERSION`
+are deliberately skipped: this host's oracle Ruby is 4.0.6 while the C backend's
+`SP_RUBY_VERSION` is 4.0.7, and a program that PRINTS the value
+(`test_ruby_version_value`) was measured to turn from BUILDFAIL into an
+oracle-drift DIFF, so it keeps its BUILDFAIL. Manifest delta exactly 2 programs,
+both re-run: `test_symbol_id2name_ruby_desc_minmax` and `test_ruby_revision`
+BUILDFAIL→**PASS**, byte-identical to CRuby. No PASS regression, no new DIFF.
+Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,694 expected / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 224 expected / REFUSED 7,207**. Recorded in
+`experiments/2026-11-06-engine-constants.md`.
+
 ### M3 iteration 781: `instance_variable_get` through a per-class reader and a union overload (4 BUILDFAIL/REFUSED→PASS) (2026-11-06)
 
 `test_poly_ivar_get_nil_bool` calls `instance_variable_get(:@flag)` on a

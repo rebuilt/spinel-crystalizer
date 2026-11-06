@@ -2801,6 +2801,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       recorded REFUSED→BUILDFAIL exposure over a 7-program manifest delta, all
       re-run (0 PASS regressions, 0 new DIFF), so the next adoption should read
       **1,692 PASS, DIFF 32**, BUILDFAIL **226**, REFUSED **7,207**.
+      Iteration 782 emits the `RUBY_*`/`RUBY_PATCHLEVEL` engine constants a
+      program reads (and does not write), gated by a pre-scan, with the C
+      backend's values; `RUBY_VERSION`/`RUBY_ENGINE_VERSION` are skipped because
+      the oracle patch level differs (a measured oracle-drift DIFF). That is 2
+      gains (`test_symbol_id2name_ruby_desc_minmax`, `test_ruby_revision`) over
+      a 2-program manifest delta, both re-run (0 PASS regressions, 0 new DIFF),
+      so the next adoption should read **1,694 PASS, DIFF 32**, BUILDFAIL
+      **224**, REFUSED **7,207**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

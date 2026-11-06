@@ -1,15 +1,33 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 781: instance_variable_get dispatch — 4 gains)
-Base commit: `4b6194475` (iteration 780)
+Last updated: 2026-11-06 (iteration 782: RUBY_* engine constants — 2 BUILDFAIL→PASS)
+Base commit: `fb822b060` (iteration 781)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,687** adopted from `20261106-073033` (a delta over `20261106-063737`
 that ran its 231 emission-changed programs; its 4 gains are exactly iterations
-775, 776, 777 and 778). **1,692 at HEAD** (780 +1 and 781 +4 after the run); DIFF
+775, 776, 777 and 778). **1,694 at HEAD** (780 +1, 781 +4 and 782 +2 after the run); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**; the run's
 DIFF set matches the inventory exactly); BUILDFAIL
-**226 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,207 at HEAD**. Corpus
+**224 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,207 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 782, 2026-11-06): **the RUBY_* engine constants a program
+reads are defined once, gated on use (2 BUILDFAIL→PASS).**
+`test_symbol_id2name_ruby_desc_minmax` (`undefined constant RUBY_DESCRIPTION`)
+and the sibling `test_ruby_revision` failed because the Crystal emitter defined
+none of the engine constants the C backend answers. A pre-scan collects the
+`RUBY_*`/`RUBY_PATCHLEVEL` names the program READS and does not itself write
+(`g.engine_consts`), and the helper section emits one Crystal constant per
+collected name with the C backend's values. `RUBY_VERSION`/`RUBY_ENGINE_VERSION`
+are deliberately skipped: this host's oracle Ruby is 4.0.6 while the C backend's
+`SP_RUBY_VERSION` is 4.0.7, and a program that PRINTS the value
+(`test_ruby_version_value`) was measured to turn from BUILDFAIL into an
+oracle-drift DIFF, so it keeps its BUILDFAIL. Manifest delta exactly 2 programs,
+both re-run: the two targets BUILDFAIL→**PASS**, byte-identical to CRuby. No
+PASS regression, no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at
+32 rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,694
+expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 224 expected / REFUSED 7,207**.
+Recorded in `experiments/2026-11-06-engine-constants.md`.
 
 Status (iteration 781, 2026-11-06): **`instance_variable_get` through a
 per-class reader and a union overload (4 gains).**
