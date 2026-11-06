@@ -7877,6 +7877,28 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 761: a fresh-literal read of a HASH element casts to the literal's own type (1 BUILDFAIL→PASS) (2026-11-06)
+
+`test_exception_accessor_dispatch_same_name` reads
+`h = [{a: 1, b: 2}, 0][0]` and calls `h.key(2)` / `h.invert`. A selected
+HASH literal was left union-typed: the analyzer calls a symbol-keyed hash poly
+(`TY_SYM_POLY_HASH`), so `h` was `Hash(Symbol, Int64) | Int64` and no Hash arm
+had a single receiver type. `cr_lit_hash_ty` now infers the Crystal type of a
+hash literal whose keys and values are all one concrete literal kind
+(`Hash(Symbol, Int64)`), and `cr_fresh_literal_elem_ty` casts the selected
+element for such a literal. A selected ARRAY literal is explicitly left uncast:
+widening to any element whose `cr_map_type` succeeds was measured to turn
+`test_combination_each_spread_value` into a new DIFF (the concrete-array
+`combination`/`permutation` `.each { }` value position is not modelled) and to
+lose that gain, so the cast stays hash-only. Manifest delta 2 programs, both
+re-run: the target BUILDFAIL→**PASS**, `test_boxed_count_value` held
+BUILDFAIL; no PASS regression, no new DIFF. Gate green (`JOBS=12`; manifest,
+inventory PASS at 32 rows, ledger agree=108 refuse=19 diverge=2); after a
+comment-only cleanup the regenerated manifest is byte-identical and the fast
+gate green. Counts at HEAD: **PASS 1,670 expected / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 247 expected / REFUSED 7,208**. Recorded in
+`experiments/2026-11-06-hash-literal-element-cast.md`.
+
 ### M3 iteration 760: Symbol#id2name is to_s, through a fresh-literal cast (1 BUILDFAIL→PASS) (2026-11-06)
 
 `test_boxed_symbol_id2name_user` reads `[:sym, Named.new][0].id2name`.

@@ -15326,6 +15326,34 @@ static int cr_const_array_len(CrGen *g, int recv) {
    immediately, so no write can intervene -- `.as(T)` states the type Ruby's
    answer has. A homogeneous literal already answers the right type and is left
    alone. Returns 1 and fills `out` with the Crystal type name. */
+/* The Crystal type of a HASH LITERAL whose keys and values all share one
+   concrete kind: `[{a: 1}, 0][0]`'s selected literal is
+   `Hash(Symbol, Int64)` even when the analyzer calls the hash poly (symbol
+   keys leave its kind non-concrete). Returns 0 otherwise. */
+static int cr_lit_hash_ty(CrGen *g, int id, Buf *out) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_HashNode) return 0;
+  int n = 0;
+  const int *els = nt_arr(g->nt, id, "elements", &n);
+  int kf = 0, vf = 0;
+  for (int i = 0; i < n; i++) {
+    if (nt_kind(g->nt, els[i]) != NK_AssocNode) return 0;
+    int kk = nt_kind(g->nt, nt_ref(g->nt, els[i], "key"));
+    int vk = nt_kind(g->nt, nt_ref(g->nt, els[i], "value"));
+    int kc = (kk == NK_IntegerNode) ? 1 : (kk == NK_StringNode) ? 2 :
+             (kk == NK_SymbolNode) ? 3 : 0;
+    int vc = (vk == NK_IntegerNode) ? 1 : (vk == NK_FloatNode) ? 2 :
+             (vk == NK_StringNode) ? 3 : 0;
+    if (!kc || !vc) return 0;
+    if (i == 0) { kf = kc; vf = vc; }
+    else if (kc != kf || vc != vf) return 0;
+  }
+  if (!n) return 0;
+  const char *ks = kf == 1 ? "Int64" : kf == 2 ? "String" : "Symbol";
+  const char *vs = vf == 1 ? "Int64" : vf == 2 ? "Float64" : "String";
+  buf_printf(out, "Hash(%s, %s)", ks, vs);
+  return 1;
+}
+
 static int cr_fresh_literal_elem_ty(CrGen *g, int recv, int arg, Buf *out) {
   if (recv < 0 || arg < 0) return 0;
   int arr = -1;
@@ -15385,8 +15413,20 @@ static int cr_fresh_literal_elem_ty(CrGen *g, int recv, int arg, Buf *out) {
   /* A user-object element is cast the same way: the index is in range, so the
      read answers exactly that element, and the cast gives the receiver the
      concrete class its later index/setter calls need (a fresh
-     `[Obj.new, 1][0]` is otherwise the Array(Obj|Int64) union). */
-  if (!cr_is_scalar_elem(et) && !ty_is_object(et)) return 0;
+     `[Obj.new, 1][0]` is otherwise the Array(Obj|Int64) union). A selected
+     HASH literal is the same when its own keys/values are one concrete kind
+     (`[{a: 1}, 0][0]`) -- the analyzer calls symbol-keyed hashes poly, but the
+     read answers exactly that literal. A selected ARRAY literal stays uncast:
+     the concrete-array `combination`/`permutation` `.each { }` value position
+     is not modelled yet (casting one turns test_combination_each_spread_value
+     into a DIFF). */
+  if (nt_kind(g->nt, els[vi]) == NK_ArrayNode) return 0;
+  if (!cr_is_scalar_elem(et) && !ty_is_object(et)) {
+    Buf probe; memset(&probe, 0, sizeof probe);
+    int ok = cr_map_type(g, et, &probe);
+    free(probe.p);
+    if (!ok) return cr_lit_hash_ty(g, els[vi], out);
+  }
   return cr_map_type(g, et, out);
 }
 

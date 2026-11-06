@@ -2657,6 +2657,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       delta (one recorded REFUSED→BUILDFAIL exposure; 0 PASS regressions, 0 new
       DIFF), so the next adoption should read **1,669 PASS, DIFF 32**,
       BUILDFAIL **248**, REFUSED **7,208**.
+      Iteration 761 casts a fresh-literal read of a HASH element to the
+      literal's own concrete type (`cr_lit_hash_ty`; a selected ARRAY literal
+      stays uncast because the cast was measured to DIFF
+      `test_combination_each_spread_value`):
+      `test_exception_accessor_dispatch_same_name` BUILDFAIL→PASS over a
+      2-program manifest delta (0 PASS regressions, 0 new DIFF), so the next
+      adoption should read **1,670 PASS, DIFF 32**, BUILDFAIL **247**,
+      REFUSED **7,208**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

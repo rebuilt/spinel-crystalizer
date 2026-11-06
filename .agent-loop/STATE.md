@@ -1,13 +1,32 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 760: Symbol#id2name — 1 BUILDFAIL→PASS)
-Base commit: `31b0ab63b` (iteration 759)
+Last updated: 2026-11-06 (iteration 761: hash-literal element cast — 1 BUILDFAIL→PASS)
+Base commit: `865182d82` (iteration 760)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,660** adopted from `20261105-233409` (0 regressions vs the 1,622
-baseline), **1,669 at HEAD** (754–755 and 757–760 landed after the run); DIFF
+baseline), **1,670 at HEAD** (754–755 and 757–761 landed after the run); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL
-**248 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
+**247 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 761, 2026-11-06): **a fresh-literal read of a HASH element
+casts to the literal's own type (1 BUILDFAIL→PASS).**
+`test_exception_accessor_dispatch_same_name` reads
+`h = [{a: 1, b: 2}, 0][0]` and calls `h.key(2)` / `h.invert`; a selected hash
+literal was left union-typed because the analyzer calls a symbol-keyed hash
+poly (`TY_SYM_POLY_HASH`). `cr_lit_hash_ty` infers the Crystal type of a hash
+literal whose keys and values are all one concrete literal kind
+(`Hash(Symbol, Int64)`), and `cr_fresh_literal_elem_ty` casts the selected
+element for such a literal. A selected ARRAY literal is explicitly left uncast:
+widening to any element whose `cr_map_type` succeeds was measured to turn
+`test_combination_each_spread_value` into a new DIFF and to lose that gain.
+Manifest delta 2 programs, both re-run: the target BUILDFAIL→**PASS**,
+`test_boxed_count_value` held BUILDFAIL; no PASS regression, no new DIFF. Gate
+green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108
+refuse=19 diverge=2); after a comment-only cleanup the regenerated manifest is
+byte-identical and the fast gate green. Counts at HEAD: **PASS 1,670 expected /
+DIFF 32 / EXITDIFF 2 / BUILDFAIL 247 expected / REFUSED 7,208**. Recorded in
+`experiments/2026-11-06-hash-literal-element-cast.md`.
 
 Status (iteration 760, 2026-11-06): **Symbol#id2name is to_s, through a
 fresh-literal cast (1 BUILDFAIL→PASS).** `test_boxed_symbol_id2name_user` reads
