@@ -1555,7 +1555,7 @@ PASS        test_class_reopen_replaces_methods
 REFUSED     test_class_singleton_class_p
 REFUSED     test_class_singleton_def
 REFUSED     test_class_singleton_methods
-BUILDFAIL   test_class_spaceship
+PASS        test_class_spaceship
 REFUSED     test_class_subclasses_name
 REFUSED     test_class_subclasses
 PASS        test_class_superclass_class_new
@@ -6187,7 +6187,7 @@ REFUSED     test_poly_round_half_keyword
 REFUSED     test_poly_select_bang_forwarded_block_enum
 PASS        test_poly_self_deref
 REFUSED     test_poly_self_setter_value_boxed
-BUILDFAIL   test_poly_set_backtrace
+PASS        test_poly_set_backtrace
 REFUSED     test_poly_setter_optional_block_value
 REFUSED     test_poly_shift_n_user_arm
 REFUSED     test_poly_shl_recv_root
@@ -6604,7 +6604,7 @@ REFUSED     test_raise_class_alias
 REFUSED     test_raise_class_message_binding
 REFUSED     test_raise_class_value
 REFUSED     test_raise_class_value_user_initialize
-BUILDFAIL   test_raise_class_value_user_method
+PASS        test_raise_class_value_user_method
 REFUSED     test_raise_class_value_with_message
 REFUSED     test_raise_computed_signal_exception
 PASS        test_raise_constant_exception_instance
@@ -7815,7 +7815,7 @@ REFUSED     test_string_binary_tag_sources
 REFUSED     test_string_block_param_store_unaffected
 REFUSED     test_string_block_tail_nested_parens
 REFUSED     test_string_block_tail_runtime_elem_bang
-BUILDFAIL   test_string_boxed_local_container_element
+PASS        test_string_boxed_local_container_element
 BUILDFAIL   test_string_boxed_local_iterator_element
 REFUSED     test_string_boxed_reader_copied_too_late
 REFUSED     test_string_boxed_reader_copy_reopened_dup
@@ -8118,7 +8118,7 @@ REFUSED     test_string_poly_narrowed_forward
 REFUSED     test_string_poly_param_alias_append
 REFUSED     test_string_poly_rest_relay
 REFUSED     test_string_poly_var_store_append
-REFUSED     test_string_prepend_boxed_arg
+BUILDFAIL   test_string_prepend_boxed_arg
 REFUSED     test_string_prepend_operand_order
 REFUSED     test_string_proc_param_store
 PASS        test_string_range_accessors

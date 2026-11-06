@@ -1,18 +1,30 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 793: class-value raise + exception dispatch — 1 BUILDFAIL→PASS)
-Base commit: `a5b8df006` (iteration 792)
+Last updated: 2026-11-06 (iteration 794: adopted driver run 20261106-105102 — baseline 1,707 PASS = HEAD)
+Base commit: `8f8b68e1d` (iteration 793)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,703** adopted from `20261106-094727` (a delta over `20261106-085643`
+PASS **1,707** adopted from `20261106-105102` (a delta over `20261106-094727`
 that ran its 16 emission-changed programs; its transitions are exactly
-iterations 785–787: the five `instance_variable_set` gains, the two mutable
-`dup`/index-store gains, the union `count` and the local array-element `join`,
-plus three recorded REFUSED→BUILDFAIL exposures). **1,707 at HEAD** (790 +1,
-791 +1, 792 +1 and 793 +1 after the run); DIFF
+iterations 790–793: the class-value `<=>` fold, `SpClassName#new` +
+`set_backtrace`, the mutable-String `prepend` and the class-value `raise` +
+exception-receiver dispatch, plus one recorded REFUSED→BUILDFAIL exposure).
+**1,707 at HEAD** (no later iteration); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**; the run's
 DIFF set matches the inventory exactly); BUILDFAIL
 **221 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,197 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 794, 2026-11-06): **adopted driver run `20261106-105102`**
+(delta over `20261106-094727`, ran its 16 emission-changed programs;
+`crystal_corpus_gate.sh` PASS with 1,707 PASS baselined, 0 regressions;
+`crystal_diff_inventory.sh` PASS with the run's 32 DIFF programs matching the 32
+inventory rows). Its transitions are exactly iterations 790–793:
+`test_class_spaceship`, `test_poly_set_backtrace`,
+`test_string_boxed_local_container_element`, `test_raise_class_value_user_method`
+(all BUILDFAIL→PASS) plus one recorded REFUSED→BUILDFAIL exposure
+(`test_string_prepend_boxed_arg`). Baseline and HEAD are both **PASS 1,707 /
+DIFF 32 / EXITDIFF 2 / BUILDFAIL 221 / REFUSED 7,197**. Fast gate green
+(`JOBS=12`).
 
 Status (iteration 793, 2026-11-06): **`raise` with a computed class value, and
 user methods on rescued exceptions (1 BUILDFAIL→PASS).**
