@@ -1,14 +1,38 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 767: zero-arg step iterator — 1 BUILDFAIL→PASS)
-Base commit: `0c771197e` (iteration 766)
+Last updated: 2026-11-06 (iteration 768: adopted driver run 20261106-044122 — baseline 1,672 PASS, HEAD 1,679)
+Base commit: `244823ab4` (iteration 767)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,660** adopted from `20261105-233409` (0 regressions vs the 1,622
-baseline), **1,681 at HEAD** (754–755 and 757–767 landed after the run, plus the
-latent `test_split_nil_poly_receiver` and `test_boxed_range_iterators`); DIFF
-**32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL
-**237 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
+PASS **1,672** adopted from `20261106-044122` (its base `20261106-005648`
+re-ran every emitted program, so the two "latent" passes measured at 762–763
+were already inside it; the earlier 1,674-at-763 figure double-counted them and
+is corrected here). **1,679 at HEAD** (764 +1, 765 +4, 766 +1, 767 +1 landed
+after the run); DIFF
+**32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**; the run's
+DIFF set matches the inventory exactly); BUILDFAIL
+**238 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 768, 2026-11-06): **adopted driver run `20261106-044122`**
+(a delta run over `20261106-005648`, whose prelude change re-ran all 1,950
+emitted programs; `crystal_corpus_gate.sh` PASS with 1,672 PASS baselined, 0
+regressions; `crystal_diff_inventory.sh` PASS with the run's 32 DIFF programs
+matching the 32 inventory rows). Transitions vs the old baseline: **12
+BUILDFAIL→PASS** (`test_boxed_range_iterators`, `test_boxed_symbol_id2name_user`,
+`test_class_const_defined`, `test_exception_accessor_dispatch_same_name`,
+`test_members_reopened_builtin_cmethod`, `test_object_method_poly_receiver`,
+`test_poly_face_nilable_param`, `test_poly_string_length_chars`,
+`test_poly_struct_long_class_name_aset`, `test_poly_walk_array_kinds`,
+`test_split_nil_poly_receiver`, `test_string_split_empty_separator_limit`) and
+**4 REFUSED→BUILDFAIL exposures** (`test_boxed_split_regexp_limit`,
+`test_paren_arg_fresh_element_shared`,
+`test_share_strings_boxed_fresh_array_element_arg`,
+`test_symbol_id2name_ruby_desc_minmax`). No PASS regression. The two passes
+recorded as "latent" at 762–763 (`test_split_nil_poly_receiver`,
+`test_boxed_range_iterators`) were already inside this run, so the HEAD count is
+reconciled to **1,679** (**764 +1, 765 +4, 766 +1, 767 +1** after the run):
+PASS **1,679**, DIFF **32**, EXITDIFF **2**, BUILDFAIL **238**, REFUSED
+**7,208**. Fast gate green (`JOBS=12`).
 
 Status (iteration 767, 2026-11-06): **a zero-argument `step` on a numeric union
 is one typed endless iterator (1 BUILDFAIL→PASS).**

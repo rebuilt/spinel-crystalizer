@@ -869,7 +869,7 @@ REFUSED     test_boxed_quantifier_pattern
 REFUSED     test_boxed_random_methods
 REFUSED     test_boxed_range_eq_float_range
 REFUSED     test_boxed_range_eql
-BUILDFAIL   test_boxed_range_iterators
+PASS        test_boxed_range_iterators
 BUILDFAIL   test_boxed_range_percent
 REFUSED     test_boxed_range_seeded_sum
 PASS        test_boxed_range_step
@@ -906,7 +906,7 @@ REFUSED     test_boxed_setter_scalar_kinds
 REFUSED     test_boxed_slice_receiver_checked
 REFUSED     test_boxed_splat_builtin_entry
 REFUSED     test_boxed_split_map_block_shares_element
-REFUSED     test_boxed_split_regexp_limit
+BUILDFAIL   test_boxed_split_regexp_limit
 REFUSED     test_boxed_start_with_regexp
 REFUSED     test_boxed_stat_fields
 REFUSED     test_boxed_stat_predicates
@@ -938,7 +938,7 @@ REFUSED     test_boxed_struct_to_h_block
 REFUSED     test_boxed_symbol_casecmp
 REFUSED     test_boxed_symbol_encoding
 REFUSED     test_boxed_symbol_id2name
-BUILDFAIL   test_boxed_symbol_id2name_user
+PASS        test_boxed_symbol_id2name_user
 REFUSED     test_boxed_symbol_match_op
 REFUSED     test_boxed_symbol_name_beside_user_name
 REFUSED     test_boxed_symbol_string_predicates
@@ -1420,7 +1420,7 @@ REFUSED     test_class_body_undefined_call
 PASS        test_class_case_eq
 PASS        test_class_constant_path_read
 REFUSED     test_class_const_as_value
-REFUSED     test_class_const_defined
+PASS        test_class_const_defined
 PASS        test_class_def_order
 PASS        test_class_eqq_nullable_string
 REFUSED     test_class_eqq_user_object
@@ -2553,7 +2553,7 @@ REFUSED     test_exc_accessor_name_object_method
 REFUSED     test_exception_accessor_dispatch_alias
 PASS        test_exception_accessor_dispatch_class
 REFUSED     test_exception_accessor_dispatch_metadata
-BUILDFAIL   test_exception_accessor_dispatch_same_name
+PASS        test_exception_accessor_dispatch_same_name
 REFUSED     test_exception_alias_to_s
 REFUSED     test_exception_backtrace_as_condition
 REFUSED     test_exception_backtrace_common
@@ -4947,7 +4947,7 @@ PASS        test_mega
 REFUSED     test_members_alias_reader_boxed
 REFUSED     test_members_class_method_boxed
 REFUSED     test_members_reader_boxed_receiver
-BUILDFAIL   test_members_reopened_builtin_cmethod
+PASS        test_members_reopened_builtin_cmethod
 REFUSED     test_memo_hash_literal_regexp_keys
 REFUSED     test_memo_ivar_nil_receiver_raises
 REFUSED     test_memo_ivar_write_keeps_heap_object
@@ -5519,7 +5519,7 @@ REFUSED     test_object_method_ivar_receivers
 REFUSED     test_object_method_ivars
 REFUSED     test_object_method_ivar_string
 REFUSED     test_object_method_mutated_array_arg
-BUILDFAIL   test_object_method_poly_receiver
+PASS        test_object_method_poly_receiver
 REFUSED     test_object_methods_bool_arg
 REFUSED     test_object_methods_false_singleton
 REFUSED     test_object_new_ivars
@@ -5637,7 +5637,7 @@ REFUSED     test_param_nil_default_narrowed
 PASS        test_param_ptr_from_callee_slot
 REFUSED     test_param_types_from_layout
 PASS        test_param_widens_when_body_assigns_string
-REFUSED     test_paren_arg_fresh_element_shared
+BUILDFAIL   test_paren_arg_fresh_element_shared
 REFUSED     test_paren_arg_held_later_growth
 REFUSED     test_paren_arg_poly_later_growth
 REFUSED     test_paren_arg_shared_string_handle
@@ -5936,7 +5936,7 @@ REFUSED     test_poly_ewi_chain_user_method
 REFUSED     test_poly_exact_numeric_ops
 REFUSED     test_poly_exception_reopen_methods
 REFUSED     test_poly_exception_reopen_nearest
-BUILDFAIL   test_poly_face_nilable_param
+PASS        test_poly_face_nilable_param
 REFUSED     test_poly_fdiv
 REFUSED     test_poly_fetch_block_key_param
 REFUSED     test_poly_fetch_block_param_after_read
@@ -6236,7 +6236,7 @@ REFUSED     test_poly_string_encode_shadowed
 REFUSED     test_poly_string_encoding
 REFUSED     test_poly_string_force_encoding
 BUILDFAIL   test_poly_string_iter_user_owns_name
-BUILDFAIL   test_poly_string_length_chars
+PASS        test_poly_string_length_chars
 REFUSED     test_poly_string_literal_mutation
 REFUSED     test_poly_string_methods
 BUILDFAIL   test_poly_string_method_vs_class_method
@@ -6249,7 +6249,7 @@ REFUSED     test_poly_string_transform_foreign_receiver_raises
 REFUSED     test_poly_string_transforms
 REFUSED     test_poly_str_search_oint_beside_user_method
 REFUSED     test_poly_str_transform_receiver_error_first
-BUILDFAIL   test_poly_struct_long_class_name_aset
+PASS        test_poly_struct_long_class_name_aset
 REFUSED     test_poly_struct_member_write
 REFUSED     test_poly_sub_boxed_to_s_replacement
 PASS        test_poly_sub_regexp_user_method_name
@@ -6303,7 +6303,7 @@ BUILDFAIL   test_poly_user_void_arm_nil
 PASS        test_poly_value_dig_recv_hold
 REFUSED     test_poly_value_into_str_str_hash
 REFUSED     test_poly_values_at_range
-BUILDFAIL   test_poly_walk_array_kinds
+PASS        test_poly_walk_array_kinds
 PASS        test_poly_when_user_case_eq
 BUILDFAIL   test_poly_write_nilable_int_io_converted
 REFUSED     test_poly_write_nilable_int_native_arms
@@ -7430,7 +7430,7 @@ REFUSED     test_share_strings_bang_override
 REFUSED     test_share_strings_borrow
 REFUSED     test_share_strings_boxed_class_include_reader
 PASS        test_share_strings_boxed_cond_order
-REFUSED     test_share_strings_boxed_fresh_array_element_arg
+BUILDFAIL   test_share_strings_boxed_fresh_array_element_arg
 REFUSED     test_share_strings_boxed_hash_key
 PASS        test_share_strings_boxed_puts
 PASS        test_share_strings_builtin_fallback_arguments
@@ -7637,7 +7637,7 @@ REFUSED     test_splat_value_positions
 REFUSED     test_spliced_tail_case_published_call
 REFUSED     test_splice_gap_marking
 REFUSED     test_split_local_shift_strip_each
-BUILDFAIL   test_split_nil_poly_receiver
+PASS        test_split_nil_poly_receiver
 PASS        test_split_nil_sideeffect
 REFUSED     test_split_on_unresolved_chain
 REFUSED     test_split_poly_recv_regexp
@@ -8198,7 +8198,7 @@ REFUSED     test_string_splice_repeated_gc
 PASS        test_string_split_block
 PASS        test_string_split_capture
 REFUSED     test_string_split_element_read_mutation
-REFUSED     test_string_split_empty_separator_limit
+PASS        test_string_split_empty_separator_limit
 REFUSED     test_string_split_inline_arg_gc_root
 REFUSED     test_string_split_invalid_utf8_raises
 REFUSED     test_string_split_local_each_in_loop
@@ -8491,7 +8491,7 @@ PASS        test_symbol_clamp
 REFUSED     test_symbol_cmp_boxed
 REFUSED     test_symbol_embedded_nul
 PASS        test_symbol_eql_equal_poly
-REFUSED     test_symbol_id2name_ruby_desc_minmax
+BUILDFAIL   test_symbol_id2name_ruby_desc_minmax
 REFUSED     test_symbol_inspect_nonascii
 PASS        test_symbol_inspect_quoting
 REFUSED     test_symbol_intern_fresh_string_root
