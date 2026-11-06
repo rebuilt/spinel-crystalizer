@@ -17546,6 +17546,28 @@ static int cr_shovel_recv_may_spstr(CrGen *g, int recv) {
   return may;
 }
 
+/* Is `recv` emitted as a Crystal String even though the analyzer left it poly?
+   True for a TY_STRING/STRBUF receiver, and for a local whose only write is a
+   fresh mixed-literal read at a constant index that selects a StringNode (the
+   `.as(String)` cast the index emitter appends). */
+static int cr_value_emitted_string(CrGen *g, int recv) {
+  if (recv < 0) return 0;
+  TyKind t = comp_ntype(g->c, recv);
+  if (t == TY_STRING || t == TY_STRBUF) return 1;
+  if (nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  int wv = cr_local_single_write_value(g, recv);
+  int w = wv >= 0 ? cr_peek(g, wv) : -1;
+  if (w < 0 || nt_kind(g->nt, w) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, w, "name");
+  int ac = 0; const int *av = call_args(g->nt, w, &ac);
+  if (!nm || !sp_streq(nm, "[]") || ac != 1 || !av) return 0;
+  Buf eb; memset(&eb, 0, sizeof eb);
+  int ok = cr_fresh_literal_elem_ty(g, w, nt_ref(g->nt, w, "receiver"), av[0], &eb);
+  int isstr = ok && eb.p && sp_streq(eb.p, "String");
+  free(eb.p);
+  return isstr;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -24117,7 +24139,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      same desugar ty_block_yield would give -- its scan row is shape-gapped,
      so the remap sets blk_splat_hint around it. */
   if (recv >= 0 && argc == 1 &&
-      (comp_ntype(g->c, recv) == TY_STRING || cr_scan_recv_may_spstr(g, recv)) &&
+      (comp_ntype(g->c, recv) == TY_STRING || cr_scan_recv_may_spstr(g, recv) ||
+       cr_value_emitted_string(g, recv)) &&
       sp_streq(name, "scan")) {
     TyKind pt = comp_ntype(g->c, argv[0]);
     if (pt != TY_STRING && pt != TY_REGEX) {
@@ -24230,7 +24253,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      1.21 knows only the chomp form, so the separator forms (lines(sep), the
      paragraph-mode lines("")) and the block form (Crystal rejects a block on
      lines at compile time) are named. */
-  if (recv >= 0 && comp_ntype(g->c, recv) == TY_STRING && sp_streq(name, "lines") &&
+  if (recv >= 0 && sp_streq(name, "lines") &&
+      cr_value_emitted_string(g, recv) &&
       !cr_user_method_ok(g, name, TY_STRING, 0)) {
     if (argc > 0 || block >= 0) {
       cr_mark_unsupported(g, id, "a String#lines with a separator or block (Crystal's "
@@ -26644,6 +26668,7 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
                 A poly value of any other shape has no such guarantee (a poly
                 array reaching SpStr.new does not compile). */
              (cr_dup_or_stringish(g, dr)) ||
+             cr_value_emitted_string(g, dr) ||
              (comp_ntype(g->c, dr) == TY_POLY && cr_recv_is_poly_param(g, dr))) &&
             !cr_value_is_spstr(g, dr) &&
             cr_local_mutated_string(g, comp_scope_of(g->c, id), name)) {

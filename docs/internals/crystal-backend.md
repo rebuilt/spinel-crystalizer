@@ -7877,6 +7877,32 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 795: a poly local emitted as String: `lines`, `scan` and `dup` use the String arms (1 BUILDFAIL→PASS) (2026-11-06)
+
+`test_share_strings_boxed_fresh_array_element_arg` reads
+`x = [1, "ab\ncd,ef"][1]` (cast to String by the index emitter, analyzer type
+poly) then uses `x.lines`, `x.scan`, and `b = x.dup; b.upcase!`. Three String
+arms were gated on the ANALYZER type `TY_STRING`, so the poly local fell
+through: Crystal's chomping `lines` answered `"ab"` for `"ab\n"`,
+`x.scan(re)` returned `Array(MatchData)` where Ruby answers Strings (the
+entry's `size` was 1), and the `dup` local arm declined so `b.upcase!` had no
+mutable receiver. `cr_value_emitted_string(g, recv)` now recognises a receiver
+emitted as a Crystal String even though the analyzer left it poly — a
+`TY_STRING`/`TY_STRBUF` receiver, or a local whose only write is a fresh
+mixed-literal read at a constant index selecting a StringNode (the
+`.as(String)` cast) — and the `lines`, `scan` and local `dup`-to-SpStr gates use
+it. Manifest delta 2 programs, both re-run: the target BUILDFAIL→**PASS**,
+byte-identical to CRuby; `test_paren_arg_fresh_element_shared` held BUILDFAIL.
+No PASS regression, no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS
+at 32 rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,708
+expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 220 expected / REFUSED 7,197**.
+Also measured and reverted: a definite-nil receiver call translated to
+`NoMethodError` (`nil.foo` for a rescue modifier) regressed
+`test_bang_op_ruby_truthy` (`!nil`), `test_safe_navigation_returns_nil`
+(`nil&.foo` short-circuits) and exposed the Rational gap
+(`test_nil_rationalize_variable`). Recorded in
+`experiments/2026-11-06-poly-local-emitted-string.md`.
+
 ### M3 iteration 793: `raise` with a computed class value, and user methods on rescued exceptions (1 BUILDFAIL→PASS) (2026-11-06)
 
 `test_raise_class_value_user_method` fails with `wrong number of arguments for

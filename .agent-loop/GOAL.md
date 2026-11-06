@@ -2882,6 +2882,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       the inventory; its transitions are exactly iterations 790–793 plus one
       recorded REFUSED→BUILDFAIL exposure). Baseline and HEAD are the same; the
       next adoption should read it.
+      Iteration 795 adds `cr_value_emitted_string` (a poly local whose only
+      write is a fresh mixed-literal String read cast by the index emitter) and
+      uses it in the `String#lines`, `String#scan` and local `dup`-to-SpStr
+      gates: `test_share_strings_boxed_fresh_array_element_arg`
+      BUILDFAIL→PASS over a 2-program manifest delta (0 PASS regressions, 0 new
+      DIFF), so the next adoption should read **1,708 PASS, DIFF 32**,
+      BUILDFAIL **220**, REFUSED **7,197**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made
