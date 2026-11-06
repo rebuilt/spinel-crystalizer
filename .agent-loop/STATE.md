@@ -1,18 +1,39 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 790: class-value `<=>` fold — 1 BUILDFAIL→PASS)
-Base commit: `6ccd0212f` (iteration 789)
+Last updated: 2026-11-06 (iteration 791: class-value `.new` + set_backtrace — 1 BUILDFAIL→PASS)
+Base commit: `2a0b31233` (iteration 790)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,703** adopted from `20261106-094727` (a delta over `20261106-085643`
 that ran its 16 emission-changed programs; its transitions are exactly
 iterations 785–787: the five `instance_variable_set` gains, the two mutable
 `dup`/index-store gains, the union `count` and the local array-element `join`,
-plus three recorded REFUSED→BUILDFAIL exposures). **1,704 at HEAD** (790 +1 after
-the run); DIFF
+plus three recorded REFUSED→BUILDFAIL exposures). **1,705 at HEAD** (790 +1 and
+791 +1 after the run); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**; the run's
 DIFF set matches the inventory exactly); BUILDFAIL
-**223 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,198 at HEAD**. Corpus
+**222 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,198 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 791, 2026-11-06): **`.new(message)` on a class VALUE, and
+`set_backtrace` (1 BUILDFAIL→PASS).**
+`test_poly_set_backtrace` builds an exception from a class VALUE
+(`klass.new msg`, `ne.set_backtrace bt`), called once with `e.class` (an
+`SpClassName`) and once with the `RuntimeError` metaclass. The parameter is a
+Crystal union `RuntimeError.class | SpClassName`, so both arms must answer
+`.new(msg)`, and `set_backtrace` has no Crystal counterpart. A pre-scan flags
+`.new(msg)` on a `TY_CLASS` receiver that is NOT a class constant (a computed
+class value — the ordinary `Foo.new(x)` constructor is excluded; the first,
+ungated cut changed 329 programs) plus `set_backtrace` calls. A gated
+`class SpClassName; def new(msg : String | SpStr) : Exception` answers the
+constructor by name — native Crystal exceptions directly, user exception classes
+through their emitted class, any other name through the gated `SpNamedError` —
+and a gated `class Exception; def set_backtrace(bt : Array(String)) : Nil`
+records `sp_bt`. Manifest delta 6 programs, all re-run: the target
+BUILDFAIL→**PASS**, byte-identical to CRuby; the other five held. No PASS
+regression, no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32
+rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,705
+expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 222 expected / REFUSED 7,198**.
+Recorded in `experiments/2026-11-06-class-value-new-set-backtrace.md`.
 
 Status (iteration 790, 2026-11-06): **`<=>` on two class-value constants folds
 to Ruby's ancestry answer (1 BUILDFAIL→PASS).**

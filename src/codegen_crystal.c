@@ -388,6 +388,10 @@ typedef struct {
                            per-class writer over already-declared ivars). */
   int uses_count0;      /* zero-argument `count` on a union/poly receiver went
                            through sp_count0 (Ruby's arity/NoMethodError arms). */
+  int uses_class_new;   /* `.new(msg)` on a class VALUE: SpClassName gains a
+                           constructor-by-name (the union arms dispatch). */
+  int uses_set_backtrace; /* `set_backtrace` on an exception: the Exception
+                           reopen records sp_bt. */
   NameSet ivar_set_names; /* ivar names (with @) set by instance_variable_set. */
   int uses_object_new;  /* `Object.new` was emitted as SpObject.new (Crystal's
                            Object is abstract and cannot be instantiated). */
@@ -29837,6 +29841,30 @@ char *codegen_program_crystal(const NodeTable *nt) {
     }
     if (!written) nameset_add(&g.engine_consts, n);
   }
+  /* A class VALUE's constructor and an exception's set_backtrace need the
+     helper reopens below; know them before the helper section is written. */
+  for (int id = 0; id < nt->count; id++) {
+    if (nt_kind(nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(nt, id, "name");
+    if (!nm) continue;
+    if (sp_streq(nm, "set_backtrace")) { g.uses_set_backtrace = 1; continue; }
+    if (!sp_streq(nm, "new")) continue;
+    int ac = 0; const int *av = call_args(nt, id, &ac);
+    int rc = nt_ref(nt, id, "receiver");
+    /* A CLASS CONSTANT receiver (`Foo.new(x)`) is the ordinary constructor,
+       not a class-value dispatch; only a computed class value (a local, an
+       ivar, `.class`, a call) takes the SpClassName arm. */
+    int rck = rc >= 0 ? (int)nt_kind(nt, rc) : -1;
+    if (rck == (int)NK_ParenthesesNode) {
+      int b9 = nt_ref(nt, rc, "body");
+      rck = b9 >= 0 ? (int)nt_kind(nt, b9) : rck;
+    }
+    if (ac == 1 && av && rc >= 0 && comp_ntype(c, rc) == TY_CLASS &&
+        rck != (int)NK_ConstantReadNode && rck != (int)NK_ConstantPathNode) {
+      g.uses_class_new = 1;
+      g.uses_named_error = 1;
+    }
+  }
   /* instance_variable_get needs the per-class reader and the overloaded
      helper: know it BEFORE the class bodies are emitted. */
   for (int id = 0; id < nt->count; id++) {
@@ -31684,6 +31712,50 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_exc_name(e) : String\n"
     "  e.is_a?(SpNamedError) ? e.rname : sp_ruby_class_name(e)\n"
+    "end\n\n");
+  /* A class VALUE's `.new(msg)`: SpClassName answers the constructor by NAME,
+     so the union of a Crystal metaclass arm and an SpClassName arm compiles and
+     dispatches at run time. Native Crystal exceptions construct directly; user
+     exception classes construct their emitted class; every other Ruby name is
+     the gated SpNamedError. Appended only when used. */
+  if (g.uses_class_new) {
+    buf_puts(&b,
+      "class SpClassName\n"
+      "  def new(msg : String | SpStr) : Exception\n"
+      "    m = msg.to_s\n"
+      "    case @name\n"
+      "    when \"Exception\" then Exception.new(m)\n"
+      "    when \"RuntimeError\" then RuntimeError.new(m)\n"
+      "    when \"ArgumentError\" then ArgumentError.new(m)\n"
+      "    when \"IndexError\" then IndexError.new(m)\n"
+      "    when \"KeyError\" then KeyError.new(m)\n"
+      "    when \"NotImplementedError\" then NotImplementedError.new(m)\n"
+      "    when \"OverflowError\" then OverflowError.new(m)\n"
+      "    when \"TypeCastError\" then TypeCastError.new(m)\n");
+    for (int ci9 = 0; ci9 < c->nclasses; ci9++) {
+      ClassInfo *cl9 = &c->classes[ci9];
+      if (cl9->def_node < 0 || cl9->is_native_class || cl9->is_struct ||
+          cl9->is_data || comp_class_is_module(c, cl9))
+        continue;
+      if (!cr_exception_superclass(&g, cl9)) continue;
+      const char *rn9 = class_ruby_name(c, ci9);
+      char cb9[512];
+      cr_emitted_class_name(c, ci9, cb9, sizeof cb9);
+      if (!rn9 || !cb9[0]) continue;
+      buf_printf(&b, "    when \"%s\" then %s.new(m)\n", rn9, cb9);
+    }
+    buf_puts(&b,
+      "    else SpNamedError.new(@name, m)\n"
+      "    end\n"
+      "  end\n"
+      "end\n\n");
+  }
+  if (g.uses_set_backtrace) buf_puts(&b,
+    "class Exception\n"
+    "  def set_backtrace(bt : Array(String)) : Nil\n"
+    "    self.sp_bt = bt\n"
+    "    nil\n"
+    "  end\n"
     "end\n\n");
   /* The Exception reopen for a Ruby-shaped backtrace: a top-level raise records
      Spinel's frame (`file:line:in '<main>'`) on the exception, and `backtrace`

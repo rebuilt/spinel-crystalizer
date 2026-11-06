@@ -2854,6 +2854,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_class_spaceship` BUILDFAIL→PASS over a 1-program manifest delta
       (0 PASS regressions, 0 new DIFF), so the next adoption should read
       **1,704 PASS, DIFF 32**, BUILDFAIL **223**, REFUSED **7,198**.
+      Iteration 791 adds a gated `SpClassName#new(msg)` constructor-by-name
+      (native exceptions directly, user exception classes through their emitted
+      class, other names through the gated `SpNamedError`) and a gated
+      `Exception#set_backtrace` recording `sp_bt`, in a pre-scan that excludes
+      the ordinary `Foo.new(x)` constructor shape: `test_poly_set_backtrace`
+      BUILDFAIL→PASS over a 6-program manifest delta, all re-run (0 PASS
+      regressions, 0 new DIFF), so the next adoption should read **1,705 PASS,
+      DIFF 32**, BUILDFAIL **222**, REFUSED **7,198**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

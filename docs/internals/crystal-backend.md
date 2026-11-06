@@ -7877,6 +7877,27 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 791: `.new(message)` on a class VALUE, and `set_backtrace` (1 BUILDFAIL→PASS) (2026-11-06)
+
+`test_poly_set_backtrace` builds an exception from a class VALUE
+(`klass.new msg`, `ne.set_backtrace bt`), called once with `e.class` (an
+`SpClassName`) and once with the `RuntimeError` metaclass. The parameter is a
+Crystal union `RuntimeError.class | SpClassName`, so both arms must answer
+`.new(msg)`, and `set_backtrace` has no Crystal counterpart. A pre-scan flags
+`.new(msg)` on a `TY_CLASS` receiver that is NOT a class constant (a computed
+class value — the ordinary `Foo.new(x)` constructor is excluded; the first,
+ungated cut changed 329 programs) plus `set_backtrace` calls. A gated
+`class SpClassName; def new(msg : String | SpStr) : Exception` answers the
+constructor by name — native Crystal exceptions directly, user exception classes
+through their emitted class, any other name through the gated `SpNamedError` —
+and a gated `class Exception; def set_backtrace(bt : Array(String)) : Nil`
+records `sp_bt`. Manifest delta 6 programs, all re-run: the target
+BUILDFAIL→**PASS**, byte-identical to CRuby; the other five held. No PASS
+regression, no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32
+rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,705
+expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 222 expected / REFUSED 7,198**.
+Recorded in `experiments/2026-11-06-class-value-new-set-backtrace.md`.
+
 ### M3 iteration 790: `<=>` on two class-value constants folds to Ruby's ancestry answer (1 BUILDFAIL→PASS) (2026-11-06)
 
 `test_class_spaceship` fails with `undefined method '<=>' for Dog.class`.
