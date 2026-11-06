@@ -2585,6 +2585,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       METHOD-VERSION family; row owed at adoption). Manifest delta 3 programs,
       no PASS regression, so the next adoption should read **1,657 PASS, DIFF
       32**, BUILDFAIL **262**, REFUSED **7,207**.
+      Iteration 751 gives a computed top-level `const_defined?` Ruby's
+      positional answer through the gated `SpConstDef` runtime flag table (a
+      class variable per top-level constant, set where its statement runs):
+      `test_const_defined_deferred_early` BUILDFAIL→PASS over a one-program
+      manifest delta (the fold is gated to all-top-level constants and the
+      Object/top-level context, after a broader gate DIFFed two class-constant
+      programs), so the next adoption should read **1,658 PASS, DIFF 32**,
+      BUILDFAIL **261**, REFUSED **7,207**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

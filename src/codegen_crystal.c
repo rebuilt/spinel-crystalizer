@@ -367,6 +367,8 @@ typedef struct {
                            one); the helper is appended only then. */
   int uses_str_hash_to_poly; /* a String-keyed concrete Hash widened to
                                 Hash(String, SpValue) at a poly-slot local. */
+  int uses_const_defined; /* dynamic `const_defined?(sym)` went through the
+                             runtime flag table (top-level constants). */
   int uses_respond_any; /* `respond_to?(:name)` on a boxed value went through
                            the emitted per-class name table. */
   int uses_const_get;   /* a dynamic `const_get(sym)` was emitted as the
@@ -16622,6 +16624,36 @@ static int cr_class_answers_method(CrGen *g, int ci, const char *m) {
   return 0;
 }
 
+/* A Crystal-safe accessor suffix for a constant's runtime-defined flag (Crystal
+   method names are lowercase identifiers; `$globals` are unsupported). */
+static void cr_cd_key(const char *name, char *out, size_t cap) {
+  size_t j = 0;
+  for (const char *p = name; p && *p && j + 1 < cap; p++) {
+    char c = *p;
+    if ((c >= 'A' && c <= 'Z')) c = (char)(c - 'A' + 'a');
+    else if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))) c = '_';
+    out[j++] = c;
+  }
+  out[j] = 0;
+}
+
+/* True when every literal-named program constant is a TOP-LEVEL constant
+   (positional `const_defined?` needs a per-constant runtime flag; a class-body
+   constant is defined when the class body runs, which the flag model does not
+   cover). */
+static int cr_consts_all_top_level(CrGen *g) {
+  int any = 0;
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_ConstantWriteNode) continue;
+    const char *n = nt_str(g->nt, id, "name");
+    if (!n || !n[0] || !(n[0] >= 'A' && n[0] <= 'Z')) continue;
+    Scope *sc = comp_scope_of(g->c, id);
+    if (sc && sc->class_id >= 0) return 0;
+    any = 1;
+  }
+  return any;
+}
+
 /* The emitted spelling of a program constant `sym` visible from the enclosing
    class (a class-body `X = …` under `cur_class`, or a top-level one), or NULL.
    Used to fold `const_get(:X)` on a literal name. */
@@ -16660,6 +16692,24 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       buf_printf(b, ", \"%s\")", sname);
       return 1;
     }
+  }
+  /* `const_defined?(name)` on a computed name: Ruby answers from the constants
+     defined AT THAT POINT, so the emitted table reads a runtime flag that the
+     constant's own statement sets (Crystal constants are compile-time). */
+  if (name && sp_streq(name, "const_defined?") && block < 0 && argc == 1 &&
+      (recv < 0 || nt_kind(g->nt, recv) == NK_SelfNode ||
+       (nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+        sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "",
+                 "Object"))) &&
+      (g->cur_class < 0 ||
+       (g->c->classes[g->cur_class].name &&
+        sp_streq(g->c->classes[g->cur_class].name, "Object"))) &&
+      cr_consts_all_top_level(g)) {
+    g->uses_const_defined = 1;
+    buf_puts(b, "sp_const_defined(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
   }
   /* `const_get(:X)` on a literal name: the program constant is statically
      known, so the dynamic lookup folds to its spelling. A computed name goes
@@ -28519,6 +28569,16 @@ char *codegen_program_crystal(const NodeTable *nt) {
       }
       if (cr_struct_def_ci(c, tstmts[k]) >= 0) continue;   /* emitted as a class in Pass 1 */
       cr_emit_stmt(&g, tstmts[k], &b, 0);
+      if (g.uses_const_defined && kk == NK_ConstantWriteNode) {
+        const char *cn9 = nt_str(nt, tstmts[k], "name");
+        Scope *cs9 = comp_scope_of(c, tstmts[k]);
+        if (cn9 && cn9[0] && (!cs9 || cs9->class_id < 0) &&
+            cn9[0] >= 'A' && cn9[0] <= 'Z') {
+          char k9[160];
+          cr_cd_key(cn9, k9, sizeof k9);
+          buf_printf(&b, "SpConstDef.set_%s(true)\n", k9);
+        }
+      }
     }
   }
   cr_pop_scope(&g, saved);
@@ -29179,6 +29239,40 @@ char *codegen_program_crystal(const NodeTable *nt) {
           }
       }
       buf_puts(&b, "].includes?(name)\n");
+    }
+    buf_puts(&b, "  else false\n  end\nend\n\n");
+  }
+
+  /* A computed `const_defined?(sym)`: a runtime flag per top-level literal
+     constant, set where its statement runs (the program's constants are
+     compile-time in Crystal). Appended only when used. */
+  if (g.uses_const_defined) {
+    buf_puts(&b, "module SpConstDef\n");
+    for (int id = 0; id < g.nt->count; id++) {
+      if (nt_kind(g.nt, id) != NK_ConstantWriteNode) continue;
+      const char *nm = nt_str(g.nt, id, "name");
+      if (!nm || !nm[0] || !(nm[0] >= 'A' && nm[0] <= 'Z')) continue;
+      Scope *sc = comp_scope_of(g.c, id);
+      if (sc && sc->class_id >= 0) continue;
+      char k[160];
+      cr_cd_key(nm, k, sizeof k);
+      buf_printf(&b, "  @@v_%s = false\n", k);
+      buf_printf(&b, "  def self.get_%s : Bool; @@v_%s; end\n", k, k);
+      buf_printf(&b, "  def self.set_%s(v : Bool); @@v_%s = v; end\n", k, k);
+    }
+    buf_puts(&b, "end\n"
+                 "def sp_const_defined(n : Symbol) : Bool\n  case n\n");
+    for (int id = 0; id < g.nt->count; id++) {
+      if (nt_kind(g.nt, id) != NK_ConstantWriteNode) continue;
+      const char *nm = nt_str(g.nt, id, "name");
+      if (!nm || !nm[0] || !(nm[0] >= 'A' && nm[0] <= 'Z')) continue;
+      Scope *sc = comp_scope_of(g.c, id);
+      if (sc && sc->class_id >= 0) continue;
+      char k[160];
+      cr_cd_key(nm, k, sizeof k);
+      const char *leaf = nm;
+      for (const char *q = nm; (q = strstr(q, "__")) != NULL; q += 2) leaf = q + 2;
+      buf_printf(&b, "  when :%s then SpConstDef.get_%s\n", leaf, k);
     }
     buf_puts(&b, "  else false\n  end\nend\n\n");
   }

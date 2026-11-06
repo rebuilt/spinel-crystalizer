@@ -7877,6 +7877,28 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 751: positional `const_defined?` over top-level constants (1 BUILDFAIL→PASS) (2026-11-05)
+
+`test_const_defined_deferred_early` has
+`def Object.present(name) = const_defined?(name)` called before and after
+`A = 1`; Ruby answers from the constants defined AT THAT POINT, while Crystal
+constants are compile-time. A gated runtime flag table is now emitted for the
+program's TOP-LEVEL literal constants (`SpConstDef`, since Crystal has no
+`$globals`: class variables plus `get_/set_` accessors), initialised false in
+the prelude and set true by the constant's own statement in Pass 2;
+`sp_const_defined(n : Symbol)` reads the flags. The fold fires only when every
+literal-named program constant is top-level (`cr_consts_all_top_level`), the
+call is bare/self or on a receiver constant named `Object`, and the enclosing
+class is the program top level or the builtin `Object` — a broader first gate
+emitted two class-constant programs that then DIFFed, so the context check was
+tightened before landing. Manifest delta exactly ONE program:
+`test_const_defined_deferred_early` BUILDFAIL→**PASS**, byte-identical to CRuby.
+No PASS regression, no new DIFF. Gate green (`JOBS=12`; manifest PASS,
+inventory PASS at 32 rows, ledger agree=108 refuse=19 diverge=2). Counts at
+HEAD: **PASS 1,658 expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 261 expected /
+REFUSED 7,207**. Recorded in
+`experiments/2026-11-05-const-defined-positional.md`.
+
 ### M3 iteration 750: object-singleton classes and boxed respond_to? (2 BUILDFAIL→PASS, 1 new DIFF) (2026-11-05)
 
 `def (obj).m` gives the analyzer a synthesized `<Host>__sg_N` class; the object

@@ -1,14 +1,35 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 750: object-singleton classes + boxed respond_to? — 2 PASS, 1 new DIFF)
-Base commit: `04ffff3cb` (iteration 749)
+Last updated: 2026-11-05 (iteration 751: positional const_defined? — 1 BUILDFAIL→PASS)
+Base commit: `fa4b9279d` (iteration 750)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,657 at HEAD**
-(725, 728–750 landed after the run); DIFF **32 at HEAD** (32 adopted: 0
+PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,658 at HEAD**
+(725, 728–751 landed after the run); DIFF **32 at HEAD** (32 adopted: 0
 fixable, 26 structural / 6 environmental; the `display` row is now stale, and
 iteration 750 added `test_case_when_matcher_any_subject` as a new DIFF whose
-inventory row is owed at adoption); BUILDFAIL **262 at HEAD**; EXITDIFF 2;
+inventory row is owed at adoption); BUILDFAIL **261 at HEAD**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,207 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 751, 2026-11-05): **positional `const_defined?` over
+top-level constants (1 BUILDFAIL→PASS).**
+`test_const_defined_deferred_early` has `def Object.present(name) =
+const_defined?(name)` called before and after `A = 1`; Ruby answers from the
+constants defined AT THAT POINT, while Crystal constants are compile-time. A
+gated runtime flag table for the program's TOP-LEVEL literal constants
+(`SpConstDef`: class variables plus get/set accessors, since Crystal has no
+`$globals`), initialised false in the prelude and set true by the constant's
+own Pass-2 statement, backs `sp_const_defined(n : Symbol)`. The fold fires only
+when every literal-named program constant is top-level
+(`cr_consts_all_top_level`), the call is bare/self or on a receiver constant
+named `Object`, and the enclosing class is the program top level or the builtin
+`Object` — a broader first gate emitted two class-constant programs that then
+DIFFed, so the context check was tightened. Manifest delta exactly ONE
+program: `test_const_defined_deferred_early` BUILDFAIL→**PASS**, byte-identical
+to CRuby (`false`, `true`). No PASS regression, no new DIFF. Gate green
+(`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger agree=108
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,658 expected / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 261 expected / REFUSED 7,207**. Recorded in
+`experiments/2026-11-05-const-defined-positional.md`.
 
 Status (iteration 750, 2026-11-05): **object-singleton classes and boxed
 respond_to? (2 BUILDFAIL→PASS, 1 new DIFF).** `def (obj).m` gives the analyzer
@@ -206,11 +227,12 @@ refuse=19 diverge=2). Counts at HEAD: **PASS 1,647 expected / DIFF 31 /
 EXITDIFF 2 / BUILDFAIL 260 expected / REFUSED 7,219**. Recorded in
 `experiments/2026-11-05-mut-str-slice.md`.
 
-Next item, evidence-ordered: (1) `test_const_defined_deferred_early`'s next
-seam (a `const_defined?` counterpart) and
-`test_singleton_deep_paren_class_receiver`'s `constant_shallow` seam; at
-adoption add the owed `test_case_when_matcher_any_subject` inventory row
-(method-version, structural); (2) the union-MEMBER model (parked in BLOCKERS):
+Next item, evidence-ordered: (1) `test_singleton_deep_paren_class_receiver`'s
+`constant_shallow` seam (a class receiver for a singleton def) and
+`test_const_defined_bare_in_class_method` / `test_module_const_defined` (a
+class-constant `const_defined?` needs a per-class flag model); at adoption add
+the owed `test_case_when_matcher_any_subject` inventory row (method-version,
+structural); (2) the union-MEMBER model (parked in BLOCKERS):
 several remaining items (`Dir | Int64` method translation, `Hash|Nil` faces,
 `Int64|Range#map`, boxed-`Dir` inspect) all reduce to the emitter not knowing
 the emitted union's members; (2) `test_compact_class_path_same_leaf`'s three
