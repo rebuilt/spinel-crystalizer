@@ -7877,6 +7877,31 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 744: `respond_to?` on a concrete user object folds from the method table (3 REFUSED→PASS) (2026-11-05)
+
+`respond_to?` was refused wholesale ("Crystal's Object has no such method").
+On a receiver whose type is a CONCRETE user class the answer is static, so
+`cr_emit_call_special` now folds `obj.respond_to?(:name)` (one or two
+arguments, literal Symbol) to `true`/`false` through
+`cr_class_answers_method`: the emitted ancestor chain's instance defs,
+`readers[]`, `writers[]` (both `m` and the `m=` base) and the synthesized
+Struct member surface. A program-defined `respond_to?` wins
+(`cr_user_method_ok`); a poly, class or builtin receiver keeps the existing
+path, so the fold is exact for the shape it claims. Manifest delta 7 programs,
+all REFUSED→emitted; the subset re-ran with **3 REFUSED→PASS**
+(`test_class_eval_string_static`,
+`test_class_header_alias_between_headers`,
+`test_class_header_alias_chain`) and four recorded REFUSED→BUILDFAIL
+exposures (`test_array_empty_and_pattern`,
+`test_class_header_alias_other_scope`,
+`test_compact_class_path_same_leaf`,
+`test_struct_block_define_method_cond`). No PASS regression, no new DIFF. Gate
+green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows with the stale
+`display` row, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS
+1,650 expected / DIFF 31 / EXITDIFF 2 / BUILDFAIL 264 expected / REFUSED
+7,212**. Recorded in
+`experiments/2026-11-05-respond-to-concrete-object.md`.
+
 ### M3 iteration 743: class-value `raise` and rescue-variable dispatch measured and reverted (no source change) (2026-11-05)
 
 The class-value surface was prototyped and measured, then reverted (the tree is

@@ -16350,9 +16350,56 @@ static int cr_rb_bt_frame(CrGen *g, int id, Buf *b) {
   return 1;
 }
 
+/* True when class `ci` or an emitted ancestor defines instance method `m`
+   (a def, a synthesized attr reader, or an attr writer whose base is `m`). */
+static int cr_class_answers_method(CrGen *g, int ci, const char *m) {
+  if (!m) return 0;
+  for (int c = ci, guard = 0; c >= 0 && c < g->c->nclasses && guard < 64;
+       c = cr_emitted_parent(g, &g->c->classes[c]), guard++) {
+    ClassInfo *cl = &g->c->classes[c];
+    for (int s2 = 1; s2 < g->c->nscopes; s2++) {
+      Scope *sc = &g->c->scopes[s2];
+      if (sc->class_id == c && !sc->is_cmethod && sc->def_node >= 0 &&
+          sc->name && sp_streq(sc->name, m))
+        return 1;
+    }
+    for (int i = 0; i < cl->nreaders; i++)
+      if (cl->readers[i] && sp_streq(cl->readers[i], m)) return 1;
+    for (int i = 0; i < cl->nwriters; i++) {
+      const char *w = cl->writers[i];
+      if (!w) continue;
+      size_t wl = strlen(w);
+      if (sp_streq(w, m)) return 1;
+      if (m[strlen(m) ? strlen(m) - 1 : 0] == '=' && strlen(m) == wl + 1 &&
+          strncmp(w, m, wl) == 0)
+        return 1;
+    }
+    if (cl->is_struct && !cl->is_data &&
+        (sp_streq(m, "to_a") || sp_streq(m, "to_h") || sp_streq(m, "values") ||
+         sp_streq(m, "members") || sp_streq(m, "dig") ||
+         sp_streq(m, "values_at") || sp_streq(m, "deconstruct") ||
+         sp_streq(m, "deconstruct_keys")))
+      return 1;
+  }
+  return 0;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
+  /* `respond_to?(:name)` on a CONCRETE user object: the method table answers
+     statically (a def, a reader, a writer, or a synthesized Struct member), so
+     Ruby's Boolean is exact. A program-defined respond_to? wins; a poly,
+     class, or builtin receiver keeps the existing path. */
+  if (recv >= 0 && block < 0 && (argc == 1 || argc == 2) &&
+      sp_streq(name, "respond_to?") && ty_is_object(comp_ntype(g->c, recv)) &&
+      nt_kind(g->nt, argv[0]) == NK_SymbolNode &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    const char *m = nt_str(g->nt, argv[0], "value");
+    int has = cr_class_answers_method(g, ty_object_class(comp_ntype(g->c, recv)), m);
+    buf_puts(b, has ? "true" : "false");
+    return 1;
+  }
   /* `pr.call(k)` where `pr = HASH.to_proc`: Ruby's proc answers the value for
      the key (nil on a miss), i.e. exactly the hash read. */
   if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "call") &&

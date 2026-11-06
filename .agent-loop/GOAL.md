@@ -2525,6 +2525,16 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `set_backtrace`, runtime `.new` over a class-value array, and a
       rescue-variable dispatch that defers to every builtin-exception arm).
       Counts stay **1,647 PASS / DIFF 31**, BUILDFAIL **260**, REFUSED **7,219**.
+      Iteration 744 folds `respond_to?(:name)` on a CONCRETE user object from
+      the method table (`cr_class_answers_method`: instance defs, readers,
+      writers, Struct members), leaving a program-defined override and
+      poly/class/builtin receivers on the existing path:
+      `test_class_eval_string_static`,
+      `test_class_header_alias_between_headers` and
+      `test_class_header_alias_chain` REFUSED→PASS over a 7-program manifest
+      delta, with 4 recorded REFUSED→BUILDFAIL exposures (0 PASS regressions,
+      0 new DIFF), so the next adoption should read **1,650 PASS, DIFF 31**,
+      BUILDFAIL **264**, REFUSED **7,212**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made
