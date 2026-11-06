@@ -1,14 +1,33 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 752: class-receiver singleton def — 1 BUILDFAIL→PASS)
-Base commit: `5252e7fda` (iteration 751)
+Last updated: 2026-11-05 (iteration 753: literal const_defined? on class constants — 2 REFUSED→PASS)
+Base commit: `c0896c240` (iteration 752)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,659 at HEAD**
-(725, 728–752 landed after the run); DIFF **32 at HEAD** (32 adopted: 0
+PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,661 at HEAD**
+(725, 728–753 landed after the run); DIFF **32 at HEAD** (32 adopted: 0
 fixable, 26 structural / 6 environmental; the `display` row is now stale, and
 iteration 750 added `test_case_when_matcher_any_subject` as a new DIFF whose
 inventory row is owed at adoption); BUILDFAIL **260 at HEAD**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,207 at HEAD**. Corpus is **9,159** programs.
+BUILDTIMEOUT 0; REFUSED **7,205 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 753, 2026-11-05): **a literal `const_defined?` on a class
+constant (2 REFUSED→PASS).** `test_const_defined_bare_in_class_method` and
+`test_module_const_defined` ask `const_defined?` with literal Symbols from a
+module/class body, a class method, or a class-constant receiver
+(`A.const_defined?(:X)`), including the inherited case (`Sub.a?` for
+`Base::A`). `cr_const_visible(g, ci, sym, call_id)` answers yes when the leaf
+occurs as a literal constant write in the class chain (through the emitted
+ancestors) or as a top-level constant write/class/module declaration; an
+in-class-body call honours source order (the write must precede it), while a
+call inside a method sees the finished class. `const_defined?` with a literal
+Symbol/String on a bare/self receiver (query class `g->cur_class`) or a
+class-constant receiver (parentheses peeled) now folds to `true`/`false`; the
+computed-name runtime table from iteration 751 is unchanged. Manifest delta 2
+programs, both gains, byte-identical to CRuby. No PASS regression, no new DIFF.
+Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,661 expected / DIFF
+32 / EXITDIFF 2 / BUILDFAIL 260 expected / REFUSED 7,205**. Recorded in
+`experiments/2026-11-05-const-defined-class-constants.md`.
 
 Status (iteration 752, 2026-11-05): **a singleton def on a parenthesised CLASS
 receiver (1 BUILDFAIL→PASS).** `test_singleton_deep_paren_class_receiver`
@@ -245,9 +264,9 @@ refuse=19 diverge=2). Counts at HEAD: **PASS 1,647 expected / DIFF 31 /
 EXITDIFF 2 / BUILDFAIL 260 expected / REFUSED 7,219**. Recorded in
 `experiments/2026-11-05-mut-str-slice.md`.
 
-Next item, evidence-ordered: (1) `test_const_defined_bare_in_class_method` /
-`test_module_const_defined` (a class-constant `const_defined?` needs a
-per-class flag model plus ancestor lookup); at adoption add the owed
+Next item, evidence-ordered: (1) `test_class_const_defined` (the remaining
+`const_defined?` shape: `o.class.const_defined?` on a runtime class value and
+a String argument); at adoption add the owed
 `test_case_when_matcher_any_subject` inventory row (method-version,
 structural); (2) the union-MEMBER model (parked in BLOCKERS):
 several remaining items (`Dir | Int64` method translation, `Hash|Nil` faces,

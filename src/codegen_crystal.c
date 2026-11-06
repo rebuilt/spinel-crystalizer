@@ -16689,6 +16689,57 @@ static const char *cr_const_get_literal(CrGen *g, const char *sym) {
   return NULL;
 }
 
+/* Is constant `sym` visible from class `ci` (its own constants, the emitted
+   ancestors', or Object's top-level ones) at call node `call_id`? Ruby's
+   `const_defined?` with the default inherit=true walks the ancestors and
+   Object. A constant declared LATER in the SAME class body than an
+   in-class-body call is not yet defined; a call inside a method body always
+   sees the finished class. */
+static int cr_const_visible(CrGen *g, int ci, const char *sym, int call_id) {
+  if (!sym) return 0;
+  Scope *csc = comp_scope_of(g->c, call_id);
+  int in_method = csc && csc->name && csc->name[0];
+  for (int c = ci, guard = 0; c >= 0 && c < g->c->nclasses && guard < 64;
+       c = cr_emitted_parent(g, &g->c->classes[c]), guard++) {
+    for (int id = 0; id < g->nt->count; id++) {
+      if (nt_kind(g->nt, id) != NK_ConstantWriteNode) continue;
+      Scope *sc = comp_scope_of(g->c, id);
+      if (!sc || sc->class_id != c) continue;
+      const char *n = nt_str(g->nt, id, "name");
+      if (!n) continue;
+      const char *leaf = n;
+      for (const char *q = n; (q = strstr(q, "__")) != NULL; q += 2) leaf = q + 2;
+      if (!sp_streq(n, sym) && !sp_streq(leaf, sym)) continue;
+      if (!in_method && call_id >= 0 && sc == csc && id > call_id) continue;
+      return 1;
+    }
+  }
+  /* Object's own constants: top-level writes and class/module declarations. */
+  for (int id = 0; id < g->nt->count; id++) {
+    NodeKind k = nt_kind(g->nt, id);
+    Scope *sc = comp_scope_of(g->c, id);
+    if (sc && sc->class_id >= 0) continue;
+    if (k == NK_ConstantWriteNode) {
+      const char *n = nt_str(g->nt, id, "name");
+      if (!n) continue;
+      const char *leaf = n;
+      for (const char *q = n; (q = strstr(q, "__")) != NULL; q += 2) leaf = q + 2;
+      if (sp_streq(n, sym) || sp_streq(leaf, sym)) {
+        if (!in_method && call_id >= 0 && sc == csc && id > call_id) continue;
+        return 1;
+      }
+    } else if (k == NK_ClassNode || k == NK_ModuleNode) {
+      int cp = nt_ref(g->nt, id, "constant_path");
+      const char *n = cp >= 0 ? nt_str(g->nt, cp, "name") : NULL;
+      if (!n) continue;
+      const char *leaf = n;
+      for (const char *q = n; (q = strstr(q, "__")) != NULL; q += 2) leaf = q + 2;
+      if (sp_streq(n, sym) || sp_streq(leaf, sym)) return 1;
+    }
+  }
+  return 0;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -16705,6 +16756,29 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, "sp_respond_any(");
       cr_emit_recv(g, recv, b);
       buf_printf(b, ", \"%s\")", sname);
+      return 1;
+    }
+  }
+  /* `const_defined?(:LITERAL)` on a statically known class (bare/self, or a
+     class-constant receiver): the answer is the class's constant table. */
+  if (name && sp_streq(name, "const_defined?") && block < 0 && argc == 1 &&
+      (nt_kind(g->nt, argv[0]) == NK_SymbolNode ||
+       nt_kind(g->nt, argv[0]) == NK_StringNode)) {
+    const char *sym = nt_kind(g->nt, argv[0]) == NK_SymbolNode
+                        ? nt_str(g->nt, argv[0], "value")
+                        : nt_str(g->nt, argv[0], "content");
+    int qci = -1;
+    if (recv < 0 || nt_kind(g->nt, recv) == NK_SelfNode) qci = g->cur_class;
+    else {
+      int rp = cr_def_recv_peel(g->nt, recv);
+      if (rp >= 0 && (nt_kind(g->nt, rp) == NK_ConstantReadNode ||
+                      nt_kind(g->nt, rp) == NK_ConstantPathNode))
+        qci = comp_class_index(g->c, nt_str(g->nt, rp, "name"));
+      else qci = -1;
+    }
+    if (sym && (recv < 0 || nt_kind(g->nt, recv) == NK_SelfNode ||
+                qci >= 0)) {
+      buf_puts(b, cr_const_visible(g, qci, sym, id) ? "true" : "false");
       return 1;
     }
   }

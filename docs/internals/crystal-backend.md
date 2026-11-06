@@ -7877,6 +7877,27 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 753: a literal `const_defined?` on a class constant (2 REFUSED→PASS) (2026-11-05)
+
+`test_const_defined_bare_in_class_method` and `test_module_const_defined` ask
+`const_defined?` with literal Symbols from a module/class body, a class method,
+or a class-constant receiver (`A.const_defined?(:X)`), including the inherited
+case (`Sub.a?` for `Base::A`). `cr_const_visible(g, ci, sym, call_id)` answers
+yes when the leaf occurs as a literal constant write in the class chain
+(through the emitted ancestors) or as a top-level constant write/class/module
+declaration; in-class-body calls honour source order (the write must precede
+them), while a call inside a method sees the finished class. `const_defined?`
+with a literal Symbol/String on a bare/self receiver (query class =
+`g->cur_class`) or a class-constant receiver (parentheses peeled) now folds to
+`true`/`false`; the computed-name runtime table from iteration 751 is unchanged.
+Manifest delta 2 programs, both gains, byte-identical to CRuby:
+`test_const_defined_bare_in_class_method` and `test_module_const_defined`
+REFUSED→**PASS**. No PASS regression, no new DIFF. Gate green (`JOBS=12`;
+manifest PASS, inventory PASS at 32 rows, ledger agree=108 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,661 expected / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 260 expected / REFUSED 7,205**. Recorded in
+`experiments/2026-11-05-const-defined-class-constants.md`.
+
 ### M3 iteration 752: a singleton def on a parenthesised CLASS receiver (1 BUILDFAIL→PASS) (2026-11-05)
 
 `test_singleton_deep_paren_class_receiver` defines singleton methods on the
