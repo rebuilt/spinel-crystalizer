@@ -7877,6 +7877,28 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 759: a literal `if`/ternary predicate folds at emission time (2 BUILDFAIL→PASS) (2026-11-06)
+
+`test_poly_face_nilable_param` calls its helpers with
+`true ? {"a"=>1} : nil`, and the emitter kept the conditional, so the callee
+was specialized on `Hash | Nil` and `Hash#key` had no arm. `cr_emit_if` now
+folds a pure LITERAL predicate (True/False/Nil/Integer/Float/String/Symbol; 0
+is truthy) through the existing folded-if path, with two measured guards: the
+DISCARDED branch must contain no variable write (`x = "set" if false; p x`
+still declares `x` as nil — dropping the branch broke `test_issue_3295`), and
+in a VALUE position the taken branch must be a single expression
+(`test_if_expr_multi_stmt_body` lost its value otherwise). The fold exposed a
+latent infinite recursion in `cr_emit_if_folded`'s `elsif` arm (it called
+itself with the same node, hanging `test/alias_under_modifier.rb`); it now
+calls `cr_emit_if`. `Hash#key(value)` on a Hash/poly/unknown receiver goes
+through the gated `sp_hash_key` (first key whose value `==` the argument, nil on
+a miss). Manifest delta 13 programs, all re-ran: the two targets
+BUILDFAIL→**PASS**, no PASS regression, no new DIFF. Gate green (`JOBS=12`;
+manifest PASS, inventory PASS at 32 rows, ledger agree=108 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,668 expected / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 248 expected / REFUSED 7,209**. Recorded in
+`experiments/2026-11-06-literal-predicate-fold.md`.
+
 ### M3 iteration 758: a fresh-literal read casts CLASS-VALUE elements (1 BUILDFAIL→PASS) (2026-11-06)
 
 `test_members_reopened_builtin_cmethod` reads `[Room.new(7), Room, 0][1]`,

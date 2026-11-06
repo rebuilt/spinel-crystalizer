@@ -369,6 +369,7 @@ typedef struct {
                                 Hash(String, SpValue) at a poly-slot local. */
   int uses_const_defined; /* dynamic `const_defined?(sym)` went through the
                              runtime flag table (top-level constants). */
+  int uses_hash_key;    /* a Hash#key(value) lookup went through sp_hash_key. */
   int uses_respond_any; /* `respond_to?(:name)` on a boxed value went through
                            the emitted per-class name table. */
   int uses_const_get;   /* a dynamic `const_get(sym)` was emitted as the
@@ -11978,17 +11979,93 @@ static void cr_emit_if_folded(CrGen *g, int then, int sub, Buf *b, int indent) {
   if (then >= 0) { cr_emit_stmts(g, then, b, indent); return; }
   if (sub >= 0) {
     NodeKind k = nt_kind(g->nt, sub);
-    if (k == NK_IfNode) { cr_emit_if_folded(g, -1, sub, b, indent); return; }
+    if (k == NK_IfNode) { cr_emit_if(g, sub, b, indent); return; }
     if (k == NK_ElseNode) { cr_emit_stmts(g, nt_ref(g->nt, sub, "statements"), b, indent); return; }
   }
   cr_indent(b, indent);
   buf_puts(b, "nil\n");
 }
 
+/* A pure literal predicate's Ruby truthiness: 1/0, or -1 when the node is not a
+   literal (only side-effect-free literals fold). */
+static int cr_literal_truth(CrGen *g, int pred) {
+  pred = cr_peek(g, pred);
+  if (pred < 0) return -1;
+  switch (nt_kind(g->nt, pred)) {
+    case NK_TrueNode: return 1;
+    case NK_FalseNode: case NK_NilNode: return 0;
+    case NK_IntegerNode: case NK_FloatNode: case NK_StringNode:
+    case NK_SymbolNode:
+      return 1;
+    default: return -1;
+  }
+}
+
+/* Does this statement subtree WRITE a variable? A branch a literal predicate
+   discards must be pure for the fold: the analyzer still declares a local
+   written there (`x = "set" if false; p x` reads nil), and dropping the
+   declaration breaks later reads. */
+static int cr_branch_writes(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 48) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_LocalVariableWriteNode || k == NK_InstanceVariableWriteNode ||
+      k == NK_GlobalVariableWriteNode || k == NK_ClassVariableWriteNode ||
+      k == NK_ConstantWriteNode || k == NK_MultiWriteNode ||
+      k == NK_LocalVariableOperatorWriteNode ||
+      k == NK_InstanceVariableOperatorWriteNode)
+    return 1;
+  int nr = nt_num_refs(g->nt, id);
+  for (int i = 0; i < nr; i++)
+    if (cr_branch_writes(g, nt_ref_at(g->nt, id, i), depth + 1)) return 1;
+  int na = nt_num_arrs(g->nt, id);
+  for (int i = 0; i < na; i++) {
+    int n = 0;
+    const int *arr = nt_arr_at(g->nt, id, i, &n);
+    for (int j = 0; j < n; j++)
+      if (cr_branch_writes(g, arr[j], depth + 1)) return 1;
+  }
+  return 0;
+}
+
+static int cr_stmt_count(CrGen *g, int stmts) {
+  if (stmts < 0 || nt_kind(g->nt, stmts) != NK_StatementsNode) return stmts >= 0 ? 1 : 0;
+  int n = 0;
+  nt_arr(g->nt, stmts, "body", &n);
+  return n;
+}
+
 static void cr_emit_if(CrGen *g, int id, Buf *b, int indent) {
   int pred = nt_ref(g->nt, id, "predicate");
   int then = nt_ref(g->nt, id, "statements");
   int sub  = nt_ref(g->nt, id, "subsequent");
+  /* A LITERAL predicate: Ruby's truthiness is known at emission time. Fold only
+     when the DISCARDED branch cannot write a variable (its locals are still
+     declared for later reads), and — in a VALUE position — when the taken
+     branch is a single expression (a statement sequence is not an expression). */
+  {
+    int lt = cr_literal_truth(g, pred);
+    if (lt >= 0) {
+      int taken = lt ? then : (sub >= 0 && nt_kind(g->nt, sub) == NK_ElseNode
+                                   ? nt_ref(g->nt, sub, "statements") : sub);
+      int disc = lt ? (sub >= 0 && nt_kind(g->nt, sub) == NK_ElseNode
+                           ? nt_ref(g->nt, sub, "statements") : sub)
+                    : then;
+      int ok = !cr_branch_writes(g, disc, 0);
+      if (ok && g->cur_ctx.value && cr_stmt_count(g, taken) > 1) ok = 0;
+      if (ok) {
+        if (lt) {
+          cr_emit_if_folded(g, then, lt ? -1 : sub, b, indent);
+        } else {
+          NodeKind sk = sub >= 0 ? nt_kind(g->nt, sub) : NK_NONE;
+          if (sk == NK_IfNode) cr_emit_if_folded(g, -1, sub, b, indent);
+          else if (sk == NK_ElseNode)
+            cr_emit_if_folded(g, nt_ref(g->nt, sub, "statements"), -1, b, indent);
+          else { cr_indent(b, indent); buf_puts(b, "nil\n"); }
+        }
+        return;
+      }
+    }
+  }
   {
     int fc = cr_static_cmp(g, pred);
     if (fc >= 0) {
@@ -16879,6 +16956,21 @@ static int cr_len_recv_pickish(CrGen *g, int recv) {
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
+  /* Ruby's Hash#key(value) answers the first key whose value `==` the argument
+     (nil on a miss); Crystal's Hash has no such reader. */
+  if (recv >= 0 && block < 0 && argc == 1 && name && sp_streq(name, "key") &&
+      (ty_is_hash(comp_ntype(g->c, recv)) ||
+       comp_ntype(g->c, recv) == TY_UNKNOWN ||
+       comp_ntype(g->c, recv) == TY_POLY) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    g->uses_hash_key = 1;
+    buf_puts(b, "sp_hash_key(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* `respond_to?(:name)` on a BOXED value: the runtime name table answers from
      the box's class (Crystal has no respond_to? and the per-class sp_box_send
      arms are zero-argument only). */
@@ -29474,6 +29566,16 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_rassoc_any(a : Array, k)\n"
     "  a.each do |e|\n"
     "    return e if e.is_a?(Array) && e.size >= 2 && e[1] == k\n"
+    "  end\n"
+    "  nil\n"
+    "end\n\n");
+
+  /* Ruby's Hash#key(value): the first key whose value answers `==` (nil on a
+     miss). Appended only when used. */
+  if (g.uses_hash_key) buf_puts(&b,
+    "def sp_hash_key(h : Hash(K, V), v) : K? forall K, V\n"
+    "  h.each do |k, val|\n"
+    "    return k if val == v\n"
     "  end\n"
     "  nil\n"
     "end\n\n");

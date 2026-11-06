@@ -2643,6 +2643,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_members_reopened_builtin_cmethod` BUILDFAIL→PASS over a one-program
       manifest delta (0 PASS regressions, 0 new DIFF), so the next adoption
       should read **1,666 PASS, DIFF 32**, BUILDFAIL **250**, REFUSED **7,209**.
+      Iteration 759 folds a pure LITERAL `if`/ternary predicate (with guards
+      for a discarded branch that writes a variable and for a multi-statement
+      taken branch in VALUE position), fixes `cr_emit_if_folded`'s `elsif`
+      self-recursion the fold exposed, and routes `Hash#key(value)` through
+      `sp_hash_key`: `test_poly_face_nilable_param` and
+      `test_poly_string_length_chars` BUILDFAIL→PASS over a 13-program manifest
+      delta (0 PASS regressions, 0 new DIFF), so the next adoption should read
+      **1,668 PASS, DIFF 32**, BUILDFAIL **248**, REFUSED **7,209**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

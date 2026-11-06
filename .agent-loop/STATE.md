@@ -1,13 +1,34 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 758: fresh-literal class-value cast — 1 BUILDFAIL→PASS)
-Base commit: `b4d304268` (iteration 757)
+Last updated: 2026-11-06 (iteration 759: literal predicate fold — 2 BUILDFAIL→PASS)
+Base commit: `8f4fbdd47` (iteration 758)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,660** adopted from `20261105-233409` (0 regressions vs the 1,622
-baseline), **1,666 at HEAD** (754–755, 757 and 758 landed after the run); DIFF
+baseline), **1,668 at HEAD** (754–755 and 757–759 landed after the run); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL
-**250 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,209 at HEAD**. Corpus
+**248 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,209 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 759, 2026-11-06): **a literal `if`/ternary predicate folds at
+emission time (2 BUILDFAIL→PASS).** `test_poly_face_nilable_param` calls its
+helpers with `true ? {...} : nil`; keeping the conditional specialized each
+callee on a union (`Hash|Nil#key` had no arm). `cr_emit_if` now folds a pure
+LITERAL predicate (True/False/Nil/Integer/Float/String/Symbol; 0 is truthy)
+with two measured guards: the DISCARDED branch must contain no variable write
+(`x = "set" if false; p x` still declares `x` as nil — dropping it broke
+`test_issue_3295`), and in a VALUE position the taken branch must be a single
+expression (`test_if_expr_multi_stmt_body` lost its value otherwise). The fold
+exposed a latent infinite recursion in `cr_emit_if_folded`'s `elsif` arm (it
+called itself with the same node, hanging `test/alias_under_modifier.rb`); it
+now calls `cr_emit_if`. `Hash#key(value)` on a Hash/poly/unknown receiver goes
+through the gated `sp_hash_key` (first key whose value `==` the argument, nil
+on a miss). Manifest delta 13 programs, all re-ran:
+`test_poly_face_nilable_param` and `test_poly_string_length_chars`
+BUILDFAIL→**PASS**, no PASS regression, no new DIFF. Gate green (`JOBS=12`;
+manifest PASS, inventory PASS at 32 rows, ledger agree=108 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,668 expected / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 248 expected / REFUSED 7,209**. Recorded in
+`experiments/2026-11-06-literal-predicate-fold.md`.
 
 Status (iteration 758, 2026-11-06): **a fresh-literal read casts CLASS-VALUE
 elements (1 BUILDFAIL→PASS).** `test_members_reopened_builtin_cmethod` reads
