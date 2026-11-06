@@ -365,6 +365,9 @@ typedef struct {
   int uses_dig;         /* Array#dig was emitted through sp_dig (Ruby answers
                            nil for a missing step, TypeError for a non-diggable
                            one); the helper is appended only then. */
+  int uses_hash_assoc;  /* Hash#assoc/#rassoc went through sp_assoc_any's
+                           Hash overload (needs sp_eql). */
+  int uses_hash_proc_call; /* Hash#to_proc reached a call/& site. */
   int uses_poly_any_receivers; /* a poly/unknown receiver's first/shift/
                            flatten/slice/assoc/rassoc went through the
                            sp_*_any kind-dispatch helpers; appended only then. */
@@ -4109,7 +4112,8 @@ static int cr_seq_value(CrGen *g, int id) {
    boxed spelling. */
 static void cr_mark_hash_box(CrGen *g, int v) {
   if (v < 0) return;
-  if (nt_kind(g->nt, v) == NK_HashNode) {
+  if (nt_kind(g->nt, v) == NK_HashNode ||
+      nt_kind(g->nt, v) == NK_KeywordHashNode) {
     char k[24];
     snprintf(k, sizeof k, "n%d", v);
     nameset_add_copy(&g->hash_box_lits, k);
@@ -11096,14 +11100,19 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
         return;
       }
       int n = 0; const int *els = nt_arr(g->nt, id, "elements", &n);
+      int khbox = cr_hash_box_lit(g, id);
       buf_puts(b, "{ ");
       for (int i = 0; i < n; i++) {
         int key = nt_ref(g->nt, els[i], "key");
         int val = nt_ref(g->nt, els[i], "value");
         if (i) buf_puts(b, ", ");
+        if (khbox) buf_puts(b, "sp_box(");
         cr_emit_expr(g, key, b);
+        if (khbox) buf_puts(b, ")");
         buf_puts(b, " => ");
+        if (khbox) buf_puts(b, "sp_box(");
         cr_emit_operand(g, val, b);
+        if (khbox) buf_puts(b, ")");
       }
       buf_puts(b, " }");
       return;
@@ -12100,8 +12109,146 @@ static int cr_subtree_has_void_call(CrGen *g, int id, int depth) {
   return 0;
 }
 
+/* A local whose only write is `Hash.new { ... }`: Crystal cannot infer K/V from
+   the block, so the emitter spells the value as the boxed Hash(SpValue, SpValue)
+   and a later merge!/update must hand it a boxed literal. */
+static int cr_local_hash_new_block(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  /* cr_local_single_write_value wants a READ; find the write's value directly
+     from the write node's parent scan instead. */
+  const char *nm = nt_str(g->nt, recv, "name");
+  Scope *sc = comp_scope_of(g->c, recv);
+  if (!nm || !sc) return 0;
+  int val = -1, seen = 0;
+  for (int x = 0; x < g->nt->count; x++) {
+    if (nt_kind(g->nt, x) != NK_LocalVariableWriteNode) continue;
+    const char *xn = nt_str(g->nt, x, "name");
+    if (!xn || !sp_streq(xn, nm) || comp_scope_of(g->c, x) != sc) continue;
+    if (++seen > 1) return 0;
+    val = nt_ref(g->nt, x, "value");
+  }
+  if (seen != 1 || val < 0 || nt_kind(g->nt, val) != NK_CallNode) return 0;
+  const char *cn = nt_str(g->nt, val, "name");
+  int r = nt_ref(g->nt, val, "receiver");
+  if (!cn || !sp_streq(cn, "new") || r < 0 ||
+      nt_kind(g->nt, r) != NK_ConstantReadNode) return 0;
+  const char *rn = nt_str(g->nt, r, "name");
+  if (!rn || !sp_streq(rn, "Hash") || nt_ref(g->nt, val, "block") < 0) return 0;
+  return !ty_is_hash(comp_ntype(g->c, val)) ||
+         comp_ntype(g->c, val) == TY_POLY_POLY_HASH;
+}
+
+/* The hash expression of a `HASH.to_proc` node, or -1 when `val` is not that
+   shape or its receiver is not a hash. Hash#to_proc is a lookup by key. */
+static int cr_hash_proc_src(CrGen *g, int val) {
+  if (val < 0 || nt_kind(g->nt, val) != NK_CallNode) return -1;
+  const char *nm = nt_str(g->nt, val, "name");
+  if (!nm || !sp_streq(nm, "to_proc")) return -1;
+  if (nt_ref(g->nt, val, "block") >= 0) return -1;
+  int ac = 0;
+  call_args(g->nt, val, &ac);
+  if (ac != 0) return -1;
+  int r = nt_ref(g->nt, val, "receiver");
+  if (r < 0) return -1;
+  if (nt_kind(g->nt, r) == NK_HashNode || ty_is_hash(comp_ntype(g->c, r)))
+    return r;
+  return -1;
+}
+
+/* The single LocalVariableWriteNode of the local `read` names, or -1. */
+static int cr_hash_proc_local_write(CrGen *g, int read) {
+  if (read < 0 || nt_kind(g->nt, read) != NK_LocalVariableReadNode) return -1;
+  const char *n = nt_str(g->nt, read, "name");
+  Scope *sc = comp_scope_of(g->c, read);
+  if (!n || !sc) return -1;
+  int val = -1, seen = 0;
+  for (int w = 0; w < g->nt->count; w++) {
+    if (nt_kind(g->nt, w) != NK_LocalVariableWriteNode) continue;
+    const char *wn = nt_str(g->nt, w, "name");
+    if (!wn || !sp_streq(wn, n) || comp_scope_of(g->c, w) != sc) continue;
+    if (++seen > 1) return -1;
+    val = w;
+  }
+  return seen == 1 ? val : -1;
+}
+
+/* True when every read of local `name` bound at `write`'s scope is either
+   `.call(k)` on it or a `&name` block argument, and it is its only write. The
+   narrow Hash#to_proc translation spells the local as the HASH, so any other
+   use (printing it, passing it on, a second write) would observe the wrong
+   object. */
+static int cr_hash_proc_local_ok(CrGen *g, int write, const char *name) {
+  if (!name) return 0;
+  Scope *sc = comp_scope_of(g->c, write);
+  if (!sc) return 0;
+  int writes = 0;
+  for (int w = 0; w < g->nt->count; w++) {
+    if (nt_kind(g->nt, w) != NK_LocalVariableWriteNode) continue;
+    const char *wn = nt_str(g->nt, w, "name");
+    if (!wn || !sp_streq(wn, name) || comp_scope_of(g->c, w) != sc) continue;
+    writes++;
+  }
+  if (writes != 1) return 0;
+  int *par = an_parent_map(g->nt);
+  if (!par) return 0;
+  int ok = 1;
+  for (int r = 0; r < g->nt->count && ok; r++) {
+    if (nt_kind(g->nt, r) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, r, "name");
+    if (!rn || !sp_streq(rn, name) || comp_scope_of(g->c, r) != sc) continue;
+    int p = (r >= 0 && r < g->nt->count) ? par[r] : -1;
+    if (p < 0) { ok = 0; break; }
+    NodeKind pk = nt_kind(g->nt, p);
+    if (pk == NK_BlockArgumentNode && nt_ref(g->nt, p, "expression") == r)
+      continue;
+    if (pk == NK_CallNode && nt_ref(g->nt, p, "receiver") == r) {
+      const char *cn = nt_str(g->nt, p, "name");
+      int ac = 0;
+      call_args(g->nt, p, &ac);
+      if (cn && sp_streq(cn, "call") && ac == 1 && nt_ref(g->nt, p, "block") < 0)
+        continue;
+    }
+    ok = 0;
+  }
+  free(par);
+  return ok;
+}
+
 static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
                           const char *meth) {
+  /* `&h` / `&pr` where the hash (or a local bound to `h.to_proc`) is the block:
+     Ruby calls the hash as a lookup, so the block is a key-to-value read. The
+     key type is the yielded value's own kind; the helper boxes it for the boxed
+     hash. */
+  if (block >= 0 && nt_kind(g->nt, block) == NK_BlockArgumentNode) {
+    int bex = nt_ref(g->nt, block, "expression");
+    int src = -1;
+    if (bex >= 0 && (nt_kind(g->nt, bex) == NK_HashNode ||
+                     ty_is_hash(comp_ntype(g->c, bex)))) {
+      src = bex;
+    } else if (bex >= 0 && nt_kind(g->nt, bex) == NK_LocalVariableReadNode) {
+      int wr = cr_hash_proc_local_write(g, bex);
+      if (wr >= 0) {
+        const char *wn = nt_str(g->nt, wr, "name");
+        int wv = nt_ref(g->nt, wr, "value");
+        if (cr_hash_proc_src(g, wv) >= 0 && cr_hash_proc_local_ok(g, wr, wn))
+          src = bex;   /* the local itself now holds the hash */
+      }
+    }
+    if (src >= 0) {
+      int t = g->tmp_seq++;
+      g->uses_hash_proc_call = 1;
+      cr_indent(b, indent);
+      buf_printf(b, " do |__sp_hp%d|\n", t);
+      cr_indent(b, indent + 1);
+      buf_puts(b, "sp_hash_proc_call(");
+      cr_emit_expr(g, src, b);
+      buf_printf(b, ", __sp_hp%d)\n", t);
+      cr_indent(b, indent);
+      buf_puts(b, "end");
+      return;
+    }
+  }
   /* `&method(:name)` as a block: emit a real block that calls the method with
      the values the callee yields. The yield arity comes from the user method's
      scope, or from ty_block_yield for a builtin iterator (only its single-value
@@ -16028,6 +16175,25 @@ static int cr_rb_bt_frame(CrGen *g, int id, Buf *b) {
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
+  /* `pr.call(k)` where `pr = HASH.to_proc`: Ruby's proc answers the value for
+     the key (nil on a miss), i.e. exactly the hash read. */
+  if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "call") &&
+      nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
+    int wr = cr_hash_proc_local_write(g, recv);
+    if (wr >= 0) {
+      const char *wn = nt_str(g->nt, wr, "name");
+      int wv = nt_ref(g->nt, wr, "value");
+      if (cr_hash_proc_src(g, wv) >= 0 && cr_hash_proc_local_ok(g, wr, wn)) {
+        g->uses_hash_proc_call = 1;
+        buf_puts(b, "sp_hash_proc_call(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ")");
+        return 1;
+      }
+    }
+  }
   /* Ruby's Hash#replace swaps the receiver's CONTENTS in place and answers the
      receiver; Crystal's Hash has no such method. A same-K/V argument takes the
      gated helper (clear + copy, so the receiver's identity is preserved); a
@@ -16174,6 +16340,9 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     else if (argc == 1 && sp_streq(name, "rassoc")) h = "sp_rassoc_any";
     if (h) {
       g->uses_poly_any_receivers = 1;
+      /* The receiver may be a Hash at run time, whose search needs eql?. */
+      if (sp_streq(name, "assoc") || sp_streq(name, "rassoc"))
+        g->uses_hash_assoc = 1;
       buf_printf(b, "%s(", h);
       cr_emit_recv(g, recv, b);
       for (int i = 0; i < argc; i++) {
@@ -18299,9 +18468,10 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      The element's own kind is what the comparison sees, so a like-typed pair
      (Array(Int64)) and a mixed one (poly) both work. */
   if (recv >= 0 && argc == 1 && block < 0 && !cr_user_method_ok(g, name, srt, 0) &&
-      (ty_is_array(srt) || ty_is_obj_array(srt)) &&
+      (ty_is_array(srt) || ty_is_obj_array(srt) || ty_is_hash(srt)) &&
       (sp_streq(name, "assoc") || sp_streq(name, "rassoc"))) {
     g->uses_poly_any_receivers = 1;
+    if (ty_is_hash(srt)) g->uses_hash_assoc = 1;
     buf_printf(b, "sp_%s_any(", name);
     cr_emit_recv(g, recv, b);
     buf_puts(b, ", ");
@@ -18516,6 +18686,22 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       cr_emit_recv(g, recv, b);
       buf_puts(b, ")");
       return 1;
+    }
+  }
+
+  /* A default-proc hash (`Hash.new { ... }`) is emitted as the boxed
+     Hash(SpValue, SpValue), so a later `h.merge!(foo: :bar)` must hand it a
+     boxed literal or Crystal rejects the invariant merge. Mark the literal now;
+     the ordinary `.merge!` emission below then writes the boxed spelling. */
+  if (recv >= 0 && block < 0 && argc >= 1 &&
+      (sp_streq(name, "merge!") || sp_streq(name, "update")) &&
+      (cr_local_default_hash(g, recv) || cr_local_hash_new_block(g, recv))) {
+    for (int i = 0; i < argc; i++) {
+      if (nt_kind(g->nt, argv[i]) != NK_HashNode &&
+          nt_kind(g->nt, argv[i]) != NK_KeywordHashNode) continue;
+      int en = 0;
+      nt_arr(g->nt, argv[i], "elements", &en);
+      if (en > 0) cr_mark_hash_box(g, argv[i]);
     }
   }
 
@@ -24367,6 +24553,21 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
           }
         }
       }
+      /* A local bound to `HASH.to_proc` stands for the hash itself: Ruby's proc
+         is a key lookup, and every use of this local is a `.call(k)` or a `&`
+         (cr_hash_proc_local_ok). Emitting the hash keeps the identity a later
+         mutation would be visible through. */
+      if (name && val >= 0) {
+        int hps = cr_hash_proc_src(g, val);
+        if (hps >= 0 && cr_hash_proc_local_ok(g, id, name)) {
+          cr_indent(b, indent);
+          buf_printf(b, "%s = ", cr_local(name));
+          cr_emit_expr(g, hps, b);
+          buf_puts(b, "\n");
+          nameset_add(&g->locals, name);
+          return;
+        }
+      }
       if (name && cr_pin_has(g, &g->box_write_locals, id, name) &&
           val >= 0 && !cr_node_is_spvalue(g, val)) {
         cr_indent(b, indent);
@@ -28175,6 +28376,46 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    return e if e.is_a?(Array) && e.size >= 2 && e[1] == k\n"
     "  end\n"
     "  nil\n"
+    "end\n\n");
+
+  /* Hash#assoc/#rassoc: Ruby searches the hash for a key (assoc) or a value
+     (rassoc) with eql?. The boxed Hash(SpValue, SpValue) holds SpValues on both
+     sides and a bare Hash(K, V) holds raw ones, so the comparison goes through
+     sp_eql (SpValue#== answers a raw operand) and the pair is rebuilt as the
+     Array Ruby answers. Appended only when a Hash receiver reached the gate. */
+  if (g.uses_hash_assoc) buf_puts(&b,
+    /* Ruby's Hash key comparison is eql?: an Integer matches whatever width,
+       a Float only matches a Float (so 1.0 misses an Int-keyed hash), and the
+       boxed side's SpValue#== answers a raw operand. */
+    "def sp_assoc_eql(a, b) : Bool\n"
+    "  if (a.is_a?(Int) || a.is_a?(Float)) && (b.is_a?(Int) || b.is_a?(Float))\n"
+    "    (a.is_a?(Int) == b.is_a?(Int)) && a == b\n"
+    "  else\n"
+    "    a == b\n"
+    "  end\n"
+    "end\n"
+    "def sp_assoc_any(h : Hash, k)\n"
+    "  h.each do |hk, hv|\n"
+    "    return [hk, hv] if sp_assoc_eql(hk, k)\n"
+    "  end\n"
+    "  nil\n"
+    "end\n"
+    "def sp_rassoc_any(h : Hash, k)\n"
+    "  h.each do |hk, hv|\n"
+    "    return [hk, hv] if sp_assoc_eql(hv, k)\n"
+    "  end\n"
+    "  nil\n"
+    "end\n\n");
+
+  /* Hash#to_proc used through `.call(k)` or `&h`: Ruby answers the value for
+     the key (nil when missing). The boxed hash needs the key boxed; a concrete
+     one takes it directly. Appended only when such a site was emitted. */
+  if (g.uses_hash_proc_call) buf_puts(&b,
+    "def sp_hash_proc_call(h : Hash(SpValue, SpValue), k) : SpValue\n"
+    "  h[sp_box(k)]?\n"
+    "end\n"
+    "def sp_hash_proc_call(h : Hash, k)\n"
+    "  h[k]?\n"
     "end\n\n");
 
   /* Hash#replace with matching K/V (see cr_emit_call_special). Appended only

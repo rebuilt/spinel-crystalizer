@@ -7877,6 +7877,36 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 730: Hash#assoc/#rassoc, boxed merge literals, narrow Hash#to_proc (3 PASS) (2026-11-05)
+
+`test_polypoly_hash_assoc_to_proc` (`h = Hash.new { |hh,k| ... }; h.merge!(foo:
+:bar); h.assoc(:foo); pr = g.to_proc; pr.call(1); [...].map(&g)`) failed first
+on the boxed merge: a default-proc hash is emitted as the boxed
+`Hash(SpValue, SpValue)`, but its `merge!` argument is a `KeywordHashNode`
+whose emission ignored the boxed marking. `cr_mark_hash_box` and the
+KeywordHashNode emitter now box both key and value, and the merge scan treats
+the keyword hash like a literal. `sp_assoc_any`/`sp_rassoc_any` gained Hash
+overloads using `sp_assoc_eql` (Ruby's `eql?`: an Integer matches any Crystal
+integer width, a Float only a Float, and the SpValue side answers raw
+operands); the dispatch gate accepts a concrete hash receiver and the
+poly-receiver gate says a Hash may be behind it. The narrow `Hash#to_proc`
+shape — a local whose only write is `HASH.to_proc` and whose every read is
+`.call(k)` or a `&local` block argument (`cr_hash_proc_local_ok`) — is emitted
+as the hash itself, with `.call` and `&h` going through `sp_hash_proc_call`
+(the boxed hash boxes the key, a concrete one indexes directly). Any other use
+still needs the parked Proc value model. Manifest delta 5 programs; the whole
+subset re-ran 5 PASS with exactly three transitions:
+`test_polypoly_hash_assoc_to_proc` BUILDFAIL→**PASS**,
+`test_hash_flatten_rassoc_compact` and `test_int_hash_nil_or_boxed_key`
+REFUSED→**PASS**, and two held PASSes. No PASS regression, no new DIFF. The
+first version used the shared `sp_eql`, which missed `h.assoc(j)` because
+Crystal's `index` answers Int32 against an Int64 key and `sp_eql` compares the
+Crystal class; the local `sp_assoc_eql` fixes it. Gate green (`JOBS=12`;
+manifest PASS, inventory PASS at 32 rows, ledger agree=108 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,629 expected / DIFF 32 (0 fixable; 0 rows
+owed) / EXITDIFF 2 / BUILDFAIL 266 expected / REFUSED 7,230**. Recorded in
+`experiments/2026-11-05-hash-assoc-to-proc.md`.
+
 ### M3 iteration 729: Ruby-faithful emitted names for collision-renamed classes (2 PASS) (2026-11-05)
 
 `test_compact_class_path_namespace` (`class WebPush::Connections` beside

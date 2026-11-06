@@ -1,13 +1,52 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 729: compact-class-path naming model — 2 PASS)
-Base commit: `e7c7623fc` (iteration 728 plus the two tooling commits)
+Last updated: 2026-11-05 (iteration 730: Hash assoc/rassoc + narrow Hash#to_proc — 3 PASS)
+Base commit: `565a382a0` (iteration 729)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,626 at HEAD**
-(725, 728 and 729 landed after the run); DIFF **32** adopted (0 fixable, 26
-structural / 6 environmental, **0 rows owed**); BUILDFAIL **267 at HEAD**;
-EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,232 at HEAD**. Corpus is **9,159**
+PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,629 at HEAD**
+(725, 728, 729 and 730 landed after the run); DIFF **32** adopted (0 fixable,
+26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **266 at HEAD**;
+EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,230 at HEAD**. Corpus is **9,159**
 programs.
+
+Status (iteration 730, 2026-11-05): **Hash#assoc/#rassoc + narrow Hash#to_proc
+(3 PASS).** `test_polypoly_hash_assoc_to_proc` first failed on
+`h.merge!(foo: :bar)` into the boxed default-proc hash: the argument is a
+`KeywordHashNode`, whose emitter ignored the boxed marking. `cr_mark_hash_box`
+and the KeywordHashNode arm now box key and value, and the merge scan treats
+the keyword hash as a literal. `sp_assoc_any`/`sp_rassoc_any` gained Hash
+overloads with `sp_assoc_eql` (Ruby's `eql?`: Integer matches any Crystal
+integer width, Float only Float, SpValue compares a raw operand); the gate
+accepts a concrete hash receiver and the poly gate says a Hash may be behind
+it. The narrow `Hash#to_proc` shape — a local whose only write is
+`HASH.to_proc` and whose every read is `.call(k)` or a `&local` argument — is
+emitted as the hash, with lookups through `sp_hash_proc_call`; other uses keep
+the parked Proc value model. Manifest delta 5 programs, the whole subset 5 PASS
+with exactly three transitions:
+`test_polypoly_hash_assoc_to_proc` BUILDFAIL→**PASS**,
+`test_hash_flatten_rassoc_compact` and `test_int_hash_nil_or_boxed_key`
+REFUSED→**PASS**; no PASS regression, no new DIFF. The first version's shared
+`sp_eql` missed `h.assoc(j)` (Int32 index vs Int64 key) and was replaced by
+`sp_assoc_eql`. Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32
+rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,629
+expected / DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 / BUILDFAIL 266
+expected / REFUSED 7,230**. Recorded in
+`experiments/2026-11-05-hash-assoc-to-proc.md`.
+
+Next item, evidence-ordered: (1) the boxed merge-block value model
+(`sp_hash_merge_any`; `test_hash_merge_block_value_widens_user_merge`);
+(2) the mutable-String VALUE model; (3) the class-value `.new` / raise surface
+(`test_raise_class_value_user_method`, `test_poly_set_backtrace`);
+(4) the re-iterable enumerator value (`peek`/`rewind`; `test_issue_3229`);
+(5) the bound-method VALUE model (134 programs; the narrow Hash#to_proc shape
+is now done); (6) a compile-time `define_method`; (7) the METHOD-VERSION family
+(11 DIFF rows); (8) the class-display row `test_class_own_to_s_inspect_display`;
+(9) `value_leaves_logic` / `nested_while_shared_header`; (10) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc, Time#to_a
+and `Time#to_r`; (11) the per-name refusal remainder (`<<` 147,
+`respond_to?` 58); (12) the sibling-namespace compact path
+(`compact_path_ancestor_parent`) needs a hoisted class-declaration pass;
+(13) the BUILDFAIL frontier (266 — re-run the survey for the next singleton).
 
 Status (iteration 729, 2026-11-05): **Ruby-faithful emitted names for
 collision-renamed classes (2 PASS).** `test_compact_class_path_namespace`'s

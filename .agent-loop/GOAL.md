@@ -2411,6 +2411,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_nested_bundled_name_lexical` REFUSED→PASS over a 52-program
       manifest delta (0 PASS regressions, 0 new DIFF), so the next adoption
       should read **1,626 PASS, DIFF 32**, BUILDFAIL **267**, REFUSED **7,232**.
+      Iteration 730 lands Hash#assoc/#rassoc on a Hash (`sp_assoc_eql`, the
+      boxed-hash key comparison), boxes a `KeywordHashNode` merged into a
+      default-proc hash, and translates the narrow `loc = HASH.to_proc` shape
+      (`loc.call(k)` and `&loc` only) through `sp_hash_proc_call`:
+      `test_polypoly_hash_assoc_to_proc` BUILDFAIL→PASS plus
+      `test_hash_flatten_rassoc_compact` and `test_int_hash_nil_or_boxed_key`
+      REFUSED→PASS over a 5-program manifest delta (0 PASS regressions, 0 new
+      DIFF), so the next adoption should read **1,629 PASS, DIFF 32**,
+      BUILDFAIL **266**, REFUSED **7,230**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made
