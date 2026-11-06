@@ -2830,6 +2830,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       REFUSED→BUILDFAIL exposures, 0 PASS regressions, 0 new DIFF), so the next
       adoption should read **1,701 PASS, DIFF 32**, BUILDFAIL **223**,
       REFUSED **7,196**.
+      Iteration 786 lets a local's literal read cast a selected ARRAY element
+      when the read is a call receiver (same combinator exclusion as the inline
+      arm): `test_user_join_on_block_param` BUILDFAIL→PASS over a 6-program
+      manifest delta, all re-run (0 PASS regressions, 0 new DIFF), so the next
+      adoption should read **1,702 PASS, DIFF 32**, BUILDFAIL **222**,
+      REFUSED **7,196**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

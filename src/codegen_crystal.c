@@ -15643,7 +15643,16 @@ static int cr_fresh_literal_elem_ty(CrGen *g, int read_id, int recv, int arg, Bu
   /* A local's literal is read later, when a caller could have replaced the
      element through another name: cast only a user-object element, whose
      later method surface is what made the read untypeable. */
-  if (from_local && !ty_is_object(et)) return 0;
+  /* A local's literal read may select an ARRAY element: the read is in range
+     and the selected literal is exactly that array, but only when the read is
+     used as a CALL's receiver (the same gate the inline arm uses -- a local
+     bound to the read keeps the union, or the combination/permutation value
+     position would DIFF). */
+  if (from_local && !ty_is_object(et) &&
+      !(nt_kind(g->nt, els[vi]) == NK_ArrayNode &&
+        g->parent && g->parent[read_id] >= 0 &&
+        nt_kind(g->nt, g->parent[read_id]) == NK_CallNode))
+    return 0;
   /* A CLASS VALUE element (`[obj, Room, 0][1]`) is cast to the metaclass the
      constant names, so the class-method surface resolves on the read. */
   if (et == TY_CLASS) {

@@ -7877,6 +7877,25 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 786: a local's literal read may select an array element when it is a call receiver (1 BUILDFAIL→PASS) (2026-11-06)
+
+`test_user_join_on_block_param` fails on `mixed[0].join("-")`: the selected
+element is an array literal, but the local-literal cast only accepted user
+objects, so the read kept the array's element union. The INLINE mixed-literal
+arm already casts a selected ArrayNode when the read is used as a call receiver
+and the call is not `combination`/`permutation`; the local path now uses the
+same gate — a selected ArrayNode passes when the index READ's parent is a
+CallNode, and the existing ArrayNode branch applies its own combinator
+exclusion. A read bound to a local (`test_combination_each_spread_value`) keeps
+the union. Manifest delta 6 programs, all re-run: the target
+BUILDFAIL→**PASS**, byte-identical to CRuby (`[3, 4]`, `["tag"]`, `"a-b"` twice,
+`"ab"`, `"1, 2"` — the user `join` dispatch and the builtin array separator);
+the other five held. No PASS regression, no new DIFF. Gate green (`JOBS=12`;
+manifest, inventory PASS at 32 rows, ledger agree=108 refuse=19 diverge=2).
+Counts at HEAD: **PASS 1,702 expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 222
+expected / REFUSED 7,196**. Recorded in
+`experiments/2026-11-06-local-array-elem-call-cast.md`.
+
 ### M3 iteration 785: `instance_variable_set` over a class's declared ivars (5 gains) (2026-11-06)
 
 `test_boxed_receiver_aliases` and siblings call `instance_variable_set(:@x, v)`
