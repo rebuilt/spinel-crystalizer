@@ -367,6 +367,8 @@ typedef struct {
                            one); the helper is appended only then. */
   int uses_str_hash_to_poly; /* a String-keyed concrete Hash widened to
                                 Hash(String, SpValue) at a poly-slot local. */
+  int uses_const_get;   /* a dynamic `const_get(sym)` was emitted as the
+                           program-constant dispatch helper. */
   NameSet struct_defs;  /* "c<ci>:<name>" methods synthesized from a Struct
                            block's literal-conditioned define_method. */
   int uses_mut_slice;   /* a mutable-String `s[start, len]` slice. */
@@ -16618,9 +16620,44 @@ static int cr_class_answers_method(CrGen *g, int ci, const char *m) {
   return 0;
 }
 
+/* The emitted spelling of a program constant `sym` visible from the enclosing
+   class (a class-body `X = …` under `cur_class`, or a top-level one), or NULL.
+   Used to fold `const_get(:X)` on a literal name. */
+static const char *cr_const_get_literal(CrGen *g, const char *sym) {
+  if (!sym) return NULL;
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_ConstantWriteNode) continue;
+    const char *n = nt_str(g->nt, id, "name");
+    if (!n) continue;
+    const char *leaf = n;
+    for (const char *q = n; (q = strstr(q, "__")) != NULL; q += 2) leaf = q + 2;
+    if (!sp_streq(leaf, sym) && !sp_streq(n, sym)) continue;
+    Scope *sc = comp_scope_of(g->c, id);
+    int cid = sc ? sc->class_id : -1;
+    if (cid == -1 || (g->cur_class >= 0 && cid == g->cur_class))
+      return n;
+  }
+  return NULL;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
+  /* `const_get(:X)` on a literal name: the program constant is statically
+     known, so the dynamic lookup folds to its spelling. A computed name goes
+     through the emitted program-constant dispatch. */
+  if (name && sp_streq(name, "const_get") && block < 0 && argc == 1 &&
+      (recv < 0 || nt_kind(g->nt, recv) == NK_SelfNode)) {
+    if (nt_kind(g->nt, argv[0]) == NK_SymbolNode) {
+      const char *cn = cr_const_get_literal(g, nt_str(g->nt, argv[0], "value"));
+      if (cn) { buf_puts(b, cn); return 1; }
+    }
+    g->uses_const_get = 1;
+    buf_puts(b, "sp_const_get(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* `respond_to?(:name)` on a CONCRETE user object: the method table answers
      statically (a def, a reader, a writer, or a synthesized Struct member), so
      Ruby's Boolean is exact. A program-defined respond_to? wins; a poly,
@@ -28341,7 +28378,25 @@ char *codegen_program_crystal(const NodeTable *nt) {
         }
       } else if (kk == NK_DefNode) {
         Scope *s = cr_scope_for_def(c, tstmts[k]);
-        if (s) cr_emit_method(&g, s, &b);
+        /* `def Klass.m` written at the top level is a class method of Klass,
+           not a top-level function: reopen the class so Crystal attaches it
+           to the right type (`def self.read` at the top level lands on main). */
+        int drecv = s && s->def_node >= 0 ? nt_ref(nt, s->def_node, "receiver") : -1;
+        int dcls = -1;
+        if (drecv >= 0 && (nt_kind(nt, drecv) == NK_ConstantReadNode ||
+                           nt_kind(nt, drecv) == NK_ConstantPathNode))
+          dcls = comp_class_index(c, nt_str(nt, drecv, "name"));
+        if (s && s->class_id >= 0 && s->class_id < c->nclasses && dcls >= 0) {
+          char cb[512];
+          cr_emitted_class_name(c, s->class_id, cb, sizeof cb);
+          if (cb[0]) {
+            buf_printf(&b, "%s %s\n",
+                       comp_class_is_module(c, &c->classes[s->class_id])
+                           ? "module" : "class", cb);
+            cr_emit_method(&g, s, &b);
+            buf_puts(&b, "end\n");
+          }
+        } else if (s) cr_emit_method(&g, s, &b);
       } else if (kk == NK_ConstantWriteNode) {
         int sci = cr_struct_def_ci(c, tstmts[k]);
         if (sci >= 0) {
@@ -29006,6 +29061,33 @@ char *codegen_program_crystal(const NodeTable *nt) {
 
   /* Hash#replace with matching K/V (see cr_emit_call_special). Appended only
      when used. */
+  /* A computed `const_get(sym)`: dispatch over the program's literal-named
+     constants (the reflection surface Ruby answers; a miss raises NameError).
+     Appended only when used. */
+  if (g.uses_const_get) {
+    buf_puts(&b, "def sp_const_get(n : Symbol) : SpValue\n  case n\n");
+    for (int id = 0; id < g.nt->count; id++) {
+      if (nt_kind(g.nt, id) != NK_ConstantWriteNode) continue;
+      const char *nm = nt_str(g.nt, id, "name");
+      if (!nm || !nm[0] || !(nm[0] >= 'A' && nm[0] <= 'Z')) continue;
+      const char *leaf = nm;
+      for (const char *q = nm; (q = strstr(q, "__")) != NULL; q += 2) leaf = q + 2;
+      Scope *sc = comp_scope_of(g.c, id);
+      if (sc && sc->class_id >= 0 && sc->class_id < g.c->nclasses) {
+        char cb[512];
+        cr_emitted_class_name(g.c, sc->class_id, cb, sizeof cb);
+        if (cb[0])
+          buf_printf(&b, "  when :%s then sp_box(%s::%s)\n", leaf, cb, nm);
+        else
+          buf_printf(&b, "  when :%s then sp_box(%s)\n", leaf, nm);
+      } else
+        buf_printf(&b, "  when :%s then sp_box(%s)\n", leaf, nm);
+    }
+    buf_puts(&b, "  else\n    raise(SpNamedError.new(\"NameError\", "
+                 "\"uninitialized constant \#{n}\"))\n  end\nend\n\n");
+    g.uses_named_error = 1;
+  }
+
   /* Ruby's two-argument String slice on a mutable String (see the index read). */
   if (g.uses_mut_slice) buf_puts(&b,
     "def sp_mut_slice(s : SpStr, i, n) : String?\n"

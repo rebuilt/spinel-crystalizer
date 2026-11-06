@@ -2567,6 +2567,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       to `TY_DIR` narrows the receiver but the Dir translation arms still key
       on `comp_ntype` (the parked union-member gap). Counts stay **1,653 PASS /
       DIFF 31**, BUILDFAIL **264**, REFUSED **7,209**.
+      Iteration 749 wraps a top-level `def Klass.m` (receiver a constant naming
+      a program/builtin class) in its class/module reopening, and folds
+      `const_get(:LITERAL)` to the program constant while routing a computed
+      name through the gated `sp_const_get` program-constant dispatch:
+      `test_const_computed_deferred` and `test_external_singleton_def`
+      BUILDFAIL→PASS over a 3-program manifest delta (0 PASS regressions, 0 new
+      DIFF), so the next adoption should read **1,655 PASS, DIFF 31**,
+      BUILDFAIL **264**, REFUSED **7,207**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

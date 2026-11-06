@@ -1,13 +1,35 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 748: absolute declarations / Dir union measured — no source change)
-Base commit: `1ad527f4b` (iteration 747)
+Last updated: 2026-11-05 (iteration 749: top-level def Klass.m + const_get — 2 BUILDFAIL→PASS)
+Base commit: `be20e0d87` (iteration 748)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,653 at HEAD**
-(725, 728–747 landed after the run); DIFF **31 at HEAD** (32 adopted:
+PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,655 at HEAD**
+(725, 728–749 landed after the run); DIFF **31 at HEAD** (32 adopted:
 0 fixable, 26 structural / 6 environmental; the `display` row is now stale and
 is removed at adoption); BUILDFAIL **264 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,209 at HEAD**. Corpus is **9,159** programs.
+REFUSED **7,207 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 749, 2026-11-05): **a top-level `def Klass.m` and the
+program-constant `const_get` (2 BUILDFAIL→PASS).**
+`test_const_computed_deferred` has `def Object.read(name) = const_get(name)`;
+Pass 1 emitted it as a bare `def self.read` at the top level (main's
+metaclass), and `const_get` saw a computed Symbol. Pass 1's top-level `DefNode`
+arm now wraps a def whose scope has a `class_id` and whose receiver is a
+CONSTANT naming that program class (or a builtin reopened class) in
+`class <emitted>` / `module <emitted>`; a def on an object's singleton
+(`def M.===`) keeps the old path (measured: wrapping those moved
+`case_when_matcher_any_subject` BUILDFAIL→DIFF). `const_get(:LITERAL)` folds to
+the constant's emitted spelling (`cr_const_get_literal`); a computed name goes
+through the gated `sp_const_get(n : Symbol) : SpValue`, one arm per
+literal-named program constant (qualified through its class where it sits) and
+NameError otherwise. Manifest delta 3 programs, all gains:
+`test_const_computed_deferred` and `test_external_singleton_def`
+BUILDFAIL→**PASS**, byte-identical to CRuby; `test_const_defined_deferred_early`
+kept BUILDFAIL. No PASS regression, no new DIFF. Gate green (`JOBS=12`;
+manifest PASS, inventory PASS at 32 rows with the stale `display` row, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,655 expected / DIFF
+31 / EXITDIFF 2 / BUILDFAIL 264 expected / REFUSED 7,207**. Recorded in
+`experiments/2026-11-05-singleton-def-and-const-get.md`.
 
 Status (iteration 748, 2026-11-05): **absolute class declarations and the Dir
 union measured (no source change).** (1) `test_compact_class_path_same_leaf`'s
@@ -160,7 +182,10 @@ refuse=19 diverge=2). Counts at HEAD: **PASS 1,647 expected / DIFF 31 /
 EXITDIFF 2 / BUILDFAIL 260 expected / REFUSED 7,219**. Recorded in
 `experiments/2026-11-05-mut-str-slice.md`.
 
-Next item, evidence-ordered: (1) the union-MEMBER model (parked in BLOCKERS):
+Next item, evidence-ordered: (1) `test_const_defined_deferred_early`'s next
+seam (a `const_defined?` counterpart) and the singleton-def family's remaining
+paren/deep-receiver shapes (`test_singleton_deep_paren_*`,
+`test_singleton_parent_object_poly_dispatch`); (2) the union-MEMBER model (parked in BLOCKERS):
 several remaining items (`Dir | Int64` method translation, `Hash|Nil` faces,
 `Int64|Range#map`, boxed-`Dir` inspect) all reduce to the emitter not knowing
 the emitted union's members; (2) `test_compact_class_path_same_leaf`'s three

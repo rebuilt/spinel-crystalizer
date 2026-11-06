@@ -7877,6 +7877,31 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 749: a top-level `def Klass.m` and the program-constant `const_get` (2 BUILDFAIL→PASS) (2026-11-05)
+
+`test_const_computed_deferred` has `def Object.read(name) = const_get(name)`.
+Pass 1 emitted the def as a bare `def self.read` at the top level (main's
+metaclass), so `Object.read(:A)` was "undefined method 'read' for
+Object.class"; and the body's `const_get` takes a computed Symbol, so a static
+fold does not apply. Pass 1's top-level `DefNode` arm now wraps a def whose
+scope has a `class_id` and whose receiver is a CONSTANT naming that program
+class (or a builtin reopened class) in `class <emitted>` / `module <emitted>` —
+a def on an object's singleton (`def M.===`) keeps the old path, because
+wrapping those moved `case_when_matcher_any_subject` from BUILDFAIL to a DIFF
+(the hoisted singleton method observed by an earlier statement).
+`const_get(:LITERAL)` folds to the constant's emitted spelling
+(`cr_const_get_literal`); a computed name is emitted as the gated
+`sp_const_get(n : Symbol) : SpValue`, one arm per literal-named program constant
+(qualified through its class where it sits) and Ruby's NameError otherwise.
+Manifest delta 3 programs, all gains, byte-identical to CRuby:
+`test_const_computed_deferred` and `test_external_singleton_def`
+BUILDFAIL→**PASS**, with `test_const_defined_deferred_early` kept at BUILDFAIL.
+No PASS regression, no new DIFF. Gate green (`JOBS=12`; manifest PASS,
+inventory PASS at 32 rows with the stale `display` row, ledger agree=108
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,655 expected / DIFF 31 /
+EXITDIFF 2 / BUILDFAIL 264 expected / REFUSED 7,207**. Recorded in
+`experiments/2026-11-05-singleton-def-and-const-get.md`.
+
 ### M3 iteration 748: absolute class declarations and the Dir union measured (no source change) (2026-11-05)
 
 Two frontier probes, both reverted. (1) `test_compact_class_path_same_leaf`'s
