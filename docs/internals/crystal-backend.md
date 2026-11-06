@@ -7877,6 +7877,27 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 770: a multi-assign from a call whose body is one array literal takes the element types (1 BUILDFAIL→PASS) (2026-11-06)
+
+`test_issue_2924` does `total, chosen = k` and `s, n = pair`, where `k`/`pair`
+are zero-argument methods whose whole bodies are array literals. The
+non-literal-RHS multiple-assignment arm reads each target through
+`sp_masgn_at`, whose answer is the array's element union, so `chosen.sum` and
+`s.upcase` had no single receiver type. `cr_call_literal_array` resolves a
+zero-argument self/bare call to a user method whose single body expression is an
+ArrayNode; every in-range target of a MIXED literal is then emitted
+`sp_masgn_at(tmp, i).as(T)` instead of the union plus `.not_nil!`.
+`cr_masgn_elem_cast` maps a scalar kind directly, wraps an array element's
+mapped kind in `Array(…)`, reads a nested array literal's own element type
+(`cr_lit_array_ty`) when the analyzer left it poly, and uses a hash literal's own
+key/value kinds. Manifest delta exactly one program: the target
+BUILDFAIL→**PASS**, byte-identical to CRuby (`5`, `[[1, 2, 3], [4, 5, 6]]`, `9`,
+`"A"`, `8`). No PASS regression, no new DIFF. Gate green (`JOBS=12`; manifest,
+inventory PASS at 32 rows, ledger agree=108 refuse=19 diverge=2). Counts at
+HEAD: **PASS 1,681 expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 236 expected /
+REFUSED 7,208**. Recorded in
+`experiments/2026-11-06-masgn-call-literal-cast.md`.
+
 ### M3 iteration 769: a regexp `split` on a mutable-String element read from a mixed array (1 BUILDFAIL→PASS) (2026-11-06)
 
 `test_boxed_split_regexp_limit` reads `s = [+"a1b22c333d", 1][0]` through the

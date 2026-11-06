@@ -1,17 +1,38 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 769: regexp split on a union receiver — 1 BUILDFAIL→PASS)
-Base commit: `c63dcd94e` (iteration 768)
+Last updated: 2026-11-06 (iteration 770: masgn from a call-literal array — 1 BUILDFAIL→PASS)
+Base commit: `5de4a7ce7` (iteration 769)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,672** adopted from `20261106-044122` (its base `20261106-005648`
 re-ran every emitted program, so the two "latent" passes measured at 762–763
 were already inside it; the earlier 1,674-at-763 figure double-counted them and
-is corrected here). **1,680 at HEAD** (764 +1, 765 +4, 766 +1, 767 +1 and 769 +1 landed
+is corrected here). **1,681 at HEAD** (764 +1, 765 +4, 766 +1, 767 +1, 769 +1 and 770 +1 landed
 after the run); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**; the run's
 DIFF set matches the inventory exactly); BUILDFAIL
-**237 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
+**236 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 770, 2026-11-06): **a multi-assign from a call whose body is
+one array literal takes the element types (1 BUILDFAIL→PASS).**
+`test_issue_2924` does `total, chosen = k` and `s, n = pair`, where `k`/`pair`
+are zero-argument methods whose whole bodies are array literals. The
+non-literal-RHS multiple-assignment arm reads each target through
+`sp_masgn_at`, whose answer is the array's element union, so `chosen.sum` and
+`s.upcase` had no single receiver type. `cr_call_literal_array` resolves a
+zero-argument self/bare call to a user method whose single body expression is an
+ArrayNode; every in-range target of a MIXED literal is then emitted
+`sp_masgn_at(tmp, i).as(T)` instead of the union plus `.not_nil!`.
+`cr_masgn_elem_cast` maps a scalar kind directly, wraps an array element's
+mapped kind in `Array(…)`, reads a nested array literal's own element type
+(`cr_lit_array_ty`) when the analyzer left it poly, and uses a hash literal's own
+key/value kinds. Manifest delta exactly one program: the target
+BUILDFAIL→**PASS**, byte-identical to CRuby (`5`, `[[1, 2, 3], [4, 5, 6]]`, `9`,
+`"A"`, `8`). No PASS regression, no new DIFF. Gate green (`JOBS=12`; manifest,
+inventory PASS at 32 rows, ledger agree=108 refuse=19 diverge=2). Counts at
+HEAD: **PASS 1,681 expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 236 expected /
+REFUSED 7,208**. Recorded in
+`experiments/2026-11-06-masgn-call-literal-cast.md`.
 
 Status (iteration 769, 2026-11-06): **a regexp `split` on a mutable-String
 element read from a mixed array (1 BUILDFAIL→PASS).**

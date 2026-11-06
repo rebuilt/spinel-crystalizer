@@ -25451,6 +25451,64 @@ static int cr_emit_empty_array_local(CrGen *g, const char *name, int val,
   return 1;
 }
 
+/* A zero-argument call to a user method whose whole body is one array literal
+   (`def k = [5, [[1,2,3],[4,5,6]]]`): a multiple-assignment RHS is then that
+   literal, so each target can take its selected element's concrete type. */
+static int cr_call_literal_array(CrGen *g, int val) {
+  val = cr_peek(g, val);
+  if (val < 0 || nt_kind(g->nt, val) != NK_CallNode) return -1;
+  if (nt_ref(g->nt, val, "block") >= 0) return -1;
+  const char *nm = nt_str(g->nt, val, "name");
+  if (!nm) return -1;
+  int recv = nt_ref(g->nt, val, "receiver");
+  if (recv >= 0 && nt_kind(g->nt, recv) != NK_SelfNode) return -1;
+  int argc = 0; call_args(g->nt, val, &argc);
+  if (argc != 0) return -1;
+  Scope *cs = cr_callee_scope(g, nm, comp_ntype(g->c, val), recv < 0);
+  if (!cs || cs->body < 0) return -1;
+  int body = cr_single_expr(g->nt, cs->body);
+  if (body < 0 || nt_kind(g->nt, body) != NK_ArrayNode) return -1;
+  return body;
+}
+
+static int cr_lit_array_ty(CrGen *g, int a, Buf *out);
+
+/* The Crystal spelling of a mixed-literal element's type, for a cast on a
+   destructured target: scalars map directly, an array element wraps the
+   mapped element kind (or is read from its own literal when the analyzer left
+   it poly), a hash literal uses its own key/value kinds. */
+static int cr_masgn_elem_cast(CrGen *g, int el, Buf *out) {
+  if (nt_kind(g->nt, el) == NK_ArrayNode) return cr_lit_array_ty(g, el, out);
+  if (nt_kind(g->nt, el) == NK_HashNode) return cr_lit_hash_ty(g, el, out);
+  TyKind et = comp_ntype(g->c, el);
+  if (ty_is_array(et)) {
+    Buf eb; memset(&eb, 0, sizeof eb);
+    if (!cr_map_type(g, et, &eb)) { free(eb.p); return 0; }
+    buf_printf(out, "Array(%s)", eb.p);
+    free(eb.p);
+    return 1;
+  }
+  return cr_map_type(g, et, out);
+}
+
+/* An array literal's own Crystal type, from its elements (a nested array
+   element of a mixed literal is typed poly by the analyzer). */
+static int cr_lit_array_ty(CrGen *g, int a, Buf *out) {
+  int n = 0;
+  const int *els = nt_arr(g->nt, a, "elements", &n);
+  if (n == 0) return 0;
+  char first[192] = "";
+  for (int i = 0; i < n; i++) {
+    Buf eb; memset(&eb, 0, sizeof eb);
+    if (!cr_masgn_elem_cast(g, els[i], &eb)) { free(eb.p); return 0; }
+    if (i == 0) snprintf(first, sizeof first, "%s", eb.p);
+    else if (!sp_streq(first, eb.p)) { free(eb.p); return 0; }
+    free(eb.p);
+  }
+  buf_printf(out, "Array(%s)", first);
+  return 1;
+}
+
 static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
   NodeKind k = nt_kind(g->nt, id);
   switch (k) {
@@ -25834,12 +25892,30 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
             cr_emit_expr(g, val, b);
             buf_puts(b, "\n");
             g->uses_masgn_at = 1;
+            /* A call whose body is one array literal has a statically known
+               element at each index: cast the target to it (Ruby's answer has
+               that element's type), exactly as the literal-RHS arm types its
+               reads. Only a MIXED literal needs it; a homogeneous one already
+               narrows. */
+            int clit = cr_call_literal_array(g, val);
+            int cln = 0; const int *cels = NULL;
+            int clmixed = 0;
+            if (clit >= 0) {
+              cels = nt_arr(g->nt, clit, "elements", &cln);
+              clmixed = cr_array_literal_mixed(g, clit);
+            }
             for (int i = 0; i < tn; i++) {
               const char *nm = nt_str(g->nt, targets[i], "name");
               int safe = cr_target_all_nil_safe(g, g->parent, sc, nm);
+              Buf etb; memset(&etb, 0, sizeof etb);
+              int cast = clmixed && i < cln && cels &&
+                         cr_masgn_elem_cast(g, cels[i], &etb);
               cr_indent(b, indent);
-              buf_printf(b, "%s = sp_masgn_at(__sp_mw%d, %d)%s\n",
-                         cr_local(nm), tmp, i, safe ? "" : ".not_nil!");
+              buf_printf(b, "%s = sp_masgn_at(__sp_mw%d, %d)", cr_local(nm), tmp, i);
+              if (cast) buf_printf(b, ".as(%s)", etb.p);
+              else if (!safe) buf_puts(b, ".not_nil!");
+              buf_puts(b, "\n");
+              free(etb.p);
             }
             for (int i = 0; i < tn; i++)
               nameset_add(&g->locals, nt_str(g->nt, targets[i], "name"));

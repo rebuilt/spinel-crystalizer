@@ -2722,6 +2722,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_boxed_split_regexp_limit` BUILDFAIL→PASS over a 1-program manifest
       delta (0 PASS regressions, 0 new DIFF), so the next adoption should read
       **1,680 PASS, DIFF 32**, BUILDFAIL **237**, REFUSED **7,208**.
+      Iteration 770 resolves a multi-assign RHS that is a zero-argument call to
+      a method whose whole body is one array literal, and casts each in-range
+      target of a mixed literal to its element type:
+      `test_issue_2924` BUILDFAIL→PASS over a 1-program manifest delta (0 PASS
+      regressions, 0 new DIFF), so the next adoption should read **1,681 PASS,
+      DIFF 32**, BUILDFAIL **236**, REFUSED **7,208**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made
