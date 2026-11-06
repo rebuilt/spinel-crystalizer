@@ -3427,6 +3427,39 @@ static int cr_read_is_spstr_array_param(CrGen *g, int recv) {
    handles that case. */
 static void cr_emit_boxed(CrGen *g, int id, Buf *b) {
   buf_puts(b, "sp_box(");
+  /* Ruby's String#dup/clone is a MUTABLE copy. A boxed value can only be
+     mutated through the box, so the copy keeps the SpStr handle: a later
+     `w[i] << "x"` (or a block element's shovel) must reach this object. */
+  int did = id;
+  for (int h = 0; h < 8 && did >= 0; h++) {
+    NodeKind dk = nt_kind(g->nt, did);
+    if (dk == NK_ParenthesesNode) {
+      did = nt_ref(g->nt, did, "body");
+      continue;
+    }
+    if (dk == NK_StatementsNode) {
+      int dn2 = 0;
+      const int *db = nt_arr(g->nt, did, "body", &dn2);
+      if (dn2 == 1) { did = db[0]; continue; }
+    }
+    break;
+  }
+  if (did >= 0 && nt_kind(g->nt, did) == NK_CallNode) {
+    const char *dn = nt_str(g->nt, did, "name");
+    int dac = 0;
+    call_args(g->nt, did, &dac);
+    int dr = nt_ref(g->nt, did, "receiver");
+    if (dn && dac == 0 && (sp_streq(dn, "dup") || sp_streq(dn, "clone")) &&
+        dr >= 0 &&
+        (comp_ntype(g->c, dr) == TY_STRING || comp_ntype(g->c, dr) == TY_STRBUF ||
+         cr_value_is_spstr(g, dr))) {
+      buf_puts(b, "SpStr.new(");
+      cr_emit_expr(g, dr, b);
+      buf_puts(b, ")");
+      buf_puts(b, ")");
+      return;
+    }
+  }
   cr_emit_expr(g, id, b);
   buf_puts(b, ")");
 }
@@ -4900,11 +4933,16 @@ static int cr_recv_pin_kind(CrGen *g, int recv) {
        fallback in cr_emit_call_special emits the boxed empty container for exactly
        this shape, so the emitted receiver IS the naked carrier. A node the analyzer
        resolved concretely keeps its own spelling, and is not one. */
-    if (na == 0 && blk < 0 && sp_streq(cn, "new") && rrecv >= 0 &&
+    /* `Array.new(n)` with nothing to infer from is the same boxed carrier: the
+       emitter spells it `sp_arr_new(n, SpValue.new(nil))` (iteration 481), so a
+       store into it boxes its value. Inferred concretely, it keeps its own
+       element type. `Hash.new(default)` is NOT this shape. */
+    if (na <= 1 && blk < 0 && sp_streq(cn, "new") && rrecv >= 0 &&
         nt_kind(g->nt, rrecv) == NK_ConstantReadNode) {
       const char *rn = nt_str(g->nt, rrecv, "name");
       int is_h = rn && sp_streq(rn, "Hash"), is_a = rn && sp_streq(rn, "Array");
       if (!is_h && !is_a) return 0;
+      if (na == 1 && !is_a) return 0;
       Buf probe;
       memset(&probe, 0, sizeof probe);
       int concrete = cr_map_type(g, comp_ntype(g->c, recv), &probe);
@@ -15915,9 +15953,9 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       cr_emit_recv(g, recv, b);
       buf_puts(b, ", ");
       cr_emit_expr(g, argv[0], b);
-      buf_puts(b, ", sp_box(");
-      cr_emit_expr(g, argv[1], b);
-      buf_puts(b, "))");
+      buf_puts(b, ", ");
+      cr_emit_boxed(g, argv[1], b);   /* a dup boxes as the mutable SpStr */
+      buf_puts(b, ")");
       return 1;
     }
     /* A store whose value may be nil widens the Ruby array (nil becomes an
@@ -31249,12 +31287,13 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  a\n"
     "end\n\n");
 
-  /* A Ruby-mutable String is not a Raw member, so storing one into a boxed
-     Array(SpValue) needs its own wrapper. SpBox(SpStr) renders through the
-     wrapped object's inspect/to_s, matching a Ruby String element. */
+  /* SpStr IS a SpValue::Raw member, so the boxed element keeps the handle
+     itself: a later in-place append through the box (`sp_shovel_boxed`'s SpStr
+     arm) must mutate the same buffer, not a SpBox wrapper it cannot see.
+     SpValue#inspect/to_s delegate to the Raw's own, which SpStr defines. */
   if (g.uses_box_spstr) buf_puts(&b,
     "def sp_box(v : SpStr) : SpValue\n"
-    "  SpValue.new(SpBox.new(v))\n"
+    "  SpValue.new(v)\n"
     "end\n\n");
 
   /* No-argument dispatch on a boxed value (see cr_emit_call_special). */

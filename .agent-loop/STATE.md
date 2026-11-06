@@ -1,13 +1,55 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 739: SpStr return through a receiver call — 5 PASS)
-Base commit: `1eb3a613d` (iteration 738)
+Last updated: 2026-11-05 (iteration 740: boxed array SpStr handles — 1 REFUSED→PASS)
+Base commit: `f2e612e79` (iteration 739)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,645 at HEAD**
-(725, 728–738 and 739 landed after the run); DIFF **31 at HEAD** (32 adopted:
+PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,646 at HEAD**
+(725, 728–739 and 740 landed after the run); DIFF **31 at HEAD** (32 adopted:
 0 fixable, 26 structural / 6 environmental; the `display` row is now stale and
 is removed at adoption); BUILDFAIL **260 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,221 at HEAD**. Corpus is **9,159** programs.
+REFUSED **7,220 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 740, 2026-11-05): **a boxed Array(SpValue) keeps
+mutable-String handles raw (1 REFUSED→PASS).**
+`test_paren_string_store_element_handle` stores `(+"a")`, a conditional
+mutable String and `t.dup` into `w = Array.new(5)`, then mutates the elements
+through a block. Three gaps: `cr_recv_pin_kind` recognised `Array.new` as the
+boxed carrier only with ZERO arguments (one-argument `Array.new(n)` is
+`sp_arr_new(n, SpValue.new(nil))` too); the generated `sp_box(v : SpStr)`
+wrapped in `SpBox(SpStr)` although `SpValue::Raw` already includes `SpStr`, so
+`sp_shovel_boxed`'s in-place arm never saw it; and a boxed store used a bare
+`sp_box(<value>)`, boxing `t.dup` as an immutable String copy. The pin now
+accepts one-argument `Array.new` when its type is not concrete,
+`sp_box(v : SpStr)` is `SpValue.new(v)`, and the boxed-array store goes through
+`cr_emit_boxed`, which spells `String#dup`/`#clone` (through the value's
+parentheses/statements wrappers) as `SpStr.new(<recv>)`. Manifest delta 22
+programs, all re-ran PASS; the only new transition is
+`test_paren_string_store_element_handle` REFUSED→**PASS**, byte-identical to
+CRuby. No PASS regression, no new DIFF. Gate green (`JOBS=12`; manifest PASS,
+inventory PASS at 32 rows with the stale `display` row, ledger agree=108
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,646 expected / DIFF 31 /
+EXITDIFF 2 / BUILDFAIL 260 expected / REFUSED 7,220**. Recorded in
+`experiments/2026-11-05-boxed-array-spstr-elements.md`.
+
+Next item, evidence-ordered: (1) the value-identity half of the mutable-String
+VALUE model (the ivar `Hash(String, String)` receiving a `String | SpStr`
+parameter; after widening, the generic `sp_hash_store_any` else arm for a
+concrete hash arm of a union receiver); (2) `handle_shape_r11`'s SpStr
+`[start, len]` index and `handle_shape_r11`/`share_stub` next seams;
+(3) `share_stub_raise_target_handle` (a base stub that raises and a subclass
+override returning SpStr: the base call's result must be SpStr for the
+override's setter, and the setter's ivar must keep the handle);
+(4) `string_handle_initialize_arms` (runtime `.new` over a class-value array,
+class-value `raise`, value-position ivar `.to_i64`); (5) the class-value
+`.new` / raise surface (`test_raise_class_value_user_method`,
+`test_poly_set_backtrace`); (6) the bound-method VALUE model (134 programs);
+(7) a compile-time `define_method`; (8) the METHOD-VERSION family (11 DIFF
+rows); (9) `value_leaves_logic` / `nested_while_shared_header`; (10) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc,
+Time#to_a and `Time#to_r`; (11) the per-name refusal remainder (`<<` 147,
+`respond_to?` 58); (12) the sibling-namespace compact path
+(`compact_path_ancestor_parent`) needs a hoisted class-declaration pass;
+(13) the BUILDFAIL frontier (260 — re-run the survey for the next singleton).
 
 Status (iteration 739, 2026-11-05): **an SpStr-returning user method keeps its
 handle through a receiver call (5 PASS).** `test_handle_shape_r20...` pushes

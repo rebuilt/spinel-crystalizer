@@ -7877,6 +7877,28 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 740: a boxed Array(SpValue) keeps mutable-String handles raw (1 REFUSED→PASS) (2026-11-05)
+
+`test_paren_string_store_element_handle` stores `(+"a")`, `(c ? +"b" : +"x")`
+and `t.dup` into `w = Array.new(5)` and then mutates the elements through a
+block. Three gaps: `cr_recv_pin_kind` treated `Array.new` as the boxed carrier
+only with ZERO arguments (one-argument `Array.new(n)` is emitted
+`sp_arr_new(n, SpValue.new(nil))` too); the generated `sp_box(v : SpStr)`
+wrapped the handle in `SpBox(SpStr)` although `SpValue::Raw` already includes
+`SpStr`, so `sp_shovel_boxed`'s in-place SpStr arm never saw it; and a boxed
+store used a bare `sp_box(<value>)`, boxing `t.dup` as an immutable String
+copy. The pin now accepts one-argument `Array.new` when its type is not
+concrete, `sp_box(v : SpStr)` is `SpValue.new(v)`, and the boxed-array store
+routes through `cr_emit_boxed`, which spells `String#dup`/`#clone` (through
+the value's parentheses/statements wrappers) as `SpStr.new(<recv>)` — Ruby's
+mutable copy. Manifest delta 22 programs, all re-ran PASS; the only new
+transition is `test_paren_string_store_element_handle` REFUSED→**PASS**,
+byte-identical to CRuby. No PASS regression, no new DIFF. Gate green
+(`JOBS=12`; manifest PASS, inventory PASS at 32 rows with the stale `display`
+row, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,646
+expected / DIFF 31 / EXITDIFF 2 / BUILDFAIL 260 expected / REFUSED 7,220**.
+Recorded in `experiments/2026-11-05-boxed-array-spstr-elements.md`.
+
 ### M3 iteration 739: an SpStr-returning user method keeps its handle through a receiver call (5 PASS) (2026-11-05)
 
 `test_handle_shape_r20_poly_arg_alloc_gc` pushes `px.pick(s) << …` into

@@ -2494,6 +2494,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       manifest delta with 0 PASS regressions and 0 new DIFF (two recorded
       REFUSED→BUILDFAIL exposures), so the next adoption should read
       **1,645 PASS, DIFF 31**, BUILDFAIL **260**, REFUSED **7,221**.
+      Iteration 740 keeps mutable-String handles raw in a boxed array:
+      `cr_recv_pin_kind` recognises one-argument `Array.new` as the boxed
+      carrier, `sp_box(v : SpStr)` is `SpValue.new(v)` (Raw already includes
+      SpStr), and a boxed-array store goes through `cr_emit_boxed`,
+      which spells `String#dup`/`#clone` as `SpStr.new(recv)`:
+      `test_paren_string_store_element_handle` REFUSED→PASS over a 22-program
+      manifest delta (all 22 re-ran PASS; 0 PASS regressions, 0 new DIFF), so
+      the next adoption should read **1,646 PASS, DIFF 31**, BUILDFAIL **260**,
+      REFUSED **7,220**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made
