@@ -1,14 +1,34 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 764: empty-array first/last fold — 1 BUILDFAIL→PASS)
-Base commit: `bbd0561fe` (iteration 763)
+Last updated: 2026-11-06 (iteration 765: plain-class local cast rung — 4 BUILDFAIL→PASS)
+Base commit: `8f1b098e3` (iteration 764)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,660** adopted from `20261105-233409` (0 regressions vs the 1,622
-baseline), **1,675 at HEAD** (754–755 and 757–764 landed after the run, plus the
+baseline), **1,679 at HEAD** (754–755 and 757–765 landed after the run, plus the
 latent `test_split_nil_poly_receiver` and `test_boxed_range_iterators`); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL
-**243 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
+**239 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 765, 2026-11-06): **the plain-class local-literal cast rung:
+SpStr hash keys and boxed equal? (4 BUILDFAIL→PASS).**
+`test_poly_reader_box_key`'s two seams: (1) `env[node.name]` missed because the
+reader is emitted `String | SpStr` while the analyzer types it String; Crystal's
+`Hash#[]?` is UNTYPED, hashes the SpStr identically and compares it by identity,
+where Ruby compares content. A hash index read with a String-ish key now converts
+a run-time SpStr with `to_s` through a single-evaluation `case`. (2)
+`kept[2].equal?(...)` on a boxed receiver routed `.equal?` through the boxed
+dispatch, which has no arm and raised at run time; it now goes through
+`sp_ident`, which sees through one boxed side. With those, the local-literal
+cast accepts every user-object element (the structural-mutation guard stays).
+Manifest delta 77 programs, ALL re-run: 4 BUILDFAIL→**PASS**
+(`test_poly_append_reader_no_args`, `test_poly_binop_arm_fills_default`,
+`test_poly_reader_box_key`, `test_user_method_shared_builtin_name`), the other
+73 held; no PASS regression, no new DIFF. Gate green (`JOBS=12`; manifest,
+inventory PASS at 32 rows, ledger agree=108 refuse=19 diverge=2). Counts at
+HEAD: **PASS 1,679 expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 239 expected /
+REFUSED 7,208**. Recorded in
+`experiments/2026-11-06-plain-class-local-cast-rung.md`.
 
 Status (iteration 764, 2026-11-06): **`.first`/`.last` of a known-empty array
 literal is nil at emission time (1 BUILDFAIL→PASS).**

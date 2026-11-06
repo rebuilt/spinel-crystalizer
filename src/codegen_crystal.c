@@ -15437,12 +15437,7 @@ static int cr_fresh_literal_elem_ty(CrGen *g, int recv, int arg, Buf *out) {
   /* A local's literal is read later, when a caller could have replaced the
      element through another name: cast only a user-object element, whose
      later method surface is what made the read untypeable. */
-  if (from_local) {
-    if (!ty_is_object(et)) return 0;
-    int lcid = ty_object_class(et);
-    if (lcid < 0 || lcid >= g->c->nclasses || !g->c->classes[lcid].is_struct)
-      return 0;
-  }
+  if (from_local && !ty_is_object(et)) return 0;
   /* A CLASS VALUE element (`[obj, Room, 0][1]`) is cast to the metaclass the
      constant names, so the class-method surface resolves on the read. */
   if (et == TY_CLASS) {
@@ -15983,6 +15978,18 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
     int str_key = !box_key && argc == 1 &&
                   cr_str_keyed_hash(comp_ntype(g->c, recv)) &&
                   cr_value_is_spstr(g, argv[0]);
+    /* A key that MAY be a mutable SpStr (`attr_reader :name` over a
+       mutable-string ivar, typed String but emitted String | SpStr) on a hash
+       whose emitted keys are Strings: Crystal's untyped `Hash#[]?` hashes the
+       SpStr identically but compares it by identity, so the lookup silently
+       misses. Ruby copies a String key on insertion and compares by content;
+       convert at the read, once (the receiver/key is evaluated once through
+       the case). */
+    int spstr_key_may = !box_key && !str_key && argc == 1 &&
+                        ty_is_hash(comp_ntype(g->c, recv)) &&
+                        (cr_value_may_spstr(g, argv[0]) ||
+                         cr_call_returns_spstr_ivar(g, argv[0]) ||
+                         comp_ntype(g->c, argv[0]) == TY_STRING);
     /* Ruby's Hash#[] answers nil for a missing key. A widened hash holds
        SpValue, so a nil-intolerant read -- one whose surrounding context would
        not take a nilable answer -- still has to answer Ruby's nil rather than
@@ -16029,6 +16036,11 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, "(");
       cr_emit_expr(g, argv[0], b);
       buf_puts(b, ").to_s");
+    } else if (spstr_key_may) {
+      int skt = g->tmp_seq++;
+      buf_printf(b, "(case __spk%d = ", skt);
+      cr_emit_expr(g, argv[0], b);
+      buf_printf(b, "\nwhen SpStr then __spk%d.to_s\nelse __spk%d\nend)", skt, skt);
     } else {
       cr_emit_args(g, argv, argc, b);
     }
@@ -18014,6 +18026,22 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     if (w2) buf_puts(b, "(");
     cr_emit_expr(g, argv[0], b);
     if (w2) buf_puts(b, ")");
+    buf_puts(b, ")");
+    return 1;
+  }
+
+  /* A BOXED receiver's `equal?` (`kept[2].equal?(x)` where kept is a widened
+     Array(SpValue)): the boxed-method dispatch has no equal? arm and raised
+     "undefined method 'equal?'" at RUN time. Identity is exactly what Ruby
+     answers and sp_ident unboxes one boxed side, so the box is not an
+     obstacle. */
+  if (recv >= 0 && sp_streq(name, "equal?") && argc == 1 && block < 0 &&
+      cr_node_is_spvalue(g, recv) && !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_ident = 1;
+    buf_puts(b, "sp_ident(");
+    cr_emit_recv_nilok(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
     buf_puts(b, ")");
     return 1;
   }

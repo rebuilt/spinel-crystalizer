@@ -7877,6 +7877,28 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 765: the plain-class local-literal cast rung — SpStr hash keys and boxed equal? (4 BUILDFAIL→PASS) (2026-11-06)
+
+Iteration 763's local-literal cast was struct-only because the wider version
+exposed `test_poly_reader_box_key` as a DIFF. That program's two seams are now
+measured and closed. (1) `env[node.name]` missed because the reader is emitted
+`String | SpStr` while the analyzer types it String: Crystal's `Hash#[]?` is
+UNTYPED, hashes the SpStr identically, and compares it by identity, where Ruby
+compares content. A hash index read with a String-ish key now converts a
+run-time SpStr with `to_s` through a single-evaluation `case`. (2)
+`kept[2].equal?(...)` on a boxed receiver routed `.equal?` through the boxed
+dispatch, which has no arm and raised at run time; it now goes through
+`sp_ident`, which sees through one boxed side. With those two in place, the
+local-literal cast accepts every user-object element (the structural-mutation
+guard stays). Manifest delta 77 programs, ALL re-run: 4 BUILDFAIL→**PASS**
+(`test_poly_append_reader_no_args`, `test_poly_binop_arm_fills_default`,
+`test_poly_reader_box_key`, `test_user_method_shared_builtin_name`), the other
+73 held; no PASS regression, no new DIFF. Gate green (`JOBS=12`; manifest,
+inventory PASS at 32 rows, ledger agree=108 refuse=19 diverge=2). Counts at
+HEAD: **PASS 1,679 expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 239 expected /
+REFUSED 7,208**. Recorded in
+`experiments/2026-11-06-plain-class-local-cast-rung.md`.
+
 ### M3 iteration 764: `.first`/`.last` of a known-empty array literal is nil at emission time (1 BUILDFAIL→PASS) (2026-11-06)
 
 `test_safe_nav_array_returning` writes `empty = []` (emitted

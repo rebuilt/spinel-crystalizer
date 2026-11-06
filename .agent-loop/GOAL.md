@@ -2685,6 +2685,16 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_safe_nav_array_returning` BUILDFAIL→PASS over a 3-program manifest
       delta (0 PASS regressions, 0 new DIFF), so the next adoption should read
       **1,675 PASS, DIFF 32**, BUILDFAIL **243**, REFUSED **7,208**.
+      Iteration 765 widens the local-literal element cast to every user object
+      and closes the two seams it exposes: a String-ish hash key that may be a
+      mutable SpStr is converted with `to_s` through a single-evaluation `case`
+      (Crystal's untyped `Hash#[]?` compared the SpStr by identity), and
+      `equal?` on a boxed receiver goes through `sp_ident`. That is 4
+      BUILDFAIL→PASS (`test_poly_append_reader_no_args`,
+      `test_poly_binop_arm_fills_default`, `test_poly_reader_box_key`,
+      `test_user_method_shared_builtin_name`) over a 77-program manifest delta,
+      all re-run (0 PASS regressions, 0 new DIFF), so the next adoption should
+      read **1,679 PASS, DIFF 32**, BUILDFAIL **239**, REFUSED **7,208**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made
