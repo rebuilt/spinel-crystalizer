@@ -7877,6 +7877,28 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 734: a hash's values are mutable only when the block mutates them (no status move) (2026-11-05)
+
+`test_hash_each_store_beside_appending_aset` emitted `source = { "field" =>
+SpStr.wrap("Ada") }` (Hash(String, SpStr)) while `target` stayed
+`Hash(String, String)`, so the block's store could not type-check.
+`cr_hash_values_mutated` said `source`'s values were mutable because its
+`each` block contains a call named `[]=` — the store into ANOTHER hash — and
+`[]`/`[]=` are in `cr_spstr_mutator`'s list without any receiver test. The
+predicate now finds the block's VALUE parameter (`each`/`each_pair` value =
+requireds[1], `each_value`/`values` = requireds[0]) and only counts a mutator
+call whose receiver is a read of that parameter. Manifest delta 7 programs,
+re-ran in full: 6 PASS held, 1 kept its BUILDFAIL — no status transition, no
+PASS regression, no new DIFF. This is the correct predicate and the
+prerequisite for the value-identity half of the mutable-String VALUE model; the
+recorded next seams are the union `[]`/`[]=` on `(Int64 | OtherContainer)`
+(program 1) and an ivar `Hash(String, String)` storing a `String | SpStr`
+parameter (program 2). Gate green (`JOBS=12`; manifest PASS, inventory PASS at
+32 rows with the stale `display` row, ledger agree=108 refuse=19 diverge=2).
+Counts unchanged: **PASS 1,634 / DIFF 31 / EXITDIFF 2 / BUILDFAIL 263 /
+REFUSED 7,229**. Recorded in
+`experiments/2026-11-05-hash-values-mutated-narrow.md`.
+
 ### M3 iteration 733: parenthesised assignment values feed the mutable-String scans (3 PASS) (2026-11-05)
 
 The mutable-String VALUE model's first bounded slice: three programs passed an

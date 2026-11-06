@@ -2445,6 +2445,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       REFUSED→PASS over a 3-program manifest delta (0 PASS regressions, 0 new
       DIFF), so the next adoption should read **1,634 PASS, DIFF 31**,
       BUILDFAIL **263**, REFUSED **7,229**.
+      Iteration 734 narrows `cr_hash_values_mutated` to a mutator call whose
+      RECEIVER is the block's value parameter (a `[]=`/`[]` on another
+      receiver no longer marks the hash's values mutable-String, which had
+      emitted a boxed literal beside a plain target hash). Manifest delta 7
+      programs, 6 PASS held and 1 BUILDFAIL held — no status move, no
+      regression, no new DIFF; the recorded next seams are the ivar
+      `Hash(String, String)` storing a `String | SpStr` parameter and the union
+      `[]`/`[]=` on an object-or-int receiver. Counts stay **1,634 PASS /
+      DIFF 31**, BUILDFAIL **263**, REFUSED **7,229**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

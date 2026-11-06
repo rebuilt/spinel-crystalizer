@@ -2547,11 +2547,30 @@ static int cr_hash_values_mutated(CrGen *g, const char *varname) {
     if (blk < 0) continue;
     int body = nt_ref(g->nt, blk, "body");
     Scope *bs = body >= 0 ? comp_scope_of(g->c, body) : NULL;
+    /* Only a mutation OF THE VALUE mutates the hash's values. A call in the
+       block on ANOTHER receiver (`target[k] = v`, a store that happens to be
+       spelled `[]=`) does not; counting it made this very literal a mutable
+       String while the hash it is stored into stayed Hash(String, String). */
+    const char *vp = NULL;
+    int params = nt_ref(g->nt, blk, "parameters");
+    if (params >= 0) {
+      int inner = nt_ref(g->nt, params, "parameters");
+      if (inner < 0) inner = params;
+      int nreq = 0;
+      const int *reqs = nt_arr(g->nt, inner, "requireds", &nreq);
+      int vi = (sp_streq(nm, "each_value") || sp_streq(nm, "values")) ? 0 : 1;
+      if (reqs && vi < nreq) vp = nt_str(g->nt, reqs[vi], "name");
+    }
+    if (!vp) continue;
     for (int c = 0; c < g->nt->count; c++) {
       if (nt_kind(g->nt, c) != NK_CallNode) continue;
       if (bs && comp_scope_of(g->c, c) != bs) continue;
       const char *mn = nt_str(g->nt, c, "name");
-      if (mn && cr_spstr_mutator(mn)) return 1;
+      if (!mn || !cr_spstr_mutator(mn)) continue;
+      int mr = nt_ref(g->nt, c, "receiver");
+      if (mr < 0 || nt_kind(g->nt, mr) != NK_LocalVariableReadNode) continue;
+      const char *rn2 = nt_str(g->nt, mr, "name");
+      if (rn2 && sp_streq(rn2, vp)) return 1;
     }
   }
   return 0;

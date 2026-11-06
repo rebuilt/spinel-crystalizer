@@ -1,13 +1,47 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 733: parenthesised values in the SpStr scans — 3 PASS)
-Base commit: `dd3e5e9b3` (iteration 732)
+Last updated: 2026-11-05 (iteration 734: narrowed hash-value mutation predicate — no status move)
+Base commit: `33b8b923d` (iteration 733)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,634 at HEAD**
-(725, 728–732 and 733 landed after the run); DIFF **31 at HEAD** (32 adopted:
+(725, 728–733 and 734 landed after the run); DIFF **31 at HEAD** (32 adopted:
 0 fixable, 26 structural / 6 environmental; the `display` row is now stale and
 is removed at adoption); BUILDFAIL **263 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,229 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 734, 2026-11-05): **narrowed hash-value mutation predicate
+(no status move).** `cr_hash_values_mutated` marked a hash's values mutable
+when its `each` block contained ANY call named `[]`/`[]=` (both are in the
+SpStr-mutator list) — including a store into ANOTHER hash — so
+`source = { "field" => "Ada" }` was emitted Hash(String, SpStr) beside a
+`target` that stayed Hash(String, String). The predicate now finds the block's
+VALUE parameter and counts only a mutator call whose receiver is that
+parameter. Manifest delta 7 programs, re-ran in full: 6 PASS held, 1 kept its
+BUILDFAIL — no transition, no PASS regression, no new DIFF. Measured next
+seams for the value-identity half: the union `[]`/`[]=` on
+`(Int64 | OtherContainer)` and an ivar `Hash(String, String)` storing a
+`String | SpStr` parameter. Gate green (`JOBS=12`; manifest PASS, inventory
+PASS at 32 rows with the stale `display` row, ledger agree=108 refuse=19
+diverge=2). Counts unchanged: **PASS 1,634 / DIFF 31 / EXITDIFF 2 / BUILDFAIL
+263 / REFUSED 7,229**. Recorded in
+`experiments/2026-11-05-hash-values-mutated-narrow.md`.
+
+Next item, evidence-ordered: (1) the value-identity half of the mutable-String
+VALUE model, starting from the two measured seams above (the ivar
+`Hash(String, String)` receiving a `String | SpStr` parameter, and the union
+`[]`/`[]=` on an object-or-int receiver); (2) the class-value `.new` / raise
+surface (`test_raise_class_value_user_method`, `test_poly_set_backtrace`,
+`test_string_handle_initialize_arms`'s runtime `ks[i].new(t)` switch must pass
+a plain String to String constructors); (3) the re-iterable enumerator value
+(`peek`/`rewind`; `test_issue_3229`, a lazy wrapper over a Crystal iterator);
+(4) the bound-method VALUE model (134 programs); (5) a compile-time
+`define_method`; (6) the METHOD-VERSION family (11 DIFF rows);
+(7) `value_leaves_logic` / `nested_while_shared_header`; (8) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc,
+Time#to_a and `Time#to_r`; (9) the per-name refusal remainder (`<<` 147,
+`respond_to?` 58); (10) the sibling-namespace compact path
+(`compact_path_ancestor_parent`) needs a hoisted class-declaration pass;
+(11) the BUILDFAIL frontier (263 — re-run the survey for the next singleton).
 
 Status (iteration 733, 2026-11-05): **parenthesised assignment values feed the
 mutable-String scans (3 PASS).** First bounded slice of the mutable-String
