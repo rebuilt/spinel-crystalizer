@@ -309,6 +309,7 @@ typedef struct {
                                cb_cls/cb_node during Pass 1). */
   int cb_cls[64];        /* class index of a detached body statement */
   int cb_node[64];       /* the statement node */
+  int cb_def[64];        /* the class/module DECLARATION it belongs to */
   int ncb;               /* how many are recorded */
   int cb_overflow;       /* more than 64: the class keeps the refusal */
   int uses_std_filter;  /* a modifier `rescue` in a program that defines a
@@ -911,6 +912,7 @@ static int cr_is_binop(const char *n);
 static int cr_is_seedless_sym_fold(CrGen *g, int id);
 static int cr_map_type(CrGen *g, TyKind t, Buf *b);
 static void cr_class_type_name(const char *qname, int nested, char *out, size_t cap);
+static const char *cr_emitted_class_name(Compiler *c, int ci, char *buf, size_t n);
 /* True when some visible call site of a scope omits positional param `pi`
    (defined below, near the class-body scans). */
 static int cr_param_omitted_anywhere(CrGen *g, Scope *s, int pi);
@@ -1038,7 +1040,7 @@ static int cr_map_type(CrGen *g, TyKind t, Buf *b) {
     int cid = ty_object_class(t);
     if (cid >= 0 && cid < g->c->nclasses) {
       char cb[256];
-      cr_class_type_name(g->c->classes[cid].name, 0, cb, sizeof cb);
+      cr_emitted_class_name(g->c, cid, cb, sizeof cb);
       buf_puts(b, cb);
       return 1;
     }
@@ -1047,7 +1049,7 @@ static int cr_map_type(CrGen *g, TyKind t, Buf *b) {
     int cid = ty_obj_array_class(t);
     if (cid >= 0 && cid < g->c->nclasses) {
       char cb[256];
-      cr_class_type_name(g->c->classes[cid].name, 0, cb, sizeof cb);
+      cr_emitted_class_name(g->c, cid, cb, sizeof cb);
       buf_printf(b, "Array(%s)", cb);
       return 1;
     }
@@ -1194,7 +1196,7 @@ static int cr_array_elem_type(CrGen *g, TyKind t, Buf *b) {
     int cid = ty_obj_array_class(t);
     if (cid >= 0 && cid < g->c->nclasses) {
       char cb[256];
-      cr_class_type_name(g->c->classes[cid].name, 0, cb, sizeof cb);
+      cr_emitted_class_name(g->c, cid, cb, sizeof cb);
       buf_puts(b, cb);
       return 1;
     }
@@ -1204,7 +1206,7 @@ static int cr_array_elem_type(CrGen *g, TyKind t, Buf *b) {
     int cid = ty_object_class(t);
     if (cid >= 0 && cid < g->c->nclasses) {
       char cb[256];
-      cr_class_type_name(g->c->classes[cid].name, 0, cb, sizeof cb);
+      cr_emitted_class_name(g->c, cid, cb, sizeof cb);
       buf_puts(b, cb);
       return 1;
     }
@@ -8274,23 +8276,105 @@ static int cr_sp_renamed_leaf(const char *leaf) {
   return 0;
 }
 
+/* The class the emitted declaration nests INSIDE. The registered flattened
+   name is the analyzer's unique path (`Document__Invoice__Line`), so when one
+   class's name is the other's plus `__`, that is the parent -- even when the
+   analyzer's lexical `enclosing_class` link points elsewhere (a compact path
+   whose `Invoice` resolves through a superclass ancestor: the link recorded
+   the top-level Invoice while the Ruby path is Document::Invoice::Line). The
+   Ruby name must agree with the prefix, so an unrelated name a program wrote
+   with `__` in it is not mistaken for a nesting. */
+static int cr_ruby_path_parent(Compiler *c, int ci) {
+  const char *rn = class_ruby_name(c, ci);
+  if (!rn) return 0;
+  for (int j = 0; j < c->nclasses; j++) {
+    if (j == ci) continue;
+    const char *pn = class_ruby_name(c, j);
+    if (!pn || !pn[0]) continue;
+    size_t pl = strlen(pn);
+    if (strncmp(rn, pn, pl) == 0 && rn[pl] == ':' && rn[pl + 1] == ':')
+      return 1;
+  }
+  return 0;
+}
+
+static int cr_emit_parent(Compiler *c, int ci) {
+  if (ci < 0 || ci >= c->nclasses) return -1;
+  const char *nm = c->classes[ci].name;
+  const char *rn = class_ruby_name(c, ci);
+  /* The lexical link is trusted whenever its Ruby path prefixes this class's:
+     that is the ordinary nested case, including a fully flattened name whose
+     enclosing module is registered under its bare leaf (`B__D__Foo` enc D). */
+  int ep = c->classes[ci].enclosing_class;
+  if (ep >= 0 && ep < c->nclasses) {
+    const char *prn = class_ruby_name(c, ep);
+    size_t rl = prn ? strlen(prn) : 0;
+    if (rl && rn && strncmp(rn, prn, rl) == 0 && rn[rl] == ':' && rn[rl + 1] == ':')
+      return ep;
+  }
+  /* A compact path can carry a correct Ruby path but the WRONG lexical link
+     (`class Invoice::Line` inside Receipt resolved through the superclass:
+     the link names the top-level Invoice while the path is
+     Document::Invoice::Line). The registered flattened name still encodes the
+     real path, so take the LONGEST other class name that prefixes it. */
+  int best = -1;
+  size_t bl = 0;
+  if (nm) {
+    for (int j = 0; j < c->nclasses; j++) {
+      if (j == ci) continue;
+      const char *pn = c->classes[j].name;
+      if (!pn) continue;
+      size_t pl = strlen(pn);
+      if (pl <= bl || strncmp(nm, pn, pl) != 0 || nm[pl] != '_' || nm[pl + 1] != '_')
+        continue;
+      const char *prn = class_ruby_name(c, j);
+      if (!rn || !prn) continue;
+      size_t rl = strlen(prn);
+      if (strncmp(rn, prn, rl) != 0 || rn[rl] != ':' || rn[rl + 1] != ':')
+        continue;
+      best = j; bl = pl;
+    }
+  }
+  return best >= 0 ? best : ep;
+}
+
+/* The segment a class contributes to its EMITTED (Crystal) name. The emitter
+   nests a nested class inside its enclosing type, so only the leaf is written
+   there; a top-level class keeps its whole registered name (which may be the
+   `_Salt__Path` spelling qualify_colliding_classes gives a top-level clash).
+   The leaf is taken from the Ruby path `class_ruby_name` rebuilds, so a
+   collision rename (`WebPush__Connections` for `WebPush::Connections`) is
+   emitted as the Ruby segment: the declaration then carries the same name
+   every `WebPush::Connections` reference spells. */
+static const char *cr_emitted_seg(Compiler *c, int ci, char *buf, size_t n) {
+  ClassInfo *cl = &c->classes[ci];
+  int ep = cr_emit_parent(c, ci);
+  if (ep < 0) {
+    cr_class_type_name(cl->name, 0, buf, n);
+    return buf;
+  }
+  const char *rn = class_ruby_name(c, ci);
+  const char *leaf = cl->name;
+  if (rn) {
+    const char *last = strrchr(rn, ':');
+    if (last && last[1]) leaf = last + 1;
+    else leaf = rn;
+  }
+  cr_class_type_name(leaf, 1, buf, n);
+  return buf;
+}
+
 static const char *cr_emitted_class_name(Compiler *c, int ci, char *buf, size_t n) {
   int chain[16], depth = 0;
-  for (int k = ci; k >= 0 && depth < 16; k = c->classes[k].enclosing_class)
+  for (int k = ci; k >= 0 && depth < 16; k = cr_emit_parent(c, k))
     chain[depth++] = k;
   buf[0] = '\0';
   for (int i = depth - 1; i >= 0; i--) {
-    const char *seg = c->classes[chain[i]].name;
-    if (!seg) continue;
+    char seg[256];
+    cr_emitted_seg(c, chain[i], seg, sizeof seg);
+    if (!seg[0]) continue;
     if (buf[0]) strncat(buf, "::", n - strlen(buf) - 1);
-    /* A class emitted under the stdlib-collision spelling (`Box` -> `Sp_Box`)
-       is named by its Crystal spelling in a type position (`is_a?(Box)`). */
-    if (i == 0 && cr_sp_renamed_leaf(seg)) {
-      char cb[160];
-      cr_class_type_name(seg, 1, cb, sizeof cb);
-      strncat(buf, cb, n - strlen(buf) - 1);
-    } else
-      strncat(buf, seg, n - strlen(buf) - 1);
+    strncat(buf, seg, n - strlen(buf) - 1);
   }
   return buf;
 }
@@ -8461,10 +8545,29 @@ static const char *cr_exception_superclass(CrGen *g, ClassInfo *ci) {
 static const char *cr_exception_operand(CrGen *g, int id) {
   if (id < 0) return NULL;
   NodeKind k = nt_kind(g->nt, id);
-  if (k == NK_ConstantReadNode) return nt_str(g->nt, id, "name");
+  if (k == NK_ConstantReadNode) {
+    const char *n = nt_str(g->nt, id, "name");
+    int uci = n ? comp_class_index(g->c, n) : -1;
+    if (uci >= 0 && uci < g->c->nclasses) {
+      const char *rn = class_ruby_name(g->c, uci);
+      if (rn) return rn;
+    }
+    return n;
+  }
   if (k != NK_ConstantPathNode) return NULL;
   const char *leaf = nt_str(g->nt, id, "name");
   if (!leaf) return NULL;
+  /* A path or leaf that names a USER class answers its Ruby-visible name: the
+     PATH nodes carry the flattened spelling qualify_colliding_classes gave the
+     class (`Storage::Storage__WriteError`), while the rescue clause and the
+     stdlib table expect `Storage::WriteError`. */
+  {
+    int uci = comp_class_index(g->c, leaf);
+    if (uci >= 0 && uci < g->c->nclasses) {
+      const char *rn = class_ruby_name(g->c, uci);
+      if (rn) return rn;
+    }
+  }
   /* Build the full A::B::C path by walking the parent chain. `Math::DomainError`
      has parent ConstantReadNode(Math); deeper paths are rare but legal. */
   int cur = nt_ref(g->nt, id, "parent");
@@ -9946,6 +10049,22 @@ static void cr_emit_const_path(CrGen *g, int id, Buf *b) {
       return;
     }
   }
+  /* A leaf qualify_colliding_classes flattened (`WebPush__Connections`) can
+     only name its class at the TOP level of the emitted file; the declaration
+     itself is nested under `module WebPush`, so the reference must be too.
+     Emit the class's whole emitted name and skip the parent walk (which would
+     otherwise prepend the same module a second time). */
+  {
+    const char *ln = nt_str(g->nt, id, "name");
+    int lci = ln ? comp_class_index(g->c, ln) : -1;
+    if (lci >= 0 && lci < g->c->nclasses && ln && strstr(ln, "__") &&
+        g->c->classes[lci].enclosing_class >= 0) {
+      char cbuf[512];
+      cr_emitted_class_name(g->c, lci, cbuf, sizeof cbuf);
+      buf_puts(b, cbuf);
+      return;
+    }
+  }
   /* `Float::INFINITY` is a constant PATH whose leaf has no Crystal member, so
      the whole path is what decides: remap when the path has an exact Crystal
      spelling, refuse when it names something Crystal does not define. A nested
@@ -9978,6 +10097,9 @@ static void cr_emit_const_path(CrGen *g, int id, Buf *b) {
       } else buf_puts(b, n ? n : "");
     }
   }
+  /* An absolute path (`::Helper`) has no parent node: keep Crystal's leading
+     `::` so it cannot bind an enclosing module's same-named constant. */
+  else buf_puts(b, "::");
   buf_puts(b, "::");
   const char *nm = nt_str(g->nt, id, "name");
   if (nm && (nm[0] == '_' || cr_sp_renamed_leaf(nm))) {
@@ -10764,6 +10886,19 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
           }
           if (store_elem) {
             buf_printf(b, "SpClassName.new(\"%s\")", n);
+            return;
+          }
+        }
+        /* A collision-renamed class read by its flattened name resolves only
+           under its emitted nesting (`WebPush::Connections`); see
+           cr_emit_const_path. */
+        {
+          int uci = comp_class_index(g->c, n);
+          if (uci >= 0 && uci < g->c->nclasses && strstr(n, "__") &&
+              g->c->classes[uci].enclosing_class >= 0) {
+            char cbuf[512];
+            cr_emitted_class_name(g->c, uci, cbuf, sizeof cbuf);
+            buf_puts(b, cbuf);
             return;
           }
         }
@@ -17882,7 +18017,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         }
         if (!has) continue;
         char cb[256];
-        cr_class_type_name(cl->name, 0, cb, sizeof cb);
+        cr_emitted_class_name(g->c, i, cb, sizeof cb);
         buf_printf(b, " when %s then ", cb);
         cr_emit_recv(g, recv, b);
         buf_printf(b, ".%s = ", wn);
@@ -25369,14 +25504,40 @@ static int cr_emit_const_path_text(CrGen *g, int id, Buf *b) {
   if (k == NK_ConstantReadNode) {
     const char *n = nt_str(g->nt, id, "name");
     if (!n || !n[0]) return 0;
+    int ci = comp_class_index(g->c, n);
+    if (ci >= 0 && ci < g->c->nclasses && strstr(n, "__") &&
+        g->c->classes[ci].enclosing_class >= 0) {
+      char cbuf[512];
+      cr_emitted_class_name(g->c, ci, cbuf, sizeof cbuf);
+      buf_puts(b, cbuf);
+      return 1;
+    }
     buf_puts(b, n);
     return 1;
   }
   if (k != NK_ConstantPathNode) return 0;
+  /* See cr_emit_const_path: a flattened collision name names its class only
+     by the emitted, nested spelling. */
+  {
+    const char *ln = nt_str(g->nt, id, "name");
+    int lci = ln ? comp_class_index(g->c, ln) : -1;
+    if (lci >= 0 && lci < g->c->nclasses && ln && strstr(ln, "__") &&
+        g->c->classes[lci].enclosing_class >= 0) {
+      char cbuf[512];
+      cr_emitted_class_name(g->c, lci, cbuf, sizeof cbuf);
+      buf_puts(b, cbuf);
+      return 1;
+    }
+  }
   int par = nt_ref(g->nt, id, "parent");
   const char *n = nt_str(g->nt, id, "name");
   if (par >= 0) {
     if (!cr_emit_const_path_text(g, par, b)) return 0;
+    buf_puts(b, "::");
+  } else {
+    /* A ConstantPathNode with no parent is the ABSOLUTE form (`::Helper`):
+       Crystal needs the same leading `::`, or the name resolves lexically to a
+       same-named constant in the enclosing module. */
     buf_puts(b, "::");
   }
   if (!n || !n[0]) return 0;
@@ -25433,7 +25594,7 @@ static int cr_include_decl(CrGen *g, ClassInfo *ci, int id, Buf *b) {
           if (cr_subtree_has_kind(g, tail, NK_NilNode)) return 0;
         }
         char cb[256];
-        cr_class_type_name(g->c->classes[cid].name, 0, cb, sizeof cb);
+        cr_emitted_class_name(g->c, cid, cb, sizeof cb);
         if (emitted) buf_puts(b, "\n");
         cr_indent(b, 1);
         buf_printf(b, "include Comparable(%s)\n", cb);
@@ -25464,7 +25625,17 @@ static int cr_include_decl(CrGen *g, ClassInfo *ci, int id, Buf *b) {
       }
       if (!emitted) { cr_indent(b, 1); buf_puts(b, "include "); emitted = 1; }
       else buf_puts(b, ", ");
-      buf_puts(b, g->c->classes[mod].name);
+      {
+        /* Name the module the analyzer RESOLVED, absolutely: a bare leaf can
+           bind a same-named constant in an enclosing module at Crystal's
+           compile time (`include Helper` inside `module Outer` named
+           Outer::Helper although Ruby's `include ::Helper` named the top-level
+           one). */
+        char incb[512];
+        cr_emitted_class_name(g->c, mod, incb, sizeof incb);
+        buf_puts(b, "::");
+        buf_puts(b, incb);
+      }
       continue;
     }
     /* `Math` is includable in Crystal and exposes PI/E lexically, matching
@@ -25930,6 +26101,14 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
          top-level child must read `Jobs::Jobs__Queue` -- the bare flattened
          name is undefined at the top level. */
       cr_emitted_class_name(g->c, par, supbuf, sizeof supbuf);
+      /* A nested declaration resolves a bare parent name lexically, so an
+         outer `class Foo` could bind the class being defined (Ruby reads the
+         header in the enclosing scope). Spell the parent absolutely. */
+      if (ci->enclosing_class >= 0 && supbuf[0]) {
+        char tmp[512];
+        snprintf(tmp, sizeof tmp, "::%s", supbuf);
+        snprintf(supbuf, sizeof supbuf, "%s", tmp);
+      }
       sup = supbuf;
     }
     /* A user exception class whose Ruby base is not an emitted user class
@@ -25943,7 +26122,11 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
        Int is a struct, and redefining a stdlib method in a `struct Int` reopen
        overrides it (verified with `digits`). */
     char cbuf[512];
-    cr_class_type_name(ci->name, depth > 0, cbuf, sizeof cbuf);
+    /* The declaration sits inside its enclosing type, so write only the leaf
+       (a collision rename's flattened name would otherwise double the module
+       prefix: `module WebPush; class WebPush__Connections` is
+       WebPush::WebPush__Connections in Crystal, not Ruby's WebPush::Connections). */
+    cr_emitted_seg(g->c, (int)(ci - g->c->classes), cbuf, sizeof cbuf);
     if (!is_module && ci->name && sp_streq(ci->name, "Integer"))
       buf_puts(b, "struct Int\n");
     /* Ruby's `class Float` is Crystal's Float64 and `class Symbol` is
@@ -26194,7 +26377,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
          Typed to the class so `a == b` dispatches here while `a == nil` / a foreign
          type still falls through to Object#== (identity) -- matching Ruby's answer. */
       { char cb2[512];
-        cr_class_type_name(ci->name, 0, cb2, sizeof cb2);
+        cr_emitted_class_name(g->c, (int)(ci - g->c->classes), cb2, sizeof cb2);
         buf_printf(b, "  def ==(other : %s)\n", cb2); }
       for (int i = 0; i < ci->nivars; i++)
         buf_printf(b, "    return false unless %s == other.%s\n", ci->ivars[i], ci->ivars[i] + 1);
@@ -26374,7 +26557,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
              its Crystal declaration is opened inside the declaring module --
              otherwise the declaration sits in B while every use spells it
              `B::D::...` (the spelling cr_emitted_class_name answers). */
-          int enc = g->c->classes[ci].enclosing_class;
+          int enc = cr_emit_parent(g->c, ci);
           char curname[256], encname[256];
           curname[0] = encname[0] = '\0';
           if (g->cur_class >= 0 && g->cur_class < g->c->nclasses)
@@ -26385,8 +26568,27 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
           int qualified = cpd >= 0 && nt_kind(g->nt, cpd) == NK_ConstantPathNode;
           int wrap = qualified && enc >= 0 && enc != g->cur_class && encname[0] &&
                      strcmp(encname, curname) != 0;
-          const char *leafseg = NULL;
+          /* The parent must be reachable from the class body being written:
+             either the current class itself, or a type nested inside it (then
+             the leaf reopens it). A compact path whose parent lives in a
+             SIBLING namespace (`class Invoice::Line` inside `class Receipt`,
+             where `Invoice` resolves to Document::Invoice through the
+             superclass) cannot be nested here at all -- Crystal would define
+             Receipt::Document::Invoice. Name the construct instead of writing a
+             class under the wrong path. */
           if (wrap) {
+            size_t cl = strlen(curname);
+            int desc = cl == 0 ||
+                       (strncmp(encname, curname, cl) == 0 &&
+                        encname[cl] == ':' && encname[cl + 1] == ':');
+            if (!desc) {
+              cr_mark_unsupported(g, arr[i],
+                "a compact-path class whose parent is outside the enclosing "
+                "lexical namespace (Crystal cannot nest it under that parent "
+                "from this class body)");
+              continue;
+            }
+            const char *leafseg = NULL;
             const char *ls = strstr(encname, "::");
             while (ls) { leafseg = ls + 2; ls = strstr(ls + 2, "::"); }
             if (leafseg && *leafseg)
@@ -26483,6 +26685,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
              (a type is hoisted, so emitting here would reorder the output). */
           g->cb_cls[g->ncb] = (int)(ci - g->c->classes);
           g->cb_node[g->ncb] = arr[i];
+          g->cb_def[g->ncb] = node;
           g->ncb++;
           g->uses_class_body_stmt = 1;
         } else if (!risky && depth == 0) {
@@ -26732,7 +26935,7 @@ static void cr_emit_sp_box_send_overload(Compiler *c, ClassInfo *ci, Buf *b,
     buf_printf(&body, "    when \"%s\" then sp_box(v.val.%s())\n", arms[k], cr_def_name(arms[k]));
 
   { char cb4[512];
-    cr_class_type_name(ci->name, 0, cb4, sizeof cb4);
+    cr_emitted_class_name(c, (int)(ci - c->classes), cb4, sizeof cb4);
     buf_printf(b, "def sp_box_send(v : SpBox(%s), name : String, args : Array(SpValue)) : SpValue\n",
                cb4); }
   buf_puts(b, "  unless args.empty?\n");
@@ -27329,7 +27532,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
              the top level left that constant undefined. The nested-in-a-body
              case opens its declaring module the same way. */
           int wrapped = 0;
-          int enc = c->classes[ci].enclosing_class;
+          int enc = cr_emit_parent(c, ci);
           if (enc >= 0 && enc < c->nclasses && cp >= 0 &&
               nt_kind(nt, cp) == NK_ConstantPathNode) {
             char encname[256];
@@ -27389,14 +27592,20 @@ char *codegen_program_crystal(const NodeTable *nt) {
         int cp8 = nt_ref(nt, tstmts[k], "constant_path");
         if (cp8 >= 0) cn8 = nt_str(nt, cp8, "name");
         int ci8 = cn8 ? comp_class_index(c, cn8) : -1;
+        /* Only the declaration that RECORDED them runs them: a class with
+           several reopenings (`module M; end` and later `module M; p 1; end`)
+           would otherwise replay every recorded statement at each reopen and
+           print it once per occurrence. */
         int any8 = 0;
-        for (int j8 = 0; j8 < g.ncb; j8++) if (g.cb_cls[j8] == ci8) any8 = 1;
+        for (int j8 = 0; j8 < g.ncb; j8++)
+          if (g.cb_cls[j8] == ci8 && g.cb_def[j8] == tstmts[k]) any8 = 1;
         if (ci8 >= 0 && any8) {
           char cbuf8[512];
           cr_emitted_class_name(c, ci8, cbuf8, sizeof cbuf8);
           buf_printf(&b, "%s %s\n", kk == NK_ModuleNode ? "module" : "class", cbuf8);
           for (int j8 = 0; j8 < g.ncb; j8++)
-            if (g.cb_cls[j8] == ci8) cr_emit_stmt(&g, g.cb_node[j8], &b, 1);
+            if (g.cb_cls[j8] == ci8 && g.cb_def[j8] == tstmts[k])
+              cr_emit_stmt(&g, g.cb_node[j8], &b, 1);
           buf_puts(&b, "end\n");
         }
         continue;
@@ -27570,7 +27779,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "end\n");
     for (int i = 0; i < npn; i++) {
       char cn[256];
-      cr_class_type_name(c->classes[npc[i]].name, 0, cn, sizeof cn);
+      cr_emitted_class_name(c, npc[i], cn, sizeof cn);
       buf_printf(&b, "def sp_nil_pred(x : %s) : Bool\n  x.sp_nil_pred_user()\nend\n", cn);
     }
     buf_puts(&b, "\n");
@@ -29833,7 +30042,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
          declaration says so), so its `<=>` overload takes Crystal's native Int
          rather than a type named Integer. */
       if (sp_streq(cl->name, "Integer")) snprintf(cb, sizeof cb, "Int");
-      else cr_class_type_name(cl->name, 0, cb, sizeof cb);
+      else cr_emitted_class_name(g.c, ci, cb, sizeof cb);
       buf_printf(&b,
         "def sp_cmp_user(x : %s, y : %s) : Int32\n"
         "  r = x <=> y\n"

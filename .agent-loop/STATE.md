@@ -1,14 +1,57 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 728: mixed boxed/direct local writes — 1
-  BUILDFAIL→PASS)
-Base commit: `d88388dd2` (iteration 727, mixed-write unbox measured)
+Last updated: 2026-11-05 (iteration 729: compact-class-path naming model — 2 PASS)
+Base commit: `e7c7623fc` (iteration 728 plus the two tooling commits)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,624 at HEAD**
-(725 and 728 landed after the run); DIFF **32** adopted (0 fixable, 26
-structural / 6 environmental, **0 rows owed**); BUILDFAIL **268 at HEAD**;
-EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,233 at HEAD**. Corpus is **9,159**
+PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,626 at HEAD**
+(725, 728 and 729 landed after the run); DIFF **32** adopted (0 fixable, 26
+structural / 6 environmental, **0 rows owed**); BUILDFAIL **267 at HEAD**;
+EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,232 at HEAD**. Corpus is **9,159**
 programs.
+
+Status (iteration 729, 2026-11-05): **Ruby-faithful emitted names for
+collision-renamed classes (2 PASS).** `test_compact_class_path_namespace`'s
+`class WebPush::Connections` (renamed by qualify_colliding_classes because
+`Connections`/`HTTP` also exist elsewhere) was declared inside `module WebPush`
+under its full flattened name, so Crystal saw `WebPush::WebPush__Connections`;
+the `include`, the `is_a?` path and every constant path were undefined. The
+naming model now emits Ruby's path: `cr_emitted_seg` contributes only the leaf
+relative to its parent, in the declaration and in `cr_emitted_class_name`;
+every class-index type position uses the emitted name; a constant path/read
+whose leaf is a flattened nested class short-circuits; `include` names the
+RESOLVED module absolutely (`include ::M`); a superclass in a nested declaration
+is absolute (`< ::Foo`); `cr_exception_operand` answers the user class's Ruby
+name; and a detached class-body statement is tied to the DECLARATION node that
+recorded it (a reopen no longer replays another reopen's statements).
+`cr_emit_parent` trusts the lexical link when its Ruby path prefixes the
+class's, else the longest registered prefix (a compact path resolved through a
+superclass ancestor); the first version trusted the name prefix only and
+regressed two PASSes, caught by the targeted subset. A sibling-namespace
+compact path is now a named refusal. Two gains, byte-identical to CRuby:
+`test_compact_class_path_namespace` BUILDFAIL→**PASS** and
+`test_nested_bundled_name_lexical` REFUSED→**PASS**. Manifest delta 52
+programs, all collision/naming/exception-name users; the whole 52-program
+subset re-ran 43 PASS / 9 BUILDFAIL with exactly those two transitions — no
+PASS regression, no new DIFF. Gate green (`JOBS=12`; manifest PASS, inventory
+PASS at 32 rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD:
+**PASS 1,626 expected / DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 /
+BUILDFAIL 267 expected / REFUSED 7,232**. Recorded in
+`experiments/2026-11-05-compact-class-path-naming.md`.
+
+Next item, evidence-ordered: (1) `assoc`/`rassoc` on a boxed HASH with
+`Hash#to_proc`; (2) the boxed merge-block value model (`sp_hash_merge_any`);
+(3) the mutable-String VALUE model; (4) the class-value `.new` / raise surface
+(`test_raise_class_value_user_method`, `test_poly_set_backtrace`); (5) the
+re-iterable enumerator value (`peek`/`rewind`; `test_issue_3229`); (6) the
+bound-method VALUE model (134 programs); (7) a compile-time `define_method`;
+(8) the METHOD-VERSION family (10 DIFF rows); (9) the class-display row
+`test_class_own_to_s_inspect_display`; (10) `value_leaves_logic` /
+`nested_while_shared_header`; (11) the `Time.parse`/`rfc2822`/`httpdate` class
+parsers, Time#localtime/#utc, Time#to_a and `Time#to_r`; (12) the per-name
+refusal remainder (`<<` 147, `respond_to?` 58); (13) the sibling-namespace
+compact path (`compact_path_ancestor_parent`) needs a hoisted class-declaration
+pass; (14) the BUILDFAIL frontier (267 — re-run the survey for the next
+singleton).
 
 Status (iteration 728, 2026-11-05): **mixed boxed/direct local writes (1
 BUILDFAIL→PASS).** The 727 item: `it = Item.new(-1); it = h["k9"]` emitted

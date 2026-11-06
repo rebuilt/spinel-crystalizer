@@ -2401,6 +2401,16 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       structural, and the residual refusals cluster around representation rungs
       (Proc/lambda, Method and class objects, Rational/Complex, poly dispatch,
       nilable ivars, boxed array/hash stores) and the `pack`/`unpack` surface.
+      Iteration 729 lands the naming model for a collision-renamed class: the
+      declaration and every type/constant reference now spell Ruby's path
+      (`WebPush::Connections`) rather than the doubled emitted nesting, with
+      absolute `::` for an include/superclass inside a namespace, the resolved
+      Ruby name for a rescue operand, and the compact-path parent taken from
+      the Ruby path when the lexical link points at a superclass ancestor.
+      `test_compact_class_path_namespace` BUILDFAIL→PASS and
+      `test_nested_bundled_name_lexical` REFUSED→PASS over a 52-program
+      manifest delta (0 PASS regressions, 0 new DIFF), so the next adoption
+      should read **1,626 PASS, DIFF 32**, BUILDFAIL **267**, REFUSED **7,232**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

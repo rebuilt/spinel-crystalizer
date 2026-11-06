@@ -7877,6 +7877,46 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 729: Ruby-faithful emitted names for collision-renamed classes (2 PASS) (2026-11-05)
+
+`test_compact_class_path_namespace` (`class WebPush::Connections` beside
+`module Net; class HTTP` and `WebPush::Connections::HTTP`) emitted a
+collision-renamed class under its FLATTENED registered name inside its module
+(`module WebPush; class WebPush__Connections`), so Crystal knew it as
+`WebPush::WebPush__Connections`; `include WebPush::Connections::Stages`,
+`is_a?(::WebPush::Connections::HTTP)` and every constant path were undefined.
+The naming model now emits the Ruby path: `cr_emitted_seg` contributes only the
+leaf relative to its parent, both in the declaration and in
+`cr_emitted_class_name` (a top-level class keeps its registered name). Every
+class-index type position (type mapping, `case` arms, `Comparable(T)`, Struct
+`==`, `sp_box_send`, `sp_cmp_user`, `sp_nil_pred`, obj-array elements) goes
+through `cr_emitted_class_name`; a constant path/read whose leaf is a flattened
+nested class short-circuits to it; `include` names the RESOLVED module
+absolutely (`include ::M`) and an absolute path keeps its leading `::`;
+a superclass inside a nested declaration is absolute (`< ::Foo`), otherwise
+`module G; class Foo < Foo` reopened the class being defined; and
+`cr_exception_operand` answers the user class's Ruby name instead of the
+flattened node spelling. `cr_emit_parent` trusts the lexical link when its Ruby
+path prefixes the class's and otherwise takes the longest registered prefix,
+which keeps ordinary nested modules (`B__D__Foo` with enclosing `D`) intact —
+the first version trusted the name prefix only and regressed two baselined
+PASSes, caught by the targeted subset. A sibling-namespace compact path
+(`class Invoice::Line` inside `Receipt`, where `Invoice` resolves through the
+superclass to `Document::Invoice`) cannot be nested from that class body and is
+now a named refusal. Separately, Pass 2 records the DECLARATION node with each
+detached class-body statement (`cb_def`); previously every reopening of the
+same type replayed every recorded statement, so the target's
+`module WebPush; p ...; end` printed once per earlier `module WebPush`.
+Manifest delta 52 programs, all collision/naming/exception-name users; the full
+52-program subset re-ran 43 PASS / 9 BUILDFAIL with exactly two transitions:
+`test_compact_class_path_namespace` BUILDFAIL→**PASS** and
+`test_nested_bundled_name_lexical` REFUSED→**PASS**, both byte-identical to
+CRuby; 0 PASS regressions, 0 new DIFF. Gate green (`JOBS=12`; manifest PASS,
+inventory PASS at 32 rows, ledger agree=108 refuse=19 diverge=2). Counts at
+HEAD: **PASS 1,626 expected / DIFF 32 (0 fixable; 0 rows owed) / EXITDIFF 2 /
+BUILDFAIL 267 expected / REFUSED 7,232**. Recorded in
+`experiments/2026-11-05-compact-class-path-naming.md`.
+
 ### M3 iteration 728: a local with boxed and direct writes becomes one SpValue (1 BUILDFAIL→PASS) (2026-11-05)
 
 The 727 item: `it = Item.new(-1); it = h["k9"]; p it.n` emitted `it.n()` on
