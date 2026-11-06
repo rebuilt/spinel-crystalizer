@@ -367,6 +367,8 @@ typedef struct {
                            one); the helper is appended only then. */
   int uses_str_hash_to_poly; /* a String-keyed concrete Hash widened to
                                 Hash(String, SpValue) at a poly-slot local. */
+  int uses_respond_any; /* `respond_to?(:name)` on a boxed value went through
+                           the emitted per-class name table. */
   int uses_const_get;   /* a dynamic `const_get(sym)` was emitted as the
                            program-constant dispatch helper. */
   NameSet struct_defs;  /* "c<ci>:<name>" methods synthesized from a Struct
@@ -16643,6 +16645,22 @@ static const char *cr_const_get_literal(CrGen *g, const char *sym) {
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
+  /* `respond_to?(:name)` on a BOXED value: the runtime name table answers from
+     the box's class (Crystal has no respond_to? and the per-class sp_box_send
+     arms are zero-argument only). */
+  if (recv >= 0 && block < 0 && argc == 1 && name &&
+      sp_streq(name, "respond_to?") &&
+      nt_kind(g->nt, argv[0]) == NK_SymbolNode &&
+      (cr_node_is_spvalue(g, recv) || cr_recv_boxed(g, recv))) {
+    const char *sname = nt_str(g->nt, argv[0], "value");
+    if (sname) {
+      g->uses_respond_any = 1;
+      buf_puts(b, "sp_respond_any(");
+      cr_emit_recv(g, recv, b);
+      buf_printf(b, ", \"%s\")", sname);
+      return 1;
+    }
+  }
   /* `const_get(:X)` on a literal name: the program constant is statically
      known, so the dynamic lookup folds to its spelling. A computed name goes
      through the emitted program-constant dispatch. */
@@ -28386,6 +28404,14 @@ char *codegen_program_crystal(const NodeTable *nt) {
         if (drecv >= 0 && (nt_kind(nt, drecv) == NK_ConstantReadNode ||
                            nt_kind(nt, drecv) == NK_ConstantPathNode))
           dcls = comp_class_index(c, nt_str(nt, drecv, "name"));
+        /* A singleton def on an OBJECT (`def (obj).m`): its method belongs to
+           the synthesized `<Host>__sg_N` class, and Ruby defines it at the
+           statement's POSITION (an earlier use must not see it), so Pass 2
+           emits it. */
+        if (s && dcls < 0 && drecv >= 0 && s->class_id >= 0 &&
+            s->class_id < c->nclasses && c->classes[s->class_id].name &&
+            strstr(c->classes[s->class_id].name, "__sg_"))
+          continue;
         if (s && s->class_id >= 0 && s->class_id < c->nclasses && dcls >= 0) {
           char cb[512];
           cr_emitted_class_name(c, s->class_id, cb, sizeof cb);
@@ -28417,6 +28443,17 @@ char *codegen_program_crystal(const NodeTable *nt) {
     if (cl2->enclosing_class < 0 || cl2->is_native_class || cl2->def_node < 0)
       continue;
     cr_emit_sp_box_overload(c, ci2, &b, 0);
+  }
+
+  /* A synthesized singleton class (`def (obj).m` gives the analyzer a
+     `<Host>__sg_N` class that carries the singleton method; the object's
+     constructor names it). It has no ClassNode statement, so declare it here. */
+  for (int ci9 = 0; ci9 < c->nclasses; ci9++) {
+    ClassInfo *cl9 = &c->classes[ci9];
+    if (!cl9->name || !strstr(cl9->name, "__sg_") || cl9->def_node < 0 ||
+        cl9->is_native_class)
+      continue;
+    cr_emit_class(&g, cl9, &b, 0, 0, -1);
   }
 
   /* Pass 2: executable top-level statements, in source order. */
@@ -28452,7 +28489,22 @@ char *codegen_program_crystal(const NodeTable *nt) {
         }
         continue;
       }
-      if (kk == NK_DefNode) continue;
+      if (kk == NK_DefNode) {
+        Scope *s9 = cr_scope_for_def(c, tstmts[k]);
+        int r9 = s9 && s9->def_node >= 0 ? nt_ref(nt, s9->def_node, "receiver") : -1;
+        if (s9 && r9 >= 0 && s9->class_id >= 0 && s9->class_id < c->nclasses &&
+            c->classes[s9->class_id].name &&
+            strstr(c->classes[s9->class_id].name, "__sg_")) {
+          char cb9[512];
+          cr_emitted_class_name(c, s9->class_id, cb9, sizeof cb9);
+          if (cb9[0]) {
+            buf_printf(&b, "class %s\n", cb9);
+            cr_emit_method(&g, s9, &b);
+            buf_puts(&b, "end\n");
+          }
+        }
+        continue;
+      }
       /* A top-level `include Math` is a marker (see the pre-scan); Crystal has
          no top-level mixin, and the bare calls are mapped at their sites. */
       if (kk == NK_CallNode && g.includes_math) {
@@ -29061,6 +29113,76 @@ char *codegen_program_crystal(const NodeTable *nt) {
 
   /* Hash#replace with matching K/V (see cr_emit_call_special). Appended only
      when used. */
+  /* `respond_to?(:name)` on a boxed value: the emitted per-class name table
+     (public instance methods, readers, writers and Struct members, through the
+     ancestor chain). A raw scalar answers false for a user method. */
+  if (g.uses_respond_any) {
+    buf_puts(&b, "def sp_respond_any(v : SpValue, name : String) : Bool\n"
+                 "  r = v.raw\n"
+                 "  r = r.val if r.is_a?(SpBox)\n"
+                 "  cname = sp_ruby_class_name(r)\n"
+                 "  if (sgi = cname.index(\"__sg_\"))\n"
+                 "    cname = cname[0, sgi]\n"
+                 "  end\n"
+                 "  case cname\n");
+    for (int ci = 0; ci < g.c->nclasses; ci++) {
+      ClassInfo *cl = &g.c->classes[ci];
+      if (cl->is_native_class || !cl->name || !cl->name[0] ||
+          strstr(cl->name, "__sg_") ||
+          !(cl->name[0] >= 'A' && cl->name[0] <= 'Z'))
+        continue;
+      char cb[512];
+      cr_emitted_class_name(g.c, ci, cb, sizeof cb);
+      if (!cb[0]) continue;
+      const char *rn = class_ruby_name(g.c, ci);
+      if (!rn) continue;
+      buf_printf(&b, "  when \"%s\" then [", rn);
+      int first = 1;
+      for (int c2 = ci, guard = 0; c2 >= 0 && c2 < g.c->nclasses && guard < 64;
+           c2 = cr_emitted_parent(g.c, &g.c->classes[c2]), guard++) {
+        for (int s2 = 1; s2 < g.c->nscopes; s2++) {
+          Scope *sc = &g.c->scopes[s2];
+          if (sc->class_id != c2 || sc->is_cmethod || sc->def_node < 0 ||
+              !sc->name || sc->name[0] == '_')
+            continue;
+          buf_printf(&b, first ? "\"%s\"" : ", \"%s\"", sc->name);
+          first = 0;
+        }
+        /* The object-singleton classes of this host (`A__sg_N`) contribute
+           their methods to the host's arm: the runtime name of an instance is
+           the host's (singleton classes are invisible in Ruby's #name). */
+        for (int j = 0; j < g.c->nclasses; j++) {
+          const char *jn = g.c->classes[j].name;
+          size_t hl = strlen(g.c->classes[c2].name);
+          if (!jn || strncmp(jn, g.c->classes[c2].name, hl) != 0 ||
+              strncmp(jn + hl, "__sg_", 5) != 0)
+            continue;
+          for (int s2 = 1; s2 < g.c->nscopes; s2++) {
+            Scope *sc = &g.c->scopes[s2];
+            if (sc->class_id != j || sc->is_cmethod || sc->def_node < 0 ||
+                !sc->name || sc->name[0] == '_')
+              continue;
+            buf_printf(&b, first ? "\"%s\"" : ", \"%s\"", sc->name);
+            first = 0;
+          }
+        }
+        ClassInfo *cl2 = &g.c->classes[c2];
+        for (int i = 0; i < cl2->nreaders; i++)
+          if (cl2->readers[i]) {
+            buf_printf(&b, first ? "\"%s\"" : ", \"%s\"", cl2->readers[i]);
+            first = 0;
+          }
+        for (int i = 0; i < cl2->nwriters; i++)
+          if (cl2->writers[i]) {
+            buf_printf(&b, first ? "\"%s=\"" : ", \"%s=\"", cl2->writers[i]);
+            first = 0;
+          }
+      }
+      buf_puts(&b, "].includes?(name)\n");
+    }
+    buf_puts(&b, "  else false\n  end\nend\n\n");
+  }
+
   /* A computed `const_get(sym)`: dispatch over the program's literal-named
      constants (the reflection surface Ruby answers; a miss raises NameError).
      Appended only when used. */

@@ -7877,6 +7877,31 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 750: object-singleton classes and boxed respond_to? (2 BUILDFAIL→PASS, 1 new DIFF) (2026-11-05)
+
+`def (obj).m` gives the analyzer a synthesized `<Host>__sg_N` class; the object
+was constructed as `ParenReceiver__sg_2.new()` but no such class was declared,
+and the singleton def was emitted as a bare top-level `def answer`. The emitter
+now declares every synthesized `*__sg_*` class with a def after Pass 1, skips a
+top-level `def (obj).m` in Pass 1 and emits it in Pass 2 at the statement's
+position inside `class <sg-class>` (Ruby defines it there), and routes
+`respond_to?(:literal)` on a boxed value through the gated
+`sp_respond_any(v, name)` — unbox an SpBox, normalise an `__sg_` runtime class
+name to its host, and answer from an emitted per-class table (instance defs,
+readers, writers and the host's object-singleton methods through the ancestor
+chain). Manifest delta 3 programs:
+`test_singleton_deep_paren_receiver` and
+`test_singleton_parent_object_poly_dispatch` BUILDFAIL→**PASS**, and
+`test_case_when_matcher_any_subject` BUILDFAIL→**DIFF** — Crystal hoists type
+bodies, so `def M.===` is visible to the `case` written before it (the known
+METHOD-VERSION family; its inventory row is owed at adoption, since the
+inventory gate rejects rows for programs the committed baseline still calls
+BUILDFAIL). No PASS regression. Gate green (`JOBS=12`; manifest PASS, inventory
+PASS at 32 classified rows, ledger agree=108 refuse=19 diverge=2). Counts at
+HEAD: **PASS 1,657 expected / DIFF 32 (1 new, row owed) / EXITDIFF 2 /
+BUILDFAIL 262 expected / REFUSED 7,207**. Recorded in
+`experiments/2026-11-05-object-singleton-classes.md`.
+
 ### M3 iteration 749: a top-level `def Klass.m` and the program-constant `const_get` (2 BUILDFAIL→PASS) (2026-11-05)
 
 `test_const_computed_deferred` has `def Object.read(name) = const_get(name)`.

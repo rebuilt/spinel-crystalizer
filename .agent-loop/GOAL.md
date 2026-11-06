@@ -2575,6 +2575,16 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       BUILDFAIL→PASS over a 3-program manifest delta (0 PASS regressions, 0 new
       DIFF), so the next adoption should read **1,655 PASS, DIFF 31**,
       BUILDFAIL **264**, REFUSED **7,207**.
+      Iteration 750 declares the synthesized `<Host>__sg_N` object-singleton
+      classes, defers a top-level `def (obj).m` into `class <sg-class>` at the
+      statement's position, and answers `respond_to?(:literal)` on a boxed
+      value through the per-class `sp_respond_any` name table:
+      `test_singleton_deep_paren_receiver` and
+      `test_singleton_parent_object_poly_dispatch` BUILDFAIL→PASS; one new DIFF
+      (`test_case_when_matcher_any_subject`, Crystal hoists type bodies, the
+      METHOD-VERSION family; row owed at adoption). Manifest delta 3 programs,
+      no PASS regression, so the next adoption should read **1,657 PASS, DIFF
+      32**, BUILDFAIL **262**, REFUSED **7,207**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

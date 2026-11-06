@@ -1,13 +1,37 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 749: top-level def Klass.m + const_get — 2 BUILDFAIL→PASS)
-Base commit: `be20e0d87` (iteration 748)
+Last updated: 2026-11-05 (iteration 750: object-singleton classes + boxed respond_to? — 2 PASS, 1 new DIFF)
+Base commit: `04ffff3cb` (iteration 749)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,655 at HEAD**
-(725, 728–749 landed after the run); DIFF **31 at HEAD** (32 adopted:
-0 fixable, 26 structural / 6 environmental; the `display` row is now stale and
-is removed at adoption); BUILDFAIL **264 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,207 at HEAD**. Corpus is **9,159** programs.
+PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,657 at HEAD**
+(725, 728–750 landed after the run); DIFF **32 at HEAD** (32 adopted: 0
+fixable, 26 structural / 6 environmental; the `display` row is now stale, and
+iteration 750 added `test_case_when_matcher_any_subject` as a new DIFF whose
+inventory row is owed at adoption); BUILDFAIL **262 at HEAD**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,207 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 750, 2026-11-05): **object-singleton classes and boxed
+respond_to? (2 BUILDFAIL→PASS, 1 new DIFF).** `def (obj).m` gives the analyzer
+a synthesized `<Host>__sg_N` class; the object was constructed as
+`ParenReceiver__sg_2.new()` but no such class was declared, and the singleton
+def was a bare top-level `def answer`. The emitter now declares every
+synthesized `*__sg_*` class with a def after Pass 1, defers a top-level
+`def (obj).m` to Pass 2 (emitted at the statement's position inside
+`class <sg-class>`), and routes `respond_to?(:literal)` on a boxed value
+through the gated `sp_respond_any` (unbox an SpBox, normalise an `__sg_`
+runtime class name to its host, answer from an emitted per-class table of
+instance defs/readers/writers plus the host's singleton methods through the
+ancestor chain). `test_singleton_deep_paren_receiver` and
+`test_singleton_parent_object_poly_dispatch` BUILDFAIL→**PASS**;
+`test_case_when_matcher_any_subject` BUILDFAIL→**DIFF** because Crystal hoists
+type bodies, so `def M.===` is visible to the `case` written before it (the
+METHOD-VERSION family; its inventory row is owed at adoption, since the gate
+rejects a row for a program the committed baseline still calls BUILDFAIL). No
+PASS regression. Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32
+rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,657
+expected / DIFF 32 (1 row owed) / EXITDIFF 2 / BUILDFAIL 262 expected /
+REFUSED 7,207**. Recorded in
+`experiments/2026-11-05-object-singleton-classes.md`.
 
 Status (iteration 749, 2026-11-05): **a top-level `def Klass.m` and the
 program-constant `const_get` (2 BUILDFAIL→PASS).**
@@ -183,9 +207,10 @@ EXITDIFF 2 / BUILDFAIL 260 expected / REFUSED 7,219**. Recorded in
 `experiments/2026-11-05-mut-str-slice.md`.
 
 Next item, evidence-ordered: (1) `test_const_defined_deferred_early`'s next
-seam (a `const_defined?` counterpart) and the singleton-def family's remaining
-paren/deep-receiver shapes (`test_singleton_deep_paren_*`,
-`test_singleton_parent_object_poly_dispatch`); (2) the union-MEMBER model (parked in BLOCKERS):
+seam (a `const_defined?` counterpart) and
+`test_singleton_deep_paren_class_receiver`'s `constant_shallow` seam; at
+adoption add the owed `test_case_when_matcher_any_subject` inventory row
+(method-version, structural); (2) the union-MEMBER model (parked in BLOCKERS):
 several remaining items (`Dir | Int64` method translation, `Hash|Nil` faces,
 `Int64|Range#map`, boxed-`Dir` inspect) all reduce to the emitter not knowing
 the emitted union's members; (2) `test_compact_class_path_same_leaf`'s three
