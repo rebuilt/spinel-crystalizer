@@ -1,13 +1,28 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 757: split union dispatch — 2 PASS)
-Base commit: `ab7ca6b5e` (iteration 756)
+Last updated: 2026-11-06 (iteration 758: fresh-literal class-value cast — 1 BUILDFAIL→PASS)
+Base commit: `b4d304268` (iteration 757)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,660** adopted from `20261105-233409` (0 regressions vs the 1,622
-baseline), **1,665 at HEAD** (754–755 and 757 landed after the run); DIFF
+baseline), **1,666 at HEAD** (754–755, 757 and 758 landed after the run); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL
-**251 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,209 at HEAD**. Corpus
+**250 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,209 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 758, 2026-11-06): **a fresh-literal read casts CLASS-VALUE
+elements (1 BUILDFAIL→PASS).** `test_members_reopened_builtin_cmethod` reads
+`[Room.new(7), Room, 0][1]`, statically `Room.class`, but the literal's union
+(`Int64 | Room | Room.class`) had no arm for the Struct's `self.members`. The
+element is not side-effect-free (`Room.new`), so the pure-fold cannot drop it,
+but the constant-index cast is exact: `cr_fresh_literal_elem_ty` now casts a
+`TY_CLASS` element to the metaclass its constant names
+(`<emitted class>.class`, peeled through parentheses). Manifest delta exactly
+ONE program: the target BUILDFAIL→**PASS**, byte-identical to CRuby. No PASS
+regression, no new DIFF. Gate green (`JOBS=12`; manifest PASS, inventory PASS
+at 32 rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS
+1,666 expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 250 expected / REFUSED
+7,209**. Recorded in
+`experiments/2026-11-05-fresh-literal-class-value-cast.md`.
 
 Status (iteration 757, 2026-11-06): **`split` on a union receiver dispatches at
 run time (2 PASS).** `test_split_nil_poly_receiver` (`v = pick(true);

@@ -15258,6 +15258,26 @@ static int cr_fresh_literal_elem_ty(CrGen *g, int recv, int arg, Buf *out) {
   }
   if (!mixed) return 0;
   TyKind et = comp_ntype(g->c, els[vi]);
+  /* A CLASS VALUE element (`[obj, Room, 0][1]`) is cast to the metaclass the
+     constant names, so the class-method surface resolves on the read. */
+  if (et == TY_CLASS) {
+    int en = cr_def_recv_peel(g->nt, els[vi]);
+    if (en >= 0 && (nt_kind(g->nt, en) == NK_ConstantReadNode ||
+                    nt_kind(g->nt, en) == NK_ConstantPathNode)) {
+      const char *cn = nt_str(g->nt, en, "name");
+      int ci = cn ? comp_class_index(g->c, cn) : -1;
+      if (ci >= 0 && ci < g->c->nclasses) {
+        char cb[512];
+        cr_emitted_class_name(g->c, ci, cb, sizeof cb);
+        if (cb[0]) {
+          buf_puts(out, cb);
+          buf_puts(out, ".class");
+          return 1;
+        }
+      }
+    }
+    return 0;
+  }
   /* A user-object element is cast the same way: the index is in range, so the
      read answers exactly that element, and the cast gives the receiver the
      concrete class its later index/setter calls need (a fresh

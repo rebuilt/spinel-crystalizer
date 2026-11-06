@@ -7877,6 +7877,22 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 758: a fresh-literal read casts CLASS-VALUE elements (1 BUILDFAIL→PASS) (2026-11-06)
+
+`test_members_reopened_builtin_cmethod` reads `[Room.new(7), Room, 0][1]`,
+statically `Room.class`, but the literal's union (`Int64 | Room | Room.class`)
+had no arm for the Struct's `self.members`. The element is not
+side-effect-free (`Room.new`), so the pure-fold cannot drop it, but the
+constant-index CAST is exact (the index is proven in range):
+`cr_fresh_literal_elem_ty` now casts a `TY_CLASS` element to the metaclass its
+constant names (`<emitted class>.class`, the element peeled through
+parentheses). Manifest delta exactly ONE program: the target
+BUILDFAIL→**PASS**, byte-identical to CRuby. No PASS regression, no new DIFF.
+Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,666 expected / DIFF
+32 / EXITDIFF 2 / BUILDFAIL 250 expected / REFUSED 7,209**. Recorded in
+`experiments/2026-11-05-fresh-literal-class-value-cast.md`.
+
 ### M3 iteration 757: `split` on a union receiver dispatches at run time (2 PASS) (2026-11-06)
 
 `test_split_nil_poly_receiver` (`v = pick(true); v.split(nil)`) emitted a raw

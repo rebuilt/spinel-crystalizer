@@ -2638,6 +2638,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       no PASS regression. The manifest re-emits every program (unconditional
       prelude helper), so the next full run must confirm: expected **1,665
       PASS / DIFF 32**, BUILDFAIL **251**, REFUSED **7,209**.
+      Iteration 758 casts a fresh-literal read's CLASS-VALUE element to the
+      metaclass its constant names (`<Class>.class`):
+      `test_members_reopened_builtin_cmethod` BUILDFAIL→PASS over a one-program
+      manifest delta (0 PASS regressions, 0 new DIFF), so the next adoption
+      should read **1,666 PASS, DIFF 32**, BUILDFAIL **250**, REFUSED **7,209**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made
