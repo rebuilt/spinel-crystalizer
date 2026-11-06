@@ -7877,6 +7877,33 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 757: `split` on a union receiver dispatches at run time (2 PASS) (2026-11-06)
+
+`test_split_nil_poly_receiver` (`v = pick(true); v.split(nil)`) emitted a raw
+`.split` on `(Int64 | String)`: the analyzer types `v` String while Crystal
+infers the method's union, and the existing union arm was a NAMED REFUSAL. It
+is now a runtime `case`: the `String` and `SpStr` arms call `sp_ruby_split`
+(the typed arm's Ruby-faithful helper), anything else raises a named
+NoMethodError; the receiver, separator and limit are bound to temps before the
+dispatch in Ruby's evaluation order, and a parenthesised side-effecting
+separator (`(counter += 1; sep)`) is peeled to its tail for the nil/String
+test. A length/size arm for the same shape (`cr_len_recv_pickish`) inlines a
+`case` of `sp_len_any`, else NoMethodError. `sp_ruby_split` also learned Ruby's
+EMPTY-separator rule (chars; a trailing empty field for a negative limit or a
+positive limit past the character count; `limit == 1` is the whole string) —
+the first version used a local named `out`, a Crystal keyword, and broke the
+whole prelude's parse. Measured first with a broad gate on the length arm: 48
+changed programs with 11 PASS→DIFF regressions (it preempted specific size
+arms); the narrow pickish gate left the intended set. Manifest changes for
+every emitted program (1,950) because `sp_ruby_split` is unconditional prelude;
+validated over all 170 `.split` users (33 baselined PASSes held) and the
+48-program union set. `test_split_nil_poly_receiver` BUILDFAIL→**PASS** and
+`test_string_split_empty_separator_limit` REFUSED→**PASS**, plus three recorded
+REFUSED→BUILDFAIL exposures. Gate green (`JOBS=12`; manifest PASS, inventory
+PASS at 32 rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS
+1,665 expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 251 expected / REFUSED
+7,209**. Recorded in `experiments/2026-11-05-split-union-dispatch.md`.
+
 ### M3 iteration 756: run `20261105-233409` adopted (1,660 PASS) (2026-11-06)
 
 The driver's delta run at the iteration-753 HEAD is adopted: **PASS 1,660 /

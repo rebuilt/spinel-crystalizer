@@ -2628,6 +2628,16 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       structural), leaving 32 rows (0 fixable, 26 structural, 6 environmental,
       0 owed). Iterations 754–755 landed after the run, so HEAD expects
       **1,663 PASS / DIFF 32**, BUILDFAIL **249**, REFUSED **7,213**.
+      Iteration 757 replaces the named refusal for `split` on a union receiver
+      with a runtime `case` (String/SpStr → `sp_ruby_split`, else a named
+      NoMethodError; receiver/separator/limit evaluated before the dispatch), a
+      pick-style length/size arm, and Ruby's empty-separator rule in
+      `sp_ruby_split`: `test_split_nil_poly_receiver` BUILDFAIL→PASS and
+      `test_string_split_empty_separator_limit` REFUSED→PASS (three recorded
+      REFUSED→BUILDFAIL exposures), validated over all 170 `.split` users with
+      no PASS regression. The manifest re-emits every program (unconditional
+      prelude helper), so the next full run must confirm: expected **1,665
+      PASS / DIFF 32**, BUILDFAIL **251**, REFUSED **7,209**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

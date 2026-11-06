@@ -16781,6 +16781,81 @@ static int cr_const_visible(CrGen *g, int ci, const char *sym, int call_id) {
   return 0;
 }
 
+/* True when the value a `split` receiver names may have a UNION emitted type
+   even though the analyzer called it String: a pinned union local, a poly slot,
+   a `not_nil!` chain, or a local bound to a user method whose tail is an `if`
+   whose branches differ (`def pick(f) = f ? "a b" : 7`). */
+static int cr_split_recv_unionish(CrGen *g, int recv) {
+  if (recv < 0) return 0;
+  if (cr_value_emitted_union(g, recv)) return 1;
+  TyKind t = comp_ntype(g->c, recv);
+  if (t == TY_POLY || t == TY_UNKNOWN) return 1;
+  if (nt_kind(g->nt, recv) == NK_CallNode) {
+    const char *n = nt_str(g->nt, recv, "name");
+    int r = nt_ref(g->nt, recv, "receiver");
+    if (n && sp_streq(n, "not_nil!") && r >= 0)
+      return cr_split_recv_unionish(g, r);
+    return 0;
+  }
+  if (nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  int wv = cr_local_single_write_value(g, recv);
+  if (wv < 0 || nt_kind(g->nt, wv) != NK_CallNode) return 0;
+  const char *cn = nt_str(g->nt, wv, "name");
+  int cr2 = nt_ref(g->nt, wv, "receiver");
+  if (!cn || cr2 >= 0) return 0;
+  Scope *cs = cr_callee_scope(g, cn, TY_UNKNOWN, 1);
+  if (getenv("CR_DBG_SU")) fprintf(stderr, "DBG su cn=%s cs=%p body=%d kind=%d\n", cn, (void*)cs, cs?cs->body:-9, cs&&cs->body>=0?(int)nt_kind(g->nt,cs->body):-1);
+  if (!cs || cs->body < 0) return 0;
+  int tail = nt_kind(g->nt, cs->body) == NK_StatementsNode
+                 ? cr_tail_stmt(g, cs->body) : cs->body;
+  if (tail < 0 || nt_kind(g->nt, tail) != NK_IfNode) return 0;
+  int st = nt_ref(g->nt, tail, "statements");
+  int sub = nt_ref(g->nt, tail, "subsequent");
+  int stv = st >= 0 ? cr_tail_stmt(g, st) : -1;
+  int subv = -1;
+  if (sub >= 0) {
+    if (nt_kind(g->nt, sub) == NK_IfNode) subv = sub;
+    else if (nt_kind(g->nt, sub) == NK_ElseNode)
+      subv = cr_tail_stmt(g, nt_ref(g->nt, sub, "statements"));
+    else subv = cr_tail_stmt(g, sub);
+  }
+  if (stv < 0 || subv < 0) return 0;
+  return comp_ntype(g->c, stv) != comp_ntype(g->c, subv);
+}
+
+/* A local bound to a bare user method whose tail `if` answers a String and a
+   scalar (`def pick(f) = f ? "a b" : 7`): the emitted receiver is
+   `String | Int64` even though the analyzer calls it String. */
+static int cr_len_recv_pickish(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  int wv = cr_local_single_write_value(g, recv);
+  if (wv < 0 || nt_kind(g->nt, wv) != NK_CallNode) return 0;
+  const char *cn = nt_str(g->nt, wv, "name");
+  int cr2 = nt_ref(g->nt, wv, "receiver");
+  if (!cn || cr2 >= 0) return 0;
+  Scope *cs = cr_callee_scope(g, cn, TY_UNKNOWN, 1);
+  if (!cs || cs->body < 0) return 0;
+  int tail = nt_kind(g->nt, cs->body) == NK_StatementsNode
+                 ? cr_tail_stmt(g, cs->body) : cs->body;
+  if (tail < 0 || nt_kind(g->nt, tail) != NK_IfNode) return 0;
+  int st = nt_ref(g->nt, tail, "statements");
+  int sub = nt_ref(g->nt, tail, "subsequent");
+  int stv = st >= 0 ? cr_tail_stmt(g, st) : -1;
+  int subv = -1;
+  if (sub >= 0) {
+    if (nt_kind(g->nt, sub) == NK_ElseNode)
+      subv = cr_tail_stmt(g, nt_ref(g->nt, sub, "statements"));
+    else subv = cr_tail_stmt(g, sub);
+  }
+  if (stv < 0 || subv < 0) return 0;
+  TyKind a = comp_ntype(g->c, stv), b = comp_ntype(g->c, subv);
+  int str_a = (a == TY_STRING || a == TY_STRBUF);
+  int str_b = (b == TY_STRING || b == TY_STRBUF);
+  if (str_a == str_b) return 0;
+  TyKind sc = str_a ? b : a;
+  return sc == TY_INT || sc == TY_NIL || sc == TY_FLOAT;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -21050,6 +21125,23 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ".to_a");
     return 1;
   }
+  /* `length`/`size` on a pick-style union (String | scalar): Ruby's String
+     length, and NoMethodError on the scalar arm. Inline `case`, so the String
+     arm keeps `sp_len_any`'s character count. */
+  if (recv >= 0 && argc == 0 && block < 0 &&
+      (sp_streq(name, "size") || sp_streq(name, "length")) &&
+      cr_len_recv_pickish(g, recv) && !cr_user_method_ok(g, name, TY_POLY, 0)) {
+    int lt = g->tmp_seq++;
+    buf_printf(b, "(case __sp_ln%d = ", lt);
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, "\nwhen String then sp_len_any(__sp_ln%d, \"%s\")\n", lt, name);
+    buf_printf(b, "when SpStr then sp_len_any(__sp_ln%d.to_s, \"%s\")\n", lt, name);
+    buf_printf(b, "else raise(SpNamedError.new(\"NoMethodError\", "
+                  "\"undefined method '%s' for \" + sp_ruby_class_name(__sp_ln%d)))\nend)", name, lt);
+    g->uses_len_any = 1;
+    g->uses_named_error = 1;
+    return 1;
+  }
   /* `size`/`length` on a mixed-literal element (a union of String and a
      non-collection): Crystal's `.size` does not exist on the other arm. Ruby's
      String/Array/Hash answer their count, Integer#size a machine word, and
@@ -21481,10 +21573,29 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      nil, or no) separator through the sp_ruby_split helpers. A Regexp or Char
      separator keeps the plain path. A block yields each field (split's own
      return value is the receiver, which the corpus does not use). */
-  int str_sep = argc == 0 || nt_kind(g->nt, argv[0]) == NK_NilNode ||
-                (recv >= 0 && comp_ntype(g->c, argv[0]) == TY_STRING);
+  int sepv = argc >= 1 ? argv[0] : -1;
+  for (int h = 0; h < 16 && sepv >= 0; h++) {
+    NodeKind sk2 = nt_kind(g->nt, sepv);
+    if (sk2 == NK_ParenthesesNode) { sepv = nt_ref(g->nt, sepv, "body"); continue; }
+    if (sk2 == NK_StatementsNode) {
+      int sn2 = 0;
+      const int *sb2 = nt_arr(g->nt, sepv, "body", &sn2);
+      sepv = sn2 > 0 ? sb2[sn2 - 1] : -1;
+      continue;
+    }
+    break;
+  }
+  int str_sep = argc == 0 ||
+                (sepv >= 0 && nt_kind(g->nt, sepv) == NK_NilNode) ||
+                (sepv >= 0 && recv >= 0 &&
+                 (comp_ntype(g->c, sepv) == TY_STRING ||
+                  comp_ntype(g->c, argv[0]) == TY_STRING)) ||
+                (sepv >= 0 && recv >= 0 && comp_ntype(g->c, sepv) == TY_NIL) ||
+                (argc >= 1 && nt_kind(g->nt, sepv) == NK_LocalVariableReadNode &&
+                 (nt_kind(g->nt, cr_local_single_write_value(g, sepv)) ==
+                  NK_NilNode));
   if (recv >= 0 && sp_streq(name, "split") && comp_ntype(g->c, recv) == TY_STRING &&
-      argc <= 2 && str_sep) {
+      argc <= 2 && str_sep && !cr_split_recv_unionish(g, recv)) {
     /* Ruby's limit goes through `to_int`: an Integer (or nil, the default),
        or a Float, which is truncated; a String or a Symbol raises TypeError
        with the operand's class named. `sp_ruby_split` declares the limit
@@ -21585,17 +21696,56 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, "nil");
     return 1;
   }
-  /* A `split` on a union/poly receiver has no single Crystal form: String's
-     split does not exist on the other arm (the analyzer's union here is
-     `Int64 | String`), and Ruby would raise NoMethodError there at run time.
-     Name it instead of shipping the Crystal build error. */
-  if (recv >= 0 && sp_streq(name, "split") &&
-      cr_value_emitted_union(g, recv) &&
+  /* `split` on a union/poly receiver: Ruby dispatches on the runtime class —
+     a String (or mutable SpStr) splits, anything else raises NoMethodError.
+     Emit a `case` over the receiver (bound once; the separator and limit are
+     evaluated BEFORE the dispatch, in Ruby's order), with the String arm on
+     `sp_ruby_split` (the same Ruby-faithful helper the typed arm uses). */
+  if (recv >= 0 && sp_streq(name, "split") && argc <= 2 && str_sep &&
+      cr_split_recv_unionish(g, recv) &&
       !cr_any_method_named(g, "split") && !cr_user_method_ok(g, name, srt, 0)) {
-    cr_mark_unsupported(g, id, "String#split on a union receiver that can hold a "
-                              "non-String value (Crystal's String#split has no "
-                              "form on that arm)");
-    buf_puts(b, "nil");
+    TyKind lty2 = argc == 2 ? comp_ntype(g->c, argv[1]) : TY_UNKNOWN;
+    if (argc == 2 && (lty2 == TY_STRING || lty2 == TY_STRBUF ||
+                      lty2 == TY_SYMBOL || lty2 == TY_NIL ||
+                      nt_kind(g->nt, argv[1]) == NK_NilNode)) {
+      const char *cn = lty2 == TY_SYMBOL ? "Symbol"
+                     : (lty2 == TY_NIL || nt_kind(g->nt, argv[1]) == NK_NilNode)
+                           ? NULL : "String";
+      if (cn)
+        buf_printf(b, "(raise TypeError.new(\"no implicit conversion of %s "
+                      "into Integer\"))", cn);
+      else
+        buf_puts(b, "(raise TypeError.new(\"no implicit conversion from nil "
+                    "to integer\"))");
+      return 1;
+    }
+    int ut = g->tmp_seq++;
+    char us[32], ss[32], ls[32];
+    snprintf(us, sizeof us, "__sp_su%d", ut);
+    snprintf(ss, sizeof ss, "__sp_ss%d", ut);
+    snprintf(ls, sizeof ls, "__sp_sl%d", ut);
+    /* receiver, separator, limit are evaluated once, in that order */
+    buf_printf(b, "(%s = ", us);
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, "\n%s = ", ss);
+    if (argc >= 1) cr_emit_expr(g, argv[0], b); else buf_puts(b, "nil");
+    if (argc == 2) {
+      buf_printf(b, "\n%s = ", ls);
+      if (lty2 == TY_FLOAT) {
+        buf_puts(b, "(");
+        cr_emit_expr(g, argv[1], b);
+        buf_puts(b, ").to_i64");
+      } else cr_emit_expr(g, argv[1], b);
+    }
+    buf_printf(b, "\ncase %s\nwhen String then sp_ruby_split(%s, %s", us, us, ss);
+    if (argc == 2) buf_printf(b, ", %s", ls);
+    buf_printf(b, ")\nwhen SpStr then sp_ruby_split(%s.to_s, %s", us, ss);
+    if (argc == 2) buf_printf(b, ", %s", ls);
+    buf_puts(b, ")\nelse raise(SpNamedError.new(\"NoMethodError\", "
+                "\"undefined method 'split' for \" + sp_ruby_class_name(");
+    buf_puts(b, us);
+    buf_puts(b, ")))\nend)");
+    g->uses_named_error = 1;
     return 1;
   }
 
@@ -28512,6 +28662,24 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  a\n"
     "end\n"
     "def sp_ruby_split(s : String, sep : String?, limit : Int64? = nil) : Array(String)\n"
+    "  if sep == \"\"\n"
+    "    return [] of String if s.empty?\n"
+    "    cs = s.chars.map(&.to_s)\n"
+    "    return cs if limit.nil? || limit == 0\n"
+    "    if limit < 0\n"
+    "      cs << \"\"\n"
+    "      return cs\n"
+    "    end\n"
+    "    n = limit.to_i32\n"
+    "    return [s] if n == 1\n"
+    "    if n - 1 <= cs.size\n"
+    "      rest = cs[0, n - 1].dup\n"
+    "      rest << cs[(n - 1), cs.size - (n - 1)].join\n"
+    "      return rest\n"
+    "    end\n"
+    "    cs << \"\"\n"
+    "    return cs\n"
+    "  end\n"
     "  if sep.nil? || sep == \" \"\n"
     "    return limit.nil? ? sp_split_ws(s) : sp_split_ws_limit(s, limit.to_i32)\n"
     "  end\n"

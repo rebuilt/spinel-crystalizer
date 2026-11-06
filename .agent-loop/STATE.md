@@ -1,13 +1,38 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 756: run 20261105-233409 adopted — 1,660 PASS)
-Base commit: `1ca1856db` (iteration 755)
+Last updated: 2026-11-06 (iteration 757: split union dispatch — 2 PASS)
+Base commit: `ab7ca6b5e` (iteration 756)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,660** adopted from `20261105-233409` (0 regressions vs the 1,622
-baseline), **1,663 at HEAD** (754–755 landed after the run); DIFF **32** (0
-fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **249 at
-HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,213 at HEAD**. Corpus is
-**9,159** programs.
+baseline), **1,665 at HEAD** (754–755 and 757 landed after the run); DIFF
+**32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL
+**251 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,209 at HEAD**. Corpus
+is **9,159** programs.
+
+Status (iteration 757, 2026-11-06): **`split` on a union receiver dispatches at
+run time (2 PASS).** `test_split_nil_poly_receiver` (`v = pick(true);
+v.split(nil)`) emitted a raw `.split` on `(Int64 | String)` — the analyzer
+types `v` String while Crystal infers the method's union — and the union arm
+was a named refusal. It is now a runtime `case` (String/SpStr arms call
+`sp_ruby_split`, else a named NoMethodError), with the receiver, separator and
+limit bound to temps BEFORE the dispatch in Ruby's order; a parenthesised
+side-effecting separator is peeled to its tail for the nil/String test. A
+length/size arm for the same pick-style shape (`cr_len_recv_pickish`) inlines a
+`case` of `sp_len_any`, else NoMethodError. `sp_ruby_split` learned Ruby's
+EMPTY-separator rule (chars; a trailing empty field for a negative limit or a
+positive limit past the character count; `limit == 1` is the whole string); the
+first version used a local named `out`, a Crystal keyword, and broke the
+prelude's parse. Measured first with a broad length gate: 48 changed programs
+with 11 PASS→DIFF regressions (specific size arms preempted), so the gate is
+the narrow pickish one. The manifest changes for every emitted program (1,950)
+because `sp_ruby_split` is unconditional prelude; validated over all 170
+`.split` users (33 baselined PASSes held) and the 48-program union set. Gains:
+`test_split_nil_poly_receiver` BUILDFAIL→**PASS**,
+`test_string_split_empty_separator_limit` REFUSED→**PASS**; three recorded
+REFUSED→BUILDFAIL exposures. Gate green (`JOBS=12`; manifest PASS, inventory
+PASS at 32 rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS
+1,665 expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 251 expected / REFUSED
+7,209**. Recorded in `experiments/2026-11-05-split-union-dispatch.md`.
 
 Status (iteration 756, 2026-11-06): **run `20261105-233409` adopted (1,660
 PASS).** The driver's delta run at the iteration-753 HEAD confirms **PASS 1,660
@@ -315,9 +340,10 @@ EXITDIFF 2 / BUILDFAIL 260 expected / REFUSED 7,219**. Recorded in
 `experiments/2026-11-05-mut-str-slice.md`.
 
 Next item, evidence-ordered: (1) the union-MEMBER model (parked in BLOCKERS):
-several remaining items (`Dir | Int64` method translation, `Hash|Nil` faces,
-`Int64|Range#map`, boxed-`Dir` inspect) all reduce to the emitter not knowing
-the emitted union's members; (2) a CONCRETE array's `combination`/`permutation`
+the `split` slice shows the pattern — a per-kind `case` with the typed arm's
+own spelling and a NoMethodError else; the next candidates are
+`Int64|Range#map`, `Hash|Nil#key`, `Dir|Int64#path` and the two iterator
+`lazy`; (2) a CONCRETE array's `combination`/`permutation`
 `.each { }` value position after the nil-extension gap store: the self-return
 was implemented and REVERTED (with `ArrayNode` folding it moved
 `test_tail_iter_receiver_more` BUILDFAIL→DIFF on `c[c.size+1] = 9` and bought
