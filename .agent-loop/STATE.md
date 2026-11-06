@@ -1,15 +1,37 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 774: adopted driver run 20261106-063737 — baseline 1,683 PASS, HEAD 1,683)
-Base commit: `ded9dcde1` (iteration 773)
+Last updated: 2026-11-06 (iteration 775: one-argument boxed dispatch — 1 BUILDFAIL→PASS)
+Base commit: `5e89a0cee` (iteration 774)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,683** adopted from `20261106-063737` (a delta over `20261106-054403`
 that ran its 4 emission-changed programs; its 4 gains are exactly iterations
-769, 770, 772 and 773). **1,683 at HEAD** (no later iteration); DIFF
+769, 770, 772 and 773). **1,684 at HEAD** (775 +1 after the run); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**; the run's
 DIFF set matches the inventory exactly); BUILDFAIL
-**234 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
+**233 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 775, 2026-11-06): **one-argument boxed dispatch, boxed Integer
+readers, and boxed comparisons (1 BUILDFAIL→PASS).**
+`test_poly_dispatch_hash_param_variant` raised at run time ("undefined method
+'walk' for an instance of SpBox(Branch)"): the per-class boxed dispatch had arms
+only for zero-argument methods. `cr_emit_sp_box_send_overload` now also emits
+one-argument arms for a method with exactly one REQUIRED positional parameter
+whose analyzer type has a box→value spelling (scalar unbox functions, a user
+class via `sp_unbox_as(args[0], Class)`, or poly containers `Array(SpValue)` /
+`Hash(K, SpValue)`), with a per-arm `args.size` check; zero-arg arms keep the old
+global guard when a class has no one-arg arm, so most existing programs emit
+byte-identically. Two additive runtime gaps were closed: a boxed
+`length`/`size`/`bytesize`/`ord` call is unboxed to Int64 unless a program
+method of that name exists, and `sp_send_any` answers those readers for a boxed
+String/Symbol raw; `sp_cmp_any` unwraps `SpValue` operands before its kind
+dispatch. Manifest delta 227 programs, ALL re-run: the target BUILDFAIL→**PASS**,
+byte-identical to CRuby (walk dispatch, Integer sum, sorted boxed keys); the
+other 226 held. No PASS regression, no new DIFF. Gate green (`JOBS=12`;
+manifest, inventory PASS at 32 rows, ledger agree=108 refuse=19 diverge=2).
+Counts at HEAD: **PASS 1,684 expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 233
+expected / REFUSED 7,208**. Recorded in
+`experiments/2026-11-06-one-arg-boxed-dispatch.md`.
 
 Status (iteration 774, 2026-11-06): **adopted driver run `20261106-063737`**
 (delta over `20261106-054403`, ran 4 emission-changed programs;

@@ -2751,6 +2751,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       (`crystal_corpus_gate.sh` PASS, 0 regressions; its 32 DIFF programs match
       the inventory; its 4 transitions are exactly iterations 769, 770, 772 and
       773). Baseline and HEAD are the same; the next adoption should read it.
+      Iteration 775 adds one-argument arms to the per-class boxed dispatch
+      (scalar unbox functions, `sp_unbox_as` for user classes and poly
+      containers, per-arm arity checks), unboxes a boxed
+      `length`/`size`/`bytesize`/`ord` to Int64, teaches `sp_send_any` those
+      String/Symbol readers, and unwraps `SpValue` operands in `sp_cmp_any`:
+      `test_poly_dispatch_hash_param_variant` BUILDFAIL→PASS over a 227-program
+      manifest delta, all re-run (0 PASS regressions, 0 new DIFF), so the next
+      adoption should read **1,684 PASS, DIFF 32**, BUILDFAIL **233**,
+      REFUSED **7,208**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

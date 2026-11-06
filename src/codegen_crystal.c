@@ -17754,9 +17754,19 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         sp_streq(name, "hash") || sp_streq(name, "equal?") ||
         sp_streq(name, "respond_to?") || sp_streq(name, "!"))) {
     g->uses_send_any = 1;
+    /* A boxed call whose answer is an Integer on every kind that has it
+       (`length`/`size`/`bytesize`/`ord`): unbox, or a later arithmetic/sum
+       sees an SpValue where Crystal needs a number. A program method of the
+       same name keeps the boxed answer: its result is the program's to
+       decide. */
+    int int_ret = !cr_any_method_named(g, name) &&
+                  (sp_streq(name, "length") || sp_streq(name, "size") ||
+                   sp_streq(name, "bytesize") || sp_streq(name, "ord"));
+    if (int_ret) buf_puts(b, "sp_unbox_i(");
     buf_puts(b, "sp_send_any(");
     cr_emit_recv(g, recv, b);
     buf_printf(b, ", \"%s\")", name);
+    if (int_ret) buf_puts(b, ")");
     return 1;
   }
   /* Ruby's Array#slice and String#slice ARE the index read: `a.slice(i)`,
@@ -28665,7 +28675,10 @@ static void cr_emit_sp_box_send_overload(Compiler *c, ClassInfo *ci, Buf *b,
   if (cidx < 0) return;
 
   const char *arms[64];
+  char *argsp[64];   /* the unboxed argument expression, NULL = zero-argument */
   int narms = 0;
+  int has_arg_arm = 0;
+  memset(argsp, 0, sizeof argsp);
   /* Walk `ci` AND its superclass chain: the arm is keyed on the box's CONCRETE type,
      so a `SpBox(Derived)` must answer a method `Derived` only INHERITS from `Base`.
      Collecting only the class's own scopes gave a subclass no arm at all -- the same
@@ -28688,10 +28701,35 @@ static void cr_emit_sp_box_send_overload(Compiler *c, ClassInfo *ci, Buf *b,
           (sp_streq(sc->name, "each") || sp_streq(sc->name, "each_pair") ||
            sp_streq(sc->name, "each_with_index")))
         continue;
-      /* Zero-argument only: no positional params, no rest, no post-rest, no keywords,
-         and no block parameter (a block-taking method needs the proc protocol). */
-      if (sc->nparams != 0 || sc->rest_idx >= 0 || sc->npost_rest > 0 ||
+      /* Zero-argument, or exactly ONE required positional whose type has a
+         box->value unbox spelling. No rest/post/keywords, and no block
+         parameter (a block-taking method needs the proc protocol). */
+      if (sc->rest_idx >= 0 || sc->npost_rest > 0 ||
           sc->kwrest_idx >= 0 || sc->blk_param) continue;
+      char ux[512] = "";
+      if (sc->nparams == 1) {
+        if (!sc->pnames || !sc->pnames[0] || !sc->pdefault ||
+            sc->pdefault[0] >= 0) continue;
+        LocalVar *lv = scope_local(sc, sc->pnames[0]);
+        TyKind pt = lv ? lv->type : TY_UNKNOWN;
+        const char *fn = cr_unbox_fn(pt);
+        if (fn) {
+          snprintf(ux, sizeof ux, "%s(args[0])", fn);
+        } else if (ty_is_object(pt)) {
+          char cb[512];
+          if (cr_emitted_class_name(c, ty_object_class(pt), cb, sizeof cb) && cb[0])
+            snprintf(ux, sizeof ux, "sp_unbox_as(args[0], %s)", cb);
+          else continue;
+        } else if (pt == TY_POLY_ARRAY) {
+          snprintf(ux, sizeof ux, "sp_unbox_as(args[0], Array(SpValue))");
+        } else if (pt == TY_POLY_POLY_HASH) {
+          snprintf(ux, sizeof ux, "sp_unbox_as(args[0], Hash(SpValue, SpValue))");
+        } else if (pt == TY_STR_POLY_HASH) {
+          snprintf(ux, sizeof ux, "sp_unbox_as(args[0], Hash(String, SpValue))");
+        } else if (pt == TY_SYM_POLY_HASH) {
+          snprintf(ux, sizeof ux, "sp_unbox_as(args[0], Hash(Symbol, SpValue))");
+        } else continue;
+      } else if (sc->nparams != 0) continue;
       /* Operators and the constructor have their own spellings; a dynamic name must
          not reach them. */
       if (cr_is_binop(sc->name) || sp_streq(sc->name, "==") ||
@@ -28700,6 +28738,8 @@ static void cr_emit_sp_box_send_overload(Compiler *c, ClassInfo *ci, Buf *b,
       for (int k = 0; k < narms; k++) if (sp_streq(sc->name, arms[k])) { dup = 1; break; }
       if (dup) continue;
       if (narms >= (int)(sizeof arms / sizeof arms[0])) break;
+      argsp[narms] = ux[0] ? strdup(ux) : NULL;
+      if (ux[0]) has_arg_arm = 1;
       arms[narms++] = sc->name;
     }
     anc = ac->parent;
@@ -28717,32 +28757,48 @@ static void cr_emit_sp_box_send_overload(Compiler *c, ClassInfo *ci, Buf *b,
       for (int k = 0; k < narms; k++) if (sp_streq(rn, arms[k])) { dup = 1; break; }
       if (dup) continue;
       if (narms >= (int)(sizeof arms / sizeof arms[0])) break;
+      argsp[narms] = NULL;
       arms[narms++] = rn;
     }
   }
   if (!narms) return;
 
   Buf body; memset(&body, 0, sizeof body);
-  for (int k = 0; k < narms; k++)
-    buf_printf(&body, "    when \"%s\" then sp_box(v.val.%s())\n", arms[k], cr_def_name(arms[k]));
+  for (int k = 0; k < narms; k++) {
+    if (argsp[k])
+      buf_printf(&body,
+        "    when \"%s\" then args.size == 1 ? sp_box(v.val.%s(%s)) : "
+        "raise ArgumentError.new(\"%%s() given %%d arguments, expected 1\" %% {name, args.size})\n",
+        arms[k], cr_def_name(arms[k]), argsp[k]);
+    else if (has_arg_arm)
+      buf_printf(&body,
+        "    when \"%s\" then args.empty? ? sp_box(v.val.%s()) : "
+        "raise ArgumentError.new(\"%%s() given %%d arguments, expected 0\" %% {name, args.size})\n",
+        arms[k], cr_def_name(arms[k]));
+    else
+      buf_printf(&body, "    when \"%s\" then sp_box(v.val.%s())\n", arms[k], cr_def_name(arms[k]));
+  }
 
   { char cb4[512];
     cr_emitted_class_name(c, (int)(ci - c->classes), cb4, sizeof cb4);
     buf_printf(b, "def sp_box_send(v : SpBox(%s), name : String, args : Array(SpValue)) : SpValue\n",
                cb4); }
-  buf_puts(b, "  unless args.empty?\n");
+  if (!has_arg_arm) buf_puts(b, "  unless args.empty?\n");
   /* The `#{}` belong to the GENERATED Crystal, so they go through a format specifier:
      writing them into a printf format would interpolate the spinel-side `name` at
      generation time and bake in whatever it happened to be. */
-  buf_printf(b, "    raise ArgumentError.new(\"%%s() given %%d arguments, expected 0\" %% "
-                "{name, args.size})\n");
-  buf_puts(b, "  end\n");
+  if (!has_arg_arm) {
+    buf_printf(b, "    raise ArgumentError.new(\"%%s() given %%d arguments, expected 0\" %% "
+                  "{name, args.size})\n");
+    buf_puts(b, "  end\n");
+  }
   buf_puts(b, "  case name\n");
   buf_puts(b, body.p);
   buf_puts(b, "    else raise ArgumentError.new(sp_box_undefined(v, name))\n"
               "  end\n"
               "end\n\n");
   free(body.p);
+  for (int k = 0; k < narms; k++) free(argsp[k]);
 }
 
 /* ---- entry point ---- */
@@ -32182,6 +32238,15 @@ char *codegen_program_crystal(const NodeTable *nt) {
      with the ArgumentError Ruby raises for two incomparable values. */
   if (g.uses_cmp_any) buf_puts(&b,
     "def sp_cmp_any(x, y) : Int32\n"
+    /* A BOXED operand compares as its raw value (Ruby's `<=>` sees the
+       object): unwrap each side before the kind dispatch. */
+    "  if x.is_a?(SpValue) && y.is_a?(SpValue)\n"
+    "    return sp_cmp_any(x.raw, y.raw)\n"
+    "  elsif x.is_a?(SpValue)\n"
+    "    return sp_cmp_any(x.raw, y)\n"
+    "  elsif y.is_a?(SpValue)\n"
+    "    return sp_cmp_any(x, y.raw)\n"
+    "  end\n"
     "  if x.is_a?(Array) && y.is_a?(Array)\n"
     "    n = x.size < y.size ? x.size : y.size\n"
     "    i = 0\n"
@@ -32937,6 +33002,20 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_send_any(v : SpValue, name : String) : SpValue\n"
     "  r = v.raw\n"
     "  return r.sp_send(name, [] of SpValue) if r.is_a?(SpObject)\n"
+    /* A boxed scalar's Integer-returning readers: the emitter unboxes them
+       (`length`/`size`/`bytesize`/`ord`) so a later arithmetic sees a number,
+       and Ruby answers the String's/Symbol's own length. */
+    "  case r\n"
+    "  when String\n"
+    "    case name\n"
+    "    when \"length\", \"size\" then return sp_box(r.size)\n"
+    "    when \"bytesize\" then return sp_box(r.bytesize)\n"
+    "    end\n"
+    "  when Symbol\n"
+    "    case name\n"
+    "    when \"length\", \"size\" then return sp_box(r.to_s.size)\n"
+    "    end\n"
+    "  end\n"
     "  raise ArgumentError.new(\"undefined method '#{name}' for #{sp_ruby_class_name(r)}\")\n"
     "end\n\n");
 

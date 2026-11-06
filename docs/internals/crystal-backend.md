@@ -7877,6 +7877,30 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 775: one-argument boxed dispatch, boxed Integer readers, and boxed comparisons (1 BUILDFAIL→PASS) (2026-11-06)
+
+`test_poly_dispatch_hash_param_variant` raised at run time ("undefined method
+'walk' for an instance of SpBox(Branch)"): `cr_emit_sp_box_send_overload`
+generated per-class arms only for ZERO-argument public methods. The per-class
+`sp_box_send` now also emits one-argument arms for a method with exactly one
+REQUIRED positional parameter whose analyzer type has a box→value spelling — the
+scalar unbox functions (`sp_unbox_i/f/s/b/sym`), a user class
+(`sp_unbox_as(args[0], Class)`), or the poly containers (`Array(SpValue)` /
+`Hash(K, SpValue)`) — with a per-arm `args.size` check (and per-arm
+`args.empty?` for zero-arg arms when the class has any one-arg arm; the old
+global guard stays for all-zero-arg classes so most existing programs emit
+byte-identically). Two additive runtime gaps the arm exposed were also closed:
+a boxed `length`/`size`/`bytesize`/`ord` call is unboxed to Int64 unless a
+program method of that name exists, and `sp_send_any` answers those readers for
+a boxed String/Symbol raw; `sp_cmp_any` unwraps `SpValue` operands before its
+kind dispatch. Manifest delta 227 programs, ALL re-run: the target
+BUILDFAIL→**PASS**, byte-identical to CRuby (walk dispatch, Integer sum, sorted
+boxed keys); the other 226 held. No PASS regression, no new DIFF. Gate green
+(`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,684 expected / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 233 expected / REFUSED 7,208**. Recorded in
+`experiments/2026-11-06-one-arg-boxed-dispatch.md`.
+
 ### M3 iteration 773: a selected ARRAY literal read is cast when it is a call's receiver (1 BUILDFAIL→PASS) (2026-11-06)
 
 `test_boxed_range_user_iterator` fails on `[[5, 6], "x"][0].map { |v| v + 1 }`:
