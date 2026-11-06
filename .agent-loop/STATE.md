@@ -1,13 +1,32 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 744: respond_to? on a concrete user object — 3 REFUSED→PASS)
-Base commit: `fcc1cb387` (iteration 743)
+Last updated: 2026-11-05 (iteration 745: fresh-literal unshift + Comparable respond_to? — 1 REFUSED→PASS)
+Base commit: `8a5ebfaed` (iteration 744)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,650 at HEAD**
-(725, 728–744 landed after the run); DIFF **31 at HEAD** (32 adopted:
+PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,651 at HEAD**
+(725, 728–745 landed after the run); DIFF **31 at HEAD** (32 adopted:
 0 fixable, 26 structural / 6 environmental; the `display` row is now stale and
 is removed at adoption); BUILDFAIL **264 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,212 at HEAD**. Corpus is **9,159** programs.
+REFUSED **7,211 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 745, 2026-11-05): **a fresh literal's `unshift` and
+Comparable's respond_to? (1 REFUSED→PASS).** The first `respond_to?` exposure,
+`test_array_empty_and_pattern`, stopped at `Array(Int64)#unshift` given `nil`:
+the push-lift covered `<<`/`push`/`append` only, and the store path cannot
+insert at the front. A fresh non-empty literal whose element type cannot hold
+an `unshift`/`prepend` argument is now the boxed carrier with a native
+`unshift(<boxed args>)` (evaluation order preserved). The same program asks
+`respond_to?(:<)`/`:between?` on a class that `include Comparable` and defines
+`<=>`; `cr_class_answers_method` now answers the Comparable surface
+(`<`, `<=`, `>`, `>=`, `==`, `between?`, `clamp`) when
+`cr_class_includes_comparable` finds the include in the class body (any
+reopening). Manifest delta 2 programs: `test_array_empty_and_pattern`
+REFUSED→**PASS**, byte-identical to CRuby; `test_concat_value_unheld_receiver`
+held BUILDFAIL. No PASS regression, no new DIFF. Gate green (`JOBS=12`;
+manifest PASS, inventory PASS at 32 rows with the stale `display` row, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,651 expected / DIFF
+31 / EXITDIFF 2 / BUILDFAIL 264 expected / REFUSED 7,211**. Recorded in
+`experiments/2026-11-05-array-unshift-nil-comparable.md`.
 
 Status (iteration 744, 2026-11-05): **`respond_to?` on a concrete user object
 folds from the method table (3 REFUSED→PASS).** Instead of the class-VALUE
@@ -84,10 +103,11 @@ refuse=19 diverge=2). Counts at HEAD: **PASS 1,647 expected / DIFF 31 /
 EXITDIFF 2 / BUILDFAIL 260 expected / REFUSED 7,219**. Recorded in
 `experiments/2026-11-05-mut-str-slice.md`.
 
-Next item, evidence-ordered: (1) the four `respond_to?` exposures' next seams
-(`test_array_empty_and_pattern`, `test_class_header_alias_other_scope`,
-`test_compact_class_path_same_leaf`, `test_struct_block_define_method_cond`),
-and `respond_to?` on poly/builtin receivers (the runtime `sp_send_any` surface
+Next item, evidence-ordered: (1) the remaining `respond_to?` exposure seams
+(`test_class_header_alias_other_scope`: a constant path through an alias;
+`test_compact_class_path_same_leaf`: a top-level `class Top::Foo`;
+`test_struct_block_define_method_cond`: a Struct block `define_method`), and
+`respond_to?` on poly/builtin receivers (the runtime `sp_send_any` surface
 would answer from the raw value's kind); (2) the class-VALUE model as ONE rung (measured
 pieces are in `experiments/2026-11-05-class-value-raise-measured.md`): an
 `SpClassName`-backed `.new`/`set_backtrace`/`backtrace` surface (so

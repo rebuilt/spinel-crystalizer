@@ -14371,6 +14371,24 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
         comp_ntype(g->c, argv[0]) != TY_STRBUF &&
         !cr_value_is_spstr(g, argv[0]) && !cr_value_may_spstr(g, argv[0]);
     int append_name = sp_streq(name, "<<") || sp_streq(name, "push");
+    /* A fresh non-empty literal whose element type cannot hold the argument,
+       inserted at the FRONT: Ruby widens the array, so spell it as the boxed
+       carrier and let its native unshift take the boxed values (the append
+       path below cannot reorder). */
+    if ((sp_streq(name, "unshift") || sp_streq(name, "prepend")) && argc >= 1 &&
+        nt_kind(g->nt, recv) == NK_ArrayNode &&
+        cr_lit_push_needs_lift(g, recv, argv, argc)) {
+      int en = 0; const int *els = nt_arr(g->nt, recv, "elements", &en);
+      buf_puts(b, "([");
+      for (int i = 0; i < en; i++) {
+        if (i) buf_puts(b, ", ");
+        cr_emit_boxed(g, els[i], b);
+      }
+      buf_puts(b, "] of SpValue).unshift(");
+      cr_emit_boxed_args(g, argv, argc, b);
+      buf_puts(b, ")");
+      return 1;
+    }
     /* `append` is `push`; only the widening shapes take this store path (a
        fresh literal or a fresh builtin-array result), because every other
        one-argument append keeps its named refusal. */
@@ -16350,6 +16368,39 @@ static int cr_rb_bt_frame(CrGen *g, int id, Buf *b) {
   return 1;
 }
 
+/* True when class `ci`'s body (in any reopening) has `include Comparable`:
+   Ruby then answers the Comparable operator surface from `<=>`. */
+static int cr_class_includes_comparable(CrGen *g, int ci) {
+  int *par = an_parent_map(g->nt);
+  if (!par) return 0;
+  int found = 0;
+  for (int id = 0; id < g->nt->count && !found; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm || !sp_streq(nm, "include") || nt_ref(g->nt, id, "receiver") >= 0)
+      continue;
+    int ac = 0;
+    const int *av = call_args(g->nt, id, &ac);
+    int has_cmp = 0;
+    for (int i = 0; i < ac; i++)
+      if (nt_kind(g->nt, av[i]) == NK_ConstantReadNode &&
+          sp_streq(nt_str(g->nt, av[i], "name") ? nt_str(g->nt, av[i], "name") : "",
+                   "Comparable"))
+        has_cmp = 1;
+    if (!has_cmp) continue;
+    for (int p = (id < g->nt->count ? par[id] : -1); p >= 0 && p < g->nt->count;
+         p = par[p]) {
+      if (nt_kind(g->nt, p) != NK_ClassNode && nt_kind(g->nt, p) != NK_ModuleNode)
+        continue;
+      int cp = nt_ref(g->nt, p, "constant_path");
+      const char *cn = cp >= 0 ? nt_str(g->nt, cp, "name") : NULL;
+      if (cn && comp_class_index(g->c, cn) == ci) { found = 1; break; }
+    }
+  }
+  free(par);
+  return found;
+}
+
 /* True when class `ci` or an emitted ancestor defines instance method `m`
    (a def, a synthesized attr reader, or an attr writer whose base is `m`). */
 static int cr_class_answers_method(CrGen *g, int ci, const char *m) {
@@ -16379,6 +16430,16 @@ static int cr_class_answers_method(CrGen *g, int ci, const char *m) {
          sp_streq(m, "members") || sp_streq(m, "dig") ||
          sp_streq(m, "values_at") || sp_streq(m, "deconstruct") ||
          sp_streq(m, "deconstruct_keys")))
+      return 1;
+  }
+  /* Comparable mixed into the class: its operators answer from `<=>`. */
+  {
+    static const char *const cmp[] = {
+      "<", "<=", ">", ">=", "==", "between?", "clamp", NULL };
+    int is_cmp = 0;
+    for (int i = 0; cmp[i]; i++) if (sp_streq(m, cmp[i])) is_cmp = 1;
+    if (is_cmp && comp_method_in_chain(g->c, ci, "<=>", NULL) >= 0 &&
+        cr_class_includes_comparable(g, ci))
       return 1;
   }
   return 0;

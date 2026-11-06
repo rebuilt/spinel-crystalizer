@@ -2535,6 +2535,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       delta, with 4 recorded REFUSED→BUILDFAIL exposures (0 PASS regressions,
       0 new DIFF), so the next adoption should read **1,650 PASS, DIFF 31**,
       BUILDFAIL **264**, REFUSED **7,212**.
+      Iteration 745 closes the first exposure: a fresh non-empty literal whose
+      element type cannot hold an `unshift`/`prepend` argument becomes the
+      boxed carrier with a native `unshift(<boxed args>)`, and the
+      `respond_to?` fold answers Comparable's surface (`<`/`<=`/`>`/`>=`/`==`/
+      `between?`/`clamp`) when the class defines `<=>` and its body includes
+      Comparable: `test_array_empty_and_pattern` REFUSED→PASS over a 2-program
+      manifest delta (0 PASS regressions, 0 new DIFF), so the next adoption
+      should read **1,651 PASS, DIFF 31**, BUILDFAIL **264**, REFUSED
+      **7,211**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

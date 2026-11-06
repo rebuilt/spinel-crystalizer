@@ -7877,6 +7877,29 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 745: a fresh literal's `unshift` and Comparable's respond_to? (1 REFUSED→PASS) (2026-11-05)
+
+The first `respond_to?` exposure, `test_array_empty_and_pattern`, builds
+further and stops at `Array(Int64)#unshift` given `nil`
+(`p [1, 2].unshift(nil)`). The push-lift covered `<<`/`push`/`append` only, and
+the store path cannot insert at the front, so a fresh non-empty literal whose
+element type cannot hold an `unshift`/`prepend` argument is now spelled as the
+boxed carrier and inserted natively:
+`([sp_box(e0), …] of SpValue).unshift(<boxed args>)` (element evaluation order
+preserved). The same program asks `Ver.new(5).respond_to?(:<)` / `:between?` on
+a class that `include Comparable` and defines `<=>`; the fold answered false
+because Comparable's surface is not in the class's own method table, so
+`cr_class_answers_method` now answers `<`, `<=`, `>`, `>=`, `==`, `between?`
+and `clamp` when the class has a `<=>` and its body (in any reopening) has
+`include Comparable` (`cr_class_includes_comparable`). Manifest delta 2
+programs: `test_array_empty_and_pattern` REFUSED→**PASS**, byte-identical to
+CRuby, with `test_concat_value_unheld_receiver` held BUILDFAIL. No PASS
+regression, no new DIFF. Gate green (`JOBS=12`; manifest PASS, inventory PASS
+at 32 rows with the stale `display` row, ledger agree=108 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,651 expected / DIFF 31 / EXITDIFF 2 /
+BUILDFAIL 264 expected / REFUSED 7,211**. Recorded in
+`experiments/2026-11-05-array-unshift-nil-comparable.md`.
+
 ### M3 iteration 744: `respond_to?` on a concrete user object folds from the method table (3 REFUSED→PASS) (2026-11-05)
 
 `respond_to?` was refused wholesale ("Crystal's Object has no such method").
