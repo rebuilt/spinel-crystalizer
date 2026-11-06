@@ -7877,6 +7877,24 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 769: a regexp `split` on a mutable-String element read from a mixed array (1 BUILDFAIL→PASS) (2026-11-06)
+
+`test_boxed_split_regexp_limit` reads `s = [+"a1b22c333d", 1][0]` through the
+mutable-string index helper (`sp_mut_index`), whose value is `Int64 | SpStr`,
+and splits with a REGEXP separator. The existing regexp-split arm required a
+definite `TY_STRING` receiver, so the call fell to `s.split(...)` on the union
+and failed to build. The union-dispatch model already used for split with a
+STRING separator (per-kind `case`, NoMethodError else) now covers the regexp
+separator too: a single-evaluation `case` over the receiver with `when String`
+and `when SpStr` (as `.to_s`) arms calling `sp_regex_split`, and an else arm
+raising Ruby's NoMethodError through `SpNamedError`. Manifest delta exactly one
+program: the target BUILDFAIL→**PASS**, byte-identical to CRuby (all split
+forms, limits 2/-1/0, captures, `//`, and the regexp local). No PASS regression,
+no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,680 expected / DIFF 32
+/ EXITDIFF 2 / BUILDFAIL 237 expected / REFUSED 7,208**. Recorded in
+`experiments/2026-11-06-regexp-split-union.md`.
+
 ### M3 iteration 767: a zero-argument `step` on a numeric union is one typed endless iterator (1 BUILDFAIL→PASS) (2026-11-06)
 
 `test_step_noarg_boxed_recv` takes `n = pick(0)` (an `Int64 | Float64` union),

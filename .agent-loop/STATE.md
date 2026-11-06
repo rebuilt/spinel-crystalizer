@@ -1,17 +1,34 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 768: adopted driver run 20261106-044122 — baseline 1,672 PASS, HEAD 1,679)
-Base commit: `244823ab4` (iteration 767)
+Last updated: 2026-11-06 (iteration 769: regexp split on a union receiver — 1 BUILDFAIL→PASS)
+Base commit: `c63dcd94e` (iteration 768)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,672** adopted from `20261106-044122` (its base `20261106-005648`
 re-ran every emitted program, so the two "latent" passes measured at 762–763
 were already inside it; the earlier 1,674-at-763 figure double-counted them and
-is corrected here). **1,679 at HEAD** (764 +1, 765 +4, 766 +1, 767 +1 landed
+is corrected here). **1,680 at HEAD** (764 +1, 765 +4, 766 +1, 767 +1 and 769 +1 landed
 after the run); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**; the run's
 DIFF set matches the inventory exactly); BUILDFAIL
-**238 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
+**237 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 769, 2026-11-06): **a regexp `split` on a mutable-String
+element read from a mixed array (1 BUILDFAIL→PASS).**
+`test_boxed_split_regexp_limit` reads `s = [+"a1b22c333d", 1][0]` through
+`sp_mut_index` (value `Int64 | SpStr`) and splits with a REGEXP separator; the
+regexp-split arm required a definite `TY_STRING` receiver, so the call fell to
+`s.split(...)` on the union. The union-dispatch model already used for split
+with a STRING separator now covers the regexp separator too: a
+single-evaluation `case` over the receiver with `when String` / `when SpStr`
+(`.to_s`) arms calling `sp_regex_split`, and an else arm raising Ruby's
+NoMethodError through `SpNamedError`. Manifest delta exactly one program: the
+target BUILDFAIL→**PASS**, byte-identical to CRuby (all split forms, limits
+2/-1/0, captures, `//`, regexp local). No PASS regression, no new DIFF. Gate
+green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,680 expected / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 237 expected / REFUSED 7,208**. Recorded in
+`experiments/2026-11-06-regexp-split-union.md`.
 
 Status (iteration 768, 2026-11-06): **adopted driver run `20261106-044122`**
 (a delta run over `20261106-005648`, whose prelude change re-ran all 1,950

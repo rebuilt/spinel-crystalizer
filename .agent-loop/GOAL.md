@@ -2717,6 +2717,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       HEAD after the post-run iterations (764 +1, 765 +4, 766 +1, 767 +1) is
       **1,679 PASS, DIFF 32, BUILDFAIL 238, REFUSED 7,208**, and the next
       adoption should read that.
+      Iteration 769 extends the union split dispatch to a REGEXP separator (a
+      mutable-String element read from a mixed array is `Int64 | SpStr`):
+      `test_boxed_split_regexp_limit` BUILDFAIL→PASS over a 1-program manifest
+      delta (0 PASS regressions, 0 new DIFF), so the next adoption should read
+      **1,680 PASS, DIFF 32**, BUILDFAIL **237**, REFUSED **7,208**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

@@ -22086,6 +22086,44 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
+  /* The same REGEXP split on a receiver whose emitted value is a union (a
+     mutable-String element read out of a mixed array is `Int64 | SpStr`):
+     Ruby dispatches on the runtime class — a String (or mutable SpStr) splits,
+     anything else raises NoMethodError. The receiver, separator and limit are
+     evaluated once, in Ruby's order. */
+  if (recv >= 0 && sp_streq(name, "split") && argc >= 1 && argc <= 2 &&
+      (comp_ntype(g->c, argv[0]) == TY_REGEX ||
+       nt_kind(g->nt, cr_peek(g, argv[0])) == NK_RegularExpressionNode) &&
+      (argc == 1 || comp_ntype(g->c, argv[1]) == TY_INT) &&
+      comp_ntype(g->c, recv) != TY_STRING &&
+      (comp_ntype(g->c, recv) == TY_STRBUF || cr_split_recv_unionish(g, recv)) &&
+      !cr_any_method_named(g, "split") &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    int ut = g->tmp_seq++;
+    char us[32], ss[32], ls[32];
+    snprintf(us, sizeof us, "__sp_rsu%d", ut);
+    snprintf(ss, sizeof ss, "__sp_rss%d", ut);
+    snprintf(ls, sizeof ls, "__sp_rsl%d", ut);
+    buf_printf(b, "(%s = ", us);
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, "\n%s = ", ss);
+    cr_emit_expr(g, argv[0], b);
+    if (argc == 2) {
+      buf_printf(b, "\n%s = ", ls);
+      cr_emit_expr(g, argv[1], b);
+    }
+    buf_printf(b, "\ncase %s\nwhen String then sp_regex_split(%s, %s", us, us, ss);
+    if (argc == 2) buf_printf(b, ", %s", ls);
+    buf_printf(b, ")\nwhen SpStr then sp_regex_split(%s.to_s, %s", us, ss);
+    if (argc == 2) buf_printf(b, ", %s", ls);
+    buf_puts(b, ")\nelse raise(SpNamedError.new(\"NoMethodError\", "
+                "\"undefined method 'split' for \" + sp_ruby_class_name(");
+    buf_puts(b, us);
+    buf_puts(b, ")))\nend)");
+    g->uses_regex_split = 1;
+    g->uses_named_error = 1;
+    return 1;
+  }
   /* `cr_value_emitted_union` recognises a local pinned to a union, a paren and
      a mixed array literal, but not a CALL result the analyzer types poly — and
      that is where most of the union-receiver build errors come from
