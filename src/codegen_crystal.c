@@ -11452,6 +11452,24 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       buf_puts(b, inm);
       buf_puts(b, " = ");
       cr_emit_expr(g, ival, b);
+      /* The statement arm converts a zero-argument size/length/bytesize to the
+         Int64 an Integer ivar declares (Crystal answers Int32); the
+         value-position spelling must do the same or `def initialize(x) =
+         (@n = x.size)` does not build. */
+      {
+        TyKind ivt = cr_ivar_type(g, inm);
+        if ((ivt == TY_INT || ivt == TY_BIGINT) && ival >= 0 &&
+            nt_kind(g->nt, ival) == NK_CallNode &&
+            nt_ref(g->nt, ival, "block") < 0) {
+          const char *vn = nt_str(g->nt, ival, "name");
+          int van = 0;
+          call_args(g->nt, ival, &van);
+          if (vn && van == 0 &&
+              (sp_streq(vn, "size") || sp_streq(vn, "length") ||
+               sp_streq(vn, "bytesize")))
+            buf_puts(b, ".to_i64");
+        }
+      }
       buf_puts(b, ")");
       return;
     }

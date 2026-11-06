@@ -7877,6 +7877,28 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 742: a value-position ivar write converts a size read to Int64 (no status move) (2026-11-05)
+
+`string_handle_initialize_arms` has `class K0; def initialize(s) = (@n =
+s.size); end` — an ivar write in VALUE position (an endless def's tail). The
+statement arm already appends `.to_i64` when an Int64 ivar is fed a
+zero-argument `size`/`length`/`bytesize` (Crystal answers Int32); the
+value-position arm did not, so a widened constructor parameter
+(`String | SpStr`) failed at `@n = s.size`. It now applies the same
+conversion. Measured first and REVERTED on the frontier's `share_stub` item:
+recognising a base stub's bare call as an SpStr through an override, and
+widening the base setter with its override, produced a program that still
+raised the base stub at run time (Crystal resolved the setter overload to the
+un-widened override), i.e. a BUILDFAIL→CRASH transition that needs the
+class-value/virtual-dispatch rung, so the prototype was discarded. Manifest
+delta 3 programs, all re-ran with no status change (`test_primitive_eq_user_class`
+held PASS; both class-value programs kept BUILDFAIL one seam further). No PASS
+regression, no new DIFF. Gate green (`JOBS=12`; manifest PASS, inventory PASS
+at 32 rows with the stale `display` row, ledger agree=108 refuse=19
+diverge=2). Counts unchanged: **PASS 1,647 / DIFF 31 / EXITDIFF 2 / BUILDFAIL
+260 / REFUSED 7,219**. Recorded in
+`experiments/2026-11-05-ivar-size-value-pos.md`.
+
 ### M3 iteration 741: Ruby's two-argument slice on a mutable String (1 REFUSED→PASS) (2026-11-05)
 
 `test_handle_shape_r11_poly_mutate_alloc_arg` reads `s[0, 10]` on

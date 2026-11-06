@@ -2508,6 +2508,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       REFUSED→PASS over a one-program manifest delta (0 PASS regressions, 0 new
       DIFF), so the next adoption should read **1,647 PASS, DIFF 31**,
       BUILDFAIL **260**, REFUSED **7,219**.
+      Iteration 742 applies the statement arm's `.to_i64` conversion for an
+      Int64 ivar fed a zero-argument size/length/bytesize to the VALUE-position
+      ivar write too (`def initialize(s) = (@n = s.size)`): manifest delta 3
+      programs, no status change, no regression. The frontier's
+      `share_stub` prototype (base stub → override SpStr, base/override setter
+      widening) was measured and REVERTED: it produced a BUILDFAIL→CRASH
+      because Crystal bound the un-widened override, so that item waits on the
+      class-value / virtual-dispatch rung. Counts stay **1,647 PASS / DIFF 31**,
+      BUILDFAIL **260**, REFUSED **7,219**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

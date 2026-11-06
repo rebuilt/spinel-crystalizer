@@ -1,13 +1,31 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 741: mutable-String two-arg slice — 1 REFUSED→PASS)
-Base commit: `7ccd74362` (iteration 740)
+Last updated: 2026-11-05 (iteration 742: value-position ivar size conversion — no status move)
+Base commit: `62d5f5a49` (iteration 741)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,647 at HEAD**
 (725, 728–740 and 741 landed after the run); DIFF **31 at HEAD** (32 adopted:
 0 fixable, 26 structural / 6 environmental; the `display` row is now stale and
 is removed at adoption); BUILDFAIL **260 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,219 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 742, 2026-11-05): **value-position ivar size conversion (no
+status move).** `string_handle_initialize_arms`'s `def initialize(s) = (@n =
+s.size)` is an ivar write in VALUE position; the statement arm already appends
+`.to_i64` for an Int64 ivar fed a zero-argument `size`/`length`/`bytesize`
+(Crystal answers Int32), the value-position arm did not. It now applies the
+same predicate. Measured first and REVERTED on the frontier's `share_stub`
+item: recognising a base stub's bare call as an SpStr through an override and
+widening the base setter with its override produced a program that still
+raised the base stub at run time (Crystal bound the setter overload to the
+un-widened override) — a BUILDFAIL→CRASH transition; it needs the
+class-value/virtual-dispatch rung. Manifest delta 3 programs, all re-ran with
+no status change (`test_primitive_eq_user_class` held PASS; both class-value
+programs kept BUILDFAIL one seam further). Gate green (`JOBS=12`; manifest
+PASS, inventory PASS at 32 rows with the stale `display` row, ledger agree=108
+refuse=19 diverge=2). Counts unchanged: **PASS 1,647 / DIFF 31 / EXITDIFF 2 /
+BUILDFAIL 260 / REFUSED 7,219**. Recorded in
+`experiments/2026-11-05-ivar-size-value-pos.md`.
 
 Status (iteration 741, 2026-11-05): **Ruby's two-argument slice on a mutable
 String (1 REFUSED→PASS).** `handle_shape_r11` reads `s[0, 10]` on `s =
@@ -25,15 +43,16 @@ refuse=19 diverge=2). Counts at HEAD: **PASS 1,647 expected / DIFF 31 /
 EXITDIFF 2 / BUILDFAIL 260 expected / REFUSED 7,219**. Recorded in
 `experiments/2026-11-05-mut-str-slice.md`.
 
-Next item, evidence-ordered: (1) `share_stub_raise_target_handle` (a base stub
-that raises, an override returning SpStr, and the setter's ivar keeping the
-handle) and the value-identity half of the mutable-String VALUE model (the
-ivar `Hash(String, String)` receiving a `String | SpStr` parameter; after
-widening, the generic `sp_hash_store_any` else arm for a concrete hash arm of
-a union receiver); (2) `string_handle_initialize_arms` (runtime `.new` over a
-class-value array, class-value `raise`, value-position ivar `.to_i64`);
-(3) the class-value `.new` / raise surface (`test_raise_class_value_user_method`,
-`test_poly_set_backtrace`); (4) the bound-method VALUE model (134 programs);
+Next item, evidence-ordered: (1) the class-value / virtual-dispatch rung:
+`share_stub_raise_target_handle` needs a base stub's call resolved to an
+override's SpStr AND the base setter widened with its override (Crystal then
+bound the un-widened override; the runtime call reached the raising base), and
+`string_handle_initialize_arms` needs a runtime `.new` over a class-value
+array plus class-value `raise`; `test_raise_class_value_user_method` /
+`test_poly_set_backtrace` are the same family; (2) the value-identity half of
+the mutable-String VALUE model (the ivar `Hash(String, String)` receiving a
+`String | SpStr` parameter; after widening, the generic `sp_hash_store_any`
+else arm for a concrete hash arm of a union receiver); (4) the bound-method VALUE model (134 programs);
 (5) a compile-time `define_method`; (6) the METHOD-VERSION family (11 DIFF
 rows); (7) `value_leaves_logic` / `nested_while_shared_header`; (8) the
 `Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc,
