@@ -7877,6 +7877,32 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 731: a class's own self.to_s / self.inspect in every display form (1 DIFF→PASS) (2026-11-05)
+
+`test_class_own_to_s_inspect_display` printed a module's name where Ruby prints
+its `self.to_s` override, and a class's name where Ruby prints its
+`self.inspect`. Crystal renders `puts`, `print` and a prefixed interpolation
+through the metaclass's `to_s(io : IO)`, and `p`/array/hash inspect through
+`inspect(io : IO)`; a program's no-arg `self.to_s`/`self.inspect` overrides
+neither. `cr_emit_method` already emitted a delegating IO sibling for instance
+methods, so it now emits one for CLASS methods too
+(`def self.to_s(io : IO) : Nil; io << to_s; end`). Because Crystal's default
+class inspect follows a `to_s(io)` override, a class that overrides only
+`self.to_s` and has no `self.inspect` in its class-method chain also gets
+`def self.inspect : String; name; end` plus the IO form — Ruby's
+Module#inspect is NOT to_s, so `p Store` still renders "Store" while
+`puts Store` renders the override; a subclass inheriting `self.inspect` keeps
+the inherited one (`p Child` renders Base's `#<Child family>`). Manifest delta
+exactly 2 programs: `test_class_own_to_s_inspect_display` **DIFF→PASS**,
+byte-identical to CRuby, with `test_issue_3285_singleton_name_override` held
+PASS. No PASS regression, no new DIFF, no emitted/refused set change. Gate green
+(`JOBS=12`; manifest PASS, inventory PASS at 32 rows — the now-stale `display`
+row is removed at the next adoption, since removing it before the full run
+re-baselines fails the gate — ledger agree=108 refuse=19 diverge=2). Counts at
+HEAD: **PASS 1,630 expected / DIFF 31 (0 fixable; 1 stale row) / EXITDIFF 2 /
+BUILDFAIL 266 expected / REFUSED 7,230**. Recorded in
+`experiments/2026-11-05-class-own-to-s-inspect.md`.
+
 ### M3 iteration 730: Hash#assoc/#rassoc, boxed merge literals, narrow Hash#to_proc (3 PASS) (2026-11-05)
 
 `test_polypoly_hash_assoc_to_proc` (`h = Hash.new { |hh,k| ... }; h.merge!(foo:

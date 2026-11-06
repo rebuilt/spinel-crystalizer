@@ -2420,6 +2420,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       REFUSED→PASS over a 5-program manifest delta (0 PASS regressions, 0 new
       DIFF), so the next adoption should read **1,629 PASS, DIFF 32**,
       BUILDFAIL **266**, REFUSED **7,230**.
+      Iteration 731 emits the delegating `to_s(io)`/`inspect(io)` IO forms for
+      a CLASS's own `self.to_s`/`self.inspect` (as it already did for instance
+      methods) and restores Ruby's Module#inspect name when only `self.to_s` is
+      overridden: `test_class_own_to_s_inspect_display` DIFF→PASS over a
+      2-program manifest delta (0 PASS regressions, 0 new DIFF), so the next
+      adoption should read **1,630 PASS, DIFF 31**, BUILDFAIL **266**, REFUSED
+      **7,230** (the stale `display` inventory row drops there).
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

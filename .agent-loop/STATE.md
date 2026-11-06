@@ -1,13 +1,48 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 730: Hash assoc/rassoc + narrow Hash#to_proc — 3 PASS)
-Base commit: `565a382a0` (iteration 729)
+Last updated: 2026-11-05 (iteration 731: a class's own self.to_s/self.inspect — 1 DIFF→PASS)
+Base commit: `e5ddd4582` (iteration 730)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,629 at HEAD**
-(725, 728, 729 and 730 landed after the run); DIFF **32** adopted (0 fixable,
-26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **266 at HEAD**;
-EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,230 at HEAD**. Corpus is **9,159**
-programs.
+PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,630 at HEAD**
+(725, 728, 729, 730 and 731 landed after the run); DIFF **31 at HEAD** (32
+adopted: 0 fixable, 26 structural / 6 environmental; the `display` row is now
+stale and is removed at adoption); BUILDFAIL **266 at HEAD**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,230 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 731, 2026-11-05): **a class's own self.to_s/self.inspect in
+every display form (1 DIFF→PASS).** `puts`/`print`/a prefixed interpolation
+render a class value through the metaclass's `to_s(io : IO)`, and `p`/array/
+hash inspect through `inspect(io : IO)`; a program's no-arg `self.to_s` /
+`self.inspect` overrides neither, so Ruby's `Store as text` and
+`#<Base family>` printed as `Store` / `Base`. `cr_emit_method` already emitted
+the delegating IO sibling for instance methods; it now does the same for class
+methods, and when a class overrides only `self.to_s` and has no `self.inspect`
+in its class-method chain it also emits `def self.inspect : String; name; end`
+with the IO form (Crystal's default class inspect would otherwise follow the
+`to_s(io)` override; Ruby's Module#inspect is independent). A subclass keeps an
+inherited inspect. `test_class_own_to_s_inspect_display` DIFF→**PASS**,
+byte-identical to CRuby; manifest delta exactly 2 programs, the other
+(`test_issue_3285_singleton_name_override`) held PASS; no PASS regressions, no
+new DIFF, no emitted/refused set change. Gate green (`JOBS=12`; manifest PASS,
+inventory PASS at 32 rows — removing the stale `display` row before the full
+run re-baselines fails the gate, so it is left for adoption — ledger agree=108
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,630 expected / DIFF 31 (0
+fixable; 1 stale row) / EXITDIFF 2 / BUILDFAIL 266 expected / REFUSED 7,230**.
+Recorded in `experiments/2026-11-05-class-own-to-s-inspect.md`.
+
+Next item, evidence-ordered: (1) the boxed merge-block value model
+(`sp_hash_merge_any`; `test_hash_merge_block_value_widens_user_merge`);
+(2) the mutable-String VALUE model; (3) the class-value `.new` / raise surface
+(`test_raise_class_value_user_method`, `test_poly_set_backtrace`);
+(4) the re-iterable enumerator value (`peek`/`rewind`; `test_issue_3229`);
+(5) the bound-method VALUE model (134 programs; the narrow Hash#to_proc shape
+is done); (6) a compile-time `define_method`; (7) the METHOD-VERSION family
+(11 DIFF rows); (8) `value_leaves_logic` / `nested_while_shared_header`;
+(9) the `Time.parse`/`rfc2822`/`httpdate` class parsers,
+Time#localtime/#utc, Time#to_a and `Time#to_r`; (10) the per-name refusal
+remainder (`<<` 147, `respond_to?` 58); (11) the sibling-namespace compact path
+(`compact_path_ancestor_parent`) needs a hoisted class-declaration pass;
+(12) the BUILDFAIL frontier (266 — re-run the survey for the next singleton).
 
 Status (iteration 730, 2026-11-05): **Hash#assoc/#rassoc + narrow Hash#to_proc
 (3 PASS).** `test_polypoly_hash_assoc_to_proc` first failed on

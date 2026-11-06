@@ -25556,9 +25556,20 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
      interpolation and `puts` call, but Crystal's own formatters never reach it,
      so `puts obj` / `"#{obj}"` / `p obj` would use the default. Emit a delegating
      IO form so the program's method is the one they actually use. */
-  if (!s->is_cmethod && reqn == 0 && opn == 0 && blkparam0 < 0 &&
+  if (reqn == 0 && opn == 0 && blkparam0 < 0 &&
       (sp_streq(s->name, "to_s") || sp_streq(s->name, "inspect")))
-    buf_printf(b, "def %s(io : IO) : Nil\n  io << %s\nend\n", s->name, s->name);
+    buf_printf(b, "def %s%s(io : IO) : Nil\n  io << %s\nend\n",
+               s->is_cmethod ? "self." : "", s->name, s->name);
+  /* Ruby's Module#inspect is NOT its to_s: a class that overrides only
+     `self.to_s` still inspects as its name (`p Store` -> "Store"), while
+     Crystal's default class inspect follows the synthesized `to_s(io)`
+     override. Restore the name when this class has no `self.inspect` anywhere
+     in its class-method chain (an inherited one already answers). */
+  if (s->is_cmethod && reqn == 0 && opn == 0 && blkparam0 < 0 &&
+      sp_streq(s->name, "to_s") && s->class_id >= 0 &&
+      comp_cmethod_in_chain(g->c, s->class_id, "inspect", NULL) < 0)
+    buf_puts(b, "def self.inspect : String\n  name\nend\n"
+                "def self.inspect(io : IO) : Nil\n  io << name\nend\n");
 }
 
 /* True when every READ of instance variable `@name` is a shape the boxed
