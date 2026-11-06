@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 796: frontier probes — no change; parked models recorded)
-Base commit: `f1687fcc7` (iteration 795)
+Last updated: 2026-11-06 (iteration 797: lazy-init getter push measured — no change; parked)
+Base commit: `9e7325b0e` (iteration 796)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,707** adopted from `20261106-105102` (a delta over `20261106-094727`
 that ran its 16 emission-changed programs; its transitions are exactly
@@ -13,6 +13,22 @@ exception-receiver dispatch, plus one recorded REFUSED→BUILDFAIL exposure).
 DIFF set matches the inventory exactly); BUILDFAIL
 **220 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,197 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 797, 2026-11-06): **the lazy-init getter push is a multi-seam
+rung — no source change.**
+`test_ivar_lazy_init_push_via_inherited_getter`'s `errors << msg` needs the
+bare-getter boxed-array push (assert the lazy-init non-nil + box the element)
+AND the boxed-array reader dispatch on the same getter result: a first arm
+closed the push (`errors().not_nil! << sp_box(arg)`) but the program then
+failed on `f.errors.length`, which the emitter routes through `sp_send` on a
+concrete `Array(SpValue)` (no such method). The two seams must agree on the
+getter's classification in one boxed-container read model; the partial arm was
+reverted. Recorded in
+`experiments/2026-11-06-lazy-init-getter-park.md`. Next frontier,
+evidence-ordered: (1) the next driver run adoption; (2) the boxed-container
+READ model (getter-returned `Array(SpValue)` readers + its push), as one unit;
+(3) the analyzer's container-read nil fact (make test); (4) the compact-path
+trio.
 
 Status (iteration 796, 2026-11-06): **frontier probes — no source change.**
 Three candidates were measured and parked (see
