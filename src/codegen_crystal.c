@@ -377,6 +377,8 @@ typedef struct {
                            through sp_nilint_op (Ruby's NoMethodError on nil). */
   int uses_sleep_ret;   /* sleep/Kernel.sleep went through sp_sleep (Ruby answers
                            the Integer seconds slept; Crystal's returns Nil). */
+  int uses_ivar_get;    /* instance_variable_get went through sp_ivar_get (a
+                           per-class reader, since Crystal's ivars are private). */
   int uses_object_new;  /* `Object.new` was emitted as SpObject.new (Crystal's
                            Object is abstract and cannot be instantiated). */
   int uses_respond_any; /* `respond_to?(:name)` on a boxed value went through
@@ -18741,6 +18743,22 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       return 1;
     }
   }
+  /* Ruby's instance_variable_get reads an ivar by name; Crystal's ivars are
+     private, so the emitter gives every emitted class a sp_ivar_get method and
+     dispatches through the overloaded helper (a Struct's members are not Ruby
+     ivars; the generic overload answers nil). */
+  if (recv >= 0 && block < 0 && argc == 1 &&
+      sp_streq(name, "instance_variable_get") &&
+      comp_ntype(g->c, argv[0]) == TY_SYMBOL &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_ivar_get = 1;
+    buf_puts(b, "sp_ivar_get(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
   const char *rconst = (recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode)
                            ? nt_str(g->nt, recv, "name") : NULL;
 
@@ -28262,6 +28280,32 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
       !cr_method_scope_in_chain(g, "message", (int)(ci - g->c->classes))) {
     buf_puts(b, "  def message\n    to_s\n  end\n");
   }
+  /* instance_variable_get by name. Crystal's ivars are private, so the class
+     answers its own (and its non-Struct ancestors') ivars; a Struct's members
+     are NOT Ruby ivars, so a Struct is skipped (the generic overload answers
+     nil). Emitted only when a program uses the method. */
+  if (!is_module && !ci->is_struct && !ci->is_data && g->uses_ivar_get) {
+    int any_iv = 0;
+    for (int p9 = (int)(ci - g->c->classes), guard9 = 0;
+         p9 >= 0 && p9 < g->c->nclasses && guard9 < 64;
+         p9 = g->c->classes[p9].parent, guard9++) {
+      if (!g->c->classes[p9].is_struct && !g->c->classes[p9].is_data &&
+          g->c->classes[p9].nivars > 0) { any_iv = 1; break; }
+    }
+    if (any_iv) {
+      buf_puts(b, "  def sp_ivar_get(name : Symbol) : SpValue\n    case name\n");
+      for (int p9 = (int)(ci - g->c->classes), guard9 = 0;
+           p9 >= 0 && p9 < g->c->nclasses && guard9 < 64;
+           p9 = g->c->classes[p9].parent, guard9++) {
+        ClassInfo *cl9 = &g->c->classes[p9];
+        if (cl9->is_struct || cl9->is_data) continue;
+        for (int i9 = 0; i9 < cl9->nivars; i9++)
+          buf_printf(b, "    when :\"%s\" then sp_box(%s)\n",
+                     cl9->ivars[i9], cl9->ivars[i9]);
+      }
+      buf_puts(b, "    else SpValue.new(nil)\n    end\n  end\n");
+    }
+  }
 
   if (synth_init) {
     int any = 0;
@@ -29586,6 +29630,15 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_scan_blocks(&g);
   cr_scan_spstr_array_params(&g);
   cr_scan_poly_array_params(&g);
+  /* instance_variable_get needs the per-class reader and the overloaded
+     helper: know it BEFORE the class bodies are emitted. */
+  for (int id = 0; id < nt->count; id++) {
+    if (nt_kind(nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(nt, id, "name");
+    if (!nm || !sp_streq(nm, "instance_variable_get")) continue;
+    int ac = 0; const int *av = call_args(nt, id, &ac);
+    if (ac == 1 && av && comp_ntype(c, av[0]) == TY_SYMBOL) { g.uses_ivar_get = 1; break; }
+  }
 
   /* Pass 1: declarations (classes, modules and top-level defs), so they are
      available to the executable statements that follow -- matching Ruby, where a
@@ -30358,6 +30411,34 @@ char *codegen_program_crystal(const NodeTable *nt) {
      for `/`). Appended only when used. */
   /* Ruby's Kernel#sleep answers the Integer seconds slept; Crystal's sleep
      returns Nil. Appended only when used. */
+  /* instance_variable_get on a union of emitted classes: one free overload per
+     class (calling its private-ivar reader) plus a generic nil answer. Crystal
+     dispatches the overloads at run time when the argument is a union. */
+  if (g.uses_ivar_get) {
+    for (int ci9 = 0; ci9 < c->nclasses; ci9++) {
+      ClassInfo *cl9 = &c->classes[ci9];
+      if (cl9->is_native_class || cl9->def_node < 0 || cl9->is_struct ||
+          cl9->is_data || is_builtin_reopen(cl9->name) ||
+          comp_class_is_module(c, cl9))
+        continue;
+      int any_iv = 0;
+      for (int p9 = ci9, guard9 = 0;
+           p9 >= 0 && p9 < c->nclasses && guard9 < 64;
+           p9 = c->classes[p9].parent, guard9++) {
+        if (!c->classes[p9].is_struct && !c->classes[p9].is_data &&
+            c->classes[p9].nivars > 0) { any_iv = 1; break; }
+      }
+      if (!any_iv) continue;
+      char cb9[512];
+      cr_emitted_class_name(c, ci9, cb9, sizeof cb9);
+      if (!cb9[0]) continue;
+      buf_printf(&b, "def sp_ivar_get(v : %s, name : Symbol) : SpValue\n"
+                     "  v.sp_ivar_get(name)\nend\n\n", cb9);
+    }
+    buf_puts(&b, "def sp_ivar_get(v, name : Symbol) : SpValue\n"
+                 "  SpValue.new(nil)\nend\n\n");
+  }
+
   if (g.uses_sleep_ret) buf_puts(&b,
     "def sp_sleep(secs : Number) : Int64\n"
     "  raise ArgumentError.new(\"time interval must not be negative\") if secs < 0\n"

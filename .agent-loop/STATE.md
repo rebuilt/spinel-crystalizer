@@ -1,15 +1,41 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 780: `<<` through a maybe-mutable-String element — 1 BUILDFAIL→PASS)
-Base commit: `7d1d695e9` (iteration 779)
+Last updated: 2026-11-06 (iteration 781: instance_variable_get dispatch — 4 gains)
+Base commit: `4b6194475` (iteration 780)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,687** adopted from `20261106-073033` (a delta over `20261106-063737`
 that ran its 231 emission-changed programs; its 4 gains are exactly iterations
-775, 776, 777 and 778). **1,688 at HEAD** (780 +1 after the run); DIFF
+775, 776, 777 and 778). **1,692 at HEAD** (780 +1 and 781 +4 after the run); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**; the run's
 DIFF set matches the inventory exactly); BUILDFAIL
-**229 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
+**226 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,207 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 781, 2026-11-06): **`instance_variable_get` through a
+per-class reader and a union overload (4 gains).**
+`test_poly_ivar_get_nil_bool` calls `instance_variable_get(:@flag)` on a `K | S`
+union; Crystal's ivars are private, so no common method exists. Ruby's semantics
+were measured first: the ivar answers when set (nil when unset), and a STRUCT's
+members are NOT ivars (`S.new(1).instance_variable_get(:@flag)` is nil while
+`K.new(false)` answers false). Crystal's overload resolution DOES dispatch on a
+union argument member by member (verified), so: a pre-scan sets
+`g.uses_ivar_get` before class emission; every emitted non-Struct class with
+ivars (own or non-Struct ancestors) gets
+`def sp_ivar_get(name : Symbol) : SpValue` — a case over its ivar names
+answering `sp_box(@ivar)`, `SpValue.new(nil)` otherwise; top-level free
+overloads `sp_ivar_get(v : <Class>, name : Symbol)` call that reader and a
+generic `sp_ivar_get(v, name : Symbol)` answers nil for every other kind. The
+call site emits `sp_ivar_get(recv, sym)`. Manifest delta 7 programs, all
+re-run: 4 gains — `test_computed_ivar_get_direct` and
+`test_computed_ivar_get_self` (REFUSED→PASS), `test_computed_ivar_get_poly` and
+`test_poly_ivar_get_nil_bool` (BUILDFAIL→PASS) — plus one recorded
+REFUSED→BUILDFAIL exposure (`test_ivar_reflection_object_wide_super`);
+`test_poly_ivar_fetch_block` (needs `instance_variable_set` on a dynamic name)
+and `test_poly_ivar_slice_bound` held BUILDFAIL. No PASS regression, no new
+DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,692 expected / DIFF 32
+/ EXITDIFF 2 / BUILDFAIL 226 expected / REFUSED 7,207**. Recorded in
+`experiments/2026-11-06-ivar-get-dispatch.md`.
 
 Status (iteration 780, 2026-11-06): **`<<` through a hash/array element that may
 be a mutable String or nil (1 BUILDFAIL→PASS).**

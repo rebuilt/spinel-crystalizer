@@ -2793,6 +2793,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_string_param_or_arm_handle` BUILDFAIL→PASS over a 2-program manifest
       delta (0 PASS regressions, 0 new DIFF), so the next adoption should read
       **1,688 PASS, DIFF 32**, BUILDFAIL **229**, REFUSED **7,208**.
+      Iteration 781 dispatches `instance_variable_get` (one Symbol argument) to
+      a per-class `sp_ivar_get` reader with a generic nil answer, gated by a
+      pre-scan; Struct members are not ivars and answer nil. That is 4 gains
+      (`test_computed_ivar_get_direct`, `test_computed_ivar_get_self`,
+      `test_computed_ivar_get_poly`, `test_poly_ivar_get_nil_bool`) plus one
+      recorded REFUSED→BUILDFAIL exposure over a 7-program manifest delta, all
+      re-run (0 PASS regressions, 0 new DIFF), so the next adoption should read
+      **1,692 PASS, DIFF 32**, BUILDFAIL **226**, REFUSED **7,207**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made
