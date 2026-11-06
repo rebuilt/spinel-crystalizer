@@ -10161,6 +10161,27 @@ static void cr_emit_const_path(CrGen *g, int id, Buf *b) {
       return;
     }
   }
+  /* A compact path the analyzer resolved to a class that does not live under
+     the path's parent (`M::A` where `A = Foo` in M resolves to the top-level
+     Foo): emitting `M::<the class's own name>` names a constant that does not
+     exist. Spell the resolved class's own emitted name instead. A path whose
+     parent really is the class's namespace keeps the walk. */
+  if (parent >= 0 && nt_kind(g->nt, parent) == NK_ConstantReadNode) {
+    const char *ln0 = nt_str(g->nt, id, "name");
+    int lci0 = ln0 ? comp_class_index(g->c, ln0) : -1;
+    const char *pn0 = nt_str(g->nt, parent, "name");
+    int pci0 = pn0 ? comp_class_index(g->c, pn0) : -1;
+    if (lci0 >= 0 && lci0 < g->c->nclasses) {
+      char cb0[512], pb0[512];
+      cr_emitted_class_name(g->c, lci0, cb0, sizeof cb0);
+      if (pci0 >= 0 && pci0 < g->c->nclasses) {
+        cr_emitted_class_name(g->c, pci0, pb0, sizeof pb0);
+        size_t pl = strlen(pb0);
+        int under = pl && strncmp(cb0, pb0, pl) == 0 && cb0[pl] == ':' && cb0[pl+1] == ':';
+        if (!under) { buf_puts(b, cb0); return; }
+      }
+    }
+  }
   /* A leaf qualify_colliding_classes flattened (`WebPush__Connections`) can
      only name its class at the TOP level of the emitted file; the declaration
      itself is nested under `module WebPush`, so the reference must be too.

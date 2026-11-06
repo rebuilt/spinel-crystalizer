@@ -1,13 +1,31 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 745: fresh-literal unshift + Comparable respond_to? — 1 REFUSED→PASS)
-Base commit: `8a5ebfaed` (iteration 744)
+Last updated: 2026-11-05 (iteration 746: alias constant path — 1 REFUSED→PASS)
+Base commit: `7bc20803e` (iteration 745)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,651 at HEAD**
-(725, 728–745 landed after the run); DIFF **31 at HEAD** (32 adopted:
+PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,652 at HEAD**
+(725, 728–746 landed after the run); DIFF **31 at HEAD** (32 adopted:
 0 fixable, 26 structural / 6 environmental; the `display` row is now stale and
 is removed at adoption); BUILDFAIL **264 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,211 at HEAD**. Corpus is **9,159** programs.
+REFUSED **7,210 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 746, 2026-11-05): **a constant path resolved to a class
+outside its parent (1 REFUSED→PASS).** `test_class_header_alias_other_scope`
+has `module M; A = Foo; end; p M::A.equal?(Foo)`; the analyzer resolves `M::A`
+to the top-level class `Foo`, but the path emitter kept the written parent `M`
+and printed the resolved class's own name, emitting `M::Foo` (no such
+constant). `cr_emit_const_path` now checks a two-segment path whose leaf
+resolves to a user class: when the class does NOT sit under the parent's
+emitted name it emits the class's own emitted name; a path whose parent really
+is the class's namespace keeps the existing walk. Manifest delta 2 programs:
+the target REFUSED→**PASS**, byte-identical to CRuby; 
+`test_compact_class_path_same_leaf` moved to its next seam (`class Top::Foo`
+inside `module M`, needing a hoisted cross-namespace declaration). No PASS
+regression, no new DIFF. Gate green (`JOBS=12`; manifest PASS, inventory PASS
+at 32 rows with the stale `display` row, ledger agree=108 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,652 expected / DIFF 31 / EXITDIFF 2 /
+BUILDFAIL 264 expected / REFUSED 7,210**. Recorded in
+`experiments/2026-11-05-alias-const-path.md`.
 
 Status (iteration 745, 2026-11-05): **a fresh literal's `unshift` and
 Comparable's respond_to? (1 REFUSED→PASS).** The first `respond_to?` exposure,
@@ -104,11 +122,11 @@ EXITDIFF 2 / BUILDFAIL 260 expected / REFUSED 7,219**. Recorded in
 `experiments/2026-11-05-mut-str-slice.md`.
 
 Next item, evidence-ordered: (1) the remaining `respond_to?` exposure seams
-(`test_class_header_alias_other_scope`: a constant path through an alias;
-`test_compact_class_path_same_leaf`: a top-level `class Top::Foo`;
-`test_struct_block_define_method_cond`: a Struct block `define_method`), and
-`respond_to?` on poly/builtin receivers (the runtime `sp_send_any` surface
-would answer from the raw value's kind); (2) the class-VALUE model as ONE rung (measured
+(`test_compact_class_path_same_leaf`: a `class Top::Foo` inside `module M`
+needs a hoisted cross-namespace declaration plus qualification of the body's
+lexical constants; `test_struct_block_define_method_cond`: a compile-time
+`define_method` in literal conditionals) and `respond_to?` on poly/builtin
+receivers (a runtime answered from the raw value's kind); (2) the class-VALUE model as ONE rung (measured
 pieces are in `experiments/2026-11-05-class-value-raise-measured.md`): an
 `SpClassName`-backed `.new`/`set_backtrace`/`backtrace` surface (so
 `test_poly_set_backtrace`'s `klass.new msg` works), a runtime `.new` over a

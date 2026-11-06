@@ -2544,6 +2544,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       manifest delta (0 PASS regressions, 0 new DIFF), so the next adoption
       should read **1,651 PASS, DIFF 31**, BUILDFAIL **264**, REFUSED
       **7,211**.
+      Iteration 746 fixes a constant path the analyzer resolved to a class
+      outside its written parent (`module M; A = Foo; end; M::A` emitted
+      `M::Foo`): when the resolved class does not sit under the parent's
+      emitted name, the path now emits the class's own emitted name.
+      `test_class_header_alias_other_scope` REFUSED→PASS over a 2-program
+      manifest delta (0 PASS regressions, 0 new DIFF; the other moved to its
+      hoisting seam), so the next adoption should read **1,652 PASS, DIFF 31**,
+      BUILDFAIL **264**, REFUSED **7,210**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made
