@@ -13987,6 +13987,38 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
         return 1;
       }
     }
+    /* `Dog <=> Animal` on two class-name constants: Ruby's Module#<=> is the
+       ancestry comparison (same 0, subclass -1, ancestor 1, unrelated nil) and
+       both classes are statically known here. Crystal has no `<=>` on a
+       metaclass. */
+    if (sp_streq(name, "<=>") && argc == 1 && block < 0 && recv >= 0) {
+      int l = cr_def_recv_peel(g->nt, recv);
+      int r = cr_def_recv_peel(g->nt, argv[0]);
+      NodeKind lk = l >= 0 ? nt_kind(g->nt, l) : NK_NONE;
+      NodeKind rk = r >= 0 ? nt_kind(g->nt, r) : NK_NONE;
+      if ((lk == NK_ConstantReadNode || lk == NK_ConstantPathNode) &&
+          (rk == NK_ConstantReadNode || rk == NK_ConstantPathNode)) {
+        const char *ln = nt_str(g->nt, l, "name");
+        const char *rn = nt_str(g->nt, r, "name");
+        int lci = ln ? comp_class_index(g->c, ln) : -1;
+        int rci = rn ? comp_class_index(g->c, rn) : -1;
+        if (lci >= 0 && lci < g->c->nclasses && rci >= 0 && rci < g->c->nclasses &&
+            !g->c->classes[lci].is_native_class && !g->c->classes[rci].is_native_class) {
+          int l_sub_r = 0, r_sub_l = 0;
+          for (int p = lci, guard = 0; p >= 0 && p < g->c->nclasses && guard < 64;
+               p = g->c->classes[p].parent, guard++)
+            if (p == rci) l_sub_r = 1;
+          for (int p = rci, guard = 0; p >= 0 && p < g->c->nclasses && guard < 64;
+               p = g->c->classes[p].parent, guard++)
+            if (p == lci) r_sub_l = 1;
+          if (lci == rci) buf_puts(b, "0");
+          else if (l_sub_r) buf_puts(b, "-1");
+          else if (r_sub_l) buf_puts(b, "1");
+          else buf_puts(b, "nil");
+          return 1;
+        }
+      }
+    }
     /* Ruby's Float#% is floored and keeps the DIVIDEND's sign on a zero result
        (-2.0 % 2.0 is -0.0), where Crystal's Float#% answers +0.0; a mixed
        Integer/Float pair has no Crystal overload at all. Crystal's Int#% is

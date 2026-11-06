@@ -7877,6 +7877,22 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 790: `<=>` on two class-value constants folds to Ruby's ancestry answer (1 BUILDFAIL→PASS) (2026-11-06)
+
+`test_class_spaceship` fails with `undefined method '<=>' for Dog.class`.
+Ruby's `Module#<=>` compares class objects by ancestry — same 0, subclass -1,
+ancestor 1, unrelated nil (verified: `Dog <=> Animal` → -1, `Animal <=> Dog` →
+1, `Dog <=> Dog` → 0, `Dog <=> Cat` → nil) — and both operands are statically
+known user classes, while Crystal metaclasses have no `<=>`. The `<=>` binop now
+folds when both sides are class-name constants naming emitted, non-native user
+classes: the class table's parent links give the two ancestry directions and
+the literal answer is emitted. Manifest delta exactly one program: the target
+BUILDFAIL→**PASS**, byte-identical to CRuby. No PASS regression, no new DIFF.
+Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,704 expected / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 223 expected / REFUSED 7,198**. Recorded in
+`experiments/2026-11-06-class-spaceship-fold.md`.
+
 ### M3 iteration 787: zero-argument `count` on a union receiver (1 BUILDFAIL→PASS) (2026-11-06)
 
 `test_poly_string_count_object_count` walks `[Foo.new, "hello", :sym, s,

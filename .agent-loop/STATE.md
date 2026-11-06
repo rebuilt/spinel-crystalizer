@@ -1,18 +1,33 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 789: adopted driver run 20261106-094727 — baseline 1,703 PASS = HEAD)
-Base commit: `b3603f339` (iteration 788)
+Last updated: 2026-11-06 (iteration 790: class-value `<=>` fold — 1 BUILDFAIL→PASS)
+Base commit: `6ccd0212f` (iteration 789)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,703** adopted from `20261106-094727` (a delta over `20261106-085643`
 that ran its 16 emission-changed programs; its transitions are exactly
 iterations 785–787: the five `instance_variable_set` gains, the two mutable
 `dup`/index-store gains, the union `count` and the local array-element `join`,
-plus three recorded REFUSED→BUILDFAIL exposures). **1,703 at HEAD** (no later
-iteration); DIFF
+plus three recorded REFUSED→BUILDFAIL exposures). **1,704 at HEAD** (790 +1 after
+the run); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**; the run's
 DIFF set matches the inventory exactly); BUILDFAIL
-**224 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,198 at HEAD**. Corpus
+**223 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,198 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 790, 2026-11-06): **`<=>` on two class-value constants folds
+to Ruby's ancestry answer (1 BUILDFAIL→PASS).**
+`test_class_spaceship` fails with `undefined method '<=>' for Dog.class`.
+Ruby's `Module#<=>` compares class objects by ancestry — same 0, subclass -1,
+ancestor 1, unrelated nil (verified) — and both operands are statically known
+user classes, while Crystal metaclasses have no `<=>`. The `<=>` binop now folds
+when both sides are class-name constants naming emitted, non-native user
+classes: the class table's parent links give the two ancestry directions and
+the literal answer is emitted. Manifest delta exactly one program: the target
+BUILDFAIL→**PASS**, byte-identical to CRuby. No PASS regression, no new DIFF.
+Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,704 expected / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 223 expected / REFUSED 7,198**. Recorded in
+`experiments/2026-11-06-class-spaceship-fold.md`.
 - The per-iteration BUILDFAIL/REFUSED arithmetic in 785–787 drifted against the
   driver run (the exposures moved counts); the run's numbers are the adopted
   truth.

@@ -2849,6 +2849,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       the inventory; its transitions are exactly iterations 785–787 plus their
       recorded REFUSED→BUILDFAIL exposures). Baseline and HEAD are the same;
       the next adoption should read it.
+      Iteration 790 folds `<=>` between two class-name constants to Ruby's
+      `Module#<=>` ancestry answer (0/-1/1/nil):
+      `test_class_spaceship` BUILDFAIL→PASS over a 1-program manifest delta
+      (0 PASS regressions, 0 new DIFF), so the next adoption should read
+      **1,704 PASS, DIFF 32**, BUILDFAIL **223**, REFUSED **7,198**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made
