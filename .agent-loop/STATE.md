@@ -1,13 +1,30 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 747: Struct-block define_method — 1 REFUSED→PASS)
-Base commit: `f748ed79e` (iteration 746)
+Last updated: 2026-11-05 (iteration 748: absolute declarations / Dir union measured — no source change)
+Base commit: `1ad527f4b` (iteration 747)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,653 at HEAD**
 (725, 728–747 landed after the run); DIFF **31 at HEAD** (32 adopted:
 0 fixable, 26 structural / 6 environmental; the `display` row is now stale and
 is removed at adoption); BUILDFAIL **264 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,209 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 748, 2026-11-05): **absolute class declarations and the Dir
+union measured (no source change).** (1) `test_compact_class_path_same_leaf`'s
+`class Top::Foo` inside `module M`: Crystal accepts `class ::Top::Foo` in
+place, but the body's lexical constant (`LIM` → `M__LIM` at the definition
+site) is then out of scope; hand-editing both builds past that and stops on a
+third seam — a 3-segment constant path whose middle is a collision-renamed
+class (`X::Foo::LIM` emitted `Foo::X__Foo::LIM`), which the iteration-746
+two-segment fix does not cover. The rung needs absolute declarations +
+lexical-constant qualification through the physical enclosing module +
+multi-segment const-path mapping. (2) Extending the iteration-737
+fresh-literal cast to `TY_DIR` narrows `d = [Dir.open(p), 0][0]` to `Dir`, but
+the Dir/IO translation arms key on `comp_ntype` (still `Dir | Int64`), so
+`to_path`/`read`/`tell` are not rewritten — the parked union-member gap. Both
+probes reverted; gate green (`--fast`). Counts unchanged: **PASS 1,653 /
+DIFF 31 / EXITDIFF 2 / BUILDFAIL 264 / REFUSED 7,209**. Recorded in
+`experiments/2026-11-05-abs-decl-and-dir-union-measured.md`.
 
 Status (iteration 747, 2026-11-05): **Struct-block `define_method` under
 literal conditions (1 REFUSED→PASS).** A Struct block's `define_method`
@@ -143,10 +160,12 @@ refuse=19 diverge=2). Counts at HEAD: **PASS 1,647 expected / DIFF 31 /
 EXITDIFF 2 / BUILDFAIL 260 expected / REFUSED 7,219**. Recorded in
 `experiments/2026-11-05-mut-str-slice.md`.
 
-Next item, evidence-ordered: (1) `test_compact_class_path_same_leaf`'s
-`class Top::Foo` inside `module M`: Crystal accepts `class ::Top::Foo` in
-place, but the body's lexical constants (`M__LIM`) are then out of scope — the
-unblock is qualifying those reads through the physically enclosing module; (2)
+Next item, evidence-ordered: (1) the union-MEMBER model (parked in BLOCKERS):
+several remaining items (`Dir | Int64` method translation, `Hash|Nil` faces,
+`Int64|Range#map`, boxed-`Dir` inspect) all reduce to the emitter not knowing
+the emitted union's members; (2) `test_compact_class_path_same_leaf`'s three
+pieces (absolute declaration, lexical-constant qualification, multi-segment
+const-path mapping); (3)
 a general compile-time `define_method` (the analyzer registers no def; the
 Struct-block literal-condition fold is a first slice) and the class-macro
 family (86 programs mention define_method); (3) the class-VALUE model as ONE rung (measured

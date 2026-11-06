@@ -2560,6 +2560,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       REFUSED→PASS over a one-program manifest delta (0 PASS regressions, 0 new
       DIFF), so the next adoption should read **1,653 PASS, DIFF 31**,
       BUILDFAIL **264**, REFUSED **7,209**.
+      Iteration 748 measured and REVERTED two frontier probes: `class Top::Foo`
+      inside `module M` needs absolute declarations + lexical-constant
+      qualification + multi-segment const-path mapping (the hand-edited file
+      then stops on `Foo::X__Foo::LIM`), and extending the fresh-literal cast
+      to `TY_DIR` narrows the receiver but the Dir translation arms still key
+      on `comp_ntype` (the parked union-member gap). Counts stay **1,653 PASS /
+      DIFF 31**, BUILDFAIL **264**, REFUSED **7,209**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

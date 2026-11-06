@@ -7877,6 +7877,24 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 748: absolute class declarations and the Dir union measured (no source change) (2026-11-05)
+
+Two frontier probes, both reverted. (1) `test_compact_class_path_same_leaf`'s
+`class Top::Foo` inside `module M`: Crystal accepts `class ::Top::Foo` in
+place, but the body's lexical constant (`LIM` resolved to `M__LIM` at the
+definition site) is then out of scope; hand-editing both builds past that and
+stops on a third seam — a 3-segment constant path whose middle is a
+collision-renamed class (`X::Foo::LIM` emitted `Foo::X__Foo__LIM`), which the
+iteration-746 two-segment fix does not cover. The rung needs absolute
+declarations, lexical-constant qualification through the physical enclosing
+module, and multi-segment const-path mapping. (2) Extending iteration 737's
+fresh-literal cast to `TY_DIR` narrows `d = [Dir.open(p), 0][0]` to `Dir`, but
+the Dir/IO translation arms key on `comp_ntype` (still `Dir | Int64`), so
+`to_path`/`read`/`tell` are not rewritten — the same parked "emitter does not
+know the emitted union's members" gap. Counts unchanged: **PASS 1,653 /
+DIFF 31 / EXITDIFF 2 / BUILDFAIL 264 / REFUSED 7,209**. Recorded in
+`experiments/2026-11-05-abs-decl-and-dir-union-measured.md`.
+
 ### M3 iteration 747: Struct-block `define_method` under literal conditions (1 REFUSED→PASS) (2026-11-05)
 
 The third `respond_to?` exposure, `test_struct_block_define_method_cond`: a
