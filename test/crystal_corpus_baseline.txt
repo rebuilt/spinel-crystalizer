@@ -870,7 +870,7 @@ REFUSED     test_boxed_random_methods
 REFUSED     test_boxed_range_eq_float_range
 REFUSED     test_boxed_range_eql
 PASS        test_boxed_range_iterators
-BUILDFAIL   test_boxed_range_percent
+PASS        test_boxed_range_percent
 REFUSED     test_boxed_range_seeded_sum
 PASS        test_boxed_range_step
 BUILDFAIL   test_boxed_range_user_iterator
@@ -5701,7 +5701,7 @@ REFUSED     test_poll_dynamic_call_reacher
 PASS        test_poly2
 PASS        test_poly_all_class_root
 REFUSED     test_poly_any_builtin_fallback
-BUILDFAIL   test_poly_append_reader_no_args
+PASS        test_poly_append_reader_no_args
 REFUSED     test_poly_aref_class_method_block
 REFUSED     test_poly_aref_class_method_not_held
 REFUSED     test_poly_aref_hash_default
@@ -5767,7 +5767,7 @@ PASS        test_poly_attr_writer
 REFUSED     test_poly_between_clamp_user_method
 REFUSED     test_poly_bignum_bits_predicates
 REFUSED     test_poly_bignum_integer_surface
-BUILDFAIL   test_poly_binop_arm_fills_default
+PASS        test_poly_binop_arm_fills_default
 REFUSED     test_poly_bitop_bignum_width
 REFUSED     test_poly_bitop_recv_before_operand
 REFUSED     test_poly_bitop_recv_root
@@ -6118,7 +6118,7 @@ REFUSED     test_poly_rational_arithmetic
 PASS        test_poly
 BUILDFAIL   test_poly_readbyte_nilable_int_io_arm
 REFUSED     test_poly_reader_alias_named_like_proc_method
-BUILDFAIL   test_poly_reader_box_key
+PASS        test_poly_reader_box_key
 REFUSED     test_poly_reader_handle_into_boxed_hash
 REFUSED     test_poly_reader_index_operand
 REFUSED     test_poly_reader_inherited_layout
@@ -7154,7 +7154,7 @@ REFUSED     test_runtime_condition_single_def
 REFUSED     test_runtime_type_name_classes
 PASS        test_safe_nav_arg_iterators
 REFUSED     test_safe_nav_arg_mutates_receiver
-BUILDFAIL   test_safe_nav_array_returning
+PASS        test_safe_nav_array_returning
 REFUSED     test_safe_nav_attr_op_write
 REFUSED     test_safe_nav_attr_writer_nil_recv
 REFUSED     test_safe_nav_block_calls
@@ -7686,7 +7686,7 @@ REFUSED     test_step_boxed_nil_limit_endless
 PASS        test_step_boxed_operands
 REFUSED     test_step_keyword_args_source_order
 PASS        test_step_nil_limit_boxed_recv
-BUILDFAIL   test_step_noarg_boxed_recv
+PASS        test_step_noarg_boxed_recv
 REFUSED     test_step_prelude_order
 REFUSED     test_step_remaining_forms
 REFUSED     test_step_stmt_receiver_before_begin_arg
@@ -8924,7 +8924,7 @@ REFUSED     test_user_inject_forwarded_block
 BUILDFAIL   test_user_join_on_block_param
 REFUSED     test_user_map_returned_elements
 PASS        test_user_method_named_eval
-BUILDFAIL   test_user_method_shared_builtin_name
+PASS        test_user_method_shared_builtin_name
 REFUSED     test_user_negation_methods
 REFUSED     test_user_operator_on_block_param
 REFUSED     test_user_pack_join_block_param

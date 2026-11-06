@@ -1,17 +1,28 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 770: masgn from a call-literal array — 1 BUILDFAIL→PASS)
-Base commit: `5de4a7ce7` (iteration 769)
+Last updated: 2026-11-06 (iteration 771: adopted driver run 20261106-054403 — baseline 1,679 PASS, HEAD 1,681)
+Base commit: `7b4199065` (iteration 770)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,672** adopted from `20261106-044122` (its base `20261106-005648`
-re-ran every emitted program, so the two "latent" passes measured at 762–763
-were already inside it; the earlier 1,674-at-763 figure double-counted them and
-is corrected here). **1,681 at HEAD** (764 +1, 765 +4, 766 +1, 767 +1, 769 +1 and 770 +1 landed
-after the run); DIFF
+PASS **1,679** adopted from `20261106-054403` (a delta over `20261106-044122`
+that ran its 82 emission-changed programs; its 7 gains are exactly iterations
+764–767). **1,681 at HEAD** (769 +1 and 770 +1 landed after the run); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**; the run's
 DIFF set matches the inventory exactly); BUILDFAIL
 **236 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 771, 2026-11-06): **adopted driver run `20261106-054403`**
+(delta over `20261106-044122`, ran 82 emission-changed programs;
+`crystal_corpus_gate.sh` PASS with 1,679 PASS baselined, 0 regressions;
+`crystal_diff_inventory.sh` PASS with the run's 32 DIFF programs matching the 32
+inventory rows). Its transitions are exactly the 7 measured gains of iterations
+764–767, with no exposures or regressions:
+`test_boxed_range_percent`, `test_poly_append_reader_no_args`,
+`test_poly_binop_arm_fills_default`, `test_poly_reader_box_key`,
+`test_safe_nav_array_returning`, `test_step_noarg_boxed_recv`,
+`test_user_method_shared_builtin_name` (all BUILDFAIL→PASS). Post-run
+iterations 769 (+1) and 770 (+1) put HEAD at **PASS 1,681 / DIFF 32 / EXITDIFF 2
+/ BUILDFAIL 236 / REFUSED 7,208**. Fast gate green (`JOBS=12`).
 
 Status (iteration 770, 2026-11-06): **a multi-assign from a call whose body is
 one array literal takes the element types (1 BUILDFAIL→PASS).**
