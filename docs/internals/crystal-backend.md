@@ -7877,6 +7877,34 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 739: an SpStr-returning user method keeps its handle through a receiver call (5 PASS) (2026-11-05)
+
+`test_handle_shape_r20_poly_arg_alloc_gc` pushes `px.pick(s) << …` into
+`outs = []`; `outs` was declared `Array(String)` and the push failed with
+`Array(String)#<< to be String, not SpStr`. `cr_pushed_spstr` asks
+`cr_value_is_spstr` about the argument, but that walk stopped at a
+`ParenthesesNode`'s `StatementsNode` body and never consulted `spstr_returns`
+for a call WITH a receiver (`px.pick(s)`), so the chain was not recognised as
+mutable. `cr_value_is_spstr` now answers through a `StatementsNode` (its last
+statement), and for a receiver call asks `spstr_returns` for the resolved callee
+(`cr_callee_scope`), falling back to "every same-name scope is marked" when a
+poly receiver resolves to none — the scan's key is the method name, and the
+earlier `recv < 0` test missed the qualified spelling. No new runtime helper.
+Manifest delta 10 programs, all re-ran with **5 new PASS** and no PASS
+regression, no new DIFF: `test_handle_shape_r12_poly_result_used`,
+`test_handle_shape_r18_poly_chain_concat_one`,
+`test_share_strings_prepend_override`, `test_string_array_append_value`
+REFUSED→**PASS** and `test_handle_shape_r20_poly_arg_alloc_gc`
+BUILDFAIL→**PASS**; `test_handle_shape_r02_poly_chain` and
+`test_poly_arms_chain_receiver` held PASS, and two REFUSED→BUILDFAIL exposures
+(`test_handle_shape_r11_poly_mutate_alloc_arg`,
+`test_paren_string_store_element_handle`) moved to their real next seams. Gate
+green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows with the stale
+`display` row, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS
+1,645 expected / DIFF 31 / EXITDIFF 2 / BUILDFAIL 260 expected / REFUSED
+7,221**. Recorded in
+`experiments/2026-11-05-spstr-return-through-receiver.md`.
+
 ### M3 iteration 738: the SpStr parameter-marking loop reaches its fixpoint (2 PASS) (2026-11-05)
 
 `test_handle_shape_r14_poly_in_method` forwards a mutable String through

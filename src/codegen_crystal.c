@@ -2057,6 +2057,12 @@ static int cr_value_is_spstr(CrGen *g, int id) {
   NodeKind k = nt_kind(g->nt, id);
   if (k == NK_ParenthesesNode)
     return cr_value_is_spstr(g, nt_ref(g->nt, id, "body"));
+  /* A parenthesised sequence answers its last statement (`(s << "x")`). */
+  if (k == NK_StatementsNode) {
+    int n = 0;
+    const int *b = nt_arr(g->nt, id, "body", &n);
+    return n > 0 ? cr_value_is_spstr(g, b[n - 1]) : 0;
+  }
   if (k == NK_LocalVariableReadNode) {
     const char *n = nt_str(g->nt, id, "name");
     return n && nameset_has(&g->spstr_locals, n);
@@ -2065,6 +2071,31 @@ static int cr_value_is_spstr(CrGen *g, int id) {
     const char *nm = nt_str(g->nt, id, "name");
     int recv = nt_ref(g->nt, id, "receiver");
     if (cr_value_reads_spstr(g, id)) return 1;
+    /* A user method the SpStr-return scan marked (its tail is a parameter or
+       an SpStr-preserving dup/+) answers the mutable handle even through a
+       RECEIVER call (`px.pick(s)`): the scan's key is the method's name, and
+       the earlier `recv < 0` test missed the qualified spelling. */
+    if (nm && recv >= 0) {
+      TyKind rt2 = comp_ntype(g->c, recv);
+      Scope *cs2 = cr_callee_scope(g, nm, rt2, 0);
+      char key2[192];
+      int hit = 0, any = 0, all = 1;
+      if (cs2) {
+        cr_pin_scope_key(key2, sizeof key2, cs2, nm);
+        if (nameset_has(&g->spstr_returns, key2)) hit = 1;
+      }
+      if (!hit) {
+        for (int s2 = 1; s2 < g->c->nscopes; s2++) {
+          Scope *sc2 = &g->c->scopes[s2];
+          if (!sc2->name || sc2->def_node < 0 || !sp_streq(sc2->name, nm)) continue;
+          any = 1;
+          cr_pin_scope_key(key2, sizeof key2, sc2, nm);
+          if (!nameset_has(&g->spstr_returns, key2)) { all = 0; break; }
+        }
+        hit = any && all;
+      }
+      if (hit) return 1;
+    }
     if (nm && sp_streq(nm, "+@") && recv >= 0) {
       TyKind t = comp_ntype(g->c, recv);
       return t == TY_STRING || t == TY_STRBUF;

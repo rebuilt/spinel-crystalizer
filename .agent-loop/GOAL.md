@@ -2484,6 +2484,16 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       2-program manifest delta (0 PASS regressions, 0 new DIFF), so the next
       adoption should read **1,640 PASS, DIFF 31**, BUILDFAIL **258**, REFUSED
       **7,228**.
+      Iteration 739 keeps an SpStr-returning user method's handle through a
+      RECEIVER call: `cr_value_is_spstr` answers through a parenthesised
+      sequence's last statement and consults `spstr_returns` for
+      `px.pick(s)` (resolved callee, else every same-name scope), so
+      `outs << px.pick(s) << …` widens `outs` to `Array(SpStr)`.
+      `test_handle_shape_r12/r18/r20`, `test_share_strings_prepend_override`
+      and `test_string_array_append_value` gain PASS over a 10-program
+      manifest delta with 0 PASS regressions and 0 new DIFF (two recorded
+      REFUSED→BUILDFAIL exposures), so the next adoption should read
+      **1,645 PASS, DIFF 31**, BUILDFAIL **260**, REFUSED **7,221**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made
