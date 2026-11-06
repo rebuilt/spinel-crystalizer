@@ -343,6 +343,8 @@ typedef struct {
                            raises ArgumentError or NoMethodError per arm. */
   int uses_to_i_base;   /* to_i(base) on a poly/union receiver went through
                            sp_to_i_base. */
+  int uses_step0;       /* a zero-argument step on a poly/union receiver went
+                           through sp_step0 (the endless walk by 1). */
   int uses_step;        /* a blockless step on a poly/union receiver went
                            through sp_step1/sp_step2. */
   int uses_step_iter;   /* a step in a lazy context (block form or a local later
@@ -18392,6 +18394,32 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      and Crystal's Int#step takes no argument at all. Dispatch in a helper that
      answers an Array (Ruby's Enumerator is only used with to_a/map here) and
      raises Ruby's errors for step 0 and a non-numeric receiver. */
+  /* `n.step` with NO arguments on a receiver only known at run time to be an
+     Integer or a Float walks from n by 1 without end. Crystal's own zero-arg
+     form answers an iterator per numeric type, so a union of Int64|Float64
+     yields two distinct iterator types that no later `.lazy`/`.map` can unify.
+     A single helper iterator (element type Int64 | Float64) keeps the chain
+     typeable; `.lazy` on it is a no-op (Crystal's Iterator#map is already
+     lazy). Ruby's `size` for this Enumerator is Infinity. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "step") &&
+      (srt == TY_POLY || srt == TY_UNKNOWN || cr_value_emitted_union(g, recv)) &&
+      !cr_user_method_ok(g, name, TY_POLY, 0)) {
+    g->uses_step0 = 1;
+    g->uses_no_method_error = 1;
+    buf_puts(b, "sp_step0(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
+  /* `.lazy` on the endless step iterator is an identity: Crystal's Iterator#map
+     is already lazy, and Crystal has no `lazy` method at all. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "lazy") &&
+      nt_kind(g->nt, recv) == NK_CallNode &&
+      sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "", "step") &&
+      nt_ref(g->nt, recv, "block") < 0) {
+    int lac = 0; call_args(g->nt, recv, &lac);
+    if (lac == 0) { cr_emit_recv(g, recv, b); return 1; }
+  }
   if (recv >= 0 && (argc == 1 || argc == 2) && sp_streq(name, "step") &&
       (srt == TY_POLY || srt == TY_UNKNOWN || cr_value_emitted_union(g, recv)) &&
       !cr_user_method_ok(g, name, TY_POLY, 0)) {
@@ -29633,6 +29661,36 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_truthy(v) : Bool\n"
     "  true\n"
     "end\n");
+  /* `n.step` with no arguments: one typed endless iterator for a numeric
+     union, so later `.map`/`.first`/`.next` see a single type. Appended only
+     when used. */
+  if (g.uses_step0) buf_puts(&b,
+    "class SpStep0\n"
+    "  include Iterator(Int64 | Float64)\n"
+    "  def initialize(@cur : Int64 | Float64)\n"
+    "  end\n"
+    "  def next : Int64 | Float64\n"
+    "    v = @cur\n"
+    "    @cur = v.is_a?(Int64) ? v + 1_i64 : v + 1.0\n"
+    "    v\n"
+    "  end\n"
+    "  def size : Float64\n"
+    "    Float64::INFINITY\n"
+    "  end\n"
+    "  def take(n : Int) : Array(Int64 | Float64)\n"
+    "    first(n.to_i).to_a\n"
+    "  end\n"
+    "end\n"
+    "def sp_step0(x : Int) : SpStep0\n"
+    "  SpStep0.new(x.to_i64)\n"
+    "end\n"
+    "def sp_step0(x : Float) : SpStep0\n"
+    "  SpStep0.new(x)\n"
+    "end\n"
+    "def sp_step0(x)\n"
+    "  raise NoMethodError.new(\"undefined method 'step' for an instance of #{x.class}\")\n"
+    "end\n\n");
+
   if (g.uses_step) buf_puts(&b,
     "def sp_step1(x : Range, a)\n"
     "  raise ArgumentError.new(\"step can't be 0\") if a == 0\n"

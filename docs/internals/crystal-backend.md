@@ -7877,6 +7877,25 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 767: a zero-argument `step` on a numeric union is one typed endless iterator (1 BUILDFAIL→PASS) (2026-11-06)
+
+`test_step_noarg_boxed_recv` takes `n = pick(0)` (an `Int64 | Float64` union),
+so Crystal's zero-argument `step` produces two StepIterator instantiations and
+`.lazy` has no single receiver type — and Crystal's Iterator has NO `lazy`
+method at all (measured: `(1..).step(1).lazy` fails even for one type). A
+zero-argument `step` on a poly/union receiver now emits `sp_step0(recv)`: a
+`SpStep0` class including `Iterator(Int64 | Float64)` whose `next` walks by one,
+whose `size` is `Float64::INFINITY` (Ruby's Enumerator#size) and whose `take(n)`
+materializes Crystal's lazy `first(n)`. `.lazy` on a zero-argument `step` call
+is emitted as identity (Crystal's `Iterator#map` is already lazy). Manifest
+delta exactly one program: the target BUILDFAIL→**PASS**, byte-identical to
+CRuby (`[3, 4, 5]`, `Infinity`, `[6, 8]`, `[3, 4]`, `3`, `4`,
+`[1.5, 2.5, 3.5]`). No PASS regression, no new DIFF. Gate green (`JOBS=12`;
+manifest, inventory PASS at 32 rows, ledger agree=108 refuse=19 diverge=2).
+Counts at HEAD: **PASS 1,681 expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 237
+expected / REFUSED 7,208**. Recorded in
+`experiments/2026-11-06-zero-arg-step-iterator.md`.
+
 ### M3 iteration 766: Range#% is Range#step, with Ruby's coercion errors (1 BUILDFAIL→PASS) (2026-11-06)
 
 `test_boxed_range_percent` takes a Range out of a mixed array and applies `%`.

@@ -1,14 +1,33 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 766: Range#% is Range#step — 1 BUILDFAIL→PASS)
-Base commit: `7fdbc1c7d` (iteration 765)
+Last updated: 2026-11-06 (iteration 767: zero-arg step iterator — 1 BUILDFAIL→PASS)
+Base commit: `0c771197e` (iteration 766)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,660** adopted from `20261105-233409` (0 regressions vs the 1,622
-baseline), **1,680 at HEAD** (754–755 and 757–766 landed after the run, plus the
+baseline), **1,681 at HEAD** (754–755 and 757–767 landed after the run, plus the
 latent `test_split_nil_poly_receiver` and `test_boxed_range_iterators`); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL
-**238 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
+**237 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 767, 2026-11-06): **a zero-argument `step` on a numeric union
+is one typed endless iterator (1 BUILDFAIL→PASS).**
+`test_step_noarg_boxed_recv` takes `n = pick(0)` (an `Int64 | Float64` union),
+so Crystal's zero-argument `step` produces two StepIterator instantiations and
+`.lazy` has no single receiver type — and Crystal's Iterator has NO `lazy`
+method at all (measured: `(1..).step(1).lazy` fails even for one type). A
+zero-argument `step` on a poly/union receiver now emits `sp_step0(recv)`: a
+`SpStep0` class including `Iterator(Int64 | Float64)` whose `next` walks by one,
+whose `size` is `Float64::INFINITY` (Ruby's Enumerator#size) and whose `take(n)`
+materializes Crystal's lazy `first(n)`. `.lazy` on a zero-argument `step` call
+is emitted as identity (Crystal's `Iterator#map` is already lazy). Manifest
+delta exactly one program: the target BUILDFAIL→**PASS**, byte-identical to
+CRuby (`[3, 4, 5]`, `Infinity`, `[6, 8]`, `[3, 4]`, `3`, `4`, `[1.5, 2.5,
+3.5]`). No PASS regression, no new DIFF. Gate green (`JOBS=12`; manifest,
+inventory PASS at 32 rows, ledger agree=108 refuse=19 diverge=2). Counts at
+HEAD: **PASS 1,681 expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 237 expected /
+REFUSED 7,208**. Recorded in
+`experiments/2026-11-06-zero-arg-step-iterator.md`.
 
 Status (iteration 766, 2026-11-06): **Range#% is Range#step, with Ruby's
 coercion errors (1 BUILDFAIL→PASS).**

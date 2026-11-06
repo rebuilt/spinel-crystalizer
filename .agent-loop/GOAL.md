@@ -2702,6 +2702,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       BUILDFAIL→PASS over a 1-program manifest delta (0 PASS regressions, 0 new
       DIFF), so the next adoption should read **1,680 PASS, DIFF 32**,
       BUILDFAIL **238**, REFUSED **7,208**.
+      Iteration 767 emits zero-argument `step` on a numeric union as one
+      `SpStep0` iterator (`Iterator(Int64 | Float64)`, `size` = Infinity,
+      `take(n)` materialized) and treats `.lazy` on it as identity (Crystal's
+      Iterator has no `lazy`): `test_step_noarg_boxed_recv` BUILDFAIL→PASS over
+      a 1-program manifest delta (0 PASS regressions, 0 new DIFF), so the next
+      adoption should read **1,681 PASS, DIFF 32**, BUILDFAIL **237**,
+      REFUSED **7,208**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made
