@@ -2672,6 +2672,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       DIFF), and the latent `test_split_nil_poly_receiver` PASS is counted, so
       the next adoption should read **1,672 PASS, DIFF 32**, BUILDFAIL **246**,
       REFUSED **7,208**.
+      Iteration 763 casts a constant-index read of a local whose only write is
+      an array literal to a selected STRUCT element's type (with a
+      structural-mutation guard): `test_poly_struct_long_class_name_aset`
+      BUILDFAIL→PASS over a 2-program manifest delta (0 PASS regressions, 0 new
+      DIFF), and the latent `test_boxed_range_iterators` PASS is counted, so
+      the next adoption should read **1,674 PASS, DIFF 32**, BUILDFAIL **244**,
+      REFUSED **7,208**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

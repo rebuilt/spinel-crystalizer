@@ -7877,6 +7877,29 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 763: a Struct element read from a literal-assigned local carries its own type (1 BUILDFAIL→PASS) (2026-11-06)
+
+`test_poly_struct_long_class_name_aset` writes
+`rows = [WidgetMeasurement.new(1, 2), {0 => 0}]` and reads `rows[0].width`.
+The local's emitted type is the array's element union, so a reader only one
+element kind defines has no single receiver. The emitter already casts a fresh
+INLINE mixed literal read (755/758); `cr_fresh_literal_elem_ty` now resolves a
+local whose ONLY write is an ArrayNode (`cr_local_literal_array`) and casts a
+constant-index read to the selected element's type. Gated to a local that is
+never indexed-into or structurally mutated in the same scope (`[]=`, `<<`,
+`push`, `pop`, `delete`, `fill`, `map!`, `sort!`, ...) and to a STRUCT element.
+Widening to every user-object element measured four gains but newly exposed
+`test_poly_reader_box_key` as a DIFF (it builds for the first time; its boxed
+`node.name` arm answers differently and then dies on `equal?`), so the cast is
+struct-only. Manifest delta 2 programs, both re-run: the target
+BUILDFAIL→**PASS**, byte-identical to CRuby; `test_poly_append_reader_no_args`
+held BUILDFAIL. No PASS regression, no new DIFF. Gate green (`JOBS=12`;
+manifest, inventory PASS at 32 rows, ledger agree=108 refuse=19 diverge=2).
+`test_boxed_range_iterators` was measured as a LATENT PASS at the base commit.
+Counts at HEAD: **PASS 1,674 expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 244
+expected / REFUSED 7,208**. Recorded in
+`experiments/2026-11-06-local-literal-struct-read-cast.md`.
+
 ### M3 iteration 762: `Object.new` is a Reference subclass when the program reopens Object (1 BUILDFAIL→PASS) (2026-11-06)
 
 `test_object_method_poly_receiver` reopens Object with `kind`/`tag`, then

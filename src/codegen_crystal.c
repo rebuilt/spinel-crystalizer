@@ -15356,13 +15356,55 @@ static int cr_lit_hash_ty(CrGen *g, int id, Buf *out) {
   return 1;
 }
 
+/* A local whose ONLY write is an array literal (`rows = [s, {0 => 0}]`): a
+   later constant-index read `rows[0]` answers exactly that literal's element,
+   so the read can carry the element's concrete type. The local must not be
+   indexed-into or structurally mutated (`rows[0] = x`, `rows << y`, `push`,
+   ...): a replacement would change the answered element. Call-site mutation
+   through another name cannot be seen here, so the caller restricts the cast
+   to USER-OBJECT elements -- the read that needs it -- where a wrong cast is a
+   loud TypeCastError rather than a silently different arm. */
+static int cr_local_literal_array(CrGen *g, int recv, int *out_arr) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, recv, "name");
+  Scope *sc = comp_scope_of(g->c, recv);
+  if (!n || !sc) return 0;
+  int wv = cr_local_single_write_value(g, recv);
+  if (wv < 0) return 0;
+  int arr = cr_single_expr(g->nt, wv);
+  if (arr < 0 || nt_kind(g->nt, arr) != NK_ArrayNode) return 0;
+  static const char *const mutators[] = {
+    "[]=", "<<", "push", "append", "unshift", "prepend", "insert", "pop",
+    "shift", "delete", "delete_at", "clear", "replace", "fill", "concat",
+    "slice!", "map!", "collect!", "sort!", "sort_by!", "reverse!", "compact!",
+    "flatten!", "uniq!", "select!", "filter!", "reject!", "keep_if",
+    "delete_if", "retain", NULL };
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    int r = nt_ref(g->nt, id, "receiver");
+    if (r < 0 || nt_kind(g->nt, r) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, r, "name");
+    if (!rn || !sp_streq(rn, n) || comp_scope_of(g->c, r) != sc) continue;
+    const char *cn = nt_str(g->nt, id, "name");
+    if (!cn) continue;
+    for (int m = 0; mutators[m]; m++)
+      if (sp_streq(cn, mutators[m])) return 0;
+  }
+  *out_arr = arr;
+  return 1;
+}
+
 static int cr_fresh_literal_elem_ty(CrGen *g, int recv, int arg, Buf *out) {
   if (recv < 0 || arg < 0) return 0;
   int arr = -1;
+  int from_local = 0;
   if (nt_kind(g->nt, recv) == NK_ArrayNode) {
     /* A literal receiver is read the instant it is created, so the same
        reasoning holds: `[s, 0][0]` is exactly `s`'s type. */
     arr = recv;
+  } else if (cr_local_literal_array(g, recv, &arr)) {
+    /* `rows = [s, ...]` then `rows[0]`: the local's single literal write. */
+    from_local = 1;
   } else {
     if (nt_kind(g->nt, recv) != NK_CallNode) return 0;
     if (nt_ref(g->nt, recv, "block") >= 0) return 0;
@@ -15392,6 +15434,15 @@ static int cr_fresh_literal_elem_ty(CrGen *g, int recv, int arg, Buf *out) {
   }
   if (!mixed) return 0;
   TyKind et = comp_ntype(g->c, els[vi]);
+  /* A local's literal is read later, when a caller could have replaced the
+     element through another name: cast only a user-object element, whose
+     later method surface is what made the read untypeable. */
+  if (from_local) {
+    if (!ty_is_object(et)) return 0;
+    int lcid = ty_object_class(et);
+    if (lcid < 0 || lcid >= g->c->nclasses || !g->c->classes[lcid].is_struct)
+      return 0;
+  }
   /* A CLASS VALUE element (`[obj, Room, 0][1]`) is cast to the metaclass the
      constant names, so the class-method surface resolves on the read. */
   if (et == TY_CLASS) {

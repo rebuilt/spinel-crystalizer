@@ -1,14 +1,34 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 762: Object.new Reference subclass — 1 BUILDFAIL→PASS)
-Base commit: `62d4743ec` (iteration 761)
+Last updated: 2026-11-06 (iteration 763: local-literal Struct read cast — 1 BUILDFAIL→PASS)
+Base commit: `581d34472` (iteration 762)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,660** adopted from `20261105-233409` (0 regressions vs the 1,622
-baseline), **1,672 at HEAD** (754–755 and 757–762 landed after the run, plus the
-latent `test_split_nil_poly_receiver`); DIFF
+baseline), **1,674 at HEAD** (754–755 and 757–763 landed after the run, plus the
+latent `test_split_nil_poly_receiver` and `test_boxed_range_iterators`); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL
-**246 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
+**244 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 763, 2026-11-06): **a Struct element read from a
+literal-assigned local carries its own type (1 BUILDFAIL→PASS).**
+`test_poly_struct_long_class_name_aset` writes
+`rows = [WidgetMeasurement.new(1, 2), {0 => 0}]` and reads `rows[0].width`.
+`cr_fresh_literal_elem_ty` now resolves a local whose ONLY write is an
+ArrayNode (`cr_local_literal_array`) and casts a constant-index read to the
+selected element's type. Gated to a local never indexed-into or structurally
+mutated in the same scope (`[]=`, `<<`, `push`, `pop`, `delete`, `fill`,
+`map!`, `sort!`, ...) and to a STRUCT element: widening to every user-object
+element measured four gains but newly exposed `test_poly_reader_box_key` as a
+DIFF (it builds for the first time; its boxed `node.name` arm answers
+differently and then dies on `equal?`). Manifest delta 2 programs, both
+re-run: the target BUILDFAIL→**PASS**, byte-identical to CRuby, and
+`test_poly_append_reader_no_args` held BUILDFAIL. No PASS regression, no new
+DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). `test_boxed_range_iterators` was measured as a
+LATENT PASS at the base commit. Counts at HEAD: **PASS 1,674 expected / DIFF
+32 / EXITDIFF 2 / BUILDFAIL 244 expected / REFUSED 7,208**. Recorded in
+`experiments/2026-11-06-local-literal-struct-read-cast.md`.
 
 Status (iteration 762, 2026-11-06): **`Object.new` is a Reference subclass when
 the program reopens Object (1 BUILDFAIL→PASS).**
