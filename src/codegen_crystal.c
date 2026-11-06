@@ -17331,6 +17331,24 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
+  /* `.first`/`.last` of an EMPTY array is nil in Ruby, and it stays nil unless
+     the array is mutated. When the empty literal is inline (`[].first`) or the
+     receiver is a local whose ONLY write is an empty array literal (and no
+     structural mutation of it is in view), the value is known -- and the
+     safe-navigation body on it never runs, though Crystal still type-checks it
+     (`[].first&.keys` would call `keys` on the String-key element type). */
+  if (recv >= 0 && block < 0 && argc == 0 &&
+      (sp_streq(name, "first") || sp_streq(name, "last")) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    int ea = -1, empty = 0;
+    if (nt_kind(g->nt, recv) == NK_ArrayNode) { ea = recv; empty = 1; }
+    else if (cr_local_literal_array(g, recv, &ea)) empty = 1;
+    if (empty) {
+      int en = 0;
+      nt_arr(g->nt, ea, "elements", &en);
+      if (en == 0) { buf_puts(b, "nil"); return 1; }
+    }
+  }
   /* Ruby's first/shift/flatten/slice/assoc/rassoc on a receiver the analyzer
      left poly (a block's `yield`, a widened local) is monomorphized per call
      site; the Crystal spellings differ per kind (Hash#first/#shift answer

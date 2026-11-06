@@ -2679,6 +2679,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       DIFF), and the latent `test_boxed_range_iterators` PASS is counted, so
       the next adoption should read **1,674 PASS, DIFF 32**, BUILDFAIL **244**,
       REFUSED **7,208**.
+      Iteration 764 folds `.first`/`.last` of a known-empty array literal
+      (inline, or a local whose only write is `[]` and is never mutated) to
+      `nil`, so the never-run safe-navigation body is not type-checked:
+      `test_safe_nav_array_returning` BUILDFAIL→PASS over a 3-program manifest
+      delta (0 PASS regressions, 0 new DIFF), so the next adoption should read
+      **1,675 PASS, DIFF 32**, BUILDFAIL **243**, REFUSED **7,208**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

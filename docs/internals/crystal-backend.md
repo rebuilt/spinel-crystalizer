@@ -7877,6 +7877,28 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 764: `.first`/`.last` of a known-empty array literal is nil at emission time (1 BUILDFAIL→PASS) (2026-11-06)
+
+`test_safe_nav_array_returning` writes `empty = []` (emitted
+`Array(SpValue).new`) and `empty.first&.keys`; Crystal type-checks the
+safe-navigation block body even though the array is empty, so `v.keys` on
+`SpValue` fails to build. `cr_emit_call_special` now folds zero-argument
+`first`/`last` to `nil` when the receiver is an inline empty ArrayNode or a
+local whose only write is an empty array literal (`cr_local_literal_array`,
+which already refuses a local indexed-into or structurally mutated in the same
+scope) and the literal has no elements. Manifest delta 3 programs, all re-run:
+the target BUILDFAIL→**PASS**, byte-identical to CRuby;
+`test_array_first_last_empty` and `test_string_alias_accessor_read` held PASS.
+No PASS regression, no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS
+at 32 rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,675
+expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 243 expected / REFUSED 7,208**.
+Also measured (not landed): the mutable-`SpStr` hash-key read misses
+(`h[s.name]` → nil) — a runtime `case` conversion fixes the minimal repro but
+the manifest delta was zero corpus programs; it is the prerequisite for the
+plain-class local-literal cast, whose broader version also needs the
+union-receiver key detection and a boxed `equal?`. Recorded in
+`experiments/2026-11-06-empty-array-first-last-fold.md`.
+
 ### M3 iteration 763: a Struct element read from a literal-assigned local carries its own type (1 BUILDFAIL→PASS) (2026-11-06)
 
 `test_poly_struct_long_class_name_aset` writes

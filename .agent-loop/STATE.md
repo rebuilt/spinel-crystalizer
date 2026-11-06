@@ -1,14 +1,41 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 763: local-literal Struct read cast — 1 BUILDFAIL→PASS)
-Base commit: `581d34472` (iteration 762)
+Last updated: 2026-11-06 (iteration 764: empty-array first/last fold — 1 BUILDFAIL→PASS)
+Base commit: `bbd0561fe` (iteration 763)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,660** adopted from `20261105-233409` (0 regressions vs the 1,622
-baseline), **1,674 at HEAD** (754–755 and 757–763 landed after the run, plus the
+baseline), **1,675 at HEAD** (754–755 and 757–764 landed after the run, plus the
 latent `test_split_nil_poly_receiver` and `test_boxed_range_iterators`); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL
-**244 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
+**243 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 764, 2026-11-06): **`.first`/`.last` of a known-empty array
+literal is nil at emission time (1 BUILDFAIL→PASS).**
+`test_safe_nav_array_returning` writes `empty = []` (emitted
+`Array(SpValue).new`) and `empty.first&.keys`; Crystal type-checks the
+safe-navigation block body even though the array is empty, so `v.keys` on
+`SpValue` fails to build. `cr_emit_call_special` folds zero-argument
+`first`/`last` to `nil` when the receiver is an inline empty ArrayNode or a
+local whose only write is an empty array literal (`cr_local_literal_array`
+already refuses a local indexed-into or structurally mutated in the same
+scope). Manifest delta 3 programs, all re-run: the target BUILDFAIL→**PASS**,
+byte-identical to CRuby; `test_array_first_last_empty` and
+`test_string_alias_accessor_read` held PASS. No PASS regression, no new DIFF.
+Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,675 expected / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 243 expected / REFUSED 7,208**.
+
+Measured but NOT landed this turn: a mutable-`SpStr` hash-key read misses
+(`h[s.name]` → nil; Crystal's untyped `Hash#[]?` hashes the SpStr identically
+but compares by identity). A runtime `case key when SpStr then key.to_s else
+key end` fixes the minimal repro, but the manifest delta was ZERO corpus
+programs. It is the prerequisite for widening iteration 763's local-literal
+cast to plain-class elements (measured 3 gains but exposed
+`test_poly_reader_box_key` as a DIFF whose `node.name` key travels through a
+UNION receiver reader, which the narrow detection misses; it also dies on a
+boxed `equal?`). Recorded in
+`experiments/2026-11-06-empty-array-first-last-fold.md`.
 
 Status (iteration 763, 2026-11-06): **a Struct element read from a
 literal-assigned local carries its own type (1 BUILDFAIL→PASS).**
