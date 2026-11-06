@@ -367,6 +367,7 @@ typedef struct {
                            one); the helper is appended only then. */
   int uses_str_hash_to_poly; /* a String-keyed concrete Hash widened to
                                 Hash(String, SpValue) at a poly-slot local. */
+  int uses_mut_slice;   /* a mutable-String `s[start, len]` slice. */
   int uses_hash_to_boxed; /* a concrete Hash widened to the boxed carrier at a
                              local whose slot the analyzer made poly. */
   int uses_sp_iter_range; /* a local bound to a blockless Range#each and read
@@ -15276,6 +15277,23 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
         }
       }
     }
+    /* Ruby's `s[start, len]` on a MUTABLE String: Crystal's SpStr has only a
+       one-argument `[]`, so the slice goes through a helper that carries
+       Ruby's nil rules (a negative length, or a start outside [-len, len],
+       answers nil) and its character indexing. */
+    if (argc == 2 && g->nil_ok &&
+        (rt == TY_STRBUF || cr_value_is_spstr(g, recv)) &&
+        !cr_user_method_ok(g, name, rt, 0)) {
+      g->uses_mut_slice = 1;
+      buf_puts(b, "sp_mut_slice(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[1], b);
+      buf_puts(b, ")");
+      return 1;
+    }
     int nilable = g->nil_ok && argc == 1 &&
                   nt_kind(g->nt, argv[0]) != NK_RangeNode &&
                   (ty_is_hash(rt) || ty_is_array(rt));
@@ -18385,6 +18403,22 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     cr_emit_recv(g, recv, b);
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+  /* Ruby's `s[start, len]` on a MUTABLE String. SpStr has only a one-argument
+     `[]`, so the slice goes through a helper carrying Ruby's nil rules (a
+     negative length, or a start outside [-len, len], answers nil). */
+  if (recv >= 0 && argc == 2 && block < 0 && sp_streq(name, "[]") &&
+      (cr_value_is_spstr(g, recv) || cr_read_is_spstr(g, recv)) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_mut_slice = 1;
+    buf_puts(b, "sp_mut_slice(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[1], b);
     buf_puts(b, ")");
     return 1;
   }
@@ -28660,6 +28694,19 @@ char *codegen_program_crystal(const NodeTable *nt) {
 
   /* Hash#replace with matching K/V (see cr_emit_call_special). Appended only
      when used. */
+  /* Ruby's two-argument String slice on a mutable String (see the index read). */
+  if (g.uses_mut_slice) buf_puts(&b,
+    "def sp_mut_slice(s : SpStr, i, n) : String?\n"
+    "  str = s.to_s\n"
+    "  i = i.to_i64\n"
+    "  n = n.to_i64\n"
+    "  return nil if n < 0\n"
+    "  return nil if i > str.size || i < -str.size\n"
+    "  i += str.size if i < 0\n"
+    "  return \"\" if i == str.size\n"
+    "  str[i, n]?\n"
+    "end\n\n");
+
   /* A concrete hash widened into the boxed Hash(SpValue, SpValue) carrier (see
      the dup local-write arm). Appended only when used. */
   if (g.uses_hash_to_boxed) buf_puts(&b,

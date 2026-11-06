@@ -7877,6 +7877,23 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 741: Ruby's two-argument slice on a mutable String (1 REFUSED→PASS) (2026-11-05)
+
+`test_handle_shape_r11_poly_mutate_alloc_arg` reads `s[0, 10]` on
+`s = +"abc"`; the emitter spelled it `s.[](0, 10)` and Crystal's SpStr has only
+a one-argument `[]`. A new arm next to the one-argument `sp_mut_index` arm
+emits `sp_mut_slice(recv, i, n)` for a definite mutable String (the index-call
+helper uses the same arm for a translated `slice(start, len)`), with the helper
+emitted only behind `uses_mut_slice`: it returns nil for a negative length or a
+start outside `[-len, len]`, and otherwise the character slice (Ruby's
+`String#[]` and Crystal's `String#[]?` agree on charcount). Manifest delta
+exactly ONE program: `test_handle_shape_r11_poly_mutate_alloc_arg`
+REFUSED→**PASS**, byte-identical to CRuby. No PASS regression, no new DIFF.
+Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows with the stale
+`display` row, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS
+1,647 expected / DIFF 31 / EXITDIFF 2 / BUILDFAIL 260 expected / REFUSED
+7,219**. Recorded in `experiments/2026-11-05-mut-str-slice.md`.
+
 ### M3 iteration 740: a boxed Array(SpValue) keeps mutable-String handles raw (1 REFUSED→PASS) (2026-11-05)
 
 `test_paren_string_store_element_handle` stores `(+"a")`, `(c ? +"b" : +"x")`

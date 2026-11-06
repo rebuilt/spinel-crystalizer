@@ -2503,6 +2503,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       manifest delta (all 22 re-ran PASS; 0 PASS regressions, 0 new DIFF), so
       the next adoption should read **1,646 PASS, DIFF 31**, BUILDFAIL **260**,
       REFUSED **7,220**.
+      Iteration 741 adds Ruby's two-argument slice on a mutable String
+      (`sp_mut_slice`, gated): `test_handle_shape_r11_poly_mutate_alloc_arg`
+      REFUSED→PASS over a one-program manifest delta (0 PASS regressions, 0 new
+      DIFF), so the next adoption should read **1,647 PASS, DIFF 31**,
+      BUILDFAIL **260**, REFUSED **7,219**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made
