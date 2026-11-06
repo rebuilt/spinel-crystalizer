@@ -4,7 +4,6 @@
 test_array_eql_to_ary_operand	coercion	structural
 test_array_nil_bit_after_shift_and_backtrack	nil-extension	structural
 test_call_plan_target_view	method-version	structural
-test_class_own_to_s_inspect_display	display	structural
 test_float_pow_negative_fractional	float-math	environmental
 test_gc_roots_beyond_array	oracle-drift	environmental
 test_hoisted_arg_keeps_nil	analysis-hoisting	structural
@@ -33,3 +32,4 @@ test_time_year_zero_padded	time-range	structural
 test_top_level_call_before_def_raises	load-graph	structural
 test_yield_receiver_builtin_itself_hash_and_case_methods	yield-value	structural
 test_nil_narrowing_flag_window	nil-extension	structural
+test_case_when_matcher_any_subject	method-version	structural

@@ -7877,6 +7877,28 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 756: run `20261105-233409` adopted (1,660 PASS) (2026-11-06)
+
+The driver's delta run at the iteration-753 HEAD is adopted: **PASS 1,660 /
+DIFF 32 / EXITDIFF 2 / BUILDFAIL 251 / REFUSED 7,214** over 9,159 programs, and
+`crystal_corpus_gate.sh` reports PASS (1,660 baselined, 0 regressions against
+the 1,622 baseline). Its nine transitions are exactly iterations 749–753:
+`test_const_computed_deferred` and `test_external_singleton_def`
+BUILDFAIL→PASS, `test_const_defined_bare_in_class_method`,
+`test_module_const_defined` and `test_singleton_deep_paren_class_receiver`…
+(`test_const_defined_deferred_early` BUILDFAIL→PASS; `test_singleton_deep_paren_receiver`
+and `test_singleton_parent_object_poly_dispatch` BUILDFAIL→PASS), and
+`test_case_when_matcher_any_subject` BUILDFAIL→DIFF (the METHOD-VERSION
+divergence from iteration 750). The baseline is re-baselined in place from the
+run; the DIFF inventory removes the now-stale
+`test_class_own_to_s_inspect_display` row and adds the owed
+`test_case_when_matcher_any_subject` row (`method-version`, structural), leaving
+**32 classified rows: 0 fixable, 26 structural, 6 environmental, 0 owed**.
+Iterations 754–755 landed after the run (1 REFUSED→PASS and 2
+BUILDFAIL→PASS), so HEAD expects **PASS 1,663 / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 249 / REFUSED 7,213**. Gate green (`JOBS=12`; manifest PASS,
+inventory PASS at 32 rows, ledger agree=108 refuse=19 diverge=2).
+
 ### M3 iteration 755: folding a fresh array literal read at a constant index (2 BUILDFAIL→PASS) (2026-11-05)
 
 `test_poly_walk_array_kinds` (`def box(x) = [x, 1].first`, then `v.each`) and

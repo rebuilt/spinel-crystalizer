@@ -1,14 +1,32 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 755: fresh-literal pure fold — 2 BUILDFAIL→PASS)
-Base commit: `acefabe4a` (iteration 754)
+Last updated: 2026-11-06 (iteration 756: run 20261105-233409 adopted — 1,660 PASS)
+Base commit: `1ca1856db` (iteration 755)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,664 at HEAD**
-(725, 728–755 landed after the run); DIFF **32 at HEAD** (32 adopted: 0
-fixable, 26 structural / 6 environmental; the `display` row is now stale, and
-iteration 750 added `test_case_when_matcher_any_subject` as a new DIFF whose
-inventory row is owed at adoption); BUILDFAIL **258 at HEAD**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,204 at HEAD**. Corpus is **9,159** programs.
+PASS **1,660** adopted from `20261105-233409` (0 regressions vs the 1,622
+baseline), **1,663 at HEAD** (754–755 landed after the run); DIFF **32** (0
+fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **249 at
+HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,213 at HEAD**. Corpus is
+**9,159** programs.
+
+Status (iteration 756, 2026-11-06): **run `20261105-233409` adopted (1,660
+PASS).** The driver's delta run at the iteration-753 HEAD confirms **PASS 1,660
+/ DIFF 32 / EXITDIFF 2 / BUILDFAIL 251 / REFUSED 7,214** over 9,159 programs,
+and `crystal_corpus_gate.sh` reports PASS (1,660 baselined, 0 regressions). Its
+nine transitions are exactly iterations 749–753 (`const_computed_deferred`,
+`external_singleton_def`, `const_defined_deferred_early`,
+`const_defined_bare_in_class_method`, `module_const_defined`,
+`singleton_deep_paren_class_receiver`, `singleton_deep_paren_receiver`,
+`singleton_parent_object_poly_dispatch` BUILDFAIL/REFUSED→PASS and
+`case_when_matcher_any_subject` BUILDFAIL→DIFF). The baseline is re-baselined
+in place from the run; the DIFF inventory removes the stale
+`test_class_own_to_s_inspect_display` row and adds the owed
+`test_case_when_matcher_any_subject` row (method-version, structural), leaving
+**32 classified rows: 0 fixable, 26 structural, 6 environmental, 0 owed**.
+Iterations 754–755 landed after the run (1 REFUSED→PASS, 2 BUILDFAIL→PASS), so
+HEAD expects **PASS 1,663 / DIFF 32 / BUILDFAIL 249 / REFUSED 7,213**. Gate
+green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger agree=108
+refuse=19 diverge=2). No source change, no experiment note.
 
 Status (iteration 755, 2026-11-06): **folding a fresh array literal read at a
 constant index (2 BUILDFAIL→PASS).** `def box(x) = [x, 1].first` and
@@ -300,10 +318,10 @@ Next item, evidence-ordered: (1) the union-MEMBER model (parked in BLOCKERS):
 several remaining items (`Dir | Int64` method translation, `Hash|Nil` faces,
 `Int64|Range#map`, boxed-`Dir` inspect) all reduce to the emitter not knowing
 the emitted union's members; (2) a CONCRETE array's `combination`/`permutation`
-`.each { }` self-return (the measured blocker for folding ArrayNode selections:
-`test_combination_each_spread_value`); (3) at adoption add the owed
-`test_case_when_matcher_any_subject` inventory row (method-version,
-structural); (3) `test_compact_class_path_same_leaf`'s three
+`.each { }` value position after the nil-extension gap store: the self-return
+was implemented and REVERTED (with `ArrayNode` folding it moved
+`test_tail_iter_receiver_more` BUILDFAIL→DIFF on `c[c.size+1] = 9` and bought
+no PASS); (3) `test_compact_class_path_same_leaf`'s three
 pieces (absolute declaration, lexical-constant qualification, multi-segment
 const-path mapping); (3)
 a general compile-time `define_method` (the analyzer registers no def; the

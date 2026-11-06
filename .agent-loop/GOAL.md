@@ -2619,6 +2619,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       produced 3 new DIFFs on concrete Hash/String/Array arms and was narrowed
       before landing; no PASS regressions), so the next adoption should read
       **1,664 PASS, DIFF 32**, BUILDFAIL **258**, REFUSED **7,204**.
+      Iteration 756 adopts the driver's run `20261105-233409` at the
+      iteration-753 HEAD: **PASS 1,660 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 251 /
+      REFUSED 7,214** over 9,159 programs, 0 regressions against the 1,622
+      baseline, its nine transitions exactly iterations 749–753. The baseline
+      is re-baselined in place; the inventory drops the stale `display` row and
+      adds the owed `test_case_when_matcher_any_subject` row (method-version,
+      structural), leaving 32 rows (0 fixable, 26 structural, 6 environmental,
+      0 owed). Iterations 754–755 landed after the run, so HEAD expects
+      **1,663 PASS / DIFF 32**, BUILDFAIL **249**, REFUSED **7,213**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made
