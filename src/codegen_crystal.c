@@ -370,6 +370,8 @@ typedef struct {
   int uses_const_defined; /* dynamic `const_defined?(sym)` went through the
                              runtime flag table (top-level constants). */
   int uses_hash_key;    /* a Hash#key(value) lookup went through sp_hash_key. */
+  int uses_object_new;  /* `Object.new` was emitted as SpObject.new (Crystal's
+                           Object is abstract and cannot be instantiated). */
   int uses_respond_any; /* `respond_to?(:name)` on a boxed value went through
                            the emitted per-class name table. */
   int uses_const_get;   /* a dynamic `const_get(sym)` was emitted as the
@@ -18307,6 +18309,26 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   const char *rconst = (recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode)
                            ? nt_str(g->nt, recv, "name") : NULL;
 
+  /* Ruby's `Object.new` has no Crystal spelling: Crystal's Object is abstract
+     ("abstract `def Object#to_s` must be implemented"), so the call cannot be
+     emitted as `Object.new`. A Reference subclass IS an Object (it inherits
+     the reopened Object methods and `is_a?(Object)` is true), so instantiate
+     that. Emitted only when the call exists. */
+  if (rconst && sp_streq(rconst, "Object") && block < 0 && argc == 0 &&
+      sp_streq(name, "new")) {
+    /* Only a program that REOPENS Object needs an instance of it: the arm is
+       what makes the reopened instance methods callable on `Object.new`. A
+       plain `Object.new` is left to the previous refusal -- instantiating it
+       would answer Crystal's Reference#to_s/<=>/singleton rendering where Ruby
+       answers Object's, a divergence no PASS program carries today. */
+    int oci = comp_class_index(g->c, "Object");
+    if (oci >= 0 && oci < g->c->nclasses && g->c->classes[oci].def_node >= 0) {
+      g->uses_object_new = 1;
+      buf_puts(b, "SpRbObject.new()");
+      return 1;
+    }
+  }
+
   /* Symbol#succ mints a NEW symbol (:a -> :b), which Crystal cannot do at run
      time ("You can't dynamically create symbols"). Refuse by name. A `yield`
      receiver is monomorphized per call site, so the refusal follows the BLOCKS
@@ -29635,6 +29657,14 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    return e if e.is_a?(Array) && e.size >= 2 && e[1] == k\n"
     "  end\n"
     "  nil\n"
+    "end\n\n");
+
+  /* `Object.new`: Crystal's Object is abstract, so the program's Object
+     instances are a Reference subclass (which IS an Object: it inherits the
+     reopened Object methods and is_a?(Object) answers true). Appended only
+     when a call exists. */
+  if (g.uses_object_new) buf_puts(&b,
+    "class SpRbObject < Reference\n"
     "end\n\n");
 
   /* Ruby's Hash#key(value): the first key whose value answers `==` (nil on a

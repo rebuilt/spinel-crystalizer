@@ -7877,6 +7877,27 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 762: `Object.new` is a Reference subclass when the program reopens Object (1 BUILDFAIL→PASS) (2026-11-06)
+
+`test_object_method_poly_receiver` reopens Object with `kind`/`tag`, then
+instantiates it. Crystal's `Object` is abstract and cannot be instantiated, and
+a direct subclass fails on the abstract `==`/`to_s(io)`; `class SpRbObject <
+Reference` compiles, IS an Object (`is_a?(Object)` true) and inherits the
+reopened Object instance methods. The no-argument `Object.new` is emitted as
+`SpRbObject.new()` (the class appended only when used) ONLY when the program
+declares a `class Object` body. Widening it unconditionally was measured to turn
+three REFUSED programs into DIFFs (`test_issue_3017`,
+`test_poly_object_default_render`, `test_ruby_engine_guarded_return`), which
+print/compare/reflect a bare `Object.new`, so they keep today's refusal.
+Manifest delta exactly one program: the target BUILDFAIL→**PASS**, byte-identical
+to CRuby; no PASS regression, no new DIFF. Gate green (`JOBS=12`; manifest,
+inventory PASS at 32 rows, ledger agree=108 refuse=19 diverge=2). Counts at
+HEAD: **PASS 1,672 expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 246 expected /
+REFUSED 7,208**; the count includes `test_split_nil_poly_receiver`, which was
+measured this turn to be a LATENT PASS at the base commit (its emission did not
+change in 757–761). Recorded in
+`experiments/2026-11-06-object-new-reference-subclass.md`.
+
 ### M3 iteration 761: a fresh-literal read of a HASH element casts to the literal's own type (1 BUILDFAIL→PASS) (2026-11-06)
 
 `test_exception_accessor_dispatch_same_name` reads

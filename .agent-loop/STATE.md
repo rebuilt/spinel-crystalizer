@@ -1,13 +1,34 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 761: hash-literal element cast — 1 BUILDFAIL→PASS)
-Base commit: `865182d82` (iteration 760)
+Last updated: 2026-11-06 (iteration 762: Object.new Reference subclass — 1 BUILDFAIL→PASS)
+Base commit: `62d4743ec` (iteration 761)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,660** adopted from `20261105-233409` (0 regressions vs the 1,622
-baseline), **1,670 at HEAD** (754–755 and 757–761 landed after the run); DIFF
+baseline), **1,672 at HEAD** (754–755 and 757–762 landed after the run, plus the
+latent `test_split_nil_poly_receiver`); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL
-**247 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
+**246 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 762, 2026-11-06): **`Object.new` is a Reference subclass when
+the program reopens Object (1 BUILDFAIL→PASS).**
+`test_object_method_poly_receiver` reopens Object with `kind`/`tag` and then
+instantiates it; Crystal's `Object` is abstract and cannot be instantiated, and
+a direct subclass fails on the abstract `==`/`to_s(io)`. `class SpRbObject <
+Reference` compiles, IS an Object (`is_a?(Object)` true) and inherits the
+reopened Object instance methods. The no-argument `Object.new` is emitted as
+`SpRbObject.new()` (appended only when used) ONLY when the program declares a
+`class Object` body; widening it unconditionally was measured to turn three
+REFUSED programs into DIFFs (`test_issue_3017`,
+`test_poly_object_default_render`, `test_ruby_engine_guarded_return`), which
+print/compare/reflect a bare `Object.new`. Manifest delta exactly one program:
+the target BUILDFAIL→**PASS**, byte-identical to CRuby; no PASS regression, no
+new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). This turn also measured
+`test_split_nil_poly_receiver` as a LATENT PASS at the base commit (its emission
+did not change in 757–761); it was baselined BUILDFAIL. Counts at HEAD: **PASS
+1,672 expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 246 expected / REFUSED
+7,208**. Recorded in `experiments/2026-11-06-object-new-reference-subclass.md`.
 
 Status (iteration 761, 2026-11-06): **a fresh-literal read of a HASH element
 casts to the literal's own type (1 BUILDFAIL→PASS).**

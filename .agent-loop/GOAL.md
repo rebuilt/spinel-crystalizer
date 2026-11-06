@@ -2665,6 +2665,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       2-program manifest delta (0 PASS regressions, 0 new DIFF), so the next
       adoption should read **1,670 PASS, DIFF 32**, BUILDFAIL **247**,
       REFUSED **7,208**.
+      Iteration 762 emits a no-argument `Object.new` as `SpRbObject.new()`
+      (`class SpRbObject < Reference`) only when the program declares a
+      `class Object` body: `test_object_method_poly_receiver`
+      BUILDFAIL→PASS over a 1-program manifest delta (0 PASS regressions, 0 new
+      DIFF), and the latent `test_split_nil_poly_receiver` PASS is counted, so
+      the next adoption should read **1,672 PASS, DIFF 32**, BUILDFAIL **246**,
+      REFUSED **7,208**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made
