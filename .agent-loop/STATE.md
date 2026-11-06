@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 795: poly local emitted as String — 1 BUILDFAIL→PASS)
-Base commit: `cf2e5b89a` (iteration 794)
+Last updated: 2026-11-06 (iteration 796: frontier probes — no change; parked models recorded)
+Base commit: `f1687fcc7` (iteration 795)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,707** adopted from `20261106-105102` (a delta over `20261106-094727`
 that ran its 16 emission-changed programs; its transitions are exactly
@@ -13,6 +13,23 @@ exception-receiver dispatch, plus one recorded REFUSED→BUILDFAIL exposure).
 DIFF set matches the inventory exactly); BUILDFAIL
 **220 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,197 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 796, 2026-11-06): **frontier probes — no source change.**
+Three candidates were measured and parked (see
+`experiments/2026-11-06-frontier-probes-796.md`):
+(1) a definite-nil receiver call translated to NoMethodError REGRESSED
+`test_bang_op_ruby_truthy` (`!nil`), `test_safe_navigation_returns_nil`
+(`nil&.foo` short-circuits) and exposed the Rational gap
+(`test_nil_rationalize_variable`) — needs the safe-navigation context and the
+NilClass surface first; (2) `test_ivar_lazy_init_push_via_inherited_getter`
+needs a may-nil CALL-receiver assert that the emitted poly-call `<<` path does
+not use, plus the getter-returned boxed-container push (two pieces); (3)
+`test_case_nilable_int_subject` and `test_nil_hash_param_boxed_as_nil` need the
+ANALYZER's nil fact for container reads (`fetch` is `ret=TY_INT`,
+`ret_obj_may_nil=0`), so they are analyzer rungs. Next frontier, evidence-
+ordered: (1) the next driver run adoption; (2) the getter-returned boxed
+container push + may-nil receiver assert (one coherent model); (3) the
+analyzer's read-nil fact (make test); (4) the compact-path trio.
 
 Status (iteration 795, 2026-11-06): **a poly local emitted as String: `lines`,
 `scan` and `dup` use the String arms (1 BUILDFAIL→PASS).**
