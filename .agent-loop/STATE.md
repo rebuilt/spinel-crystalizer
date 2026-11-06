@@ -1,18 +1,26 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 798: lazy-init getter boxed-array push/read — 1 BUILDFAIL→PASS)
-Base commit: `b96f18d3f` (iteration 797)
+Last updated: 2026-11-06 (iteration 799: adopted driver run 20261106-115433 — baseline 1,709 PASS = HEAD)
+Base commit: `c8576c127` (iteration 798)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,707** adopted from `20261106-105102` (a delta over `20261106-094727`
-that ran its 16 emission-changed programs; its transitions are exactly
-iterations 790–793: the class-value `<=>` fold, `SpClassName#new` +
-`set_backtrace`, the mutable-String `prepend` and the class-value `raise` +
-exception-receiver dispatch, plus one recorded REFUSED→BUILDFAIL exposure).
-**1,709 at HEAD** (795 +1 and 798 +1 after the run); DIFF
+PASS **1,709** adopted from `20261106-115433` (a delta over `20261106-105102`
+that ran its 22 emission-changed programs; its transitions are exactly
+iterations 795 and 798: the poly-local String arms and the lazy-init getter
+boxed-array push/read). **1,709 at HEAD** (no later iteration); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**; the run's
 DIFF set matches the inventory exactly); BUILDFAIL
 **219 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,197 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 799, 2026-11-06): **adopted driver run `20261106-115433`**
+(delta over `20261106-105102`, ran its 22 emission-changed programs;
+`crystal_corpus_gate.sh` PASS with 1,709 PASS baselined, 0 regressions;
+`crystal_diff_inventory.sh` PASS with the run's 32 DIFF programs matching the 32
+inventory rows). Its transitions are exactly iterations 795 and 798:
+`test_share_strings_boxed_fresh_array_element_arg` and
+`test_ivar_lazy_init_push_via_inherited_getter` (both BUILDFAIL→PASS). Baseline
+and HEAD are both **PASS 1,709 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 219 / REFUSED
+7,197**. Fast gate green (`JOBS=12`).
 
 Status (iteration 798, 2026-11-06): **a bare lazy-init getter answers a naked
 boxed Array: assert, push, read (1 BUILDFAIL→PASS).**

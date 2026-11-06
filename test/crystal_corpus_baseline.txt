@@ -4524,7 +4524,7 @@ REFUSED     test_ivar_hash_direct_write_misfit
 REFUSED     test_ivar_hash_literal_shared_string_values
 REFUSED     test_ivar_hash_or_write_shared_value
 REFUSED     test_ivar_int_table_narrowing
-BUILDFAIL   test_ivar_lazy_init_push_via_inherited_getter
+PASS        test_ivar_lazy_init_push_via_inherited_getter
 PASS        test_ivar_nil_guard_reads_slot_not_hold
 REFUSED     test_ivar_nil_p_unassigned_scalar
 REFUSED     test_ivar_nil_tested_once
@@ -7430,7 +7430,7 @@ REFUSED     test_share_strings_bang_override
 REFUSED     test_share_strings_borrow
 REFUSED     test_share_strings_boxed_class_include_reader
 PASS        test_share_strings_boxed_cond_order
-BUILDFAIL   test_share_strings_boxed_fresh_array_element_arg
+PASS        test_share_strings_boxed_fresh_array_element_arg
 REFUSED     test_share_strings_boxed_hash_key
 PASS        test_share_strings_boxed_puts
 PASS        test_share_strings_builtin_fallback_arguments
