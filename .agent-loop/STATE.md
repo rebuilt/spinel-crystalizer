@@ -1,18 +1,43 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 784: adopted driver run 20261106-085643 — baseline 1,696 PASS = HEAD)
-Base commit: `632c2759c` (iteration 783)
+Last updated: 2026-11-06 (iteration 785: instance_variable_set dispatch — 5 gains)
+Base commit: `9e378e36a` (iteration 784)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,696** adopted from `20261106-085643` (a delta over `20261106-073033`
 that ran its 16 emission-changed programs; its 9 gains are exactly iterations
 780–783: `test_string_param_or_arm_handle`, the four
 `instance_variable_get` programs, the two engine-constant programs and the two
 mutable-`dup`/index-store programs, plus two recorded REFUSED→BUILDFAIL
-exposures). **1,696 at HEAD** (no later iteration); DIFF
+exposures). **1,701 at HEAD** (785 +5 after the run); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**; the run's
 DIFF set matches the inventory exactly); BUILDFAIL
-**226 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,203 at HEAD**. Corpus
+**223 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,196 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 785, 2026-11-06): **`instance_variable_set` over a class's
+declared ivars (5 gains).**
+`test_boxed_receiver_aliases` and siblings call `instance_variable_set(:@x, v)`
+on a user-class receiver; Crystal's ivars are static and private. A pre-scan
+records every literal-Symbol set (`g.ivar_set_names`) and marks the matching
+declared ivar nilable when the value is a nil literal (the declaration consults
+that set). Every emitted non-Struct class with such an ivar gets
+`def sp_ivar_set(name : Symbol, val : SpValue) : SpValue` — a case unboxing
+`val` to the slot's type (nilable slots take `(val.raw.nil? ? nil : …)`) and
+answering `val`; top-level free overloads call it and a generic overload raises
+NoMethodError. The call site emits `sp_ivar_set(recv, sym, sp_box(value))` only
+for a receiver that may be a USER OBJECT, so a definite String/SpStr/container
+keeps its previous refusal (the C backend's per-handle ivar table is not
+modelled; `test_builtin_value_ivar_set` was measured to become a DIFF without
+this gate). `x = x` on an already-bound local is emitted as a no-op. Manifest
+delta 12 programs, all re-run: 5 gains (`test_boxed_receiver_aliases` and
+`test_poly_ivar_fetch_block` BUILDFAIL→PASS;
+`test_instance_variable_set_value_class`,
+`test_issue_3227_reflection_reads` and `test_ivar_set_literal_nil_and_poly`
+REFUSED→PASS) plus two recorded REFUSED→BUILDFAIL exposures; the rest held. No
+PASS regression, no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at
+32 rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,701
+expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 223 expected / REFUSED 7,196**.
+Recorded in `experiments/2026-11-06-ivar-set-dispatch.md`.
 
 Status (iteration 784, 2026-11-06): **adopted driver run `20261106-085643`**
 (delta over `20261106-073033`, ran 16 emission-changed programs;

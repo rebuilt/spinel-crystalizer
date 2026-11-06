@@ -2823,6 +2823,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       the inventory; its 9 transitions are exactly iterations 780–783 plus two
       recorded REFUSED→BUILDFAIL exposures). Baseline and HEAD are the same; the
       next adoption should read it.
+      Iteration 785 adds `instance_variable_set` over a class's declared ivars
+      (`sp_ivar_set` per class, nil-assignment widening, a literal-Symbol call
+      arm restricted to user-object receivers, and a no-op for `x = x`): 5 gains
+      over a 12-program manifest delta, all re-run (2 recorded
+      REFUSED→BUILDFAIL exposures, 0 PASS regressions, 0 new DIFF), so the next
+      adoption should read **1,701 PASS, DIFF 32**, BUILDFAIL **223**,
+      REFUSED **7,196**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

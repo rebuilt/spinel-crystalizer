@@ -7877,6 +7877,36 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 785: `instance_variable_set` over a class's declared ivars (5 gains) (2026-11-06)
+
+`test_boxed_receiver_aliases` and siblings call `instance_variable_set(:@x, v)`
+on a user-class receiver; Crystal's ivars are static and private, so the write
+needs a per-class writer and a declaration that accepts the assigned kinds. A
+pre-scan records every literal-Symbol set (`g.ivar_set_names`) and marks the
+matching declared ivar nilable when the value is a nil literal (the declaration
+now consults that set). Every emitted non-Struct class with such an ivar gets
+`def sp_ivar_set(name : Symbol, val : SpValue) : SpValue` — a case unboxing
+`val` to the slot's type (`sp_unbox_i/f/s/b/sym`, or `sp_unbox_as` for user
+objects; nilable slots take `(val.raw.nil? ? nil : …)`) and answering `val`;
+top-level free overloads call it and a generic overload raises NoMethodError.
+The call site emits `sp_ivar_set(recv, sym, sp_box(value))` only for a receiver
+that may be a USER OBJECT (`ty_is_object`/POLY/UNKNOWN): a definite
+String/SpStr/container receiver keeps its previous refusal, because the C
+backend's per-handle ivar table is not modelled (`test_builtin_value_ivar_set`
+was measured to become a DIFF without this gate). `x = x` on an already-bound
+local is emitted as a no-op (Ruby's self assignment; Crystal rejects it).
+Manifest delta 12 programs, all re-run: **5 gains** —
+`test_boxed_receiver_aliases` and `test_poly_ivar_fetch_block`
+(BUILDFAIL→PASS), `test_instance_variable_set_value_class`,
+`test_issue_3227_reflection_reads` and `test_ivar_set_literal_nil_and_poly`
+(REFUSED→PASS) — plus two recorded REFUSED→BUILDFAIL exposures
+(`test_array_push_stmt_ivar_set_by_name`, `test_ivar_set_shared_string_slot`);
+the rest held. No PASS regression, no new DIFF. Gate green (`JOBS=12`;
+manifest, inventory PASS at 32 rows, ledger agree=108 refuse=19 diverge=2).
+Counts at HEAD: **PASS 1,701 expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 223
+expected / REFUSED 7,196**. Recorded in
+`experiments/2026-11-06-ivar-set-dispatch.md`.
+
 ### M3 iteration 783: mutable-String `dup` as a call argument and a String|SpStr index store (2 BUILDFAIL/REFUSED→PASS) (2026-11-06)
 
 `test_issue_3172` fails on `f("hot".dup)` with `word[0] = "z"` and on

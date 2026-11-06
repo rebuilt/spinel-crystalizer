@@ -384,6 +384,9 @@ typedef struct {
                            plus the generic container fallback). */
   int uses_ivar_get;    /* instance_variable_get went through sp_ivar_get (a
                            per-class reader, since Crystal's ivars are private). */
+  int uses_ivar_set;    /* instance_variable_set went through sp_ivar_set (a
+                           per-class writer over already-declared ivars). */
+  NameSet ivar_set_names; /* ivar names (with @) set by instance_variable_set. */
   int uses_object_new;  /* `Object.new` was emitted as SpObject.new (Crystal's
                            Object is abstract and cannot be instantiated). */
   int uses_respond_any; /* `respond_to?(:name)` on a boxed value went through
@@ -18807,6 +18810,25 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
+  /* instance_variable_set(:@x, value): a per-class writer over the declared
+     ivars (a literal Symbol name only -- Crystal creates no dynamic ivars). */
+  if (recv >= 0 && block < 0 && argc == 2 &&
+      sp_streq(name, "instance_variable_set") &&
+      comp_ntype(g->c, argv[0]) == TY_SYMBOL &&
+      nt_kind(g->nt, argv[0]) == NK_SymbolNode &&
+      (ty_is_object(srt) || srt == TY_POLY || srt == TY_UNKNOWN) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_ivar_set = 1;
+    g->uses_no_method_error = 1;
+    buf_puts(b, "sp_ivar_set(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ", sp_box(");
+    cr_emit_expr(g, argv[1], b);
+    buf_puts(b, "))");
+    return 1;
+  }
   const char *rconst = (recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode)
                            ? nt_str(g->nt, recv, "name") : NULL;
 
@@ -26272,6 +26294,13 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
     case NK_LocalVariableWriteNode: {
       const char *name = nt_str(g->nt, id, "name");
       int val = nt_ref(g->nt, id, "value");
+      /* `x = x` on an already-bound local is Ruby's no-op; Crystal rejects the
+         self-assignment ("expression has no effect"). The alias-cycle probe in
+         test_boxed_receiver_aliases writes exactly this. */
+      if (name && val >= 0 && nt_kind(g->nt, val) == NK_LocalVariableReadNode) {
+        const char *rn = nt_str(g->nt, val, "name");
+        if (rn && sp_streq(rn, name) && nameset_has(&g->locals, name)) return;
+      }
       /* A local whose SLOT the analyzer widened to the boxed Hash(SpValue,
          SpValue) (a later foreign `[]=` store did it) but whose write is a
          concrete hash's `dup`: the init must be the same boxed carrier the
@@ -28246,6 +28275,13 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
       int nilable = synth_init || nilparam ||
                     (!ci->is_struct && !inherited &&
                      !cr_ivar_assigned_in_init(g, ci, ci->ivars[i]));
+      /* A nil assigned through instance_variable_set (pre-scanned) widens the
+         declaration exactly as a nil in initialize would. */
+      {
+        char nk[192];
+        snprintf(nk, sizeof nk, "c%d@%s", (int)(ci - g->c->classes), ci->ivars[i]);
+        if (nameset_has(&g->nilable_ivars, nk)) nilable = 1;
+      }
       /* The empty-literal pin overrides the narrowing-based annotation: the
          init writer emits the boxed spelling, so the decl must say Array(SpValue)
          / Hash(SpValue, SpValue) too. Before the pin, this exact shape mapped
@@ -28355,6 +28391,46 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
                      cl9->ivars[i9], cl9->ivars[i9]);
       }
       buf_puts(b, "    else SpValue.new(nil)\n    end\n  end\n");
+    }
+  }
+  /* instance_variable_set by name over the class's OWN declared ivars (Crystal
+     cannot create a typeless dynamic ivar); a nil assignment made the slot
+     nilable in the pre-scan. */
+  if (!is_module && !ci->is_struct && !ci->is_data && g->uses_ivar_set) {
+    int any_set = 0;
+    for (int i9 = 0; i9 < ci->nivars; i9++)
+      if (ci->ivars[i9] && nameset_has(&g->ivar_set_names, ci->ivars[i9]))
+        any_set = 1;
+    if (any_set) {
+      buf_puts(b, "  def sp_ivar_set(name : Symbol, val : SpValue) : SpValue\n    case name\n");
+      for (int i9 = 0; i9 < ci->nivars; i9++) {
+        const char *ivn = ci->ivars[i9];
+        if (!ivn || !nameset_has(&g->ivar_set_names, ivn)) continue;
+        char key[192];
+        snprintf(key, sizeof key, "c%d@%s", (int)(ci - g->c->classes), ivn);
+        int nilable = nameset_has(&g->nilable_ivars, key);
+        TyKind t9 = ci->ivar_types[i9];
+        const char *fn = cr_unbox_fn(t9);
+        if (fn) {
+          if (nilable)
+            buf_printf(b, "    when :\"%s\" then %s = (val.raw.nil? ? nil : %s(val))\n",
+                       ivn, ivn, fn);
+          else
+            buf_printf(b, "    when :\"%s\" then %s = %s(val)\n", ivn, ivn, fn);
+        } else if (ty_is_object(t9)) {
+          char cb9[256];
+          cr_emitted_class_name(g->c, ty_object_class(t9), cb9, sizeof cb9);
+          if (cb9[0]) {
+            if (nilable)
+              buf_printf(b, "    when :\"%s\" then %s = (val.raw.nil? ? nil : sp_unbox_as(val, %s))\n",
+                         ivn, ivn, cb9);
+            else
+              buf_printf(b, "    when :\"%s\" then %s = sp_unbox_as(val, %s)\n",
+                         ivn, ivn, cb9);
+          }
+        }
+      }
+      buf_puts(b, "    end\n    val\n  end\n");
     }
   }
 
@@ -29713,6 +29789,33 @@ char *codegen_program_crystal(const NodeTable *nt) {
     int ac = 0; const int *av = call_args(nt, id, &ac);
     if (ac == 1 && av && comp_ntype(c, av[0]) == TY_SYMBOL) { g.uses_ivar_get = 1; break; }
   }
+  /* instance_variable_set: only an already-declared ivar with a literal Symbol
+     name can be written (Crystal's ivars are static). A nil value makes the
+     slot nilable, exactly as Ruby's dynamic assignment does. */
+  for (int id = 0; id < nt->count; id++) {
+    if (nt_kind(nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(nt, id, "name");
+    if (!nm || !sp_streq(nm, "instance_variable_set")) continue;
+    int ac = 0; const int *av = call_args(nt, id, &ac);
+    if (ac != 2 || !av) continue;
+    if (comp_ntype(c, av[0]) != TY_SYMBOL) continue;
+    if (nt_kind(nt, av[0]) != NK_SymbolNode) continue;
+    const char *in = nt_str(nt, av[0], "value");
+    if (!in) continue;
+    g.uses_ivar_set = 1;
+    nameset_add(&g.ivar_set_names, in);
+    int sets_nil = nt_kind(nt, av[1]) == NK_NilNode;
+    if (sets_nil) {
+      for (int ci = 0; ci < c->nclasses; ci++)
+        for (int i = 0; i < c->classes[ci].nivars; i++)
+          if (c->classes[ci].ivars[i] &&
+              sp_streq(c->classes[ci].ivars[i], in)) {
+            char key[192];
+            snprintf(key, sizeof key, "c%d@%s", ci, in);
+            cr_ns_add_key(&g.nilable_ivars, key, NULL);
+          }
+    }
+  }
 
   /* Pass 1: declarations (classes, modules and top-level defs), so they are
      available to the executable statements that follow -- matching Ruby, where a
@@ -30511,6 +30614,28 @@ char *codegen_program_crystal(const NodeTable *nt) {
     }
     buf_puts(&b, "def sp_ivar_get(v, name : Symbol) : SpValue\n"
                  "  SpValue.new(nil)\nend\n\n");
+  }
+  if (g.uses_ivar_set) {
+    for (int ci9 = 0; ci9 < c->nclasses; ci9++) {
+      ClassInfo *cl9 = &c->classes[ci9];
+      if (cl9->is_native_class || cl9->def_node < 0 || cl9->is_struct ||
+          cl9->is_data || is_builtin_reopen(cl9->name) ||
+          comp_class_is_module(c, cl9))
+        continue;
+      int any_set = 0;
+      for (int i9 = 0; i9 < cl9->nivars; i9++)
+        if (cl9->ivars[i9] && nameset_has(&g.ivar_set_names, cl9->ivars[i9]))
+          any_set = 1;
+      if (!any_set) continue;
+      char cb9[512];
+      cr_emitted_class_name(c, ci9, cb9, sizeof cb9);
+      if (!cb9[0]) continue;
+      buf_printf(&b, "def sp_ivar_set(v : %s, name : Symbol, val : SpValue) : SpValue\n"
+                     "  v.sp_ivar_set(name, val)\nend\n\n", cb9);
+    }
+    buf_puts(&b, "def sp_ivar_set(v, name : Symbol, val : SpValue) : SpValue\n"
+                 "  raise NoMethodError.new(\"undefined method 'instance_variable_set' for \" + sp_ruby_class_name(v))\n"
+                 "end\n\n");
   }
 
   /* The RUBY_* engine constants the program reads: the C backend's values, so a
