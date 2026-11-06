@@ -16,6 +16,7 @@ make gate                         # full upstream gate; not per-iteration
 Crystal backend, cheap to expensive:
 
 ```sh
+bash scripts/crystal_status.sh                     # verdict ledger: measured vs claimed, trend
 bash scripts/crystal_reject_test.sh                # honesty gate, no Crystal needed
 bash scripts/crystal_emission_manifest.sh check    # every emitted .cr hash
 bash scripts/crystal_diff_inventory.sh             # one disposition per DIFF

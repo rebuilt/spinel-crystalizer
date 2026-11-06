@@ -51,7 +51,16 @@ spinel --target crystal app.rb        # crystal build --release -> ./app, then r
  scripts/crystal_buildfail_survey.sh   # cluster the FIRST error of each BUILDFAIL (the frontier refusals cannot see)
  scripts/crystal_emission_manifest.sh  # hash every emitted .cr; check or regenerate the manifest
  scripts/crystal_diff_inventory.sh     # require one family/disposition row for every DIFF
+ scripts/crystal_status.sh             # the verdict ledger: measured vs claimed-at-HEAD, with trend
 ```
+
+`crystal_status.sh` reports two numbers on purpose: the *measured* verdicts in
+`test/crystal_corpus_baseline.txt` (what the gate enforces) and the *claimed*
+"at HEAD" count in `.agent-loop/STATE.md`, which is hand-written prose and is
+printed labelled as such. `--check` validates the bookkeeping (baseline shape,
+corpus membership, DIFF inventory); `--json` emits the same ledger for scripts.
+Its design, and the plan for a `--verify` mode that re-measures HEAD in a few
+minutes with a delta run, is in [crystal-status.md](crystal-status.md).
 
 A design for a delta runner that rebuilds only the programs whose emitted
 Crystal changed (and reuses the rest of a previous run) is in
