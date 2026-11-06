@@ -1,15 +1,36 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 771: adopted driver run 20261106-054403 — baseline 1,679 PASS, HEAD 1,681)
-Base commit: `7b4199065` (iteration 770)
+Last updated: 2026-11-06 (iteration 772: empty return beside an object-array tail — 1 BUILDFAIL→PASS)
+Base commit: `dac1441a8` (iteration 771)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,679** adopted from `20261106-054403` (a delta over `20261106-044122`
 that ran its 82 emission-changed programs; its 7 gains are exactly iterations
-764–767). **1,681 at HEAD** (769 +1 and 770 +1 landed after the run); DIFF
+764–767). **1,682 at HEAD** (769 +1, 770 +1 and 772 +1 landed after the run); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**; the run's
 DIFF set matches the inventory exactly); BUILDFAIL
-**236 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
+**235 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 772, 2026-11-06): **an empty `[]` returned beside a method's
+object-array tail takes that class (1 BUILDFAIL→PASS).**
+`test_poly_str_delete_chain`'s `Texture.load_all` answers `[]` early
+(`return [] unless data`) and a two-element Texture array at its tail. The early
+return emitted `Array(SpValue).new`, so Crystal typed the method's return as
+`Array(SpValue) | Array(Texture)`, the caller's `.each` block bound the element
+as `SpValue`, and `t.name` had no receiver type. The analyzer's return pin gives
+nothing here, so `cr_ret_empty_array_class` takes the class from the method's
+TAIL literal: an empty ArrayNode that is a `return` argument in a method whose
+body tail is a non-empty ArrayNode with every element the same user class is
+emitted `Array(<class>).new`. Manifest delta 2 programs, both re-run: the target
+BUILDFAIL→**PASS**, byte-identical to CRuby (including the nil-stripping
+`delete`/`upcase`/`map(&:name)` chain); `test_poly_dispatch_hash_param_variant`
+held BUILDFAIL (its remaining seam is one-argument boxed dispatch). No PASS
+regression, no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32
+rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,682
+expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 235 expected / REFUSED 7,208**.
+Also measured and reverted: unboxing a boxed `.length`/`.size` answer (it
+altered only `test_poly_dispatch_hash_param_variant`, which stays BUILDFAIL).
+Recorded in `experiments/2026-11-06-empty-return-object-array.md`.
 
 Status (iteration 771, 2026-11-06): **adopted driver run `20261106-054403`**
 (delta over `20261106-044122`, ran 82 emission-changed programs;

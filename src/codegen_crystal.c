@@ -10873,6 +10873,33 @@ static const char *cr_kind_why(NodeKind k, const char *ty) {
   }
 }
 
+/* An empty array literal RETURNED beside a method whose tail is a non-empty
+   array literal of one user class (`return [] unless data` then `[a, b]`): the
+   analyzer widens the method's return to a poly array, but every real element
+   is that class, so the empty answer can spell the same type. Returns the class
+   index, or -1. */
+static int cr_ret_empty_array_class(CrGen *g, int id) {
+  if (id < 0 || !g->parent || !g->cur_meth || g->cur_meth->body < 0) return -1;
+  int p0 = g->parent[id];
+  if (p0 < 0 || nt_kind(g->nt, p0) != NK_ArgumentsNode) return -1;
+  int p1 = g->parent[p0];
+  if (p1 < 0 || nt_kind(g->nt, p1) != NK_ReturnNode) return -1;
+  int body = g->cur_meth->body;
+  int tail = nt_kind(g->nt, body) == NK_StatementsNode ? cr_tail_stmt(g, body) : body;
+  if (tail < 0 || tail == id || nt_kind(g->nt, tail) != NK_ArrayNode) return -1;
+  int n = 0; const int *els = nt_arr(g->nt, tail, "elements", &n);
+  if (n == 0) return -1;
+  int ci = -1;
+  for (int i = 0; i < n; i++) {
+    TyKind et = comp_ntype(g->c, els[i]);
+    if (!ty_is_object(et)) return -1;
+    int c = ty_object_class(et);
+    if (i == 0) ci = c;
+    else if (ci != c) return -1;
+  }
+  return ci;
+}
+
 static void cr_emit_expr(CrGen *g, int id, Buf *b) {
   if (id < 0) { buf_puts(b, "nil"); return; }
   /* Record whether THIS node's value is used (read by a call handler: a
@@ -11331,6 +11358,18 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
           return;
         }
         free(el.p);
+        {
+          int rci = cr_ret_empty_array_class(g, id);
+          if (rci >= 0 && rci < g->c->nclasses) {
+            Buf rb; memset(&rb, 0, sizeof rb);
+            if (cr_map_type(g, ty_object(rci), &rb)) {
+              buf_printf(b, "Array(%s).new", rb.p);
+              free(rb.p);
+              return;
+            }
+            free(rb.p);
+          }
+        }
         buf_puts(b, "Array(SpValue).new");
         return;
       }

@@ -2734,6 +2734,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       the inventory; its 7 transitions are exactly iterations 764–767). With
       post-run iterations 769 (+1) and 770 (+1), HEAD is **1,681 PASS, DIFF 32,
       BUILDFAIL 236, REFUSED 7,208**, and the next adoption should read that.
+      Iteration 772 types an early `return []` beside a method's non-empty
+      object-array tail literal as `Array(<class>).new`
+      (`cr_ret_empty_array_class`): `test_poly_str_delete_chain`
+      BUILDFAIL→PASS over a 2-program manifest delta (0 PASS regressions, 0 new
+      DIFF), so the next adoption should read **1,682 PASS, DIFF 32**,
+      BUILDFAIL **235**, REFUSED **7,208**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

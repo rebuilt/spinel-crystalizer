@@ -7877,6 +7877,28 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 772: an empty `[]` returned beside a method's object-array tail takes that class (1 BUILDFAIL→PASS) (2026-11-06)
+
+`test_poly_str_delete_chain`'s `Texture.load_all` answers `[]` early
+(`return [] unless data`) and a two-element Texture array at its tail. The early
+return emitted `Array(SpValue).new`, so Crystal typed the method's return as
+`Array(SpValue) | Array(Texture)`, the caller's `.each` block bound the element
+as `SpValue`, and `t.name` had no receiver type. The analyzer's return pin gives
+nothing here (`cur_meth->ret` is TY_POLY_ARRAY, `ret_oa_pin`/
+`ret_poly_array_pin` are 0), so `cr_ret_empty_array_class` takes the class from
+the method's TAIL literal: an empty ArrayNode that is a `return` argument in a
+method whose body tail is a non-empty ArrayNode with every element the same user
+class is emitted `Array(<class>).new`. Manifest delta 2 programs, both re-run:
+the target BUILDFAIL→**PASS**, byte-identical to CRuby (including the nil-
+stripping `delete`/`upcase`/`map(&:name)` chain); `test_poly_dispatch_hash_param_variant`
+held BUILDFAIL (its remaining seam is one-argument boxed dispatch). No PASS
+regression, no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32
+rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,682
+expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 235 expected / REFUSED 7,208**.
+Also measured and reverted: unboxing a boxed `.length`/`.size` answer (it
+altered only `test_poly_dispatch_hash_param_variant`, which stays BUILDFAIL).
+Recorded in `experiments/2026-11-06-empty-return-object-array.md`.
+
 ### M3 iteration 770: a multi-assign from a call whose body is one array literal takes the element types (1 BUILDFAIL→PASS) (2026-11-06)
 
 `test_issue_2924` does `total, chosen = k` and `s, n = pair`, where `k`/`pair`
