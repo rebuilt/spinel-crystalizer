@@ -2477,6 +2477,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       15-program manifest delta (6 PASS held, 9 BUILDFAIL held, 0 PASS
       regressions, 0 new DIFF), so the next adoption should read **1,638 PASS,
       DIFF 31**, BUILDFAIL **259**, REFUSED **7,229**.
+      Iteration 738 lets the `cr_scan_spstr_params` call-site marking loop
+      actually reach its documented fixpoint (its `pass < 1` bound meant a
+      forwarding parameter was never marked): `test_handle_shape_r14_poly_in_method`
+      BUILDFAIL→PASS and `test_string_identity_return_param` REFUSED→PASS over a
+      2-program manifest delta (0 PASS regressions, 0 new DIFF), so the next
+      adoption should read **1,640 PASS, DIFF 31**, BUILDFAIL **258**, REFUSED
+      **7,228**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

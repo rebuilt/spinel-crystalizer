@@ -2922,7 +2922,7 @@ static void cr_scan_spstr_params(CrGen *g) {
   /* The call-site marking runs to a FIXPOINT: a parameter that only FORWARDS
      the buffer (`def body_into(io); frag_into(io); end`) is marked one round
      after the parameter it forwards to. */
-  for (int pass = 0; pass < 1; pass++) {
+  for (int pass = 0; pass < 8; pass++) {
   int pass_changed = 0;
   for (int id = 0; id < g->nt->count; id++) {
     if (nt_kind(g->nt, id) != NK_CallNode) continue;

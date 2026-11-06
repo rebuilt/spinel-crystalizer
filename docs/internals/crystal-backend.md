@@ -7877,6 +7877,26 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 738: the SpStr parameter-marking loop reaches its fixpoint (2 PASS) (2026-11-05)
+
+`test_handle_shape_r14_poly_in_method` forwards a mutable String through
+`def bump(px, s) = px.pick(s) << "!"`; `bump`'s `s` was widened to
+`String | SpStr` but `PA#pick`'s `t` stayed `String` and the call did not
+build. The call-site marking loop in `cr_scan_spstr_params` documents a
+FIXPOINT — a parameter that only forwards the buffer is marked one round after
+the parameter it forwards to — but was written `for (pass = 0; pass < 1;
+pass++)` with its `pass_changed` declared inside the body, so it ran exactly
+once: a call scanned before the call that marks its argument's local never saw
+the mark. The bound is now 8 (the loop already breaks on an unchanged pass).
+Manifest delta exactly 2 programs, both gains, byte-identical to CRuby:
+`test_handle_shape_r14_poly_in_method` BUILDFAIL→**PASS** and
+`test_string_identity_return_param` REFUSED→**PASS**. No PASS regression, no
+new DIFF, no emitted program lost. Gate green (`JOBS=12`; manifest PASS,
+inventory PASS at 32 rows with the stale `display` row, ledger agree=108
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,640 expected / DIFF 31 /
+EXITDIFF 2 / BUILDFAIL 258 expected / REFUSED 7,228**. Recorded in
+`experiments/2026-11-05-spstr-param-fixpoint.md`.
+
 ### M3 iteration 737: a fresh mixed literal read casts object elements too (1 BUILDFAIL→PASS) (2026-11-05)
 
 `test_hash_each_store_beside_appending_aset`'s `boxed = [OtherContainer.new,

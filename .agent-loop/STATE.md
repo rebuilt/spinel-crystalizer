@@ -1,13 +1,50 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 737: fresh-literal object cast — 1 BUILDFAIL→PASS)
-Base commit: `552cf2553` (iteration 736)
+Last updated: 2026-11-05 (iteration 738: SpStr parameter marking fixpoint — 2 PASS)
+Base commit: `88a65e11c` (iteration 737)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,638 at HEAD**
-(725, 728–736 and 737 landed after the run); DIFF **31 at HEAD** (32 adopted:
+PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,640 at HEAD**
+(725, 728–737 and 738 landed after the run); DIFF **31 at HEAD** (32 adopted:
 0 fixable, 26 structural / 6 environmental; the `display` row is now stale and
-is removed at adoption); BUILDFAIL **259 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,229 at HEAD**. Corpus is **9,159** programs.
+is removed at adoption); BUILDFAIL **258 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **7,228 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 738, 2026-11-05): **the SpStr parameter-marking loop reaches
+its fixpoint (2 PASS).** `test_handle_shape_r14_poly_in_method` forwards a
+mutable String through `def bump(px, s) = px.pick(s) << "!"`; `bump`'s `s`
+widened to `String | SpStr` but `PA#pick`'s `t` stayed `String`, so the call
+did not build. The call-site marking loop in `cr_scan_spstr_params` documents a
+FIXPOINT (a forwarding parameter is marked one round after the parameter it
+forwards to) but was `for (pass = 0; pass < 1; pass++)` with `pass_changed`
+declared inside the body — it ran once, so a call scanned before the call that
+marks its argument's local never saw the mark. The bound is now 8 (the loop
+already breaks on an unchanged pass). Manifest delta exactly 2 programs, both
+gains, byte-identical to CRuby: `test_handle_shape_r14_poly_in_method`
+BUILDFAIL→**PASS** and `test_string_identity_return_param` REFUSED→**PASS**;
+no PASS regression, no new DIFF, no emitted program lost. Gate green
+(`JOBS=12`; manifest PASS, inventory PASS at 32 rows with the stale `display`
+row, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,640
+expected / DIFF 31 / EXITDIFF 2 / BUILDFAIL 258 expected / REFUSED 7,228**.
+Recorded in `experiments/2026-11-05-spstr-param-fixpoint.md`.
+
+Next item, evidence-ordered: (1) the value-identity half of the mutable-String
+VALUE model — the ivar `Hash(String, String)` receiving a `String | SpStr`
+parameter (the next seam there is the generic `sp_hash_store_any` else arm for
+a concrete hash arm of a union receiver) and the `handle_shape_r20` /
+`share_stub_raise_target_handle` / `string_handle_initialize_arms` SpStr call
+shapes; (2) the class-value `.new` / raise surface
+(`test_raise_class_value_user_method` needs a class-value `.new`/raise
+per-class dispatch over the program's exception classes, plus a rescue-variable
+user-method dispatch; `test_poly_set_backtrace`); (3) the bound-method VALUE
+model (134 programs); (4) a compile-time `define_method`; (5) the
+METHOD-VERSION family (11 DIFF rows); (6) `value_leaves_logic` (arrays
+returned through `&&`/`||` flowing into a mutating parameter) /
+`nested_while_shared_header` (dynamic gap store); (7) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc,
+Time#to_a and `Time#to_r`; (8) the per-name refusal remainder (`<<` 147,
+`respond_to?` 58); (9) the sibling-namespace compact path
+(`compact_path_ancestor_parent`) needs a hoisted class-declaration pass;
+(10) the BUILDFAIL frontier (258 — re-run the survey for the next singleton).
 
 Status (iteration 737, 2026-11-05): **a fresh mixed literal read at a constant
 index casts object elements too (1 BUILDFAIL→PASS).** The recorded union
