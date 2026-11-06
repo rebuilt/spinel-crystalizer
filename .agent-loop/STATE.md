@@ -1,18 +1,38 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 786: local array-element call cast — 1 BUILDFAIL→PASS)
-Base commit: `69f560904` (iteration 785)
+Last updated: 2026-11-06 (iteration 787: union zero-arg count — 1 BUILDFAIL→PASS)
+Base commit: `8382482b4` (iteration 786)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,696** adopted from `20261106-085643` (a delta over `20261106-073033`
 that ran its 16 emission-changed programs; its 9 gains are exactly iterations
 780–783: `test_string_param_or_arm_handle`, the four
 `instance_variable_get` programs, the two engine-constant programs and the two
 mutable-`dup`/index-store programs, plus two recorded REFUSED→BUILDFAIL
-exposures). **1,702 at HEAD** (785 +5 and 786 +1 after the run); DIFF
+exposures). **1,703 at HEAD** (785 +5, 786 +1 and 787 +1 after the run); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**; the run's
 DIFF set matches the inventory exactly); BUILDFAIL
-**222 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,196 at HEAD**. Corpus
+**221 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,196 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 787, 2026-11-06): **zero-argument `count` on a union receiver
+(1 BUILDFAIL→PASS).**
+`test_poly_string_count_object_count` walks `[Foo.new, "hello", :sym, s, [1, 2]]`
+with `p x.count`; Crystal's union call fails because `String#count` has no
+zero-argument form. CRuby's answers were measured per kind: `Foo#count` →
+`"foo count"`; `"hello".count` → the arity ArgumentError; `:sym.count` → the
+program's `Object#count`; `SpStr#count` → ArgumentError; `[1, 2].count` → 2.
+A zero-argument `count` on a poly/union receiver (no user method of the name)
+now emits `sp_count0(recv)`, with one overload per kind for CRuby's measured
+behaviour and one arm PER EMITTED USER CLASS (its own/inherited `count`, else
+NoMethodError). There is deliberately NO fully generic overload: Crystal
+resolves a union argument against overloads member by member only then — a
+generic was measured to swallow the union and re-check `String#count`. Manifest
+delta 2 programs, both re-run: the target BUILDFAIL→**PASS**, byte-identical to
+CRuby; `test_range_poly_elem_ends` held BUILDFAIL. No PASS regression, no new
+DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,703 expected / DIFF 32
+/ EXITDIFF 2 / BUILDFAIL 221 expected / REFUSED 7,196**. Recorded in
+`experiments/2026-11-06-union-count0.md`.
 
 Status (iteration 786, 2026-11-06): **a local's literal read may select an array
 element when it is a call receiver (1 BUILDFAIL→PASS).**

@@ -2836,6 +2836,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       manifest delta, all re-run (0 PASS regressions, 0 new DIFF), so the next
       adoption should read **1,702 PASS, DIFF 32**, BUILDFAIL **222**,
       REFUSED **7,196**.
+      Iteration 787 emits a zero-argument `count` on a union receiver through
+      `sp_count0` (per-kind arms from CRuby's measured answers plus one arm per
+      emitted class; no generic, which would swallow the union):
+      `test_poly_string_count_object_count` BUILDFAIL→PASS over a 2-program
+      manifest delta (0 PASS regressions, 0 new DIFF), so the next adoption
+      should read **1,703 PASS, DIFF 32**, BUILDFAIL **221**,
+      REFUSED **7,196**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

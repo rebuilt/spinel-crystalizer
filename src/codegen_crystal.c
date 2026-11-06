@@ -386,6 +386,8 @@ typedef struct {
                            per-class reader, since Crystal's ivars are private). */
   int uses_ivar_set;    /* instance_variable_set went through sp_ivar_set (a
                            per-class writer over already-declared ivars). */
+  int uses_count0;      /* zero-argument `count` on a union/poly receiver went
+                           through sp_count0 (Ruby's arity/NoMethodError arms). */
   NameSet ivar_set_names; /* ivar names (with @) set by instance_variable_set. */
   int uses_object_new;  /* `Object.new` was emitted as SpObject.new (Crystal's
                            Object is abstract and cannot be instantiated). */
@@ -18838,6 +18840,20 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, "))");
     return 1;
   }
+  /* Zero-argument `count` on a union/poly receiver: Ruby dispatches on the
+     runtime class (Array answers its size, String/SpStr raise ArgumentError,
+     a program's Object#count answers for other objects). A user method of the
+     name keeps the call path. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "count") &&
+      (srt == TY_POLY || srt == TY_UNKNOWN || cr_value_emitted_union(g, recv)) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_count0 = 1;
+    g->uses_no_method_error = 1;
+    buf_puts(b, "sp_count0(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
   const char *rconst = (recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode)
                            ? nt_str(g->nt, recv, "name") : NULL;
 
@@ -30686,6 +30702,74 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_spstr_store_or(h : Nil, k, v)\n"
     "  raise NoMethodError.new(\"undefined method '[]=' for nil\")\n"
     "end\n\n");
+
+  /* Zero-argument `count` on a union/poly receiver (see the arm above). Ruby's
+     arms are measured against CRuby: Array answers its size, String and SpStr
+     raise the arity ArgumentError, and every other object answers the
+     program's Object#count when it has one. Appended only when used. */
+  if (g.uses_count0) {
+    int obj_ci = comp_class_index(c, "Object");
+    int has_obj_count = 0;
+    for (int s9 = 1; obj_ci >= 0 && s9 < c->nscopes; s9++)
+      if (c->scopes[s9].class_id == obj_ci && c->scopes[s9].name &&
+          sp_streq(c->scopes[s9].name, "count")) has_obj_count = 1;
+    buf_puts(&b,
+      "def sp_count0(x : String)\n"
+      "  raise ArgumentError.new(\"wrong number of arguments (given 0, expected 1+)\")\n"
+      "end\n"
+      "def sp_count0(x : SpStr)\n"
+      "  raise ArgumentError.new(\"wrong number of arguments (given 0, expected 1+)\")\n"
+      "end\n"
+      "def sp_count0(x : Array)\n"
+      "  sp_box(x.size)\n"
+      "end\n");
+    if (has_obj_count)
+      buf_puts(&b, "def sp_count0(x : Symbol)\n  sp_box(x.count)\nend\n");
+    else
+      buf_puts(&b, "def sp_count0(x : Symbol)\n"
+                   "  raise NoMethodError.new(\"undefined method 'count' for an instance of Symbol\")\nend\n");
+    buf_puts(&b,
+      "def sp_count0(x : Hash)\n  sp_box(x.size)\nend\n"
+      "def sp_count0(x : Int)\n"
+      "  raise NoMethodError.new(\"undefined method 'count' for an instance of Integer\")\nend\n"
+      "def sp_count0(x : Float)\n"
+      "  raise NoMethodError.new(\"undefined method 'count' for an instance of Float\")\nend\n"
+      "def sp_count0(x : Bool)\n"
+      "  raise NoMethodError.new(\"undefined method 'count' for an instance of TrueClass\")\nend\n"
+      "def sp_count0(x : Nil)\n"
+      "  raise NoMethodError.new(\"undefined method 'count' for nil\")\nend\n"
+      "def sp_count0(x : Char)\n"
+      "  raise NoMethodError.new(\"undefined method 'count' for an instance of String\")\nend\n");
+    /* A NO-GENERIC fallback: Crystal resolves a union argument member by member,
+       but a fully generic overload would swallow the union and re-type-check the
+       body against every member (`String#count` then fails to build). So every
+       emitted user class gets its own arm. */
+    for (int ci9 = 0; ci9 < c->nclasses; ci9++) {
+      ClassInfo *cl9 = &c->classes[ci9];
+      if (cl9->is_native_class || cl9->def_node < 0 || cl9->is_struct ||
+          cl9->is_data || is_builtin_reopen(cl9->name) ||
+          comp_class_is_module(c, cl9))
+        continue;
+      char cb9[512];
+      cr_emitted_class_name(c, ci9, cb9, sizeof cb9);
+      if (!cb9[0]) continue;
+      int has_count = 0;
+      for (int p9 = ci9, guard9 = 0;
+           p9 >= 0 && p9 < c->nclasses && guard9 < 64;
+           p9 = c->classes[p9].parent, guard9++)
+        for (int s9 = 1; s9 < c->nscopes && !has_count; s9++)
+          if (c->scopes[s9].class_id == p9 && !c->scopes[s9].is_cmethod &&
+              c->scopes[s9].name && sp_streq(c->scopes[s9].name, "count"))
+            has_count = 1;
+      if (has_count)
+        buf_printf(&b, "def sp_count0(x : %s) : SpValue\n  sp_box(x.count)\nend\n", cb9);
+      else
+        buf_printf(&b, "def sp_count0(x : %s) : SpValue\n"
+                       "  raise NoMethodError.new(\"undefined method 'count' for an instance of %s\")\nend\n",
+                   cb9, cl9->name ? cl9->name : "");
+    }
+    buf_puts(&b, "\n");
+  }
 
   if (g.uses_sleep_ret) buf_puts(&b,
     "def sp_sleep(secs : Number) : Int64\n"

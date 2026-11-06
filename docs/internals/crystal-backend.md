@@ -7877,6 +7877,27 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 787: zero-argument `count` on a union receiver (1 BUILDFAIL→PASS) (2026-11-06)
+
+`test_poly_string_count_object_count` walks `[Foo.new, "hello", :sym, s,
+[1, 2]]` with `p x.count`; Crystal's union call fails because `String#count`
+has no zero-argument form. CRuby's answers were measured per kind: `Foo#count`
+→ `"foo count"`; `"hello".count` → the arity ArgumentError; `:sym.count` → the
+program's `Object#count`; `SpStr#count` → ArgumentError; `[1, 2].count` → 2.
+A zero-argument `count` on a poly/union receiver (no user method of the name)
+now emits `sp_count0(recv)`, with one overload per kind for CRuby's measured
+behaviour and one arm PER EMITTED USER CLASS (its own/inherited `count`, else
+NoMethodError). There is deliberately NO fully generic overload: Crystal
+resolves a union argument against overloads member by member only then — a
+generic was measured to swallow the union and re-check `String#count`. Manifest
+delta 2 programs, both re-run: the target BUILDFAIL→**PASS**, byte-identical to
+CRuby (`"foo count"`, `ArgumentError`, `"object count"`, `ArgumentError`, `2`);
+`test_range_poly_elem_ends` held BUILDFAIL. No PASS regression, no new DIFF.
+Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,703 expected / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 221 expected / REFUSED 7,196**. Recorded in
+`experiments/2026-11-06-union-count0.md`.
+
 ### M3 iteration 786: a local's literal read may select an array element when it is a call receiver (1 BUILDFAIL→PASS) (2026-11-06)
 
 `test_user_join_on_block_param` fails on `mixed[0].join("-")`: the selected
