@@ -7877,6 +7877,25 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 743: class-value `raise` and rescue-variable dispatch measured and reverted (no source change) (2026-11-05)
+
+The class-value surface was prototyped and measured, then reverted (the tree is
+at the iteration-741 HEAD): (1) `raise <class-value>, msg` as an if-chain over
+program exception subclasses comparing the metaclass (a `case … when Klass`
+matches INSTANCES, not the metaclass, so the if-chain is the working form),
+with Ruby's TypeError otherwise; (2) a user method on the RESCUE variable as an
+`is_a?` chain over the classes that define it, NoMethodError otherwise.
+Measurement: piece 1 alone moved 3 programs and regressed one PASS
+(`rescue_arms_share_a_name`); pieces 1+2 moved 23 programs and regressed 7
+baselined PASSes (builtin exception methods `message`/`to_s`/`inspect`/
+`backtrace` are already answered by existing arms, and the `is_a?`/`as` chain
+changed their dispatch/rendering). The unblock is the full class-VALUE model:
+`SpClassName` is the emitted representation for a stored class value (so
+`klass.new` and `set_backtrace` must dispatch on it), and the rescue-variable
+dispatch must defer to every builtin-exception arm. Counts unchanged: **PASS
+1,647 / DIFF 31 / EXITDIFF 2 / BUILDFAIL 260 / REFUSED 7,219**. Recorded in
+`experiments/2026-11-05-class-value-raise-measured.md`.
+
 ### M3 iteration 742: a value-position ivar write converts a size read to Int64 (no status move) (2026-11-05)
 
 `string_handle_initialize_arms` has `class K0; def initialize(s) = (@n =

@@ -2517,6 +2517,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       because Crystal bound the un-widened override, so that item waits on the
       class-value / virtual-dispatch rung. Counts stay **1,647 PASS / DIFF 31**,
       BUILDFAIL **260**, REFUSED **7,219**.
+      Iteration 743 measured and REVERTED the class-value `raise` prototype:
+      a per-class metaclass if-chain plus a rescue-variable `is_a?` dispatch
+      moved 23 programs and regressed 7 baselined PASSes (the builtin exception
+      arms already answer `message`/`to_s`/`inspect`/`backtrace`), so no source
+      change. The unblock is one class-VALUE rung (`SpClassName#new`/
+      `set_backtrace`, runtime `.new` over a class-value array, and a
+      rescue-variable dispatch that defers to every builtin-exception arm).
+      Counts stay **1,647 PASS / DIFF 31**, BUILDFAIL **260**, REFUSED **7,219**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

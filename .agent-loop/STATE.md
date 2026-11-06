@@ -1,13 +1,33 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 742: value-position ivar size conversion — no status move)
-Base commit: `62d5f5a49` (iteration 741)
+Last updated: 2026-11-05 (iteration 743: class-value raise measured and reverted — no source change)
+Base commit: `500a45e79` (iteration 742)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,647 at HEAD**
 (725, 728–740 and 741 landed after the run); DIFF **31 at HEAD** (32 adopted:
 0 fixable, 26 structural / 6 environmental; the `display` row is now stale and
 is removed at adoption); BUILDFAIL **260 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,219 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 743, 2026-11-05): **class-value raise and rescue-variable
+dispatch measured and reverted (no source change).** Two prototypes: (1)
+`raise <class-value>, msg` as an if-chain over the program's exception
+subclasses comparing the metaclass (`case … when Klass` matches instances,
+not metaclasses, so an if-chain is the working form); (2) a user method on the
+rescue variable as an `is_a?` chain over the classes that define it. Piece 1
+alone moved 3 programs and regressed one baselined PASS
+(`rescue_arms_share_a_name`); pieces 1+2 moved 23 programs and regressed 7
+PASSes, because the builtin exception methods (`message`/`to_s`/`inspect`/
+`backtrace`) are already answered by existing arms and the new `is_a?`/`as`
+chain changed their dispatch and rendering. Both were reverted; the tree is at
+the iteration-741 HEAD. The unblock is the full class-VALUE model
+(`SpClassName` is the emitted representation for a stored class value:
+`test_poly_set_backtrace` fails at `SpClassName#new`, and
+`string_handle_initialize_arms` needs a runtime `.new` over a class-value
+array), with the rescue-variable dispatch deferring to every builtin-exception
+arm. Gate green (`--fast`) after the revert. Counts unchanged: **PASS 1,647 /
+DIFF 31 / EXITDIFF 2 / BUILDFAIL 260 / REFUSED 7,219**. Recorded in
+`experiments/2026-11-05-class-value-raise-measured.md`.
 
 Status (iteration 742, 2026-11-05): **value-position ivar size conversion (no
 status move).** `string_handle_initialize_arms`'s `def initialize(s) = (@n =
@@ -43,13 +63,15 @@ refuse=19 diverge=2). Counts at HEAD: **PASS 1,647 expected / DIFF 31 /
 EXITDIFF 2 / BUILDFAIL 260 expected / REFUSED 7,219**. Recorded in
 `experiments/2026-11-05-mut-str-slice.md`.
 
-Next item, evidence-ordered: (1) the class-value / virtual-dispatch rung:
-`share_stub_raise_target_handle` needs a base stub's call resolved to an
-override's SpStr AND the base setter widened with its override (Crystal then
-bound the un-widened override; the runtime call reached the raising base), and
-`string_handle_initialize_arms` needs a runtime `.new` over a class-value
-array plus class-value `raise`; `test_raise_class_value_user_method` /
-`test_poly_set_backtrace` are the same family; (2) the value-identity half of
+Next item, evidence-ordered: (1) the class-VALUE model as ONE rung (measured
+pieces are in `experiments/2026-11-05-class-value-raise-measured.md`): an
+`SpClassName`-backed `.new`/`set_backtrace`/`backtrace` surface (so
+`test_poly_set_backtrace`'s `klass.new msg` works), a runtime `.new` over a
+class-value ARRAY (`ks[i].new(t)` must accept String|SpStr in every arm —
+`string_handle_initialize_arms`), and a rescue-variable dispatch that DEFERS to
+every builtin-exception arm (`test_raise_class_value_user_method`); the
+`share_stub_raise_target_handle` virtual-dispatch seam is adjacent; (2) the
+value-identity half of
 the mutable-String VALUE model (the ivar `Hash(String, String)` receiving a
 `String | SpStr` parameter; after widening, the generic `sp_hash_store_any`
 else arm for a concrete hash arm of a union receiver); (4) the bound-method VALUE model (134 programs);
