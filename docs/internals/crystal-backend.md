@@ -7877,6 +7877,26 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 773: a selected ARRAY literal read is cast when it is a call's receiver (1 BUILDFAIL→PASS) (2026-11-06)
+
+`test_boxed_range_user_iterator` fails on `[[5, 6], "x"][0].map { |v| v + 1 }`:
+the inline mixed-literal read casts scalar/object/hash elements, but a selected
+ARRAY literal was deliberately left uncast because the first attempt also cast a
+LOCAL's selected array, which built `test_combination_each_spread_value` and
+exposed its `combination`/`permutation` self-return DIFF. The distinguishing
+shape is the read's USE: the failing element is read inline and immediately
+called, while the combination program binds `b = [[…],1][0]` to a local.
+`cr_fresh_literal_elem_ty` now casts a selected ArrayNode when the index READ is
+directly a CallNode's receiver (its parent is that call) and the call is not
+`combination`/`permutation`/`repeated_combination`/`repeated_permutation`; a read
+bound to a local stays uncast. Manifest delta exactly one program: the target
+BUILDFAIL→**PASS**, byte-identical to CRuby (the user `Bag#each/#map`, Range
+`each/map/select`, endless range, and the mixed-array `map`). No PASS regression,
+no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,683 expected / DIFF 32
+/ EXITDIFF 2 / BUILDFAIL 234 expected / REFUSED 7,208**. Recorded in
+`experiments/2026-11-06-inline-array-elem-cast.md`.
+
 ### M3 iteration 772: an empty `[]` returned beside a method's object-array tail takes that class (1 BUILDFAIL→PASS) (2026-11-06)
 
 `test_poly_str_delete_chain`'s `Texture.load_all` answers `[]` early

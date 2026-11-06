@@ -2740,6 +2740,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       BUILDFAIL→PASS over a 2-program manifest delta (0 PASS regressions, 0 new
       DIFF), so the next adoption should read **1,682 PASS, DIFF 32**,
       BUILDFAIL **235**, REFUSED **7,208**.
+      Iteration 773 casts a selected array-literal element only when the read is
+      immediately a call's receiver (excluding the `combination`/`permutation`
+      family, whose value position is not modelled):
+      `test_boxed_range_user_iterator` BUILDFAIL→PASS over a 1-program manifest
+      delta (0 PASS regressions, 0 new DIFF), so the next adoption should read
+      **1,683 PASS, DIFF 32**, BUILDFAIL **234**, REFUSED **7,208**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

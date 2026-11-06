@@ -15538,7 +15538,7 @@ static int cr_local_literal_array(CrGen *g, int recv, int *out_arr) {
   return 1;
 }
 
-static int cr_fresh_literal_elem_ty(CrGen *g, int recv, int arg, Buf *out) {
+static int cr_fresh_literal_elem_ty(CrGen *g, int read_id, int recv, int arg, Buf *out) {
   if (recv < 0 || arg < 0) return 0;
   int arr = -1;
   int from_local = 0;
@@ -15608,11 +15608,21 @@ static int cr_fresh_literal_elem_ty(CrGen *g, int recv, int arg, Buf *out) {
      `[Obj.new, 1][0]` is otherwise the Array(Obj|Int64) union). A selected
      HASH literal is the same when its own keys/values are one concrete kind
      (`[{a: 1}, 0][0]`) -- the analyzer calls symbol-keyed hashes poly, but the
-     read answers exactly that literal. A selected ARRAY literal stays uncast:
-     the concrete-array `combination`/`permutation` `.each { }` value position
-     is not modelled yet (casting one turns test_combination_each_spread_value
-     into a DIFF). */
-  if (nt_kind(g->nt, els[vi]) == NK_ArrayNode) return 0;
+     read answers exactly that literal. A selected ARRAY literal is cast only
+     when the read is used IMMEDIATELY as a call's receiver
+     (`[[5,6], "x"][0].map { }`): the concrete-array
+     `combination`/`permutation` `.each { }` value position is not modelled
+     yet, and casting a local's selected array (or a combinator's receiver)
+     turns test_combination_each_spread_value into a DIFF. */
+  if (nt_kind(g->nt, els[vi]) == NK_ArrayNode) {
+    int rp = g->parent ? g->parent[read_id] : -1;
+    if (rp < 0 || nt_kind(g->nt, rp) != NK_CallNode) return 0;
+    const char *rn = nt_str(g->nt, rp, "name");
+    if (rn && (sp_streq(rn, "combination") || sp_streq(rn, "permutation") ||
+               sp_streq(rn, "repeated_combination") ||
+               sp_streq(rn, "repeated_permutation")))
+      return 0;
+  }
   if (!cr_is_scalar_elem(et) && !ty_is_object(et)) {
     Buf probe; memset(&probe, 0, sizeof probe);
     int ok = cr_map_type(g, et, &probe);
@@ -16197,7 +16207,7 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
        element and the cast is exact. */
     if (!nilmiss && argc == 1) {
       Buf etb; memset(&etb, 0, sizeof etb);
-      if (cr_fresh_literal_elem_ty(g, recv, argv[0], &etb))
+      if (cr_fresh_literal_elem_ty(g, id, recv, argv[0], &etb))
         buf_printf(b, ".as(%s)", etb.p);
       free(etb.p);
     }

@@ -1,15 +1,33 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 772: empty return beside an object-array tail — 1 BUILDFAIL→PASS)
-Base commit: `dac1441a8` (iteration 771)
+Last updated: 2026-11-06 (iteration 773: inline selected-array cast — 1 BUILDFAIL→PASS)
+Base commit: `82d79741e` (iteration 772)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,679** adopted from `20261106-054403` (a delta over `20261106-044122`
 that ran its 82 emission-changed programs; its 7 gains are exactly iterations
-764–767). **1,682 at HEAD** (769 +1, 770 +1 and 772 +1 landed after the run); DIFF
+764–767). **1,683 at HEAD** (769 +1, 770 +1, 772 +1 and 773 +1 landed after the run); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**; the run's
 DIFF set matches the inventory exactly); BUILDFAIL
-**235 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
+**234 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 773, 2026-11-06): **a selected ARRAY literal read is cast
+when it is a call's receiver (1 BUILDFAIL→PASS).**
+`test_boxed_range_user_iterator` fails on `[[5, 6], "x"][0].map { |v| v + 1 }`:
+the inline mixed-literal read casts scalar/object/hash elements, but a selected
+ARRAY literal was left uncast because the first attempt also cast a LOCAL's
+selected array, which built `test_combination_each_spread_value` and exposed its
+`combination`/`permutation` self-return DIFF. `cr_fresh_literal_elem_ty` now
+casts a selected ArrayNode when the index READ is directly a CallNode's receiver
+(its parent is that call) and the call is not `combination`/`permutation`/
+`repeated_combination`/`repeated_permutation`; a read bound to a local stays
+uncast. Manifest delta exactly one program: the target BUILDFAIL→**PASS**,
+byte-identical to CRuby (the user `Bag#each/#map`, Range `each/map/select`,
+endless range, and the mixed-array `map`). No PASS regression, no new DIFF. Gate
+green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,683 expected / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 234 expected / REFUSED 7,208**. Recorded in
+`experiments/2026-11-06-inline-array-elem-cast.md`.
 
 Status (iteration 772, 2026-11-06): **an empty `[]` returned beside a method's
 object-array tail takes that class (1 BUILDFAIL→PASS).**
