@@ -36,7 +36,7 @@ measured count.
 |---|---|
 | verdict counts, total | `test/crystal_corpus_baseline.txt` |
 | measured-run identity | newest `.agent-loop/corpus/<ts>/` carrying `meta.tsv`, `env.txt`, `results.txt`, `COMPLETE` |
-| drift since that run | `git log --since=<run timestamp>` |
+| drift since that run | emitter/runtime commits: `git log --since=<run timestamp> -- src lib` |
 | claim at HEAD | `STATE.md` header (`**N expected at HEAD**`) |
 | trend | last rows of `.agent-loop/corpus/history.tsv` |
 | DIFF dispositions | `test/crystal_diff_inventory.tsv` |
@@ -44,6 +44,10 @@ measured count.
 Rules:
 
 - Never print a PASS number as measured unless it came from a results file.
+- Count only `src/` and `lib/` commits as drift: docs, the handoff and the
+  adoption commit cannot move a verdict, and counting them would make a stale
+  claim look explained. The commit subjects are printed unparsed so a reader can
+  add up the deltas the loop itself recorded; the tool never sums them itself.
 - Never write to the repo, and never write under `.agent-loop/` (the loop is the
   sole writer there). Scratch goes to `/tmp/opencode` in Tier B.
 - Exit 0 for any ledger; non-zero only for harness/usage error, the same rule

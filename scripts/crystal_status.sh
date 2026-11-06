@@ -108,9 +108,12 @@ if RUN=$(newest_run); then
   # re-baselines in place, so a non-zero count here is adoption, not drift.
   RUN_MOVED=$(awk 'NR==FNR{s[$2]=$1; next} NF && ($2 in s) && s[$2]!=$1 {n++} END{print n+0}' \
                  "$RUN/results.txt" "$BASE")
+  # Only src/ and lib/ can change what a program compiles to. Docs, the handoff
+  # and the adoption commit itself cannot move a verdict, and counting them
+  # would make a claim delta look explained when it is not.
   if [ -n "$RUN_ISO" ]; then
-    RUN_COMMITS=$(git log --since="$RUN_ISO" --oneline 2>/dev/null | awk 'END{print NR}')
-    RUN_HASHES=$(git log --since="$RUN_ISO" --format=%h 2>/dev/null | head -4 | paste -sd' ')
+    RUN_COMMITS=$(git log --since="$RUN_ISO" --oneline -- src lib 2>/dev/null | awk 'END{print NR}')
+    RUN_HASHES=$(git log --since="$RUN_ISO" --format=%h -- src lib 2>/dev/null | head -4 | paste -sd' ')
   fi
 fi
 
@@ -161,7 +164,7 @@ if [ "$JSON" = 1 ]; then
   printf '    "baseline": "%s", "run": %s, "run_time": %s,\n' \
     "$BASE" "${RUN:+\"${RUN##*/}\"}" "${RUN:+\"$RUN_ISO\"}"; printf '    "pass": %s, "diff": %s, "exitdiff": %s, "buildfail": %s,\n' "${PASS:-0}" "$DIFF" "$EXITDIFF" "$BUILDFAIL"
   printf '    "buildtimeout": %s, "refused": %s, "total": %s,\n' "$BTIMEOUT" "$REFUSED" "$TOTAL"
-  printf '    "commits_since_run": %s, "verdicts_rebaselined": %s\n' "$RUN_COMMITS" "$RUN_MOVED"
+  printf '    "emitter_commits_since_run": %s, "verdicts_rebaselined": %s\n' "$RUN_COMMITS" "$RUN_MOVED"
   printf '  },\n'
   printf '  "claimed": {\n'
   printf '    "source": "%s", "iteration": %s, "pass": %s, "buildfail": %s, "refused": %s\n' \
@@ -191,9 +194,10 @@ else
     [ "$RUN_MOVED" = 0 ] || printf ' (%s verdicts re-baselined in place since)' "$RUN_MOVED"
     printf '\n'
     if [ "$RUN_COMMITS" -gt 0 ]; then
-      printf '  since then: %s commit(s) %s\n' "$RUN_COMMITS" "$RUN_HASHES"
+      printf '  since then: %s emitter/runtime commit(s)\n' "$RUN_COMMITS"
+      git log --since="$RUN_ISO" --format='               %h %s' -- src lib 2>/dev/null | head -4 | cut -c1-110
     else
-      printf '  since then: no commits\n'
+      printf '  since then: no emitter/runtime commits\n'
     fi
   fi
   if [ -n "$CLAIM_SHOW" ]; then
@@ -205,7 +209,7 @@ else
     if [ -n "$RUN_PASS" ] && [ "$CLAIM_SHOW" != "$RUN_PASS" ]; then
       adelta=$(awk -v a="$CLAIM_SHOW" -v b="$RUN_PASS" 'BEGIN{print a-b}')
       if [ "$adelta" -gt 0 ]; then
-        printf '             claim exceeds the measured run by +%s PASS, with %s commit(s) landed since that run;\n' \
+        printf '             claim exceeds the measured run by +%s PASS, with %s emitter commit(s) since that run;\n' \
           "$adelta" "$RUN_COMMITS"
         printf '             verify with: scripts/crystal_corpus_delta.sh --prev %s /tmp/crystal-verify\n' "$RUN"
       else
