@@ -7877,6 +7877,30 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 798: a bare lazy-init getter answers a naked boxed Array — assert, push, read (1 BUILDFAIL→PASS) (2026-11-06)
+
+`test_ivar_lazy_init_push_via_inherited_getter` pushes through an inherited
+getter `def errors; @errors = [] if @errors.nil?; @errors; end`. Three facets
+were measured: `cr_call_may_nil` did not see the INHERITED getter
+(`cr_callee_scope` matches only the receiver's own class scopes), so the
+non-nil guarantee was invisible; the push neither boxed the element
+(`Array(SpValue) << String`) nor asserted the lazy-init non-nil; and
+`cr_emit_poly_call`'s boxed-dispatch seam claimed calls on the getter result
+(`f.errors.sp_send("length")`) although it is a naked `Array(SpValue)`, not an
+`SpValue`. `cr_call_may_nil` now falls back to `cr_method_scope_in_chain`
+through the receiver's ancestry; `cr_bare_getter_boxed_array` recognises a
+bare/receiver-qualified zero-argument getter whose tail is a pinned-boxed Array
+ivar with a lazy-init `if` earlier in the body, `cr_emit_recv` asserts
+`.not_nil!` for it, the push arm boxes the element, and the poly-dispatch seam
+treats it as a CONTAINER holder so its readers (including the may-nil user-call
+`size`/`length` arm, guarded against safe-navigation) reach the container arms.
+Manifest delta 20 programs, all re-run: the target BUILDFAIL→**PASS**,
+byte-identical to CRuby; the other 19 held. No PASS regression, no new DIFF.
+Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,709 expected / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 219 expected / REFUSED 7,197**. Recorded in
+`experiments/2026-11-06-lazy-init-getter-boxed-array.md`.
+
 ### M3 iteration 795: a poly local emitted as String: `lines`, `scan` and `dup` use the String arms (1 BUILDFAIL→PASS) (2026-11-06)
 
 `test_share_strings_boxed_fresh_array_element_arg` reads

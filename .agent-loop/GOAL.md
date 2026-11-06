@@ -2889,6 +2889,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       BUILDFAIL→PASS over a 2-program manifest delta (0 PASS regressions, 0 new
       DIFF), so the next adoption should read **1,708 PASS, DIFF 32**,
       BUILDFAIL **220**, REFUSED **7,197**.
+      Iteration 798 gives a bare lazy-init getter (a pinned-boxed Array ivar
+      returned behind an `if @x.nil?` init) a non-nil assertion, a boxed push
+      and container-holder treatment in the poly-dispatch seam (plus
+      `cr_call_may_nil`'s inherited-method lookup):
+      `test_ivar_lazy_init_push_via_inherited_getter` BUILDFAIL→PASS over a
+      20-program manifest delta, all re-run (0 PASS regressions, 0 new DIFF),
+      so the next adoption should read **1,709 PASS, DIFF 32**, BUILDFAIL
+      **219**, REFUSED **7,197**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

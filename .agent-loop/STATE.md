@@ -1,18 +1,42 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 797: lazy-init getter push measured — no change; parked)
-Base commit: `9e7325b0e` (iteration 796)
+Last updated: 2026-11-06 (iteration 798: lazy-init getter boxed-array push/read — 1 BUILDFAIL→PASS)
+Base commit: `b96f18d3f` (iteration 797)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,707** adopted from `20261106-105102` (a delta over `20261106-094727`
 that ran its 16 emission-changed programs; its transitions are exactly
 iterations 790–793: the class-value `<=>` fold, `SpClassName#new` +
 `set_backtrace`, the mutable-String `prepend` and the class-value `raise` +
 exception-receiver dispatch, plus one recorded REFUSED→BUILDFAIL exposure).
-**1,708 at HEAD** (795 +1 after the run); DIFF
+**1,709 at HEAD** (795 +1 and 798 +1 after the run); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**; the run's
 DIFF set matches the inventory exactly); BUILDFAIL
-**220 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,197 at HEAD**. Corpus
+**219 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,197 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 798, 2026-11-06): **a bare lazy-init getter answers a naked
+boxed Array: assert, push, read (1 BUILDFAIL→PASS).**
+`test_ivar_lazy_init_push_via_inherited_getter` pushes through an inherited
+getter `def errors; @errors = [] if @errors.nil?; @errors; end`. Three facets
+were measured: `cr_call_may_nil` did not see the INHERITED getter
+(`cr_callee_scope` matches only the receiver's own class scopes), so the
+non-nil guarantee was invisible; the push neither boxed the element
+(`Array(SpValue) << String`) nor asserted the lazy-init non-nil; and
+`cr_emit_poly_call`'s boxed-dispatch seam claimed calls on the getter result
+(`f.errors.sp_send("length")`) although it is a naked `Array(SpValue)`, not an
+`SpValue`. `cr_call_may_nil` now falls back to `cr_method_scope_in_chain`
+through the receiver's ancestry; `cr_bare_getter_boxed_array` recognises a
+bare/receiver-qualified zero-argument getter whose tail is a pinned-boxed Array
+ivar with a lazy-init `if` earlier in the body; `cr_emit_recv` asserts
+`.not_nil!` for it; the push arm boxes the element; and the poly-dispatch seam
+treats it as a CONTAINER holder so its readers (including the may-nil user-call
+`size`/`length` arm, guarded against safe-navigation) reach the container arms.
+Manifest delta 20 programs, all re-run: the target BUILDFAIL→**PASS**,
+byte-identical to CRuby; the other 19 held. No PASS regression, no new DIFF.
+Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,709 expected / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 219 expected / REFUSED 7,197**. Recorded in
+`experiments/2026-11-06-lazy-init-getter-boxed-array.md`.
 
 Status (iteration 797, 2026-11-06): **the lazy-init getter push is a multi-seam
 rung — no source change.**

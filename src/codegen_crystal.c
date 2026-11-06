@@ -948,6 +948,7 @@ static void cr_pin_add_scope(CrGen *g, NameSet *s, Scope *sc, const char *name);
 static int cr_pin_has_ivar(CrGen *g, NameSet *s, int node);
 static void cr_pin_add_ivar(CrGen *g, NameSet *s, const char *name);
 static int cr_ivar_empty_pin(CrGen *g, ClassInfo *ci, const char *name);
+static int cr_bare_getter_boxed_array(CrGen *g, int recv);
 static int cr_class_inherits_ivar(CrGen *g, ClassInfo *ci, const char *name);
 static Scope *cr_callee_scope(CrGen *g, const char *name, TyKind rt, int bare);
 static int cr_emitted_parent(CrGen *g, ClassInfo *ci);
@@ -7900,9 +7901,12 @@ static int cr_call_may_nil(CrGen *g, int call) {
   const char *nm = nt_str(g->nt, call, "name");
   if (!nm) return 0;
   int rrecv = nt_ref(g->nt, call, "receiver");
-  Scope *cs = cr_callee_scope(g, nm,
-                              rrecv >= 0 ? comp_ntype(g->c, rrecv) : TY_UNKNOWN,
-                              rrecv < 0);
+  TyKind rrt = rrecv >= 0 ? comp_ntype(g->c, rrecv) : TY_UNKNOWN;
+  Scope *cs = cr_callee_scope(g, nm, rrt, rrecv < 0);
+  /* An INHERITED method (`f.errors` where `errors` lives on the superclass) is
+     not in the receiver class's scope list: walk the emitted parent chain. */
+  if (!cs && rrecv >= 0 && ty_is_object(rrt))
+    cs = cr_method_scope_in_chain(g, nm, ty_object_class(rrt));
   if (!cs || cs->body < 0) return 0;
   int mi = (int)(cs - g->c->scopes);
   /* A method whose TAIL is a `while`/`until` loop answers nil on its normal
@@ -8324,6 +8328,9 @@ static void cr_emit_recv(CrGen *g, int recv, Buf *b) {
     if (!assert_nil && recv >= 0 && nt_kind(g->nt, recv) == NK_CallNode &&
         ty_is_object(comp_ntype(g->c, recv)))
       assert_nil = cr_call_may_nil(g, recv);
+    /* A bare lazy-init getter answers `Array(SpValue)?` although its body
+       guarantees the array; every receiver use needs the assert. */
+    if (!assert_nil && cr_bare_getter_boxed_array(g, recv)) assert_nil = 1;
     if (assert_nil) buf_puts(b, ".not_nil!");
   }
 }
@@ -14495,6 +14502,50 @@ static void cr_emit_raise_class_value(CrGen *g, int cval, int msg, Buf *b) {
   buf_puts(b, "end)");
 }
 
+/* A BARE lazy-init getter whose tail is a pinned-boxed Array ivar: the call's
+   Crystal type is `Array(SpValue)?`, so a push through it must assert the
+   non-nil the lazy-init guarantees and box the element. */
+static int cr_bare_getter_boxed_array(CrGen *g, int recv) {
+  recv = cr_peek(g, recv);
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, recv, "name");
+  int ac = 0; call_args(g->nt, recv, &ac);
+  if (!nm || ac != 0) return 0;
+  int rrecv = nt_ref(g->nt, recv, "receiver");
+  TyKind rt = rrecv >= 0 ? comp_ntype(g->c, rrecv) : TY_UNKNOWN;
+  int cid = -1;
+  if (rrecv >= 0) {
+    if (!ty_is_object(rt)) return 0;
+    cid = ty_object_class(rt);
+  } else {
+    Scope *sc = comp_scope_of(g->c, recv);
+    cid = (sc && sc->class_id >= 0) ? sc->class_id : g->cur_class;
+  }
+  if (cid < 0 || cid >= g->c->nclasses) return 0;
+  for (int c = cid, guard = 0; c >= 0 && c < g->c->nclasses && guard < 64;
+       c = cr_emitted_parent(g, &g->c->classes[c]), guard++) {
+    ClassInfo *cl = &g->c->classes[c];
+    Scope *gs = cr_method_scope_in_chain(g, nm, c);
+    if (!gs || gs->class_id != c) continue;
+    if (gs->body < 0 || nt_kind(g->nt, gs->body) != NK_StatementsNode) continue;
+    int bn = 0; const int *bs = nt_arr(g->nt, gs->body, "body", &bn);
+    if (bn < 2) continue;
+    int tail = cr_tail_stmt(g, gs->body);
+    if (tail < 0 || nt_kind(g->nt, tail) != NK_InstanceVariableReadNode) continue;
+    const char *iv = nt_str(g->nt, tail, "name");
+    if (!iv) continue;
+    int lazy = 0;
+    for (int k = 0; k < bn && !lazy; k++)
+      if (bs[k] != tail && nt_kind(g->nt, bs[k]) == NK_IfNode) lazy = 1;
+    if (!lazy) continue;
+    for (int i = 0; i < cl->nivars; i++)
+      if (cl->ivars[i] && sp_streq(cl->ivars[i], iv))
+        return cr_ivar_empty_pin(g, cl, iv);
+    return 0;
+  }
+  return 0;
+}
+
 static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -14506,6 +14557,11 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
   int container_holder = 0;
   if (CR_POLY_CONTAINERS && recv >= 0)
     container_holder = cr_recv_pin_kind(g, recv) != 0;
+  /* A bare lazy-init getter answers a NAKED Array(SpValue) (not an SpValue):
+     the dispatch seam must not claim its calls; its readers fall through to
+     the container arms and its push to the boxed-push arm. */
+  if (!container_holder && cr_bare_getter_boxed_array(g, recv))
+    container_holder = 1;
   /* Crystal's `nil?` is a pseudo-method that cannot be redefined, so a widened
      value answers through the runtime's sp_nil? instead. A boxed global is an
      SpValue even when its analyzer kind is a concrete nil/unknown, so it needs
@@ -19055,6 +19111,18 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       }
     }
   }
+  /* A push through a bare lazy-init getter returning a pinned boxed Array:
+     assert the non-nil the body guarantees and box the element. */
+  if (recv >= 0 && block < 0 && argc == 1 &&
+      (sp_streq(name, "<<") || sp_streq(name, "push") || sp_streq(name, "append")) &&
+      cr_bare_getter_boxed_array(g, recv) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, " << sp_box(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
   const char *rconst = (recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode)
                            ? nt_str(g->nt, recv, "name") : NULL;
 
@@ -22144,7 +22212,10 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      Integer#length/most others raise NoMethodError. */
   if (recv >= 0 && argc == 0 && block < 0 &&
       (sp_streq(name, "size") || sp_streq(name, "length")) &&
-      (cr_value_emitted_union(g, recv) || cr_mixed_literal_elem(g, recv)) &&
+      (cr_value_emitted_union(g, recv) || cr_mixed_literal_elem(g, recv) ||
+       cr_value_maybe_nil(g, recv) ||
+       (nt_kind(g->nt, recv) == NK_CallNode && cr_call_may_nil(g, recv))) &&
+      !nt_safe_nav(g->nt, id) &&
       !cr_user_method_ok(g, name, TY_POLY, 0)) {
     g->uses_len_any = 1;
     buf_puts(b, "sp_len_any(");
