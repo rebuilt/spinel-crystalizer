@@ -2760,6 +2760,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       manifest delta, all re-run (0 PASS regressions, 0 new DIFF), so the next
       adoption should read **1,684 PASS, DIFF 32**, BUILDFAIL **233**,
       REFUSED **7,208**.
+      Iteration 776 raises Ruby's exact `NoMethodError` message at run time for
+      a method neither Ruby's Dir (plus Enumerable/Object) nor Crystal defines,
+      keyed on the receiver's folded element type (`cr_local_folded_elem_ty`):
+      `test_boxed_dir_inspect` BUILDFAIL→PASS over a 1-program manifest delta
+      (0 PASS regressions, 0 new DIFF), so the next adoption should read
+      **1,685 PASS, DIFF 32**, BUILDFAIL **232**, REFUSED **7,208**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

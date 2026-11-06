@@ -1,15 +1,35 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 775: one-argument boxed dispatch — 1 BUILDFAIL→PASS)
-Base commit: `5e89a0cee` (iteration 774)
+Last updated: 2026-11-06 (iteration 776: Dir undefined-method NoMethodError — 1 BUILDFAIL→PASS)
+Base commit: `bae9fc713` (iteration 775)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,683** adopted from `20261106-063737` (a delta over `20261106-054403`
 that ran its 4 emission-changed programs; its 4 gains are exactly iterations
-769, 770, 772 and 773). **1,684 at HEAD** (775 +1 after the run); DIFF
+769, 770, 772 and 773). **1,685 at HEAD** (775 +1 and 776 +1 after the run); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**; the run's
 DIFF set matches the inventory exactly); BUILDFAIL
-**233 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
+**232 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 776, 2026-11-06): **a method Dir does not define raises
+Ruby's NoMethodError instead of failing the build (1 BUILDFAIL→PASS).**
+`test_boxed_dir_inspect` calls a method Dir does not define inside a rescue and
+prints the message; Crystal refused to build, while Ruby answers
+`NoMethodError: undefined method 'no_such_method' for an instance of Dir`
+(verified against the system Ruby). Every other line already worked (the Dir
+read from a mixed array, the typed `#<Dir:PATH>` inspect, `class Dir`, the
+array/hash renders, the close/rmdir tail). `cr_dir_known_method` lists Ruby's
+Dir own methods plus the Enumerable/Object surface it inherits; a call on a
+Dir-typed receiver (directly, or through a local whose single write folds to the
+selected element — `cr_local_folded_elem_ty`, since `d = [h, 0][0]` is emitted
+`d = h`) whose name is not a program method and not in that list is emitted as
+`raise SpNamedError.new("NoMethodError", "undefined method '<name>' for an
+instance of Dir")`. Manifest delta exactly one program: the target
+BUILDFAIL→**PASS**, byte-identical to CRuby. No PASS regression, no new DIFF.
+Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,685 expected / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 232 expected / REFUSED 7,208**. Recorded in
+`experiments/2026-11-06-dir-undefined-method.md`.
 
 Status (iteration 775, 2026-11-06): **one-argument boxed dispatch, boxed Integer
 readers, and boxed comparisons (1 BUILDFAIL→PASS).**

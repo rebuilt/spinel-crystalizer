@@ -13609,6 +13609,30 @@ static int cr_fresh_read_range(CrGen *g, int recv) {
   return sel >= 0 && nt_kind(g->nt, sel) == NK_RangeNode;
 }
 
+/* The type of the element a local's only write FOLDS to: `d = [h, 0][0]` is
+   emitted as `d = h`, so the local's Crystal type is the selected element's
+   even when the analyzer kept the union. Returns TY_UNKNOWN otherwise. */
+static TyKind cr_local_folded_elem_ty(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return TY_UNKNOWN;
+  int wv = cr_local_single_write_value(g, recv);
+  if (wv < 0) return TY_UNKNOWN;
+  wv = cr_peek(g, wv);
+  if (wv < 0 || nt_kind(g->nt, wv) != NK_CallNode) return TY_UNKNOWN;
+  const char *nm = nt_str(g->nt, wv, "name");
+  if (!nm || !sp_streq(nm, "[]")) return TY_UNKNOWN;
+  int r = cr_peek(g, nt_ref(g->nt, wv, "receiver"));
+  if (r < 0 || nt_kind(g->nt, r) != NK_ArrayNode) return TY_UNKNOWN;
+  int ac = 0; const int *av = call_args(g->nt, wv, &ac);
+  if (ac != 1 || !av || nt_kind(g->nt, av[0]) != NK_IntegerNode) return TY_UNKNOWN;
+  int en = 0; const int *els = nt_arr(g->nt, r, "elements", &en);
+  if (en == 0) return TY_UNKNOWN;
+  long long ix = nt_int(g->nt, av[0], "value", -1);
+  if (ix < 0) ix += en;
+  if (ix < 0 || ix >= en) return TY_UNKNOWN;
+  int sel = cr_def_recv_peel(g->nt, els[(int)ix]);
+  return sel >= 0 ? comp_ntype(g->c, sel) : TY_UNKNOWN;
+}
+
 /* A local whose only write is a mixed-array literal read at a constant index
    that selects a Range (`x = [(1..10), 5][0]`): the write itself is emitted as
    the selected Range, so the local's CRYSTAL type is a Range even when the
@@ -17239,6 +17263,36 @@ static int cr_len_recv_pickish(CrGen *g, int recv) {
   return sc == TY_INT || sc == TY_NIL || sc == TY_FLOAT;
 }
 
+/* The method names Ruby's Dir answers (its own surface plus the Enumerable and
+   Object methods it inherits). A call outside this set is a runtime
+   NoMethodError, not a Crystal build error. */
+static int cr_dir_known_method(const char *n) {
+  static const char *const names[] = {
+    "each", "each_child", "each_entry", "each_cons", "each_slice",
+    "each_with_index", "each_with_object", "entries", "children", "read",
+    "rewind", "seek", "pos", "pos=", "tell", "fileno", "path", "to_path",
+    "close", "info", "inspect", "to_s", "to_a", "to_h", "to_set", "all?",
+    "any?", "chain", "chdir", "chunk", "chunk_while", "collect",
+    "collect_concat", "compact", "count", "cycle", "detect", "drop",
+    "drop_while", "filter", "filter_map", "find", "find_all", "find_index",
+    "first", "flat_map", "grep", "grep_v", "group_by", "include?", "inject",
+    "lazy", "map", "max", "max_by", "member?", "min", "min_by", "minmax",
+    "minmax_by", "none?", "one?", "partition", "reduce", "reject",
+    "reverse_each", "select", "slice_after", "slice_before", "slice_when",
+    "sort", "sort_by", "sum", "take", "take_while", "tally", "uniq", "zip",
+    "class", "clone", "display", "dup", "eql?", "equal?", "extend", "freeze",
+    "frozen?", "hash", "instance_eval", "instance_exec", "instance_of?",
+    "instance_variable_defined?", "instance_variable_get",
+    "instance_variable_set", "instance_variables", "is_a?", "itself",
+    "kind_of?", "method", "methods", "nil?", "object_id", "public_method",
+    "public_send", "respond_to?", "send", "singleton_class",
+    "singleton_method", "tap", "then", "to_enum", "yield_self",
+    "==", "!=", "<=>", "===", "!", NULL };
+  for (int i = 0; names[i]; i++)
+    if (sp_streq(n, names[i])) return 1;
+  return 0;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -20760,6 +20814,21 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, "sp_dir_pos_set(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ", 0_i64)");
+    return 1;
+  }
+  /* A method neither Ruby's Dir (nor its Enumerable/Object surface) nor
+     Crystal's Dir defines: Ruby raises NoMethodError naming the class, while
+     Crystal refuses to BUILD. Emit the runtime raise with Ruby's exact message
+     (the program may rescue and inspect it). The allowlist is Ruby's Dir own
+     instance methods plus Enumerable/Object, so anything with a real answer
+     keeps its previous path. */
+  if (recv >= 0 && block < 0 && name &&
+      (srt == TY_DIR || cr_local_folded_elem_ty(g, recv) == TY_DIR) &&
+      !cr_any_method_named(g, name) &&
+      !cr_user_method_ok(g, name, TY_DIR, 0) && !cr_dir_known_method(name)) {
+    g->uses_named_error = 1;
+    buf_printf(b, "(raise SpNamedError.new(\"NoMethodError\", "
+                  "\"undefined method '%%s' for an instance of Dir\" %% \"%s\"))", name);
     return 1;
   }
   if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "sync=") &&
