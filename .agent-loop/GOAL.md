@@ -2862,6 +2862,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       BUILDFAIL→PASS over a 6-program manifest delta, all re-run (0 PASS
       regressions, 0 new DIFF), so the next adoption should read **1,705 PASS,
       DIFF 32**, BUILDFAIL **222**, REFUSED **7,198**.
+      Iteration 792 routes `prepend` on a maybe-mutable-String receiver through
+      `sp_mut_prepend` (in-place SpStr arm; Ruby's NoMethodError otherwise):
+      `test_string_boxed_local_container_element` BUILDFAIL→PASS over a 7-program
+      manifest delta, all re-run (one recorded REFUSED→BUILDFAIL exposure, 0 PASS
+      regressions, 0 new DIFF), so the next adoption should read **1,706 PASS,
+      DIFF 32**, BUILDFAIL **222**, REFUSED **7,197**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

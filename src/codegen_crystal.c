@@ -388,6 +388,8 @@ typedef struct {
                            per-class writer over already-declared ivars). */
   int uses_count0;      /* zero-argument `count` on a union/poly receiver went
                            through sp_count0 (Ruby's arity/NoMethodError arms). */
+  int uses_mut_prepend; /* `prepend` on a maybe-SpStr receiver went through
+                           sp_mut_prepend (in place; NoMethodError otherwise). */
   int uses_class_new;   /* `.new(msg)` on a class VALUE: SpClassName gains a
                            constructor-by-name (the union arms dispatch). */
   int uses_set_backtrace; /* `set_backtrace` on an exception: the Exception
@@ -19943,6 +19945,18 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, ")");
       return 1;
     }
+    /* Ruby's String#prepend mutates in place; a plain array's prepend is the
+       push arm below, so only the maybe-SpStr receiver takes this path. */
+    if (sp_streq(name, "prepend") && argc == 1 && block < 0) {
+      g->uses_mut_prepend = 1;
+      g->uses_no_method_error = 1;
+      buf_puts(b, "sp_mut_prepend(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_str_append_arg(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
     if (sp_streq(name, "upcase!") && argc == 0 && block < 0) {
       buf_puts(b, "sp_mut_upcase(");
       cr_emit_recv(g, recv, b);
@@ -31057,6 +31071,19 @@ char *codegen_program_crystal(const NodeTable *nt) {
   }
 
   /* Ruby's two-argument String slice on a mutable String (see the index read). */
+  /* A `prepend` on a receiver that may be a mutable String: SpStr prepends in
+     place, every other kind raises Ruby's NoMethodError. */
+  if (g.uses_mut_prepend) {
+    buf_puts(&b,
+      "def sp_mut_prepend(s : SpStr, x) : SpStr\n"
+      "  s.prepend(x.to_s)\n"
+      "  s\n"
+      "end\n"
+      "def sp_mut_prepend(s, x)\n"
+      "  raise NoMethodError.new(\"undefined method 'prepend' for an instance of #{sp_ruby_class_name(s)}\")\n"
+      "end\n\n");
+  }
+
   if (g.uses_mut_slice) buf_puts(&b,
     "def sp_mut_slice(s : SpStr, i, n) : String?\n"
     "  str = s.to_s\n"

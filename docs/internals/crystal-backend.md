@@ -7877,6 +7877,28 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 792: `prepend` on a receiver that may be a mutable String (1 BUILDFAIL→PASS) (2026-11-06)
+
+`test_string_boxed_local_container_element` reads
+`s = [+"xy", 1][k]; a = [s, 2]` and calls `a[0].prepend("^")`; `a[0]` is a
+`Int64 | SpStr` union and Ruby's mutable String prepends in place (the alias
+sees `"^xy"`). The existing maybe-SpStr mutator dispatch block already routed
+`<<`, `concat`, `upcase!` and `insert`; `prepend` now emits
+`sp_mut_prepend(recv, arg)` — the SpStr overload prepends in place through the
+String-append conversion, every other kind raises Ruby's
+`NoMethodError: undefined method 'prepend' for an instance of X`. (The
+NoMethodError flag is set where the arm fires, because the class is emitted
+earlier than the helper section.) Manifest delta 7 programs, all re-run: the
+target BUILDFAIL→**PASS**, byte-identical to CRuby; one recorded
+REFUSED→BUILDFAIL exposure (`test_string_prepend_boxed_arg`); the rest held. No
+PASS regression, no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at
+32 rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,706
+expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 222 expected / REFUSED 7,197**.
+Also measured and reverted: a per-class if-chain translation of `raise
+<class value>` (it then failed at `e.label` on the Exception-typed rescue
+binding — the exception-receiver union dispatch is the missing model). Recorded
+in `experiments/2026-11-06-mut-prepend.md`.
+
 ### M3 iteration 791: `.new(message)` on a class VALUE, and `set_backtrace` (1 BUILDFAIL→PASS) (2026-11-06)
 
 `test_poly_set_backtrace` builds an exception from a class VALUE

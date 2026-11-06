@@ -1,18 +1,39 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 791: class-value `.new` + set_backtrace — 1 BUILDFAIL→PASS)
-Base commit: `2a0b31233` (iteration 790)
+Last updated: 2026-11-06 (iteration 792: mut-prepend dispatch — 1 BUILDFAIL→PASS)
+Base commit: `886200414` (iteration 791)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,703** adopted from `20261106-094727` (a delta over `20261106-085643`
 that ran its 16 emission-changed programs; its transitions are exactly
 iterations 785–787: the five `instance_variable_set` gains, the two mutable
 `dup`/index-store gains, the union `count` and the local array-element `join`,
-plus three recorded REFUSED→BUILDFAIL exposures). **1,705 at HEAD** (790 +1 and
-791 +1 after the run); DIFF
+plus three recorded REFUSED→BUILDFAIL exposures). **1,706 at HEAD** (790 +1,
+791 +1 and 792 +1 after the run); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**; the run's
 DIFF set matches the inventory exactly); BUILDFAIL
-**222 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,198 at HEAD**. Corpus
+**222 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,197 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 792, 2026-11-06): **`prepend` on a receiver that may be a
+mutable String (1 BUILDFAIL→PASS).**
+`test_string_boxed_local_container_element` reads
+`s = [+"xy", 1][k]; a = [s, 2]` and calls `a[0].prepend("^")`; `a[0]` is a
+`Int64 | SpStr` union and Ruby's mutable String prepends in place (the alias
+sees `"^xy"`). The existing maybe-SpStr mutator dispatch block already routed
+`<<`, `concat`, `upcase!` and `insert`; `prepend` now emits
+`sp_mut_prepend(recv, arg)` — the SpStr overload prepends in place through the
+String-append conversion, every other kind raises Ruby's
+`NoMethodError: undefined method 'prepend' for an instance of X`. Manifest
+delta 7 programs, all re-run: the target BUILDFAIL→**PASS**, byte-identical to
+CRuby; one recorded REFUSED→BUILDFAIL exposure
+(`test_string_prepend_boxed_arg`); the rest held. No PASS regression, no new
+DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,706 expected / DIFF 32
+/ EXITDIFF 2 / BUILDFAIL 222 expected / REFUSED 7,197**. Also measured and
+reverted: a per-class if-chain translation of `raise <class value>` (it then
+failed at `e.label` on the Exception-typed rescue binding — the
+exception-receiver union dispatch is the missing model). Recorded in
+`experiments/2026-11-06-mut-prepend.md`.
 
 Status (iteration 791, 2026-11-06): **`.new(message)` on a class VALUE, and
 `set_backtrace` (1 BUILDFAIL→PASS).**
