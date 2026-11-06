@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 787: union zero-arg count — 1 BUILDFAIL→PASS)
-Base commit: `8382482b4` (iteration 786)
+Last updated: 2026-11-06 (iteration 788: frontier probes — no change; next adoption/frontier recorded)
+Base commit: `62993547e` (iteration 787)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,696** adopted from `20261106-085643` (a delta over `20261106-073033`
 that ran its 16 emission-changed programs; its 9 gains are exactly iterations
@@ -13,6 +13,20 @@ exposures). **1,703 at HEAD** (785 +5, 786 +1 and 787 +1 after the run); DIFF
 DIFF set matches the inventory exactly); BUILDFAIL
 **221 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,196 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 788, 2026-11-06): **frontier probes — no source change.**
+Four candidates were measured and parked (see
+`experiments/2026-11-06-frontier-probes-788.md`): a `raise` whose class is a
+class VALUE needs the parked class-value candidate-set walk; the NilClass
+surface is blocked by Rational/Complex (`nil.to_r`/`to_c`); the with_index
+pair-tuple typing needs a full-corpus measurement (Tuple rendering); and
+`test_local_read_before_widen`/`test_return_unify_int_vs_pointer` are
+analyzer-side widenings (need `make test`). Next frontier, evidence-ordered:
+(1) the next driver run adoption; (2) the class-VALUE candidate set (unlocks
+`test_raise_class_value_user_method`, `test_class_spaceship`,
+`test_poly_set_backtrace`); (3) the NilClass ops + Rational/Complex
+representation (`test_nilclass_bool_ops_conversions`); (4) the with_index
+pair-tuple rung (full-run); (5) the analyzer local/return widening (make test).
 
 Status (iteration 787, 2026-11-06): **zero-argument `count` on a union receiver
 (1 BUILDFAIL→PASS).**
