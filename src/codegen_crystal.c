@@ -375,6 +375,8 @@ typedef struct {
   int uses_range_pct;   /* Range#% (Ruby's step alias) went through sp_range_pct. */
   int uses_nilint_op;   /* an arithmetic op-assign on a NILABLE Integer ivar went
                            through sp_nilint_op (Ruby's NoMethodError on nil). */
+  int uses_sleep_ret;   /* sleep/Kernel.sleep went through sp_sleep (Ruby answers
+                           the Integer seconds slept; Crystal's returns Nil). */
   int uses_object_new;  /* `Object.new` was emitted as SpObject.new (Crystal's
                            Object is abstract and cannot be instantiated). */
   int uses_respond_any; /* `respond_to?(:name)` on a boxed value went through
@@ -18649,6 +18651,27 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_printf(b, ", \"%s\")", name);
     return 1;
   }
+  /* Ruby's Kernel#sleep returns the Integer number of seconds slept (0 for a
+     zero duration); Crystal's sleep returns Nil, so a later arithmetic or value
+     use did not compile. A bare call, `Kernel.sleep` and `::Kernel.sleep` are
+     the same method. */
+  if (argc == 1 && block < 0 && sp_streq(name, "sleep")) {
+    int kern = recv < 0;
+    if (!kern && recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+        sp_streq(nt_str(g->nt, recv, "name"), "Kernel")) kern = 1;
+    if (!kern && recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantPathNode) {
+      const char *ln = nt_str(g->nt, recv, "name");
+      if (ln && sp_streq(ln, "Kernel") && nt_ref(g->nt, recv, "parent") < 0)
+        kern = 1;
+    }
+    if (kern) {
+      g->uses_sleep_ret = 1;
+      buf_puts(b, "sp_sleep(");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
+  }
   const char *rconst = (recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode)
                            ? nt_str(g->nt, recv, "name") : NULL;
 
@@ -30245,6 +30268,20 @@ char *codegen_program_crystal(const NodeTable *nt) {
      NoMethodError naming the operator for a nil receiver (`nil & 7` is the
      coerced TypeError), else answers the Integer arithmetic (floor division
      for `/`). Appended only when used. */
+  /* Ruby's Kernel#sleep answers the Integer seconds slept; Crystal's sleep
+     returns Nil. Appended only when used. */
+  if (g.uses_sleep_ret) buf_puts(&b,
+    "def sp_sleep(secs : Number) : Int64\n"
+    "  raise ArgumentError.new(\"time interval must not be negative\") if secs < 0\n"
+    "  return 0_i64 if secs == 0\n"
+    "  t0 = Time.instant\n"
+    "  sleep(secs.seconds)\n"
+    "  ((Time.instant - t0).total_seconds).to_i64\n"
+    "end\n"
+    "def sp_sleep(secs) : Int64\n"
+    "  raise TypeError.new(\"can't convert #{secs.class} into time interval\")\n"
+    "end\n\n");
+
   if (g.uses_nilint_op) buf_puts(&b,
     "def sp_nilint_op(x, y, op : String) : Int64\n"
     "  if x.nil?\n"

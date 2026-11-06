@@ -2773,6 +2773,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_nil_free_method_version` BUILDFAIL→PASS over a 1-program manifest
       delta (0 PASS regressions, 0 new DIFF), so the next adoption should read
       **1,686 PASS, DIFF 32**, BUILDFAIL **231**, REFUSED **7,208**.
+      Iteration 778 emits one-argument `sleep`/`Kernel.sleep`/`::Kernel.sleep`
+      through `sp_sleep`, which returns Ruby's Integer seconds slept (truncated
+      elapsed; 0 for a zero duration) and raises the negative-duration and
+      non-Number errors: `test_sleep_return_value` BUILDFAIL→PASS over a
+      2-program manifest delta (0 PASS regressions, 0 new DIFF), so the next
+      adoption should read **1,687 PASS, DIFF 32**, BUILDFAIL **230**,
+      REFUSED **7,208**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

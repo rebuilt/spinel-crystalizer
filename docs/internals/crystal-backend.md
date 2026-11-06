@@ -7877,6 +7877,23 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 778: Kernel#sleep answers the Integer seconds slept (1 BUILDFAIL→PASS) (2026-11-06)
+
+`test_sleep_return_value` fails on `sleep(0) + 5` / `sleep(0.0)`: Ruby's
+`Kernel#sleep` returns the Integer number of seconds slept (measured: `sleep(0)`
+→ 0, `sleep(0.0)` → 0, `sleep(0.1)` → 0, `sleep(1.0)` → 1), while Crystal's
+`sleep` returns Nil. A one-argument `sleep` with no block — bare or through a
+`Kernel`/`::Kernel` receiver — is now emitted as `sp_sleep(arg)`. The helper
+sleeps for `arg.seconds`, measures with `Time.instant`, answers the truncated
+elapsed seconds, raises `ArgumentError: time interval must not be negative` for
+a negative duration and `TypeError: can't convert X into time interval` for a
+non-Number. Manifest delta 2 programs, both re-run: the target
+BUILDFAIL→**PASS**, byte-identical to CRuby; `test_sleep_poly_arg` held PASS.
+No PASS regression, no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS
+at 32 rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,687
+expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 230 expected / REFUSED 7,208**.
+Recorded in `experiments/2026-11-06-sleep-return-value.md`.
+
 ### M3 iteration 777: a compound arithmetic assignment on a nilable Integer ivar answers Ruby's nil semantics (1 BUILDFAIL→PASS) (2026-11-06)
 
 `test_nil_free_method_version` fails on `@timer -= @rate`: the emitter declares

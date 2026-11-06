@@ -1,15 +1,32 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 777: nilable Integer ivar op-assign — 1 BUILDFAIL→PASS)
-Base commit: `862a5a63b` (iteration 776)
+Last updated: 2026-11-06 (iteration 778: Kernel#sleep return value — 1 BUILDFAIL→PASS)
+Base commit: `daf2e6878` (iteration 777)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,683** adopted from `20261106-063737` (a delta over `20261106-054403`
 that ran its 4 emission-changed programs; its 4 gains are exactly iterations
-769, 770, 772 and 773). **1,686 at HEAD** (775 +1, 776 +1 and 777 +1 after the run); DIFF
+769, 770, 772 and 773). **1,687 at HEAD** (775 +1, 776 +1, 777 +1 and 778 +1 after the run); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**; the run's
 DIFF set matches the inventory exactly); BUILDFAIL
-**231 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
+**230 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 778, 2026-11-06): **Kernel#sleep answers the Integer seconds
+slept (1 BUILDFAIL→PASS).**
+`test_sleep_return_value` fails on `sleep(0) + 5` / `sleep(0.0)`: Ruby's
+`Kernel#sleep` returns the Integer number of seconds slept (measured:
+`sleep(0)` → 0, `sleep(0.0)` → 0, `sleep(0.1)` → 0, `sleep(1.0)` → 1), while
+Crystal's `sleep` returns Nil. A one-argument `sleep` with no block — bare or
+through a `Kernel`/`::Kernel` receiver — is now emitted as `sp_sleep(arg)`. The
+helper sleeps for `arg.seconds`, measures with `Time.instant`, answers the
+truncated elapsed seconds, raises `ArgumentError: time interval must not be
+negative` for a negative duration and `TypeError: can't convert X into time
+interval` for a non-Number. Manifest delta 2 programs, both re-run: the target
+BUILDFAIL→**PASS**, byte-identical to CRuby; `test_sleep_poly_arg` held PASS.
+No PASS regression, no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS
+at 32 rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,687
+expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 230 expected / REFUSED 7,208**.
+Recorded in `experiments/2026-11-06-sleep-return-value.md`.
 
 Status (iteration 777, 2026-11-06): **a compound arithmetic assignment on a
 nilable Integer ivar answers Ruby's nil semantics (1 BUILDFAIL→PASS).**
