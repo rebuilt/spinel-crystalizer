@@ -1,14 +1,32 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 751: positional const_defined? — 1 BUILDFAIL→PASS)
-Base commit: `fa4b9279d` (iteration 750)
+Last updated: 2026-11-05 (iteration 752: class-receiver singleton def — 1 BUILDFAIL→PASS)
+Base commit: `5252e7fda` (iteration 751)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,658 at HEAD**
-(725, 728–751 landed after the run); DIFF **32 at HEAD** (32 adopted: 0
+PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,659 at HEAD**
+(725, 728–752 landed after the run); DIFF **32 at HEAD** (32 adopted: 0
 fixable, 26 structural / 6 environmental; the `display` row is now stale, and
 iteration 750 added `test_case_when_matcher_any_subject` as a new DIFF whose
-inventory row is owed at adoption); BUILDFAIL **261 at HEAD**; EXITDIFF 2;
+inventory row is owed at adoption); BUILDFAIL **260 at HEAD**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,207 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 752, 2026-11-05): **a singleton def on a parenthesised CLASS
+receiver (1 BUILDFAIL→PASS).** `test_singleton_deep_paren_class_receiver`
+defines singleton methods on the class object `ParenClassReceiver` from a
+parenthesised top-level receiver, from `def (self)` in its own body, and from
+inside ANOTHER class body. The iteration-749 wrapper only saw a bare
+ConstantRead receiver, and the nested form became `def self.from_other` of the
+host (reopening the target inside the host would define the NESTED class).
+`cr_def_recv_peel` unwraps the Parentheses/Statements chain of a def receiver
+so Pass 1's constant-receiver test sees the class however it is written, and
+`cr_emit_class`'s body loop emits a def whose peeled receiver is a DIFFERENT
+program class inside an ABSOLUTE reopening (`class ::OtherKlass`). Manifest
+delta exactly ONE program: the target BUILDFAIL→**PASS**, byte-identical to
+CRuby (`1, 9, 2, 16, 10`). No PASS regression, no new DIFF. Gate green
+(`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger agree=108
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,659 expected / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 260 expected / REFUSED 7,207**. Recorded in
+`experiments/2026-11-05-class-receiver-singleton-def.md`.
 
 Status (iteration 751, 2026-11-05): **positional `const_defined?` over
 top-level constants (1 BUILDFAIL→PASS).**
@@ -227,11 +245,10 @@ refuse=19 diverge=2). Counts at HEAD: **PASS 1,647 expected / DIFF 31 /
 EXITDIFF 2 / BUILDFAIL 260 expected / REFUSED 7,219**. Recorded in
 `experiments/2026-11-05-mut-str-slice.md`.
 
-Next item, evidence-ordered: (1) `test_singleton_deep_paren_class_receiver`'s
-`constant_shallow` seam (a class receiver for a singleton def) and
-`test_const_defined_bare_in_class_method` / `test_module_const_defined` (a
-class-constant `const_defined?` needs a per-class flag model); at adoption add
-the owed `test_case_when_matcher_any_subject` inventory row (method-version,
+Next item, evidence-ordered: (1) `test_const_defined_bare_in_class_method` /
+`test_module_const_defined` (a class-constant `const_defined?` needs a
+per-class flag model plus ancestor lookup); at adoption add the owed
+`test_case_when_matcher_any_subject` inventory row (method-version,
 structural); (2) the union-MEMBER model (parked in BLOCKERS):
 several remaining items (`Dir | Int64` method translation, `Hash|Nil` faces,
 `Int64|Range#map`, boxed-`Dir` inspect) all reduce to the emitter not knowing

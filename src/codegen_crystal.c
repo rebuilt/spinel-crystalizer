@@ -990,6 +990,21 @@ static int cr_subtree_calls_next(CrGen *g, int id);
 static void cr_emit_sp_box_overload(Compiler *c, int ci, Buf *b, int is_module);
 static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
                           int depth, int node);
+/* A def receiver through its parentheses (`def ((((Klass)))).m`), so the class
+   the singleton method attaches to is found however it is written. */
+static int cr_def_recv_peel(const NodeTable *nt, int id) {
+  for (int guard = 0; guard < 32 && id >= 0; guard++) {
+    NodeKind k = nt_kind(nt, id);
+    if (k == NK_ParenthesesNode) { id = nt_ref(nt, id, "body"); continue; }
+    if (k == NK_StatementsNode) {
+      int n = 0;
+      const int *b = nt_arr(nt, id, "body", &n);
+      if (n == 1) { id = b[0]; continue; }
+    }
+    break;
+  }
+  return id;
+}
 /* A literal predicate's truthiness for the Struct-block define_method fold:
    1 true, 0 false, -1 not statically known. */
 static int cr_struct_static_pred(CrGen *g, int id) {
@@ -27396,6 +27411,26 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
           if (lifted) {
             cr_reopen_emit_helper(g, s->name);
           } else {
+            /* `def (OtherKlass).m` written inside THIS class attaches to
+               OtherKlass, not here: reopen the target around the method. */
+            int drx = s->def_node >= 0 ? nt_ref(g->nt, s->def_node, "receiver") : -1;
+            int drpx = cr_def_recv_peel(g->nt, drx);
+            int dcix = -1;
+            if (drpx >= 0 && (nt_kind(g->nt, drpx) == NK_ConstantReadNode ||
+                              nt_kind(g->nt, drpx) == NK_ConstantPathNode))
+              dcix = comp_class_index(g->c, nt_str(g->nt, drpx, "name"));
+            if (dcix >= 0 && dcix < g->c->nclasses &&
+                dcix != (int)(ci - g->c->classes)) {
+              char cbx[512];
+              cr_emitted_class_name(g->c, dcix, cbx, sizeof cbx);
+              if (cbx[0]) {
+                /* Absolute: the target is not lexically inside THIS class. */
+                buf_printf(b, "class ::%s\n", cbx);
+                cr_emit_method(g, s, b);
+                buf_puts(b, "end\n");
+                continue;
+              }
+            }
             cr_emit_method(g, s, b);
             /* Ruby's `hash` answers the Integer the container hashes with, but
                Crystal's Hash never calls a 0-argument `hash` -- it calls
@@ -28450,10 +28485,11 @@ char *codegen_program_crystal(const NodeTable *nt) {
            not a top-level function: reopen the class so Crystal attaches it
            to the right type (`def self.read` at the top level lands on main). */
         int drecv = s && s->def_node >= 0 ? nt_ref(nt, s->def_node, "receiver") : -1;
+        int drp = cr_def_recv_peel(nt, drecv);
         int dcls = -1;
-        if (drecv >= 0 && (nt_kind(nt, drecv) == NK_ConstantReadNode ||
-                           nt_kind(nt, drecv) == NK_ConstantPathNode))
-          dcls = comp_class_index(c, nt_str(nt, drecv, "name"));
+        if (drp >= 0 && (nt_kind(nt, drp) == NK_ConstantReadNode ||
+                         nt_kind(nt, drp) == NK_ConstantPathNode))
+          dcls = comp_class_index(c, nt_str(nt, drp, "name"));
         /* A singleton def on an OBJECT (`def (obj).m`): its method belongs to
            the synthesized `<Host>__sg_N` class, and Ruby defines it at the
            statement's POSITION (an earlier use must not see it), so Pass 2

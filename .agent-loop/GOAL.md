@@ -2593,6 +2593,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       Object/top-level context, after a broader gate DIFFed two class-constant
       programs), so the next adoption should read **1,658 PASS, DIFF 32**,
       BUILDFAIL **261**, REFUSED **7,207**.
+      Iteration 752 peels a def receiver's parentheses and, for a def whose
+      receiver is a DIFFERENT class constant, emits it inside an ABSOLUTE
+      reopening (`class ::OtherKlass`): `test_singleton_deep_paren_class_receiver`
+      BUILDFAIL→PASS over a one-program manifest delta (0 PASS regressions, 0
+      new DIFF), so the next adoption should read **1,659 PASS, DIFF 32**,
+      BUILDFAIL **260**, REFUSED **7,207**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

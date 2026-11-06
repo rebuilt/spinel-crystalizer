@@ -7877,6 +7877,26 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 752: a singleton def on a parenthesised CLASS receiver (1 BUILDFAIL→PASS) (2026-11-05)
+
+`test_singleton_deep_paren_class_receiver` defines singleton methods on the
+CLASS object `ParenClassReceiver` from a parenthesised top-level receiver, from
+`def (self)` inside its own body, and from inside ANOTHER class body
+(`class ParenReceiverHost; def (((ParenClassReceiver))).from_other`). The
+iteration-749 wrapper only saw a bare ConstantRead receiver, and the nested
+form was emitted as `def self.from_other` of the host class; reopening the
+target inside the host would define `ParenReceiverHost::ParenClassReceiver`.
+`cr_def_recv_peel` now unwraps the Parentheses/Statements chain of a def
+receiver so Pass 1's constant-receiver test sees the class however it is
+written, and `cr_emit_class`'s body loop emits a def whose peeled receiver is a
+DIFFERENT program class inside an ABSOLUTE reopening (`class ::OtherKlass`).
+Manifest delta exactly ONE program: the target BUILDFAIL→**PASS**,
+byte-identical to CRuby (`1, 9, 2, 16, 10`). No PASS regression, no new DIFF.
+Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,659 expected / DIFF
+32 / EXITDIFF 2 / BUILDFAIL 260 expected / REFUSED 7,207**. Recorded in
+`experiments/2026-11-05-class-receiver-singleton-def.md`.
+
 ### M3 iteration 751: positional `const_defined?` over top-level constants (1 BUILDFAIL→PASS) (2026-11-05)
 
 `test_const_defined_deferred_early` has
