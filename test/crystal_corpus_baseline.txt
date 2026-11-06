@@ -300,7 +300,7 @@ REFUSED     test_array_push_lift_splat
 PASS        test_array_push_multi_arg
 REFUSED     test_array_push_recv_root
 REFUSED     test_array_push_stmt_ctor_aliased
-REFUSED     test_array_push_stmt_ivar_set_by_name
+BUILDFAIL   test_array_push_stmt_ivar_set_by_name
 REFUSED     test_array_push_stmt_operand_order
 BUILDFAIL   test_array_push_value_poly_elem
 REFUSED     test_array_random_keyword
@@ -881,7 +881,7 @@ REFUSED     test_boxed_reader_alias_after_dup
 REFUSED     test_boxed_reader_named_like_time_method
 REFUSED     test_boxed_reader_nil_arm_alias
 REFUSED     test_boxed_reader_visibility
-BUILDFAIL   test_boxed_receiver_aliases
+PASS        test_boxed_receiver_aliases
 REFUSED     test_boxed_receiver_enumerable_surface
 REFUSED     test_boxed_receiver_nil_argument_converted_after
 REFUSED     test_boxed_recv_block_param_shapes
@@ -3779,7 +3779,7 @@ PASS        test_instance_of_in_inherited_method
 REFUSED     test_instance_variable_get_computed_name
 REFUSED     test_instance_variable_get_poly_recv
 REFUSED     test_instance_variable_set_computed_name
-REFUSED     test_instance_variable_set_value_class
+PASS        test_instance_variable_set_value_class
 REFUSED     test_instance_variables_list
 REFUSED     test_int_arg_into_bigint_param
 PASS        test_int_array_array
@@ -4403,7 +4403,7 @@ REFUSED     test_issue_3227_ivar_shared
 REFUSED     test_issue_3227_matrix
 PASS        test_issue_3227_poly_mutators
 PASS        test_issue_3227
-REFUSED     test_issue_3227_reflection_reads
+PASS        test_issue_3227_reflection_reads
 PASS        test_issue_3228
 PASS        test_issue_3229
 REFUSED     test_issue_3231
@@ -4547,10 +4547,10 @@ BUILDFAIL   test_ivar_reflection_object_wide_super
 REFUSED     test_ivar_reflection_own_method
 REFUSED     test_ivar_reflection_super
 REFUSED     test_ivar_set_array_widen
-REFUSED     test_ivar_set_literal_nil_and_poly
+PASS        test_ivar_set_literal_nil_and_poly
 REFUSED     test_ivar_set_mark_long_class_name
 REFUSED     test_ivar_set_poly_builtin_reopen
-REFUSED     test_ivar_set_shared_string_slot
+BUILDFAIL   test_ivar_set_shared_string_slot
 REFUSED     test_ivar_table_appended_row
 REFUSED     test_ivar_table_boxed_row_store
 REFUSED     test_ivar_table_late_typed_row_store
@@ -6028,7 +6028,7 @@ REFUSED     test_poly_is_a_reopened_module_class_value
 REFUSED     test_poly_iter_non_enumerable_object
 REFUSED     test_poly_iter_to_a_params
 REFUSED     test_poly_ivar_bitwise_op_write_user_class
-BUILDFAIL   test_poly_ivar_fetch_block
+PASS        test_poly_ivar_fetch_block
 PASS        test_poly_ivar_get_nil_bool
 REFUSED     test_poly_ivar_optional_post
 REFUSED     test_poly_ivar_reaches_builtin_io
@@ -6228,7 +6228,7 @@ REFUSED     test_poly_string_binary_methods
 REFUSED     test_poly_string_builtin_under_user_name
 REFUSED     test_poly_string_char_index
 REFUSED     test_poly_string_count_noarg
-BUILDFAIL   test_poly_string_count_object_count
+PASS        test_poly_string_count_object_count
 REFUSED     test_poly_string_dump_case_options
 REFUSED     test_poly_string_dup_unfrozen
 REFUSED     test_poly_string_element_aset_non_string
@@ -8921,7 +8921,7 @@ REFUSED     test_user_eq_hash_operand
 PASS        test_user_eq_on_nil_slot
 REFUSED     test_user_hook_self_rooted
 REFUSED     test_user_inject_forwarded_block
-BUILDFAIL   test_user_join_on_block_param
+PASS        test_user_join_on_block_param
 REFUSED     test_user_map_returned_elements
 PASS        test_user_method_named_eval
 PASS        test_user_method_shared_builtin_name
