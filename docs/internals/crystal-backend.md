@@ -7877,6 +7877,27 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 755: folding a fresh array literal read at a constant index (2 BUILDFAIL→PASS) (2026-11-05)
+
+`test_poly_walk_array_kinds` (`def box(x) = [x, 1].first`, then `v.each`) and
+`test_boxed_range_iterators` (`r = [2..5, 1][0]; r.map`) emitted the array
+literal's UNION type, so `each`/`map` did not compile. The existing fold arm
+(class-value literals) was extended: every DISCARDED element must be
+side-effect-free (`cr_fresh_pure`: literals, reads, constants,
+ranges/arrays of those), and the SELECTED element (parentheses peeled) must be
+a Range literal, a read, or a constant; it is then emitted as-is, so the
+expression takes its own type (`Range`, `Array`, …) and its effects stay in
+Ruby's order. Measured first with no selected-kind restriction: 59 changed
+programs, 3 gains and **3 new DIFFs** (a concrete Hash/String/Array handed to
+arms that own Ruby semantics only on the union spelling); excluding those kinds
+and then `ArrayNode` (a concrete array's `.each` self-return) left exactly the
+two gains. Manifest delta 22 programs, all re-ran: the two targets
+BUILDFAIL→**PASS**, no PASS regression, no new DIFF. Gate green (`JOBS=12`;
+manifest PASS, inventory PASS at 32 rows, ledger agree=108 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,664 expected / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 258 expected / REFUSED 7,204**. Recorded in
+`experiments/2026-11-05-fresh-literal-fold-pure.md`.
+
 ### M3 iteration 754: `o.class.const_defined?` folds from the object's static class (1 REFUSED→PASS) (2026-11-05)
 
 `test_class_const_defined` was REFUSED at `o.class` when the class value is an

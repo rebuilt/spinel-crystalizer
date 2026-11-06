@@ -2610,6 +2610,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_class_const_defined` REFUSED→PASS over a one-program manifest delta
       (0 PASS regressions, 0 new DIFF), so the next adoption should read
       **1,662 PASS, DIFF 32**, BUILDFAIL **260**, REFUSED **7,204**.
+      Iteration 755 folds a fresh array literal read at a constant index when
+      the discarded elements are side-effect-free and the selected element is a
+      Range literal, a read, or a constant (`[2..5, 1][0]` is a Range,
+      `[x, 1].first` is `x`), so the expression takes its own type:
+      `test_boxed_range_iterators` and `test_poly_walk_array_kinds`
+      BUILDFAIL→PASS over a 22-program manifest delta (a broader first version
+      produced 3 new DIFFs on concrete Hash/String/Array arms and was narrowed
+      before landing; no PASS regressions), so the next adoption should read
+      **1,664 PASS, DIFF 32**, BUILDFAIL **258**, REFUSED **7,204**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

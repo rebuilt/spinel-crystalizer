@@ -1,14 +1,32 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 754: o.class.const_defined? — 1 REFUSED→PASS)
-Base commit: `1300a01b8` (iteration 753)
+Last updated: 2026-11-06 (iteration 755: fresh-literal pure fold — 2 BUILDFAIL→PASS)
+Base commit: `acefabe4a` (iteration 754)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,662 at HEAD**
-(725, 728–754 landed after the run); DIFF **32 at HEAD** (32 adopted: 0
+PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,664 at HEAD**
+(725, 728–755 landed after the run); DIFF **32 at HEAD** (32 adopted: 0
 fixable, 26 structural / 6 environmental; the `display` row is now stale, and
 iteration 750 added `test_case_when_matcher_any_subject` as a new DIFF whose
-inventory row is owed at adoption); BUILDFAIL **260 at HEAD**; EXITDIFF 2;
+inventory row is owed at adoption); BUILDFAIL **258 at HEAD**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,204 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 755, 2026-11-06): **folding a fresh array literal read at a
+constant index (2 BUILDFAIL→PASS).** `def box(x) = [x, 1].first` and
+`r = [2..5, 1][0]` emitted the literal's UNION type, so `each`/`map` did not
+compile. The class-value fold arm was extended: every DISCARDED element must be
+side-effect-free (`cr_fresh_pure`: literals, reads, constants, ranges/arrays of
+those), and the SELECTED element (parentheses peeled) must be a Range literal,
+a read, or a constant, then emitted as-is so the expression takes its own type.
+Measured first without a selected-kind restriction: 59 changed programs, 3
+gains and 3 new DIFFs (a concrete Hash/String/Array handed to arms that own
+Ruby semantics only on the union spelling); excluding those kinds and then
+`ArrayNode` (a concrete array's `.each` self-return) left exactly two gains.
+Manifest delta 22 programs, all re-ran: `test_boxed_range_iterators` and
+`test_poly_walk_array_kinds` BUILDFAIL→**PASS**, no PASS regression, no new
+DIFF. Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,664 expected / DIFF
+32 / EXITDIFF 2 / BUILDFAIL 258 expected / REFUSED 7,204**. Recorded in
+`experiments/2026-11-05-fresh-literal-fold-pure.md`.
 
 Status (iteration 754, 2026-11-05): **`o.class.const_defined?` folds from the
 object's static class (1 REFUSED→PASS).** `test_class_const_defined` was
@@ -281,7 +299,9 @@ EXITDIFF 2 / BUILDFAIL 260 expected / REFUSED 7,219**. Recorded in
 Next item, evidence-ordered: (1) the union-MEMBER model (parked in BLOCKERS):
 several remaining items (`Dir | Int64` method translation, `Hash|Nil` faces,
 `Int64|Range#map`, boxed-`Dir` inspect) all reduce to the emitter not knowing
-the emitted union's members; (2) at adoption add the owed
+the emitted union's members; (2) a CONCRETE array's `combination`/`permutation`
+`.each { }` self-return (the measured blocker for folding ArrayNode selections:
+`test_combination_each_spread_value`); (3) at adoption add the owed
 `test_case_when_matcher_any_subject` inventory row (method-version,
 structural); (3) `test_compact_class_path_same_leaf`'s three
 pieces (absolute declaration, lexical-constant qualification, multi-segment

@@ -15360,6 +15360,39 @@ static void cr_hash_literal_families(CrGen *g, int hlit, int *kf, int *vf) {
   *kf = k0; *vf = v0;
 }
 
+/* A value with no observable evaluation effect: safe to DROP when a fresh
+   array literal is read at a constant index (only the selected element's side
+   effects remain, in the same order). Calls and assignments are not. */
+static int cr_fresh_pure(CrGen *g, int id) {
+  if (id < 0) return 0;
+  switch (nt_kind(g->nt, id)) {
+    case NK_IntegerNode: case NK_FloatNode: case NK_StringNode:
+    case NK_SymbolNode: case NK_TrueNode: case NK_FalseNode: case NK_NilNode:
+    case NK_ConstantReadNode: case NK_ConstantPathNode:
+    case NK_LocalVariableReadNode: case NK_InstanceVariableReadNode:
+    case NK_GlobalVariableReadNode:
+      return 1;
+    case NK_ParenthesesNode: case NK_StatementsNode: {
+      int v = nt_ref(g->nt, id, "body");
+      if (nt_kind(g->nt, id) == NK_StatementsNode) {
+        int n = 0;
+        const int *b2 = nt_arr(g->nt, id, "body", &n);
+        return n == 1 && cr_fresh_pure(g, b2[0]);
+      }
+      return cr_fresh_pure(g, v);
+    }
+    case NK_RangeNode:
+      return cr_fresh_pure(g, nt_ref(g->nt, id, "left")) &&
+             cr_fresh_pure(g, nt_ref(g->nt, id, "right"));
+    case NK_ArrayNode: {
+      int n = 0; const int *els = nt_arr(g->nt, id, "elements", &n);
+      for (int i = 0; i < n; i++) if (!cr_fresh_pure(g, els[i])) return 0;
+      return 1;
+    }
+    default: return 0;
+  }
+}
+
 static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
 
   int id = c->id; const char *name = c->name; int recv = c->recv;
@@ -15687,14 +15720,22 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       long long lv = nt_int(g->nt, argv[0], "value", 0);
       if (lv < 0) lv += ln;
       int fold_ok = ln > 0 && lv >= 0 && lv < ln;
-      for (int i = 0; fold_ok && i < ln; i++) {
-        NodeKind ek = nt_kind(g->nt, lels[i]);
-        if (!(ek == NK_ConstantReadNode || ek == NK_IntegerNode ||
-              ek == NK_FloatNode || ek == NK_StringNode || ek == NK_SymbolNode ||
-              ek == NK_TrueNode || ek == NK_FalseNode || ek == NK_NilNode))
-          fold_ok = 0;
-      }
-      if (fold_ok && nt_kind(g->nt, lels[(int)lv]) == NK_ConstantReadNode) {
+      /* Every DISCARDED element must be side-effect-free, and the selected one
+         must be a value whose own static type is what downstream calls should
+         see (a Range/Array literal, a read, or a constant). Folding it gives
+         the expression its own type instead of the array's union
+         (`[2..5, 1][0]` is a Range, not `Range | Int64`). Other selected kinds
+         (Hashes, Strings, Enumerators) keep the existing union spelling, where
+         the poly helpers own their Ruby semantics. */
+      int selp = fold_ok ? cr_def_recv_peel(g->nt, lels[(int)lv]) : -1;
+      NodeKind selk = selp >= 0 ? nt_kind(g->nt, selp) : NK_NilNode;
+      int sel_ok = (selk == NK_RangeNode ||
+                    selk == NK_LocalVariableReadNode ||
+                    selk == NK_InstanceVariableReadNode ||
+                    selk == NK_ConstantReadNode);
+      for (int i = 0; fold_ok && i < ln; i++)
+        if (i != (int)lv && !cr_fresh_pure(g, lels[i])) fold_ok = 0;
+      if (fold_ok && sel_ok) {
         cr_emit_expr(g, lels[(int)lv], b);
         return 1;
       }
