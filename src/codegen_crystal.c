@@ -14437,6 +14437,64 @@ static int cr_lit_push_needs_lift(CrGen *g, int recv, const int *argv, int argc)
 /* A call on a widened (poly) receiver, and the boxed push into a widened
    array: nil?, the sp_send dynamic dispatch with its unbox, and the boxing
    push. Returns 1 when it emitted the call. */
+/* `raise <class value>[, msg]`: see the arms in cr_emit_poly_call. */
+static void cr_emit_raise_class_value(CrGen *g, int cval, int msg, Buf *b) {
+  int t = g->tmp_seq++;
+  buf_puts(b, "(begin\n");
+  buf_printf(b, "__sprc%d = ", t);
+  cr_emit_expr(g, cval, b);
+  buf_puts(b, "\n");
+  if (msg >= 0) {
+    buf_printf(b, "__sprm%d = ", t);
+    cr_emit_expr(g, msg, b);
+    buf_puts(b, "\n");
+  }
+  int first = 1;
+  /* `raise exception_instance` re-raises it; only the NO-MESSAGE form accepts
+     an instance (Ruby's two-argument form requires a class). */
+  if (msg < 0) {
+    buf_printf(b, "if __sprc%d.is_a?(Exception)\n  raise(__sprc%d)\n", t, t);
+    first = 0;
+  }
+  static const char *const nat[] = {
+    "Exception", "RuntimeError", "ArgumentError", "IndexError", "KeyError",
+    "NotImplementedError", "OverflowError", "TypeCastError", NULL };
+  for (int i = 0; nat[i]; i++) {
+    buf_puts(b, first ? "if " : "elsif ");
+    first = 0;
+    buf_printf(b, "__sprc%d == %s\n  raise(%s.new(", t, nat[i], nat[i]);
+    if (msg >= 0) buf_printf(b, "__sprm%d.to_s", t);
+    else buf_printf(b, "\"%s\"", nat[i]);
+    buf_puts(b, "))\n");
+  }
+  for (int ci = 0; ci < g->c->nclasses; ci++) {
+    ClassInfo *cl = &g->c->classes[ci];
+    if (cl->def_node < 0 || cl->is_native_class || cl->is_struct || cl->is_data ||
+        comp_class_is_module(g->c, cl) || !cr_exception_superclass(g, cl))
+      continue;
+    char cb[512];
+    cr_emitted_class_name(g->c, ci, cb, sizeof cb);
+    const char *rn = class_ruby_name(g->c, ci);
+    if (!cb[0]) continue;
+    /* A user exception class with its OWN `initialize` takes arguments Ruby
+       passes through dynamically; Crystal's typed constructor cannot (a String
+       message into an Int parameter is a build error). Leave such a class to
+       the TypeError else arm rather than ship an uncompilable construction. */
+    if (cr_method_scope_in_chain(g, "initialize", ci)) continue;
+    buf_puts(b, first ? "if " : "elsif ");
+    first = 0;
+    buf_printf(b, "__sprc%d == %s\n  raise(%s.new(", t, cb, cb);
+    if (msg >= 0) buf_printf(b, "__sprm%d.to_s", t);
+    else buf_printf(b, "\"%s\"", rn ? rn : (cl->name ? cl->name : ""));
+    buf_puts(b, "))\n");
+  }
+  if (first)
+    buf_puts(b, "raise(TypeError.new(\"exception class/object expected\"))\n");
+  else
+    buf_puts(b, "else\n  raise(TypeError.new(\"exception class/object expected\"))\nend\n");
+  buf_puts(b, "end)");
+}
+
 static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -15190,6 +15248,16 @@ static int cr_emit_kernel_call(CrGen *g, const CrCall *c, Buf *b) {
     }
   }
 
+  /* `raise <class value>, msg` for a COMPUTED class value. */
+  if (recv < 0 && sp_streq(name, "raise") && argc == 2 && argv &&
+      (comp_ntype(g->c, argv[0]) == TY_CLASS ||
+       comp_ntype(g->c, argv[0]) == TY_POLY ||
+       comp_ntype(g->c, argv[0]) == TY_UNKNOWN)) {
+    g->uses_class_render_type_error = 1;
+    cr_emit_raise_class_value(g, argv[0], argv[1], b);
+    return 1;
+  }
+
 /* Ruby's `raise SomeError` with no message raises a new instance of the
      class; Crystal's `raise` needs the instance, so a bare exception-class
      constant becomes `raise(Cls.new)`. A non-class argument (`raise obj`) is
@@ -15230,6 +15298,16 @@ static int cr_emit_kernel_call(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, "))");
       return 1;
     }
+  }
+
+  /* `raise <class value>` (no message). */
+  if (recv < 0 && sp_streq(name, "raise") && argc == 1 && argv &&
+      (comp_ntype(g->c, argv[0]) == TY_CLASS ||
+       comp_ntype(g->c, argv[0]) == TY_POLY ||
+       comp_ntype(g->c, argv[0]) == TY_UNKNOWN)) {
+    g->uses_class_render_type_error = 1;
+    cr_emit_raise_class_value(g, argv[0], -1, b);
+    return 1;
   }
 
   /* Ruby's exit(true/false) maps success/failure to a status code; Crystal's
@@ -18891,6 +18969,69 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     cr_emit_recv(g, recv, b);
     buf_puts(b, ")");
     return 1;
+  }
+  /* A zero-argument USER method called on an exception-typed receiver (a
+     `rescue` variable): the binding is `Exception`, so a method only some user
+     exception classes define has no Crystal form. Emit a per-class case over
+     the program's exception classes that define it; any other runtime class
+     raises Ruby's NoMethodError. Builtin Exception methods keep their arms. */
+  if (recv >= 0 && block < 0 && argc == 0 && name &&
+      comp_ntype(g->c, recv) == TY_EXCEPTION && !cr_is_binop(name)) {
+    static const char *const exc_own[] = {
+      "message", "to_s", "inspect", "backtrace", "backtrace?", "cause", "class",
+      "is_a?", "kind_of?", "instance_of?", "nil?", "==", "!=", "equal?", "hash",
+      "object_id", "exception", "full_message", "detailed_message", "result",
+      "success?", "freeze", "frozen?", "dup", "clone", "respond_to?", "tap",
+      "then", "itself", NULL };
+    int own = 0;
+    for (int i = 0; exc_own[i]; i++) if (sp_streq(name, exc_own[i])) { own = 1; break; }
+    if (!own) {
+      int arms = 0;
+      for (int ci = 0; ci < g->c->nclasses && !arms; ci++) {
+        ClassInfo *cl = &g->c->classes[ci];
+        if (cl->def_node < 0 || cl->is_native_class || cl->is_struct ||
+            cl->is_data || comp_class_is_module(g->c, cl) ||
+            !cr_exception_superclass(g, cl))
+          continue;
+        for (int p9 = ci, guard9 = 0;
+             p9 >= 0 && p9 < g->c->nclasses && guard9 < 64;
+             p9 = g->c->classes[p9].parent, guard9++)
+          for (int s9 = 1; s9 < g->c->nscopes && !arms; s9++)
+            if (g->c->scopes[s9].class_id == p9 && !g->c->scopes[s9].is_cmethod &&
+                g->c->scopes[s9].name && sp_streq(g->c->scopes[s9].name, name))
+              arms = 1;
+      }
+      if (arms) {
+        int et = g->tmp_seq++;
+        g->uses_no_method_error = 1;
+        buf_printf(b, "(case __spe%d = ", et);
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, "\n");
+        for (int ci = 0; ci < g->c->nclasses; ci++) {
+          ClassInfo *cl = &g->c->classes[ci];
+          if (cl->def_node < 0 || cl->is_native_class || cl->is_struct ||
+              cl->is_data || comp_class_is_module(g->c, cl) ||
+              !cr_exception_superclass(g, cl))
+            continue;
+          int has = 0;
+          for (int p9 = ci, guard9 = 0;
+               p9 >= 0 && p9 < g->c->nclasses && guard9 < 64;
+               p9 = g->c->classes[p9].parent, guard9++)
+            for (int s9 = 1; s9 < g->c->nscopes && !has; s9++)
+              if (g->c->scopes[s9].class_id == p9 && !g->c->scopes[s9].is_cmethod &&
+                  g->c->scopes[s9].name && sp_streq(g->c->scopes[s9].name, name))
+                has = 1;
+          if (!has) continue;
+          char cb[512];
+          cr_emitted_class_name(g->c, ci, cb, sizeof cb);
+          if (cb[0])
+            buf_printf(b, "when %s then __spe%d.%s()\n", cb, et, cr_def_name(name));
+        }
+        buf_printf(b, "else raise(NoMethodError.new(\"undefined method '%s' for an instance of \" + sp_ruby_class_name(__spe%d)))\nend)",
+                   name, et);
+        return 1;
+      }
+    }
   }
   const char *rconst = (recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode)
                            ? nt_str(g->nt, recv, "name") : NULL;

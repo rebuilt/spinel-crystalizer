@@ -2868,6 +2868,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       manifest delta, all re-run (one recorded REFUSED→BUILDFAIL exposure, 0 PASS
       regressions, 0 new DIFF), so the next adoption should read **1,706 PASS,
       DIFF 32**, BUILDFAIL **222**, REFUSED **7,197**.
+      Iteration 793 translates `raise <class value>[, msg]` into a per-class
+      chain (an instance re-raise arm for the no-message form, native and
+      constructible user exception classes, a TypeError else) and dispatches a
+      zero-argument user method on a rescued exception over the program's
+      exception classes: `test_raise_class_value_user_method` BUILDFAIL→PASS
+      over a 3-program manifest delta, all re-run (0 PASS regressions, 0 new
+      DIFF), so the next adoption should read **1,707 PASS, DIFF 32**,
+      BUILDFAIL **221**, REFUSED **7,197**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

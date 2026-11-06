@@ -1,18 +1,42 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 792: mut-prepend dispatch — 1 BUILDFAIL→PASS)
-Base commit: `886200414` (iteration 791)
+Last updated: 2026-11-06 (iteration 793: class-value raise + exception dispatch — 1 BUILDFAIL→PASS)
+Base commit: `a5b8df006` (iteration 792)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,703** adopted from `20261106-094727` (a delta over `20261106-085643`
 that ran its 16 emission-changed programs; its transitions are exactly
 iterations 785–787: the five `instance_variable_set` gains, the two mutable
 `dup`/index-store gains, the union `count` and the local array-element `join`,
-plus three recorded REFUSED→BUILDFAIL exposures). **1,706 at HEAD** (790 +1,
-791 +1 and 792 +1 after the run); DIFF
+plus three recorded REFUSED→BUILDFAIL exposures). **1,707 at HEAD** (790 +1,
+791 +1, 792 +1 and 793 +1 after the run); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**; the run's
 DIFF set matches the inventory exactly); BUILDFAIL
-**222 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,197 at HEAD**. Corpus
+**221 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,197 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 793, 2026-11-06): **`raise` with a computed class value, and
+user methods on rescued exceptions (1 BUILDFAIL→PASS).**
+`test_raise_class_value_user_method` fails with `wrong number of arguments for
+'raise'` on `raise k, "one"` / `raise kl, "two"` / `raise(kl)`, then calls
+`e.label` on the rescued exception. `raise <class value>[, msg]` now emits a
+`begin` binding the class (and message) once, then a per-class chain: for the
+NO-MESSAGE form a leading `is_a?(Exception)` arm re-raises an instance; native
+exceptions construct directly; user exception classes only when they have no own
+`initialize` (a typed constructor that cannot take the message would be a build
+error; such a value falls to Ruby's TypeError else arm); anything else raises
+Ruby's `TypeError: exception class/object expected`. A zero-argument USER method
+on a `TY_EXCEPTION` receiver emits a per-class `case` over the program's
+exception classes that define it, else Ruby's NoMethodError naming the runtime
+class (builtin Exception methods keep their arms). Both guards were forced by the
+PASS program `test_rescue_arms_share_a_name` (`raise x` re-raises an INSTANCE;
+`Misplaced#initialize(line)` cannot take a String). Manifest delta 3 programs,
+all re-run: the target BUILDFAIL→**PASS**, byte-identical to CRuby;
+`test_rescue_arms_share_a_name` held PASS; `test_string_handle_initialize_arms`
+held BUILDFAIL. No PASS regression, no new DIFF. Gate green (`JOBS=12`;
+manifest, inventory PASS at 32 rows, ledger agree=108 refuse=19 diverge=2).
+Counts at HEAD: **PASS 1,707 expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 221
+expected / REFUSED 7,197**. Recorded in
+`experiments/2026-11-06-raise-class-value-and-exception-dispatch.md`.
 
 Status (iteration 792, 2026-11-06): **`prepend` on a receiver that may be a
 mutable String (1 BUILDFAIL→PASS).**

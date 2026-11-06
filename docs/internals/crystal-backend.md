@@ -7877,6 +7877,35 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 793: `raise` with a computed class value, and user methods on rescued exceptions (1 BUILDFAIL→PASS) (2026-11-06)
+
+`test_raise_class_value_user_method` fails with `wrong number of arguments for
+'raise'` on `raise k, "one"` / `raise kl, "two"` / `raise(kl)` where the class is
+a runtime value, then calls `e.label` on the rescued exception. Two pieces were
+missing: the class-value raise had no translation, and the rescue binding is
+`Exception`, so a method only the program's exception classes define has no
+Crystal form. `raise <class value>[, msg]` now emits a `begin` binding the class
+(and message) once, then a per-class chain: for the NO-MESSAGE form a leading
+`is_a?(Exception)` arm re-raises an instance; the native Crystal exceptions
+construct directly; user exception classes are included only when they have no
+own `initialize` (a typed constructor that cannot take the message would be a
+build error; such a class value falls to Ruby's TypeError else arm); anything
+else raises Ruby's `TypeError: exception class/object expected`, and the
+no-message form passes the class's Ruby name (Ruby's bare `raise Klass`
+message). A zero-argument USER method on a `TY_EXCEPTION` receiver emits a
+per-class `case` over the program's exception classes that define it, with the
+else raising Ruby's NoMethodError naming the runtime class (builtin Exception
+methods keep their arms). Both guards were forced by the PASS program
+`test_rescue_arms_share_a_name`: `raise x` there re-raises an INSTANCE, and
+`Misplaced#initialize(line)` cannot be constructed from a String. Manifest delta
+3 programs, all re-run: the target BUILDFAIL→**PASS**, byte-identical to CRuby;
+`test_rescue_arms_share_a_name` held PASS; `test_string_handle_initialize_arms`
+held BUILDFAIL. No PASS regression, no new DIFF. Gate green (`JOBS=12`;
+manifest, inventory PASS at 32 rows, ledger agree=108 refuse=19 diverge=2).
+Counts at HEAD: **PASS 1,707 expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 221
+expected / REFUSED 7,197**. Recorded in
+`experiments/2026-11-06-raise-class-value-and-exception-dispatch.md`.
+
 ### M3 iteration 792: `prepend` on a receiver that may be a mutable String (1 BUILDFAIL→PASS) (2026-11-06)
 
 `test_string_boxed_local_container_element` reads
