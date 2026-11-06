@@ -2427,6 +2427,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       2-program manifest delta (0 PASS regressions, 0 new DIFF), so the next
       adoption should read **1,630 PASS, DIFF 31**, BUILDFAIL **266**, REFUSED
       **7,230** (the stale `display` inventory row drops there).
+      Iteration 732 routes a one-argument Hash#merge with a conflict block
+      through the gated `sp_hash_merge_any` when the receiver/argument value
+      kinds disagree or the block answers a third kind (the result is the boxed
+      Hash(SpValue, SpValue), the block still called on typed values; same-kind
+      merges keep Crystal's native form):
+      `test_hash_merge_block_value_widens_user_merge` BUILDFAIL→PASS over a
+      one-program manifest delta (0 PASS regressions, 0 new DIFF), so the next
+      adoption should read **1,631 PASS, DIFF 31**, BUILDFAIL **265**, REFUSED
+      **7,230**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

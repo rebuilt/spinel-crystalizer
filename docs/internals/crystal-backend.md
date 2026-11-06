@@ -7877,6 +7877,27 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 732: a Hash#merge conflict block that widens the value kind (1 BUILDFAIL→PASS) (2026-11-05)
+
+`test_hash_merge_block_value_widens_user_merge` calls
+`{"a"=>1}.merge({"a"=>2}) { |k,o,n| "s#{o+n}" }`, where Ruby widens the result
+hash to the block's String answer; Crystal's `Hash#merge` requires the block to
+answer `V | W`, and its stdlib wrapper cannot express `V != W` at all. A
+one-argument `merge` with a block is now routed through the gated
+`sp_hash_merge_any` when the concrete receiver/argument kinds disagree or the
+block tail answers a third kind: the result is the boxed
+`Hash(SpValue, SpValue)` Ruby's widened hash is, while the block is still
+called on the receiver's and argument's own typed values
+(`block.call(k, h[k], w)`), so its body type-checks unchanged. A same-kind
+merge with a same-kind block keeps Crystal's native `Hash#merge`, so no
+currently building program changes emission. Manifest delta exactly ONE
+program: the target **BUILDFAIL→PASS**, byte-identical to CRuby; no PASS
+regression, no new DIFF. Gate green (`JOBS=12`; manifest PASS, inventory PASS
+at 32 rows with the one stale `display` row, ledger agree=108 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,631 expected / DIFF 31 / EXITDIFF 2 /
+BUILDFAIL 265 expected / REFUSED 7,230**. Recorded in
+`experiments/2026-11-05-hash-merge-block-widen.md`.
+
 ### M3 iteration 731: a class's own self.to_s / self.inspect in every display form (1 DIFF→PASS) (2026-11-05)
 
 `test_class_own_to_s_inspect_display` printed a module's name where Ruby prints

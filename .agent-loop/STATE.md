@@ -1,13 +1,44 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 731: a class's own self.to_s/self.inspect — 1 DIFF→PASS)
-Base commit: `e5ddd4582` (iteration 730)
+Last updated: 2026-11-05 (iteration 732: Hash#merge conflict-block widening — 1 BUILDFAIL→PASS)
+Base commit: `490a2df51` (iteration 731)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,630 at HEAD**
-(725, 728, 729, 730 and 731 landed after the run); DIFF **31 at HEAD** (32
-adopted: 0 fixable, 26 structural / 6 environmental; the `display` row is now
-stale and is removed at adoption); BUILDFAIL **266 at HEAD**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,230 at HEAD**. Corpus is **9,159** programs.
+PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,631 at HEAD**
+(725, 728–731 and 732 landed after the run); DIFF **31 at HEAD** (32 adopted:
+0 fixable, 26 structural / 6 environmental; the `display` row is now stale and
+is removed at adoption); BUILDFAIL **265 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **7,230 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 732, 2026-11-05): **Hash#merge conflict-block widening (1
+BUILDFAIL→PASS).** Crystal's `Hash#merge(other) { |k,old,new| }` requires the
+block to answer `V | W`, and its stdlib wrapper cannot even express `V != W`;
+Ruby widens the result hash to whatever the block answers. A one-argument
+`merge` with a block now goes through the gated `sp_hash_merge_any` when the
+concrete receiver/argument hash kinds disagree or the block tail answers a
+third kind: the result is the boxed `Hash(SpValue, SpValue)` Ruby's widened
+hash is, while the block is still called on the receiver's and argument's own
+typed values so its body type-checks unchanged. A same-kind merge with a
+same-kind block keeps the native spelling (no other program's text changes).
+`test_hash_merge_block_value_widens_user_merge` BUILDFAIL→**PASS**,
+byte-identical to CRuby; manifest delta exactly ONE program; no PASS
+regression, no new DIFF. Gate green (`JOBS=12`; manifest PASS, inventory PASS
+at 32 rows with the one stale `display` row, ledger agree=108 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,631 expected / DIFF 31 / EXITDIFF 2 /
+BUILDFAIL 265 expected / REFUSED 7,230**. Recorded in
+`experiments/2026-11-05-hash-merge-block-widen.md`.
+
+Next item, evidence-ordered: (1) the mutable-String VALUE model; (2) the
+class-value `.new` / raise surface (`test_raise_class_value_user_method`,
+`test_poly_set_backtrace`); (3) the re-iterable enumerator value
+(`peek`/`rewind`; `test_issue_3229`); (4) the bound-method VALUE model (134
+programs; the narrow Hash#to_proc shape is done); (5) a compile-time
+`define_method`; (6) the METHOD-VERSION family (11 DIFF rows);
+(7) `value_leaves_logic` / `nested_while_shared_header`; (8) the
+`Time.parse`/`rfc2822`/`httpdate` class parsers, Time#localtime/#utc,
+Time#to_a and `Time#to_r`; (9) the per-name refusal remainder (`<<` 147,
+`respond_to?` 58); (10) the sibling-namespace compact path
+(`compact_path_ancestor_parent`) needs a hoisted class-declaration pass;
+(11) the BUILDFAIL frontier (265 — re-run the survey for the next singleton).
 
 Status (iteration 731, 2026-11-05): **a class's own self.to_s/self.inspect in
 every display form (1 DIFF→PASS).** `puts`/`print`/a prefixed interpolation

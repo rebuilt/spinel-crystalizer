@@ -365,6 +365,8 @@ typedef struct {
   int uses_dig;         /* Array#dig was emitted through sp_dig (Ruby answers
                            nil for a missing step, TypeError for a non-diggable
                            one); the helper is appended only then. */
+  int uses_hash_merge_any; /* a Hash#merge with a conflict block whose value
+                              widens went through sp_hash_merge_any. */
   int uses_hash_assoc;  /* Hash#assoc/#rassoc went through sp_assoc_any's
                            Hash overload (needs sp_eql). */
   int uses_hash_proc_call; /* Hash#to_proc reached a call/& site. */
@@ -18728,6 +18730,34 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       return 1;
     }
   }
+  /* Ruby's Hash#merge with a conflict block WIDENS the value type to whatever
+     the block answers; Crystal's Hash#merge requires a value in V|W (and its
+     stdlib implementation cannot even take V != W), so `{"a"=>1}.merge({"a"=>2})
+     { |k,o,n| "s#{o+n}" }` is a build error. When the concrete receiver and
+     argument kinds disagree, or the block's tail answers a different kind,
+     build the result through sp_hash_merge_any: a boxed Hash(SpValue, SpValue)
+     (Ruby's widened hash), with the block still called on the TYPED old/new
+     values so its body type-checks unchanged. */
+  if (recv >= 0 && block >= 0 && argc == 1 && sp_streq(name, "merge") &&
+      !cr_user_method_ok(g, name, srt, 0) && ty_is_hash(srt)) {
+    TyKind hk, hv, ak, av;
+    int rv = cr_hash_kv(srt, &hk, &hv);
+    int avo = cr_hash_kv(comp_ntype(g->c, argv[0]), &ak, &av);
+    int body = nt_ref(g->nt, block, "body");
+    int tail = body >= 0 ? cr_tail_stmt(g, body) : -1;
+    TyKind bt = tail >= 0 ? comp_ntype(g->c, tail) : TY_UNKNOWN;
+    if (rv && avo && (hv != av || (bt != TY_UNKNOWN && bt != hv && bt != av))) {
+      g->uses_hash_merge_any = 1;
+      buf_puts(b, "sp_hash_merge_any(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      cr_emit_block(b, g, block, 0, recv, name);
+      return 1;
+    }
+  }
+
   /* Ruby's Hash#update without a block is merge! (both answer self and merge
      the argument's entries in argument order). The block form's callback is
      Ruby's |key, old, new| while Crystal's update yields only the old value, so
@@ -28431,6 +28461,27 @@ char *codegen_program_crystal(const NodeTable *nt) {
 
   /* Hash#replace with matching K/V (see cr_emit_call_special). Appended only
      when used. */
+  /* A Hash#merge whose conflict block widens the value type (see
+     cr_emit_call_special): the boxed hash Ruby's widened result is, with the
+     block called on the receiver's and argument's own typed values (Ruby's
+     widened key/value kind). The argument's unique keys make `h[k]` the old
+     value; the result is rebuilt as SpValues so both kinds fit. */
+  if (g.uses_hash_merge_any) buf_puts(&b,
+    "def sp_hash_merge_any(h : Hash(K, V), other : Hash(K, W), "
+    "&block : (K, V, W) -> R) : Hash(SpValue, SpValue) forall K, V, W, R\n"
+    "  r = Hash(SpValue, SpValue).new\n"
+    "  h.each { |k, v| r[sp_box(k)] = sp_box(v) }\n"
+    "  other.each do |k, w|\n"
+    "    kb = sp_box(k)\n"
+    "    if h.has_key?(k)\n"
+    "      r[kb] = sp_box(block.call(k, h[k], w))\n"
+    "    else\n"
+    "      r[kb] = sp_box(w)\n"
+    "    end\n"
+    "  end\n"
+    "  r\n"
+    "end\n\n");
+
   if (g.uses_hash_replace) buf_puts(&b,
     "def sp_hash_replace(h : Hash(K, V), other : Hash(K, V)) : Hash(K, V) forall K, V\n"
     "  h.clear\n"
