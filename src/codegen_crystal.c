@@ -379,6 +379,9 @@ typedef struct {
                            through sp_nilint_op (Ruby's NoMethodError on nil). */
   int uses_sleep_ret;   /* sleep/Kernel.sleep went through sp_sleep (Ruby answers
                            the Integer seconds slept; Crystal's returns Nil). */
+  int uses_spstr_store_or; /* an index store on a MAYBE-mutable-String receiver
+                           went through sp_spstr_store_or (SpStr/immutable/String
+                           plus the generic container fallback). */
   int uses_ivar_get;    /* instance_variable_get went through sp_ivar_get (a
                            per-class reader, since Crystal's ivars are private). */
   int uses_object_new;  /* `Object.new` was emitted as SpObject.new (Crystal's
@@ -2929,7 +2932,12 @@ static int cr_scan_is_spstr_d(CrGen *g, int id, NameSet *locals, int depth) {
       /* A reader/method of a mutable-string ivar: its emitted answer is
          `String | SpStr`, so passing it on keeps the mutable handle. */
       if (cr_scan_call_returns_spstr_ivar(g, id, locals, depth + 1)) return 1;
-      if (sp_streq(nm, "dup") && cr_scan_is_spstr_d(g, recv, locals, depth + 1)) return 1;
+      /* Ruby's String#dup/clone always answers a MUTABLE String, even off an
+         immutable literal, so it is SpStr for the mutable-handle model. */
+      if ((sp_streq(nm, "dup") || sp_streq(nm, "clone")) &&
+          (comp_ntype(g->c, recv) == TY_STRING ||
+           comp_ntype(g->c, recv) == TY_STRBUF ||
+           cr_scan_is_spstr_d(g, recv, locals, depth + 1))) return 1;
       if (sp_streq(nm, "+") && cr_scan_is_spstr_d(g, recv, locals, depth + 1)) return 1;
       if (sp_streq(nm, "new") &&
           nt_kind(g->nt, recv) == NK_ConstantReadNode &&
@@ -13509,6 +13517,24 @@ static void cr_emit_arg1(CrGen *g, int a, Scope *callee, int idx, Buf *b) {
     buf_puts(b, ").not_nil!");
     return;
   }
+  /* A mutable-String PARAMETER fed `x.dup`/`x.clone`: Ruby's dup is mutable and
+     shares nothing with x, so pass the SpStr spelling the parameter models. */
+  if (callee && idx >= 0 && idx < callee->nparams &&
+      callee->pnames && cr_param_is_spstr(g, callee, callee->pnames[idx]) &&
+      nt_kind(g->nt, a) == NK_CallNode) {
+    const char *dn = nt_str(g->nt, a, "name");
+    int dr = nt_ref(g->nt, a, "receiver");
+    int dac = 0; call_args(g->nt, a, &dac);
+    if (dn && dac == 0 && (sp_streq(dn, "dup") || sp_streq(dn, "clone")) &&
+        dr >= 0 &&
+        (comp_ntype(g->c, dr) == TY_STRING || comp_ntype(g->c, dr) == TY_STRBUF ||
+         cr_value_is_spstr(g, dr))) {
+      buf_puts(b, "SpStr.new(");
+      cr_emit_expr(g, dr, b);
+      buf_puts(b, ")");
+      return;
+    }
+  }
   if (cr_is_multiline_ctl(nt_kind(g->nt, a)) || cr_node_is_blockcall(g, a)) {
     buf_puts(b, "(");
     cr_emit_expr(g, a, b);
@@ -16263,6 +16289,26 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* An index store on a receiver that MAY be a mutable String (a marked
+     String|SpStr parameter): SpStr takes it in place, an immutable String raises
+     Ruby's frozen error, and every other kind keeps the container store. This
+     runs before the poly-hash-param arm, which would otherwise route the
+     parameter through the generic container dispatcher. */
+  if (recv >= 0 && sp_streq(name, "[]=") && argc == 2 &&
+      (cr_read_is_spstr(g, recv) || cr_read_is_spstr_param(g, recv) ||
+       cr_value_is_spstr(g, recv) || cr_value_may_spstr(g, recv)) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    g->uses_spstr_store_or = 1;
+    g->uses_no_method_error = 1;
+    buf_puts(b, "sp_spstr_store_or(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[1], b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* A poly hash parameter is emitted as Hash(SpValue, SpValue): a store boxes
      both operands even when the receiver is not a pinned local. The receiver is
      parenthesized because it can be a multi-line `case`/`if` value
@@ -26352,12 +26398,15 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
                 arm, so when one side is a String the emitted value IS a String.
                 A poly value of any other shape has no such guarantee (a poly
                 array reaching SpStr.new does not compile). */
-             (cr_dup_or_stringish(g, dr))) &&
+             (cr_dup_or_stringish(g, dr)) ||
+             (comp_ntype(g->c, dr) == TY_POLY && cr_recv_is_poly_param(g, dr))) &&
             !cr_value_is_spstr(g, dr) &&
             cr_local_mutated_string(g, comp_scope_of(g->c, id), name)) {
           cr_indent(b, indent);
           buf_printf(b, "%s = SpStr.new(", cr_local(name));
+          if (comp_ntype(g->c, dr) == TY_POLY) buf_puts(b, "(");
           cr_emit_expr(g, dr, b);
+          if (comp_ntype(g->c, dr) == TY_POLY) buf_puts(b, ").to_s");
           buf_puts(b, ")\n");
           nameset_add(&g->locals, name);
           nameset_add(&g->spstr_locals, name);
@@ -30482,6 +30531,27 @@ char *codegen_program_crystal(const NodeTable *nt) {
       buf_printf(&b, "%s = \"spinel 4.0.7 [x86_64-linux]\"\n", n);
   }
   if (g.engine_consts.n) buf_puts(&b, "\n");
+
+  /* An index store on a receiver that may be a mutable String: SpStr takes it
+     in place, an immutable String is Ruby's FrozenError (a named message), and
+     every other kind keeps the generic container store. Appended when used. */
+  if (g.uses_spstr_store_or) buf_puts(&b,
+    "def sp_spstr_store_or(h : SpStr, k : Int, v)\n"
+    "  h[k] = v\n"
+    "  v\n"
+    "end\n"
+    "def sp_spstr_store_or(h : String, k : Int, v)\n"
+    "  raise Exception.new(\"can't modify frozen String: #{h.inspect}\")\n"
+    "end\n"
+    "def sp_spstr_store_or(h : Hash, k, v)\n"
+    "  sp_hash_store_any(h, k, v)\n"
+    "end\n"
+    "def sp_spstr_store_or(h : Array, k, v)\n"
+    "  sp_hash_store_any(h, k, v)\n"
+    "end\n"
+    "def sp_spstr_store_or(h : Nil, k, v)\n"
+    "  raise NoMethodError.new(\"undefined method '[]=' for nil\")\n"
+    "end\n\n");
 
   if (g.uses_sleep_ret) buf_puts(&b,
     "def sp_sleep(secs : Number) : Int64\n"

@@ -1,15 +1,39 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 782: RUBY_* engine constants — 2 BUILDFAIL→PASS)
-Base commit: `fb822b060` (iteration 781)
+Last updated: 2026-11-06 (iteration 783: mutable dup arg + String|SpStr index store — 2 gains)
+Base commit: `9d95def44` (iteration 782)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,687** adopted from `20261106-073033` (a delta over `20261106-063737`
 that ran its 231 emission-changed programs; its 4 gains are exactly iterations
-775, 776, 777 and 778). **1,694 at HEAD** (780 +1, 781 +4 and 782 +2 after the run); DIFF
+775, 776, 777 and 778). **1,696 at HEAD** (780 +1, 781 +4, 782 +2 and 783 +2 after the run); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**; the run's
 DIFF set matches the inventory exactly); BUILDFAIL
-**224 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,207 at HEAD**. Corpus
+**224 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,205 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 783, 2026-11-06): **mutable-String `dup` as a call argument
+and a String|SpStr index store (2 gains).**
+`test_issue_3172` fails on `f("hot".dup)` with `word[0] = "z"` and on
+`c = word.dup; c[i] = "z"`. Three seams were measured: the mutability scan only
+recognised `dup` of an already-SpStr receiver (Ruby's `dup` of a literal is
+mutable); the marked `String | SpStr` parameter still received the immutable
+`"hot".dup()` argument; and an index store on `String | SpStr` fell into the
+generic `sp_hash_store_any`, whose `else` arm does not compile for String. The
+fixes: `cr_scan_is_spstr_d` treats `dup`/`clone` of a String/StrBuf as mutable;
+`cr_emit_arg1` passes `SpStr.new(<recv>)` for a dup argument of a marked
+parameter; an index store on a may-be-SpStr receiver goes through
+`sp_spstr_store_or` before the poly-hash-param arm (SpStr stores in place, an
+immutable String raises the frozen message, Hash/Array keep
+`sp_hash_store_any`, nil raises NoMethodError); and the local `dup`-to-SpStr
+binding accepts a POLY parameter receiver (`SpStr.new((recv).to_s)`) when the
+local is mutated. Manifest delta 5 programs, all re-run: `test_issue_3172`
+BUILDFAIL→**PASS** and `test_string_index_write_boxed` REFUSED→**PASS**,
+byte-identical to CRuby; one recorded REFUSED→BUILDFAIL exposure
+(`test_dup_untyped_index_write_shape`); two held. No PASS regression, no new
+DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,696 expected / DIFF 32
+/ EXITDIFF 2 / BUILDFAIL 224 expected / REFUSED 7,205**. Recorded in
+`experiments/2026-11-06-mutable-dup-arg-and-store.md`.
 
 Status (iteration 782, 2026-11-06): **the RUBY_* engine constants a program
 reads are defined once, gated on use (2 BUILDFAIL→PASS).**

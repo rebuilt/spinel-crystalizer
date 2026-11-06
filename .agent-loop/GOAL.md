@@ -2809,6 +2809,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       a 2-program manifest delta, both re-run (0 PASS regressions, 0 new DIFF),
       so the next adoption should read **1,694 PASS, DIFF 32**, BUILDFAIL
       **224**, REFUSED **7,207**.
+      Iteration 783 models Ruby's mutable `String#dup` as a call argument and
+      adds a `String | SpStr` index store (`sp_spstr_store_or`, with the
+      immutable/frozen, container and nil arms) and a POLY-parameter dup
+      binding: `test_issue_3172` BUILDFAIL→PASS and
+      `test_string_index_write_boxed` REFUSED→PASS over a 5-program manifest
+      delta, all re-run (one recorded REFUSED→BUILDFAIL exposure, 0 PASS
+      regressions, 0 new DIFF), so the next adoption should read **1,696 PASS,
+      DIFF 32**, BUILDFAIL **224**, REFUSED **7,205**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made
