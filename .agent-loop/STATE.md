@@ -1,13 +1,29 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 759: literal predicate fold — 2 BUILDFAIL→PASS)
-Base commit: `8f4fbdd47` (iteration 758)
+Last updated: 2026-11-06 (iteration 760: Symbol#id2name — 1 BUILDFAIL→PASS)
+Base commit: `31b0ab63b` (iteration 759)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,660** adopted from `20261105-233409` (0 regressions vs the 1,622
-baseline), **1,668 at HEAD** (754–755 and 757–759 landed after the run); DIFF
+baseline), **1,669 at HEAD** (754–755 and 757–760 landed after the run); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL
-**248 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,209 at HEAD**. Corpus
+**248 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 760, 2026-11-06): **Symbol#id2name is to_s, through a
+fresh-literal cast (1 BUILDFAIL→PASS).** `test_boxed_symbol_id2name_user` reads
+`[:sym, Named.new][0].id2name`. `Symbol#id2name` is Ruby's symbol name and
+Crystal spells it `to_s`; the translate rule now fires for a definite
+`TY_SYMBOL` receiver OR a fresh-array-literal constant-index read whose
+selected element is a SymbolNode (`cr_fresh_read_symbol`) — that read is
+emitted `.as(Symbol)` even though the analyzer types it a union. A program
+class's own `id2name` keeps its method through the user-method gate. Manifest
+delta 2 programs: the target BUILDFAIL→**PASS**, byte-identical to CRuby, plus
+one recorded REFUSED→BUILDFAIL exposure
+(`test_symbol_id2name_ruby_desc_minmax`). No PASS regression, no new DIFF. Gate
+green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger agree=108
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,669 expected / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 248 expected / REFUSED 7,208**. Recorded in
+`experiments/2026-11-06-symbol-id2name.md`.
 
 Status (iteration 759, 2026-11-06): **a literal `if`/ternary predicate folds at
 emission time (2 BUILDFAIL→PASS).** `test_poly_face_nilable_param` calls its

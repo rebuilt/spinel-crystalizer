@@ -7877,6 +7877,23 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 760: Symbol#id2name is to_s, through a fresh-literal cast (1 BUILDFAIL→PASS) (2026-11-06)
+
+`test_boxed_symbol_id2name_user` reads `[:sym, Named.new][0].id2name`.
+`Symbol#id2name` is Ruby's symbol name and Crystal spells it `to_s`; the
+translate rule fires for a definite `TY_SYMBOL` receiver OR for a
+fresh-array-literal constant-index read whose selected element is a SymbolNode
+(`cr_fresh_read_symbol`) — that read is emitted `.as(Symbol)` even though the
+analyzer types it a union. A program class's own `id2name` (def or
+attr_reader) keeps its method through the user-method gate. Manifest delta 2
+programs: the target BUILDFAIL→**PASS**, byte-identical to CRuby, plus one
+recorded REFUSED→BUILDFAIL exposure
+(`test_symbol_id2name_ruby_desc_minmax`). No PASS regression, no new DIFF. Gate
+green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger agree=108
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,669 expected / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 248 expected / REFUSED 7,208**. Recorded in
+`experiments/2026-11-06-symbol-id2name.md`.
+
 ### M3 iteration 759: a literal `if`/ternary predicate folds at emission time (2 BUILDFAIL→PASS) (2026-11-06)
 
 `test_poly_face_nilable_param` calls its helpers with

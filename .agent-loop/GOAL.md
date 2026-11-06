@@ -2651,6 +2651,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_poly_string_length_chars` BUILDFAIL→PASS over a 13-program manifest
       delta (0 PASS regressions, 0 new DIFF), so the next adoption should read
       **1,668 PASS, DIFF 32**, BUILDFAIL **248**, REFUSED **7,209**.
+      Iteration 760 translates `Symbol#id2name` to `to_s` (including a
+      fresh-literal index read cast to Symbol):
+      `test_boxed_symbol_id2name_user` BUILDFAIL→PASS over a 2-program manifest
+      delta (one recorded REFUSED→BUILDFAIL exposure; 0 PASS regressions, 0 new
+      DIFF), so the next adoption should read **1,669 PASS, DIFF 32**,
+      BUILDFAIL **248**, REFUSED **7,208**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

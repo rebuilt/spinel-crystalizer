@@ -9226,6 +9226,28 @@ static int cr_any_method_named(CrGen *g, const char *n) {
   return 0;
 }
 
+/* Is `id` a fresh-array-literal index read at a constant index whose selected
+   element is a Symbol? (`[:sym, Named.new][0]` — the index emitter casts it to
+   Symbol, so the receiver's Crystal type is Symbol even though the analyzer
+   calls it a union.) */
+static int cr_fresh_read_symbol(CrGen *g, int id) {
+  id = cr_peek(g, id);
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *n = nt_str(g->nt, id, "name");
+  int ac = 0;
+  const int *av = call_args(g->nt, id, &ac);
+  if (!n || !sp_streq(n, "[]") || ac != 1 || !av) return 0;
+  int r = nt_ref(g->nt, id, "receiver");
+  if (r < 0 || nt_kind(g->nt, r) != NK_ArrayNode) return 0;
+  if (nt_kind(g->nt, av[0]) != NK_IntegerNode) return 0;
+  int en = 0;
+  const int *els = nt_arr(g->nt, r, "elements", &en);
+  long long ix = nt_int(g->nt, av[0], "value", -1);
+  if (ix < 0) ix += en;
+  if (ix < 0 || ix >= en) return 0;
+  return nt_kind(g->nt, els[(int)ix]) == NK_SymbolNode;
+}
+
 static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) {
   /* Ruby's Hash#value? is Hash#has_value?. */
   if (sp_streq(n, "value?") && recv >= 0) {
@@ -9354,6 +9376,11 @@ static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) 
     return "ends_with?";
   }
   if (sp_streq(n, "exclude_end?"))  return "excludes_end?";
+  /* Ruby's Symbol#id2name IS the symbol's name; Crystal spells it to_s. A
+     program class's own id2name keeps its method (the user-method gate). */
+  if (sp_streq(n, "id2name") && recv >= 0 &&
+      (comp_ntype(g->c, recv) == TY_SYMBOL || cr_fresh_read_symbol(g, recv)))
+    return "to_s";
   /* Ruby's Hash#each_pair is an alias of Hash#each; Crystal spells it `each`
      (a block gets key, value; a blockless call is the pair iterator). */
   if (sp_streq(n, "each_pair") && recv >= 0) {
