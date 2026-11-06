@@ -2552,6 +2552,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       manifest delta (0 PASS regressions, 0 new DIFF; the other moved to its
       hoisting seam), so the next adoption should read **1,652 PASS, DIFF 31**,
       BUILDFAIL **264**, REFUSED **7,210**.
+      Iteration 747 synthesizes Struct-block `define_method` under LITERAL
+      conditions (`cr_struct_static_pred` + `cr_emit_struct_defines`, including
+      `elsif`/`else` chains and a literal-symbol `each`), refusing a
+      non-static condition by name and recording the names for the
+      `respond_to?` fold: `test_struct_block_define_method_cond`
+      REFUSED→PASS over a one-program manifest delta (0 PASS regressions, 0 new
+      DIFF), so the next adoption should read **1,653 PASS, DIFF 31**,
+      BUILDFAIL **264**, REFUSED **7,209**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

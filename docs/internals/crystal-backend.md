@@ -7877,6 +7877,31 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 747: Struct-block `define_method` under literal conditions (1 REFUSED→PASS) (2026-11-05)
+
+The third `respond_to?` exposure, `test_struct_block_define_method_cond`: a
+Struct block's `define_method` calls produced no methods at all (the analyzer
+registers no def, and the emitter dropped the block body), and the test puts
+them under literal conditions (`if true`, `if 1`, `unless true … else`, `if
+false … elsif true`) plus a literal-symbol `[...].each { |n| define_method(n)
+{ n } }`. `cr_emit_struct_defines` walks the Struct block with a static
+condition evaluator (`cr_struct_static_pred`: True/False/Nil/Integer/Float and
+literal containers), follows `elsif`/`else`, and synthesizes
+`def <name>; <one-expression body>; end` for each live
+`define_method(:name) { expr }`; the literal-symbol each defines one method per
+symbol answering that Symbol. A condition that is NOT statically known is a
+named refusal (defining or not would silently pick a branch). Synthesized names
+are recorded in `struct_defs` so the `respond_to?` fold answers for them, and
+the bodies are emitted with `g->cur_class` set to the Struct class so member
+readers resolve. Manifest delta exactly ONE program: the target
+REFUSED→**PASS**, byte-identical to CRuby; `test_struct_block_define_method_cond_unused`
+keeps its refusal (runtime `ENV` condition). No PASS regression, no new DIFF.
+Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows with the stale
+`display` row, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS
+1,653 expected / DIFF 31 / EXITDIFF 2 / BUILDFAIL 264 expected / REFUSED
+7,209**. Recorded in
+`experiments/2026-11-05-struct-block-define-method.md`.
+
 ### M3 iteration 746: a constant path resolved to a class outside its parent (1 REFUSED→PASS) (2026-11-05)
 
 The second `respond_to?` exposure, `test_class_header_alias_other_scope`, has

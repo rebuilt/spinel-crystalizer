@@ -367,6 +367,8 @@ typedef struct {
                            one); the helper is appended only then. */
   int uses_str_hash_to_poly; /* a String-keyed concrete Hash widened to
                                 Hash(String, SpValue) at a poly-slot local. */
+  NameSet struct_defs;  /* "c<ci>:<name>" methods synthesized from a Struct
+                           block's literal-conditioned define_method. */
   int uses_mut_slice;   /* a mutable-String `s[start, len]` slice. */
   int uses_hash_to_boxed; /* a concrete Hash widened to the boxed carrier at a
                              local whose slot the analyzer made poly. */
@@ -982,6 +984,151 @@ static int cr_subtree_calls_next(CrGen *g, int id);
 static void cr_emit_sp_box_overload(Compiler *c, int ci, Buf *b, int is_module);
 static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
                           int depth, int node);
+/* A literal predicate's truthiness for the Struct-block define_method fold:
+   1 true, 0 false, -1 not statically known. */
+static int cr_struct_static_pred(CrGen *g, int id) {
+  if (id < 0) return -1;
+  switch (nt_kind(g->nt, id)) {
+    case NK_TrueNode: return 1;
+    case NK_FalseNode: case NK_NilNode: return 0;
+    case NK_IntegerNode: return nt_int(g->nt, id, "value", 0) != 0;
+    case NK_FloatNode: return 1;
+    case NK_StringNode: case NK_SymbolNode: case NK_ArrayNode:
+    case NK_HashNode: case NK_RangeNode:
+      return 1;
+    default: return -1;
+  }
+}
+
+/* The single expression a synthesized method answers, or -1 when the block is
+   not a one-expression body. */
+static int cr_struct_block_expr(CrGen *g, int block) {
+  int body = block >= 0 ? nt_ref(g->nt, block, "body") : -1;
+  if (body < 0) return -1;
+  if (nt_kind(g->nt, body) == NK_StatementsNode) {
+    int n = 0;
+    const int *a = nt_arr(g->nt, body, "body", &n);
+    return n == 1 ? a[0] : -1;
+  }
+  return body;
+}
+
+static void cr_emit_struct_def_method(CrGen *g, int ci, const char *name,
+                                      int body, Buf *b) {
+  int savc = g->cur_class;
+  Scope *savm = g->cur_meth;
+  g->cur_class = ci;
+  g->cur_meth = NULL;
+  cr_indent(b, 1);
+  buf_printf(b, "def %s\n", name);
+  cr_indent(b, 2);
+  cr_emit_expr(g, body, b);
+  buf_puts(b, "\n");
+  cr_indent(b, 1);
+  buf_puts(b, "end\n");
+  g->cur_class = savc;
+  g->cur_meth = savm;
+  char key[192];
+  snprintf(key, sizeof key, "c%d:%s", ci, name);
+  nameset_add_copy(&g->struct_defs, key);
+}
+
+/* Walk a Struct block's statements under LITERAL conditions and synthesize a
+   method for each `define_method(:name) { expr }` the interpreter would define.
+   A condition that is not statically known is refused by name: defining the
+   method or not would silently pick one branch. */
+static void cr_struct_define_stmt(CrGen *g, int ci, int id, Buf *b);
+
+static void cr_emit_struct_defines(CrGen *g, int ci, int stmts, Buf *b) {
+  if (stmts < 0) return;
+  if (nt_kind(g->nt, stmts) == NK_ElseNode) stmts = nt_ref(g->nt, stmts, "statements");
+  if (stmts < 0) return;
+  if (nt_kind(g->nt, stmts) == NK_IfNode || nt_kind(g->nt, stmts) == NK_UnlessNode) {
+    cr_struct_define_stmt(g, ci, stmts, b);
+    return;
+  }
+  int n = 0;
+  const int *body = nt_arr(g->nt, stmts, "body", &n);
+  for (int i = 0; i < n; i++)
+    cr_struct_define_stmt(g, ci, body[i], b);
+}
+
+static void cr_struct_define_stmt(CrGen *g, int ci, int id, Buf *b) {
+    NodeKind k = nt_kind(g->nt, id);
+    if (k == NK_IfNode || k == NK_UnlessNode) {
+      int pred = nt_ref(g->nt, id, "predicate");
+      int t = cr_struct_static_pred(g, pred);
+      if (t < 0) {
+        cr_mark_unsupported(g, id, "a Struct-block define_method under a "
+                                  "condition this backend cannot decide "
+                                  "statically");
+        return;
+      }
+      if (k == NK_UnlessNode) t = !t;
+      int branch = t ? nt_ref(g->nt, id, "statements")
+                     : nt_ref(g->nt, id, k == NK_UnlessNode ? "else_clause"
+                                                            : "subsequent");
+      if (branch >= 0)
+        cr_emit_struct_defines(g, ci, branch, b);
+      return;
+    }
+    if (k != NK_CallNode) return;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm) return;
+    int ac = 0;
+    const int *av = call_args(g->nt, id, &ac);
+    int blk = nt_ref(g->nt, id, "block");
+    if (sp_streq(nm, "define_method") && nt_ref(g->nt, id, "receiver") < 0 &&
+        ac == 1 && blk >= 0 && nt_kind(g->nt, av[0]) == NK_SymbolNode) {
+      const char *mn = nt_str(g->nt, av[0], "value");
+      int bex = cr_struct_block_expr(g, blk);
+      if (mn && bex >= 0) cr_emit_struct_def_method(g, ci, mn, bex, b);
+      else if (mn)
+        cr_mark_unsupported(g, id, "a define_method whose block is not one "
+                                  "expression");
+      return;
+    }
+    /* `[:a, :b].each { |n| define_method(n) { <n> } }`: the literal symbols
+       are the method names and the inner body answers the name. */
+    if (sp_streq(nm, "each") && ac == 0 && blk >= 0 &&
+        nt_kind(g->nt, nt_ref(g->nt, id, "receiver")) == NK_ArrayNode) {
+      int recv = nt_ref(g->nt, id, "receiver");
+      int pn = 0;
+      const int *pel = nt_arr(g->nt, recv, "elements", &pn);
+      int params = nt_ref(g->nt, blk, "parameters");
+      int inner = params >= 0 ? nt_ref(g->nt, params, "parameters") : -1;
+      if (inner < 0) inner = params;
+      int nr = 0;
+      const int *reqs = inner >= 0 ? nt_arr(g->nt, inner, "requireds", &nr) : NULL;
+      const char *pv = nr == 1 ? nt_str(g->nt, reqs[0], "name") : NULL;
+      int ibody = nt_ref(g->nt, blk, "body");
+      int ii = (ibody >= 0 && nt_kind(g->nt, ibody) == NK_StatementsNode) ? 0 : -1;
+      const int *ibs = NULL;
+      if (ii == 0) { int m2 = 0; ibs = nt_arr(g->nt, ibody, "body", &m2); ii = m2; }
+      int dm = (ii == 1) ? ibs[0] : -1;
+      int ok_each = pv && dm >= 0 && nt_kind(g->nt, dm) == NK_CallNode &&
+                    sp_streq(nt_str(g->nt, dm, "name") ? nt_str(g->nt, dm, "name") : "",
+                             "define_method");
+      if (!ok_each) return;
+      int dac = 0; const int *dav = call_args(g->nt, dm, &dac);
+      int dblk = nt_ref(g->nt, dm, "block");
+      int dexpr = cr_struct_block_expr(g, dblk);
+      if (dac != 1 || dexpr < 0 || nt_kind(g->nt, dav[0]) != NK_LocalVariableReadNode ||
+          !sp_streq(nt_str(g->nt, dav[0], "name"), pv) ||
+          nt_kind(g->nt, dexpr) != NK_LocalVariableReadNode ||
+          !sp_streq(nt_str(g->nt, dexpr, "name"), pv)) {
+        cr_mark_unsupported(g, dm, "a define_method in a literal each whose "
+                                  "name or body is not the block parameter");
+        return;
+      }
+      for (int e = 0; e < pn; e++) {
+        if (nt_kind(g->nt, pel[e]) != NK_SymbolNode) continue;
+        const char *sn = nt_str(g->nt, pel[e], "value");
+        if (sn) cr_emit_struct_def_method(g, ci, sn, pel[e], b);
+      }
+    }
+}
+
 static void cr_emit_method(CrGen *g, Scope *s, Buf *b);
 static int cr_single_expr(const NodeTable *nt, int stmts_id);
 static int cr_tail_stmt(CrGen *g, int body);
@@ -16446,6 +16593,11 @@ static int cr_class_answers_method(CrGen *g, int ci, const char *m) {
           strncmp(w, m, wl) == 0)
         return 1;
     }
+    {
+      char sk[192];
+      snprintf(sk, sizeof sk, "c%d:%s", c, m);
+      if (nameset_has(&g->struct_defs, sk)) return 1;
+    }
     if (cl->is_struct && !cl->is_data &&
         (sp_streq(m, "to_a") || sp_streq(m, "to_h") || sp_streq(m, "values") ||
          sp_streq(m, "members") || sp_streq(m, "dig") ||
@@ -27356,6 +27508,19 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
     if (win >= 0 && nt_kind(g->nt, barr[win]) == NK_DefNode) continue;
     buf_printf(b, "  def %s=(v)\n    @%s = v\n  end\n", ci->writers[i], ci->writers[i]);
   }
+  /* A Struct block's literal-conditioned define_method calls: the analyzer
+     registers no def for them, so synthesize the methods the interpreter
+     would define (see cr_emit_struct_defines). */
+  if (!is_module && ci->is_struct && !ci->is_data && ci->def_node >= 0 &&
+      nt_kind(g->nt, ci->def_node) == NK_ConstantWriteNode) {
+    int sval = nt_ref(g->nt, ci->def_node, "value");
+    if (sval >= 0 && nt_kind(g->nt, sval) == NK_CallNode) {
+      int sblk = nt_ref(g->nt, sval, "block");
+      if (sblk >= 0)
+        cr_emit_struct_defines(g, (int)(ci - g->c->classes),
+                               nt_ref(g->nt, sblk, "body"), b);
+    }
+  }
   /* Ruby's Hash keys compare with eql?, while Crystal's Hash uses ==; a class
      that defines eql? and leaves == at Object's identity must therefore answer
      == through its own eql? so key lookups agree. Only the synthesized case
@@ -32241,6 +32406,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   free(g.boxed_locals.names);
   free(g.spstr_locals.names);
   free(g.spstr_arrays.names);
+  free(g.struct_defs.names);
   free(g.spstr_hashes.names);
   free(g.default_hashes.names);
   free(g.spstr_params.names);

@@ -1,13 +1,35 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 746: alias constant path — 1 REFUSED→PASS)
-Base commit: `7bc20803e` (iteration 745)
+Last updated: 2026-11-05 (iteration 747: Struct-block define_method — 1 REFUSED→PASS)
+Base commit: `f748ed79e` (iteration 746)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,652 at HEAD**
-(725, 728–746 landed after the run); DIFF **31 at HEAD** (32 adopted:
+PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,653 at HEAD**
+(725, 728–747 landed after the run); DIFF **31 at HEAD** (32 adopted:
 0 fixable, 26 structural / 6 environmental; the `display` row is now stale and
 is removed at adoption); BUILDFAIL **264 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,210 at HEAD**. Corpus is **9,159** programs.
+REFUSED **7,209 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 747, 2026-11-05): **Struct-block `define_method` under
+literal conditions (1 REFUSED→PASS).** A Struct block's `define_method`
+produced no methods at all (the analyzer registers no def and the emitter
+dropped the block body). `cr_emit_struct_defines` now walks the block with a
+static condition evaluator (`cr_struct_static_pred`: True/False/Nil/Integer/
+Float and literal containers), follows `elsif`/`else`, and synthesizes
+`def <name>; <one-expression body>; end` for each live
+`define_method(:name) { expr }`; a literal-symbol each whose name and body are
+the block parameter defines one method per symbol answering that Symbol. A
+condition that is NOT statically known is a named refusal (defining or not
+would silently pick a branch). Synthesized names go into `struct_defs` so the
+`respond_to?` fold answers for them; bodies are emitted with `g->cur_class` set
+to the Struct class so member readers resolve.
+`test_struct_block_define_method_cond` REFUSED→**PASS**, byte-identical to
+CRuby; `test_struct_block_define_method_cond_unused` keeps its refusal
+(runtime ENV condition). Manifest delta exactly ONE program; no PASS
+regression, no new DIFF. Gate green (`JOBS=12`; manifest PASS, inventory PASS
+at 32 rows with the stale `display` row, ledger agree=108 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,653 expected / DIFF 31 / EXITDIFF 2 /
+BUILDFAIL 264 expected / REFUSED 7,209**. Recorded in
+`experiments/2026-11-05-struct-block-define-method.md`.
 
 Status (iteration 746, 2026-11-05): **a constant path resolved to a class
 outside its parent (1 REFUSED→PASS).** `test_class_header_alias_other_scope`
@@ -121,12 +143,13 @@ refuse=19 diverge=2). Counts at HEAD: **PASS 1,647 expected / DIFF 31 /
 EXITDIFF 2 / BUILDFAIL 260 expected / REFUSED 7,219**. Recorded in
 `experiments/2026-11-05-mut-str-slice.md`.
 
-Next item, evidence-ordered: (1) the remaining `respond_to?` exposure seams
-(`test_compact_class_path_same_leaf`: a `class Top::Foo` inside `module M`
-needs a hoisted cross-namespace declaration plus qualification of the body's
-lexical constants; `test_struct_block_define_method_cond`: a compile-time
-`define_method` in literal conditionals) and `respond_to?` on poly/builtin
-receivers (a runtime answered from the raw value's kind); (2) the class-VALUE model as ONE rung (measured
+Next item, evidence-ordered: (1) `test_compact_class_path_same_leaf`'s
+`class Top::Foo` inside `module M`: Crystal accepts `class ::Top::Foo` in
+place, but the body's lexical constants (`M__LIM`) are then out of scope — the
+unblock is qualifying those reads through the physically enclosing module; (2)
+a general compile-time `define_method` (the analyzer registers no def; the
+Struct-block literal-condition fold is a first slice) and the class-macro
+family (86 programs mention define_method); (3) the class-VALUE model as ONE rung (measured
 pieces are in `experiments/2026-11-05-class-value-raise-measured.md`): an
 `SpClassName`-backed `.new`/`set_backtrace`/`backtrace` surface (so
 `test_poly_set_backtrace`'s `klass.new msg` works), a runtime `.new` over a
