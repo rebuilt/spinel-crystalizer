@@ -2470,6 +2470,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       BUILDFAIL→PASS over a 2-program manifest delta (0 PASS regressions, 0 new
       DIFF), so the next adoption should read **1,637 PASS, DIFF 31**,
       BUILDFAIL **260**, REFUSED **7,229**.
+      Iteration 737 admits a user-object element to the fresh mixed-literal
+      constant-index cast (`[Obj.new, 1][0].as(Obj)`), closing the recorded
+      object-or-int union bracket seam at the receiver's creation:
+      `test_hash_each_store_beside_appending_aset` BUILDFAIL→PASS over a
+      15-program manifest delta (6 PASS held, 9 BUILDFAIL held, 0 PASS
+      regressions, 0 new DIFF), so the next adoption should read **1,638 PASS,
+      DIFF 31**, BUILDFAIL **259**, REFUSED **7,229**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

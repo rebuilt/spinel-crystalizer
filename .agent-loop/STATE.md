@@ -1,13 +1,47 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 736: dup into a widened hash slot — 2 BUILDFAIL→PASS)
-Base commit: `38d84366c` (iteration 735)
+Last updated: 2026-11-05 (iteration 737: fresh-literal object cast — 1 BUILDFAIL→PASS)
+Base commit: `552cf2553` (iteration 736)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,637 at HEAD**
-(725, 728–735 and 736 landed after the run); DIFF **31 at HEAD** (32 adopted:
+PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,638 at HEAD**
+(725, 728–736 and 737 landed after the run); DIFF **31 at HEAD** (32 adopted:
 0 fixable, 26 structural / 6 environmental; the `display` row is now stale and
-is removed at adoption); BUILDFAIL **260 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+is removed at adoption); BUILDFAIL **259 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,229 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 737, 2026-11-05): **a fresh mixed literal read at a constant
+index casts object elements too (1 BUILDFAIL→PASS).** The recorded union
+`[]`/`[]=` seam (`boxed = [OtherContainer.new, 1].first; boxed["k"] ||=
++"Lin"`) is closed at the RECEIVER's creation instead of by per-kind dispatch:
+`cr_fresh_literal_elem_ty` already casts a fresh mixed-literal read at a
+proven in-range constant index to the selected element's type, but only for
+scalar elements; the gate now also admits a user OBJECT element. The index is
+in range, so the read is exactly that element and the cast is exact, giving
+the local the concrete class its bracket read/write answers. Manifest delta 15
+programs (every fresh mixed literal with an object element read at a constant
+index); all 15 re-ran: 6 PASS held, 9 kept their BUILDFAIL, and the only
+transition is `test_hash_each_store_beside_appending_aset` BUILDFAIL→**PASS**,
+byte-identical to CRuby. No PASS regression, no new DIFF. Gate green
+(`JOBS=12`; manifest PASS, inventory PASS at 32 rows with the stale `display`
+row, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,638
+expected / DIFF 31 / EXITDIFF 2 / BUILDFAIL 259 expected / REFUSED 7,229**.
+Recorded in `experiments/2026-11-05-fresh-literal-object-cast.md`.
+
+Next item, evidence-ordered: (1) the value-identity half of the mutable-String
+VALUE model — the ivar `Hash(String, String)` receiving a `String | SpStr`
+parameter, where the generic `sp_hash_store_any` else arm must take the value
+(after that program's own @h widening); (2) the class-value `.new` / raise
+surface (`test_raise_class_value_user_method`, `test_poly_set_backtrace`;
+`test_string_handle_initialize_arms` additionally needs `raise k, msg` and the
+value-position ivar `.to_i64` for a size read); (3) the bound-method VALUE
+model (134 programs); (4) a compile-time `define_method`; (5) the
+METHOD-VERSION family (11 DIFF rows); (6) `value_leaves_logic` /
+`nested_while_shared_header`; (7) the `Time.parse`/`rfc2822`/`httpdate` class
+parsers, Time#localtime/#utc, Time#to_a and `Time#to_r`; (8) the per-name
+refusal remainder (`<<` 147, `respond_to?` 58); (9) the sibling-namespace
+compact path (`compact_path_ancestor_parent`) needs a hoisted class-declaration
+pass; (10) the BUILDFAIL frontier (259 — re-run the survey for the next
+singleton).
 
 Status (iteration 736, 2026-11-05): **a concrete hash dup'd into a widened
 slot gets the boxed carrier (2 BUILDFAIL→PASS).** `merged =

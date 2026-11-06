@@ -7877,6 +7877,26 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 737: a fresh mixed literal read casts object elements too (1 BUILDFAIL→PASS) (2026-11-05)
+
+`test_hash_each_store_beside_appending_aset`'s `boxed = [OtherContainer.new,
+1].first; boxed["k"] ||= +"Lin"` narrowed the fresh literal to a constant
+index read (`[OtherContainer.new(), 1_i64][0_i64]`) but not its TYPE, so the
+local stayed `(Int64 | OtherContainer)` and the bracket read/write did not
+compile. `cr_fresh_literal_elem_ty` already casts a fresh mixed-literal read
+at a proven in-range constant index to the selected element's type, but only
+for scalar elements; the gate now also admits a user OBJECT element. The index
+is in range, so the read answers exactly that element and the cast is exact,
+giving the local the concrete class its later calls need — no per-kind union
+dispatch and no runtime change. Manifest delta 15 programs (every fresh mixed
+literal with an object element read at a constant index); all 15 re-ran: 6
+PASS held, 9 kept their BUILDFAIL, and the only transition is the target
+**BUILDFAIL→PASS**, byte-identical to CRuby. No PASS regression, no new DIFF.
+Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows with the stale
+`display` row, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS
+1,638 expected / DIFF 31 / EXITDIFF 2 / BUILDFAIL 259 expected / REFUSED
+7,229**. Recorded in `experiments/2026-11-05-fresh-literal-object-cast.md`.
+
 ### M3 iteration 736: a concrete hash dup'd into a widened slot gets the boxed carrier (2 BUILDFAIL→PASS) (2026-11-05)
 
 `test_str_poly_hash_dup_widen` binds `merged = m.path_params.dup` (a

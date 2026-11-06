@@ -14963,7 +14963,11 @@ static int cr_fresh_literal_elem_ty(CrGen *g, int recv, int arg, Buf *out) {
   }
   if (!mixed) return 0;
   TyKind et = comp_ntype(g->c, els[vi]);
-  if (!cr_is_scalar_elem(et)) return 0;
+  /* A user-object element is cast the same way: the index is in range, so the
+     read answers exactly that element, and the cast gives the receiver the
+     concrete class its later index/setter calls need (a fresh
+     `[Obj.new, 1][0]` is otherwise the Array(Obj|Int64) union). */
+  if (!cr_is_scalar_elem(et) && !ty_is_object(et)) return 0;
   return cr_map_type(g, et, out);
 }
 
