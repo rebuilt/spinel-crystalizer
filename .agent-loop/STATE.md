@@ -1,15 +1,26 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 773: inline selected-array cast — 1 BUILDFAIL→PASS)
-Base commit: `82d79741e` (iteration 772)
+Last updated: 2026-11-06 (iteration 774: adopted driver run 20261106-063737 — baseline 1,683 PASS, HEAD 1,683)
+Base commit: `ded9dcde1` (iteration 773)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,679** adopted from `20261106-054403` (a delta over `20261106-044122`
-that ran its 82 emission-changed programs; its 7 gains are exactly iterations
-764–767). **1,683 at HEAD** (769 +1, 770 +1, 772 +1 and 773 +1 landed after the run); DIFF
+PASS **1,683** adopted from `20261106-063737` (a delta over `20261106-054403`
+that ran its 4 emission-changed programs; its 4 gains are exactly iterations
+769, 770, 772 and 773). **1,683 at HEAD** (no later iteration); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**; the run's
 DIFF set matches the inventory exactly); BUILDFAIL
 **234 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,208 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 774, 2026-11-06): **adopted driver run `20261106-063737`**
+(delta over `20261106-054403`, ran 4 emission-changed programs;
+`crystal_corpus_gate.sh` PASS with 1,683 PASS baselined, 0 regressions;
+`crystal_diff_inventory.sh` PASS with the run's 32 DIFF programs matching the 32
+inventory rows). Its transitions are exactly the 4 measured gains of iterations
+769, 770, 772 and 773, with no exposures or regressions:
+`test_boxed_range_user_iterator`, `test_boxed_split_regexp_limit`,
+`test_issue_2924`, `test_poly_str_delete_chain` (all BUILDFAIL→PASS). Baseline
+and HEAD are both **PASS 1,683 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 234 / REFUSED
+7,208**. Fast gate green (`JOBS=12`).
 
 Status (iteration 773, 2026-11-06): **a selected ARRAY literal read is cast
 when it is a call's receiver (1 BUILDFAIL→PASS).**

@@ -873,7 +873,7 @@ PASS        test_boxed_range_iterators
 PASS        test_boxed_range_percent
 REFUSED     test_boxed_range_seeded_sum
 PASS        test_boxed_range_step
-BUILDFAIL   test_boxed_range_user_iterator
+PASS        test_boxed_range_user_iterator
 REFUSED     test_boxed_rational_abs2
 REFUSED     test_boxed_rational_coerce
 REFUSED     test_boxed_rational_value_surface
@@ -906,7 +906,7 @@ REFUSED     test_boxed_setter_scalar_kinds
 REFUSED     test_boxed_slice_receiver_checked
 REFUSED     test_boxed_splat_builtin_entry
 REFUSED     test_boxed_split_map_block_shares_element
-BUILDFAIL   test_boxed_split_regexp_limit
+PASS        test_boxed_split_regexp_limit
 REFUSED     test_boxed_start_with_regexp
 REFUSED     test_boxed_stat_fields
 REFUSED     test_boxed_stat_predicates
@@ -4109,7 +4109,7 @@ REFUSED     test_issue_2918
 PASS        test_issue_2919
 PASS        test_issue_2921
 PASS        test_issue_2923
-BUILDFAIL   test_issue_2924
+PASS        test_issue_2924
 REFUSED     test_issue_2925
 PASS        test_issue_2926
 REFUSED     test_issue_2927
@@ -6215,7 +6215,7 @@ REFUSED     test_poly_step_blockless
 REFUSED     test_poly_step_int_and_float
 REFUSED     test_poly_store_lifted_string
 REFUSED     test_poly_str_append
-BUILDFAIL   test_poly_str_delete_chain
+PASS        test_poly_str_delete_chain
 BUILDFAIL   test_poly_str_hash_keys_boxed
 PASS        test_poly_string_append_integer
 PASS        test_poly_string_aref_regexp
