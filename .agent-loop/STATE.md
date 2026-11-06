@@ -1,14 +1,28 @@
 # Loop state
 
-Last updated: 2026-11-05 (iteration 753: literal const_defined? on class constants — 2 REFUSED→PASS)
-Base commit: `c0896c240` (iteration 752)
+Last updated: 2026-11-05 (iteration 754: o.class.const_defined? — 1 REFUSED→PASS)
+Base commit: `1300a01b8` (iteration 753)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,661 at HEAD**
-(725, 728–753 landed after the run); DIFF **32 at HEAD** (32 adopted: 0
+PASS **1,622** adopted from `20261105-142040` (0 regressions), **1,662 at HEAD**
+(725, 728–754 landed after the run); DIFF **32 at HEAD** (32 adopted: 0
 fixable, 26 structural / 6 environmental; the `display` row is now stale, and
 iteration 750 added `test_case_when_matcher_any_subject` as a new DIFF whose
 inventory row is owed at adoption); BUILDFAIL **260 at HEAD**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,205 at HEAD**. Corpus is **9,159** programs.
+BUILDTIMEOUT 0; REFUSED **7,204 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 754, 2026-11-05): **`o.class.const_defined?` folds from the
+object's static class (1 REFUSED→PASS).** `test_class_const_defined` was
+REFUSED at `o.class` used as an ARGUMENT (the class shim only runs in a render
+context; the generic `.class` spelling hits the allowlist). The literal
+`const_defined?` arm now accepts a zero-argument `class` call on a user-object
+receiver, takes `ty_object_class(<obj>)` as the query class, and folds through
+the same `cr_const_visible` table (class chain + Object, String or Symbol
+name). Manifest delta exactly ONE program: the target REFUSED→**PASS**,
+byte-identical to CRuby (`true,false,true,true,true`). No PASS regression, no
+new DIFF. Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows,
+ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,662 expected /
+DIFF 32 / EXITDIFF 2 / BUILDFAIL 260 expected / REFUSED 7,204**. Recorded in
+`experiments/2026-11-05-const-defined-class-value.md`.
 
 Status (iteration 753, 2026-11-05): **a literal `const_defined?` on a class
 constant (2 REFUSED→PASS).** `test_const_defined_bare_in_class_method` and
@@ -264,14 +278,12 @@ refuse=19 diverge=2). Counts at HEAD: **PASS 1,647 expected / DIFF 31 /
 EXITDIFF 2 / BUILDFAIL 260 expected / REFUSED 7,219**. Recorded in
 `experiments/2026-11-05-mut-str-slice.md`.
 
-Next item, evidence-ordered: (1) `test_class_const_defined` (the remaining
-`const_defined?` shape: `o.class.const_defined?` on a runtime class value and
-a String argument); at adoption add the owed
-`test_case_when_matcher_any_subject` inventory row (method-version,
-structural); (2) the union-MEMBER model (parked in BLOCKERS):
+Next item, evidence-ordered: (1) the union-MEMBER model (parked in BLOCKERS):
 several remaining items (`Dir | Int64` method translation, `Hash|Nil` faces,
 `Int64|Range#map`, boxed-`Dir` inspect) all reduce to the emitter not knowing
-the emitted union's members; (2) `test_compact_class_path_same_leaf`'s three
+the emitted union's members; (2) at adoption add the owed
+`test_case_when_matcher_any_subject` inventory row (method-version,
+structural); (3) `test_compact_class_path_same_leaf`'s three
 pieces (absolute declaration, lexical-constant qualification, multi-segment
 const-path mapping); (3)
 a general compile-time `define_method` (the analyzer registers no def; the

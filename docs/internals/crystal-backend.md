@@ -7877,6 +7877,22 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 754: `o.class.const_defined?` folds from the object's static class (1 REFUSED→PASS) (2026-11-05)
+
+`test_class_const_defined` was REFUSED at `o.class` when the class value is an
+ARGUMENT: the class shim only runs in a render context and the generic `.class`
+spelling hits the allowlist. The receiver's object class is static, so the
+literal `const_defined?` arm now accepts a zero-argument `class` call on a
+user-object receiver, takes `ty_object_class(<obj>)` as the query class, and
+folds through the same `cr_const_visible` table (class chain + Object, String
+or Symbol name). Manifest delta exactly ONE program:
+`test_class_const_defined` REFUSED→**PASS**, byte-identical to CRuby
+(`true,false,true,true,true`). No PASS regression, no new DIFF. Gate green
+(`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger agree=108
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,662 expected / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 260 expected / REFUSED 7,204**. Recorded in
+`experiments/2026-11-05-const-defined-class-value.md`.
+
 ### M3 iteration 753: a literal `const_defined?` on a class constant (2 REFUSED→PASS) (2026-11-05)
 
 `test_const_defined_bare_in_class_method` and `test_module_const_defined` ask

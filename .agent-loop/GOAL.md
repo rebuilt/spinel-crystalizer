@@ -2605,6 +2605,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       and `test_module_const_defined` REFUSED→PASS over a 2-program manifest
       delta (0 PASS regressions, 0 new DIFF), so the next adoption should read
       **1,661 PASS, DIFF 32**, BUILDFAIL **260**, REFUSED **7,205**.
+      Iteration 754 folds `o.class.const_defined?(:X)` from the receiver's
+      static object class through the same `cr_const_visible` table:
+      `test_class_const_defined` REFUSED→PASS over a one-program manifest delta
+      (0 PASS regressions, 0 new DIFF), so the next adoption should read
+      **1,662 PASS, DIFF 32**, BUILDFAIL **260**, REFUSED **7,204**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

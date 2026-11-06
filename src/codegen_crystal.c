@@ -16774,7 +16774,15 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       if (rp >= 0 && (nt_kind(g->nt, rp) == NK_ConstantReadNode ||
                       nt_kind(g->nt, rp) == NK_ConstantPathNode))
         qci = comp_class_index(g->c, nt_str(g->nt, rp, "name"));
-      else qci = -1;
+      else if (rp >= 0 && nt_kind(g->nt, rp) == NK_CallNode &&
+               sp_streq(nt_str(g->nt, rp, "name") ? nt_str(g->nt, rp, "name") : "",
+                        "class")) {
+        /* `o.class.const_defined?(:X)`: the object's class is static, so the
+           query folds like `Foo.const_defined?`. */
+        int orecv = nt_ref(g->nt, rp, "receiver");
+        TyKind ot = orecv >= 0 ? comp_ntype(g->c, orecv) : TY_UNKNOWN;
+        if (ty_is_object(ot)) qci = ty_object_class(ot);
+      } else qci = -1;
     }
     if (sym && (recv < 0 || nt_kind(g->nt, recv) == NK_SelfNode ||
                 qci >= 0)) {
