@@ -2376,9 +2376,10 @@ static int cr_value_may_spstr(CrGen *g, int id) {
   }
   if (k == NK_HashNode) {
     int n = 0; const int *els = nt_arr(g->nt, id, "elements", &n);
-    for (int i = 0; i < n; i++)
+    for (int i = 0; i < n; i++) {
       if (nt_kind(g->nt, els[i]) == NK_AssocNode &&
           cr_value_may_spstr(g, nt_ref(g->nt, els[i], "value"))) return 1;
+    }
   }
   return 0;
 }
@@ -17297,6 +17298,74 @@ static int cr_dir_known_method(const char *n) {
   return 0;
 }
 
+/* Does `<<`'s receiver answer a mutable String at run time? The measured shape
+   is a hash/array ELEMENT read from a literal bound to a local, whose value is
+   `s || nil` over a String|SpStr parameter (`h = { k: (s || nil) }; h[:k] <<`).
+   Kept separate from cr_value_may_spstr so the general handle decisions do not
+   widen. */
+static int cr_elem_expr_may_spstr(CrGen *g, int id, int depth);
+static int cr_elem_expr_may_spstr(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 8) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode)
+    return cr_elem_expr_may_spstr(g, nt_ref(g->nt, id, "body"), depth + 1);
+  if (k == NK_StatementsNode) {
+    int n = 0; const int *b = nt_arr(g->nt, id, "body", &n);
+    return n == 1 && cr_elem_expr_may_spstr(g, b[0], depth + 1);
+  }
+  if (k == NK_OrNode || k == NK_AndNode) {
+    int l = nt_ref(g->nt, id, "left"), r = nt_ref(g->nt, id, "right");
+    return cr_elem_expr_may_spstr(g, l, depth + 1) ||
+           cr_elem_expr_may_spstr(g, r, depth + 1);
+  }
+  if (k == NK_LocalVariableReadNode) {
+    const char *n = nt_str(g->nt, id, "name");
+    if (n && cr_param_is_spstr(g, comp_scope_of(g->c, id), n)) return 1;
+  }
+  return cr_value_may_spstr(g, id);
+}
+
+static int cr_shovel_recv_may_spstr(CrGen *g, int recv) {
+  recv = cr_peek(g, recv);
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, recv, "name");
+  if (!nm || !sp_streq(nm, "[]")) return 0;
+  int r = cr_peek(g, nt_ref(g->nt, recv, "receiver"));
+  if (r < 0 || nt_kind(g->nt, r) != NK_LocalVariableReadNode) return 0;
+  int wv = cr_local_single_write_value(g, r);
+  if (wv < 0) return 0;
+  NodeKind wk = nt_kind(g->nt, wv);
+  if (wk != NK_HashNode && wk != NK_ArrayNode) return 0;
+  int n = 0; const int *els = nt_arr(g->nt, wv, "elements", &n);
+  int may = 0;
+  for (int i = 0; i < n; i++) {
+    int e = els[i], v = -1;
+    if (wk == NK_HashNode) {
+      if (nt_kind(g->nt, e) != NK_AssocNode) continue;
+      v = nt_ref(g->nt, e, "value");
+    } else v = e;
+    if (v < 0) continue;
+    /* The runtime union must be only String/SpStr/Nil: an Integer element
+       (`[a, "z", 1]`) would make `1 << x` a SHIFT, not a shovel. */
+    int pv = v;
+    for (int d = 0; d < 8; d++) {
+      NodeKind vk = nt_kind(g->nt, pv);
+      if (vk == NK_ParenthesesNode) { pv = nt_ref(g->nt, pv, "body"); continue; }
+      if (vk == NK_StatementsNode) {
+        int sn = 0; const int *sb = nt_arr(g->nt, pv, "body", &sn);
+        if (sn == 1) { pv = sb[0]; continue; }
+      }
+      break;
+    }
+    TyKind et = comp_ntype(g->c, pv);
+    if (!(et == TY_STRING || et == TY_STRBUF || et == TY_NIL ||
+          et == TY_POLY || et == TY_UNKNOWN))
+      return 0;
+    if (cr_elem_expr_may_spstr(g, v, 0)) may = 1;
+  }
+  return may;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -19576,6 +19645,25 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ", ");
     cr_emit_str_append_arg(g, argv[0], b);
     buf_puts(b, ")");
+    return 1;
+  }
+  /* A `<<` on a receiver that MAY be a mutable String and may be NIL (`h[:k]`
+     over `{ k: (s || nil) }`): Ruby appends through the handle and raises
+     NoMethodError for nil, while Crystal's union has no `<<`. Bind once and
+     dispatch; the non-nil arm is the String|SpStr shovel. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "<<") &&
+      !cr_read_is_spstr_param(g, recv) &&
+      cr_shovel_recv_may_spstr(g, recv) &&
+      (srt == TY_POLY || srt == TY_UNKNOWN || cr_value_emitted_union(g, recv)) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_no_method_error = 1;
+    int st = g->tmp_seq++;
+    buf_printf(b, "(case __spsh%d = ", st);
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, "\nwhen Nil then raise NoMethodError.new(\"undefined method '<<' for nil\")\n"
+                  "else sp_str_shovel(__spsh%d, ", st);
+    cr_emit_str_append_arg(g, argv[0], b);
+    buf_puts(b, ")\nend)");
     return 1;
   }
 

@@ -2785,6 +2785,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       (`crystal_corpus_gate.sh` PASS, 0 regressions; its 32 DIFF programs match
       the inventory; its 4 transitions are exactly iterations 775–778).
       Baseline and HEAD are the same; the next adoption should read it.
+      Iteration 780 emits a `<<` on a hash/array element that may be a mutable
+      String or nil as a single-evaluation `case` (`when Nil` raises Ruby's
+      NoMethodError, else `sp_str_shovel`), recognised by the dedicated
+      `cr_shovel_recv_may_spstr` (a general `cr_value_may_spstr` widening was
+      measured to regress 5 PASSes and add 2 DIFFs and was narrowed):
+      `test_string_param_or_arm_handle` BUILDFAIL→PASS over a 2-program manifest
+      delta (0 PASS regressions, 0 new DIFF), so the next adoption should read
+      **1,688 PASS, DIFF 32**, BUILDFAIL **229**, REFUSED **7,208**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made
