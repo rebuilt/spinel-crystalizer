@@ -1,15 +1,34 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 783: mutable dup arg + String|SpStr index store — 2 gains)
-Base commit: `9d95def44` (iteration 782)
+Last updated: 2026-11-06 (iteration 784: adopted driver run 20261106-085643 — baseline 1,696 PASS = HEAD)
+Base commit: `632c2759c` (iteration 783)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,687** adopted from `20261106-073033` (a delta over `20261106-063737`
-that ran its 231 emission-changed programs; its 4 gains are exactly iterations
-775, 776, 777 and 778). **1,696 at HEAD** (780 +1, 781 +4, 782 +2 and 783 +2 after the run); DIFF
+PASS **1,696** adopted from `20261106-085643` (a delta over `20261106-073033`
+that ran its 16 emission-changed programs; its 9 gains are exactly iterations
+780–783: `test_string_param_or_arm_handle`, the four
+`instance_variable_get` programs, the two engine-constant programs and the two
+mutable-`dup`/index-store programs, plus two recorded REFUSED→BUILDFAIL
+exposures). **1,696 at HEAD** (no later iteration); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**; the run's
 DIFF set matches the inventory exactly); BUILDFAIL
-**224 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,205 at HEAD**. Corpus
+**226 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,203 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 784, 2026-11-06): **adopted driver run `20261106-085643`**
+(delta over `20261106-073033`, ran 16 emission-changed programs;
+`crystal_corpus_gate.sh` PASS with 1,696 PASS baselined, 0 regressions;
+`crystal_diff_inventory.sh` PASS with the run's 32 DIFF programs matching the 32
+inventory rows). Its transitions are exactly iterations 780–783:
+`test_string_param_or_arm_handle`; `test_computed_ivar_get_direct`,
+`test_computed_ivar_get_poly`, `test_computed_ivar_get_self`,
+`test_poly_ivar_get_nil_bool`; `test_ruby_revision`,
+`test_symbol_id2name_ruby_desc_minmax`; `test_issue_3172`,
+`test_string_index_write_boxed` (all →PASS), plus the two recorded
+REFUSED→BUILDFAIL exposures (`test_dup_untyped_index_write_shape`,
+`test_ivar_reflection_object_wide_super`). Baseline and HEAD are both **PASS
+1,696 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 226 / REFUSED 7,203**. Fast gate green
+(`JOBS=12`). (The per-iteration BUILDFAIL/REFUSED arithmetic in 780–783 drifted
+by two against the driver run; the run's counts are the adopted truth.)
 
 Status (iteration 783, 2026-11-06): **mutable-String `dup` as a call argument
 and a String|SpStr index store (2 gains).**

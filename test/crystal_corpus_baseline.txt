@@ -1779,9 +1779,9 @@ REFUSED     test_complex_rect_arg_polar
 REFUSED     test_complex_string_number_syntax
 REFUSED     test_complex_string_zero_denominator
 REFUSED     test_compound_write_conversions
-REFUSED     test_computed_ivar_get_direct
-BUILDFAIL   test_computed_ivar_get_poly
-REFUSED     test_computed_ivar_get_self
+PASS        test_computed_ivar_get_direct
+PASS        test_computed_ivar_get_poly
+PASS        test_computed_ivar_get_self
 REFUSED     test_computed_ivar_set_issue_example
 REFUSED     test_computed_ivar_set_skips_reopened_builtin
 REFUSED     test_computed_ivar_supported_receivers
@@ -2201,7 +2201,7 @@ REFUSED     test_dup_in_base_method_subclass
 REFUSED     test_dup_in_proc_declares_pool
 REFUSED     test_dup_in_proc_subclass
 REFUSED     test_duplicate_underscore_params
-REFUSED     test_dup_untyped_index_write_shape
+BUILDFAIL   test_dup_untyped_index_write_shape
 PASS        test_dynamic_class_new_defaults
 REFUSED     test_dynamic_class_new_fed_back
 PASS        test_dynamic_class_new
@@ -4342,7 +4342,7 @@ REFUSED     test_issue_3168
 REFUSED     test_issue_3169
 PASS        test_issue_3170
 PASS        test_issue_3171
-BUILDFAIL   test_issue_3172
+PASS        test_issue_3172
 PASS        test_issue_3173
 REFUSED     test_issue_3174
 REFUSED     test_issue_3175
@@ -4543,7 +4543,7 @@ BUILDFAIL   test_ivar_recv_before_boxed_index_user_brackets
 PASS        test_ivar_recv_before_call_arg
 REFUSED     test_ivar_recv_string_handle
 REFUSED     test_ivar_reflection_object_wide
-REFUSED     test_ivar_reflection_object_wide_super
+BUILDFAIL   test_ivar_reflection_object_wide_super
 REFUSED     test_ivar_reflection_own_method
 REFUSED     test_ivar_reflection_super
 REFUSED     test_ivar_set_array_widen
@@ -6029,7 +6029,7 @@ REFUSED     test_poly_iter_non_enumerable_object
 REFUSED     test_poly_iter_to_a_params
 REFUSED     test_poly_ivar_bitwise_op_write_user_class
 BUILDFAIL   test_poly_ivar_fetch_block
-BUILDFAIL   test_poly_ivar_get_nil_bool
+PASS        test_poly_ivar_get_nil_bool
 REFUSED     test_poly_ivar_optional_post
 REFUSED     test_poly_ivar_reaches_builtin_io
 REFUSED     test_poly_ivar_set_frozen
@@ -7146,7 +7146,7 @@ REFUSED     test_ruby_engine_shadowed_by_multi_write
 REFUSED     test_ruby_engine_shadowed_by_path_or_write
 REFUSED     test_ruby_engine_shadowed_constant
 REFUSED     test_ruby_patchlevel
-BUILDFAIL   test_ruby_revision
+PASS        test_ruby_revision
 REFUSED     test_ruby_version_fold
 BUILDFAIL   test_ruby_version_value
 REFUSED     test_runtime_args_rooted
@@ -8015,7 +8015,7 @@ REFUSED     test_string_index_nil_typeerror
 REFUSED     test_string_index_poly_pattern
 REFUSED     test_string_index_regexp_param
 PASS        test_string_index_regex
-REFUSED     test_string_index_write_boxed
+PASS        test_string_index_write_boxed
 PASS        test_string_inline_yield_sequence_tail
 REFUSED     test_string_inspect_dump_escapes
 REFUSED     test_string_inspect_invalid_utf8
@@ -8106,7 +8106,7 @@ PASS        test_string_param_dead_each_branch
 PASS        test_string_param_inference_from_body
 REFUSED     test_string_param_lent_beside_symbol
 REFUSED     test_string_param_mutate_byref
-BUILDFAIL   test_string_param_or_arm_handle
+PASS        test_string_param_or_arm_handle
 REFUSED     test_string_param_retained_in_ivar
 PASS        test_string_partition_regex_and_puts
 REFUSED     test_string_plain_mutator_result_kept
@@ -8491,7 +8491,7 @@ PASS        test_symbol_clamp
 REFUSED     test_symbol_cmp_boxed
 REFUSED     test_symbol_embedded_nul
 PASS        test_symbol_eql_equal_poly
-BUILDFAIL   test_symbol_id2name_ruby_desc_minmax
+PASS        test_symbol_id2name_ruby_desc_minmax
 REFUSED     test_symbol_inspect_nonascii
 PASS        test_symbol_inspect_quoting
 REFUSED     test_symbol_intern_fresh_string_root

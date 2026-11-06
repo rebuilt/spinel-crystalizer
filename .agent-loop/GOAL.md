@@ -2817,6 +2817,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       delta, all re-run (one recorded REFUSED→BUILDFAIL exposure, 0 PASS
       regressions, 0 new DIFF), so the next adoption should read **1,696 PASS,
       DIFF 32**, BUILDFAIL **224**, REFUSED **7,205**.
+      Iteration 784 adopts driver run `20261106-085643` as the new baseline:
+      **1,696 PASS, DIFF 32, BUILDFAIL 226, EXITDIFF 2, REFUSED 7,203**
+      (`crystal_corpus_gate.sh` PASS, 0 regressions; its 32 DIFF programs match
+      the inventory; its 9 transitions are exactly iterations 780–783 plus two
+      recorded REFUSED→BUILDFAIL exposures). Baseline and HEAD are the same; the
+      next adoption should read it.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made
