@@ -7877,6 +7877,23 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 801: the `exist?` -> `exists?` rename is gated to File/Dir/FileTest (1 BUILDFAIL→PASS) (2026-11-07)
+
+`test_i1035` promotes an instance method to a module method
+(`module_function :exist?`) and calls `M.exist?`, but the emitted call read
+`M.exists?`: `cr_translate_name` renamed every `exist?` to Crystal's plural
+class-level predicate unconditionally. The rename now applies only when the
+receiver is a `ConstantReadNode` naming `File`, `Dir` or `FileTest` (and no
+program class of that name defines the method); a user module or class keeps
+its own name. Manifest delta is exactly one program, which goes
+BUILDFAIL→**PASS**, byte-identical to CRuby. All 40 test files mentioning
+`.exist?` were re-run: the File/Dir users (including the baselined
+`test_dir_methods`) are unchanged and the target is the only transition. No
+PASS regression, no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS
+at 32 rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS
+1,711 expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 217 expected / REFUSED
+7,197**. Recorded in `experiments/2026-11-07-exist-rename-gate.md`.
+
 ### M3 iteration 800: the `sort_by.with_index` pair is a Tuple; blockless `sort_by` is an Enumerator (1 BUILDFAIL→PASS) (2026-11-06)
 
 `test_sort_by_with_index_offset` fails on `-i` in a `sort_by.with_index` key

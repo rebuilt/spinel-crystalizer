@@ -1,16 +1,36 @@
 # Loop state
 
-Last updated: 2026-11-06 (iteration 800: sort_by.with_index pair Tuple — 1 BUILDFAIL→PASS)
-Base commit: `f7f594010` (iteration 799)
+Last updated: 2026-11-07 (iteration 801: `exist?`->`exists?` gated to File/Dir/FileTest — 1 BUILDFAIL→PASS)
+Base commit: `0a6708e1a` (iteration 800)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,709** adopted from `20261106-115433` (a delta over `20261106-105102`
 that ran its 22 emission-changed programs; its transitions are exactly
 iterations 795 and 798: the poly-local String arms and the lazy-init getter
-boxed-array push/read). **1,710 at HEAD** (800 +1 after the run); DIFF
+boxed-array push/read). **1,711 at HEAD** (800 +1, 801 +1 after the run); DIFF
 **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**; the run's
 DIFF set matches the inventory exactly); BUILDFAIL
-**218 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,197 at HEAD**. Corpus
+**217 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,197 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 801, 2026-11-07): **the `exist?` -> `exists?` rename is gated
+to the File/Dir/FileTest class values (1 BUILDFAIL→PASS).**
+`test_i1035` promotes `exist?` with `module_function :exist?` and calls
+`M.exist?`, but `cr_translate_name` renamed every `exist?` to Crystal's
+class-level `exists?` unconditionally, so the call named a method the module
+does not have. The rename now applies only to a `ConstantReadNode` naming
+`File`, `Dir` or `FileTest` (and no program class of that name defines the
+method); a user module or class keeps its own name. Manifest delta exactly one
+program: the target BUILDFAIL→**PASS**, byte-identical to CRuby. All 40 test
+files mentioning `.exist?` re-run (14 PASS / 24 REFUSED / 2 BUILDFAIL): the
+target is the only transition, the File/Dir users including the baselined
+`test_dir_methods` hold. Gate green (`JOBS=12`; manifest, inventory PASS at 32
+rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,711
+expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 217 expected / REFUSED 7,197**.
+Recorded in `experiments/2026-11-07-exist-rename-gate.md`. Next frontier,
+evidence-ordered: (1) the next driver run adoption; (2) the BUILDFAIL survey's
+largest coherent rungs (`test_array_literal_minmax_splat`'s boxed splat element
+union + pair-block destructuring; the `Int64#<`/`#>` union cluster); (3) the
+analyzer container-read nil fact (make test); (4) the compact-path trio.
 
 Status (iteration 800, 2026-11-06): **the `sort_by.with_index` pair is a Tuple;
 blockless `sort_by` is an Enumerator (1 BUILDFAIL→PASS).**

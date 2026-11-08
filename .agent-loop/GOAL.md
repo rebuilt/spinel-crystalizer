@@ -2908,6 +2908,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_sort_by_with_index_offset` BUILDFAIL→PASS over a 1-program manifest
       delta (0 PASS regressions, 0 new DIFF), so the next adoption should read
       **1,710 PASS, DIFF 32**, BUILDFAIL **218**, REFUSED **7,197**.
+      Iteration 801 gates the `exist?` -> `exists?` rename to the File/Dir/
+      FileTest class values (a user module's `module_function :exist?` kept
+      naming a method that did not exist): `test_i1035` BUILDFAIL→PASS over a
+      one-program manifest delta, all 40 `.exist?` users re-run (0 PASS
+      regressions, 0 new DIFF), so the next adoption should read **1,711 PASS,
+      DIFF 32**, BUILDFAIL **217**, REFUSED **7,197**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

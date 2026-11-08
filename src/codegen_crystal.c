@@ -9486,8 +9486,22 @@ static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) 
     }
     return "covers?";
   }
-  /* Class-level predicates: Crystal spells these in the plural. */
-  if (sp_streq(n, "exist?"))        return "exists?";
+  /* Class-level predicates: Crystal spells these in the plural, and only the
+     File/Dir/FileTest class values are class-level predicates. A user class or
+     module that defines `exist?` (`module_function :exist?` included) keeps its
+     own name -- renaming it spelled a call to a method that does not exist. */
+  if (sp_streq(n, "exist?")) {
+    if (recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode) {
+      const char *xrn = nt_str(g->nt, recv, "name");
+      if (xrn && (sp_streq(xrn, "File") || sp_streq(xrn, "Dir") ||
+                  sp_streq(xrn, "FileTest"))) {
+        int xci = comp_class_index(g->c, xrn);
+        if (xci < 0 || comp_cmethod_in_chain(g->c, xci, n, NULL) < 0)
+          return "exists?";
+      }
+    }
+    return n;
+  }
   if (sp_streq(n, "chdir"))         return "cd";
   /* Time#to_i is epoch seconds, which Crystal names to_unix. Only on a Time
      (or a value that may be one, e.g. the result of `round`); Integer#to_i is
