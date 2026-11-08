@@ -947,7 +947,7 @@ REFUSED     test_boxed_systemexit_status
 REFUSED     test_boxed_time_asctime_to_a
 REFUSED     test_boxed_time_deconstruct_keys
 PASS        test_boxed_time_round_ctime
-REFUSED     test_boxed_tms_times
+BUILDFAIL   test_boxed_tms_times
 REFUSED     test_boxed_to_a_reverse_each
 REFUSED     test_boxed_to_h_block
 REFUSED     test_boxed_to_i_nomethod
@@ -969,7 +969,7 @@ REFUSED     test_box_io_outbuf_read
 REFUSED     test_box_nullable_builtin
 REFUSED     test_box_nullable_obj
 PASS        test_box_pointer_to_poly
-BUILDFAIL   test_box_random_argf
+PASS        test_box_random_argf
 REFUSED     test_box_rescue_modifier_tail
 REFUSED     test_box_unbox_local_assign_cond
 REFUSED     test_braceless_hash_non_symbol_keys
@@ -4133,7 +4133,7 @@ PASS        test_issue_2944
 PASS        test_issue_2945
 PASS        test_issue_2946
 REFUSED     test_issue_2947
-BUILDFAIL   test_issue_2949
+PASS        test_issue_2949
 PASS        test_issue_2951
 REFUSED     test_issue_2952
 REFUSED     test_issue_2953
@@ -4454,7 +4454,7 @@ REFUSED     test_issue_3310_lambda_loop_tail
 PASS        test_issue_3311_time_poly_compare
 PASS        test_issue_3312_transpose_reduce
 REFUSED     test_issue_3313_lazy_each_cons
-BUILDFAIL   test_issue_3314_clear_direct_receiver
+PASS        test_issue_3314_clear_direct_receiver
 REFUSED     test_issue_3315_int_enum_with_index_block
 PASS        test_issue_3316_tail_index_assign_value
 REFUSED     test_issue_3317_reader_concat_splat
@@ -5542,7 +5542,7 @@ REFUSED     test_object_space_finalizer_class_eval
 REFUSED     test_object_space_finalizer
 REFUSED     test_object_space_finalizer_safepoint
 PASS        test_object_spaceship_default
-BUILDFAIL   test_object_spaceship_exception_own_cmp
+PASS        test_object_spaceship_exception_own_cmp
 REFUSED     test_object_spaceship_reopened_object
 REFUSED     test_object_spaceship_same_object
 REFUSED     test_object_space_word_in_string
@@ -7107,7 +7107,7 @@ REFUSED     test_return_from_block_in_spliced_yielder
 PASS        test_return_in_begin_value_poly_method
 REFUSED     test_return_multi_in_ensure_poly
 REFUSED     test_return_multi_in_poly_method
-BUILDFAIL   test_return_nil_call_scalar_return
+PASS        test_return_nil_call_scalar_return
 PASS        test_return_object_array_across_methods
 REFUSED     test_return_parenthesized_write
 PASS        test_return_table_across_methods

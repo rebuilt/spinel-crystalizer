@@ -1,15 +1,34 @@
 # Loop state
 
-Last updated: 2026-11-07 (iteration 815: `String#clear` on a literal receiver — 1 BUILDFAIL→PASS)
-Base commit: `46e4d42d7` (iteration 814)
+Last updated: 2026-11-08 (iteration 816: adopted full run `20261107-191646` — baseline 1,726 PASS)
+Base commit: `29529c853` (iteration 815)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,721** adopted from the FULL run `20261107-182421` (taken at the
-iteration-810 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,726
-at HEAD** (812 +2, 813 +1, 814 +1, 815 +1); DIFF **32** (0 fixable, 26
-structural / 6 environmental, **0 rows owed**); BUILDFAIL **206 at HEAD**;
-EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,193 at HEAD**. Corpus is **9,159**
-programs. `test/crystal_corpus_baseline.txt` is re-baselined from that run
-(1,721 PASS).
+PASS **1,726** adopted from the FULL run `20261107-191646` (taken at the
+iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; its 6
+transitions are exactly iterations 812–815: five PASS gains and one recorded
+REFUSED→BUILDFAIL exposure). **1,726 at HEAD** (baseline == HEAD); DIFF **32**
+(0 fixable, 26 structural / 6 environmental, **0 rows owed**; the run's DIFF set
+matches the inventory exactly); BUILDFAIL **206 at HEAD**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,193 at HEAD**. Corpus is **9,159** programs.
+`test/crystal_corpus_baseline.txt` is re-baselined IN PLACE from that run.
+
+Status (iteration 816, 2026-11-08): **adopted the full run `20261107-191646`**
+(no source change). PASS **1,726** / DIFF **32** / EXITDIFF 2 / BUILDFAIL **206**
+/ REFUSED **7,193**, 0 regressions against the 1,721 baseline. Its 6 transitions
+are exactly iterations 812–815: `test_issue_2949`,
+`test_return_nil_call_scalar_return`,
+`test_object_spaceship_exception_own_cmp`, `test_box_random_argf` and
+`test_issue_3314_clear_direct_receiver` (all →PASS) plus the recorded
+REFUSED→BUILDFAIL exposure `test_boxed_tms_times`. The baseline is re-baselined
+in place from the run (order and row count unchanged, 6 changed status rows);
+the DIFF inventory is clean at 32 rows. Gate green (`JOBS=12`; manifest
+unchanged, inventory PASS at 32 rows, ledger agree=108 refuse=19 diverge=2).
+Baseline and HEAD are both **PASS 1,726 / DIFF 32 / BUILDFAIL 206 / REFUSED
+7,193**. Next frontier, evidence-ordered: (1) the Hash/Array store kind clusters
+(boxed-container model); (2) the Range/Integer union `exclude_end?` rung
+(`test_poly_range_exclude_end`: a boxed-union receiver whose begin/end have
+arms but `exclude_end?` has none); (3) the analyzer container-read nil fact
+(make test); (4) the compact-path trio.
 
 Status (iteration 815, 2026-11-07): **`String#clear` on a literal receiver (1
 BUILDFAIL→PASS).**

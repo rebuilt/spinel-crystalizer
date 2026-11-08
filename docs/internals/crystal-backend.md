@@ -7877,6 +7877,23 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 816: adopt the full run `20261107-191646` (baseline 1,726 PASS) (2026-11-07)
+
+The driver's FULL run at the iteration-815 HEAD reports **PASS 1,726 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 206 / REFUSED 7,193** over 9,159 programs and
+`crystal_corpus_gate.sh` PASS with 0 regressions against the 1,721 baseline; its
+6 transitions are exactly iterations 812–815: five PASS gains
+(`test_issue_2949`, `test_return_nil_call_scalar_return`,
+`test_object_spaceship_exception_own_cmp`, `test_box_random_argf`,
+`test_issue_3314_clear_direct_receiver`) and one recorded REFUSED→BUILDFAIL
+exposure (`test_boxed_tms_times`). The baseline is re-baselined IN PLACE from
+the run (order and row count unchanged, 6 changed status rows); the DIFF
+inventory is clean at 32 rows (`crystal_diff_inventory.sh <run>` rc 0). Gate
+green (`JOBS=12`; manifest unchanged, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). Baseline and HEAD are both **PASS 1,726 / DIFF
+32 / BUILDFAIL 206 / REFUSED 7,193**. No experiment note: this step changed no
+emitter or runtime code.
+
 ### M3 iteration 815: `String#clear` on a literal receiver (1 BUILDFAIL→PASS) (2026-11-07)
 
 `test_issue_3314_clear_direct_receiver` calls `clear` on `+"abc"` (a mutable
