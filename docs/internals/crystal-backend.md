@@ -7877,6 +7877,29 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 812: an ordinary call on a definite nil receiver raises Ruby's NoMethodError (2 BUILDFAIL→PASS) (2026-11-07)
+
+Iteration 796's broad nil-receiver translation was reverted (it broke `!nil`,
+`nil&.foo` and the Rational gap); this is the narrow form with the gates that
+measurement demands. `test_issue_2949` builds both arms of
+`flag ? u.details : "~"` with `u = [nil].first`, so Crystal must compile
+`u.details`; it failed with `undefined method 'details' for Nil`. The end of
+`cr_emit_call_special` now emits Ruby's
+`raise NoMethodError.new("undefined method '<name>' for nil")` for a plain
+method call on a definite nil — `comp_ntype == TY_NIL` or
+`cr_expr_definite_nil` (a nil literal, a local whose only write is one, or a
+constant-index read of an all-nil literal array) — excluding operators
+(`cr_is_binop`, `!`, `-@`, `+@`, `=~`, `!~`), safe navigation, the NilClass
+surface and a program method of the name. The `=~`/`!~` exclusion was forced by
+the baselined PASS `test_nil_match_op_variable`, caught in the targeted subset.
+Manifest delta is 5 programs, all re-run: `test_issue_2949` and
+`test_return_nil_call_scalar_return` BUILDFAIL→**PASS**; one DIFF and two
+BUILDFAILs hold. No PASS regression, no new DIFF. Gate green (`JOBS=12`;
+manifest, inventory PASS at 32 rows, ledger agree=108 refuse=19 diverge=2).
+Counts at HEAD: **PASS 1,723 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 208 /
+REFUSED 7,194**. Recorded in
+`experiments/2026-11-07-definite-nil-receiver-raise.md`.
+
 ### M3 iteration 811: adopt the full run `20261107-182421` (baseline 1,721 PASS) (2026-11-07)
 
 The driver's FULL run at the iteration-810 HEAD reports **PASS 1,721 / DIFF 32 /

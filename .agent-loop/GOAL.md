@@ -2980,6 +2980,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       are exactly iterations 800–810: twelve PASS gains and one recorded
       REFUSED→BUILDFAIL exposure; the DIFF set matches the 32-row inventory).
       The baseline is re-baselined in place and HEAD equals it.
+      Iteration 812 makes an ordinary method call on a definite nil receiver
+      raise Ruby's `NoMethodError: undefined method '…' for nil` (the narrow
+      form of iteration 796's reverted broad arm, with operator/safe-nav/
+      NilClass-surface gates): `test_issue_2949` and
+      `test_return_nil_call_scalar_return` BUILDFAIL→PASS over a 5-program
+      manifest delta, all re-run (0 PASS regressions, 0 new DIFF), so the next
+      run should read **1,723 PASS, DIFF 32**, BUILDFAIL **208**, REFUSED
+      **7,194**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

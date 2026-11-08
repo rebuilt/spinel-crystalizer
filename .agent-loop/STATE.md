@@ -1,16 +1,40 @@
 # Loop state
 
-Last updated: 2026-11-07 (iteration 811: adopted full run `20261107-182421` — baseline 1,721 PASS)
-Base commit: `adf82ccfc` (iteration 810)
+Last updated: 2026-11-07 (iteration 812: definite-nil receiver call raises NoMethodError — 2 BUILDFAIL→PASS)
+Base commit: `8843ca466` (iteration 811)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,721** adopted from the FULL run `20261107-182421` (taken at the
-iteration-810 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; its 13
-transitions are exactly iterations 800–810: twelve PASS gains and one recorded
-REFUSED→BUILDFAIL exposure). **1,721 at HEAD** (baseline == HEAD); DIFF **32**
-(0 fixable, 26 structural / 6 environmental, **0 rows owed**; the run's DIFF set
-matches the inventory exactly); BUILDFAIL **210 at HEAD**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,194 at HEAD**. Corpus is **9,159** programs.
-`test/crystal_corpus_baseline.txt` is re-baselined IN PLACE from that run.
+iteration-810 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,723
+at HEAD** (812 +2); DIFF **32** (0 fixable, 26 structural / 6 environmental,
+**0 rows owed**); BUILDFAIL **208 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **7,194 at HEAD**. Corpus is **9,159** programs.
+`test/crystal_corpus_baseline.txt` is re-baselined from that run (1,721 PASS).
+
+Status (iteration 812, 2026-11-07): **an ordinary call on a definite nil
+receiver raises Ruby's NoMethodError (2 BUILDFAIL→PASS).**
+`test_issue_2949` compiles both arms of `flag ? u.details : "~"` with
+`u = [nil].first`, where Crystal has no method on Nil; iteration 796's broad
+translation had been reverted for `!nil`/`nil&.foo`. The end of
+`cr_emit_call_special` now emits Ruby's
+`raise NoMethodError.new("undefined method '<name>' for nil")` for a plain call
+on a definite nil (`comp_ntype == TY_NIL` or `cr_expr_definite_nil`: a nil
+literal, a local whose only write is one, or a constant-index read of an
+all-nil literal array), excluding operators (`cr_is_binop`, `!`, `-@`, `+@`,
+`=~`, `!~`), safe navigation, the NilClass surface and a program method of the
+name. The `=~`/`!~` exclusion was forced by the baselined PASS
+`test_nil_match_op_variable` and caught in the targeted subset. Manifest delta
+5 programs, all re-run: `test_issue_2949` and
+`test_return_nil_call_scalar_return` BUILDFAIL→**PASS**, one DIFF and two
+BUILDFAILs hold. No PASS regression, no new DIFF. Gate green (`JOBS=12`;
+manifest, inventory PASS at 32 rows, ledger agree=108 refuse=19 diverge=2).
+Counts at HEAD: **PASS 1,723 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 208 / REFUSED
+7,194**. Recorded in
+`experiments/2026-11-07-definite-nil-receiver-raise.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,723; (2) the
+`box_random_argf` class-name/inspect rung (sized: prelude name mappings +
+ARGF inspect + poly `.class` in a `&:class` block); (3) the Hash/Array store
+kind clusters (all need the boxed-container model); (4) the analyzer
+container-read nil fact (make test).
 
 Status (iteration 811, 2026-11-07): **adopted the full run `20261107-182421`**
 (no source change). PASS **1,721** / DIFF **32** / EXITDIFF 2 / BUILDFAIL **210**

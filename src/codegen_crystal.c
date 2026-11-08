@@ -15917,6 +15917,40 @@ static int cr_local_literal_array(CrGen *g, int recv, int *out_arr) {
   return 1;
 }
 
+/* The value is statically nil: a nil literal, a local whose only write is such
+   a value, or a constant-index read of an array literal (an inline one, or a
+   local whose only write is the literal with no direct mutator) whose selected
+   element is statically nil. */
+static int cr_expr_definite_nil(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 3) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_NilNode) return 1;
+  if (k == NK_ParenthesesNode)
+    return cr_expr_definite_nil(g, nt_ref(g->nt, id, "body"), depth + 1);
+  if (k == NK_LocalVariableReadNode) {
+    int v = cr_local_single_write_value(g, id);
+    return v >= 0 && cr_expr_definite_nil(g, v, depth + 1);
+  }
+  if (k != NK_CallNode) return 0;
+  if (!sp_streq(nt_str(g->nt, id, "name") ? nt_str(g->nt, id, "name") : "", "[]"))
+    return 0;
+  int argc = 0;
+  const int *av = call_args(g->nt, id, &argc);
+  if (argc != 1 || nt_kind(g->nt, av[0]) != NK_IntegerNode) return 0;
+  int r = nt_ref(g->nt, id, "receiver");
+  int arr = -1;
+  if (r >= 0 && nt_kind(g->nt, r) == NK_ArrayNode) arr = r;
+  else if (r >= 0 && nt_kind(g->nt, r) == NK_LocalVariableReadNode) {
+    if (!cr_local_literal_array(g, r, &arr)) return 0;
+  } else return 0;
+  int n = 0;
+  const int *els = nt_arr(g->nt, arr, "elements", &n);
+  long long v = nt_int(g->nt, av[0], "value", 0);
+  if (v < 0) v += n;
+  if (v < 0 || v >= n) return 0;
+  return cr_expr_definite_nil(g, els[(int)v], depth + 1);
+}
+
 static int cr_fresh_literal_elem_ty(CrGen *g, int read_id, int recv, int arg, Buf *out) {
   if (recv < 0 || arg < 0) return 0;
   int arr = -1;
@@ -25112,6 +25146,37 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         return 1;
       }
     }
+  }
+
+  /* An ordinary method call on a DEFINITE nil receiver: Ruby raises
+     NoMethodError (`undefined method 'details' for nil`), while Crystal has no
+     method on Nil and the program fails to build. NilClass's own surface is
+     claimed by the arms above; an operator is not an ordinary send, and a
+     safe-navigation call short-circuits instead of raising. */
+  if (recv >= 0 && block < 0 && name &&
+      (comp_ntype(g->c, recv) == TY_NIL || cr_expr_definite_nil(g, recv, 0)) &&
+      !cr_user_method_ok(g, name, TY_NIL, 0) &&
+      !cr_is_binop(name) && !sp_streq(name, "!") &&
+      !sp_streq(name, "-@") && !sp_streq(name, "+@") &&
+      !sp_streq(name, "=~") && !sp_streq(name, "!~") &&
+      !(id >= 0 && nt_safe_nav(g->nt, id)) &&
+      !sp_streq(name, "nil?") && !sp_streq(name, "to_s") &&
+      !sp_streq(name, "inspect") && !sp_streq(name, "to_a") &&
+      !sp_streq(name, "to_h") && !sp_streq(name, "to_i") &&
+      !sp_streq(name, "to_f") && !sp_streq(name, "to_r") &&
+      !sp_streq(name, "to_c") && !sp_streq(name, "rationalize") &&
+      !sp_streq(name, "hash") && !sp_streq(name, "class") &&
+      !sp_streq(name, "dup") && !sp_streq(name, "clone") &&
+      !sp_streq(name, "freeze") && !sp_streq(name, "frozen?") &&
+      !sp_streq(name, "equal?") && !sp_streq(name, "eql?") &&
+      !sp_streq(name, "display") && !sp_streq(name, "object_id") &&
+      !sp_streq(name, "itself") && !sp_streq(name, "then") &&
+      !sp_streq(name, "tap") && !sp_streq(name, "is_a?") &&
+      !sp_streq(name, "kind_of?") && !sp_streq(name, "instance_of?")) {
+    g->uses_no_method_error = 1;
+    buf_printf(b, "raise NoMethodError.new(\"undefined method '%s' for nil\")",
+               name);
+    return 1;
   }
 
   return 0;
