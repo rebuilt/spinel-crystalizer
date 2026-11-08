@@ -1,20 +1,43 @@
 # Loop state
 
-Last updated: 2026-11-07 (iteration 808: empty array-literal splats drop + splat-param size dispatch — 1 BUILDFAIL→PASS)
-Base commit: `0dba1b504` (iteration 807)
+Last updated: 2026-11-07 (iteration 809: find_index on a poly receiver + the Hash `to_a` hop — 1 REFUSED→PASS)
+Base commit: `5b69dcc0d` (iteration 808)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,709** adopted from `20261106-115433` (a delta over `20261106-105102`
 that ran its 22 emission-changed programs; its transitions are exactly
 iterations 795 and 798: the poly-local String arms and the lazy-init getter
-boxed-array push/read). **1,719 at HEAD** (800 +1, 801 +1, 802 +1, 803 +2,
-804 +2, 805 +1, 806 restores the full run's one regression, 807 +1, 808 +1);
-DIFF **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**);
-BUILDFAIL **212 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,194 at
-HEAD**. Corpus is **9,159** programs. The driver's FULL run `20261107-164924`
-(at the 805 HEAD) reported **PASS 1,716 / DIFF 33 / BUILDFAIL 214 / REFUSED
-7,194** with exactly one regression (`test_issue_3116`), restored at iteration
-806; the run is NOT adopted as a baseline (it predates that fix). The next full
-run should read **1,719 PASS / DIFF 32**.
+boxed-array push/read). **1,720 at HEAD** (800 +1, 801 +1, 802 +1, 803 +2,
+804 +2, 805 +1, 806 restores the full run's one regression, 807 +1, 808 +1,
+809 +1); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0 rows
+owed**); BUILDFAIL **212 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+**7,193 at HEAD**. Corpus is **9,159** programs. The driver's FULL run
+`20261107-164924` (at the 805 HEAD) reported **PASS 1,716 / DIFF 33 /
+BUILDFAIL 214 / REFUSED 7,194** with exactly one regression
+(`test_issue_3116`), restored at iteration 806; the run is NOT adopted as a
+baseline (it predates that fix). The next full run should read **1,720 PASS /
+DIFF 32**.
+
+Status (iteration 809, 2026-11-07): **find_index on a poly receiver, and the
+Hash `to_a` hop (1 REFUSED→PASS).**
+`test_find_index_miss_own_def` (a 804 exposure) defines `Box#find_index` but
+also calls the builtin on arrays and a hash and passes both to
+`def go(o) = o.find_index(7)`. A poly receiver was emitted raw, and the
+Enumerable passthrough lowers a Hash's `find_index` to `h.to_a.find_index(obj)`
+where Crystal's `Hash#to_a` yields {k, v} TUPLES that never equal Ruby's
+[k, v] Array. `cr_emit_call_special` now emits `h.to_a` for that one parent as
+`(h).map { |k, v| [k, v] }`, and emits a one-argument `find_index` on a
+poly/unknown receiver as a single-evaluation `case` (Array → `index`, Hash →
+pair map then `index`, else Ruby's NoMethodError naming the runtime class),
+excluding a program method of the name. Manifest delta exactly one program: the
+target REFUSED→**PASS**, byte-identical to CRuby. No PASS regression, no new
+DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,720 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 212 / REFUSED 7,193**. Recorded in
+`experiments/2026-11-07-find-index-poly-and-to-a-hop.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,720; (2) the
+BUILDFAIL survey's remaining coherent rungs (the Hash/Array store kind
+clusters; the boxed-element method surface); (3) the analyzer container-read
+nil fact (make test); (4) the compact-path trio.
 
 Status (iteration 808, 2026-11-07): **empty array-literal splats drop, and a
 splat block parameter's `size`/`length` dispatches on the union (1

@@ -7877,6 +7877,25 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 809: find_index on a poly receiver, and the Hash `to_a` hop (1 REFUSED→PASS) (2026-11-07)
+
+`test_find_index_miss_own_def` (a REFUSED→BUILDFAIL exposure at iteration 804)
+defines `Box#find_index` but also calls the builtin on arrays and a hash, and
+passes arrays/hashes to `def go(o) = o.find_index(7)`. A poly receiver was
+emitted raw (`undefined method 'find_index' for Array(Int64)`), and the
+Enumerable passthrough lowers a Hash's `find_index` to `h.to_a.find_index(obj)`
+where Crystal's `Hash#to_a` yields {k, v} TUPLES, which never equal Ruby's
+[k, v] Array. `cr_emit_call_special` now (a) emits `h.to_a` for that one parent
+as `(h).map { |k, v| [k, v] }`, and (b) emits a one-argument `find_index` on a
+poly/unknown receiver as a single-evaluation `case` (Array → `index`, Hash →
+pair map then `index`, else Ruby's NoMethodError naming the runtime class),
+still excluding a program method of the name. Manifest delta is exactly one
+program: the target REFUSED→**PASS**, byte-identical to CRuby. No PASS
+regression, no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32
+rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,720 /
+DIFF 32 / EXITDIFF 2 / BUILDFAIL 212 / REFUSED 7,193**. Recorded in
+`experiments/2026-11-07-find-index-poly-and-to-a-hop.md`.
+
 ### M3 iteration 808: empty array-literal splats drop, and a splat parameter's size dispatches on the union (1 BUILDFAIL→PASS) (2026-11-07)
 
 `test_array_literal_minmax_splat` has two seams. `[7, *[]].max` spelled the

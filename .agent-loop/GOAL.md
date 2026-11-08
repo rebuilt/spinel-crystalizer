@@ -2962,6 +2962,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       manifest delta (iteration 800's `test_sort_by_with_index_offset` re-emits
       and stays PASS), so the next run should read **1,719 PASS, DIFF 32**,
       BUILDFAIL **212**, REFUSED **7,194**.
+      Iteration 809 dispatches a one-argument `find_index` on a poly receiver
+      (Array → `index`, Hash → pair map then `index`, else NoMethodError) and
+      emits the Hash `to_a` hop of the Enumerable passthrough as pair Arrays:
+      `test_find_index_miss_own_def` REFUSED→PASS over a one-program manifest
+      delta, so the next run should read **1,720 PASS, DIFF 32**, BUILDFAIL
+      **212**, REFUSED **7,193**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

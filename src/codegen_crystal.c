@@ -17879,6 +17879,46 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
+  /* The Enumerable passthrough lowers a Hash's `find_index` to
+     `h.to_a.index(obj)`; Crystal's Hash#to_a yields {key, value} TUPLES, which
+     never equal Ruby's [key, value] Array. Emit the pair Arrays for that one
+     parent (a general Hash#to_a change would move many programs). */
+  if (recv >= 0 && block < 0 && argc == 0 && name && sp_streq(name, "to_a") &&
+      ty_is_hash(comp_ntype(g->c, recv))) {
+    int par = g->parent ? g->parent[id] : -1;
+    const char *pn = par >= 0 ? nt_str(g->nt, par, "name") : NULL;
+    if (pn && sp_streq(pn, "find_index")) {
+      buf_puts(b, "(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ").map { |__spfik, __spfiv| [__spfik, __spfiv] }");
+      return 1;
+    }
+  }
+  /* A `find_index` on a POLY/unknown receiver may be an Array (Crystal `index`
+     is the same comparison) or a Hash (whose [key, value] pairs must be
+     materialized); anything else answers Ruby's NoMethodError, as a receiver
+     with no such method would. Receiver and argument are evaluated once. */
+  if (recv >= 0 && block < 0 && argc == 1 && name &&
+      sp_streq(name, "find_index") &&
+      (comp_ntype(g->c, recv) == TY_POLY ||
+       comp_ntype(g->c, recv) == TY_UNKNOWN) &&
+      !cr_user_method_ok(g, name, TY_POLY, 0)) {
+    int ft = g->tmp_seq++;
+    g->uses_no_method_error = 1;
+    buf_printf(b, "(begin; __spfi%d = ", ft);
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, "; __spfa%d = ", ft);
+    cr_emit_expr(g, argv[0], b);
+    buf_printf(b, "; case __spfi%d\nwhen Array then __spfi%d.index(__spfa%d)\n",
+               ft, ft, ft);
+    buf_printf(b, "when Hash then __spfi%d.map { |__spfik%d, __spfiv%d| "
+                  "[__spfik%d, __spfiv%d] }.index(__spfa%d)\n",
+               ft, ft, ft, ft, ft, ft);
+    buf_printf(b, "else raise NoMethodError.new(\"undefined method 'find_index' "
+                  "for an instance of #{sp_ruby_class_name(__spfi%d)}\")\nend; end)",
+               ft);
+    return 1;
+  }
   /* Ruby's Hash#key(value) answers the first key whose value `==` the argument
      (nil on a miss); Crystal's Hash has no such reader. */
   if (recv >= 0 && block < 0 && argc == 1 && name && sp_streq(name, "key") &&
