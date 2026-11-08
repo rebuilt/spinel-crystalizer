@@ -1,14 +1,39 @@
 # Loop state
 
-Last updated: 2026-11-08 (iteration 817: Range#exclude_end? on a poly/union receiver — 1 BUILDFAIL→PASS)
-Base commit: `fe4ca9614` (iteration 816)
+Last updated: 2026-11-08 (iteration 818: Process::Tms CPU-time readers on a String — 1 BUILDFAIL→PASS)
+Base commit: `be8ea7264` (iteration 817)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,726** adopted from the FULL run `20261107-191646` (taken at the
-iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,727
-at HEAD** (817 +1); DIFF **32** (0 fixable, 26 structural / 6 environmental,
-**0 rows owed**); BUILDFAIL **205 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,193 at HEAD**. Corpus is **9,159** programs.
+iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,728
+at HEAD** (817 +1, 818 +1); DIFF **32** (0 fixable, 26 structural / 6
+environmental, **0 rows owed**); BUILDFAIL **204 at HEAD**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,193 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,726 PASS).
+
+Status (iteration 818, 2026-11-08): **Process::Tms's CPU-time readers on a
+String raise Ruby's NoMethodError (1 BUILDFAIL→PASS).**
+`test_boxed_tms_times` (the exposure iteration 814 recorded) calls
+`["s", 0][0].utime` inside a modifier `rescue` that prints `$!.message`. The
+mixed-array read is already narrowed by the index emitter to
+`["s", 0_i64][0_i64].as(String)`, so the receiver is a definite String; Ruby
+raises `NoMethodError: undefined method 'utime' for an instance of String`,
+while Crystal has no such method and the program failed to build. The earlier
+`x = [t, 0][0]` reads are not a union at all (the constant-index fold selects
+`t`, so the emitted program spells `x = t`) and stay native `Process::Tms`
+reads. `cr_recv_reads_string` (new, beside `cr_value_emitted_string`) accepts a
+receiver that reads as a String either directly or through the index cast, and
+the arm at the end of `cr_emit_call_special` emits Ruby's measured raise for the
+four `Process::Tms` readers, gated on `!cr_any_method_named` so a program's own
+method keeps its path. Manifest delta is exactly one program: the target
+BUILDFAIL→**PASS**, byte-identical to CRuby; a 6-program targeted subset
+reported the target as the only transition. No PASS regression, no new DIFF.
+Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,728 / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 204 / REFUSED 7,193**. Recorded in
+`experiments/2026-11-08-tms-cpu-readers-on-string.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,728; (2) the
+Hash/Array store kind clusters (boxed-container model); (3) the analyzer
+container-read nil fact (make test); (4) the compact-path trio.
 
 Status (iteration 817, 2026-11-08): **Range#exclude_end? through a poly/union
 receiver (1 BUILDFAIL→PASS).**

@@ -3017,6 +3017,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_poly_range_exclude_end` BUILDFAIL→PASS over a one-program manifest
       delta, so the next run should read **1,727 PASS, DIFF 32**, BUILDFAIL
       **205**, REFUSED **7,193**.
+      Iteration 818 gives the four `Process::Tms` CPU-time readers Ruby's
+      NoMethodError on a receiver the index emitter narrowed to a String
+      (`["s", 0][0].utime`) via the new `cr_recv_reads_string`:
+      `test_boxed_tms_times` BUILDFAIL→PASS over a one-program manifest delta,
+      so the next run should read **1,728 PASS, DIFF 32**, BUILDFAIL **204**,
+      REFUSED **7,193**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

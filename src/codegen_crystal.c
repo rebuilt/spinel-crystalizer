@@ -17911,6 +17911,24 @@ static int cr_value_emitted_string(CrGen *g, int recv) {
   return isstr;
 }
 
+/* A receiver the index emitter has narrowed to a String even though the
+   analyzer type is the literal's union: `["s", 0][0].utime` is emitted with the
+   `.as(String)` cast. Distinct from cr_value_emitted_string, which follows a
+   local's single write. */
+static int cr_recv_reads_string(CrGen *g, int recv) {
+  if (cr_value_emitted_string(g, recv)) return 1;
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, recv, "name");
+  int ac = 0; const int *av = call_args(g->nt, recv, &ac);
+  if (!nm || !sp_streq(nm, "[]") || ac != 1 || !av) return 0;
+  Buf eb; memset(&eb, 0, sizeof eb);
+  int ok = cr_fresh_literal_elem_ty(g, recv, nt_ref(g->nt, recv, "receiver"),
+                                    av[0], &eb);
+  int isstr = ok && eb.p && sp_streq(eb.p, "String");
+  free(eb.p);
+  return isstr;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -25297,6 +25315,19 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     g->uses_no_method_error = 1;
     buf_printf(b, "raise NoMethodError.new(\"undefined method '%s' for nil\")",
                name);
+    return 1;
+  }
+  /* Process::Tms's CPU-time readers called on a String (`["s", 0][0].utime`):
+     Ruby raises NoMethodError for the instance of String, while Crystal has no
+     such method and the program fails to build. The message text is CRuby's
+     measured answer. A Process::Tms receiver keeps the native call. */
+  if (recv >= 0 && block < 0 && argc == 0 && name &&
+      (sp_streq(name, "utime") || sp_streq(name, "stime") ||
+       sp_streq(name, "cutime") || sp_streq(name, "cstime")) &&
+      cr_recv_reads_string(g, recv) && !cr_any_method_named(g, name)) {
+    g->uses_no_method_error = 1;
+    buf_printf(b, "(raise NoMethodError.new(\"undefined method '%s' for an "
+                  "instance of String\"))", name);
     return 1;
   }
 

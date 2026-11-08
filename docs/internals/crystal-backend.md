@@ -7877,6 +7877,27 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 818: Process::Tms CPU-time readers on a String raise Ruby's NoMethodError (1 BUILDFAIL→PASS) (2026-11-08)
+
+`test_boxed_tms_times` (the exposure iteration 814 recorded) calls
+`["s", 0][0].utime` inside a modifier `rescue` that prints `$!.message`. The
+mixed-array read is already narrowed by the index emitter to
+`["s", 0_i64][0_i64].as(String)`, so the receiver is a definite String; Ruby
+raises `NoMethodError: undefined method 'utime' for an instance of String`,
+while Crystal has no such method and the program failed to build. The earlier
+`x = [t, 0][0]` reads are not a union at all (the constant-index fold selects
+`t`, so the emitted program spells `x = t`) and stay native `Process::Tms`
+reads. `cr_recv_reads_string` (new, beside `cr_value_emitted_string`) accepts a
+receiver that reads as a String either directly or through the index cast, and
+the arm at the end of `cr_emit_call_special` emits Ruby's measured raise for the
+four `Process::Tms` readers, gated on `!cr_any_method_named` so a program's own
+method keeps its path. Manifest delta is exactly one program: the target
+BUILDFAIL→**PASS**, byte-identical to CRuby. No PASS regression, no new DIFF.
+Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,728 / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 204 / REFUSED 7,193**. Recorded in
+`experiments/2026-11-08-tms-cpu-readers-on-string.md`.
+
 ### M3 iteration 817: Range#exclude_end? through a poly/union receiver (1 BUILDFAIL→PASS) (2026-11-08)
 
 `test_poly_range_exclude_end` calls `exclude_end?` through `def g(r) =
