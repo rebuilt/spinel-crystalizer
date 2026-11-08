@@ -138,6 +138,10 @@ typedef struct {
                          lazy. */
   NameSet engine_consts; /* the RUBY_* engine constants the program reads (and
                            does not define): emitted once, gated on use. */
+  int uses_struct_deconstruct; /* the program calls deconstruct_keys; every
+                           emitted Struct then answers Ruby's member Hash. */
+  int struct_deconstruct_raised; /* a Struct#deconstruct_keys body was emitted,
+                           so Ruby's TypeError class is appended once. */
   NameSet union_locals;  /* locals whose emitted Crystal type is a UNION (a mixed
                          literal's element read): a call whose receiver-specific
                          meaning differs per arm needs a runtime dispatch. */
@@ -967,6 +971,7 @@ static int cr_rb_bt_frame(CrGen *g, int id, Buf *b);
 static void cr_scan_rb_backtrace(CrGen *g);
 static void cr_scan_random(CrGen *g);
 static void cr_scan_argf(CrGen *g);
+static void cr_scan_struct_deconstruct(CrGen *g);
 static int cr_node_is_pure_read(CrGen *g, int id);
 static int cr_is_binop(const char *n);
 static int cr_is_seedless_sym_fold(CrGen *g, int id);
@@ -17514,6 +17519,17 @@ static void cr_scan_rb_backtrace(CrGen *g) {
   }
 }
 
+/* Pre-emission: does the program call deconstruct_keys? Ruby's Struct answers
+   it from the member list; the method is appended to every emitted Struct only
+   then, so a program that never asks pays nothing. */
+static void cr_scan_struct_deconstruct(CrGen *g) {
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *n = nt_str(g->nt, id, "name");
+    if (n && sp_streq(n, "deconstruct_keys")) { g->uses_struct_deconstruct = 1; return; }
+  }
+}
+
 /* Emit `["<ruby file>:<line>:in '<main>'"]` for the raise at `id`, or nothing
    (0) when the raise is not in the top-level scope: a method's frame list has
    its callers behind it, which the emitter does not model. */
@@ -29374,6 +29390,61 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
         buf_printf(b, "%s:%s => %s", i ? ", " : "", ci->ivars[i] + 1, ci->ivars[i]);
       buf_puts(b, " }\n  end\n");
 
+      /* Ruby's Struct#deconstruct_keys(keys): the members the keys name -- all
+         of them for nil -- as a Hash. A Symbol key renders as a label, a String
+         (or mutable String) key keeps its own identity, and a non-Array or a
+         non-name key raises Ruby's TypeError. Emitted only when the program
+         calls deconstruct_keys (cr_scan_struct_deconstruct), and never when a
+         member of the name shadows Struct's method. */
+      if (g->uses_struct_deconstruct) {
+        int has_dk = 0;
+        for (int i = 0; i < ci->nivars; i++)
+          if (ci->ivars[i] && sp_streq(ci->ivars[i] + 1, "deconstruct_keys"))
+            has_dk = 1;
+        if (!has_dk) {
+          char *ty[64]; int nty = 0;
+          for (int i = 0; i < ci->nivars; i++) {
+            Buf tmp; memset(&tmp, 0, sizeof tmp);
+            if (cr_ivar_is_spstr(g, ci, ci->ivars[i]) &&
+                (ci->ivar_types[i] == TY_STRING ||
+                 ci->ivar_types[i] == TY_STRBUF))
+              buf_puts(&tmp, "String | SpStr");
+            else if (!cr_map_type(g, ci->ivar_types[i], &tmp))
+              buf_puts(&tmp, "SpValue");
+            char *s = tmp.p;
+            if (!s) continue;
+            int dup = 0;
+            for (int j = 0; j < nty; j++)
+              if (sp_streq(ty[j], s)) { dup = 1; break; }
+            if (dup || nty >= 64) free(s);
+            else ty[nty++] = s;
+          }
+          buf_puts(b, "  def deconstruct_keys(keys)\n"
+                      "    h = {} of (String | SpStr | Symbol) => (");
+          for (int j = 0; j < nty; j++)
+            buf_printf(b, "%s%s", j ? " | " : "", ty[j]);
+          buf_puts(b, ")\n    if keys.nil?\n");
+          for (int i = 0; i < ci->nivars; i++)
+            buf_printf(b, "      h[:%s] = %s\n", ci->ivars[i] + 1, ci->ivars[i]);
+          buf_puts(b, "      return h\n    end\n"
+                      "    raise TypeError.new(\"wrong argument type \#{sp_ruby_class_name(keys)} (expected Array)\") unless keys.is_a?(Array)\n"
+                      "    keys.each do |k|\n      if k.is_a?(Symbol)\n        case k\n");
+          for (int i = 0; i < ci->nivars; i++)
+            buf_printf(b, "        when :%s then h[:%s] = %s\n",
+                       ci->ivars[i] + 1, ci->ivars[i] + 1, ci->ivars[i]);
+          buf_puts(b, "        end\n      elsif k.is_a?(String) || k.is_a?(SpStr)\n"
+                      "        s = k.to_s\n");
+          for (int i = 0; i < ci->nivars; i++)
+            buf_printf(b, "        %s s == \"%s\"\n          h[k] = %s\n",
+                       i == 0 ? "if" : "elsif", ci->ivars[i] + 1, ci->ivars[i]);
+          buf_puts(b, "        end\n      else\n"
+                      "        raise TypeError.new(\"wrong argument type \#{sp_ruby_class_name(k)} (expected Symbol)\")\n"
+                      "      end\n    end\n    h\n  end\n");
+          for (int j = 0; j < nty; j++) free(ty[j]);
+          g->struct_deconstruct_raised = 1;
+        }
+      }
+
       /* Ruby renders a Struct as `#<struct Point x=1, y=2>`, with each member
          through its own inspect; Crystal's default is `#<Point:0x... @x=1>`,
          which every `p`, `puts`, `to_s` and `inspect` of a struct would print.
@@ -30625,6 +30696,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_rb_backtrace(&g);
   cr_scan_random(&g);
   cr_scan_argf(&g);
+  cr_scan_struct_deconstruct(&g);
   cr_scan_freeze_facts(&g);
   cr_scan_spstr_params(&g);
   cr_scan_nilable_params(&g);
@@ -34652,6 +34724,12 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  raise IndexError.new(\"undefined group name reference: #{name}\") unless m.named_captures.has_key?(name)\n"
     "  m[name]?\n"
     "end\n\n");
+
+  /* Struct#deconstruct_keys raises Ruby's TypeError for a non-Array argument or
+     a non-name element; Crystal has no such class. Appended only when such a
+     call was emitted, and only when the program does not define its own. */
+  if (g.struct_deconstruct_raised && comp_class_index(&g.c, "TypeError") < 0)
+    buf_puts(&b, "class TypeError < Exception\nend\n\n");
 
   /* inject/reduce with a run-time operator name (see cr_emit_call_special). */
   if (g.uses_reduce_op) buf_puts(&b,

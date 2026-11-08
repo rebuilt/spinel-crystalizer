@@ -3023,6 +3023,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_boxed_tms_times` BUILDFAIL→PASS over a one-program manifest delta,
       so the next run should read **1,728 PASS, DIFF 32**, BUILDFAIL **204**,
       REFUSED **7,193**.
+      Iteration 819 answers Struct#deconstruct_keys from the member list (a
+      gated synthesized method that keys the Hash by the GIVEN String/Symbol
+      and raises Ruby's TypeError otherwise):
+      `test_boxed_struct_deconstruct_keys_shared_key` BUILDFAIL→PASS over a
+      one-program manifest delta, so the next run should read **1,729 PASS,
+      DIFF 32**, BUILDFAIL **203**, REFUSED **7,193**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

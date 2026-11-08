@@ -1,14 +1,45 @@
 # Loop state
 
-Last updated: 2026-11-08 (iteration 818: Process::Tms CPU-time readers on a String — 1 BUILDFAIL→PASS)
-Base commit: `be8ea7264` (iteration 817)
+Last updated: 2026-11-08 (iteration 819: Struct#deconstruct_keys — 1 BUILDFAIL→PASS)
+Base commit: `afd100451` (iteration 818)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,726** adopted from the FULL run `20261107-191646` (taken at the
-iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,728
-at HEAD** (817 +1, 818 +1); DIFF **32** (0 fixable, 26 structural / 6
-environmental, **0 rows owed**); BUILDFAIL **204 at HEAD**; EXITDIFF 2;
+iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,729
+at HEAD** (817 +1, 818 +1, 819 +1); DIFF **32** (0 fixable, 26 structural / 6
+environmental, **0 rows owed**); BUILDFAIL **203 at HEAD**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,193 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,726 PASS).
+
+Status (iteration 819, 2026-11-08): **Struct#deconstruct_keys answers Ruby's
+member Hash (1 BUILDFAIL→PASS).**
+`test_boxed_struct_deconstruct_keys_shared_key` reads
+`s.deconstruct_keys([k])` / `[k, :b]` with `k` a mutable String; Crystal's
+Struct has no `deconstruct_keys` and failed to build. Ruby answers a Hash of the
+members the keys name (all for `nil`) with the GIVEN key object as the output
+key, so `["a"]` renders `"a" => 1` and `[:b]` renders `b: 2`. A pre-scan
+(`cr_scan_struct_deconstruct`) sets `uses_struct_deconstruct` only when the
+program calls it, and every emitted Struct with members then gets
+`deconstruct_keys(keys)`: a `nil` arm with Symbol labels, a Symbol `case` and a
+String/mutable-String content compare that stores the given key, plus Ruby's
+TypeError for a non-Array argument or a non-name element (declared once, only
+when a struct body emitted the method, and only when the program does not define
+its own). The value type is the union of the members' declared types (the
+`String | SpStr` annotation mirrored) and the key type `(String | SpStr |
+Symbol)`; a member named `deconstruct_keys` shadows the method, as in Ruby.
+Manifest delta is exactly one program: the target BUILDFAIL→**PASS**,
+byte-identical to CRuby; a 5-program struct subset reported it as the only
+transition. The MatchData sibling (`test_matchdata_deconstruct_keys_type`) was
+measured and parked: Crystal has no `String#to_sym`, so Symbol keys need the
+literal pattern's named-group list at compile time (a helper was built, failed
+to build, and was removed). No PASS regression, no new DIFF. Gate green
+(`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,729 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 203
+/ REFUSED 7,193**. Recorded in
+`experiments/2026-11-08-struct-deconstruct-keys.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,729; (2) the
+MatchData#deconstruct_keys sibling (per-literal-pattern named-group Symbols);
+(3) the Hash/Array store kind clusters (boxed-container model); (4) the analyzer
+container-read nil fact (make test).
 
 Status (iteration 818, 2026-11-08): **Process::Tms's CPU-time readers on a
 String raise Ruby's NoMethodError (1 BUILDFAIL→PASS).**

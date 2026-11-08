@@ -7877,6 +7877,31 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 819: Struct#deconstruct_keys answers Ruby's member Hash (1 BUILDFAIL→PASS) (2026-11-08)
+
+`test_boxed_struct_deconstruct_keys_shared_key` reads
+`s.deconstruct_keys([k])` / `[k, :b]` with `k` a mutable String: Crystal's
+Struct has no `deconstruct_keys`, and Ruby's answers a Hash of the members the
+keys name (all for `nil`) with the GIVEN key object as the output key (a String
+key stays `"a" => 1`, a Symbol `b: 2`). A pre-scan
+(`cr_scan_struct_deconstruct`) sets `uses_struct_deconstruct` only when the
+program calls it, and every emitted Struct with members then gets
+`deconstruct_keys(keys)`: a `nil` arm with Symbol labels, a Symbol `case` and a
+String/mutable-String content compare that stores the given key, and Ruby's
+TypeError for a non-Array argument or a non-name element (the class is appended
+once, only when a struct body emitted the method). The value type is the union
+of the members' declared types (the `String | SpStr` annotation mirrored) and
+the key type `(String | SpStr | Symbol)`; a member named `deconstruct_keys`
+shadows the method, as in Ruby. Manifest delta is exactly one program: the
+target BUILDFAIL→**PASS**, byte-identical to CRuby. The MatchData sibling
+(`test_matchdata_deconstruct_keys_type`) was measured and parked: Crystal has no
+`String#to_sym`, so Symbol keys need the literal pattern's group list at
+compile time (recorded in the experiment note). No PASS regression, no new
+DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,729 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 203 / REFUSED 7,193**. Recorded in
+`experiments/2026-11-08-struct-deconstruct-keys.md`.
+
 ### M3 iteration 818: Process::Tms CPU-time readers on a String raise Ruby's NoMethodError (1 BUILDFAIL→PASS) (2026-11-08)
 
 `test_boxed_tms_times` (the exposure iteration 814 recorded) calls
