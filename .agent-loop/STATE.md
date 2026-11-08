@@ -1,20 +1,44 @@
 # Loop state
 
-Last updated: 2026-11-07 (iteration 807: constant index of a Math.lgamma result carries its element type — 1 BUILDFAIL→PASS)
-Base commit: `bef95380e` (iteration 806)
+Last updated: 2026-11-07 (iteration 808: empty array-literal splats drop + splat-param size dispatch — 1 BUILDFAIL→PASS)
+Base commit: `0dba1b504` (iteration 807)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,709** adopted from `20261106-115433` (a delta over `20261106-105102`
 that ran its 22 emission-changed programs; its transitions are exactly
 iterations 795 and 798: the poly-local String arms and the lazy-init getter
-boxed-array push/read). **1,718 at HEAD** (800 +1, 801 +1, 802 +1, 803 +2,
-804 +2, 805 +1, 806 restores the full run's one regression, 807 +1); DIFF
-**32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL
-**213 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,194 at HEAD**. Corpus
-is **9,159** programs. The driver's FULL run `20261107-164924` (at the 805
-HEAD) reported **PASS 1,716 / DIFF 33 / BUILDFAIL 214 / REFUSED 7,194** with
-exactly one regression (`test_issue_3116`), restored at iteration 806; the run
-is NOT adopted as a baseline (it predates that fix). The next full run should
-read **1,718 PASS / DIFF 32**.
+boxed-array push/read). **1,719 at HEAD** (800 +1, 801 +1, 802 +1, 803 +2,
+804 +2, 805 +1, 806 restores the full run's one regression, 807 +1, 808 +1);
+DIFF **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**);
+BUILDFAIL **212 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,194 at
+HEAD**. Corpus is **9,159** programs. The driver's FULL run `20261107-164924`
+(at the 805 HEAD) reported **PASS 1,716 / DIFF 33 / BUILDFAIL 214 / REFUSED
+7,194** with exactly one regression (`test_issue_3116`), restored at iteration
+806; the run is NOT adopted as a baseline (it predates that fix). The next full
+run should read **1,719 PASS / DIFF 32**.
+
+Status (iteration 808, 2026-11-07): **empty array-literal splats drop, and a
+splat block parameter's `size`/`length` dispatches on the union (1
+BUILDFAIL→PASS).**
+`test_array_literal_minmax_splat`: a `*[]` splat was spelled
+`sp_splat_list(Array(SpValue).new)`, unioning `SpValue` into the literal's
+element type so `a.max` could not compare; the array-literal emitter now drops
+a splat whose expression is a statically EMPTY ArrayNode, and an all-dropped
+literal is `Array(SpValue).new`. In `tracks.values.map { |bytes, _| … }` the
+auto-splat destructure binds `bytes` to the yielded Array's element union, so
+`.length` had no single Crystal arm; the splat destructure registers its
+parameters in `g->splat_params` and the `size`/`length` union arm routes such a
+read through `sp_len_any` (String length, Integer#size = 8, `length` raising),
+still excluding a user method of the name. Manifest delta exactly two programs,
+both re-run: the target BUILDFAIL→**PASS**, and the iteration-800 gain
+`test_sort_by_with_index_offset` re-emits and stays PASS. No PASS regression,
+no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,719 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 212 / REFUSED 7,194**. Recorded in
+`experiments/2026-11-07-empty-splat-and-splat-param-size.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,719; (2) the
+BUILDFAIL survey's remaining coherent rungs (the Hash/Array store kind
+clusters; the boxed-element method surface); (3) the analyzer container-read
+nil fact (make test); (4) the compact-path trio.
 
 Status (iteration 807, 2026-11-07): **a constant index read of a `Math.lgamma`
 result carries its element type (1 BUILDFAIL→PASS).**

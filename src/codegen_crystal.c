@@ -141,6 +141,9 @@ typedef struct {
   NameSet union_locals;  /* locals whose emitted Crystal type is a UNION (a mixed
                          literal's element read): a call whose receiver-specific
                          meaning differs per arm needs a runtime dispatch. */
+  NameSet splat_params;  /* block parameters bound by the auto-splat destructure
+                         (`|a, b|` over a one-value iterator): their emitted
+                         type is the yielded element's union. */
   NameSet box_write_locals; /* locals with a MIXED set of writes (a boxed
                            container read and a direct object value): every
                            direct write is boxed, so the local is one SpValue
@@ -7462,6 +7465,15 @@ static int cr_name_uses_next(CrGen *g, Scope *sc, const char *name) {
    analyzer gave it one kind? The emitter ships a union for an element read of a
    MIXED array literal (`[(1..10), 5][0]`) and for a local bound from one.
    TyKind cannot answer this; the literal's element kinds can. */
+/* A block parameter the auto-splat destructure bound (`|a, b|` over a
+   one-value iterator): the emitter's element type is the yielded value's
+   union, so `size`/`length` needs the union dispatch. */
+static int cr_local_is_splat_param(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, recv, "name");
+  return n && nameset_has(&g->splat_params, n);
+}
+
 static int cr_value_emitted_union(CrGen *g, int id) {
   if (id < 0) return 0;
   NodeKind k = nt_kind(g->nt, id);
@@ -11506,9 +11518,41 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
         g->nil_ok = sav_nil;
         return;
       }
-      buf_puts(b, "[");
+      /* A splat of a statically EMPTY array literal (`[7, *[]]`) contributes
+         nothing, but the emitter spells a poly empty literal with
+         `sp_splat_list(Array(SpValue).new)`, which unions `SpValue` into the
+         element type and makes a later `max`/`min` unable to compare. Drop
+         those splats; an all-dropped literal is an empty boxed array. */
+      int any_kept = 0;
       for (int i = 0; i < n; i++) {
-        if (i) buf_puts(b, ", ");
+        if (nt_kind(g->nt, els[i]) == NK_SplatNode) {
+          int ex0 = nt_ref(g->nt, els[i], "expression");
+          if (ex0 >= 0 && nt_kind(g->nt, ex0) == NK_ArrayNode) {
+            int en0 = 0;
+            nt_arr(g->nt, ex0, "elements", &en0);
+            if (en0 == 0) continue;
+          }
+        }
+        any_kept = 1;
+      }
+      if (n > 0 && !any_kept) {
+        buf_puts(b, "Array(SpValue).new");
+        g->nil_ok = sav_nil;
+        return;
+      }
+      buf_puts(b, "[");
+      int first_el = 1;
+      for (int i = 0; i < n; i++) {
+        if (nt_kind(g->nt, els[i]) == NK_SplatNode) {
+          int ex0 = nt_ref(g->nt, els[i], "expression");
+          if (ex0 >= 0 && nt_kind(g->nt, ex0) == NK_ArrayNode) {
+            int en0 = 0;
+            nt_arr(g->nt, ex0, "elements", &en0);
+            if (en0 == 0) continue;
+          }
+        }
+        if (!first_el) buf_puts(b, ", ");
+        first_el = 0;
         /* Ruby's array-literal splat (`[7, *xs]`) is Crystal's own `[7, *xs]`
            (the element types must unify, as they must in Ruby's widening). */
         if (nt_kind(g->nt, els[i]) == NK_SplatNode) {
@@ -13184,6 +13228,10 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
                cr_local(nt_str(g->nt, preqs[0], "name")), array_new_idx);
   }
   if (splat) {
+    /* The destructured parameters hold the yielded element's union: a later
+       size/length read needs the union dispatch (cr_local_is_splat_param). */
+    for (int i = 0; i < pn; i++)
+      nameset_add(&g->splat_params, nt_str(g->nt, preqs[i], "name"));
     /* Ruby nil-fills a block parameter the yielded value does not carry -- the
        SHORT TAIL of each_slice(n) is the case that exists at run time (every
        other splat row yields a fixed arity: each_cons always yields n). Crystal's
@@ -22466,6 +22514,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   if (recv >= 0 && argc == 0 && block < 0 &&
       (sp_streq(name, "size") || sp_streq(name, "length")) &&
       (cr_value_emitted_union(g, recv) || cr_mixed_literal_elem(g, recv) ||
+       cr_local_is_splat_param(g, recv) ||
        cr_value_maybe_nil(g, recv) ||
        (nt_kind(g->nt, recv) == NK_CallNode && cr_call_may_nil(g, recv))) &&
       !nt_safe_nav(g->nt, id) &&

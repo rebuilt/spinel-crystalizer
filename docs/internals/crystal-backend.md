@@ -7877,6 +7877,27 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 808: empty array-literal splats drop, and a splat parameter's size dispatches on the union (1 BUILDFAIL→PASS) (2026-11-07)
+
+`test_array_literal_minmax_splat` has two seams. `[7, *[]].max` spelled the
+empty poly literal as `sp_splat_list(Array(SpValue).new)`, unioning `SpValue`
+into the element type so `a.max` could not compare; the array-literal emitter
+now drops a splat whose expression is a statically EMPTY ArrayNode and emits
+`Array(SpValue).new` when every element is one. In
+`tracks.values.map { |bytes, _| bytes.length }` the auto-splat destructure
+binds `bytes` to the yielded Array's element union, so `.length` has no single
+Crystal arm; the splat destructure registers each parameter in
+`g->splat_params`, and the `size`/`length` union arm routes such a read through
+`sp_len_any` (String length, Integer#size = 8, `length` raising — Ruby's union
+answers), still excluding a user method of the name. Manifest delta is exactly
+two programs, both re-run: the target BUILDFAIL→**PASS** and the iteration-800
+gain `test_sort_by_with_index_offset` re-emits and stays PASS. No PASS
+regression, no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32
+rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,719
+expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 212 expected / REFUSED 7,194**.
+Recorded in
+`experiments/2026-11-07-empty-splat-and-splat-param-size.md`.
+
 ### M3 iteration 807: a constant index read of a `Math.lgamma` result carries its element type (1 BUILDFAIL→PASS) (2026-11-07)
 
 `test_issue_3016` stores `r = Math.lgamma(x)` and reads `r[0].finite?`. The

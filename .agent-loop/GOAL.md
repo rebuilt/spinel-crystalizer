@@ -2955,6 +2955,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_issue_3016` BUILDFAIL→PASS over a 2-program manifest delta (the
       other lgamma user holds PASS), so the next run should read **1,718 PASS,
       DIFF 32**, BUILDFAIL **213**, REFUSED **7,194**.
+      Iteration 808 drops a splat of a statically EMPTY array literal (it
+      unioned `SpValue` into the literal's element type) and dispatches
+      `size`/`length` on an auto-splat block parameter through `sp_len_any`:
+      `test_array_literal_minmax_splat` BUILDFAIL→PASS over a 2-program
+      manifest delta (iteration 800's `test_sort_by_with_index_offset` re-emits
+      and stays PASS), so the next run should read **1,719 PASS, DIFF 32**,
+      BUILDFAIL **212**, REFUSED **7,194**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made
