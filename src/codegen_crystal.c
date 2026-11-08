@@ -1184,6 +1184,7 @@ static int cr_single_expr(const NodeTable *nt, int stmts_id);
 static int cr_tail_stmt(CrGen *g, int body);
 static void cr_scan_nil_uses(CrGen *g, int id, NilUseTally *out, int safe);
 static void cr_emit_recv(CrGen *g, int recv, Buf *b);
+static int cr_range_bound_cast(CrGen *g, int bound, Buf *out);
 
 /* The SpGlob member that carries a Ruby global. Crystal method names must start
    lowercase (an uppercase name is read as a CONSTANT and `def Foo` is a parse
@@ -11915,9 +11916,29 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
          `nil` there gave the Range a nilable begin that Crystal's own
          `includes?` asserts on. */
       buf_puts(b, "(");
-      if (l >= 0) cr_emit_expr(g, l, b);
+      if (l >= 0) {
+        Buf lb;
+        memset(&lb, 0, sizeof lb);
+        if (cr_range_bound_cast(g, l, &lb)) {
+          cr_emit_expr(g, l, b);
+          buf_printf(b, ".as(%s)", lb.p);
+          free(lb.p);
+        } else {
+          cr_emit_expr(g, l, b);
+        }
+      }
       buf_puts(b, (flags & 4) ? "..." : "..");   /* bit 2 = exclusive end */
-      if (r >= 0) cr_emit_expr(g, r, b);
+      if (r >= 0) {
+        Buf rb;
+        memset(&rb, 0, sizeof rb);
+        if (cr_range_bound_cast(g, r, &rb)) {
+          cr_emit_expr(g, r, b);
+          buf_printf(b, ".as(%s)", rb.p);
+          free(rb.p);
+        } else {
+          cr_emit_expr(g, r, b);
+        }
+      }
       buf_puts(b, ")");
       return;
     }
@@ -15921,6 +15942,63 @@ static int cr_fresh_literal_elem_ty(CrGen *g, int read_id, int recv, int arg, Bu
     free(probe.p);
     if (!ok) return cr_lit_hash_ty(g, els[vi], out);
   }
+  return cr_map_type(g, et, out);
+}
+
+/* A Range bound that reads a MIXED array literal held in a local
+   (`mixed[0]..mixed[1]`) has a statically known Ruby element type, but Crystal
+   types the read as the array's element union: the Range then carries that
+   union and its `each`/`to_a` cannot compare (`Int64#<` on `Int64 | String`).
+   The local's only write is the literal and `cr_local_literal_array` has
+   already refused every direct mutator, so the read is in range and the cast
+   is exact -- provided no name can hand the array to a callee. Every read of
+   the local must therefore be the receiver of a plain `[]` read. An INLINE
+   literal needs no help: the index-read arm already casts it. */
+static int cr_range_bound_cast(CrGen *g, int bound, Buf *out) {
+  if (bound < 0 || nt_kind(g->nt, bound) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, bound, "name");
+  if (!nm || !sp_streq(nm, "[]")) return 0;
+  int recv = nt_ref(g->nt, bound, "receiver");
+  int argc = 0;
+  const int *av = call_args(g->nt, bound, &argc);
+  if (recv < 0 || argc != 1 || nt_kind(g->nt, av[0]) != NK_IntegerNode) return 0;
+  if (nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  int arr = -1;
+  if (!cr_local_literal_array(g, recv, &arr)) return 0;
+  const char *rn = nt_str(g->nt, recv, "name");
+  Scope *sc = comp_scope_of(g->c, recv);
+  if (!rn || !sc) return 0;
+  for (int i = 0; i < g->nt->count; i++) {
+    if (nt_kind(g->nt, i) != NK_LocalVariableReadNode) continue;
+    const char *in = nt_str(g->nt, i, "name");
+    if (!in || !sp_streq(in, rn) || comp_scope_of(g->c, i) != sc) continue;
+    int par = g->parent ? g->parent[i] : -1;
+    if (par < 0 || nt_kind(g->nt, par) != NK_CallNode) return 0;
+    const char *pn = nt_str(g->nt, par, "name");
+    if (!pn || !sp_streq(pn, "[]") || nt_ref(g->nt, par, "receiver") != i)
+      return 0;
+  }
+  int n = 0;
+  const int *els = nt_arr(g->nt, arr, "elements", &n);
+  if (n == 0) return 0;
+  long long v = nt_int(g->nt, av[0], "value", 0);
+  if (v < 0) v += n;
+  if (v < 0 || v >= n) return 0;
+  int vi = (int)v;
+  int mixed = 0;
+  for (int i = 0; i < n; i++) {
+    if (nt_kind(g->nt, els[i]) == NK_SplatNode) return 0;
+    if (i != vi && comp_ntype(g->c, els[i]) != comp_ntype(g->c, els[vi]))
+      mixed = 1;
+  }
+  if (!mixed) return 0;
+  TyKind et = comp_ntype(g->c, els[vi]);
+  if (!cr_is_scalar_elem(et) || et == TY_NIL) return 0;
+  Buf probe;
+  memset(&probe, 0, sizeof probe);
+  int ok = cr_map_type(g, et, &probe);
+  free(probe.p);
+  if (!ok) return 0;
   return cr_map_type(g, et, out);
 }
 

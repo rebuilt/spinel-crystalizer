@@ -2914,6 +2914,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       one-program manifest delta, all 40 `.exist?` users re-run (0 PASS
       regressions, 0 new DIFF), so the next adoption should read **1,711 PASS,
       DIFF 32**, BUILDFAIL **217**, REFUSED **7,197**.
+      Iteration 802 casts a Range bound read out of a mixed-literal local to
+      the selected element's type (Crystal's element union made the Range's
+      `each` fail to compare): `test_range_local_passed_to_call`
+      BUILDFAIL→PASS over a 2-program manifest delta, both re-run (0 PASS
+      regressions, 0 new DIFF), so the next adoption should read **1,712 PASS,
+      DIFF 32**, BUILDFAIL **216**, REFUSED **7,197**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

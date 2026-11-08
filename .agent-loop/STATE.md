@@ -1,16 +1,39 @@
 # Loop state
 
-Last updated: 2026-11-07 (iteration 801: `exist?`->`exists?` gated to File/Dir/FileTest — 1 BUILDFAIL→PASS)
-Base commit: `0a6708e1a` (iteration 800)
+Last updated: 2026-11-07 (iteration 802: Range bound from a mixed-literal local casts — 1 BUILDFAIL→PASS)
+Base commit: `690493ad5` (iteration 801)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,709** adopted from `20261106-115433` (a delta over `20261106-105102`
 that ran its 22 emission-changed programs; its transitions are exactly
 iterations 795 and 798: the poly-local String arms and the lazy-init getter
-boxed-array push/read). **1,711 at HEAD** (800 +1, 801 +1 after the run); DIFF
-**32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**; the run's
-DIFF set matches the inventory exactly); BUILDFAIL
-**217 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,197 at HEAD**. Corpus
+boxed-array push/read). **1,712 at HEAD** (800 +1, 801 +1, 802 +1 after the
+run); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**;
+the run's DIFF set matches the inventory exactly); BUILDFAIL
+**216 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,197 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 802, 2026-11-07): **a Range bound read out of a mixed-literal
+local takes the selected element type (1 BUILDFAIL→PASS).**
+`test_range_local_passed_to_call` builds `mixed[0]..mixed[1]` from
+`mixed = ["a", "c", 1, 3]`; Crystal types the read as the element union, so the
+Range carried `Int64 | String` and its `each` could not compare. The
+`NK_RangeNode` arm now calls `cr_range_bound_cast`: a literal-index `[]` bound
+of a MIXED literal held in a local whose only write is that literal (no direct
+mutator; every read of the local is the receiver of a plain `[]` read, so no
+alias can be handed to a callee) is cast to the selected element's type; an
+inline literal read is already cast by the index-read arm. Manifest delta
+exactly two programs: the target BUILDFAIL→**PASS**, byte-identical to CRuby,
+and `test_range_poly_elem_ends` (still BUILDFAIL at its next seam); both re-run
+through the corpus harness with no other move. No PASS regression, no new DIFF.
+Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,712 expected / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 216 expected / REFUSED 7,197**. Recorded in
+`experiments/2026-11-07-range-bound-mixed-local-cast.md`. Next frontier,
+evidence-ordered: (1) the next driver run adoption; (2) the BUILDFAIL survey's
+remaining coherent rungs (`test_array_literal_minmax_splat`'s boxed splat
+element union + pair-block destructuring; the `Hash`/`Array` store kind
+clusters); (3) the analyzer container-read nil fact (make test); (4) the
+compact-path trio.
 
 Status (iteration 801, 2026-11-07): **the `exist?` -> `exists?` rename is gated
 to the File/Dir/FileTest class values (1 BUILDFAIL→PASS).**
