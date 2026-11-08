@@ -3000,6 +3000,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       REFUSED→BUILDFAIL exposure, 0 PASS regressions, 0 new DIFF), so the next
       run should read **1,725 PASS, DIFF 32**, BUILDFAIL **207**, REFUSED
       **7,193**.
+      Iteration 815 maps `clear` on a String literal receiver to
+      `SpStr.wrap(…).clear` (the corpus oracle runs CRuby without
+      `--enable-frozen-string-literal`, so a literal is mutable):
+      `test_issue_3314_clear_direct_receiver` BUILDFAIL→PASS over a one-program
+      manifest delta, so the next run should read **1,726 PASS, DIFF 32**,
+      BUILDFAIL **206**, REFUSED **7,193**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

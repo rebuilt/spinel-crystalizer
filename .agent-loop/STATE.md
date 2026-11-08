@@ -1,14 +1,34 @@
 # Loop state
 
-Last updated: 2026-11-07 (iteration 814: Random/ARGF names + ARGF inspect + `&:class` block — 1 BUILDFAIL→PASS)
-Base commit: `c6464b5ff` (iteration 813)
+Last updated: 2026-11-07 (iteration 815: `String#clear` on a literal receiver — 1 BUILDFAIL→PASS)
+Base commit: `46e4d42d7` (iteration 814)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,721** adopted from the FULL run `20261107-182421` (taken at the
-iteration-810 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,725
-at HEAD** (812 +2, 813 +1, 814 +1); DIFF **32** (0 fixable, 26 structural / 6
-environmental, **0 rows owed**); BUILDFAIL **207 at HEAD**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,193 at HEAD**. Corpus is **9,159** programs.
-`test/crystal_corpus_baseline.txt` is re-baselined from that run (1,721 PASS).
+iteration-810 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,726
+at HEAD** (812 +2, 813 +1, 814 +1, 815 +1); DIFF **32** (0 fixable, 26
+structural / 6 environmental, **0 rows owed**); BUILDFAIL **206 at HEAD**;
+EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,193 at HEAD**. Corpus is **9,159**
+programs. `test/crystal_corpus_baseline.txt` is re-baselined from that run
+(1,721 PASS).
+
+Status (iteration 815, 2026-11-07): **`String#clear` on a literal receiver (1
+BUILDFAIL→PASS).**
+`test_issue_3314_clear_direct_receiver` calls `clear` on `+"abc"` (a mutable
+SpStr, already working), on a `+"x"` chain, and on the literal `"frozen"`;
+Crystal's String has no `clear`. The first attempt emitted Ruby's frozen-literal
+`FrozenError`, but the corpus harness runs CRuby WITHOUT
+`--enable-frozen-string-literal` (its `ref.out` answers `""`), so the targeted
+run caught a DIFF and the arm was corrected to the oracle: a zero-argument
+`clear` on a definite String LITERAL (`cr_str_literal_value`, not a mutable
+SpStr) emits `SpStr.wrap(<recv>).clear`, emptying a fresh mutable copy.
+Manifest delta exactly one program: the target BUILDFAIL→**PASS**. No PASS
+regression, no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32
+rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,726 /
+DIFF 32 / EXITDIFF 2 / BUILDFAIL 206 / REFUSED 7,193**. Recorded in
+`experiments/2026-11-07-string-clear-literal.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,726; (2) the
+Hash/Array store kind clusters (boxed-container model); (3) the analyzer
+container-read nil fact (make test); (4) the compact-path trio.
 
 Status (iteration 814, 2026-11-07): **Random/ARGF Ruby names, the ARGF inspect,
 and the `&:class` block (1 BUILDFAIL→PASS).**

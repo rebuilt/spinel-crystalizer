@@ -18514,6 +18514,20 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     if (cr_emit_index_call(g, &ic, b)) return 1;
   }
 
+  /* `clear` on a String LITERAL: the corpus oracle runs CRuby WITHOUT
+     `--enable-frozen-string-literal`, so the literal is mutable and answers
+     the emptied string; Crystal's String has no clear at all. A fresh mutable
+     copy (`+"…"`) does it. A mutable SpStr keeps its in-place arm and any
+     other receiver keeps the ordinary path. */
+  if (recv >= 0 && block < 0 && argc == 0 && name && sp_streq(name, "clear") &&
+      comp_ntype(g->c, recv) == TY_STRING && !cr_value_is_spstr(g, recv) &&
+      cr_str_literal_value(g, recv) &&
+      !cr_user_method_ok(g, name, TY_STRING, 0)) {
+    buf_puts(b, "SpStr.wrap(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ").clear");
+    return 1;
+  }
   /* Ruby's String#slice! on a MUTABLE string (SpStr, `+"x"` / String.new):
      removes and answers the part (nil when out of range). A frozen literal
      keeps the refusal, since Ruby would raise FrozenError there. */

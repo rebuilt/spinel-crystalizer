@@ -7877,6 +7877,23 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 815: `String#clear` on a literal receiver (1 BUILDFAIL→PASS) (2026-11-07)
+
+`test_issue_3314_clear_direct_receiver` calls `clear` on `+"abc"` (a mutable
+SpStr, already working), on a `+"x"` chain, and on the literal `"frozen"`;
+Crystal's String has no `clear`. The first attempt emitted Ruby's
+frozen-literal `FrozenError`, but the CORPUS harness runs CRuby WITHOUT
+`--enable-frozen-string-literal` (its `ref.out` answers `""` for
+`"frozen".clear`), so the targeted run caught a DIFF and the arm was corrected
+to the oracle: a zero-argument `clear` on a definite String LITERAL
+(`cr_str_literal_value`, not a mutable SpStr) emits
+`SpStr.wrap(<recv>).clear`, emptying a fresh mutable copy. Manifest delta is
+exactly one program: the target BUILDFAIL→**PASS**. No PASS regression, no new
+DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,726 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 206 / REFUSED 7,193**. Recorded in
+`experiments/2026-11-07-string-clear-literal.md`.
+
 ### M3 iteration 814: Random/ARGF Ruby names, the ARGF inspect, and the `&:class` block (1 BUILDFAIL→PASS) (2026-11-07)
 
 `test_box_random_argf` boxes a Random and an ARGF in mixed containers, reads
