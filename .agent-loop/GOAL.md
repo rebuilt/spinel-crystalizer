@@ -2988,6 +2988,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       manifest delta, all re-run (0 PASS regressions, 0 new DIFF), so the next
       run should read **1,723 PASS, DIFF 32**, BUILDFAIL **208**, REFUSED
       **7,194**.
+      Iteration 813 emits Exception#<=> on a rescued binding as a per-class
+      case (the program exception classes' own method) plus Ruby's Object#<=>
+      identity rule: `test_object_spaceship_exception_own_cmp`
+      BUILDFAIL→PASS over a one-program manifest delta, so the next run should
+      read **1,724 PASS, DIFF 32**, BUILDFAIL **207**, REFUSED **7,194**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

@@ -1,14 +1,36 @@
 # Loop state
 
-Last updated: 2026-11-07 (iteration 812: definite-nil receiver call raises NoMethodError — 2 BUILDFAIL→PASS)
-Base commit: `8843ca466` (iteration 811)
+Last updated: 2026-11-07 (iteration 813: Exception#<=> with a program exception's own method — 1 BUILDFAIL→PASS)
+Base commit: `a4131caaa` (iteration 812)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,721** adopted from the FULL run `20261107-182421` (taken at the
-iteration-810 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,723
-at HEAD** (812 +2); DIFF **32** (0 fixable, 26 structural / 6 environmental,
-**0 rows owed**); BUILDFAIL **208 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,194 at HEAD**. Corpus is **9,159** programs.
+iteration-810 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,724
+at HEAD** (812 +2, 813 +1); DIFF **32** (0 fixable, 26 structural / 6
+environmental, **0 rows owed**); BUILDFAIL **207 at HEAD**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,194 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,721 PASS).
+
+Status (iteration 813, 2026-11-07): **Exception#<=> when a program exception
+class defines its own (1 BUILDFAIL→PASS).**
+`test_object_spaceship_exception_own_cmp` prints `e <=> e` on a rescued
+`NilErr`; the rescue binding is Crystal's `Exception+`, which has no `<=>`
+overload although the runtime value defines one (nil). `cr_emit_call_special`
+gains an Exception-receiver `<=>` arm: when a program exception class walks to
+a `<=>` definition, the call emits a single-evaluation `case` over those
+classes calling their method, and Ruby's Object#<=> identity rule
+(`same? ? 0 : nil`) otherwise; a receiver with no user definition keeps its
+previous path. Manifest delta exactly one program: the target
+BUILDFAIL→**PASS**, byte-identical to CRuby. No PASS regression, no new DIFF.
+Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,724 / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 207 / REFUSED 7,194**. Recorded in
+`experiments/2026-11-07-exception-spaceship-own.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,724; (2) the
+`box_random_argf` class-name/inspect rung — the prelude names, the ARGF
+inspect reopen and the analyzer's `&:class` block (`{ |_spx| _spx.class }`)
+were each located this turn, with the block's `.class` not yet carrying
+`class_render`; (3) the Hash/Array store kind clusters (boxed-container model);
+(4) the analyzer container-read nil fact (make test).
 
 Status (iteration 812, 2026-11-07): **an ordinary call on a definite nil
 receiver raises Ruby's NoMethodError (2 BUILDFAIL→PASS).**

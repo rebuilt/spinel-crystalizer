@@ -19444,6 +19444,61 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       }
     }
   }
+  /* Exception#<=> when a program exception class defines its own: the rescue
+     binding is `Exception`, whose Crystal `<=>` has no overload. A per-class
+     case calls the program's method (nil here); every other runtime class
+     answers Ruby's Object#<=> (0 for the same object, else nil). */
+  if (recv >= 0 && block < 0 && argc == 1 && name && sp_streq(name, "<=>") &&
+      comp_ntype(g->c, recv) == TY_EXCEPTION) {
+    int arms = 0;
+    for (int ci = 0; ci < g->c->nclasses && !arms; ci++) {
+      ClassInfo *cl = &g->c->classes[ci];
+      if (cl->def_node < 0 || cl->is_native_class || cl->is_struct ||
+          cl->is_data || comp_class_is_module(g->c, cl) ||
+          !cr_exception_superclass(g, cl))
+        continue;
+      for (int p9 = ci, guard9 = 0;
+           p9 >= 0 && p9 < g->c->nclasses && guard9 < 64;
+           p9 = g->c->classes[p9].parent, guard9++)
+        for (int s9 = 1; s9 < g->c->nscopes && !arms; s9++)
+          if (g->c->scopes[s9].class_id == p9 && !g->c->scopes[s9].is_cmethod &&
+              g->c->scopes[s9].name && sp_streq(g->c->scopes[s9].name, name))
+            arms = 1;
+    }
+    if (arms) {
+      int et = g->tmp_seq++;
+      buf_printf(b, "(case __spc%d = ", et);
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, "\n");
+      for (int ci = 0; ci < g->c->nclasses; ci++) {
+        ClassInfo *cl = &g->c->classes[ci];
+        if (cl->def_node < 0 || cl->is_native_class || cl->is_struct ||
+            cl->is_data || comp_class_is_module(g->c, cl) ||
+            !cr_exception_superclass(g, cl))
+          continue;
+        int has = 0;
+        for (int p9 = ci, guard9 = 0;
+             p9 >= 0 && p9 < g->c->nclasses && guard9 < 64;
+             p9 = g->c->classes[p9].parent, guard9++)
+          for (int s9 = 1; s9 < g->c->nscopes && !has; s9++)
+            if (g->c->scopes[s9].class_id == p9 && !g->c->scopes[s9].is_cmethod &&
+                g->c->scopes[s9].name && sp_streq(g->c->scopes[s9].name, name))
+              has = 1;
+        if (!has) continue;
+        char cb[512];
+        cr_emitted_class_name(g->c, ci, cb, sizeof cb);
+        if (cb[0]) {
+          buf_printf(b, "when %s then __spc%d.<=>(", cb, et);
+          cr_emit_expr(g, argv[0], b);
+          buf_puts(b, ")\n");
+        }
+      }
+      buf_printf(b, "else __spc%d.same?(", et);
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ") ? 0 : nil\nend)");
+      return 1;
+    }
+  }
   /* A push through a bare lazy-init getter returning a pinned boxed Array:
      assert the non-nil the body guarantees and box the element. */
   if (recv >= 0 && block < 0 && argc == 1 &&

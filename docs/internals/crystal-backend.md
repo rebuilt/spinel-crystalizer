@@ -7877,6 +7877,22 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 813: Exception#<=> when a program exception class defines its own (1 BUILDFAIL→PASS) (2026-11-07)
+
+`test_object_spaceship_exception_own_cmp` rescues a `NilErr` into `e` and
+prints `e <=> e`; the rescue binding is Crystal's `Exception+`, which has no
+`<=>` overload although the runtime value defines one (answering nil).
+`cr_emit_call_special` gains an Exception-receiver `<=>` arm: when a program
+exception class walks to a `<=>` definition, the call emits a single-evaluation
+`case` over those classes (calling their method) and Ruby's Object#<=> identity
+rule (`same? ? 0 : nil`) otherwise; a receiver with no user definition keeps
+its previous path. Manifest delta is exactly one program: the target
+BUILDFAIL→**PASS**, byte-identical to CRuby. No PASS regression, no new DIFF.
+Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,724 / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 207 / REFUSED 7,194**. Recorded in
+`experiments/2026-11-07-exception-spaceship-own.md`.
+
 ### M3 iteration 812: an ordinary call on a definite nil receiver raises Ruby's NoMethodError (2 BUILDFAIL→PASS) (2026-11-07)
 
 Iteration 796's broad nil-receiver translation was reverted (it broke `!nil`,
