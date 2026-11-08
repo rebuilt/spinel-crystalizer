@@ -1,16 +1,39 @@
 # Loop state
 
-Last updated: 2026-11-07 (iteration 804: Enumerable#find_index — Array `index`, Hash pairs — 2 PASS)
-Base commit: `d9ceff116` (iteration 803)
+Last updated: 2026-11-07 (iteration 805: Exception#exception — identity / copy-with-message — 1 BUILDFAIL→PASS)
+Base commit: `fd007d3f7` (iteration 804)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,709** adopted from `20261106-115433` (a delta over `20261106-105102`
 that ran its 22 emission-changed programs; its transitions are exactly
 iterations 795 and 798: the poly-local String arms and the lazy-init getter
-boxed-array push/read). **1,716 at HEAD** (800 +1, 801 +1, 802 +1, 803 +2,
-804 +2 after the run); DIFF **32** (0 fixable, 26 structural / 6 environmental,
-**0 rows owed**; the run's DIFF set matches the inventory exactly); BUILDFAIL
-**215 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,194 at HEAD**. Corpus
-is **9,159** programs.
+boxed-array push/read). **1,717 at HEAD** (800 +1, 801 +1, 802 +1, 803 +2,
+804 +2, 805 +1 after the run); DIFF **32** (0 fixable, 26 structural / 6
+environmental, **0 rows owed**; the run's DIFF set matches the inventory
+exactly); BUILDFAIL **214 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+**7,194 at HEAD**. Corpus is **9,159** programs.
+
+Status (iteration 805, 2026-11-07): **Exception#exception: identity, or a copy
+carrying the argument's message (1 BUILDFAIL→PASS).**
+`test_exception_exception_self` calls `e.exception(e)`, `e.exception(other)` and
+`e.exception("z")`; Crystal's Exception has no `exception`. Ruby answers the
+receiver itself when the argument is the same object, else a copy of the
+receiver's CLASS carrying the argument's message; a String argument is the
+message. `cr_emit_call_special` gains an `exception` arm for a `TY_EXCEPTION`
+receiver: no argument emits the receiver; a `TY_EXCEPTION` argument emits a
+single-evaluation begin-expression with `same?` and
+`<recv>.class.new(<arg>.message)`; a String/mutable-String argument emits
+`<recv>.class.new(<arg>)` (a program-defined method keeps the ordinary path).
+Manifest delta exactly one program: the target BUILDFAIL→**PASS**,
+byte-identical to CRuby. No PASS regression, no new DIFF. Gate green
+(`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,717 expected / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 214 expected / REFUSED 7,194**. Recorded in
+`experiments/2026-11-07-exception-exception.md`. Next frontier,
+evidence-ordered: (1) the next driver run adoption; (2) the BUILDFAIL survey's
+remaining coherent rungs (`test_array_literal_minmax_splat`'s boxed splat
+element union + pair-block destructuring; the Hash/Array store kind clusters);
+(3) the analyzer container-read nil fact (make test); (4) the compact-path
+trio.
 
 Status (iteration 804, 2026-11-07): **Enumerable#find_index: an Array receiver
 spells `index`, a Hash receiver's pairs are materialized (2 PASS).**

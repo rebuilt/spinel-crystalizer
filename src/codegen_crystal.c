@@ -19988,6 +19988,38 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
+  /* Ruby's Exception#exception: no argument answers the receiver; an exception
+     argument answers a copy of the RECEIVER's class carrying that argument's
+     message (the receiver itself when the argument is the same object); a
+     String argument is the message. Crystal's Exception has no `exception`. */
+  if (recv >= 0 && block < 0 && sp_streq(name, "exception") &&
+      comp_ntype(g->c, recv) == TY_EXCEPTION &&
+      (argc == 0 || argc == 1) &&
+      !cr_user_method_ok(g, name, TY_EXCEPTION, 0)) {
+    if (argc == 0) {
+      cr_emit_recv(g, recv, b);
+      return 1;
+    }
+    TyKind at = comp_ntype(g->c, argv[0]);
+    if (at == TY_EXCEPTION) {
+      int et = g->tmp_seq++;
+      buf_printf(b, "(begin; __spe%d = ", et);
+      cr_emit_recv(g, recv, b);
+      buf_printf(b, "; __spa%d = ", et);
+      cr_emit_expr(g, argv[0], b);
+      buf_printf(b, "; __spa%d.same?(__spe%d) ? __spe%d : __spe%d.class.new(__spa%d.message); end)",
+                 et, et, et, et, et);
+      return 1;
+    }
+    if (at == TY_STRING || at == TY_STRBUF) {
+      buf_puts(b, "(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ").class.new(");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
+  }
   /* `.class` on an EXCEPTION receiver answers the RUBY class name (a raised
      builtin whose Crystal spelling differs carries it in SpNamedError, which
      sp_class_of_exc reads first). */

@@ -2934,6 +2934,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       delta, all re-run (2 recorded REFUSED→BUILDFAIL exposures, 0 PASS
       regressions, 0 new DIFF), so the next adoption should read **1,716 PASS,
       DIFF 32**, BUILDFAIL **215**, REFUSED **7,194**.
+      Iteration 805 gives `Exception#exception` Ruby's rule (identity for the
+      same object, otherwise a copy of the receiver's class carrying the
+      argument's message): `test_exception_exception_self` BUILDFAIL→PASS over
+      a one-program manifest delta (0 PASS regressions, 0 new DIFF), so the
+      next adoption should read **1,717 PASS, DIFF 32**, BUILDFAIL **214**,
+      REFUSED **7,194**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

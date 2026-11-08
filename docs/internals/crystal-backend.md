@@ -7877,6 +7877,25 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 805: Exception#exception — identity, or a copy carrying the argument's message (1 BUILDFAIL→PASS) (2026-11-07)
+
+`test_exception_exception_self` calls `e.exception(e)`, `e.exception(other)`
+and `e.exception("z")`; Crystal's Exception has no `exception`. Ruby answers
+the receiver itself when the argument is the same object, else a copy of the
+receiver's CLASS carrying the argument's message, and a String argument is the
+message directly. `cr_emit_call_special` now has an `exception` arm for a
+`TY_EXCEPTION` receiver: no argument emits the receiver, a `TY_EXCEPTION`
+argument emits a single-evaluation begin-expression with `same?` and
+`<recv>.class.new(<arg>.message)`, and a String/mutable-String argument emits
+`<recv>.class.new(<arg>)` (a program-defined method of the name keeps the
+ordinary path). Manifest delta is exactly one program, which goes
+BUILDFAIL→**PASS**, byte-identical to CRuby (class name, message and identity
+all agree). No PASS regression, no new DIFF. Gate green (`JOBS=12`; manifest,
+inventory PASS at 32 rows, ledger agree=108 refuse=19 diverge=2). Counts at
+HEAD: **PASS 1,717 expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 214 expected /
+REFUSED 7,194**. Recorded in
+`experiments/2026-11-07-exception-exception.md`.
+
 ### M3 iteration 804: Enumerable#find_index — Array is `index`, Hash pairs materialized (2 PASS) (2026-11-07)
 
 `test_find_index_miss_nil_local` emits `undefined method 'find_index' for
