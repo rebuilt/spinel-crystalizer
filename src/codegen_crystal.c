@@ -18844,12 +18844,14 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   /* Ruby's `equal?` is object identity: `same?` for references, class and value
      for immediates (so `1.equal?(1.0)` is false, and `1.equal?("a")` cannot
      raise). A BOXED OPERAND is allowed: sp_ident unboxes one boxed side, so a
-     shared object read back out of a global container still answers true. A
-     boxed RECEIVER keeps the refusal (its static type is poly, excluded above). */
+     shared object read back out of a global container still answers true. The
+     receiver may be a POLY/union value (a `delete` answer, a mixed-literal
+     element): sp_ident dispatches on the runtime class, which is exactly Ruby's
+     identity rule, so no static kind is needed here. A boxed RECEIVER stays on
+     the arm below (sp_ident sees through the box once). */
   if (recv >= 0 && sp_streq(name, "equal?") && argc == 1 && block < 0 &&
-      srt != TY_POLY && srt != TY_UNKNOWN &&
       !(cr_str_literal_value(g, recv) && cr_str_literal_value(g, argv[0])) &&
-      !cr_node_is_spvalue(g, recv) &&
+      !cr_node_is_spvalue(g, recv) && !cr_mixed_literal_elem(g, recv) &&
       !cr_user_method_ok(g, name, srt, 0)) {
     g->uses_ident = 1;
     /* A multi-line `if`/`case` operand must be parenthesized, or Crystal reads

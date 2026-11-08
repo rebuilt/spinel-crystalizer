@@ -7877,6 +7877,26 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 810: `equal?` on a POLY receiver through sp_ident (1 BUILDFAIL→PASS) (2026-11-07)
+
+`test_array_delete_user_eq_return` calls `removed.equal?(last)` where `removed`
+is the union answer of `a.delete(:hit)` (`Needle | Symbol | Nil`); Crystal has
+no `equal?`, and the sp_ident identity arm excluded POLY/unknown receivers.
+The arm now accepts them (sp_ident dispatches on the runtime class and unboxes
+one boxed side, exactly Ruby's object identity), keeping the boxed-receiver
+arm, the two-string-literal exclusion and the user-method gate. A measured
+caveat: the broad arm also let `test_box_random_argf` build, where it diverges
+on Random/ARGF class names — a separate rung — so a mixed-literal element
+receiver (`cr_mixed_literal_elem`) is excluded and that program keeps its
+BUILDFAIL instead of landing an unclassified DIFF. Manifest delta is exactly
+three programs, all re-run: the target BUILDFAIL→**PASS**,
+`test_string_alias_out_of_container` holds PASS, and
+`test_attr_assign_value_overridden_writer` holds BUILDFAIL. No PASS regression,
+no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,721 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 211 / REFUSED 7,193**. Recorded in
+`experiments/2026-11-07-equal-poly-receiver.md`.
+
 ### M3 iteration 809: find_index on a poly receiver, and the Hash `to_a` hop (1 REFUSED→PASS) (2026-11-07)
 
 `test_find_index_miss_own_def` (a REFUSED→BUILDFAIL exposure at iteration 804)

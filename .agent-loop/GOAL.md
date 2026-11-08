@@ -2968,6 +2968,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_find_index_miss_own_def` REFUSED→PASS over a one-program manifest
       delta, so the next run should read **1,720 PASS, DIFF 32**, BUILDFAIL
       **212**, REFUSED **7,193**.
+      Iteration 810 lets `equal?` on a POLY/unknown receiver use sp_ident
+      (excluding a mixed-literal element receiver, whose next seam is the
+      Random/ARGF class-name rung): `test_array_delete_user_eq_return`
+      BUILDFAIL→PASS over a 3-program manifest delta (the other two hold), so
+      the next run should read **1,721 PASS, DIFF 32**, BUILDFAIL **211**,
+      REFUSED **7,193**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

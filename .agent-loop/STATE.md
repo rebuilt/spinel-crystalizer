@@ -1,21 +1,45 @@
 # Loop state
 
-Last updated: 2026-11-07 (iteration 809: find_index on a poly receiver + the Hash `to_a` hop — 1 REFUSED→PASS)
-Base commit: `5b69dcc0d` (iteration 808)
+Last updated: 2026-11-07 (iteration 810: `equal?` on a POLY receiver through sp_ident — 1 BUILDFAIL→PASS)
+Base commit: `44dd80cfa` (iteration 809)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,709** adopted from `20261106-115433` (a delta over `20261106-105102`
 that ran its 22 emission-changed programs; its transitions are exactly
 iterations 795 and 798: the poly-local String arms and the lazy-init getter
-boxed-array push/read). **1,720 at HEAD** (800 +1, 801 +1, 802 +1, 803 +2,
+boxed-array push/read). **1,721 at HEAD** (800 +1, 801 +1, 802 +1, 803 +2,
 804 +2, 805 +1, 806 restores the full run's one regression, 807 +1, 808 +1,
-809 +1); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0 rows
-owed**); BUILDFAIL **212 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+809 +1, 810 +1); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0
+rows owed**); BUILDFAIL **211 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
 **7,193 at HEAD**. Corpus is **9,159** programs. The driver's FULL run
 `20261107-164924` (at the 805 HEAD) reported **PASS 1,716 / DIFF 33 /
 BUILDFAIL 214 / REFUSED 7,194** with exactly one regression
 (`test_issue_3116`), restored at iteration 806; the run is NOT adopted as a
-baseline (it predates that fix). The next full run should read **1,720 PASS /
+baseline (it predates that fix). The next full run should read **1,721 PASS /
 DIFF 32**.
+
+Status (iteration 810, 2026-11-07): **`equal?` on a POLY receiver through
+sp_ident (1 BUILDFAIL→PASS).**
+`test_array_delete_user_eq_return` calls `removed.equal?(last)` where `removed`
+is the union answer of `a.delete(:hit)`; Crystal has no `equal?`, and the
+sp_ident identity arm excluded POLY/unknown receivers. The arm now accepts them
+(sp_ident dispatches on the runtime class and unboxes one boxed side, exactly
+Ruby's identity), keeping the boxed-receiver arm, the two-string-literal
+exclusion and the user-method gate. Measured caveat: the broad arm also let
+`test_box_random_argf` build, where it diverges on Random/ARGF class names (a
+separate rung), so a mixed-literal element receiver is excluded and that
+program keeps its BUILDFAIL instead of landing an unclassified DIFF. Manifest
+delta exactly three programs, all re-run: the target BUILDFAIL→**PASS**,
+`test_string_alias_out_of_container` holds PASS,
+`test_attr_assign_value_overridden_writer` holds BUILDFAIL. No PASS regression,
+no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,721 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 211 / REFUSED 7,193**. Recorded in
+`experiments/2026-11-07-equal-poly-receiver.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,721; (2) the
+`box_random_argf` class-name/inspect rung (`Random::PCG32` → `Random`,
+`IO::ARGF` → `ARGF`/`ARGF.class`) now sized; (3) the Hash/Array store kind
+clusters; (4) the analyzer container-read nil fact (make test); (5) the
+compact-path trio.
 
 Status (iteration 809, 2026-11-07): **find_index on a poly receiver, and the
 Hash `to_a` hop (1 REFUSED→PASS).**
