@@ -2920,6 +2920,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       BUILDFAIL→PASS over a 2-program manifest delta, both re-run (0 PASS
       regressions, 0 new DIFF), so the next adoption should read **1,712 PASS,
       DIFF 32**, BUILDFAIL **216**, REFUSED **7,197**.
+      Iteration 803 gives Time#to_f and Time - Time Ruby's whole-nanosecond
+      division (plus gated Time arms on the boxed to_i/to_f helpers and an
+      `eql?` -> `==` translation for a maybe-Time receiver):
+      `test_time_in_container` and `test_time_to_f_nanosecond_count`
+      BUILDFAIL→PASS over a 7-program manifest delta, all re-run (0 PASS
+      regressions, 0 new DIFF), so the next adoption should read **1,714 PASS,
+      DIFF 32**, BUILDFAIL **214**, REFUSED **7,197**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

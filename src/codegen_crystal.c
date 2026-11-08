@@ -283,6 +283,8 @@ typedef struct {
                            helper is appended only then. */
   int uses_to_i_any;    /* no-argument to_i on a poly/union receiver went
                            through sp_to_i_any (Ruby's lenient parse). */
+  int uses_to_i_time;   /* ...and a maybe-Time receiver needs the Time arm. */
+  int uses_to_f_time;   /* to_f on a maybe-Time receiver needs the Time arm. */
   int uses_add_any;     /* `+` on a poly/union receiver went through
                            sp_add_any (Int/Float arithmetic, String concat,
                            TypeError otherwise). */
@@ -9417,6 +9419,20 @@ static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) 
     return "ends_with?";
   }
   if (sp_streq(n, "exclude_end?"))  return "excludes_end?";
+  /* Ruby's Time#eql? is Time#== for two Time values (probed: both answer
+     true for equal instants, false for a non-Time operand). Crystal's Time has
+     no eql?. A container read the analyzer leaves poly but that is statically a
+     Time (`t = [Time.utc(...)][0]`) reaches here; the argument must be a Time
+     too, or Crystal's `==` would not type check. */
+  if (sp_streq(n, "eql?") && recv >= 0 && cr_expr_may_time(g, recv, 0)) {
+    int eargc = 0;
+    const int *eargs = call_args(g->nt, id, &eargc);
+    if (eargc == 1 && eargs[0] >= 0 &&
+        (comp_ntype(g->c, eargs[0]) == TY_TIME ||
+         cr_expr_may_time(g, eargs[0], 0)) &&
+        !cr_user_method_ok(g, n, TY_POLY, 0))
+      return "==";
+  }
   /* Ruby's Symbol#id2name IS the symbol's name; Crystal spells it to_s. A
      program class's own id2name keeps its method (the user-method gate). */
   if (sp_streq(n, "id2name") && recv >= 0 &&
@@ -18483,11 +18499,14 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       return 1;
     }
     if (argc == 0 && sp_streq(name, "to_f")) {
-      buf_puts(b, "((");
+      /* Ruby divides the WHOLE nanosecond count by 1e9, so the answer can sit
+         just below the decimal form (`1790544731.5609999`); adding the
+         fraction to the seconds rounds differently. */
+      buf_puts(b, "(((");
       cr_emit_recv(g, recv, b);
-      buf_puts(b, ").to_unix.to_f + (");
+      buf_puts(b, ").to_unix.to_i128 * 1_000_000_000_i128 + (");
       cr_emit_recv(g, recv, b);
-      buf_puts(b, ").nanosecond / 1000000000.0)");
+      buf_puts(b, ").nanosecond.to_i128).to_f64 / 1_000_000_000.0)");
       return 1;
     }
     if (argc == 0 && sp_streq(name, "sec")) {
@@ -19047,6 +19066,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     if (argc == 0) {
       /* Ruby's String#to_i is LENIENT ("ff" -> 0); Crystal's raises. */
       g->uses_to_i_any = 1;
+      if (cr_expr_may_time(g, recv, 0)) g->uses_to_i_time = 1;
       buf_puts(b, "sp_to_i_any(");
       cr_emit_recv(g, recv, b);
       buf_puts(b, ")");
@@ -19061,6 +19081,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
        cr_value_may_spstr(g, recv)) &&
       !cr_user_method_ok(g, name, TY_POLY, 0)) {
     g->uses_to_f_any = 1;
+    if (cr_expr_may_time(g, recv, 0)) g->uses_to_f_time = 1;
     buf_puts(b, "sp_to_f_any(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ")");
@@ -30757,6 +30778,17 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_to_i_any(x)\n"
     "  raise NoMethodError.new(\"undefined method 'to_i' for an instance of #{x.class}\")\n"
     "end\n\n");
+  /* Ruby's to_i/to_f on a Time are the epoch seconds (to_f keeps the
+     fraction). A maybe-Time receiver reaches the poly arms above, so their
+     helper needs the Time overload; gated on actual use. */
+  if (g.uses_to_i_time) buf_puts(&b,
+    "def sp_to_i_any(x : Time) : Int64\n"
+    "  x.to_unix\n"
+    "end\n");
+  if (g.uses_to_f_time) buf_puts(&b,
+    "def sp_to_f_any(x : Time) : Float64\n"
+    "  ((x.to_unix.to_i128 * 1_000_000_000_i128) + x.nanosecond.to_i128).to_f64 / 1_000_000_000.0\n"
+    "end\n");
 
   /* step on a poly/union receiver. Appended only when used. */
   if (g.uses_hash_reader_guard && !g.uses_add_any && !g.uses_str_plus)
@@ -32701,7 +32733,8 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  x - y.seconds\n"
     "end\n"
     "def sp_time_diff(x : Time, y : Time) : Float64\n"
-    "  (x - y).total_seconds\n"
+    "  ((x.to_unix.to_i128 * 1_000_000_000_i128 + x.nanosecond.to_i128) -\n"
+    "   (y.to_unix.to_i128 * 1_000_000_000_i128 + y.nanosecond.to_i128)).to_f64 / 1_000_000_000.0\n"
     "end\n"
     "def sp_time_arith_bad(x : Time, y) : Time\n"
     "  raise TypeError.new(\"can't convert #{sp_ruby_class_name(y)} into an exact number\")\n"

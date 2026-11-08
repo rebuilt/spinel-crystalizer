@@ -1,16 +1,39 @@
 # Loop state
 
-Last updated: 2026-11-07 (iteration 802: Range bound from a mixed-literal local casts — 1 BUILDFAIL→PASS)
-Base commit: `690493ad5` (iteration 801)
+Last updated: 2026-11-07 (iteration 803: Time#to_f whole-nanosecond division — 2 BUILDFAIL→PASS)
+Base commit: `a7acff437` (iteration 802)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,709** adopted from `20261106-115433` (a delta over `20261106-105102`
 that ran its 22 emission-changed programs; its transitions are exactly
 iterations 795 and 798: the poly-local String arms and the lazy-init getter
-boxed-array push/read). **1,712 at HEAD** (800 +1, 801 +1, 802 +1 after the
-run); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**;
-the run's DIFF set matches the inventory exactly); BUILDFAIL
-**216 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,197 at HEAD**. Corpus
+boxed-array push/read). **1,714 at HEAD** (800 +1, 801 +1, 802 +1, 803 +2 after
+the run); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0 rows
+owed**; the run's DIFF set matches the inventory exactly); BUILDFAIL
+**214 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,197 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 803, 2026-11-07): **Time#to_f and container Time readers use
+Ruby's whole-nanosecond division (2 BUILDFAIL→PASS).**
+Ruby's `Time#to_f` and `Time - Time` divide the WHOLE nanosecond count by 1e9,
+so `Time.at(1790544731, 561000, :usec).to_f` is `1790544731.5609999`, not the
+decimal `.561`; the emitter added the fraction to the seconds and
+`sp_time_diff` used `Span#total_seconds`. Both now use the Int128 nanosecond
+count. A Time read back out of a container takes the poly `to_i`/`to_f` arms,
+whose helpers had no Time arm, and called `eql?`; `sp_to_i_any`/`sp_to_f_any`
+gain a gated Time overload (`uses_to_i_time`/`uses_to_f_time`, set from
+`cr_expr_may_time`) and `cr_translate_name` maps `eql?` to `==` for a
+maybe-Time receiver with a Time argument. Manifest delta 7 programs, all
+re-run: `test_time_in_container` and `test_time_to_f_nanosecond_count`
+BUILDFAIL→**PASS**, three hold PASS, two stay BUILDFAIL at their next seams. No
+PASS regression, no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS
+at 32 rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS
+1,714 expected / DIFF 32 / EXITDIFF 2 / BUILDFAIL 214 expected / REFUSED
+7,197**. Recorded in `experiments/2026-11-07-time-to-f-whole-nanoseconds.md`.
+Next frontier, evidence-ordered: (1) the next driver run adoption; (2) the
+BUILDFAIL survey's remaining coherent rungs (`test_array_literal_minmax_splat`'s
+boxed splat element union + pair-block destructuring; the Hash/Array store kind
+clusters; `test_find_index_miss_nil_local`'s Array/Hash `find_index`); (3) the
+analyzer container-read nil fact (make test); (4) the compact-path trio.
 
 Status (iteration 802, 2026-11-07): **a Range bound read out of a mixed-literal
 local takes the selected element type (1 BUILDFAIL→PASS).**

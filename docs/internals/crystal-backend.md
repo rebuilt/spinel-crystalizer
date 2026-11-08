@@ -7877,6 +7877,25 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 803: Time#to_f and container Time readers use Ruby's whole-nanosecond division (2 BUILDFAIL→PASS) (2026-11-07)
+
+Ruby's `Time#to_f` and `Time - Time` divide the WHOLE nanosecond count by 1e9
+(`Time.at(1790544731, 561000, :usec).to_f` is `1790544731.5609999`, not the
+decimal `.561`); the emitter added the fraction to the seconds and
+`sp_time_diff` used `Span#total_seconds`. Both now use the Int128 nanosecond
+count. A Time read back out of a container also takes the poly
+`to_i`/`to_f` arms, whose helpers had no Time arm, and called `eql?`, which
+Crystal's Time lacks; `sp_to_i_any`/`sp_to_f_any` gain a gated Time overload
+(`uses_to_i_time`/`uses_to_f_time`, set from `cr_expr_may_time`) and
+`cr_translate_name` maps `eql?` to `==` for a maybe-Time receiver with a Time
+argument. Manifest delta is 7 programs, all re-run: `test_time_in_container`
+and `test_time_to_f_nanosecond_count` BUILDFAIL→**PASS**; three hold PASS and
+two stay BUILDFAIL at their next seams. No PASS regression, no new DIFF. Gate
+green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,714 expected / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 214 expected / REFUSED 7,197**. Recorded in
+`experiments/2026-11-07-time-to-f-whole-nanoseconds.md`.
+
 ### M3 iteration 802: a Range bound read out of a mixed-literal local takes the selected element type (1 BUILDFAIL→PASS) (2026-11-07)
 
 `test_range_local_passed_to_call` builds `mixed[0]..mixed[1]` from
