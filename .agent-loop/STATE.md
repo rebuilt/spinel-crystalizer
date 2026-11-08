@@ -1,16 +1,33 @@
 # Loop state
 
-Last updated: 2026-11-08 (iteration 816: adopted full run `20261107-191646` — baseline 1,726 PASS)
-Base commit: `29529c853` (iteration 815)
+Last updated: 2026-11-08 (iteration 817: Range#exclude_end? on a poly/union receiver — 1 BUILDFAIL→PASS)
+Base commit: `fe4ca9614` (iteration 816)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,726** adopted from the FULL run `20261107-191646` (taken at the
-iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; its 6
-transitions are exactly iterations 812–815: five PASS gains and one recorded
-REFUSED→BUILDFAIL exposure). **1,726 at HEAD** (baseline == HEAD); DIFF **32**
-(0 fixable, 26 structural / 6 environmental, **0 rows owed**; the run's DIFF set
-matches the inventory exactly); BUILDFAIL **206 at HEAD**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,193 at HEAD**. Corpus is **9,159** programs.
-`test/crystal_corpus_baseline.txt` is re-baselined IN PLACE from that run.
+iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,727
+at HEAD** (817 +1); DIFF **32** (0 fixable, 26 structural / 6 environmental,
+**0 rows owed**); BUILDFAIL **205 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **7,193 at HEAD**. Corpus is **9,159** programs.
+`test/crystal_corpus_baseline.txt` is re-baselined from that run (1,726 PASS).
+
+Status (iteration 817, 2026-11-08): **Range#exclude_end? through a poly/union
+receiver (1 BUILDFAIL→PASS).**
+`test_poly_range_exclude_end` calls `exclude_end?` through `def g(r) =
+r.exclude_end?`, instantiated with `Range | Integer`; Crystal's Integer
+instantiation has no `excludes_end?`, so the call failed to build. A
+zero-argument `exclude_end?` arm for a POLY/unknown receiver now emits a
+single-evaluation `case`: the Range arm answers `excludes_end?` and any other
+runtime class raises Ruby's NoMethodError naming that class (Integer →
+"Integer"); a definite Range keeps the plain translation and a program method
+of the name keeps the ordinary path. Manifest delta exactly one program: the
+target BUILDFAIL→**PASS**, byte-identical to CRuby. No PASS regression, no new
+DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,727 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 205 / REFUSED 7,193**. Recorded in
+`experiments/2026-11-08-poly-exclude-end.md`. Next frontier, evidence-ordered:
+(1) the next full (driver) run to confirm 1,727; (2) the Hash/Array store kind
+clusters (boxed-container model); (3) the analyzer container-read nil fact
+(make test); (4) the compact-path trio.
 
 Status (iteration 816, 2026-11-08): **adopted the full run `20261107-191646`**
 (no source change). PASS **1,726** / DIFF **32** / EXITDIFF 2 / BUILDFAIL **206**

@@ -25251,6 +25251,24 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     }
   }
 
+  /* Range#exclude_end? through a POLY/union receiver (`r` holding a Range or
+     an Integer): Crystal's `excludes_end?` exists only on a Range, so the
+     Integer instantiation fails to build. Ruby answers the Range and raises
+     NoMethodError for any other runtime class. */
+  if (recv >= 0 && block < 0 && argc == 0 && name &&
+      sp_streq(name, "exclude_end?") &&
+      (srt == TY_POLY || srt == TY_UNKNOWN) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    int pt = g->tmp_seq++;
+    g->uses_no_method_error = 1;
+    buf_printf(b, "(case __spr%d = ", pt);
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, "\nwhen Range then __spr%d.excludes_end?\n", pt);
+    buf_printf(b, "else raise(NoMethodError.new(\"undefined method "
+                  "'exclude_end?' for an instance of \" + sp_ruby_class_name(__spr%d)))\nend)",
+               pt);
+    return 1;
+  }
   /* An ordinary method call on a DEFINITE nil receiver: Ruby raises
      NoMethodError (`undefined method 'details' for nil`), while Crystal has no
      method on Nil and the program fails to build. NilClass's own surface is

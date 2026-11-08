@@ -7877,6 +7877,23 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 817: Range#exclude_end? through a poly/union receiver (1 BUILDFAIL→PASS) (2026-11-08)
+
+`test_poly_range_exclude_end` calls `exclude_end?` through `def g(r) =
+r.exclude_end?`, instantiated with `Range | Integer`; Crystal's Integer
+instantiation has no `excludes_end?`, so the emitted call failed to build
+(`undefined method 'excludes_end?' for Int64`). `cr_emit_call_special` gains a
+zero-argument `exclude_end?` arm for a POLY/unknown receiver: a
+single-evaluation `case` answers the Range arm (`excludes_end?`) and raises
+Ruby's NoMethodError naming the runtime class otherwise (Integer → "Integer");
+a definite Range keeps the plain translation and a program method of the name
+keeps the ordinary path. Manifest delta is exactly one program: the target
+BUILDFAIL→**PASS**, byte-identical to CRuby. No PASS regression, no new DIFF.
+Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,727 / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 205 / REFUSED 7,193**. Recorded in
+`experiments/2026-11-08-poly-exclude-end.md`.
+
 ### M3 iteration 816: adopt the full run `20261107-191646` (baseline 1,726 PASS) (2026-11-07)
 
 The driver's FULL run at the iteration-815 HEAD reports **PASS 1,726 / DIFF 32 /

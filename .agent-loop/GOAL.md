@@ -3012,6 +3012,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       are exactly iterations 812–815: five PASS gains and one recorded
       REFUSED→BUILDFAIL exposure; the DIFF set matches the 32-row inventory).
       The baseline is re-baselined in place and HEAD equals it.
+      Iteration 817 dispatches a zero-argument `exclude_end?` on a POLY/union
+      receiver (Range arm, Ruby's NoMethodError otherwise):
+      `test_poly_range_exclude_end` BUILDFAIL→PASS over a one-program manifest
+      delta, so the next run should read **1,727 PASS, DIFF 32**, BUILDFAIL
+      **205**, REFUSED **7,193**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made
