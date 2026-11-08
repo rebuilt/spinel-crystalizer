@@ -7877,6 +7877,29 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 820: MatchData#deconstruct_keys for a literal pattern (1 BUILDFAIL→PASS) (2026-11-08)
+
+`test_matchdata_deconstruct_keys_type` (the sibling iteration 819 parked) calls
+`deconstruct_keys` on a match of the LITERAL pattern `/(?<a>a)/`. Crystal has no
+such method, and a helper cannot spell Symbol keys at run time (no
+`String#to_sym`), so the emitter knows the pattern's named groups at compile
+time: `cr_regex_named_groups` extracts them (`(?<name>`/`(?'name'`, skipping
+escapes, classes and lookbehinds), `cr_match_regex_literal` finds the pattern
+behind the receiver, and one shared helper per group set is emitted.
+CRuby's answers were measured first: `nil` keys give every group (nil when it
+did not participate), an Array gives the requested Symbols in the keys' order,
+and any miss — a name not in the pattern, or the same name twice, since Ruby
+takes each name out of a working copy — answers an EMPTY hash, not the entries
+collected so far; a non-Array argument and a non-Symbol element are TypeErrors.
+The helper reproduces exactly that with a delete-on-take `named_captures` copy.
+A computed pattern keeps its previous path (no static group list, no Symbols).
+Manifest delta is exactly one program: the target BUILDFAIL→**PASS**,
+byte-identical to CRuby; a 6-program MatchData/pattern subset reported it as the
+only transition. No PASS regression, no new DIFF. Gate green (`JOBS=12`;
+manifest, inventory PASS at 32 rows, ledger agree=108 refuse=19 diverge=2).
+Counts at HEAD: **PASS 1,730 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 202 / REFUSED
+7,193**. Recorded in `experiments/2026-11-08-matchdata-deconstruct-keys.md`.
+
 ### M3 iteration 819: Struct#deconstruct_keys answers Ruby's member Hash (1 BUILDFAIL→PASS) (2026-11-08)
 
 `test_boxed_struct_deconstruct_keys_shared_key` reads

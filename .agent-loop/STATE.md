@@ -1,14 +1,42 @@
 # Loop state
 
-Last updated: 2026-11-08 (iteration 819: Struct#deconstruct_keys — 1 BUILDFAIL→PASS)
-Base commit: `afd100451` (iteration 818)
+Last updated: 2026-11-08 (iteration 820: MatchData#deconstruct_keys on a literal pattern — 1 BUILDFAIL→PASS)
+Base commit: `7afe8ae7c` (iteration 819)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,726** adopted from the FULL run `20261107-191646` (taken at the
-iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,729
-at HEAD** (817 +1, 818 +1, 819 +1); DIFF **32** (0 fixable, 26 structural / 6
-environmental, **0 rows owed**); BUILDFAIL **203 at HEAD**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,193 at HEAD**. Corpus is **9,159** programs.
-`test/crystal_corpus_baseline.txt` is re-baselined from that run (1,726 PASS).
+iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,730
+at HEAD** (817 +1, 818 +1, 819 +1, 820 +1); DIFF **32** (0 fixable, 26
+structural / 6 environmental, **0 rows owed**); BUILDFAIL **202 at HEAD**;
+EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,193 at HEAD**. Corpus is **9,159**
+programs. `test/crystal_corpus_baseline.txt` is re-baselined from that run
+(1,726 PASS).
+
+Status (iteration 820, 2026-11-08): **MatchData#deconstruct_keys on a literal
+pattern (1 BUILDFAIL→PASS).**
+`test_matchdata_deconstruct_keys_type` (the sibling iteration 819 parked) calls
+`deconstruct_keys` on a match of the LITERAL pattern `/(?<a>a)/`. Crystal has no
+such method and no `String#to_sym`, so the emitter reads the pattern's named
+groups at compile time: `cr_regex_named_groups` extracts them (`(?<name>` /
+`(?'name'`, skipping escapes, character classes and lookbehinds),
+`cr_match_regex_literal` finds the pattern behind the receiver, and
+`cr_mddk_register` shares one helper per distinct group set (up to 8). Measured
+CRuby semantics: `nil` keys give every group (nil when it did not participate),
+an Array gives the requested Symbols in the keys' order, and any miss — a name
+not in the pattern, or the same name twice, because Ruby takes each name out of
+a working copy — answers an EMPTY hash; a non-Array argument and a non-Symbol
+element raise TypeError. The helper reproduces exactly that with a
+delete-on-take `named_captures` copy (a first filtering version DIFFed on
+`[:a, :b]` and was corrected). A computed pattern, or a literal with no named
+groups, keeps its previous path. Manifest delta is exactly one program: the
+target BUILDFAIL→**PASS**, byte-identical to CRuby; a 6-program
+MatchData/pattern subset reported it as the only transition. No PASS regression,
+no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,730 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 202 / REFUSED 7,193**. Recorded in
+`experiments/2026-11-08-matchdata-deconstruct-keys.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,730; (2) the
+Hash/Array store kind clusters (boxed-container model); (3) the analyzer
+container-read nil fact (make test); (4) the compact-path trio.
 
 Status (iteration 819, 2026-11-08): **Struct#deconstruct_keys answers Ruby's
 member Hash (1 BUILDFAIL→PASS).**

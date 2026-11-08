@@ -3029,6 +3029,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_boxed_struct_deconstruct_keys_shared_key` BUILDFAIL→PASS over a
       one-program manifest delta, so the next run should read **1,729 PASS,
       DIFF 32**, BUILDFAIL **203**, REFUSED **7,193**.
+      Iteration 820 answers MatchData#deconstruct_keys for a LITERAL pattern's
+      named groups (compile-time Symbols, a delete-on-take copy so a miss or a
+      repeated name answers {} as CRuby does):
+      `test_matchdata_deconstruct_keys_type` BUILDFAIL→PASS over a one-program
+      manifest delta, so the next run should read **1,730 PASS, DIFF 32**,
+      BUILDFAIL **202**, REFUSED **7,193**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

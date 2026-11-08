@@ -142,6 +142,9 @@ typedef struct {
                            emitted Struct then answers Ruby's member Hash. */
   int struct_deconstruct_raised; /* a Struct#deconstruct_keys body was emitted,
                            so Ruby's TypeError class is appended once. */
+  int nmddk;            /* distinct literal-pattern MatchData named-group sets
+                           used by deconstruct_keys; one helper per set. */
+  char *mddk_groups[8]; /* each: group names separated by spaces. */
   NameSet union_locals;  /* locals whose emitted Crystal type is a UNION (a mixed
                          literal's element read): a call whose receiver-specific
                          meaning differs per arm needs a runtime dispatch. */
@@ -5858,6 +5861,98 @@ static int cr_regex_ncaps(const char *src) {
     return -1;
   }
   return in_class ? -1 : n;
+}
+
+/* The NAMED capture groups of a literal regex source, in order, written as a
+   space-separated list (empty when the pattern has none). Returns 0 when the
+   source uses a construct this scan does not model, so the caller keeps its
+   previous path instead of answering a subset. Escapes and character classes
+   are tracked exactly as in cr_regex_ncaps; `(?<name>` and `(?'name'` are the
+   named forms, while `(?<=`/`(?<!` are lookbehinds and carry no name. */
+static int cr_regex_named_groups(const char *src, char *out, size_t outn) {
+  if (!src || outn == 0) return 0;
+  size_t o = 0;
+  out[0] = 0;
+  int in_class = 0, class_start = 0;
+  for (int i = 0; src[i]; i++) {
+    char c = src[i];
+    if (c == '\\') {
+      if (!src[i + 1]) return 0;
+      i++; class_start = 0;
+      continue;
+    }
+    if (in_class) {
+      if (class_start && c == '^') continue;
+      if (c == ']' && !class_start) { in_class = 0; continue; }
+      class_start = 0;
+      continue;
+    }
+    if (c == '[') { in_class = 1; class_start = 1; continue; }
+    if (c != '(' || src[i + 1] != '?') continue;
+    char d = src[i + 2];
+    int close = -1;
+    if (d == '<') {
+      if (src[i + 3] == '=' || src[i + 3] == '!') continue;   /* lookbehind */
+      close = '>';
+    } else if (d == '\'') {
+      close = '\'';
+    } else if (d == ':' || d == '=' || d == '!' || d == '>' || d == '#') {
+      continue;                                               /* not a capture */
+    } else if (d && strchr("imx-", d)) {
+      int j = i + 2;
+      while (src[j] && strchr("imx-", src[j])) j++;
+      if (src[j] == ':' || src[j] == ')') continue;
+      return 0;
+    } else {
+      return 0;
+    }
+    int j = i + 3, st = j;
+    for (; src[j] && src[j] != close; j++) {
+      char nc = src[j];
+      int ok = (nc == '_') || (nc >= 'a' && nc <= 'z') ||
+               (nc >= 'A' && nc <= 'Z') ||
+               (j > st && nc >= '0' && nc <= '9');
+      if (!ok) return 0;
+    }
+    if (src[j] != close || j == st) return 0;
+    if (o + (size_t)(j - st) + 2 >= outn) return 0;
+    if (o) out[o++] = ' ';
+    memcpy(out + o, src + st, (size_t)(j - st));
+    o += (size_t)(j - st);
+    out[o] = 0;
+    i = j;
+  }
+  return !in_class;
+}
+
+/* Register a named-group list for one emitted MatchData#deconstruct_keys helper
+   and answer its index (the list is shared by every call site with the same
+   pattern). -1 when the table is full: the caller keeps its previous path. */
+static int cr_mddk_register(CrGen *g, const char *names) {
+  for (int i = 0; i < g->nmddk; i++)
+    if (sp_streq(g->mddk_groups[i], names)) return i;
+  if (g->nmddk >= 8) return -1;
+  g->mddk_groups[g->nmddk] = strdup(names);
+  return g->nmddk++;
+}
+
+/* The literal regex a MatchData receiver came from: a `match`/`match?` call
+   with a regexp-literal argument, or a local whose single write is one. Answers
+   the pattern source, or NULL when it is not statically known. */
+static const char *cr_match_regex_literal(CrGen *g, int recv) {
+  int p = cr_peek(g, recv);
+  if (p >= 0 && nt_kind(g->nt, p) == NK_LocalVariableReadNode) {
+    int v = cr_local_single_write_value(g, p);
+    if (v >= 0) p = cr_peek(g, v);
+  }
+  if (p < 0 || nt_kind(g->nt, p) != NK_CallNode) return NULL;
+  const char *nm = nt_str(g->nt, p, "name");
+  if (!nm || !(sp_streq(nm, "match") || sp_streq(nm, "match?"))) return NULL;
+  int ac = 0; const int *av = call_args(g->nt, p, &ac);
+  if (ac != 1 || !av) return NULL;
+  int a = cr_peek(g, av[0]);
+  if (a < 0 || nt_kind(g->nt, a) != NK_RegularExpressionNode) return NULL;
+  return nt_str(g->nt, a, "unescaped");
 }
 
 /* True when `id` is a literal regex with no capture groups, possibly reached
@@ -16308,6 +16403,32 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
     cr_emit_recv(g, recv, b);
     buf_puts(b, ".named_captures.keys");
     return 1;
+  }
+  /* Ruby's MatchData#deconstruct_keys(keys) answers the named captures -- all
+     of them for a nil keys, else the Symbols it names -- as a Symbol-keyed Hash
+     whose values may be nil for a group that did not participate. Crystal's
+     MatchData has no such method, and Crystal's symbols exist only at compile
+     time (there is no String#to_sym), so the helper can answer only a LITERAL
+     pattern's group names, which the emitter knows; a computed pattern keeps
+     its previous path. A non-Array argument and a non-Symbol element (a String
+     included) raise Ruby's TypeError. */
+  if (recv >= 0 && block < 0 && argc == 1 &&
+      sp_streq(name, "deconstruct_keys") &&
+      comp_ntype(g->c, recv) == TY_MATCHDATA &&
+      !cr_user_method_ok(g, name, TY_MATCHDATA, 0)) {
+    const char *pat = cr_match_regex_literal(g, recv);
+    char names[512];
+    if (pat && cr_regex_named_groups(pat, names, sizeof names) && names[0]) {
+      int ix = cr_mddk_register(g, names);
+      if (ix >= 0) {
+        buf_printf(b, "sp_mddk_%d(", ix);
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ")");
+        return 1;
+      }
+    }
   }
   /* Ruby's MatchData#[](name) takes a Symbol or a String; Crystal's takes a
      String only, so a Symbol (literal or value) is spelled as its name. */
@@ -34725,10 +34846,50 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  m[name]?\n"
     "end\n\n");
 
+  /* MatchData#deconstruct_keys for a LITERAL pattern (see cr_emit_call_special):
+     one helper per distinct named-group set, because Crystal's symbols exist
+     only at compile time (there is no String#to_sym). Ruby answers `{}` when a
+     requested name is absent from the pattern or is asked for twice (it takes
+     each name out of a working copy), and TypeErrors for a non-Array argument
+     or a non-Symbol element. Appended only when used. */
+  for (int h = 0; h < g.nmddk; h++) {
+    buf_printf(&b,
+      "def sp_mddk_%d(m : Regex::MatchData, keys) : Hash(Symbol, String?)\n", h);
+    buf_puts(&b, "  h = {} of Symbol => String?\n  if keys.nil?\n");
+    const char *nm = g.mddk_groups[h];
+    for (const char *p = nm; *p; ) {
+      const char *e = p;
+      while (*e && *e != ' ') e++;
+      buf_printf(&b, "    h[:%.*s] = m[\"%.*s\"]?\n",
+                 (int)(e - p), p, (int)(e - p), p);
+      p = *e ? e + 1 : e;
+    }
+    buf_puts(&b, "    return h\n  end\n"
+      "  raise TypeError.new(\"wrong argument type \#{sp_ruby_class_name(keys)} (expected Array)\") unless keys.is_a?(Array)\n"
+      "  nc = m.named_captures\n"
+      "  keys.each do |k|\n"
+      "    raise TypeError.new(\"wrong argument type \#{sp_ruby_class_name(k)} (expected Symbol)\") unless k.is_a?(Symbol)\n"
+      "    case k\n");
+    for (const char *p = nm; *p; ) {
+      const char *e = p;
+      while (*e && *e != ' ') e++;
+      buf_printf(&b, "    when :%.*s\n"
+                     "      e = {} of Symbol => String?\n"
+                     "      return e unless nc.has_key?(\"%.*s\")\n"
+                     "      h[:%.*s] = nc.delete(\"%.*s\")\n",
+                 (int)(e - p), p, (int)(e - p), p,
+                 (int)(e - p), p, (int)(e - p), p);
+      p = *e ? e + 1 : e;
+    }
+    buf_puts(&b, "    else\n      e = {} of Symbol => String?\n      return e\n"
+                 "    end\n  end\n  h\nend\n\n");
+  }
+
   /* Struct#deconstruct_keys raises Ruby's TypeError for a non-Array argument or
      a non-name element; Crystal has no such class. Appended only when such a
      call was emitted, and only when the program does not define its own. */
-  if (g.struct_deconstruct_raised && comp_class_index(&g.c, "TypeError") < 0)
+  if ((g.struct_deconstruct_raised || g.nmddk > 0) &&
+      comp_class_index(&g.c, "TypeError") < 0)
     buf_puts(&b, "class TypeError < Exception\nend\n\n");
 
   /* inject/reduce with a run-time operator name (see cr_emit_call_special). */
