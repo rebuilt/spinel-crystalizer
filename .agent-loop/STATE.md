@@ -1,21 +1,37 @@
 # Loop state
 
-Last updated: 2026-11-07 (iteration 810: `equal?` on a POLY receiver through sp_ident — 1 BUILDFAIL→PASS)
-Base commit: `44dd80cfa` (iteration 809)
+Last updated: 2026-11-07 (iteration 811: adopted full run `20261107-182421` — baseline 1,721 PASS)
+Base commit: `adf82ccfc` (iteration 810)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,709** adopted from `20261106-115433` (a delta over `20261106-105102`
-that ran its 22 emission-changed programs; its transitions are exactly
-iterations 795 and 798: the poly-local String arms and the lazy-init getter
-boxed-array push/read). **1,721 at HEAD** (800 +1, 801 +1, 802 +1, 803 +2,
-804 +2, 805 +1, 806 restores the full run's one regression, 807 +1, 808 +1,
-809 +1, 810 +1); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0
-rows owed**); BUILDFAIL **211 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
-**7,193 at HEAD**. Corpus is **9,159** programs. The driver's FULL run
-`20261107-164924` (at the 805 HEAD) reported **PASS 1,716 / DIFF 33 /
-BUILDFAIL 214 / REFUSED 7,194** with exactly one regression
-(`test_issue_3116`), restored at iteration 806; the run is NOT adopted as a
-baseline (it predates that fix). The next full run should read **1,721 PASS /
-DIFF 32**.
+PASS **1,721** adopted from the FULL run `20261107-182421` (taken at the
+iteration-810 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; its 13
+transitions are exactly iterations 800–810: twelve PASS gains and one recorded
+REFUSED→BUILDFAIL exposure). **1,721 at HEAD** (baseline == HEAD); DIFF **32**
+(0 fixable, 26 structural / 6 environmental, **0 rows owed**; the run's DIFF set
+matches the inventory exactly); BUILDFAIL **210 at HEAD**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,194 at HEAD**. Corpus is **9,159** programs.
+`test/crystal_corpus_baseline.txt` is re-baselined IN PLACE from that run.
+
+Status (iteration 811, 2026-11-07): **adopted the full run `20261107-182421`**
+(no source change). PASS **1,721** / DIFF **32** / EXITDIFF 2 / BUILDFAIL **210**
+/ REFUSED **7,194**, 0 regressions against the 1,709 baseline. Its 13
+transitions are exactly iterations 800–810: `test_sort_by_with_index_offset`,
+`test_i1035`, `test_range_local_passed_to_call`, `test_time_in_container`,
+`test_time_to_f_nanosecond_count`, `test_find_index_miss_nil_local`,
+`test_more_truthies_nil_compare`, `test_exception_exception_self`,
+`test_issue_3016`, `test_array_literal_minmax_splat`,
+`test_find_index_miss_own_def`, `test_array_delete_user_eq_return` (all →PASS)
+plus the recorded REFUSED→BUILDFAIL exposure
+`test_array_index_blockless_enum`. The baseline is re-baselined in place from
+the run (order and row count unchanged, 13 changed status rows); the DIFF
+inventory is clean at 32 rows. Gate green (`JOBS=12`; manifest unchanged,
+inventory PASS at 32 rows, ledger agree=108 refuse=19 diverge=2). Baseline and
+HEAD are both **PASS 1,721 / DIFF 32 / BUILDFAIL 210 / REFUSED 7,194**. Next
+frontier, evidence-ordered: (1) the Hash/Array store-kind clusters; (2) the
+`box_random_argf` class-name/inspect rung (`Random::PCG32` → `Random`,
+`IO::ARGF` → `ARGF`/`ARGF.class`, sized with a hand-patch that needs all three
+pieces); (3) the analyzer container-read nil fact (make test); (4) the
+compact-path trio.
 
 Status (iteration 810, 2026-11-07): **`equal?` on a POLY receiver through
 sp_ident (1 BUILDFAIL→PASS).**

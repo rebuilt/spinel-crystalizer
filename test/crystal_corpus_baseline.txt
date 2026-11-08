@@ -146,7 +146,7 @@ REFUSED     test_array_constructor_splat
 REFUSED     test_array_cycle_bounded
 PASS        test_array_cycle_enumerator
 REFUSED     test_array_delete_block_float_past_int
-BUILDFAIL   test_array_delete_user_eq_return
+PASS        test_array_delete_user_eq_return
 PASS        test_array_dig_nested_index_conversion
 REFUSED     test_array_dig_splat_keys
 PASS        test_array_dig_splat_trailing_keys
@@ -205,7 +205,7 @@ REFUSED     test_array_grep_empty_literal
 REFUSED     test_array_grep
 REFUSED     test_array_grep_string_range
 REFUSED     test_array_index_and_write
-REFUSED     test_array_index_blockless_enum
+BUILDFAIL   test_array_index_blockless_enum
 PASS        test_array_index_block
 PASS        test_array_index_gap
 PASS        test_array_index_int_opt_narrow
@@ -225,7 +225,7 @@ REFUSED     test_array_lazy_each_block
 PASS        test_array_literal_empty_elem
 REFUSED     test_array_literal_minmax_float
 REFUSED     test_array_literal_minmax_inline
-BUILDFAIL   test_array_literal_minmax_splat
+PASS        test_array_literal_minmax_splat
 PASS        test_array_literal_range_past_end
 PASS        test_array_literal_splat_keeps_nil
 PASS        test_array_local_append_prepend_widen
@@ -2584,7 +2584,7 @@ PASS        test_exception_detailed_message
 REFUSED     test_exception_detailed_message_text
 REFUSED     test_exception_empty_message
 REFUSED     test_exception_exception_boxed
-BUILDFAIL   test_exception_exception_self
+PASS        test_exception_exception_self
 REFUSED     test_exception_exception_subclass_copy
 REFUSED     test_exception_explicit_cause_replaces
 REFUSED     test_exception_freeze
@@ -2843,8 +2843,8 @@ REFUSED     test_filter_return_through_rescue_ensure
 REFUSED     test_find_block_poly_array
 REFUSED     test_find_ifnone_nil_and_enumerator
 REFUSED     test_find_ifnone
-BUILDFAIL   test_find_index_miss_nil_local
-REFUSED     test_find_index_miss_own_def
+PASS        test_find_index_miss_nil_local
+PASS        test_find_index_miss_own_def
 REFUSED     test_find_index_splat_block
 REFUSED     test_find_index_value_block_own
 REFUSED     test_find_pattern_match
@@ -3489,7 +3489,7 @@ PASS        test_i1020
 REFUSED     test_i1021
 PASS        test_i1027
 REFUSED     test_i1031
-BUILDFAIL   test_i1035
+PASS        test_i1035
 PASS        test_i1041
 REFUSED     test_i709
 REFUSED     test_i898
@@ -4195,7 +4195,7 @@ REFUSED     test_issue_3012
 REFUSED     test_issue_3013
 PASS        test_issue_3014
 REFUSED     test_issue_3015
-BUILDFAIL   test_issue_3016
+PASS        test_issue_3016
 REFUSED     test_issue_3017
 PASS        test_issue_3018
 PASS        test_issue_3019
@@ -5178,7 +5178,7 @@ REFUSED     test_module_singleton_self_accessor
 REFUSED     test_monitor_mixin_new_cond
 REFUSED     test_monitor_new_cond
 REFUSED     test_monitor_reentrant
-REFUSED     test_more_truthies_nil_compare
+PASS        test_more_truthies_nil_compare
 REFUSED     test_multi_arg_lambda
 REFUSED     test_multi_arg_yield
 PASS        test_multi_assign_array_underfill
@@ -6702,7 +6702,7 @@ REFUSED     test_range_index_anything_receiver
 PASS        test_range_index_unbounded_receiver
 REFUSED     test_range_int_float_end
 REFUSED     test_range_last_endless
-BUILDFAIL   test_range_local_passed_to_call
+PASS        test_range_local_passed_to_call
 REFUSED     test_range_min_by_count
 PASS        test_range_min_max_count_bounds
 REFUSED     test_range_min_max_empty_open
@@ -7575,7 +7575,7 @@ REFUSED     test_sort_by_incomparable_keys
 REFUSED     test_sort_by_object_key
 REFUSED     test_sort_by_rational_key
 PASS        test_sort_by_time_key
-BUILDFAIL   test_sort_by_with_index_offset
+PASS        test_sort_by_with_index_offset
 PASS        test_sort_by_with_index
 PASS        test_sort_min_max_block_comparator
 PASS        test_sort_mixed_type_raises
@@ -8662,7 +8662,7 @@ REFUSED     test_time_fractional_seconds
 REFUSED     test_time_hash_pattern
 REFUSED     test_time_httpdate_rfc2822
 BUILDFAIL   test_time_in_container_accessors
-BUILDFAIL   test_time_in_container
+PASS        test_time_in_container
 REFUSED     test_time_inplace_param_class_method
 REFUSED     test_time_inplace_param_initialize
 REFUSED     test_time_inplace_param_lambda
@@ -8721,7 +8721,7 @@ PASS        test_time_subsec_utc
 REFUSED     test_times_upto_boxed_nil_recv
 REFUSED     test_time_threaded_conversion
 REFUSED     test_time_to_a_to_r
-BUILDFAIL   test_time_to_f_nanosecond_count
+PASS        test_time_to_f_nanosecond_count
 PASS        test_time_to_s
 REFUSED     test_time_utc_boxed_usec
 PASS        test_time_xmlschema

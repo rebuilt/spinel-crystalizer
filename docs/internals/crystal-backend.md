@@ -7877,6 +7877,27 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 811: adopt the full run `20261107-182421` (baseline 1,721 PASS) (2026-11-07)
+
+The driver's FULL run at the iteration-810 HEAD reports **PASS 1,721 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 210 / REFUSED 7,194** over 9,159 programs and
+`crystal_corpus_gate.sh` PASS with 0 regressions against the 1,709 baseline; its
+13 transitions are exactly iterations 800–810: twelve PASS gains
+(`test_sort_by_with_index_offset`, `test_i1035`,
+`test_range_local_passed_to_call`, `test_time_in_container`,
+`test_time_to_f_nanosecond_count`, `test_find_index_miss_nil_local`,
+`test_more_truthies_nil_compare`, `test_exception_exception_self`,
+`test_issue_3016`, `test_array_literal_minmax_splat`,
+`test_find_index_miss_own_def`, `test_array_delete_user_eq_return`) and one
+recorded REFUSED→BUILDFAIL exposure (`test_array_index_blockless_enum`, the
+blockless index enumerator rung). The baseline is re-baselined IN PLACE from the
+run (order and row count unchanged, 13 changed status rows); the DIFF inventory
+is clean at 32 rows (`crystal_diff_inventory.sh <run>` rc 0). Gate green
+(`JOBS=12`; manifest unchanged, inventory PASS at 32 rows, ledger agree=108
+refuse=19 diverge=2). Baseline and HEAD are both **PASS 1,721 / DIFF 32 /
+BUILDFAIL 210 / REFUSED 7,194**. No experiment note: this step changed no
+emitter or runtime code.
+
 ### M3 iteration 810: `equal?` on a POLY receiver through sp_ident (1 BUILDFAIL→PASS) (2026-11-07)
 
 `test_array_delete_user_eq_return` calls `removed.equal?(last)` where `removed`

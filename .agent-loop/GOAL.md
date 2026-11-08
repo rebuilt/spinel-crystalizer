@@ -2974,6 +2974,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       BUILDFAIL→PASS over a 3-program manifest delta (the other two hold), so
       the next run should read **1,721 PASS, DIFF 32**, BUILDFAIL **211**,
       REFUSED **7,193**.
+      Iteration 811 adopts the driver's FULL run `20261107-182421` as the new
+      baseline: **1,721 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 210 / REFUSED
+      7,194** (`crystal_corpus_gate.sh` PASS, 0 regressions; its 13 transitions
+      are exactly iterations 800–810: twelve PASS gains and one recorded
+      REFUSED→BUILDFAIL exposure; the DIFF set matches the 32-row inventory).
+      The baseline is re-baselined in place and HEAD equals it.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made
