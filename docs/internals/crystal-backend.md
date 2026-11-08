@@ -7877,6 +7877,28 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 814: Random/ARGF Ruby names, the ARGF inspect, and the `&:class` block (1 BUILDFAIL→PASS) (2026-11-07)
+
+`test_box_random_argf` boxes a Random and an ARGF in mixed containers, reads
+`.class`, prints the ARGF and maps `&:class`. Four measured pieces: `.class` on
+a poly value rendered `Random::PCG32`/`IO::ARGF`; `p argf` printed Crystal's
+default `#<IO::ARGF:…>`; `p w.map(&:class)` is the parser's
+`{ |_spx| _spx.class }` desugar, whose `.class` did not carry `class_render`;
+and `x[0].equal?(r)` needed the mixed-literal `equal?` receiver excluded at
+iteration 810 for exactly these names. `cr_scan_argf` marks an ARGF-naming
+program; the `.class` render arm picks a gated `sp_class_of_more`
+(`Random::PCG32 → "Random"`, `IO::ARGF → "ARGF.class"`, else the name shim); a
+gated `class IO::ARGF` reopen answers `inspect`/`to_s` with `"ARGF"`; the
+`.class` arm recognises the `_spx` desugar and renders it; and the
+mixed-literal exclusion is removed from the `equal?` arm. Manifest delta is 5
+programs, all re-run: the target BUILDFAIL→**PASS**, two PASSes hold, one
+BUILDFAIL holds, and `test_boxed_tms_times` moves REFUSED→BUILDFAIL (a
+recorded exposure). No PASS regression, no new DIFF. Gate green (`JOBS=12`;
+manifest, inventory PASS at 32 rows, ledger agree=108 refuse=19 diverge=2).
+Counts at HEAD: **PASS 1,725 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 207 /
+REFUSED 7,193**. Recorded in
+`experiments/2026-11-07-random-argf-names-and-class-block.md`.
+
 ### M3 iteration 813: Exception#<=> when a program exception class defines its own (1 BUILDFAIL→PASS) (2026-11-07)
 
 `test_object_spaceship_exception_own_cmp` rescues a `NilErr` into `e` and

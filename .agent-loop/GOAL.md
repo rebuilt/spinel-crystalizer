@@ -2993,6 +2993,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       identity rule: `test_object_spaceship_exception_own_cmp`
       BUILDFAIL→PASS over a one-program manifest delta, so the next run should
       read **1,724 PASS, DIFF 32**, BUILDFAIL **207**, REFUSED **7,194**.
+      Iteration 814 lands the sized Random/ARGF rung (gated `sp_class_of_more`
+      names, an `IO::ARGF` inspect reopen, and the parser's
+      `{ |_spx| _spx.class }` `&:sym` desugar rendered): `test_box_random_argf`
+      BUILDFAIL→PASS over a 5-program manifest delta, all re-run (one
+      REFUSED→BUILDFAIL exposure, 0 PASS regressions, 0 new DIFF), so the next
+      run should read **1,725 PASS, DIFF 32**, BUILDFAIL **207**, REFUSED
+      **7,193**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

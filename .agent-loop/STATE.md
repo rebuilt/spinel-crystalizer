@@ -1,14 +1,34 @@
 # Loop state
 
-Last updated: 2026-11-07 (iteration 813: Exception#<=> with a program exception's own method — 1 BUILDFAIL→PASS)
-Base commit: `a4131caaa` (iteration 812)
+Last updated: 2026-11-07 (iteration 814: Random/ARGF names + ARGF inspect + `&:class` block — 1 BUILDFAIL→PASS)
+Base commit: `c6464b5ff` (iteration 813)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,721** adopted from the FULL run `20261107-182421` (taken at the
-iteration-810 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,724
-at HEAD** (812 +2, 813 +1); DIFF **32** (0 fixable, 26 structural / 6
+iteration-810 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,725
+at HEAD** (812 +2, 813 +1, 814 +1); DIFF **32** (0 fixable, 26 structural / 6
 environmental, **0 rows owed**); BUILDFAIL **207 at HEAD**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,194 at HEAD**. Corpus is **9,159** programs.
+BUILDTIMEOUT 0; REFUSED **7,193 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,721 PASS).
+
+Status (iteration 814, 2026-11-07): **Random/ARGF Ruby names, the ARGF inspect,
+and the `&:class` block (1 BUILDFAIL→PASS).**
+`test_box_random_argf` boxes a Random and an ARGF in mixed containers, reads
+`.class`, prints the ARGF and maps `&:class`. `.class` on a poly value now goes
+through a gated `sp_class_of_more` when the program names Random or ARGF
+(`Random::PCG32 → "Random"`, `IO::ARGF → "ARGF.class"`, else the name shim); a
+gated `class IO::ARGF` reopen answers `inspect`/`to_s` with `"ARGF"`; the
+`.class` arm recognises the parser's `{ |_spx| _spx.class }` `&:sym` desugar
+and renders it; and the iteration-810 mixed-literal `equal?` exclusion is
+removed (its reason was these names). Manifest delta 5 programs, all re-run:
+the target BUILDFAIL→**PASS**, two PASSes hold, one BUILDFAIL holds, and
+`test_boxed_tms_times` moves REFUSED→BUILDFAIL (a recorded exposure). No PASS
+regression, no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32
+rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,725 /
+DIFF 32 / EXITDIFF 2 / BUILDFAIL 207 / REFUSED 7,193**. Recorded in
+`experiments/2026-11-07-random-argf-names-and-class-block.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,725; (2) the
+Hash/Array store kind clusters (boxed-container model); (3) the analyzer
+container-read nil fact (make test); (4) the compact-path trio.
 
 Status (iteration 813, 2026-11-07): **Exception#<=> when a program exception
 class defines its own (1 BUILDFAIL→PASS).**

@@ -335,6 +335,10 @@ typedef struct {
   int uses_random_inspect; /* a `Random` constant is named: Ruby renders
                               `#<Random:0x...>` where Crystal's PCG32 shows its
                               type and state (the reopen is emitted then). */
+  int uses_argf;        /* the program names the `ARGF` constant: Ruby renders
+                           the object as "ARGF" and its class as "ARGF.class". */
+  int uses_class_more;  /* `.class` on a poly value goes through
+                           sp_class_of_more (Random/ARGF Ruby names). */
   int uses_step_bad;    /* a numeric `step` with a non-numeric step operand
                            raises Ruby's ArgumentError (gated helper). */
   int uses_puts_val;    /* `puts` on a render-only parameter (whose String|SpStr
@@ -962,6 +966,7 @@ static TyKind cr_call_param_array_ty(CrGen *g, int recv);
 static int cr_rb_bt_frame(CrGen *g, int id, Buf *b);
 static void cr_scan_rb_backtrace(CrGen *g);
 static void cr_scan_random(CrGen *g);
+static void cr_scan_argf(CrGen *g);
 static int cr_node_is_pure_read(CrGen *g, int id);
 static int cr_is_binop(const char *n);
 static int cr_is_seedless_sym_fold(CrGen *g, int id);
@@ -17483,6 +17488,18 @@ static void cr_scan_random(CrGen *g) {
   }
 }
 
+/* Pre-emission: does the program name the `ARGF` constant? Then Ruby's "ARGF"
+   rendering and "ARGF.class" name are emitted for it; a program without ARGF
+   pays nothing. */
+static void cr_scan_argf(CrGen *g) {
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_ConstantReadNode &&
+        nt_kind(g->nt, id) != NK_ConstantPathNode) continue;
+    const char *n = nt_str(g->nt, id, "name");
+    if (n && sp_streq(n, "ARGF")) { g->uses_argf = 1; return; }
+  }
+}
+
 /* Pre-emission: does the program read Exception#backtrace? Then a top-level
    raise carries Spinel's Ruby-shaped frame (`file:line:in '<main>'`) and the
    Exception reopen is emitted; a program that never asks pays nothing. */
@@ -18885,7 +18902,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      the arm below (sp_ident sees through the box once). */
   if (recv >= 0 && sp_streq(name, "equal?") && argc == 1 && block < 0 &&
       !(cr_str_literal_value(g, recv) && cr_str_literal_value(g, argv[0])) &&
-      !cr_node_is_spvalue(g, recv) && !cr_mixed_literal_elem(g, recv) &&
+      !cr_node_is_spvalue(g, recv) &&
       !cr_user_method_ok(g, name, srt, 0)) {
     g->uses_ident = 1;
     /* A multi-line `if`/`case` operand must be parenthesized, or Crystal reads
@@ -24154,6 +24171,19 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       }
     }
     int render = g->cur_ctx.class_render;
+    /* The parser spells `&:class` as `{ |_spx| _spx.class }`; its body is the
+       block's value, and the block is emitted after the p/puts argument
+       context is restored, so class_render is off there. Recognise the exact
+       desugar (the parser's `_spx` parameter) and render it. */
+    if (!render && recv >= 0 &&
+        nt_kind(g->nt, recv) == NK_LocalVariableReadNode && g->parent) {
+      const char *rnm = nt_str(g->nt, recv, "name");
+      int stn = g->parent[id];
+      int blk = (stn >= 0 && g->parent[stn] >= 0) ? g->parent[stn] : -1;
+      if (rnm && sp_streq(rnm, "_spx") && blk >= 0 &&
+          nt_kind(g->nt, blk) == NK_BlockNode)
+        render = 1;
+    }
     /* `$!.class` is Ruby lands on the exception class, whose Crystal spelling
        differs for several classes (`IO::Error` prints "IO::Error" where Ruby
        prints "IOError"); it always renders, never compares. */
@@ -24208,6 +24238,10 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         g->uses_class_of_exc = 1;
         g->uses_class_of_mut = 1;
         buf_puts(b, "sp_class_of_mut(");
+      } else if (g->uses_random_inspect || g->uses_argf) {
+        g->uses_class_of_exc = 1;
+        g->uses_class_more = 1;
+        buf_puts(b, "sp_class_of_more(");
       } else {
         g->uses_class_of_exc = 1;
         buf_puts(b, "sp_class_of_exc(");
@@ -30527,6 +30561,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_hash_arg_boxing(&g);
   cr_scan_rb_backtrace(&g);
   cr_scan_random(&g);
+  cr_scan_argf(&g);
   cr_scan_freeze_facts(&g);
   cr_scan_spstr_params(&g);
   cr_scan_nilable_params(&g);
@@ -32310,6 +32345,14 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  return SpClassName.new(\"String\") if x.is_a?(SpStr)\n"
     "  sp_class_of_exc(x)\n"
     "end\n\n");
+  /* Random and ARGF answer Ruby's class names, which differ from Crystal's
+     type spellings. Appended only in a program that names either. */
+  if (g.uses_class_more) buf_puts(&b,
+    "def sp_class_of_more(x) : SpClassName\n"
+    "  return SpClassName.new(\"Random\") if x.is_a?(Random::PCG32)\n"
+    "  return SpClassName.new(\"ARGF.class\") if x.is_a?(IO::ARGF)\n"
+    "  sp_class_of_exc(x)\n"
+    "end\n\n");
   if (g.uses_flt_mod) buf_puts(&b,
     "def sp_flt_mod(x : Float64, y : Float64) : Float64\n"
     "  if y.infinite? && x.finite?\n"
@@ -32517,6 +32560,18 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "  def to_s(io : IO) : Nil\n"
     "    inspect(io)\n"
+    "  end\n"
+    "end\n\n");
+  /* Ruby renders ARGF as "ARGF" and its class as "ARGF.class"; Crystal's
+     IO::ARGF prints its own type and state. Appended only when the program
+     names ARGF. */
+  if (g.uses_argf) buf_puts(&b,
+    "class IO::ARGF\n"
+    "  def inspect(io : IO) : Nil\n"
+    "    io << \"ARGF\"\n"
+    "  end\n"
+    "  def to_s(io : IO) : Nil\n"
+    "    io << \"ARGF\"\n"
     "  end\n"
     "end\n\n");
   /* The modifier-rescue StandardError filter (see the arm): false for a user
