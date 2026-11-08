@@ -2940,6 +2940,16 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       a one-program manifest delta (0 PASS regressions, 0 new DIFF), so the
       next adoption should read **1,717 PASS, DIFF 32**, BUILDFAIL **214**,
       REFUSED **7,194**.
+      The driver's full run `20261107-164924` (at the 805 HEAD) reads **1,716
+      PASS / DIFF 33 / BUILDFAIL 214 / REFUSED 7,194** — every gain above
+      confirmed, but one regression: `test_issue_3116` PASS→DIFF (its emit hash
+      equals the adopted baseline's, so the earlier PASS was a reused delta
+      verdict). Iteration 806 restores it: CRuby answers sign `-1` at every
+      negative integer `Math.lgamma` pole, so both call sites override the
+      interval helper there, leaving the unconditional prelude untouched
+      (manifest delta 3 programs, all re-run; the other two hold). HEAD is back
+      to **1,717 PASS / DIFF 32 / BUILDFAIL 214 / REFUSED 7,194**; the run is
+      not adopted because it predates the fix.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

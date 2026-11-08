@@ -21709,8 +21709,9 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       }
   }
   /* Ruby's Math.lgamma answers [log|Gamma(x)|, sign]; Crystal's answers the log
-     alone. The sign helper is always emitted, so pair them, evaluating the
-     argument once. */
+     alone. The sign is Crystal's helper except at the NEGATIVE integer poles,
+     where the oracle (Ruby 4.0) answers -1 for every one of them (-1.0, -2.0,
+     ...); the helper's interval rule would answer +1 at the even ones. */
   if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "lgamma") &&
       nt_kind(g->nt, recv) == NK_ConstantReadNode &&
       sp_streq(nt_str(g->nt, recv, "name"), "Math")) {
@@ -21719,7 +21720,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, "__sp_lg = sp_math_f(");
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ")\n");
-    buf_puts(b, "[Math.lgamma(__sp_lg), sp_lgamma_sign(__sp_lg)]\n");
+    buf_puts(b, "[Math.lgamma(__sp_lg), ((__sp_lg < 0) && (__sp_lg.floor == __sp_lg) ? -1 : sp_lgamma_sign(__sp_lg))]\n");
     buf_puts(b, "end)");
     return 1;
   }
@@ -23766,7 +23767,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     snprintf(tmp, sizeof tmp, "__sp_lg%d", g->tmp_seq++);
     buf_printf(b, "(begin %s = ", tmp);
     cr_emit_expr(g, argv[0], b);
-    buf_printf(b, "; [Math.lgamma(%s), sp_lgamma_sign(%s)] end)", tmp, tmp);
+    buf_printf(b, "; [Math.lgamma(%s), ((%s < 0) && (%s.floor == %s) ? -1 : sp_lgamma_sign(%s))] end)", tmp, tmp, tmp, tmp, tmp);
     return 1;
   }
 

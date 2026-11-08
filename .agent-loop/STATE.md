@@ -1,16 +1,43 @@
 # Loop state
 
-Last updated: 2026-11-07 (iteration 805: Exception#exception — identity / copy-with-message — 1 BUILDFAIL→PASS)
-Base commit: `fd007d3f7` (iteration 804)
+Last updated: 2026-11-07 (iteration 806: restored `test_issue_3116` — Math.lgamma negative integer pole sign)
+Base commit: `45f612322` (iteration 805)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,709** adopted from `20261106-115433` (a delta over `20261106-105102`
 that ran its 22 emission-changed programs; its transitions are exactly
 iterations 795 and 798: the poly-local String arms and the lazy-init getter
 boxed-array push/read). **1,717 at HEAD** (800 +1, 801 +1, 802 +1, 803 +2,
-804 +2, 805 +1 after the run); DIFF **32** (0 fixable, 26 structural / 6
-environmental, **0 rows owed**; the run's DIFF set matches the inventory
-exactly); BUILDFAIL **214 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
-**7,194 at HEAD**. Corpus is **9,159** programs.
+804 +2, 805 +1 after the run; 806 restores the one regression the full run
+found); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0 rows
+owed**); BUILDFAIL **214 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+**7,194 at HEAD**. Corpus is **9,159** programs. The driver's FULL run
+`20261107-164924` (taken at the 805 HEAD) reports **PASS 1,716 / DIFF 33 /
+BUILDFAIL 214 / REFUSED 7,194** with exactly one regression
+(`test_issue_3116` PASS→DIFF), restored at iteration 806; the run is NOT
+adopted as a baseline (it predates the fix), so the next full run should read
+**1,717 PASS / DIFF 32**.
+
+Status (iteration 806, 2026-11-07): **the full run's one regression is
+restored: Math.lgamma's negative integer poles answer sign -1.**
+The driver's full run `20261107-164924` reported `test_issue_3116` PASS→DIFF
+(+ an emit hash identical to the adopted baseline's `meta.tsv`, so the earlier
+PASS was a reused delta verdict and the first full run exposed a latent
+divergence). CRuby 4.0 answers `-1` at every negative integer pole (`-1.0`
+through `-4.0`), where the unconditional prelude's `sp_lgamma_sign` interval
+rule answers `+1` at the even ones. Both `Math.lgamma` call sites now override
+it with `x < 0 && x.floor == x ? -1 : sp_lgamma_sign(x)`, leaving the prelude
+byte-identical so only `Math.lgamma` programs re-emit. Manifest delta exactly
+three programs, all re-run: the target PASS restored,
+`test_math_poly_arg_unbox` holds PASS, `test_issue_3016` holds BUILDFAIL. No
+PASS regression, no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS
+at 32 rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS
+1,717 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 214 / REFUSED 7,194**. Recorded in
+`experiments/2026-11-07-lgamma-negative-pole-sign.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,717; (2) the
+BUILDFAIL survey's remaining coherent rungs (`test_array_literal_minmax_splat`'s
+boxed splat element union + pair-block destructuring; the Hash/Array store kind
+clusters); (3) the analyzer container-read nil fact (make test); (4) the
+compact-path trio.
 
 Status (iteration 805, 2026-11-07): **Exception#exception: identity, or a copy
 carrying the argument's message (1 BUILDFAIL→PASS).**

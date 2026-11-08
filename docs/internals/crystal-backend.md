@@ -7877,6 +7877,25 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 806: restore the baseline — Math.lgamma's negative integer poles are sign -1 (2026-11-07)
+
+The driver's full run `20261107-164924` reported `test_issue_3116` PASS→DIFF,
+the loop's one regression; it is restored before new feature work. The emitted
+`.cr` is byte-identical to the one the baseline was adopted with (same
+`meta.tsv` emit hash in both runs), so no recent emitter change caused it: the
+earlier PASS came from the delta corpus's reused verdict and the first FULL run
+exposed the latent divergence. CRuby 4.0 answers `-1` for the sign at every
+NEGATIVE integer pole (`-1.0`, `-2.0`, `-3.0`, `-4.0`), where the prelude's
+`sp_lgamma_sign` interval rule answers `+1` at the even ones; both `Math.lgamma`
+call sites now override it with `x < 0 && x.floor == x ? -1 : ...`, leaving the
+unconditional prelude untouched. Manifest delta is exactly three programs, all
+re-run: the target PASS restored, `test_math_poly_arg_unbox` holds PASS,
+`test_issue_3016` holds BUILDFAIL. No PASS regression, no new DIFF. Gate green
+(`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,717 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
+214 / REFUSED 7,194**. The run is not adopted (it predates the fix). Recorded
+in `experiments/2026-11-07-lgamma-negative-pole-sign.md`.
+
 ### M3 iteration 805: Exception#exception — identity, or a copy carrying the argument's message (1 BUILDFAIL→PASS) (2026-11-07)
 
 `test_exception_exception_self` calls `e.exception(e)`, `e.exception(other)`
