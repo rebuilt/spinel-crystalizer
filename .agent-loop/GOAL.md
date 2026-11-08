@@ -2950,6 +2950,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       (manifest delta 3 programs, all re-run; the other two hold). HEAD is back
       to **1,717 PASS / DIFF 32 / BUILDFAIL 214 / REFUSED 7,194**; the run is
       not adopted because it predates the fix.
+      Iteration 807 casts a constant index (0/1) of a `Math.lgamma` result to
+      its element type (the log Float, the sign Int), so `r[0].finite?` resolves:
+      `test_issue_3016` BUILDFAIL→PASS over a 2-program manifest delta (the
+      other lgamma user holds PASS), so the next run should read **1,718 PASS,
+      DIFF 32**, BUILDFAIL **213**, REFUSED **7,194**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

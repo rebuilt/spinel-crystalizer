@@ -7877,6 +7877,24 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 807: a constant index read of a `Math.lgamma` result carries its element type (1 BUILDFAIL→PASS) (2026-11-07)
+
+`test_issue_3016` stores `r = Math.lgamma(x)` and reads `r[0].finite?`. The
+emitter builds the pair as a two-element Array, so `r[0]` is
+`Float64 | Int32`, where Crystal's `finite?` exists on Float but not on Int
+(Ruby's Integer#finite? is true). `cr_lgamma_index_ty` recognises a
+constant-index read (0 or 1) of a local whose every write value is
+`Math.lgamma` on the `Math` constant, and the index-read arm appends
+`.as(Float64)` / `.as(Int32)` — the index is statically the log or the sign, so
+the cast is exact (keying on a single write was measured to miss this program's
+three assignments). Manifest delta is exactly two programs:
+`test_issue_3016` BUILDFAIL→**PASS** and the other lgamma user
+`test_math_poly_arg_unbox` holds PASS. No PASS regression, no new DIFF. Gate
+green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,718 expected / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 213 expected / REFUSED 7,194**. Recorded in
+`experiments/2026-11-07-lgamma-index-element-type.md`.
+
 ### M3 iteration 806: restore the baseline — Math.lgamma's negative integer poles are sign -1 (2026-11-07)
 
 The driver's full run `20261107-164924` reported `test_issue_3116` PASS→DIFF,

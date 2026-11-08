@@ -1,21 +1,41 @@
 # Loop state
 
-Last updated: 2026-11-07 (iteration 806: restored `test_issue_3116` — Math.lgamma negative integer pole sign)
-Base commit: `45f612322` (iteration 805)
+Last updated: 2026-11-07 (iteration 807: constant index of a Math.lgamma result carries its element type — 1 BUILDFAIL→PASS)
+Base commit: `bef95380e` (iteration 806)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,709** adopted from `20261106-115433` (a delta over `20261106-105102`
 that ran its 22 emission-changed programs; its transitions are exactly
 iterations 795 and 798: the poly-local String arms and the lazy-init getter
-boxed-array push/read). **1,717 at HEAD** (800 +1, 801 +1, 802 +1, 803 +2,
-804 +2, 805 +1 after the run; 806 restores the one regression the full run
-found); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0 rows
-owed**); BUILDFAIL **214 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
-**7,194 at HEAD**. Corpus is **9,159** programs. The driver's FULL run
-`20261107-164924` (taken at the 805 HEAD) reports **PASS 1,716 / DIFF 33 /
-BUILDFAIL 214 / REFUSED 7,194** with exactly one regression
-(`test_issue_3116` PASS→DIFF), restored at iteration 806; the run is NOT
-adopted as a baseline (it predates the fix), so the next full run should read
-**1,717 PASS / DIFF 32**.
+boxed-array push/read). **1,718 at HEAD** (800 +1, 801 +1, 802 +1, 803 +2,
+804 +2, 805 +1, 806 restores the full run's one regression, 807 +1); DIFF
+**32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL
+**213 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,194 at HEAD**. Corpus
+is **9,159** programs. The driver's FULL run `20261107-164924` (at the 805
+HEAD) reported **PASS 1,716 / DIFF 33 / BUILDFAIL 214 / REFUSED 7,194** with
+exactly one regression (`test_issue_3116`), restored at iteration 806; the run
+is NOT adopted as a baseline (it predates that fix). The next full run should
+read **1,718 PASS / DIFF 32**.
+
+Status (iteration 807, 2026-11-07): **a constant index read of a `Math.lgamma`
+result carries its element type (1 BUILDFAIL→PASS).**
+`test_issue_3016` stores `r = Math.lgamma(x)` and reads `r[0].finite?`; the
+emitter builds the pair as a two-element Array, so `r[0]` is
+`Float64 | Int32`, and Crystal's `finite?` exists on Float but not on Int
+(Ruby's Integer#finite? is true). `cr_lgamma_index_ty` recognises a
+constant-index read (0 or 1) of a local whose every write value is
+`Math.lgamma` on the `Math` constant, and the index-read arm appends
+`.as(Float64)`/`.as(Int32)` (a single-write key was measured to miss this
+program's three assignments). Manifest delta exactly two programs:
+`test_issue_3016` BUILDFAIL→**PASS**, `test_math_poly_arg_unbox` holds PASS. No
+PASS regression, no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS
+at 32 rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS
+1,718 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 213 / REFUSED 7,194**. Recorded in
+`experiments/2026-11-07-lgamma-index-element-type.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,718; (2) the
+BUILDFAIL survey's remaining coherent rungs (`test_array_literal_minmax_splat`'s
+boxed splat element union + pair-block destructuring; the Hash/Array store kind
+clusters); (3) the analyzer container-read nil fact (make test); (4) the
+compact-path trio.
 
 Status (iteration 806, 2026-11-07): **the full run's one regression is
 restored: Math.lgamma's negative integer poles answer sign -1.**

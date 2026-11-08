@@ -16029,6 +16029,38 @@ static int cr_range_bound_cast(CrGen *g, int bound, Buf *out) {
   return cr_map_type(g, et, out);
 }
 
+/* `r = Math.lgamma(x)` answers Ruby's [log|Gamma(x)|, sign] pair; the emitter
+   builds it as a two-element Array, so `r[0]`/`r[1]` read the element union
+   `Float64 | Int32`. The index is statically 0 (a Float) or 1 (the Int sign),
+   so a constant index read casts to it -- the exactness
+   cr_fresh_literal_elem_ty gives a literal pair. */
+static const char *cr_lgamma_index_ty(CrGen *g, int recv, int idx) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return NULL;
+  if (idx < 0 || nt_kind(g->nt, idx) != NK_IntegerNode) return NULL;
+  long long v = nt_int(g->nt, idx, "value", -1);
+  if (v != 0 && v != 1) return NULL;
+  const char *rn = nt_str(g->nt, recv, "name");
+  Scope *sc = comp_scope_of(g->c, recv);
+  if (!rn || !sc) return NULL;
+  int seen = 0;
+  for (int w = 0; w < g->nt->count; w++) {
+    if (nt_kind(g->nt, w) != NK_LocalVariableWriteNode) continue;
+    const char *wn = nt_str(g->nt, w, "name");
+    if (!wn || !sp_streq(wn, rn) || comp_scope_of(g->c, w) != sc) continue;
+    int val = nt_ref(g->nt, w, "value");
+    if (val >= 0 && nt_kind(g->nt, val) == NK_ParenthesesNode)
+      val = nt_ref(g->nt, val, "body");
+    if (val < 0 || nt_kind(g->nt, val) != NK_CallNode) return NULL;
+    if (!sp_streq(nt_str(g->nt, val, "name"), "lgamma")) return NULL;
+    int lr = nt_ref(g->nt, val, "receiver");
+    if (lr < 0 || nt_kind(g->nt, lr) != NK_ConstantReadNode ||
+        !sp_streq(nt_str(g->nt, lr, "name"), "Math")) return NULL;
+    seen++;
+  }
+  if (!seen) return NULL;
+  return v == 0 ? "Float64" : "Int32";
+}
+
 /* The inclusive upper bound of a non-negative index expression, or -1 when the
    shape proves nothing. A literal is its own value; `x & k` with a non-negative
    literal mask k is at most k (two's complement: any bit above k is cleared, and
@@ -16606,6 +16638,10 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       Buf etb; memset(&etb, 0, sizeof etb);
       if (cr_fresh_literal_elem_ty(g, id, recv, argv[0], &etb))
         buf_printf(b, ".as(%s)", etb.p);
+      else {
+        const char *lgt = cr_lgamma_index_ty(g, recv, argv[0]);
+        if (lgt) buf_printf(b, ".as(%s)", lgt);
+      }
       free(etb.p);
     }
     return 1;
