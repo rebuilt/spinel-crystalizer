@@ -1,16 +1,39 @@
 # Loop state
 
-Last updated: 2026-11-07 (iteration 803: Time#to_f whole-nanosecond division — 2 BUILDFAIL→PASS)
-Base commit: `a7acff437` (iteration 802)
+Last updated: 2026-11-07 (iteration 804: Enumerable#find_index — Array `index`, Hash pairs — 2 PASS)
+Base commit: `d9ceff116` (iteration 803)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,709** adopted from `20261106-115433` (a delta over `20261106-105102`
 that ran its 22 emission-changed programs; its transitions are exactly
 iterations 795 and 798: the poly-local String arms and the lazy-init getter
-boxed-array push/read). **1,714 at HEAD** (800 +1, 801 +1, 802 +1, 803 +2 after
-the run); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0 rows
-owed**; the run's DIFF set matches the inventory exactly); BUILDFAIL
-**214 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,197 at HEAD**. Corpus
+boxed-array push/read). **1,716 at HEAD** (800 +1, 801 +1, 802 +1, 803 +2,
+804 +2 after the run); DIFF **32** (0 fixable, 26 structural / 6 environmental,
+**0 rows owed**; the run's DIFF set matches the inventory exactly); BUILDFAIL
+**215 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,194 at HEAD**. Corpus
 is **9,159** programs.
+
+Status (iteration 804, 2026-11-07): **Enumerable#find_index: an Array receiver
+spells `index`, a Hash receiver's pairs are materialized (2 PASS).**
+`test_find_index_miss_nil_local` emitted `undefined method 'find_index' for
+Array(...)`. Ruby's `find_index(obj)` compares `==` and answers nil on a miss;
+Crystal's Array spells it `index` (same comparison), while Crystal's
+`Hash#find_index` compares the yielded Tuple against the pair Array and always
+misses (Ruby's Hash yields `[k, v]` Arrays). `cr_translate_name` maps
+`find_index` to `index` for an Array/object-Array receiver (a user method keeps
+the name), and a Hash receiver's one-argument call is emitted as
+`(recv).map { |k, v| [k, v] }.index(arg)`. Manifest delta 4 programs, all
+re-run: `test_find_index_miss_nil_local` BUILDFAIL→**PASS**,
+`test_more_truthies_nil_compare` REFUSED→**PASS**, plus two recorded
+REFUSED→BUILDFAIL exposures (`test_find_index_miss_own_def`,
+`test_array_index_blockless_enum`). No PASS regression, no new DIFF. Gate green
+(`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,716 expected / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 215 expected / REFUSED 7,194**. Recorded in
+`experiments/2026-11-07-find-index.md`. Next frontier, evidence-ordered: (1) the
+next driver run adoption; (2) the BUILDFAIL survey's remaining coherent rungs
+(`test_array_literal_minmax_splat`'s boxed splat element union + pair-block
+destructuring; the Hash/Array store kind clusters); (3) the analyzer
+container-read nil fact (make test); (4) the compact-path trio.
 
 Status (iteration 803, 2026-11-07): **Time#to_f and container Time readers use
 Ruby's whole-nanosecond division (2 BUILDFAIL→PASS).**

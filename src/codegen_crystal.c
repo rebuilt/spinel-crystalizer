@@ -9433,6 +9433,17 @@ static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) 
         !cr_user_method_ok(g, n, TY_POLY, 0))
       return "==";
   }
+  /* Ruby's Enumerable#find_index(obj) compares with `==` and answers nil on a
+     miss; Crystal spells the Array form `index` (the same comparison, same
+     nil), and the block form is `index { }` too. A Hash receiver goes through
+     the call-site pair materialization (cr_emit_call_special); a user class
+     that defines its own keeps the name. */
+  if (sp_streq(n, "find_index")) {
+    TyKind fir = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+    if ((ty_is_array(fir) || ty_is_obj_array(fir)) &&
+        !cr_user_method_ok(g, n, fir, recv < 0))
+      return "index";
+  }
   /* Ruby's Symbol#id2name IS the symbol's name; Crystal spells it to_s. A
      program class's own id2name keeps its method (the user-method gate). */
   if (sp_streq(n, "id2name") && recv >= 0 &&
@@ -17768,6 +17779,22 @@ static int cr_value_emitted_string(CrGen *g, int recv) {
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
+  /* Ruby's Enumerable#find_index accepts an OBJECT and compares it with each
+     element; Ruby's Hash yields [key, value] Arrays. Crystal's Array#index is
+     the same comparison (cr_translate_name spells the Array receiver's name),
+     but Hash#find_index compares Crystal Tuples against the pair Array and so
+     always misses: materialize the pairs first. */
+  if (recv >= 0 && block < 0 && argc == 1 && name &&
+      sp_streq(name, "find_index") &&
+      ty_is_hash(comp_ntype(g->c, recv)) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    buf_puts(b, "(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ").map { |__spfi_k, __spfi_v| [__spfi_k, __spfi_v] }.index(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* Ruby's Hash#key(value) answers the first key whose value `==` the argument
      (nil on a miss); Crystal's Hash has no such reader. */
   if (recv >= 0 && block < 0 && argc == 1 && name && sp_streq(name, "key") &&

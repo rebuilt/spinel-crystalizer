@@ -2927,6 +2927,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       BUILDFAIL→PASS over a 7-program manifest delta, all re-run (0 PASS
       regressions, 0 new DIFF), so the next adoption should read **1,714 PASS,
       DIFF 32**, BUILDFAIL **214**, REFUSED **7,197**.
+      Iteration 804 spells `Enumerable#find_index` as Array `index` (the same
+      `==`, same nil) and materializes a Hash receiver's `[k, v]` pairs before
+      the index: `test_find_index_miss_nil_local` BUILDFAIL→PASS and
+      `test_more_truthies_nil_compare` REFUSED→PASS over a 4-program manifest
+      delta, all re-run (2 recorded REFUSED→BUILDFAIL exposures, 0 PASS
+      regressions, 0 new DIFF), so the next adoption should read **1,716 PASS,
+      DIFF 32**, BUILDFAIL **215**, REFUSED **7,194**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

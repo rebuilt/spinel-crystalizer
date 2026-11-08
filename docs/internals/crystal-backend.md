@@ -7877,6 +7877,24 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 804: Enumerable#find_index — Array is `index`, Hash pairs materialized (2 PASS) (2026-11-07)
+
+`test_find_index_miss_nil_local` emits `undefined method 'find_index' for
+Array(...)` on every call. Ruby's `find_index(obj)` compares `==` and answers
+nil on a miss; Crystal's Array spells it `index` (the same comparison), while
+Crystal's `Hash#find_index` compares the yielded Tuple against the pair Array
+and so always misses. `cr_translate_name` now maps `find_index` to `index` for
+an Array/object-Array receiver (a user method of that name keeps it), and a
+Hash receiver's one-argument call is emitted as
+`(recv).map { |k, v| [k, v] }.index(arg)`. Manifest delta is 4 programs, all
+re-run: `test_find_index_miss_nil_local` BUILDFAIL→**PASS** and
+`test_more_truthies_nil_compare` REFUSED→**PASS**, plus two recorded
+REFUSED→BUILDFAIL exposures at their next seams. No PASS regression, no new
+DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,716 expected / DIFF
+32 / EXITDIFF 2 / BUILDFAIL 215 expected / REFUSED 7,194**. Recorded in
+`experiments/2026-11-07-find-index.md`.
+
 ### M3 iteration 803: Time#to_f and container Time readers use Ruby's whole-nanosecond division (2 BUILDFAIL→PASS) (2026-11-07)
 
 Ruby's `Time#to_f` and `Time - Time` divide the WHOLE nanosecond count by 1e9
