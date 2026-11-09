@@ -7877,6 +7877,32 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 821: Regexp.escape / Regexp.quote (+2 PASS) (2026-11-09)
+
+The refusal frontier's `Regexp`-constant bucket (15 sole-obstacle programs) was
+classified by the construct behind the constant: `Regexp.new(p, opts)` with
+`Regexp::IGNORECASE`-style bits (3), the `last_match`/`linear_time?`/
+`try_convert` class methods, and `Regexp.escape`/`quote`, the only pure
+String→String member. CRuby's escape rule was measured over every ASCII byte: the
+safe set is `!"%&',/0-9:;<=>@A-Z_`a-z~`; space and the regexp metacharacters are
+backslash-escaped; `\a \b \t \n \v \f \r \e` keep their letter form; every other
+control byte (and 0x7f) is `\xHH` with UPPERCASE hex; valid multibyte UTF-8
+passes through. A one-argument `escape`/`quote` on `Regexp` whose argument is
+String-shaped now emits the gated `sp_re_escape` helper (String and `SpStr`
+overloads); a non-String argument, a Ruby TypeError, keeps its refusal.
+`test_poly_local_is_a_string_narrow_in_tail_if` and
+`test_regexp_escape_control` go REFUSED→**PASS**; the third affected program
+moves REFUSED→BUILDFAIL at its next seam (a mixed-literal element handed as a
+call argument). The checkout's GCC 16 also refused two pre-existing pointer
+typos in `codegen_program_crystal` (`cr_emitted_parent(g.c, …)` and
+`comp_class_index(&g.c, …)`); both are corrected, and the one program they
+re-emit (`test_singleton_parent_object_poly_dispatch`) was re-run and stays
+PASS. Manifest delta is exactly those four programs. No PASS regression, no new
+DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,732 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 203 / REFUSED 7,190**. Recorded in
+`experiments/2026-11-09-regexp-escape.md`.
+
 ### M3 iteration 820: MatchData#deconstruct_keys for a literal pattern (1 BUILDFAIL→PASS) (2026-11-08)
 
 `test_matchdata_deconstruct_keys_type` (the sibling iteration 819 parked) calls

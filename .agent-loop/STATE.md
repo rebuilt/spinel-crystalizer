@@ -1,15 +1,43 @@
 # Loop state
 
-Last updated: 2026-11-08 (iteration 820: MatchData#deconstruct_keys on a literal pattern — 1 BUILDFAIL→PASS)
-Base commit: `7afe8ae7c` (iteration 819)
+Last updated: 2026-11-09 (iteration 821: Regexp.escape/quote — 2 REFUSED→PASS)
+Base commit: `2c536dc97` (iteration 820; this commit adds 821)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,726** adopted from the FULL run `20261107-191646` (taken at the
-iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,730
-at HEAD** (817 +1, 818 +1, 819 +1, 820 +1); DIFF **32** (0 fixable, 26
-structural / 6 environmental, **0 rows owed**); BUILDFAIL **202 at HEAD**;
-EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,193 at HEAD**. Corpus is **9,159**
+iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,732
+at HEAD** (817 +1, 818 +1, 819 +1, 820 +1, 821 +2); DIFF **32** (0 fixable, 26
+structural / 6 environmental, **0 rows owed**); BUILDFAIL **203 at HEAD**;
+EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,190 at HEAD**. Corpus is **9,159**
 programs. `test/crystal_corpus_baseline.txt` is re-baselined from that run
 (1,726 PASS).
+
+Status (iteration 821, 2026-11-09): **Regexp.escape / Regexp.quote (2
+REFUSED→PASS).**
+The `Regexp`-constant refusal bucket (15 sole-obstacle programs) was classified
+by the construct behind the constant; `Regexp.escape`/`quote` is the only pure
+String→String member. CRuby's rule was measured over every ASCII byte (safe set
+`!"%&',/0-9:;<=>@A-Z_`a-z~`; space and metacharacters backslash-escaped; `\a \b
+\t \n \v \f \r \e` letter forms; other control bytes `\xHH` UPPERCASE; multibyte
+UTF-8 verbatim) and a gated `sp_re_escape` helper reproduces it. A one-argument
+`Regexp.escape`/`quote` on a String-shaped argument emits it; a non-String
+argument keeps its refusal. Two REFUSED→PASS
+(`test_poly_local_is_a_string_narrow_in_tail_if`,
+`test_regexp_escape_control`), one REFUSED→BUILDFAIL exposure
+(`test_poly_match_interp_pattern_user_claimed`, whose next seam is a
+mixed-literal element handed as a CALL ARGUMENT — `outs[0]` is `Int64 |
+String`). The checkout also needed two pre-existing pointer typos fixed to
+build under GCC 16 (`cr_emitted_parent(g.c, …)` → `(&g, …)`,
+`comp_class_index(&g.c, …)` → `(g.c, …)`); the one program they change
+(`test_singleton_parent_object_poly_dispatch`) re-ran PASS. Manifest delta is
+exactly those four programs. Gate green (`JOBS=12`; manifest, inventory PASS at
+32 rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,732 /
+DIFF 32 / EXITDIFF 2 / BUILDFAIL 203 / REFUSED 7,190**. Recorded in
+`experiments/2026-11-09-regexp-escape.md`. Next frontier, evidence-ordered:
+(1) the next full (driver) run to confirm 1,732; (2) the mixed-literal
+element read in CALL-ARGUMENT position (the 821 exposure and its siblings);
+(3) `Regexp.new(pattern, options)` plus `Regexp::IGNORECASE|EXTENDED|MULTILINE`
+(3 sole-obstacle programs); (4) `Regexp.last_match` / `Regexp.linear_time?`;
+(5) the Hash/Array store kind clusters (boxed-container model).
 
 Status (iteration 820, 2026-11-08): **MatchData#deconstruct_keys on a literal
 pattern (1 BUILDFAIL→PASS).**

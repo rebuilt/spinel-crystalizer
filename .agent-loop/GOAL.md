@@ -3079,6 +3079,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       is 4 programs and 306 of the 389 are singletons — so the unit of work is
       a rung that moves a whole error family (poly/nil boundary, helper type
       expressions, block-call receivers), not one test.
+      Iteration 821 lands `Regexp.escape`/`Regexp.quote` through a gated
+      `sp_re_escape` built from CRuby's measured table (2 REFUSED→PASS:
+      `test_poly_local_is_a_string_narrow_in_tail_if`,
+      `test_regexp_escape_control`), plus one REFUSED→BUILDFAIL exposure at a
+      mixed-literal element in CALL-ARGUMENT position; the same turn fixes two
+      pointer typos that GCC 16 refuses to compile.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

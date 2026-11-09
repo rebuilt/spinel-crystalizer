@@ -374,6 +374,8 @@ typedef struct {
                            run time; sp_masgn_at is appended only then. */
   int uses_arr_gap;     /* a nil-gap array store was emitted; the
                            sp_arr_gap_store helper is appended only then. */
+  int uses_re_escape;   /* Regexp.escape/quote on a String was emitted; the
+                           sp_re_escape helper is appended only then. */
   int uses_nilable;     /* a call-bound array was widened to Array(T?); the
                            sp_nilable helper is appended only then. */
   int uses_enum_self;   /* a blockless select/reject/find_all/filter_map was
@@ -22583,6 +22585,27 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's `Regexp.escape` / `Regexp.quote` answer a fresh String with every
+     regexp metacharacter (and every control byte) escaped. Crystal has no
+     counterpart and the class is spelled Regex, so the call goes through the
+     gated sp_re_escape helper. Only a String-shaped argument is claimed; a
+     non-String one (`Regexp.escape(1)` is a TypeError in Ruby) keeps its
+     previous refusal. */
+  if (recv >= 0 && block < 0 && argc == 1 &&
+      (sp_streq(name, "escape") || sp_streq(name, "quote")) &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "", "Regexp") &&
+      comp_class_index(g->c, "Regexp") < 0 &&
+      (cr_value_emitted_string(g, argv[0]) ||
+       comp_ntype(g->c, argv[0]) == TY_STRING ||
+       comp_ntype(g->c, argv[0]) == TY_STRBUF)) {
+    g->uses_re_escape = 1;
+    buf_puts(b, "sp_re_escape(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
   /* Ruby's `Regexp.new(pattern)` / `Regexp.compile(pattern)` build a regexp
      from a String; Crystal spells the class Regex (there is no Regexp). The
      one-argument String forms are the same construction.
@@ -31968,7 +31991,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
       buf_printf(&b, "  when \"%s\" then [", rn);
       int first = 1;
       for (int c2 = ci, guard = 0; c2 >= 0 && c2 < g.c->nclasses && guard < 64;
-           c2 = cr_emitted_parent(g.c, &g.c->classes[c2]), guard++) {
+           c2 = cr_emitted_parent(&g, &g.c->classes[c2]), guard++) {
         for (int s2 = 1; s2 < g.c->nscopes; s2++) {
           Scope *sc = &g.c->scopes[s2];
           if (sc->class_id != c2 || sc->is_cmethod || sc->def_node < 0 ||
@@ -34343,6 +34366,47 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  yield x\n"
     "end\n\n");
 
+  /* Regexp.escape / Regexp.quote: every regexp metacharacter and every control
+     byte comes back escaped, as CRuby writes it (probed: space, # $ ( ) * + -
+     . ? [ \\ ] ^ { | } are backslash-escaped; \a \b \t \n \v \f \r \e keep
+     their letter form; any other control byte is \xHH with uppercase hex;
+     everything else, including multibyte characters, passes through). */
+  if (g.uses_re_escape) buf_puts(&b,
+    "def sp_re_escape_str(s : String) : String\n"
+    "  String.build do |io|\n"
+    "    s.each_char do |c|\n"
+    "      o = c.ord\n"
+    "      case o\n"
+    "      when 7  then io << \"\\\\a\"\n"
+    "      when 8  then io << \"\\\\b\"\n"
+    "      when 9  then io << \"\\\\t\"\n"
+    "      when 10 then io << \"\\\\n\"\n"
+    "      when 11 then io << \"\\\\v\"\n"
+    "      when 12 then io << \"\\\\f\"\n"
+    "      when 13 then io << \"\\\\r\"\n"
+    "      when 27 then io << \"\\\\e\"\n"
+    "      else\n"
+    "        if o < 32 || o == 127\n"
+    "          io << '\\\\'\n"
+    "          io << 'x'\n"
+    "          io << o.to_s(16).upcase.rjust(2, '0')\n"
+    "        elsif \" #$()*+-.?[\\\\]^{|}\".includes?(c)\n"
+    "          io << '\\\\'\n"
+    "          io << c\n"
+    "        else\n"
+    "          io << c\n"
+    "        end\n"
+    "      end\n"
+    "    end\n"
+    "  end\n"
+    "end\n"
+    "def sp_re_escape(s : String) : String\n"
+    "  sp_re_escape_str(s)\n"
+    "end\n"
+    "def sp_re_escape(s : SpStr) : String\n"
+    "  sp_re_escape_str(s.to_s)\n"
+    "end\n\n");
+
   /* `eql?`: `==` with Ruby's numeric class strictness. */
   if (g.uses_eql) buf_puts(&b,
     "def sp_eql(a, b) : Bool\n"
@@ -34889,7 +34953,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
      a non-name element; Crystal has no such class. Appended only when such a
      call was emitted, and only when the program does not define its own. */
   if ((g.struct_deconstruct_raised || g.nmddk > 0) &&
-      comp_class_index(&g.c, "TypeError") < 0)
+      comp_class_index(g.c, "TypeError") < 0)
     buf_puts(&b, "class TypeError < Exception\nend\n\n");
 
   /* inject/reduce with a run-time operator name (see cr_emit_call_special). */
