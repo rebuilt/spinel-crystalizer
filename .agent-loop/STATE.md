@@ -1,15 +1,42 @@
 # Loop state
 
-Last updated: 2026-11-09 (iteration 822: mixed-literal read as a call argument — 1 BUILDFAIL→PASS; gate build repaired)
-Base commit: `dd3053688` (iteration 821; this commit adds 822)
+Last updated: 2026-11-09 (iteration 823: Regexp.new(pattern, options) — 3 REFUSED→PASS)
+Base commit: `5eeef069a` (iteration 822; this commit adds 823)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,726** adopted from the FULL run `20261107-191646` (taken at the
-iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,733
-at HEAD** (817 +1, 818 +1, 819 +1, 820 +1, 821 +2, 822 +1); DIFF **32** (0
-fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **202 at
-HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,190 at HEAD**. Corpus is
+iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,736
+at HEAD** (817 +1, 818 +1, 819 +1, 820 +1, 821 +2, 822 +1, 823 +3); DIFF **32**
+(0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **203
+at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,186 at HEAD**. Corpus is
 **9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from that
 run (1,726 PASS).
+
+Status (iteration 823, 2026-11-09): **Regexp.new(pattern, options) and its
+option constants (3 REFUSED→PASS).**
+`Regexp::IGNORECASE|EXTENDED|MULTILINE` now emit Ruby's integer bits (1/2/4)
+instead of being refused as a missing constant, and a two-argument
+`Regexp.new`/`compile` with a String-shaped pattern goes through the gated
+`sp_regexp_new` helper, which implements CRuby's measured option rule (nil/false
+= 0, true = IGNORECASE, Integer bitmask, String flag letters with
+`unknown regexp option: <letter>`) and converts the bits to Crystal's differing
+`Regex::Options` values. Three REFUSED→PASS:
+`test_issue_3055`, `test_regexp_many_character_classes`,
+`test_regexp_new_options_string`. One REFUSED→BUILDFAIL exposure
+(`test_regexp_new_from_regexp_source`: `Regexp.new(regexp)` must copy a Regexp's
+source) and one BUILDFAIL→BUILDFAIL emission change
+(`test_regexp_literal_encoding_options`). `test_regexp_new_options_arg` still
+refuses at its destructured block parameter (`sp_masgn_at` emits `String?`; a
+nilable-pattern arm with Ruby's TypeError on nil is the follow-up). Manifest
+delta exactly 5 programs, all re-run. No PASS regression, no new DIFF. Gate green
+(`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,736 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
+203 / REFUSED 7,186**. Recorded in
+`experiments/2026-11-09-regexp-new-options.md`. Next frontier, evidence-ordered:
+(1) the next full (driver) run to confirm 1,736; (2) `Regexp.new(regexp)` copying
+a Regexp's source and flags (the 823 exposure); (3) a nilable pattern for
+`Regexp.new` (its Ruby TypeError on nil); (4) `Regexp.last_match` /
+`Regexp.linear_time?`; (5) the `MatchData | Nil` chain after a match/find miss;
+(6) the Hash/Array store kind clusters.
 
 Status (iteration 822, 2026-11-09): **a mixed-literal element read as a CALL
 ARGUMENT is cast (+1 PASS); the gate's build is repaired.**

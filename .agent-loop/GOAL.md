@@ -3090,6 +3090,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       (`test_polyarray_insert_delete_at` BUILDFAIL→PASS), and the nix build's
       missing libcrypt search path is repaired through the machine-local
       `local.mk`.
+      Iteration 823 lands `Regexp.new(pattern, options)` with Ruby's option
+      bits (`Regexp::IGNORECASE|EXTENDED|MULTILINE`) through a gated
+      `sp_regexp_new` helper: 3 REFUSED→PASS (`test_issue_3055`,
+      `test_regexp_many_character_classes`,
+      `test_regexp_new_options_string`), one REFUSED→BUILDFAIL exposure at
+      `Regexp.new(regexp)` source copying.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

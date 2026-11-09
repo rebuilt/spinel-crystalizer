@@ -7877,6 +7877,29 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 823: Regexp.new(pattern, options) and the option constants (+3 PASS) (2026-11-09)
+
+The `Regexp`-constant bucket's option surface: the emitter handled only the
+one-argument `Regexp.new`/`compile`, and `Regexp::IGNORECASE|EXTENDED|MULTILINE`
+was refused as a missing constant. CRuby's second argument was measured: nil or
+false is 0, true is IGNORECASE, an Integer is the 1/2/4 bitmask, and a String
+carries `i`/`x`/`m` flag letters (any order, repeated; an unknown letter is
+`ArgumentError: unknown regexp option: <letter>`). Crystal's own
+`Regex::Options` values differ (IGNORE_CASE 1, MULTILINE 6 — includes DOTALL —
+EXTENDED 8), so `cr_const_remap` now emits the RUBY integers and a gated
+`sp_regexp_new` helper converts them with `Regex::Options.from_value`; a
+two-argument `Regexp.new`/`compile` on a String-shaped pattern emits it.
+`test_issue_3055`, `test_regexp_many_character_classes` and
+`test_regexp_new_options_string` go REFUSED→**PASS**;
+`test_regexp_new_from_regexp_source` moves REFUSED→BUILDFAIL at its next seam
+(`Regexp.new(regexp)` must copy a Regexp's source), and
+`test_regexp_literal_encoding_options` keeps its BUILDFAIL. Manifest delta is
+exactly those 5 programs, all re-run. No PASS regression, no new DIFF. Gate green
+(`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,736 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
+203 / REFUSED 7,186**. Recorded in
+`experiments/2026-11-09-regexp-new-options.md`.
+
 ### M3 iteration 822: a mixed-literal element read as a call argument (+1 PASS) (2026-11-09)
 
 `cr_fresh_literal_elem_ty` cast a local literal's selected element only when it

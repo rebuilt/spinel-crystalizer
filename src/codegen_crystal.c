@@ -376,6 +376,8 @@ typedef struct {
                            sp_arr_gap_store helper is appended only then. */
   int uses_re_escape;   /* Regexp.escape/quote on a String was emitted; the
                            sp_re_escape helper is appended only then. */
+  int uses_regexp_opts; /* Regexp.new/compile with an options argument was
+                           emitted; sp_regexp_new is appended only then. */
   int uses_nilable;     /* a call-bound array was widened to Array(T?); the
                            sp_nilable helper is appended only then. */
   int uses_enum_self;   /* a blockless select/reject/find_all/filter_map was
@@ -8603,6 +8605,15 @@ static int cr_const_remap(const char *path, const char *leaf, Buf *b) {
   if (path && sp_streq(path, "Float") && sp_streq(leaf, "INFINITY")) {
     buf_puts(b, "(1.0 / 0.0)");
     return 1;
+  }
+  /* Ruby's Regexp option bits: Crystal spells the class Regex and its own
+     Options enum values differ (IGNORE_CASE 1, EXTENDED 8, MULTILINE 6), so
+     the RUBY integer is what an expression must see; sp_regexp_new converts
+     it (1 = IGNORECASE, 2 = EXTENDED, 4 = MULTILINE). */
+  if (path && sp_streq(path, "Regexp")) {
+    if (sp_streq(leaf, "IGNORECASE")) { buf_puts(b, "1"); return 1; }
+    if (sp_streq(leaf, "EXTENDED"))   { buf_puts(b, "2"); return 1; }
+    if (sp_streq(leaf, "MULTILINE"))  { buf_puts(b, "4"); return 1; }
   }
   return 0;
 }
@@ -22649,6 +22660,29 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's `Regexp.new(pattern, options)` takes an option INTEGER bitmask
+     (1 = IGNORECASE, 2 = EXTENDED, 4 = MULTILINE), or nil/false for none, or
+     anything else truthy for IGNORECASE, or a String of flag letters; Crystal
+     spells the class Regex and its own Options enum values differ. The gated
+     sp_regexp_new helper applies Ruby's rule and converts the bits. Only a
+     String-shaped pattern is claimed (a Regexp source keeps its previous
+     path). */
+  if (recv >= 0 && block < 0 && argc == 2 &&
+      (sp_streq(name, "new") || sp_streq(name, "compile")) &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "", "Regexp") &&
+      comp_class_index(g->c, "Regexp") < 0 &&
+      (nt_kind(g->nt, argv[0]) == NK_StringNode ||
+       cr_value_emitted_string(g, argv[0]))) {
+    g->uses_regexp_opts = 1;
+    buf_puts(b, "sp_regexp_new(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[1], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
   /* Ruby's `Regexp.new(pattern)` / `Regexp.compile(pattern)` build a regexp
      from a String; Crystal spells the class Regex (there is no Regexp). The
      one-argument String forms are the same construction.
@@ -34448,6 +34482,56 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_re_escape(s : SpStr) : String\n"
     "  sp_re_escape_str(s.to_s)\n"
+    "end\n\n");
+
+  /* Regexp.new(pattern, options): Ruby reads the second argument from its
+     VALUE -- nil/false for none, the INTEGER bitmask (1 = IGNORECASE,
+     2 = EXTENDED, 4 = MULTILINE), a String of flag letters (unknown letter is
+     an ArgumentError), and any other truthy value as IGNORECASE. Crystal's
+     Regex::Options values differ (IGNORE_CASE 1, MULTILINE 6, EXTENDED 8), so
+     the bits are converted here. */
+  if (g.uses_regexp_opts) buf_puts(&b,
+    "def sp_regexp_new_s(pat : String, options) : Regex\n"
+    "  bits = 0_i64\n"
+    "  case options\n"
+    "  when Nil\n"
+    "    bits = 0\n"
+    "  when Bool\n"
+    "    bits = options ? 1_i64 : 0_i64\n"
+    "  when Int\n"
+    "    bits = options.to_i64\n"
+    "  when String\n"
+    "    options.each_char do |c|\n"
+    "      case c\n"
+    "      when 'i' then bits |= 1\n"
+    "      when 'x' then bits |= 2\n"
+    "      when 'm' then bits |= 4\n"
+    "      else raise ArgumentError.new(\"unknown regexp option: #{c}\")\n"
+    "      end\n"
+    "    end\n"
+    "  when SpStr\n"
+    "    options.to_s.each_char do |c|\n"
+    "      case c\n"
+    "      when 'i' then bits |= 1\n"
+    "      when 'x' then bits |= 2\n"
+    "      when 'm' then bits |= 4\n"
+    "      else raise ArgumentError.new(\"unknown regexp option: #{c}\")\n"
+    "      end\n"
+    "    end\n"
+    "  else\n"
+    "    bits = 1\n"
+    "  end\n"
+    "  co = 0\n"
+    "  co |= 1 if (bits & 1) != 0\n"
+    "  co |= 8 if (bits & 2) != 0\n"
+    "  co |= 6 if (bits & 4) != 0\n"
+    "  Regex.new(pat, Regex::Options.from_value(co))\n"
+    "end\n"
+    "def sp_regexp_new(pat : String, options) : Regex\n"
+    "  sp_regexp_new_s(pat, options)\n"
+    "end\n"
+    "def sp_regexp_new(pat : SpStr, options) : Regex\n"
+    "  sp_regexp_new_s(pat.to_s, options)\n"
     "end\n\n");
 
   /* `eql?`: `==` with Ruby's numeric class strictness. */
