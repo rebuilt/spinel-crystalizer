@@ -7877,6 +7877,27 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 822: a mixed-literal element read as a call argument (+1 PASS) (2026-11-09)
+
+`cr_fresh_literal_elem_ty` cast a local literal's selected element only when it
+was a user object (or a selected array used as a call receiver), so
+`rate(outs[0], k)` with `outs = [text, 1]` handed the callee the array's element
+union and its `match` did not compile. A read in CALL-ARGUMENT position (through
+the `ArgumentsNode` parent) is now cast too, gated on `cr_local_reads_only_indexed`
+— every read of the local is the receiver of a plain `[]`, so the array cannot
+escape to a callee that stores into it — and a `TY_STRBUF` element emitted as a
+mutable `SpStr` keeps its union. `test_polyarray_insert_delete_at`
+BUILDFAIL→**PASS**, byte-identical to CRuby; the 821 exposure keeps its next
+seam (`find` answers `MatchData | Nil`, a nil-flow rung). Manifest delta is
+exactly 10 programs, all re-run (4 PASS held, 4 BUILDFAIL unchanged). No PASS
+regression, no new DIFF. The same turn repaired the box's build: the nix
+toolchain has libxcrypt outside the linker search path, so the gitignored
+`local.mk` adds `-L/run/current-system/sw/lib` and `make bin/spinel` links
+again. Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,733 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 202 / REFUSED 7,190**. Recorded in
+`experiments/2026-11-09-mixed-literal-call-arg.md`.
+
 ### M3 iteration 821: Regexp.escape / Regexp.quote (+2 PASS) (2026-11-09)
 
 The refusal frontier's `Regexp`-constant bucket (15 sole-obstacle programs) was

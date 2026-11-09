@@ -3085,6 +3085,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_regexp_escape_control`), plus one REFUSED→BUILDFAIL exposure at a
       mixed-literal element in CALL-ARGUMENT position; the same turn fixes two
       pointer typos that GCC 16 refuses to compile.
+      Iteration 822 closes that exposure's cast: a mixed-literal element read
+      in CALL-ARGUMENT position is cast when the array cannot escape
+      (`test_polyarray_insert_delete_at` BUILDFAIL→PASS), and the nix build's
+      missing libcrypt search path is repaired through the machine-local
+      `local.mk`.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

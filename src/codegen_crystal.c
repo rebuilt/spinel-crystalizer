@@ -16058,6 +16058,26 @@ static int cr_expr_definite_nil(CrGen *g, int id, int depth) {
   return cr_expr_definite_nil(g, els[(int)v], depth + 1);
 }
 
+/* Every read of the local is the receiver of a plain `[]` read, so the array
+   never escapes to a callee that could store into it: a constant-index read of
+   its literal then answers exactly the selected element. */
+static int cr_local_reads_only_indexed(CrGen *g, int recv) {
+  const char *rn = nt_str(g->nt, recv, "name");
+  Scope *sc = comp_scope_of(g->c, recv);
+  if (!rn || !sc) return 0;
+  for (int i = 0; i < g->nt->count; i++) {
+    if (nt_kind(g->nt, i) != NK_LocalVariableReadNode) continue;
+    const char *in = nt_str(g->nt, i, "name");
+    if (!in || !sp_streq(in, rn) || comp_scope_of(g->c, i) != sc) continue;
+    int p = g->parent ? g->parent[i] : -1;
+    if (p < 0 || nt_kind(g->nt, p) != NK_CallNode) return 0;
+    const char *cn = nt_str(g->nt, p, "name");
+    if (!cn || !sp_streq(cn, "[]")) return 0;
+    if (nt_ref(g->nt, p, "receiver") != i) return 0;
+  }
+  return 1;
+}
+
 static int cr_fresh_literal_elem_ty(CrGen *g, int read_id, int recv, int arg, Buf *out) {
   if (recv < 0 || arg < 0) return 0;
   int arr = -1;
@@ -16106,11 +16126,34 @@ static int cr_fresh_literal_elem_ty(CrGen *g, int read_id, int recv, int arg, Bu
      used as a CALL's receiver (the same gate the inline arm uses -- a local
      bound to the read keeps the union, or the combination/permutation value
      position would DIFF). */
-  if (from_local && !ty_is_object(et) &&
+  /* A read handed to a CALL as an ARGUMENT is also exact: the local's only
+     write is the literal and no direct mutator touches it, so an in-range
+     constant index answers exactly that element, and casting it lets the
+     callee's parameter keep the concrete type instead of the array's element
+     union (`rate(outs[0], k)` where `outs = [text, 1]`). */
+  int argpos = 0;
+  if (g->parent && g->parent[read_id] >= 0) {
+    int rp = g->parent[read_id];
+    if (nt_kind(g->nt, rp) == NK_ArgumentsNode && g->parent[rp] >= 0)
+      rp = g->parent[rp];
+    if (nt_kind(g->nt, rp) == NK_CallNode) {
+      int an = 0;
+      const int *av2 = call_args(g->nt, rp, &an);
+      for (int i = 0; i < an; i++)
+        if (av2[i] == read_id) { argpos = 1; break; }
+    }
+  }
+  /* The argument case is exact only when the array cannot reach a callee:
+     every read of the local must be an indexed read. */
+  if (argpos && !cr_local_reads_only_indexed(g, recv)) argpos = 0;
+  if (from_local && !ty_is_object(et) && !argpos &&
       !(nt_kind(g->nt, els[vi]) == NK_ArrayNode &&
         g->parent && g->parent[read_id] >= 0 &&
         nt_kind(g->nt, g->parent[read_id]) == NK_CallNode))
     return 0;
+  /* A mutable-string element is emitted as SpStr, not the String cr_map_type
+     spells for TY_STRBUF: leave that read to its union. */
+  if (from_local && et == TY_STRBUF && cr_value_is_spstr(g, els[vi])) return 0;
   /* A CLASS VALUE element (`[obj, Room, 0][1]`) is cast to the metaclass the
      constant names, so the class-method surface resolves on the read. */
   if (et == TY_CLASS) {

@@ -1,15 +1,40 @@
 # Loop state
 
-Last updated: 2026-11-09 (iteration 821: Regexp.escape/quote — 2 REFUSED→PASS)
-Base commit: `2c536dc97` (iteration 820; this commit adds 821)
+Last updated: 2026-11-09 (iteration 822: mixed-literal read as a call argument — 1 BUILDFAIL→PASS; gate build repaired)
+Base commit: `dd3053688` (iteration 821; this commit adds 822)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,726** adopted from the FULL run `20261107-191646` (taken at the
-iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,732
-at HEAD** (817 +1, 818 +1, 819 +1, 820 +1, 821 +2); DIFF **32** (0 fixable, 26
-structural / 6 environmental, **0 rows owed**); BUILDFAIL **203 at HEAD**;
-EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,190 at HEAD**. Corpus is **9,159**
-programs. `test/crystal_corpus_baseline.txt` is re-baselined from that run
-(1,726 PASS).
+iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,733
+at HEAD** (817 +1, 818 +1, 819 +1, 820 +1, 821 +2, 822 +1); DIFF **32** (0
+fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **202 at
+HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,190 at HEAD**. Corpus is
+**9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from that
+run (1,726 PASS).
+
+Status (iteration 822, 2026-11-09): **a mixed-literal element read as a CALL
+ARGUMENT is cast (+1 PASS); the gate's build is repaired.**
+The driver's `gate-001.log` was red because `make bin/spinel` failed linking
+`-lcrypt` (the nix GCC's search path omits libxcrypt) and the checkout was left
+without a binary. The gitignored machine-local `local.mk` (documented by
+`common.mk`) now adds `-L/run/current-system/sw/lib`; no tracked file changed.
+The source change: `cr_fresh_literal_elem_ty` cast a local literal's selected
+element only for user objects (or a selected array as a call receiver), so
+`rate(outs[0], k)` with `outs = [text, 1]` gave the callee the element union. A
+read in CALL-ARGUMENT position (parent `ArgumentsNode` → `CallNode`) is now
+cast, gated on `cr_local_reads_only_indexed` (the array cannot escape) and
+skipping a `TY_STRBUF` element emitted as a mutable `SpStr`.
+`test_polyarray_insert_delete_at` BUILDFAIL→**PASS**, byte-identical to CRuby;
+the 821 exposure keeps its next seam (`find` answers `MatchData | Nil`).
+Manifest delta exactly 10 programs, all re-run (4 PASS held, 4 BUILDFAIL
+unchanged); no PASS regression, no new DIFF. Gate green (`JOBS=12`; manifest,
+inventory PASS at 32 rows, ledger agree=108 refuse=19 diverge=2). Counts at
+HEAD: **PASS 1,733 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 202 / REFUSED 7,190**.
+Recorded in `experiments/2026-11-09-mixed-literal-call-arg.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,733; (2) the
+`MatchData | Nil` chain after a match/find miss (the 821 exposure's next seam);
+(3) `Regexp.new(pattern, options)` plus `Regexp::IGNORECASE|EXTENDED|MULTILINE`
+(3 sole-obstacle programs); (4) `Regexp.last_match` / `Regexp.linear_time?`;
+(5) the Hash/Array store kind clusters (boxed-container model).
 
 Status (iteration 821, 2026-11-09): **Regexp.escape / Regexp.quote (2
 REFUSED→PASS).**
