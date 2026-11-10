@@ -7877,6 +7877,31 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 834: `start_with?` with a Regexp on a mutable/poly receiver (1 BUILDFAIL→PASS) (2026-11-09)
+
+The last 832 exposure was `test_boxed_start_with_regexp`: `s.start_with?(/H./)`
+on a union receiver, with `$~[1]` read from the `/H(e)/` attempt. Measured
+CRuby rules: `start_with?` takes String and Regexp candidates and `end_with?`
+only String (a Regexp is a TypeError), any other kind is Ruby's
+`no implicit conversion of <Class> into String`, a REGEXP candidate anchors at
+the start and RECORDS `$~` (the match on success, nil on a miss — it clears a
+previous match), a String candidate neither sets nor clears it, and
+`Symbol#start_with?` behaves as the Symbol's string. A new arm claims the call
+for a mutable SpStr / Symbol / poly receiver (a plain String keeps its Crystal
+overload path) and emits
+`(begin __spsN = SpLM.sw_subject(recv, name); (c1 || c2 …) end)`, each candidate
+through a gated `SpLM` helper (regexp: anchored `sw_re` recording the attempt;
+String: `sw_str`/`ew_str`; other: `sw_bad` raising `SpNamedError` with Ruby's
+TypeError text). A program that defines a method of the name keeps its own
+dispatch for a poly receiver — that gate was added after the first attempt
+regressed `test_share_strings_builtin_fallback_arguments` PASS→DIFF.
+`test_boxed_start_with_regexp` BUILDFAIL→**PASS**, byte-identical to CRuby
+(12 lines). Manifest delta is 3 programs, all re-ran PASS. No PASS regression,
+no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,751 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 198 / REFUSED 7,176**. Recorded in
+`experiments/2026-11-09-start-with-regexp-candidates.md`.
+
 ### M3 iteration 833: Ruby group names PCRE2 cannot spell (1 REFUSED→PASS) (2026-11-09)
 
 Ruby's `(?<name>…)` accepts almost any character in the name — `/(?<a'b>x'y)/`

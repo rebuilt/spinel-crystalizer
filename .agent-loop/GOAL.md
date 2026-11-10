@@ -3161,6 +3161,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_regexp_quoted_named_group` BUILDFAIL→**PASS**; manifest delta 61
       programs (the helper-block users), the target the only transition;
       counts at HEAD **PASS 1,750 / DIFF 32 / BUILDFAIL 199 / REFUSED 7,176**.
+      Iteration 834 lands `start_with?` with Regexp/mixed candidates on a
+      mutable SpStr, Symbol or poly receiver through gated `SpLM` prefix helpers
+      (a Regexp candidate anchors at the start and records `$~`; String
+      candidates leave it alone; other kinds raise Ruby's TypeError), gated so a
+      program method of the name keeps its dispatch —
+      `test_boxed_start_with_regexp` BUILDFAIL→**PASS**, manifest delta 3
+      programs (both others hold PASS); counts at HEAD **PASS 1,751 / DIFF 32 /
+      BUILDFAIL 198 / REFUSED 7,176**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

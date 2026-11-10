@@ -446,6 +446,9 @@ typedef struct {
                            sp_*_any kind-dispatch helpers; appended only then. */
   int uses_spstr_prefix; /* start_with?/end_with? on a mutable SpStr: the
                            String read surface is reopened only then. */
+  int uses_prefix_re;   /* start_with? with a Regexp candidate on a mutable
+                           String/Symbol/poly receiver: the SpLM prefix
+                           helpers are appended only then. */
   int uses_sum_any;     /* `sum` on a poly/union receiver went through
                            sp_sum_any (Ruby starts at Integer 0, so an empty
                            Float array answers 0, not 0.0). */
@@ -21951,6 +21954,60 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     }
   }
 
+  /* Ruby's start_with? accepts a Regexp candidate (end_with? does not); the
+     call anchors the match at the start and RECORDS the attempt in $~ (the
+     match on success, nil on a miss), while a String candidate neither sets
+     nor clears it (all measured). A mutable String, a Symbol and a poly/union
+     receiver have no Crystal spelling for a mixed candidate list, so the call
+     goes through the gated SpLM prefix helpers. Any other candidate kind is
+     Ruby's TypeError. */
+  if (recv >= 0 && block < 0 && argc >= 1 &&
+      (sp_streq(name, "start_with?") || sp_streq(name, "end_with?")) &&
+      (srt == TY_STRBUF || srt == TY_SYMBOL ||
+       ((srt == TY_POLY || srt == TY_UNKNOWN) && !cr_any_method_named(g, name))) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    int any_re = 0;
+    for (int i = 0; i < argc; i++) {
+      TyKind at = comp_ntype(g->c, argv[i]);
+      if (at == TY_REGEX ||
+          nt_kind(g->nt, argv[i]) == NK_RegularExpressionNode) {
+        if (sp_streq(name, "start_with?")) any_re = 1;
+      }
+    }
+    int t = g->tmp_seq++;
+    g->uses_prefix_re = 1;
+    g->uses_named_error = 1;   /* the helpers raise NoMethodError/TypeError */
+    if (any_re) g->uses_last_match = 1;
+    buf_puts(b, "(begin ");
+    buf_printf(b, "__sps%d = SpLM.sw_subject(", t);
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, ", \"%s\"); (", name);
+    for (int i = 0; i < argc; i++) {
+      if (i) buf_puts(b, " || ");
+      TyKind at = comp_ntype(g->c, argv[i]);
+      int is_re = at == TY_REGEX || nt_kind(g->nt, argv[i]) == NK_RegularExpressionNode;
+      if (is_re && sp_streq(name, "start_with?")) {
+        buf_printf(b, "SpLM.sw_re(__sps%d, ", t);
+        cr_emit_expr(g, argv[i], b);
+        buf_puts(b, ")");
+      } else if (!is_re &&
+                 (at == TY_STRING || at == TY_STRBUF ||
+                  nt_kind(g->nt, argv[i]) == NK_StringNode)) {
+        buf_printf(b, "SpLM.%s(__sps%d, ",
+                   sp_streq(name, "start_with?") ? "sw_str" : "ew_str", t);
+        cr_emit_expr(g, argv[i], b);
+        if (at == TY_STRBUF) buf_puts(b, ".to_s");
+        buf_puts(b, ")");
+      } else {
+        buf_puts(b, "SpLM.sw_bad(");
+        cr_emit_expr(g, argv[i], b);
+        buf_printf(b, ", \"%s\")", name);
+      }
+    }
+    buf_puts(b, ") end)");
+    return 1;
+  }
+
   if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "read") &&
       (srt == TY_IO || cr_recv_is_io_const(g, recv) ||
        cr_recv_is_io_elem(g, recv) || cr_recv_is_io_pipe_element(g, recv)) &&
@@ -36043,7 +36100,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   /* Regexp.last_match: a program-wide backref slot, because Crystal's `$~` is
      frame-local and raises when no match is defined. `=~`/`match` record into
      it (see the match arm in cr_emit_call_special). Appended only when used. */
-  if (g.uses_last_match) buf_puts(&b,
+  if (g.uses_last_match || g.uses_prefix_re) buf_puts(&b,
     "module SpLM\n"
     "  @@m : Regex::MatchData? = nil\n"
     "  def self.get : Regex::MatchData?\n"
@@ -36072,6 +36129,37 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "  def self.name(n : Symbol) : String?\n"
     "    name(n.to_s)\n"
+    "  end\n"
+    "end\n\n");
+
+  /* start_with? on a mutable String / Symbol / poly receiver with a Regexp or
+     mixed candidate list (see cr_emit_call_special): the subject is the Ruby
+     String, a regexp candidate anchors at the start and records the attempt in
+     the SpLM backref, a String candidate copies Ruby's memcmp, and any other
+     kind is Ruby's TypeError. */
+  if (g.uses_prefix_re) buf_puts(&b,
+    "module SpLM\n"
+    "  def self.sw_subject(x, name : String) : String\n"
+    "    case x\n"
+    "    when String then x\n"
+    "    when SpStr then x.to_s\n"
+    "    when Symbol then x.to_s\n"
+    "    else raise SpNamedError.new(\"NoMethodError\", \"undefined method '#{name}' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "    end\n"
+    "  end\n"
+    "  def self.sw_re(s : String, re : Regex) : Bool\n"
+    "    m = re.match_at_byte_index(s, 0, options: Regex::MatchOptions::ANCHORED)\n"
+    "    @@m = m\n"
+    "    !m.nil?\n"
+    "  end\n"
+    "  def self.sw_str(s : String, lit : String) : Bool\n"
+    "    s.starts_with?(lit)\n"
+    "  end\n"
+    "  def self.ew_str(s : String, lit : String) : Bool\n"
+    "    s.ends_with?(lit)\n"
+    "  end\n"
+    "  def self.sw_bad(v, name : String) : Bool\n"
+    "    raise SpNamedError.new(\"TypeError\", \"no implicit conversion of #{sp_ruby_class_name(v)} into String\")\n"
     "  end\n"
     "end\n\n");
 

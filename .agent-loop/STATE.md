@@ -1,16 +1,47 @@
 # Loop state
 
-Last updated: 2026-11-09 (iteration 833: Ruby group names PCRE2 cannot spell — 1 BUILDFAIL→PASS)
-Base commit: `c85395167` (iteration 832; this commit adds 833)
+Last updated: 2026-11-09 (iteration 834: start_with? with a Regexp on a poly receiver — 1 BUILDFAIL→PASS)
+Base commit: `d599f2ead` (iteration 833; this commit adds 834)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,726** adopted from the FULL run `20261107-191646` (taken at the
-iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,750
+iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,751
 at HEAD** (817 +1, 818 +1, 819 +1, 820 +1, 821 +2, 822 +1, 823 +3, 824 +2,
-825 +1, 827 +2, 828 +1, 829 +1, 830 +1, 831 +3, 832 +2, 833 +1); DIFF **32** (0
-fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **199 at
-HEAD** (1 is iteration 832's recorded REFUSED→BUILDFAIL exposure); EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,176 at HEAD**. Corpus is **9,159** programs.
+825 +1, 827 +2, 828 +1, 829 +1, 830 +1, 831 +3, 832 +2, 833 +1, 834 +1); DIFF
+**32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL
+**198 at HEAD** (0 are recorded exposures); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+**7,176 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,726 PASS).
+
+Status (iteration 834, 2026-11-09): **`start_with?` with a Regexp on a
+mutable/poly receiver (1 BUILDFAIL→PASS).**
+`test_boxed_start_with_regexp` (the last recorded 832 exposure) calls
+`start_with?` with Regexp and mixed String candidates on a union receiver and
+reads `$~[1]` from the `/H(e)/` attempt. Measured CRuby rules: `start_with?`
+takes String and Regexp candidates, `end_with?` only String (a Regexp is a
+TypeError), other kinds are `no implicit conversion of <Class> into String`, a
+Regexp candidate anchors at the start and RECORDS `$~` (match or nil; it clears
+a previous match) while a String candidate leaves `$~` alone, and
+`Symbol#start_with?` behaves as the Symbol's string. New arm for a mutable
+SpStr / Symbol / poly receiver (a plain String keeps its Crystal overload path):
+`(begin __spsN = SpLM.sw_subject(recv, name); (c1 || c2 …) end)` with gated
+`SpLM.sw_re` (anchored, records), `sw_str`/`ew_str`, and `sw_bad` raising a
+`SpNamedError` carrying Ruby's TypeError text. A poly receiver whose program
+defines a method of the name keeps its own dispatch — that gate was added after
+the first attempt regressed `test_share_strings_builtin_fallback_arguments`
+PASS→DIFF (caught by the corpus subset before landing).
+`test_boxed_start_with_regexp` BUILDFAIL→**PASS**, byte-identical to CRuby.
+Manifest delta is 3 programs (`test_issue_3254` and `test_loop_yield_root`
+hold PASS). No PASS regression, no new DIFF, no recorded exposure left. Gate
+green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,751 / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 198 / REFUSED 7,176**. Recorded in
+`experiments/2026-11-09-start-with-regexp-candidates.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,751; (2) the
+`$n`/`$&` backrefs (0 gains alone: every reader also needs the `$~` renderer or
+a frame-local slot; the SpLM slot now also records start_with?); (3) the
+`start_with?`-with-Regexp family (`start_with_regexp_later_match` still needs
+the `$~` renderer and `$1`); (4) the Hash/Array store kind clusters; (5) the
+immutable-String `<<` bucket.
 
 Status (iteration 833, 2026-11-09): **Ruby group names PCRE2 cannot spell (1
 BUILDFAIL→PASS).**
