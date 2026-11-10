@@ -1,16 +1,43 @@
 # Loop state
 
-Last updated: 2026-11-09 (iteration 843: the MatchData face of `$~` — 1 REFUSED→PASS)
-Base commit: `1ffed4c43` (iteration 842; this commit adds 843)
+Last updated: 2026-11-10 (iteration 844: a per-frame `$~` slot — 1 REFUSED→PASS)
+Base commit: `9dc7a2e0f` (iteration 843; this commit adds 844)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,755** adopted from the FULL run `20261109-221525` (taken at the
 iteration-836 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). **1,760 at HEAD** (the run contains
-817–836; 838 +1, 839 +2, 842 +1 and 843 +1 landed after it); DIFF **32** (0
+1.19.1, the driver's PATH compiler). **1,761 at HEAD** (the run contains
+817–836; 838 +1, 839 +2, 842 +1, 843 +1 and 844 +1 landed after it); DIFF **32** (0
 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **198 at
 HEAD** (0 are recorded exposures); EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,167 at HEAD**. Corpus is **9,159** programs.
+BUILDTIMEOUT 0; REFUSED **7,166 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,755 PASS).
+
+Status (iteration 844, 2026-11-10): **a per-frame `$~` slot (1 REFUSED→PASS).**
+Ruby's regexp backref is per FRAME: a method's match never clobbers its
+caller's (`def outer(t); t =~ /(\d)(\w)/; inner(t); [$1, $2] end` reads OUTER's
+groups after `inner` matched). The gated `SpLM` module now keeps a slot per
+emitted SCOPE (`@@slots = {} of Int32 => Regex::MatchData?` + `@@cur` + `at`),
+and every emission site that touches the slot selects its frame first
+(`(begin SpLM.at(<sid>); … end)`, or a `SpLM.at(<sid>)` line at the top of a
+lowered case): the `$~` read, `$n`/`$&`/`` $` ``/`$'`/`$+`, the
+`Regexp.last_match` arms, the MatchData face, the `=~`/`match` producer wrap,
+the regexp `case`/`===` lowering, the `start_with?` helpers, gsub/sub with a
+Hash replacement, and the String index/match/slice helpers. `cr_sp_sid` maps a
+node to its scope index (`comp_scope_of`; blocks share their method's scope,
+Ruby's rule). The 843 `match_in_method` gate on the face is removed — with
+per-frame slots a method-local match no longer clobbers the caller, and
+`test_regex_globals_saved_frame_gc` (REFUSED→DIFF under the global slot) is now
+byte-identical. One REFUSED→**PASS**; manifest delta 61 programs, all re-ran (53
+PASS, 7 BUILDFAILs and the baselined structural DIFF held). No PASS regression,
+no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger
+agree=109 refuse=18). Counts at HEAD: **PASS 1,761 / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 198 / REFUSED 7,166**. Recorded in
+`experiments/2026-11-09-per-frame-backref-slot.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,761; (2) Ruby's
+nil index for a MatchData held in a local (`m1[3]` on an unmatched group), which
+also unblocks `$~.size`; (3) the rest of the gsub/sub family (a run-time `match`
+dispatch for a String-or-Regexp receiver); (4) the Hash/Array store kind
+clusters; (5) the immutable-String `<<` bucket.
 
 Status (iteration 843, 2026-11-09): **the MatchData face of `$~` (1
 REFUSED→PASS).**

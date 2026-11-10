@@ -3229,6 +3229,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_match_tilde_pre_post` REFUSED→**PASS**; manifest delta exactly 1
       program; counts at HEAD **PASS 1,760 / DIFF 32 / BUILDFAIL 198 / REFUSED
       7,167**.
+      Iteration 844 makes the backref slot PER FRAME: the gated `SpLM` module
+      keeps one slot per emitted scope and every site selects its frame
+      (`SpLM.at(sid)`), so a callee's match no longer clobbers its caller's
+      `$~`/`$1` — `test_regex_globals_saved_frame_gc` REFUSED→**PASS**; manifest
+      delta 61 programs, the only transition that gain; counts at HEAD **PASS
+      1,761 / DIFF 32 / BUILDFAIL 198 / REFUSED 7,166**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

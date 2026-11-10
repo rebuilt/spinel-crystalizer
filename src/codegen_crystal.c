@@ -389,9 +389,6 @@ typedef struct {
                            reopen is appended only then. */
   int uses_strx_index;  /* a String/Symbol receiver's []/slice on a union (or a
                            Symbol) went through sp_strx_index; appended then. */
-  int match_in_method;  /* a regexp match producer runs inside a user method: the
-                           per-program SpLM slot cannot keep a caller's backref,
-                           so backref reads keep their named refusal. */
   int uses_case_eq;     /* a `case ... when <Regexp>` / `re === x` was lowered to
                            SpLM.case_eq so the backref is recorded. */
   int uses_gsub_hash;   /* a gsub/sub with a Hash replacement went through
@@ -8109,6 +8106,14 @@ static int cr_local_write_call(CrGen *g, int id) {
 /* True when `call` (a bare or receiver-qualified user method call, no block)
    may answer nil: its tail is a nil path. Crystal types the value nilable even
    though the analyzer typed the call concretely. */
+/* The emitted scope (frame) index a node belongs to. Ruby's regexp backref is
+   per FRAME, so every SpLM operation runs with its site's scope selected. */
+static int cr_sp_sid(CrGen *g, int id) {
+  Scope *sc = comp_scope_of(g->c, id);
+  if (!sc) return 0;
+  return (int)(sc - g->c->scopes);
+}
+
 /* A call whose answer Crystal types `Regex::MatchData | Nil`: a builtin
    `match` (argc>=1, no block), or a USER method whose statement tail is one
    (the instantiation the call site selects). Ruby treats a successful match as
@@ -11370,7 +11375,7 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
             (pn && sp_streq(pn, "[]") && nt_ref(g->nt, par, "receiver") == id)) {
           g->uses_last_match = 1;
           if (prt) g->uses_md_render = 1;
-          buf_puts(b, "SpLM.get");
+          buf_printf(b, "(begin SpLM.at(%d); SpLM.get end)", cr_sp_sid(g, id));
           return;
         }
       }
@@ -12462,8 +12467,8 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
         return;
       }
       g->uses_last_match = 1;
-      buf_printf(b, "SpLM.index(%lld)",
-                 (long long)nt_int(g->nt, id, "number", 0));
+      buf_printf(b, "(begin SpLM.at(%d); SpLM.index(%lld) end)",
+                 cr_sp_sid(g, id), (long long)nt_int(g->nt, id, "number", 0));
       return;
     }
     case NK_BackReferenceReadNode: {
@@ -12478,10 +12483,12 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
         return;
       }
       g->uses_last_match = 1;
+      buf_printf(b, "(begin SpLM.at(%d); ", cr_sp_sid(g, id));
       if (sp_streq(bn, "$&"))      buf_puts(b, "SpLM.index(0)");
       else if (sp_streq(bn, "$`")) buf_puts(b, "SpLM.pre");
       else if (sp_streq(bn, "$'")) buf_puts(b, "SpLM.post");
       else                         buf_puts(b, "SpLM.plus");
+      buf_puts(b, " end)");
       return;
     }
     default: {
@@ -12861,6 +12868,8 @@ static void cr_emit_case(CrGen *g, int id, Buf *b, int indent) {
     g->uses_case_eq = 1;
     cr_indent(b, indent);
     buf_puts(b, "begin\n");
+    cr_indent(b, indent + 1);
+    buf_printf(b, "SpLM.at(%d)\n", cr_sp_sid(g, id));
     cr_indent(b, indent + 1);
     buf_printf(b, "__spcs%d = ", t);
     cr_emit_expr(g, subj, b);
@@ -18050,16 +18059,6 @@ static void cr_scan_last_match(CrGen *g) {
     if (k != NK_CallNode) continue;
     const char *cn = nt_str(g->nt, id, "name");
     if (!cn) continue;
-    /* A match producer inside a user method breaks the per-program backref
-       slot (Ruby's `$~` is per frame): remember it so a backref read is
-       refused rather than answered from a clobbered slot. */
-    if (sp_streq(cn, "=~") || sp_streq(cn, "!~") || sp_streq(cn, "match") ||
-        sp_streq(cn, "match?") || sp_streq(cn, "gsub") || sp_streq(cn, "gsub!") ||
-        sp_streq(cn, "sub") || sp_streq(cn, "sub!") || sp_streq(cn, "scan") ||
-        sp_streq(cn, "===")) {
-      Scope *msc = comp_scope_of(g->c, id);
-      if (msc && msc->def_node >= 0) g->match_in_method = 1;
-    }
     if (sp_streq(cn, "scan") || sp_streq(cn, "!~")) {
       g->match_producer_unmodelled = 1;
       continue;
@@ -18864,13 +18863,16 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       /* The receiver may be a Hash at run time, whose search needs eql?. */
       if (sp_streq(name, "assoc") || sp_streq(name, "rassoc"))
         g->uses_hash_assoc = 1;
+      /* The slice helper may record the backref for a String arm. */
+      if (sp_streq(name, "slice"))
+        buf_printf(b, "(begin SpLM.at(%d); ", cr_sp_sid(g, id));
       buf_printf(b, "%s(", h);
       cr_emit_recv(g, recv, b);
       for (int i = 0; i < argc; i++) {
         buf_puts(b, ", ");
         cr_emit_expr(g, argv[i], b);
       }
-      buf_puts(b, ")");
+      buf_puts(b, sp_streq(name, "slice") ? ") end)" : ")");
       return 1;
     }
   }
@@ -21109,11 +21111,11 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
        Array/Hash helper for a container arm. */
     g->uses_strx_index = 1;
     g->uses_named_error = 1;
-    buf_puts(b, "sp_strx_index(");
+    buf_printf(b, "(begin SpLM.at(%d); sp_strx_index(", cr_sp_sid(g, id));
     cr_emit_recv(g, recv, b);
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[0], b);
-    buf_puts(b, ")");
+    buf_puts(b, ") end)");
     return 1;
   }
   /* A maybe-String / Symbol receiver with `[regexp, n]`: Ruby's n-th group of
@@ -21126,13 +21128,13 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
        nt_kind(g->nt, argv[0]) == NK_RegularExpressionNode)) {
     g->uses_strx_index = 1;
     g->uses_named_error = 1;
-    buf_puts(b, "sp_strx_match(");
+    buf_printf(b, "(begin SpLM.at(%d); sp_strx_match(", cr_sp_sid(g, id));
     cr_emit_recv(g, recv, b);
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[1], b);
-    buf_puts(b, ")");
+    buf_puts(b, ") end)");
     return 1;
   }
   /* A definite Symbol receiver indexes exactly as its String does (Ruby 3.2+
@@ -21145,11 +21147,11 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       !cr_user_method_ok(g, name, srt, 0)) {
     g->uses_strx_index = 1;
     g->uses_named_error = 1;
-    buf_puts(b, "sp_strx_index(");
+    buf_printf(b, "(begin SpLM.at(%d); sp_strx_index(", cr_sp_sid(g, id));
     cr_emit_recv(g, recv, b);
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[0], b);
-    buf_puts(b, ")");
+    buf_puts(b, ") end)");
     return 1;
   }
   /* Ruby's `s[start, len]` on a MUTABLE String. SpStr has only a one-argument
@@ -22203,7 +22205,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     g->uses_prefix_re = 1;
     g->uses_named_error = 1;   /* the helpers raise NoMethodError/TypeError */
     if (any_re) g->uses_last_match = 1;
-    buf_puts(b, "(begin ");
+    buf_printf(b, "(begin SpLM.at(%d); ", cr_sp_sid(g, id));
     buf_printf(b, "__sps%d = SpLM.sw_subject(", t);
     cr_emit_recv(g, recv, b);
     buf_printf(b, ", \"%s\"); (", name);
@@ -23206,23 +23208,23 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
                     sp_streq(pcn, "print") || sp_streq(pcn, "pp")))
           g->uses_md_render = 1;
       }
-      buf_puts(b, "SpLM.get");
+      buf_printf(b, "(begin SpLM.at(%d); SpLM.get end)", cr_sp_sid(g, id));
       return 1;
     }
     if (argc == 1) {
       TyKind at = comp_ntype(g->c, argv[0]);
       if (at == TY_INT || at == TY_BIGINT) {
         g->uses_last_match = 1;
-        buf_puts(b, "SpLM.index(");
+        buf_printf(b, "(begin SpLM.at(%d); SpLM.index(", cr_sp_sid(g, id));
         cr_emit_expr(g, argv[0], b);
-        buf_puts(b, ")");
+        buf_puts(b, ") end)");
         return 1;
       }
       if (at == TY_STRING || at == TY_STRBUF || at == TY_SYMBOL) {
         g->uses_last_match = 1;
-        buf_puts(b, "SpLM.name(");
+        buf_printf(b, "(begin SpLM.at(%d); SpLM.name(", cr_sp_sid(g, id));
         cr_emit_expr(g, argv[0], b);
-        buf_puts(b, ")");
+        buf_puts(b, ") end)");
         return 1;
       }
     }
@@ -25988,11 +25990,11 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
          helper also accepts Ruby's non-String operands (Symbol matches, any
          other kind answers false and clears the backref). */
       g->uses_case_eq = 1;
-      buf_puts(b, "SpLM.case_eq(");
+      buf_printf(b, "(begin SpLM.at(%d); SpLM.case_eq(", cr_sp_sid(g, id));
       cr_emit_recv(g, recv, b);
       buf_puts(b, ", ");
       cr_emit_expr(g, argv[0], b);
-      buf_puts(b, ")");
+      buf_puts(b, ") end)");
       return 1;
     }
     if (et == TY_REGEX) {
@@ -27220,13 +27222,13 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
        nt_kind(g->nt, argv[0]) == NK_StringNode) &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
     g->uses_gsub_hash = 1;
-    buf_puts(b, "sp_gsub_hash(");
+    buf_printf(b, "(begin SpLM.at(%d); sp_gsub_hash(", cr_sp_sid(g, id));
     cr_emit_expr(g, recv, b);
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[1], b);
-    buf_printf(b, ", %s)", sp_streq(name, "sub") ? "true" : "false");
+    buf_printf(b, ", %s) end)", sp_streq(name, "sub") ? "true" : "false");
     return;
   }
   /* The in-place form on a mutable SpStr: compute the result, write it back,
@@ -27242,7 +27244,7 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
     g->uses_gsub_hash = 1;
     int spstr = cr_value_is_spstr(g, recv) || cr_read_is_spstr(g, recv);
     if (spstr) {
-      buf_puts(b, "(begin ");
+      buf_printf(b, "(begin SpLM.at(%d); ", cr_sp_sid(g, id));
       buf_printf(b, "__spbt%d = sp_gsub_hash(", bt);
       cr_emit_expr(g, recv, b);
       buf_puts(b, ".to_s, ");
@@ -27256,13 +27258,13 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
       /* A plain String local: Ruby's gsub! mutates in place; rebinding the
          local to the new String is the observable answer here. */
       cr_emit_expr(g, recv, b);
-      buf_puts(b, " = sp_gsub_hash(");
+      buf_printf(b, " = (begin SpLM.at(%d); sp_gsub_hash(", cr_sp_sid(g, id));
       cr_emit_recv(g, recv, b);
       buf_puts(b, ", ");
       cr_emit_expr(g, argv[0], b);
       buf_puts(b, ", ");
       cr_emit_expr(g, argv[1], b);
-      buf_printf(b, ", %s)", sp_streq(name, "sub!") ? "true" : "false");
+      buf_printf(b, ", %s) end)", sp_streq(name, "sub!") ? "true" : "false");
     }
     return;
   }
@@ -27273,21 +27275,21 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
   if (recv >= 0 && block < 0 && argc == 0 &&
       nt_kind(g->nt, recv) == NK_GlobalVariableReadNode &&
       sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "", "$~") &&
-      !g->match_producer_unmodelled && !g->match_in_method &&
+      !g->match_producer_unmodelled &&
       !cr_user_method_ok(g, name, TY_MATCHDATA, 0)) {
     if (sp_streq(name, "pre_match")) {
       g->uses_last_match = 1;
-      buf_puts(b, "SpLM.pre");
+      buf_printf(b, "(begin SpLM.at(%d); SpLM.pre end)", cr_sp_sid(g, id));
       return;
     }
     if (sp_streq(name, "post_match")) {
       g->uses_last_match = 1;
-      buf_puts(b, "SpLM.post");
+      buf_printf(b, "(begin SpLM.at(%d); SpLM.post end)", cr_sp_sid(g, id));
       return;
     }
     if (sp_streq(name, "to_s")) {
       g->uses_last_match = 1;
-      buf_puts(b, "SpLM.get.not_nil![0]");
+      buf_printf(b, "(begin SpLM.at(%d); SpLM.get.not_nil![0] end)", cr_sp_sid(g, id));
       return;
     }
   }
@@ -27306,17 +27308,17 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
     if (sp_streq(name, "match") &&
         ((rstr && areg) || (rrt2 == TY_REGEX && astr)) &&
         !cr_user_method_ok(g, name, rrt2, 0)) {
-      buf_puts(b, "SpLM.set(");
+      buf_printf(b, "(begin SpLM.at(%d); SpLM.set(", cr_sp_sid(g, id));
       cr_emit_recv(g, recv, b);
       buf_puts(b, ".match(");
       cr_emit_args(g, argv, argc, b);
-      buf_puts(b, "))");
+      buf_puts(b, ")) end)");
       return;
     }
     if (sp_streq(name, "=~") && argc == 1 &&
         ((rstr && areg) || (rrt2 == TY_REGEX && astr)) &&
         !cr_user_method_ok(g, name, rrt2, 0)) {
-      buf_puts(b, "SpLM.eq(");
+      buf_printf(b, "(begin SpLM.at(%d); SpLM.eq(", cr_sp_sid(g, id));
       if (rrt2 == TY_REGEX) {
         cr_emit_expr(g, argv[0], b);
         buf_puts(b, ", ");
@@ -27326,7 +27328,7 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
         buf_puts(b, ", ");
         cr_emit_expr(g, argv[0], b);
       }
-      buf_puts(b, ")");
+      buf_puts(b, ") end)");
       return;
     }
   }
@@ -32585,10 +32587,10 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  def self.case_eq(re : Regex, x) : Bool\n"
     "    if x.is_a?(String) || x.is_a?(SpStr) || x.is_a?(Symbol)\n"
     "      m = re.match(x.to_s)\n"
-    "      @@m = m\n"
+    "      @@slots[@@cur] = m\n"
     "      !m.nil?\n"
     "    else\n"
-    "      @@m = nil\n"
+    "      @@slots[@@cur] = nil\n"
     "      false\n"
     "    end\n"
     "  end\n"
@@ -36547,27 +36549,31 @@ char *codegen_program_crystal(const NodeTable *nt) {
   if (g.uses_last_match || g.uses_prefix_re || g.uses_strx_index ||
       g.uses_gsub_hash) buf_puts(&b,
     "module SpLM\n"
-    "  @@m : Regex::MatchData? = nil\n"
+    "  @@slots = {} of Int32 => Regex::MatchData?\n"
+    "  @@cur : Int32 = 0\n"
+    "  def self.at(sid : Int32) : Nil\n"
+    "    @@cur = sid\n"
+    "  end\n"
     "  def self.get : Regex::MatchData?\n"
-    "    @@m\n"
+    "    @@slots[@@cur]?\n"
     "  end\n"
     "  def self.set(m : Regex::MatchData?) : Regex::MatchData?\n"
-    "    @@m = m\n"
+    "    @@slots[@@cur] = m\n"
     "    m\n"
     "  end\n"
     "  def self.eq(str : String, re : Regex) : Int32?\n"
     "    m = re.match(str)\n"
-    "    @@m = m\n"
+    "    @@slots[@@cur] = m\n"
     "    m.try(&.begin(0))\n"
     "  end\n"
     "  def self.eq(str : SpStr, re : Regex) : Int32?\n"
     "    eq(str.to_s, re)\n"
     "  end\n"
     "  def self.index(n : Int) : String?\n"
-    "    @@m.try(&.[n]?)\n"
+    "    @@slots[@@cur]?.try(&.[n]?)\n"
     "  end\n"
     "  def self.name(n : String) : String?\n"
-    "    m = @@m\n"
+    "    m = @@slots[@@cur]?\n"
     "    return nil if m.nil?\n"
     "    raise IndexError.new(\"undefined group name reference: #{n}\") unless m.named_captures.has_key?(n)\n"
     "    m[n]?\n"
@@ -36576,13 +36582,13 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    name(n.to_s)\n"
     "  end\n"
     "  def self.pre : String?\n"
-    "    @@m.try(&.pre_match)\n"
+    "    @@slots[@@cur]?.try(&.pre_match)\n"
     "  end\n"
     "  def self.post : String?\n"
-    "    @@m.try(&.post_match)\n"
+    "    @@slots[@@cur]?.try(&.post_match)\n"
     "  end\n"
     "  def self.plus : String?\n"
-    "    m = @@m\n"
+    "    m = @@slots[@@cur]?\n"
     "    return nil if m.nil?\n"
     "    nt = m.regex.name_table\n"
     "    idx = nt.empty? ? (1...m.size).to_a : nt.keys.sort\n"
@@ -36633,7 +36639,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "  def self.sw_re(s : String, re : Regex) : Bool\n"
     "    m = re.match_at_byte_index(s, 0, options: Regex::MatchOptions::ANCHORED)\n"
-    "    @@m = m\n"
+    "    @@slots[@@cur] = m\n"
     "    !m.nil?\n"
     "  end\n"
     "  def self.sw_str(s : String, lit : String) : Bool\n"

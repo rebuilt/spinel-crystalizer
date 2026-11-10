@@ -7877,6 +7877,29 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 844: a per-frame `$~` slot (1 REFUSED→PASS) (2026-11-09)
+
+Ruby's regexp backref is per FRAME: a method's match never clobbers its
+caller's (`def outer(t); t =~ /(\d)(\w)/; inner(t); [$1, $2] end` reads OUTER's
+groups after `inner` matched). The gated `SpLM` module now keeps a slot per
+emitted SCOPE (`@@slots = {} of Int32 => Regex::MatchData?` + `@@cur` + `at`),
+and every emission site that touches the slot selects its frame first
+(`(begin SpLM.at(<sid>); … end)`, or a `SpLM.at(<sid>)` line at the top of a
+lowered case): the `$~` read, `$n`/`$&`/`` $` ``/`$'`/`$+`, the
+`Regexp.last_match` arms, the MatchData face, the `=~`/`match` producer wrap,
+the regexp `case`/`===` lowering, the `start_with?` helpers, gsub/sub with a
+Hash replacement, and the String index/match/slice helpers. `cr_sp_sid` maps a
+node to its scope index (`comp_scope_of`; blocks share their method's scope,
+Ruby's rule). The 843 `match_in_method` gate on the face is removed — with
+per-frame slots the method-local match no longer clobbers the caller, and
+`test_regex_globals_saved_frame_gc` (REFUSED→DIFF under the global slot) is now
+byte-identical. One REFUSED→**PASS**; manifest delta 61 programs, all re-ran
+(53 PASS, 7 BUILDFAILs and the baselined structural DIFF held). No PASS
+regression, no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32
+rows, ledger agree=109 refuse=18). Counts at HEAD: **PASS 1,761 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 198 / REFUSED 7,166**. Recorded in
+`experiments/2026-11-09-per-frame-backref-slot.md`.
+
 ### M3 iteration 843: the MatchData face of `$~` (1 REFUSED→PASS) (2026-11-09)
 
 `$~.pre_match`/`$~.post_match`/`$~.to_s` are the text before/after the match and
