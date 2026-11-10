@@ -80,6 +80,9 @@ typedef struct {
   int enum_no;        /* set while an Enumerator label's own chain is emitted,
                          so the label hook cannot re-enter on it */
   NameSet locals;     /* declared local names in the current scope (stacked) */
+  int abs_class_decl; /* emitting a type whose registered path is OUTSIDE the
+                         lexically enclosing body: write its ABSOLUTE Crystal
+                         name (`class ::Point::Marker`). */
   int in_cbody_stmt;  /* emitting a detached class-body statement: a grafted
                          class_eval text's local is spelled as a class variable
                          (a constant initializer cannot name a local). */
@@ -30463,7 +30466,20 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
        prefix: `module WebPush; class WebPush__Connections` is
        WebPush::WebPush__Connections in Crystal, not Ruby's WebPush::Connections). */
     cr_emitted_seg(g->c, (int)(ci - g->c->classes), cbuf, sizeof cbuf);
-    if (!is_module && ci->name && sp_streq(ci->name, "Integer"))
+    /* A type whose registered path is outside the body it is textually
+       declared in (`class Object::Receipt` inside `module Shop`, or
+       `class Point::Marker` inside `module Geo`): write its absolute name so
+       Crystal defines it where every use site spells it. */
+    if (g->abs_class_decl) {
+      char af[512];
+      cr_emitted_class_name(g->c, (int)(ci - g->c->classes), af, sizeof af);
+      if (af[0])
+        buf_printf(b, "%s ::%s%s%s\n", is_module ? "module" : "class", af,
+                   sup ? " < " : "", sup ? sup : "");
+      else
+        buf_printf(b, "%s %s\n", is_module ? "module" : "class", cbuf);
+    }
+    else if (!is_module && ci->name && sp_streq(ci->name, "Integer"))
       buf_puts(b, "struct Int\n");
     /* Ruby's `class Float` is Crystal's Float64 and `class Symbol` is
        Crystal's Symbol, both STRUCTS: `class Float`/`class Symbol` fail with
@@ -30954,6 +30970,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
       }
     }
   }
+  int self_ci = (int)(ci - g->c->classes);
   int bn = 0; const int *barr = NULL;
   if (cbody >= 0) {
     int n = 0; const int *arr = nt_arr(g->nt, cbody, "body", &n);
@@ -31044,13 +31061,34 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
           int enc = cr_emit_parent(g->c, ci);
           char curname[256], encname[256];
           curname[0] = encname[0] = '\0';
-          if (g->cur_class >= 0 && g->cur_class < g->c->nclasses)
-            cr_emitted_class_name(g->c, g->cur_class, curname, sizeof curname);
+          if (self_ci >= 0 && self_ci < g->c->nclasses)
+            cr_emitted_class_name(g->c, self_ci, curname, sizeof curname);
           if (enc >= 0 && enc < g->c->nclasses)
             cr_emitted_class_name(g->c, enc, encname, sizeof encname);
           int cpd = nt_ref(g->nt, arr[i], "constant_path");
           int qualified = cpd >= 0 && nt_kind(g->nt, cpd) == NK_ConstantPathNode;
-          int wrap = qualified && enc >= 0 && enc != g->cur_class && encname[0] &&
+          /* The declaration's own registered path decides where it lives: a
+             class whose path is NOT under this body's type (`class
+             Object::Receipt` inside `module Shop` is top-level Receipt;
+             `class Point::Marker` inside `module Geo` sits under Point) is
+             emitted with its ABSOLUTE name, so Crystal defines it at the path
+             every use site spells. A lexical child keeps the relative form. */
+          char fullname[512];
+          cr_emitted_class_name(g->c, ci, fullname, sizeof fullname);
+          int under_here = 0;
+          if (self_ci >= 0 && curname[0] && fullname[0]) {
+            size_t cl2 = strlen(curname);
+            under_here = strncmp(fullname, curname, cl2) == 0 &&
+                         fullname[cl2] == ':' && fullname[cl2 + 1] == ':';
+          }
+          if (!under_here && self_ci >= 0 && fullname[0]) {
+            g->abs_class_decl = 1;
+            cr_emit_class(g, &g->c->classes[ci], b, kk == NK_ModuleNode,
+                          depth + 1, arr[i]);
+            g->abs_class_decl = 0;
+            continue;
+          }
+          int wrap = qualified && enc >= 0 && enc != self_ci && encname[0] &&
                      strcmp(encname, curname) != 0;
           /* The parent must be reachable from the class body being written:
              either the current class itself, or a type nested inside it (then

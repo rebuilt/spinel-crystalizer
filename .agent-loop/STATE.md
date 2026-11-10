@@ -1,14 +1,40 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 859: adopted the driver's full run `20261110-023417`, baseline 1,775 PASS)
-Base commit: `d92e7ee6f` (iteration 858; this commit adds 859)
+Last updated: 2026-11-10 (iteration 860: a type declared at a path outside its lexical body — 3 BUILDFAIL→PASS)
+Base commit: `a9a3f9325` (iteration 859; this commit adds 860)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,775** adopted from the FULL run `20261110-023417` (taken at the
 iteration-858 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). HEAD equals the run; DIFF **32** (0
-fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **194**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,156**. Corpus is **9,159** programs.
+1.19.1, the driver's PATH compiler). **1,778 at HEAD** (iteration 860 landed after it); DIFF **32** (0
+fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **191 at HEAD**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,156 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,775 PASS).
+
+Status (iteration 860, 2026-11-10): **a type declared at a path outside its
+lexical body (3 BUILDFAIL→PASS).**
+`class Object::Receipt` inside `module Shop` is Ruby's TOP-LEVEL Receipt, and
+`class Point::Marker` inside `module Geo` is a class under Point; the emitter
+wrote both declarations inside the lexical body while the analyzer (and the
+emitter's own `sp_box` overload) names them at their registered paths, so the
+uses named a type no declaration had created. Probes: `class ::Receipt` inside a
+module defines the top-level type, and `class ::Point::Marker` inside a module
+defines the class under the already-declared Point; both are legal Crystal.
+`cr_emit_class` now knows the type it writes (`self_ci`, because `g->cur_class`
+is -1 during a nested emission): a declaration whose emitted full name is not
+under that type's name is emitted with the absolute header `class ::<full
+emitted name>`; the lexical-child case keeps the relative form.
+`test_compact_path_object_parent`, `test_compact_path_class_new_parent` and
+`test_compact_path_ancestor_parent` BUILDFAIL→**PASS**;
+`test_compact_class_path_same_leaf` held its BUILDFAIL (a same-leaf compact
+path). Manifest delta exactly those 4 programs, all re-run through the corpus
+harness, no PASS regression, no new DIFF. Gate green (`JOBS=12`; inventory PASS
+at 32 rows, ledger agree=109 refuse=18 diverge=2). Counts at HEAD: **PASS 1,778
+/ DIFF 32 / EXITDIFF 2 / BUILDFAIL 191 / REFUSED 7,156**. Recorded in
+`experiments/2026-11-10-absolute-compact-path-class.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,778;
+(2) `test_compact_class_path_same_leaf` (same-leaf compact path); (3) the
+String-transform union table (iteration 854); (4) Dir position/fileno; (5) the
+nil-extension element model.
 
 Status (iteration 859, 2026-11-10): **adopted the driver's full run
 `20261110-023417` (baseline 1,775 PASS)** (no source change).

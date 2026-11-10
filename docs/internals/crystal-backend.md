@@ -7877,6 +7877,25 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 860: a type declared at a path outside its lexical body (3 BUILDFAIL→PASS) (2026-11-10)
+
+`class Object::Receipt` inside `module Shop` is Ruby's TOP-LEVEL Receipt, and
+`class Point::Marker` inside `module Geo` is a class under Point; the emitter
+wrote both inside the lexical body while the analyzer (and the emitter's own
+`sp_box` overload) names them at their registered paths, so the uses named a type
+no declaration created. `cr_emit_class` now knows the type it writes (`self_ci`):
+a nested declaration whose emitted full name is not under that type's name is
+emitted with the ABSOLUTE header `class ::<full emitted name>` (probes: both
+spellings are legal Crystal inside a module body, and the parent must already be
+declared — which Ruby requires too). The lexical-child case keeps the relative
+form. `test_compact_path_object_parent`, `test_compact_path_class_new_parent`
+and `test_compact_path_ancestor_parent` BUILDFAIL→**PASS**;
+`test_compact_class_path_same_leaf` held its BUILDFAIL. Manifest delta exactly
+those 4 programs, all re-run (no PASS regression, no new DIFF). Gate green
+(`JOBS=12`; inventory PASS at 32 rows, ledger agree=109 refuse=18 diverge=2).
+Counts at HEAD: **PASS 1,778 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 191 / REFUSED
+7,156**. Recorded in `experiments/2026-11-10-absolute-compact-path-class.md`.
+
 ### M3 iteration 859: adopted the driver's full run `20261110-023417` (baseline 1,775 PASS) (2026-11-10)
 
 The driver's full run at the iteration-858 HEAD reports **PASS 1,775 / DIFF 32 /

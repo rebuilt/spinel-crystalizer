@@ -3334,6 +3334,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       iteration-858 HEAD, 0 regressions against the 1,771 baseline, its 4
       transitions exactly the forward steps 853, 857 and 858; the baseline is
       re-baselined in place and HEAD equals the adopted run.
+      Iteration 860 emits a type declared at a path OUTSIDE its lexical body with
+      its ABSOLUTE Crystal name (`cr_emit_class` knows its own type via
+      `self_ci`): `class Object::Receipt` inside `module Shop` and
+      `class Point::Marker` inside `module Geo` were written inside the lexical
+      body while every use spelled their registered path —
+      `test_compact_path_object_parent`, `test_compact_path_class_new_parent`
+      and `test_compact_path_ancestor_parent` BUILDFAIL→**PASS** over a
+      4-program manifest delta (no regression), so the next run should read
+      **PASS 1,778 / DIFF 32 / BUILDFAIL 191 / REFUSED 7,156**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:
