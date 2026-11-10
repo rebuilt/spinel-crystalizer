@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-11-09 (iteration 825: Regexp.new nilable/union pattern — 1 REFUSED→PASS)
-Base commit: `a86bdb69e` (iteration 824; this commit adds 825)
+Last updated: 2026-11-09 (iteration 826: baseline restored — Math.lgamma pole sign corrected)
+Base commit: `d9b524bca` (iteration 825; this commit adds 826)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,726** adopted from the FULL run `20261107-191646` (taken at the
 iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,739
@@ -10,6 +10,30 @@ at HEAD** (817 +1, 818 +1, 819 +1, 820 +1, 821 +2, 822 +1, 823 +3, 824 +2,
 owed**); BUILDFAIL **201 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
 **7,185 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,726 PASS).
+
+Status (iteration 826, 2026-11-09): **baseline restored: Math.lgamma's negative
+integer poles are sign +1 (2 PASS restored).**
+The driver's full run `20261109-162927` reported `test_issue_3016` and
+`test_issue_3116` PASS→DIFF. Both came from iteration 806's pole override
+(`x < 0 && floor(x) == x ? -1 : sp_lgamma_sign(x)`), added on a wrong probe:
+live CRuby 4.0.9 (and both `.expected` files) answer `[Infinity, 1]` at -1.0,
+-2.0, -3.0 and -10.0, and -1 only at -0.0, which the prelude's
+`sp_lgamma_sign` interval rule already implements. Both lgamma arms now emit
+`sp_lgamma_sign(<argument>)` with no override; the restored hash for
+`test_issue_3116` equals the pre-806 baseline hash. Manifest delta exactly the 3
+lgamma programs, all re-run PASS under Crystal 1.19.1 (the driver's `crystal`)
+and the pinned 1.21.1. Note for the driver: its run's `env.txt` records
+`Crystal 1.19.1` from `/run/current-system/sw/bin/crystal`, while the flake pins
+1.21.1 (every earlier run used it); the lgamma result is identical under both,
+but the corpus should run under the pinned release so verdicts stay comparable.
+Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108
+refuse=19 diverge=2). Counts unchanged: **PASS 1,739 / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 201 / REFUSED 7,185**. Recorded in
+`experiments/2026-11-09-restore-lgamma-pole-sign.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm the restored
+baseline; (2) `Regexp.last_match` / `Regexp.linear_time?`; (3) the
+`MatchData | Nil` chain after a match/find miss; (4) the Hash/Array store kind
+clusters; (5) the immutable-String `<<` bucket.
 
 Status (iteration 825, 2026-11-09): **Regexp.new with a nilable/union pattern
 (1 REFUSED→PASS).**

@@ -3104,6 +3104,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       (`test_regexp_new_options_arg` REFUSED→PASS) through `String?` and generic
       helper overloads with Ruby's TypeError text, and reads the options
       argument nil-tolerantly (a missing Hash key is nil).
+      Iteration 826 restores the baseline the full run regressed: iteration
+      806's `Math.lgamma` negative-pole override was wrong (CRuby answers sign
+      +1 at -1.0/-2.0/…, -1 only at -0.0), so both arms emit
+      `sp_lgamma_sign(<argument>)` again and `test_issue_3016` /
+      `test_issue_3116` are PASS.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

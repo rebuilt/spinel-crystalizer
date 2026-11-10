@@ -7877,6 +7877,22 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 826: restore the baseline — Math.lgamma poles are sign +1 (2 PASS restored) (2026-11-09)
+
+The driver's full run `20261109-162927` reported `test_issue_3016` and
+`test_issue_3116` PASS→DIFF. Both were caused by iteration 806's pole override
+at the `Math.lgamma` call sites, added on a probe that claimed CRuby answers -1
+at every negative integer pole. Live CRuby 4.0.9 (and both programs'
+`.expected`) answer `[Infinity, 1]` at -1.0/-2.0/-3.0/-10.0 and -1 only at
+-0.0; the prelude's `sp_lgamma_sign` interval rule already implements that. The
+override is removed from both arms, so the sign is
+`sp_lgamma_sign(<argument>)` again; the restored emission hash for
+`test_issue_3116` is exactly the pre-806 baseline hash (`557c391a…`). Manifest
+delta is exactly the 3 lgamma programs, all re-run PASS under both Crystal
+1.19.1 (the driver's run) and the pinned 1.21.1. No count moves: baseline
+restored at **PASS 1,739 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 201 / REFUSED
+7,185**. Recorded in `experiments/2026-11-09-restore-lgamma-pole-sign.md`.
+
 ### M3 iteration 825: Regexp.new with a nilable/union pattern (+1 PASS) (2026-11-09)
 
 `test_regexp_new_options_arg` refuses at its destructured block parameter:
