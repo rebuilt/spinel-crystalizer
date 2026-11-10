@@ -3472,7 +3472,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_grapheme_clusters_alias`, `test_isa_narrow` and
       `test_string_each_char_returns_self` REFUSED→**PASS** over a three-program
       manifest delta, 0 regressions, so the next adoption should read
-      **PASS 1,796 / DIFF 32 / BUILDFAIL 177 / REFUSED 7,152**.
+      **PASS 1,796 / DIFF 32 / BUILDFAIL 177 / REFUSED 7,152**. Iteration 878
+      handles `chunk_while`/`slice_when` on a POLY receiver whose call site
+      passes a nil union member (`runs(pick(1))`): the receiver is bound once and
+      Ruby's NoMethodError is raised for nil, skipping safe-navigation calls
+      (the first version swallowed `.try` and was reverted to `nt_safe_nav`)
+      — `test_safe_nav_chunk_family` BUILDFAIL→**PASS** over a one-program
+      manifest delta, 0 regressions, so the next adoption should read
+      **PASS 1,797 / DIFF 32 / BUILDFAIL 176 / REFUSED 7,152**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

@@ -7877,6 +7877,23 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 878: `chunk_while`/`slice_when` on a poly receiver (1 BUILDFAIL→PASS) (2026-11-10)
+
+`def runs(v) = v.chunk_while { … }.to_a` is unannotated, so Crystal instantiates
+the body per call site; `runs(pick(1))` passes `Array(Int64) | Nil` and the Nil
+member has no `chunk_while` ("undefined method 'chunk_while' for Nil"). CRuby
+raises NoMethodError for that receiver, so the arm binds the receiver once,
+raises Ruby's exact message for nil (Crystal narrows after a nil check with a
+raise) and calls the method on the narrowed value. The FIRST version fired on
+safe-navigation sites too (`v&.chunk_while`, lowered to `.try`), swallowing the
+nil guard so the program raised where Ruby answered nil; the arm now skips
+`nt_safe_nav` calls. `test_safe_nav_chunk_family` BUILDFAIL→**PASS**,
+byte-identical to CRuby; manifest delta exactly that program. Gate green
+(`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger agree=109 refuse=18
+diverge=2). Counts at HEAD: **PASS 1,797 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 176
+/ REFUSED 7,152**. Recorded in
+`experiments/2026-11-10-chunk-while-nil-union.md`.
+
 ### M3 iteration 877: `String#each_char` with a block on a definite String (3 REFUSED→PASS) (2026-11-10)
 
 The emitter refused every block form of `each_char` on a definite String

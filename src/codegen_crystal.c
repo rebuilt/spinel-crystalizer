@@ -16095,6 +16095,30 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ").chown(-1, -1); 0 end)");
     return 1;
   }
+  /* `chunk_while`/`slice_when` on a POLY receiver: Crystal's own methods exist,
+     but an unannotated user parameter is instantiated per CALL SITE, and a call
+     site whose argument may be nil (`runs(pick(1))` where pick answers
+     `Array | Nil`) instantiates the body with the Nil member, which Crystal
+     rejects ("undefined method 'chunk_while' for Nil"). Ruby raises
+     NoMethodError on that nil, so bind the receiver once, raise Ruby's message
+     for nil (the check narrows the type for the rest of the expression) and
+     call the method on the narrowed value. */
+  if (recv >= 0 && block >= 0 && argc == 0 && name &&
+      (sp_streq(name, "chunk_while") || sp_streq(name, "slice_when")) &&
+      !nt_safe_nav(g->nt, id) &&
+      (comp_ntype(g->c, recv) == TY_POLY ||
+       comp_ntype(g->c, recv) == TY_UNKNOWN) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    int t = g->tmp_seq++;
+    g->uses_no_method_error = 1;
+    buf_printf(b, "(begin; __spcw%d = ", t);
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, "; raise NoMethodError.new(\"undefined method '%s' for nil\") "
+                  "if __spcw%d.nil?; __spcw%d; end).%s",
+               name, t, t, name);
+    cr_emit_block(b, g, block, 0, recv, name);
+    return 1;
+  }
   /* A concat into a pinned Array(SpValue) boxes each source element. The
      source can be a concrete array of a different element type; Crystal's
      native concat then tries to copy Pointer(Int64) into Pointer(SpValue). */

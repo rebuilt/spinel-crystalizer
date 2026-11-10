@@ -1,15 +1,39 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 877: `String#each_char` with a block on a definite String — 3 REFUSED→PASS)
-Base commit: `7acb37ca3` (iteration 876; this commit adds 877)
+Last updated: 2026-11-10 (iteration 878: `chunk_while`/`slice_when` on a poly receiver — 1 BUILDFAIL→PASS)
+Base commit: `f7566c275` (iteration 877; this commit adds 878)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,791** adopted from the delta run `20261110-082246` (taken at the
 iteration-873 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). **1,796 at HEAD** (iterations 874, 876 and
-877 landed after it); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0
-rows owed**); BUILDFAIL **177 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+1.19.1, the driver's PATH compiler). **1,797 at HEAD** (iterations 874 and
+876–878 landed after it); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0
+rows owed**); BUILDFAIL **176 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
 **7,152** (2,007 emitted). Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,791 PASS).
+
+Status (iteration 878, 2026-11-10): **`chunk_while`/`slice_when` on a poly
+receiver (1 BUILDFAIL→PASS).**
+`def runs(v) = v.chunk_while { … }.to_a` is unannotated, so Crystal instantiates
+the body per call site, and `runs(pick(1))` passes `Array(Int64) | Nil` (pick's
+tail is `cond ? [...] : nil`): the Nil member has no `chunk_while`
+("undefined method 'chunk_while' for Nil"). CRuby raises NoMethodError for that
+receiver, so a call arm now binds the receiver once, raises Ruby's exact message
+for nil (Crystal narrows the type after a nil check with a raise) and calls the
+method on the narrowed value. The FIRST version fired on safe-navigation sites
+too (`v&.chunk_while`, which the emitter lowers to `.try`), swallowing the nil
+guard so the program raised where Ruby answered nil; the arm now skips
+`nt_safe_nav` calls. `test_safe_nav_chunk_family` BUILDFAIL→**PASS**,
+byte-identical to CRuby; manifest delta exactly that program. Gate green
+(`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger agree=109 refuse=18
+diverge=2). Counts at HEAD: **PASS 1,797 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 176 /
+REFUSED 7,152**. Recorded in
+`experiments/2026-11-10-chunk-while-nil-union.md`. Next frontier,
+evidence-ordered: (1) the fresh-array widening family for `concat`/`insert`/
+`push` (`test/concat_value_unheld_receiver`); (2) the mutable-String shared
+handle model (which would retire iteration 877's two refusal shapes); (3) the
+nilable-parameter model for `issue_3211`; (4) Struct's remaining Enumerable
+surface (`each_with_index`, a blockless `each`); (5) the nil-extension element
+model itself.
 
 Status (iteration 877, 2026-11-10): **`String#each_char` with a block on a
 definite String (3 REFUSED→PASS).**
