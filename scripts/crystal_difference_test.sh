@@ -654,8 +654,12 @@ expect_refuse "a lambda/proc"                    'f = -> { 42 }; p f.call'
 expect_refuse "method 'proc' is not in the Crystal subset" 'f = proc { 42 }; p f.call'
 expect_refuse "method 'eval' is not in the Crystal subset" 'p eval("1+1")'
 expect_refuse "respond_to?' is not available on this receiver" 'p "a".respond_to?(:upcase)'
-# Regex backreference globals $`/$'/$& are not supported; use $~.pre_match etc.
-expect_refuse "a named regexp back-reference"     '"a" =~ /a/; p $&'
+# The regexp backreference globals $&, $1.., $` and $' are read from the same
+# per-program backref slot as Regexp.last_match (a program with a gsub/sub/scan
+# producer, or a case/when on a Regexp, keeps its refusal), so they agree now.
+expect_agree "regexp_backref_globals" 's = "abc"
+s =~ /(a)(b)/
+p $&, $1, $2, $3'
 # Data.define is a VALUE type (member-wise ==); a Crystal class compares by
 # identity, so we refuse it rather than emit a reference class that would answer
 # `==` wrong. (A plain Struct.new is a reference type and IS translated.)

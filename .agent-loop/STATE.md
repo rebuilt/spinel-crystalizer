@@ -1,16 +1,44 @@
 # Loop state
 
-Last updated: 2026-11-09 (iteration 834: start_with? with a Regexp on a poly receiver — 1 BUILDFAIL→PASS)
-Base commit: `d599f2ead` (iteration 833; this commit adds 834)
+Last updated: 2026-11-09 (iteration 835: numbered/whole backrefs — 2 REFUSED→PASS)
+Base commit: `a554abfb1` (iteration 834; this commit adds 835)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,726** adopted from the FULL run `20261107-191646` (taken at the
-iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,751
+iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,753
 at HEAD** (817 +1, 818 +1, 819 +1, 820 +1, 821 +2, 822 +1, 823 +3, 824 +2,
-825 +1, 827 +2, 828 +1, 829 +1, 830 +1, 831 +3, 832 +2, 833 +1, 834 +1); DIFF
-**32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL
-**198 at HEAD** (0 are recorded exposures); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
-**7,176 at HEAD**. Corpus is **9,159** programs.
+825 +1, 827 +2, 828 +1, 829 +1, 830 +1, 831 +3, 832 +2, 833 +1, 834 +1,
+835 +2); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0 rows
+owed**); BUILDFAIL **198 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,174
+at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,726 PASS).
+
+Status (iteration 835, 2026-11-09): **numbered/whole backrefs through SpLM (2
+REFUSED→PASS).**
+The numbered and whole-match backrefs read the same per-frame slot as
+`Regexp.last_match`: `$1`..`$9` are the group's String (nil when it did not
+participate or no match ran), `$&` the whole match, `` $` ``/`$'` the pre/post
+match, and `$+` the last group that matched (named groups only when the pattern
+has any). The expression switch gains `NK_NumberedReferenceReadNode`
+(`SpLM.index(n)`) and `NK_BackReferenceReadNode` (`index(0)`/`pre`/`post`/
+`plus`); the gated SpLM module gains `pre`/`post`/`plus`. Because the slot is
+per-program while Ruby's is per-frame, and the producers gsub/sub/scan and
+`case ... when <Regexp>` (`Regexp#===`) are not recorded, `cr_scan_last_match`
+now records these reads AND treats a regexp case/when and an explicit `re === x`
+as unmodelled producers — a backref read in such a program keeps its named
+refusal (measured: claiming the reads without that gate turned
+`test_case_when_dynamic_regexp` REFUSED→DIFF). Two REFUSED→**PASS**,
+byte-identical to CRuby: `test_back_ref` and `test_regex_backref_oob_nil`.
+Manifest delta is 11 programs (the 2 new emits plus the SpLM-module re-emits);
+all 11 re-ran PASS. The ledger's stale `$&` refusal is now `expect_agree`
+(agree=109 refuse=18). No PASS regression, no new DIFF. Gate green (`JOBS=12`;
+manifest, inventory PASS at 32 rows). Counts at HEAD: **PASS 1,753 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 198 / REFUSED 7,174**. Recorded in
+`experiments/2026-11-09-numbered-backrefs.md`. Next frontier, evidence-ordered:
+(1) the next full (driver) run to confirm 1,753; (2) the `$~` renderer (a gated
+`Regex::MatchData#inspect` reopen with Ruby's named-group-only rule, which
+unblocks `start_with_regexp_later_match` and the `$~`-printing programs);
+(3) recording the `case ... when <Regexp>` producer (`Regexp#===`); (4) the
+Hash/Array store kind clusters; (5) the immutable-String `<<` bucket.
 
 Status (iteration 834, 2026-11-09): **`start_with?` with a Regexp on a
 mutable/poly receiver (1 BUILDFAIL→PASS).**

@@ -12422,6 +12422,39 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       buf_puts(b, "super");
       return;
     }
+    case NK_NumberedReferenceReadNode: {
+      /* `$1`..`$n`: the group's String from the current frame's match, nil when
+         the group did not participate or no match ran. Recorded in the SpLM
+         slot by `=~`/`match`/`start_with?`; a program whose gsub/sub/scan may
+         set the backref keeps the refusal (those producers are not recorded). */
+      if (g->match_producer_unmodelled) {
+        cr_mark_unsupported(g, id, cr_kind_why(k, nt_type(g->nt, id)));
+        buf_puts(b, "nil");
+        return;
+      }
+      g->uses_last_match = 1;
+      buf_printf(b, "SpLM.index(%lld)",
+                 (long long)nt_int(g->nt, id, "number", 0));
+      return;
+    }
+    case NK_BackReferenceReadNode: {
+      /* `$&` (whole match), `$`` (pre-match), `$'` (post-match) and `$+` (the
+         last matched group): Ruby's backref Strings, nil when no match ran. */
+      const char *bn = nt_str(g->nt, id, "name");
+      if (g->match_producer_unmodelled || !bn || *bn != '$' ||
+          !(sp_streq(bn, "$&") || sp_streq(bn, "$`") ||
+            sp_streq(bn, "$'") || sp_streq(bn, "$+"))) {
+        cr_mark_unsupported(g, id, cr_kind_why(k, nt_type(g->nt, id)));
+        buf_puts(b, "nil");
+        return;
+      }
+      g->uses_last_match = 1;
+      if (sp_streq(bn, "$&"))      buf_puts(b, "SpLM.index(0)");
+      else if (sp_streq(bn, "$`")) buf_puts(b, "SpLM.pre");
+      else if (sp_streq(bn, "$'")) buf_puts(b, "SpLM.post");
+      else                         buf_puts(b, "SpLM.plus");
+      return;
+    }
     default: {
       /* An expression node outside the subset (SelfNode, GlobalVariableReadNode,
          LambdaNode, ...). Emit a placeholder and record it; the run is refused at
@@ -17898,6 +17931,31 @@ static void cr_scan_last_match(CrGen *g) {
       if (gn && sp_streq(gn, "$~")) g->uses_last_match = 1;
       continue;
     }
+    if (k == NK_CaseNode) {
+      /* A `case ... when <Regexp>` runs Regexp#===, which sets the backref. Not
+         recorded, so a backref read in such a program keeps its refusal. */
+      int wn = 0; const int *wh = nt_arr(g->nt, id, "conditions", &wn);
+      for (int w = 0; w < wn && !g->match_producer_unmodelled; w++) {
+        int pn = 0; const int *pat = nt_arr(g->nt, wh[w], "conditions", &pn);
+        for (int j = 0; j < pn; j++) {
+          if (comp_ntype(g->c, pat[j]) == TY_REGEX ||
+              nt_kind(g->nt, pat[j]) == NK_RegularExpressionNode ||
+              nt_kind(g->nt, pat[j]) == NK_InterpolatedRegularExpressionNode) {
+            g->match_producer_unmodelled = 1;
+            break;
+          }
+        }
+      }
+      continue;
+    }
+    if (k == NK_NumberedReferenceReadNode) { g->uses_last_match = 1; continue; }
+    if (k == NK_BackReferenceReadNode) {
+      const char *bn = nt_str(g->nt, id, "name");
+      if (bn && (sp_streq(bn, "$&") || sp_streq(bn, "$`") ||
+                 sp_streq(bn, "$'") || sp_streq(bn, "$+")))
+        g->uses_last_match = 1;
+      continue;
+    }
     if (k != NK_CallNode) continue;
     const char *cn = nt_str(g->nt, id, "name");
     if (!cn) continue;
@@ -17905,6 +17963,13 @@ static void cr_scan_last_match(CrGen *g) {
         sp_streq(cn, "sub") || sp_streq(cn, "sub!") ||
         sp_streq(cn, "scan")) {
       g->match_producer_unmodelled = 1;
+      continue;
+    }
+    if (sp_streq(cn, "===")) {
+      int rr = nt_ref(g->nt, id, "receiver");
+      if (rr >= 0 && (comp_ntype(g->c, rr) == TY_REGEX ||
+                      nt_kind(g->nt, rr) == NK_RegularExpressionNode))
+        g->match_producer_unmodelled = 1;
       continue;
     }
     if (!sp_streq(cn, "last_match")) continue;
@@ -36129,6 +36194,23 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "  def self.name(n : Symbol) : String?\n"
     "    name(n.to_s)\n"
+    "  end\n"
+    "  def self.pre : String?\n"
+    "    @@m.try(&.pre_match)\n"
+    "  end\n"
+    "  def self.post : String?\n"
+    "    @@m.try(&.post_match)\n"
+    "  end\n"
+    "  def self.plus : String?\n"
+    "    m = @@m\n"
+    "    return nil if m.nil?\n"
+    "    nt = m.regex.name_table\n"
+    "    idx = nt.empty? ? (1...m.size).to_a : nt.keys.sort\n"
+    "    idx.reverse_each do |i|\n"
+    "      v = m[i]?\n"
+    "      return v if v\n"
+    "    end\n"
+    "    nil\n"
     "  end\n"
     "end\n\n");
 

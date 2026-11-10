@@ -7877,6 +7877,29 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 835: `$1`..`$n` and `$&`/`` $` ``/`$'`/`$+` through SpLM (2 REFUSED→PASS) (2026-11-09)
+
+The numbered and whole-match backrefs read the same per-frame slot as
+`Regexp.last_match`: `$1`..`$9` are the group's String (nil when it did not
+participate or no match ran), `$&` the whole match, `` $` ``/`$'` the pre/post
+match and `$+` the last group that matched (named groups only when the pattern
+has any). The expression switch gains `NK_NumberedReferenceReadNode`
+(`SpLM.index(n)`) and `NK_BackReferenceReadNode` (`index(0)`/`pre`/`post`/
+`plus`), and the gated SpLM module gains `pre`/`post`/`plus`. Because the slot
+is per-program while Ruby's is per-frame, and the producers gsub/sub/scan and
+`case ... when <Regexp>` (`Regexp#===`) are not recorded, `cr_scan_last_match`
+now records those reads AND treats a regex case/when and an explicit `re === x`
+as unmodelled producers: a backref read in such a program keeps its named
+refusal (measured: claiming reads without that gate turned
+`test_case_when_dynamic_regexp` REFUSED→DIFF). Two REFUSED→**PASS**,
+byte-identical to CRuby (`test_back_ref`, `test_regex_backref_oob_nil`);
+manifest delta 11 programs (2 new emits plus the SpLM-module re-emits), all 11
+re-ran PASS; the ledger's stale `$&` refusal is now `expect_agree`
+(agree=109 refuse=18). No PASS regression, no new DIFF. Gate green (`JOBS=12`;
+manifest, inventory PASS at 32 rows). Counts at HEAD: **PASS 1,753 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 198 / REFUSED 7,174**. Recorded in
+`experiments/2026-11-09-numbered-backrefs.md`.
+
 ### M3 iteration 834: `start_with?` with a Regexp on a mutable/poly receiver (1 BUILDFAIL→PASS) (2026-11-09)
 
 The last 832 exposure was `test_boxed_start_with_regexp`: `s.start_with?(/H./)`

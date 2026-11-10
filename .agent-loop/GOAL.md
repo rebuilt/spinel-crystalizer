@@ -3169,6 +3169,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_boxed_start_with_regexp` BUILDFAIL→**PASS**, manifest delta 3
       programs (both others hold PASS); counts at HEAD **PASS 1,751 / DIFF 32 /
       BUILDFAIL 198 / REFUSED 7,176**.
+      Iteration 835 reads `$1`..`$n` and `$&`/`` $` ``/`$'`/`$+` from the same
+      SpLM slot (with `SpLM.pre`/`post`/`plus`), refusing a backref read when
+      the program has an unrecorded producer (gsub/sub/scan OR a regexp
+      case/when, which was a measured REFUSED→DIFF without the gate) — two
+      REFUSED→**PASS** (`test_back_ref`, `test_regex_backref_oob_nil`); manifest
+      delta 11 programs, the ledger's `$&` refusal promoted to `expect_agree`;
+      counts at HEAD **PASS 1,753 / DIFF 32 / BUILDFAIL 198 / REFUSED 7,174**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:
