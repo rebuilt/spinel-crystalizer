@@ -1,16 +1,45 @@
 # Loop state
 
-Last updated: 2026-11-09 (iteration 835: numbered/whole backrefs — 2 REFUSED→PASS)
-Base commit: `a554abfb1` (iteration 834; this commit adds 835)
+Last updated: 2026-11-09 (iteration 836: MatchData#inspect renderer + dyn candidates — 2 REFUSED→PASS)
+Base commit: `6b4c9b771` (iteration 835; this commit adds 836)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,726** adopted from the FULL run `20261107-191646` (taken at the
-iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,753
+iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,755
 at HEAD** (817 +1, 818 +1, 819 +1, 820 +1, 821 +2, 822 +1, 823 +3, 824 +2,
 825 +1, 827 +2, 828 +1, 829 +1, 830 +1, 831 +3, 832 +2, 833 +1, 834 +1,
-835 +2); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0 rows
-owed**); BUILDFAIL **198 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,174
-at HEAD**. Corpus is **9,159** programs.
+835 +2, 836 +2); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0
+rows owed**); BUILDFAIL **199 at HEAD** (one is iteration 836's recorded
+REFUSED→BUILDFAIL exposure); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,171 at
+HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,726 PASS).
+
+Status (iteration 836, 2026-11-09): **Ruby's MatchData#inspect and printed `$~`
+(2 REFUSED→PASS).**
+A printed `$~` needs Ruby's MatchData rendering, `#<MatchData "ab" 1:"a" 2:"b">`,
+listing ONLY the named groups when the pattern has any (a non-participating one
+prints `x:nil`; a nil match prints `nil`). A gated `struct Regex::MatchData`
+reopen (`uses_md_render`) implements it; a `$~` that is a
+`p`/`puts`/`print`/`pp` argument is claimed (as the 832 index read is) and sets
+the flag, and a printed 0-argument `Regexp.last_match` does too. Measured
+alongside: `start_with?` candidates whose type is poly/unknown need a run-time
+kind dispatch, so new `SpLM.sw_dyn`/`ew_dyn` record a Regexp candidate and
+compare a String one (anything else is Ruby's TypeError); TY_STRING receivers
+are claimed for the mixed/regex shapes the earlier all-String arm leaves alone;
+and `!~` joins `match_producer_unmodelled` because it runs the same match and is
+not recorded. `test_start_with_regexp_later_match` and `test_regexp_new_literal`
+REFUSED→**PASS**, byte-identical to CRuby. One recorded REFUSED→BUILDFAIL
+exposure: `test_boxed_string_regexp_index`, whose next seam is a Regexp index
+(`s[/re/]`) on a union receiver (`sp_slice_any` has no union arm). Manifest delta
+is 22 programs, all re-ran (17 PASS; the baselined structural DIFF and four
+BUILDFAILs held). No PASS regression, no new DIFF. Gate green (`JOBS=12`;
+manifest, inventory PASS at 32 rows, ledger agree=109 refuse=18). Counts at
+HEAD: **PASS 1,755 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 199 / REFUSED 7,171**.
+Recorded in
+`experiments/2026-11-09-matchdata-inspect-and-dyn-candidates.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,755; (2) the 836
+exposure's seam (a Regexp index/slice on a union receiver); (3) recording the
+`case ... when <Regexp>` producer (`Regexp#===`) and a frame-local backref slot;
+(4) the Hash/Array store kind clusters; (5) the immutable-String `<<` bucket.
 
 Status (iteration 835, 2026-11-09): **numbered/whole backrefs through SpLM (2
 REFUSED→PASS).**

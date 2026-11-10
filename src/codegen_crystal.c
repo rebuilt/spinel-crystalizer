@@ -381,9 +381,12 @@ typedef struct {
   int uses_re_linear_time; /* Regexp.linear_time? was emitted. */
   int uses_last_match;  /* Regexp.last_match was emitted; the SpLM backref slot
                            and its producers are emitted only then. */
-  int match_producer_unmodelled; /* the program calls gsub/sub/scan, which set
-                           Ruby's backref but are not recorded into SpLM, so a
-                           backref read is refused (honest, not wrong). */
+  int match_producer_unmodelled; /* the program calls gsub/sub/scan/`!~`, or a
+                           regexp case/when, which set Ruby's backref but are
+                           not recorded into SpLM, so a backref read is refused
+                           (honest, not wrong). */
+  int uses_md_render;   /* a MatchData value was printed; Ruby's MatchData#inspect
+                           reopen is appended only then. */
   int uses_re_encoding; /* Regexp#encoding / #fixed_encoding? was emitted. */
   int uses_nilable;     /* a call-bound array was widened to Array(T?); the
                            sp_nilable helper is appended only then. */
@@ -11330,17 +11333,29 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       /* `$~` is the last match of the current frame. Crystal's own `$~` is
          frame-local but raises when no match is defined, so the gated SpLM
          slot answers it (nil when nothing matched). The same slot backs
-         Regexp.last_match (see its arm in cr_emit_call_special). Only the
-         INDEX-READ shape (`$~[n]`, which the MatchData arms translate exactly)
-         is claimed: a bare `$~` needs Ruby's MatchData#inspect and a
-         `$~.method` needs the Object surface, neither of which is modelled. */
+         Regexp.last_match (see its arm in cr_emit_call_special). The
+         INDEX-READ shape (`$~[n]`) and a `p`/`puts`/`print` argument are
+         claimed: the latter renders through the gated MatchData#inspect
+         reopen. A `$~.method` needs the Object surface and stays refused. */
       if (n && sp_streq(n, "$~") && !g->match_producer_unmodelled &&
           g->parent && g->parent[id] >= 0) {
         int par = g->parent[id];
         const char *pn = nt_kind(g->nt, par) == NK_CallNode
                          ? nt_str(g->nt, par, "name") : NULL;
-        if (pn && sp_streq(pn, "[]") && nt_ref(g->nt, par, "receiver") == id) {
+        int prt = 0;
+        if (par >= 0 && nt_type(g->nt, par) &&
+            sp_streq(nt_type(g->nt, par), "ArgumentsNode")) {
+          int p2 = g->parent[par];
+          const char *pcn = (p2 >= 0 && nt_kind(g->nt, p2) == NK_CallNode)
+                            ? nt_str(g->nt, p2, "name") : NULL;
+          if (pcn && (sp_streq(pcn, "p") || sp_streq(pcn, "puts") ||
+                      sp_streq(pcn, "print") || sp_streq(pcn, "pp")))
+            prt = 1;
+        }
+        if (prt || (pn && sp_streq(pn, "[]") &&
+                    nt_ref(g->nt, par, "receiver") == id)) {
           g->uses_last_match = 1;
+          if (prt) g->uses_md_render = 1;
           buf_puts(b, "SpLM.get");
           return;
         }
@@ -17961,7 +17976,7 @@ static void cr_scan_last_match(CrGen *g) {
     if (!cn) continue;
     if (sp_streq(cn, "gsub") || sp_streq(cn, "gsub!") ||
         sp_streq(cn, "sub") || sp_streq(cn, "sub!") ||
-        sp_streq(cn, "scan")) {
+        sp_streq(cn, "scan") || sp_streq(cn, "!~")) {
       g->match_producer_unmodelled = 1;
       continue;
     }
@@ -22028,7 +22043,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      Ruby's TypeError. */
   if (recv >= 0 && block < 0 && argc >= 1 &&
       (sp_streq(name, "start_with?") || sp_streq(name, "end_with?")) &&
-      (srt == TY_STRBUF || srt == TY_SYMBOL ||
+      (srt == TY_STRING || srt == TY_STRBUF || srt == TY_SYMBOL ||
        ((srt == TY_POLY || srt == TY_UNKNOWN) && !cr_any_method_named(g, name))) &&
       !cr_user_method_ok(g, name, srt, 0)) {
     int any_re = 0;
@@ -22062,6 +22077,11 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
                    sp_streq(name, "start_with?") ? "sw_str" : "ew_str", t);
         cr_emit_expr(g, argv[i], b);
         if (at == TY_STRBUF) buf_puts(b, ".to_s");
+        buf_puts(b, ")");
+      } else if (at == TY_POLY || at == TY_UNKNOWN) {
+        buf_printf(b, "SpLM.%s(__sps%d, ",
+                   sp_streq(name, "start_with?") ? "sw_dyn" : "ew_dyn", t);
+        cr_emit_expr(g, argv[i], b);
         buf_puts(b, ")");
       } else {
         buf_puts(b, "SpLM.sw_bad(");
@@ -23029,6 +23049,18 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     }
     if (argc == 0) {
       g->uses_last_match = 1;
+      /* A `p`/`puts`/`print` argument renders through the gated MatchData#inspect
+         reopen, exactly as a printed `$~` does. */
+      int p1 = g->parent ? g->parent[id] : -1;
+      if (p1 >= 0 && nt_type(g->nt, p1) &&
+          sp_streq(nt_type(g->nt, p1), "ArgumentsNode")) {
+        int p2 = g->parent[p1];
+        const char *pcn = (p2 >= 0 && nt_kind(g->nt, p2) == NK_CallNode)
+                          ? nt_str(g->nt, p2, "name") : NULL;
+        if (pcn && (sp_streq(pcn, "p") || sp_streq(pcn, "puts") ||
+                    sp_streq(pcn, "print") || sp_streq(pcn, "pp")))
+          g->uses_md_render = 1;
+      }
       buf_puts(b, "SpLM.get");
       return 1;
     }
@@ -36214,6 +36246,28 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "end\n\n");
 
+  /* Ruby's MatchData#inspect (`#<MatchData "ab" 1:"a" 2:"b">`, and only the
+     NAMED groups when the pattern has any) when a MatchData value is printed;
+     appended only then. */
+  if (g.uses_md_render) buf_puts(&b,
+    "struct Regex::MatchData\n"
+    "  def inspect(io : IO) : Nil\n"
+    "    io << \"#<MatchData \"\n"
+    "    self[0]?.inspect(io)\n"
+    "    nt = regex.name_table\n"
+    "    if nt.empty?\n"
+    "      (1...size).each do |i|\n"
+    "        io << ' ' << i << ':' << self[i]?.inspect(io)\n"
+    "      end\n"
+    "    else\n"
+    "      nt.keys.sort!.each do |i|\n"
+    "        io << ' ' << nt[i] << ':' << self[i]?.inspect(io)\n"
+    "      end\n"
+    "    end\n"
+    "    io << '>'\n"
+    "  end\n"
+    "end\n\n");
+
   /* start_with? on a mutable String / Symbol / poly receiver with a Regexp or
      mixed candidate list (see cr_emit_call_special): the subject is the Ruby
      String, a regexp candidate anchors at the start and records the attempt in
@@ -36239,6 +36293,21 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "  def self.ew_str(s : String, lit : String) : Bool\n"
     "    s.ends_with?(lit)\n"
+    "  end\n"
+    "  def self.sw_dyn(s : String, v) : Bool\n"
+    "    case v\n"
+    "    when Regex then sw_re(s, v)\n"
+    "    when String then sw_str(s, v)\n"
+    "    when SpStr then sw_str(s, v.to_s)\n"
+    "    else sw_bad(v, \"start_with?\")\n"
+    "    end\n"
+    "  end\n"
+    "  def self.ew_dyn(s : String, v) : Bool\n"
+    "    case v\n"
+    "    when String then ew_str(s, v)\n"
+    "    when SpStr then ew_str(s, v.to_s)\n"
+    "    else sw_bad(v, \"end_with?\")\n"
+    "    end\n"
     "  end\n"
     "  def self.sw_bad(v, name : String) : Bool\n"
     "    raise SpNamedError.new(\"TypeError\", \"no implicit conversion of #{sp_ruby_class_name(v)} into String\")\n"

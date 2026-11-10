@@ -7877,6 +7877,29 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 836: Ruby's MatchData#inspect and printed `$~` (2 REFUSED→PASS) (2026-11-09)
+
+A printed `$~` needs Ruby's MatchData rendering: `#<MatchData "ab" 1:"a" 2:"b">`,
+listing ONLY the named groups when the pattern has any (a non-participating one
+prints `x:nil`; a nil match prints `nil`). A gated `struct Regex::MatchData`
+reopen (`uses_md_render`) implements that, a `$~` that is a
+`p`/`puts`/`print`/`pp` argument is now claimed (like the 832 index read) and
+sets the flag, and a printed 0-argument `Regexp.last_match` does too. Measured
+alongside: `start_with?` candidates whose type is poly/unknown need a run-time
+kind dispatch, so new `SpLM.sw_dyn`/`ew_dyn` record a Regexp candidate and
+compare a String one (anything else is Ruby's TypeError); TY_STRING receivers
+are claimed for the mixed/regex shapes the earlier all-String arm leaves alone;
+and `!~` joins `match_producer_unmodelled` because it runs the same match and is
+not recorded. Two REFUSED→**PASS**
+(`test_start_with_regexp_later_match`, `test_regexp_new_literal`), one recorded
+REFUSED→BUILDFAIL exposure (`test_boxed_string_regexp_index`: its next seam is a
+Regexp index on a union receiver, which `sp_slice_any` has no arm for). Manifest
+delta is 22 programs, all re-ran (17 PASS; the baselined structural DIFF and the
+four BUILDFAILs held). No PASS regression, no new DIFF. Gate green (`JOBS=12`;
+manifest, inventory PASS at 32 rows, ledger agree=109 refuse=18). Counts at
+HEAD: **PASS 1,755 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 199 / REFUSED 7,171**.
+Recorded in `experiments/2026-11-09-matchdata-inspect-and-dyn-candidates.md`.
+
 ### M3 iteration 835: `$1`..`$n` and `$&`/`` $` ``/`$'`/`$+` through SpLM (2 REFUSED→PASS) (2026-11-09)
 
 The numbered and whole-match backrefs read the same per-frame slot as

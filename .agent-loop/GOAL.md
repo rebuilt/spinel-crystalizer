@@ -3176,6 +3176,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       REFUSED→**PASS** (`test_back_ref`, `test_regex_backref_oob_nil`); manifest
       delta 11 programs, the ledger's `$&` refusal promoted to `expect_agree`;
       counts at HEAD **PASS 1,753 / DIFF 32 / BUILDFAIL 198 / REFUSED 7,174**.
+      Iteration 836 adds Ruby's gated `MatchData#inspect` (printed `$~`/last_match,
+      named-group-only rule), dynamic `start_with?` candidates through
+      `SpLM.sw_dyn`/`ew_dyn`, TY_STRING receivers for the mixed shapes, and `!~`
+      as an unmodelled producer — `test_start_with_regexp_later_match` and
+      `test_regexp_new_literal` REFUSED→**PASS**, one recorded
+      REFUSED→BUILDFAIL exposure; manifest delta 22 programs; counts at HEAD
+      **PASS 1,755 / DIFF 32 / BUILDFAIL 199 / REFUSED 7,171**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:
