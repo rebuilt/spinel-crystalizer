@@ -1,16 +1,38 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 852: frontier re-measured — five dead ends, no source change)
-Base commit: `c1a460ab0` (iteration 851; this commit adds 852)
+Last updated: 2026-11-10 (iteration 853: `String#chars` on a destructured block parameter's union — 1 BUILDFAIL→PASS)
+Base commit: `69c21e5dd` (iteration 852; this commit adds 853)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,764** adopted from the FULL run `20261110-004539` (taken at the
 iteration-847 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). **1,771 at HEAD** (the run contains
-817–847; 848 +5, 849 +1 and 850 +1 landed after it); DIFF **32** (0
-fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **197 at
+1.19.1, the driver's PATH compiler). **1,772 at HEAD** (the run contains
+817–847; 848 +5, 849 +1, 850 +1 and 853 +1 landed after it); DIFF **32** (0
+fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **196 at
 HEAD** (one is iteration 848's remaining `class_eval` exposure); EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,157 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,764 PASS).
+
+Status (iteration 853, 2026-11-10): **`String#chars` on a destructured block
+parameter's union (1 BUILDFAIL→PASS).**
+The frontier item left by iteration 852's re-measurement. `test_issue_2909` binds
+a pair block parameter over `[["xy", 1]]`; `s` is bound by the auto-splat
+destructure, whose emitted type is the element union `String | Int64` while the
+analyzer leaves it UNKNOWN, so the chars arm's union branch
+(`cr_value_emitted_union`) did not fire and the poly branch emitted
+`sp_chars_str(s.chars)` — a build error on the union. The branch now also
+accepts `cr_local_is_splat_param` (the predicate the `size`/`length` union arm
+already uses) and emits `sp_chars_any` (String/SpStr arms answer one-character
+Strings, the generic arm raises Ruby's NoMethodError); `uses_no_method_error` is
+set with it. `test_issue_2909` BUILDFAIL→**PASS**, byte-identical to CRuby (3
+lines). Manifest delta 3 programs (one PASS held, one BUILDFAIL held). No PASS
+regression, no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32
+rows, ledger agree=109 refuse=18). Counts at HEAD: **PASS 1,772 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 196 / REFUSED 7,157**. Recorded in
+`experiments/2026-11-10-chars-splat-param-union.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,772; (2) the other
+union-family arms (`delete`/`count`/`strip`) on the same splat-parameter shape;
+(3) the analyzer `class_eval` text graft (the 848 exposure); (4) Dir
+position/fileno; (5) the nil-extension element model.
 
 Status (iteration 852, 2026-11-10): **frontier re-measured — five dead ends, no
 source change.**

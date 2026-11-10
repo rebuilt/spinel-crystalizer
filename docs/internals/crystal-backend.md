@@ -7877,6 +7877,24 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 853: `String#chars` on a destructured block parameter's union (1 BUILDFAIL→PASS) (2026-11-10)
+
+The frontier item left by iteration 852's re-measurement. `test_issue_2909`
+binds a pair block parameter over `[["xy", 1]]`; `s` is bound by the auto-splat
+destructure, whose emitted type is the element union `String | Int64` while the
+analyzer leaves it UNKNOWN, so the chars arm's union branch
+(`cr_value_emitted_union`) did not fire and the poly branch emitted
+`sp_chars_str(s.chars)` — a build error on the union. The branch now also
+accepts `cr_local_is_splat_param` (the predicate the `size`/`length` union arm
+already uses) and emits `sp_chars_any` (String/SpStr arms answer one-character
+Strings, the generic arm raises Ruby's NoMethodError); `uses_no_method_error` is
+set with it. `test_issue_2909` BUILDFAIL→**PASS**, byte-identical to CRuby;
+manifest delta 3 programs (one PASS held, one BUILDFAIL held). No PASS
+regression, no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32
+rows, ledger agree=109 refuse=18). Counts at HEAD: **PASS 1,772 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 196 / REFUSED 7,157**. Recorded in
+`experiments/2026-11-10-chars-splat-param-union.md`.
+
 ### M3 iteration 851: adopted the driver's full run `20261110-004539` (baseline 1,764 PASS) (2026-11-10)
 
 The driver's full run at the iteration-847 HEAD reports **PASS 1,764 / DIFF 32 /

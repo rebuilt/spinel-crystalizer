@@ -3293,6 +3293,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       order proof. The first four are recorded in BLOCKERS with their unblock
       experiments; counts unchanged at **PASS 1,771 / DIFF 32 / BUILDFAIL 197 /
       REFUSED 7,157**.
+      Iteration 853 lands the first of those: the `String#chars` union branch
+      also accepts a destructured block parameter (`cr_local_is_splat_param`),
+      emitting `sp_chars_any` — `test_issue_2909` BUILDFAIL→**PASS**; manifest
+      delta 3 programs (one PASS and one BUILDFAIL held); counts at HEAD **PASS
+      1,772 / DIFF 32 / BUILDFAIL 196 / REFUSED 7,157**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

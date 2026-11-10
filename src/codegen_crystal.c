@@ -23833,14 +23833,17 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     if (comp_ntype(g->c, recv) == TY_STRING) {
       cr_emit_recv(g, recv, b);
       buf_puts(b, ".chars.map(&.to_s)");
-    } else if (cr_value_emitted_union(g, recv)) {
-      /* A mixed-literal element known to be a union: the String arm answers
+    } else if (cr_value_emitted_union(g, recv) ||
+               cr_local_is_splat_param(g, recv)) {
+      /* A mixed-literal element known to be a union (or a destructured block
+         parameter whose emitted element is one): the String arm answers
          one-character Strings, any other arm raises Ruby's NoMethodError.
          `sp_chars_any` dispatches at compile time over the union (calling
          `.chars` on the receiver itself does not compile on a non-String arm).
          A general poly receiver keeps `sp_chars_str`, whose model also answers a
          user class's own chars (replacing it regressed three PASSes). */
       g->uses_chars_any = 1;
+      g->uses_no_method_error = 1;
       buf_puts(b, "sp_chars_any(");
       cr_emit_recv(g, recv, b);
       buf_puts(b, ")");
