@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 866: a nilable element receiver and a user `[]` tail — 1 BUILDFAIL→PASS, WHOLE-CORPUS RE-EMISSION)
-Base commit: `c7f160286` (iteration 865; this commit adds 866)
+Last updated: 2026-11-10 (iteration 867: a rescue variable read outside its clause — no PASS change, 58-program re-emission)
+Base commit: `f9d88240d` (iteration 866; this commit adds 867)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,782** adopted from the FULL run `20261110-032757` (taken at the
 iteration-863 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
@@ -9,6 +9,32 @@ iteration-863 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **185 at HEAD**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,156 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,782 PASS).
+
+Status (iteration 867, 2026-11-10): **a rescue variable read outside its clause
+(no PASS change; 58-program re-emission).**
+Ruby's locals are function-scoped, so a rescue clause's binding survives the
+`begin`; Crystal's `rescue f` binding is clause-scoped and a later read is "read
+before assignment" (`test_exception_reraise_not_own_cause`). A probe showed the
+exact fix: declaring the local before the begin (`f = nil`) keeps the clause's
+binding assigning the SAME local (type `T | Nil`, and the clause body still
+narrows). `cr_rescue_read_outside` walks the parent map and the scope for a read
+of the bound name outside its clause (the enclosing body, a sibling clause, the
+else/ensure), and such a name is declared `name = nil` before the begin. Manifest
+delta 58 programs, ALL re-run through the corpus harness: no PASS regression, no
+status change (the only transition row is iteration 865's). The target now stops
+on the next seam, measured and PARKED: Crystal's `Exception#cause` is always nil
+(a probe prints nil where Ruby answers the handled exception), so Ruby's cause
+chain needs a `SpCause.last` slot set at clause entry, a `sp_cause` property on
+`Exception`, `sp_raise_cause` for new-exception raises (guarded against a
+self-cause) and a routed `cause` read. Gate green (`JOBS=12`; manifest
+regenerated, inventory PASS at 32 rows, ledger agree=109 refuse=18 diverge=2).
+Counts at HEAD unchanged: **PASS 1,784 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 185 /
+REFUSED 7,156**. Recorded in
+`experiments/2026-11-10-rescue-var-outside-clause.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run — REQUIRED to re-baseline after
+iterations 866 (prelude overloads) and 867 (58 programs); (2) Ruby's exception
+CAUSE chain (the measurements above); (3) the nil-extension element model;
+(4) the boxed-container model.
 
 Status (iteration 866, 2026-11-10): **a nilable element receiver and a user `[]`
 tail (1 BUILDFAIL→PASS; WHOLE-CORPUS RE-EMISSION).**

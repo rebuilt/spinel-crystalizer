@@ -9384,6 +9384,30 @@ static int cr_return_in_wrapped_ensure(CrGen *g, int id) {
    A BeginNode with no rescue/else/ensure protects nothing, so it is emitted as
    plain statements -- that also keeps the `begin ... end while cond` do-while
    idiom from picking up a handler frame. */
+/* Is a rescue clause's bound variable read OUTSIDE that clause? Ruby's locals
+   are function-scoped, so the binding survives the begin; Crystal's rescue
+   binding is clause-scoped and a later read is "read before assignment". */
+static int cr_rescue_read_outside(CrGen *g, int rescue_id, int clause, const char *name) {
+  if (!name || !g->parent) return 0;
+  Scope *cs = comp_scope_of(g->c, clause);
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, id, "name");
+    if (!rn || !sp_streq(rn, name)) continue;
+    int p = g->parent[id], inside = 0;
+    for (int guard = 0; p >= 0 && guard < 512; guard++) {
+      if (p == clause) { inside = 1; break; }
+      if (p == rescue_id) break;
+      p = g->parent[p];
+    }
+    if (inside) continue;              /* the clause's own binding covers it */
+    /* A read in the SAME scope (the enclosing body, a sibling clause, the
+       else/ensure of this begin) needs the outer declaration. */
+    if (cs && comp_scope_of(g->c, id) == cs) return 1;
+  }
+  return 0;
+}
+
 static void cr_emit_rescue(CrGen *g, int id, Buf *b, int indent) {
   int body   = nt_ref(g->nt, id, "statements");
   int clause = nt_ref(g->nt, id, "rescue_clause");
@@ -9440,6 +9464,16 @@ static void cr_emit_rescue(CrGen *g, int id, Buf *b, int indent) {
     bs = nt_arr(g->nt, body, "body", &body_n);
   int hoist = (body_n >= 2 && cr_hoistable_assign(g, bs[0])) ? bs[0] : -1;
   if (hoist >= 0) cr_emit_stmt(g, hoist, b, indent);
+  /* A rescue variable READ OUTSIDE its clause (Ruby's binding is function
+     scoped): declaring it nil before the begin keeps the clause's own binding
+     assigning the same local, so the later read works. */
+  for (int c0 = clause; c0 >= 0; c0 = nt_ref(g->nt, c0, "subsequent")) {
+    int r0 = nt_ref(g->nt, c0, "reference");
+    const char *v0 = (r0 >= 0) ? nt_str(g->nt, r0, "name") : NULL;
+    if (!v0 || !cr_rescue_read_outside(g, id, c0, v0)) continue;
+    cr_indent(b, indent);
+    buf_printf(b, "%s = nil\n", cr_local(v0));
+  }
   cr_indent(b, indent);
   buf_puts(b, "begin\n");
   if (hoist >= 0) {

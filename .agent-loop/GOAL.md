@@ -3391,6 +3391,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       unconditional, 2,003 emitted programs) with a 42-program subset showing no
       PASS regression, so the NEXT FULL RUN must re-baseline and should read
       **PASS 1,784 / DIFF 32 / BUILDFAIL 185 / REFUSED 7,156**.
+      Iteration 867 fixes Ruby's function-scoped rescue binding: a clause variable
+      read outside its clause is declared `name = nil` before the begin (Crystal
+      keeps the clause's own binding assigning that local; probe-verified), which
+      removes the "read before assignment" build error over a 58-program
+      manifest delta (all re-run, no PASS regression and no status change). The
+      target now stops on Crystal's always-nil `Exception#cause` — Ruby's cause
+      chain is the measured next rung. The next full run re-baselines for both
+      this step and iteration 866.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

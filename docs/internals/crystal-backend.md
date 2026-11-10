@@ -7877,6 +7877,28 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 867: a rescue variable read outside its clause (no PASS change, 58-program re-emission) (2026-11-10)
+
+Ruby's locals are function-scoped, so a rescue clause's binding survives the
+`begin`; Crystal's `rescue f` binding is clause-scoped and a later read is "read
+before assignment" (`test_exception_reraise_not_own_cause`). A probe showed the
+exact fix: declaring the local before the begin (`f = nil`) keeps the clause's
+binding assigning the SAME local (its type is `T | Nil` and the clause body still
+narrows). `cr_rescue_read_outside` walks the parent map and the scope for a read
+of the bound name outside its clause (the enclosing body, a sibling clause, the
+else/ensure), and such a name is declared `name = nil` before the begin. Manifest
+delta 58 programs, ALL re-run through the corpus harness: no PASS regression, no
+status change (the only transition row is iteration 865's). The target now stops
+on the next seam, measured and parked: Crystal's `Exception#cause` is always nil
+(a probe prints nil where Ruby answers the handled exception), so Ruby's cause
+chain needs a `SpCause.last` slot, a `sp_cause` property on `Exception`, a
+`sp_raise_cause` for new-exception raises (guarded against a self-cause) and a
+routed `cause` read — the next item. Gate green (`JOBS=12`; manifest regenerated,
+inventory PASS at 32 rows, ledger agree=109 refuse=18 diverge=2). Counts at HEAD
+unchanged: **PASS 1,784 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 185 / REFUSED 7,156**;
+the next full run must re-baseline for this step and iteration 866's prelude
+overloads. Recorded in `experiments/2026-11-10-rescue-var-outside-clause.md`.
+
 ### M3 iteration 866: a nilable element receiver and a user `[]` tail (1 BUILDFAIL→PASS) (2026-11-10)
 
 Three nil-boundary spellings in `test_nil_hash_param_boxed_as_nil`: (1)
