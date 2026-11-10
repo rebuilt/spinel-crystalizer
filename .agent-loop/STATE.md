@@ -1,14 +1,40 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 865: a user reader on a bare-rescued exception — 1 BUILDFAIL→PASS)
-Base commit: `53acf8fae` (iteration 864; this commit adds 865)
+Last updated: 2026-11-10 (iteration 866: a nilable element receiver and a user `[]` tail — 1 BUILDFAIL→PASS, WHOLE-CORPUS RE-EMISSION)
+Base commit: `c7f160286` (iteration 865; this commit adds 866)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,782** adopted from the FULL run `20261110-032757` (taken at the
 iteration-863 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). **1,783 at HEAD** (iteration 865 landed after it); DIFF **32** (0
-fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **186 at HEAD**; EXITDIFF 2;
+1.19.1, the driver's PATH compiler). **1,784 at HEAD** (iterations 865–866 landed after it); DIFF **32** (0
+fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **185 at HEAD**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,156 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,782 PASS).
+
+Status (iteration 866, 2026-11-10): **a nilable element receiver and a user `[]`
+tail (1 BUILDFAIL→PASS; WHOLE-CORPUS RE-EMISSION).**
+`test_nil_hash_param_boxed_as_nil` exposed three nil-boundary spellings: (1)
+`box[1]["k"]` put a `Hash | Nil` receiver in front of `[]?` while Ruby raises
+NoMethodError on nil, so a POLY index-read receiver that is not boxed is now
+asserted (`.not_nil!`); (2) a Hash read that is the tail of a USER `[]` method
+took `[]` and raised KeyError on a miss, so it now takes `[]?` — scoped to `[]`,
+because a broader tail rule regressed `test_arg_assigned_in_sequence`,
+`test_hash_one_class_values` and `test_index_or_write_user_recv`; (3)
+`recv[k] ||= v` handed an `SpValue?` to the boxed `sp_or`, which only accepted
+`SpValue`, so `src/crystal_runtime.h` gains nullable `sp_or`/`sp_and` overloads
+(nil takes the fallback / stays nil). The target BUILDFAIL→**PASS** (all 14
+lines); `test_index_or_write_user_recv` holds PASS byte-identically. The
+prelude overloads are UNCONDITIONAL, so all 2,003 emitted programs re-emit (the
+manifest delta is the whole emitted set) and the **next full run must
+re-baseline**; a 42-program subset (the source-rule deltas plus `||=`/hash/index
+programs) reports the target as the only transition with no PASS regression.
+Gate green (`JOBS=12`; manifest regenerated, inventory PASS at 32 rows, ledger
+agree=109 refuse=18 diverge=2). Counts at HEAD: **PASS 1,784 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 185 / REFUSED 7,156**. Recorded in
+`experiments/2026-11-10-nilable-element-receiver.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run — REQUIRED to re-baseline after
+the prelude change; (2) Dir position/fileno (measured blocked: Crystal's `Dir`
+has no `fileno`, so `test_boxed_dir_io_names` cannot be answered honestly);
+(3) the nil-extension element model; (4) the boxed-container model.
 
 Status (iteration 865, 2026-11-10): **a user reader on a bare-rescued exception
 (1 BUILDFAIL→PASS).**

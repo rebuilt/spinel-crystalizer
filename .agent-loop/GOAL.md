@@ -3381,6 +3381,16 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       — `test_rescue_module_bare_reader` BUILDFAIL→**PASS** over a 9-program
       manifest delta (the other 8 held PASS), so the next run should read
       **PASS 1,783 / DIFF 32 / BUILDFAIL 186 / REFUSED 7,156**.
+      Iteration 866 closes three nil-boundary spellings of
+      `test_nil_hash_param_boxed_as_nil`: a POLY index-read receiver that is not
+      boxed is asserted before a `[]?` read (Ruby raises on nil), a Hash read
+      that is the tail of a user `[]` method takes `[]?` (scoped to `[]` after a
+      broader rule regressed three PASSes), and the unconditional prelude gains
+      nullable `sp_or`/`sp_and` overloads for `recv[k] ||= v` on a user `[]`.
+      That is 1 gain over a WHOLE-CORPUS re-emission (the prelude is
+      unconditional, 2,003 emitted programs) with a 42-program subset showing no
+      PASS regression, so the NEXT FULL RUN must re-baseline and should read
+      **PASS 1,784 / DIFF 32 / BUILDFAIL 185 / REFUSED 7,156**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

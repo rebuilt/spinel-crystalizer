@@ -7877,6 +7877,26 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 866: a nilable element receiver and a user `[]` tail (1 BUILDFAIL→PASS) (2026-11-10)
+
+Three nil-boundary spellings in `test_nil_hash_param_boxed_as_nil`: (1)
+`box[1]["k"]` put a `Hash | Nil` receiver in front of `[]?` (Ruby raises
+NoMethodError on nil), so a POLY index-read receiver that is not boxed is now
+asserted; (2) a Hash read that is the tail of a USER `[]` method took `[]` and
+raised KeyError on a miss, so it now takes `[]?` (scoped to `[]` — a broader tail
+rule regressed three baselined PASSes and was narrowed); (3) `recv[k] ||= v` then
+handed an `SpValue?` to the boxed `sp_or`, so the unconditional prelude gains
+nullable `sp_or`/`sp_and` overloads (nil takes the fallback / stays nil). The
+target BUILDFAIL→**PASS**; `test_index_or_write_user_recv` (the first version's
+regression) holds PASS. The prelude overloads make every one of the 2,003 emitted
+programs re-emit, so the manifest delta is the whole emitted set and the NEXT FULL
+RUN must re-baseline; a 42-program subset (source-rule deltas plus `||=`/hash/
+index programs) shows the target as the only transition, no PASS regression. Gate
+green (`JOBS=12`; inventory PASS at 32 rows, ledger agree=109 refuse=18
+diverge=2). Counts at HEAD: **PASS 1,784 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 185 /
+REFUSED 7,156**. Recorded in
+`experiments/2026-11-10-nilable-element-receiver.md`.
+
 ### M3 iteration 865: a user reader on a bare-rescued exception (1 BUILDFAIL→PASS) (2026-11-10)
 
 A bare `rescue => v` binds Crystal's catch-all `Exception`, so `v.code` had no

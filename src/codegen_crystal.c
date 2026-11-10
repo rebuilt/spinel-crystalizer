@@ -17449,6 +17449,14 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       const char *rn2 = nt_str(g->nt, recv, "name");
       if (rn2 && sp_streq(rn2, "[]")) nilable = 1;
     }
+    /* A Hash read that is the tail of a USER `[]` method: Ruby answers nil for
+       a missing key, so the `[]?` form is the exact translation. Scoped to `[]`
+       because widening any other method's return type changes its callers. */
+    if (!nilable && argc == 1 && ty_is_hash(rt) &&
+        nt_kind(g->nt, argv[0]) != NK_RangeNode &&
+        g->cur_meth && g->cur_meth->name && sp_streq(g->cur_meth->name, "[]") &&
+        cr_tail_stmt(g, g->cur_meth->body) == id)
+      nilable = 1;
     /* A Hash.new default block answers a missing key itself; `[]?` would
        bypass it and return nil. */
     if (cr_local_default_hash(g, recv)) nilable = 0;
@@ -17666,6 +17674,13 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
                 nt_kind(g->nt, recv) == NK_CaseNode;
     if (rwrap) buf_puts(b, "(");
     cr_emit_recv(g, recv, b);
+    /* A POLY receiver that is itself an index read (`box[1]["k"]`): the element
+       may be nil, and Ruby raises NoMethodError reading it, so the emitted
+       receiver is asserted before the read (a nil path raises either way). */
+    if (rt == TY_POLY && nt_kind(g->nt, recv) == NK_CallNode &&
+        !cr_recv_boxed(g, recv) &&
+        sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "", "[]"))
+      buf_puts(b, ".not_nil!");
     if (rwrap) buf_puts(b, ")");
     buf_puts(b, "[");
     if (box_key) {
