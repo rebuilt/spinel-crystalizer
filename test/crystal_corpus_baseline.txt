@@ -440,7 +440,7 @@ REFUSED     test_attr_writer_poly_mixed_kinds
 REFUSED     test_autoload_dir_interpolation
 REFUSED     test_autoload_expand_path
 REFUSED     test_autoload_literal_path
-REFUSED     test_back_ref
+PASS        test_back_ref
 REFUSED     test_backtick_long_output_thread_gc
 REFUSED     test_backtick_pipe_not_inherited
 REFUSED     test_backtick_program_cannot_run
@@ -907,7 +907,7 @@ REFUSED     test_boxed_slice_receiver_checked
 REFUSED     test_boxed_splat_builtin_entry
 REFUSED     test_boxed_split_map_block_shares_element
 PASS        test_boxed_split_regexp_limit
-BUILDFAIL   test_boxed_start_with_regexp
+PASS        test_boxed_start_with_regexp
 REFUSED     test_boxed_stat_fields
 REFUSED     test_boxed_stat_predicates
 REFUSED     test_boxed_stat_time_readers
@@ -921,7 +921,7 @@ REFUSED     test_boxed_string_index_op_assign
 REFUSED     test_boxed_string_index_symbol
 PASS        test_boxed_string_key_handle
 REFUSED     test_boxed_string_methods
-REFUSED     test_boxed_string_regexp_index
+BUILDFAIL   test_boxed_string_regexp_index
 PASS        test_boxed_string_to_i_cruby
 REFUSED     test_boxed_string_upto
 REFUSED     test_boxed_struct_aref_other_classes
@@ -6834,7 +6834,7 @@ REFUSED     test_reflective_ivar_get_mutator
 REFUSED     test_reflect_only_ivar_beside_computed_name
 REFUSED     test_refused_call_many_arguments
 PASS        test_regex_atomic_group
-REFUSED     test_regex_backref_oob_nil
+PASS        test_regex_backref_oob_nil
 REFUSED     test_regex_capture_scan_toproc_count
 REFUSED     test_regex_const_freeze
 REFUSED     test_regex_globals_saved_frame_gc
@@ -6906,7 +6906,7 @@ REFUSED     test_regexp_named_disables_numbered
 REFUSED     test_regexp_names_meta
 REFUSED     test_regexp_new_boxed
 PASS        test_regexp_new_from_regexp_source
-REFUSED     test_regexp_new_literal
+PASS        test_regexp_new_literal
 REFUSED     test_regexp_new_match_boxed_subject
 PASS        test_regexp_new_options_arg
 PASS        test_regexp_new_options_string
@@ -6917,7 +6917,7 @@ PASS        test_regex_posix_class
 PASS        test_regexp_pike_capture_and_bol
 PASS        test_regexp_prop_regional_indicator
 PASS        test_regexp_quantifier_alt_loopback
-BUILDFAIL   test_regexp_quoted_named_group
+PASS        test_regexp_quoted_named_group
 REFUSED     test_regexp_reflection
 PASS        test_regexp_render_source_variable
 PASS        test_regexp_repeated_group_capture
@@ -7667,7 +7667,7 @@ REFUSED     test_srange_step_enum_size
 REFUSED     test_srange_step_inspect
 REFUSED     test_stack_overflow_rescued
 EXITDIFF    test_stack_overflow_unhandled
-REFUSED     test_start_with_regexp_later_match
+PASS        test_start_with_regexp_later_match
 REFUSED     test_start_with_regexp_value
 REFUSED     test_stat_handle_root
 REFUSED     test_static_class_building_names

@@ -7877,6 +7877,23 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 840: adopted the driver's full run `20261109-221525` (baseline 1,755 PASS) (2026-11-09)
+
+The driver's full run at the iteration-836 HEAD reports **PASS 1,755 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 199 / REFUSED 7,171** over 9,159 programs.
+`crystal_corpus_gate.sh` PASS with 0 regressions against the 1,749 baseline,
+`crystal_diff_inventory.sh` PASS with the run's 32 DIFF programs matching the 32
+inventory rows, and its 7 transitions are exactly the forward steps 833–836
+(quoted-group BUILDFAIL→PASS, boxed-start-with BUILDFAIL→PASS, four
+REFUSED→PASS, and the 836 REFUSED→BUILDFAIL exposure), with no `-PASS` row. The
+baseline is re-baselined IN PLACE from the run (order and row count unchanged, 7
+changed rows). The run's `env.txt` again records Crystal 1.19.1 from the
+driver's PATH (the flake pins 1.21.1; same note as 826/837). Iterations 838 (+1)
+and 839 (+2) landed after the run, so HEAD reads **PASS 1,758 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 198 / REFUSED 7,169** for the next run to confirm. Gate
+green (`JOBS=12`; manifest unchanged, inventory PASS at 32 rows, ledger
+agree=109 refuse=18 diverge=2). No source change and no experiment note.
+
 ### M3 iteration 839: recording `Regexp#===` — the `case ... when <Regexp>` producer (2 REFUSED→PASS) (2026-11-09)
 
 Iteration 835 had to gate a regexp `case`/`===` as an UNMODELLED backref
