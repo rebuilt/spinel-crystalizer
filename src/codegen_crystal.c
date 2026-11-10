@@ -8021,17 +8021,19 @@ static int cr_local_write_call(CrGen *g, int id) {
 /* True when `call` (a bare or receiver-qualified user method call, no block)
    may answer nil: its tail is a nil path. Crystal types the value nilable even
    though the analyzer typed the call concretely. */
-/* A USER method whose tail is a `match` call answers Crystal's
-   `Regex::MatchData?` in the instantiation its call site selects (Ruby treats
-   a successful match as the receiver and raises NoMethodError on the nil).
-   Used only at a receiver use: an index/`.begin` read cannot compile against
-   the union. A direct builtin `match` receiver is left out on purpose -- the
-   same split semantics that its sibling needs are a separate rung. */
-static int cr_call_tail_is_match(CrGen *g, int call) {
+/* A call whose answer Crystal types `Regex::MatchData | Nil`: a builtin
+   `match` (argc>=1, no block), or a USER method whose statement tail is one
+   (the instantiation the call site selects). Ruby treats a successful match as
+   the receiver and raises NoMethodError on the nil, so a receiver read asserts
+   `.not_nil!`. */
+static int cr_call_maybe_matchdata(CrGen *g, int call) {
   if (call < 0 || nt_kind(g->nt, call) != NK_CallNode) return 0;
   if (nt_ref(g->nt, call, "block") >= 0) return 0;
   const char *nm = nt_str(g->nt, call, "name");
-  if (!nm || sp_streq(nm, "match")) return 0;   /* only a user method here */
+  if (!nm) return 0;
+  int argc = 0;
+  call_args(g->nt, call, &argc);
+  if (sp_streq(nm, "match")) return argc >= 1;
   int rrecv = nt_ref(g->nt, call, "receiver");
   TyKind rrt = rrecv >= 0 ? comp_ntype(g->c, rrecv) : TY_UNKNOWN;
   Scope *cs = cr_callee_scope(g, nm, rrt, rrecv < 0);
@@ -8483,8 +8485,9 @@ static void cr_emit_recv(CrGen *g, int recv, Buf *b) {
     /* A bare lazy-init getter answers `Array(SpValue)?` although its body
        guarantees the array; every receiver use needs the assert. */
     if (!assert_nil && cr_bare_getter_boxed_array(g, recv)) assert_nil = 1;
-    /* A user method whose tail is a `match` call answers `MatchData | Nil`. */
-    if (!assert_nil) assert_nil = cr_call_tail_is_match(g, recv);
+    /* A `match` call (or a user method whose tail is one) answers
+       `MatchData | Nil`. */
+    if (!assert_nil) assert_nil = cr_call_maybe_matchdata(g, recv);
     if (assert_nil) buf_puts(b, ".not_nil!");
   }
 }
@@ -35781,17 +35784,62 @@ char *codegen_program_crystal(const NodeTable *nt) {
   /* String#split on a REGEXP separator (see cr_emit_call): CRuby's field rules
      over Crystal's own scan. Appended only when used. */
   if (g.uses_regex_split) buf_puts(&b,
+    /* Ruby's split walks the matches one at a time and keeps the trailing
+       empty fields a zero-width-capable pattern produces under a negative
+       limit; Crystal's split strips them all. Ported from the C runtime's
+       sp_re_split_limit (lib/sp_re.c), including capture-group splicing and
+       the positive-limit field cap. */
+    "def sp_re_charlen(s : String, pos : Int32, slen : Int32, valid : Bool) : Int32\n"
+    "  return 1 unless valid\n"
+    "  b = s.byte_at(pos)\n"
+    "  n = b < 0x80 ? 1 : b < 0xE0 ? 2 : b < 0xF0 ? 3 : 4\n"
+    "  n = slen - pos if pos + n > slen\n"
+    "  n\n"
+    "end\n"
     "def sp_regex_split(s : String, re : Regex, limit : Int64? = nil) : Array(String)\n"
-    "  return [] of String if s.empty?\n"
+    "  arr = [] of String\n"
+    "  slen = s.bytesize\n"
+    "  return arr if slen == 0\n"
     "  lim = limit.nil? ? 0_i64 : limit\n"
-    "  return s.split(re, lim.to_i32) if lim > 0\n"
-    "  arr = s.split(re)\n"
-    "  if lim < 0\n"
-    "    arr << \"\" if re.source.empty?\n"
+    "  if lim == 1\n"
+    "    arr << s\n"
     "    return arr\n"
     "  end\n"
-    "  while !arr.empty? && arr.last == \"\"\n"
-    "    arr.pop\n"
+    "  valid = s.valid_encoding?\n"
+    "  field_start = 0\n"
+    "  search_pos = 0\n"
+    "  count = 0_i64\n"
+    "  while search_pos <= slen\n"
+    "    if lim > 0 && count >= lim - 1\n"
+    "      arr << s.byte_slice(field_start, slen - field_start)\n"
+    "      return arr\n"
+    "    end\n"
+    "    m = re.match_at_byte_index(s, search_pos)\n"
+    "    break if m.nil?\n"
+    "    ms = m.byte_begin(0)\n"
+    "    me = m.byte_end(0)\n"
+    "    if ms == me\n"
+    "      search_pos = me < slen ? me + sp_re_charlen(s, me, slen, valid) : me + 1\n"
+    "      next if ms == field_start\n"
+    "    end\n"
+    "    arr << s.byte_slice(field_start, ms - field_start)\n"
+    "    count += 1\n"
+    "    field_start = me\n"
+    "    search_pos = me if ms != me\n"
+    "    (1...m.size).each do |gi|\n"
+    "      next if m[gi]?.nil?\n"
+    "      b = m.byte_begin(gi)\n"
+    "      e = m.byte_end(gi)\n"
+    "      arr << s.byte_slice(b, e - b)\n"
+    "    end\n"
+    "  end\n"
+    "  if slen > 0 && field_start <= slen && (field_start < slen || lim != 0)\n"
+    "    arr << s.byte_slice(field_start, slen - field_start)\n"
+    "  end\n"
+    "  if lim == 0\n"
+    "    while !arr.empty? && arr.last.empty?\n"
+    "      arr.pop\n"
+    "    end\n"
     "  end\n"
     "  arr\n"
     "end\n\n");

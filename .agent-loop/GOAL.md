@@ -3131,6 +3131,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       split rule lands; manifest delta exactly 10 programs, the target the only
       transition; counts at HEAD **PASS 1,743 / DIFF 32 / BUILDFAIL 199 /
       REFUSED 7,183**.
+      Iteration 830 ports Ruby's regexp split (`sp_re_split_limit`'s zero-width
+      rule, capture splicing and limit handling) into the gated
+      `sp_regex_split` helper and widens `cr_call_maybe_matchdata` to a direct
+      builtin `match` call —
+      `test_regexp_empty_iteration_capture` BUILDFAIL→**PASS**; manifest delta
+      exactly 22 programs, the target the only transition (20 PASS and 2
+      BUILDFAILs held); counts at HEAD **PASS 1,744 / DIFF 32 / BUILDFAIL 198 /
+      REFUSED 7,183**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

@@ -1,15 +1,42 @@
 # Loop state
 
-Last updated: 2026-11-09 (iteration 829: MatchData|Nil user-match tail — 1 BUILDFAIL→PASS)
-Base commit: `bd22538f4` (iteration 828; this commit adds 829)
+Last updated: 2026-11-09 (iteration 830: Ruby-faithful regexp split — 1 BUILDFAIL→PASS)
+Base commit: `ad9a806a5` (iteration 829; this commit adds 830)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,726** adopted from the FULL run `20261107-191646` (taken at the
-iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,743
+iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,744
 at HEAD** (817 +1, 818 +1, 819 +1, 820 +1, 821 +2, 822 +1, 823 +3, 824 +2,
-825 +1, 827 +2, 828 +1, 829 +1); DIFF **32** (0 fixable, 26 structural / 6
-environmental, **0 rows owed**); BUILDFAIL **199 at HEAD**; EXITDIFF 2;
+825 +1, 827 +2, 828 +1, 829 +1, 830 +1); DIFF **32** (0 fixable, 26 structural /
+6 environmental, **0 rows owed**); BUILDFAIL **198 at HEAD**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,183 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,726 PASS).
+
+Status (iteration 830, 2026-11-09): **Ruby-faithful regexp split (1
+BUILDFAIL→PASS).**
+Ruby's `String#split(regexp, limit)` keeps the trailing empty fields a
+zero-width-capable pattern produces under a negative limit and splices capture
+groups; Crystal's `split` strips them (`"ab".split(/(a?)*/, -1)` is
+`["", "", "b", "", ""]` vs `["", "", "b"]`). The C runtime's
+`sp_re_split_limit` was ported to the gated `sp_regex_split` helper: a field
+walk with the zero-width rule, capture splicing (unmatched groups skipped via
+`m[n]?.nil?`; `MatchData#byte_begin(n)` raises otherwise), the positive-limit
+field cap, the trailing field kept when `limit != 0`, and the default strip.
+Crystal's `Regex#match(str, pos)` takes a CHARACTER index, so the byte walk uses
+`Regex#match_at_byte_index`. Iteration 829's `cr_call_tail_is_match` becomes
+`cr_call_maybe_matchdata` and also accepts a direct builtin `match` call, so
+`"a".match(/(a?)*/).begin(1)` asserts like its user-method sibling.
+`test_regexp_empty_iteration_capture` BUILDFAIL→**PASS**, byte-identical to
+CRuby; `test_regexp_split_compat` and the 829 target hold PASS. Manifest delta is
+22 programs (every `uses_regex_split` user plus every `match`-receiver user); all
+22 re-ran: 20 PASS held, 2 BUILDFAILs held, the target the only transition. No
+PASS regression, no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at
+32 rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,744 /
+DIFF 32 / EXITDIFF 2 / BUILDFAIL 198 / REFUSED 7,183**. Recorded in
+`experiments/2026-11-09-ruby-faithful-regexp-split.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,744; (2)
+`Regexp.last_match` / `$~` tracking (the `$1` numbered-backref model); (3) the
+Hash/Array store kind clusters; (4) the immutable-String `<<` bucket; (5) the
+Time container/`subsec` Rational reads.
 
 Status (iteration 829, 2026-11-09): **a user method's `match` tail and the boxed
 `to_i` (1 BUILDFAIL→PASS).**

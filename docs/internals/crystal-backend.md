@@ -7877,6 +7877,34 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 830: Ruby-faithful regexp split (1 BUILDFAIL→PASS) (2026-11-09)
+
+Ruby's `String#split(regexp, limit)` keeps the trailing empty fields a
+zero-width-capable pattern produces under a negative limit, and Crystal's
+`split` strips them all: `"ab".split(/(a?)*/, -1)` is
+`["", "", "b", "", ""]` in CRuby and `["", "", "b"]` in Crystal. The C backend
+already reproduces the rule, so `sp_re_split_limit` (lib/sp_re.c) was ported to
+the gated `sp_regex_split` helper: a field walk with the zero-width rule
+(advance one whole character, skip a zero-width match at the current field
+start), capture-group splicing with unmatched optional groups skipped, the
+positive-limit field cap, the trailing field kept when `limit != 0`, and the
+default-limit strip. Prototyping found that Crystal's `Regex#match(str, pos)`
+takes a CHARACTER index, so the byte walk uses
+`Regex#match_at_byte_index`, and `MatchData#byte_begin(n)` raises for a
+non-participating group, so the splice tests `m[n]?.nil?` first. Iteration 829's
+`cr_call_tail_is_match` becomes `cr_call_maybe_matchdata` and also accepts a
+direct builtin `match` call, so the second `MatchData | Nil` program's
+`.begin(1)` asserts like its user-method sibling.
+`test_regexp_empty_iteration_capture` BUILDFAIL→**PASS**, byte-identical to
+CRuby; `test_regexp_split_compat` (16 shapes) and the 829 target hold PASS.
+Manifest delta is 22 programs (every `uses_regex_split` user plus every
+`match`-receiver user); all 22 re-ran: 20 PASS held, 2 BUILDFAILs held, the
+target the only transition. No PASS regression, no new DIFF. Gate green
+(`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,744 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 198
+/ REFUSED 7,183**. Recorded in
+`experiments/2026-11-09-ruby-faithful-regexp-split.md`.
+
 ### M3 iteration 829: a user method's `match` tail, and the boxed `to_i` (1 BUILDFAIL→PASS) (2026-11-09)
 
 `test_poly_match_interp_pattern_user_claimed` indexes the answer of
