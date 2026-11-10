@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 851: adopted the driver's full run `20261110-004539`, baseline 1,764 PASS)
-Base commit: `fbfe1a891` (iteration 850; this commit adds 851)
+Last updated: 2026-11-10 (iteration 852: frontier re-measured — five dead ends, no source change)
+Base commit: `c1a460ab0` (iteration 851; this commit adds 852)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,764** adopted from the FULL run `20261110-004539` (taken at the
 iteration-847 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
@@ -11,6 +11,28 @@ fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **197 at
 HEAD** (one is iteration 848's remaining `class_eval` exposure); EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,157 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,764 PASS).
+
+Status (iteration 852, 2026-11-10): **frontier re-measured — five dead ends, no
+source change.**
+The backref ring (829–850) is closed, so the next candidates were each measured
+against the current emitter: (1) `test_class_eval_text_nested` (the 848
+exposure) fails in the ANALYZER's class_eval text graft — the nested text
+references the outer text's renamed local; (2) the `copy_from` cluster is
+Crystal's `Array#concat` given an `Array(Int64 | Nil)`, i.e. the parked
+nil-extension element model; (3) `String#chars` on a `String | Int64` union
+builds `sp_chars_str(s.chars)` because a destructured block parameter is typed
+UNKNOWN while its emitted type is the union — the parked emitted-union member
+list; (4) `Dir` reads on a `Dir | Int64` union need Dir position/fileno
+modelling (even a TYPED Dir's `fileno` is refused by the missing-method table);
+(5) a top-level instance variable (7 sole-obstacle programs) needs an
+order proof and a type for an uninitialized read. Items (2)–(4) are recorded in
+BLOCKERS with their unblock experiments; counts unchanged: **PASS 1,771 / DIFF
+32 / EXITDIFF 2 / BUILDFAIL 197 / REFUSED 7,157**. Recorded in
+`experiments/2026-11-10-frontier-dead-ends-852.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,771; (2) the
+analyzer class_eval text graft (`test_class_eval_text_nested`); (3) the emitted
+union member list (which also unlocks the `chars`/`delete`/`count` union
+family); (4) Dir position/fileno; (5) the nil-extension element model.
 
 Status (iteration 851, 2026-11-10): **adopted the driver's full run
 `20261110-004539` (baseline 1,764 PASS)** (no source change).

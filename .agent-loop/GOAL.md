@@ -3285,6 +3285,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       transitions exactly the forward steps 843–847; the baseline is
       re-baselined in place and HEAD (with 848–850) reads **PASS 1,771 / DIFF
       32 / BUILDFAIL 197 / REFUSED 7,157** for the next run to confirm.
+      Iteration 852 re-measures the frontier after the backref ring closed and
+      lands no source change: the class_eval nested-text failure is in the
+      analyzer's graft, the `copy_from` cluster is the nil-extension element
+      model, `String#chars` on a union needs the emitted-union member list, Dir
+      reads need Dir position/fileno modelling, and a top-level ivar needs an
+      order proof. The first four are recorded in BLOCKERS with their unblock
+      experiments; counts unchanged at **PASS 1,771 / DIFF 32 / BUILDFAIL 197 /
+      REFUSED 7,157**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:
