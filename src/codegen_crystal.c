@@ -22765,6 +22765,18 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       }
       free(cl.p);
     }
+    /* Ruby's `Regexp.new(regexp)` copies the source and keeps its flags (the
+       second argument's flags are ignored when the source is a Regexp). Crystal
+       has no Regex.new(Regex), so bind the argument once and copy through
+       `source`/`options`. */
+    if (comp_ntype(g->c, argv[0]) == TY_REGEX) {
+      char tmp[32];
+      snprintf(tmp, sizeof tmp, "__sp_rx%d", g->tmp_seq++);
+      buf_printf(b, "(begin %s = ", tmp);
+      cr_emit_expr(g, argv[0], b);
+      buf_printf(b, "; Regex.new(%s.source, %s.options) end)", tmp, tmp);
+      return 1;
+    }
     buf_puts(b, "Regex.new(");
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ")");
@@ -24243,6 +24255,15 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       comp_ntype(g->c, recv) == TY_REGEX) {
     cr_emit_recv(g, recv, b);
     buf_puts(b, ".ruby_options");
+    return 1;
+  }
+
+  /* Regexp#casefold? answers whether IGNORECASE is set; Crystal's Regex has no
+     such method, its Options enum has `ignore_case?`. */
+  if (recv >= 0 && sp_streq(name, "casefold?") && argc == 0 &&
+      comp_ntype(g->c, recv) == TY_REGEX) {
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".options.ignore_case?");
     return 1;
   }
 

@@ -7877,6 +7877,23 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 824: Regexp.new(regexp) copies the source and flags (+2 PASS) (2026-11-09)
+
+The one-argument `Regexp.new`/`compile` arm emitted `Regex.new(<arg>)`, which
+rejects a `Regex`; Ruby's `Regexp.new(regexp)` copies the source and keeps its
+flags (an explicit second argument's flags are ignored). A `TY_REGEX` argument
+now emits a single-evaluation temp copy
+`(begin __spRx = <arg>; Regex.new(__spRx.source, __spRx.options) end)`, and
+`Regexp#casefold?` on a `Regex` becomes `.options.ignore_case?`. Crystal's
+`Regex#source` keeps a NUL-bearing pattern verbatim (probed), so the
+`test_regexp_new_from_regexp_source` copy is byte-exact including `bytesize`.
+`test_regexp_new_from_regexp_source` BUILDFAIL→**PASS** and
+`test_regexp_compile_regexp` BUILDFAIL→**PASS**. Manifest delta is exactly those
+two programs. No PASS regression, no new DIFF. Gate green (`JOBS=12`; manifest,
+inventory PASS at 32 rows, ledger agree=108 refuse=19 diverge=2). Counts at
+HEAD: **PASS 1,738 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 201 / REFUSED 7,186**.
+Recorded in `experiments/2026-11-09-regexp-new-from-regexp.md`.
+
 ### M3 iteration 823: Regexp.new(pattern, options) and the option constants (+3 PASS) (2026-11-09)
 
 The `Regexp`-constant bucket's option surface: the emitter handled only the

@@ -3096,6 +3096,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_regexp_many_character_classes`,
       `test_regexp_new_options_string`), one REFUSED→BUILDFAIL exposure at
       `Regexp.new(regexp)` source copying.
+      Iteration 824 closes it: `Regexp.new(regexp)` copies the source and
+      flags through a single-evaluation temp (`test_regexp_new_from_regexp_source`
+      and `test_regexp_compile_regexp` BUILDFAIL→PASS), and `Regexp#casefold?`
+      maps to `options.ignore_case?`.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

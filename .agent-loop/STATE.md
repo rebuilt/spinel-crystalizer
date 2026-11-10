@@ -1,15 +1,37 @@
 # Loop state
 
-Last updated: 2026-11-09 (iteration 823: Regexp.new(pattern, options) — 3 REFUSED→PASS)
-Base commit: `5eeef069a` (iteration 822; this commit adds 823)
+Last updated: 2026-11-09 (iteration 824: Regexp.new(regexp) source copy — 2 BUILDFAIL→PASS)
+Base commit: `494a59da4` (iteration 823; this commit adds 824)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,726** adopted from the FULL run `20261107-191646` (taken at the
-iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,736
-at HEAD** (817 +1, 818 +1, 819 +1, 820 +1, 821 +2, 822 +1, 823 +3); DIFF **32**
-(0 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **203
-at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,186 at HEAD**. Corpus is
-**9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from that
-run (1,726 PASS).
+iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,738
+at HEAD** (817 +1, 818 +1, 819 +1, 820 +1, 821 +2, 822 +1, 823 +3, 824 +2);
+DIFF **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**);
+BUILDFAIL **201 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,186 at
+HEAD**. Corpus is **9,159** programs. `test/crystal_corpus_baseline.txt` is
+re-baselined from that run (1,726 PASS).
+
+Status (iteration 824, 2026-11-09): **Regexp.new(regexp) copies the source and
+flags (2 BUILDFAIL→PASS).**
+A one-argument `Regexp.new`/`compile` whose argument is a `Regex` emitted
+`Regex.new(<arg>)`, which Crystal rejects. Ruby's `Regexp.new(regexp)` copies
+the source and keeps its flags (an explicit second argument's flags are
+ignored), so a `TY_REGEX` argument now emits a single-evaluation temp copy
+(`begin __spRx = <arg>; Regex.new(__spRx.source, __spRx.options) end`); the
+argument runs once, as the test counts. `Regexp#casefold?` on a `Regex` becomes
+`.options.ignore_case?`. Crystal's `Regex#source` preserves a NUL-bearing
+pattern verbatim (probed: `"a\0b".bytesize` 3), so the copy is byte-exact.
+`test_regexp_new_from_regexp_source` and `test_regexp_compile_regexp`
+BUILDFAIL→**PASS**; manifest delta exactly those two programs. No PASS
+regression, no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32
+rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,738 /
+DIFF 32 / EXITDIFF 2 / BUILDFAIL 201 / REFUSED 7,186**. Recorded in
+`experiments/2026-11-09-regexp-new-from-regexp.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,738; (2) a nilable
+pattern for `Regexp.new` (its Ruby TypeError on nil — the options_arg
+destructured block parameter); (3) `Regexp.last_match` / `Regexp.linear_time?`;
+(4) the `MatchData | Nil` chain after a match/find miss; (5) the Hash/Array
+store kind clusters (boxed-container model).
 
 Status (iteration 823, 2026-11-09): **Regexp.new(pattern, options) and its
 option constants (3 REFUSED→PASS).**
