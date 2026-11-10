@@ -389,6 +389,8 @@ typedef struct {
                            reopen is appended only then. */
   int uses_strx_index;  /* a String/Symbol receiver's []/slice on a union (or a
                            Symbol) went through sp_strx_index; appended then. */
+  int uses_case_eq;     /* a `case ... when <Regexp>` / `re === x` was lowered to
+                           SpLM.case_eq so the backref is recorded. */
   int uses_re_encoding; /* Regexp#encoding / #fixed_encoding? was emitted. */
   int uses_nilable;     /* a call-bound array was widened to Array(T?); the
                            sp_nilable helper is appended only then. */
@@ -11354,8 +11356,9 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
                       sp_streq(pcn, "print") || sp_streq(pcn, "pp")))
             prt = 1;
         }
-        if (prt || (pn && sp_streq(pn, "[]") &&
-                    nt_ref(g->nt, par, "receiver") == id)) {
+        if (prt || (pn && sp_streq(pn, "nil?") &&
+                    nt_ref(g->nt, par, "receiver") == id) ||
+            (pn && sp_streq(pn, "[]") && nt_ref(g->nt, par, "receiver") == id)) {
           g->uses_last_match = 1;
           if (prt) g->uses_md_render = 1;
           buf_puts(b, "SpLM.get");
@@ -12821,6 +12824,68 @@ static void cr_emit_case(CrGen *g, int id, Buf *b, int indent) {
       buf_puts(b, "else\n");
       cr_emit_stmts(g, ebody, b, indent + 1);
     }
+    cr_indent(b, indent);
+    buf_puts(b, "end\n");
+    return;
+  }
+
+  /* A `case ... when <Regexp>` runs Regexp#===, which sets Ruby's backref. When
+     the program reads a backref, lower the case to an if/elsif chain that
+     evaluates the subject ONCE and records each Regexp test through
+     SpLM.case_eq (a String/Symbol subject matches, any other kind answers false
+     and records nil, as Ruby does). A non-Regexp condition keeps Crystal's own
+     `===`, which is the same dispatch. */
+  int any_re = 0;
+  for (int i = 0; i < wn && !any_re; i++) {
+    int pn0 = 0; const int *pat0 = nt_arr(g->nt, whens[i], "conditions", &pn0);
+    for (int j = 0; j < pn0; j++) {
+      if (comp_ntype(g->c, pat0[j]) == TY_REGEX ||
+          nt_kind(g->nt, pat0[j]) == NK_RegularExpressionNode ||
+          nt_kind(g->nt, pat0[j]) == NK_InterpolatedRegularExpressionNode) {
+        any_re = 1;
+        break;
+      }
+    }
+  }
+  if (any_re && g->uses_last_match) {
+    int t = g->tmp_seq++;
+    g->uses_case_eq = 1;
+    cr_indent(b, indent);
+    buf_puts(b, "begin\n");
+    cr_indent(b, indent + 1);
+    buf_printf(b, "__spcs%d = ", t);
+    cr_emit_expr(g, subj, b);
+    buf_puts(b, "\n");
+    for (int i = 0; i < wn; i++) {
+      int cn = 0; const int *conds = nt_arr(g->nt, whens[i], "conditions", &cn);
+      int body = nt_ref(g->nt, whens[i], "statements");
+      cr_indent(b, indent + 1);
+      buf_puts(b, i == 0 ? "if (" : "elsif (");
+      for (int j = 0; j < cn; j++) {
+        if (j) buf_puts(b, " || ");
+        TyKind ct = comp_ntype(g->c, conds[j]);
+        if (ct == TY_REGEX || nt_kind(g->nt, conds[j]) == NK_RegularExpressionNode ||
+            nt_kind(g->nt, conds[j]) == NK_InterpolatedRegularExpressionNode) {
+          buf_puts(b, "SpLM.case_eq(");
+          cr_emit_expr(g, conds[j], b);
+          buf_printf(b, ", __spcs%d)", t);
+        } else {
+          buf_puts(b, "(");
+          cr_emit_expr(g, conds[j], b);
+          buf_printf(b, ") === __spcs%d", t);
+        }
+      }
+      buf_puts(b, ")\n");
+      cr_emit_stmts(g, body, b, indent + 2);
+    }
+    if (els >= 0 && nt_kind(g->nt, els) == NK_ElseNode) {
+      int ebody = nt_ref(g->nt, els, "statements");
+      cr_indent(b, indent + 1);
+      buf_puts(b, "else\n");
+      cr_emit_stmts(g, ebody, b, indent + 2);
+    }
+    cr_indent(b, indent + 1);
+    buf_puts(b, "end\n");
     cr_indent(b, indent);
     buf_puts(b, "end\n");
     return;
@@ -17949,16 +18014,16 @@ static void cr_scan_last_match(CrGen *g) {
       continue;
     }
     if (k == NK_CaseNode) {
-      /* A `case ... when <Regexp>` runs Regexp#===, which sets the backref. Not
-         recorded, so a backref read in such a program keeps its refusal. */
-      int wn = 0; const int *wh = nt_arr(g->nt, id, "conditions", &wn);
-      for (int w = 0; w < wn && !g->match_producer_unmodelled; w++) {
-        int pn = 0; const int *pat = nt_arr(g->nt, wh[w], "conditions", &pn);
-        for (int j = 0; j < pn; j++) {
-          if (comp_ntype(g->c, pat[j]) == TY_REGEX ||
-              nt_kind(g->nt, pat[j]) == NK_RegularExpressionNode ||
-              nt_kind(g->nt, pat[j]) == NK_InterpolatedRegularExpressionNode) {
-            g->match_producer_unmodelled = 1;
+      /* A `case ... when <Regexp>` runs Regexp#===, which sets the backref; the
+         case emitter lowers it to SpLM.case_eq when the program reads one. */
+      int wn2 = 0; const int *wh2 = nt_arr(g->nt, id, "conditions", &wn2);
+      for (int w = 0; w < wn2; w++) {
+        int pn2 = 0; const int *pat2 = nt_arr(g->nt, wh2[w], "conditions", &pn2);
+        for (int j = 0; j < pn2; j++) {
+          if (comp_ntype(g->c, pat2[j]) == TY_REGEX ||
+              nt_kind(g->nt, pat2[j]) == NK_RegularExpressionNode ||
+              nt_kind(g->nt, pat2[j]) == NK_InterpolatedRegularExpressionNode) {
+            g->uses_last_match = 1;
             break;
           }
         }
@@ -17980,13 +18045,6 @@ static void cr_scan_last_match(CrGen *g) {
         sp_streq(cn, "sub") || sp_streq(cn, "sub!") ||
         sp_streq(cn, "scan") || sp_streq(cn, "!~")) {
       g->match_producer_unmodelled = 1;
-      continue;
-    }
-    if (sp_streq(cn, "===")) {
-      int rr = nt_ref(g->nt, id, "receiver");
-      if (rr >= 0 && (comp_ntype(g->c, rr) == TY_REGEX ||
-                      nt_kind(g->nt, rr) == NK_RegularExpressionNode))
-        g->match_producer_unmodelled = 1;
       continue;
     }
     if (!sp_streq(cn, "last_match")) continue;
@@ -25883,6 +25941,18 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   if (recv >= 0 && argc == 1 && sp_streq(name, "===") &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
     TyKind et = comp_ntype(g->c, recv);
+    if (et == TY_REGEX && g->uses_last_match) {
+      /* The program reads a regexp backref, so the test must record it; the
+         helper also accepts Ruby's non-String operands (Symbol matches, any
+         other kind answers false and clears the backref). */
+      g->uses_case_eq = 1;
+      buf_puts(b, "SpLM.case_eq(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
     if (et == TY_REGEX) {
       TyKind aty = comp_ntype(g->c, argv[0]);
       if (aty != TY_STRING && aty != TY_STRBUF) {
@@ -32345,6 +32415,23 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_arr_idx_check(a : Array(T), i : Int) : Nil forall T\n"
     "  if i < 0 && i < -a.size\n"
     "    raise IndexError.new(\"index #{i} too small for array; minimum: #{a.size > 0 ? -a.size : 0}\")\n"
+    "  end\n"
+    "end\n\n");
+
+  /* Ruby's Regexp#=== records the backref: a String or Symbol subject matches
+     (Symbol as its String), any other kind answers false AND clears the match,
+     as measured. Appended only when a case/when or `===` was lowered. */
+  if (g.uses_case_eq) buf_puts(&b,
+    "module SpLM\n"
+    "  def self.case_eq(re : Regex, x) : Bool\n"
+    "    if x.is_a?(String) || x.is_a?(SpStr) || x.is_a?(Symbol)\n"
+    "      m = re.match(x.to_s)\n"
+    "      @@m = m\n"
+    "      !m.nil?\n"
+    "    else\n"
+    "      @@m = nil\n"
+    "      false\n"
+    "    end\n"
     "  end\n"
     "end\n\n");
 

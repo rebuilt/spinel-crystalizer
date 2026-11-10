@@ -7877,6 +7877,27 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 839: recording `Regexp#===` — the `case ... when <Regexp>` producer (2 REFUSED→PASS) (2026-11-09)
+
+Iteration 835 had to gate a regexp `case`/`===` as an UNMODELLED backref
+producer. Measured CRuby: `case :hello when /h/` matches and records `$~`
+(Regexp#=== accepts a Symbol as its String; `:hello =~ /h/` is 0), while
+`case 5 when /5/` answers false AND CLEARS the match. `SpLM.case_eq(re, x)`
+(gated `uses_case_eq`) reproduces that, and `cr_emit_case` lowers a subject
+`case` to a begin/if-elsif chain when the program reads a backref and any when
+condition is a Regexp: the subject is bound once, a Regexp condition goes
+through `case_eq`, any other condition keeps Crystal's `===`; a case without a
+regex condition (or a program reading no backref) keeps Crystal's `case`
+byte-identically. An explicit `re === x` takes the same helper (replacing the
+old non-String-operand refusal), the scan marks such programs as backref
+readers instead of unmodelled producers, and `$~.nil?` is a claimed `$~` shape.
+`test_case_when_dynamic_regexp` and `test_issue_3301_case_regex_last_match`
+REFUSED→**PASS**, byte-identical to CRuby. Manifest delta is 6 programs; all 6
+PASS (the four others already did). No PASS regression, no new DIFF. Gate green
+(`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=109 refuse=18).
+Counts at HEAD: **PASS 1,758 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 198 / REFUSED
+7,169**. Recorded in `experiments/2026-11-09-case-when-regexp-producer.md`.
+
 ### M3 iteration 838: `[]`/`slice` on a maybe-String union (and Symbol) receiver (1 REFUSED→PASS) (2026-11-09)
 
 The 836 exposure's seam was a Regexp index/slice on a union receiver

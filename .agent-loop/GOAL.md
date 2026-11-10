@@ -3195,6 +3195,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       keeps its method — `test_boxed_string_regexp_index` REFUSED→**PASS**;
       manifest delta 35 programs, the only transitions this gain and 834's;
       counts at HEAD **PASS 1,756 / DIFF 32 / BUILDFAIL 198 / REFUSED 7,171**.
+      Iteration 839 records `Regexp#===`: a regexp `case ... when` (subject
+      bound once, conditions lowered to a begin/if-elsif chain) and an explicit
+      `re === x` go through `SpLM.case_eq` (Symbol matches, other kinds answer
+      false and clear `$~`), and `$~.nil?` is claimed —
+      `test_case_when_dynamic_regexp` and
+      `test_issue_3301_case_regex_last_match` REFUSED→**PASS**; manifest delta 6
+      programs, all PASS; counts at HEAD **PASS 1,758 / DIFF 32 / BUILDFAIL 198
+      / REFUSED 7,169**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

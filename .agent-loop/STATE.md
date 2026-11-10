@@ -1,16 +1,42 @@
 # Loop state
 
-Last updated: 2026-11-09 (iteration 838: `[]`/`slice` on a maybe-String union receiver — 1 BUILDFAIL→PASS)
-Base commit: `ce09f2f81` (iteration 837; this commit adds 838)
+Last updated: 2026-11-09 (iteration 839: recording Regexp#=== — 2 REFUSED→PASS)
+Base commit: `70099b8b6` (iteration 838; this commit adds 839)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,749** adopted from the FULL run `20261109-211125` (taken at the
 iteration-832 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). **1,756 at HEAD** (the run contains
-817–832; 833 +1, 834 +1, 835 +2, 836 +2, 838 +1 landed after it); DIFF **32** (0
+1.19.1, the driver's PATH compiler). **1,758 at HEAD** (the run contains
+817–832; 833 +1, 834 +1, 835 +2, 836 +2, 838 +1, 839 +2 landed after it); DIFF **32** (0
 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **198 at
 HEAD** (0 are recorded exposures); EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,171 at HEAD**. Corpus is **9,159** programs.
+BUILDTIMEOUT 0; REFUSED **7,169 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,749 PASS).
+
+Status (iteration 839, 2026-11-09): **recording `Regexp#===` — the
+`case ... when <Regexp>` producer (2 REFUSED→PASS).**
+Iteration 835 had to gate a regexp `case`/`===` as an UNMODELLED backref
+producer. Measured CRuby: `case :hello when /h/` matches and records `$~`
+(Regexp#=== accepts a Symbol as its String; `:hello =~ /h/` is 0), while
+`case 5 when /5/` answers false AND CLEARS the match. `SpLM.case_eq(re, x)`
+(gated `uses_case_eq`) reproduces that, and `cr_emit_case` lowers a subject
+`case` to a begin/if-elsif chain when the program reads a backref and any when
+condition is a Regexp: the subject is bound once, a Regexp condition goes
+through `case_eq`, any other condition keeps Crystal's `===`; a case without a
+regex condition (or a program reading no backref) keeps Crystal's `case`
+byte-identically. An explicit `re === x` takes the same helper (replacing the
+old non-String-operand refusal), the scan marks such programs as backref
+readers instead of unmodelled producers, and `$~.nil?` is a claimed `$~` shape.
+`test_case_when_dynamic_regexp` and `test_issue_3301_case_regex_last_match`
+REFUSED→**PASS**, byte-identical to CRuby. Manifest delta is 6 programs; all 6
+PASS (the four others already did). No PASS regression, no new DIFF. Gate green
+(`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=109 refuse=18).
+Counts at HEAD: **PASS 1,758 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 198 / REFUSED
+7,169**. Recorded in `experiments/2026-11-09-case-when-regexp-producer.md`. Next
+frontier, evidence-ordered: (1) the next full (driver) run to confirm 1,758; (2)
+the frame-local backref slot (unblocks `nmatch_sets_last_match`,
+`match_globals_frame_local`, `match_frame_pre_post_restore`); (3) the
+gsub/sub/scan backref producers (the `$~`-in-block family); (4) the Hash/Array
+store kind clusters; (5) the immutable-String `<<` bucket.
 
 Status (iteration 838, 2026-11-09): **`[]`/`slice` on a maybe-String union
 receiver (1 BUILDFAIL→PASS).**
