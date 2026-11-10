@@ -7877,6 +7877,27 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 827: Regexp.linear_time?, #encoding and #fixed_encoding? (+2 PASS) (2026-11-09)
+
+Two of the remaining `Regexp`-constant refusals are pure pattern introspection.
+`Regexp.linear_time?` is true unless the pattern holds a backreference
+(`\1`..`\9`, `\k<name>`/`\k'name'`) OUTSIDE a character class (inside `[...]`
+the same text is octal/literal), and accepts a Regexp or a String source
+(measured). `Regexp#encoding` names an ASCII-only source `US-ASCII`, a valid
+multibyte UTF-8 source `UTF-8`, and an invalid-UTF-8 source `ASCII-8BIT`;
+`#fixed_encoding?` is true for everything but `US-ASCII`, and `puts` of the
+encoding renders `#<Encoding:US-ASCII>` while `#name`/`#to_s` give the bare
+name. A gated `sp_re_linear_time_src?` scans the source, and a gated
+`SpEncoding` value plus `sp_re_encoding`/`sp_re_fixed_encoding?` carry the
+classification. `test_regexp_linear_time_value` and
+`test_regexp_encoding_introspection` go REFUSED→**PASS**, byte-identical to
+CRuby; `test_regexp_literal_encoding_options` keeps its BUILDFAIL (its next seam
+is `Regexp::FIXEDENCODING`/`NOENCODING`). Manifest delta is exactly those 3
+programs, all re-run. No PASS regression, no new DIFF. Gate green (`JOBS=12`;
+manifest, inventory PASS at 32 rows, ledger agree=108 refuse=19 diverge=2).
+Counts at HEAD: **PASS 1,741 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 201 / REFUSED
+7,183**. Recorded in `experiments/2026-11-09-regexp-introspection.md`.
+
 ### M3 iteration 826: restore the baseline — Math.lgamma poles are sign +1 (2 PASS restored) (2026-11-09)
 
 The driver's full run `20261109-162927` reported `test_issue_3016` and

@@ -3109,6 +3109,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       +1 at -1.0/-2.0/…, -1 only at -0.0), so both arms emit
       `sp_lgamma_sign(<argument>)` again and `test_issue_3016` /
       `test_issue_3116` are PASS.
+      Iteration 827 lands Regexp introspection: `Regexp.linear_time?` (a
+      backreference scanner) plus `Regexp#encoding`/`#fixed_encoding?` through
+      a small `SpEncoding` value — 2 REFUSED→PASS
+      (`test_regexp_linear_time_value`, `test_regexp_encoding_introspection`).
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

@@ -1,15 +1,39 @@
 # Loop state
 
-Last updated: 2026-11-09 (iteration 826: baseline restored — Math.lgamma pole sign corrected)
-Base commit: `d9b524bca` (iteration 825; this commit adds 826)
+Last updated: 2026-11-09 (iteration 827: Regexp introspection — 2 REFUSED→PASS)
+Base commit: `dee817dfc` (iteration 826; this commit adds 827)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,726** adopted from the FULL run `20261107-191646` (taken at the
-iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,739
+iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,741
 at HEAD** (817 +1, 818 +1, 819 +1, 820 +1, 821 +2, 822 +1, 823 +3, 824 +2,
-825 +1); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0 rows
-owed**); BUILDFAIL **201 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
-**7,185 at HEAD**. Corpus is **9,159** programs.
+825 +1, 827 +2); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0
+rows owed**); BUILDFAIL **201 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+**7,183 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,726 PASS).
+
+Status (iteration 827, 2026-11-09): **Regexp.linear_time?, #encoding and
+#fixed_encoding? (2 REFUSED→PASS).**
+Measured CRuby's rules: `linear_time?` is false only for a backreference
+(`\1`..`\9`, `\k<name>`/`\k'name'`) outside a character class (inside `[...]`
+the text is octal/literal) and accepts a Regexp or String source; `#encoding`
+names an ASCII-only source `US-ASCII`, a valid multibyte UTF-8 source `UTF-8`,
+an invalid-UTF-8 source `ASCII-8BIT`; `#fixed_encoding?` is true for everything
+but `US-ASCII`; the encoding renders `#<Encoding:US-ASCII>` on `puts` and its
+bare name via `#name`/`#to_s`. A gated `sp_re_linear_time_src?` scanner and a
+gated `SpEncoding` value with `sp_re_encoding`/`sp_re_fixed_encoding?` implement
+them. `test_regexp_linear_time_value` and
+`test_regexp_encoding_introspection` REFUSED→**PASS**, byte-identical to CRuby;
+`test_regexp_literal_encoding_options` keeps its BUILDFAIL (next seam
+`Regexp::FIXEDENCODING`/`NOENCODING`). Manifest delta exactly those 3 programs,
+all re-run. No PASS regression, no new DIFF. Gate green (`JOBS=12`; manifest,
+inventory PASS at 32 rows, ledger agree=108 refuse=19 diverge=2). Counts at
+HEAD: **PASS 1,741 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 201 / REFUSED 7,183**.
+Recorded in `experiments/2026-11-09-regexp-introspection.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,741; (2)
+`Regexp.last_match` (needs `$~` tracking — the three remaining programs);
+(3) `Regexp::FIXEDENCODING`/`NOENCODING` + the encoding-options program; (4) the
+`MatchData | Nil` chain after a match/find miss; (5) the Hash/Array store kind
+clusters.
 
 Status (iteration 826, 2026-11-09): **baseline restored: Math.lgamma's negative
 integer poles are sign +1 (2 PASS restored).**

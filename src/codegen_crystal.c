@@ -378,6 +378,8 @@ typedef struct {
                            sp_re_escape helper is appended only then. */
   int uses_regexp_opts; /* Regexp.new/compile with an options argument was
                            emitted; sp_regexp_new is appended only then. */
+  int uses_re_linear_time; /* Regexp.linear_time? was emitted. */
+  int uses_re_encoding; /* Regexp#encoding / #fixed_encoding? was emitted. */
   int uses_nilable;     /* a call-bound array was widened to Array(T?); the
                            sp_nilable helper is appended only then. */
   int uses_enum_self;   /* a blockless select/reject/find_all/filter_map was
@@ -22662,6 +22664,25 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's `Regexp.linear_time?(pattern)` answers whether the pattern can use
+     the linear-time matcher: true unless it holds a backreference (`\1`..`\9`
+     or `\k<name>`/`\k'name'`) outside a character class. It accepts a Regexp
+     or a String source. Crystal has no such predicate; a gated helper scans the
+     source. */
+  if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "linear_time?") &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "", "Regexp") &&
+      comp_class_index(g->c, "Regexp") < 0) {
+    TyKind lt = comp_ntype(g->c, argv[0]);
+    if (lt == TY_REGEX || lt == TY_STRING || lt == TY_STRBUF) {
+      g->uses_re_linear_time = 1;
+      buf_puts(b, "sp_re_linear_time?(");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
+  }
+
   /* Ruby's `Regexp.new(pattern, options)` takes an option INTEGER bitmask
      (1 = IGNORECASE, 2 = EXTENDED, 4 = MULTILINE), or nil/false for none, or
      anything else truthy for IGNORECASE, or a String of flag letters; Crystal
@@ -24279,6 +24300,28 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       comp_ntype(g->c, recv) == TY_REGEX) {
     cr_emit_recv(g, recv, b);
     buf_puts(b, ".options.ignore_case?");
+    return 1;
+  }
+
+  /* Regexp#encoding and #fixed_encoding?: an ASCII-only source is US-ASCII and
+     not fixed-encoding, a valid multibyte UTF-8 source is UTF-8 and fixed, and
+     an invalid-UTF-8 source is ASCII-8BIT and fixed (all probed). Crystal has
+     no Encoding type, so the helper answers a small SpEncoding value for the
+     `#<Encoding:US-ASCII>` rendering and `String#name`. */
+  if (recv >= 0 && argc == 0 && comp_ntype(g->c, recv) == TY_REGEX &&
+      sp_streq(name, "encoding")) {
+    g->uses_re_encoding = 1;
+    buf_puts(b, "sp_re_encoding(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
+  if (recv >= 0 && argc == 0 && comp_ntype(g->c, recv) == TY_REGEX &&
+      sp_streq(name, "fixed_encoding?")) {
+    g->uses_re_encoding = 1;
+    buf_puts(b, "sp_re_fixed_encoding?(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
     return 1;
   }
 
@@ -34586,6 +34629,76 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "end\n\n");
   if (g.uses_regexp_opts) buf_puts(&b, "class TypeError < Exception\nend\n\n");
+
+  /* Regexp.linear_time?: a pattern can use the linear-time matcher unless it
+     holds a backreference outside a character class. `\1`..`\9` is a
+     backreference; inside `[...]` it is octal. `\k<name>`/`\k'name'` is a named
+     backreference; inside a class it is literal. An escaped `]` does not close
+     the class. */
+  if (g.uses_re_linear_time) buf_puts(&b,
+    "def sp_re_linear_time?(re : Regex) : Bool\n"
+    "  sp_re_linear_time_src?(re.source)\n"
+    "end\n"
+    "def sp_re_linear_time?(pat : String) : Bool\n"
+    "  sp_re_linear_time_src?(pat)\n"
+    "end\n"
+    "def sp_re_linear_time?(pat : SpStr) : Bool\n"
+    "  sp_re_linear_time_src?(pat.to_s)\n"
+    "end\n"
+    "def sp_re_linear_time_src?(s : String) : Bool\n"
+    "  in_class = false\n"
+    "  i = 0\n"
+    "  while i < s.size\n"
+    "    c = s[i]\n"
+    "    if c == '\\\\'\n"
+    "      n = i + 1 < s.size ? s[i + 1] : '\\0'\n"
+    "      unless in_class\n"
+    "        return false if n >= '1' && n <= '9'\n"
+    "        return false if n == 'k' && i + 2 < s.size && (s[i + 2] == '<' || s[i + 2] == '\\'')\n"
+    "      end\n"
+    "      i += 2\n"
+    "      next\n"
+    "    end\n"
+    "    if c == '['\n"
+    "      in_class = true\n"
+    "    elsif c == ']' && in_class\n"
+    "      in_class = false\n"
+    "    end\n"
+    "    i += 1\n"
+    "  end\n"
+    "  true\n"
+    "end\n\n");
+
+  /* Regexp#encoding / #fixed_encoding?: Ruby names an ASCII-only pattern
+     US-ASCII, a valid multibyte UTF-8 one UTF-8, and an invalid-UTF-8 one
+     ASCII-8BIT; only US-ASCII is not fixed-encoding. */
+  if (g.uses_re_encoding) buf_puts(&b,
+    "class SpEncoding\n"
+    "  getter name : String\n"
+    "  def initialize(@name : String)\n"
+    "  end\n"
+    "  def inspect(io : IO) : Nil\n"
+    "    io << \"#<Encoding:\"; io << @name; io << \">\"\n"
+    "  end\n"
+    "  def to_s(io : IO) : Nil\n"
+    "    io << @name\n"
+    "  end\n"
+    "end\n"
+    "def sp_re_encoding_src(s : String) : SpEncoding\n"
+    "  if !s.valid_encoding?\n"
+    "    SpEncoding.new(\"ASCII-8BIT\")\n"
+    "  else\n"
+    "    ascii = true\n"
+    "    s.each_byte { |b| ascii = false if b >= 0x80_u8 }\n"
+    "    SpEncoding.new(ascii ? \"US-ASCII\" : \"UTF-8\")\n"
+    "  end\n"
+    "end\n"
+    "def sp_re_encoding(re : Regex) : SpEncoding\n"
+    "  sp_re_encoding_src(re.source)\n"
+    "end\n"
+    "def sp_re_fixed_encoding?(re : Regex) : Bool\n"
+    "  sp_re_encoding_src(re.source).name != \"US-ASCII\"\n"
+    "end\n\n");
 
   /* `eql?`: `==` with Ruby's numeric class strictness. */
   if (g.uses_eql) buf_puts(&b,
