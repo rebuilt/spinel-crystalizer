@@ -19155,6 +19155,24 @@ static int cr_class_defines_method(CrGen *g, int ci, const char *name) {
   return 0;
 }
 
+/* Does the class `ci` (or an emitted ancestor) DEFINE `name` as its own method?
+   The analyzer registers a scope for the Struct methods it synthesizes (each,
+   each_pair, to_h, ...) too, so cr_class_defines_method cannot tell a user's
+   definition from the builtin one; this asks the scope's synthetic marker. */
+static int cr_class_own_defines(CrGen *g, int ci, const char *name) {
+  if (!name) return 0;
+  for (int p = ci, guard = 0; p >= 0 && p < g->c->nclasses && guard < 64;
+       p = g->c->classes[p].parent, guard++) {
+    for (int s = 1; s < g->c->nscopes; s++) {
+      Scope *sc = &g->c->scopes[s];
+      if (sc->class_id != p || sc->is_cmethod) continue;
+      if (!sc->name || !sp_streq(sc->name, name)) continue;
+      if (!scope_is_struct_synth(g->c, s)) return 1;
+    }
+  }
+  return 0;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -20912,6 +20930,76 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     cr_emit_expr(g, els[1], b);
     buf_puts(b, "}; end }; end)");
     return 1;
+  }
+  /* Ruby's Struct is Enumerable: `each` yields each member VALUE and `each_pair`
+     yields each (member_symbol, value) pair; both answer the receiver, and a
+     blockless `each_pair` is an Enumerator of pairs. The emitted struct has no
+     such method (a member of the name shadows it, exactly as in Ruby), so the
+     call is a Crystal build error. Emit them from the member list, with the
+     block's arity choosing the pair shape Crystal destructures: a two-parameter
+     block gets a Tuple per pair (auto-splatted), a one-parameter block the pair
+     Array Ruby yields. A block that can break answers the break value in Ruby
+     and a blockless `each` is an Enumerator, so both keep the named refusal. */
+  if (recv >= 0 && argc == 0 && name &&
+      (sp_streq(name, "each") || sp_streq(name, "each_pair")) &&
+      cr_ty_is_struct_class(g, comp_ntype(g->c, recv))) {
+    int cid = ty_object_class(comp_ntype(g->c, recv));
+    ClassInfo *sci = &g->c->classes[cid];
+    int member = 0;
+    for (int i = 0; i < sci->nivars; i++)
+      if (sci->ivars[i] && sp_streq(sci->ivars[i] + 1, name)) member = 1;
+    int pair = sp_streq(name, "each_pair");
+    if (!member && sci->is_struct && !sci->is_data && sci->nivars > 0 &&
+        !cr_class_own_defines(g, cid, name)) {
+      if (block < 0 && !pair) {
+        cr_mark_unsupported(g, id, "Struct#each without a block (Ruby answers "
+                                   "an Enumerator; only the block form is "
+                                   "translated)");
+        buf_puts(b, "nil");
+        return 1;
+      }
+      if (block >= 0 && cr_subtree_has_kind(g, block, NK_BreakNode)) {
+        cr_mark_unsupported(g, id, "Struct#each/#each_pair with a block that "
+                                   "breaks (Ruby answers the break value)");
+        buf_puts(b, "nil");
+        return 1;
+      }
+      int tuple = 0;
+      if (pair && block >= 0) {
+        int params = nt_ref(g->nt, block, "parameters");
+        int inner = params >= 0 ? nt_ref(g->nt, params, "parameters") : -1;
+        int qn = 0;
+        int rest = inner >= 0 ? nt_ref(g->nt, inner, "rest") : -1;
+        if (inner >= 0) nt_arr(g->nt, inner, "requireds", &qn);
+        if (rest >= 0 || (qn != 1 && qn != 2)) {
+          cr_mark_unsupported(g, id, "Struct#each_pair with a block of arity "
+                                     "other than one or two");
+          buf_puts(b, "nil");
+          return 1;
+        }
+        tuple = qn == 2;
+      }
+      int t = g->tmp_seq++;
+      buf_printf(b, "(begin; __spsi%d = ", t);
+      cr_emit_recv(g, recv, b);
+      if (!pair) {
+        buf_printf(b, "; __spsi%d.to_a.each", t);
+        cr_emit_block(b, g, block, 0, recv, "each");
+      } else {
+        buf_puts(b, "; [");
+        for (int i = 0; i < sci->nivars; i++) {
+          if (i) buf_puts(b, ", ");
+          if (tuple) buf_printf(b, "{:%s, ", sci->ivars[i] + 1);
+          else buf_printf(b, "[:%s, ", sci->ivars[i] + 1);
+          buf_printf(b, "__spsi%d.%s", t, sci->ivars[i] + 1);
+          if (tuple) buf_puts(b, "}"); else buf_puts(b, "]");
+        }
+        buf_puts(b, "].each");
+        if (block >= 0) cr_emit_block(b, g, block, 0, recv, "each");
+      }
+      buf_printf(b, "; __spsi%d; end)", t);
+      return 1;
+    }
   }
   /* Ruby's Array#to_h VALIDATES every element: a non-array raises TypeError
      ("wrong element type Integer at 1 (expected array)"), a non-pair array

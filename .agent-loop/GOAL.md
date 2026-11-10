@@ -3424,6 +3424,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_struct_to_h_block` and `test_struct_to_h_block_key`
       BUILDFAIL→**PASS** over a two-program manifest delta, 0 regressions, so the
       next adoption should read **PASS 1,788 / DIFF 32 / BUILDFAIL 182 /
+      REFUSED 7,155**. Iteration 871 adds Struct's own iterators: `each` (block
+      form, through `to_a`, answering the receiver) and `each_pair` (a
+      two-parameter block over `{:sym, value}` Tuples, one parameter and the
+      blockless form over `[:sym, value]` Arrays), with a blockless `each` and a
+      breaking block named refusals — `test_struct_member_iterator_names`
+      BUILDFAIL→**PASS** over a one-program manifest delta, 0 regressions, so the
+      next adoption should read **PASS 1,789 / DIFF 32 / BUILDFAIL 181 /
       REFUSED 7,155**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**

@@ -7877,6 +7877,27 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 871: Struct's `each`/`each_pair` (1 BUILDFAIL→PASS) (2026-11-10)
+
+Ruby's Struct includes Enumerable: `each` yields each member VALUE, `each_pair`
+each (member symbol, value) pair; the generated Crystal struct has neither, so
+any block form was a build error. Probes: the block and blockless overloads
+coexist on one struct; a one-parameter block auto-splats a TUPLE yield but not
+an Array one, so the pair shape follows the block's arity; and the analyzer
+registers scopes for the Struct methods it synthesizes, so
+`cr_class_defines_method` cannot tell a user's `each` from the builtin one
+(`scope_is_struct_synth` is the discriminator — new `cr_class_own_defines`).
+The call arm now emits `(begin; t = recv; t.to_a.each <block>; t; end)` for
+`each`, `[{:a, t.a}, …].each <block>` for a two-parameter `each_pair` block and
+`[[:a, t.a], …].each …` for its one-parameter and blockless forms; a blockless
+`each` (Ruby's Enumerator) and a block that can `break` are NAMED refusals.
+`test_struct_member_iterator_names` BUILDFAIL→**PASS**, byte-identical to CRuby;
+manifest delta exactly that program, and the 41 baselined PASSes that mention
+`Struct.new` all hold. Gate green (`JOBS=12`; manifest PASS, inventory PASS at
+32 rows, ledger agree=109 refuse=18 diverge=2). Counts at HEAD: **PASS 1,789 /
+DIFF 32 / EXITDIFF 2 / BUILDFAIL 181 / REFUSED 7,155**. Recorded in
+`experiments/2026-11-10-struct-iterators.md`.
+
 ### M3 iteration 870: `Struct#to_h` with a block (2 BUILDFAIL→PASS) (2026-11-10)
 
 The emitter already synthesizes the no-block `to_h` (`{ :x => @x }`) for every

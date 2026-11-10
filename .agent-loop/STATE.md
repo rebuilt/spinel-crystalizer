@@ -1,15 +1,45 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 870: `Struct#to_h` with a block — 2 BUILDFAIL→PASS)
-Base commit: `f406c3e15` (iteration 869; this commit adds 870)
+Last updated: 2026-11-10 (iteration 871: Struct's `each`/`each_pair` — 1 BUILDFAIL→PASS)
+Base commit: `98a2d1682` (iteration 870; this commit adds 871)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,786** adopted from the delta run `20261110-043700` (taken at the
 iteration-868 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). **1,788 at HEAD** (iteration 870 landed
-after it); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0 rows
-owed**); BUILDFAIL **182 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,155**
-(2,004 emitted). Corpus is **9,159** programs.
+1.19.1, the driver's PATH compiler). **1,789 at HEAD** (iterations 870–871
+landed after it); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0
+rows owed**); BUILDFAIL **181 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+**7,155** (2,004 emitted). Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,786 PASS).
+
+Status (iteration 871, 2026-11-10): **Struct's `each` and `each_pair` (1
+BUILDFAIL→PASS).**
+Ruby's Struct includes Enumerable: `each` yields each member VALUE and
+`each_pair` each (member symbol, value) pair, both answering the receiver (a
+blockless `each_pair` is an Enumerator of pairs). The generated Crystal struct
+has neither, so any block form was a build error. Probes: the block and
+blockless overloads coexist on one struct; a one-parameter block auto-splats a
+TUPLE yield but not an Array one, so the pair shape must follow the block's
+arity; and the analyzer registers SCOPES for the Struct methods it synthesizes,
+so `cr_class_defines_method` cannot tell a user's `each` from the builtin —
+`scope_is_struct_synth` (already exported) is the discriminator, now wrapped as
+`cr_class_own_defines`. The call arm emits
+`(begin; t = recv; t.to_a.each <block>; t; end)` for `each`,
+`[{:a, t.a}, …].each <block>` for a two-parameter `each_pair` block, and
+`[[:a, t.a], …].each …` for its one-parameter and blockless forms; a blockless
+`each` (Ruby's Enumerator) and a block that can `break` stay NAMED refusals.
+`test_struct_member_iterator_names` BUILDFAIL→**PASS**, byte-identical to CRuby;
+manifest delta exactly that program and the 41 baselined PASSes that mention
+`Struct.new` all hold. Gate green (`JOBS=12`; manifest PASS, inventory PASS at
+32 rows, ledger agree=109 refuse=18 diverge=2). Counts at HEAD: **PASS 1,789 /
+DIFF 32 / EXITDIFF 2 / BUILDFAIL 181 / REFUSED 7,155**. Recorded in
+`experiments/2026-11-10-struct-iterators.md`. Next frontier,
+evidence-ordered: (1) Struct's remaining Enumerable surface
+(`each_with_index`, `map`/`select` over a struct, the blockless `each`
+Enumerator); (2) the nil-extension element model (largest coherent
+representation rung; `test_nil_narrowing_flag_window`, the `copy_from`
+cluster); (3) the boxed-container model (one emitted spelling per
+poly-container parameter); (4) the remaining `undefined constant` singletons
+(`File::LOCK_EX`, `OpenStruct`); (5) `Dir` position/fileno.
 
 Status (iteration 870, 2026-11-10): **`Struct#to_h` with a block (2
 BUILDFAIL→PASS).**
