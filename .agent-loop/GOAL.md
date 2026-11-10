@@ -3223,6 +3223,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       (sub) match — `test_sub_gsub_hash_any_values` REFUSED→**PASS**; manifest
       delta 2 programs (the other holds PASS); counts at HEAD **PASS 1,759 /
       DIFF 32 / BUILDFAIL 198 / REFUSED 7,168**.
+      Iteration 843 answers the MatchData face of `$~`: `pre_match`/`post_match`
+      through `SpLM.pre`/`SpLM.post` and `to_s` as the whole match, gated on
+      `match_in_method` so a program whose methods match keeps its refusal —
+      `test_match_tilde_pre_post` REFUSED→**PASS**; manifest delta exactly 1
+      program; counts at HEAD **PASS 1,760 / DIFF 32 / BUILDFAIL 198 / REFUSED
+      7,167**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

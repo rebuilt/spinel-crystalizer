@@ -7877,6 +7877,27 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 843: the MatchData face of `$~` (1 REFUSED→PASS) (2026-11-09)
+
+`$~.pre_match`/`$~.post_match`/`$~.to_s` are the text before/after the match and
+the whole match — the same registers the backref globals read. Call arms route
+them to the existing `SpLM.pre`/`SpLM.post`/`SpLM.get.not_nil![0]`. Measured
+alongside: `$~.size` (Ruby's named-group-only count) cannot land yet because a
+MatchData held in a local (`m1[3]` on an unmatched group) still has Crystal's
+raising index rather than Ruby's nil, so that arm was dropped; and a `$~` face
+read in a program whose METHODS match needs a per-frame slot, so
+`cr_scan_last_match` records `match_in_method` and the face arm keeps the named
+refusal there (the first attempt claimed it and turned
+`test_regexp_globals_saved_frame_gc` REFUSED→DIFF; a blanket gate on every
+backref read was also measured and REGRESSED `test_regexp_new_literal`
+PASS→REFUSED, whose top-level match follows the method call).
+`test_match_tilde_pre_post` REFUSED→**PASS**, byte-identical to CRuby (five
+lines). Manifest delta is exactly 1 program. No PASS regression, no new DIFF.
+Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=109
+refuse=18). Counts at HEAD: **PASS 1,760 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 198
+/ REFUSED 7,167**. Recorded in
+`experiments/2026-11-09-matchdata-face-pre-post.md`.
+
 ### M3 iteration 842: `gsub`/`sub` with a Hash replacement — Ruby's key-miss rule (1 REFUSED→PASS) (2026-11-09)
 
 The first piece of the gsub/sub producer family iteration 841 parked (see that

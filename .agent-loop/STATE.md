@@ -1,16 +1,41 @@
 # Loop state
 
-Last updated: 2026-11-09 (iteration 842: gsub/sub Hash-replacement key-miss rule — 1 REFUSED→PASS)
-Base commit: `afab45d73` (iteration 841; this commit adds 842)
+Last updated: 2026-11-09 (iteration 843: the MatchData face of `$~` — 1 REFUSED→PASS)
+Base commit: `1ffed4c43` (iteration 842; this commit adds 843)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,755** adopted from the FULL run `20261109-221525` (taken at the
 iteration-836 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). **1,759 at HEAD** (the run contains
-817–836; 838 +1, 839 +2 and 842 +1 landed after it); DIFF **32** (0
+1.19.1, the driver's PATH compiler). **1,760 at HEAD** (the run contains
+817–836; 838 +1, 839 +2, 842 +1 and 843 +1 landed after it); DIFF **32** (0
 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **198 at
 HEAD** (0 are recorded exposures); EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,168 at HEAD**. Corpus is **9,159** programs.
+BUILDTIMEOUT 0; REFUSED **7,167 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,755 PASS).
+
+Status (iteration 843, 2026-11-09): **the MatchData face of `$~` (1
+REFUSED→PASS).**
+`$~.pre_match`/`$~.post_match`/`$~.to_s` are the text before/after the match and
+the whole match — the same registers the backref globals read. Call arms route
+them to the existing `SpLM.pre`/`SpLM.post`/`SpLM.get.not_nil![0]`. Measured
+alongside: `$~.size` (Ruby's named-group-only count) cannot land yet because a
+MatchData held in a local (`m1[3]` on an unmatched group) still has Crystal's
+raising index instead of Ruby's nil; and a `$~` face read in a program whose
+METHODS match needs a per-frame slot, so `cr_scan_last_match` records
+`match_in_method` and the face arm keeps the named refusal there (the first
+attempt claimed it and turned `test_regexp_globals_saved_frame_gc`
+REFUSED→DIFF; a blanket gate on every backref read was also measured and
+REGRESSED `test_regexp_new_literal` PASS→REFUSED, whose top-level match follows
+the method call). `test_match_tilde_pre_post` REFUSED→**PASS**, byte-identical
+to CRuby (five lines). Manifest delta is exactly 1 program. No PASS regression,
+no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger
+agree=109 refuse=18). Counts at HEAD: **PASS 1,760 / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 198 / REFUSED 7,167**. Recorded in
+`experiments/2026-11-09-matchdata-face-pre-post.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,760; (2) the
+per-scope backref slot (the frame rule; then `$~.size` and the method-local
+producers); (3) a MatchData held in a local needs Ruby's nil index
+(`m1[3]` on an unmatched group); (4) the rest of the gsub/sub family; (5) the
+Hash/Array store kind clusters.
 
 Status (iteration 842, 2026-11-09): **`gsub`/`sub` with a Hash replacement —
 Ruby's key-miss rule (1 REFUSED→PASS).**

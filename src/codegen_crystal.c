@@ -389,6 +389,9 @@ typedef struct {
                            reopen is appended only then. */
   int uses_strx_index;  /* a String/Symbol receiver's []/slice on a union (or a
                            Symbol) went through sp_strx_index; appended then. */
+  int match_in_method;  /* a regexp match producer runs inside a user method: the
+                           per-program SpLM slot cannot keep a caller's backref,
+                           so backref reads keep their named refusal. */
   int uses_case_eq;     /* a `case ... when <Regexp>` / `re === x` was lowered to
                            SpLM.case_eq so the backref is recorded. */
   int uses_gsub_hash;   /* a gsub/sub with a Hash replacement went through
@@ -18047,6 +18050,16 @@ static void cr_scan_last_match(CrGen *g) {
     if (k != NK_CallNode) continue;
     const char *cn = nt_str(g->nt, id, "name");
     if (!cn) continue;
+    /* A match producer inside a user method breaks the per-program backref
+       slot (Ruby's `$~` is per frame): remember it so a backref read is
+       refused rather than answered from a clobbered slot. */
+    if (sp_streq(cn, "=~") || sp_streq(cn, "!~") || sp_streq(cn, "match") ||
+        sp_streq(cn, "match?") || sp_streq(cn, "gsub") || sp_streq(cn, "gsub!") ||
+        sp_streq(cn, "sub") || sp_streq(cn, "sub!") || sp_streq(cn, "scan") ||
+        sp_streq(cn, "===")) {
+      Scope *msc = comp_scope_of(g->c, id);
+      if (msc && msc->def_node >= 0) g->match_in_method = 1;
+    }
     if (sp_streq(cn, "scan") || sp_streq(cn, "!~")) {
       g->match_producer_unmodelled = 1;
       continue;
@@ -27252,6 +27265,31 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
       buf_printf(b, ", %s)", sp_streq(name, "sub!") ? "true" : "false");
     }
     return;
+  }
+
+  /* The MatchData FACE of `$~`: pre_match / post_match / to_s / size /
+     length, answered from the SpLM slot (Ruby's MatchData#size counts only
+     the named groups when the pattern has any). */
+  if (recv >= 0 && block < 0 && argc == 0 &&
+      nt_kind(g->nt, recv) == NK_GlobalVariableReadNode &&
+      sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "", "$~") &&
+      !g->match_producer_unmodelled && !g->match_in_method &&
+      !cr_user_method_ok(g, name, TY_MATCHDATA, 0)) {
+    if (sp_streq(name, "pre_match")) {
+      g->uses_last_match = 1;
+      buf_puts(b, "SpLM.pre");
+      return;
+    }
+    if (sp_streq(name, "post_match")) {
+      g->uses_last_match = 1;
+      buf_puts(b, "SpLM.post");
+      return;
+    }
+    if (sp_streq(name, "to_s")) {
+      g->uses_last_match = 1;
+      buf_puts(b, "SpLM.get.not_nil![0]");
+      return;
+    }
   }
 
   /* Record the match of `=~` / `match` in the SpLM backref slot when the
