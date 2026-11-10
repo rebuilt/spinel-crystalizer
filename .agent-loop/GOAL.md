@@ -3438,7 +3438,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       ivar-reading block refused by name — `test_issue_2956`
       BUILDFAIL→**PASS** over a one-program manifest delta, 0 regressions, so the
       next adoption should read **PASS 1,790 / DIFF 32 / BUILDFAIL 180 /
-      REFUSED 7,155**.
+      REFUSED 7,155**. Iteration 873 lands `File#chown(nil, nil)` (Ruby passes
+      `-1` for each nil and answers 0; Crystal takes Ints and answers Nil) —
+      `test_issue_3104` BUILDFAIL→**PASS** over a one-program manifest delta, 0
+      regressions, so the next adoption should read **PASS 1,791 / DIFF 32 /
+      BUILDFAIL 179 / REFUSED 7,155**. Two slices of the nil-extension family
+      were measured and reverted the same turn (a fresh-literal `concat` box,
+      and the `String`/`SpStr` grapheme reopen, which needs the poly
+      `each_char` else-arm first).
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

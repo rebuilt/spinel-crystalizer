@@ -7877,6 +7877,30 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 873: `File#chown(nil, nil)` (1 BUILDFAIL→PASS) (2026-11-10)
+
+The nil-extension element model was re-measured and is still larger than one
+iteration; two bounded slices of it were built, measured and REVERTED (see the
+note). The landed item is a single seam: Ruby's `File#chown(nil, nil)` passes
+`-1` for each nil (rb_file_chown), the kernel changes nothing, and Ruby answers
+`0`, while Crystal's `File#chown` takes Ints and answers Nil. A call arm spells
+the two-literal-nil form as `(begin; (<recv>).chown(-1, -1); 0 end)`; any other
+argument keeps its path and a user-defined `chown` keeps its own.
+`test_issue_3104` BUILDFAIL→**PASS**, byte-identical to CRuby; manifest delta
+exactly that program.
+
+The reverted measurements are recorded in
+`experiments/2026-11-10-chown-and-widening-dead-ends.md`: boxing a `concat` onto
+a fresh array literal is correct for `["q"].concat([1, 2])` but corpus-neutral
+(the one program needs the whole fresh-array widening family: builtin-call and
+method-value receivers, `insert`, `push` onto a `map` result), and the gated
+`String`/`SpStr` grapheme reopen makes `poly_string_iter_user_owns_name` build
+and agree on its grapheme lines but leaves it raising at `sp_each_char(Chars)` —
+the poly block-form `each_char`/`each_byte`/`each_line` helpers need the
+receiver's own method as their else arm. Gate green (`JOBS=12`; manifest PASS,
+inventory PASS at 32 rows, ledger agree=109 refuse=18 diverge=2). Counts at
+HEAD: **PASS 1,791 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 179 / REFUSED 7,155**.
+
 ### M3 iteration 872: `instance_eval`/`instance_exec` (1 BUILDFAIL→PASS) (2026-11-10)
 
 Ruby's BasicObject#instance_eval runs a block with SELF rebound to the receiver

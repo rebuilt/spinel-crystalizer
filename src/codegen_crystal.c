@@ -16014,6 +16014,20 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's File#chown(nil, nil) leaves the owner and the group alone (rb passes
+     -1 for each nil, the kernel changes nothing) and answers 0; Crystal's
+     File#chown takes Ints only and answers Nil. Spell the -1 pair and Ruby's 0
+     for the two-literal-nil form; any other argument keeps its path (a general
+     nil-to--1 rewrite waits until a program needs it). */
+  if (recv >= 0 && block < 0 && argc == 2 && sp_streq(name, "chown") &&
+      nt_kind(g->nt, argv[0]) == NK_NilNode &&
+      nt_kind(g->nt, argv[1]) == NK_NilNode &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    buf_puts(b, "(begin; (");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ").chown(-1, -1); 0 end)");
+    return 1;
+  }
   /* A concat into a pinned Array(SpValue) boxes each source element. The
      source can be a concrete array of a different element type; Crystal's
      native concat then tries to copy Pointer(Int64) into Pointer(SpValue). */

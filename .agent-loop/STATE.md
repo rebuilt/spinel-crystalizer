@@ -1,15 +1,47 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 872: `instance_eval`/`instance_exec` — 1 BUILDFAIL→PASS)
-Base commit: `9d9ac5af7` (iteration 871; this commit adds 872)
+Last updated: 2026-11-10 (iteration 873: `File#chown(nil, nil)` — 1 BUILDFAIL→PASS)
+Base commit: `6c023430b` (iteration 872; this commit adds 873)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,786** adopted from the delta run `20261110-043700` (taken at the
 iteration-868 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). **1,790 at HEAD** (iterations 870–872
+1.19.1, the driver's PATH compiler). **1,791 at HEAD** (iterations 870–873
 landed after it); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0
-rows owed**); BUILDFAIL **180 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+rows owed**); BUILDFAIL **179 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
 **7,155** (2,004 emitted). Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,786 PASS).
+
+Status (iteration 873, 2026-11-10): **`File#chown(nil, nil)` (1
+BUILDFAIL→PASS).**
+The nil-extension element model (iteration 872's item 1) was re-measured and is
+still larger than one iteration. Two bounded slices of that family were built,
+measured and REVERTED; the landed item is a single seam. Ruby's
+`File#chown(nil, nil)` passes `-1` for each nil (rb_file_chown), the kernel
+changes nothing and Ruby answers 0, while Crystal's `File#chown` takes Ints and
+answers Nil. A call arm spells the two-literal-nil form as
+`(begin; (<recv>).chown(-1, -1); 0 end)`; any other argument keeps its path and a
+user-defined `chown` keeps its own. `test_issue_3104` BUILDFAIL→**PASS**,
+byte-identical to CRuby; manifest delta exactly that program. Measured dead ends
+(recorded in `experiments/2026-11-10-chown-and-widening-dead-ends.md`): (a)
+boxing `concat` onto a fresh array literal is correct for
+`["q"].concat([1, 2])` but corpus-neutral — `test/concat_value_unheld_receiver`
+needs the whole fresh-array widening family (builtin-call and method-value
+receivers, `insert`, `push` onto a `map` result); (b) the gated
+`String`/`SpStr` grapheme reopen makes `poly_string_iter_user_owns_name` BUILD
+and agree on its grapheme lines, but it then raises at `sp_each_char(Chars)`
+because the poly block form of `each_char`/`each_byte`/`each_line` is emitted as
+the String-only helper with a NoMethodError fallback. Gate green (`JOBS=12`;
+manifest PASS, inventory PASS at 32 rows, ledger agree=109 refuse=18 diverge=2).
+Counts at HEAD: **PASS 1,791 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 179 / REFUSED
+7,155**. Next frontier, evidence-ordered: (1) the poly block-form
+`each_char`/`each_byte`/`each_line`/`each_grapheme_cluster` dispatch with the
+receiver's own method as the else arm (unblocks
+`poly_string_iter_user_owns_name` together with the recorded grapheme prelude);
+(2) the fresh-array widening family for `concat`/`insert`/`push` (piece (a)
+above); (3) `exit` with a poly status (`exit_poly_status`: `Int64 | String` into
+Crystal's `exit`); (4) the nilable-parameter model for `issue_3211`
+(`crash(maybe_string(true))` passes `String | Nil` to a `String` parameter);
+(5) the nil-extension element model itself.
 
 Status (iteration 872, 2026-11-10): **`BasicObject#instance_eval` and
 `#instance_exec` (1 BUILDFAIL→PASS).**
