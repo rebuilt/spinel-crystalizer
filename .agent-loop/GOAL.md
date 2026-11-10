@@ -3217,6 +3217,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       program into a build error or a wrong answer, so they were reverted.
       Counts unchanged at **PASS 1,758 / DIFF 32 / BUILDFAIL 198 / REFUSED
       7,169**.
+      Iteration 842 lands the first piece of that family: a gated
+      `sp_gsub_hash` implementing Ruby's Hash-replacement rule (a key miss
+      substitutes ""), with the backref recorded at the last (gsub) or first
+      (sub) match — `test_sub_gsub_hash_any_values` REFUSED→**PASS**; manifest
+      delta 2 programs (the other holds PASS); counts at HEAD **PASS 1,759 /
+      DIFF 32 / BUILDFAIL 198 / REFUSED 7,168**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

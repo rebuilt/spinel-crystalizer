@@ -7877,6 +7877,27 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 842: `gsub`/`sub` with a Hash replacement — Ruby's key-miss rule (1 REFUSED→PASS) (2026-11-09)
+
+The first piece of the gsub/sub producer family iteration 841 parked (see that
+experiment note). Measured CRuby: a Hash replacement substitutes
+`hash[match] || ""` (a key MISS is the empty string, a nil value too), a String
+pattern is a literal regexp, `gsub` records its last match in `$~` and `sub` its
+match, and the in-place forms mutate the receiver. Crystal's own Hash
+replacement KEEPS the matched text on a miss. A gated
+`sp_gsub_hash(s, pat, h, sub_only)` scans the matches with Ruby's rule and
+records the last/first match in SpLM; the emitter routes a no-block
+`gsub`/`sub` on a definite String with a String-keyed Hash replacement through
+it, and the in-place forms on a local receiver too (an SpStr is written back
+with `replace`, a plain String local rebound), with the SpStr mutator arm
+excluding that shape. `test_sub_gsub_hash_any_values` REFUSED→**PASS**,
+byte-identical to CRuby (17 lines); manifest delta 2 programs
+(`test_regexp_sub_gsub_realloc` re-emitted and still PASSes). No PASS
+regression, no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32
+rows, ledger agree=109 refuse=18). Counts at HEAD: **PASS 1,759 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 198 / REFUSED 7,168**. Recorded in
+`experiments/2026-11-09-gsub-hash-miss-rule.md`.
+
 ### M3 iteration 840: adopted the driver's full run `20261109-221525` (baseline 1,755 PASS) (2026-11-09)
 
 The driver's full run at the iteration-836 HEAD reports **PASS 1,755 / DIFF 32 /

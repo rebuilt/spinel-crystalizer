@@ -1,16 +1,42 @@
 # Loop state
 
-Last updated: 2026-11-09 (iteration 841: gsub/sub producer family measured and parked; no source change)
-Base commit: `badf265ef` (iteration 840; this commit adds 841)
+Last updated: 2026-11-09 (iteration 842: gsub/sub Hash-replacement key-miss rule — 1 REFUSED→PASS)
+Base commit: `afab45d73` (iteration 841; this commit adds 842)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,755** adopted from the FULL run `20261109-221525` (taken at the
 iteration-836 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). **1,758 at HEAD** (the run contains
-817–836; 838 +1 and 839 +2 landed after it); DIFF **32** (0
+1.19.1, the driver's PATH compiler). **1,759 at HEAD** (the run contains
+817–836; 838 +1, 839 +2 and 842 +1 landed after it); DIFF **32** (0
 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **198 at
 HEAD** (0 are recorded exposures); EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,169 at HEAD**. Corpus is **9,159** programs.
+BUILDTIMEOUT 0; REFUSED **7,168 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,755 PASS).
+
+Status (iteration 842, 2026-11-09): **`gsub`/`sub` with a Hash replacement —
+Ruby's key-miss rule (1 REFUSED→PASS).**
+The first piece of iteration 841's parked gsub/sub family. Measured CRuby: a
+Hash replacement substitutes `hash[match] || ""` (a key MISS is the empty
+string, a nil value too), a String pattern is a literal regexp, `gsub` records
+its LAST match in `$~` and `sub` its match, and the in-place forms mutate the
+receiver. Crystal's own Hash replacement KEEPS the matched text on a miss, so
+the call cannot ride its overload. A gated `sp_gsub_hash(s, pat, h, sub_only)`
+scans the matches with Ruby's rule and records the last/first match in SpLM;
+the emitter routes a no-block `gsub`/`sub` on a definite String with a
+String-keyed Hash replacement through it, and the in-place forms on a local
+receiver too (an SpStr is written back with `replace`, a plain String local
+rebound), with the SpStr mutator arm excluding that shape. The scan treats only
+the unrecorded shapes (a block, a String replacement, a non-String receiver) as
+unmodelled. `test_sub_gsub_hash_any_values` REFUSED→**PASS**, byte-identical to
+CRuby (17 lines); manifest delta 2 programs (`test_regexp_sub_gsub_realloc`
+re-emitted and still PASSes). No PASS regression, no new DIFF. Gate green
+(`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=109 refuse=18).
+Counts at HEAD: **PASS 1,759 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 198 / REFUSED
+7,168**. Recorded in `experiments/2026-11-09-gsub-hash-miss-rule.md`. Next
+frontier, evidence-ordered: (1) the next full (driver) run to confirm 1,759; (2)
+the rest of the gsub/sub family (a run-time `match` dispatch for a
+String-or-Regexp receiver; block-form per-iteration `$~`); (3) the per-scope
+(frame-local) backref slot; (4) the Hash/Array store kind clusters; (5) the
+immutable-String `<<` bucket.
 
 Status (iteration 841, 2026-11-09): **the gsub/sub backref producer family —
 measured, no source change.**

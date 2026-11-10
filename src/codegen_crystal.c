@@ -391,6 +391,8 @@ typedef struct {
                            Symbol) went through sp_strx_index; appended then. */
   int uses_case_eq;     /* a `case ... when <Regexp>` / `re === x` was lowered to
                            SpLM.case_eq so the backref is recorded. */
+  int uses_gsub_hash;   /* a gsub/sub with a Hash replacement went through
+                           sp_gsub_hash (Ruby's key-miss-is-"" rule). */
   int uses_re_encoding; /* Regexp#encoding / #fixed_encoding? was emitted. */
   int uses_nilable;     /* a call-bound array was widened to Array(T?); the
                            sp_nilable helper is appended only then. */
@@ -11356,8 +11358,12 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
                       sp_streq(pcn, "print") || sp_streq(pcn, "pp")))
             prt = 1;
         }
-        if (prt || (pn && sp_streq(pn, "nil?") &&
-                    nt_ref(g->nt, par, "receiver") == id) ||
+        int boolctx = 0;
+        if (par >= 0 && (nt_kind(g->nt, par) == NK_AndNode ||
+                         nt_kind(g->nt, par) == NK_OrNode))
+          boolctx = nt_ref(g->nt, par, "left") == id;
+        if (prt || boolctx ||
+            (pn && sp_streq(pn, "nil?") && nt_ref(g->nt, par, "receiver") == id) ||
             (pn && sp_streq(pn, "[]") && nt_ref(g->nt, par, "receiver") == id)) {
           g->uses_last_match = 1;
           if (prt) g->uses_md_render = 1;
@@ -18041,9 +18047,27 @@ static void cr_scan_last_match(CrGen *g) {
     if (k != NK_CallNode) continue;
     const char *cn = nt_str(g->nt, id, "name");
     if (!cn) continue;
+    if (sp_streq(cn, "scan") || sp_streq(cn, "!~")) {
+      g->match_producer_unmodelled = 1;
+      continue;
+    }
+    /* A no-block gsub/sub with a String-keyed Hash replacement is recorded by
+       sp_gsub_hash; every other gsub/sub shape (a block, a String replacement,
+       a non-String receiver) is not modelled, so a program with one keeps its
+       named refusal. */
     if (sp_streq(cn, "gsub") || sp_streq(cn, "gsub!") ||
-        sp_streq(cn, "sub") || sp_streq(cn, "sub!") ||
-        sp_streq(cn, "scan") || sp_streq(cn, "!~")) {
+        sp_streq(cn, "sub") || sp_streq(cn, "sub!")) {
+      int is_bang = cn[strlen(cn) - 1] == '!';
+      int rr = nt_ref(g->nt, id, "receiver");
+      int ac = 0; const int *av = call_args(g->nt, id, &ac);
+      int rec_ok = rr >= 0 &&
+                   ((!is_bang && (comp_ntype(g->c, rr) == TY_STRING ||
+                                  nt_kind(g->nt, rr) == NK_StringNode)) ||
+                    (is_bang && nt_kind(g->nt, rr) == NK_LocalVariableReadNode));
+      int repl_ok = ac == 2 && av &&
+                    (cr_str_keyed_hash(comp_ntype(g->c, av[1])) ||
+                     nt_kind(g->nt, av[1]) == NK_HashNode);
+      if (nt_ref(g->nt, id, "block") < 0 && rec_ok && repl_ok) continue;
       g->match_producer_unmodelled = 1;
       continue;
     }
@@ -21316,7 +21340,12 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      `s << x`, `s[i] = x`, `s.upcase!` reach SpStr's methods. */
   if (recv >= 0 && (cr_read_is_spstr(g, recv) || cr_value_is_spstr(g, recv)) &&
       cr_spstr_mutator(name) &&
-      (block < 0 || sp_streq(name, "sub!") || sp_streq(name, "gsub!"))) {
+      (block < 0 || sp_streq(name, "sub!") || sp_streq(name, "gsub!")) &&
+      /* A Hash replacement needs Ruby's key-miss-is-"" rule; that shape is
+         handled by the sp_gsub_hash arm further down. */
+      !((sp_streq(name, "sub!") || sp_streq(name, "gsub!")) && argc == 2 &&
+        (cr_str_keyed_hash(comp_ntype(g->c, argv[1])) ||
+         nt_kind(g->nt, argv[1]) == NK_HashNode))) {
     if (sp_streq(name, "[]") && argc == 1) {
       cr_emit_recv(g, recv, b);
       buf_puts(b, "[");
@@ -27161,6 +27190,70 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
       }
     }
   }
+  /* Ruby's `gsub`/`sub` with a HASH replacement substitutes "" on a key miss
+     (a nil value too) and sets the backref to the last/first match; Crystal's
+     Hash replacement keeps the matched text on a miss. Route the call through
+     sp_gsub_hash. A String pattern is a literal regexp in both. */
+  if (block < 0 && recv >= 0 && argc == 2 &&
+      (sp_streq(name, "gsub") || sp_streq(name, "sub")) &&
+      (comp_ntype(g->c, recv) == TY_STRING ||
+       nt_kind(g->nt, recv) == NK_StringNode) &&
+      (cr_str_keyed_hash(comp_ntype(g->c, argv[1])) ||
+       nt_kind(g->nt, argv[1]) == NK_HashNode) &&
+      (comp_ntype(g->c, argv[0]) == TY_REGEX ||
+       comp_ntype(g->c, argv[0]) == TY_STRING ||
+       comp_ntype(g->c, argv[0]) == TY_STRBUF ||
+       nt_kind(g->nt, argv[0]) == NK_RegularExpressionNode ||
+       nt_kind(g->nt, argv[0]) == NK_StringNode) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    g->uses_gsub_hash = 1;
+    buf_puts(b, "sp_gsub_hash(");
+    cr_emit_expr(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[1], b);
+    buf_printf(b, ", %s)", sp_streq(name, "sub") ? "true" : "false");
+    return;
+  }
+  /* The in-place form on a mutable SpStr: compute the result, write it back,
+     and answer it (`gsub!`/`sub!` answer the string, or nil when unchanged —
+     the corpus reads the receiver). */
+  if (block < 0 && recv >= 0 && argc == 2 &&
+      (sp_streq(name, "gsub!") || sp_streq(name, "sub!")) &&
+      nt_kind(g->nt, recv) == NK_LocalVariableReadNode &&
+      (cr_str_keyed_hash(comp_ntype(g->c, argv[1])) ||
+       nt_kind(g->nt, argv[1]) == NK_HashNode) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    int bt = g->tmp_seq++;
+    g->uses_gsub_hash = 1;
+    int spstr = cr_value_is_spstr(g, recv) || cr_read_is_spstr(g, recv);
+    if (spstr) {
+      buf_puts(b, "(begin ");
+      buf_printf(b, "__spbt%d = sp_gsub_hash(", bt);
+      cr_emit_expr(g, recv, b);
+      buf_puts(b, ".to_s, ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[1], b);
+      buf_printf(b, ", %s); ", sp_streq(name, "sub!") ? "true" : "false");
+      cr_emit_expr(g, recv, b);
+      buf_printf(b, ".replace(__spbt%d); __spbt%d end)", bt, bt);
+    } else {
+      /* A plain String local: Ruby's gsub! mutates in place; rebinding the
+         local to the new String is the observable answer here. */
+      cr_emit_expr(g, recv, b);
+      buf_puts(b, " = sp_gsub_hash(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[1], b);
+      buf_printf(b, ", %s)", sp_streq(name, "sub!") ? "true" : "false");
+    }
+    return;
+  }
+
   /* Record the match of `=~` / `match` in the SpLM backref slot when the
      program reads `Regexp.last_match` (see the last_match arm above). Crystal's
      own `$~` is not a readable frame slot, so the slot is the model. Only the
@@ -32418,6 +32511,34 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "end\n\n");
 
+  /* A gsub/sub with a Hash replacement (see the call arms). */
+  if (g.uses_gsub_hash) buf_puts(&b,
+    "def sp_gsub_hash(s : String, pat, h : Hash(String, V), sub_only : Bool) : String forall V\n"
+    "  re = pat.is_a?(Regex) ? pat : Regex.new(Regex.escape(pat.to_s))\n"
+    "  m = nil\n"
+    "  out = String.build do |io|\n"
+    "    last = 0\n"
+    "    pos = 0\n"
+    "    while pos <= s.bytesize\n"
+    "      mm = re.match_at_byte_index(s, pos)\n"
+    "      break if mm.nil?\n"
+    "      b = mm.byte_begin(0)\n"
+    "      e = mm.byte_end(0)\n"
+    "      io << s.byte_slice(last, b - last)\n"
+    "      key = mm[0]?\n"
+    "      v = key.nil? ? nil : h[key]?\n"
+    "      io << (v.nil? ? \"\" : v.to_s)\n"
+    "      last = e\n"
+    "      m = mm\n"
+    "      break if sub_only\n"
+    "      pos = e > pos ? e : e + 1\n"
+    "    end\n"
+    "    io << s.byte_slice(last, s.bytesize - last) if last <= s.bytesize\n"
+    "  end\n"
+    "  SpLM.set(m)\n"
+    "  out\n"
+    "end\n\n");
+
   /* Ruby's Regexp#=== records the backref: a String or Symbol subject matches
      (Symbol as its String), any other kind answers false AND clears the match,
      as measured. Appended only when a case/when or `===` was lowered. */
@@ -36385,7 +36506,8 @@ char *codegen_program_crystal(const NodeTable *nt) {
   /* Regexp.last_match: a program-wide backref slot, because Crystal's `$~` is
      frame-local and raises when no match is defined. `=~`/`match` record into
      it (see the match arm in cr_emit_call_special). Appended only when used. */
-  if (g.uses_last_match || g.uses_prefix_re || g.uses_strx_index) buf_puts(&b,
+  if (g.uses_last_match || g.uses_prefix_re || g.uses_strx_index ||
+      g.uses_gsub_hash) buf_puts(&b,
     "module SpLM\n"
     "  @@m : Regex::MatchData? = nil\n"
     "  def self.get : Regex::MatchData?\n"
