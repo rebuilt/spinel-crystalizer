@@ -7877,6 +7877,34 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 880: a fresh array that a foreign element joins becomes the boxed carrier (1 BUILDFAIL→PASS) (2026-11-10)
+
+Ruby's arrays are heterogeneous, so `[1].concat(["s"])`, `flts().push(1)` and
+`[1].insert(0, "s")` all answer an array holding both kinds. Every receiver in
+`test/concat_value_unheld_receiver` is a FRESH array — a literal, or a call that
+builds one (`def strs = ["s"]`, `K.make()`, `"a b".split`, `[3,1].sort`,
+`(1..3).to_a`, `[1.5].map { }`) — and Crystal's `Array(T)#concat`/`#insert` and
+`sp_store_any` are exactly typed (`Pointer(T)#copy_from` has no widening form),
+while the existing `of T?` literal arm widened toward the RECEIVER's kind and
+copied nothing. A gated helper family (`uses_widen_boxed`: `sp_boxed_arr`,
+`sp_concat_boxed`, `sp_concat_boxed_n`, `sp_push_boxed`, `sp_unshift_boxed`,
+`sp_insert_boxed`) copies such a value into the boxed carrier, which holds every
+kind; the emitter decides with element TOKENS
+(`cr_arr_elem_token`/`cr_scalar_elem_token`, "MIXED" for a disagreeing literal)
+and only for receivers `cr_recv_is_fresh_array` proves nothing else holds (an
+array literal, a fresh builtin array call, or a user/class method whose body is
+one array literal). `insert` is limited to a non-negative literal index (Ruby's
+`insert(-1, x)` appends, Crystal's does not), a block-bearing receiver is
+parenthesised so its `do` binds to the receiver, `String#bytes` boxes through
+Int64, and a `.class` read inside such a block goes through
+`sp_class_of_boxed` (`cr_in_block_of_widen_boxed`). The target is
+byte-identical to CRuby; manifest delta exactly 3 programs (the target
+BUILDFAIL→PASS and two baselined PASSes re-run and held). Gate green (`JOBS=12`;
+manifest PASS, inventory PASS at 32 rows, ledger agree=109 refuse=18 diverge=2).
+Counts at HEAD: **PASS 1,798 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 175 / REFUSED
+7,152**. Recorded in
+`experiments/2026-11-10-fresh-array-foreign-widening.md`.
+
 ### M3 iteration 879: run `20261110-091117` adopted (1,797 PASS) (2026-11-10)
 
 The driver's full run at the iteration-878 HEAD reports **PASS 1,797 / DIFF 32 /

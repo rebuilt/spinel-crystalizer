@@ -3484,7 +3484,16 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       **1,797 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 176 / REFUSED 7,152**
       (0 regressions against the 1,791 baseline), its six transitions exactly
       iterations 874 and 876–878; the baseline is re-baselined in place and HEAD
-      equals the adopted run.
+      equals the adopted run. Iteration 880 lands the fresh-array widening
+      family: a receiver nothing else holds (a literal, a method's value, or a
+      value a builtin just built) that a FOREIGN element joins is copied into
+      the boxed carrier (`uses_widen_boxed`: `sp_boxed_arr`, `sp_concat_boxed`,
+      `sp_concat_boxed_n`, `sp_push_boxed`, `sp_unshift_boxed`,
+      `sp_insert_boxed`), decided by element tokens and gated on
+      `cr_recv_is_fresh_array` — `test_concat_value_unheld_receiver`
+      BUILDFAIL→**PASS** over a three-program manifest delta (the two other
+      baselined PASSes re-ran and held), so the next adoption should read
+      **PASS 1,798 / DIFF 32 / BUILDFAIL 175 / REFUSED 7,152**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

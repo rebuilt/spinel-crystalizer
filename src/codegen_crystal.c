@@ -727,6 +727,10 @@ typedef struct {
                           poll-based readiness helpers are appended only then. */
   int uses_concat_n_any; /* a MULTI-argument `concat` onto the boxed carrier:
                           sp_concat_n_any snapshots and boxes each argument. */
+  int uses_widen_boxed; /* a FRESH array (a literal, or a call's value) grew a
+                          foreign element, so the call site copies it into the
+                          boxed carrier (sp_boxed_arr + the concat/push/unshift/
+                          insert spellings). */
   int uses_uniq_eql;   /* uniq/uniq! on a poly receiver: the eql?-comparing
                            dedupe helper is appended then. */
   int uses_flt_pad;    /* a Float was rendered (print position, interpolation
@@ -1008,6 +1012,10 @@ static int cr_enum_value_src(CrGen *g, int id, const char **label);
 static int cr_enum_local_src(CrGen *g, int id, const char **label);
 static int cr_emit_enum_label(CrGen *g, int id, Buf *b);
 static int cr_recv_pin_kind(CrGen *g, int recv);
+static int cr_call_literal_array(CrGen *g, int val);
+static int cr_call_body_literal_array(CrGen *g, int call);
+static int cr_call_widen_boxed(CrGen *g, int call);
+static int cr_in_block_of_widen_boxed(CrGen *g, int id);
 static int cr_node_is_spvalue(CrGen *g, int id);
 static int cr_recv_boxed_global(CrGen *g, int id);
 static int cr_getter_answers_boxed_ivar(CrGen *g, int recv);
@@ -15540,6 +15548,184 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
   return 0;
 }
 
+/* The scalar element kind a value expression holds, as a comparable token
+   ("Int64", "Float64", "String", "Symbol", "Bool", "Nil"), or NULL when the
+   kind is not one this narrowing can name. */
+static const char *cr_scalar_elem_token(CrGen *g, int id) {
+  if (id < 0) return NULL;
+  switch (comp_ntype(g->c, id)) {
+    case TY_INT: case TY_BIGINT: return "Int64";
+    case TY_FLOAT: return "Float64";
+    case TY_STRING: case TY_STRBUF: return "String";
+    case TY_SYMBOL: return "Symbol";
+    case TY_BOOL: return "Bool";
+    case TY_NIL: return "Nil";
+    default: return NULL;
+  }
+}
+
+/* The element token an array expression holds: a literal's own elements must
+   agree ("MIXED" when they do not -- Ruby's heterogeneous array), and any
+   other expression is read from the analyzer's array kind. NULL when nothing
+   is known, which keeps the old spelling everywhere. */
+static const char *cr_arr_elem_token(CrGen *g, int id) {
+  if (id < 0) return NULL;
+  if (nt_kind(g->nt, id) == NK_ArrayNode) {
+    int n = 0;
+    const int *els = nt_arr(g->nt, id, "elements", &n);
+    const char *one = NULL;
+    for (int i = 0; i < n; i++) {
+      if (nt_kind(g->nt, els[i]) == NK_SplatNode) return NULL;
+      const char *k = cr_scalar_elem_token(g, els[i]);
+      if (!k) return NULL;
+      if (!one) one = k;
+      else if (strcmp(one, k)) return "MIXED";
+    }
+    return one;
+  }
+  switch (comp_ntype(g->c, id)) {
+    case TY_INT_ARRAY: return "Int64";
+    case TY_FLOAT_ARRAY: return "Float64";
+    case TY_STR_ARRAY: return "String";
+    default: break;
+  }
+  /* A call whose whole body is one array literal holds exactly that literal's
+     elements (`def strs = ["s"]`), so the literal's own token applies even when
+     the analyzer typed the call poly. */
+  if (nt_kind(g->nt, id) == NK_CallNode) {
+    int body = cr_call_literal_array(g, id);
+    if (body < 0) body = cr_call_body_literal_array(g, id);
+    if (body >= 0) return cr_arr_elem_token(g, body);
+  }
+  return NULL;
+}
+
+/* A receiver expression whose array VALUE nothing else holds: an array
+   literal, or a call that builds a new Array (a builtin that answers a fresh
+   array, or a user method whose whole body is one array literal). Ruby widens
+   such an array in place when a foreign element joins it; Crystal's
+   Array(T) cannot, so the call site copies it into the boxed carrier. A
+   receiver that reads an element (`a[0]`, `h.values[1]`) or a user method
+   that may answer a shared array is NOT fresh and keeps its old spelling. */
+static int cr_recv_is_fresh_array(CrGen *g, int recv) {
+  if (recv < 0) return 0;
+  if (nt_kind(g->nt, recv) == NK_ArrayNode) return 1;
+  if (nt_kind(g->nt, recv) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, recv, "name");
+  if (!nm) return 0;
+  if (sp_streq(nm, "[]")) return 0;   /* an element of an array someone holds */
+  if (cr_any_method_named(g, nm))
+    return cr_call_literal_array(g, recv) >= 0 ||
+           cr_call_body_literal_array(g, recv) >= 0;
+  static const char *const fresh[] = {
+    "split", "chars", "lines", "scan", "map", "collect", "select", "filter",
+    "reject", "sort", "sort_by", "uniq", "compact", "flatten", "to_a",
+    "entries", "bytes", "values", "keys", NULL };
+  for (int i = 0; fresh[i]; i++) if (sp_streq(nm, fresh[i])) return 1;
+  return 0;
+}
+
+/* Does this fresh-array receiver take the boxed widening for `argc` stored
+   elements? True when the receiver's element token is known and some argument
+   holds a DIFFERENT token (a foreign kind, nil, or a mixed literal). An
+   unknown argument token keeps the old spelling: nothing is known about it. */
+static int cr_fresh_widen_boxed(CrGen *g, int recv, const int *argv, int argc) {
+  if (!CR_POLY_CONTAINERS) return 0;
+  if (!cr_recv_is_fresh_array(g, recv)) return 0;
+  const char *rt = cr_arr_elem_token(g, recv);
+  if (!rt) return 0;
+  for (int i = 0; i < argc; i++) {
+    if (argv[i] < 0 || nt_kind(g->nt, argv[i]) == NK_SplatNode) continue;
+    const char *at = cr_arr_elem_token(g, argv[i]);
+    if (at && strcmp(at, rt)) return 1;
+  }
+  return 0;
+}
+
+/* The same test for one pushed SCALAR (push/`<<`/unshift/insert's value). */
+static int cr_fresh_widen_scalar(CrGen *g, int recv, int arg) {
+  if (!CR_POLY_CONTAINERS) return 0;
+  if (!cr_recv_is_fresh_array(g, recv)) return 0;
+  const char *rt = cr_arr_elem_token(g, recv);
+  if (!rt) return 0;
+  if (arg < 0 || nt_kind(g->nt, arg) == NK_SplatNode) return 0;
+  const char *at = cr_scalar_elem_token(g, arg);
+  return at && strcmp(at, rt);
+}
+
+/* The array literal that a zero-argument call's callee BODY is, for either a
+   bare or a class-constant receiver (`def self.make = ["k"]`): the value is a
+   fresh array nothing else holds. */
+static int cr_call_body_literal_array(CrGen *g, int call) {
+  if (call < 0 || nt_kind(g->nt, call) != NK_CallNode) return -1;
+  if (nt_ref(g->nt, call, "block") >= 0) return -1;
+  const char *nm = nt_str(g->nt, call, "name");
+  if (!nm) return -1;
+  int argc = 0; call_args(g->nt, call, &argc);
+  if (argc != 0) return -1;
+  Scope *cs = cr_callee_scope_of_node(g, nm, call);
+  if (!cs || cs->body < 0) return -1;
+  int body = cr_single_expr(g->nt, cs->body);
+  if (body < 0 || nt_kind(g->nt, body) != NK_ArrayNode) return -1;
+  return body;
+}
+
+/* The call expression that the widen-boxed arms below spell as a copy into the
+   boxed carrier (a `concat`/`push`/`<<`/`unshift`/`insert` on a fresh array
+   with a foreign element). The RESULT is an Array(SpValue), which every later
+   reader of the expression must know. */
+static int cr_call_widen_boxed(CrGen *g, int call) {
+  if (!CR_POLY_CONTAINERS || call < 0) return 0;
+  if (nt_kind(g->nt, call) != NK_CallNode) return 0;
+  if (nt_ref(g->nt, call, "block") >= 0) return 0;
+  const char *nm = nt_str(g->nt, call, "name");
+  if (!nm) return 0;
+  int recv = nt_ref(g->nt, call, "receiver");
+  if (recv < 0) return 0;
+  int argc = 0;
+  const int *argv = call_args(g->nt, call, &argc);
+  if (sp_streq(nm, "concat"))
+    return cr_fresh_widen_boxed(g, recv, argv, argc);
+  if (sp_streq(nm, "insert"))
+    return argc == 2 && nt_kind(g->nt, argv[0]) == NK_IntegerNode &&
+           nt_int(g->nt, argv[0], "value", -1) >= 0 &&
+           cr_fresh_widen_scalar(g, recv, argv[1]);
+  if (sp_streq(nm, "push") || sp_streq(nm, "<<") ||
+      sp_streq(nm, "append") || sp_streq(nm, "unshift") ||
+      sp_streq(nm, "prepend"))
+    return argc == 1 && cr_fresh_widen_scalar(g, recv, argv[0]);
+  return 0;
+}
+
+/* Is this node inside the BLOCK of an iterator over a widen-boxed expression?
+   Its yielded elements are SpValues, so a `.class` on them takes the boxed
+   name shim. */
+static int cr_in_block_of_widen_boxed(CrGen *g, int id) {
+  if (!g->parent || id < 0) return 0;
+  int cur = id;
+  for (int depth = 0; depth < 16 && cur >= 0; depth++) {
+    int par = g->parent[cur];
+    if (par < 0) return 0;
+    if (nt_kind(g->nt, par) == NK_BlockNode) {
+      int call = g->parent[par];
+      if (call < 0 || nt_kind(g->nt, call) != NK_CallNode) return 0;
+      return cr_call_widen_boxed(g, nt_ref(g->nt, call, "receiver"));
+    }
+    cur = par;
+  }
+  return 0;
+}
+
+/* Emit a fresh-array receiver in the helper-call ARGUMENT position: a
+   block-bearing call must be parenthesised, or its `do` block would bind to
+   the helper instead of the receiver. */
+static void cr_emit_fresh_recv(CrGen *g, int recv, Buf *b) {
+  int paren = cr_node_is_blockcall(g, recv);
+  if (paren) buf_puts(b, "(");
+  cr_emit_recv(g, recv, b);
+  if (paren) buf_puts(b, ")");
+}
+
 /* A FRESH array-returning BUILTIN call whose element type cannot hold the
    pushed argument: Ruby widens that brand-new array in place and nothing else
    observes it, so the boxed carrier is exact. Returns 0 when no lift applies,
@@ -15787,7 +15973,7 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
      boxed scalar's own name) because SpClassName's renderer sees SpBox otherwise. */
   if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "class") &&
       (cr_recv_boxed(g, recv) || cr_recv_boxed_global(g, recv) ||
-       cr_node_is_spvalue(g, recv)) &&
+       cr_node_is_spvalue(g, recv) || cr_in_block_of_widen_boxed(g, recv)) &&
       !cr_user_method_ok(g, name, TY_POLY, 0)) {
     g->uses_class_of_boxed = 1;
     buf_puts(b, "sp_class_of_boxed(");
@@ -16177,6 +16363,28 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* A FRESH array (a literal, or a call that builds one) that a foreign SCALAR
+     joins: Ruby widens the array in place, Crystal's Array(T) cannot hold the
+     value, so the call site copies it into the boxed carrier. An array LITERAL
+     keeps the lift arm below; this arm owns the call-valued receiver
+     (`flts().push(1)`, `"a b".split.push(:q)`). */
+  if (recv >= 0 && argc == 1 && block < 0 &&
+      (sp_streq(name, "<<") || sp_streq(name, "push") ||
+       sp_streq(name, "unshift") || sp_streq(name, "append") ||
+       sp_streq(name, "prepend")) &&
+      nt_kind(g->nt, recv) != NK_ArrayNode &&
+      cr_fresh_widen_scalar(g, recv, argv[0]) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    g->uses_widen_boxed = 1;
+    int un = sp_streq(name, "unshift") || sp_streq(name, "prepend");
+    buf_puts(b, un ? "sp_unshift_boxed(" : "sp_push_boxed(");
+    cr_emit_fresh_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
   /* A widened array's elements are SpValue, so a push into it boxes. This is
      the `a = []` then `a << 1; a << "x"` shape, where the empty-literal pin
      made `a` an Array(SpValue); the element is boxed on the way in. Only the
@@ -16334,6 +16542,26 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, " }");
       return 1;
     }
+  }
+
+  /* `insert` of a FOREIGN element into a fresh array: Ruby widens, Crystal's
+     Array(T)#insert refuses, so copy into the boxed carrier first. The index is
+     restricted to a non-negative literal, where Ruby's and Crystal's insertion
+     points agree (a negative index differs between them). */
+  if (recv >= 0 && argc == 2 && block < 0 && sp_streq(name, "insert") &&
+      nt_kind(g->nt, argv[0]) == NK_IntegerNode &&
+      nt_int(g->nt, argv[0], "value", -1) >= 0 &&
+      cr_fresh_widen_scalar(g, recv, argv[1]) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    g->uses_widen_boxed = 1;
+    buf_puts(b, "sp_insert_boxed(");
+    cr_emit_fresh_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[1], b);
+    buf_puts(b, ")");
+    return 1;
   }
 
   /* `Array#insert(index, obj)` stores obj itself; on a boxed carrier the store
@@ -21723,6 +21951,24 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ").concat(");
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, "))");
+    return 1;
+  }
+  /* A FRESH array (a literal, or a call that builds one) concatenated with an
+     array of a FOREIGN element kind: Ruby's array grows to hold both, while
+     Crystal's Array(T)#concat refuses. Nothing else holds the receiver, so the
+     result is the boxed carrier. Nothing is emitted for the compatible case --
+     the widened-literal arm below and the native spelling own it. */
+  if (recv >= 0 && argc >= 1 && block < 0 && sp_streq(name, "concat") &&
+      cr_fresh_widen_boxed(g, recv, argv, argc) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    g->uses_widen_boxed = 1;
+    buf_printf(b, "%s(", argc >= 2 ? "sp_concat_boxed_n" : "sp_concat_boxed");
+    cr_emit_fresh_recv(g, recv, b);
+    for (int i = 0; i < argc; i++) {
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[i], b);
+    }
+    buf_puts(b, ")");
     return 1;
   }
   /* A LITERAL receiver concatenated with an array that may hold nil (or a
@@ -37113,6 +37359,52 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_concat_n_any(r : Array(SpValue), *args)\n"
     "  d = args.map { |x| x.dup }\n"
     "  d.each { |x| x.each { |e| r << sp_box(e) } }\n"
+    "  r\n"
+    "end\n\n");
+
+  /* A FRESH array (a literal, or a call that builds one) that Ruby widens with
+     a foreign element: the value nothing else holds is copied into the boxed
+     carrier, which then holds every element kind (nil included). The UInt8
+     arm is `String#bytes`: a byte has no exact sp_box overload (UInt8 casts to
+     both Int64 and Float64), and Ruby renders it as an Integer. */
+  if (g.uses_widen_boxed) buf_puts(&b,
+    "def sp_boxed_arr(a : Array(SpValue)) : Array(SpValue)\n"
+    "  a\n"
+    "end\n"
+    "def sp_boxed_arr(a : Array(T)) : Array(SpValue) forall T\n"
+    "  r = Array(SpValue).new(a.size)\n"
+    "  a.each { |x| r << sp_box(x) }\n"
+    "  r\n"
+    "end\n"
+    "def sp_boxed_arr(a : Array(UInt8)) : Array(SpValue)\n"
+    "  r = Array(SpValue).new(a.size)\n"
+    "  a.each { |x| r << sp_box(x.to_i64) }\n"
+    "  r\n"
+    "end\n"
+    "def sp_concat_boxed(a, b) : Array(SpValue)\n"
+    "  r = sp_boxed_arr(a)\n"
+    "  b.each { |x| r << sp_box(x) }\n"
+    "  r\n"
+    "end\n"
+    "def sp_concat_boxed_n(a, *args) : Array(SpValue)\n"
+    "  d = args.map { |x| x.dup }\n"
+    "  r = sp_boxed_arr(a)\n"
+    "  d.each { |x| x.each { |e| r << sp_box(e) } }\n"
+    "  r\n"
+    "end\n"
+    "def sp_push_boxed(a, x) : Array(SpValue)\n"
+    "  r = sp_boxed_arr(a)\n"
+    "  r << sp_box(x)\n"
+    "  r\n"
+    "end\n"
+    "def sp_unshift_boxed(a, x) : Array(SpValue)\n"
+    "  r = sp_boxed_arr(a)\n"
+    "  r.unshift(sp_box(x))\n"
+    "  r\n"
+    "end\n"
+    "def sp_insert_boxed(a, i, x) : Array(SpValue)\n"
+    "  r = sp_boxed_arr(a)\n"
+    "  r.insert(i, sp_box(x))\n"
     "  r\n"
     "end\n\n");
 
