@@ -20857,6 +20857,62 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     }
   }
 
+  /* Ruby's Struct#to_h WITH A BLOCK yields each (member_symbol, value) pair and
+     builds a Hash from the [k, v] Array the block answers; the generated method
+     takes no block, so the call is a Crystal build error. Emit the pairs the
+     struct would gather and let Array#to_h run the block, whose two-parameter
+     form destructures a pair and whose Array answer becomes the Tuple that
+     Crystal's to_h builds a Hash from. A block that is not a single two-element
+     Array literal, and a member with no reader, keep the named refusal. */
+  if (recv >= 0 && argc == 0 && name && sp_streq(name, "to_h") && block >= 0 &&
+      cr_ty_is_struct_class(g, comp_ntype(g->c, recv)) &&
+      !cr_class_defines_method(g, ty_object_class(comp_ntype(g->c, recv)),
+                               "to_h")) {
+    ClassInfo *sci = &g->c->classes[ty_object_class(comp_ntype(g->c, recv))];
+    int ok = sci && sci->is_struct && !sci->is_data && sci->nivars > 0;
+    for (int i = 0; ok && i < sci->nivars; i++) {
+      int has = 0;
+      for (int r = 0; r < sci->nreaders; r++)
+        if (sci->readers[r] && sp_streq(sci->readers[r], sci->ivars[i] + 1))
+          has = 1;
+      if (!has || !sci->ivars[i]) ok = 0;
+    }
+    int bparams = ok ? nt_ref(g->nt, block, "parameters") : -1;
+    int inner = bparams >= 0 ? nt_ref(g->nt, bparams, "parameters") : -1;
+    int bn = 0;
+    const int *breq = inner >= 0 ? nt_arr(g->nt, inner, "requireds", &bn) : NULL;
+    int rest = inner >= 0 ? nt_ref(g->nt, inner, "rest") : -1;
+    if (ok && (nt_type(g->nt, bparams) == NULL ||
+               !sp_streq(nt_type(g->nt, bparams), "BlockParametersNode")))
+      ok = 0;
+    if (ok && (bn != 2 || rest >= 0)) ok = 0;
+    int bl = ok ? cr_tail_stmt(g, nt_ref(g->nt, block, "body")) : -1;
+    int eln = 0;
+    const int *els = bl >= 0 && nt_kind(g->nt, bl) == NK_ArrayNode
+                       ? nt_arr(g->nt, bl, "elements", &eln) : NULL;
+    if (ok && eln != 2) ok = 0;
+    if (!ok) {
+      cr_mark_unsupported(g, id, "Struct#to_h with a block that does not answer "
+                                 "a two-element array literal");
+      buf_puts(b, "nil");
+      return 1;
+    }
+    int t = g->tmp_seq++;
+    buf_printf(b, "(begin; __spth%d = ", t);
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, "; [");
+    for (int i = 0; i < sci->nivars; i++)
+      buf_printf(b, "%s{:%s, __spth%d.%s}", i ? ", " : "", sci->ivars[i] + 1,
+                 t, sci->ivars[i] + 1);
+    buf_printf(b, "].to_h { |__spthp%d| begin; %s, %s = __spthp%d; {",
+               t, cr_local(nt_str(g->nt, breq[0], "name")),
+               cr_local(nt_str(g->nt, breq[1], "name")), t);
+    cr_emit_expr(g, els[0], b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, els[1], b);
+    buf_puts(b, "}; end }; end)");
+    return 1;
+  }
   /* Ruby's Array#to_h VALIDATES every element: a non-array raises TypeError
      ("wrong element type Integer at 1 (expected array)"), a non-pair array
      raises ArgumentError ("wrong array length at 0 (expected 2, was 3)"). Crystal

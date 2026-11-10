@@ -3416,7 +3416,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       the 1,782 baseline, its four transitions exactly iterations 865–868 (three
       BUILDFAIL→PASS and one REFUSED→PASS); the baseline is re-baselined in
       place and the 32-row inventory (26 structural, 6 environmental) is
-      unchanged. HEAD equals the adopted run.
+      unchanged. HEAD equals the adopted run. Iteration 870 gives
+      `Struct#to_h`'s BLOCK form Ruby's pair semantics: the synthesized method
+      takes no block, so the call now emits the struct's own
+      `[{:x, __t.x}, …].to_h { |__p| begin; k, v = __p; {e0, e1}; end }` (receiver
+      in a temp, a two-element array-literal tail required) —
+      `test_struct_to_h_block` and `test_struct_to_h_block_key`
+      BUILDFAIL→**PASS** over a two-program manifest delta, 0 regressions, so the
+      next adoption should read **PASS 1,788 / DIFF 32 / BUILDFAIL 182 /
+      REFUSED 7,155**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

@@ -7877,6 +7877,28 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 870: `Struct#to_h` with a block (2 BUILDFAIL→PASS) (2026-11-10)
+
+The emitter already synthesizes the no-block `to_h` (`{ :x => @x }`) for every
+pure Struct, so the BLOCK form was emitted as `<recv>.to_h() do |k, v| … end`
+and Crystal rejected it ("'P#to_h' is not expected to be invoked with a block").
+Ruby's block form pairs each member symbol with its value and builds a Hash from
+the `[k, v]` Array the block answers. Probes: Crystal's `Enumerable#to_h(&)`
+needs a `{K, V}` Tuple answer (an Array does not type check), Crystal has no
+`(a; b)` sequence syntax but `begin; a; b; end` is a value, and
+`pairs.to_h { |e| begin; k, v = e; {k.to_s, v * 2}; end }` builds the exact
+Hash. The call arm now emits the struct's pairs
+(`[{:x, __t.x}, …].to_h { |__p| begin; k, v = __p; {e0, e1}; end }`, receiver in
+a temp so it runs once) for a two-parameter block whose tail is a two-element
+array literal; any other block shape, a Data, a member without a reader or a
+user-defined `to_h` keeps a NAMED refusal.
+`test_struct_to_h_block` and `test_struct_to_h_block_key` BUILDFAIL→**PASS**,
+byte-identical to CRuby; manifest delta exactly those two programs. Gate green
+(`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger agree=109 refuse=18
+diverge=2). Counts at HEAD: **PASS 1,788 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 182
+/ REFUSED 7,155**. Recorded in
+`experiments/2026-11-10-struct-to-h-block.md`.
+
 ### M3 iteration 869: adopted the driver's delta run `20261110-043700` (baseline 1,786 PASS) (2026-11-10)
 
 The driver's run at the iteration-868 HEAD reports **PASS 1,786 / DIFF 32 /

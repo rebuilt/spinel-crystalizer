@@ -1,15 +1,44 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 869: adopted the driver's delta run `20261110-043700`, baseline 1,786 PASS)
-Base commit: `6a95a163a` (iteration 868; this commit adds 869)
+Last updated: 2026-11-10 (iteration 870: `Struct#to_h` with a block — 2 BUILDFAIL→PASS)
+Base commit: `f406c3e15` (iteration 869; this commit adds 870)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,786** adopted from the delta run `20261110-043700` (taken at the
 iteration-868 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). **1,786 at HEAD** (HEAD equals the adopted
-run); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**);
-BUILDFAIL **184**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,155** (2,004
-emitted). Corpus is **9,159** programs.
+1.19.1, the driver's PATH compiler). **1,788 at HEAD** (iteration 870 landed
+after it); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0 rows
+owed**); BUILDFAIL **182 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,155**
+(2,004 emitted). Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,786 PASS).
+
+Status (iteration 870, 2026-11-10): **`Struct#to_h` with a block (2
+BUILDFAIL→PASS).**
+The emitter already synthesizes the no-block `to_h` (`{ :x => @x }`) for every
+pure Struct, so the BLOCK form was emitted as `<recv>.to_h() do |k, v| … end`
+and Crystal rejected it ("'P#to_h' is not expected to be invoked with a block,
+but a block was given"). Ruby's block form pairs each member symbol with its
+value and builds a Hash from the `[k, v]` Array the block answers. Probes:
+Crystal's `Enumerable#to_h(&)` requires a `{K, V}` Tuple answer (an Array does
+not type check), Crystal has no `(a; b)` sequence syntax (`begin; a; b; end`
+is the value form), and `pairs.to_h { |e| begin; k, v = e; {k.to_s, v * 2};
+end }` builds exactly Ruby's Hash; `Hash#inspect` already renders Ruby's form.
+The call arm now emits the struct's own pairs
+(`[{:x, __t.x}, …].to_h { |__p| begin; k, v = __p; {e0, e1}; end }`, receiver in
+a temp so it runs once) for a two-parameter block whose tail is a two-element
+array literal; any other block shape (a non-array answer, a rest parameter), a
+Data, a member without a reader or a user-defined `to_h` keeps a NAMED refusal.
+`test_struct_to_h_block` and `test_struct_to_h_block_key` BUILDFAIL→**PASS**,
+byte-identical to CRuby; manifest delta exactly those two programs. Gate green
+(`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger agree=109 refuse=18
+diverge=2). Counts at HEAD: **PASS 1,788 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 182 /
+REFUSED 7,155**. Recorded in
+`experiments/2026-11-10-struct-to-h-block.md`. Next frontier, evidence-ordered:
+(1) the nil-extension element model (largest coherent representation rung;
+`test_nil_narrowing_flag_window`, the `copy_from` cluster); (2) the
+boxed-container model (one emitted spelling per poly-container parameter); (3)
+`Struct#to_h` with a block on `Data` (Ruby's data form yields the members the
+same way — the next slice of this rung); (4) the remaining `undefined constant`
+singletons (`File::LOCK_EX`, `OpenStruct`); (5) `Dir` position/fileno.
 
 Status (iteration 869, 2026-11-10): **adopted the driver's delta run
 `20261110-043700` (baseline 1,786 PASS)** (no source change).
