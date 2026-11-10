@@ -3431,6 +3431,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       breaking block named refusals — `test_struct_member_iterator_names`
       BUILDFAIL→**PASS** over a one-program manifest delta, 0 regressions, so the
       next adoption should read **PASS 1,789 / DIFF 32 / BUILDFAIL 181 /
+      REFUSED 7,155**. Iteration 872 gives `instance_eval`/`instance_exec` Ruby's
+      rebinding: a `CrGen.self_subst` spelling (used by the `NK_SelfNode` arm)
+      carries the receiver's temp through the block body, with an
+      `instance_exec` argument lambda typed from the analyzer, and an
+      ivar-reading block refused by name — `test_issue_2956`
+      BUILDFAIL→**PASS** over a one-program manifest delta, 0 regressions, so the
+      next adoption should read **PASS 1,790 / DIFF 32 / BUILDFAIL 180 /
       REFUSED 7,155**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**

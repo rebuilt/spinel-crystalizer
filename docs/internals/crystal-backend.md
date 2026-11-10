@@ -7877,6 +7877,27 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 872: `instance_eval`/`instance_exec` (1 BUILDFAIL→PASS) (2026-11-10)
+
+Ruby's BasicObject#instance_eval runs a block with SELF rebound to the receiver
+(and instance_exec hands the arguments to the block parameters); Crystal has
+neither, so the call was a build error. Probes: `(begin; t = recv; <body>; end)`
+is the value form, a typed lambda binds instance_exec's arguments, and a block
+that reads an instance variable cannot be rebound (`@v` names no owner in
+Crystal). `CrGen` gains `self_subst` — the spelling the `NK_SelfNode` arm uses,
+NULL everywhere else and restored after the block — and a call arm emits the
+receiver once into a temp, then the block body with `self` spelled as that temp
+(instance_eval) or through a lambda over the arguments whose parameter types
+come from the analyzer (instance_exec). An ivar-reading block, an
+optional/rest parameter, an arity mismatch, a string form and an unmapped
+argument type keep the NAMED refusal; a receiverless `instance_eval` stays
+refused earlier with the rest of that shape.
+`test_issue_2956` BUILDFAIL→**PASS**, byte-identical to CRuby; manifest delta
+exactly that program. Gate green (`JOBS=12`; manifest PASS, inventory PASS at
+32 rows, ledger agree=109 refuse=18 diverge=2). Counts at HEAD: **PASS 1,790 /
+DIFF 32 / EXITDIFF 2 / BUILDFAIL 180 / REFUSED 7,155**. Recorded in
+`experiments/2026-11-10-instance-eval-exec.md`.
+
 ### M3 iteration 871: Struct's `each`/`each_pair` (1 BUILDFAIL→PASS) (2026-11-10)
 
 Ruby's Struct includes Enumerable: `each` yields each member VALUE, `each_pair`

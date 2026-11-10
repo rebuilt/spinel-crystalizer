@@ -1,15 +1,43 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 871: Struct's `each`/`each_pair` — 1 BUILDFAIL→PASS)
-Base commit: `98a2d1682` (iteration 870; this commit adds 871)
+Last updated: 2026-11-10 (iteration 872: `instance_eval`/`instance_exec` — 1 BUILDFAIL→PASS)
+Base commit: `9d9ac5af7` (iteration 871; this commit adds 872)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,786** adopted from the delta run `20261110-043700` (taken at the
 iteration-868 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). **1,789 at HEAD** (iterations 870–871
+1.19.1, the driver's PATH compiler). **1,790 at HEAD** (iterations 870–872
 landed after it); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0
-rows owed**); BUILDFAIL **181 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+rows owed**); BUILDFAIL **180 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
 **7,155** (2,004 emitted). Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,786 PASS).
+
+Status (iteration 872, 2026-11-10): **`BasicObject#instance_eval` and
+`#instance_exec` (1 BUILDFAIL→PASS).**
+Ruby rebinds `self` to the receiver inside an `instance_eval` block and hands
+`instance_exec`'s arguments to the block parameters; Crystal has neither, so the
+call was a build error. Probes: `(begin; t = recv; <body>; end)` is the value
+form, a typed lambda binds `instance_exec`'s arguments, and a block that reads
+an instance variable cannot be rebound (`@v` names no owner in Crystal). `CrGen`
+gains `self_subst`, the spelling the `NK_SelfNode` arm uses (NULL everywhere
+else and restored after the block), and a call arm emits the receiver once into a
+temp, then the block body with `self` spelled as that temp (`instance_eval`) or
+through a lambda over the arguments whose parameter types come from the analyzer
+(`instance_exec`). An ivar-reading block, an optional/rest parameter, an arity
+mismatch, a string form and an unmapped argument type keep the NAMED refusal; a
+receiverless `instance_eval` stays refused earlier with the rest of that shape
+(`arysub_instance_eval_*` stop on Array/Hash/String SUBCLASS support anyway).
+`test_issue_2956` BUILDFAIL→**PASS**, byte-identical to CRuby; manifest delta
+exactly that program. Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32
+rows, ledger agree=109 refuse=18 diverge=2). Counts at HEAD: **PASS 1,790 / DIFF
+32 / EXITDIFF 2 / BUILDFAIL 180 / REFUSED 7,155**. Recorded in
+`experiments/2026-11-10-instance-eval-exec.md`. Next frontier, evidence-ordered:
+(1) the nil-extension element model (largest coherent representation rung;
+`test_nil_narrowing_flag_window` and the three `copy_from` concat programs);
+(2) the boxed-container model (one emitted spelling per poly-container
+parameter); (3) Struct's remaining Enumerable surface (`each_with_index`, a
+blockless `each`); (4) the remaining `undefined constant` singletons
+(`File::LOCK_EX`, `OpenStruct`); (5) Array/Hash/String subclass instances
+(`arysub_instance_eval_*`).
 
 Status (iteration 871, 2026-11-10): **Struct's `each` and `each_pair` (1
 BUILDFAIL→PASS).**

@@ -249,6 +249,11 @@ typedef struct {
                            in a nil-tolerant position and how many reads it has in
                            total. A binding from a maybe-missing read is declared
                            `T?` only when every read tolerates nil. */
+  /* The receiver expression spelled in place of `self` inside an
+     instance_eval/instance_exec block (Ruby rebinds self to the receiver). Set
+     only around such a block's emission and restored afterwards; NULL
+     everywhere else, where `self` keeps its method/class meaning. */
+  const char *self_subst;
   const char *rescue_var; /* name bound by the rescue clause currently being
                              emitted, or NULL outside one. Ruby's bare `raise`
                              re-raises `$!`; Crystal's is `raise e`, so a re-raise
@@ -12060,8 +12065,9 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
     }
     case NK_SelfNode:
       /* Crystal's self has the same instance/class meaning as Ruby's inside a
-         method body. */
-      buf_puts(b, "self");
+         method body. Inside an instance_eval/instance_exec block Ruby rebinds
+         self to the receiver, so the receiver's temp is spelled instead. */
+      buf_puts(b, g->self_subst ? g->self_subst : "self");
       return;
     case NK_ArrayNode: {
       int n = 0; const int *els = nt_arr(g->nt, id, "elements", &n);
@@ -20875,6 +20881,88 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     }
   }
 
+  /* Ruby's BasicObject#instance_eval / #instance_exec run the block with SELF
+     rebound to the receiver (and, for instance_exec, the arguments as the block
+     parameters); Crystal has neither. Emit the receiver once into a temp, then
+     the block body inline with `self` spelled as that temp (instance_eval) or
+     through a typed lambda over the arguments (instance_exec). A block that
+     reads an instance variable (the temp's ivars are not reachable in Crystal),
+     a `self` the emitter cannot rebind, an arity mismatch and a string form keep
+     the named refusal. */
+  if (recv >= 0 && name && block >= 0 &&
+      nt_kind(g->nt, block) == NK_BlockNode &&
+      ((sp_streq(name, "instance_eval") && argc == 0) ||
+       (sp_streq(name, "instance_exec") && argc >= 1)) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    int bparams = nt_ref(g->nt, block, "parameters");
+    int inner = bparams >= 0 ? nt_ref(g->nt, bparams, "parameters") : -1;
+    int pn = 0;
+    const int *preq = inner >= 0 ? nt_arr(g->nt, inner, "requireds", &pn) : NULL;
+    int on = 0, rest = -1, postn = 0;
+    if (inner >= 0) {
+      nt_arr(g->nt, inner, "optionals", &on);
+      nt_arr(g->nt, inner, "posts", &postn);
+      rest = nt_ref(g->nt, inner, "rest");
+    }
+    int ok = 1;
+    if (on > 0 || postn > 0 || rest >= 0) ok = 0;
+    if (sp_streq(name, "instance_eval") && pn != 0) ok = 0;
+    if (sp_streq(name, "instance_exec") && pn != argc) ok = 0;
+    if (ok && (cr_subtree_has_kind(g, block, NK_InstanceVariableReadNode) ||
+               cr_subtree_has_kind(g, block, NK_InstanceVariableWriteNode)))
+      ok = 0;
+    Buf lty[4]; memset(lty, 0, sizeof lty);
+    if (ok && argc > 0) {
+      if (argc > 4) ok = 0;
+      for (int i = 0; ok && i < argc; i++)
+        if (!cr_map_type(g, comp_ntype(g->c, argv[i]), &lty[i])) ok = 0;
+    }
+    if (!ok) {
+      for (int i = 0; i < 4; i++) free(lty[i].p);
+      cr_mark_unsupported(g, id, "instance_eval/instance_exec with a block this "
+                                 "backend cannot rebind (an instance variable, "
+                                 "an optional/rest parameter, an arity "
+                                 "mismatch or an unmapped argument type)");
+      buf_puts(b, "nil");
+      return 1;
+    }
+    int t = g->tmp_seq++;
+    char stm[48];
+    snprintf(stm, sizeof stm, "__spie%d", t);
+    buf_printf(b, "(begin; __spie%d = ", t);
+    cr_emit_recv(g, recv, b);
+    if (argc == 0) {
+      buf_puts(b, "; ");
+    } else {
+      buf_puts(b, "; ->(");
+      for (int i = 0; i < argc; i++)
+        buf_printf(b, "%s%s : %s", i ? ", " : "",
+                   cr_local(nt_str(g->nt, preq[i], "name")), lty[i].p);
+      buf_puts(b, ") {");
+    }
+    const char *saved_self = g->self_subst;
+    int saved_tail = g->tail_value;
+    ScopeMark sm = cr_push_scope(g);
+    int bbody = nt_ref(g->nt, block, "body");
+    g->self_subst = stm;
+    g->tail_value = cr_tail_stmt(g, bbody);
+    cr_emit_stmts(g, bbody, b, 0);
+    g->tail_value = saved_tail;
+    g->self_subst = saved_self;
+    cr_pop_scope(g, sm);
+    if (argc == 0) {
+      buf_puts(b, "; end)");
+    } else {
+      buf_puts(b, "}.call(");
+      for (int i = 0; i < argc; i++) {
+        if (i) buf_puts(b, ", ");
+        cr_emit_expr(g, argv[i], b);
+      }
+      buf_puts(b, "); end)");
+    }
+    for (int i = 0; i < 4; i++) free(lty[i].p);
+    return 1;
+  }
   /* Ruby's Struct#to_h WITH A BLOCK yields each (member_symbol, value) pair and
      builds a Hash from the [k, v] Array the block answers; the generated method
      takes no block, so the call is a Crystal build error. Emit the pairs the
