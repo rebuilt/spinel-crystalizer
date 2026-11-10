@@ -7877,6 +7877,23 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 850: `str[regexp]` is nil on a miss, and the Int pair form (1 BUILDFAIL→PASS) (2026-11-10)
+
+`"abc"[/z/]` is nil on a miss while Crystal's `String#[](Regex)` raises; the same
+holds for `slice`, and `str[regexp, n]` with an INTEGER n is the n-th group of
+the first match. The index arm now marks a single-argument `String#[Regexp]`
+read nilable when the surrounding use is nil-tolerant OR the read is the
+enclosing method's TAIL (`cr_tail_stmt`), where the caller decides (Crystal's
+`[]?`); other positions keep the asserting form. The named-capture pair arm
+accepts the INTEGER group-index form on a definite String receiver again (its
+earlier restriction existed only because the single-arg tail read crashed), and
+`c.slice(pattern, 1)` is claimed. `test_string_aref_regexp_value`
+BUILDFAIL→**PASS**, byte-identical to CRuby; manifest delta 3 programs (the two
+others re-ran PASS). No PASS regression, no new DIFF. Gate green (`JOBS=12`;
+manifest, inventory PASS at 32 rows, ledger agree=109 refuse=18). Counts at
+HEAD: **PASS 1,771 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 197 / REFUSED 7,157**.
+Recorded in `experiments/2026-11-10-str-regexp-nil-tail.md`.
+
 ### M3 iteration 849: a named-capture binding is a nilable local (1 BUILDFAIL→PASS) (2026-11-10)
 
 The first half of the nil-flow use model, which iteration 848's exposure

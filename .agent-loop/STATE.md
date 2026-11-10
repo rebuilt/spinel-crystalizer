@@ -1,16 +1,38 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 849: a named-capture binding is a nilable local — 1 BUILDFAIL→PASS)
-Base commit: `826761ee5` (iteration 848; this commit adds 849)
+Last updated: 2026-11-10 (iteration 850: `str[regexp]` nil on a miss — 1 BUILDFAIL→PASS)
+Base commit: `59f4b0858` (iteration 849; this commit adds 850)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,759** adopted from the FULL run `20261109-233142` (taken at the
 iteration-842 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). **1,770 at HEAD** (the run contains
-817–842; 843 +1, 844 +1, 845 +1, 847 +2, 848 +5 and 849 +1 landed after it); DIFF **32** (0
-fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **198 at
+1.19.1, the driver's PATH compiler). **1,771 at HEAD** (the run contains
+817–842; 843 +1, 844 +1, 845 +1, 847 +2, 848 +5, 849 +1 and 850 +1 landed after it); DIFF **32** (0
+fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **197 at
 HEAD** (one is iteration 848's remaining `class_eval` exposure); EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,157 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,759 PASS).
+
+Status (iteration 850, 2026-11-10): **`str[regexp]` is nil on a miss, and the Int
+pair form (1 BUILDFAIL→PASS).**
+`"abc"[/z/]` is nil on a miss while Crystal's `String#[](Regex)` raises; the same
+holds for `slice`, and `str[regexp, n]` with an INTEGER n is the n-th group of
+the first match. The index arm now marks a single-argument `String#[Regexp]`
+read nilable when the surrounding use is nil-tolerant OR the read is the
+enclosing method's TAIL (`cr_tail_stmt`), where the caller decides (Crystal's
+`[]?`); other positions keep the asserting form. The named-capture pair arm
+accepts the INTEGER group-index form on a definite String receiver again (its
+earlier restriction existed only because the single-arg tail read crashed), and
+`c.slice(pattern, 1)` is claimed. `test_string_aref_regexp_value`
+BUILDFAIL→**PASS**, byte-identical to CRuby (the Regexp arriving as a
+parameter/constant value through `[]`, `slice`, the named forms and the miss
+rows). Manifest delta 3 programs; the other two re-ran PASS. No PASS regression,
+no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger
+agree=109 refuse=18). Counts at HEAD: **PASS 1,771 / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 197 / REFUSED 7,157**. Recorded in
+`experiments/2026-11-10-str-regexp-nil-tail.md`. Next frontier, evidence-ordered:
+(1) the next full (driver) run to confirm 1,771; (2) `class_eval` with a string
+(the 848 exposure); (3) the rest of the gsub/sub family; (4) the Hash/Array
+store kind clusters; (5) the immutable-String `<<` bucket.
 
 Status (iteration 849, 2026-11-10): **a named-capture binding is a nilable local
 (1 BUILDFAIL→PASS).**

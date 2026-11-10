@@ -3272,6 +3272,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       the nil — `test_regexp_named_capture_match` BUILDFAIL→**PASS**; manifest
       delta exactly 1 program; counts at HEAD **PASS 1,770 / DIFF 32 /
       BUILDFAIL 198 / REFUSED 7,157**.
+      Iteration 850 completes the nil-flow half: a single-argument
+      `String#[Regexp]` read is nilable when it is a print argument or the
+      enclosing method's TAIL (so a miss answers nil, not a raise), and the
+      INTEGER group-index pair form is claimed on a definite String receiver
+      again — `test_string_aref_regexp_value` BUILDFAIL→**PASS**; manifest delta
+      3 programs; counts at HEAD **PASS 1,771 / DIFF 32 / BUILDFAIL 197 /
+      REFUSED 7,157**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

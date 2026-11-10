@@ -17181,6 +17181,15 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
         (nt_kind(g->nt, argv[0]) == NK_RangeNode ||
          comp_ntype(g->c, argv[0]) == TY_RANGE))
       nilable = 1;
+    /* Ruby's String#[regexp] answers nil on a miss where Crystal's `[]` raises:
+       a nil-tolerant read (a print) or a METHOD TAIL (whose caller decides)
+       takes the `[]?` form. */
+    if (argc == 1 && (rt == TY_STRING || rt == TY_STRBUF) &&
+        (comp_ntype(g->c, argv[0]) == TY_REGEX ||
+         nt_kind(g->nt, argv[0]) == NK_RegularExpressionNode) &&
+        (g->nil_ok ||
+         (g->cur_meth && cr_tail_stmt(g, g->cur_meth->body) == id)))
+      nilable = 1;
     /* Ruby's `str[start, len]` answers nil when start is outside [-len, len]
        and the slice otherwise -- exactly Crystal's two-argument `String#[]?`
        (probed: "e"[-6, 6] nil, "abcdef"[0, 6] the slice, [4, 6] the tail). */
@@ -21390,10 +21399,9 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         comp_ntype(g->c, argv[1]) == TY_SYMBOL ||
         nt_kind(g->nt, argv[1]) == NK_StringNode ||
         nt_kind(g->nt, argv[1]) == NK_SymbolNode) ||
-       ((comp_ntype(g->c, argv[1]) == TY_INT ||
-         comp_ntype(g->c, argv[1]) == TY_BIGINT ||
-         nt_kind(g->nt, argv[1]) == NK_IntegerNode) &&
-        srt != TY_STRING))) {
+       (comp_ntype(g->c, argv[1]) == TY_INT ||
+        comp_ntype(g->c, argv[1]) == TY_BIGINT ||
+        nt_kind(g->nt, argv[1]) == NK_IntegerNode))) {
     g->uses_strx_index = 1;
     g->uses_named_error = 1;
     buf_printf(b, "(begin SpLM.at(%d); sp_strx_match_any(", cr_sp_sid(g, id));
