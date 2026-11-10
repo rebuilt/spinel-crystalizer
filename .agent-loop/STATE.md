@@ -1,17 +1,39 @@
 # Loop state
 
-Last updated: 2026-11-09 (iteration 836: MatchData#inspect renderer + dyn candidates — 2 REFUSED→PASS)
-Base commit: `6b4c9b771` (iteration 835; this commit adds 836)
+Last updated: 2026-11-09 (iteration 837: adopted the driver's full run `20261109-211125`, baseline 1,749 PASS)
+Base commit: `8c1c1a0ff` (iteration 836; this commit adds 837)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,726** adopted from the FULL run `20261107-191646` (taken at the
-iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,755
-at HEAD** (817 +1, 818 +1, 819 +1, 820 +1, 821 +2, 822 +1, 823 +3, 824 +2,
-825 +1, 827 +2, 828 +1, 829 +1, 830 +1, 831 +3, 832 +2, 833 +1, 834 +1,
-835 +2, 836 +2); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0
-rows owed**); BUILDFAIL **199 at HEAD** (one is iteration 836's recorded
-REFUSED→BUILDFAIL exposure); EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,171 at
-HEAD**. Corpus is **9,159** programs.
-`test/crystal_corpus_baseline.txt` is re-baselined from that run (1,726 PASS).
+PASS **1,749** adopted from the FULL run `20261109-211125` (taken at the
+iteration-832 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
+1.19.1, the driver's PATH compiler). **1,755 at HEAD** (the run contains
+817–832; 833 +1, 834 +1, 835 +2, 836 +2 landed after it); DIFF **32** (0
+fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **199 at
+HEAD** (one is iteration 836's recorded REFUSED→BUILDFAIL exposure); EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,171 at HEAD**. Corpus is **9,159** programs.
+`test/crystal_corpus_baseline.txt` is re-baselined from that run (1,749 PASS).
+
+Status (iteration 837, 2026-11-09): **adopted the driver's full run
+`20261109-211125` (baseline 1,749 PASS)** (no source change).
+The driver's full run at the iteration-832 HEAD reports **PASS 1,749 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 200 / REFUSED 7,176** over 9,159 programs;
+`crystal_corpus_gate.sh` PASS with 0 regressions against the 1,726 baseline and
+`crystal_diff_inventory.sh` PASS with the run's 32 DIFF programs matching the
+32 inventory rows. Its 25 transitions are exactly the accumulated forward steps
+817–832 (17 REFUSED→PASS, 8 BUILDFAIL→PASS; no `-PASS` row at all, so zero
+regressions). `test/crystal_corpus_baseline.txt` is re-baselined in place from
+the run (order and row count unchanged, 25 changed status rows). The run's
+`env.txt` records Crystal 1.19.1 from the driver's PATH (the flake pins 1.21.1;
+the same note was recorded at iteration 826 — every verdict here was reproduced
+under the gate's compiler). The four iterations after the run (833 +1, 834 +1,
+835 +2, 836 +2) put HEAD at **PASS 1,755 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 199
+/ REFUSED 7,171**; the next driver run must confirm those. Gate green
+(`JOBS=12`; manifest unchanged, inventory PASS at 32 rows, ledger agree=109
+refuse=18 diverge=2). Next frontier, evidence-ordered: (1) the next full
+(driver) run to confirm 1,755; (2) the 836 exposure's seam (a Regexp index/slice
+on a union receiver — `sp_slice_any`/`sp_mut_index` have no String/Symbol arm);
+(3) recording the `case ... when <Regexp>` producer and a frame-local backref
+slot; (4) the Hash/Array store kind clusters; (5) the immutable-String `<<`
+bucket.
 
 Status (iteration 836, 2026-11-09): **Ruby's MatchData#inspect and printed `$~`
 (2 REFUSED→PASS).**

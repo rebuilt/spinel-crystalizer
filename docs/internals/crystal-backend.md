@@ -7877,6 +7877,23 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 837: adopted the driver's full run `20261109-211125` (baseline 1,749 PASS) (2026-11-09)
+
+The driver's full run at the iteration-832 HEAD reports **PASS 1,749 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 200 / REFUSED 7,176** over 9,159 programs.
+`crystal_corpus_gate.sh` PASS with 0 regressions against the 1,726 baseline,
+`crystal_diff_inventory.sh` PASS with the run's 32 DIFF programs matching the 32
+inventory rows, and its 25 transitions are exactly the accumulated forward
+steps 817–832 (17 REFUSED→PASS, 8 BUILDFAIL→PASS; no `-PASS` row). The baseline
+is re-baselined IN PLACE from the run (order and row count unchanged, 25 changed
+rows). The run's `env.txt` records Crystal 1.19.1 from the driver's PATH (the
+flake pins 1.21.1; the same note was recorded at iteration 826 — every verdict
+was reproduced under the gate's compiler). The four iterations after the run
+(833–836: +1, +1, +2, +2 PASS) put HEAD at **PASS 1,755 / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 199 / REFUSED 7,171**, which the next driver run must confirm. Gate
+green (`JOBS=12`; manifest unchanged, inventory PASS at 32 rows, ledger
+agree=109 refuse=18 diverge=2). No source change and no experiment note.
+
 ### M3 iteration 836: Ruby's MatchData#inspect and printed `$~` (2 REFUSED→PASS) (2026-11-09)
 
 A printed `$~` needs Ruby's MatchData rendering: `#<MatchData "ab" 1:"a" 2:"b">`,

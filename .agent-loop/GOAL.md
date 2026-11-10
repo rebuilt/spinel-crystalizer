@@ -3183,6 +3183,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_regexp_new_literal` REFUSED→**PASS**, one recorded
       REFUSED→BUILDFAIL exposure; manifest delta 22 programs; counts at HEAD
       **PASS 1,755 / DIFF 32 / BUILDFAIL 199 / REFUSED 7,171**.
+      Iteration 837 adopts the driver's full run `20261109-211125`:
+      **1,749 PASS / DIFF 32 / BUILDFAIL 200 / REFUSED 7,176** at the
+      iteration-832 HEAD, 0 regressions against the 1,726 baseline, its 25
+      transitions exactly the forward steps 817–832; the baseline is
+      re-baselined in place and HEAD (with 833–836) reads **PASS 1,755 / DIFF
+      32 / BUILDFAIL 199 / REFUSED 7,171** for the next run to confirm.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:
