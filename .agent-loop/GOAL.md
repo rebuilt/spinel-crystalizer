@@ -3235,6 +3235,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `$~`/`$1` — `test_regex_globals_saved_frame_gc` REFUSED→**PASS**; manifest
       delta 61 programs, the only transition that gain; counts at HEAD **PASS
       1,761 / DIFF 32 / BUILDFAIL 198 / REFUSED 7,166**.
+      Iteration 845 treats a MatchData read inside a print argument's
+      array/hash literal as nil-tolerant (`m.not_nil![i]?`, Ruby's nil for an
+      unmatched group) and adds `$~.size`/`.length` through `SpLM.size` (Ruby's
+      named-group-only count) — `test_regexp_matchdata_caps` REFUSED→**PASS**;
+      manifest delta 2 programs; counts at HEAD **PASS 1,762 / DIFF 32 /
+      BUILDFAIL 198 / REFUSED 7,165**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

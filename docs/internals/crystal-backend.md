@@ -7877,6 +7877,24 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 845: MatchData reads nil in a print context; `$~.size` (1 REFUSED→PASS) (2026-11-10)
+
+Ruby answers nil for a MatchData index on a non-participating group (and for the
+matching `to_a` entry); Crystal's `MatchData#[]` raises. The emitter already used
+`[]?` in a nil-tolerant context, but a read inside an array/hash literal handed
+to `p`/`puts`/`print` was not recognised as nil-tolerant.
+`cr_in_print_context` walks a read's parents through array/hash literals to a
+print call's argument list, and the MatchData index arm then emits
+`m.not_nil![i]?` (Ruby's nil) instead of the raising form. `$~.size`/`.length`
+route to a gated `SpLM.size` with Ruby's named-group-only count (raising Ruby's
+NoMethodError when no match ran). `test_regexp_matchdata_caps` REFUSED→**PASS**,
+byte-identical to CRuby (20 lines); manifest delta 2 programs
+(`test_regexp_quoted_named_group` re-emitted at its print-context reads and
+still PASSes). No PASS regression, no new DIFF. Gate green (`JOBS=12`;
+manifest, inventory PASS at 32 rows, ledger agree=109 refuse=18). Counts at
+HEAD: **PASS 1,762 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 198 / REFUSED 7,165**.
+Recorded in `experiments/2026-11-10-matchdata-nil-print-context.md`.
+
 ### M3 iteration 844: a per-frame `$~` slot (1 REFUSED→PASS) (2026-11-09)
 
 Ruby's regexp backref is per FRAME: a method's match never clobbers its

@@ -1,16 +1,40 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 844: a per-frame `$~` slot — 1 REFUSED→PASS)
-Base commit: `9dc7a2e0f` (iteration 843; this commit adds 844)
+Last updated: 2026-11-10 (iteration 845: MatchData nil in a print context + `$~.size` — 1 REFUSED→PASS)
+Base commit: `26b3e16b9` (iteration 844; this commit adds 845)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,755** adopted from the FULL run `20261109-221525` (taken at the
 iteration-836 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). **1,761 at HEAD** (the run contains
-817–836; 838 +1, 839 +2, 842 +1, 843 +1 and 844 +1 landed after it); DIFF **32** (0
+1.19.1, the driver's PATH compiler). **1,762 at HEAD** (the run contains
+817–836; 838 +1, 839 +2, 842 +1, 843 +1, 844 +1 and 845 +1 landed after it); DIFF **32** (0
 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **198 at
 HEAD** (0 are recorded exposures); EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,166 at HEAD**. Corpus is **9,159** programs.
+BUILDTIMEOUT 0; REFUSED **7,165 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,755 PASS).
+
+Status (iteration 845, 2026-11-10): **MatchData reads nil in a print context;
+`$~.size` (1 REFUSED→PASS).**
+Ruby answers nil for a MatchData index on a non-participating group; Crystal's
+`MatchData#[]` raises. The emitter already used `[]?` in a nil-tolerant context,
+but a read inside an array/hash literal handed to `p`/`puts`/`print` was not
+recognised as nil-tolerant. `cr_in_print_context` walks a read's parents through
+array/hash literals to a print call's argument list, and the MatchData index arm
+then emits `m.not_nil![i]?` (Ruby's nil) instead of the raising form.
+`$~.size`/`.length` route to a gated `SpLM.size` with Ruby's named-group-only
+count (raising Ruby's NoMethodError when no match ran).
+`test_regexp_matchdata_caps` REFUSED→**PASS**, byte-identical to CRuby (20
+lines: the group/position reads, `to_a`/`captures`, the unmatched-group rows and
+the `$~` block). Manifest delta is 2 programs
+(`test_regexp_quoted_named_group` re-emitted at its print-context reads and
+still PASSes). No PASS regression, no new DIFF. Gate green (`JOBS=12`;
+manifest, inventory PASS at 32 rows, ledger agree=109 refuse=18). Counts at
+HEAD: **PASS 1,762 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 198 / REFUSED 7,165**.
+Recorded in `experiments/2026-11-10-matchdata-nil-print-context.md`. Next
+frontier, evidence-ordered: (1) the next full (driver) run to confirm 1,762; (2)
+the rest of the gsub/sub family (a run-time `match` dispatch for a
+String-or-Regexp receiver); (3) Ruby's nil index outside a print context (needs
+the nil-flow use model); (4) the Hash/Array store kind clusters; (5) the
+immutable-String `<<` bucket.
 
 Status (iteration 844, 2026-11-10): **a per-frame `$~` slot (1 REFUSED→PASS).**
 Ruby's regexp backref is per FRAME: a method's match never clobbers its

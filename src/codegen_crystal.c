@@ -393,6 +393,8 @@ typedef struct {
                            SpLM.case_eq so the backref is recorded. */
   int uses_gsub_hash;   /* a gsub/sub with a Hash replacement went through
                            sp_gsub_hash (Ruby's key-miss-is-"" rule). */
+  int uses_md_size;     /* `$~.size`/`.length` went through SpLM.size (Ruby's
+                           named-group-only count). */
   int uses_re_encoding; /* Regexp#encoding / #fixed_encoding? was emitted. */
   int uses_nilable;     /* a call-bound array was widened to Array(T?); the
                            sp_nilable helper is appended only then. */
@@ -8106,6 +8108,26 @@ static int cr_local_write_call(CrGen *g, int id) {
 /* True when `call` (a bare or receiver-qualified user method call, no block)
    may answer nil: its tail is a nil path. Crystal types the value nilable even
    though the analyzer typed the call concretely. */
+/* Is `id` an element of an array/hash literal (or the argument itself) of a
+   `p`/`puts`/`print`/`pp` call? Such a read may answer nil: Ruby prints nil. */
+static int cr_in_print_context(CrGen *g, int id) {
+  for (int depth = 0; depth < 8; depth++) {
+    int par = g->parent ? g->parent[id] : -1;
+    if (par < 0) return 0;
+    NodeKind k = nt_kind(g->nt, par);
+    if (k == NK_ArgumentsNode) {
+      int c = g->parent[par];
+      const char *cn = (c >= 0 && nt_kind(g->nt, c) == NK_CallNode)
+                       ? nt_str(g->nt, c, "name") : NULL;
+      return cn && (sp_streq(cn, "p") || sp_streq(cn, "puts") ||
+                    sp_streq(cn, "print") || sp_streq(cn, "pp"));
+    }
+    if (k != NK_ArrayNode && k != NK_HashNode) return 0;
+    id = par;
+  }
+  return 0;
+}
+
 /* The emitted scope (frame) index a node belongs to. Ruby's regexp backref is
    per FRAME, so every SpLM operation runs with its site's scope selected. */
 static int cr_sp_sid(CrGen *g, int id) {
@@ -17058,8 +17080,9 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
     if (rt == TY_MATCHDATA && argc >= 1) {
       TyKind at = comp_ntype(g->c, argv[0]);
       int svm = g->nil_ok;
-      int qform = svm && argc == 1 && (at == TY_INT || at == TY_BIGINT ||
-                                       at == TY_STRING || at == TY_SYMBOL);
+      int qform = (svm || cr_in_print_context(g, id)) && argc == 1 &&
+                  (at == TY_INT || at == TY_BIGINT ||
+                   at == TY_STRING || at == TY_SYMBOL);
       g->nil_ok = 0;
       /* Ruby's NEGATIVE MatchData index reaches the CAPTURE GROUPS only: with
          n groups, -1..-n are valid and -n-1 (the whole-match slot) is nil.
@@ -27292,6 +27315,13 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
       buf_printf(b, "(begin SpLM.at(%d); SpLM.get.not_nil![0] end)", cr_sp_sid(g, id));
       return;
     }
+    if (sp_streq(name, "size") || sp_streq(name, "length")) {
+      g->uses_last_match = 1;
+      g->uses_md_size = 1;
+      g->uses_named_error = 1;
+      buf_printf(b, "(begin SpLM.at(%d); SpLM.size end)", cr_sp_sid(g, id));
+      return;
+    }
   }
 
   /* Record the match of `=~` / `match` in the SpLM backref slot when the
@@ -32548,6 +32578,17 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_arr_idx_check(a : Array(T), i : Int) : Nil forall T\n"
     "  if i < 0 && i < -a.size\n"
     "    raise IndexError.new(\"index #{i} too small for array; minimum: #{a.size > 0 ? -a.size : 0}\")\n"
+    "  end\n"
+    "end\n\n");
+
+  /* `$~.size`/`.length` (see the call arm). */
+  if (g.uses_md_size) buf_puts(&b,
+    "module SpLM\n"
+    "  def self.size : Int64\n"
+    "    m = @@slots[@@cur]?\n"
+    "    raise SpNamedError.new(\"NoMethodError\", \"undefined method 'size' for nil\") if m.nil?\n"
+    "    nt = m.regex.name_table\n"
+    "    (nt.empty? ? m.size : 1 + nt.size).to_i64\n"
     "  end\n"
     "end\n\n");
 
