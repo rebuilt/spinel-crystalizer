@@ -1,15 +1,44 @@
 # Loop state
 
-Last updated: 2026-11-09 (iteration 827: Regexp introspection — 2 REFUSED→PASS)
-Base commit: `dee817dfc` (iteration 826; this commit adds 827)
+Last updated: 2026-11-09 (iteration 828: regexp literal encoding modifier — 1 BUILDFAIL→PASS)
+Base commit: `b1c98ec39` (iteration 827; this commit adds 828)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,726** adopted from the FULL run `20261107-191646` (taken at the
-iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,741
+iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,742
 at HEAD** (817 +1, 818 +1, 819 +1, 820 +1, 821 +2, 822 +1, 823 +3, 824 +2,
-825 +1, 827 +2); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0
-rows owed**); BUILDFAIL **201 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
-**7,183 at HEAD**. Corpus is **9,159** programs.
+825 +1, 827 +2, 828 +1); DIFF **32** (0 fixable, 26 structural / 6
+environmental, **0 rows owed**); BUILDFAIL **200 at HEAD**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,183 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,726 PASS).
+
+Status (iteration 828, 2026-11-09): **a regexp literal's encoding modifier
+(1 BUILDFAIL→PASS).**
+`test_regexp_literal_encoding_options` was iteration 827's BUILDFAIL, stopped at
+`Regexp::FIXEDENCODING`/`NOENCODING`. Measured CRuby 4.0.9: Ruby's bits are
+1=IGNORECASE, 2=EXTENDED, 4=MULTILINE, 16=FIXEDENCODING, 32=NOENCODING; `/u`,
+`/e`, `/s` and a non-ASCII source set 16, `/n` sets 32, `//n.encoding` is
+US-ASCII, `/e` is EUC-JP and `/s` Windows-31J. Prism's literal flags are a
+different numbering (IGNORE_CASE 4, EXTENDED 8, MULTI_LINE 16, EUC_JP 64,
+ASCII_8BIT 128, WINDOWS_31J 256, UTF_8 512), and Crystal's Regex keeps none of
+the encoding modifiers. `cr_const_remap` now spells the two constants as
+`16`/`32`, and `cr_re_literal_enc_bits` maps a literal's flags (plus a source
+byte ≥ 0x80) to the Ruby bits: `.options` ORs them onto `.ruby_options`,
+`#fixed_encoding?` folds to a static Bool, and `#encoding` spells
+`SpEncoding.new("…")` with the modifier's name. A computed/interpolated pattern
+keeps the runtime path, so no unconditional prelude line moves (the latent
+`Regexp.new("é").options` divergence for non-literal receivers is recorded in
+the experiment note). Manifest delta is exactly 2 programs: the target
+BUILDFAIL→**PASS**, byte-identical to CRuby, and
+`test_regexp_encoding_introspection` re-emitting at its literal sites (holds
+PASS). A 14-program regexp subset ran with the target the only status move. No
+PASS regression, no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS
+at 32 rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,742
+/ DIFF 32 / EXITDIFF 2 / BUILDFAIL 200 / REFUSED 7,183**. Recorded in
+`experiments/2026-11-09-regexp-literal-encoding-options.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,742; (2)
+`Regexp.last_match` (needs `$~` tracking); (3) the `MatchData | Nil` chain after
+a match/find miss; (4) the Hash/Array store kind clusters; (5) the
+immutable-String `<<` bucket.
 
 Status (iteration 827, 2026-11-09): **Regexp.linear_time?, #encoding and
 #fixed_encoding? (2 REFUSED→PASS).**

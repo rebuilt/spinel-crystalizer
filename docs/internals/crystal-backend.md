@@ -7877,6 +7877,29 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 828: a regexp literal's encoding modifier (+1 PASS) (2026-11-09)
+
+Ruby's `Regexp#options` carries two encoding bits beyond the three flag bits:
+`FIXEDENCODING` (16) for `/u`, `/e`, `/s` and any source that is not 7-bit
+clean, and `NOENCODING` (32) for `/n` (all measured against CRuby 4.0.9). Those
+modifiers are lost in the emitted Crystal literal (Crystal's `/…/u` has no such
+flag), and the bits Prism records are a different numbering (IGNORE_CASE 4,
+EXTENDED 8, MULTI_LINE 16, EUC_JP 64, ASCII_8BIT 128, WINDOWS_31J 256, UTF_8
+512). `cr_const_remap` now spells `Regexp::FIXEDENCODING` as `16` and
+`Regexp::NOENCODING` as `32`, and `cr_re_literal_enc_bits` maps a literal's
+Prism flags (plus a non-ASCII source byte) to the Ruby bits: `.options` ORs
+them onto `.ruby_options`, `#fixed_encoding?` folds to the static Bool, and
+`#encoding` names the modifier (`US-ASCII` for `/n`, `EUC-JP`, `Windows-31J`,
+`UTF-8`). A computed or interpolated pattern keeps the old runtime helpers, so
+no unconditional prelude line moves.
+`test_regexp_literal_encoding_options` BUILDFAIL→**PASS**, byte-identical to
+CRuby; `test_regexp_encoding_introspection` re-emits at its literal
+`.fixed_encoding?`/`.encoding` sites and holds PASS. Manifest delta is exactly
+those 2 programs. No PASS regression, no new DIFF. Gate green (`JOBS=12`;
+manifest, inventory PASS at 32 rows, ledger agree=108 refuse=19 diverge=2).
+Counts at HEAD: **PASS 1,742 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 200 / REFUSED
+7,183**. Recorded in `experiments/2026-11-09-regexp-literal-encoding-options.md`.
+
 ### M3 iteration 827: Regexp.linear_time?, #encoding and #fixed_encoding? (+2 PASS) (2026-11-09)
 
 Two of the remaining `Regexp`-constant refusals are pure pattern introspection.

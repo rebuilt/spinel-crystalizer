@@ -8616,7 +8616,26 @@ static int cr_const_remap(const char *path, const char *leaf, Buf *b) {
     if (sp_streq(leaf, "IGNORECASE")) { buf_puts(b, "1"); return 1; }
     if (sp_streq(leaf, "EXTENDED"))   { buf_puts(b, "2"); return 1; }
     if (sp_streq(leaf, "MULTILINE"))  { buf_puts(b, "4"); return 1; }
+    if (sp_streq(leaf, "FIXEDENCODING")) { buf_puts(b, "16"); return 1; }
+    if (sp_streq(leaf, "NOENCODING"))    { buf_puts(b, "32"); return 1; }
   }
+  return 0;
+}
+
+/* The Ruby `#options` encoding bits a regexp LITERAL carries. Ruby sets
+   FIXEDENCODING (16) for the /u, /e and /s modifiers and for a source that is
+   not 7-bit clean, and NOENCODING (32) for /n (all probed against CRuby
+   4.0.9). Crystal's Regex has neither flag, so the emitter answers them from
+   the literal's Prism flags. Answers -1 for a node whose flags it cannot read
+   (a computed or interpolated pattern), 0 for a plain ASCII literal. */
+static int cr_re_literal_enc_bits(const NodeTable *nt, int nid) {
+  if (nid < 0 || nt_kind(nt, nid) != NK_RegularExpressionNode) return -1;
+  int flags = (int)nt_int(nt, nid, "flags", 0);
+  if (flags & NT_RE_ASCII_8BIT) return 32;
+  if (flags & (NT_RE_EUC_JP | NT_RE_WINDOWS_31J | NT_RE_UTF_8)) return 16;
+  const char *s = nt_str(nt, nid, "unescaped");
+  for (const unsigned char *p = (const unsigned char *)(s ? s : ""); *p; p++)
+    if (*p >= 0x80) return 16;
   return 0;
 }
 
@@ -24289,8 +24308,13 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      shim's ruby_options helper instead. */
   if (recv >= 0 && sp_streq(name, "options") && argc == 0 &&
       comp_ntype(g->c, recv) == TY_REGEX) {
+    /* A literal's encoding modifier (and a non-ASCII source's implicit fixed
+       encoding) is not part of Crystal's Regex, so OR in Ruby's bits. */
+    int eb = cr_re_literal_enc_bits(g->nt, recv);
+    if (eb > 0) buf_puts(b, "(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ".ruby_options");
+    if (eb > 0) buf_printf(b, " | %d)", eb);
     return 1;
   }
 
@@ -24310,6 +24334,23 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      `#<Encoding:US-ASCII>` rendering and `String#name`. */
   if (recv >= 0 && argc == 0 && comp_ntype(g->c, recv) == TY_REGEX &&
       sp_streq(name, "encoding")) {
+    /* A literal's encoding modifier names the encoding, which its source does
+       not show: /u is UTF-8, /e EUC-JP, /s Windows-31J, /n US-ASCII (probed
+       against CRuby 4.0.9), and a non-ASCII source is UTF-8. */
+    int eb = cr_re_literal_enc_bits(g->nt, recv);
+    const char *nm = NULL;
+    if (eb == 32) nm = "US-ASCII";
+    else if (eb == 16) {
+      int fl = (int)nt_int(g->nt, recv, "flags", 0);
+      if (fl & NT_RE_EUC_JP) nm = "EUC-JP";
+      else if (fl & NT_RE_WINDOWS_31J) nm = "Windows-31J";
+      else nm = "UTF-8";
+    }
+    if (nm) {
+      g->uses_re_encoding = 1;
+      buf_printf(b, "SpEncoding.new(\"%s\")", nm);
+      return 1;
+    }
     g->uses_re_encoding = 1;
     buf_puts(b, "sp_re_encoding(");
     cr_emit_recv(g, recv, b);
@@ -24318,6 +24359,13 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   }
   if (recv >= 0 && argc == 0 && comp_ntype(g->c, recv) == TY_REGEX &&
       sp_streq(name, "fixed_encoding?")) {
+    /* Ruby: the /u, /e and /s modifiers and a non-ASCII source fix the
+       encoding; /n and a plain ASCII literal do not (all probed). */
+    int eb = cr_re_literal_enc_bits(g->nt, recv);
+    if (eb >= 0) {
+      buf_puts(b, eb == 16 ? "true" : "false");
+      return 1;
+    }
     g->uses_re_encoding = 1;
     buf_puts(b, "sp_re_fixed_encoding?(");
     cr_emit_recv(g, recv, b);

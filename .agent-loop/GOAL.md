@@ -3113,6 +3113,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       backreference scanner) plus `Regexp#encoding`/`#fixed_encoding?` through
       a small `SpEncoding` value — 2 REFUSED→PASS
       (`test_regexp_linear_time_value`, `test_regexp_encoding_introspection`).
+      Iteration 828 gives a regexp literal's encoding modifier Ruby's option
+      bits: `Regexp::FIXEDENCODING`/`NOENCODING` are `16`/`32`,
+      `cr_re_literal_enc_bits` maps the literal's Prism flags (and a non-ASCII
+      source) to those bits, `.options` ORs them in, `#fixed_encoding?` folds
+      to a static Bool and `#encoding` names the modifier (`US-ASCII` for
+      `/n`, `EUC-JP`, `Windows-31J`, `UTF-8`) —
+      `test_regexp_literal_encoding_options` BUILDFAIL→**PASS**, manifest
+      delta exactly 2 programs (the other holds PASS), no regression; counts
+      at HEAD **PASS 1,742 / DIFF 32 / BUILDFAIL 200 / REFUSED 7,183**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:
