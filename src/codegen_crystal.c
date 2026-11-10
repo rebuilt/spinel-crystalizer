@@ -10853,6 +10853,50 @@ static const char *cr_encoding_arg_name(CrGen *g, int id) {
   return NULL;
 }
 
+/* Does `body` (recursively) declare the CONSTANT `name`, and if so what is the
+   emitted name of the type that holds it? A constant the analyzer registered
+   under a flattened name (`M__LIM`) can only be spelled unqualified where
+   Crystal's lexical lookup reaches its owner; inside a type emitted with its
+   ABSOLUTE name it does not, so the read needs `<owner>::<name>`. */
+static int cr_const_owner_in(CrGen *g, int body, const char *name,
+                             const char *owner, char *out, size_t cap) {
+  if (body < 0) return 0;
+  int n = 0;
+  const int *arr = nt_arr(g->nt, body, "body", &n);
+  for (int i = 0; i < n; i++) {
+    if (nt_kind(g->nt, arr[i]) != NK_ConstantWriteNode) continue;
+    const char *cn = nt_str(g->nt, arr[i], "name");
+    if (cn && sp_streq(cn, name)) {
+      if (owner && owner[0]) snprintf(out, cap, "%s", owner);
+      else out[0] = 0;
+      return 1;
+    }
+  }
+  for (int i = 0; i < n; i++) {
+    NodeKind k = nt_kind(g->nt, arr[i]);
+    if (k != NK_ClassNode && k != NK_ModuleNode) continue;
+    int cp = nt_ref(g->nt, arr[i], "constant_path");
+    const char *cn = cp >= 0 ? nt_str(g->nt, cp, "name") : NULL;
+    int ci = cn ? comp_class_index(g->c, cn) : -1;
+    char sb[512];
+    sb[0] = 0;
+    if (ci >= 0 && ci < g->c->nclasses)
+      cr_emitted_class_name(g->c, ci, sb, sizeof sb);
+    if (cr_const_owner_in(g, nt_ref(g->nt, arr[i], "body"), name,
+                          sb[0] ? sb : NULL, out, cap))
+      return 1;
+  }
+  return 0;
+}
+
+static int cr_const_owner_of(CrGen *g, const char *name, char *out, size_t cap) {
+  out[0] = 0;
+  if (!name || !strstr(name, "__")) return 0;
+  if (!cr_const_owner_in(g, nt_ref(g->nt, 0, "statements"), name, NULL, out, cap))
+    return 0;
+  return out[0] != 0;
+}
+
 static void cr_emit_const_path(CrGen *g, int id, Buf *b) {
   int parent = nt_ref(g->nt, id, "parent");
   /* Crystal resolves `::` only when the receiver is itself a constant path; a
@@ -10877,10 +10921,24 @@ static void cr_emit_const_path(CrGen *g, int id, Buf *b) {
      parent really is the class's namespace keeps the walk. */
   if (parent >= 0 && nt_kind(g->nt, parent) == NK_ConstantReadNode) {
     const char *ln0 = nt_str(g->nt, id, "name");
-    int lci0 = ln0 ? comp_class_index(g->c, ln0) : -1;
     const char *pn0 = nt_str(g->nt, parent, "name");
+    /* Does the path really NAME the class at `<parent>::<leaf>`? Two classes
+       with the same LEAF (`X::Foo` and `Y::Foo`) must not be confused with a
+       top-level `Foo`, so the lookup is by the whole Ruby path (the analyzer
+       registers a nested class flattened, `X__Foo`). */
+    int names_here = 0;
+    if (ln0 && pn0) {
+      char full[512], flat[512];
+      snprintf(full, sizeof full, "%s::%s", pn0, ln0);
+      snprintf(flat, sizeof flat, "%s__%s", pn0, ln0);
+      int fci = comp_class_index(g->c, full);
+      if (fci < 0 || fci >= g->c->nclasses) fci = comp_class_index(g->c, flat);
+      const char *rn = (fci >= 0 && fci < g->c->nclasses) ? class_ruby_name(g->c, fci) : NULL;
+      if (rn && sp_streq(rn, full)) names_here = 1;
+    }
+    int lci0 = ln0 ? comp_class_index(g->c, ln0) : -1;
     int pci0 = pn0 ? comp_class_index(g->c, pn0) : -1;
-    if (lci0 >= 0 && lci0 < g->c->nclasses) {
+    if (!names_here && lci0 >= 0 && lci0 < g->c->nclasses) {
       char cb0[512], pb0[512];
       cr_emitted_class_name(g->c, lci0, cb0, sizeof cb0);
       if (pci0 >= 0 && pci0 < g->c->nclasses) {
@@ -10899,8 +10957,12 @@ static void cr_emit_const_path(CrGen *g, int id, Buf *b) {
   {
     const char *ln = nt_str(g->nt, id, "name");
     int lci = ln ? comp_class_index(g->c, ln) : -1;
-    if (lci >= 0 && lci < g->c->nclasses && ln && strstr(ln, "__") &&
-        g->c->classes[lci].enclosing_class >= 0) {
+    /* The leaf is a flattened registered name (`P__Foo`, `X__Foo__Bar`): the
+       class's own emitted name is the only correct spelling, whatever its
+       registration records for `enclosing_class` (a top-level flattening has
+       none, yet its emitted name carries the module). The parent walk would
+       spell `P::P__Foo`. */
+    if (lci >= 0 && lci < g->c->nclasses && ln && strstr(ln, "__")) {
       char cbuf[512];
       cr_emitted_class_name(g->c, lci, cbuf, sizeof cbuf);
       buf_puts(b, cbuf);
@@ -11842,6 +11904,16 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
             char cbuf[512];
             cr_emitted_class_name(g->c, uci, cbuf, sizeof cbuf);
             buf_puts(b, cbuf);
+            return;
+          }
+        }
+        /* A flattened CONSTANT (`M__LIM`): spell its owner, which Crystal's
+           lexical lookup does not reach inside a type emitted with its
+           ABSOLUTE name. */
+        {
+          char ob[512];
+          if (!m && cr_const_owner_of(g, n, ob, sizeof ob)) {
+            buf_printf(b, "%s::%s", ob, n);
             return;
           }
         }
@@ -29988,8 +30060,12 @@ static int cr_emit_const_path_text(CrGen *g, int id, Buf *b) {
   {
     const char *ln = nt_str(g->nt, id, "name");
     int lci = ln ? comp_class_index(g->c, ln) : -1;
-    if (lci >= 0 && lci < g->c->nclasses && ln && strstr(ln, "__") &&
-        g->c->classes[lci].enclosing_class >= 0) {
+    /* The leaf is a flattened registered name (`P__Foo`, `X__Foo__Bar`): the
+       class's own emitted name is the only correct spelling, whatever its
+       registration records for `enclosing_class` (a top-level flattening has
+       none, yet its emitted name carries the module). The parent walk would
+       spell `P::P__Foo`. */
+    if (lci >= 0 && lci < g->c->nclasses && ln && strstr(ln, "__")) {
       char cbuf[512];
       cr_emitted_class_name(g->c, lci, cbuf, sizeof cbuf);
       buf_puts(b, cbuf);

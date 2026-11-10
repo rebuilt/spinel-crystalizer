@@ -7877,6 +7877,28 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 863: same-leaf compact paths and flattened constant reads (2 BUILDFAIL→PASS) (2026-11-10)
+
+Three wrong spellings in the same-leaf matrix: (1) the compact-path resolution
+block looked a path's class up by its LEAF (`Foo`), found the top-level `Foo`,
+saw it is not under `X`, and substituted that class — emitting
+`Foo::X__Foo__LIM` for `X::Foo::LIM`; it now first asks whether the path really
+names the class at `<parent>::<leaf>` (whole Ruby path, then the flattened
+`parent__leaf` spelling) and keeps the walk when it does. (2) A flattened CLASS
+leaf (`P__Foo`) was emitted `P::P__Foo` because the whole-emitted-name block
+required `enclosing_class >= 0`, which a top-level flattening does not record;
+that requirement is dropped. (3) `class Top::Foo` inside `module M` is emitted
+with the absolute header (iteration 860) and Crystal's constant lookup does not
+reach the enclosing module through `::` (probed), so `cr_const_owner_of` finds
+the type declaring a flattened constant and a bare read emits
+`<owner>::<name>`. `test_compact_class_path_same_leaf` and
+`test_const_lookup_ancestors_on_collision` BUILDFAIL→**PASS**; the other two
+changed programs held PASS. Manifest delta exactly those 4 programs; no PASS
+regression, no new DIFF. Gate green (`JOBS=12`; inventory PASS at 32 rows, ledger
+agree=109 refuse=18 diverge=2). Counts at HEAD: **PASS 1,782 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 187 / REFUSED 7,156**. Recorded in
+`experiments/2026-11-10-same-leaf-compact-paths.md`.
+
 ### M3 iteration 862: `Integer#chr(encoding)` (1 BUILDFAIL→PASS) (2026-11-10)
 
 Crystal's `Int#chr` takes no argument and answers a Char; Ruby's

@@ -1,14 +1,39 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 862: `Integer#chr(encoding)` — 1 BUILDFAIL→PASS)
-Base commit: `1c159df52` (iteration 861; this commit adds 862)
+Last updated: 2026-11-10 (iteration 863: same-leaf compact paths and flattened constant reads — 2 BUILDFAIL→PASS)
+Base commit: `0e72a8775` (iteration 862; this commit adds 863)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,775** adopted from the FULL run `20261110-023417` (taken at the
 iteration-858 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). **1,780 at HEAD** (iterations 860–862 landed after it); DIFF **32** (0
-fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **189 at HEAD**; EXITDIFF 2;
+1.19.1, the driver's PATH compiler). **1,782 at HEAD** (iterations 860–863 landed after it); DIFF **32** (0
+fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **187 at HEAD**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,156 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,775 PASS).
+
+Status (iteration 863, 2026-11-10): **same-leaf compact paths and flattened
+constant reads (2 BUILDFAIL→PASS).**
+`test_compact_class_path_same_leaf` exposed three wrong spellings in the
+constant/class lookup family: (1) the compact-path block looked a path's class
+up by its LEAF (`Foo`), found the top-level `Foo`, saw it is not under `X`, and
+substituted that class — emitting `Foo::X__Foo__LIM` for `X::Foo::LIM`; it now
+first asks whether the path really NAMES the class at `<parent>::<leaf>` (whole
+Ruby path, then the flattened `parent__leaf` spelling) and keeps the walk when it
+does. (2) A flattened CLASS leaf (`P__Foo`) was emitted `P::P__Foo` because the
+whole-emitted-name block required `enclosing_class >= 0`, which a top-level
+flattening does not record; that requirement is dropped. (3) `class Top::Foo`
+inside `module M` is emitted with the absolute header (iteration 860) and
+Crystal's constant lookup does not reach the enclosing module through `::`
+(probed), so `cr_const_owner_of` finds the type declaring a flattened constant
+and a bare read emits `<owner>::<name>`. `test_compact_class_path_same_leaf` and
+`test_const_lookup_ancestors_on_collision` BUILDFAIL→**PASS**; the other two
+changed programs held PASS. Manifest delta exactly those 4 programs; no PASS
+regression, no new DIFF. Gate green (`JOBS=12`; inventory PASS at 32 rows,
+ledger agree=109 refuse=18 diverge=2). Counts at HEAD: **PASS 1,782 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 187 / REFUSED 7,156**. Recorded in
+`experiments/2026-11-10-same-leaf-compact-paths.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,782; (2) the
+String-transform union table (iteration 854); (3) Dir position/fileno; (4) the
+nil-extension element model; (5) the boxed-container model.
 
 Status (iteration 862, 2026-11-10): **`Integer#chr(encoding)` (1
 BUILDFAIL→PASS).**

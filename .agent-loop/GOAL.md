@@ -3359,6 +3359,16 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       (probed) — `test_poly_int_chr_encoding` BUILDFAIL→**PASS** with a
       one-program manifest delta, so the next run should read **PASS 1,780 /
       DIFF 32 / BUILDFAIL 189 / REFUSED 7,156**.
+      Iteration 863 fixes the same-leaf compact-path family: the resolution block
+      looked a path's class up by LEAF (finding the top-level `Foo`), a flattened
+      class leaf (`P__Foo`) was spelled `P::P__Foo`, and a bare flattened
+      constant read inside an ABSOLUTE type header named nothing — now the path
+      is first resolved as a whole, a flattened class leaf takes its own emitted
+      name, and `cr_const_owner_of` spells `<owner>::<name>`. That is 2 gains
+      (`test_compact_class_path_same_leaf`,
+      `test_const_lookup_ancestors_on_collision`) over a 4-program manifest
+      delta (the other two held PASS), so the next run should read **PASS 1,782 /
+      DIFF 32 / BUILDFAIL 187 / REFUSED 7,156**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:
