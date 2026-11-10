@@ -11723,12 +11723,14 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
             return;
           }
         }
-        /* A collision-renamed class read by its flattened name resolves only
-           under its emitted nesting (`WebPush::Connections`); see
-           cr_emit_const_path. */
+        /* A NESTED class read by its leaf name resolves only under its
+           emitted nesting (`Outer::Util`, `WebPush::Connections`); see
+           cr_emit_const_path. The analyzer's constant-alias rewrite names the
+           underlying class by its LEAF (`A = M::N` makes `A.foo` read `N`),
+           which at top level names nothing. */
         {
           int uci = comp_class_index(g->c, n);
-          if (uci >= 0 && uci < g->c->nclasses && strstr(n, "__") &&
+          if (uci >= 0 && uci < g->c->nclasses &&
               g->c->classes[uci].enclosing_class >= 0) {
             char cbuf[512];
             cr_emitted_class_name(g->c, uci, cbuf, sizeof cbuf);

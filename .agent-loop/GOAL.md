@@ -3320,6 +3320,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_class_eval_text_nested` BUILDFAIL→**PASS** with a one-program
       manifest delta, so the next run should read **PASS 1,773 / DIFF 32 /
       BUILDFAIL 196 / REFUSED 7,156**.
+      Iteration 858 fixes the constant-alias receiver for a NESTED class: the
+      analyzer's alias rewrite names the class by its registered LEAF
+      (`A = M::N` made `A.foo` read `N`), and the emitter's constant-read arm
+      only re-pathed collision-renamed (`__`) classes, so `N` named nothing at
+      top level. Any class read by a leaf with an `enclosing_class` now emits
+      its full path — `test_const_alias_method_call` and
+      `test_const_alias_path_receiver` BUILDFAIL→**PASS** over a 9-program
+      manifest delta (no regression), so the next run should read **PASS 1,775
+      / DIFF 32 / BUILDFAIL 194 / REFUSED 7,156**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

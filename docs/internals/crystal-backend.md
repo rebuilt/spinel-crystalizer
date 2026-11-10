@@ -7877,6 +7877,24 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 858: a constant alias to a nested class as a receiver (2 BUILDFAIL→PASS) (2026-11-10)
+
+The analyzer's constant-alias rewrite (`rewrite_const_alias_receivers`) names
+the underlying class by its registered name, which for a NESTED class is its
+leaf: `A = M::N` turned `A.foo` into `N.foo`, an `undefined constant` at top
+level. The emitter's `NK_ConstantReadNode` arm already emitted a
+collision-renamed nested class by its full path; the `strstr(n, "__")`
+requirement is dropped, so ANY user class read by a leaf name with an
+`enclosing_class` is spelled `Outer::Util`/`M::N`. That is correct Crystal
+inside the enclosing body too, and it is the only spelling that resolves at top
+level. `test_const_alias_method_call` and `test_const_alias_path_receiver`
+BUILDFAIL→**PASS**; manifest delta 9 programs, the other 7 re-run through the
+corpus harness (5 held PASS, 2 held BUILDFAIL), no PASS regression and no new
+DIFF. Gate green (`JOBS=12`; inventory PASS at 32 rows, ledger agree=109
+refuse=18 diverge=2). Counts at HEAD: **PASS 1,775 / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 194 / REFUSED 7,156**. Recorded in
+`experiments/2026-11-10-const-alias-nested-class.md`.
+
 ### M3 iteration 857: a class-body constant that reads a local (1 BUILDFAIL→PASS) (2026-11-10)
 
 Iteration 848's remaining exposure, `test_class_eval_text_nested`. The graft

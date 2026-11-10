@@ -1,16 +1,40 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 857: a class-body constant that reads a local — 1 BUILDFAIL→PASS)
-Base commit: `d12b1dc4d` (iteration 855; this commit adds 857)
+Last updated: 2026-11-10 (iteration 858: a constant alias to a nested class as a receiver — 2 BUILDFAIL→PASS)
+Base commit: `300a8592b` (iteration 857; this commit adds 858)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,771** adopted from the FULL run `20261110-014143` (taken at the
 iteration-850 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). **1,773 at HEAD** (the run contains
-817–850; 853 and 857 +1 each landed after it); DIFF **32** (0
-fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **196 at
+1.19.1, the driver's PATH compiler). **1,775 at HEAD** (the run contains
+817–850; 853, 857 and 858 landed after it); DIFF **32** (0
+fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **194 at
 HEAD**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,156 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,771 PASS).
+
+Status (iteration 858, 2026-11-10): **a constant alias to a nested class as a
+receiver (2 BUILDFAIL→PASS).**
+Surveyed the `undefined constant` cluster. The analyzer's constant-alias
+rewrite names the underlying class by its registered name, which for a NESTED
+class is its LEAF: `A = M::N` turned `A.foo` into `N.foo`, an `undefined
+constant` at top level (`Outer::OC.five` was fine because the path kept its
+parent). The emitter's `NK_ConstantReadNode` arm already emitted a
+collision-renamed nested class by its whole path; the `strstr(n, "__")`
+requirement is dropped, so ANY user class read by a leaf name with an
+`enclosing_class` is spelled `Outer::Util`/`M::N` — correct Crystal inside the
+enclosing body too, and the only spelling that resolves at top level.
+`test_const_alias_method_call` and `test_const_alias_path_receiver`
+BUILDFAIL→**PASS**; manifest delta 9 programs, the other 7 re-run through the
+corpus harness (5 held PASS, 2 held BUILDFAIL), no PASS regression, no new DIFF.
+Gate green (`JOBS=12`; inventory PASS at 32 rows, ledger agree=109 refuse=18
+diverge=2). Counts at HEAD: **PASS 1,775 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
+194 / REFUSED 7,156**. Recorded in
+`experiments/2026-11-10-const-alias-nested-class.md`. The other two `undefined
+constant` programs are different shapes (a compact `Object::Receipt` path, and
+`Point::Marker` where `Point = Class.new`). Next frontier, evidence-ordered:
+(1) the next full (driver) run to confirm 1,775; (2) the compact
+`Object::X`/`Class.new` parent paths; (3) the String-transform union table
+(iteration 854); (4) Dir position/fileno; (5) the nil-extension element model.
 
 Status (iteration 857, 2026-11-10): **a class-body constant that reads a local
 — 1 BUILDFAIL→PASS.**
