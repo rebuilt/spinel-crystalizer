@@ -1439,7 +1439,7 @@ REFUSED     test_class_eval_text_call_before_def_raises
 REFUSED     test_class_eval_text_hook_call_before_def_raises
 REFUSED     test_class_eval_text_hook_local
 REFUSED     test_class_eval_text_nested_in_hook_text
-BUILDFAIL   test_class_eval_text_nested
+PASS        test_class_eval_text_nested
 REFUSED     test_class_eval_text_own_local
 REFUSED     test_class_eval_text_reads_body_local
 REFUSED     test_class_eval_text_source_file
@@ -1826,10 +1826,10 @@ REFUSED     test_connect_nonblock_sockaddr_1arg
 BUILDFAIL   test_const_alias_class_case_when
 REFUSED     test_const_alias_class_is_a
 REFUSED     test_const_aliased_class_reopen_include
-BUILDFAIL   test_const_alias_method_call
+PASS        test_const_alias_method_call
 REFUSED     test_const_alias_of_nil_int_element
 REFUSED     test_const_alias_path_builtin_named_class
-BUILDFAIL   test_const_alias_path_receiver
+PASS        test_const_alias_path_receiver
 REFUSED     test_const_alias_scope_path_receiver
 REFUSED     test_constant_multi_assign
 REFUSED     test_constant_path_missing_new_field
@@ -4097,7 +4097,7 @@ PASS        test_issue_2903
 REFUSED     test_issue_2904
 PASS        test_issue_2905
 REFUSED     test_issue_2906
-BUILDFAIL   test_issue_2909
+PASS        test_issue_2909
 REFUSED     test_issue_2910
 REFUSED     test_issue_2911
 PASS        test_issue_2912

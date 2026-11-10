@@ -3329,6 +3329,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_const_alias_path_receiver` BUILDFAIL→**PASS** over a 9-program
       manifest delta (no regression), so the next run should read **PASS 1,775
       / DIFF 32 / BUILDFAIL 194 / REFUSED 7,156**.
+      Iteration 859 adopts the driver's full run `20261110-023417`:
+      **1,775 PASS / DIFF 32 / BUILDFAIL 194 / REFUSED 7,156** at the
+      iteration-858 HEAD, 0 regressions against the 1,771 baseline, its 4
+      transitions exactly the forward steps 853, 857 and 858; the baseline is
+      re-baselined in place and HEAD equals the adopted run.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

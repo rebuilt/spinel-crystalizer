@@ -1,16 +1,33 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 858: a constant alias to a nested class as a receiver — 2 BUILDFAIL→PASS)
-Base commit: `300a8592b` (iteration 857; this commit adds 858)
+Last updated: 2026-11-10 (iteration 859: adopted the driver's full run `20261110-023417`, baseline 1,775 PASS)
+Base commit: `d92e7ee6f` (iteration 858; this commit adds 859)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,771** adopted from the FULL run `20261110-014143` (taken at the
-iteration-850 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). **1,775 at HEAD** (the run contains
-817–850; 853, 857 and 858 landed after it); DIFF **32** (0
-fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **194 at
-HEAD**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,156 at HEAD**. Corpus is **9,159** programs.
-`test/crystal_corpus_baseline.txt` is re-baselined from that run (1,771 PASS).
+PASS **1,775** adopted from the FULL run `20261110-023417` (taken at the
+iteration-858 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
+1.19.1, the driver's PATH compiler). HEAD equals the run; DIFF **32** (0
+fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **194**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,156**. Corpus is **9,159** programs.
+`test/crystal_corpus_baseline.txt` is re-baselined from that run (1,775 PASS).
+
+Status (iteration 859, 2026-11-10): **adopted the driver's full run
+`20261110-023417` (baseline 1,775 PASS)** (no source change).
+The driver's full run at the iteration-858 HEAD reports **PASS 1,775 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 194 / REFUSED 7,156** over 9,159 programs;
+`crystal_corpus_gate.sh` PASS with 0 regressions against the 1,771 baseline and
+`crystal_diff_inventory.sh` PASS with the run's 32 DIFF programs matching the 32
+inventory rows. Its 4 transitions are exactly the forward steps 853, 857 and
+858 (all BUILDFAIL→PASS), with no `-PASS` row. `test/crystal_corpus_baseline.txt`
+is re-baselined in place from the run (order and row count unchanged, 4 changed
+rows). HEAD equals the adopted run. The run's `env.txt` again records Crystal
+1.19.1 from the driver's PATH (the flake pins 1.21.1; same note as
+826/837/840/846/851/855). Gate green (`JOBS=12`; manifest unchanged, inventory
+PASS at 32 rows, ledger agree=109 refuse=18 diverge=2). Next frontier,
+evidence-ordered: (1) the compact `Object::X` / `Class.new` parent paths
+(`test_compact_path_object_parent`, `test_compact_path_class_new_parent`);
+(2) the String-transform union table (iteration 854's finding); (3) Dir
+position/fileno; (4) the nil-extension element model; (5) the
+boxed-container/emitted-union member list.
 
 Status (iteration 858, 2026-11-10): **a constant alias to a nested class as a
 receiver (2 BUILDFAIL→PASS).**
