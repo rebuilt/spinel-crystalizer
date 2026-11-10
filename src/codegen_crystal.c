@@ -379,6 +379,8 @@ typedef struct {
   int uses_regexp_opts; /* Regexp.new/compile with an options argument was
                            emitted; sp_regexp_new is appended only then. */
   int uses_re_linear_time; /* Regexp.linear_time? was emitted. */
+  int uses_last_match;  /* Regexp.last_match was emitted; the SpLM backref slot
+                           and its producers are emitted only then. */
   int uses_re_encoding; /* Regexp#encoding / #fixed_encoding? was emitted. */
   int uses_nilable;     /* a call-bound array was widened to Array(T?); the
                            sp_nilable helper is appended only then. */
@@ -981,6 +983,7 @@ static void cr_scan_rb_backtrace(CrGen *g);
 static void cr_scan_random(CrGen *g);
 static void cr_scan_argf(CrGen *g);
 static void cr_scan_struct_deconstruct(CrGen *g);
+static void cr_scan_last_match(CrGen *g);
 static int cr_node_is_pure_read(CrGen *g, int id);
 static int cr_is_binop(const char *n);
 static int cr_is_seedless_sym_fold(CrGen *g, int id);
@@ -16568,6 +16571,39 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       return 1;
     }
   }
+  /* Ruby's MatchData#match(name) / #match_length(name) (both 3.2+) take a
+     String or Symbol group name; Crystal's MatchData has neither. An unknown
+     name is Ruby's IndexError (sp_md_name raises it), a non-participating
+     group nil, and match_length counts CHARACTERS. Only the name form is
+     claimed: Ruby's Integer form has its own out-of-range text. */
+  if (recv >= 0 && block < 0 && argc == 1 &&
+      (sp_streq(name, "match") || sp_streq(name, "match_length")) &&
+      comp_ntype(g->c, recv) == TY_MATCHDATA &&
+      nt_kind(g->nt, argv[0]) != NK_IntegerNode &&
+      comp_ntype(g->c, argv[0]) != TY_INT &&
+      !cr_user_method_ok(g, name, TY_MATCHDATA, 0)) {
+    TyKind nat = comp_ntype(g->c, argv[0]);
+    if (nat == TY_SYMBOL || nat == TY_STRING || nat == TY_STRBUF ||
+        nt_kind(g->nt, argv[0]) == NK_SymbolNode ||
+        nt_kind(g->nt, argv[0]) == NK_StringNode) {
+      g->uses_md_name = 1;
+      buf_puts(b, "sp_md_name(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ".not_nil!, ");
+      if (nt_kind(g->nt, argv[0]) == NK_SymbolNode) {
+        const char *sn = nt_str(g->nt, argv[0], "value");
+        buf_puts(b, "\"");
+        cr_emit_escaped(b, sn ? sn : "", nt_str_len(g->nt, argv[0], "value"));
+        buf_puts(b, "\"");
+      } else {
+        cr_emit_expr(g, argv[0], b);
+        if (nat == TY_SYMBOL || nat == TY_STRBUF) buf_puts(b, ".to_s");
+      }
+      buf_puts(b, ")");
+      if (sp_streq(name, "match_length")) buf_puts(b, ".try(&.size)");
+      return 1;
+    }
+  }
   /* A MatchData reached through a container is a nilable poly value; its
      Int/String index needs the narrow MatchData helper. Other poly receivers
      keep the ordinary path. */
@@ -17756,6 +17792,23 @@ static void cr_scan_struct_deconstruct(CrGen *g) {
     if (nt_kind(g->nt, id) != NK_CallNode) continue;
     const char *n = nt_str(g->nt, id, "name");
     if (n && sp_streq(n, "deconstruct_keys")) { g->uses_struct_deconstruct = 1; return; }
+  }
+}
+
+/* Pre-emission: does the program call `Regexp.last_match`? Then the SpLM
+   backref slot is emitted and `=~`/`match` record into it (see the match arm in
+   cr_emit_call_special); a program that never asks pays nothing. */
+static void cr_scan_last_match(CrGen *g) {
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *n = nt_str(g->nt, id, "name");
+    if (!n || !sp_streq(n, "last_match")) continue;
+    int r = nt_ref(g->nt, id, "receiver");
+    if (r < 0) continue;
+    NodeKind rk = nt_kind(g->nt, r);
+    if (rk != NK_ConstantReadNode && rk != NK_ConstantPathNode) continue;
+    const char *rn = nt_str(g->nt, r, "name");
+    if (rn && sp_streq(rn, "Regexp")) { g->uses_last_match = 1; return; }
   }
 }
 
@@ -22733,6 +22786,41 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     }
   }
 
+  /* Ruby's `Regexp.last_match` reads the current frame's backref: the whole
+     MatchData with no argument, and with an Integer index or a String/Symbol
+     group name the group's String (nil when it is out of range, did not
+     participate, or no match ran). Crystal's `$~` is frame-local but raises
+     when no match is defined and is not readable across frames, so a gated
+     SpLM slot records the match at its producers (see the `match`/`=~` wrap
+     below) and answers these calls. */
+  if (recv >= 0 && block < 0 && sp_streq(name, "last_match") &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "", "Regexp") &&
+      comp_class_index(g->c, "Regexp") < 0) {
+    if (argc == 0) {
+      g->uses_last_match = 1;
+      buf_puts(b, "SpLM.get");
+      return 1;
+    }
+    if (argc == 1) {
+      TyKind at = comp_ntype(g->c, argv[0]);
+      if (at == TY_INT || at == TY_BIGINT) {
+        g->uses_last_match = 1;
+        buf_puts(b, "SpLM.index(");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ")");
+        return 1;
+      }
+      if (at == TY_STRING || at == TY_STRBUF || at == TY_SYMBOL) {
+        g->uses_last_match = 1;
+        buf_puts(b, "SpLM.name(");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ")");
+        return 1;
+      }
+    }
+  }
+
   /* Ruby's `Regexp.new(pattern, options)` takes an option INTEGER bitmask
      (1 = IGNORECASE, 2 = EXTENDED, 4 = MULTILINE), or nil/false for none, or
      anything else truthy for IGNORECASE, or a String of flag letters; Crystal
@@ -26694,6 +26782,44 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
         buf_puts(b, "nil");
         return;
       }
+    }
+  }
+  /* Record the match of `=~` / `match` in the SpLM backref slot when the
+     program reads `Regexp.last_match` (see the last_match arm above). Crystal's
+     own `$~` is not a readable frame slot, so the slot is the model. Only the
+     shapes whose Crystal call already answers a MatchData are claimed; a
+     user method of the name keeps its path. */
+  if (g->uses_last_match && block < 0 && recv >= 0 && argc >= 1) {
+    TyKind rrt2 = comp_ntype(g->c, recv);
+    TyKind art2 = comp_ntype(g->c, argv[0]);
+    int rstr = rrt2 == TY_STRING || rrt2 == TY_STRBUF;
+    int astr = art2 == TY_STRING || art2 == TY_STRBUF;
+    int areg = art2 == TY_REGEX;
+    if (sp_streq(name, "match") &&
+        ((rstr && areg) || (rrt2 == TY_REGEX && astr)) &&
+        !cr_user_method_ok(g, name, rrt2, 0)) {
+      buf_puts(b, "SpLM.set(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ".match(");
+      cr_emit_args(g, argv, argc, b);
+      buf_puts(b, "))");
+      return;
+    }
+    if (sp_streq(name, "=~") && argc == 1 &&
+        ((rstr && areg) || (rrt2 == TY_REGEX && astr)) &&
+        !cr_user_method_ok(g, name, rrt2, 0)) {
+      buf_puts(b, "SpLM.eq(");
+      if (rrt2 == TY_REGEX) {
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ", ");
+        cr_emit_recv(g, recv, b);
+      } else {
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[0], b);
+      }
+      buf_puts(b, ")");
+      return;
     }
   }
   /* A call whose Crystal equivalent has a different shape, not just a different
@@ -31078,6 +31204,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_random(&g);
   cr_scan_argf(&g);
   cr_scan_struct_deconstruct(&g);
+  cr_scan_last_match(&g);
   cr_scan_freeze_facts(&g);
   cr_scan_spstr_params(&g);
   cr_scan_nilable_params(&g);
@@ -35781,6 +35908,41 @@ char *codegen_program_crystal(const NodeTable *nt) {
 
   /* A SEEDLESS symbol fold over an empty receiver answers nil in Ruby while
      Crystal's reduce raises Enumerable::EmptyError. Appended only when used. */
+  /* Regexp.last_match: a program-wide backref slot, because Crystal's `$~` is
+     frame-local and raises when no match is defined. `=~`/`match` record into
+     it (see the match arm in cr_emit_call_special). Appended only when used. */
+  if (g.uses_last_match) buf_puts(&b,
+    "module SpLM\n"
+    "  @@m : Regex::MatchData? = nil\n"
+    "  def self.get : Regex::MatchData?\n"
+    "    @@m\n"
+    "  end\n"
+    "  def self.set(m : Regex::MatchData?) : Regex::MatchData?\n"
+    "    @@m = m\n"
+    "    m\n"
+    "  end\n"
+    "  def self.eq(str : String, re : Regex) : Int32?\n"
+    "    m = re.match(str)\n"
+    "    @@m = m\n"
+    "    m.try(&.begin(0))\n"
+    "  end\n"
+    "  def self.eq(str : SpStr, re : Regex) : Int32?\n"
+    "    eq(str.to_s, re)\n"
+    "  end\n"
+    "  def self.index(n : Int) : String?\n"
+    "    @@m.try(&.[n]?)\n"
+    "  end\n"
+    "  def self.name(n : String) : String?\n"
+    "    m = @@m\n"
+    "    return nil if m.nil?\n"
+    "    raise IndexError.new(\"undefined group name reference: #{n}\") unless m.named_captures.has_key?(n)\n"
+    "    m[n]?\n"
+    "  end\n"
+    "  def self.name(n : Symbol) : String?\n"
+    "    name(n.to_s)\n"
+    "  end\n"
+    "end\n\n");
+
   /* String#split on a REGEXP separator (see cr_emit_call): CRuby's field rules
      over Crystal's own scan. Appended only when used. */
   if (g.uses_regex_split) buf_puts(&b,

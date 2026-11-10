@@ -1,15 +1,45 @@
 # Loop state
 
-Last updated: 2026-11-09 (iteration 830: Ruby-faithful regexp split — 1 BUILDFAIL→PASS)
-Base commit: `ad9a806a5` (iteration 829; this commit adds 830)
+Last updated: 2026-11-09 (iteration 831: Regexp.last_match backref slot — 3 REFUSED→PASS)
+Base commit: `5bdfa5cc1` (iteration 830; this commit adds 831)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,726** adopted from the FULL run `20261107-191646` (taken at the
-iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,744
+iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,747
 at HEAD** (817 +1, 818 +1, 819 +1, 820 +1, 821 +2, 822 +1, 823 +3, 824 +2,
-825 +1, 827 +2, 828 +1, 829 +1, 830 +1); DIFF **32** (0 fixable, 26 structural /
-6 environmental, **0 rows owed**); BUILDFAIL **198 at HEAD**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,183 at HEAD**. Corpus is **9,159** programs.
+825 +1, 827 +2, 828 +1, 829 +1, 830 +1, 831 +3); DIFF **32** (0 fixable, 26
+structural / 6 environmental, **0 rows owed**); BUILDFAIL **198 at HEAD**;
+EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,180 at HEAD**. Corpus is **9,159**
+programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,726 PASS).
+
+Status (iteration 831, 2026-11-09): **`Regexp.last_match` through a per-program
+backref slot (3 REFUSED→PASS).**
+`Regexp.last_match` reads the current frame's regexp backref. Crystal's `$~`
+exists but is a frame-local special variable that raises (`NilAssertionError`)
+when no match is defined and cannot be read from another frame, and Crystal has
+no user global variables ("global variables are not supported"), so the model is
+a gated `module SpLM` carrying `@@m : Regex::MatchData?`. `=~` and `match` on the
+String/StrBuf/Regex pairs Crystal already answers as MatchData record into it
+when the program reads `Regexp.last_match` (a pre-scan sets the flag, since the
+producers precede the read), and the `Regexp.last_match` arm answers
+`SpLM.get` (0 args), `SpLM.index(arg)` for an Integer and `SpLM.name(arg)` for a
+String/Symbol (an unknown name raises Ruby's `undefined group name reference:`
+IndexError, a non-participating group is nil). Measured alongside:
+`MatchData#match(name)` is the group's String and `#match_length(name)` the
+CHARACTER length (1 for `"é"`), both Ruby 3.2+ methods Crystal lacks, so they
+route through the existing `sp_md_name` helper (`.try(&.size)` for the length).
+`test_regexp_last_match_capture`, `test_last_match_named_group` and
+`test_matchdata_match_by_name` REFUSED→**PASS**, byte-identical to CRuby.
+Manifest delta is exactly those 3 programs (1976 → 1979 emitted); a 3-program
+corpus subset reports 3 PASS. No PASS regression, no new DIFF. Gate green
+(`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,747 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 198
+/ REFUSED 7,180**. Recorded in `experiments/2026-11-09-regexp-last-match.md`.
+Next frontier, evidence-ordered: (1) the next full (driver) run to confirm
+1,747; (2) `$~`/`$1`/`$&` (the numbered/whole-match backrefs, reusing the SpLM
+slot: `$~` → `SpLM.get`, `$n` → `SpLM.index(n)`, `$&` → `SpLM.index(0)`, `$`` /
+`$'` the pre/post match); (3) the Hash/Array store kind clusters; (4) the
+immutable-String `<<` bucket; (5) the Time container/`subsec` Rational reads.
 
 Status (iteration 830, 2026-11-09): **Ruby-faithful regexp split (1
 BUILDFAIL→PASS).**

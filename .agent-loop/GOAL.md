@@ -3139,6 +3139,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       exactly 22 programs, the target the only transition (20 PASS and 2
       BUILDFAILs held); counts at HEAD **PASS 1,744 / DIFF 32 / BUILDFAIL 198 /
       REFUSED 7,183**.
+      Iteration 831 models `Regexp.last_match` with a gated per-program backref
+      slot (`module SpLM`; `=~`/`match` record into it, the calls read
+      `get`/`index`/`name` with Ruby's IndexError for an unknown name) and adds
+      `MatchData#match`/`#match_length` by group name —
+      `test_regexp_last_match_capture`, `test_last_match_named_group` and
+      `test_matchdata_match_by_name` REFUSED→**PASS**; manifest delta exactly
+      3 programs (1976 → 1979 emitted); counts at HEAD **PASS 1,747 / DIFF 32 /
+      BUILDFAIL 198 / REFUSED 7,180**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

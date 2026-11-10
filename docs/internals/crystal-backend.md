@@ -7877,6 +7877,30 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 831: `Regexp.last_match` through a per-program backref slot (3 REFUSED→PASS) (2026-11-09)
+
+`Regexp.last_match` reads the current frame's regexp backref. Crystal's `$~`
+exists but is a frame-local special variable that raises (`NilAssertionError`)
+when no match is defined and cannot be read from another frame, and Crystal has
+no user global variables ("global variables are not supported"), so the model is
+a gated `module SpLM` carrying `@@m : Regex::MatchData?`. `=~` and `match` on the
+String/StrBuf/Regex pairs Crystal already answers as MatchData record into it
+when the program reads `Regexp.last_match` (a pre-scan sets the flag, since the
+producers precede the read), and the `Regexp.last_match` arm answers
+`SpLM.get` (0 args), `SpLM.index(arg)` for an Integer, `SpLM.name(arg)` for a
+String/Symbol (an unknown name raises Ruby's `undefined group name reference:`
+IndexError; a non-participating group is nil). Measured alongside:
+`MatchData#match(name)` is the group's String and `#match_length(name)` the
+CHARACTER length (1 for `"é"`), both Ruby 3.2+ methods Crystal lacks, so they
+route through the existing `sp_md_name` helper (`.try(&.size)` for the length).
+`test_regexp_last_match_capture`, `test_last_match_named_group` and
+`test_matchdata_match_by_name` REFUSED→**PASS**, byte-identical to CRuby.
+Manifest delta is exactly those 3 programs (1976 → 1979 emitted). No PASS
+regression, no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32
+rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,747 / DIFF
+32 / EXITDIFF 2 / BUILDFAIL 198 / REFUSED 7,180**. Recorded in
+`experiments/2026-11-09-regexp-last-match.md`.
+
 ### M3 iteration 830: Ruby-faithful regexp split (1 BUILDFAIL→PASS) (2026-11-09)
 
 Ruby's `String#split(regexp, limit)` keeps the trailing empty fields a
