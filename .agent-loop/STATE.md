@@ -1,15 +1,38 @@
 # Loop state
 
-Last updated: 2026-11-09 (iteration 824: Regexp.new(regexp) source copy — 2 BUILDFAIL→PASS)
-Base commit: `494a59da4` (iteration 823; this commit adds 824)
+Last updated: 2026-11-09 (iteration 825: Regexp.new nilable/union pattern — 1 REFUSED→PASS)
+Base commit: `a86bdb69e` (iteration 824; this commit adds 825)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,726** adopted from the FULL run `20261107-191646` (taken at the
-iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,738
-at HEAD** (817 +1, 818 +1, 819 +1, 820 +1, 821 +2, 822 +1, 823 +3, 824 +2);
-DIFF **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**);
-BUILDFAIL **201 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,186 at
-HEAD**. Corpus is **9,159** programs. `test/crystal_corpus_baseline.txt` is
-re-baselined from that run (1,726 PASS).
+iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,739
+at HEAD** (817 +1, 818 +1, 819 +1, 820 +1, 821 +2, 822 +1, 823 +3, 824 +2,
+825 +1); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0 rows
+owed**); BUILDFAIL **201 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+**7,185 at HEAD**. Corpus is **9,159** programs.
+`test/crystal_corpus_baseline.txt` is re-baselined from that run (1,726 PASS).
+
+Status (iteration 825, 2026-11-09): **Regexp.new with a nilable/union pattern
+(1 REFUSED→PASS).**
+`test_regexp_new_options_arg` binds its pattern from a destructured block
+parameter (`[["a", 3]].each { |s, g| Regexp.new(s, g) }`), whose Crystal type is
+the literal array's element union (`Int64 | String`). The two-argument arm now
+also accepts `TY_UNKNOWN`/`TY_POLY` local patterns; `sp_regexp_new` gains a
+`String?` overload (nil raises Ruby's measured `no implicit conversion of nil
+into String`) and a generic overload that dispatches SpStr/String and renders
+Ruby's class name (via the unconditional `sp_ruby_class_name`) otherwise, with
+the gated `class TypeError`. The OPTIONS argument is emitted with `nil_ok` set:
+Ruby reads the option from its value, so a missing Hash key is nil and takes its
+`[]?` form. REFUSED→**PASS**, byte-identical to CRuby. Manifest delta is exactly
+the 5 `Regexp.new`-options programs, all re-run PASS (the 823/824 gains hold).
+No PASS regression, no new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS
+at 32 rows, ledger agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS
+1,739 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 201 / REFUSED 7,185**. Recorded in
+`experiments/2026-11-09-regexp-new-nilable-pattern.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,739; (2)
+`Regexp.last_match` / `Regexp.linear_time?` (the remaining `Regexp` class
+surface); (3) the `MatchData | Nil` chain after a match/find miss; (4) the
+Hash/Array store kind clusters (boxed-container model); (5) the immutable-String
+`<<` bucket.
 
 Status (iteration 824, 2026-11-09): **Regexp.new(regexp) copies the source and
 flags (2 BUILDFAIL→PASS).**

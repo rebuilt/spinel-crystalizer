@@ -22673,12 +22673,25 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "", "Regexp") &&
       comp_class_index(g->c, "Regexp") < 0 &&
       (nt_kind(g->nt, argv[0]) == NK_StringNode ||
-       cr_value_emitted_string(g, argv[0]))) {
+       cr_value_emitted_string(g, argv[0]) ||
+       /* A destructured block parameter (`[["a", 3]].each { |s, g| … }`) is
+          emitted `String?` by sp_masgn_at while the analyzer leaves it
+          UNKNOWN: Ruby raises TypeError only for a nil/non-String pattern, so
+          the helper's String? overload carries that arm. */
+       (nt_kind(g->nt, argv[0]) == NK_LocalVariableReadNode &&
+        (comp_ntype(g->c, argv[0]) == TY_UNKNOWN ||
+         comp_ntype(g->c, argv[0]) == TY_POLY)))) {
     g->uses_regexp_opts = 1;
     buf_puts(b, "sp_regexp_new(");
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ", ");
+    /* Ruby's option argument is read from its VALUE, nil included (a missing
+       Hash key answers nil and means "no options"), so the read may be
+       nil-tolerant: `h["nope"]` emits its `[]?` form. */
+    int savo = g->nil_ok;
+    g->nil_ok = 1;
     cr_emit_expr(g, argv[1], b);
+    g->nil_ok = savo;
     buf_puts(b, ")");
     return 1;
   }
@@ -34553,7 +34566,22 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_regexp_new(pat : SpStr, options) : Regex\n"
     "  sp_regexp_new_s(pat.to_s, options)\n"
+    "end\n"
+    "def sp_regexp_new(pat : String?, options) : Regex\n"
+    "  pat.nil? ? raise(TypeError.new(\"no implicit conversion of nil into String\")) : sp_regexp_new_s(pat.not_nil!, options)\n"
+    "end\n"
+    "def sp_regexp_new(pat, options) : Regex\n"
+    "  if pat.is_a?(SpStr)\n"
+    "    sp_regexp_new_s(pat.to_s, options)\n"
+    "  elsif pat.is_a?(String)\n"
+    "    sp_regexp_new_s(pat, options)\n"
+    "  elsif pat.nil?\n"
+    "    raise TypeError.new(\"no implicit conversion of nil into String\")\n"
+    "  else\n"
+    "    raise TypeError.new(\"no implicit conversion of #{sp_ruby_class_name(pat)} into String\")\n"
+    "  end\n"
     "end\n\n");
+  if (g.uses_regexp_opts) buf_puts(&b, "class TypeError < Exception\nend\n\n");
 
   /* `eql?`: `==` with Ruby's numeric class strictness. */
   if (g.uses_eql) buf_puts(&b,

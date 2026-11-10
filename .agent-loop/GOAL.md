@@ -3100,6 +3100,10 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       flags through a single-evaluation temp (`test_regexp_new_from_regexp_source`
       and `test_regexp_compile_regexp` BUILDFAIL→PASS), and `Regexp#casefold?`
       maps to `options.ignore_case?`.
+      Iteration 825 accepts a nilable/union pattern for `Regexp.new`
+      (`test_regexp_new_options_arg` REFUSED→PASS) through `String?` and generic
+      helper overloads with Ruby's TypeError text, and reads the options
+      argument nil-tolerantly (a missing Hash key is nil).
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

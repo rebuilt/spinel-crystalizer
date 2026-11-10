@@ -7877,6 +7877,26 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 825: Regexp.new with a nilable/union pattern (+1 PASS) (2026-11-09)
+
+`test_regexp_new_options_arg` refuses at its destructured block parameter:
+`[["a", 3]].each { |s, g| Regexp.new(s, g) }` binds `s` as the literal array's
+element union (`Int64 | String`), which the two-argument arm did not claim.
+CRuby's TypeError was measured (`no implicit conversion of nil into String`,
+`… of Integer into String`); `sp_ruby_class_name` is an unconditional prelude
+helper. The arm now also accepts `TY_UNKNOWN`/`TY_POLY` local patterns, and
+`sp_regexp_new` gains a `String?` overload (nil raises Ruby's TypeError) plus a
+generic overload dispatching `SpStr`/`String` and rendering Ruby's class name
+otherwise (with the gated `class TypeError`). The OPTIONS argument is emitted
+with `nil_ok` set, since Ruby reads the option from its value: a missing Hash key
+is nil and emits its `[]?` form. `test_regexp_new_options_arg` REFUSED→**PASS**,
+byte-identical to CRuby. Manifest delta is exactly the 5 `Regexp.new`-options
+programs, all re-run PASS. No PASS regression, no new DIFF. Gate green
+(`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,739 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
+201 / REFUSED 7,185**. Recorded in
+`experiments/2026-11-09-regexp-new-nilable-pattern.md`.
+
 ### M3 iteration 824: Regexp.new(regexp) copies the source and flags (+2 PASS) (2026-11-09)
 
 The one-argument `Regexp.new`/`compile` arm emitted `Regex.new(<arg>)`, which
