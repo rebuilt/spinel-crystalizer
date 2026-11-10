@@ -3147,6 +3147,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_matchdata_match_by_name` REFUSED→**PASS**; manifest delta exactly
       3 programs (1976 → 1979 emitted); counts at HEAD **PASS 1,747 / DIFF 32 /
       BUILDFAIL 198 / REFUSED 7,180**.
+      Iteration 832 claims the `$~[n]` INDEX READ through the same SpLM slot,
+      gated on the direct parent being a `[]` call and on the program having no
+      unmodelled backref producer (gsub/sub/scan) — two REFUSED→**PASS**
+      (`test_fused_window_with_index_operands`, `test_matchdata_whole_match`)
+      with two recorded REFUSED→BUILDFAIL exposures, manifest delta exactly 4
+      programs; counts at HEAD **PASS 1,749 / DIFF 32 / BUILDFAIL 200 /
+      REFUSED 7,176**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

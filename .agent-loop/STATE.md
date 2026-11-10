@@ -1,16 +1,44 @@
 # Loop state
 
-Last updated: 2026-11-09 (iteration 831: Regexp.last_match backref slot — 3 REFUSED→PASS)
-Base commit: `5bdfa5cc1` (iteration 830; this commit adds 831)
+Last updated: 2026-11-09 (iteration 832: `$~` index read — 2 REFUSED→PASS)
+Base commit: `a82530ee1` (iteration 831; this commit adds 832)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,726** adopted from the FULL run `20261107-191646` (taken at the
-iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,747
+iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,749
 at HEAD** (817 +1, 818 +1, 819 +1, 820 +1, 821 +2, 822 +1, 823 +3, 824 +2,
-825 +1, 827 +2, 828 +1, 829 +1, 830 +1, 831 +3); DIFF **32** (0 fixable, 26
-structural / 6 environmental, **0 rows owed**); BUILDFAIL **198 at HEAD**;
-EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,180 at HEAD**. Corpus is **9,159**
-programs.
+825 +1, 827 +2, 828 +1, 829 +1, 830 +1, 831 +3, 832 +2); DIFF **32** (0 fixable,
+26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **200 at HEAD**
+(2 are iteration 832's recorded REFUSED→BUILDFAIL exposures); EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,176 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,726 PASS).
+
+Status (iteration 832, 2026-11-09): **`$~` as a MatchData index receiver (2
+REFUSED→PASS).**
+The next backref shape is `$~[n]`, which the existing MatchData arms translate
+exactly once the receiver is iteration 831's SpLM slot. Three measured
+constraints shaped the gate: Ruby's `gsub`/`sub`/`scan` also set the backref
+(landing the read unbounded turned `test_sub_gsub_hash_any_values`
+REFUSED→DIFF), a BARE `$~` needs Ruby's `MatchData#inspect` (whose named-group
+omission rule Crystal does not share) or the Object method surface, and Crystal's
+own `$~` raises when no match is defined. So `cr_scan_last_match` records
+`match_producer_unmodelled` for any gsub/sub/scan call, `Regexp.last_match` and
+`$~` then refuse by name, and only a `$~` whose direct parent is a `[]` call
+taking it as receiver is claimed (`SpLM.get`).
+`test_fused_window_with_index_operands` and `test_matchdata_whole_match`
+REFUSED→**PASS**, byte-identical to CRuby. Two recorded REFUSED→BUILDFAIL
+exposures at genuine unrelated seams (`test_boxed_start_with_regexp`:
+`start_with?` with a Regexp argument on an `Int64 | SpStr` union;
+`test_regexp_quoted_named_group`: PCRE2 rejects a quoted group name). Manifest
+delta is exactly those 4 programs (1979 → 1983 emitted); a 4-program corpus
+subset reports 2 PASS / 2 BUILDFAIL. No PASS regression, no new DIFF. Gate green
+(`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,749 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 200
+/ REFUSED 7,176**. Recorded in
+`experiments/2026-11-09-dollar-tilde-index-read.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,749; (2) the
+`$n`/`$&` numbered/whole backrefs (`SpLM.index(n)`; `$&` needs no renderer);
+(3) the two 832 exposures (`start_with?` with a Regexp; quoted group names); (4)
+the Hash/Array store kind clusters; (5) the immutable-String `<<` bucket.
 
 Status (iteration 831, 2026-11-09): **`Regexp.last_match` through a per-program
 backref slot (3 REFUSED→PASS).**

@@ -381,6 +381,9 @@ typedef struct {
   int uses_re_linear_time; /* Regexp.linear_time? was emitted. */
   int uses_last_match;  /* Regexp.last_match was emitted; the SpLM backref slot
                            and its producers are emitted only then. */
+  int match_producer_unmodelled; /* the program calls gsub/sub/scan, which set
+                           Ruby's backref but are not recorded into SpLM, so a
+                           backref read is refused (honest, not wrong). */
   int uses_re_encoding; /* Regexp#encoding / #fixed_encoding? was emitted. */
   int uses_nilable;     /* a call-bound array was widened to Array(T?); the
                            sp_nilable helper is appended only then. */
@@ -11254,6 +11257,24 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
          an `||` left arm) keeps the nilable slot so `p $!` still answers nil.
          Every other global is outside the subset. */
       const char *n = nt_str(g->nt, id, "name");
+      /* `$~` is the last match of the current frame. Crystal's own `$~` is
+         frame-local but raises when no match is defined, so the gated SpLM
+         slot answers it (nil when nothing matched). The same slot backs
+         Regexp.last_match (see its arm in cr_emit_call_special). Only the
+         INDEX-READ shape (`$~[n]`, which the MatchData arms translate exactly)
+         is claimed: a bare `$~` needs Ruby's MatchData#inspect and a
+         `$~.method` needs the Object surface, neither of which is modelled. */
+      if (n && sp_streq(n, "$~") && !g->match_producer_unmodelled &&
+          g->parent && g->parent[id] >= 0) {
+        int par = g->parent[id];
+        const char *pn = nt_kind(g->nt, par) == NK_CallNode
+                         ? nt_str(g->nt, par, "name") : NULL;
+        if (pn && sp_streq(pn, "[]") && nt_ref(g->nt, par, "receiver") == id) {
+          g->uses_last_match = 1;
+          buf_puts(b, "SpLM.get");
+          return;
+        }
+      }
       if (n && sp_streq(n, "$!")) {
         /* A `p`/`puts` argument is nil-tolerant by POSITION alone: the flag is
            not set on every path that reaches an argument (`p x, $!` is not the
@@ -17795,20 +17816,34 @@ static void cr_scan_struct_deconstruct(CrGen *g) {
   }
 }
 
-/* Pre-emission: does the program call `Regexp.last_match`? Then the SpLM
-   backref slot is emitted and `=~`/`match` record into it (see the match arm in
-   cr_emit_call_special); a program that never asks pays nothing. */
+/* Pre-emission: does the program read the regexp backref (`Regexp.last_match`
+   or `$~`)? Then the SpLM backref slot is emitted and `=~`/`match` record into
+   it (see the match arm in cr_emit_call_special); a program that never reads it
+   pays nothing. */
 static void cr_scan_last_match(CrGen *g) {
   for (int id = 0; id < g->nt->count; id++) {
-    if (nt_kind(g->nt, id) != NK_CallNode) continue;
-    const char *n = nt_str(g->nt, id, "name");
-    if (!n || !sp_streq(n, "last_match")) continue;
+    NodeKind k = nt_kind(g->nt, id);
+    if (k == NK_GlobalVariableReadNode) {
+      const char *gn = nt_str(g->nt, id, "name");
+      if (gn && sp_streq(gn, "$~")) g->uses_last_match = 1;
+      continue;
+    }
+    if (k != NK_CallNode) continue;
+    const char *cn = nt_str(g->nt, id, "name");
+    if (!cn) continue;
+    if (sp_streq(cn, "gsub") || sp_streq(cn, "gsub!") ||
+        sp_streq(cn, "sub") || sp_streq(cn, "sub!") ||
+        sp_streq(cn, "scan")) {
+      g->match_producer_unmodelled = 1;
+      continue;
+    }
+    if (!sp_streq(cn, "last_match")) continue;
     int r = nt_ref(g->nt, id, "receiver");
     if (r < 0) continue;
     NodeKind rk = nt_kind(g->nt, r);
     if (rk != NK_ConstantReadNode && rk != NK_ConstantPathNode) continue;
     const char *rn = nt_str(g->nt, r, "name");
-    if (rn && sp_streq(rn, "Regexp")) { g->uses_last_match = 1; return; }
+    if (rn && sp_streq(rn, "Regexp")) g->uses_last_match = 1;
   }
 }
 
@@ -22797,6 +22832,12 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       nt_kind(g->nt, recv) == NK_ConstantReadNode &&
       sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "", "Regexp") &&
       comp_class_index(g->c, "Regexp") < 0) {
+    if (g->match_producer_unmodelled) {
+      cr_mark_unsupported(g, id, "Regexp.last_match after a gsub/sub/scan "
+                               "(their backref producer is not modelled)");
+      buf_puts(b, "nil");
+      return 1;
+    }
     if (argc == 0) {
       g->uses_last_match = 1;
       buf_puts(b, "SpLM.get");

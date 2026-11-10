@@ -7877,6 +7877,29 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 832: `$~` as a MatchData index receiver (2 REFUSED→PASS) (2026-11-09)
+
+The next backref shape is the `$~[n]` INDEX READ, which the existing MatchData
+arms translate exactly once the receiver is the iteration-831 SpLM slot. Three
+measured constraints: Ruby's `gsub`/`sub`/`scan` also set the backref (landing
+the read without a gate turned `test_sub_gsub_hash_any_values` REFUSED→DIFF), a
+BARE `$~` needs Ruby's `MatchData#inspect` (whose named-group omission rule
+Crystal does not share) or the Object surface, and Crystal's own `$~` raises
+when no match is defined. So `cr_scan_last_match` records
+`match_producer_unmodelled` for any gsub/sub/scan call, `Regexp.last_match` and
+`$~` refuse by name in such a program, and only a `$~` whose direct parent is a
+`[]` call taking it as receiver is claimed (`SpLM.get`). Two
+REFUSED→**PASS** (`test_fused_window_with_index_operands`,
+`test_matchdata_whole_match`), byte-identical to CRuby; two recorded
+REFUSED→BUILDFAIL exposures at genuine unrelated seams
+(`test_boxed_start_with_regexp`: `start_with?` with a Regexp on a union;
+`test_regexp_quoted_named_group`: PCRE2 rejects a quoted group name). Manifest
+delta is exactly those 4 programs (1979 → 1983 emitted). No PASS regression, no
+new DIFF. Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger
+agree=108 refuse=19 diverge=2). Counts at HEAD: **PASS 1,749 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 200 / REFUSED 7,176**. Recorded in
+`experiments/2026-11-09-dollar-tilde-index-read.md`.
+
 ### M3 iteration 831: `Regexp.last_match` through a per-program backref slot (3 REFUSED→PASS) (2026-11-09)
 
 `Regexp.last_match` reads the current frame's regexp backref. Crystal's `$~`
