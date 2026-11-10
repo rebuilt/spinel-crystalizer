@@ -7877,6 +7877,24 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 865: a user reader on a bare-rescued exception (1 BUILDFAIL→PASS) (2026-11-10)
+
+A bare `rescue => v` binds Crystal's catch-all `Exception`, so `v.code` had no
+Crystal form while Ruby dispatches to the user class's reader. Iteration 793's
+arm (a per-class `case` over the program's exception classes for a zero-argument
+user method) was kept off by two gates: it required
+`comp_ntype(recv) == TY_EXCEPTION`, while the analyzer knows the exact raised
+class (a TyKind object encoding; the emitted binding is still `Exception`, so a
+`case` narrows it there); and it scanned SCOPES for the name, while
+`attr_reader :code` is a READER, not a def scope. `cr_recv_is_exception` now also
+accepts an object-typed receiver whose class is a user exception class, and
+`cr_class_defines_method` counts readers along the class chain.
+`test_rescue_module_bare_reader` BUILDFAIL→**PASS**; manifest delta 9 programs,
+all re-run (the other 8 held PASS); no PASS regression, no new DIFF. Gate green
+(`JOBS=12`; inventory PASS at 32 rows, ledger agree=109 refuse=18 diverge=2).
+Counts at HEAD: **PASS 1,783 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 186 / REFUSED
+7,156**. Recorded in `experiments/2026-11-10-rescue-var-reader.md`.
+
 ### M3 iteration 864: adopted the driver's full run `20261110-032757` (baseline 1,782 PASS) (2026-11-10)
 
 The driver's full run at the iteration-863 HEAD reports **PASS 1,782 / DIFF 32 /

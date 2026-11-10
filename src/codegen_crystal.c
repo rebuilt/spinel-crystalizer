@@ -18993,6 +18993,37 @@ static int cr_recv_reads_string(CrGen *g, int recv) {
   return isstr;
 }
 
+/* A rescue-receiver expression's type names an exception (the analyzer may know
+   the exact class the body raises, e.g. CodedError, while the emitted Crystal
+   binding is the catch-all `Exception`). */
+static int cr_recv_is_exception(CrGen *g, int recv) {
+  if (recv < 0) return 0;
+  TyKind t = comp_ntype(g->c, recv);
+  if (t == TY_EXCEPTION) return 1;
+  if (!ty_is_object(t)) return 0;
+  int ci = ty_object_class(t);
+  if (ci < 0 || ci >= g->c->nclasses) return 0;
+  return cr_exception_superclass(g, &g->c->classes[ci]) != NULL;
+}
+
+/* Does class `ci` or an ancestor define the INSTANCE method `name`, counting
+   both `def` bodies and `attr_reader` names? A rescue-variable dispatch must
+   see a reader: `attr_reader :code` is a real 0-argument method Ruby calls. */
+static int cr_class_defines_method(CrGen *g, int ci, const char *name) {
+  if (!name) return 0;
+  for (int p = ci, guard = 0; p >= 0 && p < g->c->nclasses && guard < 64;
+       p = g->c->classes[p].parent, guard++) {
+    ClassInfo *cl = &g->c->classes[p];
+    for (int r = 0; r < cl->nreaders; r++)
+      if (cl->readers[r] && sp_streq(cl->readers[r], name)) return 1;
+    for (int s = 1; s < g->c->nscopes; s++)
+      if (g->c->scopes[s].class_id == p && !g->c->scopes[s].is_cmethod &&
+          g->c->scopes[s].name && sp_streq(g->c->scopes[s].name, name))
+        return 1;
+  }
+  return 0;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -20509,7 +20540,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      the program's exception classes that define it; any other runtime class
      raises Ruby's NoMethodError. Builtin Exception methods keep their arms. */
   if (recv >= 0 && block < 0 && argc == 0 && name &&
-      comp_ntype(g->c, recv) == TY_EXCEPTION && !cr_is_binop(name)) {
+      cr_recv_is_exception(g, recv) && !cr_is_binop(name)) {
     static const char *const exc_own[] = {
       "message", "to_s", "inspect", "backtrace", "backtrace?", "cause", "class",
       "is_a?", "kind_of?", "instance_of?", "nil?", "==", "!=", "equal?", "hash",
@@ -20526,13 +20557,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
             cl->is_data || comp_class_is_module(g->c, cl) ||
             !cr_exception_superclass(g, cl))
           continue;
-        for (int p9 = ci, guard9 = 0;
-             p9 >= 0 && p9 < g->c->nclasses && guard9 < 64;
-             p9 = g->c->classes[p9].parent, guard9++)
-          for (int s9 = 1; s9 < g->c->nscopes && !arms; s9++)
-            if (g->c->scopes[s9].class_id == p9 && !g->c->scopes[s9].is_cmethod &&
-                g->c->scopes[s9].name && sp_streq(g->c->scopes[s9].name, name))
-              arms = 1;
+        if (cr_class_defines_method(g, ci, name)) arms = 1;
       }
       if (arms) {
         int et = g->tmp_seq++;
@@ -20546,15 +20571,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
               cl->is_data || comp_class_is_module(g->c, cl) ||
               !cr_exception_superclass(g, cl))
             continue;
-          int has = 0;
-          for (int p9 = ci, guard9 = 0;
-               p9 >= 0 && p9 < g->c->nclasses && guard9 < 64;
-               p9 = g->c->classes[p9].parent, guard9++)
-            for (int s9 = 1; s9 < g->c->nscopes && !has; s9++)
-              if (g->c->scopes[s9].class_id == p9 && !g->c->scopes[s9].is_cmethod &&
-                  g->c->scopes[s9].name && sp_streq(g->c->scopes[s9].name, name))
-                has = 1;
-          if (!has) continue;
+          if (!cr_class_defines_method(g, ci, name)) continue;
           char cb[512];
           cr_emitted_class_name(g->c, ci, cb, sizeof cb);
           if (cb[0])

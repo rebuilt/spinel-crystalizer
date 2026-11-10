@@ -3374,6 +3374,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       iteration-863 HEAD, 0 regressions against the 1,775 baseline, its 7
       transitions exactly the forward steps 860–863; the baseline is
       re-baselined in place and HEAD equals the adopted run.
+      Iteration 865 answers a user reader on a bare-rescued exception: a bare
+      `rescue => v` binds Crystal's catch-all `Exception`, so the iteration-793
+      per-class `case` arm now also accepts an object-typed receiver whose class
+      is a user exception class, and its method test counts `attr_reader` names
+      — `test_rescue_module_bare_reader` BUILDFAIL→**PASS** over a 9-program
+      manifest delta (the other 8 held PASS), so the next run should read
+      **PASS 1,783 / DIFF 32 / BUILDFAIL 186 / REFUSED 7,156**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

@@ -1,14 +1,38 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 864: adopted the driver's full run `20261110-032757`, baseline 1,782 PASS)
-Base commit: `cfbd1979a` (iteration 863; this commit adds 864)
+Last updated: 2026-11-10 (iteration 865: a user reader on a bare-rescued exception — 1 BUILDFAIL→PASS)
+Base commit: `53acf8fae` (iteration 864; this commit adds 865)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,782** adopted from the FULL run `20261110-032757` (taken at the
 iteration-863 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). HEAD equals the run; DIFF **32** (0
-fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **187**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,156**. Corpus is **9,159** programs.
+1.19.1, the driver's PATH compiler). **1,783 at HEAD** (iteration 865 landed after it); DIFF **32** (0
+fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **186 at HEAD**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,156 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,782 PASS).
+
+Status (iteration 865, 2026-11-10): **a user reader on a bare-rescued exception
+(1 BUILDFAIL→PASS).**
+`test_rescue_module_bare_reader` rescues a user exception with a bare
+`rescue => err` (Crystal binds it as the catch-all `Exception`) and reads the
+class's `attr_reader :code`. Iteration 793's per-class `case` arm was kept off by
+two gates: it required `comp_ntype(recv) == TY_EXCEPTION`, while the analyzer
+knows the exact raised class (a TyKind object encoding, measured as 1005) even
+though the emitted binding is still `Exception`; and it scanned SCOPES for the
+method name, while `attr_reader :code` is a READER, not a def scope.
+`cr_recv_is_exception` now also accepts an object-typed receiver whose class is a
+user exception class, and `cr_class_defines_method` counts readers along the
+class chain. `test_rescue_module_bare_reader` BUILDFAIL→**PASS**; manifest delta 9
+programs, all re-run through the corpus harness (the target is the only
+transition; the other 8 held PASS: `test_exception_subclass_ivar*`,
+`test_rescue_var_subclass_method`, `test_rescue_arms_share_a_name`, …). No PASS
+regression, no new DIFF. Gate green (`JOBS=12`; inventory PASS at 32 rows, ledger
+agree=109 refuse=18 diverge=2). Counts at HEAD: **PASS 1,783 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 186 / REFUSED 7,156**. Recorded in
+`experiments/2026-11-10-rescue-var-reader.md`. Next frontier, evidence-ordered:
+(1) the next full (driver) run to confirm 1,783; (2) the String-transform union
+table (which turned out to need the mutable-String VALUE model — iteration 854
+measured it); (3) Dir position/fileno; (4) the nil-extension element model;
+(5) the boxed-container model.
 
 Status (iteration 864, 2026-11-10): **adopted the driver's full run
 `20261110-032757` (baseline 1,782 PASS)** (no source change).
