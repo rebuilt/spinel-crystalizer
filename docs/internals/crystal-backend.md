@@ -7877,6 +7877,26 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 862: `Integer#chr(encoding)` (1 BUILDFAIL→PASS) (2026-11-10)
+
+Crystal's `Int#chr` takes no argument and answers a Char; Ruby's
+`Integer#chr(enc)` answers a String in that encoding (and every receiver in the
+target is analyser-`poly`, though the emitted Crystal type is `Int64`). A
+one-argument `chr` on an Integer/poly/unknown receiver whose argument names
+UTF-8 or US-ASCII (`Encoding::<member>` with no lexical namesake, or a String
+literal) now emits the gated `sp_int_chr_enc(recv, "<name>")`; any other encoding
+argument is a named refusal. The helper reproduces Ruby's value and all three
+RangeError texts, probed against the oracle: US-ASCII is one byte, UTF-8 the
+codepoint as a character, `300` in US-ASCII is "300 out of char range", a
+surrogate is "invalid codepoint 0xD800 in UTF-8", a negative is
+"-1 out of char range" (Crystal has no RangeError class; the prelude defines it
+when `uses_range_error` is set). `test_poly_int_chr_encoding` BUILDFAIL→**PASS**;
+manifest delta exactly that program; a probe program of the error paths is
+byte-identical to CRuby. Gate green (`JOBS=12`; inventory PASS at 32 rows, ledger
+agree=109 refuse=18 diverge=2). Counts at HEAD: **PASS 1,780 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 189 / REFUSED 7,156**. Recorded in
+`experiments/2026-11-10-integer-chr-encoding.md`.
+
 ### M3 iteration 861: `Encoding::UTF_8`/`US_ASCII` constants beside a nested namesake (1 BUILDFAIL→PASS) (2026-11-10)
 
 Crystal has no `Encoding` type, so `Encoding::US_ASCII` was an `undefined

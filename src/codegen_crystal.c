@@ -781,6 +781,7 @@ typedef struct {
                            TypeError) are appended only then. */
   int uses_int_chr;     /* Integer#chr was emitted; the 0..255 binary-byte
                            helper (and RangeError) are appended only then. */
+  int uses_int_chr_enc; /* Integer#chr(encoding) went through sp_int_chr_enc. */
   int uses_sum_block;   /* a block (or poly-array) `sum` was folded through the
                            boxed sp_add_any; the helper is appended only then. */
   int uses_regex_split; /* String#split on a REGEXP separator was emitted; the
@@ -10819,6 +10820,37 @@ static int cr_lexical_type_decl(CrGen *g, int id, const char *name) {
     p = g->parent[p];
   }
   return 0;
+}
+
+/* The encoding name an `Integer#chr` argument names, or NULL: an
+   `Encoding::<member>` constant path (no lexical namesake) or a String literal
+   naming the two encodings a Crystal String reproduces. */
+static const char *cr_encoding_arg_name(CrGen *g, int id) {
+  while (id >= 0 && nt_kind(g->nt, id) == NK_ParenthesesNode)
+    id = cr_single_expr(g->nt, nt_ref(g->nt, id, "body"));
+  if (id < 0) return NULL;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ConstantPathNode) {
+    int par = nt_ref(g->nt, id, "parent");
+    const char *owner = par >= 0 ? nt_str(g->nt, par, "name") : NULL;
+    const char *leaf = nt_str(g->nt, id, "name");
+    const char *nm = NULL;
+    if (owner && leaf && sp_streq(owner, "Encoding"))
+      nm = cr_encoding_name_of(leaf);
+    if (nm && !cr_lexical_type_decl(g, id, "Encoding")) return nm;
+    return NULL;
+  }
+  if (k == NK_StringNode) {
+    const char *c = nt_str(g->nt, id, "content");
+    if (c && (sp_streq(c, "UTF-8") || sp_streq(c, "us-ascii") ||
+              sp_streq(c, "US-ASCII"))) {
+      /* Ruby accepts a name in any case; both of these are exact. */
+      if (sp_streq(c, "us-ascii")) return "US-ASCII";
+      if (sp_streq(c, "US-ASCII") || sp_streq(c, "UTF-8")) return c;
+    }
+    return NULL;
+  }
+  return NULL;
 }
 
 static void cr_emit_const_path(CrGen *g, int id, Buf *b) {
@@ -25831,6 +25863,30 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      this prints the UTF-8 char). A Float receiver is NoMethodError-free in
      Ruby terms (Float has no chr) and has no Crystal form either, so it stays
      with the allowlist refusal. */
+  /* Ruby's Integer#chr(encoding): the codepoint as a String in that encoding.
+     Crystal's Int#chr takes no argument and answers a Char, so a gated helper
+     answers the String and Ruby's RangeError text exactly (probed against CRuby
+     4.0.9: `300` in US-ASCII is "300 out of char range", a surrogate is
+     "invalid codepoint 0xD800 in UTF-8"). Only the two encodings whose Ruby
+     value a Crystal String can hold verbatim are claimed. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "chr") &&
+      (comp_ntype(g->c, recv) == TY_INT || comp_ntype(g->c, recv) == TY_BIGINT ||
+       comp_ntype(g->c, recv) == TY_POLY || comp_ntype(g->c, recv) == TY_UNKNOWN) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 1)) {
+    const char *enc = cr_encoding_arg_name(g, argv[0]);
+    if (enc) {
+      g->uses_int_chr_enc = 1;
+      g->uses_range_error = 1;   /* the helper names RangeError */
+      buf_puts(b, "sp_int_chr_enc(");
+      cr_emit_recv(g, recv, b);
+      buf_printf(b, ", \"%s\")", enc);
+      return 1;
+    }
+    cr_mark_unsupported(g, id, "Integer#chr with an encoding the backend cannot "
+                              "name (only UTF-8 and US-ASCII are modelled)");
+    buf_puts(b, "nil");
+    return 1;
+  }
   if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "chr") &&
       (comp_ntype(g->c, recv) == TY_INT || comp_ntype(g->c, recv) == TY_BIGINT)) {
     g->uses_int_chr = 1;
@@ -33973,6 +34029,21 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_int_chr_b(n : Int) : String\n"
     "  raise RangeError.new(\"#{n} out of char range\") if n < 0 || n > 255\n"
     "  String.new(Bytes[n.to_u8])\n"
+    "end\n\n");
+  /* Integer#chr(encoding): the codepoint as a String in that encoding. Ruby
+     raises RangeError for a negative codepoint, a codepoint outside the
+     encoding (`300` in US-ASCII), and a UTF-8 surrogate (probed texts). */
+  if (g.uses_int_chr_enc) buf_puts(&b,
+    "def sp_int_chr_enc(n : Int64, enc : String) : String\n"
+    "  raise RangeError.new(\"#{n} out of char range\") if n < 0\n"
+    "  if enc == \"US-ASCII\"\n"
+    "    raise RangeError.new(\"#{n} out of char range\") if n > 127\n"
+    "    return String.new(Bytes[n.to_u8])\n"
+    "  end\n"
+    "  if n > 0x10FFFF || (n >= 0xD800 && n <= 0xDFFF)\n"
+    "    raise RangeError.new(\"invalid codepoint 0x#{n.to_s(16).upcase} in #{enc}\")\n"
+    "  end\n"
+    "  n.chr.to_s\n"
     "end\n\n");
   if (g.uses_range_error && !g.uses_to_h && !g.uses_class_render_type_error &&
       !g.uses_file_join && !g.uses_hash_sum)

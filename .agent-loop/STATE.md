@@ -1,14 +1,38 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 861: `Encoding::UTF_8`/`US_ASCII` constants beside a nested namesake — 1 BUILDFAIL→PASS)
-Base commit: `748279a06` (iteration 860; this commit adds 861)
+Last updated: 2026-11-10 (iteration 862: `Integer#chr(encoding)` — 1 BUILDFAIL→PASS)
+Base commit: `1c159df52` (iteration 861; this commit adds 862)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,775** adopted from the FULL run `20261110-023417` (taken at the
 iteration-858 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). **1,779 at HEAD** (iterations 860–861 landed after it); DIFF **32** (0
-fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **190 at HEAD**; EXITDIFF 2;
+1.19.1, the driver's PATH compiler). **1,780 at HEAD** (iterations 860–862 landed after it); DIFF **32** (0
+fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **189 at HEAD**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,156 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,775 PASS).
+
+Status (iteration 862, 2026-11-10): **`Integer#chr(encoding)` (1
+BUILDFAIL→PASS).**
+Crystal's `Int#chr` takes no argument and answers a Char; Ruby's
+`Integer#chr(enc)` answers a String in that encoding. All three receivers in
+`test_poly_int_chr_encoding` are analyser-`poly` (the emitted Crystal type is
+`Int64`). A one-argument `chr` on an Integer/poly/unknown receiver whose
+argument names UTF-8 or US-ASCII (`Encoding::<member>` with no lexical namesake,
+or a String literal) now emits the gated `sp_int_chr_enc(recv, "<name>")`; any
+other encoding argument is a named refusal. The helper reproduces Ruby's value
+and all three RangeError texts, probed against the oracle (US-ASCII is one byte,
+UTF-8 the codepoint as a character; `300` in US-ASCII is "300 out of char
+range", a surrogate "invalid codepoint 0xD800 in UTF-8", a negative "-1 out of
+char range"; Crystal has no RangeError class, so the prelude defines it when
+`uses_range_error` is set). `test_poly_int_chr_encoding` BUILDFAIL→**PASS**;
+manifest delta exactly that program; a probe of the error paths is
+byte-identical to CRuby. Gate green (`JOBS=12`; inventory PASS at 32 rows,
+ledger agree=109 refuse=18 diverge=2). Counts at HEAD: **PASS 1,780 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 189 / REFUSED 7,156**. Recorded in
+`experiments/2026-11-10-integer-chr-encoding.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,780;
+(2) `test_compact_class_path_same_leaf` (same-leaf compact paths with constants
+and nested classes); (3) the String-transform union table (iteration 854);
+(4) Dir position/fileno; (5) the nil-extension element model.
 
 Status (iteration 861, 2026-11-10): **`Encoding::UTF_8`/`US_ASCII` constants
 beside a nested namesake (1 BUILDFAIL→PASS).**

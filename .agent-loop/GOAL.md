@@ -3351,6 +3351,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       2-program manifest delta (the other moved to `Integer#chr(encoding)` and
       held), so the next run should read **PASS 1,779 / DIFF 32 / BUILDFAIL 190
       / REFUSED 7,156**.
+      Iteration 862 then answers `Integer#chr(encoding)`: Crystal's `Int#chr`
+      takes no argument and answers a Char, while Ruby answers a String in the
+      named encoding, so a one-argument `chr` on an Integer/poly/unknown
+      receiver whose argument names UTF-8 or US-ASCII emits the gated
+      `sp_int_chr_enc`, which also reproduces Ruby's three RangeError texts
+      (probed) — `test_poly_int_chr_encoding` BUILDFAIL→**PASS** with a
+      one-program manifest delta, so the next run should read **PASS 1,780 /
+      DIFF 32 / BUILDFAIL 189 / REFUSED 7,156**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:
