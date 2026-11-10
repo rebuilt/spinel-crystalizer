@@ -1,16 +1,47 @@
 # Loop state
 
-Last updated: 2026-11-09 (iteration 837: adopted the driver's full run `20261109-211125`, baseline 1,749 PASS)
-Base commit: `8c1c1a0ff` (iteration 836; this commit adds 837)
+Last updated: 2026-11-09 (iteration 838: `[]`/`slice` on a maybe-String union receiver — 1 BUILDFAIL→PASS)
+Base commit: `ce09f2f81` (iteration 837; this commit adds 838)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,749** adopted from the FULL run `20261109-211125` (taken at the
 iteration-832 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). **1,755 at HEAD** (the run contains
-817–832; 833 +1, 834 +1, 835 +2, 836 +2 landed after it); DIFF **32** (0
-fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **199 at
-HEAD** (one is iteration 836's recorded REFUSED→BUILDFAIL exposure); EXITDIFF 2;
+1.19.1, the driver's PATH compiler). **1,756 at HEAD** (the run contains
+817–832; 833 +1, 834 +1, 835 +2, 836 +2, 838 +1 landed after it); DIFF **32** (0
+fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **198 at
+HEAD** (0 are recorded exposures); EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,171 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,749 PASS).
+
+Status (iteration 838, 2026-11-09): **`[]`/`slice` on a maybe-String union
+receiver (1 BUILDFAIL→PASS).**
+The 836 exposure's seam was a Regexp index/slice on a union receiver
+(`s = [+"Hello World", 1][0]`). Measured CRuby: `"abc"[/b/]` answers the match
+and RECORDS `$~` (a miss records nil), `"abc"[/b(c)/, 1]` the n-th group (nil on
+a miss), `[i]`/`[range]` the one-char String/slice, and `Symbol#[]` (3.2+)
+behaves as the Symbol's String. A gated `sp_strx_index` helper
+(`uses_strx_index`) dispatches by runtime kind: Array/Hash keep `x[key]`,
+String/SpStr/Symbol answer Ruby's String index, anything else raises Ruby's
+NoMethodError in a `SpNamedError`; `sp_strx_str` uses `sp_str_at` for
+Int/Range/String and records the attempt for a Regexp; `sp_strx_match` is
+`[regexp, n]`. The maybe-SpStr one-arg `[]` arm now emits `sp_strx_index`, a new
+two-arg arm claims `[regexp, n]`, and a Symbol receiver takes the String index —
+gated on the program defining no `[]` method, because a reopened `Symbol#[]`
+must keep its own method and `cr_user_method_ok` does not reach a reopened
+BUILTIN class (the gate was added after the first attempt regressed
+`test_symbol_reopen_string_names` PASS→DIFF; the corpus subset caught it before
+landing). `sp_slice_any` gains a String/Symbol dispatch arm for `slice`.
+`test_boxed_string_regexp_index` REFUSED→**PASS**, byte-identical to CRuby.
+Manifest delta 35 programs, all re-ran (27 PASS, 8 BUILDFAILs held), the only
+transitions this gain and iteration 834's. No PASS regression, no new DIFF, no
+recorded exposure left. Gate green (`JOBS=12`; manifest, inventory PASS at 32
+rows, ledger agree=109 refuse=18). Counts at HEAD: **PASS 1,756 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 198 / REFUSED 7,171**. Recorded in
+`experiments/2026-11-09-strx-index-union-receiver.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,756; (2) recording
+the `case ... when <Regexp>` producer (`Regexp#===`) and a frame-local backref
+slot (unblocks `nmatch_sets_last_match`, `match_globals_frame_local`); (3) the
+gsub/sub/scan backref producers (the `$~`-in-block family); (4) the Hash/Array
+store kind clusters; (5) the immutable-String `<<` bucket.
 
 Status (iteration 837, 2026-11-09): **adopted the driver's full run
 `20261109-211125` (baseline 1,749 PASS)** (no source change).

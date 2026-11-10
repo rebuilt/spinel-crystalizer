@@ -387,6 +387,8 @@ typedef struct {
                            (honest, not wrong). */
   int uses_md_render;   /* a MatchData value was printed; Ruby's MatchData#inspect
                            reopen is appended only then. */
+  int uses_strx_index;  /* a String/Symbol receiver's []/slice on a union (or a
+                           Symbol) went through sp_strx_index; appended then. */
   int uses_re_encoding; /* Regexp#encoding / #fixed_encoding? was emitted. */
   int uses_nilable;     /* a call-bound array was widened to Array(T?); the
                            sp_nilable helper is appended only then. */
@@ -18762,6 +18764,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     else if (argc == 1 && sp_streq(name, "rassoc")) h = "sp_rassoc_any";
     if (h) {
       g->uses_poly_any_receivers = 1;
+      /* A String/Symbol arm goes through the String index helper. */
+      if (sp_streq(name, "slice")) { g->uses_strx_index = 1; g->uses_named_error = 1; }
       /* The receiver may be a Hash at run time, whose search needs eql?. */
       if (sp_streq(name, "assoc") || sp_streq(name, "rassoc"))
         g->uses_hash_assoc = 1;
@@ -21005,7 +21009,48 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       !cr_user_method_ok(g, name, srt, 0) &&
       !cr_value_is_spstr(g, recv) && !cr_read_is_spstr(g, recv) &&
       (cr_read_may_spstr(g, recv) || cr_value_may_spstr(g, recv))) {
-    buf_puts(b, "sp_mut_index(");
+    /* A maybe-String receiver indexes like a Ruby String for an Int/Range/
+       String/Regexp key (a Regexp read records the backref), and like the old
+       Array/Hash helper for a container arm. */
+    g->uses_strx_index = 1;
+    g->uses_named_error = 1;
+    buf_puts(b, "sp_strx_index(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+  /* A maybe-String / Symbol receiver with `[regexp, n]`: Ruby's n-th group of
+     the first match (and it records the backref). */
+  if (recv >= 0 && argc == 2 && block < 0 && sp_streq(name, "[]") &&
+      !cr_user_method_ok(g, name, srt, 0) &&
+      (cr_read_may_spstr(g, recv) || cr_value_may_spstr(g, recv) ||
+       srt == TY_SYMBOL) &&
+      (comp_ntype(g->c, argv[0]) == TY_REGEX ||
+       nt_kind(g->nt, argv[0]) == NK_RegularExpressionNode)) {
+    g->uses_strx_index = 1;
+    g->uses_named_error = 1;
+    buf_puts(b, "sp_strx_match(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[1], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+  /* A definite Symbol receiver indexes exactly as its String does (Ruby 3.2+
+     Symbol#[]), and records the backref for a Regexp key. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "[]") &&
+      (srt == TY_SYMBOL || cr_local_folded_elem_ty(g, recv) == TY_SYMBOL) &&
+      /* A program that reopens Symbol with its own `[]` keeps that method
+         (cr_user_method_ok does not reach a reopened BUILTIN class). */
+      !cr_any_method_named(g, "[]") &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_strx_index = 1;
+    g->uses_named_error = 1;
+    buf_puts(b, "sp_strx_index(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[0], b);
@@ -32303,6 +32348,54 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "end\n\n");
 
+  /* `[]` / `slice` on a value that may be a Ruby String (a mixed-literal
+     element, a Symbol): Ruby indexes it by Int/Range/String/Regexp and a
+     Regexp read answers the match (or the n-th group) while RECORDING the
+     attempt in the SpLM backref. Appended only when used. */
+  if (g.uses_strx_index) buf_puts(&b,
+    "def sp_strx_str(s : String, key) : String?\n"
+    "  if key.is_a?(Regex)\n"
+    "    m = key.match(s)\n"
+    "    SpLM.set(m)\n"
+    "    m.try(&.[0])\n"
+    "  else\n"
+    "    sp_str_at(s, key)\n"
+    "  end\n"
+    "end\n"
+    "def sp_strx_index(x : Array, key)\n"
+    "  x[key]\n"
+    "end\n"
+    "def sp_strx_index(x : Hash, key)\n"
+    "  x[key]\n"
+    "end\n"
+    "def sp_strx_index(x : SpStr, key) : String?\n"
+    "  sp_strx_str(x.to_s, key)\n"
+    "end\n"
+    "def sp_strx_index(x : Symbol, key) : String?\n"
+    "  sp_strx_str(x.to_s, key)\n"
+    "end\n"
+    "def sp_strx_index(x : String, key) : String?\n"
+    "  sp_strx_str(x, key)\n"
+    "end\n"
+    "def sp_strx_index(x, key) : String?\n"
+    "  raise SpNamedError.new(\"NoMethodError\", \"undefined method '[]' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "end\n"
+    "def sp_strx_match(x : String, re : Regex, n : Int) : String?\n"
+    "  m = re.match(x)\n"
+    "  SpLM.set(m)\n"
+    "  return nil if m.nil?\n"
+    "  m[n]?\n"
+    "end\n"
+    "def sp_strx_match(x : SpStr, re : Regex, n : Int) : String?\n"
+    "  sp_strx_match(x.to_s, re, n)\n"
+    "end\n"
+    "def sp_strx_match(x : Symbol, re : Regex, n : Int) : String?\n"
+    "  sp_strx_match(x.to_s, re, n)\n"
+    "end\n"
+    "def sp_strx_match(x, re : Regex, n : Int) : String?\n"
+    "  raise SpNamedError.new(\"NoMethodError\", \"undefined method '[]' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "end\n\n");
+
   /* first/shift/flatten/slice/assoc/rassoc on a poly receiver: dispatch on
      the concrete Crystal kind and answer Ruby's shape (a Hash's pair as an
      Array, a Hash's flatten as its flat pair list, Array#slice(i) as the index
@@ -32332,6 +32425,14 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_slice_any(x : Array, i)\n"
     "  x[i]?\n"
+    "end\n"
+    "def sp_slice_any(x, i) : String?\n"
+    "  case v = x\n"
+    "  when String then sp_strx_str(v, i)\n"
+    "  when SpStr then sp_strx_str(v.to_s, i)\n"
+    "  when Symbol then sp_strx_str(v.to_s, i)\n"
+    "  else raise SpNamedError.new(\"NoMethodError\", \"undefined method 'slice' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "  end\n"
     "end\n"
     "def sp_slice_any(x : Hash, k)\n"
     "  r = x.class.new\n"
@@ -36197,7 +36298,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   /* Regexp.last_match: a program-wide backref slot, because Crystal's `$~` is
      frame-local and raises when no match is defined. `=~`/`match` record into
      it (see the match arm in cr_emit_call_special). Appended only when used. */
-  if (g.uses_last_match || g.uses_prefix_re) buf_puts(&b,
+  if (g.uses_last_match || g.uses_prefix_re || g.uses_strx_index) buf_puts(&b,
     "module SpLM\n"
     "  @@m : Regex::MatchData? = nil\n"
     "  def self.get : Regex::MatchData?\n"

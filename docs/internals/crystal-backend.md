@@ -7877,6 +7877,31 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 838: `[]`/`slice` on a maybe-String union (and Symbol) receiver (1 REFUSED→PASS) (2026-11-09)
+
+The 836 exposure's seam was a Regexp index/slice on a union receiver
+(`s = [+"Hello World", 1][0]`). Measured CRuby: `"abc"[/b/]` answers the match
+and RECORDS `$~` (a miss records nil), `"abc"[/b(c)/, 1]` the n-th group (nil on
+a miss), `[i]`/`[range]` the one-char String/slice, and `Symbol#[]` (3.2+)
+behaves as the Symbol's String. A gated `sp_strx_index` helper
+(`uses_strx_index`) dispatches by runtime kind — Array/Hash keep `x[key]`,
+String/SpStr/Symbol answer Ruby's String index, anything else raises Ruby's
+NoMethodError in a `SpNamedError`; `sp_strx_str` uses `sp_str_at` for
+Int/Range/String and records the attempt for a Regexp; `sp_strx_match` is
+`[regexp, n]`. The maybe-SpStr one-arg `[]` arm now emits `sp_strx_index`, a new
+two-arg arm claims `[regexp, n]`, and a Symbol receiver takes the String index —
+gated on the program defining no `[]` method, because a reopened `Symbol#[]`
+must keep its own method and `cr_user_method_ok` does not reach a reopened
+BUILTIN class (that gate was added after the first attempt regressed
+`test_symbol_reopen_string_names` PASS→DIFF). `sp_slice_any` gains a
+String/Symbol dispatch arm for `slice`. `test_boxed_string_regexp_index`
+REFUSED→**PASS**, byte-identical to CRuby; manifest delta 35 programs, all
+re-ran (27 PASS, 8 BUILDFAILs held), the only transitions this gain and
+iteration 834's. No PASS regression, no new DIFF. Gate green (`JOBS=12`;
+manifest, inventory PASS at 32 rows, ledger agree=109 refuse=18). Counts at
+HEAD: **PASS 1,756 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 198 / REFUSED 7,171**.
+Recorded in `experiments/2026-11-09-strx-index-union-receiver.md`.
+
 ### M3 iteration 837: adopted the driver's full run `20261109-211125` (baseline 1,749 PASS) (2026-11-09)
 
 The driver's full run at the iteration-832 HEAD reports **PASS 1,749 / DIFF 32 /

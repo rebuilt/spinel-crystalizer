@@ -3189,6 +3189,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       transitions exactly the forward steps 817–832; the baseline is
       re-baselined in place and HEAD (with 833–836) reads **PASS 1,755 / DIFF
       32 / BUILDFAIL 199 / REFUSED 7,171** for the next run to confirm.
+      Iteration 838 gives `[]`/`slice` on a maybe-String union (and Symbol)
+      receiver a runtime-kind helper (`sp_strx_index`/`sp_strx_str`/
+      `sp_strx_match`, a Regexp key records `$~`), gated so a program's own `[]`
+      keeps its method — `test_boxed_string_regexp_index` REFUSED→**PASS**;
+      manifest delta 35 programs, the only transitions this gain and 834's;
+      counts at HEAD **PASS 1,756 / DIFF 32 / BUILDFAIL 198 / REFUSED 7,171**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:
