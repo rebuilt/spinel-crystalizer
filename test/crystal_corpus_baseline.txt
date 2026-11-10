@@ -921,7 +921,7 @@ REFUSED     test_boxed_string_index_op_assign
 REFUSED     test_boxed_string_index_symbol
 PASS        test_boxed_string_key_handle
 REFUSED     test_boxed_string_methods
-BUILDFAIL   test_boxed_string_regexp_index
+PASS        test_boxed_string_regexp_index
 PASS        test_boxed_string_to_i_cruby
 REFUSED     test_boxed_string_upto
 REFUSED     test_boxed_struct_aref_other_classes
@@ -1330,7 +1330,7 @@ REFUSED     test_case_when_boxed_pattern
 REFUSED     test_case_when_builtin_value_const
 PASS        test_case_when_class
 PASS        test_case_when_class_scalar_predicate
-REFUSED     test_case_when_dynamic_regexp
+PASS        test_case_when_dynamic_regexp
 REFUSED     test_case_when_encoding_const
 REFUSED     test_case_when_lambda_predicate
 DIFF        test_case_when_matcher_any_subject
@@ -4442,7 +4442,7 @@ REFUSED     test_issue_3297
 PASS        test_issue_3298
 PASS        test_issue_3299_integer_base_poly
 REFUSED     test_issue_3300_forwardable
-REFUSED     test_issue_3301_case_regex_last_match
+PASS        test_issue_3301_case_regex_last_match
 BUILDFAIL   test_issue_3303_paren_write_poly_shift
 REFUSED     test_issue_3304_method_reflection
 REFUSED     test_issue_3305_int_enum_with_index
@@ -8411,7 +8411,7 @@ REFUSED     test_subclass_only_method_with_args
 REFUSED     test_subclass_ring_dispatch
 REFUSED     test_subclass_through_base_slot
 REFUSED     test_subclass_via_parent_accessor
-REFUSED     test_sub_gsub_hash_any_values
+PASS        test_sub_gsub_hash_any_values
 REFUSED     test_sub_hash_default_interp
 REFUSED     test_sub_hash_default
 PASS        test_subjectless_when_truthiness

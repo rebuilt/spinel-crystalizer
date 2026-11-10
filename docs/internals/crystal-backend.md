@@ -7877,6 +7877,22 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 846: adopted the driver's full run `20261109-233142` (baseline 1,759 PASS) (2026-11-10)
+
+The driver's full run at the iteration-842 HEAD reports **PASS 1,759 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 198 / REFUSED 7,168** over 9,159 programs.
+`crystal_corpus_gate.sh` PASS with 0 regressions against the 1,755 baseline,
+`crystal_diff_inventory.sh` PASS with the run's 32 DIFF programs matching the 32
+inventory rows, and its 4 transitions are exactly the forward steps 838–842
+(one BUILDFAIL→PASS and three REFUSED→PASS), with no `-PASS` row. The baseline
+is re-baselined IN PLACE from the run (order and row count unchanged, 4 changed
+rows). The run's `env.txt` again records Crystal 1.19.1 from the driver's PATH
+(the flake pins 1.21.1; same note as 826/837/840). Iterations 843 (+1), 844 (+1)
+and 845 (+1) landed after the run, so HEAD reads **PASS 1,762 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 198 / REFUSED 7,165** for the next run to confirm. Gate
+green (`JOBS=12`; manifest unchanged, inventory PASS at 32 rows, ledger
+agree=109 refuse=18 diverge=2). No source change and no experiment note.
+
 ### M3 iteration 845: MatchData reads nil in a print context; `$~.size` (1 REFUSED→PASS) (2026-11-10)
 
 Ruby answers nil for a MatchData index on a non-participating group (and for the

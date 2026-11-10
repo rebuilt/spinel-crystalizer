@@ -3241,6 +3241,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       named-group-only count) — `test_regexp_matchdata_caps` REFUSED→**PASS**;
       manifest delta 2 programs; counts at HEAD **PASS 1,762 / DIFF 32 /
       BUILDFAIL 198 / REFUSED 7,165**.
+      Iteration 846 adopts the driver's full run `20261109-233142`:
+      **1,759 PASS / DIFF 32 / BUILDFAIL 198 / REFUSED 7,168** at the
+      iteration-842 HEAD, 0 regressions against the 1,755 baseline, its 4
+      transitions exactly the forward steps 838–842; the baseline is
+      re-baselined in place and HEAD (with 843–845) reads **PASS 1,762 / DIFF
+      32 / BUILDFAIL 198 / REFUSED 7,165** for the next run to confirm.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

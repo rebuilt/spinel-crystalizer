@@ -1,16 +1,39 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 845: MatchData nil in a print context + `$~.size` — 1 REFUSED→PASS)
-Base commit: `26b3e16b9` (iteration 844; this commit adds 845)
+Last updated: 2026-11-10 (iteration 846: adopted the driver's full run `20261109-233142`, baseline 1,759 PASS)
+Base commit: `3fd49fb85` (iteration 845; this commit adds 846)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,755** adopted from the FULL run `20261109-221525` (taken at the
-iteration-836 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
+PASS **1,759** adopted from the FULL run `20261109-233142` (taken at the
+iteration-842 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
 1.19.1, the driver's PATH compiler). **1,762 at HEAD** (the run contains
-817–836; 838 +1, 839 +2, 842 +1, 843 +1, 844 +1 and 845 +1 landed after it); DIFF **32** (0
+817–842; 843 +1, 844 +1 and 845 +1 landed after it); DIFF **32** (0
 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **198 at
 HEAD** (0 are recorded exposures); EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,165 at HEAD**. Corpus is **9,159** programs.
-`test/crystal_corpus_baseline.txt` is re-baselined from that run (1,755 PASS).
+`test/crystal_corpus_baseline.txt` is re-baselined from that run (1,759 PASS).
+
+Status (iteration 846, 2026-11-10): **adopted the driver's full run
+`20261109-233142` (baseline 1,759 PASS)** (no source change).
+The driver's full run at the iteration-842 HEAD reports **PASS 1,759 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 198 / REFUSED 7,168** over 9,159 programs;
+`crystal_corpus_gate.sh` PASS with 0 regressions against the 1,755 baseline and
+`crystal_diff_inventory.sh` PASS with the run's 32 DIFF programs matching the 32
+inventory rows. Its 4 transitions are exactly the forward steps 838–842
+(`test_boxed_string_regexp_index` BUILDFAIL→PASS and
+`test_case_when_dynamic_regexp`, `test_issue_3301_case_regex_last_match`,
+`test_sub_gsub_hash_any_values` REFUSED→PASS), with no `-PASS` row.
+`test/crystal_corpus_baseline.txt` is re-baselined in place from the run (order
+and row count unchanged, 4 changed rows). Iterations 843 (+1), 844 (+1) and 845
+(+1) landed after it, so HEAD reads **PASS 1,762 / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 198 / REFUSED 7,165** for the next run to confirm. The run's
+`env.txt` again records Crystal 1.19.1 from the driver's PATH (the flake pins
+1.21.1; same note as 826/837/840). Gate green (`JOBS=12`; manifest unchanged,
+inventory PASS at 32 rows, ledger agree=109 refuse=18 diverge=2). Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,762; (2) the rest
+of the gsub/sub family (a run-time `match` dispatch for a String-or-Regexp
+receiver); (3) Ruby's nil MatchData index outside a print context (the nil-flow
+use model); (4) the Hash/Array store kind clusters; (5) the immutable-String
+`<<` bucket.
 
 Status (iteration 845, 2026-11-10): **MatchData reads nil in a print context;
 `$~.size` (1 REFUSED→PASS).**
