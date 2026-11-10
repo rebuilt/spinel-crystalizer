@@ -1,16 +1,43 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 855: adopted the driver's full run `20261110-014143`, baseline 1,771 PASS)
-Base commit: `6cba640fb` (iteration 854; this commit adds 855)
+Last updated: 2026-11-10 (iteration 857: a class-body constant that reads a local — 1 BUILDFAIL→PASS)
+Base commit: `d12b1dc4d` (iteration 855; this commit adds 857)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,771** adopted from the FULL run `20261110-014143` (taken at the
 iteration-850 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). **1,772 at HEAD** (the run contains
-817–850; 853 +1 landed after it); DIFF **32** (0
-fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **197 at
-HEAD** (one is iteration 848's remaining `class_eval` exposure); EXITDIFF 2;
+1.19.1, the driver's PATH compiler). **1,773 at HEAD** (the run contains
+817–850; 853 and 857 +1 each landed after it); DIFF **32** (0
+fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **196 at
+HEAD**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,156 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,771 PASS).
+
+Status (iteration 857, 2026-11-10): **a class-body constant that reads a local
+— 1 BUILDFAIL→PASS.**
+Iteration 848's remaining exposure, `test_class_eval_text_nested`. The graft
+renames a `class_eval` text's locals and appends its statements to the class
+body; the nested text's `T3 = t2 + t` is a class-body CONSTANT write, which the
+emitter placed in the class's declaration block ("pure declaration; hoists
+safely") while the locals it reads came from the Pass-2 reopening, so the
+constant ran first and named an undefined local. Two measured facts: moving the
+constant to its own position (detach it when its value reads a local) fixes the
+ORDER but Crystal's constant initializer then names no local at all
+(`undefined local variable or method … for K.class`), while a class VARIABLE is
+accepted there and needs a type annotation on its first write. So a class
+carrying such a constant emits its detached body statements' locals as
+type-annotated class variables; the gate is per CLASS and structural — a
+name-prefix test converted `test_body_local_invented_name_spelling`'s user
+locals (`a__cbp1`, `t__cbp1`) and regressed that baselined PASS, measured and
+rejected before landing. `test_class_eval_text_nested` BUILDFAIL→**PASS**,
+byte-identical to CRuby (`nil`, `1`, `3`, `15`); manifest delta exactly that
+program. Gate green (`JOBS=12`; inventory PASS at 32 rows, ledger agree=109
+refuse=18 diverge=2). Counts at HEAD: **PASS 1,773 / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 196 / REFUSED 7,156**. Recorded in
+`experiments/2026-11-10-class-body-const-local.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,773; (2) the
+String-transform union table (iteration 854's finding); (3) Dir position/fileno;
+(4) the nil-extension element model; (5) the boxed-container/emitted-union
+member list.
 
 Status (iteration 855, 2026-11-10): **adopted the driver's full run
 `20261110-014143` (baseline 1,771 PASS)** (no source change).

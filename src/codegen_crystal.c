@@ -80,6 +80,10 @@ typedef struct {
   int enum_no;        /* set while an Enumerator label's own chain is emitted,
                          so the label hook cannot re-enter on it */
   NameSet locals;     /* declared local names in the current scope (stacked) */
+  int in_cbody_stmt;  /* emitting a detached class-body statement: a grafted
+                         class_eval text's local is spelled as a class variable
+                         (a constant initializer cannot name a local). */
+  NameSet graft_gvars;/* those class variables, once their type is annotated */
   NameSet poly_arrays;/* locals declared Array(SpValue) (a widened empty `[]`):
                          a push to one boxes, but a push to a concrete array --
                          even one whose analyzer kind is TY_POLY_ARRAY before the
@@ -1346,6 +1350,39 @@ static int cr_is_reserved(const char *n) {
    cr_local call; callers either buf_puts it immediately or call it once per
    printf argument, which is safe because printf arguments are evaluated before
    the format is consumed. Four slots cover the widest single printf. */
+/* A subtree that reads a local at all (the class-body constant whose value
+   reads one cannot stay a plain Crystal constant: a constant initializer names
+   no local, so the class-body statements are emitted with class variables). */
+static int cr_subtree_has_local_read(const NodeTable *nt, int id, int depth) {
+  if (id < 0 || depth > 48) return 0;
+  if (nt_kind(nt, id) == NK_LocalVariableReadNode) return 1;
+  int nr = nt_num_refs(nt, id);
+  for (int i = 0; i < nr; i++)
+    if (cr_subtree_has_local_read(nt, nt_ref_at(nt, id, i), depth + 1)) return 1;
+  int na = nt_num_arrs(nt, id);
+  for (int i = 0; i < na; i++) {
+    int an = 0;
+    const int *av = nt_arr_at(nt, id, i, &an);
+    for (int j = 0; j < an; j++)
+      if (cr_subtree_has_local_read(nt, av[j], depth + 1)) return 1;
+  }
+  return 0;
+}
+
+/* The emitted spelling of such a local inside a DETACHED class-body statement:
+   a class variable. Ruby runs those statements in the class body, where the
+   local is visible; Crystal's class body cannot hand a local to a CONSTANT
+   initializer ("undefined local variable or method … for K.class"), while a
+   class variable is allowed there (`sp_graft_gvar` is called only when
+   cr_gen.in_cbody_stmt is set). */
+static const char *cr_graft_gvar(const char *n) {
+  static char bufs[4][128];
+  static int turn;
+  char *out = bufs[turn++ & 3];
+  snprintf(out, 128, "@@%s", n);
+  return out;
+}
+
 static const char *cr_local(const char *n) {
   if (!n) return "";
   /* Crystal rejects `_` as a method-parameter name (only block params may be
@@ -11569,6 +11606,13 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
     }
     case NK_LocalVariableReadNode: {
       const char *n = nt_str(g->nt, id, "name");
+      /* A class-body local read inside a detached class-body statement of a
+         class whose constant initializer reads one: spelled as the class
+         variable its write made. */
+      if (g->in_cbody_stmt) {
+        buf_puts(b, cr_graft_gvar(n));
+        return;
+      }
       /* A local the analyzer typed as a USER CLASS but whose write emits a boxed
          element: unbox back to the class the reads expect (`x.n` on a boxed hash
          value). */
@@ -28491,6 +28535,23 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
     case NK_LocalVariableWriteNode: {
       const char *name = nt_str(g->nt, id, "name");
       int val = nt_ref(g->nt, id, "value");
+      /* A class-body local written inside a detached class-body statement of a
+         class whose constant initializer reads one: spelled as a class variable
+         so the STATEMENT CHAIN shares it with that initializer (Crystal lets a
+         constant read a class variable, never a local). Its first write carries
+         the type annotation the class variable needs. */
+      if (g->in_cbody_stmt) {
+        cr_indent(b, indent);
+        buf_puts(b, cr_graft_gvar(name));
+        if (!nameset_has(&g->graft_gvars, name)) {
+          nameset_add(&g->graft_gvars, name);
+          cr_emit_type_ann(g, comp_ntype(g->c, val), b);
+        }
+        buf_puts(b, " = ");
+        cr_emit_expr(g, val, b);
+        buf_puts(b, "\n");
+        return;
+      }
       /* `x = x` on an already-bound local is Ruby's no-op; Crystal rejects the
          self-assignment ("expression has no effect"). The alias-cycle probe in
          test_boxed_receiver_aliases writes exactly this. */
@@ -31023,7 +31084,9 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
           if (wrap) buf_puts(b, "end\n");
         }
         else cr_mark_unsupported(g, arr[i], "a nested class/module");
-      } else if (kk == NK_ConstantWriteNode) {
+      } else if (kk == NK_ConstantWriteNode &&
+                 !cr_node_has_kind(g->nt, nt_ref(g->nt, arr[i], "value"),
+                                   NK_LocalVariableReadNode, 0)) {
         cr_emit_stmt(g, arr[i], b, 1);   /* pure declaration; hoists safely */
       } else if (kk == NK_CallNode &&
                  (sp_streq(nt_str(g->nt, arr[i], "name"), "attr_reader") ||
@@ -32225,9 +32288,26 @@ char *codegen_program_crystal(const NodeTable *nt) {
           char cbuf8[512];
           cr_emitted_class_name(c, ci8, cbuf8, sizeof cbuf8);
           buf_printf(&b, "%s %s\n", kk == NK_ModuleNode ? "module" : "class", cbuf8);
+          /* A constant in this class body whose value reads a local cannot be a
+             plain Crystal constant (its initializer names no local), so the
+             body's statements are emitted with their locals as class variables
+             (`x = 1; T = x + 1` then agrees). Only such a class takes it: a body
+             without one keeps plain locals, which is what the invented-name
+             program observes. */
+          int cbs_vars = 0;
+          for (int j8 = 0; j8 < g.ncb && !cbs_vars; j8++) {
+            if (g.cb_cls[j8] != ci8 || g.cb_def[j8] != tstmts[k]) continue;
+            int cb9 = g.cb_node[j8];
+            if (nt_kind(nt, cb9) == NK_ConstantWriteNode &&
+                cr_subtree_has_local_read(nt, nt_ref(nt, cb9, "value"), 0))
+              cbs_vars = 1;
+          }
           for (int j8 = 0; j8 < g.ncb; j8++)
-            if (g.cb_cls[j8] == ci8 && g.cb_def[j8] == tstmts[k])
+            if (g.cb_cls[j8] == ci8 && g.cb_def[j8] == tstmts[k]) {
+              g.in_cbody_stmt = cbs_vars;
               cr_emit_stmt(&g, g.cb_node[j8], &b, 1);
+              g.in_cbody_stmt = 0;
+            }
           buf_puts(&b, "end\n");
         }
         continue;

@@ -3311,6 +3311,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       transitions exactly the forward steps 848–850; the baseline is
       re-baselined in place and HEAD (with 853) reads **PASS 1,772 / DIFF 32 /
       BUILDFAIL 197 / REFUSED 7,156** for the next run to confirm.
+      Iteration 857 closes iteration 848's remaining exposure: a class-body
+      constant whose value reads a local (`class_eval "t2 = t + 1; class_eval
+      'T3 = t2 + t'"`) is emitted at its own position instead of hoisted into
+      the declaration block, and a class carrying one emits its detached
+      body statements' locals as type-annotated class variables (Crystal's
+      constant initializer names no local, but does accept a class variable) —
+      `test_class_eval_text_nested` BUILDFAIL→**PASS** with a one-program
+      manifest delta, so the next run should read **PASS 1,773 / DIFF 32 /
+      BUILDFAIL 196 / REFUSED 7,156**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

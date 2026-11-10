@@ -7877,6 +7877,26 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 857: a class-body constant that reads a local (1 BUILDFAIL→PASS) (2026-11-10)
+
+Iteration 848's remaining exposure, `test_class_eval_text_nested`. The graft
+renames a `class_eval` text's locals and appends its statements to the class
+body; the nested text's `T3 = t2 + t` is a class-body CONSTANT write, which the
+emitter placed in the class's declaration block while the locals it reads came
+from the Pass-2 reopening, so the constant ran first and named an undefined
+local. It is now recorded as a detached body statement (it runs at its own
+position), and for a class carrying such a constant the body's locals are
+emitted as type-annotated CLASS VARIABLES: Crystal's constant initializer names
+no local, while it does accept a class variable (both measured). The gate is per
+CLASS and needs a constant that reads a local — a name-prefix test converted
+`test_body_local_invented_name_spelling`'s user locals (`a__cbp1`, `t__cbp1`)
+and regressed it, so the detection is structural. `test_class_eval_text_nested`
+BUILDFAIL→**PASS**, byte-identical to CRuby; manifest delta exactly that
+program. Gate green (`JOBS=12`; inventory PASS at 32 rows, ledger agree=109
+refuse=18 diverge=2). Counts at HEAD: **PASS 1,773 / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 196 / REFUSED 7,156**. Recorded in
+`experiments/2026-11-10-class-body-const-local.md`.
+
 ### M3 iteration 855: adopted the driver's full run `20261110-014143` (baseline 1,771 PASS) (2026-11-10)
 
 The driver's full run at the iteration-850 HEAD reports **PASS 1,771 / DIFF 32 /
