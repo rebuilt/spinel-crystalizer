@@ -7877,6 +7877,25 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 869: adopted the driver's delta run `20261110-043700` (baseline 1,786 PASS) (2026-11-10)
+
+The driver's run at the iteration-868 HEAD reports **PASS 1,786 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 184 / REFUSED 7,155** over 9,159 programs
+(`crystal-corpus-delta`: 7,155 reused verdicts, 2,004 built).
+`crystal_corpus_gate.sh` PASS with 0 regressions against the 1,782 baseline and
+`crystal_diff_inventory.sh` PASS with the run's 32 DIFF programs matching the 32
+inventory rows (26 structural, 6 environmental). Its four transitions are
+exactly the forward steps 865–868 (`test_rescue_module_bare_reader`,
+`test_nil_hash_param_boxed_as_nil`, `test_exception_reraise_not_own_cause`
+BUILDFAIL→PASS and `test_exception_cause_safe_nav_message_override`
+REFUSED→PASS), with no `-PASS` row. `test/crystal_corpus_baseline.txt` is
+re-baselined in place from the run (order and row count unchanged, 4 changed
+rows). HEAD equals the adopted run. The run's `env.txt` again records Crystal
+1.19.1 from the driver's PATH (the flake pins 1.21.1; same note as
+826/837/840/846/851/855/859/864). Gate green (`JOBS=12`; manifest unchanged,
+inventory PASS at 32 rows). No experiment note: this step changed no emitter or
+runtime code.
+
 ### M3 iteration 868: Ruby's exception cause chain (2 gains: 1 BUILDFAIL, 1 REFUSED) (2026-11-10)
 
 Crystal's `Exception#cause` is always nil (probed), while Ruby sets the exception

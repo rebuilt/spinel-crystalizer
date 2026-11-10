@@ -1,14 +1,39 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 868: Ruby's exception cause chain — 2 gains, 60-program re-emission)
-Base commit: `1488d872f` (iteration 867; this commit adds 868)
+Last updated: 2026-11-10 (iteration 869: adopted the driver's delta run `20261110-043700`, baseline 1,786 PASS)
+Base commit: `6a95a163a` (iteration 868; this commit adds 869)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,782** adopted from the FULL run `20261110-032757` (taken at the
-iteration-863 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). **1,786 at HEAD** (iterations 865–868 landed after it); DIFF **32** (0
-fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **184 at HEAD**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,154 at HEAD** (2,004 emitted). Corpus is **9,159** programs.
-`test/crystal_corpus_baseline.txt` is re-baselined from that run (1,782 PASS).
+PASS **1,786** adopted from the delta run `20261110-043700` (taken at the
+iteration-868 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
+1.19.1, the driver's PATH compiler). **1,786 at HEAD** (HEAD equals the adopted
+run); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**);
+BUILDFAIL **184**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,155** (2,004
+emitted). Corpus is **9,159** programs.
+`test/crystal_corpus_baseline.txt` is re-baselined from that run (1,786 PASS).
+
+Status (iteration 869, 2026-11-10): **adopted the driver's delta run
+`20261110-043700` (baseline 1,786 PASS)** (no source change).
+The driver's run at the iteration-868 HEAD reports **PASS 1,786 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 184 / REFUSED 7,155** over 9,159 programs
+(`crystal-corpus-delta`: 7,155 reused verdicts, 2,004 built).
+`crystal_corpus_gate.sh` PASS with 0 regressions against the 1,782 baseline and
+`crystal_diff_inventory.sh` PASS with the run's 32 DIFF programs matching the 32
+inventory rows (26 structural, 6 environmental). Its four transitions are
+exactly the forward steps 865–868 (`test_rescue_module_bare_reader`,
+`test_nil_hash_param_boxed_as_nil`, `test_exception_reraise_not_own_cause`
+BUILDFAIL→PASS and `test_exception_cause_safe_nav_message_override`
+REFUSED→PASS), with no `-PASS` row. `test/crystal_corpus_baseline.txt` is
+re-baselined in place from the run (order and row count unchanged, 4 changed
+rows). HEAD equals the adopted run. The run's `env.txt` again records Crystal
+1.19.1 from the driver's PATH (the flake pins 1.21.1; same note as
+826/837/840/846/851/855/859/864). Gate green (`JOBS=12`; manifest unchanged,
+inventory PASS at 32 rows, no new DIFF). Next frontier, evidence-ordered: (1) the
+nil-extension element model (the largest coherent representation rung;
+`test_nil_narrowing_flag_window` and the `copy_from` cluster); (2) the
+boxed-container model (one emitted spelling per poly-container parameter); (3)
+the remaining `undefined constant` singletons (`File::LOCK_EX`, `OpenStruct`);
+(4) `Dir` position/fileno (measured blocked on Crystal's Dir surface); (5) the
+String-transform union table (iteration 854).
 
 Status (iteration 868, 2026-11-10): **Ruby's exception cause chain (2 gains: 1
 BUILDFAIL→PASS, 1 REFUSED→PASS; 60-program re-emission).**

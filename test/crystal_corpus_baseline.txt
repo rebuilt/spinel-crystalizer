@@ -2565,7 +2565,7 @@ REFUSED     test_exception_base_reopen
 REFUSED     test_exception_cause_ensure_reraise
 REFUSED     test_exception_cause_no_ring
 REFUSED     test_exception_cause
-REFUSED     test_exception_cause_safe_nav_message_override
+PASS        test_exception_cause_safe_nav_message_override
 REFUSED     test_exception_cause_safe_nav_message
 REFUSED     test_exception_cause_user_reader
 REFUSED     test_exception_circular_cause
@@ -2618,7 +2618,7 @@ REFUSED     test_exception_reflection_surface
 REFUSED     test_exception_reopen_initialize
 REFUSED     test_exception_reopen_message_to_s
 REFUSED     test_exception_reopen_override_order
-BUILDFAIL   test_exception_reraise_not_own_cause
+PASS        test_exception_reraise_not_own_cause
 REFUSED     test_exception_set_backtrace
 REFUSED     test_exception_subclass_accessors
 PASS        test_exception_subclass_allocate_override
@@ -5339,7 +5339,7 @@ PASS        test_nil_guard_param_narrow
 REFUSED     test_nil_guard_post_test_loop
 REFUSED     test_nil_handle_eq_class
 REFUSED     test_nil_hashdefault_complex_followups
-BUILDFAIL   test_nil_hash_param_boxed_as_nil
+PASS        test_nil_hash_param_boxed_as_nil
 REFUSED     test_nil_integer_slot_operators
 REFUSED     test_nil_into_number_and_or_write
 REFUSED     test_nil_into_object_param_raises
@@ -7034,7 +7034,7 @@ BUILDFAIL   test_rescue_modifier_empty_container
 REFUSED     test_rescue_modifier_next_block_value
 REFUSED     test_rescue_modifier_next_into_typed_slot
 REFUSED     test_rescue_modifier_stmt_std_only
-BUILDFAIL   test_rescue_module_bare_reader
+PASS        test_rescue_module_bare_reader
 PASS        test_rescue_mod_yield_nil_value
 PASS        test_rescue_namespaced_exception
 REFUSED     test_rescue_operand_before_exception

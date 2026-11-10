@@ -3410,7 +3410,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       BUILDFAIL→**PASS** and `test_exception_cause_safe_nav_message_override`
       REFUSED→**PASS** over a 60-program manifest delta (all re-run, no PASS
       regression), so the next run should read **PASS 1,786 / DIFF 32 /
-      BUILDFAIL 184 / REFUSED 7,154** (2,004 emitted).
+      BUILDFAIL 184 / REFUSED 7,154** (2,004 emitted). The driver's delta run
+      `20261110-043700` (at the 868 HEAD) is then ADOPTED: **1,786 PASS / DIFF
+      32 / EXITDIFF 2 / BUILDFAIL 184 / REFUSED 7,155**, 0 regressions against
+      the 1,782 baseline, its four transitions exactly iterations 865–868 (three
+      BUILDFAIL→PASS and one REFUSED→PASS); the baseline is re-baselined in
+      place and the 32-row inventory (26 structural, 6 environmental) is
+      unchanged. HEAD equals the adopted run.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:
