@@ -1,16 +1,38 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 850: `str[regexp]` nil on a miss — 1 BUILDFAIL→PASS)
-Base commit: `59f4b0858` (iteration 849; this commit adds 850)
+Last updated: 2026-11-10 (iteration 851: adopted the driver's full run `20261110-004539`, baseline 1,764 PASS)
+Base commit: `fbfe1a891` (iteration 850; this commit adds 851)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,759** adopted from the FULL run `20261109-233142` (taken at the
-iteration-842 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
+PASS **1,764** adopted from the FULL run `20261110-004539` (taken at the
+iteration-847 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
 1.19.1, the driver's PATH compiler). **1,771 at HEAD** (the run contains
-817–842; 843 +1, 844 +1, 845 +1, 847 +2, 848 +5, 849 +1 and 850 +1 landed after it); DIFF **32** (0
+817–847; 848 +5, 849 +1 and 850 +1 landed after it); DIFF **32** (0
 fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **197 at
 HEAD** (one is iteration 848's remaining `class_eval` exposure); EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,157 at HEAD**. Corpus is **9,159** programs.
-`test/crystal_corpus_baseline.txt` is re-baselined from that run (1,759 PASS).
+`test/crystal_corpus_baseline.txt` is re-baselined from that run (1,764 PASS).
+
+Status (iteration 851, 2026-11-10): **adopted the driver's full run
+`20261110-004539` (baseline 1,764 PASS)** (no source change).
+The driver's full run at the iteration-847 HEAD reports **PASS 1,764 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 197 / REFUSED 7,164** over 9,159 programs;
+`crystal_corpus_gate.sh` PASS with 0 regressions against the 1,759 baseline and
+`crystal_diff_inventory.sh` PASS with the run's 32 DIFF programs matching the 32
+inventory rows. Its 6 transitions are exactly the forward steps 843–847
+(`test_match_tilde_pre_post`, `test_regex_globals_saved_frame_gc`,
+`test_regexp_matchdata_caps`, `test_regexp_unknown_group_name` and
+`test_boxed_regexp_named_capture_index` REFUSED→PASS), with no `-PASS` row.
+`test/crystal_corpus_baseline.txt` is re-baselined in place from the run (order
+and row count unchanged, 6 changed rows). Iterations 848 (+5), 849 (+1) and 850
+(+1) landed after it, so HEAD reads **PASS 1,771 / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 197 / REFUSED 7,157** for the next run to confirm. The run's
+`env.txt` again records Crystal 1.19.1 from the driver's PATH (the flake pins
+1.21.1; same note as 826/837/840/846). Gate green (`JOBS=12`; manifest
+unchanged, inventory PASS at 32 rows, ledger agree=109 refuse=18 diverge=2).
+Next frontier, evidence-ordered: (1) the next full (driver) run to confirm
+1,771; (2) `class_eval` with a string (the 848 exposure); (3) the rest of the
+gsub/sub family; (4) the Hash/Array store kind clusters; (5) the
+immutable-String `<<` bucket.
 
 Status (iteration 850, 2026-11-10): **`str[regexp]` is nil on a miss, and the Int
 pair form (1 BUILDFAIL→PASS).**

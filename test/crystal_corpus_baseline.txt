@@ -886,7 +886,7 @@ REFUSED     test_boxed_receiver_enumerable_surface
 REFUSED     test_boxed_receiver_nil_argument_converted_after
 REFUSED     test_boxed_recv_block_param_shapes
 REFUSED     test_boxed_recv_class_set_binding
-REFUSED     test_boxed_regexp_named_capture_index
+PASS        test_boxed_regexp_named_capture_index
 REFUSED     test_boxed_regexp_pattern_arg
 REFUSED     test_boxed_reopened_spaceship
 REFUSED     test_boxed_reopen_self_call_block
@@ -4934,7 +4934,7 @@ REFUSED     test_match_p_class_value
 REFUSED     test_match_poly_user_class
 REFUSED     test_match_predicate_patterns
 REFUSED     test_match_sym_proc_poly_param
-REFUSED     test_match_tilde_pre_post
+PASS        test_match_tilde_pre_post
 REFUSED     test_math_boxed_bignum_arg
 REFUSED     test_math_domainerror_namespaced
 REFUSED     test_math_domain_error
@@ -6837,7 +6837,7 @@ PASS        test_regex_atomic_group
 PASS        test_regex_backref_oob_nil
 REFUSED     test_regex_capture_scan_toproc_count
 REFUSED     test_regex_const_freeze
-REFUSED     test_regex_globals_saved_frame_gc
+PASS        test_regex_globals_saved_frame_gc
 PASS        test_regex_gpos_subexp
 PASS        test_regex_hex_shorthand
 PASS        test_regex_literal_local_scope
@@ -6895,7 +6895,7 @@ PASS        test_regexp_lookbehind_alternation
 PASS        test_regexp_lookbehind_characters
 PASS        test_regexp_many_character_classes
 PASS        test_regexp_match_block
-REFUSED     test_regexp_matchdata_caps
+PASS        test_regexp_matchdata_caps
 PASS        test_regexp_match_data
 PASS        test_regexp_match_p_position
 REFUSED     test_regexp_match_shared_string_operand
@@ -6943,7 +6943,7 @@ REFUSED     test_regexp_union_shared_string_element
 REFUSED     test_regexp_union_splat
 REFUSED     test_regexp_union_splat_scalar
 REFUSED     test_regexp_union_strings
-REFUSED     test_regexp_unknown_group_name
+PASS        test_regexp_unknown_group_name
 PASS        test_regexp_unsupported_escapes
 REFUSED     test_regexp_vm_state_first_search
 REFUSED     test_regex
@@ -7786,7 +7786,7 @@ REFUSED     test_string_append_through_method_element
 PASS        test_string_append_through_new_global
 PASS        test_string_append_through_new
 REFUSED     test_string_append_through_proc_keyword
-BUILDFAIL   test_string_aref_regexp_value
+REFUSED     test_string_aref_regexp_value
 REFUSED     test_string_arg_conformance
 REFUSED     test_string_arg_sequence_bang
 PASS        test_string_array_append_value
