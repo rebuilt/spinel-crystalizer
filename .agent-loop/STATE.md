@@ -1,15 +1,40 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 875: adopted the driver's delta run `20261110-082246`, baseline 1,791 PASS)
-Base commit: `f69cfd317` (iteration 874; this commit adds 875)
+Last updated: 2026-11-10 (iteration 876: `exit(<union status>)` — 1 BUILDFAIL→PASS)
+Base commit: `ffd51b5a5` (iteration 875; this commit adds 876)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,791** adopted from the delta run `20261110-082246` (taken at the
 iteration-873 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). **1,792 at HEAD** (iteration 874 landed
-after it); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0
-rows owed**); BUILDFAIL **178 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+1.19.1, the driver's PATH compiler). **1,793 at HEAD** (iterations 874 and 876
+landed after it); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0
+rows owed**); BUILDFAIL **177 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
 **7,155** (2,004 emitted). Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,791 PASS).
+
+Status (iteration 876, 2026-11-10): **`exit(<union status>)` (1 BUILDFAIL→PASS).**
+`exit(h["status"])` on a poly hash reads a status the compiler knows only as
+`Int64 | String`, while Crystal's `exit` takes `Int32 | Process::Status`
+("expected argument #1 to 'exit' to be (Int32 | Process::Status), not (Int64 |
+String)"). CRuby's rule (probed): an Integer exits with it, true with 0, false
+with 1, and anything else raises `TypeError: no implicit conversion of <Kind>
+into Integer`. A kernel-call arm now emits `exit(sp_exit_status(<arg>))` for a
+POLY/UNKNOWN status (the true/false LITERAL arm keeps its direct spelling), and
+the gated prelude helper classifies the value (Int32/Int64/Bool arms plus a
+generic arm raising Ruby's TypeError with Ruby's class names). The helper turns
+on `uses_class_render_type_error`, since Crystal has no TypeError class.
+`test_exit_poly_status` BUILDFAIL→**PASS** (stdout "before exit", exit status 0,
+byte-identical to CRuby); manifest delta exactly that program (no PASS program
+in the corpus calls `exit(`). Gate green (`JOBS=12`; manifest PASS, inventory
+PASS at 32 rows, ledger agree=109 refuse=18 diverge=2). Counts at HEAD: **PASS
+1,793 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 177 / REFUSED 7,155**. Recorded in
+`experiments/2026-11-10-exit-poly-status.md`. Next frontier, evidence-ordered:
+(1) the fresh-array widening family for `concat`/`insert`/`push`
+(`test/concat_value_unheld_receiver`); (2) the gated `String`/`SpStr` grapheme
+prelude for a DEFINITE String receiver (`grapheme_clusters_alias`,
+`grapheme_on_boxed_string` still stop on other seams); (3) the
+nilable-parameter model for `issue_3211`; (4) Struct's remaining Enumerable
+surface (`each_with_index`, a blockless `each`); (5) the nil-extension element
+model itself.
 
 Status (iteration 875, 2026-11-10): **adopted the driver's delta run
 `20261110-082246` (baseline 1,791 PASS)** (no source change).

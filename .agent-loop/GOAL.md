@@ -3458,7 +3458,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       0 regressions against the 1,786 baseline, its five transitions exactly
       iterations 870–873 (all BUILDFAIL→PASS); the baseline is re-baselined in
       place and the 32-row inventory is unchanged. Iteration 874 landed after
-      the run, so HEAD reads that **1,792** line.
+      the run, so HEAD reads that **1,792** line. Iteration 876 gives
+      `exit(<union status>)` Ruby's rule (an Integer exits with it, true with 0,
+      false with 1, anything else raises Ruby's TypeError): a POLY/UNKNOWN
+      status goes through the gated `sp_exit_status` —
+      `test_exit_poly_status` BUILDFAIL→**PASS** over a one-program manifest
+      delta, 0 regressions, so the next adoption should read **PASS 1,793 /
+      DIFF 32 / BUILDFAIL 177 / REFUSED 7,155**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

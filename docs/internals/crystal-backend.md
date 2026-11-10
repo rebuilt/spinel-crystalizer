@@ -7877,6 +7877,22 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 876: `exit(<union status>)` (1 BUILDFAIL→PASS) (2026-11-10)
+
+`exit(h["status"])` on a poly hash reads a status known only as
+`Int64 | String`, while Crystal's `exit` takes `Int32 | Process::Status`
+("expected argument #1 to 'exit' ..."). CRuby's rule (probed): an Integer exits
+with it, true with 0, false with 1, and anything else raises
+`TypeError: no implicit conversion of <Kind> into Integer`. A kernel-call arm now
+emits `exit(sp_exit_status(<arg>))` for a POLY/UNKNOWN status (the true/false
+LITERAL arm keeps its direct spelling), and the gated prelude helper classifies
+the value with Ruby's class names. `test_exit_poly_status` BUILDFAIL→**PASS**
+(stdout "before exit", status 0); manifest delta exactly that program. Gate
+green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger agree=109
+refuse=18 diverge=2). Counts at HEAD: **PASS 1,793 / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 177 / REFUSED 7,155**. Recorded in
+`experiments/2026-11-10-exit-poly-status.md`.
+
 ### M3 iteration 875: adopted the driver's delta run `20261110-082246` (baseline 1,791 PASS) (2026-11-10)
 
 The driver's run at the iteration-873 HEAD reports **PASS 1,791 / DIFF 32 /

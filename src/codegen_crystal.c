@@ -368,6 +368,9 @@ typedef struct {
   int uses_clamp_any;   /* Comparable#clamp with a bound that is not the
                            receiver's own static kind went through sp_clamp_any
                            (sp_cmp_any compares, Ruby's nil-bound rule). */
+  int uses_exit_status; /* exit(<union status>) was emitted; the prelude then
+                           carries sp_exit_status (Ruby's Integer/true/false rule
+                           and its TypeError text). */
   int uses_each_byte;   /* each_byte/each_codepoint on a poly/union receiver went
                            through sp_each_byte/sp_each_codepoint (Array of byte
                            values, NoMethodError for a non-String). */
@@ -16498,6 +16501,23 @@ static int cr_emit_kernel_call(CrGen *g, const CrCall *c, Buf *b) {
   if (recv < 0 && sp_streq(name, "exit") && argc == 1 &&
       (nt_kind(g->nt, argv[0]) == NK_TrueNode || nt_kind(g->nt, argv[0]) == NK_FalseNode)) {
     buf_printf(b, "exit(%d)", nt_kind(g->nt, argv[0]) == NK_TrueNode ? 0 : 1);
+    return 1;
+  }
+
+  /* Ruby's exit(status) takes an Integer, true or false; a status the compiler
+     only knows as a union (a poly-hash read, a `cond ? 0 : "x"` value) cannot
+     reach Crystal's exit, whose argument is Int32 | Process::Status. Unbox
+     through a helper that applies Ruby's rules and raises Ruby's TypeError for
+     anything else. The true/false LITERAL arm above keeps its direct spelling. */
+  if (recv < 0 && sp_streq(name, "exit") && argc == 1 && block < 0 &&
+      !cr_user_method_ok(g, name, TY_UNKNOWN, 1) &&
+      (comp_ntype(g->c, argv[0]) == TY_POLY ||
+       comp_ntype(g->c, argv[0]) == TY_UNKNOWN)) {
+    g->uses_exit_status = 1;
+    g->uses_class_render_type_error = 1;   /* Ruby's TypeError has no Crystal class */
+    buf_puts(b, "exit(sp_exit_status(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, "))");
     return 1;
   }
 
@@ -33181,6 +33201,31 @@ char *codegen_program_crystal(const NodeTable *nt) {
     }
     buf_puts(&b, "\n");
   }
+
+  /* Ruby's `exit(status)` value rule. Crystal's exit takes Int32 (or a
+     Process::Status); a union status (a poly-hash read, a `cond ? 0 : "x"`)
+     needs Ruby's own classification: an Integer (any width) exits with it, true
+     with 0 and false with 1, and everything else raises Ruby's TypeError. */
+  if (g.uses_exit_status) buf_puts(&b,
+    "def sp_exit_status(v : Int32) : Int32\n"
+    "  v\n"
+    "end\n"
+    "def sp_exit_status(v : Int64) : Int32\n"
+    "  v.to_i32\n"
+    "end\n"
+    "def sp_exit_status(v : Bool) : Int32\n"
+    "  v ? 0 : 1\n"
+    "end\n"
+    "def sp_exit_status(v)\n"
+    "  n = case v\n"
+    "      when Nil then \"nil\"\n"
+    "      when Float32, Float64 then \"Float\"\n"
+    "      when Int8, Int16, Int32, Int64, Int128, UInt8, UInt16, UInt32, UInt64, UInt128\n"
+    "        \"Integer\"\n"
+    "      else v.class.to_s\n"
+    "      end\n"
+    "  raise TypeError.new(\"no implicit conversion of #{n} into Integer\")\n"
+    "end\n\n");
 
   /* chars on a poly/union receiver. Appended only when used. */
   if (g.uses_chars_any) buf_puts(&b,
