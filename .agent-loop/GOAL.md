@@ -3154,6 +3154,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       with two recorded REFUSED→BUILDFAIL exposures, manifest delta exactly 4
       programs; counts at HEAD **PASS 1,749 / DIFF 32 / BUILDFAIL 200 /
       REFUSED 7,176**.
+      Iteration 833 gives Ruby's group-name rule to PCRE2: a `(?<a'b>…)`
+      declaration (and its `\k` backreference) is sanitized in the emitted
+      pattern, the run-time `sp_md_name` applies the same map, and `sp_len_any`
+      answers `MatchData#size`/`length` with Ruby's named-group-only count —
+      `test_regexp_quoted_named_group` BUILDFAIL→**PASS**; manifest delta 61
+      programs (the helper-block users), the target the only transition;
+      counts at HEAD **PASS 1,750 / DIFF 32 / BUILDFAIL 199 / REFUSED 7,176**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

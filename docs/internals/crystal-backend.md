@@ -7877,6 +7877,30 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 833: Ruby group names PCRE2 cannot spell (1 REFUSED→PASS) (2026-11-09)
+
+Ruby's `(?<name>…)` accepts almost any character in the name — `/(?<a'b>x'y)/`
+is legal and `$~[:"a'b"]` answers the group — while PCRE2 accepts only
+`[A-Za-z0-9_]` and no digit-leading name, so the 832 exposure failed to build.
+`cr_emit_regex_pat` now rewrites a group declaration whose name PCRE2 cannot
+spell with a length-preserving-safe map (invalid byte → `_`, a digit-leading
+name prefixed `g`) and applies the same map to `\k<name>`/`\k'name'`
+backreferences; `sp_md_name` applies it at run time (`sp_md_sanitize`), so the
+lookup still finds the group and still reports Ruby's IndexError with the
+original name. Measured alongside: with any named group Ruby's MatchData
+contains ONLY the named groups plus the whole match (`"ab".match(/(a)(?'b'b)/).size`
+is 2, `to_a` is `["ab","b"]`), so `sp_len_any` gains a `Regex::MatchData` arm
+that answers `size`/`length` as `1 + name_table.size` when the pattern has named
+groups and Crystal's group count otherwise. `test_regexp_quoted_named_group`
+REFUSED→**PASS**, byte-identical to CRuby (including the three RegexpError
+rescues). Manifest delta is 61 programs (every `sp_len_any`/`sp_md_name` user
+re-emits the helper blocks); all 61 re-ran: 53 PASS and 8 BUILDFAILs held, the
+target the only new transition. No PASS regression, no new DIFF. Gate green
+(`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,750 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 199
+/ REFUSED 7,176**. Recorded in
+`experiments/2026-11-09-quoted-group-names.md`.
+
 ### M3 iteration 832: `$~` as a MatchData index receiver (2 REFUSED→PASS) (2026-11-09)
 
 The next backref shape is the `$~[n]` INDEX READ, which the existing MatchData

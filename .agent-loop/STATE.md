@@ -1,16 +1,44 @@
 # Loop state
 
-Last updated: 2026-11-09 (iteration 832: `$~` index read — 2 REFUSED→PASS)
-Base commit: `a82530ee1` (iteration 831; this commit adds 832)
+Last updated: 2026-11-09 (iteration 833: Ruby group names PCRE2 cannot spell — 1 BUILDFAIL→PASS)
+Base commit: `c85395167` (iteration 832; this commit adds 833)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,726** adopted from the FULL run `20261107-191646` (taken at the
-iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,749
+iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,750
 at HEAD** (817 +1, 818 +1, 819 +1, 820 +1, 821 +2, 822 +1, 823 +3, 824 +2,
-825 +1, 827 +2, 828 +1, 829 +1, 830 +1, 831 +3, 832 +2); DIFF **32** (0 fixable,
-26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **200 at HEAD**
-(2 are iteration 832's recorded REFUSED→BUILDFAIL exposures); EXITDIFF 2;
+825 +1, 827 +2, 828 +1, 829 +1, 830 +1, 831 +3, 832 +2, 833 +1); DIFF **32** (0
+fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **199 at
+HEAD** (1 is iteration 832's recorded REFUSED→BUILDFAIL exposure); EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,176 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,726 PASS).
+
+Status (iteration 833, 2026-11-09): **Ruby group names PCRE2 cannot spell (1
+BUILDFAIL→PASS).**
+Ruby's `(?<name>…)` accepts almost any character (`/(?<a'b>x'y)/` is legal and
+`$~[:"a'b"]` answers the group); PCRE2 accepts only `[A-Za-z0-9_]` and no
+digit-leading name, so iteration 832's second exposure failed to build.
+`cr_emit_regex_pat` now rewrites such a group DECLARATION with a safe map
+(invalid byte → `_`, a digit-leading name prefixed `g`) and applies the same map
+to `\k<name>`/`\k'name'` backreferences; `sp_md_name` applies it at run time
+(`sp_md_sanitize`) and still reports Ruby's IndexError with the original name.
+Measured alongside: with any named group Ruby's MatchData contains ONLY the
+named groups plus the whole match (`"ab".match(/(a)(?'b'b)/).size` is 2, `to_a`
+is `["ab","b"]`), so `sp_len_any` gains a `Regex::MatchData` arm answering
+`size`/`length` as `1 + name_table.size` when the pattern has named groups and
+Crystal's group count otherwise. `test_regexp_quoted_named_group`
+BUILDFAIL→**PASS**, byte-identical to CRuby (including the three RegexpError
+rescues). Manifest delta is 61 programs (every `sp_len_any`/`sp_md_name` user
+re-emits the helper blocks); all 61 re-ran: 53 PASS and 8 BUILDFAILs held, the
+target the only new transition. No PASS regression, no new DIFF. Gate green
+(`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,750 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 199
+/ REFUSED 7,176**. Recorded in
+`experiments/2026-11-09-quoted-group-names.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,750; (2) the
+remaining 832 exposure (`start_with?` with a Regexp on a union receiver, whose
+backref producer must also be recorded); (3) the `$n`/`$&` backrefs (0 gains
+alone: every reader also needs the `$~` renderer or a frame-local slot); (4) the
+Hash/Array store kind clusters; (5) the immutable-String `<<` bucket.
 
 Status (iteration 832, 2026-11-09): **`$~` as a MatchData index receiver (2
 REFUSED→PASS).**

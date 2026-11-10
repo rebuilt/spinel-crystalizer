@@ -6831,6 +6831,32 @@ static int cr_regex_has_line_anchor(const char *s) {
   return 0;
 }
 
+/* Ruby allows almost any character in a group name spelled `(?<name>)` (`(?<a'b>…)`
+   is legal), but PCRE2 accepts only `[A-Za-z0-9_]` and no digit-leading name.
+   Map every other byte to '_' (and prefix 'g' when the first byte is a digit) so
+   the emitted pattern compiles; the runtime group-name lookups apply the SAME
+   map (sp_md_sanitize), so `$~[:"a'b"]` still finds the group. */
+static int cr_re_name_ok(const char *name, size_t len) {
+  for (size_t i = 0; i < len; i++) {
+    unsigned char c = (unsigned char)name[i];
+    if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+          c == '_' || (c >= '0' && c <= '9'))) return 0;
+    if (i == 0 && c >= '0' && c <= '9') return 0;
+  }
+  return 1;
+}
+
+static void cr_re_put_sanitized_name(Buf *b, const char *name, size_t len) {
+  for (size_t i = 0; i < len; i++) {
+    unsigned char c = (unsigned char)name[i];
+    int ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+             c == '_' || (c >= '0' && c <= '9');
+    if (i == 0 && c >= '0' && c <= '9') buf_puts(b, "g");
+    if (ok) buf_putn(b, (const char *)&c, 1);
+    else    buf_puts(b, "_");
+  }
+}
+
 static void cr_emit_regex_pat(Buf *b, const char *s) {
   int in_class = 0;
   for (const unsigned char *p = (const unsigned char *)(s ? s : ""); *p; p++) {
@@ -6842,6 +6868,22 @@ static void cr_emit_regex_pat(Buf *b, const char *s) {
       else          buf_puts(b, p[1] == 'H' ? "[^0-9a-fA-F]" : "[0-9a-fA-F]");
       p++;
       continue;
+    }
+    /* A group DECLARATION `(?<name>)` with a name PCRE2 cannot spell (Ruby
+       allows `'` and other punctuation): emit the sanitized name. Lookbehind
+       `(?<=`/`(?<!` is not a name. */
+    if (!in_class && *p == '(' && p[1] == '?' && p[2] == '<' &&
+        p[3] && p[3] != '=' && p[3] != '!') {
+      const unsigned char *q = p + 3;
+      while (*q && *q != '>') q++;
+      size_t nl = (size_t)(q - (p + 3));
+      if (*q == '>' && nl > 0 && !cr_re_name_ok((const char *)(p + 3), nl)) {
+        buf_puts(b, "(?<");
+        cr_re_put_sanitized_name(b, (const char *)(p + 3), nl);
+        buf_puts(b, ">");
+        p = q;
+        continue;
+      }
     }
     /* Ruby's \k<1> is a NUMBERED backreference; PCRE2 rejects a digit-leading
        subpattern name, so translate it to the \1 form (the two are the same
@@ -6865,6 +6907,31 @@ static void cr_emit_regex_pat(Buf *b, const char *s) {
       if (digits > 0 && *q == '>') {
         buf_puts(b, "\\");
         buf_putn(b, (const char *)(p + 3), (size_t)digits);
+        p = q;
+        continue;
+      }
+      /* A named backreference whose name needs sanitizing (the declaration was
+         rewritten the same way above). */
+      if (digits == 0 && *q == '>') {
+        size_t nl = (size_t)(q - (p + 3));
+        if (nl > 0 && !cr_re_name_ok((const char *)(p + 3), nl)) {
+          buf_puts(b, "\\k<");
+          cr_re_put_sanitized_name(b, (const char *)(p + 3), nl);
+          buf_puts(b, ">");
+          p = q;
+          continue;
+        }
+      }
+    }
+    /* The `\k'name'` spelling: same sanitization. */
+    if (*p == '\\' && p[1] == 'k' && p[2] == '\'') {
+      const unsigned char *q = p + 3;
+      while (*q && *q != '\'') q++;
+      size_t nl = (size_t)(q - (p + 3));
+      if (*q == '\'' && nl > 0 && !cr_re_name_ok((const char *)(p + 3), nl)) {
+        buf_puts(b, "\\k'");
+        cr_re_put_sanitized_name(b, (const char *)(p + 3), nl);
+        buf_puts(b, "'");
         p = q;
         continue;
       }
@@ -31643,6 +31710,18 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_len_any(x : Int, name : String) : Int64\n"
     "  name == \"size\" ? 8_i64 : raise NoMethodError.new(\"undefined method '#{name}' for an instance of Int64\")\n"
     "end\n"
+    /* Ruby's MatchData#size/length is the number of entries: the named groups
+       plus the whole match when the pattern has named groups (unnamed groups
+       are excluded from the MatchData entirely then), otherwise every group
+       plus the whole match. Crystal's MatchData always counts every group, so
+       use the regex's name table to pick the rule. */
+    "def sp_len_any(x : Regex::MatchData, name : String) : Int64\n"
+    "  unless name == \"size\" || name == \"length\"\n"
+    "    raise NoMethodError.new(\"undefined method '#{name}' for an instance of Regex::MatchData\")\n"
+    "  end\n"
+    "  nt = x.regex.name_table\n"
+    "  (nt.empty? ? x.size : 1 + nt.size).to_i64\n"
+    "end\n"
     "def sp_len_any(x, name : String) : Int64\n"
     "  raise NoMethodError.new(\"undefined method '#{name}' for an instance of #{x.class}\")\n"
     "end\n\n");
@@ -35457,11 +35536,23 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  raise ArgumentError.new(\"wrong number of arguments (given 1, expected 0)\")\n"
     "end\n\n");
 
-  /* MatchData named-group read (see cr_emit_call_special). */
+  /* MatchData named-group read (see cr_emit_call_special). Ruby permits group
+     names PCRE2 cannot spell (`(?<a'b>…)`), so the emitted pattern sanitizes
+     the declaration and this lookup applies the SAME map. */
   if (g.uses_md_name) buf_puts(&b,
+    "def sp_md_sanitize(s : String) : String\n"
+    "  String.build do |io|\n"
+    "    s.each_char_with_index do |ch, i|\n"
+    "      ok = ch.ascii_letter? || ch.ascii_number? || ch == '_'\n"
+    "      io << 'g' if i == 0 && ch.ascii_number?\n"
+    "      io << (ok ? ch : '_')\n"
+    "    end\n"
+    "  end\n"
+    "end\n"
     "def sp_md_name(m : Regex::MatchData, name : String) : String?\n"
-    "  raise IndexError.new(\"undefined group name reference: #{name}\") unless m.named_captures.has_key?(name)\n"
-    "  m[name]?\n"
+    "  n = sp_md_sanitize(name)\n"
+    "  raise IndexError.new(\"undefined group name reference: #{name}\") unless m.named_captures.has_key?(n)\n"
+    "  m[n]?\n"
     "end\n\n");
 
   /* MatchData#deconstruct_keys for a LITERAL pattern (see cr_emit_call_special):
