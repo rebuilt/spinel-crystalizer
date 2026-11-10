@@ -3298,6 +3298,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       emitting `sp_chars_any` — `test_issue_2909` BUILDFAIL→**PASS**; manifest
       delta 3 programs (one PASS and one BUILDFAIL held); counts at HEAD **PASS
       1,772 / DIFF 32 / BUILDFAIL 196 / REFUSED 7,157**.
+      Iteration 854 measures the String-transform-on-a-union family and lands no
+      source change: Crystal's String has no `swapcase`/`chop`/`tr_s` (a
+      name-keyed dispatch cannot cover those spellings, and `center`/`delete`
+      need their own arities), and teaching `cr_value_emitted_union` an IfNode
+      arm regressed `test_identity_conditional_poly_arms` PASS→REFUSED, so both
+      spellings were reverted. Counts unchanged at **PASS 1,772 / DIFF 32 /
+      BUILDFAIL 196 / REFUSED 7,157**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

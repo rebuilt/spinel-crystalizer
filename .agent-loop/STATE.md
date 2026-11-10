@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 853: `String#chars` on a destructured block parameter's union — 1 BUILDFAIL→PASS)
-Base commit: `69c21e5dd` (iteration 852; this commit adds 853)
+Last updated: 2026-11-10 (iteration 854: String transforms on a union receiver — measured, reverted)
+Base commit: `7fb7a4b5f` (iteration 853; this commit adds 854)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,764** adopted from the FULL run `20261110-004539` (taken at the
 iteration-847 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
@@ -11,6 +11,27 @@ fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **196 at
 HEAD** (one is iteration 848's remaining `class_eval` exposure); EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,157 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,764 PASS).
+
+Status (iteration 854, 2026-11-10): **String transforms on a union receiver —
+measured, reverted (no source change).**
+`test_boxed_transform_poly_answer` calls `x.strip`/`center(14,"*")`/`b`/
+`sp_case_op0(x,"swapcase")`/`delete("-")`/`squeeze`/`tr_s("x","y")` on
+`x = ARGV.size > 0 ? 1 : s` (`Int64 | SpStr`). Two measured facts block a
+name-keyed dispatch: Crystal's String has NO `swapcase`, `chop` or `tr_s`, so
+those names cannot ride a `case name` helper (and `center`/`delete` need their
+own arities); and the union is not recognised — `x` is a ternary-bound local,
+and `cr_value_emitted_union` only knows union-local pins and mixed literals.
+Teaching it an IfNode arm regressed `test_identity_conditional_poly_arms`
+PASS→REFUSED (the extra union fact changed which arms fire), so both the ternary
+fact and the zero-arg core helper (which no corpus program needs alone) were
+reverted. The family needs a per-method arity/spelling table plus a non-invasive
+ternary union fact. Counts unchanged: **PASS 1,772 / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 196 / REFUSED 7,157**. Recorded in
+`experiments/2026-11-10-string-transform-union-reverted.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,772; (2) the
+String-transform union table above; (3) the analyzer `class_eval` text graft
+(the 848 exposure); (4) Dir position/fileno; (5) the nil-extension element
+model.
 
 Status (iteration 853, 2026-11-10): **`String#chars` on a destructured block
 parameter's union (1 BUILDFAIL→PASS).**
