@@ -3247,6 +3247,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       transitions exactly the forward steps 838–842; the baseline is
       re-baselined in place and HEAD (with 843–845) reads **PASS 1,762 / DIFF
       32 / BUILDFAIL 198 / REFUSED 7,165** for the next run to confirm.
+      Iteration 847 lands the named-capture surface: `str[regexp, name]`,
+      `str.slice(regexp, name)`, `m[name]` and `/(?<w>…)/ =~ s` (MatchWriteNode)
+      follow Ruby's IndexError/nil rules, with the INT group-index form limited
+      to non-definite-String receivers — two REFUSED→**PASS**
+      (`test_regexp_unknown_group_name`,
+      `test_boxed_regexp_named_capture_index`) and one BUILDFAIL→REFUSED
+      improvement; manifest delta 28 programs (23 PASS, 4 BUILDFAILs held);
+      counts at HEAD **PASS 1,764 / DIFF 32 / BUILDFAIL 197 / REFUSED 7,164**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

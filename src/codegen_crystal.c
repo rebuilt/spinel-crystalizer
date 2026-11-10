@@ -12513,6 +12513,46 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       buf_puts(b, " end)");
       return;
     }
+    case NK_MatchWriteNode: {
+      /* `/(?<w>W.)/ =~ s` assigns each named capture to a local AFTER the
+         match. The call already records the backref; bind the locals from the
+         per-frame slot (nil when the match failed). */
+      int call = nt_ref(g->nt, id, "call");
+      int tn = 0; const int *tg = nt_arr(g->nt, id, "targets", &tn);
+      const char *pat = NULL;
+      int rv = call >= 0 ? nt_ref(g->nt, call, "receiver") : -1;
+      int ac0 = 0; const int *av0 = call >= 0 ? call_args(g->nt, call, &ac0) : NULL;
+      if (rv >= 0 && nt_kind(g->nt, rv) == NK_RegularExpressionNode)
+        pat = nt_str(g->nt, rv, "unescaped");
+      else if (av0 && ac0 >= 1 && nt_kind(g->nt, av0[0]) == NK_RegularExpressionNode)
+        pat = nt_str(g->nt, av0[0], "unescaped");
+      char names[512]; names[0] = 0;
+      if (!pat || !cr_regex_named_groups(pat, names, sizeof names) || !names[0]) {
+        cr_mark_unsupported(g, id, "a match with named captures the emitter cannot name");
+        buf_puts(b, "nil");
+        return;
+      }
+      char *nm[64]; int nn = 0;
+      for (char *q = names; *q && nn < 64; ) {
+        while (*q == ' ') q++;
+        if (!*q) break;
+        nm[nn++] = q;
+        while (*q && *q != ' ') q++;
+        if (*q) { *q = 0; q++; }
+      }
+      int t2 = g->tmp_seq++;
+      g->uses_last_match = 1;
+      buf_printf(b, "(begin SpLM.at(%d); __spmw%d = ", cr_sp_sid(g, id), t2);
+      cr_emit_expr(g, call, b);
+      for (int i = 0; i < tn; i++) {
+        const char *ln = nt_str(g->nt, tg[i], "name");
+        if (!ln) continue;
+        const char *gn = i < nn ? nm[i] : "";
+        buf_printf(b, "; %s = (SpLM.get.nil? ? nil : SpLM.name(\"%s\"))", ln, gn);
+      }
+      buf_printf(b, "; __spmw%d end)", t2);
+      return;
+    }
     default: {
       /* An expression node outside the subset (SelfNode, GlobalVariableReadNode,
          LambdaNode, ...). Emit a placeholder and record it; the run is refused at
@@ -16816,6 +16856,21 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       if (!mnk) buf_puts(b, ".not_nil!");
       return 1;
     }
+    if (comp_ntype(g->c, argv[0]) == TY_STRING ||
+        comp_ntype(g->c, argv[0]) == TY_STRBUF ||
+        nt_kind(g->nt, argv[0]) == NK_StringNode) {
+      /* A String name goes through the same helper: Ruby's IndexError text for
+         an unknown name and nil for a non-participating group, where Crystal's
+         `[]` raises KeyError. */
+      buf_puts(b, "sp_md_name(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ".not_nil!, ");
+      cr_emit_expr(g, argv[0], b);
+      if (comp_ntype(g->c, argv[0]) == TY_STRBUF) buf_puts(b, ".to_s");
+      buf_puts(b, ")");
+      if (!mnk) buf_puts(b, ".not_nil!");
+      return 1;
+    }
   }
   /* Ruby's MatchData#match(name) / #match_length(name) (both 3.2+) take a
      String or Symbol group name; Crystal's MatchData has neither. An unknown
@@ -17228,6 +17283,15 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       buf_printf(b, "(case __spk%d = ", skt);
       cr_emit_expr(g, argv[0], b);
       buf_printf(b, "\nwhen SpStr then __spk%d.to_s\nelse __spk%d\nend)", skt, skt);
+    } else if (argc == 2 && comp_ntype(g->c, argv[0]) == TY_REGEX &&
+               (comp_ntype(g->c, argv[1]) == TY_SYMBOL ||
+                nt_kind(g->nt, argv[1]) == NK_SymbolNode)) {
+      /* Ruby's `s[regexp, :name]` names a capture; Crystal's String#[] takes a
+         String group name (it accepts a Symbol nowhere in this form). */
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[1], b);
+      buf_puts(b, ".to_s");
     } else {
       cr_emit_args(g, argv, argc, b);
     }
@@ -19134,6 +19198,10 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   if (recv >= 0 && block < 0 && argc >= 1 && sp_streq(name, "slice") &&
       (srt == TY_STRING || srt == TY_STRBUF || ty_is_array(srt) ||
        ty_is_obj_array(srt)) &&
+      /* The `[regexp, name]` form is the MatchData read (the index call would
+         answer nil where Ruby raises); it takes the String-name pair arm. */
+      !(argc == 2 && (comp_ntype(g->c, argv[0]) == TY_REGEX ||
+                      nt_kind(g->nt, argv[0]) == NK_RegularExpressionNode)) &&
       !cr_user_method_ok(g, name, srt, 0)) {
     CrCall ic = { id, "[]", recv, argc, argv, block };
     if (cr_emit_index_call(g, &ic, b)) return 1;
@@ -21143,20 +21211,39 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   }
   /* A maybe-String / Symbol receiver with `[regexp, n]`: Ruby's n-th group of
      the first match (and it records the backref). */
-  if (recv >= 0 && argc == 2 && block < 0 && sp_streq(name, "[]") &&
+  if (recv >= 0 && argc == 2 && block < 0 &&
+      (sp_streq(name, "[]") || sp_streq(name, "slice")) &&
       !cr_user_method_ok(g, name, srt, 0) &&
       (cr_read_may_spstr(g, recv) || cr_value_may_spstr(g, recv) ||
-       srt == TY_SYMBOL) &&
+       srt == TY_SYMBOL || srt == TY_STRING || srt == TY_STRBUF) &&
       (comp_ntype(g->c, argv[0]) == TY_REGEX ||
-       nt_kind(g->nt, argv[0]) == NK_RegularExpressionNode)) {
+       nt_kind(g->nt, argv[0]) == NK_RegularExpressionNode) &&
+      /* The capture-NAME form everywhere; the Int form only where the receiver
+         is not a definite String (a plain String keeps Crystal's own two-arg
+         index, whose nil/raise shape differs from Ruby's). */
+      ((comp_ntype(g->c, argv[1]) == TY_STRING ||
+        comp_ntype(g->c, argv[1]) == TY_STRBUF ||
+        comp_ntype(g->c, argv[1]) == TY_SYMBOL ||
+        nt_kind(g->nt, argv[1]) == NK_StringNode ||
+        nt_kind(g->nt, argv[1]) == NK_SymbolNode) ||
+       ((comp_ntype(g->c, argv[1]) == TY_INT ||
+         comp_ntype(g->c, argv[1]) == TY_BIGINT ||
+         nt_kind(g->nt, argv[1]) == NK_IntegerNode) &&
+        srt != TY_STRING))) {
     g->uses_strx_index = 1;
     g->uses_named_error = 1;
-    buf_printf(b, "(begin SpLM.at(%d); sp_strx_match(", cr_sp_sid(g, id));
+    buf_printf(b, "(begin SpLM.at(%d); sp_strx_match_any(", cr_sp_sid(g, id));
     cr_emit_recv(g, recv, b);
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[1], b);
+    {
+      TyKind nt2 = comp_ntype(g->c, argv[1]);
+      if (nt2 == TY_SYMBOL || nt2 == TY_STRBUF ||
+          nt_kind(g->nt, argv[1]) == NK_SymbolNode)
+        buf_puts(b, ".to_s");
+    }
     buf_puts(b, ") end)");
     return 1;
   }
@@ -32681,8 +32768,28 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_strx_match(x : Symbol, re : Regex, n : Int) : String?\n"
     "  sp_strx_match(x.to_s, re, n)\n"
     "end\n"
-    "def sp_strx_match(x, re : Regex, n : Int) : String?\n"
-    "  raise SpNamedError.new(\"NoMethodError\", \"undefined method '[]' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "def sp_strx_name(s : String, re : Regex, name : String) : String?\n"
+    "  m = re.match(s)\n"
+    "  SpLM.set(m)\n"
+    "  return nil if m.nil?\n"
+    "  raise IndexError.new(\"undefined group name reference: #{name}\") unless m.named_captures.has_key?(name)\n"
+    "  m[name]?\n"
+    "end\n"
+    "def sp_strx_match_any(x, re : Regex, n : Int) : String?\n"
+    "  case v = x\n"
+    "  when String then sp_strx_match(v, re, n)\n"
+    "  when SpStr then sp_strx_match(v, re, n)\n"
+    "  when Symbol then sp_strx_match(v, re, n)\n"
+    "  else raise SpNamedError.new(\"TypeError\", \"no implicit conversion of Regexp into Integer\")\n"
+    "  end\n"
+    "end\n"
+    "def sp_strx_match_any(x, re : Regex, name : String) : String?\n"
+    "  case v = x\n"
+    "  when String then sp_strx_name(v, re, name)\n"
+    "  when SpStr then sp_strx_name(v.to_s, re, name)\n"
+    "  when Symbol then sp_strx_name(v.to_s, re, name)\n"
+    "  else raise SpNamedError.new(\"TypeError\", \"no implicit conversion of Regexp into Integer\")\n"
+    "  end\n"
     "end\n\n");
 
   /* first/shift/flatten/slice/assoc/rassoc on a poly receiver: dispatch on

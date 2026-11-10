@@ -7877,6 +7877,31 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 847: the named-capture surface (2 REFUSED→PASS) (2026-11-10)
+
+`test_regexp_unknown_group_name` and `test_boxed_regexp_named_capture_index`
+each needed Ruby's named-capture reads. Measured CRuby: `s[regexp, name]` and
+`s.slice(regexp, name)` with a String/Symbol NAME answer the capture, an UNKNOWN
+name after a match raises `IndexError: undefined group name reference: <name>`
+(and a miss is nil), a MatchData `m[name]` follows the same rule, a non-String
+receiver with a Regexp pair raises `TypeError: no implicit conversion of Regexp
+into Integer`, and `/(?<w>W.)/ =~ s` assigns the named captures to locals
+(MatchWriteNode). The String/Symbol pair arm now also claims `slice` and a
+definite String receiver, splitting the NAME form (everywhere) from the INT
+group-index form (only where the receiver is not a definite String); the
+`slice`→`[]` rewrite skips the regexp pair so it reaches that arm.
+`sp_strx_name` implements the name rule and records the backref,
+`sp_strx_match_any` raises Ruby's TypeError for a non-String receiver, a
+MatchData `[]` with a String/SpStr name goes through `sp_md_name`, and
+`NK_MatchWriteNode` binds each target local from the per-frame slot. Two
+REFUSED→**PASS**, byte-identical to CRuby; one BUILDFAIL→REFUSED improvement
+(`test_string_aref_regexp_value`, whose single-arg `c[pattern]` read still needs
+Ruby's nil answer). Manifest delta 28 programs, all re-ran (23 PASS, 4
+BUILDFAILs held). No PASS regression, no new DIFF. Gate green (`JOBS=12`;
+manifest, inventory PASS at 32 rows, ledger agree=109 refuse=18). Counts at
+HEAD: **PASS 1,764 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 197 / REFUSED 7,164**.
+Recorded in `experiments/2026-11-10-named-captures.md`.
+
 ### M3 iteration 846: adopted the driver's full run `20261109-233142` (baseline 1,759 PASS) (2026-11-10)
 
 The driver's full run at the iteration-842 HEAD reports **PASS 1,759 / DIFF 32 /

@@ -1,16 +1,45 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 846: adopted the driver's full run `20261109-233142`, baseline 1,759 PASS)
-Base commit: `3fd49fb85` (iteration 845; this commit adds 846)
+Last updated: 2026-11-10 (iteration 847: the named-capture surface — 2 REFUSED→PASS)
+Base commit: `193227490` (iteration 846; this commit adds 847)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,759** adopted from the FULL run `20261109-233142` (taken at the
 iteration-842 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). **1,762 at HEAD** (the run contains
-817–842; 843 +1, 844 +1 and 845 +1 landed after it); DIFF **32** (0
-fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **198 at
+1.19.1, the driver's PATH compiler). **1,764 at HEAD** (the run contains
+817–842; 843 +1, 844 +1, 845 +1 and 847 +2 landed after it); DIFF **32** (0
+fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **197 at
 HEAD** (0 are recorded exposures); EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,165 at HEAD**. Corpus is **9,159** programs.
+BUILDTIMEOUT 0; REFUSED **7,164 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,759 PASS).
+
+Status (iteration 847, 2026-11-10): **the named-capture surface (2
+REFUSED→PASS).**
+`test_regexp_unknown_group_name` and `test_boxed_regexp_named_capture_index`
+each needed Ruby's named-capture reads. Measured CRuby: `s[regexp, name]` and
+`s.slice(regexp, name)` with a String/Symbol NAME answer the capture, an UNKNOWN
+name after a match raises `IndexError: undefined group name reference: <name>`
+(and a miss is nil), a MatchData `m[name]` follows the same rule, a non-String
+receiver with a Regexp pair raises `TypeError: no implicit conversion of Regexp
+into Integer`, and `/(?<w>W.)/ =~ s` assigns named captures to locals
+(MatchWriteNode). The String/Symbol pair arm now also claims `slice` and a
+definite String receiver, splitting the NAME form (everywhere) from the INT
+group-index form (only where the receiver is not a definite String); the
+`slice`→`[]` rewrite skips the regexp pair so it reaches that arm.
+`sp_strx_name` implements the name rule and records the backref,
+`sp_strx_match_any` raises Ruby's TypeError for a non-String receiver, a
+MatchData `[]` with a String/SpStr name goes through `sp_md_name`, and
+`NK_MatchWriteNode` binds each target local from the per-frame slot. Two
+REFUSED→**PASS**, byte-identical to CRuby; one BUILDFAIL→REFUSED improvement
+(`test_string_aref_regexp_value`, whose single-arg `c[pattern]` read still needs
+Ruby's nil answer). Manifest delta 28 programs, all re-ran (23 PASS, 4
+BUILDFAILs held). No PASS regression, no new DIFF. Gate green (`JOBS=12`;
+manifest, inventory PASS at 32 rows, ledger agree=109 refuse=18). Counts at
+HEAD: **PASS 1,764 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 197 / REFUSED 7,164**.
+Recorded in `experiments/2026-11-10-named-captures.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,764; (2) Ruby's
+nil answer for a single-arg `str[regexp]` (the nil-flow use model), which also
+finishes `test_string_aref_regexp_value`; (3) the rest of the gsub/sub family;
+(4) the Hash/Array store kind clusters; (5) the immutable-String `<<` bucket.
 
 Status (iteration 846, 2026-11-10): **adopted the driver's full run
 `20261109-233142` (baseline 1,759 PASS)** (no source change).
