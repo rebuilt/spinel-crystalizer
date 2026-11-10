@@ -3464,7 +3464,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       status goes through the gated `sp_exit_status` —
       `test_exit_poly_status` BUILDFAIL→**PASS** over a one-program manifest
       delta, 0 regressions, so the next adoption should read **PASS 1,793 /
-      DIFF 32 / BUILDFAIL 177 / REFUSED 7,155**.
+      DIFF 32 / BUILDFAIL 177 / REFUSED 7,155**. Iteration 877 routes a
+      DEFINITE-String `each_char` block form through the same `_iter` helper
+      (the analyzer maps Ruby's `grapheme_clusters`/`each_grapheme_cluster` onto
+      chars/each_char), with a pre-scan that keeps a reopened `class String` and
+      a block whose parameter escapes to a user object refused by name —
+      `test_grapheme_clusters_alias`, `test_isa_narrow` and
+      `test_string_each_char_returns_self` REFUSED→**PASS** over a three-program
+      manifest delta, 0 regressions, so the next adoption should read
+      **PASS 1,796 / DIFF 32 / BUILDFAIL 177 / REFUSED 7,152**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

@@ -368,6 +368,14 @@ typedef struct {
   int uses_clamp_any;   /* Comparable#clamp with a bound that is not the
                            receiver's own static kind went through sp_clamp_any
                            (sp_cmp_any compares, Ruby's nil-bound rule). */
+  int reopens_string; /* the program declares `class String` (a reopened
+                         builtin). Redefining one of its methods breaks Crystal's
+                         own stdlib uses of it, so the String-iterator arms keep
+                         their named refusal there. */
+  int str_iter_block_escape; /* some each_char/each_line/... block hands its
+                                parameter to a USER OBJECT's method, which may
+                                keep a shared mutable handle (Ruby's String is
+                                mutable; a Crystal String is not) */
   int uses_exit_status; /* exit(<union status>) was emitted; the prelude then
                            carries sp_exit_status (Ruby's Integer/true/false rule
                            and its TypeError text). */
@@ -980,6 +988,8 @@ static int cr_param_is_nilable(CrGen *g, Scope *s, const char *name);
 static TyKind cr_arg_param_type(CrGen *g, int id);
 static void cr_scan_spstr_params(CrGen *g);
 static void cr_scan_nilable_params(CrGen *g);
+static void cr_scan_str_iter_block_risk(CrGen *g);
+static const char *cr_type_decl_leaf(const char *nm);
 static int cr_program_defines_method(CrGen *g, const char *name);
 static TyKind cr_ivar_type(CrGen *g, const char *name);
 static int cr_ivar_is_spstr(CrGen *g, ClassInfo *ci, const char *name);
@@ -3592,6 +3602,60 @@ static int cr_is_seedless_sym_fold(CrGen *g, int id) {
   const char *sv = nt_kind(g->nt, argv[0]) == NK_SymbolNode
                        ? nt_str(g->nt, argv[0], "value") : NULL;
   return sv && cr_is_binop(sv);
+}
+
+/* Pre-emission safety facts for the String-iterator block arms.
+   1. `reopens_string`: the program declares `class String`. Redefining one of
+      its methods changes what Crystal's OWN stdlib sees (`String#ascii_number?`
+      broke when a program's `each_char` replaced the builtin), so the
+      definite-String iterator arms keep their named refusal there.
+   2. `str_iter_block_escape`: some each_char/each_line/each_byte/each_codepoint
+      block hands its PARAMETER to a user object's method. Ruby's String is
+      mutable and the callee may keep the handle and mutate it later
+      (test/each_line_param_shared_handle stores each line and appends to it),
+      while a Crystal String is immutable, so that shape keeps its refusal. */
+static void cr_scan_str_iter_block_risk(CrGen *g) {
+  for (int id = 0; id < g->nt->count; id++) {
+    NodeKind k = nt_kind(g->nt, id);
+    if (k == NK_ClassNode || k == NK_ModuleNode) {
+      int cp = nt_ref(g->nt, id, "constant_path");
+      const char *nm = cp >= 0 ? nt_str(g->nt, cp, "name") : NULL;
+      if (nm && sp_streq(cr_type_decl_leaf(nm), "String")) g->reopens_string = 1;
+      continue;
+    }
+    if (k != NK_CallNode) continue;
+    const char *n = nt_str(g->nt, id, "name");
+    if (!n || !(sp_streq(n, "each_char") || sp_streq(n, "each_line") ||
+                sp_streq(n, "each_byte") || sp_streq(n, "each_codepoint") ||
+                sp_streq(n, "each_grapheme_cluster")))
+      continue;
+    int blk = nt_ref(g->nt, id, "block");
+    if (blk < 0 || nt_kind(g->nt, blk) != NK_BlockNode) continue;
+    int bps = nt_ref(g->nt, blk, "parameters");
+    int inner = bps >= 0 ? nt_ref(g->nt, bps, "parameters") : -1;
+    int pn = 0;
+    const int *preq = inner >= 0 ? nt_arr(g->nt, inner, "requireds", &pn) : NULL;
+    if (!preq || pn != 1) continue;
+    const char *pname = nt_str(g->nt, preq[0], "name");
+    if (!pname) continue;
+    /* every argument handed to a call on a USER OBJECT inside the block */
+    for (int c = 0; c < g->nt->count && !g->str_iter_block_escape; c++) {
+      if (nt_kind(g->nt, c) != NK_CallNode) continue;
+      int rcv = nt_ref(g->nt, c, "receiver");
+      if (rcv < 0 || !ty_is_object(comp_ntype(g->c, rcv))) continue;
+      int argc = 0;
+      const int *argv = call_args(g->nt, c, &argc);
+      int takes = 0;
+      for (int a = 0; a < argc; a++)
+        if (cr_reads_local_name(g, argv[a], pname)) takes = 1;
+      if (!takes) continue;
+      int p = g->parent ? g->parent[c] : -1;
+      for (int guard = 0; guard < 256 && p >= 0; guard++) {
+        if (p == blk) { g->str_iter_block_escape = 1; break; }
+        p = g->parent[p];
+      }
+    }
+  }
 }
 
 static void cr_scan_nilable_params(CrGen *g) {
@@ -26702,10 +26766,26 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      silently Char-typing the block parameter. */
   if (recv >= 0 && argc == 0 && comp_ntype(g->c, recv) == TY_STRING &&
       sp_streq(name, "each_char") && !cr_user_method_ok(g, name, TY_STRING, 0)) {
-    if (block >= 0) {
-      cr_mark_unsupported(g, id, "String#each_char with a block (Crystal's each_char "
-                                 "yields Char; Ruby's yields one-character Strings)");
+    if (block >= 0 && (g->reopens_string || g->str_iter_block_escape)) {
+      /* A reopened String breaks Crystal's own stdlib uses of the method, and a
+         block parameter handed to a user object may be kept and MUTATED later
+         (Ruby's String is mutable, Crystal's is not): keep the named refusal. */
+      cr_mark_unsupported(g, id, "String#each_char with a block whose String "
+                                 "handle must stay mutable (a user object keeps "
+                                 "it, or the program reopens class String)");
       buf_puts(b, "nil");
+      return 1;
+    }
+    if (block >= 0) {
+      /* Crystal's each_char yields a Char; Ruby's yields one-character Strings.
+         The gated `_iter` helper's String arm converts each Char, so the block
+         parameter is Ruby's value (the poly path uses the same helper). */
+      g->uses_each_byte = 1;
+      g->uses_no_method_error = 1;
+      buf_puts(b, "sp_each_char_iter(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")");
+      cr_emit_block(b, g, block, 0, recv, name);
       return 1;
     }
     cr_emit_recv(g, recv, b);
@@ -32751,6 +32831,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_freeze_facts(&g);
   cr_scan_spstr_params(&g);
   cr_scan_nilable_params(&g);
+  cr_scan_str_iter_block_risk(&g);
   cr_scan_scan_blocks(&g);
   cr_scan_spstr_array_params(&g);
   cr_scan_poly_array_params(&g);

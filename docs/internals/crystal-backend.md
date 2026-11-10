@@ -7877,6 +7877,28 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 877: `String#each_char` with a block on a definite String (3 REFUSED→PASS) (2026-11-10)
+
+The emitter refused every block form of `each_char` on a definite String
+("Crystal's each_char yields Char; Ruby's yields one-character Strings"), and
+the analyzer rewrites Ruby's `grapheme_clusters`/`each_grapheme_cluster` onto
+that same machinery, so `grapheme_clusters_alias` — whose whole subject is the
+alias — stopped there. Iteration 874's `_iter` helper already converts each Char
+to a one-character String, so the definite-String arm now emits
+`sp_each_char_iter(<recv>) <block>`. The first (ungated) version moved two other
+REFUSED programs into worse states, both measured: `test_each_line_param_shared_handle`
+REFUSED→DIFF (a block parameter stored into a user object and mutated later —
+Ruby's String is mutable, Crystal's is not) and `test_string_reopen_call_in_its_body`
+REFUSED→BUILDFAIL (a `class String` reopening whose `each_char` breaks Crystal's
+own stdlib). A new pre-scan (`cr_scan_str_iter_block_risk`) detects both shapes
+(`reopens_string`, `str_iter_block_escape`) so those programs keep a NAMED
+refusal. `test_grapheme_clusters_alias`, `test_isa_narrow` and
+`test_string_each_char_returns_self` REFUSED→**PASS**, byte-identical to CRuby;
+manifest delta exactly those three programs. Gate green (`JOBS=12`; manifest
+PASS, inventory PASS at 32 rows, ledger agree=109 refuse=18 diverge=2). Counts
+at HEAD: **PASS 1,796 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 177 / REFUSED 7,152**.
+Recorded in `experiments/2026-11-10-string-each-char-block.md`.
+
 ### M3 iteration 876: `exit(<union status>)` (1 BUILDFAIL→PASS) (2026-11-10)
 
 `exit(h["status"])` on a poly hash reads a status known only as

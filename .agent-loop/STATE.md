@@ -1,15 +1,45 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 876: `exit(<union status>)` — 1 BUILDFAIL→PASS)
-Base commit: `ffd51b5a5` (iteration 875; this commit adds 876)
+Last updated: 2026-11-10 (iteration 877: `String#each_char` with a block on a definite String — 3 REFUSED→PASS)
+Base commit: `7acb37ca3` (iteration 876; this commit adds 877)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,791** adopted from the delta run `20261110-082246` (taken at the
 iteration-873 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). **1,793 at HEAD** (iterations 874 and 876
-landed after it); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0
+1.19.1, the driver's PATH compiler). **1,796 at HEAD** (iterations 874, 876 and
+877 landed after it); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0
 rows owed**); BUILDFAIL **177 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
-**7,155** (2,004 emitted). Corpus is **9,159** programs.
+**7,152** (2,007 emitted). Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,791 PASS).
+
+Status (iteration 877, 2026-11-10): **`String#each_char` with a block on a
+definite String (3 REFUSED→PASS).**
+The emitter refused every block form of `each_char` on a definite String
+("Crystal's each_char yields Char; Ruby's yields one-character Strings"), and
+the analyzer rewrites Ruby's `grapheme_clusters`/`each_grapheme_cluster` onto
+that same chars/each_char machinery, so `grapheme_clusters_alias` — whose whole
+subject is the alias — stopped there. Iteration 874's `_iter` helper already
+converts each Char to a one-character String, so the definite-String arm now
+emits `sp_each_char_iter(<recv>) <block>`. The FIRST (ungated) version moved two
+other REFUSED programs into worse states, both measured through the corpus
+harness: `test_each_line_param_shared_handle` REFUSED→DIFF (a block parameter
+stored into a user object and mutated later; Ruby's String is mutable, Crystal's
+is not) and `test_string_reopen_call_in_its_body` REFUSED→BUILDFAIL (a
+`class String` reopening whose `each_char` breaks Crystal's own stdlib). A new
+pre-scan (`cr_scan_str_iter_block_risk`) detects both shapes
+(`reopens_string`, `str_iter_block_escape`) so those programs keep a NAMED
+refusal naming the real hazard. `test_grapheme_clusters_alias`,
+`test_isa_narrow` and `test_string_each_char_returns_self` REFUSED→**PASS**,
+byte-identical to CRuby; manifest delta exactly those three programs. Gate green
+(`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger agree=109 refuse=18
+diverge=2). Counts at HEAD: **PASS 1,796 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 177
+/ REFUSED 7,152**. Recorded in
+`experiments/2026-11-10-string-each-char-block.md`. Next frontier,
+evidence-ordered: (1) the fresh-array widening family for `concat`/`insert`/
+`push` (`test/concat_value_unheld_receiver`); (2) the mutable-String shared
+handle model (which would retire the two new refusal shapes above, and the
+`each_line` sibling); (3) the nilable-parameter model for `issue_3211`;
+(4) Struct's remaining Enumerable surface (`each_with_index`, a blockless
+`each`); (5) the nil-extension element model itself.
 
 Status (iteration 876, 2026-11-10): **`exit(<union status>)` (1 BUILDFAIL→PASS).**
 `exit(h["status"])` on a poly hash reads a status the compiler knows only as
