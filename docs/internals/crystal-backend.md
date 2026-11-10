@@ -7877,6 +7877,23 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 849: a named-capture binding is a nilable local (1 BUILDFAIL→PASS) (2026-11-10)
+
+The first half of the nil-flow use model, which iteration 848's exposure
+`test_regexp_named_capture_match` needed: a `/(?<w>…)/ =~ s` binding is a String
+when the group participated and nil otherwise, and Ruby raises NoMethodError at
+a receiver use of that nil. The MatchWriteNode arm binds each target from
+`(SpLM.get.nil? ? nil : SpLM.name("…"))` — a `String?` — and now registers the
+target in the existing `nilable_locals` pin unless every read of it is nil-safe
+(the rule the pop/shift, `IO#read` and user-method-tail bindings already use),
+so a receiver read asserts `.not_nil!` while a print or nil test keeps the plain
+nilable value. `test_regexp_named_capture_match` BUILDFAIL→**PASS**,
+byte-identical to CRuby; manifest delta exactly 1 program. No PASS regression,
+no new DIFF; the 848 exposure is retired. Gate green (`JOBS=12`; manifest,
+inventory PASS at 32 rows, ledger agree=109 refuse=18). Counts at HEAD: **PASS
+1,770 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 198 / REFUSED 7,157**. Recorded in
+`experiments/2026-11-10-named-capture-nilable-local.md`.
+
 ### M3 iteration 848: `defined?` — the static classifications (5 REFUSED→PASS) (2026-11-10)
 
 The obstacle survey's 15-program `defined?` sole-obstacle bucket. Measured

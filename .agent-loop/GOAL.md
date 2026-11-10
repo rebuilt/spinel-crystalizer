@@ -3266,6 +3266,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_boxed_nil_string_identity`) with two recorded REFUSED→BUILDFAIL
       exposures; manifest delta 7 programs; counts at HEAD **PASS 1,769 / DIFF
       32 / BUILDFAIL 199 / REFUSED 7,157**.
+      Iteration 849 retires one of those exposures: a MatchWriteNode's target
+      local is registered as nilable unless every read of it is nil-safe, so a
+      receiver read asserts (Ruby's NoMethodError on nil) while a print keeps
+      the nil — `test_regexp_named_capture_match` BUILDFAIL→**PASS**; manifest
+      delta exactly 1 program; counts at HEAD **PASS 1,770 / DIFF 32 /
+      BUILDFAIL 198 / REFUSED 7,157**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

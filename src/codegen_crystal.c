@@ -12549,6 +12549,11 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
         if (!ln) continue;
         const char *gn = i < nn ? nm[i] : "";
         buf_printf(b, "; %s = (SpLM.get.nil? ? nil : SpLM.name(\"%s\"))", ln, gn);
+        /* The bound local is String? (a group that did not participate is nil);
+           a receiver read asserts, as Ruby's NoMethodError on nil would, while a
+           nil-safe read (a print, a nil test) keeps the plain nilable value. */
+        if (!cr_all_reads_nil_safe(&g->nil_uses, ln))
+          cr_pin_add_local(g, &g->nilable_locals, id, ln);
       }
       buf_printf(b, "; __spmw%d end)", t2);
       return;

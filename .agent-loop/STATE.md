@@ -1,17 +1,41 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 848: `defined?` static classifications — 5 REFUSED→PASS)
-Base commit: `5063a7f8a` (iteration 847; this commit adds 848)
+Last updated: 2026-11-10 (iteration 849: a named-capture binding is a nilable local — 1 BUILDFAIL→PASS)
+Base commit: `826761ee5` (iteration 848; this commit adds 849)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,759** adopted from the FULL run `20261109-233142` (taken at the
 iteration-842 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). **1,769 at HEAD** (the run contains
-817–842; 843 +1, 844 +1, 845 +1, 847 +2 and 848 +5 landed after it); DIFF **32** (0
-fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **199 at
-HEAD** (two are iteration 848's recorded REFUSED→BUILDFAIL exposures);
-EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,157 at HEAD**. Corpus is **9,159**
-programs.
+1.19.1, the driver's PATH compiler). **1,770 at HEAD** (the run contains
+817–842; 843 +1, 844 +1, 845 +1, 847 +2, 848 +5 and 849 +1 landed after it); DIFF **32** (0
+fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **198 at
+HEAD** (one is iteration 848's remaining `class_eval` exposure); EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,157 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,759 PASS).
+
+Status (iteration 849, 2026-11-10): **a named-capture binding is a nilable local
+(1 BUILDFAIL→PASS).**
+The first half of the nil-flow use model, which iteration 848's exposure
+`test_regexp_named_capture_match` needed: a `/(?<w>…)/ =~ s` binding is a String
+when the group participated and nil otherwise, and Ruby raises NoMethodError at
+a receiver use of that nil. The MatchWriteNode arm binds each target from
+`(SpLM.get.nil? ? nil : SpLM.name("…"))` — a `String?` — and now registers the
+target in the existing `nilable_locals` pin unless every read of it is nil-safe
+(the rule the pop/shift, `IO#read` and user-method-tail bindings already use),
+so a receiver read asserts `.not_nil!` while a print or nil test keeps the plain
+nilable value. `test_regexp_named_capture_match` BUILDFAIL→**PASS**,
+byte-identical to CRuby (the `if` bodies, `word.upcase`/`word.length`, the
+two-capture interpolation, the non-participating `b` printed as nil, the
+value-position ternary and the no-match tail). Manifest delta is exactly 1
+program. No PASS regression, no new DIFF; the 848 exposure is retired. Gate
+green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=109
+refuse=18). Counts at HEAD: **PASS 1,770 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 198
+/ REFUSED 7,157**. Recorded in
+`experiments/2026-11-10-named-capture-nilable-local.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,770; (2) the
+single-arg `str[regexp]` nil answer (`test_string_aref_regexp_value`; the
+nil-flow use model's other half); (3) `class_eval` with a string (the 848
+exposure); (4) the rest of the gsub/sub family; (5) the immutable-String `<<`
+bucket.
 
 Status (iteration 848, 2026-11-10): **`defined?` — the static classifications (5
 REFUSED→PASS).**
