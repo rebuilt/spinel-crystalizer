@@ -3479,7 +3479,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       (the first version swallowed `.try` and was reverted to `nt_safe_nav`)
       — `test_safe_nav_chunk_family` BUILDFAIL→**PASS** over a one-program
       manifest delta, 0 regressions, so the next adoption should read
-      **PASS 1,797 / DIFF 32 / BUILDFAIL 176 / REFUSED 7,152**.
+      **PASS 1,797 / DIFF 32 / BUILDFAIL 176 / REFUSED 7,152**. Iteration 879
+      adopts the driver's FULL run `20261110-091117`, taken at the 878 HEAD:
+      **1,797 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 176 / REFUSED 7,152**
+      (0 regressions against the 1,791 baseline), its six transitions exactly
+      iterations 874 and 876–878; the baseline is re-baselined in place and HEAD
+      equals the adopted run.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

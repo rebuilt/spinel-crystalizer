@@ -1,15 +1,38 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 878: `chunk_while`/`slice_when` on a poly receiver — 1 BUILDFAIL→PASS)
-Base commit: `f7566c275` (iteration 877; this commit adds 878)
+Last updated: 2026-11-10 (iteration 879: adopted the driver's full run `20261110-091117` — baseline 1,797 PASS)
+Base commit: `453990b47` (iteration 878; this commit adds 879)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,791** adopted from the delta run `20261110-082246` (taken at the
-iteration-873 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). **1,797 at HEAD** (iterations 874 and
-876–878 landed after it); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0
-rows owed**); BUILDFAIL **176 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
-**7,152** (2,007 emitted). Corpus is **9,159** programs.
-`test/crystal_corpus_baseline.txt` is re-baselined from that run (1,791 PASS).
+PASS **1,797** adopted from the driver's FULL run `20261110-091117` (taken at
+the iteration-878 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions;
+Crystal 1.19.1, the driver's PATH compiler). HEAD equals the adopted run:
+DIFF **32** (0 fixable, 26 structural / 6 environmental, **0 rows owed**);
+BUILDFAIL **176**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,152** (2,007
+emitted). Corpus is **9,159** programs.
+`test/crystal_corpus_baseline.txt` is re-baselined from that run (1,797 PASS).
+
+Status (iteration 879, 2026-11-10): **adopted the driver's full run
+`20261110-091117` (baseline 1,797 PASS)** (no source change).
+The driver's full run at the iteration-878 HEAD reports **PASS 1,797 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 176 / REFUSED 7,152** over 9,159 programs;
+`crystal_corpus_gate.sh` PASS with 0 regressions against the 1,791 baseline and
+`crystal_diff_inventory.sh` PASS with the run's 32 DIFF programs matching the 32
+inventory rows (26 structural, 6 environmental). Its six transitions are exactly
+the forward steps 874 and 876–878 (`test_exit_poly_status`,
+`test_grapheme_clusters_alias`, `test_isa_narrow`,
+`test_poly_string_iter_user_owns_name`, `test_safe_nav_chunk_family`,
+`test_string_each_char_returns_self`), with no `-PASS` row.
+`test/crystal_corpus_baseline.txt` is re-baselined in place from the run (order
+and row count unchanged, 6 changed rows). HEAD equals the adopted run. Gate
+green (`JOBS=12`; manifest unchanged, inventory PASS at 32 rows, ledger
+agree=109 refuse=18 diverge=2). Next frontier, evidence-ordered: (1) the
+fresh-array widening family for `concat`/`insert`/`push`
+(`test/concat_value_unheld_receiver`; first error measured this turn:
+`Array(String?).concat([1, 2])` copies from `Pointer(Int64)`); (2) the
+mutable-String shared handle model (which would retire iteration 877's two
+refusal shapes); (3) the nilable-parameter model for `issue_3211`; (4) Struct's
+remaining Enumerable surface (`each_with_index`, a blockless `each`); (5) the
+nil-extension element model itself.
 
 Status (iteration 878, 2026-11-10): **`chunk_while`/`slice_when` on a poly
 receiver (1 BUILDFAIL→PASS).**

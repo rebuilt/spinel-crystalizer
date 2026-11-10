@@ -7877,6 +7877,21 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 879: run `20261110-091117` adopted (1,797 PASS) (2026-11-10)
+
+The driver's full run at the iteration-878 HEAD reports **PASS 1,797 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 176 / REFUSED 7,152** over 9,159 programs, and
+`crystal_corpus_gate.sh` reports PASS (1,791 baselined, 0 regressions). Its six
+transitions are exactly the forward steps 874 and 876–878, all BUILDFAIL→PASS
+or REFUSED→PASS (`test_exit_poly_status`,
+`test_grapheme_clusters_alias`, `test_isa_narrow`,
+`test_poly_string_iter_user_owns_name`, `test_safe_nav_chunk_family`,
+`test_string_each_char_returns_self`). The baseline is re-baselined IN PLACE
+(six changed status rows, order and row count unchanged); the DIFF inventory is
+clean at **32 classified rows: 0 fixable, 26 structural, 6 environmental**. Gate
+green (`JOBS=12`; manifest unchanged, ledger agree=109 refuse=18 diverge=2). No
+experiment note: this step changed no emitter or runtime code.
+
 ### M3 iteration 878: `chunk_while`/`slice_when` on a poly receiver (1 BUILDFAIL→PASS) (2026-11-10)
 
 `def runs(v) = v.chunk_while { … }.to_a` is unannotated, so Crystal instantiates

@@ -2653,7 +2653,7 @@ REFUSED     test_exc_message_identity
 REFUSED     test_exc_message_identity_user_equal
 PASS        test_exc_stack_window_cleared
 REFUSED     test_exit_bool_status
-BUILDFAIL   test_exit_poly_status
+PASS        test_exit_poly_status
 REFUSED     test_explicit_initialize_call
 REFUSED     test_explicit_receiver_extend
 REFUSED     test_explicit_receiver_mixin
@@ -3137,7 +3137,7 @@ REFUSED     test_global_unset_reads_nil
 REFUSED     test_global_var_punct
 REFUSED     test_global_var
 REFUSED     test_global_written_in_block_or_begin
-REFUSED     test_grapheme_clusters_alias
+PASS        test_grapheme_clusters_alias
 REFUSED     test_grapheme_on_boxed_string
 REFUSED     test_grep_chain_and_inline_tail
 REFUSED     test_grep_proc_pattern
@@ -4040,7 +4040,7 @@ REFUSED     test_isa_integer_bignum_read
 REFUSED     test_is_a_module_of_subclass_in_inherited_method
 REFUSED     test_isa_namespaced_exception_collision
 REFUSED     test_isa_narrowed_array_mutation
-REFUSED     test_isa_narrow
+PASS        test_isa_narrow
 REFUSED     test_is_a_nil_object_slot
 REFUSED     test_isa_scalar_arm_dead
 PASS        test_isa_self_in_base_method
@@ -6235,7 +6235,7 @@ REFUSED     test_poly_string_element_aset_non_string
 REFUSED     test_poly_string_encode_shadowed
 REFUSED     test_poly_string_encoding
 REFUSED     test_poly_string_force_encoding
-BUILDFAIL   test_poly_string_iter_user_owns_name
+PASS        test_poly_string_iter_user_owns_name
 PASS        test_poly_string_length_chars
 REFUSED     test_poly_string_literal_mutation
 REFUSED     test_poly_string_methods
@@ -7165,7 +7165,7 @@ REFUSED     test_safe_nav_boxed_recv_own_method
 REFUSED     test_safe_nav_builtin_pointer
 REFUSED     test_safe_nav_builtin_scalar
 REFUSED     test_safe_nav_chain_receiver_once
-BUILDFAIL   test_safe_nav_chunk_family
+PASS        test_safe_nav_chunk_family
 REFUSED     test_safe_nav_class_value_hoisted_arg
 REFUSED     test_safe_nav_hash_face_boxed
 PASS        test_safe_navigation_returns_nil
@@ -7875,7 +7875,7 @@ REFUSED     test_string_duplicate_keyword_variable
 REFUSED     test_string_each_char_block_arg
 REFUSED     test_string_each_char_in_yielding_method
 REFUSED     test_string_each_char_multibyte_linear
-REFUSED     test_string_each_char_returns_self
+PASS        test_string_each_char_returns_self
 PASS        test_string_each_line_enum
 REFUSED     test_string_each_line_expr
 PASS        test_string_each_line_keeps_newline
