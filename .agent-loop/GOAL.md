@@ -3399,6 +3399,18 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       target now stops on Crystal's always-nil `Exception#cause` — Ruby's cause
       chain is the measured next rung. The next full run re-baselines for both
       this step and iteration 866.
+      Iteration 868 lands that chain: a `cr_mentions_cause` pre-pass gates a
+      `SpCause` slot, `Exception#sp_cause`, `sp_raise` (Ruby's rule: the handled
+      exception unless it IS the object or one is set) and `sp_exc_cause`; every
+      Kernel raise arm (and `cr_emit_raise_class_value`) routes through
+      `sp_raise`, each rescue clause sets/restores the slot in an `ensure`,
+      `cause` reads go through the helper, and the 867 hoist binds a temp that
+      assigns the outer local (Crystal's clause binding does not assign it in the
+      outer-rescue shape). `test_exception_reraise_not_own_cause`
+      BUILDFAIL→**PASS** and `test_exception_cause_safe_nav_message_override`
+      REFUSED→**PASS** over a 60-program manifest delta (all re-run, no PASS
+      regression), so the next run should read **PASS 1,786 / DIFF 32 /
+      BUILDFAIL 184 / REFUSED 7,154** (2,004 emitted).
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

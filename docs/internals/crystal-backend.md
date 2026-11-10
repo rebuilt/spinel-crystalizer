@@ -7877,6 +7877,30 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 868: Ruby's exception cause chain (2 gains: 1 BUILDFAIL, 1 REFUSED) (2026-11-10)
+
+Crystal's `Exception#cause` is always nil (probed), while Ruby sets the exception
+being handled as the new one's cause. Two more probes shaped the design: Crystal's
+`rescue f` does NOT reliably assign a pre-declared outer local when an OUTER
+rescue binds a name (the iteration-867 hoist kept it nil there), while
+`f = <exception>` inside a clause flow-narrows like the binding. A pre-pass
+(`cr_mentions_cause`) sets `uses_exc_cause`; the prelude then gains `module
+SpCause` (`last`), `Exception#sp_cause`, `sp_raise` (records the handled exception
+unless it IS the same object or one is already set — Ruby's rule) and
+`sp_exc_cause`. Every Kernel raise/fail arm (and `cr_emit_raise_class_value`'s
+per-class arms, plus a new `raise <object>` fallback) routes through `sp_raise`;
+each rescue clause sets `SpCause.last` for its body and restores it in an
+`ensure`; `cause` reads go through `sp_exc_cause` and a CALL on a `cause` receiver
+asserts (Ruby raises NoMethodError on a nil one). The hoist now binds a TEMP and
+assigns the outer local instead of relying on Crystal's clause binding.
+`test_exception_reraise_not_own_cause` BUILDFAIL→**PASS** and
+`test_exception_cause_safe_nav_message_override` REFUSED→**PASS**; manifest delta
+60 programs, all re-run (no PASS regression). Gate green (`JOBS=12`; manifest,
+inventory PASS at 32 rows, ledger agree=109 refuse=18 diverge=2). Counts at HEAD:
+**PASS 1,786 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 184 / REFUSED 7,154** (2,004
+emitted); the next full run must re-baseline for iterations 866–868. Recorded in
+`experiments/2026-11-10-exception-cause-chain.md`.
+
 ### M3 iteration 867: a rescue variable read outside its clause (no PASS change, 58-program re-emission) (2026-11-10)
 
 Ruby's locals are function-scoped, so a rescue clause's binding survives the

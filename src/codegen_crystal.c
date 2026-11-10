@@ -280,6 +280,9 @@ typedef struct {
   char self_ret_hit[32];/* the emitted `hit` local for that block */
   int tmp_seq;          /* counter for synthetic emitter-local names, so two
                            desugarings in one method never collide */
+  int uses_exc_cause;   /* set by a whole-program pre-pass when any `cause` call
+                           appears: Ruby's cause chain (SpCause/sp_raise) is
+                           emitted only then. */
   int uses_last_error;  /* set by a whole-program pre-pass when any `$!` read or
                            write exists. The SpErr slot and the save/restore
                            around every rescue clause are emitted only then, so a
@@ -6711,6 +6714,29 @@ static int cr_mentions_last_error(CrGen *g, int id) {
   return 0;
 }
 
+/* Does the program read `Exception#cause`? Crystal's `Exception#cause` is
+   always nil, so the Ruby chain is modelled only for a program that asks. */
+static int cr_mentions_cause(CrGen *g, int id) {
+  if (id < 0) return 0;
+  if (nt_kind(g->nt, id) == NK_CallNode) {
+    const char *n = nt_str(g->nt, id, "name");
+    int an = 0;
+    if (n && sp_streq(n, "cause") && nt_ref(g->nt, id, "receiver") >= 0) {
+      int args = nt_ref(g->nt, id, "arguments");
+      if (args >= 0) nt_arr(g->nt, args, "arguments", &an);
+      if (an == 0) return 1;
+    }
+  }
+  for (int i = 0; i < nt_num_refs(g->nt, id); i++)
+    if (cr_mentions_cause(g, nt_ref_at(g->nt, id, i))) return 1;
+  for (int i = 0; i < nt_num_arrs(g->nt, id); i++) {
+    int n = 0; const int *a = nt_arr_at(g->nt, id, i, &n);
+    for (int j = 0; j < n; j++)
+      if (cr_mentions_cause(g, a[j])) return 1;
+  }
+  return 0;
+}
+
 /* ---- string escaping (Crystal double-quoted literal body) ---- */
 /* Is this slice valid UTF-8? Crystal SOURCE must be valid UTF-8, so a string
    literal whose bytes are not (a Ruby "\xff", a binary constant) cannot be
@@ -8632,6 +8658,13 @@ static void cr_emit_recv(CrGen *g, int recv, Buf *b) {
       const char *rn = nt_str(g->nt, recv, "name");
       assert_nil = rn && cr_pin_has(g, &g->nilable_locals, recv, rn);
     }
+    /* `Exception#cause` answers nil when there is none, and Ruby raises
+       NoMethodError at the next call on that nil: assert it here, where the
+       value is used as a receiver. */
+    if (!assert_nil && recv >= 0 && nt_kind(g->nt, recv) == NK_CallNode) {
+      const char *cn0 = nt_str(g->nt, recv, "name");
+      if (cn0 && sp_streq(cn0, "cause")) assert_nil = 1;
+    }
     /* A CALL receiver whose user method may answer nil (`s.set(...).name`
        where the method's tail is the assigned value): Crystal infers `T | Nil`
        and Ruby raises NoMethodError on the nil at this receiver use. */
@@ -9465,12 +9498,20 @@ static void cr_emit_rescue(CrGen *g, int id, Buf *b, int indent) {
   int hoist = (body_n >= 2 && cr_hoistable_assign(g, bs[0])) ? bs[0] : -1;
   if (hoist >= 0) cr_emit_stmt(g, hoist, b, indent);
   /* A rescue variable READ OUTSIDE its clause (Ruby's binding is function
-     scoped): declaring it nil before the begin keeps the clause's own binding
-     assigning the same local, so the later read works. */
-  for (int c0 = clause; c0 >= 0; c0 = nt_ref(g->nt, c0, "subsequent")) {
+     scoped). Crystal's clause binding does NOT reliably assign a pre-declared
+     local in that shape (measured: with an outer rescue the local stays nil), so
+     the outer local is declared here and the clause binds a temp that it assigns
+     (`f = temp`), which flow-narrows inside the body just like the binding. */
+  const char *hoist_names[16];
+  int nhoist = 0;
+  for (int c0 = clause; c0 >= 0 && nhoist < 16; c0 = nt_ref(g->nt, c0, "subsequent")) {
     int r0 = nt_ref(g->nt, c0, "reference");
     const char *v0 = (r0 >= 0) ? nt_str(g->nt, r0, "name") : NULL;
     if (!v0 || !cr_rescue_read_outside(g, id, c0, v0)) continue;
+    int dup0 = 0;
+    for (int h0 = 0; h0 < nhoist; h0++)
+      if (sp_streq(hoist_names[h0], v0)) dup0 = 1;
+    if (!dup0) hoist_names[nhoist++] = v0;
     cr_indent(b, indent);
     buf_printf(b, "%s = nil\n", cr_local(v0));
   }
@@ -9529,35 +9570,63 @@ static void cr_emit_rescue(CrGen *g, int id, Buf *b, int indent) {
       snprintf(synth, sizeof synth, "_sp_ex%d", g->unsupported + (int)clause);
       vn = synth;
     }
-    cr_emit_rescue_head(g, clause, vn, b, indent);
+    int hoisted = 0;
+    for (int h0 = 0; h0 < nhoist; h0++)
+      if (sp_streq(hoist_names[h0], vn)) hoisted = 1;
+    char rtmp[24];
+    const char *bind = vn;
+    if (hoisted) { snprintf(rtmp, sizeof rtmp, "_sp_rv%d", g->tmp_seq++); bind = rtmp; }
+    cr_emit_rescue_head(g, clause, bind, b, indent);
+    if (hoisted) {
+      /* the outer local Ruby's function-scoped binding lives in */
+      cr_indent(b, indent + 1);
+      buf_printf(b, "%s = %s\n", cr_local(vn), bind);
+    }
     /* Ruby's BARE `rescue` catches StandardError only; the emitted Crystal
        clause is a catch-all, so a non-StandardError exception is re-raised. */
     if (nexc == 0 && g->uses_std_filter) {
       cr_indent(b, indent + 1);
-      buf_printf(b, "raise %s unless sp_std_error?(%s)\n", vn, vn);
+      buf_printf(b, "raise %s unless sp_std_error?(%s)\n", bind, bind);
     }
     if (nexc == 0) saw_catchall = 1;
     const char *save = g->rescue_var;
-    g->rescue_var = vn;
+    g->rescue_var = bind;
     int cl_stmts = nt_ref(g->nt, clause, "statements");
-    if (g->uses_last_error) {
+    if (g->uses_last_error || g->uses_exc_cause) {
       /* `$!` answers this clause's exception while its body runs, and Ruby
-         restores the enclosing `$!` when the clause finishes. Set it here and
-         restore it in an `ensure`, so the clause's VALUE is still its body's
-         last expression (Crystal's begin/ensure is an expression). */
-      char prev[32];
-      snprintf(prev, sizeof prev, "_sp_err%d", g->tmp_seq++);
-      cr_indent(b, indent + 1);
-      buf_printf(b, "%s = SpErr.last\n", prev);
-      cr_indent(b, indent + 1);
-      buf_printf(b, "SpErr.last = %s\n", vn);
+         restores the enclosing `$!` when the clause finishes. The CAUSE slot is
+         the same: a raise inside this body takes the handled exception as its
+         cause. Set both here and restore them in an `ensure`, so the clause's
+         VALUE is still its body's last expression (begin/ensure is one). */
+      char prev[32], cprev[32];
+      prev[0] = cprev[0] = 0;
+      if (g->uses_last_error) {
+        snprintf(prev, sizeof prev, "_sp_err%d", g->tmp_seq++);
+        cr_indent(b, indent + 1);
+        buf_printf(b, "%s = SpErr.last\n", prev);
+        cr_indent(b, indent + 1);
+        buf_printf(b, "SpErr.last = %s\n", bind);
+      }
+      if (g->uses_exc_cause) {
+        snprintf(cprev, sizeof cprev, "_sp_cause%d", g->tmp_seq++);
+        cr_indent(b, indent + 1);
+        buf_printf(b, "%s = SpCause.last\n", cprev);
+        cr_indent(b, indent + 1);
+        buf_printf(b, "SpCause.last = %s\n", bind);
+      }
       cr_indent(b, indent + 1);
       buf_puts(b, "begin\n");
       cr_emit_stmts(g, cl_stmts, b, indent + 2);
       cr_indent(b, indent + 1);
       buf_puts(b, "ensure\n");
-      cr_indent(b, indent + 2);
-      buf_printf(b, "SpErr.last = %s\n", prev);
+      if (g->uses_last_error) {
+        cr_indent(b, indent + 2);
+        buf_printf(b, "SpErr.last = %s\n", prev);
+      }
+      if (g->uses_exc_cause) {
+        cr_indent(b, indent + 2);
+        buf_printf(b, "SpCause.last = %s\n", cprev);
+      }
       cr_indent(b, indent + 1);
       buf_puts(b, "end\n");
     } else {
@@ -15472,6 +15541,7 @@ static int cr_lit_push_needs_lift(CrGen *g, int recv, const int *argv, int argc)
 /* `raise <class value>[, msg]`: see the arms in cr_emit_poly_call. */
 static void cr_emit_raise_class_value(CrGen *g, int cval, int msg, Buf *b) {
   int t = g->tmp_seq++;
+  const char *rfn = g->uses_exc_cause ? "sp_raise" : "raise";
   buf_puts(b, "(begin\n");
   buf_printf(b, "__sprc%d = ", t);
   cr_emit_expr(g, cval, b);
@@ -15485,7 +15555,7 @@ static void cr_emit_raise_class_value(CrGen *g, int cval, int msg, Buf *b) {
   /* `raise exception_instance` re-raises it; only the NO-MESSAGE form accepts
      an instance (Ruby's two-argument form requires a class). */
   if (msg < 0) {
-    buf_printf(b, "if __sprc%d.is_a?(Exception)\n  raise(__sprc%d)\n", t, t);
+    buf_printf(b, "if __sprc%d.is_a?(Exception)\n  %s(__sprc%d)\n", t, rfn, t);
     first = 0;
   }
   static const char *const nat[] = {
@@ -15494,7 +15564,7 @@ static void cr_emit_raise_class_value(CrGen *g, int cval, int msg, Buf *b) {
   for (int i = 0; nat[i]; i++) {
     buf_puts(b, first ? "if " : "elsif ");
     first = 0;
-    buf_printf(b, "__sprc%d == %s\n  raise(%s.new(", t, nat[i], nat[i]);
+    buf_printf(b, "__sprc%d == %s\n  %s(%s.new(", t, nat[i], rfn, nat[i]);
     if (msg >= 0) buf_printf(b, "__sprm%d.to_s", t);
     else buf_printf(b, "\"%s\"", nat[i]);
     buf_puts(b, "))\n");
@@ -15515,13 +15585,13 @@ static void cr_emit_raise_class_value(CrGen *g, int cval, int msg, Buf *b) {
     if (cr_method_scope_in_chain(g, "initialize", ci)) continue;
     buf_puts(b, first ? "if " : "elsif ");
     first = 0;
-    buf_printf(b, "__sprc%d == %s\n  raise(%s.new(", t, cb, cb);
+    buf_printf(b, "__sprc%d == %s\n  %s(%s.new(", t, cb, rfn, cb);
     if (msg >= 0) buf_printf(b, "__sprm%d.to_s", t);
     else buf_printf(b, "\"%s\"", rn ? rn : (cl->name ? cl->name : ""));
     buf_puts(b, "))\n");
   }
   if (first)
-    buf_puts(b, "raise(TypeError.new(\"exception class/object expected\"))\n");
+    buf_printf(b, "%s(TypeError.new(\"exception class/object expected\"))\n", rfn);
   else
     buf_puts(b, "else\n  raise(TypeError.new(\"exception class/object expected\"))\nend\n");
   buf_puts(b, "end)");
@@ -16267,13 +16337,17 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
 static int cr_emit_kernel_call(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
+  /* With the cause chain modelled, every raise goes through sp_raise so the
+     handled exception is recorded as the new one's cause; otherwise the plain
+     Crystal `raise` is the exact answer. */
+  const char *rfn = g->uses_exc_cause ? "sp_raise" : "raise";
   /* Ruby's bare `raise` re-raises `$!`. Crystal has no `$!`: inside a rescue
      block the current exception is the clause's bound name, and re-raising means
      `raise e`. Outside any clause there is nothing to re-raise, and Ruby would
      be raising RuntimeError from nil, so refuse rather than emit a no-arg
      `raise` that fails to compile ("wrong number of arguments, expected 1"). */
   if (recv < 0 && sp_streq(name, "raise") && argc == 0) {
-    if (g->rescue_var) { buf_printf(b, "raise(%s)", g->rescue_var); return 1; }
+    if (g->rescue_var) { buf_printf(b, "%s(%s)", rfn, g->rescue_var); return 1; }
     cr_mark_unsupported(g, id, "a bare `raise` outside a rescue clause "
                                 "(Crystal re-raises with `raise e`)");
     buf_puts(b, "nil");
@@ -16303,12 +16377,12 @@ static int cr_emit_kernel_call(CrGen *g, const CrCall *c, Buf *b) {
            `e.message`/`e.to_s` and `detailed_message` render Ruby's answer. */
         if (!sp_streq(cn, nm)) {
           g->uses_named_error = 1;
-          buf_printf(b, "raise(SpNamedError.new(\"%s\", (", nm);
+          buf_printf(b, "%s(SpNamedError.new(\"%s\", (", rfn, nm);
           cr_emit_expr(g, argv[1], b);
           buf_puts(b, ").to_s))");
           return 1;
         }
-        buf_printf(b, "raise(%s.new(", cn);
+        buf_printf(b, "%s(%s.new(", rfn, cn);
         cr_emit_expr(g, argv[1], b);
         buf_puts(b, ")");
         cr_rb_bt_frame(g, id, b);
@@ -16356,14 +16430,14 @@ static int cr_emit_kernel_call(CrGen *g, const CrCall *c, Buf *b) {
            the Crystal class instead (`"Exception"` for `"StandardError"`). */
         if (!sp_streq(cn, nm)) {
           g->uses_named_error = 1;
-          buf_printf(b, "raise(SpNamedError.new(\"%s\", \"%s\"))", nm, nm);
+          buf_printf(b, "%s(SpNamedError.new(\"%s\", \"%s\"))", rfn, nm, nm);
         } else if (comp_class_index(g->c, nm) < 0) {
           /* A BUILTIN class: Ruby's message for a bare `raise Cls` is the CLASS
              NAME, while Crystal's own default for ArgumentError is "Argument
              error". A USER class keeps `Cls.new` -- `raise E` calls its own
              `initialize` with no arguments (`def initialize(m = "def")`). */
-          buf_printf(b, "raise(%s.new(\"%s\"))", cn, nm);
-        } else buf_printf(b, "raise(%s.new)", cn);
+          buf_printf(b, "%s(%s.new(\"%s\"))", rfn, cn, nm);
+        } else buf_printf(b, "%s(%s.new)", rfn, cn);
         return 1;
       }
     }
@@ -16374,7 +16448,7 @@ static int cr_emit_kernel_call(CrGen *g, const CrCall *c, Buf *b) {
        message, so build the RuntimeError explicitly. */
     if (cls >= 0 && (nt_kind(g->nt, cls) == NK_StringNode ||
                      nt_kind(g->nt, cls) == NK_InterpolatedStringNode)) {
-      buf_puts(b, "raise(RuntimeError.new(");
+      buf_printf(b, "%s(RuntimeError.new(", rfn);
       cr_emit_expr(g, cls, b);
       buf_puts(b, "))");
       return 1;
@@ -16391,6 +16465,14 @@ static int cr_emit_kernel_call(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* `raise <exception object>`: wrapped so the cause chain is recorded. */
+  if (recv < 0 && sp_streq(name, "raise") && argc == 1 && g->uses_exc_cause &&
+      argv && !cr_user_method_ok(g, name, TY_UNKNOWN, 1)) {
+    buf_puts(b, "sp_raise(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* Ruby's exit(true/false) maps success/failure to a status code; Crystal's
      exit takes an Int or a Process::Status, not a Bool. */
   if (recv < 0 && sp_streq(name, "exit") && argc == 1 &&
@@ -20631,6 +20713,15 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         return 1;
       }
     }
+  }
+  /* Ruby's Exception#cause: Crystal's own is always nil (probed), so a program
+     that reads it records the chain through sp_raise/SpCause. */
+  if (recv >= 0 && block < 0 && argc == 0 && name && sp_streq(name, "cause") &&
+      g->uses_exc_cause && cr_recv_is_exception(g, recv)) {
+    buf_puts(b, "sp_exc_cause(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
   }
   /* Exception#<=> when a program exception class defines its own: the rescue
      binding is `Exception`, whose Crystal `<=>` has no overload. A per-class
@@ -31826,6 +31917,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   /* Pre-pass over the whole program for `$!`: its slot and the save/restore
      around each rescue clause are emitted only when it is actually mentioned. */
   g.uses_last_error = cr_mentions_last_error(&g, c->scopes[0].body);
+  g.uses_exc_cause = cr_mentions_cause(&g, c->scopes[0].body);
   cr_scan_globals(&g, c->scopes[0].body);
   cr_scan_named_errors(&g, c->scopes[0].body);
   g.uses_std_filter = cr_program_non_std_exc(&g);
@@ -34546,6 +34638,25 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    self.sp_bt = bt\n"
     "    nil\n"
     "  end\n"
+    "end\n\n");
+  /* Ruby's exception CAUSE chain: the exception being handled when this one was
+     raised. Crystal's `Exception#cause` is always nil (probed), so the chain is
+     recorded in a slot set at each rescue clause and read by `cause`. Appended
+     only when the program reads `cause`. */
+  if (g.uses_exc_cause) buf_puts(&b,
+    "module SpCause\n"
+    "  class_property last : Exception? = nil\n"
+    "end\n"
+    "class Exception\n"
+    "  property sp_cause : Exception? = nil\n"
+    "end\n"
+    "def sp_raise(e : Exception) : NoReturn\n"
+    "  prev = SpCause.last\n"
+    "  e.sp_cause = prev if e.sp_cause.nil? && !prev.nil? && !prev.same?(e)\n"
+    "  raise e\n"
+    "end\n"
+    "def sp_exc_cause(e : Exception) : Exception?\n"
+    "  e.sp_cause\n"
     "end\n\n");
   /* The Exception reopen for a Ruby-shaped backtrace: a top-level raise records
      Spinel's frame (`file:line:in '<main>'`) on the exception, and `backtrace`

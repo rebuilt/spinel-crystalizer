@@ -1,14 +1,42 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 867: a rescue variable read outside its clause — no PASS change, 58-program re-emission)
-Base commit: `f9d88240d` (iteration 866; this commit adds 867)
+Last updated: 2026-11-10 (iteration 868: Ruby's exception cause chain — 2 gains, 60-program re-emission)
+Base commit: `1488d872f` (iteration 867; this commit adds 868)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,782** adopted from the FULL run `20261110-032757` (taken at the
 iteration-863 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). **1,784 at HEAD** (iterations 865–866 landed after it); DIFF **32** (0
-fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **185 at HEAD**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,156 at HEAD**. Corpus is **9,159** programs.
+1.19.1, the driver's PATH compiler). **1,786 at HEAD** (iterations 865–868 landed after it); DIFF **32** (0
+fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **184 at HEAD**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,154 at HEAD** (2,004 emitted). Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,782 PASS).
+
+Status (iteration 868, 2026-11-10): **Ruby's exception cause chain (2 gains: 1
+BUILDFAIL→PASS, 1 REFUSED→PASS; 60-program re-emission).**
+Crystal's `Exception#cause` is ALWAYS nil (probed), while Ruby sets the exception
+being handled as the new one's cause. Two probes shaped the design: Crystal's
+`rescue f` does NOT reliably assign a pre-declared outer local when an OUTER
+rescue binds a name (iteration 867's hoist kept it nil there), while
+`f = <exception>` inside a clause flow-narrows like the binding. A pre-pass
+(`cr_mentions_cause`) sets `uses_exc_cause`; the prelude then gains `module
+SpCause` (`last`), `Exception#sp_cause`, `sp_raise` (records the handled exception
+unless it IS the same object or one is already set — Ruby's rule) and
+`sp_exc_cause`. Every Kernel raise/fail arm (and `cr_emit_raise_class_value`'s
+per-class arms, plus a new `raise <object>` fallback) routes through `sp_raise`;
+each rescue clause sets `SpCause.last` for its body and restores it in an
+`ensure`; `cause` reads go through `sp_exc_cause`, and a CALL on a `cause`
+receiver asserts (Ruby raises NoMethodError on a nil cause). The iteration-867
+hoist now binds a TEMP and assigns the outer local (`f = _sp_rvN`) instead of
+relying on Crystal's clause binding. `test_exception_reraise_not_own_cause`
+BUILDFAIL→**PASS** and `test_exception_cause_safe_nav_message_override`
+REFUSED→**PASS**; manifest delta 60 programs, all re-run through the corpus
+harness with no PASS regression. Gate green (`JOBS=12`; manifest regenerated,
+inventory PASS at 32 rows, ledger agree=109 refuse=18 diverge=2). Counts at HEAD:
+**PASS 1,786 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 184 / REFUSED 7,154** (2,004
+emitted). Recorded in `experiments/2026-11-10-exception-cause-chain.md`. Next
+frontier, evidence-ordered: (1) the next full (driver) run — REQUIRED to
+re-baseline for iterations 866–868; (2) the nil-extension element model; (3) the
+boxed-container model; (4) the remaining `undefined constant` singletons
+(`File::LOCK_EX`, `OpenStruct`).
 
 Status (iteration 867, 2026-11-10): **a rescue variable read outside its clause
 (no PASS change; 58-program re-emission).**
