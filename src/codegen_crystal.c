@@ -12553,6 +12553,165 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       buf_printf(b, "; __spmw%d end)", t2);
       return;
     }
+    case NK_DefinedNode: {
+      /* Ruby's `defined?` classifies its operand WITHOUT evaluating it (except a
+         method call, whose receiver is evaluated). Only the classifications this
+         emitter can answer statically are claimed; anything else (a program
+         constant, a receiver call, a parameter) keeps the refusal. */
+      int v = nt_ref(g->nt, id, "value");
+      NodeKind vk = v >= 0 ? nt_kind(g->nt, v) : NK_NilNode;
+      const char *ty = v >= 0 ? nt_type(g->nt, v) : NULL;
+      if (ty && strstr(ty, "WriteNode")) { buf_puts(b, "\"assignment\""); return; }
+      if (ty && (strstr(ty, "SourceFileNode") || strstr(ty, "SourceLineNode") ||
+                 strstr(ty, "SourceEncodingNode"))) {
+        buf_puts(b, "\"expression\"");
+        return;
+      }
+      switch (vk) {
+        case NK_LocalVariableReadNode:    buf_puts(b, "\"local-variable\""); return;
+        case NK_InstanceVariableReadNode: buf_puts(b, "\"instance-variable\""); return;
+        case NK_ClassVariableReadNode:    buf_puts(b, "\"class variable\""); return;
+        case NK_GlobalVariableReadNode: {
+          const char *gn = nt_str(g->nt, v, "name");
+          if (gn && (sp_streq(gn, "$!") || sp_streq(gn, "$~"))) {
+            buf_puts(b, "\"global-variable\"");
+            return;
+          }
+          /* Only a global the program WRITES is defined (Ruby answers nil for
+             a name that was never assigned). */
+          if (gn) {
+            for (int i = 0; i < g->nt->count; i++) {
+              NodeKind wk = nt_kind(g->nt, i);
+              if (wk != NK_GlobalVariableWriteNode &&
+                  wk != NK_GlobalVariableOrWriteNode &&
+                  wk != NK_GlobalVariableAndWriteNode &&
+                  wk != NK_GlobalVariableOperatorWriteNode) continue;
+              const char *wn = nt_str(g->nt, i, "name");
+              if (wn && sp_streq(wn, gn)) { buf_puts(b, "\"global-variable\""); return; }
+            }
+          }
+          buf_puts(b, "nil");
+          return;
+        }
+        case NK_NumberedReferenceReadNode: {
+          g->uses_last_match = 1;
+          buf_printf(b, "(begin SpLM.at(%d); SpLM.index(%lld).nil? ? nil : \"global-variable\" end)",
+                     cr_sp_sid(g, id), (long long)nt_int(g->nt, v, "number", 0));
+          return;
+        }
+        case NK_BackReferenceReadNode: {
+          g->uses_last_match = 1;
+          buf_printf(b, "(begin SpLM.at(%d); SpLM.get.nil? ? nil : \"global-variable\" end)",
+                     cr_sp_sid(g, id));
+          return;
+        }
+        case NK_ConstantReadNode:
+        case NK_ConstantPathNode: {
+          const char *cn = nt_str(g->nt, v, "name");
+          static const char *builtins[] = {
+            "GC","Object","Kernel","Array","String","Integer","Float","Symbol",
+            "Hash","Range","Regexp","Math","Comparable","Enumerable","Struct",
+            "Class","Module","NilClass","TrueClass","FalseClass","IO","File",
+            "Dir","Process","Thread","Exception","StandardError","ArgumentError",
+            "Time","Random","ENV","ARGV","Rational","Complex", NULL };
+          if (cn && nt_kind(g->nt, v) == NK_ConstantReadNode)
+            for (int i = 0; builtins[i]; i++)
+              if (sp_streq(builtins[i], cn)) { buf_puts(b, "\"constant\""); return; }
+          break;
+        }
+        case NK_CallNode: {
+          int r = nt_ref(g->nt, v, "receiver");
+          const char *mn = nt_str(g->nt, v, "name");
+          /* Ruby evaluates a call's receiver and answers "method" when the
+             receiver is non-nil and the method exists; an operator on a
+             non-nil receiver is claimed, a Self receiver behaves as a bare
+             call. */
+          if (r >= 0 && nt_kind(g->nt, r) == NK_SelfNode) r = -1;
+          if (r >= 0 && mn && cr_is_binop(mn)) { buf_puts(b, "\"method\""); return; }
+          /* A call on a class/module constant (`Shape.name`, `Shape.new`) is a
+             method of the metaclass; the builtin list below covers it. */
+          if (r >= 0 && nt_kind(g->nt, r) == NK_ConstantReadNode && mn) {
+            static const char *kmeths[] = {
+              "name","new","superclass","itself","freeze","alloc","instance_methods",
+              "method_defined?","const_get","class_eval","module_eval","attr_accessor",
+              "class_variable_get","include","attr_reader","attr_writer", NULL };
+            for (int i = 0; kmeths[i]; i++)
+              if (sp_streq(kmeths[i], mn)) { buf_puts(b, "\"method\""); return; }
+          }
+          if (r < 0 && mn) {
+            static const char *meths[] = {
+              "freeze","itself","instance_variable_get","instance_variable_set",
+              "__id__","equal?","instance_eval","send","object_id","tap","then",
+              "puts","print","p","require","raise","loop","proc","lambda",
+              "respond_to?","is_a?","kind_of?","nil?","class","methods","method", NULL };
+            for (int i = 0; meths[i]; i++)
+              if (sp_streq(meths[i], mn)) { buf_puts(b, "\"method\""); return; }
+            /* Class/Module methods exist only where self IS a class: a class
+               body or a class method. */
+            Scope *dsc = comp_scope_of(g->c, id);
+            int cls_ctx = dsc && dsc->class_id >= 0 &&
+                          (dsc->def_node < 0 || dsc->is_cmethod);
+            static const char *mods[] = {
+              "name","new","superclass","attr_accessor","attr_reader","attr_writer",
+              "private","protected","public","module_function","const_get",
+              "class_eval","module_eval","alloc","instance_methods",
+              "method_defined?","include","class_variable_get", NULL };
+            for (int i = 0; mods[i]; i++) {
+              if (!sp_streq(mods[i], mn)) continue;
+              /* A Module method exists only where self is a class; elsewhere the
+                 answer depends on the runtime receiver, so keep the refusal. */
+              if (cls_ctx) { buf_puts(b, "\"method\""); return; }
+              cr_mark_unsupported(g, id, "`defined?'");
+              buf_puts(b, "\"expression\"");
+              return;
+            }
+            if (cr_any_method_named(g, mn)) { buf_puts(b, "\"method\""); return; }
+            buf_puts(b, "nil");
+            return;
+          }
+          break;
+        }
+        case NK_ArrayNode: case NK_HashNode: {
+          /* Ruby answers nil when an element is an undefined constant
+             (`defined?([NonExistentZZZ, Array])`), else "expression". */
+          int nn2 = 0;
+          const int *els2 = nt_arr(g->nt, v, "elements", &nn2);
+          static const char *bs2[] = { "Array","String","Integer","Float","Symbol",
+            "Hash","Range","Regexp","Math","Comparable","Enumerable","Struct",
+            "Class","Module","NilClass","TrueClass","FalseClass","IO","File",
+            "Dir","Process","Thread","Exception","StandardError","ArgumentError",
+            "Time","Random","ENV","ARGV","GC","Object","Kernel", NULL };
+          for (int i = 0; i < nn2; i++) {
+            int el = els2[i];
+            if (el < 0) continue;
+            NodeKind ek = nt_kind(g->nt, el);
+            if (ek == NK_AssocNode || ek == NK_AssocSplatNode) continue;
+            if (ek != NK_ConstantReadNode && ek != NK_ConstantPathNode) continue;
+            const char *cn3 = nt_str(g->nt, el, "name");
+            int known2 = 0;
+            for (int b2 = 0; bs2[b2]; b2++) if (cn3 && sp_streq(bs2[b2], cn3)) { known2 = 1; break; }
+            if (!known2 && ek == NK_ConstantReadNode) { buf_puts(b, "nil"); return; }
+          }
+          buf_puts(b, "\"expression\"");
+          return;
+        }
+        case NK_AndNode: case NK_OrNode:
+          buf_puts(b, "\"expression\"");
+          return;
+        case NK_IfNode: case NK_UnlessNode:
+        case NK_RegularExpressionNode:
+        case NK_InterpolatedRegularExpressionNode: case NK_StringNode:
+        case NK_IntegerNode: case NK_FloatNode: case NK_SymbolNode:
+        case NK_TrueNode: case NK_FalseNode: case NK_NilNode:
+        case NK_RangeNode: case NK_InterpolatedStringNode:
+          buf_puts(b, "\"expression\"");
+          return;
+        default: break;
+      }
+      cr_mark_unsupported(g, id, "`defined?'");
+      buf_puts(b, "\"expression\"");
+      return;
+    }
     default: {
       /* An expression node outside the subset (SelfNode, GlobalVariableReadNode,
          LambdaNode, ...). Emit a placeholder and record it; the run is refused at

@@ -7877,6 +7877,29 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 848: `defined?` — the static classifications (5 REFUSED→PASS) (2026-11-10)
+
+The obstacle survey's 15-program `defined?` sole-obstacle bucket. Measured
+CRuby: the operand is never evaluated (`$undefined_g && true` is "expression"),
+an assignment is "assignment", a literal/`&&`/ternary/interpolated regexp/
+`__FILE__` is "expression", an ARRAY literal is "expression" only when no
+element is an undefined constant, a local/ivar/cvar names its kind, `$!`/`$~`
+are always "global-variable", `$&`/`$n` only once the match registers hold them,
+a plain `$g` only when the program assigns it, a bare call to an existing method
+(and a Module method in a class body/class method) is "method", and anything
+else the emitter cannot answer statically keeps the named refusal (a program
+constant, a receiver call, a Module method in an instance context).
+`NK_DefinedNode` emits that classification (a String literal or nil). Five
+REFUSED→**PASS**, byte-identical to CRuby (`test_defined_classification`,
+`test_defined_globals_methods`, `test_value_obj_boxing_clamp`,
+`test_anon_superclass_reflection_unreached`, `test_boxed_nil_string_identity`),
+with two recorded REFUSED→BUILDFAIL exposures at their next seams
+(`class_eval` with a string; `String | Nil`.upcase). Manifest delta 7 programs,
+no other change. No PASS regression, no new DIFF. Gate green (`JOBS=12`;
+manifest, inventory PASS at 32 rows, ledger agree=109 refuse=18). Counts at
+HEAD: **PASS 1,769 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 199 / REFUSED 7,157**.
+Recorded in `experiments/2026-11-10-defined-classifications.md`.
+
 ### M3 iteration 847: the named-capture surface (2 REFUSED→PASS) (2026-11-10)
 
 `test_regexp_unknown_group_name` and `test_boxed_regexp_named_capture_index`

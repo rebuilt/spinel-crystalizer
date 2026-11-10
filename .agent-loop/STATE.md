@@ -1,16 +1,45 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 847: the named-capture surface — 2 REFUSED→PASS)
-Base commit: `193227490` (iteration 846; this commit adds 847)
+Last updated: 2026-11-10 (iteration 848: `defined?` static classifications — 5 REFUSED→PASS)
+Base commit: `5063a7f8a` (iteration 847; this commit adds 848)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,759** adopted from the FULL run `20261109-233142` (taken at the
 iteration-842 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). **1,764 at HEAD** (the run contains
-817–842; 843 +1, 844 +1, 845 +1 and 847 +2 landed after it); DIFF **32** (0
-fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **197 at
-HEAD** (0 are recorded exposures); EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,164 at HEAD**. Corpus is **9,159** programs.
+1.19.1, the driver's PATH compiler). **1,769 at HEAD** (the run contains
+817–842; 843 +1, 844 +1, 845 +1, 847 +2 and 848 +5 landed after it); DIFF **32** (0
+fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **199 at
+HEAD** (two are iteration 848's recorded REFUSED→BUILDFAIL exposures);
+EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,157 at HEAD**. Corpus is **9,159**
+programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,759 PASS).
+
+Status (iteration 848, 2026-11-10): **`defined?` — the static classifications (5
+REFUSED→PASS).**
+The obstacle survey's 15-program `defined?` sole-obstacle bucket. Measured
+CRuby: the operand is never evaluated (`$undefined_g && true` is "expression"),
+an assignment is "assignment", a literal/`&&`/ternary/interpolated regexp/
+`__FILE__` is "expression", an ARRAY literal is "expression" only when no
+element is an undefined constant, a local/ivar/cvar names its kind, `$!`/`$~`
+are always "global-variable", `$&`/`$n` only once the match registers hold them
+(from the per-frame slot), a plain `$g` only when the program assigns it, a bare
+call to an existing method (and a Module method in a class body/class method) is
+"method", and anything the emitter cannot answer statically keeps the named
+refusal (a program constant, a receiver call, a Module method in an instance
+context). `NK_DefinedNode` emits the classification. Five REFUSED→**PASS**,
+byte-identical to CRuby (`test_defined_classification`,
+`test_defined_globals_methods`, `test_value_obj_boxing_clamp`,
+`test_anon_superclass_reflection_unreached`, `test_boxed_nil_string_identity`),
+with two recorded REFUSED→BUILDFAIL exposures at their next seams (`class_eval`
+with a string; `String | Nil`.upcase). Manifest delta 7 programs, no other
+change. No PASS regression, no new DIFF. Gate green (`JOBS=12`; manifest,
+inventory PASS at 32 rows, ledger agree=109 refuse=18). Counts at HEAD: **PASS
+1,769 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 199 / REFUSED 7,157**. Recorded in
+`experiments/2026-11-10-defined-classifications.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,769; (2) the
+nil-flow use model (`String | Nil`.upcase; the single-arg `str[regexp]` nil
+answer; `test_regexp_named_capture_match` and `test_string_aref_regexp_value`);
+(3) `class_eval` with a string; (4) the rest of the gsub/sub family; (5) the
+immutable-String `<<` bucket.
 
 Status (iteration 847, 2026-11-10): **the named-capture surface (2
 REFUSED→PASS).**

@@ -3255,6 +3255,17 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_boxed_regexp_named_capture_index`) and one BUILDFAIL→REFUSED
       improvement; manifest delta 28 programs (23 PASS, 4 BUILDFAILs held);
       counts at HEAD **PASS 1,764 / DIFF 32 / BUILDFAIL 197 / REFUSED 7,164**.
+      Iteration 848 implements the static classifications of `defined?` (an
+      assignment, a local/ivar/cvar, `$!`/`$~`, `$&`/`$n` from the slot, a
+      written global, a builtin/program bare call, a Module method in a class
+      context, expression forms with the array-literal constant check, and
+      `__FILE__`): five REFUSED→**PASS**
+      (`test_defined_classification`, `test_defined_globals_methods`,
+      `test_value_obj_boxing_clamp`,
+      `test_anon_superclass_reflection_unreached`,
+      `test_boxed_nil_string_identity`) with two recorded REFUSED→BUILDFAIL
+      exposures; manifest delta 7 programs; counts at HEAD **PASS 1,769 / DIFF
+      32 / BUILDFAIL 199 / REFUSED 7,157**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:
