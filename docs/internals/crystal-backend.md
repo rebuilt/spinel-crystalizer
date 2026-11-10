@@ -7877,6 +7877,23 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 855: adopted the driver's full run `20261110-014143` (baseline 1,771 PASS) (2026-11-10)
+
+The driver's full run at the iteration-850 HEAD reports **PASS 1,771 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 198 / REFUSED 7,156** over 9,159 programs.
+`crystal_corpus_gate.sh` PASS with 0 regressions against the 1,764 baseline,
+`crystal_diff_inventory.sh` PASS with the run's 32 DIFF programs matching the 32
+inventory rows, and its 8 transitions are exactly the forward steps 848–850
+(seven REFUSED→PASS and `test_class_eval_text_nested` REFUSED→BUILDFAIL), with
+no `-PASS` row. The baseline is re-baselined IN PLACE from the run (order and
+row count unchanged, 8 changed rows). The run's `env.txt` again records Crystal
+1.19.1 from the driver's PATH (the flake pins 1.21.1; same note as
+826/837/840/846/851). Iteration 853 (+1) landed after the run, so HEAD reads
+**PASS 1,772 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 197 / REFUSED 7,156** for the
+next run to confirm. Gate green (`JOBS=12`; manifest unchanged, inventory PASS
+at 32 rows, ledger agree=109 refuse=18 diverge=2). No source change and no
+experiment note.
+
 ### M3 iteration 853: `String#chars` on a destructured block parameter's union (1 BUILDFAIL→PASS) (2026-11-10)
 
 The frontier item left by iteration 852's re-measurement. `test_issue_2909`

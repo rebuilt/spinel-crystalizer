@@ -3305,6 +3305,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       arm regressed `test_identity_conditional_poly_arms` PASS→REFUSED, so both
       spellings were reverted. Counts unchanged at **PASS 1,772 / DIFF 32 /
       BUILDFAIL 196 / REFUSED 7,157**.
+      Iteration 855 adopts the driver's full run `20261110-014143`:
+      **1,771 PASS / DIFF 32 / BUILDFAIL 198 / REFUSED 7,156** at the
+      iteration-850 HEAD, 0 regressions against the 1,764 baseline, its 8
+      transitions exactly the forward steps 848–850; the baseline is
+      re-baselined in place and HEAD (with 853) reads **PASS 1,772 / DIFF 32 /
+      BUILDFAIL 197 / REFUSED 7,156** for the next run to confirm.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

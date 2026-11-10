@@ -1,16 +1,36 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 854: String transforms on a union receiver — measured, reverted)
-Base commit: `7fb7a4b5f` (iteration 853; this commit adds 854)
+Last updated: 2026-11-10 (iteration 855: adopted the driver's full run `20261110-014143`, baseline 1,771 PASS)
+Base commit: `6cba640fb` (iteration 854; this commit adds 855)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,764** adopted from the FULL run `20261110-004539` (taken at the
-iteration-847 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
+PASS **1,771** adopted from the FULL run `20261110-014143` (taken at the
+iteration-850 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
 1.19.1, the driver's PATH compiler). **1,772 at HEAD** (the run contains
-817–847; 848 +5, 849 +1, 850 +1 and 853 +1 landed after it); DIFF **32** (0
-fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **196 at
+817–850; 853 +1 landed after it); DIFF **32** (0
+fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **197 at
 HEAD** (one is iteration 848's remaining `class_eval` exposure); EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,157 at HEAD**. Corpus is **9,159** programs.
-`test/crystal_corpus_baseline.txt` is re-baselined from that run (1,764 PASS).
+BUILDTIMEOUT 0; REFUSED **7,156 at HEAD**. Corpus is **9,159** programs.
+`test/crystal_corpus_baseline.txt` is re-baselined from that run (1,771 PASS).
+
+Status (iteration 855, 2026-11-10): **adopted the driver's full run
+`20261110-014143` (baseline 1,771 PASS)** (no source change).
+The driver's full run at the iteration-850 HEAD reports **PASS 1,771 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 198 / REFUSED 7,156** over 9,159 programs;
+`crystal_corpus_gate.sh` PASS with 0 regressions against the 1,764 baseline and
+`crystal_diff_inventory.sh` PASS with the run's 32 DIFF programs matching the 32
+inventory rows. Its 8 transitions are exactly the forward steps 848–850 (seven
+REFUSED→PASS and `test_class_eval_text_nested` REFUSED→BUILDFAIL), with no
+`-PASS` row. `test/crystal_corpus_baseline.txt` is re-baselined in place from
+the run (order and row count unchanged, 8 changed rows). Iteration 853 (+1)
+landed after it, so HEAD reads **PASS 1,772 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
+197 / REFUSED 7,156** for the next run to confirm. The run's `env.txt` again
+records Crystal 1.19.1 from the driver's PATH (the flake pins 1.21.1; same note
+as 826/837/840/846/851). Gate green (`JOBS=12`; manifest unchanged, inventory
+PASS at 32 rows, ledger agree=109 refuse=18 diverge=2). Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,772; (2) the
+analyzer `class_eval` text graft (the 848 exposure); (3) the String-transform
+union table (iteration 854's finding); (4) Dir position/fileno; (5) the
+nil-extension element model.
 
 Status (iteration 854, 2026-11-10): **String transforms on a union receiver —
 measured, reverted (no source change).**

@@ -68,7 +68,7 @@ REFUSED     test_anon_struct_class_value
 REFUSED     test_anon_struct_local
 REFUSED     test_anon_struct_name_nil
 REFUSED     test_anon_struct_new_beside_user_cnew
-REFUSED     test_anon_superclass_reflection_unreached
+PASS        test_anon_superclass_reflection_unreached
 BUILDFAIL   test_anon_superclass_user_reflection_method
 REFUSED     test_an_value_dropped_logic
 REFUSED     test_an_value_dropped_rescue_mod
@@ -842,7 +842,7 @@ REFUSED     test_boxed_native_setter_value
 REFUSED     test_boxed_new_non_class_receiver
 REFUSED     test_boxed_nil_int_key
 REFUSED     test_boxed_nil_into_typed_slot
-REFUSED     test_boxed_nil_string_identity
+PASS        test_boxed_nil_string_identity
 REFUSED     test_boxed_nonfinite_indices
 REFUSED     test_boxed_num_array_cross_kind
 REFUSED     test_boxed_numeric_polar
@@ -1439,7 +1439,7 @@ REFUSED     test_class_eval_text_call_before_def_raises
 REFUSED     test_class_eval_text_hook_call_before_def_raises
 REFUSED     test_class_eval_text_hook_local
 REFUSED     test_class_eval_text_nested_in_hook_text
-REFUSED     test_class_eval_text_nested
+BUILDFAIL   test_class_eval_text_nested
 REFUSED     test_class_eval_text_own_local
 REFUSED     test_class_eval_text_reads_body_local
 REFUSED     test_class_eval_text_source_file
@@ -2066,7 +2066,7 @@ REFUSED     test_def_delegators_quoted_const_path
 REFUSED     test_def_delegators_strings
 REFUSED     test_defer_refusals_pragma
 REFUSED     test_defined_bare_builtin_method
-REFUSED     test_defined_classification
+PASS        test_defined_classification
 REFUSED     test_defined_class_level_ivar
 REFUSED     test_defined_constant_in_source_library
 REFUSED     test_defined_const_fallback
@@ -2074,7 +2074,7 @@ REFUSED     test_defined_const_path_member_const_set
 REFUSED     test_defined_const_path_member
 REFUSED     test_defined_const_path_member_user_const_set
 REFUSED     test_defined_cvar_before_assignment
-REFUSED     test_defined_globals_methods
+PASS        test_defined_globals_methods
 REFUSED     test_defined_guard_absent_constant
 REFUSED     test_defined_guard_and_quiet
 REFUSED     test_defined_guard_dead_branch
@@ -6901,7 +6901,7 @@ PASS        test_regexp_match_p_position
 REFUSED     test_regexp_match_shared_string_operand
 REFUSED     test_regexp_multibyte_literal_atom
 PASS        test_regexp_named_backref
-REFUSED     test_regexp_named_capture_match
+PASS        test_regexp_named_capture_match
 REFUSED     test_regexp_named_disables_numbered
 REFUSED     test_regexp_names_meta
 REFUSED     test_regexp_new_boxed
@@ -7786,7 +7786,7 @@ REFUSED     test_string_append_through_method_element
 PASS        test_string_append_through_new_global
 PASS        test_string_append_through_new
 REFUSED     test_string_append_through_proc_keyword
-REFUSED     test_string_aref_regexp_value
+PASS        test_string_aref_regexp_value
 REFUSED     test_string_arg_conformance
 REFUSED     test_string_arg_sequence_bang
 PASS        test_string_array_append_value
@@ -8951,7 +8951,7 @@ REFUSED     test_value_leaves_case_in
 BUILDFAIL   test_value_leaves_logic
 BUILDFAIL   test_value_leaves_rescue_modifier
 PASS        test_value_obj_boxed_to_s
-REFUSED     test_value_obj_boxing_clamp
+PASS        test_value_obj_boxing_clamp
 PASS        test_value_obj_default_inspect_in_container
 PASS        test_value_object_nil_loop_reset
 REFUSED     test_value_object_yielded_through_a_proc_block
