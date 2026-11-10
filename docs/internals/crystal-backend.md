@@ -7877,6 +7877,30 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 874: the poly block-form String iterators (1 BUILDFAIL→PASS) (2026-11-10)
+
+A block-taking `each_char`/`each_byte`/`each_line` on a POLY receiver was
+emitted as `sp_each_<name>(recv).each { }`, whose helper raises Ruby's
+NoMethodError for anything but a String, so a user class defining the name
+(StringIO's `each_char`) never ran; `each_grapheme_cluster` had no helper at all
+(Crystal's `each_grapheme` yields a Char, Ruby's yields a one-grapheme String).
+Probes: a `&`-block helper can classify at run time with `is_a?(String)` /
+`is_a?(SpStr)` / `responds_to?(:name)` and still compile for every
+instantiation (probed over a String, a `true ? "xy" : 42` union and a user
+class); a FIRST attempt with String/SpStr OVERLOADS plus a generic
+`x.each_byte { }` arm regressed `test_poly_each_byte` PASS→BUILDFAIL, because
+its receiver is an emitted union and the generic arm does not compile for the
+Int64 member — the `responds_to?` form replaces the overloads. The poly block
+form now emits `sp_<name>_iter(<recv>) <block>`, the gated prelude gains one
+helper per name (`each_byte`, `each_codepoint`, `each_char`, `each_line`,
+`each_grapheme_cluster`), each answering the receiver, and the blockless Array
+helpers gain `SpStr` arms. `test_poly_string_iter_user_owns_name`
+BUILDFAIL→**PASS**, byte-identical to CRuby; the three other changed programs
+held PASS. Manifest delta exactly four programs. Gate green (`JOBS=12`; manifest
+PASS, inventory PASS at 32 rows, ledger agree=109 refuse=18 diverge=2). Counts
+at HEAD: **PASS 1,792 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 178 / REFUSED 7,155**.
+Recorded in `experiments/2026-11-10-poly-string-iterators-else-arm.md`.
+
 ### M3 iteration 873: `File#chown(nil, nil)` (1 BUILDFAIL→PASS) (2026-11-10)
 
 The nil-extension element model was re-measured and is still larger than one

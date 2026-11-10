@@ -20471,18 +20471,28 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      raise Ruby's NoMethodError otherwise; a block runs over the Array. */
   if (recv >= 0 && argc == 0 &&
       (sp_streq(name, "each_byte") || sp_streq(name, "each_codepoint") ||
-       sp_streq(name, "each_char") || sp_streq(name, "each_line")) &&
+       sp_streq(name, "each_char") || sp_streq(name, "each_line") ||
+       sp_streq(name, "each_grapheme_cluster")) &&
       (srt == TY_POLY || srt == TY_UNKNOWN || cr_value_emitted_union(g, recv)) &&
       !cr_user_method_ok(g, name, TY_POLY, 0)) {
     g->uses_each_byte = 1;
     g->uses_no_method_error = 1;
+    /* The BLOCK form runs the receiver's OWN method when it has one: a user
+       class defining `each_char` (packages/stringio's StringIO) yields its own
+       values, and Ruby calls it. The helper classifies the receiver at run time
+       (String / the mutable String / anything answering the name) and raises
+       Ruby's NoMethodError otherwise, so a union receiver (`cond ? s : 42`) and a
+       monomorphized parameter both stay one emitted text. */
+    if (block >= 0) {
+      buf_printf(b, "sp_%s_iter(", name);
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")");
+      cr_emit_block(b, g, block, 0, recv, name);
+      return 1;
+    }
     buf_printf(b, "sp_%s(", name);
     cr_emit_recv(g, recv, b);
     buf_puts(b, ")");
-    if (block >= 0) {
-      buf_puts(b, ".each");
-      cr_emit_block(b, g, block, 0, recv, name);
-    }
     return 1;
   }
   /* Ruby's `step` on a POLY/UNION receiver (a Range/Integer/Float element of a
@@ -33184,10 +33194,16 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  raise NoMethodError.new(\"undefined method 'chars' for an instance of #{x.class}\")\n"
     "end\n\n");
 
-  /* each_byte/each_codepoint on a poly/union receiver. Appended only when used. */
+  /* each_byte/each_codepoint on a poly/union receiver. Appended only when used.
+     The `_iter` pair is the BLOCK form: the generic arm calls the receiver's own
+     method, so a user class of the name (StringIO's each_char) yields its own
+     values, while String and the mutable String yield Ruby's. */
   if (g.uses_each_byte) buf_puts(&b,
     "def sp_each_byte(x : String) : Array(Int64)\n"
     "  x.bytes.map(&.to_i64)\n"
+    "end\n"
+    "def sp_each_byte(x : SpStr) : Array(Int64)\n"
+    "  x.to_s.bytes.map(&.to_i64)\n"
     "end\n"
     "def sp_each_byte(x)\n"
     "  raise NoMethodError.new(\"undefined method 'each_byte' for an instance of #{x.class}\")\n"
@@ -33195,11 +33211,17 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_each_codepoint(x : String) : Array(Int64)\n"
     "  x.codepoints.to_a.map(&.to_i64)\n"
     "end\n"
+    "def sp_each_codepoint(x : SpStr) : Array(Int64)\n"
+    "  x.to_s.codepoints.to_a.map(&.to_i64)\n"
+    "end\n"
     "def sp_each_codepoint(x)\n"
     "  raise NoMethodError.new(\"undefined method 'each_codepoint' for an instance of #{x.class}\")\n"
     "end\n"
     "def sp_each_char(x : String) : Array(String)\n"
     "  x.chars.map(&.to_s)\n"
+    "end\n"
+    "def sp_each_char(x : SpStr) : Array(String)\n"
+    "  x.to_s.chars.map(&.to_s)\n"
     "end\n"
     "def sp_each_char(x)\n"
     "  raise NoMethodError.new(\"undefined method 'each_char' for an instance of #{x.class}\")\n"
@@ -33207,8 +33229,71 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_each_line(x : String) : Array(String)\n"
     "  x.lines(chomp: false)\n"
     "end\n"
+    "def sp_each_line(x : SpStr) : Array(String)\n"
+    "  x.to_s.lines(chomp: false)\n"
+    "end\n"
     "def sp_each_line(x)\n"
     "  raise NoMethodError.new(\"undefined method 'each_line' for an instance of #{x.class}\")\n"
+    "end\n"
+    "def sp_each_byte_iter(x, &)\n"
+    "  if x.is_a?(String)\n"
+    "    x.bytes.each { |b| yield b.to_i64 }\n"
+    "  elsif x.is_a?(SpStr)\n"
+    "    x.to_s.bytes.each { |b| yield b.to_i64 }\n"
+    "  elsif x.responds_to?(:each_byte)\n"
+    "    x.each_byte { |b| yield b }\n"
+    "  else\n"
+    "    raise NoMethodError.new(\"undefined method 'each_byte' for an instance of #{x.class}\")\n"
+    "  end\n"
+    "  x\n"
+    "end\n"
+    "def sp_each_codepoint_iter(x, &)\n"
+    "  if x.is_a?(String)\n"
+    "    x.codepoints.each { |c| yield c.to_i64 }\n"
+    "  elsif x.is_a?(SpStr)\n"
+    "    x.to_s.codepoints.each { |c| yield c.to_i64 }\n"
+    "  elsif x.responds_to?(:each_codepoint)\n"
+    "    x.each_codepoint { |c| yield c }\n"
+    "  else\n"
+    "    raise NoMethodError.new(\"undefined method 'each_codepoint' for an instance of #{x.class}\")\n"
+    "  end\n"
+    "  x\n"
+    "end\n"
+    "def sp_each_char_iter(x, &)\n"
+    "  if x.is_a?(String)\n"
+    "    x.each_char { |c| yield c.to_s }\n"
+    "  elsif x.is_a?(SpStr)\n"
+    "    x.to_s.each_char { |c| yield c.to_s }\n"
+    "  elsif x.responds_to?(:each_char)\n"
+    "    x.each_char { |c| yield c }\n"
+    "  else\n"
+    "    raise NoMethodError.new(\"undefined method 'each_char' for an instance of #{x.class}\")\n"
+    "  end\n"
+    "  x\n"
+    "end\n"
+    "def sp_each_line_iter(x, &)\n"
+    "  if x.is_a?(String)\n"
+    "    x.lines(chomp: false).each { |l| yield l }\n"
+    "  elsif x.is_a?(SpStr)\n"
+    "    x.to_s.lines(chomp: false).each { |l| yield l }\n"
+    "  elsif x.responds_to?(:each_line)\n"
+    "    x.each_line { |l| yield l }\n"
+    "  else\n"
+    "    raise NoMethodError.new(\"undefined method 'each_line' for an instance of #{x.class}\")\n"
+    "  end\n"
+    "  x\n"
+    "end\n"
+    "def sp_each_grapheme_cluster_iter(x, &)\n"
+    "  if x.is_a?(String)\n"
+    "    x.each_grapheme { |c| yield c.to_s }\n"
+    "  elsif x.is_a?(SpStr)\n"
+    "    x.to_s.each_grapheme { |c| yield c.to_s }\n"
+    "  elsif x.responds_to?(:each_grapheme_cluster)\n"
+    "    x.each_grapheme_cluster { |g| yield g }\n"
+    "  else\n"
+    "    raise NoMethodError.new(\"undefined method 'each_grapheme_cluster' for an instance of #{x.class}\")\n"
+    "  end\n"
+    "  x\n"
     "end\n\n");
 
   /* A case-mapping call with arguments on a poly/union receiver. Appended only

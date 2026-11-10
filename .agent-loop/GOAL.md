@@ -3445,7 +3445,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       BUILDFAIL 179 / REFUSED 7,155**. Two slices of the nil-extension family
       were measured and reverted the same turn (a fresh-literal `concat` box,
       and the `String`/`SpStr` grapheme reopen, which needs the poly
-      `each_char` else-arm first).
+      `each_char` else-arm first). Iteration 874 lands that else-arm: the poly
+      block form of `each_char`/`each_byte`/`each_line`/`each_grapheme_cluster`
+      now runs the receiver's OWN method (a run-time String / mutable-String /
+      `responds_to?` dispatch, probed over a String, an emitted union and a
+      user class), and `each_grapheme_cluster` joins the arm —
+      `test_poly_string_iter_user_owns_name` BUILDFAIL→**PASS** over a
+      four-program manifest delta, 0 regressions, so the next adoption should
+      read **PASS 1,792 / DIFF 32 / BUILDFAIL 178 / REFUSED 7,155**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

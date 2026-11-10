@@ -1,15 +1,47 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 873: `File#chown(nil, nil)` — 1 BUILDFAIL→PASS)
-Base commit: `6c023430b` (iteration 872; this commit adds 873)
+Last updated: 2026-11-10 (iteration 874: the poly block-form String iterators — 1 BUILDFAIL→PASS)
+Base commit: `11d84ac28` (iteration 873; this commit adds 874)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,786** adopted from the delta run `20261110-043700` (taken at the
 iteration-868 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). **1,791 at HEAD** (iterations 870–873
+1.19.1, the driver's PATH compiler). **1,792 at HEAD** (iterations 870–874
 landed after it); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0
-rows owed**); BUILDFAIL **179 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
+rows owed**); BUILDFAIL **178 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
 **7,155** (2,004 emitted). Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,786 PASS).
+
+Status (iteration 874, 2026-11-10): **the poly block-form String iterators —
+the receiver's own method as the else arm (1 BUILDFAIL→PASS).**
+A block-taking `each_char`/`each_byte`/`each_line` on a POLY receiver was
+emitted as `sp_each_<name>(recv).each { }`, whose helper raises Ruby's
+NoMethodError for anything but a String, so a user class defining the name
+(StringIO's `each_char`) never ran, and `each_grapheme_cluster` had no helper at
+all (Crystal's `each_grapheme` yields a Char, Ruby's a one-grapheme String).
+Probes: a `&`-block helper can classify at run time with `is_a?(String)` /
+`is_a?(SpStr)` / `responds_to?(:name)` and still compile for every
+instantiation (probed over a String, an emitted union and a user class); a FIRST
+attempt with String/SpStr OVERLOADS plus a generic `x.each_byte { }` arm
+regressed `test_poly_each_byte` PASS→BUILDFAIL (its receiver is an emitted union
+and the generic arm does not compile for the Int64 member) — the `responds_to?`
+form replaces the overloads. The poly block form now emits
+`sp_<name>_iter(<recv>) <block>`; the gated prelude gains one helper per name
+(`each_byte`, `each_codepoint`, `each_char`, `each_line`,
+`each_grapheme_cluster`), each answering the receiver; the blockless Array
+helpers gain `SpStr` arms. `test_poly_string_iter_user_owns_name`
+BUILDFAIL→**PASS**, byte-identical to CRuby, and the three other changed
+programs held PASS. Manifest delta exactly four programs. Gate green (`JOBS=12`;
+manifest PASS, inventory PASS at 32 rows, ledger agree=109 refuse=18 diverge=2).
+Counts at HEAD: **PASS 1,792 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 178 / REFUSED
+7,155**. Recorded in
+`experiments/2026-11-10-poly-string-iterators-else-arm.md`. Next frontier,
+evidence-ordered: (1) the fresh-array widening family for `concat`/`insert`/
+`push` (iteration 873's measured slice (a); `test/concat_value_unheld_receiver`);
+(2) the gated `String`/`SpStr` grapheme prelude for a DEFINITE String receiver
+(the sibling programs `grapheme_clusters_alias`/`grapheme_on_boxed_string` still
+stop on other seams); (3) `exit` with a poly status (`exit_poly_status`);
+(4) the nilable-parameter model for `issue_3211`; (5) the nil-extension element
+model itself.
 
 Status (iteration 873, 2026-11-10): **`File#chown(nil, nil)` (1
 BUILDFAIL→PASS).**
