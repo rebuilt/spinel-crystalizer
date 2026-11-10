@@ -10759,6 +10759,68 @@ static void cr_class_type_name(const char *qname, int nested, char *out, size_t 
   snprintf(out + l, cap - l, "Sp%s", qname);
 }
 
+/* The Ruby Encoding member `Encoding::<leaf>` names, or NULL. Only the members
+   whose Ruby name is exact belong here: SpEncoding renders its name verbatim. */
+static const char *cr_encoding_name_of(const char *leaf) {
+  if (!leaf) return NULL;
+  if (sp_streq(leaf, "UTF_8")) return "UTF-8";
+  if (sp_streq(leaf, "US_ASCII")) return "US-ASCII";
+  if (sp_streq(leaf, "ASCII_8BIT") || sp_streq(leaf, "BINARY")) return "ASCII-8BIT";
+  if (sp_streq(leaf, "UTF_16")) return "UTF-16";
+  if (sp_streq(leaf, "UTF_16BE")) return "UTF-16BE";
+  if (sp_streq(leaf, "UTF_16LE")) return "UTF-16LE";
+  if (sp_streq(leaf, "UTF_32")) return "UTF-32";
+  if (sp_streq(leaf, "ISO_8859_1")) return "ISO-8859-1";
+  if (sp_streq(leaf, "EUC_JP")) return "EUC-JP";
+  if (sp_streq(leaf, "Windows_31J")) return "Windows-31J";
+  return NULL;
+}
+
+/* The LEAF of a declared type's registered path: qualify_colliding_classes
+   flattens a nested name into `Foo__Encoding`, while a plain constant path is
+   `A::B::Encoding`; either way the Ruby leaf is what a sibling constant path
+   names. */
+static const char *cr_type_decl_leaf(const char *nm) {
+  const char *leaf = nm;
+  if (!nm) return NULL;
+  for (const char *q = nm; (q = strstr(q, "__")) != NULL; q += 2) leaf = q + 2;
+  for (const char *q = leaf; (q = strstr(q, "::")) != NULL; q += 2) leaf = q + 2;
+  return leaf;
+}
+
+/* Does a ClassNode/ModuleNode body declare a type named `name`? */
+static int cr_body_declares_type(const NodeTable *nt, int body, const char *name) {
+  if (body < 0) return 0;
+  int n = 0;
+  const int *arr = nt_arr(nt, body, "body", &n);
+  for (int i = 0; i < n; i++) {
+    NodeKind k = nt_kind(nt, arr[i]);
+    if (k != NK_ClassNode && k != NK_ModuleNode) continue;
+    int cp = nt_ref(nt, arr[i], "constant_path");
+    const char *nm = cp >= 0 ? nt_str(nt, cp, "name") : NULL;
+    if (nm && sp_streq(cr_type_decl_leaf(nm), name)) return 1;
+  }
+  return 0;
+}
+
+/* Does the LEXICAL scope around `id` declare a type named `name`? A constant
+   path like `Encoding::BINARY` written inside `class Foo` that nests its own
+   `Encoding` names the program type in Ruby (and in Crystal, lexically), so a
+   builtin remap must not pre-empt it. */
+static int cr_lexical_type_decl(CrGen *g, int id, const char *name) {
+  int p = g->parent ? g->parent[id] : -1;
+  for (int guard = 0; guard < 64 && p >= 0; guard++) {
+    NodeKind k = nt_kind(g->nt, p);
+    if (k == NK_ClassNode || k == NK_ModuleNode) {
+      if (cr_body_declares_type(g->nt, nt_ref(g->nt, p, "body"), name)) return 1;
+    } else if (k == NK_ProgramNode) {
+      if (cr_body_declares_type(g->nt, nt_ref(g->nt, p, "statements"), name)) return 1;
+    }
+    p = g->parent[p];
+  }
+  return 0;
+}
+
 static void cr_emit_const_path(CrGen *g, int id, Buf *b) {
   int parent = nt_ref(g->nt, id, "parent");
   /* Crystal resolves `::` only when the receiver is itself a constant path; a
@@ -10825,6 +10887,16 @@ static void cr_emit_const_path(CrGen *g, int id, Buf *b) {
       int user_class = 0;
       for (int ci = 0; ci < g->c->nclasses; ci++)
         if (sp_streq(g->c->classes[ci].name, owner)) { user_class = 1; break; }
+      /* `Encoding::UTF_8` names the BUILTIN encoding unless the lexical scope
+         nests its own `Encoding` type. Crystal has no Encoding type, so the
+         builtin answers the same small SpEncoding value Regexp#encoding uses
+         (the same name rendering). */
+      if (sp_streq(owner, "Encoding") && cr_encoding_name_of(leaf) &&
+          !cr_lexical_type_decl(g, id, "Encoding")) {
+        g->uses_re_encoding = 1;
+        buf_printf(b, "SpEncoding.new(\"%s\")", cr_encoding_name_of(leaf));
+        return;
+      }
       if (cr_const_remap(owner, leaf, b)) return;
       const char *why = user_class ? NULL : cr_missing_const(owner, leaf);
       if (why) {

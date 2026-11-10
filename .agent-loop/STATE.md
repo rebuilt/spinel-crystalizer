@@ -1,14 +1,40 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 860: a type declared at a path outside its lexical body — 3 BUILDFAIL→PASS)
-Base commit: `a9a3f9325` (iteration 859; this commit adds 860)
+Last updated: 2026-11-10 (iteration 861: `Encoding::UTF_8`/`US_ASCII` constants beside a nested namesake — 1 BUILDFAIL→PASS)
+Base commit: `748279a06` (iteration 860; this commit adds 861)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,775** adopted from the FULL run `20261110-023417` (taken at the
 iteration-858 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). **1,778 at HEAD** (iteration 860 landed after it); DIFF **32** (0
-fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **191 at HEAD**; EXITDIFF 2;
+1.19.1, the driver's PATH compiler). **1,779 at HEAD** (iterations 860–861 landed after it); DIFF **32** (0
+fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **190 at HEAD**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,156 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,775 PASS).
+
+Status (iteration 861, 2026-11-10): **`Encoding::UTF_8`/`US_ASCII` constants
+beside a nested namesake (1 BUILDFAIL→PASS).**
+Crystal has no `Encoding` type, so `Encoding::US_ASCII` was an `undefined
+constant` build error. Two facts had to be separated: a read lexically inside a
+body that nests its own `Encoding` names THAT type (Crystal resolves the path
+lexically), while every other read names the builtin. The nested declarations
+register under FLATTENED names (`Foo__Encoding`), so the namesake test compares
+the type's LEAF. `cr_emit_const_path` now emits `SpEncoding.new("<name>")` (the
+value the Regexp#encoding shim already answers) for the exact Ruby encoding
+members (`UTF_8`, `US_ASCII`, `ASCII_8BIT`/`BINARY`, `UTF_16*`, `UTF_32`,
+`ISO_8859_1`, `EUC_JP`, `Windows_31J`), suppressed when
+`cr_lexical_type_decl` finds a nested type with that leaf in an enclosing
+class/module body or the program body.
+`test_builtin_const_path_beside_nested_namesake` BUILDFAIL→**PASS**; manifest
+delta exactly 2 programs (the other, `test_poly_int_chr_encoding`, moved to its
+next seam `Integer#chr(Encoding::UTF_8)` — Crystal's `Int#chr` takes no
+argument — and held its BUILDFAIL), no PASS regression, no new DIFF. Gate green
+(`JOBS=12`; inventory PASS at 32 rows, ledger agree=109 refuse=18 diverge=2).
+Counts at HEAD: **PASS 1,779 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 190 / REFUSED
+7,156**. Recorded in `experiments/2026-11-10-encoding-constants.md`. Next
+frontier, evidence-ordered: (1) the next full (driver) run to confirm 1,779;
+(2) `Integer#chr(encoding)` on a typed/poly receiver
+(`test_poly_int_chr_encoding`); (3) `test_compact_class_path_same_leaf`
+(same-leaf compact paths with constants/nested classes); (4) Dir
+position/fileno; (5) the nil-extension element model.
 
 Status (iteration 860, 2026-11-10): **a type declared at a path outside its
 lexical body (3 BUILDFAIL→PASS).**

@@ -3343,6 +3343,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       and `test_compact_path_ancestor_parent` BUILDFAIL→**PASS** over a
       4-program manifest delta (no regression), so the next run should read
       **PASS 1,778 / DIFF 32 / BUILDFAIL 191 / REFUSED 7,156**.
+      Iteration 861 answers `Encoding::UTF_8`/`US_ASCII`/`BINARY` (and the other
+      exact Ruby members) with the existing `SpEncoding` value, suppressed when
+      the lexical scope nests its own type whose LEAF is `Encoding` (the nested
+      declarations register flattened, `Foo__Encoding`) —
+      `test_builtin_const_path_beside_nested_namesake` BUILDFAIL→**PASS** over a
+      2-program manifest delta (the other moved to `Integer#chr(encoding)` and
+      held), so the next run should read **PASS 1,779 / DIFF 32 / BUILDFAIL 190
+      / REFUSED 7,156**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

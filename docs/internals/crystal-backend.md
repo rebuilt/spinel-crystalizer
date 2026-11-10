@@ -7877,6 +7877,26 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 861: `Encoding::UTF_8`/`US_ASCII` constants beside a nested namesake (1 BUILDFAIL→PASS) (2026-11-10)
+
+Crystal has no `Encoding` type, so `Encoding::US_ASCII` was an `undefined
+constant` build error. Two facts have to be separated: a read lexically inside a
+body that nests its own `Encoding` names THAT type (Crystal resolves the path
+lexically), while every other read names the builtin. The nested declarations
+register under FLATTENED names (`Foo__Encoding`), so the namesake test compares
+the type's LEAF. `cr_emit_const_path` now emits `SpEncoding.new("<name>")` (the
+same value the Regexp#encoding shim answers) for the exact Ruby encoding members
+(`UTF_8`, `US_ASCII`, `ASCII_8BIT`/`BINARY`, `UTF_16*`, `UTF_32`, `ISO_8859_1`,
+`EUC_JP`, `Windows_31J`), suppressed when `cr_lexical_type_decl` finds a nested
+type with that leaf in an enclosing class/module body or the program body.
+`test_builtin_const_path_beside_nested_namesake` BUILDFAIL→**PASS**; manifest
+delta exactly 2 programs (the other, `test_poly_int_chr_encoding`, moved to its
+next seam `Integer#chr(Encoding::UTF_8)` and held its BUILDFAIL), no PASS
+regression, no new DIFF. Gate green (`JOBS=12`; inventory PASS at 32 rows, ledger
+agree=109 refuse=18 diverge=2). Counts at HEAD: **PASS 1,779 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 190 / REFUSED 7,156**. Recorded in
+`experiments/2026-11-10-encoding-constants.md`.
+
 ### M3 iteration 860: a type declared at a path outside its lexical body (3 BUILDFAIL→PASS) (2026-11-10)
 
 `class Object::Receipt` inside `module Shop` is Ruby's TOP-LEVEL Receipt, and
