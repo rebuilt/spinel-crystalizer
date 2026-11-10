@@ -3122,6 +3122,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_regexp_literal_encoding_options` BUILDFAIL→**PASS**, manifest
       delta exactly 2 programs (the other holds PASS), no regression; counts
       at HEAD **PASS 1,742 / DIFF 32 / BUILDFAIL 200 / REFUSED 7,183**.
+      Iteration 829 begins the `MatchData | Nil` chain: a USER method whose
+      statement tail is a `match` call answers `MatchData | Nil`, so a receiver
+      read asserts `.not_nil!` (`cr_call_tail_is_match`), and the gated
+      `sp_to_i_any` block gains an `SpValue` unboxing arm —
+      `test_poly_match_interp_pattern_user_claimed` BUILDFAIL→**PASS**, with
+      the direct-`match` sibling left a BUILDFAIL until Ruby's negative-limit
+      split rule lands; manifest delta exactly 10 programs, the target the only
+      transition; counts at HEAD **PASS 1,743 / DIFF 32 / BUILDFAIL 199 /
+      REFUSED 7,183**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

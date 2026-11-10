@@ -1,15 +1,44 @@
 # Loop state
 
-Last updated: 2026-11-09 (iteration 828: regexp literal encoding modifier — 1 BUILDFAIL→PASS)
-Base commit: `b1c98ec39` (iteration 827; this commit adds 828)
+Last updated: 2026-11-09 (iteration 829: MatchData|Nil user-match tail — 1 BUILDFAIL→PASS)
+Base commit: `bd22538f4` (iteration 828; this commit adds 829)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,726** adopted from the FULL run `20261107-191646` (taken at the
-iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,742
+iteration-815 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions). **1,743
 at HEAD** (817 +1, 818 +1, 819 +1, 820 +1, 821 +2, 822 +1, 823 +3, 824 +2,
-825 +1, 827 +2, 828 +1); DIFF **32** (0 fixable, 26 structural / 6
-environmental, **0 rows owed**); BUILDFAIL **200 at HEAD**; EXITDIFF 2;
+825 +1, 827 +2, 828 +1, 829 +1); DIFF **32** (0 fixable, 26 structural / 6
+environmental, **0 rows owed**); BUILDFAIL **199 at HEAD**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,183 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,726 PASS).
+
+Status (iteration 829, 2026-11-09): **a user method's `match` tail and the boxed
+`to_i` (1 BUILDFAIL→PASS).**
+`test_poly_match_interp_pattern_user_claimed` indexed the answer of
+`def find(x, n) = x.match(...)`; the String instantiation types it
+`Regex::MatchData | Nil`, so `find(...)[1]` did not compile. Ruby treats a
+successful match as the receiver and raises NoMethodError on the nil at the same
+read, so `cr_call_tail_is_match` recognises a USER method whose statement tail is
+a `match` call and `cr_emit_recv` asserts it with `.not_nil!`. A direct builtin
+`match` receiver is deliberately excluded: the one corpus program that needs it
+(`test_regexp_empty_iteration_capture`) also needs Ruby's negative-limit split
+rule for a zero-width-capable pattern (measured: `"ab".split(/(a?)*/, -1)` keeps
+two trailing empty fields Crystal strips), so the assert alone would turn a
+BUILDFAIL into a wrong answer. The second seam was the boxed read behind
+`m[1].to_i` (`sp_matchdata_get` answers an `SpValue`): the gated `uses_to_i_any`
+block gains an `SpValue` overload (String → lenient scan, Int/Float → int, nil →
+0, else Ruby's NoMethodError naming the underlying class). Manifest delta is
+exactly 10 programs (the 9 other `sp_to_i_any` users re-emit the helper block);
+all 10 re-ran through the corpus harness: 8 PASS and 2 BUILDFAILs held, the
+target the only transition. No PASS regression, no new DIFF. Gate green
+(`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108 refuse=19
+diverge=2). Counts at HEAD: **PASS 1,743 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 199
+/ REFUSED 7,183**. Recorded in
+`experiments/2026-11-09-matchdata-nil-user-match-tail.md`. Next frontier,
+evidence-ordered: (1) the next full (driver) run to confirm 1,743; (2) the
+Ruby-faithful regexp split (the `sp_re_split_limit` zero-width/negative-limit
+rule, unblocking `test_regexp_empty_iteration_capture`'s `.begin`); (3)
+`Regexp.last_match` / `$~` tracking; (4) the Hash/Array store kind clusters; (5)
+the immutable-String `<<` bucket.
 
 Status (iteration 828, 2026-11-09): **a regexp literal's encoding modifier
 (1 BUILDFAIL→PASS).**

@@ -8021,6 +8021,32 @@ static int cr_local_write_call(CrGen *g, int id) {
 /* True when `call` (a bare or receiver-qualified user method call, no block)
    may answer nil: its tail is a nil path. Crystal types the value nilable even
    though the analyzer typed the call concretely. */
+/* A USER method whose tail is a `match` call answers Crystal's
+   `Regex::MatchData?` in the instantiation its call site selects (Ruby treats
+   a successful match as the receiver and raises NoMethodError on the nil).
+   Used only at a receiver use: an index/`.begin` read cannot compile against
+   the union. A direct builtin `match` receiver is left out on purpose -- the
+   same split semantics that its sibling needs are a separate rung. */
+static int cr_call_tail_is_match(CrGen *g, int call) {
+  if (call < 0 || nt_kind(g->nt, call) != NK_CallNode) return 0;
+  if (nt_ref(g->nt, call, "block") >= 0) return 0;
+  const char *nm = nt_str(g->nt, call, "name");
+  if (!nm || sp_streq(nm, "match")) return 0;   /* only a user method here */
+  int rrecv = nt_ref(g->nt, call, "receiver");
+  TyKind rrt = rrecv >= 0 ? comp_ntype(g->c, rrecv) : TY_UNKNOWN;
+  Scope *cs = cr_callee_scope(g, nm, rrt, rrecv < 0);
+  if (!cs && rrecv >= 0 && ty_is_object(rrt))
+    cs = cr_method_scope_in_chain(g, nm, ty_object_class(rrt));
+  if (!cs || cs->body < 0) return 0;
+  int tail = cr_tail_stmt(g, cs->body);
+  while (tail >= 0 && nt_kind(g->nt, tail) == NK_ParenthesesNode)
+    tail = cr_single_expr(g->nt, nt_ref(g->nt, tail, "body"));
+  if (tail < 0 || nt_kind(g->nt, tail) != NK_CallNode) return 0;
+  if (nt_ref(g->nt, tail, "block") >= 0) return 0;
+  const char *tn = nt_str(g->nt, tail, "name");
+  return tn && sp_streq(tn, "match");
+}
+
 static int cr_call_may_nil(CrGen *g, int call) {
   if (call < 0 || nt_kind(g->nt, call) != NK_CallNode) return 0;
   if (nt_ref(g->nt, call, "block") >= 0) return 0;
@@ -8457,6 +8483,8 @@ static void cr_emit_recv(CrGen *g, int recv, Buf *b) {
     /* A bare lazy-init getter answers `Array(SpValue)?` although its body
        guarantees the array; every receiver use needs the assert. */
     if (!assert_nil && cr_bare_getter_boxed_array(g, recv)) assert_nil = 1;
+    /* A user method whose tail is a `match` call answers `MatchData | Nil`. */
+    if (!assert_nil) assert_nil = cr_call_tail_is_match(g, recv);
     if (assert_nil) buf_puts(b, ".not_nil!");
   }
 }
@@ -31601,6 +31629,20 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_to_i_any(x : Nil) : Int64\n"
     "  0_i64\n"
+    "end\n"
+    /* A boxed value (a MatchData element read back through a container helper,
+       and any other boxed read): Ruby calls to_i on the underlying object and
+       a nil answers 0. */
+    "def sp_to_i_any(x : SpValue) : Int64\n"
+    "  r = x.raw\n"
+    "  case r\n"
+    "  when String then sp_int_scan(r, 10_i64, false, \"Integer\")\n"
+    "  when SpStr  then sp_int_scan(r.to_s, 10_i64, false, \"Integer\")\n"
+    "  when Int    then r.to_i64\n"
+    "  when Float  then r.to_i64\n"
+    "  when Nil    then 0_i64\n"
+    "  else raise NoMethodError.new(\"undefined method 'to_i' for an instance of #{sp_ruby_class_name(r)}\")\n"
+    "  end\n"
     "end\n"
     "def sp_to_i_any(x)\n"
     "  raise NoMethodError.new(\"undefined method 'to_i' for an instance of #{x.class}\")\n"

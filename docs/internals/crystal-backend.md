@@ -7877,6 +7877,32 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 829: a user method's `match` tail, and the boxed `to_i` (1 BUILDFAIL→PASS) (2026-11-09)
+
+`test_poly_match_interp_pattern_user_claimed` indexes the answer of
+`def find(x, n) = x.match(...)`, whose Crystal type in the String instantiation
+is `Regex::MatchData | Nil`, so `find(...)[1]` did not compile. Ruby treats a
+successful match as the receiver (a nil is a NoMethodError at the same read), so
+`cr_call_tail_is_match` recognises a USER method whose statement tail is a
+`match` call and `cr_emit_recv` asserts it with `.not_nil!`. Only user methods
+are recognised: a direct builtin `match` receiver (`test_regexp_empty_iteration_capture`'s
+`.begin`) stays a BUILDFAIL because that program also needs Ruby's
+negative-limit split rule for a zero-width-capable pattern (measured need:
+`"ab".split(/(a?)*/, -1)` keeps two trailing empty fields that Crystal strips),
+and landing the assert alone would turn the build failure into a wrong answer.
+The second seam was the boxed read: `rate`'s `m[1].to_i` emits
+`sp_to_i_any(sp_matchdata_get(...))`, so the gated `uses_to_i_any` block gains
+an `SpValue` overload (String → lenient scan, Int/Float → int, nil → 0, else
+Ruby's NoMethodError naming the underlying class).
+`test_poly_match_interp_pattern_user_claimed` BUILDFAIL→**PASS**, byte-identical
+to CRuby. Manifest delta is exactly 10 programs (the 9 other `sp_to_i_any`
+users re-emit the helper block); all 10 re-ran and the target is the only
+transition (8 PASS and 2 BUILDFAILs held). No PASS regression, no new DIFF.
+Gate green (`JOBS=12`; manifest, inventory PASS at 32 rows, ledger agree=108
+refuse=19 diverge=2). Counts at HEAD: **PASS 1,743 / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 199 / REFUSED 7,183**. Recorded in
+`experiments/2026-11-09-matchdata-nil-user-match-tail.md`.
+
 ### M3 iteration 828: a regexp literal's encoding modifier (+1 PASS) (2026-11-09)
 
 Ruby's `Regexp#options` carries two encoding bits beyond the three flag bits:
