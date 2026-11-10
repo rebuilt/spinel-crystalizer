@@ -1,14 +1,32 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 863: same-leaf compact paths and flattened constant reads — 2 BUILDFAIL→PASS)
-Base commit: `0e72a8775` (iteration 862; this commit adds 863)
+Last updated: 2026-11-10 (iteration 864: adopted the driver's full run `20261110-032757`, baseline 1,782 PASS)
+Base commit: `cfbd1979a` (iteration 863; this commit adds 864)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,775** adopted from the FULL run `20261110-023417` (taken at the
-iteration-858 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). **1,782 at HEAD** (iterations 860–863 landed after it); DIFF **32** (0
-fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **187 at HEAD**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,156 at HEAD**. Corpus is **9,159** programs.
-`test/crystal_corpus_baseline.txt` is re-baselined from that run (1,775 PASS).
+PASS **1,782** adopted from the FULL run `20261110-032757` (taken at the
+iteration-863 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
+1.19.1, the driver's PATH compiler). HEAD equals the run; DIFF **32** (0
+fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **187**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,156**. Corpus is **9,159** programs.
+`test/crystal_corpus_baseline.txt` is re-baselined from that run (1,782 PASS).
+
+Status (iteration 864, 2026-11-10): **adopted the driver's full run
+`20261110-032757` (baseline 1,782 PASS)** (no source change).
+The driver's full run at the iteration-863 HEAD reports **PASS 1,782 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 187 / REFUSED 7,156** over 9,159 programs;
+`crystal_corpus_gate.sh` PASS with 0 regressions against the 1,775 baseline and
+`crystal_diff_inventory.sh` PASS with the run's 32 DIFF programs matching the 32
+inventory rows. Its 7 transitions are exactly the forward steps 860–863 (all
+BUILDFAIL→PASS), with no `-PASS` row. `test/crystal_corpus_baseline.txt` is
+re-baselined in place from the run (order and row count unchanged, 7 changed
+rows). HEAD equals the adopted run. The run's `env.txt` again records Crystal
+1.19.1 from the driver's PATH (the flake pins 1.21.1; same note as
+826/837/840/846/851/855/859). Gate green (`JOBS=12`; manifest unchanged,
+inventory PASS at 32 rows, ledger agree=109 refuse=18 diverge=2). Next frontier,
+evidence-ordered: (1) the String-transform union table (iteration 854's
+finding); (2) Dir position/fileno; (3) the nil-extension element model; (4) the
+boxed-container model; (5) the remaining `undefined constant` survey singletons
+(`File::LOCK_EX`, `RUBY_VERSION`, `OpenStruct`).
 
 Status (iteration 863, 2026-11-10): **same-leaf compact paths and flattened
 constant reads (2 BUILDFAIL→PASS).**

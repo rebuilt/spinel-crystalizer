@@ -3369,6 +3369,11 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_const_lookup_ancestors_on_collision`) over a 4-program manifest
       delta (the other two held PASS), so the next run should read **PASS 1,782 /
       DIFF 32 / BUILDFAIL 187 / REFUSED 7,156**.
+      Iteration 864 adopts the driver's full run `20261110-032757`:
+      **1,782 PASS / DIFF 32 / BUILDFAIL 187 / REFUSED 7,156** at the
+      iteration-863 HEAD, 0 regressions against the 1,775 baseline, its 7
+      transitions exactly the forward steps 860–863; the baseline is
+      re-baselined in place and HEAD equals the adopted run.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

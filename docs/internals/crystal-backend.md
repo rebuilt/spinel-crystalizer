@@ -7877,6 +7877,20 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 864: adopted the driver's full run `20261110-032757` (baseline 1,782 PASS) (2026-11-10)
+
+The driver's full run at the iteration-863 HEAD reports **PASS 1,782 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 187 / REFUSED 7,156** over 9,159 programs.
+`crystal_corpus_gate.sh` PASS with 0 regressions against the 1,775 baseline,
+`crystal_diff_inventory.sh` PASS with the run's 32 DIFF programs matching the 32
+inventory rows, and its 7 transitions are exactly the forward steps 860–863 (all
+BUILDFAIL→PASS, no `-PASS` row). The baseline is re-baselined IN PLACE from the
+run (order and row count unchanged, 7 changed rows); HEAD equals the adopted run.
+The run's `env.txt` again records Crystal 1.19.1 from the driver's PATH (the flake
+pins 1.21.1; same note as 826/837/840/846/851/855/859). Gate green (`JOBS=12`;
+manifest unchanged, inventory PASS at 32 rows, ledger agree=109 refuse=18
+diverge=2). No source change and no experiment note.
+
 ### M3 iteration 863: same-leaf compact paths and flattened constant reads (2 BUILDFAIL→PASS) (2026-11-10)
 
 Three wrong spellings in the same-leaf matrix: (1) the compact-path resolution

@@ -998,7 +998,7 @@ REFUSED     test_builtin_class_singleton_methods
 REFUSED     test_builtin_class_singleton_override
 REFUSED     test_builtin_class_value_without_id
 REFUSED     test_builtin_cls_id_distinct
-BUILDFAIL   test_builtin_const_path_beside_nested_namesake
+PASS        test_builtin_const_path_beside_nested_namesake
 REFUSED     test_builtin_explicit_receiver_mixin
 REFUSED     test_builtin_extra_args
 REFUSED     test_builtin_forwarded_yield_proc_form
@@ -1719,13 +1719,13 @@ REFUSED     test_combination_returns_enumerator
 BUILDFAIL   test_combinations_yield_ivar
 REFUSED     test_compact_class_alias_head_scope
 PASS        test_compact_class_path_namespace
-BUILDFAIL   test_compact_class_path_same_leaf
-BUILDFAIL   test_compact_path_ancestor_parent
+PASS        test_compact_class_path_same_leaf
+PASS        test_compact_path_ancestor_parent
 REFUSED     test_compact_path_builtin_parent_const_reads
 REFUSED     test_compact_path_builtin_parent_reopen
 REFUSED     test_compact_path_builtin_parent_unique_body
-BUILDFAIL   test_compact_path_class_new_parent
-BUILDFAIL   test_compact_path_object_parent
+PASS        test_compact_path_class_new_parent
+PASS        test_compact_path_object_parent
 REFUSED     test_comparable_basic_object
 REFUSED     test_comparable_between_user_type
 PASS        test_comparable_clamp_exclusive_range
@@ -1883,7 +1883,7 @@ REFUSED     test_const_inherit_flag
 PASS        test_const_init_block_param_scan
 REFUSED     test_const_int_rows_destructure
 REFUSED     test_const_leaf_shared_with_class
-BUILDFAIL   test_const_lookup_ancestors_on_collision
+PASS        test_const_lookup_ancestors_on_collision
 REFUSED     test_const_lookup_prepend_on_collision
 PASS        test_const_nil_and_poly_scan
 REFUSED     test_const_nil_int_element_past_4096_scopes
@@ -6008,7 +6008,7 @@ REFUSED     test_poly_instance_variable_set_any_class
 REFUSED     test_poly_int_bit_field
 PASS        test_poly_int_bitops_auto_unify
 REFUSED     test_poly_int_bit_range_index
-BUILDFAIL   test_poly_int_chr_encoding
+PASS        test_poly_int_chr_encoding
 REFUSED     test_poly_int_index_str_sym_hash
 REFUSED     test_poly_int_overflow_raises
 REFUSED     test_poly_io_beside_owner_class
