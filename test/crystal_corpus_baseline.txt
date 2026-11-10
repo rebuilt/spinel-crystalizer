@@ -4137,7 +4137,7 @@ PASS        test_issue_2949
 PASS        test_issue_2951
 REFUSED     test_issue_2952
 REFUSED     test_issue_2953
-BUILDFAIL   test_issue_2956
+PASS        test_issue_2956
 REFUSED     test_issue_2957
 REFUSED     test_issue_2958
 REFUSED     test_issue_2959
@@ -4282,7 +4282,7 @@ BUILDFAIL   test_issue_3100
 REFUSED     test_issue_3101
 PASS        test_issue_3102
 REFUSED     test_issue_3103
-BUILDFAIL   test_issue_3104
+PASS        test_issue_3104
 REFUSED     test_issue_3105
 REFUSED     test_issue_3108
 REFUSED     test_issue_3109
@@ -8361,7 +8361,7 @@ PASS        test_struct_member_dynamic_key
 REFUSED     test_struct_member_from_poly_send
 REFUSED     test_struct_member_hash_mixed_keys
 PASS        test_struct_member_in_block
-BUILDFAIL   test_struct_member_iterator_names
+PASS        test_struct_member_iterator_names
 REFUSED     test_struct_member_named_like_method
 REFUSED     test_struct_member_named_methods
 PASS        test_struct_member_name_no_global_merge
@@ -8388,8 +8388,8 @@ REFUSED     test_struct_super_member_nil_default
 REFUSED     test_struct_super_splat_kwsplat
 PASS        test_struct_to_a_values
 REFUSED     test_struct_to_h_block_composite
-BUILDFAIL   test_struct_to_h_block_key
-BUILDFAIL   test_struct_to_h_block
+PASS        test_struct_to_h_block_key
+PASS        test_struct_to_h_block
 PASS        test_struct_to_h
 PASS        test_struct_value_equality
 REFUSED     test_struct_values_at_float_offset

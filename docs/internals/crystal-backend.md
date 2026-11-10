@@ -7877,6 +7877,25 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 875: adopted the driver's delta run `20261110-082246` (baseline 1,791 PASS) (2026-11-10)
+
+The driver's run at the iteration-873 HEAD reports **PASS 1,791 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 179 / REFUSED 7,155** over 9,159 programs
+(`crystal-corpus-delta`: 9,154 reused verdicts, 5 built).
+`crystal_corpus_gate.sh` PASS with 0 regressions against the 1,786 baseline and
+`crystal_diff_inventory.sh` PASS with the run's 32 DIFF programs matching the 32
+inventory rows (26 structural, 6 environmental). Its five transitions are
+exactly the forward steps 870–873 (`test_struct_to_h_block`,
+`test_struct_to_h_block_key`, `test_struct_member_iterator_names`,
+`test_issue_2956`, `test_issue_3104`, all BUILDFAIL→PASS), with no `-PASS` row.
+`test/crystal_corpus_baseline.txt` is re-baselined in place from the run (order
+and row count unchanged, 5 changed rows). Iteration 874 landed after it, so HEAD
+reads **PASS 1,792 / DIFF 32 / BUILDFAIL 178 / REFUSED 7,155** for the next run
+to confirm. The run's `env.txt` again records Crystal 1.19.1 from the driver's
+PATH (the flake pins 1.21.1; same note as 826/837/840/846/851/855/859/864/869).
+Gate green (`JOBS=12`; manifest unchanged, inventory PASS at 32 rows). No
+experiment note: this step changed no emitter or runtime code.
+
 ### M3 iteration 874: the poly block-form String iterators (1 BUILDFAIL→PASS) (2026-11-10)
 
 A block-taking `each_char`/`each_byte`/`each_line` on a POLY receiver was

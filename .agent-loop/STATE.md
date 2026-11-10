@@ -1,15 +1,40 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 874: the poly block-form String iterators — 1 BUILDFAIL→PASS)
-Base commit: `11d84ac28` (iteration 873; this commit adds 874)
+Last updated: 2026-11-10 (iteration 875: adopted the driver's delta run `20261110-082246`, baseline 1,791 PASS)
+Base commit: `f69cfd317` (iteration 874; this commit adds 875)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,786** adopted from the delta run `20261110-043700` (taken at the
-iteration-868 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
-1.19.1, the driver's PATH compiler). **1,792 at HEAD** (iterations 870–874
-landed after it); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0
+PASS **1,791** adopted from the delta run `20261110-082246` (taken at the
+iteration-873 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
+1.19.1, the driver's PATH compiler). **1,792 at HEAD** (iteration 874 landed
+after it); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0
 rows owed**); BUILDFAIL **178 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
 **7,155** (2,004 emitted). Corpus is **9,159** programs.
-`test/crystal_corpus_baseline.txt` is re-baselined from that run (1,786 PASS).
+`test/crystal_corpus_baseline.txt` is re-baselined from that run (1,791 PASS).
+
+Status (iteration 875, 2026-11-10): **adopted the driver's delta run
+`20261110-082246` (baseline 1,791 PASS)** (no source change).
+The driver's run at the iteration-873 HEAD reports **PASS 1,791 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 179 / REFUSED 7,155** over 9,159 programs
+(`crystal-corpus-delta`: 9,154 reused verdicts, 5 built).
+`crystal_corpus_gate.sh` PASS with 0 regressions against the 1,786 baseline and
+`crystal_diff_inventory.sh` PASS with the run's 32 DIFF programs matching the 32
+inventory rows (26 structural, 6 environmental). Its five transitions are
+exactly the forward steps 870–873 (`test_struct_to_h_block`,
+`test_struct_to_h_block_key`, `test_struct_member_iterator_names`,
+`test_issue_2956`, `test_issue_3104`, all BUILDFAIL→PASS), with no `-PASS` row.
+`test/crystal_corpus_baseline.txt` is re-baselined in place from the run (order
+and row count unchanged, 5 changed rows). Iteration 874 landed after it, so HEAD
+reads **PASS 1,792 / DIFF 32 / BUILDFAIL 178 / REFUSED 7,155** for the next run
+to confirm. The run's `env.txt` again records Crystal 1.19.1 from the driver's
+PATH (the flake pins 1.21.1; same note as 826/837/840/846/851/855/859/864/869).
+Gate green (`JOBS=12`; manifest unchanged, inventory PASS at 32 rows, no new
+DIFF). Next frontier, evidence-ordered: (1) the fresh-array widening family for
+`concat`/`insert`/`push` (iteration 873's measured slice;
+`test/concat_value_unheld_receiver`); (2) the gated `String`/`SpStr` grapheme
+prelude for a DEFINITE String receiver (`grapheme_clusters_alias`,
+`grapheme_on_boxed_string` still stop on other seams); (3) `exit` with a poly
+status (`exit_poly_status`); (4) the nilable-parameter model for `issue_3211`;
+(5) the nil-extension element model itself.
 
 Status (iteration 874, 2026-11-10): **the poly block-form String iterators —
 the receiver's own method as the else arm (1 BUILDFAIL→PASS).**

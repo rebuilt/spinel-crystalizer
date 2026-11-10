@@ -3452,7 +3452,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       user class), and `each_grapheme_cluster` joins the arm —
       `test_poly_string_iter_user_owns_name` BUILDFAIL→**PASS** over a
       four-program manifest delta, 0 regressions, so the next adoption should
-      read **PASS 1,792 / DIFF 32 / BUILDFAIL 178 / REFUSED 7,155**.
+      read **PASS 1,792 / DIFF 32 / BUILDFAIL 178 / REFUSED 7,155**. The
+      driver's delta run `20261110-082246` (at the 873 HEAD) is then ADOPTED:
+      **1,791 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 179 / REFUSED 7,155**,
+      0 regressions against the 1,786 baseline, its five transitions exactly
+      iterations 870–873 (all BUILDFAIL→PASS); the baseline is re-baselined in
+      place and the 32-row inventory is unchanged. Iteration 874 landed after
+      the run, so HEAD reads that **1,792** line.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:
