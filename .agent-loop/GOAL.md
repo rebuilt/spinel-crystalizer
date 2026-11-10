@@ -3209,6 +3209,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       transitions exactly the forward steps 833–836; the baseline is
       re-baselined in place and HEAD (with 838–839) reads **PASS 1,758 / DIFF
       32 / BUILDFAIL 198 / REFUSED 7,169** for the next run to confirm.
+      Iteration 841 measures the gsub/sub backref producer family and lands no
+      source change: a Ruby-faithful Hash-replacement helper (Crystal keeps the
+      matched text on a key miss where Ruby substitutes ""), a run-time `match`
+      dispatch for a String-or-Regexp receiver, and a per-scope backref slot are
+      needed together; the three partial spellings tried each turned a REFUSED
+      program into a build error or a wrong answer, so they were reverted.
+      Counts unchanged at **PASS 1,758 / DIFF 32 / BUILDFAIL 198 / REFUSED
+      7,169**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

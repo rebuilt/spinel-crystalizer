@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-11-09 (iteration 840: adopted the driver's full run `20261109-221525`, baseline 1,755 PASS)
-Base commit: `60c00565b` (iteration 839; this commit adds 840)
+Last updated: 2026-11-09 (iteration 841: gsub/sub producer family measured and parked; no source change)
+Base commit: `badf265ef` (iteration 840; this commit adds 841)
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,755** adopted from the FULL run `20261109-221525` (taken at the
 iteration-836 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions; Crystal
@@ -11,6 +11,32 @@ fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **198 at
 HEAD** (0 are recorded exposures); EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,169 at HEAD**. Corpus is **9,159** programs.
 `test/crystal_corpus_baseline.txt` is re-baselined from that run (1,755 PASS).
+
+Status (iteration 841, 2026-11-09): **the gsub/sub backref producer family —
+measured, no source change.**
+The frontier item was to model `gsub`/`sub` as backref producers. Measured
+CRuby: a no-block `gsub` records its LAST match and `sub` its match (a miss
+records nil); a BLOCK form records per iteration; a Hash replacement replaces a
+key MISS with "" (`"hello".sub(/l+/, {"l"=>1})` is `"heo"`) and a String pattern
+is a literal regexp; `String#match(str)` converts the String with
+`Regexp.new` (metacharacters active) while `Regexp#match(str)` takes the String
+as the subject; `!~` runs the same match as `=~`; `$~` is per FRAME. Three
+spellings were implemented and reverted after measurement: replying `!~`
+through `SpLM.eq(...).nil?` (correct, unlocks only `test_poly_regexp_match_at`,
+which then builds-fails on a `String | Regexp` match dispatch — a bare
+exposure); wrapping no-block `gsub`/`sub` to record last/first match (Crystal's
+Hash-replacement keeps the matched text on a key miss where Ruby substitutes
+"", so `test_sub_gsub_hash_any_values` cannot pass on Crystal's gsub/sub at
+all); and `String#match(String)` → `Regex.new(pat)` (wrong for a POLY receiver
+that may be a Regexp, where the same argument is the subject). The family is
+three coordinated pieces now recorded as the frontier's next rung:
+a Ruby-faithful Hash-replacement helper, a run-time `match` dispatch for a
+String-or-Regexp receiver, and a per-scope (frame-local) backref slot. Counts
+unchanged: **PASS 1,758 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 198 / REFUSED
+7,169**. Recorded in `experiments/2026-11-09-gsub-sub-producer-park.md`. Next
+frontier, evidence-ordered: (1) the next full (driver) run to confirm 1,758; (2)
+the gsub/sub triple above; (3) the per-scope backref slot alone; (4) the
+Hash/Array store kind clusters; (5) the immutable-String `<<` bucket.
 
 Status (iteration 840, 2026-11-09): **adopted the driver's full run
 `20261109-221525` (baseline 1,755 PASS)** (no source change).
