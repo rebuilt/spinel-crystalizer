@@ -467,6 +467,8 @@ typedef struct {
                            through sp_count0 (Ruby's arity/NoMethodError arms). */
   int uses_mut_prepend; /* `prepend` on a maybe-SpStr receiver went through
                            sp_mut_prepend (in place; NoMethodError otherwise). */
+  int uses_to_str_any;  /* `to_str` on a receiver that may be a String went
+                           through sp_to_str_any (Ruby answers the receiver). */
   int uses_class_new;   /* `.new(msg)` on a class VALUE: SpClassName gains a
                            constructor-by-name (the union arms dispatch). */
   int uses_set_backtrace; /* `set_backtrace` on an exception: the Exception
@@ -20528,6 +20530,22 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     nt_arr(g->nt, recv, "elements", &ten);
     if (ten == 0) { buf_puts(b, "([] of Int64)"); return 1; }
   }
+  /* Ruby's `String#to_str` answers the receiver itself, while Crystal's
+     `String` has no `to_str` at all: a receiver that may be a String (an
+     unannotated generic parameter instantiated at one call site with a String,
+     beside another with a wrapper class) or a mutable `SpStr` slot cannot
+     spell `.to_str` directly. The helper's String arm is the receiver and its
+     generic arm calls the receiver's own `to_str` (a user class, a subclass),
+     so both shapes keep Ruby's answer. */
+  if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "to_str") &&
+      (srt == TY_STRING || cr_recv_is_poly_param(g, recv) ||
+       cr_read_may_spstr(g, recv) || cr_ivar_read_is_spstr(g, recv))) {
+    g->uses_to_str_any = 1;
+    buf_puts(b, "sp_to_str_any(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* String transforms on a POLY/UNION receiver (`options.fetch(:protocol,
      "http")` beside an Integer value): the union has no single Crystal
      `sub`/`gsub`/`tr`/`squeeze`/`delete_prefix`, so dispatch in a helper. The
@@ -35473,10 +35491,27 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "  s.prepend(x.to_s)\n"
       "  s\n"
       "end\n"
+      "def sp_mut_prepend(s : String | SpStr, x) : String | SpStr\n"
+      "  if s.is_a?(SpStr)\n"
+      "    s.prepend(x.to_s)\n"
+      "    s\n"
+      "  else\n"
+      "    raise NoMethodError.new(\"undefined method 'prepend' for an instance of String\")\n"
+      "  end\n"
+      "end\n"
       "def sp_mut_prepend(s, x)\n"
       "  raise NoMethodError.new(\"undefined method 'prepend' for an instance of #{sp_ruby_class_name(s)}\")\n"
       "end\n\n");
   }
+
+  /* Ruby's `String#to_str` is the receiver itself. Appended only when used. */
+  if (g.uses_to_str_any) buf_puts(&b,
+    "def sp_to_str_any(v : String) : String\n"
+    "  v\n"
+    "end\n"
+    "def sp_to_str_any(v)\n"
+    "  v.to_str\n"
+    "end\n\n");
 
   if (g.uses_mut_slice) buf_puts(&b,
     "def sp_mut_slice(s : SpStr, i, n) : String?\n"
@@ -36826,6 +36861,17 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  j = i < 0 ? n + i + 1 : i\n"
     "  raise IndexError.new(\"index #{i} out of string\") if j < 0 || j > n\n"
     "  s.insert(j, other)\n"
+    "end\n"
+    "def sp_mut_insert(s : String | SpStr, i : Int, other) : String | SpStr\n"
+    "  if s.is_a?(SpStr)\n"
+    "    n = s.size\n"
+    "    j = i < 0 ? n + i + 1 : i\n"
+    "    raise IndexError.new(\"index #{i} out of string\") if j < 0 || j > n\n"
+    "    s.insert(j, other.to_s)\n"
+    "    s\n"
+    "  else\n"
+    "    raise NoMethodError.new(\"undefined method 'insert' for an instance of String\")\n"
+    "  end\n"
     "end\n\n");
 
   /* Ruby's String#<< / String#concat with an Integer argument appends the

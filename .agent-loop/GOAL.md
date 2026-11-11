@@ -3636,6 +3636,19 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       slot. `test_case_nilable_int_subject` BUILDFAIL→**PASS** byte-identically
       to CRuby over an exactly-one-program manifest delta, so the next adoption
       should read **PASS 1,810 / DIFF 31 / BUILDFAIL 167 / REFUSED 7,149**.
+      Iteration 892 answers `NilClass#rationalize`/`#to_r` as `Rational(0, 1)`
+      (`sp_rat_make(0, 1)`), fixing `test_nil_rationalize_variable`
+      BUILDFAIL→PASS, and iteration 893 gives `String#to_str` a dispatch
+      spelling for a receiver that may be a String (`sp_to_str_any`: a String arm
+      answers the receiver, an unannotated generic arm calls the receiver's own
+      `to_str`) and adds `s : String | SpStr` arms to `sp_mut_prepend`/
+      `sp_mut_insert` — the mutable-string ivar slot is emitted as that union, so
+      `sp_mut_prepend`'s generic raising arm was the overload Crystal picked and
+      the program would have printed the wrong answer.
+      `test_string_prepend_boxed_arg` BUILDFAIL→**PASS** byte-identically over an
+      8-program manifest delta (7 PASS / 1 BUILDFAIL, 0 regressions), so the next
+      adoption should read **PASS 1,812 / DIFF 31 / BUILDFAIL 164 / REFUSED
+      7,150**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

@@ -7912,6 +7912,34 @@ exactly the target, which goes BUILDFAIL→PASS byte-identically to CRuby; a
 EXITDIFF 2, BUILDFAIL 167, REFUSED 7,149. Recorded in
 `experiments/2026-11-10-nilable-int-case-and-tail-read.md`.
 
+### M3 iteration 12 (loop) / 893: `String#to_str` on a maybe-String receiver, and the `String | SpStr` mutator arms (1 BUILDFAIL→PASS) (2026-11-10)
+
+`test/string_prepend_boxed_arg`'s `Buf#prepend(v)` is an UNANNOTATED method (its
+two call sites disagree — a String and a `Buf`), so Crystal monomorphizes it and
+the String instantiation of `v.to_str` fails: `undefined method 'to_str' for
+String`. Ruby's `String#to_str` is the receiver itself, so a zero-argument
+`to_str` whose receiver is a definite `String`, an unannotated poly parameter, or
+a maybe-SpStr read (a local in `spstr_maybe`, or a mutable-string ivar read) now
+emits the gated `sp_to_str_any(v)` pair — a `String` arm answering the receiver
+and an unannotated generic arm calling the receiver's own `to_str`. A plain
+poly/unknown receiver is deliberately not claimed: it may carry a nil member,
+where the generic arm would be a build error instead of Ruby's NoMethodError.
+
+Measuring the hand patch exposed a second, latent seam: the mutable-string ivar
+slot is emitted `String | SpStr` (`@str : String | SpStr`), and `sp_mut_prepend`'s
+GENERIC arm (`def sp_mut_prepend(s, x)` → raise NoMethodError) is the overload
+Crystal picks for that union, so the program would have compiled and printed the
+wrong answer; `sp_mut_insert`, which has no generic arm, surfaced the union as a
+build error instead. Both helpers gain an explicit `s : String | SpStr` arm that
+mutates the SpStr member in place and raises Ruby's NoMethodError for a plain
+String. Manifest delta is exactly the 8 programs that emit those helpers, all
+re-run (7 PASS / 1 BUILDFAIL): the target goes BUILDFAIL→PASS byte-identically
+to CRuby and `test_string_boxed_local_iterator_element` stays at its next seam.
+Zero PASS regressions, no new DIFF; gate green (32-row inventory, ledger
+agree=109 refuse=18 diverge=2). Counts at HEAD: **PASS 1,812 / DIFF 31 /
+EXITDIFF 2 / BUILDFAIL 164 / REFUSED 7,150**. Recorded in
+`experiments/2026-11-10-to-str-any-and-union-mutators.md`.
+
 ### M3 iteration 11 (loop) / 892: `NilClass#rationalize` and `#to_r` (1 BUILDFAIL→PASS) (2026-11-10)
 
 Ruby's `nil.rationalize` and `nil.to_r` both answer `Rational(0, 1)`
