@@ -1,18 +1,18 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 896: a class name is not truncated — the
-name buffers are sized and an oversize name is refused by name — 1
-BUILDFAIL→PASS)
-Base commit: `ad3e55cd2` (iteration 895; this commit adds 896)
+Last updated: 2026-11-11 (iteration 897: `IO#read(nil)` reads the rest of the
+stream — a gated `sp_io_read_may` arm — 1 BUILDFAIL→PASS)
+Base commit: `d9f192324` (iteration 896; this commit adds 897)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
-`.agent-loop/state-archive.md`. Backend status is iteration 893.
+`.agent-loop/state-archive.md`. Backend status is iteration 897.
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,797** adopted from the driver's FULL run `20261110-091117` (taken at
 the iteration-878 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions;
-Crystal 1.19.1, the driver's PATH compiler). **1,815 at HEAD** (iterations 880,
-881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895 and 896 landed after it; iteration 886
+Crystal 1.19.1, the driver's PATH compiler). **1,816 at HEAD** (iterations 880,
+881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896 and
+897 landed after it; iteration 886
 restored the two regressions the driver's run `20261110-191314` reported;
 iteration 891 the nilable-Integer `case` and the nil-tolerant method-tail Array
 read; iteration 892 `NilClass#rationalize`/`#to_r`; iteration 893 `to_str` on a
@@ -20,14 +20,35 @@ maybe-String receiver and the `String | SpStr` `prepend`/`insert` arms;
 iteration 894 `bytesize` on a poly/union receiver and the runtime
 String/Integer dispatch of a POLY append operand; iteration 895 a nil-tolerant
 index read at a callee's receiver use; iteration 896 the class-name buffers are
-sized and an oversize name is refused by name); DIFF
+sized and an oversize name is refused by name; iteration 897 `IO#read(nil)`
+reads the rest of the stream through the gated `sp_io_read_may`); DIFF
 **31** (0 fixable;
 the inventory still carries the stale `test_nil_narrowing_flag_window` row,
-removed at adoption); BUILDFAIL **161 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+removed at adoption); BUILDFAIL **160 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,150** (2,009 emitted). Corpus is
 **9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from run
 `20261110-091117` (1,797 PASS) and is UNCHANGED since (no full run has been
 adopted).
+
+Status (iteration 897 (loop 16), 2026-11-11): **`IO#read(nil)` reads the rest of
+the stream (1 BUILDFAIL→PASS).** Ruby's `read(nil)` consumes the rest of the
+stream and answers `""` at EOF (probed on a file after a partial read and on a
+pipe), where the emitted call routed every length through
+`sp_io_read(io : IO, n : Int)`, so a literal nil, `n = nil` and the block
+parameter `len` of `[nil, 3].each` (analyzer `TY_POLY`, `nullable_int` set) did
+not build. `cr_arg_may_emit_nil` decides whether the EMITTED length may be nil
+(a literal nil, the `nullable_int`/`obj_may_nil` facts, or a local whose single
+write is a nil literal — the shape typed POLY), and that call goes through the
+gated `sp_io_read_may(io : IO, n : Int?) : String?` (`gets_to_end` for nil,
+`sp_io_read` otherwise), emitted only for a program that needs it. The block has
+to sit AFTER the body: the flag is set while the body is emitted, so a header
+placement silently emitted nothing (measured). `test_file_read_nil_length`
+BUILDFAIL→**PASS** byte-identically to CRuby; manifest delta exactly that one
+program; a targeted run over the 160 `.read`/`readpartial` programs reports 18
+PASS / 1 BUILDFAIL / 141 REFUSED with that program the ONE status change, 0
+regressions, no new DIFF. Gate green. Counts at HEAD: **PASS 1,816 / DIFF 31 /
+EXITDIFF 2 / BUILDFAIL 160 / REFUSED 7,150**. Recorded in
+`experiments/2026-11-11-io-read-nil-length.md`.
 
 Status (iteration 896 (loop 15), 2026-11-10): **a class name is not truncated —
 the name buffers are sized and an oversize name is refused by name (1
@@ -240,34 +261,29 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 (iteration 886) and `experiments/2026-11-10-lgamma-sign-baseline-restore.md`.
 
 ## NEXT
-Take `test_file_read_nil_length` (baseline BUILDFAIL): Ruby's `IO#read(nil)`
-reads the rest of the stream, while the emitted call routes every length through
-`sp_io_read(io : IO, n : Int)` (`src/crystal_runtime.h:1165`), so both the
-literal-nil call and the block parameter `len` of `[nil, 3].each` (type
-`Int64 | Nil`) fail to build. Measured at HEAD:
+Take `test_bundle_file_a` (baseline BUILDFAIL): the freshest singleton of the
+BUILDFAIL survey that looks like one seam — `File.binwrite(path, data)` has no
+direct translation (`sp_io_write` covers the instance `write`, and the `sp_io_*`
+helpers are all length/byte-oriented). Measure first:
 
 ```sh
-bin/spinel --target crystal test/file_read_nil_length.rb -S > /tmp/x/fr.cr
-# emitted: p(sp_io_read(f, nil)) ... p(sp_io_read(g, len))
-crystal build -o /tmp/x/fr.bin /tmp/x/fr.cr
-# Error: expected argument #2 to 'sp_io_read' to be Int, not Nil
+bin/spinel --target crystal test/bundle_file_a.rb -S > /tmp/x/bf.cr
+crystal build -o /tmp/x/bf.bin /tmp/x/bf.cr
 ```
 
-The fix is one runtime arm (`def sp_io_read(io : IO, n : Int?)` answering the
-rest of the stream — `gets_to_end`, with Ruby's "" at EOF — for nil, keeping the
-byte-count path otherwise) plus whatever the union call site needs; probe CRuby
-for `read(nil)` at EOF and after a partial read first. Expect 1
-BUILDFAIL→PASS, 0 regressions: the manifest delta must be exactly that program.
+and check whether the first error is only `binwrite` (then one gated helper
+`sp_file_binwrite(path, data) : Int64` answering the byte count, beside
+`sp_file_delete_many`) or a further seam. If it is multi-seam, park it and take
+the next fresh singleton: `test_flock_nonblock_held` (`File::LOCK_EX`),
+`test_comparator_block_arity` (Ruby's key-block arity for `sort`/`min`/`max`
+plus an Int32 comparator), `test_block_local_shadow` (a Crystal name collision
+in a block temp).
 
 Fresh frontier measurement (2026-11-10, at the iteration-896 HEAD): of the 166
 BUILDFAIL programs in run `20261110-215217`, **5 build now and 161 still fail**
 (the run predates iterations 6–15). The still-failing first errors are dominated
 by the parked families — Pointer `copy_from`, boxed-array/hash element kinds,
-union-member dispatch — so the remainder is a singleton tail. Other fresh
-singletons, if the item above turns out to be multi-seam: `test_flock_nonblock_held`
-(`File::LOCK_EX`), `test_comparator_block_arity` (Ruby's key-block arity for
-`sort`/`min`/`max` plus Int32 comparator), `test_block_local_shadow` (Crystal
-name collision in a block temp), `test_bundle_file_a` (`File.binwrite`).
+union-member dispatch — so the remainder is a singleton tail.
 Already measured, do NOT re-measure (parked):
 - `test_nilclass_bool_ops_conversions` is a FIVE-seam program (a nil-only local
   is pinned nilable so `to_a`/`to_h`/`to_c`/`&` all assert or fail, plus a

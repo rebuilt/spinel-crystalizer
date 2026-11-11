@@ -616,6 +616,8 @@ typedef struct {
                            for 0, available bytes otherwise). */
   int uses_io_putc;     /* IO#putc went through sp_io_putc (an Integer
                            codepoint or a String's first character). */
+  int uses_io_read_may; /* IO#read got a maybe-nil length and went through
+                           sp_io_read_may (Ruby reads the rest of the stream). */
   int uses_zip_any;     /* `zip` on a poly/union receiver went through
                            sp_zip_any (Array arm = zip? padding, else
                            NoMethodError). */
@@ -3004,6 +3006,24 @@ static int cr_local_single_write_value(CrGen *g, int read) {
     val = nt_ref(g->nt, w, "value");
   }
   return seen == 1 ? val : -1;
+}
+
+/* True when the EMITTED value of `id` may be nil even though the analyzer
+   typed it POLY/UNKNOWN: a literal nil, a local the nil fact marks (a nilable
+   Int slot, or an object slot a nil write reaches), or a local whose only
+   write is a nil literal (`n = nil`, which the analyzer types POLY). Ruby's
+   IO#read(nil) reads the rest of the stream, so the call site needs the
+   nil-accepting helper. */
+static int cr_arg_may_emit_nil(CrGen *g, int id) {
+  if (id < 0) return 0;
+  if (cr_node_maybe_nil(g, id)) return 1;
+  if (nt_kind(g->nt, id) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, id, "name");
+  Scope *sc = comp_scope_of(g->c, id);
+  LocalVar *lv = (n && sc) ? scope_local(sc, n) : NULL;
+  if (lv && lv->obj_may_nil) return 1;
+  int wv = cr_local_single_write_value(g, id);
+  return wv >= 0 && nt_kind(g->nt, wv) == NK_NilNode;
 }
 
 /* A zero-argument reader of a mutable-string ivar (`h.buf`), scanned from the
@@ -24295,7 +24315,16 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       (srt == TY_IO || cr_recv_is_io_const(g, recv) ||
        cr_recv_is_io_elem(g, recv) || cr_recv_is_io_pipe_element(g, recv)) &&
       !cr_user_method_ok(g, name, srt, 0)) {
-    buf_puts(b, "sp_io_read(");
+    /* Ruby's IO#read(nil) reads the REST of the stream (and answers "" at
+       EOF), where the analyzer types the length POLY because it may be nil.
+       The byte-count helper takes an Int, so a maybe-nil length goes through
+       the nil-accepting arm (emitted only for a program that needs it). */
+    if (cr_arg_may_emit_nil(g, argv[0])) {
+      g->uses_io_read_may = 1;
+      buf_puts(b, "sp_io_read_may(");
+    } else {
+      buf_puts(b, "sp_io_read(");
+    }
     cr_emit_recv(g, recv, b);
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[0], b);
@@ -35803,6 +35832,15 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_strx_any(x, name : String, a : Regex, b : String? = nil) : String\n"
     "  raise NoMethodError.new(\"undefined method '#{name}' for an instance of #{x.class}\")\n"
+    "end\n\n");
+
+  /* Ruby's IO#read(nil) reads the REST of the stream, answering "" at EOF;
+     the byte-count helper takes an Int. Emitted only for a program that passes
+     a maybe-nil length, so no other program's runtime text moves. */
+  if (g.uses_io_read_may) buf_puts(&b,
+    "def sp_io_read_may(io : IO, n : Int?) : String?\n"
+    "  return io.gets_to_end if n.nil?\n"
+    "  sp_io_read(io, n)\n"
     "end\n\n");
 
   /* IO#putc: Crystal's FileDescriptor has no putc; Ruby writes the character

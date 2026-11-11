@@ -7877,6 +7877,32 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 16 (loop) / 897: IO#read(nil) reads the rest of the stream (1 BUILDFAIL→PASS) (2026-11-11)
+
+Ruby's `IO#read(nil)` reads the REST of the stream and answers `""` at EOF
+(probed on a file after a partial read and on a pipe), while the emitted call
+routed every length through `sp_io_read(io : IO, n : Int)`
+(`src/crystal_runtime.h`), so a literal-nil length and a maybe-nil local both
+failed to build: `test/file_read_nil_length.rb` passes `nil`, a local bound to
+nil (`n = nil`), and the block parameter `len` of `[nil, 3].each` (analyzer
+`TY_POLY`, `nullable_int` set). `cr_arg_may_emit_nil` answers whether the
+EMITTED value of the length may be nil (a literal nil, the `nullable_int` /
+`obj_may_nil` facts, or a local whose single write is a nil literal — the shape
+that is typed POLY), and such a call goes through the gated
+`sp_io_read_may(io : IO, n : Int?) : String?` (`gets_to_end` for nil,
+`sp_io_read` otherwise). The helper is emitted only when a program needs it,
+and must sit AFTER the body: the flag is set while the body is emitted, so a
+header placement silently emitted nothing (measured).
+
+`test_file_read_nil_length` goes BUILDFAIL→PASS byte-identically to CRuby.
+Manifest delta is exactly that one program (2,009 emitted / 7,150 refused, both
+totals unchanged); a targeted run over the 160 `.read`/`readpartial` programs
+reports 18 PASS / 1 BUILDFAIL / 141 REFUSED with that program the ONE status
+change, zero PASS regressions, no new DIFF. Gate green (32-row inventory,
+ledger agree=109 refuse=18 diverge=2). Counts at HEAD: PASS 1,816, DIFF 31,
+EXITDIFF 2, BUILDFAIL 160, REFUSED 7,150. Recorded in
+`experiments/2026-11-11-io-read-nil-length.md`.
+
 ### M3 iteration 15 (loop) / 896: a class name is not truncated — the name buffers are sized and oversize is refused (1 BUILDFAIL→PASS) (2026-11-10)
 
 `test_long_class_name_methods` declares a 700-byte class and reaches it by its

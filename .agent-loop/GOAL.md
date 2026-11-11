@@ -3686,6 +3686,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       CRuby (`7`, `21`, `8`), manifest delta exactly that one program, 0
       regressions, so the next adoption should read **PASS 1,815 / DIFF 31 /
       BUILDFAIL 161 / REFUSED 7,150**.
+      Iteration 897 gives `IO#read(nil)` Ruby's rule (it reads the REST of the
+      stream and answers `""` at EOF; probed on a file after a partial read and
+      on a pipe): a literal nil, `n = nil` and the block parameter of
+      `[nil, 3].each` all reach the gated `sp_io_read_may(io, n : Int?)`
+      (`gets_to_end` for nil), decided by `cr_arg_may_emit_nil` —
+      `test_file_read_nil_length` BUILDFAIL→**PASS** byte-identically, manifest
+      delta exactly that program, 0 regressions over the 160
+      `.read`/`readpartial` programs, so the next adoption should read **PASS
+      1,816 / DIFF 31 / BUILDFAIL 160 / REFUSED 7,150**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:
