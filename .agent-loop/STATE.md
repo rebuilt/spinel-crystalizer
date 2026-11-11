@@ -1,54 +1,61 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 885: a maybe-nil CALL argument at a definite parameter asserts — 2 BUILDFAIL→PASS)
-Base commit: `68e325a10` (iteration 884; this commit adds 885)
+Last updated: 2026-11-10 (iteration 886: baseline restore — `Math.lgamma` negative-pole sign; the driver's 2 regressions restored)
+Base commit: `82f5807c2` (iteration 885; this commit adds 886)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
-`.agent-loop/state-archive.md`. Backend status is iteration 885.
+`.agent-loop/state-archive.md`. Backend status is iteration 886.
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,797** adopted from the driver's FULL run `20261110-091117` (taken at
 the iteration-878 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions;
 Crystal 1.19.1, the driver's PATH compiler). **1,804 at HEAD** (iterations 880,
-881, 882, 883, 884 and 885 landed after it); DIFF **32** (0 fixable, 26
-structural / 6 environmental, **0 rows owed**); BUILDFAIL **172 at HEAD**;
-EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,149** (2,009 emitted). Corpus is
-**9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from that
-run (1,797 PASS).
+881, 882, 883, 884 and 885 landed after it; iteration 886 restored the two
+regressions the driver's run `20261110-191314` reported); DIFF **32** (0
+fixable, 26 structural / 6 environmental, **0 rows owed**); BUILDFAIL **172 at
+HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,149** (2,009 emitted). Corpus is
+**9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from run
+`20261110-091117` (1,797 PASS) and is UNCHANGED since (no full run has been
+adopted).
 
-Status (iteration 885, 2026-11-10): **a maybe-nil CALL argument at a definite
-parameter asserts (2 BUILDFAIL→PASS).** `def crash(value) = value.end_with?("o")`
-is emitted with a definite `value : String` while the call site hands it
-`maybe_string(true)` (a user method whose tail is `flag ? "foo" : nil`), which
-Crystal rejects and Ruby passes through to the callee's own use.
-`cr_scan_nilable_params` already widened a parameter for a literal nil and for a
-seedless symbol fold; it now also recognises a call that MAY answer nil
-(`cr_call_may_nil`), widening only when the callee's body TESTS the parameter
-for nil (the guard narrows it). A body that uses it unconditionally keeps its
-definite type and `cr_emit_arg1` asserts the argument through
-`cr_arg_needs_nn` (resolved callee, concretely spelled parameter, no
-`nilable`/`nullable_int` marker, no nil test in the body); `Object#not_nil!`
-exists for every Crystal type, so a site whose inferred type is non-nilable is a
-no-op. Manifest delta 11 programs, all re-run: two BUILDFAIL→PASS
-(`test_issue_3211`, `test_nil_typed_arg_object_param`), eight baselined PASSes
-hold, and the pre-existing DIFF `test_paren_def_body_versions` prints the same
-six lines before and after. The frontier's hash-local item
-(`test_string_hash_alias_block_param_store`) was measured and PARKED: the boxed
-carrier alone does not build, carrier plus an unboxing `<<` arm answers
-`{dirs: "a"}` where CRuby answers `{dirs: "ax"}`, and only the third piece (a
-yielded String as a mutable `SpStr` handle) reaches CRuby's answer. Gate green
+Status (iteration 886, 2026-11-10): **baseline restore only, no new feature
+work.** The driver's full run `20261110-191314` reported
+`crystal_corpus_gate.sh` FAIL with two regressions (`test_issue_3016`,
+`test_issue_3116`, both PASS→DIFF). The emitted programs were unchanged, so the
+divergence was ORACLE drift: the reference `ruby` here is 4.0.9, which answers
+`Math.lgamma` sign `-1` at EVERY negative integer pole (including `-0.0`) and
+`+1` at `+0.0`, while the prelude helper still carried iteration 826's opposite
+measurement (`+1` at the poles, `-1` only at `-0.0`). The interval rule beside it
+(`floor(x)` odd → -1) already reproduces every non-integer row of the probed
+surface, so only the pole arm changed: `sp_lgamma_sign` now answers
+`return -1 if f == x`. A `uses_lgamma` gate on the helper was built and
+REVERTED — it sits in the unconditional prelude, so dropping it from the 2,007
+non-`lgamma` programs changes their text anyway and the manifest delta is the
+whole corpus (2,009 programs) either way; the delta was reviewed instead (a
+non-`lgamma` program differs by exactly that one line) and the six corpus
+programs mentioning `lgamma` all match the baseline, with both regressions
+restored. Note that `test/issue_3016.rb.expected` and
+`test/issue_3116.rb.expected` record the OLD convention and are therefore stale
+against Ruby 4.0.9; they are not edited (CRuby is the corpus oracle). Gate green
 (`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger agree=109 refuse=18
 diverge=2). Counts at HEAD: **PASS 1,804 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 172 / REFUSED 7,149**. Recorded in
-`experiments/2026-11-10-issue-3211-maybe-nil-arg.md` and
-`experiments/2026-11-10-hash-alias-param-store.md`. Next frontier,
-evidence-ordered: (1) the BUILDFAIL survey's largest clusters from run
-`20261110-091117` (the `sp_hash_store_any` fall-through family is now parked
-under the boxed-container model, so take the next cluster); (2) the
-nil-extension element model (`test_nil_narrowing_flag_window`); (3) the
+`experiments/2026-11-10-lgamma-sign-baseline-restore.md`. The next FULL run must
+re-baseline `test/crystal_emission_manifest.txt`'s whole-corpus delta and
+re-run the corpus (an unconditional prelude edit cannot be validated by a
+subset). Next frontier, evidence-ordered: (1) the BUILDFAIL survey's largest
+clusters from run `20261110-091117` (the `sp_hash_store_any` fall-through family
+is now parked under the boxed-container model, so take the next cluster);
+(2) the nil-extension element model (`test_nil_narrowing_flag_window`); (3) the
 Time-in-container readers (`test_time_in_container_accessors`, behind the parked
 `Time#to_r` Rational debt); (4) the boxed `pop`/`shift` `T?` overload, which
 needs a full loop-owned run.
+
+Status (iteration 885, 2026-11-10): a maybe-nil CALL argument at a definite
+parameter asserts (`cr_arg_needs_nn`; 2 BUILDFAIL→PASS). The full paragraph is
+in `docs/internals/crystal-backend.md` (iteration 885) and
+`experiments/2026-11-10-issue-3211-maybe-nil-arg.md`; the hash-local item it
+measured is parked in `BLOCKERS.md` (2026-11-10).
 
 ## NEXT
 

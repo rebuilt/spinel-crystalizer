@@ -3564,6 +3564,20 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       plus an unboxing `<<` arm answers `{dirs: "a"}` where CRuby answers
       `{dirs: "ax"}`, and only the third piece (a yielded String as a mutable
       `SpStr` handle) reaches CRuby's answer.
+      Iteration 886 is a BASELINE RESTORE, not new work: the driver's full run
+      `20261110-191314` reported `test_issue_3016` and `test_issue_3116`
+      PASS→DIFF with unchanged emission, and the cause is ORACLE DRIFT — the
+      reference `ruby` here is 4.0.9, which answers `Math.lgamma` sign `-1` at
+      EVERY negative integer pole (including `-0.0`) and `+1` at `+0.0`, while
+      the prelude helper still carried iteration 826's opposite measurement
+      (`+1` at the poles). The interval rule already reproduces every
+      non-integer row of the probed sign surface, so only the pole arm changed
+      (`return -1 if f == x`); a `uses_lgamma` gate was built and reverted
+      because the helper sits in the unconditional prelude (the manifest delta
+      is the whole corpus either way). Both regressions are restored and the six
+      corpus programs that mention `lgamma` match the baseline, so HEAD stays at
+      **PASS 1,804 / DIFF 32 / BUILDFAIL 172 / REFUSED 7,149** and the next
+      FULL run must re-baseline the manifest.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

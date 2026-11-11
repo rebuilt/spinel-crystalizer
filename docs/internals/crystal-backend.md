@@ -7877,6 +7877,30 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 886: baseline restore — `Math.lgamma`'s sign at negative integer poles (2 regressions restored) (2026-11-10)
+
+The driver's full run `20261110-191314` reported two regressions,
+`test_issue_3016` and `test_issue_3116`, both PASS→DIFF. The emitted programs were
+unchanged, so the divergence is ORACLE drift: the reference `ruby` on this
+machine is 4.0.9, which answers sign **-1 at EVERY negative integer pole**
+(including `-0.0`) and `+1` at `+0.0`, while the prelude helper still carried
+iteration 826's opposite measurement (`+1` at the poles, `-1` only at `-0.0`).
+The interval rule beside it (`floor(x)` odd → -1) reproduces every non-integer
+row of the probed surface (`-0.5`/`-1.5`/`-2.5`/`0.5`/`1.5`/`5.0`), so only the
+integer-pole special case was wrong: `sp_lgamma_sign` now answers
+`return -1 if f == x` after the `x >= 0` arm. A `uses_lgamma` gate on the helper
+was built and REVERTED — it lives in the unconditional prelude, so dropping it
+from the 2,007 non-`lgamma` programs changes their text anyway and the manifest
+delta is the whole corpus (2,009 programs) either way. The delta was reviewed
+instead of subset-verified: an arbitrary non-`lgamma` program differs from its
+previous emission by exactly that one line, and the six corpus programs that
+mention `lgamma` all match the baseline, with both regressions restored to PASS.
+Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger
+agree=109 refuse=18 diverge=2). The next FULL run must re-baseline the manifest
+and the corpus (an unconditional prelude edit cannot be validated by a subset).
+Counts at HEAD (the two regressions restored, no new work):
+**PASS 1,804 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 172 / REFUSED 7,149**.
+
 ### M3 iteration 885: a maybe-nil CALL argument at a definite parameter asserts (2 BUILDFAIL→PASS) (2026-11-10)
 
 `def crash(value) = value.end_with?("o")` is emitted with a definite

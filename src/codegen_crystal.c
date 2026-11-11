@@ -33325,14 +33325,16 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n\n");
   /* Ruby's Math.lgamma answers [log|Gamma(x)|, sign]; Crystal's answers the log
      alone (and has no lgamma_r). The sign is +1 for x > 0, -1 for x < 0 in the
-     interval floor(x) odd (the sign of Gamma flips each unit interval), and +1
-     at the non-positive integer poles (CRuby's convention); -0.0 is -1. */
+     interval floor(x) odd (the sign of Gamma flips each unit interval), and -1
+     at EVERY negative integer pole (`Math.lgamma(-1.0)` -> -1 in CRuby 4.0.9;
+     the earlier +1 spelling drifted against the run-time oracle and regressed
+     `test_issue_3016`/`test_issue_3116`); +0.0 is +1 and -0.0 is -1. */
   buf_puts(&b,
     "def sp_lgamma_sign(x : Float64) : Int32\n"
     "  return -1 if x == 0 && (1.0 / x) < 0\n"
     "  return 1 if x >= 0\n"
     "  f = x.floor\n"
-    "  return 1 if f == x\n"
+    "  return -1 if f == x\n"
     "  (f.to_i % 2 == 0) ? 1 : -1\n"
     "end\n\n");
   /* Ruby's Integer#round/ceil/floor/truncate(ndigits): n >= 0 is self, n < 0
