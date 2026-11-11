@@ -1,66 +1,65 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 882: Struct's Enumerable surface — 1 BUILDFAIL→PASS)
-Base commit: `b16d9c5ff` (iteration 881; this commit adds 882)
+Last updated: 2026-11-10 (iteration 883: stored blockless pair enumerator — 1 BUILDFAIL→PASS)
+Base commit: `a79987ab4` (iteration 882; this commit adds 883)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
-`.agent-loop/state-archive.md`. Backend status is iteration 882.
+`.agent-loop/state-archive.md`. Backend status is iteration 883.
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,797** adopted from the driver's FULL run `20261110-091117` (taken at
 the iteration-878 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions;
-Crystal 1.19.1, the driver's PATH compiler). **1,800 at HEAD** (iterations 880,
-881 and 882 landed after it); DIFF **32** (0 fixable, 26 structural / 6
-environmental, **0 rows owed**); BUILDFAIL **176 at HEAD**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,150** (2,009 emitted). Corpus is **9,159**
+Crystal 1.19.1, the driver's PATH compiler). **1,801 at HEAD** (iterations 880,
+881, 882 and 883 landed after it); DIFF **32** (0 fixable, 26 structural / 6
+environmental, **0 rows owed**); BUILDFAIL **175 at HEAD**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,149** (2,009 emitted). Corpus is **9,159**
 programs. `test/crystal_corpus_baseline.txt` is re-baselined from that run
 (1,797 PASS).
 
-Status (iteration 882, 2026-11-10): **a Struct instance answers Enumerable
-(1 BUILDFAIL→PASS).** The analyzer models `each`/`each_pair`/`each_with_index`
-on a Struct (`synth_struct_each`) but `cr_emit_class` walks the class body's
-AST, so the emitted class had none of them: `each_with_index` was a build error
-and a UNION receiver (`[pt, [10, 20]]`, arms Point and Array) could not call
-`each` at all. A pure Struct now emits `include Enumerable(<member union>)`,
-`def each(&)`, a no-block `def each : Enumerator(<union>)` and
-`def each_with_index : Enumerator(Tuple(<union>, Int32))`; Crystal overloads on
-block presence, so the blockless forms answer the runtime materialized
-Enumerator as Ruby does. A member named after any Enumerable method keeps the
-struct's accessor precedence, and a Struct ancestor (which already inherits the
-module and `each`) is skipped. The blockless-`each` path (`__enum_to_a`) is
-answered as `(recv).to_a` and refused when the value only reaches
-`next`/`peek`/`rewind`. Manifest delta is exactly the 50 emitted `Struct.new`
-programs; all 451 Struct-using programs were re-run: target
-`test_poly_each_struct_reaches` BUILDFAIL→**PASS** (byte-identical to CRuby),
-`test_struct_each_with_index_blockless` REFUSED→BUILDFAIL exposure, 0 PASS
-regressions. Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows,
-ledger agree=109 refuse=18 diverge=2). Counts at HEAD: **PASS 1,800 / DIFF 32 /
-EXITDIFF 2 / BUILDFAIL 176 / REFUSED 7,150**. Recorded in
-`experiments/2026-11-10-struct-enumerable.md`. Next frontier,
-evidence-ordered: (1) the STORED blockless pair enumerator's `.next` (the
-analyzer's inserted `to_a` materializes an Array; `[1, 2].each_with_index` has
-the same gap, so it is a whole-corpus rung); (2) the rest of the handle model —
-the `String`/`SpStr` split is still observable in a mixed container (the
-`Hash#[]=` and `copy_from` clusters); (3) the nilable-parameter model for
-`issue_3211`; (4) the nil-extension element model itself
-(`test_nil_narrowing_flag_window`); (5) the `Hash#[]=` key/value-kind clusters
-from the BUILDFAIL survey.
+Status (iteration 883, 2026-11-10): **a stored blockless pair enumerator is
+Ruby's Enumerator (1 BUILDFAIL→PASS).** The blockless `each_with_index` arm
+always materialized an `Array(Tuple(elem, Int32))`, which a chain needs but a
+stored value cannot use: `e = arr.each_with_index; e.next` has no `next` on an
+Array. A value use that is not another call's receiver (the same
+`g->cur_ctx.value && !chain_recv` split `cr_emit_with_index_chain` uses) now
+emits `Enumerator.new(... each_with_index.map { |e, i| [e, i.to_i64] }.to_a)` —
+the runtime wrapper's next/peek/rewind and whole-pair size — while a chain keeps
+the Array. The analyzer rewrites the Struct shape to the same call
+(`pr.each_with_index` becomes `pr.to_a().each_with_index`), so both receivers
+take the one arm. Manifest delta is exactly one program (no other emitted
+program holds a value-position blockless `each_with_index`); the target
+`test_struct_each_with_index_blockless` goes REFUSED→**PASS** byte-identical to
+CRuby, and the 143-program
+`*each_with_index*`/`*enumerator*`/`*with_index*`/`struct_each*` subset shows
+that single transition. 0 PASS regressions. Gate green (`JOBS=12`; manifest
+PASS, inventory PASS at 32 rows, ledger agree=109 refuse=18 diverge=2). Counts
+at HEAD: **PASS 1,801 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 175 / REFUSED 7,149**.
+Recorded in `experiments/2026-11-10-stored-pair-enumerator.md`. Next frontier,
+evidence-ordered: (1) the mixed-kind container STORE clusters from the
+BUILDFAIL survey (largest cluster 3, the `copy_from` nilable element); (2) the
+rest of the handle model — the `String`/`SpStr` split is still observable in a
+mixed container (`test_string_hash_alias_block_param_store`); (3) the
+nilable-parameter model for `issue_3211`; (4) the nil-extension element model
+itself (`test_nil_narrowing_flag_window`); (5) the Time-in-container readers
+(`test_time_in_container_accessors`, behind the parked `Time#to_r` Rational
+debt).
 
 ## NEXT
 
-The STORED blockless pair enumerator: `e = arr.each_with_index` then `e.next`
-(and `e.peek`/`e.rewind`) is Ruby's materialized Enumerator, but the analyzer
-materializes the stored chain with an inserted `.to_a`, so the emitted value is
-an `Array(Tuple(ev, Int32))` and `.next` is a build error — probed on
-`[1, 2].each_with_index` AND on a Struct (`test_struct_each_with_index_blockless`
-is iteration 882's recorded REFUSED→BUILDFAIL exposure, and its ONLY remaining
-obstacle). Cheapest discriminating experiment: emit
-`f = [1, 2].each_with_index; p f.class; p f.next` and confirm the inserted
-`.to_a`; then make the value-position materialization of a blockless pair chain
-answer the runtime `Enumerator` (`cr_emit_with_index_chain`'s
-`g->cur_ctx.value && !chain_recv` arm never fires because the inserted `to_a`
-makes the node a chain) while keeping the plain `.to_a` terminal for an eager
-use. A named refusal is the fallback where the receiver cannot be materialized.
+The mixed-kind container STORE clusters from the BUILDFAIL survey of run
+`20261110-091117`: `test_hash_store_via_local_from_param_element` (`r =
+block[:attrs].dup; r["y"] = "2"`), `test_array_aset_boxed_index_widens`, and
+`test_string_hash_alias_block_param_store`. A store of a foreign KIND into a
+typed container (`Hash(Symbol, …)#[]=` given a String key, `Array(Int64)#[]=`
+given a String value) is the boxed-container model BLOCKERS.md records, but
+these also fail with the store written DIRECTLY through the element read
+(`block[:attrs]["y"] = "2"`), which is the cheaper first slice. Cheapest
+experiment: emit that direct form (`bin/spinel --target crystal ... -S`),
+`crystal build` it, and read the first error to learn whether the store reaches
+the literal and which arm (`sp_hash_store_any`/`sp_store_any`) was chosen; then
+decide between a pre-pass that widens the literal (as `cr_const_hash_widens`
+does for constants) and the full boxed model. A named refusal is the fallback.
+One program's mechanism per turn.
 
 ## Tree note (other writer)
 

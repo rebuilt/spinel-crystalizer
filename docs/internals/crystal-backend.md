@@ -7877,6 +7877,31 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 883: a stored blockless pair enumerator is Ruby's Enumerator (1 BUILDFAIL→PASS) (2026-11-10)
+
+The blockless `each_with_index` arm always materialized an
+`Array(Tuple(elem, Int32))` (`.each_with_index().to_a`) so the pair chains above
+it could consume an Array. That is right for a chain, but wrong for a VALUE: an
+`e = arr.each_with_index` stored and then read through Ruby's
+external-iteration surface (`e.next`, `e.peek`, `e.rewind`) needs the
+materialized Enumerator, and an Array has no `next` at all, so the emitted
+program was a build error. The arm now splits on the same predicate
+`cr_emit_with_index_chain` already uses — a value use that is not another
+call's receiver (`g->cur_ctx.value && !chain_recv`) — and emits
+`Enumerator.new(<recv>.each_with_index.map { |e, i| [e, i.to_i64] }.to_a)`, the
+runtime wrapper's next/peek/rewind plus the whole-pair `size`; a chain keeps the
+Array materialization, which is what the `to_a`/`map`/`sort_by.with_index`
+consumers expect. The analyzer rewrites the Struct shape to the same call
+(`pr.each_with_index` becomes `pr.to_a().each_with_index`), so both receivers
+take the one arm. Manifest delta is exactly one program, because no other
+emitted program in the corpus holds a value-position blockless
+`each_with_index`; the target `test_struct_each_with_index_blockless` goes
+REFUSED→PASS byte-identical to CRuby and the 143-program
+`*each_with_index*`/`*enumerator*`/`*with_index*`/`struct_each*` subset reports
+that one transition and nothing else. Gate green (`JOBS=12`; manifest PASS,
+inventory PASS at 32 rows, ledger agree=109 refuse=18 diverge=2). Counts at
+HEAD: **PASS 1,801 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 175 / REFUSED 7,149**.
+
 ### M3 iteration 882: Struct's Enumerable surface (`each`, blockless `each`, `each_with_index`) (1 BUILDFAIL→PASS) (2026-11-10)
 
 `test/poly_each_struct_reaches` walks a union of a Struct and an Array

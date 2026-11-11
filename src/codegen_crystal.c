@@ -24336,9 +24336,27 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   /* A blockless each_with_index is a pair Enumerator in Ruby. Crystal's is a
      lazy Iterator with no sort_by/size and without Ruby's Enumerable shape, so
      materialize it to an Array of {element, index} Tuples -- what the
-     sort_by.with_index desugar and the to_a/to_h/reduce chains expect. */
+     sort_by.with_index desugar and the to_a/to_h/reduce chains expect.
+
+     A VALUE use that is not the receiver of another call (`e =
+     arr.each_with_index`, then `e.next`) is Ruby's MATERIALIZED Enumerator:
+     the Array has no next/peek/rewind at all, so the value goes through the
+     runtime Enumerator (the whole-pair count, and the external-iteration
+     surface). A CHAIN (`.to_a`, `.map { }`) keeps the Array materialization,
+     which is what the blockless pair chains above consume. */
   if (recv >= 0 && block < 0 && sp_streq(name, "each_with_index") &&
       ty_is_array(comp_ntype(g->c, recv))) {
+    int par = g->parent ? g->parent[id] : -1;
+    int chain_recv = par >= 0 && nt_kind(g->nt, par) == NK_CallNode &&
+                     nt_ref(g->nt, par, "receiver") == id;
+    if (g->cur_ctx.value && !chain_recv) {
+      int e1 = g->tmp_seq++, e2 = g->tmp_seq++;
+      buf_puts(b, "Enumerator.new(");
+      cr_emit_recv(g, recv, b);
+      buf_printf(b, ".each_with_index.map { |__wi%d, __wi%d| [__wi%d, __wi%d.to_i64] }.to_a)",
+                 e1, e2, e1, e2);
+      return 1;
+    }
     cr_emit_recv(g, recv, b);
     buf_puts(b, ".each_with_index().to_a");
     return 1;

@@ -3524,6 +3524,17 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       (`test_struct_each_with_index_blockless`, whose next seam is the STORED
       blockless pair enumerator's `.next`), so the next adoption should read
       **PASS 1,800 / DIFF 32 / BUILDFAIL 176 / REFUSED 7,150**.
+      Iteration 883 closes that seam: the blockless `each_with_index` arm split
+      on `g->cur_ctx.value && !chain_recv` like `cr_emit_with_index_chain`, so
+      a STORED value is the runtime `Enumerator`
+      (`Enumerator.new(... each_with_index.map { |e, i| [e, i.to_i64] }.to_a)`,
+      next/peek/rewind and the whole-pair size) while a chain keeps the Array
+      materialization; the Struct shape reaches the same arm through the
+      analyzer's `pr.to_a().each_with_index` rewrite. Manifest delta is exactly
+      the target, `test_struct_each_with_index_blockless` REFUSED→**PASS** over
+      a 143-program `each_with_index`/enumerator/with_index subset with no other
+      transition, so the next adoption should read **PASS 1,801 / DIFF 32 /
+      BUILDFAIL 175 / REFUSED 7,149**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:
