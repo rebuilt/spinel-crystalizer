@@ -3106,6 +3106,16 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       — `test/iter_bound_evaluated_once` BUILDFAIL→PASS over a two-program
       manifest delta, so HEAD reads **1,829 PASS, DIFF 31**, BUILDFAIL **148**,
       REFUSED **7,150**.
+      Iteration 911 ends the poly-setter arm's LOCAL-receiver restriction: a
+      CALL receiver is bound once (`__spsetrN`) and, in VALUE position, the
+      argument is bound after it and ANSWERED (Crystal's `o.x = v` answers the
+      writer's own value), with a `when Hash` arm for `default=` through
+      `sp_hash_default_set`; a `default` READ on a `TY_POLY` receiver dispatches
+      per program class plus Hash; and the runtime reopens `class Hash(K, V)`
+      with `sp_default=`/`default` (Crystal has neither) whose value also feeds
+      `@block`, so `Hash#[]` answers it — `test/poly_writer_builtin_default`
+      BUILDFAIL→PASS, so HEAD reads **1,830 PASS, DIFF 31**, BUILDFAIL **147**,
+      REFUSED **7,150**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

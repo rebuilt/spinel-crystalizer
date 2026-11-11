@@ -1,8 +1,8 @@
 # Loop state
 
-Last updated: 2026-11-11 (iteration 910: a rebinding to `[]` keeps the
-declaration's array carrier — 1 BUILDFAIL→PASS)
-Base commit: `31ba86262` (iteration 909; this commit adds 910)
+Last updated: 2026-11-11 (iteration 911: a union setter and Hash defaults —
+1 BUILDFAIL→PASS)
+Base commit: `8304d1cb8` (iteration 910; this commit adds 911)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -10,7 +10,7 @@ item and the exact read ranges; the per-iteration status history moved to
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,797** adopted from the driver's FULL run `20261110-091117` (taken at
 the iteration-878 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions;
-Crystal 1.19.1, the driver's PATH compiler). **1,829 at HEAD** (iterations 880,
+Crystal 1.19.1, the driver's PATH compiler). **1,830 at HEAD** (iterations 880,
 881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896, 897,
 898, 899 and 901 landed after it, and iteration 900; iteration 886
 restored the two regressions the driver's run `20261110-191314` reported;
@@ -42,14 +42,38 @@ predicate and a new `sp_sub_any` arm; iteration 909 a computed
 `instance_variable_set` write of a mutable String widens the slot to
 `String | SpStr` and keeps the handle); iteration 910 a rebinding to a bare
 `[]` spells the same element type its declaration chose, so the local's
-Crystal slot keeps one carrier; DIFF
+Crystal slot keeps one carrier; iteration 911 a setter on a CALL receiver binds
+it once and answers its argument, with a `Hash` arm for `default=` and the
+gated Hash default runtime; DIFF
 **31** (0 fixable;
 the inventory still carries the stale `test_nil_narrowing_flag_window` row,
-removed at adoption); BUILDFAIL **148 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+removed at adoption); BUILDFAIL **147 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,150** (2,009 emitted). Corpus is
 **9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from run
 `20261110-091117` (1,797 PASS) and is UNCHANGED since (no full run has been
 adopted).
+
+Status (iteration 911 (loop 30), 2026-11-11): **a union setter and Hash
+defaults (1 BUILDFAIL→PASS).**
+`test/poly_writer_builtin_default` calls `counted_default(t).default =
+next_value` on a `DefaultOwner | Hash` union. Four measured pieces: the
+poly-setter arm accepts a CALL receiver (bound once in `__spsetrN`; in VALUE
+position the argument is bound into `__spsetvN` after the receiver and
+ANSWERED, because Crystal's `o.x = v` answers the writer's own value while Ruby
+answers the argument); the same arm gains a `when Hash` arm for `default=` only
+(`sp_hash_default_set`, boxing for the `Hash(K, SpValue)` carrier; a `when
+Hash` arm over a union with no Hash member compiles, so no union-member
+evidence was needed); a `default` READ on a `TY_POLY` receiver dispatches per
+program class plus Hash, else Ruby's NoMethodError; and the runtime reopens
+`class Hash(K, V)` with `sp_default=`/`default` (Crystal has neither) whose
+stored value also feeds `@block`, so `Hash#[]` answers it — plus
+`sp_aref_any`'s Hash arm becoming `has_key? ? h[k]? : h.default` and accepting
+a SYMBOL key. Manifest delta exactly two programs (the target and
+`test_nullable_poly_hash_arg_unbox`, re-run byte-identical); a 28-program
+subset shows one transition, the target, with no other status change. Gate
+green, no new DIFF, no regression. Counts at HEAD: **PASS 1,830 / DIFF 31 /
+EXITDIFF 2 / BUILDFAIL 147 / REFUSED 7,150**. Recorded in
+`experiments/2026-11-11-poly-writer-builtin-default.md`.
 
 Status (iteration 910 (loop 29), 2026-11-11): **a rebinding to `[]` keeps the
 declaration's array carrier (1 BUILDFAIL→PASS).**
@@ -570,40 +594,35 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 (iteration 886) and `experiments/2026-11-10-lgamma-sign-baseline-restore.md`.
 
 ## NEXT
-Take `test/poly_writer_builtin_default` (BUILDFAIL; measured this turn as the
-next non-parked singleton). At this HEAD the emitted program fails with
-`undefined method 'default=' for Hash(SpValue, SpValue) (compile-time type is
-(DefaultOwner | Hash(SpValue, SpValue)))` at
-`counted_default(t).default=(next_value())` — the `t.default = v` call the
-method `default_assign`/`default_statement` make. Three measured pieces:
-1. the existing poly-setter dispatch (iteration 341, `cr_emit_call_special`)
-   fires only when `srt == TY_POLY` AND the receiver is a LOCAL read; here the
-   receiver is a CALL (`counted_default(t)`, an identity forwarder whose side
-   effects the test COUNTS — `[$receivers, $values, ...]` must be exact), so the
-   receiver needs a single-evaluation temp and the else arm must name that temp;
-2. the union also has a builtin Hash arm: `{}` is the boxed
-   `Hash(SpValue, SpValue)` and Ruby's `Hash#default=` stores a value there
-   (Crystal's `Hash#default=` exists but its `V` is `SpValue`, so the operand
-   boxes), while the read `builtin[:missing]` must answer it;
-3. `default_target` returns `DefaultOwner | Hash`, so the arms are the program's
-   classes with that writer plus Hash. Gate the Hash arm on evidence that the
-   receiver union can hold a Hash (do not add it unconditionally — the earlier
-   `test_poly_attr_writer` PASS relies on the else arm raising NoMethodError).
-If the union evidence needs more than this (an emitted-union member list), park
-it in BLOCKERS.md with that unblock and take the survey's next singleton:
-`scripts/crystal_buildfail_survey.sh <run-dir>`, never re-measuring the items
-listed under "Already measured, do NOT re-measure" below.
+Take `test/boxed_transform_poly_answer` (BUILDFAIL, the survey's largest
+singleton of the family iteration 911 just opened: `undefined method 'strip'
+for Int64 (compile-time type is (…))`). Its receiver is a POLY/union local
+whose members include a scalar, so Crystal answers the String transform on a
+union that has no common `strip`. The pieces to measure first (a hand-patched
+emitted `.cr` before any C edit, as in
+`experiments/2026-11-11-poly-writer-builtin-default.md`):
+1. which member kinds the analyzer's answer actually spans (a `CR_DBG` print
+   on the call's `srt`, plus the emitted union spelling);
+2. whether the existing `sp_strx_any` family (iteration 640) already carries
+   the arm — a String/mutable-String arm and a per-kind raising arm — or
+   whether the transform needs its own helper (Ruby answers NoMethodError on a
+   scalar);
+3. that the same `when <Class>` arm trick iteration 911 measured (a dead arm
+   over a union with no such member compiles) covers the program-class members.
+If the answer needs a runtime kind list the emitter cannot name, park it in
+BLOCKERS.md with that unblock and take the survey's next singleton:
+`scripts/crystal_buildfail_survey.sh .agent-loop/corpus/20261111-043313`,
+never re-measuring the items listed under "Already measured, do NOT re-measure"
+below.
 
-Frontier note (measured 2026-11-11, iteration 900 over the 158 BUILDFAIL rows
-of the then-adopted baseline): a local probe reports 149 still BUILDFAIL and 27
-emitting-and-building (stale rows). The clusters are the parked ones — 4
-programs in the `sp_box`/class-value group, 4 in the boxed-hash `[]=` key/value
-kinds, 2 `Pointer#copy_from`, 2 `Array(Int64)#<<` with a foreign kind — plus
-singletons. The un-reviewed singletons are `test_ivar_set_shared_string_slot`
-(landed at iteration 909), `test_iter_bound_evaluated_once` (landed at 910),
-`test_local_read_before_widen` (parked at 910) and
-`test_int_step_blockless_enumerator` (parked on `SpIntEnum`). Do not re-measure
-the parked list below.
+Frontier note (measured 2026-11-11, the survey over run `20261111-043313`'s
+151 BUILDFAIL rows): the >= 2 clusters are ALL parked — `[] for Int64`
+(`test_dup_untyped_index_write_shape`, the boxed-local/union-member model), the
+boxed-hash `[]=` key/value kinds (`test_string_hash_alias_block_param_store`,
+`test_hash_store_via_local_from_param_element`, the boxed-container model), the
+`Pointer#copy_from` `Array#concat` pair, and `Array(Int64)#<<` with a foreign
+kind (`test_value_leaves_logic`, the parameter is emitted UNANNOTATED). The
+rest are 141 singletons, many of them the same "method on a union" shape.
 
 Planned residual from iteration 907 (not a corpus program): an `ENV.fetch` miss
 whose KeyError#receiver is read answers nil where Ruby answers `ENV`, because
@@ -620,9 +639,15 @@ still goes through `sp_unbox_s`'s copy, so a program that stores a non-mutable
 String through `instance_variable_set` and then mutates the reader keeps
 Ruby's copy-on-write divergence — no corpus program does that.
 
-Next after it, in order: the singleton BUILDFAILs of the survey
-(`scripts/crystal_buildfail_survey.sh <run-dir>`), never re-measuring the items
-listed under "Already measured, do NOT re-measure" below.
+Planned residual from iteration 911 (not a corpus program): `Hash#default` on a
+`Hash.new(4)`-style hash still answers nil, because the stored value the reopen
+reads is only set by `default=` (the construction-time default stays in
+Crystal's `@block`).
+
+> Measured and landed at iteration 911: `test/poly_writer_builtin_default` (a
+> CALL-receiver setter, the argument-answer rule, a `Hash` arm for `default=`
+> and the gated Hash default runtime — see
+> `experiments/2026-11-11-poly-writer-builtin-default.md`).
 
 > Measured and PARKED at iteration 910: `test/local_read_before_widen` (read,
 > not landed). Its `b3`/`b11` families read a local BEFORE the statement that

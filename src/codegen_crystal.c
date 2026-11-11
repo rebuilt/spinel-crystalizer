@@ -660,6 +660,10 @@ typedef struct {
   int uses_aref_any;    /* an index read on a poly/union receiver went through
                            sp_aref_any (Hash arm answers Ruby's nil-or-value
                            read, else NoMethodError). */
+  int uses_hash_default; /* Ruby's Hash#default / #default= reached a receiver
+                           the union spells as a Hash: the runtime reopens
+                           Hash with sp_default=/default (Crystal has neither
+                           a settable default nor a default reader). */
   int uses_str_sub_nil; /* a definite String's sub/gsub got a maybe-nil pattern
                            or replacement and went through sp_str_sub_nil,
                            which raises Ruby's TypeError for the nil arm. */
@@ -19301,11 +19305,15 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
        from a method whose explicit `return` and tail disagree), so the emitted
        `[]` is a build error while Ruby answers the Hash's nil-or-value read.
        The gated helper dispatches on the runtime kind. Restricted to a String
-       key and to a LOCAL whose single write is a CALL (whose return the
-       analyzer widened), because a poly value can also be a Struct or a
-       program object with its own `[]`; gated off any program-defined `[]`. */
+       or Symbol key and to a LOCAL whose single write is a CALL (whose return
+       the analyzer widened), because a poly value can also be a Struct or a
+       program object with its own `[]`; gated off any program-defined `[]`. A
+       Symbol key also marks the receiver as possibly the BOXED Hash(SpValue,
+       SpValue) carrier, whose key must be boxed (the helper's boxed arm). */
     if ((rt == TY_POLY || rt == TY_UNKNOWN) && argc == 1 &&
-        comp_ntype(g->c, argv[0]) == TY_STRING &&
+        (comp_ntype(g->c, argv[0]) == TY_STRING ||
+         comp_ntype(g->c, argv[0]) == TY_SYMBOL ||
+         nt_kind(g->nt, argv[0]) == NK_SymbolNode) &&
         nt_kind(g->nt, argv[0]) != NK_RangeNode &&
         !cr_node_is_spvalue(g, recv) && !cr_recv_boxed(g, recv) &&
         nt_kind(g->nt, recv) == NK_LocalVariableReadNode &&
@@ -19320,6 +19328,9 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
         int sov = g->nil_ok;
         g->uses_aref_any = 1;
         g->uses_named_error = 1;
+        if (comp_ntype(g->c, argv[0]) == TY_SYMBOL ||
+            nt_kind(g->nt, argv[0]) == NK_SymbolNode)
+          g->uses_hash_default = 1;
         g->nil_ok = 0;
         buf_puts(b, "sp_aref_any(");
         cr_emit_recv(g, recv, b);
@@ -23686,6 +23697,54 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's `Hash#default` reader on a POLY receiver whose other member is a
+     program class with its own `default` reader: Crystal's union has no common
+     `default`, so dispatch per class; the Hash arm reads the value `default=`
+     stored (the runtime's Hash reopen), and the else arm raises Ruby's
+     NoMethodError. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "default") &&
+      srt == TY_POLY && !cr_node_is_spvalue(g, recv)) {
+    int any = 0;
+    for (int i = 0; i < g->c->nclasses && !any; i++) {
+      ClassInfo *cl = &g->c->classes[i];
+      for (int k = 0; k < cl->nreaders; k++)
+        if (cl->readers[k] && sp_streq(cl->readers[k], "default")) { any = 1; break; }
+      for (int q = 1; !any && q < g->c->nscopes; q++) {
+        Scope *qs = &g->c->scopes[q];
+        if (qs->class_id == i && !qs->is_cmethod && qs->name &&
+            sp_streq(qs->name, "default"))
+          any = 1;
+      }
+    }
+    if (any) {
+      int t = g->tmp_seq++;
+      g->uses_no_method_error = 1;
+      g->uses_hash_default = 1;
+      buf_printf(b, "(case __spdg%d = ", t);
+      cr_emit_recv(g, recv, b);
+      for (int i = 0; i < g->c->nclasses; i++) {
+        ClassInfo *cl = &g->c->classes[i];
+        int has = 0;
+        for (int k = 0; k < cl->nreaders; k++)
+          if (cl->readers[k] && sp_streq(cl->readers[k], "default")) { has = 1; break; }
+        for (int q = 1; !has && q < g->c->nscopes; q++) {
+          Scope *qs = &g->c->scopes[q];
+          if (qs->class_id == i && !qs->is_cmethod && qs->name &&
+              sp_streq(qs->name, "default"))
+            has = 1;
+        }
+        if (!has) continue;
+        char cb[CR_CLASSNAME_CAP];
+        cr_emitted_class_name(g->c, i, cb, sizeof cb);
+        buf_printf(b, "\nwhen %s then __spdg%d.default", cb, t);
+      }
+      buf_printf(b, "\nwhen Hash then __spdg%d.default", t);
+      buf_printf(b, "\nelse raise NoMethodError.new(\"undefined method 'default' "
+                    "for an instance of \" + __spdg%d.class.to_s)\nend)", t);
+      return 1;
+    }
+  }
+
   /* A SETTER on a POLY receiver: only some classes in the union have the
      writer, and Ruby raises NoMethodError on the others (`obj.x = v` with
      `obj : Foo | Bar`, Bar having no `x`). A bare call is a build error in
@@ -23695,7 +23754,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       name && strlen(name) > 1 && name[strlen(name) - 1] == '=' &&
       /* a comparison operator (`==`, `===`, `!=`, `<=`, `>=`) is not a setter */
       strchr("=!<>", name[strlen(name) - 2]) == NULL &&
-      nt_kind(g->nt, recv) == NK_LocalVariableReadNode &&
+      (nt_kind(g->nt, recv) == NK_LocalVariableReadNode ||
+       nt_kind(g->nt, recv) == NK_CallNode) &&
       !cr_node_is_spvalue(g, recv)) {
     char wn[128];
     snprintf(wn, sizeof wn, "%s", name);
@@ -23704,6 +23764,11 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
        (recorded in writers[]) or through its own `def x=(v)`. */
     char wf[136];
     snprintf(wf, sizeof wf, "%s=", wn);
+    /* Ruby's Hash answers `default=` (the value a MISSING key returns); no
+       other Hash writer is modelled, so an ordinary poly writer keeps raising
+       on a member that lacks it. */
+    int hash_arm = sp_streq(name, "default=") &&
+                   !cr_user_method_ok(g, name, TY_POLY, 0);
     int any = 0;
     for (int i = 0; i < g->c->nclasses && !any; i++) {
       ClassInfo *cl = &g->c->classes[i];
@@ -23715,10 +23780,33 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
           any = 1;
       }
     }
-    if (any) {
+    if (any || hash_arm) {
+      /* A CALL receiver is not a side-effect-free read: bind it once and spell
+         every arm through the temp. Ruby runs the receiver, then the argument,
+         then the writer; in VALUE position the argument is bound after the
+         receiver and ANSWERED (`o.x = v` is v, while Crystal's setter call
+         answers the writer's own value). A local receiver stays as it was -- the
+         setter-value wrapper in cr_emit_expr answers the argument for it. */
+      int call_recv = nt_kind(g->nt, recv) == NK_CallNode;
+      int valpos = call_recv && g->cur_ctx.value;
+      char rtbuf[32], vbuf[32];
+      rtbuf[0] = vbuf[0] = 0;
+      if (call_recv) snprintf(rtbuf, sizeof rtbuf, "__spsetr%d", g->tmp_seq++);
+      if (valpos) snprintf(vbuf, sizeof vbuf, "__spsetv%d", g->tmp_seq++);
       g->uses_no_method_error = 1;
-      buf_puts(b, "(case ");
-      cr_emit_recv(g, recv, b);
+      buf_puts(b, "(");
+      if (call_recv) {
+        buf_printf(b, "%s = ", rtbuf);
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, "\n");
+      }
+      if (valpos) {
+        buf_printf(b, "%s = ", vbuf);
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, "\n");
+      }
+      buf_puts(b, "case ");
+      if (call_recv) buf_puts(b, rtbuf); else cr_emit_recv(g, recv, b);
       for (int i = 0; i < g->c->nclasses; i++) {
         ClassInfo *cl = &g->c->classes[i];
         int has = 0;
@@ -23733,14 +23821,27 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         char cb[CR_CLASSNAME_CAP];
         cr_emitted_class_name(g->c, i, cb, sizeof cb);
         buf_printf(b, " when %s then ", cb);
-        cr_emit_recv(g, recv, b);
+        if (call_recv) buf_puts(b, rtbuf); else cr_emit_recv(g, recv, b);
         buf_printf(b, ".%s = ", wn);
-        cr_emit_expr(g, argv[0], b);
+        if (valpos) buf_puts(b, vbuf); else cr_emit_expr(g, argv[0], b);
+      }
+      if (hash_arm) {
+        g->uses_hash_default = 1;
+        buf_puts(b, " when Hash then sp_hash_default_set(");
+        if (call_recv) buf_puts(b, rtbuf); else cr_emit_recv(g, recv, b);
+        buf_puts(b, ", ");
+        if (valpos) buf_puts(b, vbuf); else cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ")");
       }
       buf_printf(b, " else raise NoMethodError.new(\"undefined method '%s=' for an "
                     "instance of \" + ", wn);
-      cr_emit_recv(g, recv, b);
-      buf_puts(b, ".class.to_s) end)");
+      if (call_recv) buf_puts(b, rtbuf); else cr_emit_recv(g, recv, b);
+      buf_puts(b, ".class.to_s) end");
+      if (valpos) {
+        buf_puts(b, "\n");
+        buf_puts(b, vbuf);
+      }
+      buf_puts(b, ")");
       return 1;
     }
   }
@@ -36811,14 +36912,52 @@ char *codegen_program_crystal(const NodeTable *nt) {
 
   /* An index read on a POLY/union receiver the analyzer left unmodelled: a
      String key cannot index every member, so Crystal refuses the union. Ruby
-     answers the Hash's nil-or-value read, and NoMethodError on any other kind
-     (a scalar member). Appended only when used. */
-  if (g.uses_aref_any) buf_puts(&b,
-    "def sp_aref_any(h : Hash, k)\n"
-    "  h[k]?\n"
+     answers the Hash's nil-or-value read (the stored DEFAULT value when one was
+     set), and NoMethodError on any other kind (a scalar member). Appended only
+     when used. */
+  if (g.uses_aref_any) {
+    if (g.uses_hash_default) buf_puts(&b,
+      "def sp_aref_any(h : Hash(K, V), k) forall K, V\n"
+      "  h.has_key?(k) ? h[k]? : h.default\n"
+      "end\n"
+      "def sp_aref_any(h : Hash(SpValue, V), k) forall V\n"
+      "  kk = sp_box(k)\n"
+      "  h.has_key?(kk) ? h[kk]? : h.default\n"
+      "end\n");
+    else
+      buf_puts(&b,
+      "def sp_aref_any(h : Hash, k)\n"
+      "  h[k]?\n"
+      "end\n");
+    buf_puts(&b,
+      "def sp_aref_any(x, k)\n"
+      "  raise SpNamedError.new(\"NoMethodError\", \"undefined method '[]' for an instance of #{sp_ruby_class_name(x)}\")\n"
+      "end\n\n");
+  }
+
+  /* Ruby's Hash#default= stores the value a MISSING key answers, and #default
+     reads it back; Crystal's Hash takes its default at construction only (a
+     block) and has no reader, so both are added here. The block is set beside
+     the stored value so Crystal's own `Hash#[]` answers the same value. */
+  if (g.uses_hash_default) buf_puts(&b,
+    "class Hash(K, V)\n"
+    "  @sp_def : V?\n"
+    "  @sp_def_set : Bool = false\n"
+    "  def sp_default=(v : V)\n"
+    "    @sp_def = v\n"
+    "    @sp_def_set = true\n"
+    "    @block = ->(h : self, k : K) { v }\n"
+    "  end\n"
+    "  def default : V?\n"
+    "    @sp_def_set ? @sp_def : nil\n"
+    "  end\n"
     "end\n"
-    "def sp_aref_any(x, k)\n"
-    "  raise SpNamedError.new(\"NoMethodError\", \"undefined method '[]' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "\n"
+    "def sp_hash_default_set(h : Hash(K, V), v : V) forall K, V\n"
+    "  h.sp_default = v\n"
+    "end\n"
+    "def sp_hash_default_set(h : Hash(K, SpValue), v) forall K\n"
+    "  h.sp_default = sp_box(v)\n"
     "end\n\n");
 
   /* Ruby's IO#read(nil) reads the REST of the stream, answering "" at EOF;

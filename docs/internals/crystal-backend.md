@@ -8293,6 +8293,43 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 911 (loop 30): a union setter and Hash defaults (1 BUILDFAIL→PASS) (2026-11-11)
+
+`test/poly_writer_builtin_default` calls `counted_default(t).default =
+next_value` where `t` is a `DefaultOwner | Hash` union: the poly-setter
+dispatch (iteration 341) fired only for a LOCAL receiver and only for the arms
+its class table names, so the call was emitted plain and Crystal refused
+`default=` on the boxed `Hash(SpValue, SpValue)` member. Four pieces, each
+measured by hand-patching the emitted `.cr` first (a `CR_DBG` print confirmed
+the receiver's static kind is `TY_POLY` — the emitter has no member list):
+
+- a CALL receiver is bound once (`__spsetrN = <recv>`) and every arm (and the
+  else's `class.to_s`) spells that temp. Ruby runs the receiver, then the
+  argument, then the writer; in VALUE position the argument is bound into
+  `__spsetvN` after the receiver and ANSWERED, because Crystal's `o.x = v`
+  answers the writer's own value (probed) while Ruby answers the argument;
+- the same arm gains a `when Hash` arm for `default=` only, through
+  `sp_hash_default_set` (they box for the `Hash(K, SpValue)` carrier). A
+  `when Hash` arm in a `case` over a union with no Hash member COMPILES (the
+  arm narrows to `NoReturn`), so no union-member evidence is needed;
+- a `default` read on a `TY_POLY` receiver with a program class that answers it
+  emits a per-class `case` plus the Hash arm, else Ruby's NoMethodError;
+- the runtime reopens `class Hash(K, V)` with `@sp_def`/`@sp_def_set`,
+  `sp_default=` (which also sets `@block`, so Crystal's own `[]` answers the
+  stored default) and `default : V?`, because Crystal has neither a settable
+  default nor a default reader; `sp_aref_any`'s Hash arm becomes
+  `h.has_key?(k) ? h[k]? : h.default` (identical for a hash without a default)
+  and a SYMBOL key is accepted on a poly index read (a boxed carrier's key must
+  be boxed, which sets `uses_hash_default`).
+
+Manifest delta is exactly two programs: the target BUILDFAIL→**PASS**,
+byte-identical to CRuby, and `test_nullable_poly_hash_arg_unbox` (Symbol-keyed
+`sp_aref_any`; re-ran byte-identical). A 28-program `default=`/poly-writer
+subset reports one transition, the target, with no other status change. Gate
+green, no new DIFF. Counts at HEAD: **PASS 1,830 / DIFF 31 / EXITDIFF 2 /
+BUILDFAIL 147 / REFUSED 7,150**. Recorded in
+`experiments/2026-11-11-poly-writer-builtin-default.md`.
+
 ### M3 iteration 910: a rebinding to `[]` keeps the declaration's carrier (1 BUILDFAIL→PASS) (2026-11-11)
 
 `test/iter_bound_evaluated_once` rebinds one top-level accumulator once per
