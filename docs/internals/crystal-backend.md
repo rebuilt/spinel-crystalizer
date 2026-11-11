@@ -7877,6 +7877,30 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 888: Time's Rational-valued readers and Time element reads (2 BUILDFAIL→PASS) (2026-11-10)
+
+The BUILDFAIL survey's last non-parked cluster was the Time reader family:
+`test_time_in_container_accessors` (`undefined method 'tv_sec' for Time`) and
+`test_time_at_subsec` (`undefined method 'subsec' for Time`). Two things were
+missing. First, the Time field arms require a statically Time receiver, and an
+element read of a container literal (`a001[0]`, `h003[:k]`) answers
+`TY_UNKNOWN`, so even `tv_sec` (long since spelled `to_unix`) never fired there;
+the new `cr_time_lit_all`/`cr_expr_is_time_elem` accept such a read, gated on
+EVERY element of the literal being `TY_TIME` (a mixed literal's Crystal element
+type is a union with no `nanosecond`/`to_unix` member). Second, `to_r` and
+`subsec` answer a Rational, which Crystal has no type for: the
+`uses_time_rational`-gated prelude now appends a small `SpRational` (num/den,
+`inspect` `(n/d)`, `to_s` `n/d`) with `sp_rat_make` (gcd reduction),
+`sp_time_to_r` (`(to_unix*1e9 + nanosecond) / 1e9`) and `sp_time_subsec`
+(nanosecond / 1e9, but Integer 0 when the nanosecond field is zero, as Ruby 4.0
+answers). Both programs were hand-patched byte-identical to CRuby before the
+emitter changed, and the manifest delta is exactly three programs: the two
+targets, now PASS, and `test_time_in_container`, whose `b[0].to_f` now takes the
+Time-field arm instead of the poly helper (re-run, still byte-identical).
+Manifest delta 3 programs; 0 PASS regressions; 0 new DIFF. Counts at HEAD:
+PASS 1,807 (1,805 + 2), BUILDFAIL 170, REFUSED 7,149. Recorded in
+`experiments/2026-11-10-time-rational-readers.md`.
+
 ### M3 iteration 887: the nil-gap model on an ALIASED local (1 DIFF→PASS) (2026-11-10)
 
 `b = a.each_slice(2) { }` answers `a` ITSELF in Ruby, and the emitter already

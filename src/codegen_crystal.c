@@ -638,6 +638,8 @@ typedef struct {
   int uses_hash_except; /* Hash#except was emitted; sp_hash_except is appended. */
   int uses_time_iso;    /* Time#iso8601/#xmlschema/#rfc2822 was emitted; the
                            rendering helpers are appended only then. */
+  int uses_time_rational; /* Time#to_r/#subsec was emitted; the small Rational
+                           value and its helpers are appended only then. */
   int uses_time_cmp;    /* a Time comparison with a non-Time operand was
                            emitted; the comparison helpers are appended. */
   int uses_time_ctor;   /* Time.utc/local/new with numeric fields was emitted;
@@ -1037,6 +1039,7 @@ static int cr_getter_answers_boxed_ivar(CrGen *g, int recv);
 static int cr_pin_has(CrGen *g, NameSet *s, int node, const char *name);
 static const char *cr_scope_name(Scope *s);
 static int cr_local_default_hash(CrGen *g, int recv);
+static int cr_local_hash_literal(CrGen *g, int recv);
 static void cr_pin_add_scope(CrGen *g, NameSet *s, Scope *sc, const char *name);
 static int cr_pin_has_ivar(CrGen *g, NameSet *s, int node);
 static void cr_pin_add_ivar(CrGen *g, NameSet *s, const char *name);
@@ -8298,6 +8301,41 @@ static int cr_expr_is_time_result(CrGen *g, int id) {
   return cr_expr_may_time(g, r, 0);
 }
 
+/* Every element of a fresh array/hash literal is typed TY_TIME, so an element
+   read of it is a Time in Crystal too (a mixed literal would answer a union,
+   whose members have no field methods). */
+static int cr_time_lit_all(CrGen *g, int lit, int is_hash) {
+  int n = 0;
+  const int *els = nt_arr(g->nt, lit, "elements", &n);
+  if (n <= 0) return 0;
+  for (int i = 0; i < n; i++) {
+    int v = els[i];
+    if (is_hash) {
+      if (nt_kind(g->nt, v) != NK_AssocNode) return 0;
+      v = nt_ref(g->nt, v, "value");
+    }
+    if (v < 0 || comp_ntype(g->c, v) != TY_TIME) return 0;
+  }
+  return 1;
+}
+
+/* An element read of an array/hash literal of Times (`a001[0]`, `h[:k]`), or of
+   a local whose only write is one: `comp_ntype` of the `[]` call itself is
+   TY_UNKNOWN, so the Time field arms need this to fire. */
+static int cr_expr_is_time_elem(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm || !sp_streq(nm, "[]")) return 0;
+  int r = nt_ref(g->nt, id, "receiver");
+  if (r < 0) return 0;
+  int lit = cr_array_literal_of(g, r);
+  if (lit >= 0) return cr_time_lit_all(g, lit, 0);
+  if (nt_kind(g->nt, r) == NK_HashNode) return cr_time_lit_all(g, r, 1);
+  lit = cr_local_hash_literal(g, r);
+  if (lit >= 0) return cr_time_lit_all(g, lit, 1);
+  return 0;
+}
+
 /* An element read of a heterogeneous array literal, or of a local bound to one
    (its write in the same scope): the read's emitted type is the literal's
    element union. */static int cr_mixed_literal_elem(CrGen *g, int id) {
@@ -10318,7 +10356,7 @@ static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) 
      type would be a union, and the untouched program is already past this
      name. */
   if ((sp_streq(n, "tv_sec") || sp_streq(n, "gmt?")) && recv >= 0 &&
-      comp_ntype(g->c, recv) == TY_TIME &&
+      (comp_ntype(g->c, recv) == TY_TIME || cr_expr_is_time_elem(g, recv)) &&
       !cr_user_method_ok(g, n, TY_TIME, 0))
     return sp_streq(n, "tv_sec") ? "to_unix" : "utc?";
   /* Enumerable#inject is Enumerable#reduce; the shared desugarer rewrites the
@@ -20584,7 +20622,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      answers are derived from the nanosecond field, and the rounding helpers work
      in whole nanoseconds so Ruby's decimal places are exact. */
   if (recv >= 0 && block < 0 &&
-      (comp_ntype(g->c, recv) == TY_TIME || cr_expr_is_time_result(g, recv)) &&
+      (comp_ntype(g->c, recv) == TY_TIME || cr_expr_is_time_result(g, recv) ||
+       cr_expr_is_time_elem(g, recv)) &&
       !cr_user_method_ok(g, name, TY_TIME, 0)) {
     /* Time#strftime: Crystal's Time#to_s(format) is the only spelling, and its
        directive language is close to CRuby's but not identical (see
@@ -20685,6 +20724,18 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, "(");
       cr_emit_recv(g, recv, b);
       buf_puts(b, ").nanosecond.to_i64 // 1000");
+      return 1;
+    }
+    /* Ruby's Time#to_r is the exact instant as a Rational of seconds, and
+       #subsec is the fraction of a second as a Rational (Integer 0 when it is
+       whole). A Rational has no Crystal counterpart, so the gated helpers
+       answer a small value whose inspect/to_s are Ruby's "(n/d)" / "n/d"
+       forms (both probed against CRuby). */
+    if (argc == 0 && (sp_streq(name, "to_r") || sp_streq(name, "subsec"))) {
+      g->uses_time_rational = 1;
+      buf_puts(b, sp_streq(name, "to_r") ? "sp_time_to_r(" : "sp_time_subsec(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")");
       return 1;
     }
     if (argc == 0 && sp_streq(name, "to_f")) {
@@ -38395,6 +38446,39 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    s += \" \" + (off < 0 ? \"-\" : \"+\") + (a // 3600).to_s.rjust(2, '0') + ((a % 3600) // 60).to_s.rjust(2, '0')\n"
     "  end\n"
     "  s\n"
+    "end\n\n");
+
+  /* CRuby's Time#to_r / #subsec answer a Rational, which Crystal has no type
+     for. The small value below carries the reduced numerator/denominator and
+     renders Ruby's exact text: inspect is "(n/d)" (`p`) and to_s is "n/d"
+     (`puts`, interpolation). Interpreter-probed against CRuby for a whole
+     second, a fraction, a nanosecond-precision fraction and a negative instant
+     (`Time.at(-0.5).to_r` is (-1/2), its subsec (1/2)). */
+  if (g.uses_time_rational) buf_puts(&b,
+    "struct SpRational\n"
+    "  getter num : Int64\n"
+    "  getter den : Int64\n"
+    "  def initialize(@num : Int64, @den : Int64)\n"
+    "  end\n"
+    "  def to_s(io : IO) : Nil\n"
+    "    io << @num << '/' << @den\n"
+    "  end\n"
+    "  def inspect(io : IO) : Nil\n"
+    "    io << '(' << @num << '/' << @den << ')'\n"
+    "  end\n"
+    "end\n"
+    "def sp_rat_make(n : Int64, d : Int64) : SpRational\n"
+    "  g = n.abs.gcd(d)\n"
+    "  g = 1_i64 if g == 0\n"
+    "  SpRational.new(n // g, d // g)\n"
+    "end\n"
+    "def sp_time_to_r(t : Time) : SpRational\n"
+    "  sp_rat_make(t.to_unix.to_i64 * 1000000000_i64 + t.nanosecond.to_i64, 1000000000_i64)\n"
+    "end\n"
+    "def sp_time_subsec(t : Time) : Int64 | SpRational\n"
+    "  ns = t.nanosecond.to_i64\n"
+    "  return 0_i64 if ns == 0\n"
+    "  sp_rat_make(ns, 1000000000_i64)\n"
     "end\n\n");
 
   if (g.uses_time_surface) buf_puts(&b,

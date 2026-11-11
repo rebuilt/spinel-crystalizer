@@ -3598,6 +3598,16 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       gap-model subset reports five PASS, so the next adoption should read
       **PASS 1,805 / DIFF 31 / BUILDFAIL 172 / REFUSED 7,149** (one inventory
       row to remove at adoption).
+      Iteration 888 closes the last un-parked BUILDFAIL family: Time's
+      Rational-valued readers. `cr_time_lit_all`/`cr_expr_is_time_elem` accept
+      an element read of a container literal whose every element is `TY_TIME`
+      (so the Time field arms fire on `a001[0]`/`h003[:k]`), and a
+      `uses_time_rational`-gated `SpRational` value plus
+      `sp_time_to_r`/`sp_time_subsec` answer Ruby's `(n/d)`/`n/d` text (Integer
+      0 for a whole second); both targets were hand-patched byte-identical to
+      CRuby first — 2 BUILDFAIL→PASS over a 3-program manifest delta, 0
+      regressions, so the next adoption should read **PASS 1,807 / DIFF 31 /
+      BUILDFAIL 170 / REFUSED 7,149**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:
