@@ -8191,6 +8191,39 @@ PASS, inventory PASS at 32 rows, ledger agree=109 refuse=18 diverge=2). Counts a
 HEAD: **PASS 1,805 / DIFF 31 / EXITDIFF 2 / BUILDFAIL 172 / REFUSED 7,149**
 (the target's inventory row is removed at adoption).
 
+### M3 iteration 902: `Array#fill` with a value of a foreign element kind (1 BUILDFAIL→PASS) (2026-11-11)
+
+`[1, 2, 3, 4, 5].fill("x", 1, 2)` mixed a value the element type cannot hold
+into a typed Crystal array. Ruby widens the array in place (its contents become
+heterogeneous); Crystal's `Array(Int64)#fill` rejects the string at compile
+time. The `odd_fill` routing gate only inspected the OFFSET/LENGTH kinds, so
+the VALUE's kind never reached `sp_arr_fill`, whose
+`sp_fill_elem(a : Array(SpValue), v)` arm already boxes.
+
+Three pieces, all gated on a literal (or a local whose only write is one):
+
+* `cr_fill_recv_lit` — the array literal a `fill` receiver is (through a
+  parenthesised sequence), or the literal a local's only write is;
+* `cr_scan_fill_boxing` — marks that literal in `arr_box_lits` (the `[]=`
+  widening vocabulary) when the value's token differs from the literal's
+  element token, so the literal is emitted `([sp_box(1), ...] of SpValue)`. A
+  mutable-String value is skipped: Ruby stores that same object, and a boxed
+  carrier holding a copy would answer the wrong `equal?`/`<<` result
+  (`test_array_fill_string_alias` stays REFUSED until the shared-handle rung);
+* `cr_fill_recv_boxed` — the emission reads the mark back and routes the call
+  through `sp_arr_fill`; the one-argument refusal arm (value of a different
+  element kind) skips a boxed receiver, so `[1,2,3].fill("x")` lands too.
+
+A compatible value (`[1,2,3].fill(9)`, `%w[a b c].fill("z", 1)`) and a value of
+unknown kind keep the native spelling. `test/array_fill_incompatible`
+BUILDFAIL→**PASS**, byte-identical to CRuby (positional and Range spans, the
+compatible typed fill, the IN-PLACE local fill and the `%w[]` fill). Manifest
+delta is exactly that one program over the 9,159-program manifest; a 40-program
+`*fill*`/array subset run reports 12 PASS / 28 REFUSED with no transition
+beyond the target (and iteration 900's stale row). Gate green. Counts at HEAD:
+**PASS 1,821 / DIFF 31 / EXITDIFF 2 / BUILDFAIL 156 / REFUSED 7,150**.
+Recorded in `experiments/2026-11-11-array-fill-incompatible.md`.
+
 ### M3 iteration 901: a constant assigned inside a begin/rescue body rides a local (1 BUILDFAIL→PASS) (2026-11-11)
 
 `begin; FLAGS = 1 | 2 | (raise "constant operand"); rescue => e; puts

@@ -1,9 +1,8 @@
 # Loop state
 
-Last updated: 2026-11-11 (iteration 900: `Array#fill` coerces a Symbol/Float
-offset like Ruby, `sp_arr_fill_start` gains the truncating Float arm — 1
-BUILDFAIL→PASS)
-Base commit: `8a778d4cf` (iteration 899; this commit adds 900)
+Last updated: 2026-11-11 (iteration 902: `Array#fill` with a value of a foreign
+element kind takes the boxed carrier — 1 BUILDFAIL→PASS)
+Base commit: `958956f39` (iteration 901; this commit adds 902)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -11,7 +10,7 @@ item and the exact read ranges; the per-iteration status history moved to
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,797** adopted from the driver's FULL run `20261110-091117` (taken at
 the iteration-878 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions;
-Crystal 1.19.1, the driver's PATH compiler). **1,820 at HEAD** (iterations 880,
+Crystal 1.19.1, the driver's PATH compiler). **1,821 at HEAD** (iterations 880,
 881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896, 897,
 898, 899 and 901 landed after it, and iteration 900; iteration 886
 restored the two regressions the driver's run `20261110-191314` reported;
@@ -28,14 +27,34 @@ Ruby's block-local nil reset through the flow-gated
 argument through the gated `sp_str_sub_nil`; iteration 900
 `Array#fill`'s Symbol/Float offset coercion and the truncating Float arm of
 `sp_arr_fill_start`; iteration 901 a constant assigned inside a begin/rescue
-body rides an emitter-local); DIFF
+body rides an emitter-local; iteration 902 `Array#fill` with a foreign value
+kind takes the boxed carrier); DIFF
 **31** (0 fixable;
 the inventory still carries the stale `test_nil_narrowing_flag_window` row,
-removed at adoption); BUILDFAIL **157 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+removed at adoption); BUILDFAIL **156 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,150** (2,009 emitted). Corpus is
 **9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from run
 `20261110-091117` (1,797 PASS) and is UNCHANGED since (no full run has been
 adopted).
+
+Status (iteration 902 (loop 21), 2026-11-11): **`Array#fill` with a value of a
+foreign element kind takes the boxed carrier (1 BUILDFAIL→PASS).**
+`[1, 2, 3, 4, 5].fill("x", 1, 2)` reaches Crystal's native
+`Array(Int64)#fill` (BUILDFAIL) because the `odd_fill` routing gate only
+inspected the OFFSET/LENGTH kinds; Ruby widens the array in place. A literal's
+id (or the literal a local's only write is) is now marked in `arr_box_lits` by
+`cr_scan_fill_boxing` when the VALUE's element token differs from the literal's,
+so the literal is emitted `([sp_box(1), …] of SpValue)` and `cr_fill_recv_boxed`
+routes the call through `sp_arr_fill` (whose `sp_fill_elem(a : Array(SpValue),
+v)` already boxes). A mutable-String value is skipped — Ruby stores that same
+object, and the boxed carrier would hold a copy (`test_array_fill_string_alias`
+stays REFUSED). The one-argument refusal arm skips a boxed receiver, so
+`[1,2,3].fill("x")` lands too; compatible values keep the native spelling.
+`test/array_fill_incompatible` BUILDFAIL→**PASS** byte-identically to CRuby;
+manifest delta exactly that program; a 40-program `*fill*`/array subset run
+reports 12 PASS / 28 REFUSED with no transition beyond the target. Gate green.
+Counts at HEAD: **PASS 1,821 / DIFF 31 / EXITDIFF 2 / BUILDFAIL 156 / REFUSED
+7,150**. Recorded in `experiments/2026-11-11-array-fill-incompatible.md`.
 
 Status (iteration 901 (loop 20), 2026-11-11): **a constant assigned inside a
 lowered begin/rescue body rides an emitter-local (1 BUILDFAIL→PASS).**
@@ -354,35 +373,21 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 (iteration 886) and `experiments/2026-11-10-lgamma-sign-baseline-restore.md`.
 
 ## NEXT
-Take `test_array_fill_incompatible` (baseline BUILDFAIL): its first line,
-`p [1, 2, 3, 4, 5].fill("x", 1, 2)`, reaches Crystal's native
-`Array(Int64)#fill` (error: `expected argument #1 to 'Array(Int64)#fill' to be
-Int64, not String`) because the `odd_fill` gate routes only offsets/lengths,
-not a VALUE whose kind differs from the element type. Ruby mixes the value in
-and the array's contents become mixed; the expected answer is
-`[1, "x", "x", 4, 5]`, and the file's five lines cover the positional span, a
-Range span, an all-compatible typed fill, an IN-PLACE local fill (`a.fill("y",
-2, 1)` then `p a`) and a `%w[]` fill.
-
-Measure first (cheapest discriminating probe in `/tmp/exp/arrfill/`):
-1. What the emitter emits for each of the five lines today (grep the `.cr`).
-2. Whether iteration 880's fresh-array widening vocabulary
-   (`cr_recv_is_fresh_array` / `uses_widen_boxed` / `sp_boxed_arr`) can carry
-   the RESULT: a boxed `Array(SpValue)` with `sp_box`ed literals, filled by a
-   new gated `sp_arr_fill_boxed` (Ruby's value can be any kind, so the store
-   must box or the carrier must be `SpValue`). That is expected to settle the
-   three literal-receiver lines.
-3. The IN-PLACE line needs the LOCAL's declared element type widened at its
-   binding (the fresh-literal `a = [...]` plus the later `a.fill("y", …)`),
-   which is the same scan `cr_scan_array_store_boxing` does for `[]=`; measure
-   whether extending it to a `fill` with a foreign value is enough or needs
-   the boxed-container model.
-Expected gain 1 BUILDFAIL→PASS if all five lines land; if the in-place half
-needs the boxed-container model, park the whole rung with the measurement
-(no partial emission change that leaves a wrong answer) and take
-`io_sync_assign_value` next (its own measurement first: the assignment's VALUE
-answer, a `public_send(:sync=)` dispatch, and a boxed receiver — likely
-multi-seam).
+Take `test/io_sync_assign_value` (baseline BUILDFAIL) — the handoff's fallback
+after the `Array#fill` rung, which iteration 902 landed in full. Measure first
+(cheapest discriminating probe in `/tmp/exp/syncassign/`):
+1. What the emitter writes for the assignment today (grep the `.cr`) and the
+   exact `crystal build` error.
+2. Ruby's VALUE answer for `o.sync = v` (the argument) and for a
+   `public_send(:sync=, v)` dispatch, plus the nil-receiver rule.
+3. Whether the receiver is boxed/poly (iteration 880's vocabulary) and whether
+   the fused `IO#sync=` spelling exists on every receiver kind the program uses
+   (an `IO::FileDescriptor`, a `File`, a pipe tuple).
+If it proves multi-seam, park it with the measurement (no partial emission that
+leaves a wrong answer) and take the next item: the `Hash#[]=` key/value-kind
+cluster (5 programs, needs the boxed-container/union-member model — measure
+whether one program's KEY is a plain Symbol stored into `Hash(SpValue, SpValue)`
+and lands alone), then the `Array(Int64)#<<` foreign-kind pair.
 
 > Measured and PARKED at iteration 900: `test_float_range_index_boxed` needs
 > the emitted-union member / boxed-container model for its `c[x] = [9]` line

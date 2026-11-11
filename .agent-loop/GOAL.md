@@ -3035,6 +3035,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_matchdata_deconstruct_keys_type` BUILDFAIL→PASS over a one-program
       manifest delta, so the next run should read **1,730 PASS, DIFF 32**,
       BUILDFAIL **202**, REFUSED **7,193**.
+      Iteration 902 lands `Array#fill` with a value of a FOREIGN element kind:
+      a literal receiver (or a local whose only write is one) is pinned into
+      the boxed carrier by `cr_scan_fill_boxing` and the call routes through
+      `sp_arr_fill`, whose `sp_fill_elem(a : Array(SpValue), v)` boxes the
+      value; a mutable-String value stays refused (the shared-handle rung).
+      `test_array_fill_incompatible` BUILDFAIL→PASS over a one-program
+      manifest delta, so the run after that should read **1,821 PASS, DIFF
+      31**, BUILDFAIL **156**, REFUSED **7,150**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

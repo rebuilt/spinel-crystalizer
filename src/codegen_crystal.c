@@ -16394,6 +16394,69 @@ static const char *cr_arr_elem_token(CrGen *g, int id) {
   return NULL;
 }
 
+/* The array LITERAL a `fill` receiver is: the receiver itself (through a
+   parenthesised sequence), or the literal a local's only write is. That is the
+   object Ruby widens in place when the fill's value holds a kind the element
+   type cannot. -1 when the receiver is not such a literal. */
+static int cr_fill_recv_lit(CrGen *g, int recv) {
+  int rc = cr_seq_value(g, recv);
+  if (rc < 0) return -1;
+  if (nt_kind(g->nt, rc) == NK_LocalVariableReadNode)
+    rc = cr_seq_value(g, cr_local_single_write_value(g, rc));
+  if (rc < 0 || nt_kind(g->nt, rc) != NK_ArrayNode) return -1;
+  return rc;
+}
+
+/* True when this fill's receiver is a literal cr_scan_fill_boxing pinned into
+   the boxed carrier, so the call takes sp_arr_fill (whose sp_fill_elem boxes
+   the value for an Array(SpValue)). */
+static int cr_fill_recv_boxed(CrGen *g, int recv) {
+  int lit = cr_fill_recv_lit(g, recv);
+  if (lit < 0) return 0;
+  char k[24];
+  snprintf(k, sizeof k, "n%d", lit);
+  return nameset_has(&g->arr_box_lits, k);
+}
+
+/* `[1, 2, 3, 4, 5].fill("x", 1, 2)` mixes a value of a kind the element type
+   cannot hold; Ruby widens the array and its contents become heterogeneous,
+   while Crystal's Array(Int64) rejects the value. The literal therefore takes
+   the boxed carrier (`[sp_box(1), ...] of SpValue`) and the call goes through
+   sp_arr_fill, whose sp_fill_elem(a : Array(SpValue), v) boxes the value. Only
+   a literal (or a local whose only write is one) can be re-spelled here.
+   A compatible value (or an unknown kind) keeps the native spelling. */
+static void cr_scan_fill_boxing(CrGen *g) {
+  const NodeTable *nt = g->nt;
+  if (!CR_POLY_CONTAINERS) return;
+  for (int id = 0; id < nt->count; id++) {
+    if (nt_kind(nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(nt, id, "name");
+    if (!nm || !sp_streq(nm, "fill")) continue;
+    if (nt_ref(nt, id, "block") >= 0) continue;
+    int argc = 0;
+    const int *argv = call_args(nt, id, &argc);
+    if (argc < 1 || argc > 3 || !argv) continue;
+    if (argv[0] < 0 || nt_kind(nt, argv[0]) == NK_SplatNode) continue;
+    int lit = cr_fill_recv_lit(g, nt_ref(nt, id, "receiver"));
+    if (lit < 0) continue;
+    const char *rt = cr_arr_elem_token(g, lit);
+    if (!rt || sp_streq(rt, "MIXED")) continue;
+    const char *vt = cr_scalar_elem_token(g, argv[0]);
+    if (!vt || sp_streq(vt, rt)) continue;
+    /* A mutable String is a HANDLE: Ruby stores that same object, and the
+       element model for it is the shared-handle rung. Keep such a program
+       refused rather than emit a carrier that copies it. The local's single
+       write is followed because spstr_locals is filled at emission time. */
+    int vsp = cr_value_is_spstr(g, argv[0]);
+    if (!vsp && nt_kind(nt, argv[0]) == NK_LocalVariableReadNode)
+      vsp = cr_value_is_spstr(g, cr_local_single_write_value(g, argv[0]));
+    if (vsp) continue;
+    char k[24];
+    snprintf(k, sizeof k, "n%d", lit);
+    nameset_add_copy(&g->arr_box_lits, k);
+  }
+}
+
 /* A receiver expression whose array VALUE nothing else holds: an array
    literal, or a call that builds a new Array (a builtin that answers a fresh
    array, or a user method whose whole body is one array literal). Ruby widens
@@ -24925,7 +24988,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      still emitted with its concrete element type). Refuse at the call rather
      than emit `fill` and let Crystal reject it. */
   if (recv >= 0 && block < 0 && sp_streq(name, "fill") && argc == 1 &&
-      cr_recv_pin_kind(g, recv) != 1 &&
+      cr_recv_pin_kind(g, recv) != 1 && !cr_fill_recv_boxed(g, recv) &&
       (srt == TY_INT_ARRAY || srt == TY_FLOAT_ARRAY || srt == TY_STR_ARRAY ||
        srt == TY_POLY_ARRAY) &&
       !cr_user_method_ok(g, name, srt, 1)) {
@@ -24947,6 +25010,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       (ty_is_array(comp_ntype(g->c, recv)) || cr_recv_pin_kind(g, recv) == 1) &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), argc)) {
     int pinned_fill = cr_recv_pin_kind(g, recv) == 1;
+    int boxed_fill = cr_fill_recv_boxed(g, recv);
     TyKind flt = argc >= 2 ? comp_ntype(g->c, argv[1]) : TY_UNKNOWN;
     TyKind lnt = argc == 3 ? comp_ntype(g->c, argv[2]) : TY_UNKNOWN;
     int odd_fill = (argc == 2 &&
@@ -24962,7 +25026,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
                      lnt == TY_NIL || lnt == TY_POLY || lnt == TY_STRING ||
                      lnt == TY_STRBUF || lnt == TY_SYMBOL || lnt == TY_FLOAT ||
                      lnt == TY_RANGE));
-    if (pinned_fill || odd_fill) {
+    if (pinned_fill || boxed_fill || odd_fill) {
       g->uses_arr_fill = 1;
       buf_puts(b, "sp_arr_fill(");
       cr_emit_recv(g, recv, b);
@@ -34326,6 +34390,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_gap_ivars(&g);
   cr_scan_hash_arg_boxing(&g);
   cr_scan_array_store_boxing(&g);
+  cr_scan_fill_boxing(&g);
   cr_scan_rb_backtrace(&g);
   cr_scan_random(&g);
   cr_scan_argf(&g);
