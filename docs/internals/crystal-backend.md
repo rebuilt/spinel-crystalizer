@@ -8293,6 +8293,42 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 915 (loop 34): an element-wise rebox for `instance_variable_set` into a boxed carrier (no PASS change) (2026-11-11)
+
+Iteration 914 refused by name the shape the rung
+`test/ivar_set_array_widen.rb` needs: an ivar Crystal declares as the boxed
+carrier (`Array(SpValue)`) handed a concrete array through
+`instance_variable_set`. Crystal cannot cast between array element types, and
+the analyzer's `TY_POLY_ARRAY` slot (a String array through the share lift, or
+two disagreeing array kinds) had no declaration spelling at all — the class was
+refused as "an instance variable with a poly/unknown type" before the writer
+could run (measurements in
+`experiments/2026-11-11-ivar-set-boxed-carrier-rebox.md`).
+
+A poly-array ivar is now declared as the boxed carrier exactly when an
+`instance_variable_set(:@x, ...)` in its own class targets it
+(`cr_ivar_set_targeted`; every declaration/write/store consult goes through
+`cr_ivar_empty_pin`), and the write path converts an array value with
+`sp_boxed_arr` in both statement and VALUE position (`cr_emit_carrier_store` —
+`def initialize = (@a = [3, 1])` reaches the value-position arm). At the call
+site the argument is `sp_box(sp_boxed_arr(<expr>))` and the writer arm stores
+`val.raw.as(SpBox(Array(SpValue))).val`: naming the SpBox instantiation is
+required, because `sp_unbox_as` reads `.val` as the union of every SpBox
+instantiation in the program and then cannot cast. A non-array argument and the
+HASH carrier stay named refusals.
+
+The general (ungated) declaration was measured first and NARROWED: over the 32
+changed programs it gave 4 REFUSED→PASS but also 4 REFUSED→DIFF, the boxed
+array's `==`/identity surface being a later rung. With the set gate the final
+manifest delta is 5 programs (3 baselined PASSes and 2 BUILDFAILs held), the
+whole 96-program `instance_variable_set` family re-ran with no regression, and
+the three CRuby probes (empty pin + set, `@a + [nil]` + set, a String array +
+set) are byte-identical. No PASS moves: `test/ivar_set_array_widen.rb` now
+clears both of its old refusals and stops on ONE seam, `freeze if @a.size > 4`
+(Crystal's Object has no `freeze`), which is the frozen model
+`test/poly_ivar_set_frozen.rb` also needs. Gate green. Counts at HEAD: **PASS
+1,837 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 139 / REFUSED 7,150**.
+
 ### M3 iteration 914 (loop 33): the `sp_ivar_set` arm for a container-typed ivar (1 DIFF→PASS) (2026-11-11)
 
 The per-class `sp_ivar_set` (which backs

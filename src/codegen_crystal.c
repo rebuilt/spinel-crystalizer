@@ -4354,6 +4354,32 @@ static void cr_pin_add_local(CrGen *g, NameSet *s, int node, const char *name) {
   else nameset_add(s, name);
 }
 
+/* Does the class write `name` through `instance_variable_set(:name, ...)` (a
+   literal Symbol) somewhere in its own methods? The boxed-carrier declaration
+   for a poly-array ivar is opened for exactly that shape: the writer's arm
+   needs the carrier to name the store's cast, and the call-site conversion
+   (sp_boxed_arr) supplies it. An ivar no set targets keeps the old refusal --
+   its reads would otherwise take the boxed representation's equality and
+   iteration surface, which is a later rung. */
+static int cr_ivar_set_targeted(CrGen *g, ClassInfo *ci, const char *name) {
+  if (!ci || !name) return 0;
+  int cidx = (int)(ci - g->c->classes);
+  if (cidx < 0 || cidx >= g->c->nclasses) return 0;
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *cn = nt_str(g->nt, id, "name");
+    if (!cn || !sp_streq(cn, "instance_variable_set")) continue;
+    int an = 0; const int *av = call_args(g->nt, id, &an);
+    if (an != 2 || !av) continue;
+    if (nt_kind(g->nt, av[0]) != NK_SymbolNode) continue;
+    const char *sn = nt_str(g->nt, av[0], "value");
+    if (!sn || !sp_streq(sn, name)) continue;
+    Scope *sc = comp_scope_of(g->c, id);
+    if (sc && sc->class_id == cidx) return 1;
+  }
+  return 0;
+}
+
 /* The empty-literal pin for a class's ivar: the first `@x = []` write inside a
    method of THIS class whose value is a bare empty container pins the ivar to
    the boxed spelling. The decl emitter must answer the SAME question the init
@@ -4367,6 +4393,18 @@ static int cr_ivar_empty_pin(CrGen *g, ClassInfo *ci, const char *name) {
   if (!ci || !name) return 0;
   int cidx = (int)(ci - g->c->classes);
   if (cidx < 0 || cidx >= g->c->nclasses) return 0;
+  /* A slot the analyzer widened to a poly array (two array kinds disagree, or
+     an element kind has no static Crystal spelling -- a String array through
+     the share lift is the common one) is Ruby's general Array: the boxed
+     carrier, exactly as the empty-literal pin is. The declaration, the write,
+     the element read and every store ask this one question, so they agree.
+     Gated to an ivar an `instance_variable_set` targets: that writer's arm
+     needs the carrier, and the call site converts the value element-wise. */
+  if (cr_ivar_set_targeted(g, ci, name))
+    for (int i9 = 0; i9 < ci->nivars; i9++)
+      if (ci->ivars[i9] && sp_streq(ci->ivars[i9], name) &&
+          ci->ivar_types[i9] == TY_POLY_ARRAY)
+        return 1;
   if (g->pin_depth >= 3) return 0;
   g->pin_depth++;
   for (int id = 0; id < g->nt->count; id++) {
@@ -4386,6 +4424,30 @@ static int cr_ivar_empty_pin(CrGen *g, ClassInfo *ci, const char *name) {
   }
   g->pin_depth--;
   return 0;
+}
+
+/* A plain write (`@a = v`) into a slot Crystal declares as the boxed carrier
+   (`Array(SpValue)`) converts a concrete array value element-wise: Crystal
+   cannot retype the ivar, and a literal keeps its own element type, so the
+   carrier takes every element kind through `sp_boxed_arr`. The EMPTY literal
+   keeps its own spelling (the literal arm answers the same pin). Returns 1
+   when it emitted the value itself. */
+static int cr_emit_carrier_store(CrGen *g, ClassInfo *ci, const char *name,
+                                 int val, Buf *b) {
+  if (!ci || !name || val < 0) return 0;
+  if (cr_ivar_type(g, name) != TY_POLY_ARRAY) return 0;
+  if (cr_ivar_empty_pin(g, ci, name) != 1) return 0;
+  if (nt_kind(g->nt, val) == NK_ArrayNode) {
+    int en = 0; nt_arr(g->nt, val, "elements", &en);
+    if (en == 0) return 0;
+  }
+  TyKind vt = comp_ntype(g->c, val);
+  if (!(ty_is_array(vt) || ty_is_obj_array(vt) || vt == TY_POLY_ARRAY)) return 0;
+  g->uses_widen_boxed = 1;
+  buf_puts(b, "sp_boxed_arr(");
+  cr_emit_expr(g, val, b);
+  buf_puts(b, ")");
+  return 1;
 }
 
 /* The class-scoped key for pinned IVARS: an ivar name repeats across classes,
@@ -13536,7 +13598,14 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       buf_puts(b, "(");
       buf_puts(b, inm);
       buf_puts(b, " = ");
-      cr_emit_expr(g, ival, b);
+      {
+        Scope *wsc = comp_scope_of(g->c, id);
+        ClassInfo *wci = (wsc && wsc->class_id >= 0 &&
+                          wsc->class_id < g->c->nclasses)
+                             ? &g->c->classes[wsc->class_id] : NULL;
+        if (!(wci && cr_emit_carrier_store(g, wci, inm, ival, b)))
+          cr_emit_expr(g, ival, b);
+      }
       /* The statement arm converts a zero-argument size/length/bytesize to the
          Int64 an Integer ivar declares (Crystal answers Int32); the
          value-position spelling must do the same or `def initialize(x) =
@@ -22563,13 +22632,43 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       !cr_user_method_ok(g, name, srt, 0)) {
     g->uses_ivar_set = 1;
     g->uses_no_method_error = 1;
+    /* A slot declared as the boxed carrier (`Array(SpValue)`) takes its value
+       ELEMENT-WISE: the per-class writer casts the boxed value to
+       Array(SpValue), and Crystal cannot cast between array element types. An
+       ARRAY argument is converted at this site (`sp_boxed_arr`); a non-array
+       one would leave stale elements in the slot, so it is refused by name
+       rather than emitted as a cast that fails in `crystal build`. */
+    const char *ivn = nt_str(g->nt, argv[0], "value");
+    int carrier = 0;
+    if (ivn && ty_is_object(srt)) {
+      int rcid = ty_object_class(srt);
+      if (rcid >= 0 && rcid < g->c->nclasses)
+        carrier = cr_ivar_empty_pin(g, &g->c->classes[rcid], ivn) == 1;
+    }
+    if (carrier) {
+      TyKind at = comp_ntype(g->c, argv[1]);
+      if (!(ty_is_array(at) || ty_is_obj_array(at) || at == TY_POLY_ARRAY)) {
+        cr_mark_unsupported(g, argv[1],
+                            "instance_variable_set into a boxed SpValue "
+                            "container with a non-array value (the slot's "
+                            "elements would need an element-wise rebox)");
+        return 1;
+      }
+      g->uses_widen_boxed = 1;
+    }
     buf_puts(b, "sp_ivar_set(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[0], b);
-    buf_puts(b, ", sp_box(");
-    cr_emit_expr(g, argv[1], b);
-    buf_puts(b, "))");
+    if (carrier) {
+      buf_puts(b, ", sp_box(sp_boxed_arr(");
+      cr_emit_expr(g, argv[1], b);
+      buf_puts(b, ")))");
+    } else {
+      buf_puts(b, ", sp_box(");
+      cr_emit_expr(g, argv[1], b);
+      buf_puts(b, "))");
+    }
     return 1;
   }
   /* Zero-argument `count` on a union/poly receiver: Ruby dispatches on the
@@ -32190,6 +32289,21 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
           free(lb.p);
         }
       }
+      /* A write into a slot the analyzer widened to a poly array lands in the
+         boxed carrier (`Array(SpValue)`), so a concrete array value is boxed
+         element-wise. Ruby's write widens the slot in place; Crystal cannot
+         retype the ivar, so the carrier takes every element kind and the value
+         is converted here. The empty literal keeps its own spelling below. */
+      {
+        Scope *wsc = comp_scope_of(g->c, id);
+        ClassInfo *wci = (wsc && wsc->class_id >= 0 &&
+                          wsc->class_id < g->c->nclasses)
+                             ? &g->c->classes[wsc->class_id] : NULL;
+        if (wci && cr_emit_carrier_store(g, wci, name, val, b)) {
+          buf_puts(b, "\n");
+          return;
+        }
+      }
       if ((CR_POLY_BOXED || CR_POLY_IVARS) && cr_is_poly(cr_ivar_type(g, name)))
         cr_emit_boxed(g, val, b);
       else {
@@ -33845,13 +33959,12 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
              instance_variable_set(:@reel, [100])). */
           Buf st; memset(&st, 0, sizeof st);
           if (!cr_ivar_slot_type(g, ci, i9, &st)) { free(st.p); continue; }
-          /* The boxed carrier (an empty-literal pin) holds SpValue elements,
-             and the set value is an array/hash of the argument's own element
-             type: Crystal cannot cast one array type to another, so the store
-             needs an element-wise rebox this site cannot spell. Refuse by name
-             rather than emit a cast that fails in `crystal build`. */
-          if (sp_streq(st.p, "Array(SpValue)") ||
-              sp_streq(st.p, "Hash(SpValue, SpValue)")) {
+          /* The boxed HASH carrier (`Hash(SpValue, SpValue)`) would need an
+             element-wise rebox this site cannot spell (no `sp_boxed_hash`
+             helper exists); the ARRAY carrier is converted at the call site
+             (`sp_boxed_arr`), so its cast below is exact. Refuse the hash by
+             name rather than emit a cast that fails in `crystal build`. */
+          if (sp_streq(st.p, "Hash(SpValue, SpValue)")) {
             cr_mark_unsupported(g, ci->def_node,
                                 "instance_variable_set into an ivar Crystal "
                                 "declares as a boxed SpValue container (its "
@@ -33861,6 +33974,18 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
           }
           if (sp_streq(st.p, "SpValue"))
             buf_printf(b, "    when :\"%s\" then %s = val\n", ivn, ivn);
+          else if (sp_streq(st.p, "Array(SpValue)")) {
+            /* The boxed carrier's value was converted at the call site
+               (`sp_box(sp_boxed_arr(...))`), so the SpBox holds exactly an
+               Array(SpValue): name that instantiation in the cast, because
+               `sp_unbox_as` reads `.val` as the union of EVERY SpBox
+               instantiation in the program and then cannot cast it. */
+            if (nilable)
+              buf_printf(b, "    when :\"%s\" then %s = (val.raw.nil? ? nil : val.raw.as(SpBox(Array(SpValue))).val)\n",
+                         ivn, ivn);
+            else
+              buf_printf(b, "    when :\"%s\" then %s = val.raw.as(SpBox(Array(SpValue))).val\n", ivn, ivn);
+          }
           else if (nilable)
             buf_printf(b, "    when :\"%s\" then %s = (val.raw.nil? ? nil : sp_unbox_as(val, %s))\n",
                        ivn, ivn, st.p);

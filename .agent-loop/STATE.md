@@ -1,8 +1,9 @@
 # Loop state
 
-Last updated: 2026-11-11 (iteration 914: the `sp_ivar_set` arm for a
-container-typed ivar — 1 DIFF→PASS)
-Base commit: `8304d1cb8` (iteration 910; this commit adds 911–914)
+Last updated: 2026-11-11 (iteration 915: the element-wise rebox for
+`instance_variable_set` into a boxed carrier — no PASS change, the target
+`test_ivar_set_array_widen.rb` now stops on ONE named seam, `freeze`)
+Base commit: `099b89385` (iteration 914; this commit adds 915)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -64,6 +65,26 @@ REFUSED **7,150** (2,009 emitted). Corpus is
 **9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from run
 `20261110-091117` (1,797 PASS) and is UNCHANGED since (no full run has been
 adopted).
+
+Status (iteration 915 (loop 34), 2026-11-11): **the element-wise rebox for
+`instance_variable_set` into a boxed carrier (no PASS change).**
+The shape iteration 914 refused by name — and the `TY_POLY_ARRAY` declaration
+refused one step earlier — is now translated. A poly-array ivar is declared as
+the boxed carrier (`Array(SpValue)`) exactly when an `instance_variable_set`
+in its own class targets it (`cr_ivar_set_targeted`); the plain write boxes an
+array value in both statement and VALUE position (`cr_emit_carrier_store`,
+`sp_boxed_arr`); the call site emits `sp_box(sp_boxed_arr(<expr>))`; and the
+writer arm stores `val.raw.as(SpBox(Array(SpValue))).val` (naming the SpBox
+instantiation, because `sp_unbox_as` reads `.val` as the union of every SpBox
+instantiation and then cannot cast). A non-array argument and the HASH carrier
+stay named refusals. The general (ungated) declaration was measured and
+NARROWED: it gave 4 REFUSED→PASS but also 4 REFUSED→DIFF, the boxed array's
+`==`/identity surface being a later rung. Manifest delta is 5 programs (all
+held), the 96-program `instance_variable_set` family re-ran with no
+regression, and three CRuby probes agree byte-for-byte.
+`test/ivar_set_array_widen.rb` now clears both old refusals and stops on
+`freeze if @a.size > 4` only. Gate green. See
+`experiments/2026-11-11-ivar-set-boxed-carrier-rebox.md`.
 
 Status (iteration 914 (loop 33), 2026-11-11): **the `sp_ivar_set` arm for a
 container-typed ivar (1 DIFF→PASS).**
@@ -687,76 +708,50 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 (iteration 886) and `experiments/2026-11-10-lgamma-sign-baseline-restore.md`.
 
 ## NEXT
-Take the **element-wise rebox for an `instance_variable_set` into a boxed
-CARRIER ivar** — the slot iteration 914 refused by name and the rung
-`test/ivar_set_array_widen.rb` (survey `20261111-060621`: REFUSED) needs. The
-program's header says exactly what Ruby does: an Integer-array slot handed a
-poly array becomes the general Array, and a TYPED array set into a general
-Array slot is CONVERTED, as the plain write converts it. Today the emitter
-declares such an ivar `Array(SpValue)` (the empty-literal pin, or a slot the
-analyzer widened) and the set argument arrives with its own element type, so
-`sp_unbox_as(val, Array(SpValue))` cannot compile ("can't cast Array(Int64) to
-Array(SpValue)") — hence the named refusal.
+Take the **frozen model for a user object** — the one seam
+`test/ivar_set_array_widen.rb` now stops on (`freeze if @a.size > 4`; Crystal's
+Object has no `freeze`), and the same shape `test/poly_ivar_set_frozen.rb`
+needs (survey `20261111-060621`: both REFUSED). Four corpus programs are
+REFUSED today on it: `test_bareword_freeze`, `test_freeze_user_object`,
+`test_poly_ivar_set_frozen` and `test_ivar_set_array_widen`.
 
-Measure first with a hand-built program (`class C; attr_reader :a; def
-initialize = (@a = []); end; c = C.new; c.instance_variable_set(:@a, [7]);
-p c.a`) and CRuby. The likely shape is the one the ARRAY-PARAMETER store
-already uses (`cr_scan_array_store_boxing` + `sp_boxed_arr`, `uses_widen_boxed`):
-convert at the CALL SITE (`sp_boxed_arr(<expr>)`) when the resolved class's
-ivar slot is the carrier, so the arm's `val.raw.as(SpBox).val.as(Array(SpValue))`
-is exact; the emitter-side pin must be decided in a PRE-SCAN (the prelude is
-written before the class bodies), and the same shape needs a `Hash` twin
-(`Hash(SpValue, SpValue)`, `sp_boxed_hash` does not exist yet — either add it or
-keep the hash half refused). Re-run every program that mentions
-`instance_variable_set` (69 of them, `grep -rln` over `test/*.rb`) plus the
-`*ivar_set*`/`*ivar*boxed*` families; `test_ivar_set_array_widen` must end PASS
-and `test_poly_ivar_set_frozen`'s next seam must be named.
+Measured scope (do it as one rung, measured first in `/tmp/exp/`): a per-object
+frozen bit gated on a program that mentions `freeze` (a bare `freeze` is
+`self.freeze`; Ruby answers self), `frozen?` reading it, and every mutation
+path — an ivar write, an attr writer, `instance_variable_set`, and the
+container mutators a frozen object owns — raising Ruby's `FrozenError` with
+CRuby's message (`can't modify frozen <Class>: #<Class:0xADDR @x=1, …>`; the
+address is normalised by the tests' own `sub(/0x[0-9a-f]+/, '0xADDR')`). The
+class name must render through the existing `sp_ruby_class_name` /
+`SpNamedError` machinery (`FrozenError` is not a Crystal exception class;
+iteration 519's per-name class is the precedent), and
+`test_poly_ivar_set_frozen` also needs a Struct constructor that nil-fills
+omitted members (the analyzer omits them; Crystal's synthesized constructor
+requires every member). A program-defined `freeze` (`class OwnFreeze`) must
+still win.
 
-Open question from iteration 914 (measured, not explained): an ivar whose ONLY
-write is `instance_variable_set(:@a, <a String-array expression>)` is refused
-earlier, by the declaration — `an instance variable with a poly/unknown type`
-(`@a = ["x"]` + `set ["y"]`), while the same slot handed an Integer array, a
-String scalar or a plain Integer declares fine (`Array(Int64)`, `TY_POLY`,
-`TY_POLY` respectively). Find which pass widens the STRING-array value to
-`TY_POLY_ARRAY`; if it is the share/boxing lift, the fix may be the same
-conversion as above.
+Do NOT emit `freeze` as an identity: mutation after freeze is observable
+(FrozenError), and a silent no-op is a wrong answer. The measured alternative
+if this rung is too large — the boxed array `==`/identity surface that blocked
+the UNGATED poly-array declaration (the 4 REFUSED→DIFF programs named in
+`experiments/2026-11-11-ivar-set-boxed-carrier-rebox.md`) — may be a smaller
+step, but it buys no PASS on its own today.
 
-Frontier note (measured 2026-11-11, the survey over run `20261111-060621`, 146
-BUILDFAIL rows, whose >= 2 clusters are the same parked ones): the five
-`this 'initialize' doesn't initialize instance variable` programs of iteration
-913 are closed and iteration 914 closed the `sp_ivar_set` container arm; the
->= 2 clusters left are ALL parked — `[] for Int64`
+Unchanged frontier note (measured 2026-11-11 over run `20261111-060621`, 146
+BUILDFAIL rows): the >= 2 clusters are all parked — `[] for Int64`
 (`test_dup_untyped_index_write_shape`, the boxed-local/union-member model), the
 boxed-hash `[]=` key/value kinds (`test_string_hash_alias_block_param_store`,
 `test_hash_store_via_local_from_param_element`, the boxed-container model), the
 `Pointer#copy_from` `Array#concat` pair, and `Array(Int64)#<<` with a foreign
-kind (`test_value_leaves_logic`, the parameter is emitted UNANNOTATED). The
-rest are singletons, many of them the same "method on a union" shape. A second
-seam iteration 913 exposed and did NOT take:
-`test_ivar_recv_before_boxed_index_user_brackets` (now DIFF, its inventory row
-OWED at adoption) builds and stops on
-`SpValue#[]`'s missing arm for a user class that defines `[]` (the boxed
-`[]`/`sp_box_send` dispatch, the parked boxed-element model).
+kind (`test_value_leaves_logic`, the parameter is emitted UNANNOTATED).
+`test_ivar_recv_before_boxed_index_user_brackets` is DIFF (a BUILDFAIL→DIFF
+step of iteration 913 whose inventory row is OWED at the next adoption) and
+stops on `SpValue#[]`'s missing arm for a user class that defines `[]`.
 
-Planned residual from iteration 907 (not a corpus program): an `ENV.fetch` miss
-whose KeyError#receiver is read answers nil where Ruby answers `ENV`, because
-the ENV object has no `sp_box` overload.
-
-Planned residual from iteration 908 (not a corpus program): `*` on a String
-receiver with a non-Integer operand still answers `NoMethodError` where Ruby
-answers `TypeError`; the same `sp_binop_knows` predicate would fix it, but no
-corpus program prints that class.
-
-Planned residual from iteration 909 (not a corpus program): the widened
-`sp_ivar_set` arm keeps an SpStr HANDLE, but a plain immutable String value
-still goes through `sp_unbox_s`'s copy, so a program that stores a non-mutable
-String through `instance_variable_set` and then mutates the reader keeps
-Ruby's copy-on-write divergence — no corpus program does that.
-
-Planned residual from iteration 911 (not a corpus program): `Hash#default` on a
-`Hash.new(4)`-style hash still answers nil, because the stored value the reopen
-reads is only set by `default=` (the construction-time default stays in
-Crystal's `@block`).
+Planned residual from iteration 915 (no corpus program): an
+`instance_variable_set` into a boxed HASH carrier (`Hash(SpValue, SpValue)`)
+still refuses by name — it needs an `sp_boxed_hash` helper (or the boxed
+container model).
 
 > Measured and landed at iteration 914: the container-typed `sp_ivar_set` arm
 > (`cr_ivar_slot_type` + a concrete-container `sp_unbox_as` store, the poly
