@@ -1,8 +1,8 @@
 # Loop state
 
-Last updated: 2026-11-11 (iteration 902: `Array#fill` with a value of a foreign
-element kind takes the boxed carrier — 1 BUILDFAIL→PASS)
-Base commit: `958956f39` (iteration 901; this commit adds 902)
+Last updated: 2026-11-11 (iteration 903: `IO#sync=` answers its argument on any
+receiver kind — 1 BUILDFAIL→PASS)
+Base commit: `bdb9e6e79` (iteration 902; this commit adds 903)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -10,7 +10,7 @@ item and the exact read ranges; the per-iteration status history moved to
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,797** adopted from the driver's FULL run `20261110-091117` (taken at
 the iteration-878 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions;
-Crystal 1.19.1, the driver's PATH compiler). **1,821 at HEAD** (iterations 880,
+Crystal 1.19.1, the driver's PATH compiler). **1,822 at HEAD** (iterations 880,
 881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896, 897,
 898, 899 and 901 landed after it, and iteration 900; iteration 886
 restored the two regressions the driver's run `20261110-191314` reported;
@@ -28,14 +28,41 @@ argument through the gated `sp_str_sub_nil`; iteration 900
 `Array#fill`'s Symbol/Float offset coercion and the truncating Float arm of
 `sp_arr_fill_start`; iteration 901 a constant assigned inside a begin/rescue
 body rides an emitter-local; iteration 902 `Array#fill` with a foreign value
-kind takes the boxed carrier); DIFF
+kind takes the boxed carrier; iteration 903 `IO#sync=` answers its argument on
+every receiver kind); DIFF
 **31** (0 fixable;
 the inventory still carries the stale `test_nil_narrowing_flag_window` row,
-removed at adoption); BUILDFAIL **156 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+removed at adoption); BUILDFAIL **155 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,150** (2,009 emitted). Corpus is
 **9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from run
 `20261110-091117` (1,797 PASS) and is UNCHANGED since (no full run has been
 adopted).
+
+Status (iteration 903 (loop 22), 2026-11-11): **`IO#sync=` answers its argument
+on any receiver kind (1 BUILDFAIL→PASS).**
+Ruby's `IO#sync=` takes ANY value, sets the mode from its truthiness and
+ANSWERS that value (rb_io_set_sync ends with `return sync`); on a non-IO
+receiver it raises NoMethodError (`undefined method 'sync=' for an instance of
+String`, `for nil` for nil). Crystal's setter takes a Bool and answers it, and
+a union receiver (`x = [io, 1][ARGV.size]` is `IO::FileDescriptor | Int64`) has
+no single `sync=` at all, so `test/io_sync_assign_value` stopped at
+`expected argument #1 to 'IO::FileDescriptor#sync=' to be Bool, not Symbol`;
+the desugared `io.public_send(:sync=, "yes")` also leaked `true` where Ruby
+answers `"yes"`. The `sync=` arm now routes every IO-ish receiver — `TY_IO`, a
+known stream constant, and the new `cr_recv_may_io_mixed` (an index read of a
+MIXED array literal, or a local whose only write is one) — through the gated
+`sp_io_sync_assign`: the `IO` overload sets `io.sync = (v != nil && v != false)`
+and returns `v`, the unrestricted overload raises Ruby's NoMethodError text
+(Crystal's union dispatch picks the IO arm per member). A new
+`cr_io_sync_assign_call` makes both generic setter-value wrappers skip this
+call, since the helper already answers the argument (and the tap form would
+have handed the raw value to the Bool setter, evaluating the receiver after
+the argument where Ruby evaluates it first).
+`test/io_sync_assign_value` BUILDFAIL→**PASS** byte-identically to CRuby; the
+manifest delta is exactly two programs (the other, `test_io_pipe_sync_write`,
+held PASS in a 2-program corpus run). Gate green, no new DIFF. Counts at HEAD:
+**PASS 1,822 / DIFF 31 / EXITDIFF 2 / BUILDFAIL 155 / REFUSED 7,150**.
+Recorded in `experiments/2026-11-11-io-sync-assign-value.md`.
 
 Status (iteration 902 (loop 21), 2026-11-11): **`Array#fill` with a value of a
 foreign element kind takes the boxed carrier (1 BUILDFAIL→PASS).**
@@ -373,21 +400,31 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 (iteration 886) and `experiments/2026-11-10-lgamma-sign-baseline-restore.md`.
 
 ## NEXT
-Take `test/io_sync_assign_value` (baseline BUILDFAIL) — the handoff's fallback
-after the `Array#fill` rung, which iteration 902 landed in full. Measure first
-(cheapest discriminating probe in `/tmp/exp/syncassign/`):
-1. What the emitter writes for the assignment today (grep the `.cr`) and the
-   exact `crystal build` error.
-2. Ruby's VALUE answer for `o.sync = v` (the argument) and for a
-   `public_send(:sync=, v)` dispatch, plus the nil-receiver rule.
-3. Whether the receiver is boxed/poly (iteration 880's vocabulary) and whether
-   the fused `IO#sync=` spelling exists on every receiver kind the program uses
-   (an `IO::FileDescriptor`, a `File`, a pipe tuple).
-If it proves multi-seam, park it with the measurement (no partial emission that
-leaves a wrong answer) and take the next item: the `Hash#[]=` key/value-kind
-cluster (5 programs, needs the boxed-container/union-member model — measure
-whether one program's KEY is a plain Symbol stored into `Hash(SpValue, SpValue)`
-and lands alone), then the `Array(Int64)#<<` foreign-kind pair.
+Take `test/regexp_unicode_escape` (baseline BUILDFAIL, `invalid regex: PCRE2
+does not support \F, \L, \l, \N{name}, \U, or \u at 2`). It is the next rung of
+the regexp-dialect family (iterations 573–575, 582). Measure first in
+`/tmp/exp/reu/`:
+1. Emit the program and read the exact emitted pattern for each literal
+   (`\u00b5`, `\u{3042}`, `\u{61 62}`, `[\u{61 62}-z]`); Ruby's `\uXXXX` and
+   `\u{...}` name a CODEPOINT, PCRE2 has no `\u` at all.
+2. Probe CRuby for the tail block: which of `"\\u"`, `"\\u6"`, `"\\u{}"`,
+   `"\\u{d800}"`, `"\\u{110000}"`, `"\\u{0000061}"`, `"\\u{61,62}"` raise
+   RegexpError and with what text (iteration 573's literal-error arm already
+   answers a Regexp.new literal through the repo engine, so check whether its
+   text matches).
+If the translation needs more than the pattern rewrite plus the engine's error
+text (say a match-time difference in what `\u{61 62}` expands to), park it with
+the measurement and take `test/poly_delete_dispatch` (`delete` on an
+`Array | Hash | Int64 | String` union receiver through a gated `sp_delete_any`
+in the `sp_*_any` family of iteration 629).
+
+> Measured and landed at iteration 903: `test/io_sync_assign_value` (three
+> seams — the value answer, the tap wrapper's raw setter spelling, and the
+> union receiver — see `experiments/2026-11-11-io-sync-assign-value.md`).
+> Judged multi-seam and NOT to be taken before 903's target (read, not
+> measured): `test_hash_store_via_local_from_param_element` (four shapes, its
+> first error the boxed-hash key-kind store of the parked container family) and
+> `test/yield_receiver_builtin_array_hash_string_more_shared` (six sub-tests).
 
 > Measured and PARKED at iteration 900: `test_float_range_index_boxed` needs
 > the emitted-union member / boxed-container model for its `c[x] = [9]` line
@@ -404,12 +441,10 @@ rows of the adopted baseline): the sub-4 clusters are the `sp_box` kind
 overload (4: `class_object_dispatch_order`, `issue_3187`, `regexp_hash_flags`,
 `time_cmp_nilable_operand` — Time/class-value boxing, all parked on the
 class-value / `SpValue` Raw union rungs), `Array(Int64)#<<` with a foreign kind
-(2), `Hash#[]=` key/value kinds (5), `Pointer#copy_from` (2, the
-`Array#concat` boxing family). The rest are singletons. Other measured
-candidates for the following iterations, each needing its own measurement:
-`io_sync_assign_value` (multi-seam), `hash_dig` (multi-seam: static key-kind
-mismatch, no-dig TypeError, single key evaluation).
-Already measured, do NOT re-measure (parked):
+(2, `value_leaves_logic` — parked: the parameter is emitted UNANNOTATED),
+`Hash#[]=` key/value kinds (5, the parked boxed-container family),
+`Pointer#copy_from` (2, the `Array#concat` boxing family). The rest are
+singletons. Already measured, do NOT re-measure (parked):
 - `test_float_range_index_boxed`, `test_nilclass_bool_ops_conversions`,
   `test_embedded_nul_promoted_handle` (`Packed` + mutable-String model),
   `test_int_step_blockless_enumerator` (`SpIntEnum`).

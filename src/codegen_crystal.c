@@ -605,6 +605,9 @@ typedef struct {
                             IO/other overload pair is appended only then. */
   int uses_io_puts_any;  /* IO#puts on a union receiver was emitted. */
   int uses_io_close_any;  /* IO#close on a union receiver was emitted. */
+  int uses_io_sync_any;  /* IO#sync= was emitted; the helper that answers the
+                            ARGUMENT (and raises NoMethodError for a non-IO
+                            receiver) is appended only then. */
   int uses_time_at;     /* Time.at with a sub-second argument was emitted; the
                            nanosecond-literal parser is only code-side. */
   int uses_time_surface;/* a Time field/rounding method was emitted; the helpers
@@ -8500,6 +8503,51 @@ static int cr_recv_is_io_elem(CrGen *g, int recv) {
         comp_ntype(g->c, els[i]) != TY_IO)
       return 0;
   return 1;
+}
+
+/* A receiver that is an IO on one RUN-TIME arm and another kind on another: an
+   index read of an array literal holding both an IO and a non-IO element
+   (`x = [io, 1][ARGV.size]`), or a local whose only write is such a read. Ruby
+   answers IO#sync= with its argument on the IO arm and raises NoMethodError on
+   the other, while the emitted Crystal type is a union Crystal has no single
+   `sync=` for. Only a MIXED literal counts, so an all-IO element read keeps
+   the plain IO path (cr_recv_is_io_elem). */
+static int cr_recv_may_io_mixed(CrGen *g, int recv) {
+  if (recv < 0) return 0;
+  if (nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
+    int wv = cr_local_single_write_value(g, recv);
+    if (wv < 0) return 0;
+    recv = cr_peek(g, wv);
+  }
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_CallNode) return 0;
+  const char *n = nt_str(g->nt, recv, "name");
+  if (!n || !sp_streq(n, "[]")) return 0;
+  int lit = cr_array_literal_of(g, nt_ref(g->nt, recv, "receiver"));
+  if (lit < 0) return 0;
+  int en = 0; const int *els = nt_arr(g->nt, lit, "elements", &en);
+  int nio = 0, nother = 0;
+  for (int i = 0; i < en; i++) {
+    if (cr_recv_is_io_const(g, els[i]) || comp_ntype(g->c, els[i]) == TY_IO)
+      nio++;
+    else nother++;
+  }
+  return nio > 0 && nother > 0;
+}
+
+/* The IO#sync= arm's own call shape: used by the generic setter-value wrappers
+   so they leave the answer to the helper (which returns the ARGUMENT itself,
+   so re-emitting the argument would run its side effects twice). */
+static int cr_io_sync_assign_call(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *n = nt_str(g->nt, id, "name");
+  if (!n || !sp_streq(n, "sync=")) return 0;
+  int ac = 0; call_args(g->nt, id, &ac);
+  if (ac != 1 || nt_ref(g->nt, id, "block") >= 0) return 0;
+  int recv = nt_ref(g->nt, id, "receiver");
+  if (recv < 0) return 0;
+  TyKind srt = comp_ntype(g->c, recv);
+  return srt == TY_IO || cr_recv_is_io_const(g, recv) ||
+         cr_recv_may_io_mixed(g, recv);
 }
 
 /* An index read of a hash literal that holds BOTH a known IO stream and a
@@ -24776,21 +24824,25 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
                   "\"undefined method '%%s' for an instance of Dir\" %% \"%s\"))", name);
     return 1;
   }
+  /* Ruby's IO#sync= takes ANY value, ANSWERS that value (rb_io_set_sync ends
+     with `return sync`) and only its truthiness sets the mode, where Crystal's
+     setter takes a Bool and answers it. A union receiver (`x = [io, 1][n]`)
+     has no single `sync=` at all, while Ruby runs the IO arm and raises
+     NoMethodError on the other. One helper pair answers every kind: the IO
+     arm sets the mode from Ruby truthiness and returns the argument, the
+     fallback raises Ruby's NoMethodError. The generic setter-value wrappers
+     skip this call (cr_io_sync_assign_call), so the argument runs once. */
   if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "sync=") &&
-      (srt == TY_IO || cr_recv_is_io_const(g, recv)) &&
+      (srt == TY_IO || cr_recv_is_io_const(g, recv) ||
+       cr_recv_may_io_mixed(g, recv)) &&
       !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_io_sync_any = 1;
+    g->uses_no_method_error = 1;
+    buf_puts(b, "sp_io_sync_assign(");
     cr_emit_recv(g, recv, b);
-    buf_puts(b, ".sync = ");
-    TyKind sat = comp_ntype(g->c, argv[0]);
-    if (sat == TY_BOOL) {
-      buf_puts(b, "(");
-      cr_emit_expr(g, argv[0], b);
-      buf_puts(b, " == true)");
-    } else if (sat == TY_NIL) {
-      buf_puts(b, "false");
-    } else {
-      buf_puts(b, "true");
-    }
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
     return 1;
   }
   /* Ruby's IO#eof? answers whether the next read would hit EOF. Crystal's
@@ -28760,7 +28812,7 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
      when it is side-effect-free; a call-valued RHS keeps the writer's value. */
   if (recv >= 0 && block < 0 && argc == 1 &&
       cr_setter_val_active != id && call_is_setter_assign(g->nt, id) &&
-      cr_node_is_pure_read(g, argv[0])) {
+      !cr_io_sync_assign_call(g, id) && cr_node_is_pure_read(g, argv[0])) {
     cr_setter_val_active = id;
     buf_puts(b, "(");
     cr_emit_call(g, id, b);
@@ -28778,6 +28830,7 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
      own answer (the old behaviour). Statement position needs no wrapper. */
   if (recv >= 0 && block < 0 && argc == 1 && g->cur_ctx.value &&
       cr_setter_val_active != id && call_is_setter_assign(g->nt, id) &&
+      !cr_io_sync_assign_call(g, id) &&
       !cr_node_is_pure_read(g, argv[0]) && cr_node_is_pure_read(g, recv)) {
     buf_puts(b, "(");
     cr_emit_expr(g, argv[0], b);
@@ -37617,6 +37670,17 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_io_close_any(x) : Nil\n"
     "  raise NoMethodError.new(\"undefined method 'close' for an instance of #{x.class}\")\n"
+    "end\n\n");
+  /* IO#sync= takes any value, answers that value and sets the mode from its
+     Ruby truthiness (rb_io_set_sync ends with `return sync`); Ruby's
+     NoMethodError names a nil receiver "nil", not "an instance of NilClass". */
+  if (g.uses_io_sync_any) buf_puts(&b,
+    "def sp_io_sync_assign(io : IO, v : T) : T forall T\n"
+    "  io.sync = (v != nil && v != false)\n"
+    "  v\n"
+    "end\n"
+    "def sp_io_sync_assign(other, v)\n"
+    "  raise NoMethodError.new(\"undefined method 'sync=' for \" + (other.nil? ? \"nil\" : \"an instance of #{sp_ruby_class_name(other)}\"))\n"
     "end\n\n");
 
   /* Ruby's Array#delete_at (see the delete_at arm): nil past either end. */

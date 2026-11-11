@@ -3043,6 +3043,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_array_fill_incompatible` BUILDFAIL→PASS over a one-program
       manifest delta, so the run after that should read **1,821 PASS, DIFF
       31**, BUILDFAIL **156**, REFUSED **7,150**.
+      Iteration 903 makes `IO#sync=` answer its ARGUMENT on every receiver
+      kind (Crystal's setter takes a Bool and answers it; a union receiver had
+      no `sync=` at all) through the gated `sp_io_sync_assign`, whose fallback
+      raises Ruby's NoMethodError for a non-IO, with
+      `cr_recv_may_io_mixed`/`cr_io_sync_assign_call` gating the union
+      receiver and the setter-value wrappers:
+      `test_io_sync_assign_value` BUILDFAIL→PASS over a two-program manifest
+      delta, so the run after that should read **1,822 PASS, DIFF 31**,
+      BUILDFAIL **155**, REFUSED **7,150**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

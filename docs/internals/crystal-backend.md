@@ -8224,6 +8224,37 @@ beyond the target (and iteration 900's stale row). Gate green. Counts at HEAD:
 **PASS 1,821 / DIFF 31 / EXITDIFF 2 / BUILDFAIL 156 / REFUSED 7,150**.
 Recorded in `experiments/2026-11-11-array-fill-incompatible.md`.
 
+### M3 iteration 903: `IO#sync=` answers its argument on any receiver kind (1 BUILDFAIL→PASS) (2026-11-11)
+
+Ruby's `IO#sync=` takes ANY value, sets the mode from its truthiness and
+**answers that value** (rb_io_set_sync ends with `return sync`); on a non-IO
+receiver it raises `NoMethodError` (`undefined method 'sync=' for an instance of
+String`, and `for nil` for nil). Crystal's setter takes a `Bool` and answers it,
+and a union receiver (`x = [io, 1][ARGV.size]` is `IO::FileDescriptor | Int64`)
+has no single `sync=` at all, so `test/io_sync_assign_value` stopped at
+`expected argument #1 to 'IO::FileDescriptor#sync=' to be Bool, not Symbol`.
+The desugared `io.public_send(:sync=, "yes")` leaked Crystal's `true` where Ruby
+answers `"yes"`.
+
+The `sync=` arm now routes every IO-ish receiver — `TY_IO`, a known stream
+constant, and the new `cr_recv_may_io_mixed` (an index read of a MIXED array
+literal, or a local whose only write is one) — through the gated
+`sp_io_sync_assign`, whose `IO` overload sets `io.sync = (v != nil && v !=
+false)` and returns `v`, and whose unrestricted overload raises Ruby's
+NoMethodError text. Crystal's union dispatch selects the IO arm per run-time
+member. `cr_io_sync_assign_call` makes both generic setter-value wrappers skip
+this call: the helper already answers the argument, and the tap form would have
+handed the raw value to the `Bool` setter (and evaluated the receiver after the
+argument, where Ruby evaluates it first).
+
+`test/io_sync_assign_value` BUILDFAIL→**PASS**, byte-identical to CRuby. The
+manifest delta is exactly two programs (the target and `test_io_pipe_sync_write`,
+the other `sync=` user, which held PASS); both re-ran through the corpus
+harness. Gate green, no new DIFF. Counts at HEAD: **PASS 1,822 / DIFF 31 /
+EXITDIFF 2 / BUILDFAIL 155 / REFUSED 7,150**. Recorded in
+`experiments/2026-11-11-io-sync-assign-value.md`.
+
+
 ### M3 iteration 901: a constant assigned inside a begin/rescue body rides a local (1 BUILDFAIL→PASS) (2026-11-11)
 
 `begin; FLAGS = 1 | 2 | (raise "constant operand"); rescue => e; puts
