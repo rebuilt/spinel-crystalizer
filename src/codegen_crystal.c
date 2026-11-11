@@ -19600,6 +19600,54 @@ static int cr_class_own_defines(CrGen *g, int ci, const char *name) {
   return 0;
 }
 
+/* A Struct member named after an Enumerable method is read by its accessor,
+   which Ruby's Struct defines OVER the module's method (#8203): `p s.map` with
+   a `:map` member answers the member, and a two-parameter `each_pair { }` on a
+   struct with an `:each_pair` member still yields pairs. Including Enumerable
+   would let a BLOCK-taking call pick the module's method instead, so a struct
+   with such a member keeps its pre-Enumerable shape. */
+static int cr_struct_enum_member_conflict(const ClassInfo *ci) {
+  static const char *const names[] = {
+    "each", "each_pair", "each_with_index", "map", "collect", "select",
+    "filter", "reject", "find", "detect", "find_index", "first", "last",
+    "min", "max", "min_by", "max_by", "minmax", "sort", "sort_by", "sum",
+    "count", "include?", "member?", "all?", "any?", "none?", "one?",
+    "each_with_object", "each_slice", "each_cons", "group_by", "zip", "take",
+    "drop", "flat_map", "reduce", "inject", "to_a", "to_h", "entries", "uniq",
+    "partition", "size", "length", "tally", "cycle", "chunk_while",
+    "slice_when", "values", "members", "deconstruct_keys", NULL };
+  for (int j = 0; j < ci->nmembers; j++) {
+    if (!ci->ivars[j]) continue;
+    for (int k = 0; names[k]; k++)
+      if (sp_streq(ci->ivars[j] + 1, names[k])) return 1;
+  }
+  return 0;
+}
+
+/* The element type of a pure Struct's Enumerable surface: every member type in
+   declaration order, deduplicated (its `each` yields them in that order, so one
+   union covers them all). The caller frees each string and the array. */
+static int cr_struct_elem_types(CrGen *g, ClassInfo *ci, char **ty, int max) {
+  int nty = 0;
+  for (int i = 0; i < ci->nmembers && nty < max; i++) {
+    if (!ci->ivars[i]) continue;
+    Buf tmp; memset(&tmp, 0, sizeof tmp);
+    if (cr_ivar_is_spstr(g, ci, ci->ivars[i]) &&
+        (ci->ivar_types[i] == TY_STRING || ci->ivar_types[i] == TY_STRBUF))
+      buf_puts(&tmp, "String | SpStr");
+    else if (!cr_map_type(g, ci->ivar_types[i], &tmp))
+      buf_puts(&tmp, "SpValue");
+    char *s = tmp.p;
+    if (!s) continue;
+    int dup = 0;
+    for (int j = 0; j < nty; j++)
+      if (sp_streq(ty[j], s)) { dup = 1; break; }
+    if (dup) free(s);
+    else ty[nty++] = s;
+  }
+  return nty;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -27987,6 +28035,50 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
         else if (ewi_val) buf_printf(b, "; %s)", ewi_t);
         return;
       }
+      /* A Struct's blockless `each` (and the Enumerable readers the analyzer
+         routes through it) materializes into the synthesized `__enum_to_a`,
+         whose body walks the struct's own `each`. The emitted struct class now
+         HAS that `each` (see cr_emit_class) and its `to_a` is the same member
+         list, so the materialization is `(recv).to_a` -- the Array Ruby's
+         `each.to_a` answers. Only for a pure Struct whose members are its only
+         ivars and with no member named after an iterator, where the emitted
+         `to_a` and the synthesized body agree. */
+      if (sp_streq(name, "__enum_to_a") && argc == 0 && block < 0) {
+        /* A materialized Array has no next/peek/rewind: when the value only
+           reaches the external-iteration surface Ruby's Enumerator answers
+           (`.next`), `(recv).to_a` cannot stand in, so keep the refusal. */
+        int up = g->parent ? g->parent[id] : -1;
+        int ext_iter = 0;
+        for (int hop = 0; hop < 3 && up >= 0; hop++) {
+          if (nt_kind(g->nt, up) != NK_CallNode) break;
+          const char *pn2 = nt_str(g->nt, up, "name");
+          if (pn2 && (sp_streq(pn2, "next") || sp_streq(pn2, "peek") ||
+                      sp_streq(pn2, "rewind")))
+            { ext_iter = 1; break; }
+          if (nt_ref(g->nt, up, "receiver") != id && hop > 0) break;
+          up = g->parent ? g->parent[up] : -1;
+        }
+        int scid = -1;
+        if (recv >= 0 && ty_is_object(comp_ntype(g->c, recv)))
+          scid = ty_object_class(comp_ntype(g->c, recv));
+        else if (recv < 0) {
+          Scope *cs = comp_scope_of(g->c, id);
+          scid = cs ? cs->class_id : -1;
+        }
+        if (!ext_iter && scid >= 0 && scid < g->c->nclasses) {
+          ClassInfo *sci9 = &g->c->classes[scid];
+          if (sci9->is_struct && !sci9->is_data && sci9->nivars > 0 &&
+              sci9->nivars == sci9->nmembers &&
+              !cr_struct_enum_member_conflict(sci9) &&
+              !cr_class_own_defines(g, scid, "each")) {
+            buf_puts(b, "(");
+            if (recv >= 0) cr_emit_recv(g, recv, b);
+            else buf_puts(b, "self");
+            buf_puts(b, ").to_a");
+            return;
+          }
+        }
+      }
       cr_mark_unsupportedf(g, id, "a compiler-synthesized helper call (`%s`)", name);
       buf_puts(b, "nil");
       return;
@@ -31875,6 +31967,56 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
         for (int i = 0; i < ci->nivars; i++)
           buf_printf(b, "%s%s", i ? ", " : "", ci->ivars[i]);
         buf_puts(b, "]\n  end\n");
+      }
+      /* Ruby's Struct includes Enumerable, so a Struct instance answers map,
+         select, first, include?, each_with_index, ... over its members. The
+         emitted Crystal class is a plain struct with no `each`, so every one of
+         those was `undefined method` -- and a UNION receiver (`[pt, [1,2]]`,
+         whose arms are Point and Array) could not even call `each`, because its
+         Point arm had no such method. Emit the module over the member list:
+         `each` yields the members in order, the blockless `each` and
+         `each_with_index` answer the runtime materialized Enumerator (as Ruby
+         does), and Enumerable supplies the rest. A struct with a member named
+         after one of those methods keeps its accessor shape (see
+         cr_struct_enum_member_conflict), and one whose ancestor is already a
+         Struct inherits both the module and `each`. */
+      {
+        int cidx9 = (int)(ci - g->c->classes);
+        int anc_struct = 0;
+        for (int p9 = cr_emitted_parent(g, ci); p9 >= 0 && p9 < g->c->nclasses;
+             p9 = cr_emitted_parent(g, &g->c->classes[p9]))
+          if (g->c->classes[p9].is_struct) { anc_struct = 1; break; }
+        char *ety[64];
+        int nety = 0;
+        if (!anc_struct && !cr_struct_enum_member_conflict(ci) &&
+            !cr_class_own_defines(g, cidx9, "each") &&
+            !cr_class_own_defines(g, cidx9, "each_with_index"))
+          nety = cr_struct_elem_types(g, ci, ety, 64);
+        if (nety > 0) {
+          buf_puts(b, "  include Enumerable(");
+          for (int j = 0; j < nety; j++)
+            buf_printf(b, "%s%s", j ? " | " : "", ety[j]);
+          buf_puts(b, ")\n  def each(&)\n");
+          for (int i = 0; i < ci->nmembers; i++)
+            buf_printf(b, "    yield %s\n", ci->ivars[i]);
+          buf_puts(b, "    self\n  end\n  def each : Enumerator(");
+          for (int j = 0; j < nety; j++)
+            buf_printf(b, "%s%s", j ? " | " : "", ety[j]);
+          buf_puts(b, ")\n    Enumerator(");
+          for (int j = 0; j < nety; j++)
+            buf_printf(b, "%s%s", j ? " | " : "", ety[j]);
+          buf_puts(b, ").new(to_a)\n  end\n  def each_with_index : Enumerator(Tuple(");
+          for (int j = 0; j < nety; j++)
+            buf_printf(b, "%s%s", j ? " | " : "", ety[j]);
+          buf_puts(b, ", Int32))\n    Enumerator(Tuple(");
+          for (int j = 0; j < nety; j++)
+            buf_printf(b, "%s%s", j ? " | " : "", ety[j]);
+          buf_puts(b, ", Int32)).new([");
+          for (int i = 0; i < ci->nmembers; i++)
+            buf_printf(b, "%s{%s, %d}", i ? ", " : "", ci->ivars[i], i);
+          buf_puts(b, "])\n  end\n");
+        }
+        for (int j = 0; j < nety; j++) free(ety[j]);
       }
       buf_puts(b, "  def self.members\n    [");
       for (int i = 0; i < ci->nivars; i++)

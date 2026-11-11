@@ -7877,6 +7877,37 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 882: Struct's Enumerable surface (`each`, blockless `each`, `each_with_index`) (1 BUILDFAIL→PASS) (2026-11-10)
+
+`test/poly_each_struct_reaches` walks a union of a Struct and an Array
+(`[pt, [10, 20]]`) and called `each`/`map` on each element; the emitted struct
+class had no `each` at all, so Crystal answered `undefined method 'each' for
+Point (compile-time type is (Array(Int64) | Point))`. The analyzer already
+models `each`/`each_pair`/`each_with_index` on a Struct (`synth_struct_each`
+creates those scopes with `synth: "struct"`), but `cr_emit_class` walks the
+class body's AST, where a synthesized def never appears. A pure Struct now
+emits `include Enumerable(<member union>)`, `def each(&)` (yields the members in
+declaration order, answers self), a no-block `def each : Enumerator(<union>)`
+and `def each_with_index : Enumerator(Tuple(<union>, Int32))` — Crystal
+overloads on block presence, so the blockless forms answer the runtime
+materialized Enumerator exactly as Ruby's do, while the block forms go to
+Enumerable's. Two gates keep the existing shape: a member named after any
+Enumerable method keeps the struct's accessor precedence
+(`cr_struct_enum_member_conflict`; `test_struct_member_iterator_names` is the
+canary), and a struct whose ancestor is already a Struct inherits both the
+module and `each`. The synthesized `__enum_to_a` bridge (the blockless
+`each.to_a` path) is answered as `(recv).to_a` for such a struct — the same
+member list its synthesized body builds — and refused when the value only
+reaches `next`/`peek`/`rewind`. Manifest delta is exactly the 50 emitted
+programs that define a `Struct.new`; all 451 Struct-using programs were re-run
+and the only transitions are the target BUILDFAIL→PASS and one
+REFUSED→BUILDFAIL exposure (`test_struct_each_with_index_blockless`, whose next
+seam — a STORED blockless pair enumerator's `.next` — is pre-existing and fails
+identically for `[1, 2].each_with_index`; see
+`experiments/2026-11-10-struct-enumerable.md`). Gate green (`JOBS=12`; manifest
+PASS, inventory PASS at 32 rows, ledger agree=109 refuse=18 diverge=2). Counts
+at HEAD: **PASS 1,800 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 176 / REFUSED 7,150**.
+
 ### M3 iteration 881: a mutable-String handle per yielded `each_char`/`each_line` value (1 REFUSED→PASS) (2026-11-10)
 
 `test/each_line_param_shared_handle` stores every yielded line/char in a user

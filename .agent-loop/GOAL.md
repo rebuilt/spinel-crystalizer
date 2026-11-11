@@ -3504,7 +3504,26 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       REFUSED→**PASS** over an exactly-one-program manifest delta (a reopened
       `class String` and a used-position `break` keep their named refusals), so
       the next adoption should read **PASS 1,799 / DIFF 32 / BUILDFAIL 175 /
-      REFUSED 7,151**.
+      REFUSED 7,151**. Iteration 882 gives a Struct its Enumerable surface: the
+      analyzer models `each`/`each_pair`/`each_with_index` on a Struct
+      (`synth_struct_each`) but the emitted class had none, because
+      `cr_emit_class` walks the class body's AST and a synthesized def never
+      appears there — so a UNION receiver (`[pt, [10, 20]]`) could not call
+      `each`, and a block `each_with_index` was a build error. A pure Struct now
+      emits `include Enumerable(<member union>)`, `def each(&)`, a no-block
+      `def each : Enumerator(<union>)` and
+      `def each_with_index : Enumerator(Tuple(<union>, Int32))` (Crystal
+      overloads on block presence, so the blockless forms answer the runtime
+      materialized Enumerator as Ruby's do), gated off a member named after any
+      Enumerable method and off a Struct ancestor; the blockless-`each`
+      `__enum_to_a` bridge is answered as `(recv).to_a` and refused when the
+      value only reaches `next`/`peek`/`rewind` —
+      `test_poly_each_struct_reaches` BUILDFAIL→**PASS** over a 50-program
+      manifest delta (all `Struct.new` programs; all 451 re-run), with one
+      recorded REFUSED→BUILDFAIL exposure
+      (`test_struct_each_with_index_blockless`, whose next seam is the STORED
+      blockless pair enumerator's `.next`), so the next adoption should read
+      **PASS 1,800 / DIFF 32 / BUILDFAIL 176 / REFUSED 7,150**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:
