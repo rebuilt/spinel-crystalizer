@@ -3879,7 +3879,18 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       CRuby, manifest delta exactly 14 freeze-shaped programs, 0 regressions
       over a 361-program `.freeze`/slice subset and a 4-program run of the
       changed programs outside it, so HEAD reads **PASS 1,848 / DIFF 33 /
-      BUILDFAIL 140 / REFUSED 7,136**.
+      BUILDFAIL 140 / REFUSED 7,136**. Iteration 919 landed the comparator
+      block's nil answer: a gated `sp_cmp_fail(x, y) : NoReturn` with the
+      `sp_cmp_user` render, `sp_min_cmp`/`sp_max_cmp` taking
+      `&block : (T, T) -> Int32 | Int64 | Nil`, the new gated
+      `sp_sort_cmp`/`sp_sort_bang_cmp` (Crystal's own sort raises ITS text,
+      `Comparison of 2 and 1 failed`, where Ruby says `comparison of A with b
+      failed`), and an emitter arm claiming `sort`/`sort!` with a comparator
+      block on an array receiver (a block with a `break` keeps the old path) —
+      `test_sort_block_nil_answer` BUILDFAIL→PASS byte-identically to CRuby,
+      manifest delta exactly the 7 emitted comparator programs (4 PASS and 3
+      BUILDFAILs held), 0 new DIFF, so HEAD reads **PASS 1,849 / DIFF 33 /
+      BUILDFAIL 139 / REFUSED 7,136**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

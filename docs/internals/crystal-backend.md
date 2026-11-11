@@ -8293,6 +8293,39 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 919 (loop 38): a comparator block's nil answer raises Ruby's ArgumentError (1 BUILDFAIL→PASS) (2026-11-11)
+
+`test/sort_block_nil_answer` folds a comparator answer
+(`keys[a] <=> keys[b]`, nil for NaN) and stopped at
+`sp_min_cmp([0, 1, 2, 3]) do |a, b|`: "expected block to return Int32, not
+(Int32 | Nil)". Ruby's rule is that a comparator block answering nil says the
+two elements do not compare, and CRuby raises
+`ArgumentError: comparison of A with b failed` — the render `sp_cmp_user`
+already spells. Measurement showed the `sort` half has no build error at all:
+Crystal's own `Array#sort` accepts a nilable block but raises ITS text
+(`Comparison of 2 and 1 failed`, the operand values on both sides), so a program
+that prints the message diverges.
+
+The rung is five pieces: a gated `sp_cmp_fail(x, y) : NoReturn` carrying the
+`sp_cmp_user` render (emitted only for a comparator program); `sp_min_cmp` /
+`sp_max_cmp` take `&block : (T, T) -> Int32 | Int64 | Nil` and fold a nil answer
+into `sp_cmp_fail(x, m)` — Ruby's pair order, measured as
+`comparison of Integer with 3 failed` for `[3,1,2].min { |a,b| a == 1 ? nil : a <=> b }`;
+the new gated `sp_sort_cmp` / `sp_sort_bang_cmp` helpers do the same over
+Crystal's sort (`Int32?` there: Crystal's sort order already differs from
+CRuby's qsort on an INCONSISTENT comparator, so an Int64 answer keeps the build
+error rather than becoming an order divergence); an emitter arm claims
+`sort`/`sort!` with a comparator block on an array receiver, skipping a block
+with a `break` (a captured block cannot break); and the min/max arm emits the
+fail helper.
+
+`test/sort_block_nil_answer` BUILDFAIL→**PASS** byte-identically to CRuby.
+Manifest delta is exactly the seven emitted programs that pass a comparator
+block (four PASS held — including `sort!` and the boxed min/max fold — three
+BUILDFAILs held at their next seams), 0 new DIFF. Gate green. Counts at HEAD:
+**PASS 1,849 / DIFF 33 / BUILDFAIL 139 / REFUSED 7,136**. Recorded in
+`experiments/2026-11-11-comparator-block-nil-answer.md`.
+
 ### M3 iteration 918 (loop 37): the mutable-String block parameter and the frozen element (1 BUILDFAIL→PASS) (2026-11-11)
 
 The rung iteration 917 sized in three pieces is landed whole.

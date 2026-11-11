@@ -1,9 +1,9 @@
 # Loop state
 
-Last updated: 2026-11-11 (iteration 918: the mutable-String block-parameter rung
-landed whole -- the block-parameter marking, the non-nil mutating receiver, and
-the frozen bit through a container element -- 1 BUILDFAIL->PASS)
-Base commit: `1384d042a` (iteration 917; this commit adds 918)
+Last updated: 2026-11-11 (iteration 919: a comparator block whose answer is nil
+raises Ruby's exact ArgumentError -- the min/max/sort fold helpers take a nilable
+block -- 1 BUILDFAIL->PASS)
+Base commit: `99c226061` (iteration 918; this commit adds 919)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -16,8 +16,8 @@ the 1,797-baseline; that earlier baseline was adopted from the FULL run
 880–916 (no PASS regression), and the three owed inventory rows were
 reconciled at this adoption (`test_dir_entries_children` and
 `test_ivar_recv_before_boxed_index_user_brackets` added,
-`test_nil_narrowing_flag_window` removed). **1,848 at HEAD** (iterations 917 and
-918 landed after the run). The pre-adoption history follows:
+`test_nil_narrowing_flag_window` removed). **1,849 at HEAD** (iterations 917,
+918 and 919 landed after the run). The pre-adoption history follows:
 **1,837 at HEAD** (iterations 880,
 881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896, 897,
 898, 899 and 901 landed after it, and iteration 900; iteration 886
@@ -64,10 +64,31 @@ container unboxes through `sp_unbox_as`, a poly slot keeps the boxed value, a
 Symbol slot reads `raw.as(Symbol)`, and a boxed carrier is refused by name), so
 `instance_variable_set(:@a, [7])` is no longer silently dropped; DIFF
 **33** (0 fixable; the three owed rows are reconciled at the 084748 adoption);
-BUILDFAIL **140 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+BUILDFAIL **139 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,136** (2,023 emitted). Corpus is
 **9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from run
 `20261111-084748` (1,846 PASS) with a clean inventory (33 rows).
+
+Status (iteration 919 (loop 38), 2026-11-11): **a comparator block's nil answer
+raises Ruby's exact ArgumentError (1 BUILDFAIL→PASS).**
+`test/sort_block_nil_answer.rb` folds a comparator answer (`keys[a] <=> keys[b]`,
+nil for NaN) and stopped at `sp_min_cmp(...)` "expected block to return Int32,
+not (Int32 | Nil)". Measurement showed the `sort` half has NO build error:
+Crystal's own `Array#sort` accepts a nilable block but raises its own text
+(`Comparison of 2 and 1 failed`, operand values both sides), so a program that
+prints the message diverges. The rung is: a gated `sp_cmp_fail(x, y) : NoReturn`
+with the `sp_cmp_user` render; `sp_min_cmp`/`sp_max_cmp` take
+`&block : (T, T) -> Int32 | Int64 | Nil` and fold nil into
+`sp_cmp_fail(x, m)` (Ruby's pair order, measured: `comparison of Integer with 3
+failed`); new gated `sp_sort_cmp`/`sp_sort_bang_cmp` (`Int32?` — Crystal's sort
+order already differs from CRuby's qsort on an INCONSISTENT comparator, so an
+Int64 answer keeps the build error instead of an order divergence); an emitter
+arm claims `sort`/`sort!` with a comparator block on an array receiver, skipping
+a block with a `break` (a captured block cannot break); the min/max arm emits
+the fail helper. Manifest delta is exactly the 7 emitted comparator programs
+(4 PASS held, 3 BUILDFAILs held at their next seams), 0 new DIFF, gate green.
+Counts at HEAD: **PASS 1,849 / DIFF 33 / BUILDFAIL 139 / REFUSED 7,136**.
+Recorded in `experiments/2026-11-11-comparator-block-nil-answer.md`.
 
 Status (iteration 918 (loop 37), 2026-11-11): **the mutable-String
 block-parameter rung landed whole (1 BUILDFAIL→PASS).**
@@ -793,18 +814,22 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: `test/sort_block_nil_answer.rb` — the comparator helpers' BLOCK return
-type. The program now emits and stops on
-`sp_min_cmp([0, 1, 2, 3]) do |a, b|` "expected block to return Int32, not
-(Int32 | Nil)": the block's key method `by_key` answers a maybe-nil `<=>`. Ruby
-raises `ArgumentError: comparison of A with B failed` when a comparator answers
-nil, and `sp_cmp_any` already models that text, so the block must fold a nil
-comparator answer into that raise instead of typing as `T?` (measure first: the
-cheapest discriminating program is the min/max/sort family over a user class
-whose `<=>` can answer nil).
+Next: `test/gc_ivar_set_receiver_root` (BUILDFAIL; measured at iteration 919) —
+the emitted program stops on `undefined method 'count' for
+Enumerator(Array(Array(Int64) | Int64))`. Crystal's `Iterator` has no `count`,
+so a zero-argument `count` on a stored/blockless Enumerator needs a Ruby answer
+(`count` with no argument is `size`; measure the cheapest spelling first).
 
-Then: `test/gc_ivar_set_receiver_root` stops on a blockless
-`each_with_index.map` block arity — a separate item.
+Then: `test/sort_block_nil_compare` — iteration 919's fold moves it past the
+build error to "expected block to return (Int32 | Nil), not
+(Int64 | String | Nil)": its comparator answers a boxed `src[1]` union, i.e. the
+boxed-element comparator model.
+
+Residual from iteration 919: `test/comparator_block_arity` keeps BUILDFAIL
+because Crystal's `sort` takes only an Int32 comparator, while measuring a
+`Int32 | Int64` restriction turned the program into a DIFF (its one-parameter
+`sort { |x| x.length }` is an INCONSISTENT comparator, so CRuby's qsort order is
+algorithm-defined) — narrowed back, recorded in the experiment note.
 
 Residual from iterations 917–918 (no corpus program): `sp_concat_n`'s generic
 body `d.each { |x| r.concat(x) }` still cannot take a plain String receiver
@@ -830,6 +855,11 @@ Planned residual from iteration 915 (no corpus program): an
 still refuses by name — it needs an `sp_boxed_hash` helper (or the boxed
 container model).
 
+> Measured and landed at iteration 919: `test/sort_block_nil_answer` — the
+> comparator fold (`sp_cmp_fail` + the nilable `sp_min_cmp`/`sp_max_cmp` and the
+> new `sp_sort_cmp`/`sp_sort_bang_cmp`) — see
+> `experiments/2026-11-11-comparator-block-nil-answer.md`. Manifest delta exactly
+> the 7 emitted comparator programs, 4 PASS held, 3 BUILDFAILs held, 0 new DIFF.
 > Measured and landed at iteration 918: `test/iter_elem_handed_to_appender` —
 > the mutable-String block-parameter rung in its three measured pieces
 > (`cr_value_is_spstr_array_lit`/`cr_read_is_spstr_elem_param` for the block

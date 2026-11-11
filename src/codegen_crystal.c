@@ -824,6 +824,9 @@ typedef struct {
                           class defines no eql?: Ruby's eql? is identity. */
   int uses_min_cmp;    /* min/max with a comparator block; the fold helper is
                            appended then (Crystal's min/max take no block). */
+  int uses_sort_cmp;   /* sort/sort! with a comparator block; the fold helper is
+                           appended then (Ruby's nil answer is a named
+                           ArgumentError, Crystal's is its own text). */
   int uses_ident;      /* `equal?` was translated; the identity helper (same?
                            for references, class+value for scalars) is appended. */
   int uses_scan_nocap; /* a String#scan with a no-capture literal pattern and a
@@ -1197,6 +1200,7 @@ static int cr_scope_yield_arity_uniform(CrGen *g, Scope *s) {
 
 static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
                           const char *meth);
+static int cr_subtree_has_kind(CrGen *g, int id, NodeKind k);
 static int cr_has_unverified_poly_call(CrGen *g);
 static void cr_emit_if(CrGen *g, int id, Buf *b, int indent);
 static void cr_emit_case(CrGen *g, int id, Buf *b, int indent);
@@ -18210,6 +18214,25 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
     g->uses_min_cmp = 1;
     buf_printf(b, "sp_%s_cmp(", name);
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    cr_emit_block(b, g, block, 0, recv, name);
+    return 1;
+  }
+  /* Ruby's sort/sort! take a COMPARATOR block whose answer may be nil
+     (`Float#<=>` is nil for NaN, a branch may answer nil): CRuby raises
+     ArgumentError "comparison of A with b failed". Crystal's own sort accepts a
+     nilable block but raises ITS text ("Comparison of 2 and 1 failed"), so a
+     program that prints the message diverges. Fold it in the runtime helper.
+     A `break` inside the caller's block cannot survive the capture (&block),
+     so that shape keeps the old path (and Ruby answers the break value). */
+  if (recv >= 0 && block >= 0 && argc == 0 &&
+      (sp_streq(name, "sort") || sp_streq(name, "sort!")) &&
+      ty_is_array(comp_ntype(g->c, recv)) &&
+      !cr_subtree_has_kind(g, block, NK_BreakNode) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    g->uses_sort_cmp = 1;
+    buf_printf(b, "sp_%s_cmp(", sp_streq(name, "sort!") ? "sort_bang" : "sort");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ")");
     cr_emit_block(b, g, block, 0, recv, name);
@@ -40712,18 +40735,53 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  h.each { |hk, hv| r[hk] = hv unless keys.any? { |k| sp_eql(hk, k) } }\n"
     "  r\n"
     "end\n\n");
+  /* The comparator helpers' nil answer is Ruby's ArgumentError
+     "comparison of A with b failed" — the render sp_cmp_user spells (kept in
+     its own helper so only a comparator program emits it). */
+  if (g.uses_min_cmp || g.uses_sort_cmp) buf_puts(&b,
+    "def sp_cmp_fail(x, y) : NoReturn\n"
+    "  d = y.is_a?(Int) || y.is_a?(Float) || y.is_a?(Symbol) || y.is_a?(Bool) || y.nil? ? y.inspect : sp_ruby_class_name(y)\n"
+    "  raise ArgumentError.new(\"comparison of #{sp_ruby_class_name(x)} with #{d} failed\")\n"
+    "end\n\n");
   if (g.uses_min_cmp) buf_puts(&b,
-    "def sp_min_cmp(a : Array(T), &block : (T, T) -> Int32) : SpValue forall T\n"
+    "def sp_min_cmp(a : Array(T), &block : (T, T) -> Int32 | Int64 | Nil) : SpValue forall T\n"
     "  return SpValue.new(nil) if a.empty?\n"
     "  m = a[0]\n"
-    "  a.each { |x| m = x if yield(x, m) < 0 }\n"
+    "  a.each do |x|\n"
+    "    r = block.call(x, m)\n"
+    "    # A nil comparator answer is Ruby's ``comparison of A with b failed'';\n"
+    "    # the pair is the yielded element (left) and the accumulator (right).\n"
+    "    return sp_cmp_fail(x, m) if r.nil?\n"
+    "    m = x if r < 0\n"
+    "  end\n"
     "  sp_box(m)\n"
     "end\n"
-    "def sp_max_cmp(a : Array(T), &block : (T, T) -> Int32) : SpValue forall T\n"
+    "def sp_max_cmp(a : Array(T), &block : (T, T) -> Int32 | Int64 | Nil) : SpValue forall T\n"
     "  return SpValue.new(nil) if a.empty?\n"
     "  m = a[0]\n"
-    "  a.each { |x| m = x if yield(x, m) > 0 }\n"
+    "  a.each do |x|\n"
+    "    r = block.call(x, m)\n"
+    "    return sp_cmp_fail(x, m) if r.nil?\n"
+    "    m = x if r > 0\n"
+    "  end\n"
     "  sp_box(m)\n"
+    "end\n\n");
+  /* sort/sort! with a comparator block: Crystal's own sort accepts a nilable
+     block but raises ITS text (`Comparison of 2 and 1 failed`) where Ruby
+     raises `comparison of <class> with <value> failed`. */
+  if (g.uses_sort_cmp) buf_puts(&b,
+    "def sp_sort_cmp(a : Array(T), &block : (T, T) -> Int32?) : Array(T) forall T\n"
+    "  a.sort { |x, y|\n"
+    "    r = block.call(x, y)\n"
+    "    r.nil? ? sp_cmp_fail(x, y) : r\n"
+    "  }\n"
+    "end\n"
+    "def sp_sort_bang_cmp(a : Array(T), &block : (T, T) -> Int32?) : Array(T) forall T\n"
+    "  a.sort! { |x, y|\n"
+    "    r = block.call(x, y)\n"
+    "    r.nil? ? sp_cmp_fail(x, y) : r\n"
+    "  }\n"
+    "  a\n"
     "end\n\n");
   if (g.uses_class_of_boxed) buf_puts(&b,
     "def sp_class_of_boxed(v : SpValue) : SpClassName\n"
