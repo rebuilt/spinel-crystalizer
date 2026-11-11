@@ -1,17 +1,25 @@
 # Loop state
 
-Last updated: 2026-11-11 (iteration 916: the frozen model for a user object --
-8 REFUSED->PASS, one REFUSED->DIFF whose inventory row is owed, four
-REFUSED->BUILDFAIL exposures at each program's next seam)
-Base commit: `4ef91be92` (iteration 915; this commit adds 916)
+Last updated: 2026-11-11 (iteration 917: a statically frozen String receiver
+raises FrozenError on concat/<< -- 1 BUILDFAIL->PASS; the handoff's
+"block-parameter marking" premise was measured and disproven for the second
+program, and the block marking alone is corpus-neutral for the first)
+Base commit: `87ead7c2b` (iteration 916; this commit adds 917)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
 `.agent-loop/state-archive.md`. Backend status is iteration 899.
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
-PASS **1,797** adopted from the driver's FULL run `20261110-091117` (taken at
-the iteration-878 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions;
-Crystal 1.19.1, the driver's PATH compiler). **1,837 at HEAD** (iterations 880,
+PASS **1,846** adopted from the driver's delta run `20261111-084748` (taken at
+the iteration-916 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions over
+the 1,797-baseline; that earlier baseline was adopted from the FULL run
+`20261110-091117`). Its 55 transitions are exactly the forward steps
+880–916 (no PASS regression), and the three owed inventory rows were
+reconciled at this adoption (`test_dir_entries_children` and
+`test_ivar_recv_before_boxed_index_user_brackets` added,
+`test_nil_narrowing_flag_window` removed). **1,847 at HEAD** (iteration 917's
+frozen-String concat landed after the run). The pre-adoption history follows:
+**1,837 at HEAD** (iterations 880,
 881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896, 897,
 898, 899 and 901 landed after it, and iteration 900; iteration 886
 restored the two regressions the driver's run `20261110-191314` reported;
@@ -56,15 +64,35 @@ spells an arm for a container-typed ivar (`cr_ivar_slot_type`: a concrete
 container unboxes through `sp_unbox_as`, a poly slot keeps the boxed value, a
 Symbol slot reads `raw.as(Symbol)`, and a boxed carrier is refused by name), so
 `instance_variable_set(:@a, [7])` is no longer silently dropped; DIFF
-**32** (0 fixable; one row OWED at adoption for iteration 913's
-BUILDFAIL→DIFF step — `test_ivar_recv_before_boxed_index_user_brackets`; the
-inventory still carries the stale `test_nil_narrowing_flag_window` row, removed
-at adoption; iteration 914's target became PASS, so its owed row is gone);
-BUILDFAIL **139 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,150** (2,009 emitted). Corpus is
+**33** (0 fixable; the three owed rows are reconciled at the 084748 adoption);
+BUILDFAIL **141 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **7,136** (2,023 emitted). Corpus is
 **9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from run
-`20261110-091117` (1,797 PASS) and is UNCHANGED since (no full run has been
-adopted).
+`20261111-084748` (1,846 PASS) with a clean inventory (33 rows).
+
+Status (iteration 917 (loop 36), 2026-11-11): **a statically frozen String
+receiver raises Ruby's FrozenError (1 BUILDFAIL→PASS).**
+The assigned item was the mutable-String block-parameter marking over
+`iter_elem_handed_to_appender` and `string_concat_value_snapshot`. Measurement
+disproved the premise for the second program: its first error is inside
+`sp_concat_n` (`undefined method 'concat' for String` — Crystal 1.21 removed
+`String#concat`), and its receiver `frozen = "frozen".freeze` means Ruby raises
+`FrozenError`. `cr_recv_is_frozen_string` proves a definite String receiver
+frozen (an inline `<string>.freeze`, or a local whose only write in its own
+scope is one, through parentheses) and `concat`/`<<` on it emit
+`(begin; __spfzN = <recv>; raise FrozenError.new("can't modify frozen String:
+#{__spfzN.inspect}"); end)` — Ruby's exact message, receiver evaluated once.
+`test_string_concat_value_snapshot` BUILDFAIL→**PASS**; manifest delta exactly
+one program; a 3-program run (target plus `test_frozen_instance_variable_set`
+and `test_object_freeze_flag`) is 3 PASS, 0 regressions. Gate green, no new
+DIFF. The same turn ADOPTED the driver's delta run `20261111-084748` (1,846
+PASS, 0 regressions) as the baseline and reconciled its three owed inventory
+rows. The block-parameter marking itself is corpus-neutral for the first
+program: with the parameter hand-marked `String | SpStr` it advances to a
+`p`-argument nil-tolerance flag leaking into a mutating receiver
+(`sp_mut_slice(n[0]?)`), and then to the frozen bit flowing through a container
+element into a block parameter — three seams, recorded in
+`experiments/2026-11-11-frozen-string-concat.md` and in `## NEXT`.
 
 Status (iteration 916 (loop 35), 2026-11-11): **the frozen model for a user
 object (8 REFUSED→PASS), the frontier's assigned item.**
@@ -747,33 +775,52 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Take the **mutable-String block-parameter marking** — the seam two of the
-frozen rung's REFUSED→BUILDFAIL exposures stop on, measured together as one
-rung: `test/iter_elem_handed_to_appender.rb` and
-`test/string_concat_value_snapshot.rb` both hold `[+ "r"]` elements (SpStr) and
-hand the block parameter to a method whose parameter the emitter spells
-`String`, so `gc(e__bp40)` / `r.concat(x)` fail with "expected String, not
-SpStr". `cr_scan_spstr_params` already marks a METHOD parameter; the block
-parameter `e`/`x` must be marked from the receiver's element kind (`+ "…"`
-literal, `cr_value_is_spstr`) and the callee's parameter widened (or the
-argument converted) so the handle stays shared, which is what those two tests
-assert. Measure in `/tmp/exp/` first and gate it so a plain-String element
-keeps its current spelling.
+Finish `test/iter_elem_handed_to_appender.rb` as the **mutable-String
+block-parameter rung**, now measured into its three pieces (iteration 917's
+experiment, `.agent-loop/experiments/2026-11-11-frozen-string-concat.md`):
 
-Alternative if that is larger than it looks: `test/sort_block_nil_answer.rb`
-stops on the `sp_min_cmp(...) do |a, b|` block after its `e.message.sub` now
-emits — size that seam before choosing. The frozen rung's other exposure,
-`test/gc_ivar_set_receiver_root.rb`, stops on a blockless `each_with_index.map`
-block arity and is a separate item.
+1. **The block-parameter marking itself.** `a = [+"p", +"q"]` makes `Array(SpStr)`,
+   and `a.each { |e| gc(e) }` binds `e__bpN` as SpStr while `gc`'s parameter is
+   spelled `String` ("expected argument #1 to 'gc' to be String, not SpStr").
+   `cr_scan_spstr_params` marks a METHOD parameter from its call-site arguments;
+   it needs an arm that answers `cr_scan_is_spstr` for a BLOCK parameter whose
+   receiver's element kind is SpStr (the `+"…"` literal element, a
+   `cr_value_is_spstr`-true source). Hand-marking the emitted parameter is
+   enough for this seam (verified: `def gc(e : String | SpStr)` compiles the
+   call site).
+2. **The `p`-argument nil-tolerance flag leaking into a mutating receiver.**
+   With (1) applied by hand the build stops on
+   `sp_mut_slice(n[0_i64]?, 0_i64, 3_i64)` ("expected SpStr, not (SpStr | Nil)")
+   for `p ..., n[0][0, 3]`: the `p` argument sets `nil_ok`, which turns the
+   NESTED element read into `[]?`, but that read is then a mutating receiver.
+   The nil-tolerance flag must not reach a receiver that needs a non-nil value
+   (or the helper needs a nil arm raising Ruby's NoMethodError).
+3. **The frozen bit through a container element.** `o = ["fz".freeze]` then
+   `o.each { |e| go(e) }` must raise FrozenError; the element is a frozen
+   String but `sp_str_shovel(String, x)` answers a copy. Needs the element's
+   frozen fact to reach the block parameter (or the shovel's String arm to
+   check a static fact propagated through the array literal).
 
-`test_dir_entries_children` is a new DIFF (REFUSED→DIFF from iteration 916,
-`error-message-text`/environmental family): its inventory row is OWED at the
-next adoption, as is the stale `test_nil_narrowing_flag_window` row's removal
-and the iteration-913 DIFF row (`test_ivar_recv_before_boxed_index_user_brackets`).
+Piece (2) is a real latent bug for ANY `p x[i][0, n]` shape and can be measured
+alone; pieces (1)+(2) turn the program into a DIFF (its last probe only), so
+land them together with (3) or not at all.
 
-Planned residual (no corpus program): an `instance_variable_set` into a boxed
-HASH carrier (`Hash(SpValue, SpValue)`) still refuses by name — it needs an
-`sp_boxed_hash` helper (or the boxed container model).
+Fallback if that rung is larger than it looks: `test/sort_block_nil_answer.rb`
+is now REFUSED→BUILDFAIL-free at HEAD — it emits and stops on
+`sp_min_cmp([0,1,2,3]) do |a, b|` "expected block to return Int32, not (Int32 |
+Nil)" (the block's `by_key` answers a maybe-nil `<=>`). Ruby raises
+`ArgumentError: comparison of A with B failed` for a nil comparator answer, and
+`sp_cmp_any` already models that text; the seam is the comparator helpers'
+block return type. `test/gc_ivar_set_receiver_root` stops on a blockless
+`each_with_index.map` block arity and is a separate item.
+
+Residual from iteration 917 (no corpus program): `sp_concat_n`'s generic body
+`d.each { |x| r.concat(x) }` still cannot take a plain String receiver
+(Crystal 1.21 removed `String#concat`); no other corpus program reaches it now
+that the statically frozen receiver is claimed. Planned residual (no corpus
+program): an `instance_variable_set` into a boxed HASH carrier
+(`Hash(SpValue, SpValue)`) still refuses by name — it needs an `sp_boxed_hash`
+helper (or the boxed container model).
 
 
 Unchanged frontier note (measured 2026-11-11 over run `20261111-060621`, 146

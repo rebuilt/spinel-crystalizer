@@ -6361,6 +6361,40 @@ static int cr_maybe_missing(CrGen *g, int id) {
   return 0;
 }
 
+/* Is this receiver a DEFINITE String whose frozen state the emitter can PROVE:
+   an inline `<string>.freeze`, or a local whose only write in its own scope is
+   one? Ruby raises FrozenError on any mutation of such a String, while the
+   backend spells a String mutation on an immutable Crystal String as a
+   non-mutating copy (or reaches a helper with no String overload). */
+static int cr_recv_is_frozen_string(CrGen *g, int recv) {
+  int e = recv;
+  for (int hop = 0; hop < 4 && e >= 0; hop++) {
+    NodeKind k = nt_kind(g->nt, e);
+    if (k == NK_ParenthesesNode) {
+      int inner = cr_single_expr(g->nt, nt_ref(g->nt, e, "body"));
+      if (inner < 0) return 0;
+      e = inner;
+      continue;
+    }
+    if (k == NK_LocalVariableReadNode) {
+      int wv = cr_local_single_write_value(g, e);
+      if (wv < 0) return 0;
+      e = wv;
+      continue;
+    }
+    if (k != NK_CallNode) return 0;
+    const char *nm = nt_str(g->nt, e, "name");
+    if (!nm || !sp_streq(nm, "freeze")) return 0;
+    int argc = 0; call_args(g->nt, e, &argc);
+    if (argc != 0) return 0;
+    int target = nt_ref(g->nt, e, "receiver");
+    if (target < 0) return 0;
+    TyKind t = comp_ntype(g->c, target);
+    return t == TY_STRING || t == TY_STRBUF;
+  }
+  return 0;
+}
+
 /* ---- locals asked about as nilable ----
    A local bound from a possibly-missing read should be declared `T?` only when
    something downstream actually asks whether it is nil -- `v.nil?`, `v == nil`,
@@ -24140,6 +24174,24 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, ")");
       return 1;
     }
+  }
+
+  /* A statically FROZEN String receiver: Ruby raises FrozenError on every
+     mutation, and its message names the receiver's inspect. Claim the two
+     mutating spellings whose non-frozen translation is a value copy in this
+     model; a frozen String in a container element is not claimed (the frozen
+     bit does not flow into a block parameter yet). */
+  if (recv >= 0 && block < 0 &&
+      (sp_streq(name, "concat") || sp_streq(name, "<<")) &&
+      cr_recv_is_frozen_string(g, recv) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    g->uses_frozen_error = 1;
+    int fz = g->tmp_seq++;
+    buf_printf(b, "(begin; __spfz%d = ", fz);
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, "; raise FrozenError.new(\"can't modify frozen String: "
+                  "#{__spfz%d.inspect}\"); end)", fz);
+    return 1;
   }
 
   /* Ruby's `concat` takes any number of arguments (String#concat appends each,

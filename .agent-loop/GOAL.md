@@ -3156,6 +3156,21 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       REFUSED→DIFF (`test_dir_entries_children`, row OWED) and four
       REFUSED→BUILDFAIL exposures at each program's next seam, so HEAD reads
       **1,845 PASS, DIFF 33**, BUILDFAIL **143**, REFUSED **7,137**.
+      Iteration 917 measured the assigned "mutable-String block-parameter
+      marking" and disproved half its premise (the second program's first error
+      is `sp_concat_n`'s missing `String` receiver — Crystal 1.21 removed
+      `String#concat` — not an argument-type mismatch), then landed the
+      statically FROZEN String receiver: `cr_recv_is_frozen_string` proves an
+      inline `<string>.freeze` or a local whose only write is one, and
+      `concat`/`<<` on it emit Ruby's exact
+      `FrozenError: can't modify frozen String: <inspect>` inline —
+      `test_string_concat_value_snapshot` BUILDFAIL→PASS, manifest delta
+      exactly one program, so HEAD reads **1,847 PASS, DIFF 33**, BUILDFAIL
+      **141**, REFUSED **7,136**. The same turn ADOPTED the driver's delta run
+      `20261111-084748` (1,846 PASS, 0 regressions, 55 forward transitions) and
+      reconciled its three owed inventory rows (33 rows, clean). The block
+      marking itself is corpus-neutral for its program (three measured seams,
+      now in STATE's `## NEXT`).
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

@@ -8293,6 +8293,37 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 917 (loop 36): a statically frozen String receiver raises `FrozenError` (1 BUILDFAIL→PASS) (2026-11-11)
+
+The handoff assigned the "mutable-String block-parameter marking" over two
+programs. Measurement showed only one of them is that seam, and the other is a
+different one: Crystal 1.21 has **no `String#concat`**, so the multi-argument
+`concat` helper's generic body (`d.each { |x| r.concat(x) }`) cannot compile a
+plain String receiver, and `test/string_concat_value_snapshot`'s
+`frozen = "frozen".freeze; value = frozen.concat("a", "b")` is Ruby's
+`FrozenError`, not an argument-type mismatch. (`test/iter_elem_handed_to_appender`
+keeps its build error: with the block parameter hand-marked `String | SpStr` it
+advances to a `p`-argument nil-tolerance flag leaking into a mutating receiver,
+`sp_mut_slice(n[0]?)`, and then to the frozen bit flowing through a container
+element into a block parameter — three seams, recorded in STATE.)
+
+`cr_recv_is_frozen_string` proves a DEFINITE String receiver is frozen: an
+inline `<string>.freeze`, or a local whose only write in its own scope is one
+(looking through parentheses). Such a receiver under `concat`/`<<` emits Ruby's
+raise inline, evaluating the receiver exactly once:
+
+```
+(begin; __spfz0 = <recv>; raise FrozenError.new("can't modify frozen String: #{__spfz0.inspect}"); end)
+```
+
+`test/string_concat_value_snapshot` BUILDFAIL→**PASS**. Manifest delta is exactly
+one program; a 3-program corpus run (the target plus the frozen-rung canaries
+`test_frozen_instance_variable_set` and `test_object_freeze_flag`) is 3 PASS,
+0 regressions. The other frozen-String mutation programs the corpus contains
+still refuse at their own seams (`prepend` outside the subset, `freeze` on an
+Array receiver, `frozen?` on a computed String). Gate green, no new DIFF.
+Recorded in `experiments/2026-11-11-frozen-string-concat.md`.
+
 ### M3 iteration 916 (loop 35): the frozen model for a user object (8 REFUSED→PASS) (2026-11-11)
 
 Ruby's per-object frozen bit is observable through three surfaces: `freeze`
