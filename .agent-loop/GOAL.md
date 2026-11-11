@@ -3622,9 +3622,20 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `cr_blockless_enum_idx` through the analyzer's
       `(__enum_src_N = recv; …index)` wrap, with `nil` for `size`/`length` and
       `Enumerator` for `.class` — `test_array_index_blockless_enum`
-      BUILDFAIL→PASS over a one-program manifest delta (0 regressions), so the
+      BUILDFAIL→PASS over a one-program manifest delta (0 regressions). The
       next adoption should read **PASS 1,809 / DIFF 31 / BUILDFAIL 168 /
       REFUSED 7,149**.
+      Iteration 891 lands the nilable-Integer `case` and the nil-tolerant
+      method-tail Array read: a case on an `Int64 | Nil` subject with RANGE
+      labels was lowered to `Range#===` -> `value >= begin`, which does not
+      compile (`undefined method '>=' for Nil`), while CRuby answers false for
+      a nil subject (probed) — the case now lowers to an if/elsif chain over one
+      temp (`(<range>).includes?(__v || 0_i64) && __v.is_a?(Int64)`, a `nil`
+      label as `__v.nil?`), and a dynamic-index Array read that is its method's
+      TAIL takes `[]?` when EVERY call site stores the answer into a nilable
+      slot. `test_case_nilable_int_subject` BUILDFAIL→**PASS** byte-identically
+      to CRuby over an exactly-one-program manifest delta, so the next adoption
+      should read **PASS 1,810 / DIFF 31 / BUILDFAIL 167 / REFUSED 7,149**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

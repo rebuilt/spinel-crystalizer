@@ -7877,6 +7877,41 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 10 (loop) / 891: a nilable-Integer `case` and a nil-tolerant method-tail Array read (1 BUILDFAIL→PASS) (2026-11-10)
+
+`test_case_nilable_int_subject` cases on `@op`, declared `Int64?` (the
+constructor writes nil). Integer labels already agreed (`0_i64 === nil` is
+false), but Crystal's `Range#===` is `includes?` -> `cover?` -> `value >= begin`,
+so every RANGE label failed to build with `undefined method '>=' for Nil`. CRuby
+answers `(2..8) === nil` as **false** (probed): a nil subject matches no range.
+Two pieces, both gated:
+
+- `cr_emit_case` lowers a case whose subject is a nilable Integer and which has a
+  Range condition to an if/elsif chain over one single-evaluation temp
+  (`__spcnN`): a range condition is
+  `(<range>).includes?(__spcnN || 0_i64) && __spcnN.is_a?(Int64)` (the range
+  expression is still evaluated before the test, as Ruby's condition expression
+  is; the coalesced value keeps `includes?`'s element type concrete while the
+  `is_a?` term carries Ruby's nil-matches-nothing rule), a `nil` label is
+  `__spcnN.nil?`, and any other condition keeps `(<cond>) === __spcnN`. A
+  program that reopens Integer with an ordered comparison keeps the native
+  spelling, since the emitted membership would bypass that method.
+- `cr_scope_tail_read_nil_ok` gives a dynamic-index Array read that is its
+  method's TAIL the `[]?` form — Ruby answers nil out of range, the emitted `[]`
+  raised IndexError — but only when EVERY call site stores the answer into a
+  slot the emitter already declares nilable (`cr_store_target_nilable`: a `T?`
+  ivar or a nil-pinned local). An unresolved same-named call on a poly/unknown
+  receiver, or a call site used any other way, keeps the concrete read.
+
+One trap was measured and corrected: the first version also accepted a call
+whose parent is a `StatementsNode` as "value dropped", but a METHOD BODY is one,
+so a tail call (`def m = @n.n`) widened `N#n = @vals[0]` and two baselined
+PASSes stopped building (`undefined method '<<' for Nil`). Manifest delta is
+exactly the target, which goes BUILDFAIL→PASS byte-identically to CRuby; a
+5-program targeted subset reports 5 PASS. Counts at HEAD: PASS 1,810, DIFF 31,
+EXITDIFF 2, BUILDFAIL 167, REFUSED 7,149. Recorded in
+`experiments/2026-11-10-nilable-int-case-and-tail-read.md`.
+
 ### M3 iteration 9 (loop) / 890: blockless `Array#index`/`#rindex`/`#find_index` answer an Enumerator (1 BUILDFAIL→PASS) (2026-11-10)
 
 Ruby's `a.index` with no argument and no block answers an `Enumerator` over the

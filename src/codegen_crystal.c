@@ -8631,6 +8631,63 @@ static int cr_call_may_nil(CrGen *g, int call) {
   return an_tail_answers_nil(g->c, mi) || cs->ret_obj_may_nil;
 }
 
+/* Can a nil be stored into this WRITE node's slot? The shapes the emitter
+   already declares nilable: an instance variable written `T?` and a local the
+   nil analysis pinned. */
+static int cr_store_target_nilable(CrGen *g, int w) {
+  if (w < 0) return 0;
+  NodeKind k = nt_kind(g->nt, w);
+  if (k == NK_InstanceVariableWriteNode) {
+    const char *nm = nt_str(g->nt, w, "name");
+    if (!nm) return 0;
+    Scope *sc = comp_scope_of(g->c, w);
+    int cid = (sc && sc->class_id >= 0) ? sc->class_id : g->cur_class;
+    if (cid < 0 || cid >= g->c->nclasses) return 0;
+    char key[192];
+    snprintf(key, sizeof key, "c%d@%s", cid, nm);
+    return nameset_has(&g->nilable_ivars, key);
+  }
+  if (k == NK_LocalVariableWriteNode) {
+    const char *nm = nt_str(g->nt, w, "name");
+    return nm && cr_pin_has(g, &g->nilable_locals, w, nm);
+  }
+  return 0;
+}
+
+/* A method whose TAIL is a dynamic Array read answers Ruby's nil for an
+   out-of-range index, while the emitted `[]` raises IndexError. The read takes
+   the nil-tolerant `[]?` form only when EVERY call site of that method stores
+   the answer into a slot the emitter already declares nilable (or drops it), so
+   no use can see a nil it did not already accept. */
+static int cr_scope_tail_read_nil_ok(CrGen *g, int id) {
+  Scope *sc = comp_scope_of(g->c, id);
+  if (!sc || sc->body < 0 || !sc->name) return 0;
+  if (cr_tail_stmt(g, sc->body) != id) return 0;
+  int calls = 0;
+  for (int c = 0; c < g->nt->count; c++) {
+    if (nt_kind(g->nt, c) != NK_CallNode) continue;
+    if (nt_ref(g->nt, c, "block") >= 0) continue;
+    const char *nm = nt_str(g->nt, c, "name");
+    if (!nm || !sp_streq(nm, sc->name)) continue;
+    int r = nt_ref(g->nt, c, "receiver");
+    TyKind rt = r >= 0 ? comp_ntype(g->c, r) : TY_UNKNOWN;
+    Scope *cs = cr_callee_scope(g, nm, rt, r < 0);
+    if (!cs && r >= 0 && ty_is_object(rt))
+      cs = cr_method_scope_in_chain(g, nm, ty_object_class(rt));
+    if (!cs) {
+      /* A same-named call we cannot resolve: refuse to widen anything. */
+      if (r < 0) return 0;
+      if (rt == TY_POLY || rt == TY_UNKNOWN) return 0;
+      continue;
+    }
+    if (cs != sc) continue;
+    calls++;
+    int par = g->parent ? g->parent[c] : -1;
+    if (par < 0 || !cr_store_target_nilable(g, par)) return 0;
+  }
+  return calls > 0;
+}
+
 /* True when the local's single write is a bare call to a user method whose
    tail may answer nil (`def maybe(b) = b ? [1] : nil`): Crystal types the
    local's value nilable even though the analyzer typed the call concretely. */
@@ -13905,6 +13962,79 @@ static void cr_emit_case(CrGen *g, int id, Buf *b, int indent) {
     return;
   }
 
+  /* A nilable INTEGER subject with a RANGE condition: Crystal's `Range#===`
+     compares `value >= begin`, which does not compile when the subject's
+     static type is `Int64 | Nil` (`undefined method '>=' for Nil`). Ruby's
+     `Range#===` answers false for such a value (a nil subject matches no
+     range), so the case is lowered to an if/elsif chain over a
+     single-evaluation temp: a range condition tests membership through the
+     coalesced value and then the subject's own type, a `nil` label becomes
+     the nil test, and any other condition keeps `<cond> === <temp>`. The
+     range is still evaluated before the test, as Ruby's condition expression
+     is. A program that reopens Integer with an ordered comparison keeps the
+     native spelling: the emitted membership would bypass its method. */
+  int has_rng = 0;
+  for (int i = 0; i < wn && !has_rng; i++) {
+    int cn = 0; const int *conds = nt_arr(g->nt, whens[i], "conditions", &cn);
+    for (int j = 0; j < cn; j++)
+      if (nt_kind(g->nt, conds[j]) == NK_RangeNode) { has_rng = 1; break; }
+  }
+  TyKind sty = comp_ntype(g->c, subj);
+  int subj_nil_int = (sty == TY_INT || sty == TY_BIGINT) &&
+                     ((nt_kind(g->nt, subj) == NK_InstanceVariableReadNode &&
+                       cr_recv_nilable_ivar(g, subj)) ||
+                      (nt_kind(g->nt, subj) == NK_LocalVariableReadNode &&
+                       nt_str(g->nt, subj, "name") &&
+                       cr_pin_has(g, &g->nilable_locals, subj,
+                                  nt_str(g->nt, subj, "name"))));
+  if (has_rng && subj_nil_int &&
+      !cr_int_reopen_defines(g, ">=") && !cr_int_reopen_defines(g, "<=") &&
+      !cr_int_reopen_defines(g, ">") && !cr_int_reopen_defines(g, "<") &&
+      !cr_int_reopen_defines(g, "<=>")) {
+    int t = g->tmp_seq++;
+    cr_indent(b, indent);
+    buf_puts(b, "begin\n");
+    cr_indent(b, indent + 1);
+    buf_printf(b, "__spcn%d = ", t);
+    cr_emit_expr(g, subj, b);
+    buf_puts(b, "\n");
+    for (int i = 0; i < wn; i++) {
+      int cn = 0; const int *conds = nt_arr(g->nt, whens[i], "conditions", &cn);
+      int body = nt_ref(g->nt, whens[i], "statements");
+      cr_indent(b, indent + 1);
+      buf_puts(b, i == 0 ? "if (" : "elsif (");
+      for (int j = 0; j < cn; j++) {
+        if (j) buf_puts(b, " || ");
+        int c = conds[j];
+        if (nt_kind(g->nt, c) == NK_RangeNode) {
+          buf_puts(b, "(");
+          cr_emit_expr(g, c, b);
+          buf_printf(b, ").includes?(__spcn%d || 0_i64) && __spcn%d.is_a?(Int64)",
+                     t, t);
+        } else if (nt_kind(g->nt, c) == NK_NilNode) {
+          buf_printf(b, "__spcn%d.nil?", t);
+        } else {
+          buf_puts(b, "(");
+          cr_emit_expr(g, c, b);
+          buf_printf(b, ") === __spcn%d", t);
+        }
+      }
+      buf_puts(b, ")\n");
+      cr_emit_stmts(g, body, b, indent + 2);
+    }
+    if (els >= 0 && nt_kind(g->nt, els) == NK_ElseNode) {
+      int ebody = nt_ref(g->nt, els, "statements");
+      cr_indent(b, indent + 1);
+      buf_puts(b, "else\n");
+      cr_emit_stmts(g, ebody, b, indent + 2);
+    }
+    cr_indent(b, indent + 1);
+    buf_puts(b, "end\n");
+    cr_indent(b, indent);
+    buf_puts(b, "end\n");
+    return;
+  }
+
   cr_indent(b, indent);
   buf_puts(b, "case ");
   cr_emit_expr(g, subj, b);
@@ -18236,6 +18366,20 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
           g->nil_ok = sv;
           return 1;
         }
+      }
+      /* A method whose TAIL is this dynamic-index read answers Ruby's nil for
+         an out-of-range index. Every call site stores that answer into a slot
+         the emitter already declares nilable, so the read may take the `[]?`
+         form; an unbounded dynamic index on any other read keeps the concrete
+         form (widening would break arithmetic on in-range reads). */
+      if (cr_scope_tail_read_nil_ok(g, id)) {
+        int sv = g->nil_ok; g->nil_ok = 0;
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, "[");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, "]?");
+        g->nil_ok = sv;
+        return 1;
       }
     }
     /* Ruby's `s[start, len]` on a MUTABLE String: Crystal's SpStr has only a

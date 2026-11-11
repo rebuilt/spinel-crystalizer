@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 890: blockless `index`/`rindex`/`find_index` Enumerator value — 1 BUILDFAIL→PASS)
-Base commit: `b31f502c0` (iteration 889; this commit adds 890)
+Last updated: 2026-11-10 (iteration 891: nilable-Integer `case` + nil-tolerant method-tail Array read — 1 BUILDFAIL→PASS)
+Base commit: `d7b5e66b2` (iteration 890; this commit adds 891)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -9,13 +9,13 @@ item and the exact read ranges; the per-iteration status history moved to
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,797** adopted from the driver's FULL run `20261110-091117` (taken at
 the iteration-878 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions;
-Crystal 1.19.1, the driver's PATH compiler). **1,809 at HEAD** (iterations 880,
-881, 882, 883, 884, 885, 887, 888, 889 and 890 landed after it; iteration 886 restored
-the two regressions the driver's run `20261110-191314` reported; iteration 889
-adds `first(n)`/`last(n)`'s Hash and Nil arms; iteration 890 the blockless
-`index`/`rindex`/`find_index` Enumerator value); DIFF **31** (0 fixable;
+Crystal 1.19.1, the driver's PATH compiler). **1,810 at HEAD** (iterations 880,
+881, 882, 883, 884, 885, 887, 888, 889, 890 and 891 landed after it; iteration 886
+restored the two regressions the driver's run `20261110-191314` reported;
+iteration 891 the nilable-Integer `case` and the nil-tolerant method-tail Array
+read); DIFF **31** (0 fixable;
 the inventory still carries the stale `test_nil_narrowing_flag_window` row,
-removed at adoption); BUILDFAIL **168 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+removed at adoption); BUILDFAIL **167 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,149** (2,009 emitted). Corpus is
 **9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from run
 `20261110-091117` (1,797 PASS) and is UNCHANGED since (no full run has been
@@ -26,6 +26,32 @@ parameter asserts (`cr_arg_needs_nn`; 2 BUILDFAIL→PASS). The full paragraph is
 in `docs/internals/crystal-backend.md` (iteration 885) and
 `experiments/2026-11-10-issue-3211-maybe-nil-arg.md`; the hash-local item it
 measured is parked in `BLOCKERS.md` (2026-11-10).
+
+Status (iteration 891, 2026-11-10): **a nilable-Integer `case` and a nil-tolerant
+method-tail Array read (1 BUILDFAIL→PASS).** `test_case_nilable_int_subject`
+cases on `@op`, declared `Int64?`. Integer labels already agreed (`0_i64 === nil`
+is false); only the RANGE labels failed to build, because Crystal's `Range#===`
+is `includes?` -> `cover?` -> `value >= begin` and `>=` does not exist on Nil.
+CRuby answers `(2..8) === nil` as false (probed). `cr_emit_case` now lowers such
+a case (nilable Integer subject + at least one Range condition) to an if/elsif
+chain over one temp: a range condition is
+`(<range>).includes?(__spcnN || 0_i64) && __spcnN.is_a?(Int64)` (the range is
+still evaluated before the test, as Ruby's condition expression is), a `nil`
+label is `__spcnN.nil?`, anything else keeps `(<cond>) === __spcnN`; a program
+that reopens Integer with an ordered comparison keeps the native spelling. That
+alone compiled but the program crashed at `def fetch(i); @code[i]; end` for
+`i = 7`/`100` (Ruby answers nil), so `cr_scope_tail_read_nil_ok` gives a
+dynamic-index Array read that is its method's TAIL the `[]?` form, only when
+EVERY call site stores the answer into a slot the emitter already declares
+nilable (`cr_store_target_nilable`: a `T?` ivar or a nil-pinned local) — a call
+site used any other way, or an unresolved same-named call on a poly/unknown
+receiver, keeps the concrete read. One trap measured and corrected: a call whose
+parent is a `StatementsNode` is NOT a dropped value (a method body is one), and
+accepting it widened `N#n = @vals[0]` and broke two baselined PASSes. Manifest
+delta is exactly the target, which goes BUILDFAIL→PASS byte-identically to CRuby;
+the 5-program targeted subset reports 5 PASS. Counts at HEAD: **PASS 1,810 /
+DIFF 31 / EXITDIFF 2 / BUILDFAIL 167 / REFUSED 7,149**. Recorded in
+`experiments/2026-11-10-nilable-int-case-and-tail-read.md`.
 
 Status (iteration 890, 2026-11-10): **blockless `index`/`rindex`/`find_index` —
 the Enumerator value (1 BUILDFAIL→PASS).** Ruby's `a.index` with no argument and
@@ -118,25 +144,29 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Take the next bounded BUILDFAIL singleton: `test_case_nilable_int_subject`
-(baseline BUILDFAIL). A `case` on an `Int64 | Nil` receiver whose labels include
-integers, ranges and `nil` fails at a `Comparable#>=`/`<` call on the nilable
-value (Ruby's `nil >= x` raises `NoMethodError`). Measure first:
+Take the next bounded BUILDFAIL singleton: `test_nil_rationalize_variable`
+(baseline BUILDFAIL; confirmed at HEAD — `undefined method 'rationalize' for
+Nil`). Ruby's `NilClass#rationalize` and `NilClass#to_r` both answer
+`Rational(0, 1)`, printed as `(0/1)` by `p` and `0/1` by `to_s`; the program
+reaches it through a nil-only local (which widens to a boxed poly value) and
+through a direct `nil.rationalize`. Measure first:
 
 ```sh
-bin/spinel --target crystal test/case_nilable_int_subject.rb -S 2>&1 | tail -5
-crystal build --release -o /tmp/exp/cn/prog.bin /tmp/exp/cn/prog.cr 2>&1 | head -20
+bin/spinel --target crystal test/nil_rationalize_variable.rb -S > /tmp/exp/nr/prog.cr
+crystal build --release -o /tmp/exp/nr/prog.bin /tmp/exp/nr/prog.cr 2>&1 | head -8
+ruby test/nil_rationalize_variable.rb
 ```
 
-The shape to check before widening anything: the comparison operands must be
-statically `Int64 | Nil` (or a maybe-nil integer local), the `case` lowering must
-keep the nil subject path as Ruby's none-match, and no program-defined
-`>=`/`<`/`<=`/`>` may be shadowed (`cr_user_method_ok`). The natural spelling is
-a gated nil arm that raises Ruby's `NoMethodError: undefined method '>=' for nil`
-(measured against CRuby first). Then run the `*case*nil*`/`*nilable*` subset
-through `scripts/crystal_corpus.sh` and the full gate.
+Iteration 888 added the `uses_time_rational`-gated `SpRational` value
+(`(n/d)` inspect, `n/d` to_s) with `sp_rat_make`; this rung adds the Nil arms
+for `rationalize`/`to_r` on both the nil and the BOXED/poly receiver paths, plus
+whatever `p` rendering the boxed value needs. Ruby also answers
+`nil.to_i`/`nil.to_f` already; do not widen those. Then run a
+`*rational*`/`*to_r*`/`*nil*` subset through `scripts/crystal_corpus.sh` and the
+full gate.
 
-If that rung turns out to need the nilable-comparison model (the parked
-`cr_nilint_op` family), park it with the measurement and take the next item from
-`scripts/crystal_buildfail_survey.sh` over the newest run's BUILDFAIL log.
-
+If the boxed poly receiver turns out to need the parked boxed-container / poly
+dispatch model, park it with the measurement and take the next item from
+`scripts/crystal_buildfail_survey.sh` over the newest run's BUILDFAIL log (note
+that survey `20261110-191314` predates iterations 888–891, so its
+`tv_sec`/`subsec`/`index` singletons are already closed).
