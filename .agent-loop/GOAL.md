@@ -3081,6 +3081,18 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       manifest delta (three baselined PASSes held, one BUILDFAIL unchanged), so
       the run after that should read **1,825 PASS, DIFF 31**, BUILDFAIL **152**,
       REFUSED **7,150**.
+      Iteration 907 lands the begin/rescue VALUE union of
+      `test/issue_3120`, whose Crystal type is `body | rescued exception` while
+      the analyzer types it as the exception alone: `key`/`receiver`/`message`/
+      `result` on such a local go through `sp_*_any` dispatch helpers (the
+      exception arm answers, the unrestricted arm raises Ruby's NoMethodError),
+      the two Hash `sp_hash_fetch` overloads set a new `sp_receiver` for
+      `KeyError#receiver`, and a value-position `next` on a stored blockless
+      Enumerator raises Ruby's StopIteration (with the source as `#result`)
+      where Crystal's `Iterator#next` merely RETURNS the `Iterator::Stop`
+      sentinel — BUILDFAIL→PASS over a two-program manifest delta (the other a
+      baselined PASS reaching the same helper), so the run after that should
+      read **1,826 PASS, DIFF 31**, BUILDFAIL **151**, REFUSED **7,150**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

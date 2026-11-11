@@ -1,8 +1,9 @@
 # Loop state
 
-Last updated: 2026-11-11 (iteration 906: an index read on a poly/union receiver
-goes through the gated `sp_aref_any` — 1 BUILDFAIL→PASS)
-Base commit: `4272d7ec0` (iteration 905; this commit adds 906)
+Last updated: 2026-11-11 (iteration 907: the begin/rescue value union — the
+exception surface, `KeyError#receiver`, and a stored Enumerator's `next` —
+1 BUILDFAIL→PASS)
+Base commit: `978477cac` (iteration 906; this commit adds 907)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -10,7 +11,7 @@ item and the exact read ranges; the per-iteration status history moved to
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,797** adopted from the driver's FULL run `20261110-091117` (taken at
 the iteration-878 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions;
-Crystal 1.19.1, the driver's PATH compiler). **1,825 at HEAD** (iterations 880,
+Crystal 1.19.1, the driver's PATH compiler). **1,826 at HEAD** (iterations 880,
 881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896, 897,
 898, 899 and 901 landed after it, and iteration 900; iteration 886
 restored the two regressions the driver's run `20261110-191314` reported;
@@ -34,14 +35,39 @@ compile-time for a literal and through the gated `sp_regexp_new_any` for a
 computed pattern; iteration 905 `delete` on a boxed/poly receiver dispatches on
 its runtime kind through the gated `sp_delete_any`; iteration 906 an index read
 on a poly/union receiver (a local whose single write is a call, String key)
-goes through the gated `sp_aref_any`); DIFF
+goes through the gated `sp_aref_any`; iteration 907 the begin/rescue VALUE
+union -- the exception surface through `sp_*_any`, `KeyError#receiver` and a
+stored Enumerator's `next` through `sp_iter_next`); DIFF
 **31** (0 fixable;
 the inventory still carries the stale `test_nil_narrowing_flag_window` row,
-removed at adoption); BUILDFAIL **152 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+removed at adoption); BUILDFAIL **151 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,150** (2,009 emitted). Corpus is
 **9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from run
 `20261110-091117` (1,797 PASS) and is UNCHANGED since (no full run has been
 adopted).
+
+Status (iteration 907 (loop 26), 2026-11-11): **the begin/rescue VALUE union
+(1 BUILDFAIL→PASS).**
+`test/issue_3120` binds locals to a `begin … rescue KeyError => x; x end` VALUE,
+whose Crystal type is the union of the body's value and the rescued exception
+(`Int64 | KeyError`) while the analyzer types it as the exception alone. Three
+pieces, each gated to its own shape: (a) `key`/`receiver`/`message`/`result` on
+a LOCAL whose single write is a rescue-bearing begin go through
+`sp_key_any`/`sp_receiver_any`/`sp_exc_message_any`/`sp_exc_result_any` (the
+exception arm answers, the unrestricted arm raises Ruby's NoMethodError), with
+`key`/`receiver` further gated on the clause naming KeyError and all four on
+`!cr_any_method_named`; (b) the two Hash `sp_hash_fetch` overloads set a new
+`sp_receiver` (`sp_box(h)`) so `KeyError#receiver` answers the object the
+failing method ran on (the `ENV.fetch` helper keeps nil — recorded residual);
+(c) a value-position `next` on a stored blockless `each`-over-an-array-literal
+local goes through `sp_iter_next(it, src)`, which raises Ruby's StopIteration
+with `sp_box(src)` for `#result`, because Crystal's `Iterator#next` RETURNS the
+`Iterator::Stop` sentinel (probed) so a rescue never ran. Manifest delta is
+exactly two programs (the target and the baselined PASS
+`test_poly_enumerator_size`, which reaches the same helper); the 2-program
+subset run reports 2 PASS, 0 regressions. Counts at HEAD: **PASS 1,826 / DIFF
+31 / EXITDIFF 2 / BUILDFAIL 151 / REFUSED 7,150**. Recorded in
+`experiments/2026-11-11-issue-3120-exc-union.md`.
 
 Status (iteration 906 (loop 25), 2026-11-11): **an index read on a poly/union
 receiver goes through the gated `sp_aref_any` (1 BUILDFAIL→PASS).**
@@ -472,23 +498,27 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 (iteration 886) and `experiments/2026-11-10-lgamma-sign-baseline-restore.md`.
 
 ## NEXT
-Take `test/issue_3120` (baseline BUILDFAIL). Its receiver is `Int64 | KeyError`
-and the program reads `key`/`receiver` on it; the emitted program already
-reopens `class KeyError` with `sp_key`/`key`, so the shape is an `sp_*_any`-style
-dispatch plus a `sp_receiver` property. Measure it with a hand-patched emitted
-program first (the same way iteration 906 measured `sp_aref_any`), and keep the
-gate narrow: the last two rungs both regressed baselined PASSes when a POLY arm
-claimed a shape that can also be a user object / Struct / `ENV` read, so check
-the manifest delta against `test/crystal_corpus_baseline.txt` and run a subset
-over every changed PASS before landing.
-
-Next after it, in order: `test/poly_arithmetic_invalid_raises` (Ruby's
-NoMethodError for `+`/`-`/`*` on a non-numeric receiver — `-` has no helper at
+Take `test/poly_arithmetic_invalid_raises` (baseline BUILDFAIL): Ruby's
+NoMethodError for `+`/`-`/`*` on a non-numeric receiver. `-` has no helper at
 all and `sp_add_any`'s generic arm raises TypeError where Ruby answers
-NoMethodError, so that rung touches a shared helper), then the singleton
-BUILDFAILs of the survey
+NoMethodError, so this rung touches a SHARED helper — measure it with a
+hand-patched emitted program first, keep the new arm gated to the shape the
+target needs, and run a subset over every changed PASS (the last three rungs
+each regressed baselined PASSes when a broad arm claimed a shape a user object
+or `ENV` read also has).
+
+Planned residual from iteration 907 (not a corpus program): an `ENV.fetch` miss
+whose KeyError#receiver is read answers nil where Ruby answers `ENV`, because
+the ENV object has no `sp_box` overload.
+
+Next after it, in order: the singleton BUILDFAILs of the survey
 (`scripts/crystal_buildfail_survey.sh <run-dir>`), never re-measuring the items
 listed under "Already measured, do NOT re-measure" below.
+
+> Measured and landed at iteration 907: `test/issue_3120` (the begin/rescue
+> VALUE union: the exception surface through `sp_*_any`, `KeyError#receiver`,
+> and a stored Enumerator's `next` through `sp_iter_next` — see
+> `experiments/2026-11-11-issue-3120-exc-union.md`).
 
 > Measured and landed at iteration 906: `test/return_unify_int_vs_pointer` (the
 > gated `sp_aref_any` poly index read — see

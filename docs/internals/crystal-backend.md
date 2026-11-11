@@ -8293,6 +8293,53 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 907: the begin/rescue value union (1 BUILDFAIL→PASS) (2026-11-11)
+
+`test/issue_3120` binds three locals to a `begin … rescue KeyError => x; x end`
+VALUE (`e`, `nm`) and one to a `begin; e.next; rescue StopIteration => z; z
+end`. Ruby's answer is dynamic, but Crystal's type for that expression is the
+union of the body's value and the rescued exception
+(`Int64 | KeyError`), where the analyzer types the local as the exception
+alone — so `e.key` stopped at `undefined method 'key' for Int64` and the
+later `ex.message` at `undefined method 'message' for Int64 (compile-time type
+is (Int64 | Iterator::Stop | StopIteration))`.
+
+Three pieces, each gated to its exact shape:
+
+- **The exception surface on a rescue-value local.** `key`, `receiver`,
+  `message` and `result` go through `sp_key_any`, `sp_receiver_any`,
+  `sp_exc_message_any` and `sp_exc_result_any`: the KeyError / Exception /
+  StopIteration arm answers, and the unrestricted arm raises Ruby's
+  `undefined method '<name>' for an instance of <class>` through
+  `sp_ruby_class_name` (a non-exception member is a NoMethodError in Ruby, not
+  a compile error). The gate is `cr_local_write_rescue_value` (a LOCAL whose
+  single write is a rescue-bearing begin) plus `!cr_any_method_named`, because
+  that value may also be a user object of the body's class. `key`/`receiver`
+  are additionally gated on `cr_rescue_names(…, "KeyError")`: only a KeyError
+  has them.
+- **`KeyError#receiver`.** Ruby answers the object the failing method ran on,
+  so the two Hash `sp_hash_fetch` overloads now set `sp_receiver` (an
+  `SpValue` via `sp_box(h)`) on a reopen gated by `uses_key_error_receiver`.
+  The `ENV.fetch` helper keeps nil, which is the recorded residual: Ruby
+  answers `ENV` there.
+- **A stored Enumerator's `next`.** Crystal's `Iterator#next` RETURNS the
+  `Iterator::Stop` sentinel instead of raising (probed), so a rescue around a
+  value-position `next` never ran. `sp_iter_next(it, src)` raises Ruby's
+  `StopIteration` (message "iteration reached an end") carrying
+  `sp_box(src)` for `#result`, and the runtime `StopIteration` is reopened
+  with the existing `result` accessor and message constructor. Gated on
+  `cr_enum_local_src` (a LOCAL whose single write is a blockless `each`-family
+  call over an ARRAY literal); a Range source keeps the `SpIterRange` wrapper.
+
+`test/issue_3120` BUILDFAIL→**PASS**, byte-identical to CRuby. The manifest
+delta is exactly two programs: the target and the baselined PASS
+`test_poly_enumerator_size`, which reaches the same `sp_iter_next`; the
+2-program subset run reports 2 PASS with no transition. Gate green (manifest
+PASS, inventory PASS at 32 rows, ledger agree=109 refuse=18 diverge=2), no new
+DIFF, no regression. Counts at HEAD: **PASS 1,826 / DIFF 31 / EXITDIFF 2 /
+BUILDFAIL 151 / REFUSED 7,150**. Recorded in
+`experiments/2026-11-11-issue-3120-exc-union.md`.
+
 ### M3 iteration 906: an index read on a poly/union receiver (1 BUILDFAIL→PASS) (2026-11-11)
 
 `def f(value)` in `test/return_unify_int_vs_pointer` has an explicit early

@@ -415,6 +415,20 @@ typedef struct {
   int uses_key_error_key; /* a one-argument Hash#fetch was emitted through
                              sp_hash_fetch, which carries Ruby's KeyError#key;
                              the KeyError reopen is appended only then. */
+  int uses_key_error_receiver; /* the KeyError reopen also carries Ruby's
+                             KeyError#receiver (the object the failing method
+                             ran on), and the Hash fetch helpers set it. */
+  int uses_iter_next_any; /* a value-position `next` on a stored blockless
+                             Enumerator local went through sp_iter_next, which
+                             raises Ruby's StopIteration (carrying the source
+                             for #result) where Crystal's iterator answers the
+                             Iterator::Stop sentinel. */
+  int uses_exc_surface_any; /* message/result/key/receiver on a begin/rescue
+                             VALUE (whose Crystal type is the union of the
+                             body's value and the rescued exception) went
+                             through a per-name dispatch helper: a non-exception
+                             member has no such Crystal method, and Ruby raises
+                             NoMethodError at run time. */
   int uses_masgn_at;    /* a non-literal multiple-assignment RHS was split at
                            run time; sp_masgn_at is appended only then. */
   int uses_arr_gap;     /* a nil-gap array store was emitted; the
@@ -8801,6 +8815,32 @@ static int cr_local_write_call(CrGen *g, int id) {
   return (v >= 0 && nt_kind(g->nt, v) == NK_CallNode) ? v : -1;
 }
 
+/* The begin/end a local read's single write is bound from (through
+   parentheses) when it carries a rescue clause, or -1. Crystal types that
+   value as the UNION of the body's value and the rescued exception
+   (`Int64 | KeyError`), where the analyzer types it as the exception alone --
+   so a method only the exception has needs a run-time dispatch. */
+static int cr_local_write_rescue_value(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_LocalVariableReadNode) return -1;
+  const char *rn = nt_str(g->nt, id, "name");
+  Scope *sc = comp_scope_of(g->c, id);
+  if (!rn || !sc) return -1;
+  int w = -1, nw = 0;
+  for (int x = 0; x < g->nt->count; x++) {
+    if (nt_kind(g->nt, x) != NK_LocalVariableWriteNode) continue;
+    if (comp_scope_of(g->c, x) != sc) continue;
+    const char *xn = nt_str(g->nt, x, "name");
+    if (!xn || !sp_streq(xn, rn)) continue;
+    w = x; nw++;
+  }
+  if (nw != 1 || w < 0) return -1;
+  int v = nt_ref(g->nt, w, "value");
+  for (int h = 0; h < 8 && v >= 0 && nt_kind(g->nt, v) == NK_ParenthesesNode; h++)
+    v = cr_single_expr(g->nt, nt_ref(g->nt, v, "body"));
+  if (v < 0 || nt_kind(g->nt, v) != NK_BeginNode) return -1;
+  return nt_ref(g->nt, v, "rescue_clause") >= 0 ? v : -1;
+}
+
 /* True when `call` (a bare or receiver-qualified user method call, no block)
    may answer nil: its tail is a nil path. Crystal types the value nilable even
    though the analyzer typed the call concretely. */
@@ -10045,6 +10085,23 @@ static const char *cr_exception_operand(CrGen *g, int id) {
   "Crystal 1.21 defines only Exception, ArgumentError, IndexError, KeyError, " \
   "RuntimeError, DivisionByZeroError, OverflowError, NotImplementedError, " \
   "TypeCastError, NilAssertionError and InvalidByteSequenceError"
+
+/* Does the rescue chain of the begin/end `bv` name the exception class
+   `cls`? Ruby's KeyError surface (`key`, `receiver`) is only answered by that
+   class, so the dispatch that reaches it is gated on the clause itself. */
+static int cr_rescue_names(CrGen *g, int bv, const char *cls) {
+  int clause = bv >= 0 ? nt_ref(g->nt, bv, "rescue_clause") : -1;
+  for (int h = 0; h < 16 && clause >= 0; h++) {
+    int n = 0;
+    const int *exc = nt_arr(g->nt, clause, "exceptions", &n);
+    for (int i = 0; i < n; i++) {
+      const char *nm = cr_exception_operand(g, exc[i]);
+      if (nm && sp_streq(nm, cls)) return 1;
+    }
+    clause = nt_ref(g->nt, clause, "consequent");
+  }
+  return 0;
+}
 
 /* Emit the `rescue` line of one RescueNode.
 
@@ -22297,6 +22354,55 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     cr_emit_recv(g, recv, b);
     buf_puts(b, ")");
     return 1;
+  }
+  /* A begin/rescue VALUE (`e = begin; h.fetch(k); rescue KeyError => x; x;
+     end`) has the Crystal type `body | rescued exception`, where the analyzer
+     types it as the exception alone. The exception-only surface (message,
+     result, and KeyError's key/receiver) therefore needs a run-time dispatch:
+     the Exception arm answers, and a non-exception member raises Ruby's
+     NoMethodError where Crystal refuses the call outright. Restricted to the
+     rescue-value LOCAL shape and to a program that defines no method of the
+     name, because that value may also be a user object of the body's class. */
+  {
+    int rv = recv >= 0 ? cr_local_write_rescue_value(g, recv) : -1;
+    int kerr = rv >= 0 && cr_rescue_names(g, rv, "KeyError");
+    if (rv >= 0 && block < 0 && argc == 0 && name &&
+        (sp_streq(name, "message") || sp_streq(name, "result") ||
+         (kerr && (sp_streq(name, "key") || sp_streq(name, "receiver")))) &&
+        !cr_any_method_named(g, name)) {
+      g->uses_exc_surface_any = 1;
+      g->uses_no_method_error = 1;
+      if (sp_streq(name, "result")) g->uses_iter_next_any = 1;
+      if (sp_streq(name, "key") || sp_streq(name, "receiver")) {
+        g->uses_key_error_receiver = 1;
+        g->uses_key_error_key = 1;
+      }
+      buf_puts(b, sp_streq(name, "message") ? "sp_exc_message_any("
+                   : sp_streq(name, "result") ? "sp_exc_result_any("
+                   : sp_streq(name, "key") ? "sp_key_any(" : "sp_receiver_any(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")");
+      return 1;
+    }
+  }
+  /* A value-position `next` on a stored blockless Enumerator
+     (`e = [1, 2].each`): Ruby's Enumerator#next raises StopIteration at the
+     end and answers the SOURCE from #result, while Crystal's iterator RETURNS
+     the Iterator::Stop sentinel (probed), so a later rescue never runs. A
+     Range source keeps the SpIterRange wrapper, which already raises. */
+  {
+    int src = -1;
+    if (recv >= 0 && block < 0 && argc == 0 && name && sp_streq(name, "next"))
+      src = cr_enum_local_src(g, recv, NULL);
+    if (src >= 0 && nt_kind(g->nt, src) == NK_ArrayNode) {
+      g->uses_iter_next_any = 1;
+      buf_puts(b, "sp_iter_next(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, src, b);
+      buf_puts(b, ")");
+      return 1;
+    }
   }
   /* A zero-argument USER method called on an exception-typed receiver (a
      `rescue` variable): the binding is `Exception`, so a method only some user
@@ -35523,34 +35629,97 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  raise NoMethodError.new(\"undefined method 'step' for an instance of #{x.class}\")\n"
     "end\n\n");
 
-  /* Ruby's KeyError#key (and its "key not found" message) for a one-argument
-     Hash#fetch/ENV.fetch miss. Appended only when used. */
-  if (g.uses_key_error_key) buf_puts(&b,
-    "class KeyError\n"
-    "  property sp_key : String | Int64 | Float64 | Symbol | Bool | Nil = nil\n"
-    "  def key; sp_key; end\n"
-    "end\n"
-    "def sp_hash_fetch(h : Hash(K, V), k : K) : V forall K, V\n"
-    "  h.fetch(k) do\n"
-    "    e = KeyError.new(\"key not found: #{k.inspect}\")\n"
-    "    e.sp_key = k\n"
-    "    raise e\n"
-    "  end\n"
-    "end\n"
-    "def sp_hash_fetch(h : Hash(SpValue, SpValue), k : K) : SpValue forall K\n"
-    "  h.fetch(sp_box(k)) do\n"
-    "    e = KeyError.new(\"key not found: #{k.inspect}\")\n"
-    "    e.sp_key = k\n"
-    "    raise e\n"
-    "  end\n"
-    "end\n"
-    "def sp_env_fetch(k : String) : String\n"
-    "  ENV.fetch(k) do\n"
-    "    e = KeyError.new(\"key not found: #{k.inspect}\")\n"
-    "    e.sp_key = k\n"
-    "    raise e\n"
+  /* Ruby's StopIteration carries #result (the source enumerator's collection)
+     and a message-taking constructor; the runtime defines the bare class, so a
+     program that needs the accessor reopens it here. */
+  if (g.uses_iter_next_any || g.uses_exc_surface_any) buf_puts(&b,
+    "class StopIteration\n"
+    "  getter result : SpValue?\n"
+    "  def initialize(msg : String = \"iteration reached an end\", @result : SpValue? = nil)\n"
+    "    super(msg)\n"
     "  end\n"
     "end\n\n");
+  /* A value-position `next` on a stored blockless Enumerator: Ruby's
+     Enumerator#next raises StopIteration at the end (carrying the SOURCE, which
+     #result answers), while Crystal's iterator RETURNS the Iterator::Stop
+     sentinel. Appended only when used. */
+  if (g.uses_iter_next_any) buf_puts(&b,
+    "def sp_iter_next(it, src)\n"
+    "  v = it.next\n"
+    "  raise StopIteration.new(\"iteration reached an end\", sp_box(src)) if v.is_a?(Iterator::Stop)\n"
+    "  v\n"
+    "end\n\n");
+  /* The exception-only surface on a begin/rescue VALUE, whose Crystal type is
+     the union of the body's value and the rescued exception: the Exception
+     (or StopIteration / KeyError) arm answers, and any other member raises
+     Ruby's NoMethodError where Crystal refuses the call outright. Appended
+     only when used. */
+  if (g.uses_exc_surface_any) buf_puts(&b,
+    "def sp_exc_message_any(x : Exception) : String\n"
+    "  x.message\n"
+    "end\n"
+    "def sp_exc_message_any(x)\n"
+    "  raise NoMethodError.new(\"undefined method 'message' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "end\n"
+    "def sp_exc_result_any(x : StopIteration) : SpValue?\n"
+    "  x.result\n"
+    "end\n"
+    "def sp_exc_result_any(x)\n"
+    "  raise NoMethodError.new(\"undefined method 'result' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "end\n"
+    "def sp_key_any(x : KeyError) : String | Int64 | Float64 | Symbol | Bool | Nil\n"
+    "  x.key\n"
+    "end\n"
+    "def sp_key_any(x)\n"
+    "  raise NoMethodError.new(\"undefined method 'key' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "end\n"
+    "def sp_receiver_any(x : KeyError) : SpValue\n"
+    "  x.receiver\n"
+    "end\n"
+    "def sp_receiver_any(x)\n"
+    "  raise NoMethodError.new(\"undefined method 'receiver' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "end\n\n");
+  /* Ruby's KeyError#key (and its "key not found" message) for a one-argument
+     Hash#fetch/ENV.fetch miss, plus Ruby's KeyError#receiver (the object the
+     failing method ran on) when a program reads it. Appended only when used. */
+  if (g.uses_key_error_key) {
+    const char *srecv = g.uses_key_error_receiver
+      ? "    e.sp_receiver = sp_box(h)\n" : "";
+    buf_puts(&b,
+      "class KeyError\n"
+      "  property sp_key : String | Int64 | Float64 | Symbol | Bool | Nil = nil\n"
+      "  def key; sp_key; end\n");
+    if (g.uses_key_error_receiver) buf_puts(&b,
+      "  property sp_receiver : SpValue = SpValue.new(nil)\n"
+      "  def receiver; sp_receiver; end\n");
+    buf_puts(&b, "end\n");
+    buf_printf(&b,
+      "def sp_hash_fetch(h : Hash(K, V), k : K) : V forall K, V\n"
+      "  h.fetch(k) do\n"
+      "    e = KeyError.new(\"key not found: #{k.inspect}\")\n"
+      "    e.sp_key = k\n"
+      "%s"
+      "    raise e\n"
+      "  end\n"
+      "end\n", srecv);
+    buf_printf(&b,
+      "def sp_hash_fetch(h : Hash(SpValue, SpValue), k : K) : SpValue forall K\n"
+      "  h.fetch(sp_box(k)) do\n"
+      "    e = KeyError.new(\"key not found: #{k.inspect}\")\n"
+      "    e.sp_key = k\n"
+      "%s"
+      "    raise e\n"
+      "  end\n"
+      "end\n", srecv);
+    buf_puts(&b,
+      "def sp_env_fetch(k : String) : String\n"
+      "  ENV.fetch(k) do\n"
+      "    e = KeyError.new(\"key not found: #{k.inspect}\")\n"
+      "    e.sp_key = k\n"
+      "    raise e\n"
+      "  end\n"
+      "end\n\n");
+  }
 
   /* Ruby's one-character String read (`s[i]`) answers a one-character String
      and nil exactly at i == length (and past it); Crystal's `s[i, 1]?` answers
