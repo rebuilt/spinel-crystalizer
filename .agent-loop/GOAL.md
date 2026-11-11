@@ -3899,6 +3899,16 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       CRuby, manifest delta exactly that program, 0 PASS regressions over the 40
       `each_with_index` and 30 `.count` programs, so HEAD reads **PASS 1,850 /
       DIFF 33 / BUILDFAIL 138 / REFUSED 7,136**.
+      Iteration 921 lands the loose comparator answer: Ruby's `rb_cmpint`
+      surface (nil/NaN → `sp_cmp_fail`, an Integer is the comparison, a Float its
+      sign, a String/Symbol raises Ruby's `comparison of <Class> with 0 failed`)
+      through the new gated `sp_cmp_int`, with the four comparator helpers
+      taking `&block : (T, T) -> U`; a mixed-literal read selecting a `<=>`
+      result is cast to Crystal's Int32. `test/sort_block_nil_compare`
+      BUILDFAIL→PASS over a 7-program manifest delta (all re-run; four PASSes
+      held, `test_comparator_block_arity` BUILDFAIL→DIFF on an algorithm-defined
+      qsort order, inventory row owed at the next adoption), so HEAD reads
+      **PASS 1,851 / DIFF 34 / BUILDFAIL 136 / REFUSED 7,136**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

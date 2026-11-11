@@ -18993,6 +18993,13 @@ static int cr_fresh_literal_elem_ty(CrGen *g, int read_id, int recv, int arg, Bu
     free(probe.p);
     if (!ok) return cr_lit_hash_ty(g, els[vi], out);
   }
+  /* Crystal's `<=>` answers Int32 while the analyzer types it TY_INT (spelled
+     Int64), so a mixed-literal read that selects a comparison result
+     (`[(b <=> a), "x"][0]`) must cast to Int32. */
+  if (nt_kind(g->nt, els[vi]) == NK_CallNode) {
+    const char *enm = nt_str(g->nt, els[vi], "name");
+    if (enm && sp_streq(enm, "<=>")) { buf_puts(out, "Int32"); return 1; }
+  }
   return cr_map_type(g, et, out);
 }
 
@@ -31349,6 +31356,14 @@ static int cr_lit_array_ty(CrGen *g, int a, Buf *out);
    mapped element kind (or is read from its own literal when the analyzer left
    it poly), a hash literal uses its own key/value kinds. */
 static int cr_masgn_elem_cast(CrGen *g, int el, Buf *out) {
+  /* Crystal's `<=>` answers Int32 while the analyzer types it TY_INT, which
+     cr_map_type spells Int64: a mixed-literal read that selects a comparison
+     result (`[(b <=> a), "x"][0]`) would then cast Int32 to Int64 and fail to
+     build. Spell the element's own Crystal type. */
+  if (el >= 0 && nt_kind(g->nt, el) == NK_CallNode) {
+    const char *nm = nt_str(g->nt, el, "name");
+    if (nm && sp_streq(nm, "<=>")) { buf_puts(out, "Int32"); return 1; }
+  }
   if (nt_kind(g->nt, el) == NK_ArrayNode) return cr_lit_array_ty(g, el, out);
   if (nt_kind(g->nt, el) == NK_HashNode) return cr_lit_hash_ty(g, el, out);
   TyKind et = comp_ntype(g->c, el);
@@ -40793,26 +40808,45 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  d = y.is_a?(Int) || y.is_a?(Float) || y.is_a?(Symbol) || y.is_a?(Bool) || y.nil? ? y.inspect : sp_ruby_class_name(y)\n"
     "  raise ArgumentError.new(\"comparison of #{sp_ruby_class_name(x)} with #{d} failed\")\n"
     "end\n\n");
+  /* Ruby's rb_cmpint over the block's ANSWER: nil is the failed comparison, an
+     Integer IS the comparison, a Float is its sign (a NaN fails), and any other
+     kind is compared with 0 — `\"s\" > 0` raises Ruby's own comparison
+     ArgumentError. A boxed element read (`src[1]` of a mixed literal) answers a
+     union, so the block's return type stays generic instead of the old
+     `Int32?` restriction, which refused that shape at build time. */
+  if (g.uses_min_cmp || g.uses_sort_cmp) buf_puts(&b,
+    "def sp_cmp_int(r : U, x, y) : Int32 forall U\n"
+    "  if r.nil?\n"
+    "    sp_cmp_fail(x, y)\n"
+    "  elsif r.is_a?(Int)\n"
+    "    r > 0 ? 1 : (r < 0 ? -1 : 0)\n"
+    "  elsif r.is_a?(Float)\n"
+    "    sp_cmp_fail(x, y) if r.nan?\n"
+    "    r > 0 ? 1 : (r < 0 ? -1 : 0)\n"
+    "  elsif r.is_a?(String) || r.is_a?(SpStr)\n"
+    "    raise ArgumentError.new(\"comparison of String with 0 failed\")\n"
+    "  elsif r.is_a?(Symbol)\n"
+    "    raise ArgumentError.new(\"comparison of Symbol with 0 failed\")\n"
+    "  else\n"
+    "    r > 0 ? 1 : (r < 0 ? -1 : 0)\n"
+    "  end\n"
+    "end\n\n");
   if (g.uses_min_cmp) buf_puts(&b,
-    "def sp_min_cmp(a : Array(T), &block : (T, T) -> Int32 | Int64 | Nil) : SpValue forall T\n"
+    "def sp_min_cmp(a : Array(T), &block : (T, T) -> U) : SpValue forall T, U\n"
     "  return SpValue.new(nil) if a.empty?\n"
     "  m = a[0]\n"
     "  a.each do |x|\n"
-    "    r = block.call(x, m)\n"
     "    # A nil comparator answer is Ruby's ``comparison of A with b failed'';\n"
     "    # the pair is the yielded element (left) and the accumulator (right).\n"
-    "    return sp_cmp_fail(x, m) if r.nil?\n"
-    "    m = x if r < 0\n"
+    "    m = x if sp_cmp_int(block.call(x, m), x, m) < 0\n"
     "  end\n"
     "  sp_box(m)\n"
     "end\n"
-    "def sp_max_cmp(a : Array(T), &block : (T, T) -> Int32 | Int64 | Nil) : SpValue forall T\n"
+    "def sp_max_cmp(a : Array(T), &block : (T, T) -> U) : SpValue forall T, U\n"
     "  return SpValue.new(nil) if a.empty?\n"
     "  m = a[0]\n"
     "  a.each do |x|\n"
-    "    r = block.call(x, m)\n"
-    "    return sp_cmp_fail(x, m) if r.nil?\n"
-    "    m = x if r > 0\n"
+    "    m = x if sp_cmp_int(block.call(x, m), x, m) > 0\n"
     "  end\n"
     "  sp_box(m)\n"
     "end\n\n");
@@ -40820,17 +40854,11 @@ char *codegen_program_crystal(const NodeTable *nt) {
      block but raises ITS text (`Comparison of 2 and 1 failed`) where Ruby
      raises `comparison of <class> with <value> failed`. */
   if (g.uses_sort_cmp) buf_puts(&b,
-    "def sp_sort_cmp(a : Array(T), &block : (T, T) -> Int32?) : Array(T) forall T\n"
-    "  a.sort { |x, y|\n"
-    "    r = block.call(x, y)\n"
-    "    r.nil? ? sp_cmp_fail(x, y) : r\n"
-    "  }\n"
+    "def sp_sort_cmp(a : Array(T), &block : (T, T) -> U) : Array(T) forall T, U\n"
+    "  a.sort { |x, y| sp_cmp_int(block.call(x, y), x, y) }\n"
     "end\n"
-    "def sp_sort_bang_cmp(a : Array(T), &block : (T, T) -> Int32?) : Array(T) forall T\n"
-    "  a.sort! { |x, y|\n"
-    "    r = block.call(x, y)\n"
-    "    r.nil? ? sp_cmp_fail(x, y) : r\n"
-    "  }\n"
+    "def sp_sort_bang_cmp(a : Array(T), &block : (T, T) -> U) : Array(T) forall T, U\n"
+    "  a.sort! { |x, y| sp_cmp_int(block.call(x, y), x, y) }\n"
     "  a\n"
     "end\n\n");
   if (g.uses_class_of_boxed) buf_puts(&b,

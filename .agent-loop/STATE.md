@@ -1,9 +1,9 @@
 # Loop state
 
-Last updated: 2026-11-11 (iteration 920: `count` on a blockless pair Enumerator
--- the runtime wrapper's gated `count` arms plus the pair destructure --
-1 BUILDFAIL->PASS)
-Base commit: `87c014c71` (iteration 919; this commit adds 920)
+Last updated: 2026-11-11 (iteration 921: a comparator block's loose answer
+goes through Ruby's rb_cmpint, plus the `<=>` element cast -- 1
+BUILDFAIL->PASS, 1 BUILDFAIL->DIFF measured and owed)
+Base commit: `7b74b5078` (iteration 920; this commit adds 921)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -68,6 +68,30 @@ BUILDFAIL **139 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,136** (2,023 emitted). Corpus is
 **9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from run
 `20261111-084748` (1,846 PASS) with a clean inventory (33 rows).
+
+Status (iteration 921 (loop 40), 2026-11-11): **a comparator block's loose answer
+goes through Ruby's rb_cmpint (1 BUILDFAIL→PASS, 1 BUILDFAIL→DIFF owed).**
+`test/sort_block_nil_compare.rb` answers its comparator with a mixed-literal
+element read (`src = [1, nil, "s"]`, `src[1]`), typed
+`Int64 | String | Nil`, which iteration 919's `Int32?` block restriction
+rejected at build time. Ruby applies `rb_cmpint` to the answer (measured on
+CRuby 4.0.9): nil and NaN are `comparison of A with b failed`; an Integer is
+the comparison; a Float is its sign; any other kind is compared with 0, so a
+String/Symbol raises `comparison of <Class> with 0 failed` and a Bool/Array
+raises `NoMethodError`. A new gated
+`sp_cmp_int(r, x, y) : Int32 forall U` implements that surface and the four
+comparator helpers take `&block : (T, T) -> U`. The fold exposed a second
+seam: a mixed-literal read selecting a comparison
+(`[(b <=> a), "x"][0]`) was cast to the analyzer's Int64 spelling while
+Crystal's `<=>` answers Int32, so `cr_masgn_elem_cast`/
+`cr_fresh_literal_elem_ty` now spell a selected `<=>` element `Int32`.
+Manifest delta is exactly 7 programs, all re-run: target BUILDFAIL→**PASS**
+byte-identically, four PASSes held, `test_comparator_block_arity`
+BUILDFAIL→DIFF (its one-parameter `sort { |x| x.length }` is an INCONSISTENT
+comparator, so CRuby's qsort order is algorithm-defined; inventory row OWED at
+the next adoption, family `sort-order`, structural). Counts at HEAD:
+**PASS 1,851 / DIFF 34 / BUILDFAIL 136 / REFUSED 7,136**. Recorded in
+`experiments/2026-11-11-comparator-loose-answer.md`.
 
 Status (iteration 919 (loop 38), 2026-11-11): **a comparator block's nil answer
 raises Ruby's exact ArgumentError (1 BUILDFAIL→PASS).**
@@ -814,16 +838,18 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: `test/sort_block_nil_compare` — iteration 919's fold moves it past the
-build error to "expected block to return (Int32 | Nil), not
-(Int64 | String | Nil)": its comparator answers a boxed `src[1]` union, i.e. the
-boxed-element comparator model.
+Next: `test/poly_user_relop_no_coerce` — an ordered comparison of a mixed-literal
+element (`vals = [Money.new(1), 3, Euro.new(5), 2.5]`) stays the raw union
+`Float64 | Int64 | Money`, which Crystal cannot dispatch
+("expected argument #1 to 'Float64#<' … not (Float64 | Int64 | Money)"): the
+`<`/`>`/`<=`/`>=` binop needs the per-kind runtime dispatch the arithmetic
+operators got at iteration 908 (a user class's own operator through the binop
+table, numeric beside numeric, a subclass through its inherited method).
 
-Then: residual from iteration 919: `test/comparator_block_arity` keeps BUILDFAIL
-because Crystal's `sort` takes only an Int32 comparator, while measuring a
-`Int32 | Int64` restriction turned the program into a DIFF (its one-parameter
-`sort { |x| x.length }` is an INCONSISTENT comparator, so CRuby's qsort order is
-algorithm-defined) — narrowed back, recorded in the experiment note.
+Then: `test/comparator_block_arity` is now a DIFF (iteration 921) whose
+inventory row (family `sort-order`, structural) is OWED at the next adoption.
+Its remaining line is the one-parameter `sort { |x| x.length }`, an INCONSISTENT
+comparator whose CRuby answer is qsort-algorithm-defined; no further work.
 
 Residual from iterations 917–918 (no corpus program): `sp_concat_n`'s generic
 body `d.each { |x| r.concat(x) }` still cannot take a plain String receiver

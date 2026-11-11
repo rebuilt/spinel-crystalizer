@@ -8293,6 +8293,39 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 921 (loop 40): a comparator block's loose answer goes through Ruby's rb_cmpint (1 BUILDFAIL→PASS) (2026-11-11)
+
+`test/sort_block_nil_compare` answers its comparator with a mixed-literal
+element read (`src = [1, nil, "s"]`, `src[1]`), typed `Int64 | String | Nil`,
+which iteration 919's `Int32?` block restriction rejected at build time. Ruby's
+rule is `rb_cmpint` applied to the block's ANSWER, measured against CRuby 4.0.9:
+nil (and a NaN) is
+`ArgumentError: comparison of A with b failed`; an Integer IS the comparison; a
+Float is its sign; any other kind is compared with 0, so a String or Symbol
+raises `comparison of <Class> with 0 failed` and a Bool or Array raises
+`NoMethodError`.
+
+The new gated `sp_cmp_int(r, x, y) : Int32 forall U` implements that surface,
+and the four comparator helpers take `&block : (T, T) -> U` and route the
+answer through it, so a loose-typed comparator compiles and still answers
+Ruby's errors. The same turn found a second seam the fold exposed: a
+mixed-literal read that selects a comparison result
+(`[(b <=> a), "x"][0]`) was cast to the analyzer's `Int64` spelling, while
+Crystal's `<=>` answers Int32 ("can't cast (Int32 | String) to Int64"), so
+`cr_masgn_elem_cast` and `cr_fresh_literal_elem_ty` now spell a selected `<=>`
+element `Int32`.
+
+`test/sort_block_nil_compare` BUILDFAIL→**PASS**, byte-identically to CRuby.
+Manifest delta is exactly seven programs (the target, 919's, and five
+comparator/mixed-literal users), all re-run: four PASSes held and
+`test_comparator_block_arity` BUILDFAIL→DIFF — its one-parameter
+`sort { |x| x.length }` is an INCONSISTENT comparator, so CRuby's qsort order
+is algorithm-defined (`["ccc", "a", "bb"]` against Crystal's
+`["bb", "a", "ccc"]`); its inventory row is owed at the next adoption (family
+`sort-order`, structural). Counts at HEAD: **PASS 1,851 / DIFF 34 /
+BUILDFAIL 136 / REFUSED 7,136**. Recorded in
+`experiments/2026-11-11-comparator-loose-answer.md`.
+
 ### M3 iteration 920 (loop 39): `count` on a blockless pair Enumerator (1 BUILDFAIL→PASS) (2026-11-11)
 
 `test/gc_ivar_set_receiver_root` stopped on
