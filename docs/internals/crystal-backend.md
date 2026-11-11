@@ -7877,6 +7877,39 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 885: a maybe-nil CALL argument at a definite parameter asserts (2 BUILDFAIL→PASS) (2026-11-10)
+
+`def crash(value) = value.end_with?("o")` is emitted with a definite
+`value : String`, while the call site hands it `maybe_string(true)` — a user
+method whose tail is `flag ? "foo" : nil`. Crystal rejects the call
+(`expected argument #1 to 'crash' to be String, not (String | Nil)`), but Ruby
+passes nil through and the CALLEE's own use is what raises. The literal-nil
+widening that `cr_scan_nilable_params` already performed for a literal nil and a
+seedless symbol fold now also recognises a call that MAY answer nil
+(`cr_call_may_nil`, the rule iteration 648 gave a local bound to such a call):
+when the callee's body TESTS the parameter for nil, the parameter becomes `T?`
+and the guard narrows it, exactly as for a fold. When the body uses it
+unconditionally — the common case, and the one here — the parameter keeps its
+definite type and `cr_emit_arg1` asserts the argument (`(maybe_string(true)).not_nil!`)
+through `cr_arg_needs_nn`, which requires a resolved callee, a parameter the
+emitter spells concretely, no `cr_param_is_nilable`/`nullable_int` marker and no
+nil test in the body. `Object#not_nil!` exists for every Crystal type, so a call
+whose inferred type is in fact non-nilable is a no-op and no passing program
+changes shape. Manifest delta is 11 programs, all re-run through the corpus
+harness: two go BUILDFAIL→PASS (`test_issue_3211`,
+`test_nil_typed_arg_object_param`), eight baselined PASSes hold, and the
+pre-existing DIFF (`test_paren_def_body_versions`, whose emitted change is
+`one((one(x)).not_nil!)`) prints the same six lines before and after. The
+frontier's hash-local item was measured and PARKED instead of landed: the boxed
+carrier alone does not build, boxed carrier plus an unboxing `<<` arm answers
+`{dirs: "a"}` where CRuby answers `{dirs: "ax"}`, and only a third piece (the
+yielded String as a mutable `SpStr` handle) reaches CRuby's answer — the boxed-
+container model plus the escaping-value model
+(`experiments/2026-11-10-hash-alias-param-store.md`). Gate green (`JOBS=12`;
+manifest PASS, inventory PASS at 32 rows, ledger agree=109 refuse=18 diverge=2).
+Counts at HEAD: **PASS 1,804 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 172 /
+REFUSED 7,149**.
+
 ### M3 iteration 884: a foreign-kind `param[i] = v` store boxes the caller's array literal (1 BUILDFAIL→PASS) (2026-11-10)
 
 `def put(h, i, v); h[i] = v; h; end` is emitted with `h`/`v` untyped, so each

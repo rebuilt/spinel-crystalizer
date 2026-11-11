@@ -3549,6 +3549,21 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       Symbol`, since the store's receiver is a `Symbol | Hash(SpValue,
       SpValue)` union and the generic fall-through compiles for the whole union
       — that slice needs the parked boxed-container model.
+      Iteration 885 lands the nilable-parameter model the frontier named: a
+      maybe-nil CALL argument at a parameter the emitter spells with a definite
+      type now asserts at the call (`cr_arg_needs_nn` →
+      `(maybe_string(true)).not_nil!`), while one whose body nil-TESTS the value
+      is widened to `T?` by `cr_scan_nilable_params` (the rule the seedless fold
+      already used) — that is 2 BUILDFAIL→**PASS**
+      (`test_issue_3211`, `test_nil_typed_arg_object_param`) over an 11-program
+      manifest delta (eight baselined PASSes held, the pre-existing DIFF
+      `test_paren_def_body_versions` unchanged), so the next adoption should
+      read **PASS 1,804 / DIFF 32 / BUILDFAIL 172 / REFUSED 7,149**. The
+      frontier's hash-local item (`test_string_hash_alias_block_param_store`)
+      was measured and PARKED: the boxed carrier alone does not build, carrier
+      plus an unboxing `<<` arm answers `{dirs: "a"}` where CRuby answers
+      `{dirs: "ax"}`, and only the third piece (a yielded String as a mutable
+      `SpStr` handle) reaches CRuby's answer.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

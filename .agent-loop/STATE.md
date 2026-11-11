@@ -1,72 +1,74 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 884: foreign-kind `param[i] = v` store boxes the caller's array literal — 1 BUILDFAIL→PASS)
-Base commit: `0c893d99d` (iteration 883; this commit adds 884)
+Last updated: 2026-11-10 (iteration 885: a maybe-nil CALL argument at a definite parameter asserts — 2 BUILDFAIL→PASS)
+Base commit: `68e325a10` (iteration 884; this commit adds 885)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
-`.agent-loop/state-archive.md`. Backend status is iteration 884.
+`.agent-loop/state-archive.md`. Backend status is iteration 885.
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,797** adopted from the driver's FULL run `20261110-091117` (taken at
 the iteration-878 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions;
-Crystal 1.19.1, the driver's PATH compiler). **1,802 at HEAD** (iterations 880,
-881, 882, 883 and 884 landed after it); DIFF **32** (0 fixable, 26 structural /
-6 environmental, **0 rows owed**); BUILDFAIL **174 at HEAD**; EXITDIFF 2;
-BUILDTIMEOUT 0; REFUSED **7,149** (2,009 emitted). Corpus is **9,159**
-programs. `test/crystal_corpus_baseline.txt` is re-baselined from that run
-(1,797 PASS).
+Crystal 1.19.1, the driver's PATH compiler). **1,804 at HEAD** (iterations 880,
+881, 882, 883, 884 and 885 landed after it); DIFF **32** (0 fixable, 26
+structural / 6 environmental, **0 rows owed**); BUILDFAIL **172 at HEAD**;
+EXITDIFF 2; BUILDTIMEOUT 0; REFUSED **7,149** (2,009 emitted). Corpus is
+**9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from that
+run (1,797 PASS).
 
-Status (iteration 884, 2026-11-10): **a foreign-kind `param[i] = v` store boxes
-the caller's array literal (1 BUILDFAIL→PASS).** `def put(h, i, v); h[i] = v; h;
-end` is emitted with `h`/`v` untyped, so each call site instantiates it for its
-own argument types and the store goes through the unconditional
-`sp_hash_store_any`; the generic overload's fall-through arm is `hh[k] = v`,
-which cannot type-check when the receiver union holds a typed `Array(Int64)` and
-the value is a String. Ruby widens the container in place and Crystal cannot
-widen a typed `Array(T)`, so the widening moved to the CALLER:
-`cr_scan_array_store_boxing` walks every call whose argument is a FRESH
-non-empty array literal, finds a `[]=` in the callee whose receiver is a local
-read of that parameter, and — when the store's value resolves (through a
-parenthesised sequence) to another callee parameter whose type at THIS call site
-has a concrete spelling matching no element of the literal — marks the literal,
-which the `NK_ArrayNode` arm then spells `([sp_box(e0), …] of SpValue)`. A call
-site whose kinds agree keeps its concrete spelling, so nothing that builds today
-changes shape: the manifest delta is exactly one program
-(`test_array_aset_boxed_index_widens`, BUILDFAIL→PASS byte-identical to CRuby)
-and a 7-program `*aset*`/store/push subset shows exactly that transition. The
-hash twin was measured and deferred (hand-boxing only the inner `:attrs` literal
-still fails `undefined method '[]=' for Symbol`, because the store's receiver is
-a `Symbol | Hash(SpValue, SpValue)` union) — the parked boxed-container model.
-Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger
-agree=109 refuse=18 diverge=2). Counts at HEAD: **PASS 1,802 / DIFF 32 /
-EXITDIFF 2 / BUILDFAIL 174 / REFUSED 7,149**. Recorded in
-`experiments/2026-11-10-array-store-call-site-boxing.md`. Next frontier,
-evidence-ordered: (1) the hash half of the store cluster — the DIRECT form
-`block[:attrs]["y"] = "2"` needs the outer literal boxed plus an unboxing
-element read (boxed-container model), while `test_string_hash_alias_block_param_store`
-may be reachable through the existing `cr_mark_hash_box` LOCAL path since its
-receiver is a local bound to a literal; (2) the nilable-parameter model for
-`issue_3211`; (3) the nil-extension element model itself
-(`test_nil_narrowing_flag_window`); (4) the Time-in-container readers
-(`test_time_in_container_accessors`, behind the parked `Time#to_r` Rational
-debt).
+Status (iteration 885, 2026-11-10): **a maybe-nil CALL argument at a definite
+parameter asserts (2 BUILDFAIL→PASS).** `def crash(value) = value.end_with?("o")`
+is emitted with a definite `value : String` while the call site hands it
+`maybe_string(true)` (a user method whose tail is `flag ? "foo" : nil`), which
+Crystal rejects and Ruby passes through to the callee's own use.
+`cr_scan_nilable_params` already widened a parameter for a literal nil and for a
+seedless symbol fold; it now also recognises a call that MAY answer nil
+(`cr_call_may_nil`), widening only when the callee's body TESTS the parameter
+for nil (the guard narrows it). A body that uses it unconditionally keeps its
+definite type and `cr_emit_arg1` asserts the argument through
+`cr_arg_needs_nn` (resolved callee, concretely spelled parameter, no
+`nilable`/`nullable_int` marker, no nil test in the body); `Object#not_nil!`
+exists for every Crystal type, so a site whose inferred type is non-nilable is a
+no-op. Manifest delta 11 programs, all re-run: two BUILDFAIL→PASS
+(`test_issue_3211`, `test_nil_typed_arg_object_param`), eight baselined PASSes
+hold, and the pre-existing DIFF `test_paren_def_body_versions` prints the same
+six lines before and after. The frontier's hash-local item
+(`test_string_hash_alias_block_param_store`) was measured and PARKED: the boxed
+carrier alone does not build, carrier plus an unboxing `<<` arm answers
+`{dirs: "a"}` where CRuby answers `{dirs: "ax"}`, and only the third piece (a
+yielded String as a mutable `SpStr` handle) reaches CRuby's answer. Gate green
+(`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger agree=109 refuse=18
+diverge=2). Counts at HEAD: **PASS 1,804 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
+172 / REFUSED 7,149**. Recorded in
+`experiments/2026-11-10-issue-3211-maybe-nil-arg.md` and
+`experiments/2026-11-10-hash-alias-param-store.md`. Next frontier,
+evidence-ordered: (1) the BUILDFAIL survey's largest clusters from run
+`20261110-091117` (the `sp_hash_store_any` fall-through family is now parked
+under the boxed-container model, so take the next cluster); (2) the
+nil-extension element model (`test_nil_narrowing_flag_window`); (3) the
+Time-in-container readers (`test_time_in_container_accessors`, behind the parked
+`Time#to_r` Rational debt); (4) the boxed `pop`/`shift` `T?` overload, which
+needs a full loop-owned run.
 
 ## NEXT
 
-`test_string_hash_alias_block_param_store` (BUILDFAIL: `expected argument #2 to
-'Hash(Symbol, Array(SpValue))#[]=' ... not String`, again the
-`sp_hash_store_any` fall-through). Its receiver is a LOCAL bound to a hash
-literal (`options = { dirs: [] }`) that another name aliases (`g = options`),
-so unlike the two `block[:attrs]` programs the literal is reachable through the
-existing `cr_mark_hash_box` LOCAL path (`hash_box_locals`). Cheapest experiment:
-emit the program, hand-patch `options = { sp_box(:dirs) => sp_box(Array(SpValue).new) }`
-(the local boxed) and the read/store sites, `crystal build`, and diff against
-CRuby; if the boxed local works, gate the mark on the observed store evidence
-(`g[:dirs] = g.delete(:name)` storing a foreign kind into a boxed-local's
-element). If the reads need an unboxing element arm, park it under the
-boxed-container model next to `test_hash_store_via_local_from_param_element`
-and take the nilable-parameter model for `issue_3211`.
-One program's mechanism per turn.
+Re-survey the BUILDFAIL clusters from run `20261110-091117` and take the
+largest one that is not already parked:
+
+```sh
+bash scripts/crystal_buildfail_survey.sh .agent-loop/corpus/20261110-091117
+```
+
+The known-parked families to skip: the `sp_hash_store_any` fall-through (needs
+the boxed-container model, see BLOCKERS 2026-11-10) and the two analyzer-side
+rungs (`class_eval` nested text, multi-assign index lowering). The cheapest
+first candidate already sized is the nil-extension element model for
+`test_nil_narrowing_flag_window` (`b[5] = 9` on an array literal grows and pads
+with nils, a DIFF measured at iteration 584); measure whether the existing
+`cr_gap_read_ok`/`cr_arr_gap_store` ivar-and-local gap model can take a LOCAL
+bound to a literal in that program, and if the store needs a widened ELEMENT
+type (`Array(T?)`), park it next to `test_or_default_never_nil`'s live-write
+model. One program's mechanism per turn.
 
 ## Tree note (other writer)
 

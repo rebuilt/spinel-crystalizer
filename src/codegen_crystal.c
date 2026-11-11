@@ -999,6 +999,7 @@ static int cr_param_is_poly_array(CrGen *g, Scope *s, const char *name);
 static int cr_param_is_nilable(CrGen *g, Scope *s, const char *name);
 static TyKind cr_arg_param_type(CrGen *g, int id);
 static void cr_scan_spstr_params(CrGen *g);
+static int cr_call_may_nil(CrGen *g, int call);
 static void cr_scan_nilable_params(CrGen *g);
 static void cr_scan_str_iter_block_risk(CrGen *g);
 static const char *cr_type_decl_leaf(const char *nm);
@@ -3752,7 +3753,8 @@ static void cr_scan_nilable_params(CrGen *g) {
     int any_nil = 0;
     for (int a = 0; a < argc && !any_nil; a++)
       if (nt_kind(g->nt, argv[a]) == NK_NilNode ||
-          cr_is_seedless_sym_fold(g, argv[a])) any_nil = 1;
+          cr_is_seedless_sym_fold(g, argv[a]) ||
+          cr_call_may_nil(g, argv[a])) any_nil = 1;
     if (!any_nil) continue;
     int recv = nt_ref(g->nt, id, "receiver");
     TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
@@ -3773,13 +3775,16 @@ static void cr_scan_nilable_params(CrGen *g) {
     if (!callee || !callee->pnames) continue;
     for (int a = 0; a < argc && a < callee->nparams; a++) {
       int lit_nil = nt_kind(g->nt, argv[a]) == NK_NilNode;
-      if (!lit_nil && !cr_is_seedless_sym_fold(g, argv[a])) continue;
+      int fold = !lit_nil && cr_is_seedless_sym_fold(g, argv[a]);
+      int maynil = !lit_nil && !fold && cr_call_may_nil(g, argv[a]);
+      if (!lit_nil && !fold && !maynil) continue;
       const char *cpn = callee->pnames[a];
       if (!cpn) continue;
-      /* A fold that MAY answer nil only widens a parameter whose own body TESTS
-         it for nil (`show(label, s)` with `if s.nil?`): the else branch narrows
-         it, while a body that uses it unconditionally would stop compiling. A
-         literal nil keeps the older, unconditional rule. */
+      /* A call that MAY answer nil (`maybe_string(true)`) is the same widening
+         as a fold: only a parameter whose own body TESTS it for nil takes the
+         nilable annotation (the guard narrows it). A parameter that uses the
+         value unconditionally keeps its definite type and the CALL asserts
+         instead (cr_emit_arg1), because Ruby's own use is what raises there. */
       if (!lit_nil && !cr_body_tests_local(g, callee->body, cpn, 0)) continue;
       char ck[192];
       cr_pin_scope_key(ck, sizeof ck, callee, cpn);
@@ -14878,6 +14883,28 @@ static int cr_is_multiline_ctl(NodeKind k) {
      start a new line, which Crystal reads as a closed call
      (`expecting token ')', not ','`). The trailing `)` alone is fine, so a
      multiline form as the LAST argument also needs the wrap for uniformity. */
+/* A nilable ARGUMENT at a parameter the emitter spells with a definite type
+   (`def crash(v : String)` fed `maybe_string(true)`, which answers String|Nil):
+   Crystal rejects the call, while Ruby passes nil through and the CALLEE's own
+   use is what raises there. Assert at the call instead. A parameter the
+   cr_scan_nilable_params widening spells `T?` keeps its own path, and one whose
+   body nil-TESTS the value is widened there rather than asserted here. */
+static int cr_arg_needs_nn(CrGen *g, int a, Scope *callee, int idx) {
+  if (!callee || idx < 0 || idx >= callee->nparams || !callee->pnames) return 0;
+  const char *pn = callee->pnames[idx];
+  if (!pn) return 0;
+  if (cr_param_is_nilable(g, callee, pn)) return 0;
+  LocalVar *pl = scope_local(callee, pn);
+  if (!pl || pl->nullable_int) return 0;
+  if (pl->type == TY_POLY || pl->type == TY_UNKNOWN) return 0;
+  Buf t; memset(&t, 0, sizeof t);
+  int definite = cr_map_type(g, pl->type, &t);
+  free(t.p);
+  if (!definite) return 0;
+  if (cr_body_tests_local(g, callee->body, pn, 0)) return 0;
+  return cr_call_may_nil(g, a);
+}
+
 static void cr_emit_arg1(CrGen *g, int a, Scope *callee, int idx, Buf *b) {
   if (CR_POLY_BOXED && callee && cr_param_poly(callee, idx)) {
     cr_emit_boxed(g, a, b);
@@ -14913,6 +14940,12 @@ static void cr_emit_arg1(CrGen *g, int a, Scope *callee, int idx, Buf *b) {
     buf_puts(b, "(");
     cr_emit_expr(g, a, b);
     buf_puts(b, ")");
+    return;
+  }
+  if (cr_arg_needs_nn(g, a, callee, idx)) {
+    buf_puts(b, "(");
+    cr_emit_expr(g, a, b);
+    buf_puts(b, ").not_nil!");
     return;
   }
   cr_emit_expr(g, a, b);
