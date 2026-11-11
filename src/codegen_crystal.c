@@ -625,6 +625,9 @@ typedef struct {
   int uses_strx_any;    /* sub/gsub/tr/squeeze/delete_prefix on a poly/union
                            receiver went through sp_strx_any (String arm,
                            else NoMethodError). */
+  int uses_str_sub_nil; /* a definite String's sub/gsub got a maybe-nil pattern
+                           or replacement and went through sp_str_sub_nil,
+                           which raises Ruby's TypeError for the nil arm. */
   int uses_hash_reader_guard; /* a generated `hash` reader over a nilable ivar
                            raises Ruby's TypeError; the class is emitted then. */
   Buf reopen_helpers;   /* top-level helpers for a literal-bodied method of a
@@ -9055,6 +9058,19 @@ static int cr_recv_nilable_reader(CrGen *g, int recv) {
     }
   }
   return 0;
+}
+
+/* A call ARGUMENT that is a String and may also be nil: a generated
+   attr_reader over a nilable ivar, a local bound to a maybe-nil call, or a
+   local the nil analysis pinned. Crystal's String#sub/#gsub take a String
+   pattern and a String replacement, so such an argument has no overload and
+   the call is routed through sp_str_sub_nil (which raises Ruby's TypeError for
+   the nil arm). A Regexp pattern and every other kind keep their own path. */
+static int cr_arg_maybe_nil_string(CrGen *g, int a) {
+  if (a < 0) return 0;
+  if (comp_ntype(g->c, a) != TY_STRING) return 0;
+  return cr_arg_may_emit_nil(g, a) || cr_recv_nilable_reader(g, a) ||
+         cr_local_write_may_nil(g, a);
 }
 
 /* True when `recv` is a read of one of the ENCLOSING method's own parameters.
@@ -27168,6 +27184,33 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's String#sub/#gsub with a NILABLE pattern or replacement: a maybe-nil
+     value matches no Crystal overload (`String#sub` takes a String or Regexp
+     pattern and a String replacement), while Ruby raises TypeError at the
+     call. CRuby evaluates the replacement's conversion first ("no implicit
+     conversion of nil into String") and the pattern's second ("wrong argument
+     type nil (expected Regexp)"), so the helper keeps that order. Only a
+     definite String receiver and a String-kind argument are claimed; a Regexp
+     pattern, a mutable SpStr argument and every other receiver keep their
+     existing path. */
+  if (recv >= 0 && block < 0 && argc == 2 &&
+      comp_ntype(g->c, recv) == TY_STRING &&
+      (sp_streq(name, "sub") || sp_streq(name, "gsub")) &&
+      !cr_user_method_ok(g, name, TY_STRING, 0) &&
+      (cr_arg_maybe_nil_string(g, argv[0]) ||
+       cr_arg_maybe_nil_string(g, argv[1]))) {
+    g->uses_str_sub_nil = 1;
+    g->uses_class_render_type_error = 1;
+    buf_puts(b, "sp_str_sub_nil(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[1], b);
+    buf_printf(b, ", %s)", sp_streq(name, "gsub") ? "true" : "false");
+    return 1;
+  }
+
   /* Ruby's sub/gsub replacement strings expand `\&` (the whole match) and
      `\k<name>` (empty when the group did not participate); Crystal's replacement
      parser leaves `\&` literal and raises IndexError for a non-participating
@@ -35954,6 +35997,19 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_io_read_may(io : IO, n : Int?) : String?\n"
     "  return io.gets_to_end if n.nil?\n"
     "  sp_io_read(io, n)\n"
+    "end\n\n");
+
+  /* Ruby's String#sub/#gsub with a maybe-nil pattern or replacement: Crystal
+     has no overload for the nil arm, and Ruby raises TypeError there. CRuby
+     converts the REPLACEMENT first ("no implicit conversion of nil into
+     String") and the pattern second ("wrong argument type nil (expected
+     Regexp)"), so the check order is Ruby's. Emitted only for a program that
+     passes such an argument. */
+  if (g.uses_str_sub_nil) buf_puts(&b,
+    "def sp_str_sub_nil(s : String, pat : String?, rep : String?, gs : Bool) : String\n"
+    "  raise TypeError.new(\"no implicit conversion of nil into String\") if rep.nil?\n"
+    "  raise TypeError.new(\"wrong argument type nil (expected Regexp)\") if pat.nil?\n"
+    "  gs ? s.gsub(pat.not_nil!, rep.not_nil!) : s.sub(pat.not_nil!, rep.not_nil!)\n"
     "end\n\n");
 
   /* IO#putc: Crystal's FileDescriptor has no putc; Ruby writes the character

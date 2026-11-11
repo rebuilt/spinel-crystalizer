@@ -8191,6 +8191,46 @@ PASS, inventory PASS at 32 rows, ledger agree=109 refuse=18 diverge=2). Counts a
 HEAD: **PASS 1,805 / DIFF 31 / EXITDIFF 2 / BUILDFAIL 172 / REFUSED 7,149**
 (the target's inventory row is removed at adoption).
 
+### M3 iteration 899: a maybe-nil `sub`/`gsub` argument raises Ruby's TypeError (1 BUILDFAIL→PASS) (2026-11-11)
+
+`class Config; attr_accessor :name; end` gives the accessor's ivar
+`@name : String?`, so `config.name` is emitted `String?`; `String#sub` and
+`String#gsub` take a `String` (or `Regexp`) pattern and a `String` replacement,
+so `"app".sub(config.name, config.name)` had no Crystal overload and the
+program failed to build (`expected argument #1 to 'String#sub' to be String,
+not (String | Nil)`). Ruby raises `TypeError` at exactly that call, so the
+emitter now routes a **definite-String** receiver's two-argument `sub`/`gsub`
+through a gated helper when either argument may be nil:
+
+```crystal
+def sp_str_sub_nil(s : String, pat : String?, rep : String?, gs : Bool) : String
+  raise TypeError.new("no implicit conversion of nil into String") if rep.nil?
+  raise TypeError.new("wrong argument type nil (expected Regexp)") if pat.nil?
+  gs ? s.gsub(pat.not_nil!, rep.not_nil!) : s.sub(pat.not_nil!, rep.not_nil!)
+end
+```
+
+The check order is CRuby's, probed on 4.0.9: the replacement's conversion runs
+first (`no implicit conversion of nil into String`) and the pattern's second
+(`wrong argument type nil (expected Regexp)`) — note
+`"app".sub(nil, "x")` answers the second, `"app".sub(nil, nil)` the first.
+`cr_arg_maybe_nil_string()` claims only a static `TY_STRING` argument, so a
+Regexp pattern, a mutable `SpStr` argument, a user-reopened `sub` and every
+other receiver kind keep their existing path. Measured on the way: Crystal's
+`String#sub(String, String)` already replaces only the FIRST occurrence, so
+the `gs` flag is the sole difference between the two arms.
+
+`test/issue_3198` BUILDFAIL→**PASS**, byte-identical to CRuby (`"app"`,
+`"banana"`, `"f0o"`, `"f00"`); manifest delta is exactly that program, and the
+254-program `.sub(`/`.gsub(` subset re-run through the corpus harness reports
+36 PASS / 5 BUILDFAIL / 213 REFUSED with that one transition and no regression.
+Gate green. Counts at HEAD: **PASS 1,818 / DIFF 31 / EXITDIFF 2 / BUILDFAIL
+158 / REFUSED 7,150**. Recorded in
+`experiments/2026-11-11-nilable-sub-gsub-and-int-enumerator.md`. The same turn
+measured `test_int_step_blockless_enumerator` and parked it: it needs an
+`SpIntEnum` value (the source kept so every read re-creates the iterator), not
+a dispatch fix — see BLOCKERS.md.
+
 ### M3 iteration 898: a block-local is declared nil when it is read before its first write (1 BUILDFAIL→PASS) (2026-11-11)
 
 Ruby's `|x; sum|` declares a block-local that is a fresh slot, reset to nil on

@@ -3701,7 +3701,17 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       with the typed declaration a pinned empty literal emits and regressed nine
       PASSes — `test_block_local_shadow` BUILDFAIL→**PASS**, so the next
       adoption should read **PASS 1,817 / DIFF 31 / BUILDFAIL 159 / REFUSED
-      7,150**.
+      7,150**. Iteration 899 routes a definite-String receiver's two-argument
+      `sub`/`gsub` with a MAYBE-NIL pattern or replacement through the gated
+      `sp_str_sub_nil` (CRuby's probe order: the replacement's conversion first,
+      "no implicit conversion of nil into String", then the pattern's, "wrong
+      argument type nil (expected Regexp)"; only a static `TY_STRING` argument
+      is claimed, so a Regexp pattern and a user-reopened `sub` keep their
+      paths) — `test_issue_3198` BUILDFAIL→**PASS** over a one-program manifest
+      delta, so the next adoption should read **PASS 1,818 / DIFF 31 /
+      BUILDFAIL 158 / REFUSED 7,150**. The assigned
+      `test_int_step_blockless_enumerator` was measured and parked: it needs an
+      `SpIntEnum` value model, not a dispatch fix.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:
