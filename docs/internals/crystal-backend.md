@@ -8191,6 +8191,34 @@ PASS, inventory PASS at 32 rows, ledger agree=109 refuse=18 diverge=2). Counts a
 HEAD: **PASS 1,805 / DIFF 31 / EXITDIFF 2 / BUILDFAIL 172 / REFUSED 7,149**
 (the target's inventory row is removed at adoption).
 
+### M3 iteration 901: a constant assigned inside a begin/rescue body rides a local (1 BUILDFAIL→PASS) (2026-11-11)
+
+`begin; FLAGS = 1 | 2 | (raise "constant operand"); rescue => e; puts
+e.message; end` is valid Ruby: the constant is left unassigned because the RHS
+raises before the store. Crystal refuses every constant declaration inside a
+lowered `begin` body (`can't declare constant dynamically`), so the program
+stopped at that first line.
+
+The `NK_ConstantWriteNode` arm now emits the assignment as an emitter-local
+(`__spc_FLAGS = …`) when BOTH hold: the emitter is inside a lowered begin body
+(`g->in_begin_block`, set around both `NK_BeginNode` emission sites — the
+statement form and the value form, which share `cr_emit_rescue`), and the
+program writes the name exactly once and reads it nowhere
+(`cr_const_only_write`, a whole-node-table scan over Constant/ConstantPath
+reads and every constant write kind). Nothing else observes the binding, and
+the RHS still runs (and may still raise), which is Ruby's behaviour. Any nested
+constant assignment in a program that reads or rewrites the name keeps its old
+spelling and remains a named build error.
+
+`test/int_bitwise_raise_operand` BUILDFAIL→**PASS**, byte-identical to
+`test/int_bitwise_raise_operand.rb.expected` (all five message lines; the other
+four already agreed). Manifest delta is exactly that one program over the
+9,159-program manifest, so no PASS can regress elsewhere; a 21-program
+`*const*` subset run (20 const-named programs plus the target) reports 4 PASS
+and 17 REFUSED with no transition beyond the target. Gate green. Counts at HEAD:
+**PASS 1,820 / DIFF 31 / EXITDIFF 2 / BUILDFAIL 157 / REFUSED 7,150**. Recorded
+in `experiments/2026-11-11-const-in-begin-body.md`.
+
 ### M3 iteration 900: `Array#fill` coerces a Symbol or Float offset like Ruby (1 BUILDFAIL→PASS) (2026-11-11)
 
 `Array#fill(value, start[, length])` already had a gated helper family

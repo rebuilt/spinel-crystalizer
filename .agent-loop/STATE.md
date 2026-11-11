@@ -11,9 +11,9 @@ item and the exact read ranges; the per-iteration status history moved to
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,797** adopted from the driver's FULL run `20261110-091117` (taken at
 the iteration-878 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions;
-Crystal 1.19.1, the driver's PATH compiler). **1,819 at HEAD** (iterations 880,
+Crystal 1.19.1, the driver's PATH compiler). **1,820 at HEAD** (iterations 880,
 881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896, 897,
-898 and 899 landed after it, and iteration 900; iteration 886
+898, 899 and 901 landed after it, and iteration 900; iteration 886
 restored the two regressions the driver's run `20261110-191314` reported;
 iteration 891 the nilable-Integer `case` and the nil-tolerant method-tail Array
 read; iteration 892 `NilClass#rationalize`/`#to_r`; iteration 893 `to_str` on a
@@ -27,14 +27,33 @@ Ruby's block-local nil reset through the flow-gated
 `cr_emit_block_locals_reset`; iteration 899 a maybe-nil `sub`/`gsub`
 argument through the gated `sp_str_sub_nil`; iteration 900
 `Array#fill`'s Symbol/Float offset coercion and the truncating Float arm of
-`sp_arr_fill_start`); DIFF
+`sp_arr_fill_start`; iteration 901 a constant assigned inside a begin/rescue
+body rides an emitter-local); DIFF
 **31** (0 fixable;
 the inventory still carries the stale `test_nil_narrowing_flag_window` row,
-removed at adoption); BUILDFAIL **158 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+removed at adoption); BUILDFAIL **157 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,150** (2,009 emitted). Corpus is
 **9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from run
 `20261110-091117` (1,797 PASS) and is UNCHANGED since (no full run has been
 adopted).
+
+Status (iteration 901 (loop 20), 2026-11-11): **a constant assigned inside a
+lowered begin/rescue body rides an emitter-local (1 BUILDFAIL→PASS).**
+`begin; FLAGS = 1 | 2 | (raise "constant operand"); rescue => e; puts
+e.message; end` is valid Ruby (the raising RHS leaves the constant
+unassigned) but Crystal refuses every dynamic constant declaration there
+(`can't declare constant dynamically`). The `NK_ConstantWriteNode` arm now
+emits `__spc_FLAGS = …` when the emitter is inside a begin body
+(`g->in_begin_block`, set around both `NK_BeginNode` sites) AND the program
+writes that name exactly once and reads it nowhere (`cr_const_only_write`, a
+whole-node-table scan over Constant/ConstantPath reads and every constant
+write kind); otherwise the old spelling (and its named build error) stays, so
+nothing silently changes. `test/int_bitwise_raise_operand`
+BUILDFAIL→**PASS** byte-identically; the manifest delta over 9,159 programs is
+exactly that one program, and a 21-program `*const*` subset run shows no other
+transition. Gate green. Counts at HEAD: **PASS 1,820 / DIFF 31 / EXITDIFF 2 /
+BUILDFAIL 157 / REFUSED 7,150**. Recorded in
+`experiments/2026-11-11-const-in-begin-body.md`.
 
 Status (iteration 900 (loop 19), 2026-11-11): **`Array#fill` coerces a
 Symbol/Float offset like Ruby (1 BUILDFAIL→PASS).**
@@ -335,39 +354,35 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 (iteration 886) and `experiments/2026-11-10-lgamma-sign-baseline-restore.md`.
 
 ## NEXT
-Take `test_int_bitwise_raise_operand` (baseline BUILDFAIL): its only build error
-is `can't declare constant dynamically`, from the first block
+Take `test_array_fill_incompatible` (baseline BUILDFAIL): its first line,
+`p [1, 2, 3, 4, 5].fill("x", 1, 2)`, reaches Crystal's native
+`Array(Int64)#fill` (error: `expected argument #1 to 'Array(Int64)#fill' to be
+Int64, not String`) because the `odd_fill` gate routes only offsets/lengths,
+not a VALUE whose kind differs from the element type. Ruby mixes the value in
+and the array's contents become mixed; the expected answer is
+`[1, "x", "x", 4, 5]`, and the file's five lines cover the positional span, a
+Range span, an all-compatible typed fill, an IN-PLACE local fill (`a.fill("y",
+2, 1)` then `p a`) and a `%w[]` fill.
 
-```ruby
-begin
-  FLAGS = 1 | 2 | (raise "constant operand")
-rescue => e
-  puts e.message
-end
-```
-
-which the emitter writes literally as `FLAGS = (1_i64 | 2_i64) |
-(raise(...))` inside the lowered `begin … rescue`; Crystal forbids a constant
-assignment inside a rescue-spanned body, while Ruby allows it and simply never
-assigns `FLAGS` because the RHS raises.
-
-Measured at iteration 900 (hand-patch, `/tmp/exp/ib2.cr`): rewriting that one
-assignment to a LOCAL (`__flags = …`) makes the program build and match
-`test/int_bitwise_raise_operand.rb.expected` byte for byte — the remaining four
-bitwise-raise lines already agree. So the piece is a routing rule for a
-CONSTANT assignment that sits in a nested statement context (inside a begin /
-rescue / while body): emit it as a local when the program never READS that
-constant (the case here), else refuse it by name with the reason ("a constant
-assigned inside a rescue-guarded body; Crystal cannot declare it
-dynamically"). Check the constant pre-scan for the read/other-write evidence
-(`cr_const_*` helpers) and measure the whole `*const*` PASS subset for 0
-regressions; the expected gain is 1 BUILDFAIL→PASS with a one-program manifest
-delta (only this program emits a constant assignment in a begin).
-
-If that rung turns out to need a value-identity model for the constant, park it
-with the measurement and take `io_sync_assign_value` (needs its own
-measurement first: the assignment's VALUE answer, a `public_send(:sync=)`
-dispatch, and a boxed receiver — likely multi-seam).
+Measure first (cheapest discriminating probe in `/tmp/exp/arrfill/`):
+1. What the emitter emits for each of the five lines today (grep the `.cr`).
+2. Whether iteration 880's fresh-array widening vocabulary
+   (`cr_recv_is_fresh_array` / `uses_widen_boxed` / `sp_boxed_arr`) can carry
+   the RESULT: a boxed `Array(SpValue)` with `sp_box`ed literals, filled by a
+   new gated `sp_arr_fill_boxed` (Ruby's value can be any kind, so the store
+   must box or the carrier must be `SpValue`). That is expected to settle the
+   three literal-receiver lines.
+3. The IN-PLACE line needs the LOCAL's declared element type widened at its
+   binding (the fresh-literal `a = [...]` plus the later `a.fill("y", …)`),
+   which is the same scan `cr_scan_array_store_boxing` does for `[]=`; measure
+   whether extending it to a `fill` with a foreign value is enough or needs
+   the boxed-container model.
+Expected gain 1 BUILDFAIL→PASS if all five lines land; if the in-place half
+needs the boxed-container model, park the whole rung with the measurement
+(no partial emission change that leaves a wrong answer) and take
+`io_sync_assign_value` next (its own measurement first: the assignment's VALUE
+answer, a `public_send(:sync=)` dispatch, and a boxed receiver — likely
+multi-seam).
 
 > Measured and PARKED at iteration 900: `test_float_range_index_boxed` needs
 > the emitted-union member / boxed-container model for its `c[x] = [9]` line

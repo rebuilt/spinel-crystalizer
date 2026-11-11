@@ -249,6 +249,12 @@ typedef struct {
                          discarded read -- and turning a trailing read into `[]?`
                          would silently widen the return type to a union that
                          every caller then has to absorb. */
+  int in_begin_block; /* the statement being emitted sits inside a lowered
+                         begin/rescue/ensure body. Ruby allows a constant
+                         assignment there; Crystal refuses it ("can't declare
+                         constant dynamically"), so a constant the program never
+                         reads is emitted as an emitter-local instead (see
+                         NK_ConstantWriteNode). */
   int nil_ok;         /* the expression being emitted sits in a position that
                          tolerates nil (a `.nil?` receiver, an `||` left arm, an
                          inspect/to_s receiver), so a Hash/Array read there must
@@ -13180,7 +13186,10 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
          parens so the newlines it introduces cannot run into whatever encloses
          the expression. */
       buf_puts(b, "(");
+      int ib0 = g->in_begin_block;
+      g->in_begin_block = 1;
       cr_emit_rescue(g, id, b, 0);
+      g->in_begin_block = ib0;
       buf_puts(b, ")");
       return;
     }
@@ -30182,6 +30191,28 @@ static int cr_lit_array_ty(CrGen *g, int a, Buf *out) {
   return 1;
 }
 
+/* A constant assignment inside a lowered begin/rescue body: Crystal refuses
+   every constant declaration there ("can't declare constant dynamically"),
+   while Ruby allows it (and a raise on the RHS simply leaves the constant
+   unassigned). When the program never READS the name and this is its only
+   write, no other site can observe the binding, so the statement can ride an
+   emitter-local with the same RHS: the RHS still runs, and may still raise. */
+static int cr_const_only_write(CrGen *g, const char *name) {
+  int writes = 0, reads = 0;
+  for (int id = 0; id < g->nt->count; id++) {
+    NodeKind k = nt_kind(g->nt, id);
+    if (k == NK_ConstantWriteNode || k == NK_ConstantOrWriteNode ||
+        k == NK_ConstantAndWriteNode || k == NK_ConstantOperatorWriteNode) {
+      const char *nm = nt_str(g->nt, id, "name");
+      if (nm && sp_streq(nm, name)) writes++;
+    } else if (k == NK_ConstantReadNode || k == NK_ConstantPathNode) {
+      const char *nm = nt_str(g->nt, id, "name");
+      if (nm && sp_streq(nm, name)) reads++;
+    }
+  }
+  return writes == 1 && reads == 0;
+}
+
 static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
   NodeKind k = nt_kind(g->nt, id);
   switch (k) {
@@ -30189,6 +30220,16 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
       /* FOO = value: Crystal constants have the same top-level / class scope. */
       const char *name = nt_str(g->nt, id, "name");
       int val = nt_ref(g->nt, id, "value");
+      /* A constant the program never reads, assigned only here and sitting in a
+         lowered begin/rescue/ensure body, rides an emitter-local: Ruby accepts
+         the constant assignment (a raising RHS leaves it unassigned) while
+         Crystal refuses every dynamic constant declaration. */
+      char local_name[CR_CLASSNAME_CAP];
+      const char *emit_name = name;
+      if (name && g->in_begin_block && cr_const_only_write(g, name)) {
+        snprintf(local_name, sizeof local_name, "__spc_%s", name);
+        emit_name = local_name;
+      }
       cr_indent(b, indent);
       /* An empty hash constant whose stores all live inside a BLOCK (a memo /
          lookup table filled by `each_char { |ch| TBL[ch] = i }`) gets no
@@ -30209,7 +30250,7 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
               /* Crystal constants take no type annotation; the constructor
                  spells K/V, which is the same declaration. */
               buf_printf(b, "%s = Hash(%s, %s).new\n",
-                         name, kb.p, vb.p);
+                         emit_name, kb.p, vb.p);
               free(kb.p); free(vb.p);
               return;
             }
@@ -30229,7 +30270,7 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
       if (name && val >= 0 && nt_kind(g->nt, val) == NK_ArrayNode &&
           cr_const_push_widens(g, name, val)) {
         int en = 0; const int *els = nt_arr(g->nt, val, "elements", &en);
-        buf_printf(b, "%s = [", name);
+        buf_printf(b, "%s = [", emit_name);
         for (int i = 0; i < en; i++) {
           if (i) buf_puts(b, ", ");
           cr_emit_boxed(g, els[i], b);
@@ -30237,7 +30278,7 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
         buf_puts(b, "] of SpValue\n");
         return;
       }
-      buf_printf(b, "%s = ", name ? name : "");
+      buf_printf(b, "%s = ", emit_name ? emit_name : "");
       cr_emit_expr(g, val, b);
       buf_puts(b, "\n");
       return;
@@ -31538,7 +31579,12 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
     case NK_BeginNode: {
       /* `begin/rescue/else/ensure`, and the implicit form a method body gets
          when it has bare `rescue`/`ensure` clauses of its own. */
-      cr_emit_rescue(g, id, b, indent);
+      {
+        int ib0 = g->in_begin_block;
+        g->in_begin_block = 1;
+        cr_emit_rescue(g, id, b, indent);
+        g->in_begin_block = ib0;
+      }
       return;
     }
     case NK_StatementsNode:
