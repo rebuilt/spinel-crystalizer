@@ -3615,6 +3615,16 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       emit the helper (18 PASS / 3 BUILDFAIL, no other transition), 0
       regressions, so the next adoption should read **PASS 1,808 / DIFF 31 /
       BUILDFAIL 169 / REFUSED 7,149**.
+      Iteration 890 then gives a blockless `index`/`rindex`/`find_index` its
+      Ruby Enumerator value: a `uses_index_enum`-gated `SpIndexEnum` wrapper
+      (element order reversed for `rindex`, `each` answering the original index,
+      `size` nil, Ruby's inspect label), recognised by
+      `cr_blockless_enum_idx` through the analyzer's
+      `(__enum_src_N = recv; …index)` wrap, with `nil` for `size`/`length` and
+      `Enumerator` for `.class` — `test_array_index_blockless_enum`
+      BUILDFAIL→PASS over a one-program manifest delta (0 regressions), so the
+      next adoption should read **PASS 1,809 / DIFF 31 / BUILDFAIL 168 /
+      REFUSED 7,149**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

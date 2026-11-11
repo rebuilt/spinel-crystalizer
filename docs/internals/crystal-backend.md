@@ -7877,6 +7877,35 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 9 (loop) / 890: blockless `Array#index`/`#rindex`/`#find_index` answer an Enumerator (1 BUILDFAIL→PASS) (2026-11-10)
+
+Ruby's `a.index` with no argument and no block answers an `Enumerator` over the
+receiver's elements: its `each` answers the index of the first element the block
+accepts (the LAST in the original order for `rindex`, whose own element order is
+reversed), `to_a` is that element order and `size` is nil. `test_array_index_blockless_enum`
+stored one (`e = a.index`) and Crystal's `Array#index` has no zero-argument form,
+so the call was a build error. The stored `e.each { }` was already correct (the
+analyzer's `stored_enum_write` rewrites it to `a.index { }` on the source); only
+the VALUE was missing. A small wrapper class closes it:
+
+- `cr_blockless_enum_idx()` / `cr_local_binds_blockless_enum_idx()` recognise a
+  zero-arg, blockless `index`/`rindex`/`find_index` on an Array (any element
+  kind) or Range with no program-defined method of the name, peeling the
+  `(__enum_src_N = recv; __enum_src_N.index)` sequence the analyzer wraps a
+  stored enum in. (The peel matters: without it the stored value keeps the
+  Crystal class name.)
+- the arm at the top of `cr_emit_call_special` emits
+  `SpIndexEnum.new(recv, <reverse>, "<ruby name>")`; the class is in a
+  `uses_index_enum`-gated prelude block, so no other program's emission moves;
+- `size`/`length` on such a value answers Ruby's `nil` before the union size
+  helper, and the `.class` render arm answers `Enumerator`.
+
+A hand-patched emitted `.cr` was byte-identical to CRuby first. Manifest delta is
+exactly the target, which goes BUILDFAIL→PASS. One dead end is recorded: the arm
+belongs in `cr_emit_call_special` (typed receivers), not `cr_emit_poly_call`.
+Counts at HEAD: PASS 1,809, DIFF 31, EXITDIFF 2, BUILDFAIL 168, REFUSED 7,149.
+Recorded in `experiments/2026-11-10-array-index-blockless-enum.md`.
+
 ### M3 iteration 889: `first(n)`/`last(n)` — the Hash and Nil arms (1 BUILDFAIL→PASS) (2026-11-10)
 
 `test_poly_first_last_n` passes a `Hash(String, Int64) | Nil` value as an

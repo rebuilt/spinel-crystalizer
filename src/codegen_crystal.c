@@ -640,6 +640,8 @@ typedef struct {
                            rendering helpers are appended only then. */
   int uses_time_rational; /* Time#to_r/#subsec was emitted; the small Rational
                            value and its helpers are appended only then. */
+  int uses_index_enum;  /* a blockless Array#index/#rindex/#find_index was
+                           emitted; the small Enumerator wrapper is appended. */
   int uses_time_cmp;    /* a Time comparison with a non-Time operand was
                            emitted; the comparison helpers are appended. */
   int uses_time_ctor;   /* Time.utc/local/new with numeric fields was emitted;
@@ -8731,6 +8733,57 @@ static int cr_local_binds_blockless_enum_sel(CrGen *g, int id) {
   }
   if (nw != 1 || w < 0) return 0;
   return cr_blockless_enum_sel(g, nt_ref(g->nt, w, "value"));
+}
+
+/* A blockless `index`/`rindex`/`find_index` on an Array (or a Range): Ruby
+   answers an Enumerator whose `each` yields the receiver's elements -- in
+   REVERSE for `rindex` -- and whose own `each` answers the index of the first
+   element the block accepts (counted from the original order). Crystal's
+   Array#index has no zero-argument form, so the value is a small runtime
+   wrapper (SpIndexEnum, appended only when used). `mode` reports the Ruby
+   method name, which is the Enumerator's inspect label. */
+static int cr_blockless_enum_idx(CrGen *g, int call, const char **mode) {
+  if (mode) *mode = NULL;
+  /* The analyzer wraps a stored enum's source in
+     `(__enum_src_N = recv; __enum_src_N.index)`, so the value of the local's
+     single write is that parenthesised sequence: peel it to its tail call. */
+  for (int h = 0; h < 8 && call >= 0 &&
+       nt_kind(g->nt, call) == NK_ParenthesesNode; h++)
+    call = cr_tail_stmt(g, nt_ref(g->nt, call, "body"));
+  if (call < 0 || nt_kind(g->nt, call) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, call, "name");
+  if (!nm) return 0;
+  if (!sp_streq(nm, "index") && !sp_streq(nm, "rindex") &&
+      !sp_streq(nm, "find_index")) return 0;
+  int an = 0;
+  int args = nt_ref(g->nt, call, "arguments");
+  if (args >= 0) nt_arr(g->nt, args, "arguments", &an);
+  if (an != 0 || nt_ref(g->nt, call, "block") >= 0) return 0;
+  int r = nt_ref(g->nt, call, "receiver");
+  if (r < 0) return 0;
+  TyKind rt = comp_ntype(g->c, r);
+  if (!ty_is_array(rt) && !ty_is_obj_array(rt) && rt != TY_RANGE) return 0;
+  if (cr_user_method_ok(g, nm, rt, 0)) return 0;
+  if (mode) *mode = nm;
+  return 1;
+}
+
+/* A local whose single write (in this scope) is such a call. */
+static int cr_local_binds_blockless_enum_idx(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_LocalVariableReadNode) return 0;
+  const char *rn = nt_str(g->nt, id, "name");
+  Scope *sc = comp_scope_of(g->c, id);
+  if (!rn || !sc) return 0;
+  int w = -1, nw = 0;
+  for (int x = 0; x < g->nt->count; x++) {
+    if (nt_kind(g->nt, x) != NK_LocalVariableWriteNode) continue;
+    if (comp_scope_of(g->c, x) != sc) continue;
+    const char *xn = nt_str(g->nt, x, "name");
+    if (!xn || !sp_streq(xn, rn)) continue;
+    w = x; nw++;
+  }
+  if (nw != 1 || w < 0) return 0;
+  return cr_blockless_enum_idx(g, nt_ref(g->nt, w, "value"), NULL);
 }
 
 /* ---- Ruby's first-class Enumerator VALUE ----
@@ -19916,6 +19969,31 @@ static int cr_struct_elem_types(CrGen *g, ClassInfo *ci, char **ty, int max) {
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
+  /* A blockless `index`/`rindex`/`find_index` on an Array or Range answers
+     Ruby's Enumerator: its `each` walks the receiver's elements (in reverse
+     for `rindex`) and answers the first index the block accepts, `.to_a` is
+     that element order and `.size` is nil. Crystal's Array#index has no
+     zero-argument form, so the value is the small runtime wrapper
+     SpIndexEnum, whose inspect renders Ruby's
+     `#<Enumerator: [1, 2]:index>` label. */
+  {
+    const char *imode = NULL;
+    if (recv >= 0 && block < 0 && argc == 0 &&
+        cr_blockless_enum_idx(g, id, &imode)) {
+      g->uses_index_enum = 1;
+      buf_puts(b, "SpIndexEnum.new(");
+      if (comp_ntype(g->c, recv) == TY_RANGE) {
+        buf_puts(b, "(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ").to_a");
+      } else {
+        cr_emit_recv(g, recv, b);
+      }
+      buf_printf(b, ", %s, \"%s\")",
+                 sp_streq(imode, "rindex") ? "true" : "false", imode);
+      return 1;
+    }
+  }
   /* Ruby's Enumerable#find_index accepts an OBJECT and compares it with each
      element; Ruby's Hash yields [key, value] Arrays. Crystal's Array#index is
      the same comparison (cr_translate_name spells the Array receiver's name),
@@ -25209,6 +25287,19 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     g->uses_named_error = 1;
     return 1;
   }
+  /* `size`/`length` on Ruby's blockless index Enumerator is nil (the
+     Enumerator has no known size), and the Crystal wrapper answers Nil from its
+     own `size` -- but a call receiver reaches the union size helper below, so
+     claim it here and answer Ruby's nil directly. */
+  if (recv >= 0 && argc == 0 && block < 0 &&
+      (sp_streq(name, "size") || sp_streq(name, "length"))) {
+    const char *szm = NULL;
+    if (cr_blockless_enum_idx(g, recv, &szm) ||
+        cr_local_binds_blockless_enum_idx(g, recv)) {
+      buf_puts(b, "nil");
+      return 1;
+    }
+  }
   /* `size`/`length` on a mixed-literal element (a union of String and a
      non-collection): Crystal's `.size` does not exist on the other arm. Ruby's
      String/Array/Hash answer their count, Integer#size a machine word, and
@@ -26846,7 +26937,9 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       if (cr_local_binds_blockless_rng_sort_by(g, recv) ||
           cr_blockless_rng_sort_by(g, recv) ||
           cr_local_binds_blockless_enum_sel(g, recv) ||
-          cr_blockless_enum_sel(g, recv)) {
+          cr_blockless_enum_sel(g, recv) ||
+          cr_local_binds_blockless_enum_idx(g, recv) ||
+          cr_blockless_enum_idx(g, recv, NULL)) {
         buf_puts(b, "SpClassName.new(\"Enumerator\")");
         return 1;
       }
@@ -38469,6 +38562,59 @@ char *codegen_program_crystal(const NodeTable *nt) {
      (`puts`, interpolation). Interpreter-probed against CRuby for a whole
      second, a fraction, a nanosecond-precision fraction and a negative instant
      (`Time.at(-0.5).to_r` is (-1/2), its subsec (1/2)). */
+  /* Ruby's blockless `index`/`rindex`/`find_index` answers an Enumerator over
+     the receiver's elements (reversed for rindex) whose own `each` answers the
+     index of the first element the block accepts, whose `to_a` is that element
+     order and whose `size` is nil. Crystal has no zero-argument Array#index, so
+     the value is this small wrapper; its inspect is Ruby's exact
+     `#<Enumerator: [1, 2, 3]:index>` label. Appended only when used. */
+  if (g.uses_index_enum) buf_puts(&b,
+    "class SpIndexEnum(T)\n"
+    "  def initialize(@items : Array(T), @reverse : Bool, @mode : String)\n"
+    "    @i = 0\n"
+    "  end\n"
+    "  def items : Array(T)\n"
+    "    @reverse ? @items.reverse : @items\n"
+    "  end\n"
+    "  def to_a : Array(T)\n"
+    "    items\n"
+    "  end\n"
+    "  def size : Nil\n"
+    "    nil\n"
+    "  end\n"
+    "  def length : Nil\n"
+    "    nil\n"
+    "  end\n"
+    "  def each(&block : T ->) : Int32?\n"
+    "    it = items\n"
+    "    r = nil\n"
+    "    it.each_with_index do |x, i|\n"
+    "      if yield x\n"
+    "        r = @reverse ? (it.size - 1 - i) : i\n"
+    "        break\n"
+    "      end\n"
+    "    end\n"
+    "    r\n"
+    "  end\n"
+    "  def next : T\n"
+    "    it = items\n"
+    "    raise StopIteration.new(\"iteration reached an end\") if @i >= it.size\n"
+    "    v = it[@i]; @i += 1; v\n"
+    "  end\n"
+    "  def peek : T\n"
+    "    it = items\n"
+    "    raise StopIteration.new(\"iteration reached an end\") if @i >= it.size\n"
+    "    it[@i]\n"
+    "  end\n"
+    "  def rewind : self; @i = 0; self; end\n"
+    "  def inspect(io : IO) : Nil\n"
+    "    io << \"#<Enumerator: \" << @items.inspect << ':' << @mode << '>'\n"
+    "  end\n"
+    "  def to_s(io : IO) : Nil\n"
+    "    inspect(io)\n"
+    "  end\n"
+    "end\n\n");
+
   if (g.uses_time_rational) buf_puts(&b,
     "struct SpRational\n"
     "  getter num : Int64\n"
