@@ -684,6 +684,10 @@ typedef struct {
                            String was emitted; the codepoint helper (Ruby's
                            char range, Ruby's RangeError text) is appended
                            then. */
+  int uses_str_append_any; /* `<<`/`concat` with a POLY argument was emitted;
+                           the runtime String/SpStr/Integer dispatch (and
+                           Ruby's TypeError for the other kinds) is appended
+                           then. */
   int uses_mut_insert;  /* String#insert on a mutable String was emitted; the
                            helper applying Ruby's negative-index rule (and its
                            IndexError text) is appended then. */
@@ -19427,6 +19431,18 @@ static void cr_emit_str_append_arg(CrGen *g, int a, Buf *b) {
     buf_puts(b, ")");
     return;
   }
+  /* A POLY/UNKNOWN argument is a String at one call site and a boxed Integer at
+     another (one poly operand widens the whole method, #4425): Ruby appends
+     the String's bytes and the Integer's CODEPOINT, so the choice is a runtime
+     one, and any other kind raises Ruby's TypeError. */
+  if (at == TY_POLY || at == TY_UNKNOWN) {
+    g->uses_str_append_any = 1;
+    g->uses_str_chr_of = 1;
+    buf_puts(b, "sp_str_append_any(");
+    cr_emit_expr(g, a, b);
+    buf_puts(b, ")");
+    return;
+  }
   cr_emit_expr(g, a, b);
 }
 
@@ -25446,6 +25462,29 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_printf(b, "else raise(SpNamedError.new(\"NoMethodError\", "
                   "\"undefined method '%s' for \" + sp_ruby_class_name(__sp_ln%d)))\nend)", name, lt);
     g->uses_len_any = 1;
+    g->uses_named_error = 1;
+    return 1;
+  }
+  /* `bytesize` on a receiver whose emitted Crystal type may be a union (a poly
+     parameter monomorphized at a boxed call site, a pick-style local, a
+     destructured block parameter): Ruby's String answers its byte count and
+     every other kind raises NoMethodError. Crystal's `bytesize` exists only on
+     String, so a generic Int member makes the instantiation a build error
+     (`undefined method 'bytesize' for Int64`). */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "bytesize") &&
+      (comp_ntype(g->c, recv) == TY_POLY ||
+       comp_ntype(g->c, recv) == TY_UNKNOWN ||
+       cr_value_emitted_union(g, recv) ||
+       cr_local_is_splat_param(g, recv) ||
+       cr_len_recv_pickish(g, recv)) &&
+      !cr_user_method_ok(g, name, TY_POLY, 0)) {
+    int lt = g->tmp_seq++;
+    buf_printf(b, "(case __sp_bs%d = ", lt);
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, "\nwhen String then __sp_bs%d.bytesize\n", lt);
+    buf_printf(b, "when SpStr then __sp_bs%d.to_s.bytesize\n", lt);
+    buf_printf(b, "else raise(SpNamedError.new(\"NoMethodError\", "
+                  "\"undefined method 'bytesize' for \" + sp_ruby_class_name(__sp_bs%d)))\nend)", lt);
     g->uses_named_error = 1;
     return 1;
   }
@@ -36881,6 +36920,21 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_str_chr_of(n : Int) : Char\n"
     "  raise RangeError.new(\"#{n} out of char range\") if n < 0 || n > 0x10FFFF\n"
     "  n.chr\n"
+    "end\n\n");
+
+  /* The POLY arm of an append operand: Ruby's String#<< / #concat take a
+     String (its bytes) or an Integer (its codepoint), and raise TypeError for
+     every other kind. Appended only when a poly operand was emitted. */
+  if (g.uses_str_append_any) buf_puts(&b,
+    "def sp_str_append_any(x) : String\n"
+    "  case x\n"
+    "  when String then x\n"
+    "  when SpStr then x.to_s\n"
+    "  when Char then x.to_s\n"
+    "  when Int then sp_str_chr_of(x).to_s\n"
+    "  else raise TypeError.new(\"no implicit conversion of \" +\n"
+    "                           (x.nil? ? \"nil\" : sp_ruby_class_name(x)) + \" into String\")\n"
+    "  end\n"
     "end\n\n");
 
   /* Array#pack / String#unpack1 for the covered literal directives (see

@@ -7877,6 +7877,36 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 13 (loop) / 894: `bytesize` on a union receiver, and Ruby's rule for a POLY append operand (1 BUILDFAIL→PASS) (2026-11-10)
+
+`test_string_append_boxed_integer` failed to build at `bytes_of(s)`'s
+`while i < s.bytesize`: `s` is one unannotated parameter whose two call sites
+disagree (`bytes_of("pq")` and `bytes_of(h["a"])` over a hash holding a String
+and an Integer), so the single instantiation is `(Int64 | String)` and Crystal's
+`bytesize` exists only on String. A new arm beside the union `size`/`length`
+dispatch claims a zero-argument `bytesize` on a `TY_POLY`/`TY_UNKNOWN` receiver
+(or the union shapes that arm already answers) and emits the same inline
+`case`: `String` → `.bytesize`, `SpStr` → `.to_s.bytesize`, every other kind →
+Ruby's `NoMethodError` (Integer#bytesize does not exist).
+
+Building the program exposed the second half of issue #4425: `out <<
+s.getbyte(i)` and `buf << h["n"]` must append the Integer's CODEPOINT, not its
+digits, and `SpStr#<<(other)` was `@io << other.to_s`. The typed operand is
+already right (`cr_emit_str_append_arg` wraps a `TY_INT` in `sp_str_chr_of`), but
+a POLY operand is a String at one call site and a boxed Integer at another, so
+the choice is a runtime one: the operand now goes through the gated
+`sp_str_append_any(x) : String` (String → itself, SpStr/Char → `to_s`, Int →
+`sp_str_chr_of(x).to_s`, every other kind → Ruby's `TypeError: no implicit
+conversion of <class> into String`, `nil` spelled lowercase as CRuby does).
+
+Manifest delta is exactly four programs: the target BUILDFAIL→PASS
+byte-identically to CRuby, `test_ordered_string_recv_byte_face_writeback` still
+at its baselined BUILDFAIL, and the two baselined PASSes that already used the
+typed arm (`test_poly_int_chr_encoding`, `test_string_prepend_boxed_arg`)
+re-emitted and re-ran PASS. Zero PASS regressions, no new DIFF. Gate green.
+Counts at HEAD: PASS 1,813, DIFF 31, EXITDIFF 2, BUILDFAIL 163, REFUSED 7,150.
+Recorded in `experiments/2026-11-10-bytesize-union-and-poly-append.md`.
+
 ### M3 iteration 10 (loop) / 891: a nilable-Integer `case` and a nil-tolerant method-tail Array read (1 BUILDFAIL→PASS) (2026-11-10)
 
 `test_case_nilable_int_subject` cases on `@op`, declared `Int64?` (the

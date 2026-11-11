@@ -3649,6 +3649,17 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       8-program manifest delta (7 PASS / 1 BUILDFAIL, 0 regressions), so the next
       adoption should read **PASS 1,812 / DIFF 31 / BUILDFAIL 164 / REFUSED
       7,150**.
+      Iteration 894 claims `bytesize` beside the union `size`/`length` dispatch
+      (a POLY/union receiver emits an inline `case`: String → `.bytesize`,
+      SpStr → `.to_s.bytesize`, else Ruby's NoMethodError) and gives a POLY
+      `<<`/`concat` operand Ruby's rule through the gated `sp_str_append_any`
+      (String → itself, SpStr/Char → `to_s`, Int → its CODEPOINT via
+      `sp_str_chr_of`, every other kind → Ruby's `TypeError: no implicit
+      conversion of <class> into String`) — issue #4425's second half.
+      `test_string_append_boxed_integer` BUILDFAIL→**PASS** byte-identically over
+      a 4-program manifest delta (one held BUILDFAIL, two held PASSes, 0
+      regressions), so the next adoption should read **PASS 1,813 / DIFF 31 /
+      BUILDFAIL 163 / REFUSED 7,150**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:
