@@ -3890,7 +3890,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_sort_block_nil_answer` BUILDFAIL→PASS byte-identically to CRuby,
       manifest delta exactly the 7 emitted comparator programs (4 PASS and 3
       BUILDFAILs held), 0 new DIFF, so HEAD reads **PASS 1,849 / DIFF 33 /
-      BUILDFAIL 139 / REFUSED 7,136**.
+      BUILDFAIL 139 / REFUSED 7,136**. Iteration 920 gives `count` on a
+      blockless pair Enumerator its Ruby answer — a gated `class Enumerator(T)`
+      reopen with `count(x)` and `count(&block : T ->)`, the `__enum_*`
+      passthrough's `.size` for the no-argument form, and the auto-splat row
+      that destructures the pair Array for a 2+ parameter block —
+      `test_gc_ivar_set_receiver_root` BUILDFAIL→PASS byte-identically to
+      CRuby, manifest delta exactly that program, 0 PASS regressions over the 40
+      `each_with_index` and 30 `.count` programs, so HEAD reads **PASS 1,850 /
+      DIFF 33 / BUILDFAIL 138 / REFUSED 7,136**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

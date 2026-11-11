@@ -8293,6 +8293,30 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 920 (loop 39): `count` on a blockless pair Enumerator (1 BUILDFAIL→PASS) (2026-11-11)
+
+`test/gc_ivar_set_receiver_root` stopped on
+`undefined method 'count' for Enumerator(Array(Array(Int64) | Int64))`: the
+analyzer desugars `x.each_with_index.count { |a, j| ... }` into
+`__enum_count__0` (receiver as argument 0, per iterations 611–612) and the
+passthrough rewrote it to `recv.count { }`, while the runtime wrapper defines
+only `to_a/size/next/peek/rewind/first/take/each/map/select/reject`.
+
+Three pieces: a gated `class Enumerator(T)` reopen with `count(x)` (equal
+elements) and `count(&block : T ->)` (truthy answers), emitted only for a
+program that counts one; the passthrough arm emits `.size` for the blockless
+one-argument form (Ruby's no-argument `Enumerable#count`) and sets the flag
+otherwise; and `cr_emit_block`'s auto-splat row gains `count` on a
+`TY_ENUMERATOR` receiver, so a 2+ parameter block binds `__cr_elem` and
+destructures the pair Array (Crystal refuses a 2-parameter block over an Array
+element, and the runtime value is an Array, not a Tuple).
+
+`test/gc_ivar_set_receiver_root` BUILDFAIL→**PASS** byte-identically to CRuby.
+Manifest delta is exactly that program; the 40 `each_with_index` programs and
+the 30 `.count` programs re-ran with no PASS→anything transition. Gate green,
+no new DIFF. Counts at HEAD: **PASS 1,850 / DIFF 33 / BUILDFAIL 138 / REFUSED
+7,136**. Recorded in `experiments/2026-11-11-enum-count.md`.
+
 ### M3 iteration 919 (loop 38): a comparator block's nil answer raises Ruby's ArgumentError (1 BUILDFAIL→PASS) (2026-11-11)
 
 `test/sort_block_nil_answer` folds a comparator answer

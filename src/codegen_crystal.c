@@ -494,6 +494,8 @@ typedef struct {
                            per-class writer over already-declared ivars). */
   int uses_count0;      /* zero-argument `count` on a union/poly receiver went
                            through sp_count0 (Ruby's arity/NoMethodError arms). */
+  int uses_enum_count;  /* `count` on a blockless pair Enumerator: the runtime
+                           wrapper's gated class reopen (Ruby's Enumerable#count). */
   int uses_mut_prepend; /* `prepend` on a maybe-SpStr receiver went through
                            sp_mut_prepend (in place; NoMethodError otherwise). */
   int uses_to_str_any;  /* `to_str` on a receiver that may be a String went
@@ -15507,7 +15509,13 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
        (recv >= 0 && meth && (recv_ty == TY_POLY || recv_ty == TY_UNKNOWN) &&
         (sp_streq(meth, "each") || sp_streq(meth, "map") || sp_streq(meth, "collect") ||
          sp_streq(meth, "select") || sp_streq(meth, "filter") || sp_streq(meth, "reject") ||
-         sp_streq(meth, "filter_map"))));
+         sp_streq(meth, "filter_map"))) ||
+       /* A blockless pair Enumerator (the runtime wrapper over `[element,
+          index]` Arrays): Ruby yields the pair Array to a 2+ parameter block,
+          which destructures it. Crystal's runtime Enumerator yields the one
+          Array, so bind the synthetic parameter and destructure (below). */
+       (recv >= 0 && meth && sp_streq(meth, "count") &&
+        recv_ty == TY_ENUMERATOR));
   char elem[48] = "";
   if (splat) snprintf(elem, sizeof elem, "__cr_elem%d", g->tmp_seq++);
   /* The index a Crystal `*_with_index` iterator yields is an Int32, while
@@ -27732,6 +27740,13 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, ".size");
       return 1;
     }
+    /* A blockless pair Enumerator (the runtime wrapper) has no Crystal
+       `count`; Ruby's no-argument Enumerable#count is the size. */
+    if (rt == TY_ENUMERATOR) {
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ".size");
+      return 1;
+    }
     /* A String#count with NO arguments raises Ruby's ArgumentError, while
        Crystal's own `String#count` does not even COMPILE without a set (a stdlib
        "wrong number of arguments for 'Char#in_set?'"). Emit Ruby's raise. */
@@ -29987,6 +30002,18 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
         return;
       }
       const char *real = cr_enum_passthrough(name, erty, ruby, sizeof ruby);
+      /* A `count` on a blockless pair Enumerator answers through the runtime
+         wrapper's gated count arms (it has no count of its own). Ruby's
+         no-argument form is the size, which the wrapper's own `size` gives. */
+      if (real && sp_streq(real, "count") && argc >= 1 &&
+          comp_ntype(g->c, argv[0]) == TY_ENUMERATOR) {
+        if (block < 0 && argc == 1) {
+          cr_emit_recv(g, argv[0], b);
+          buf_puts(b, ".size");
+          return;
+        }
+        g->uses_enum_count = 1;
+      }
       int sym_op = 0;
       for (int i = 1; i < argc; i++)
         if (nt_kind(g->nt, argv[i]) == NK_SymbolNode) sym_op = 1;
@@ -31133,6 +31160,12 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
   g->nil_ok = sav2;
   g->ctx.class_render = savcr;
   buf_puts(b, ")");
+
+  /* A block (or one-argument) `count` on a blockless pair Enumerator needs the
+     runtime wrapper's `count` arms; the class reopen is appended only when used. */
+  if (recv >= 0 && sp_streq(name, "count") &&
+      comp_ntype(g->c, recv) == TY_ENUMERATOR)
+    g->uses_enum_count = 1;
 
   if (block >= 0) cr_emit_block(b, g, block, 0, recv, name);
 }
@@ -37297,6 +37330,23 @@ char *codegen_program_crystal(const NodeTable *nt) {
     }
     buf_puts(&b, "\n");
   }
+
+  /* Ruby's Enumerable#count on a blockless pair Enumerator: the runtime wrapper
+     carries next/peek/rewind/to_a/map/select/reject but no count, so a program
+     that counts it failed to build. Appended only when used, so every other
+     program's runtime text stays byte-identical. A no-argument count is the
+     size (emitted inline by the blockless arm), the argument form counts equal
+     elements and the block form counts truthy answers -- Ruby tests the pair
+     Array, and a 2+ parameter block destructures it in the emitter. */
+  if (g.uses_enum_count) buf_puts(&b,
+    "class Enumerator(T)\n"
+    "  def count(x) : Int32\n"
+    "    @items.count { |e| e == x }\n"
+    "  end\n"
+    "  def count(&block : T ->) : Int32\n"
+    "    @items.count { |e| yield e }\n"
+    "  end\n"
+    "end\n\n");
 
   if (g.uses_sleep_ret) buf_puts(&b,
     "def sp_sleep(secs : Number) : Int64\n"

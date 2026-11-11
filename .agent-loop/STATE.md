@@ -1,9 +1,9 @@
 # Loop state
 
-Last updated: 2026-11-11 (iteration 919: a comparator block whose answer is nil
-raises Ruby's exact ArgumentError -- the min/max/sort fold helpers take a nilable
-block -- 1 BUILDFAIL->PASS)
-Base commit: `99c226061` (iteration 918; this commit adds 919)
+Last updated: 2026-11-11 (iteration 920: `count` on a blockless pair Enumerator
+-- the runtime wrapper's gated `count` arms plus the pair destructure --
+1 BUILDFAIL->PASS)
+Base commit: `87c014c71` (iteration 919; this commit adds 920)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -16,8 +16,8 @@ the 1,797-baseline; that earlier baseline was adopted from the FULL run
 880–916 (no PASS regression), and the three owed inventory rows were
 reconciled at this adoption (`test_dir_entries_children` and
 `test_ivar_recv_before_boxed_index_user_brackets` added,
-`test_nil_narrowing_flag_window` removed). **1,849 at HEAD** (iterations 917,
-918 and 919 landed after the run). The pre-adoption history follows:
+`test_nil_narrowing_flag_window` removed). **1,850 at HEAD** (iterations 917–920
+landed after the run). The pre-adoption history follows:
 **1,837 at HEAD** (iterations 880,
 881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896, 897,
 898, 899 and 901 landed after it, and iteration 900; iteration 886
@@ -814,18 +814,12 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: `test/gc_ivar_set_receiver_root` (BUILDFAIL; measured at iteration 919) —
-the emitted program stops on `undefined method 'count' for
-Enumerator(Array(Array(Int64) | Int64))`. Crystal's `Iterator` has no `count`,
-so a zero-argument `count` on a stored/blockless Enumerator needs a Ruby answer
-(`count` with no argument is `size`; measure the cheapest spelling first).
-
-Then: `test/sort_block_nil_compare` — iteration 919's fold moves it past the
+Next: `test/sort_block_nil_compare` — iteration 919's fold moves it past the
 build error to "expected block to return (Int32 | Nil), not
 (Int64 | String | Nil)": its comparator answers a boxed `src[1]` union, i.e. the
 boxed-element comparator model.
 
-Residual from iteration 919: `test/comparator_block_arity` keeps BUILDFAIL
+Then: residual from iteration 919: `test/comparator_block_arity` keeps BUILDFAIL
 because Crystal's `sort` takes only an Int32 comparator, while measuring a
 `Int32 | Int64` restriction turned the program into a DIFF (its one-parameter
 `sort { |x| x.length }` is an INCONSISTENT comparator, so CRuby's qsort order is
@@ -855,6 +849,13 @@ Planned residual from iteration 915 (no corpus program): an
 still refuses by name — it needs an `sp_boxed_hash` helper (or the boxed
 container model).
 
+> Measured and landed at iteration 920: `test/gc_ivar_set_receiver_root` —
+> `count` on a blockless pair Enumerator: the gated `class Enumerator(T)` reopen
+> (`count(x)` and `count(&block : T ->)`), the passthrough's `.size` for the
+> no-argument form, and the auto-splat row for a 2+ parameter block over the
+> pair Array — see `experiments/2026-11-11-enum-count.md`. Manifest delta exactly
+> that program; the 40 `each_with_index` and 30 `.count` programs re-ran with no
+> PASS transition.
 > Measured and landed at iteration 919: `test/sort_block_nil_answer` — the
 > comparator fold (`sp_cmp_fail` + the nilable `sp_min_cmp`/`sp_max_cmp` and the
 > new `sp_sort_cmp`/`sp_sort_bang_cmp`) — see
