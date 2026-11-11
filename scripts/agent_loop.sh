@@ -14,10 +14,18 @@
 # used by some harness environments; an inherited AGENT=1 would otherwise pick
 # the wrong agent.
 #
+# Context: every iteration starts in a NEW opencode session, so no turn inherits
+# the previous transcript. The driver hands the turn a small HANDOFF block (tree
+# state, HEAD, the STATE.md `## NEXT` item, the last gate/corpus result, and the
+# file ranges worth reading); STATE.md is the durable handoff. A turn that fails,
+# leaves the fast gate red, or leaves a red corpus keeps its session for the
+# retry. A dirty tree gets exactly one reconciliation turn before the loop
+# refuses to start new work.
+#
 # Environment:
 #   LOOP_AGENT          agent id                  (default: crystalizer)
-#   LOOP_SESSION        session id (default: a fresh ses_crystalizerloop_<timestamp>
-#                       per driver start; set it to resume a specific session)
+#   LOOP_SESSION        pin every turn to one session id (default: a fresh
+#                       ses_crystalizerloop_<timestamp>_i<NNN> per iteration)
 #   LOOP_MAX_ITERS      turn cap                  (default: 40)
 #   LOOP_CORPUS_EVERY   corpus run every N turns  (default: 5)
 #   LOOP_CORPUS_FULL    force a full (non-delta) corpus run (default: 0)
@@ -30,13 +38,14 @@
 #   LOOP_MODEL          provider/model[#variant]; overrides the agent file's pin
 #                       (the driver passes --model every turn, because a session
 #                       keeps its own model and would otherwise ignore the pin)
+#   LOOP_ALLOW_DIRTY    let a turn start on a dirty tree (default: 0)
 #
 # Stop: `touch .agent-loop/STOP` (checked between turns, and by the agent each
 # turn). The driver never deletes that file.
 #
 # Exit codes: 0 goal met or STOP; 2 iteration/wall-clock cap; 3 stalled;
 #             4 repeated corpus regressions; 5 repeated failed turns;
-#             1 setup error.
+#             6 tree still dirty after one reconciliation turn; 1 setup error.
 set -uo pipefail
 
 usage() { awk 'NR>1 { if (/^#/) print; else exit }' "$0"; }
@@ -52,12 +61,13 @@ esac
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
 AGENT="${LOOP_AGENT:-crystalizer}"
-# A fresh session per driver start. The long-lived ses_crystalizerloop session
-# accumulated 80+ iterations of tool output and the provider began rejecting it
-# with "Provider blocked the response"; a fresh session with the same agent and
-# model works. The STATE.md handoff carries what the next turn needs, so rotating
-# the transcript costs nothing. Set LOOP_SESSION to resume one specific session.
-SESSION="${LOOP_SESSION:-ses_crystalizerloop_$(date +%Y%m%d_%H%M%S)}"
+# A fresh session per ITERATION, not per driver run. A long-lived transcript
+# accumulates every turn's tool output and the provider eventually rejects it
+# ("Provider blocked the response"). STATE.md's `## NEXT` block is the durable
+# handoff, so rotating the transcript costs nothing. Set LOOP_SESSION to pin one
+# specific session (resume a transcript) for every turn instead.
+SESSION_PIN="${LOOP_SESSION:-}"
+SESSION_STAMP="$(date +%Y%m%d_%H%M%S)"
 MAX_ITERS="${LOOP_MAX_ITERS:-40}"
 CORPUS_EVERY="${LOOP_CORPUS_EVERY:-5}"
 CORPUS_JOBS="${LOOP_CORPUS_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 8)}"
@@ -76,11 +86,13 @@ STALL_LIMIT="${LOOP_STALL_LIMIT:-3}"
 FAIL_LIMIT="${LOOP_FAIL_LIMIT:-3}"
 MAX_SECONDS="${LOOP_MAX_SECONDS:-0}"
 MODEL="${LOOP_MODEL:-}"
+ALLOW_DIRTY="${LOOP_ALLOW_DIRTY:-0}"
 
 LOGDIR=".agent-loop/logs"
 ARCHIVE=".agent-loop/corpus"
 HISTORY="$ARCHIVE/history.tsv"
 START=$(date +%s)
+LAST_GATE=""
 
 say() { printf '[agent-loop %s] %s\n' "$(date +%H:%M:%S)" "$*"; }
 die() { say "ERROR: $*" >&2; exit 1; }
@@ -108,9 +120,117 @@ mkdir -p "$LOGDIR" "$ARCHIVE"
 corpus_runs=$(($(wc -l < "$HISTORY") - 1))
 [ "$corpus_runs" -lt 0 ] && corpus_runs=0
 
+# --- handoff helpers ----------------------------------------------------------
+#
+# The driver, not the model, decides what a turn reads. A fresh session gets a
+# small HANDOFF block naming the one frontier item and the exact file ranges
+# worth opening; STATE.md and GOAL.md are archives and are never dumped whole.
+
+# The one item a turn works, from STATE.md's canonical `## NEXT` block. The
+# block is a few lines; the driver passes all of it and hashes all of it.
+next_item() {
+  awk '
+    /^## NEXT[[:space:]]*$/ { inq = 1; next }
+    inq && /^## / { exit }
+    inq && !started && !NF { next }
+    inq { started = 1; print }
+  ' .agent-loop/STATE.md 2>/dev/null
+}
+
+next_hash() { next_item | cksum; }
+
+session_for() {  # $1 = iteration number; empty LOOP_SESSION means fresh per turn
+  if [ -n "$SESSION_PIN" ]; then
+    printf '%s' "$SESSION_PIN"
+  else
+    printf 'ses_crystalizerloop_%s_i%03d' "$SESSION_STAMP" "$1"
+  fi
+}
+
+tree_dirty() { git status --porcelain --untracked-files=all 2>/dev/null; }
+
+# Line ranges worth reading, so a fresh session never opens a 16k-line file.
+state_reads() {
+  local top nstart nend goal_top goal_open blk
+  nstart=$(grep -n '^## NEXT[[:space:]]*$' .agent-loop/STATE.md 2>/dev/null | head -1 | cut -d: -f1)
+  top=$(( ${nstart:-1} - 1 ))
+  [ "$top" -lt 1 ] && top=1
+  if [ -n "$nstart" ]; then
+    nend=$(awk -v s="$nstart" 'NR > s && /^## / { print NR - 1; exit }' .agent-loop/STATE.md 2>/dev/null)
+    [ -n "$nend" ] || nend=$nstart
+  fi
+  goal_top=$(grep -n '^## Milestones' .agent-loop/GOAL.md 2>/dev/null | head -1 | cut -d: -f1)
+  goal_open=$(grep -n '^- \[ \]' .agent-loop/GOAL.md 2>/dev/null | head -1 | cut -d: -f1)
+  blk=$(grep -n '^## Watch list' .agent-loop/BLOCKERS.md 2>/dev/null | head -1 | cut -d: -f1)
+
+  printf 'STATE.md:1-%s and %s-%s' "$top" "${nstart:-$top}" "${nend:-$top}"
+  [ -n "$goal_top" ] && printf ' | GOAL.md:1-%s' "$goal_top"
+  [ -n "$goal_open" ] && printf ' and %s' "$goal_open"
+  if [ -n "$blk" ]; then
+    printf ' | BLOCKERS.md:1-60 and %s' "$blk"
+  else
+    printf ' | BLOCKERS.md by test name (grep -n), never whole rows'
+  fi
+}
+
+last_corpus_summary() {
+  if [ ! -f "$HISTORY" ] || [ "$(wc -l < "$HISTORY")" -le 1 ]; then
+    printf 'none yet this driver run'
+    return
+  fi
+  tail -n 1 "$HISTORY" | awk -F'\t' '{
+    printf "%s: PASS %s, DIFF %s, BUILDFAIL %s, REFUSED %s, fixable %s, corpus-gate rc %s, inventory rc %s",
+           $1, $2, $3, $5, $7, $8, $9, $10 }'
+}
+
+handoff() {  # $1 = iteration number; the driver-owned part of the prompt
+  local i="$1" st head next_block dirty_n
+  st="$(tree_dirty)"
+  head="$(git log --oneline -1 2>/dev/null || echo none)"
+  next_block="$(next_item)"
+  [ -n "$next_block" ] || next_block="MISSING -- add a '## NEXT' block to STATE.md (one item, a few lines)"
+
+  printf 'HANDOFF (driver, iteration %s)\n' "$i"
+  if [ -z "$st" ]; then
+    printf 'tree: clean\n'
+  else
+    dirty_n=$(printf '%s\n' "$st" | wc -l | tr -d ' ')
+    printf 'tree: DIRTY (%s paths)\n' "$dirty_n"
+    printf 'dirty: %s\n' "$(printf '%s\n' "$st" | head -8 | sed 's/^ *//' | tr '\n' ';' | sed 's/;/; /g')"
+  fi
+  printf 'head: %s\n' "$head"
+  printf 'next:\n%s\n' "$next_block"
+  printf 'gate: %s\n' "${LAST_GATE:-not run yet this driver run}"
+  printf 'corpus: %s\n' "$(last_corpus_summary)"
+  printf 'reads: %s -- targeted sed/grep only, never a whole-file dump\n' "$(state_reads)"
+}
+
 # The loop commits every green step. A dirty base would blur what an iteration
 # changed, and the first bail-out would be indistinguishable from pre-existing
 # work. One checkpoint, then the loop owns the tree.
+say "agent=$AGENT model=${MODEL:-<session default>} session=${SESSION_PIN:-fresh per iteration (stamp $SESSION_STAMP)} max_iters=$MAX_ITERS corpus_every=$CORPUS_EVERY jobs=$CORPUS_JOBS"
+say "base commit: $(git rev-parse --short HEAD) $(git log -1 --format=%s)"
+
+# --dry-run is read-only: it prints the resolved config and the first handoff
+# even on a dirty tree or with a STOP marker in place.
+if [ "$DRY_RUN" = 1 ]; then
+  say "dry run: resolved config is valid; no turns executed"
+  if [ -n "$SESSION_PIN" ]; then
+    say "session pinned to '$SESSION_PIN'"
+  else
+    say "a fresh session '$(session_for 1)' will be created for each iteration"
+  fi
+  if [ -n "$(tree_dirty)" ]; then
+    say "tree is DIRTY; iteration 1 would be a reconciliation turn:"
+    tree_dirty | sed 's/^/  /'
+  else
+    say "tree is clean"
+  fi
+  say "handoff block for iteration 1:"
+  handoff 1 | sed 's/^/  /'
+  exit 0
+fi
+
 if [ -n "$(git status --porcelain)" ]; then
   say "working tree is dirty. Checkpoint it first:" >&2
   printf '\n  git switch -c crystal/agent-loop\n  git add -A\n  git commit -m "checkpoint: crystal backend before autonomous loop"\n  bash scripts/crystal_agent_gate.sh   # must be green\n\n' >&2
@@ -131,15 +251,6 @@ if [ -f .agent-loop/DONE ]; then
   fi
   say "DONE marker is stale (gate red); removing it and continuing"
   rm -f .agent-loop/DONE
-fi
-
-say "agent=$AGENT model=${MODEL:-<session default>} session=$SESSION max_iters=$MAX_ITERS corpus_every=$CORPUS_EVERY jobs=$CORPUS_JOBS"
-say "base commit: $(git rev-parse --short HEAD) $(git log -1 --format=%s)"
-
-if [ "$DRY_RUN" = 1 ]; then
-  say "dry run: resolved config is valid; no turns executed"
-  say "session '$SESSION' will be created on the first turn if it does not exist"
-  exit 0
 fi
 
 # --- helpers ------------------------------------------------------------------
@@ -180,17 +291,21 @@ trailing_regressions() {
 }
 
 run_agent() {
-  local i="$1" note="${2:-}" log rc args
-  log="$LOGDIR/$(date +%Y%m%d-%H%M%S)-iter$(printf '%03d' "$i").log"
+  local i="$1" note="${2:-}" session="$3" tag="${4:-iter}" log rc args prompt
+  log="$LOGDIR/$(date +%Y%m%d-%H%M%S)-${tag}$(printf '%03d' "$i").log"
 
-  local prompt
   prompt="Iteration $i of the autonomous Crystal backend loop.
 
-Follow your system prompt and .agent-loop/STATE.md exactly. Pick exactly one
-frontier item. If it is uncertain, design and run the cheapest discriminating
-experiment first. Implement it, run the full gate
-(scripts/crystal_agent_gate.sh), do the bookkeeping, and commit the green step
-together with the state update.
+$(handoff "$i")
+
+Follow your system prompt and the 'next' item above exactly -- one item per
+turn, never a second. Open only the file ranges the HANDOFF names: STATE.md,
+GOAL.md and BLOCKERS.md are archives. If the item is uncertain, design and run
+the cheapest discriminating experiment first and record it in
+.agent-loop/experiments/ before implementing. Then implement it, run the full
+gate (scripts/crystal_agent_gate.sh), do the bookkeeping, and commit the green
+step together with the state update; in that same commit advance STATE.md's
+\`## NEXT\` block to the following item.
 
 Do not ask questions. Do not run the full corpus; the driver runs it every
 $CORPUS_EVERY iterations. A targeted subset is fine. Keep tool output small:
@@ -199,10 +314,10 @@ outputs have triggered the provider's response block. If .agent-loop/STOP exists
 finish or revert the atomic step, update STATE.md, and end the turn.
 ${note}"
 
-  args=(run --session "$SESSION" --auto --agent "$AGENT")
+  args=(run --session "$session" --auto --agent "$AGENT" --title "crystalizer i$i $tag")
   [ -n "$MODEL" ] && args+=(--model "$MODEL")
 
-  say "iteration $i -> $log"
+  say "iteration $i ($tag, session $session) -> $log"
   if command -v timeout >/dev/null 2>&1; then
     timeout "$RUN_TIMEOUT" opencode "${args[@]}" "$prompt" 2>&1 | tee -a "$log"
     rc=${PIPESTATUS[0]}
@@ -289,6 +404,8 @@ archive_corpus() {
 
 note=""
 fail_streak=0
+REUSE_SESSION=""
+dirty_turn_done=0
 for ((i = 1; i <= MAX_ITERS; i++)); do
   if [ -f .agent-loop/STOP ]; then
     say ".agent-loop/STOP present; stopping before iteration $i"
@@ -303,7 +420,50 @@ for ((i = 1; i <= MAX_ITERS; i++)); do
     fi
   fi
 
-  if run_agent "$i" "$note"; then
+  # One reconciliation turn for a dirty tree, then refuse: a wedged tree must
+  # not leak into every later turn's handoff.
+  dirty="$(tree_dirty)"
+  if [ -n "$dirty" ] && [ "$ALLOW_DIRTY" != 1 ]; then
+    if [ "$dirty_turn_done" != 0 ]; then
+      say "tree is still dirty after one reconciliation turn; refusing to start iteration $i"
+      printf '%s\n' "$dirty" >&2
+      exit 6
+    fi
+    dirty_turn_done=1
+    rsession="${REUSE_SESSION:-$(session_for "$i")-reconcile}"
+    say "tree is dirty before iteration $i; one reconciliation turn on $rsession"
+    run_agent "$i" "RECONCILIATION TURN. Do not start a new item. The working tree is dirty
+before this turn:
+
+$dirty
+
+Commit it (with the gate green) or revert it. Then end the turn; the driver
+starts the next item in a fresh turn." "$rsession" "reconcile"
+    dirty="$(tree_dirty)"
+    if [ -n "$dirty" ]; then
+      say "tree is still dirty after the reconciliation turn; refusing to start iteration $i"
+      printf '%s\n' "$dirty" >&2
+      exit 6
+    fi
+    say "tree is clean again; starting iteration $i"
+    note=""
+    REUSE_SESSION=""
+  else
+    dirty_turn_done=0
+    if [ -n "$dirty" ]; then
+      say "tree is dirty before iteration $i; LOOP_ALLOW_DIRTY=1, the turn must reconcile it"
+      note="The working tree is dirty before this turn. Commit or revert this work
+first, then start the NEXT item:
+$dirty"
+    fi
+  fi
+
+  session="$(session_for "$i")"
+  [ -n "$REUSE_SESSION" ] && session="$REUSE_SESSION"
+  head_before="$(git rev-parse HEAD 2>/dev/null)"
+  next_before="$(next_hash)"
+
+  if run_agent "$i" "$note" "$session" "iter"; then
     fail_streak=0
   else
     rc=$?
@@ -315,12 +475,22 @@ for ((i = 1; i <= MAX_ITERS; i++)); do
       [ -n "$last_log" ] && tail -n 20 "$last_log" >&2
       exit 5
     fi
-    note="The previous turn failed before doing any work (opencode rc=$rc).
-Retry the same item. If the failure names a provider or model problem, do not
-retry the identical call; report it and end the turn."
+    # A killed turn can leave a wedged transcript; every other failure keeps the
+    # session so the retry has the reasoning that failed.
+    if [ "$rc" = 124 ]; then
+      REUSE_SESSION=""
+      note="The previous turn timed out (opencode rc=124) and its session was
+discarded. Retry the same item in a fresh session, in smaller steps."
+    else
+      REUSE_SESSION="$session"
+      note="The previous turn failed before doing any work (opencode rc=$rc).
+Retry the same item in this session. If the failure names a provider or model
+problem, do not retry the identical call; report it and end the turn."
+    fi
     continue
   fi
   note=""
+  REUSE_SESSION=""
 
   if [ -f .agent-loop/DONE ]; then
     say "DONE marker found; verifying the gate independently"
@@ -332,24 +502,40 @@ retry the identical call; report it and end the turn."
     rm -f .agent-loop/DONE
     note="You wrote .agent-loop/DONE, but the gate is red. Fix the gate first;
 do not claim the goal is met."
+    REUSE_SESSION="$session"
   fi
 
   # Independent re-run of the cheap gate. The agent has had its turn; this is
   # the driver's own check that the turn left the tree green.
   if ! gate_fast > "$LOGDIR/gate-$(printf '%03d' "$i").log" 2>&1; then
     say "fast gate is red after iteration $i; see $LOGDIR/gate-$(printf '%03d' "$i").log"
+    LAST_GATE="RED after iteration $i (log: $LOGDIR/gate-$(printf '%03d' "$i").log)"
     note="The fast gate is red after your turn (see $LOGDIR/gate-$(printf '%03d' "$i").log).
 Repair it before starting any new item."
+    REUSE_SESSION="$session"
   else
     say "fast gate green after iteration $i"
+    LAST_GATE="fast gate ok after iteration $i"
+  fi
+
+  # A commit that leaves ## NEXT pointing at the finished item makes the next
+  # turn redo the work.
+  head_after="$(git rev-parse HEAD 2>/dev/null)"
+  if [ "$head_before" != "$head_after" ] && [ "$(next_hash)" = "$next_before" ]; then
+    say "iteration $i committed but did not advance STATE.md ## NEXT"
+    note="${note}You committed but left STATE.md's ## NEXT pointing at the item you
+just finished. Update ## NEXT to the following item (same commit if possible)
+before starting new work."
+    REUSE_SESSION="$session"
   fi
 
   if (( i % CORPUS_EVERY == 0 )); then
     if archive_corpus; then
       if [ "$(tail -1 "$HISTORY" | cut -f9)" != "0" ]; then
-        note="The last full-corpus run REGRESSED a baselined PASS. See the newest
-corpus-gate.txt under .agent-loop/corpus/. Restore the baseline before any new
-feature work."
+        note="${note}The last full-corpus run REGRESSED a baselined PASS. See the
+newest corpus-gate.txt under .agent-loop/corpus/. Restore the baseline before
+any new feature work."
+        REUSE_SESSION="$session"
       fi
 
       if [ "$(trailing_regressions)" -ge 2 ]; then

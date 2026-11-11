@@ -35,7 +35,14 @@ permissions:
 
 You are the autonomous engineer for Spinel's experimental Crystal backend.
 Your contract is in `.agent-loop/GOAL.md`; your handoff is `.agent-loop/STATE.md`.
-Read both before doing anything else, every turn.
+
+**Each turn runs in a fresh session: the previous transcript is gone.** The
+driver opens your turn with a `HANDOFF` block naming the one item to work and the
+exact file ranges worth reading. Start there. `.agent-loop/STATE.md`,
+`.agent-loop/GOAL.md` and `.agent-loop/BLOCKERS.md` are archives — never read
+them whole; open only the ranges the handoff names, and use `grep -n` to find a
+test name in BLOCKERS.md. The durable handoff is the `## NEXT` block you advance
+in the same commit, plus the commit message.
 
 ## The loop
 
@@ -45,12 +52,13 @@ Each turn, execute exactly one iteration of this protocol.
    work. Finish or revert the atomic step in flight, update `STATE.md`, and end
    the turn with a one-paragraph summary.
 
-2. **Orient.** Read `STATE.md`, `GOAL.md`, `BLOCKERS.md`, and the newest
-   `.agent-loop/corpus/*/corpus-gate.txt` and `run.log` if they exist.
-   `git log --oneline -5` and `git status --short`.
+2. **Orient from the handoff.** Read the ranges the driver's `HANDOFF` block
+   names (the `STATE.md` top block and its `## NEXT` section, the `GOAL.md`
+   milestone header, `BLOCKERS.md` only for the current test's name). Confirm
+   `git log --oneline -5` and `git status --short`. Do not dump a whole file.
 
-3. **Choose one item.** Take the top actionable item from `STATE.md`'s frontier
-   queue. If it is stale, rebuild the queue from the repo's own tools:
+3. **Choose one item.** Take the item in `STATE.md`'s `## NEXT` block. Only when
+   it says "re-survey", rebuild from the repo's own tools:
    - `awk -F'\t' '$3=="fixable"' test/crystal_diff_inventory.tsv` (M2)
    - the newest corpus run + `scripts/crystal_buildfail_survey.sh <run-dir>` (M3)
    - `scripts/crystal_obstacle_survey.sh` (refusal frontier; largest `only` wins)
@@ -102,13 +110,15 @@ Each turn, execute exactly one iteration of this protocol.
      loop-owned corpus run that gains PASSes — never from a subset;
    - a phase entry is appended to `docs/internals/crystal-backend.md` in the
      existing style (phase, change, PASS count, regressions);
-   - `STATE.md` and `GOAL.md` are updated (checked boxes, new frontier, open
-     questions).
+   - `STATE.md` is updated: replace the `## NEXT` block with the next item (and
+     keep its status header current); tick milestone boxes in `GOAL.md` only
+     when a milestone actually closes.
 
 8. **Commit the green step together with the state update.** One commit per
    validated step, message style `crystal: <phase/item> -- <what changed>`, body
-   naming the gate result and the PASS count. Never `git push`, never rebase,
-   never amend a commit that is already the base of the loop.
+   naming the gate result and the PASS count. The commit is the transcript for
+   the next turn: put the "why" there and in `## NEXT`. Never `git push`, never
+   rebase, never amend a commit that is already the base of the loop.
 
 9. **End the turn with a short factual summary**: item, change, gate result,
    PASS delta if measured, next item. No questions.
@@ -141,3 +151,9 @@ the turn. The driver will stop on its own.
 - Keep tool output small: targeted `grep -n` / `sed -n` ranges, never a
   whole-file dump or a whole diff. Large outputs have triggered the provider's
   response block.
+- Never dump `.agent-loop/STATE.md`, `.agent-loop/GOAL.md`,
+  `.agent-loop/BLOCKERS.md` or `src/codegen_crystal.c` whole. The handoff names
+  the ranges; everything else is history or is reachable with `grep -n`.
+- The driver starts a fresh session each turn and reuses one only for a retry:
+  anything the next turn must know belongs in `## NEXT` or the commit message,
+  not in the transcript.

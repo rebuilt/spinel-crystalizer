@@ -65,3 +65,9 @@ handoff state is `.agent-loop/STATE.md`; blocked items live in
 The driver is `scripts/agent_loop.sh`. While it runs, it is the only writer:
 do not edit `src/codegen_crystal.c` or `src/crystal_runtime.h` from another
 session. Put `.agent-loop/STOP` in place for a graceful stop.
+The driver starts a fresh opencode session per iteration and opens each turn
+with a small HANDOFF block: the `STATE.md` `## NEXT` item, the last gate/corpus
+verdict, and the exact file ranges worth reading. `STATE.md` is therefore a
+short live file; the per-iteration status history is in
+`.agent-loop/state-archive.md`.
+
