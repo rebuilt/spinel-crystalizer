@@ -3064,6 +3064,58 @@ static int cr_arg_may_emit_nil(CrGen *g, int id) {
   return wv >= 0 && nt_kind(g->nt, wv) == NK_NilNode;
 }
 
+/* The mutable-String handle for sure, following a local to its single write.
+   `spstr_locals` is filled in EMISSION order, but a class declaration is emitted
+   before the top-level statements that bind their locals, so a scan that runs
+   from the class asks the write's VALUE instead -- the fact does not depend on
+   order. */
+static int cr_value_is_spstr_unordered(CrGen *g, int id, int depth) {
+  if (depth > 8) return 0;
+  for (int h = 0; h < 8 && id >= 0; h++) {
+    NodeKind k = nt_kind(g->nt, id);
+    if (k == NK_ParenthesesNode) { id = nt_ref(g->nt, id, "body"); continue; }
+    if (k == NK_StatementsNode) {
+      int n = 0;
+      const int *b = nt_arr(g->nt, id, "body", &n);
+      id = n > 0 ? b[n - 1] : -1;
+      continue;
+    }
+    break;
+  }
+  if (id < 0) return 0;
+  if (nt_kind(g->nt, id) == NK_LocalVariableReadNode) {
+    int wv = cr_local_single_write_value(g, id);
+    if (wv < 0) return 0;
+    return cr_value_is_spstr_unordered(g, wv, depth + 1);
+  }
+  return cr_value_is_spstr(g, id);
+}
+
+/* `o.instance_variable_set(:@x, s)` whose value is a mutable String: the ivar's
+   only write is that computed one, so its slot must be `String | SpStr` exactly
+   as a written `@x = s` makes it (and a later `o.x << "!"` reaches the handle
+   the program also holds as `s`). */
+static int cr_ivar_set_writes_spstr(CrGen *g, int cid, const char *iv) {
+  if (!iv || cid < 0) return 0;
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm || !sp_streq(nm, "instance_variable_set")) continue;
+    int ac = 0; const int *av = call_args(g->nt, id, &ac);
+    if (ac != 2 || !av) continue;
+    if (nt_kind(g->nt, av[0]) != NK_SymbolNode) continue;
+    const char *sn = nt_str(g->nt, av[0], "value");
+    if (!sn || !sp_streq(sn, iv)) continue;
+    int r = nt_ref(g->nt, id, "receiver");
+    if (r >= 0 && nt_kind(g->nt, r) != NK_SelfNode) {
+      TyKind rt = comp_ntype(g->c, r);
+      if (!ty_is_object(rt) || ty_object_class(rt) != cid) continue;
+    }
+    if (cr_value_is_spstr_unordered(g, av[1], 0)) return 1;
+  }
+  return 0;
+}
+
 /* A zero-argument reader of a mutable-string ivar (`h.buf`), scanned from the
    ivar's own WRITE nodes in the receiver's class chain: the `spstr_ivars`
    pre-pass runs after this scan, so a forwarding constructor (`@buf = buf`)
@@ -3080,6 +3132,9 @@ static int cr_scan_ivar_written_spstr(CrGen *g, int cid, const char *iv,
     if (cr_scan_is_spstr_d(g, nt_ref(g->nt, w, "value"), locals, depth + 1))
       return 1;
   }
+  /* A write computed by `instance_variable_set` is the only write the ivar has;
+     it makes the slot `String | SpStr` all the same. */
+  if (cr_ivar_set_writes_spstr(g, cid, iv)) return 1;
   return 0;
 }
 
@@ -3884,6 +3939,9 @@ static int cr_ivar_is_spstr(CrGen *g, ClassInfo *ci, const char *name) {
   char key[192];
   snprintf(key, sizeof key, "c%d@%s", cid, name);
   if (nameset_has(&g->spstr_ivars, key)) return 1;
+  /* Nothing but `o.instance_variable_set(:@text, s)` writes it, with `s` a
+     mutable String: the slot carries the handle, so a reader's `<<` reaches it. */
+  if (cr_ivar_set_writes_spstr(g, cid, name)) return 1;
   /* A Struct has no user-written `initialize`: its members are assigned by the
      synthesized constructor from the arguments of every `S.new(...)` site, so
      the write-tracking above never sees them. Ask the call sites instead: a
@@ -33335,6 +33393,18 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
         snprintf(key, sizeof key, "c%d@%s", (int)(ci - g->c->classes), ivn);
         int nilable = nameset_has(&g->nilable_ivars, key);
         TyKind t9 = ci->ivar_types[i9];
+        /* A slot the mutable-String model spells `String | SpStr` keeps the
+           HANDLE: `sp_unbox_s` copies, and the program also holds `s`. */
+        if (cr_ivar_is_spstr(g, ci, ivn) &&
+            (t9 == TY_STRING || t9 == TY_STRBUF)) {
+          if (nilable)
+            buf_printf(b, "    when :\"%s\" then %s = (__spiv%d = val.raw; __spiv%d.is_a?(SpStr) ? __spiv%d : (__spiv%d.nil? ? nil : sp_unbox_s(val)))\n",
+                       ivn, ivn, i9, i9, i9, i9);
+          else
+            buf_printf(b, "    when :\"%s\" then %s = (__spiv%d = val.raw; __spiv%d.is_a?(SpStr) ? __spiv%d : sp_unbox_s(val))\n",
+                       ivn, ivn, i9, i9, i9);
+          continue;
+        }
         const char *fn = cr_unbox_fn(t9);
         if (fn) {
           if (nilable)

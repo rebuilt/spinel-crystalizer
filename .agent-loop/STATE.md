@@ -1,8 +1,8 @@
 # Loop state
 
-Last updated: 2026-11-11 (iteration 908: `+`/`-`/`*` on a polymorphism raise
-Ruby's exception class — 1 BUILDFAIL→PASS)
-Base commit: `5fd5bdbe9` (iteration 907; this commit adds 908)
+Last updated: 2026-11-11 (iteration 909: a mutable String stored by
+`instance_variable_set` keeps the handle — 1 BUILDFAIL→PASS)
+Base commit: `7a7e0084d` (iteration 908; this commit adds 909)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -10,7 +10,7 @@ item and the exact read ranges; the per-iteration status history moved to
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,797** adopted from the driver's FULL run `20261110-091117` (taken at
 the iteration-878 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions;
-Crystal 1.19.1, the driver's PATH compiler). **1,827 at HEAD** (iterations 880,
+Crystal 1.19.1, the driver's PATH compiler). **1,828 at HEAD** (iterations 880,
 881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896, 897,
 898, 899 and 901 landed after it, and iteration 900; iteration 886
 restored the two regressions the driver's run `20261110-191314` reported;
@@ -38,14 +38,40 @@ goes through the gated `sp_aref_any`; iteration 907 the begin/rescue VALUE
 union -- the exception surface through `sp_*_any`, `KeyError#receiver` and a
 stored Enumerator's `next` through `sp_iter_next`; iteration 908 `+`/`-`/`*`
 on a poly/union receiver raise Ruby's exception class through one shared kind
-predicate and a new `sp_sub_any` arm); DIFF
+predicate and a new `sp_sub_any` arm; iteration 909 a computed
+`instance_variable_set` write of a mutable String widens the slot to
+`String | SpStr` and keeps the handle); DIFF
 **31** (0 fixable;
 the inventory still carries the stale `test_nil_narrowing_flag_window` row,
-removed at adoption); BUILDFAIL **150 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+removed at adoption); BUILDFAIL **149 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,150** (2,009 emitted). Corpus is
 **9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from run
 `20261110-091117` (1,797 PASS) and is UNCHANGED since (no full run has been
 adopted).
+
+Status (iteration 909 (loop 28), 2026-11-11): **a mutable String stored by
+`instance_variable_set` keeps the handle (1 BUILDFAIL→PASS).**
+`test/ivar_set_shared_string_slot` writes `@text` only through
+`o.instance_variable_set(:@text, s)` (`s = +"abc"`), then mutates both `s` and
+the reader's answer; Ruby prints `"abc!?"` twice because they are one String.
+The emitted class declared `@text : String?`, so the synthesized `sp_ivar_set`
+arm stored `sp_unbox_s(val)` (a copy) and the getter's `<<` was a raw String
+method Crystal does not have. Three pieces: `cr_ivar_set_writes_spstr` sees the
+computed write (literal Symbol name, receiver of the declaring class or `self`,
+value a mutable String) and both `cr_ivar_is_spstr` and
+`cr_scan_ivar_written_spstr` consult it, so the declaration, the setter and
+`cr_call_returns_spstr_ivar` agree on `String | SpStr`; the order problem is
+solved by `cr_value_is_spstr_unordered`, which follows a local to its single
+write and asks the write's VALUE (a class declaration is emitted before the
+statements that bind their locals); and the `sp_ivar_set` arm now binds
+`__spiv<N> = val.raw` and keeps the SpStr arm instead of copying (a plain
+ternary over `val.raw` does not compile — its arms' union is the whole `Raw`).
+The hand-patched emitted program was byte-identical to CRuby before landing.
+Manifest delta exactly two programs (the target and
+`test_issue_3227_reflection_reads`, which re-emits the shared class header);
+both re-ran PASS, 0 regressions, 0 new DIFF; gate green. Counts at HEAD:
+**PASS 1,828 / DIFF 31 / EXITDIFF 2 / BUILDFAIL 149 / REFUSED 7,150**.
+Recorded in `experiments/2026-11-11-ivar-set-shared-string-slot.md`.
 
 Status (iteration 908 (loop 27), 2026-11-11): **`+`/`-`/`*` on a polymorphism
 raise Ruby's exception class (1 BUILDFAIL→PASS).**
@@ -524,21 +550,21 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 (iteration 886) and `experiments/2026-11-10-lgamma-sign-baseline-restore.md`.
 
 ## NEXT
-Take `test/ivar_set_shared_string_slot` (BUILDFAIL): `class Plain; def text =
-@text; end` whose ivar nothing but `o.instance_variable_set(:@text, s)` writes,
-with `s = +"abc"` mutated in place afterwards — Ruby prints `"abc!?"` twice
-(the reader and `s` are the same String). The emitted program declares
-`@text : String?`, so `sp_ivar_set`'s stored value goes through `sp_unbox_s`,
-`o.text().not_nil!.<<("?")` is a raw `<<` on a `String` (Crystal has none) and
-the ivar takes a copy. Three measured pieces, in emission order: (a)
-`cr_ivar_is_spstr` must answer for a computed write (the `sp_box(SpStr)`
-argument of the only `instance_variable_set` call naming that ivar), spelling
-the slot `String | SpStr`; (b) `sp_unbox_s` needs an `SpStr` arm that keeps the
-HANDLE (a copy breaks the identity the test prints); (c) a `<<` whose receiver
-is a `String | SpStr` (here a getter call, not a hash/array element — the
-iteration-780 `cr_shovel_recv_may_spstr` shape) must go through the mutable
-String shovel helper. Measure with a hand-patched emitted program first, then
-run a subset over every changed program.
+Take `test/local_read_before_widen` (BUILDFAIL; the last un-reviewed singleton of
+the survey frontier that is not parked). Measured at this HEAD: the emitted
+program is produced cleanly (`classes=0 methods=1 poly_sites=59 unsupported=0`)
+and `crystal build --no-codegen` fails with `undefined method '[]' for Int64` —
+the analyzer's local-type flow, not an emission shape. The test's `b3`/`b11`
+families write a local from a read of another local BEFORE the statement that
+widens the source (`2.times { u3 = b3[0]; b3 = "xy" }`, `e11 = d11[0]; d11 =
+c11; …; b11 = ["s"]`), so the slot keeps the narrower type the first read saw.
+Expect this to be `src/analyze_*.c` work: **fix the fact in the analysis layer
+(one place per decision), never at the emitter**, and run `make test` before
+committing (the change is shared with the C backend). If the measurement shows
+the flow needs more than one seam (a chain of reads plus a multiple-assignment
+target), park it in BLOCKERS.md with the unblock and take the survey's next
+singleton instead: `scripts/crystal_buildfail_survey.sh <run-dir>`, never
+re-measuring the items listed under "Already measured, do NOT re-measure" below.
 
 Frontier note (measured this turn, 2026-11-11, at HEAD): a local probe of all
 176 BUILDFAIL rows of the adopted baseline (emit + `crystal build
@@ -546,9 +572,8 @@ Frontier note (measured this turn, 2026-11-11, at HEAD): a local probe of all
 rows). The clusters are the parked ones — 4 programs in the `sp_box`/class-value
 group, 4 in the boxed-hash `[]=` key/value kinds, 2 `Pointer#copy_from`, 2
 `Array(Int64)#<<` with a foreign kind — plus singletons; the only un-reviewed
-singletons are `test_ivar_set_shared_string_slot` (above),
-`test_local_read_before_widen` (the local-type-flow rung iteration 673 exposed;
-`undefined method '[]' for Int64` — analysis work) and `test_int_step_blockless_enumerator`
+singletons were `test_ivar_set_shared_string_slot` (landed at iteration 909),
+`test_local_read_before_widen` (above) and `test_int_step_blockless_enumerator`
 (parked on `SpIntEnum`). Do not re-measure the parked list below.
 
 Planned residual from iteration 907 (not a corpus program): an `ENV.fetch` miss
@@ -560,9 +585,24 @@ receiver with a non-Integer operand still answers `NoMethodError` where Ruby
 answers `TypeError`; the same `sp_binop_knows` predicate would fix it, but no
 corpus program prints that class.
 
+Planned residual from iteration 909 (not a corpus program): the widened
+`sp_ivar_set` arm keeps an SpStr HANDLE, but a plain immutable String value
+still goes through `sp_unbox_s`'s copy, so a program that stores a non-mutable
+String through `instance_variable_set` and then mutates the reader keeps
+Ruby's copy-on-write divergence — no corpus program does that.
+
 Next after it, in order: the singleton BUILDFAILs of the survey
 (`scripts/crystal_buildfail_survey.sh <run-dir>`), never re-measuring the items
 listed under "Already measured, do NOT re-measure" below.
+
+> Measured and landed at iteration 909: `test/ivar_set_shared_string_slot` (a
+> computed `instance_variable_set` write of a mutable String widens the slot to
+> `String | SpStr` and keeps the handle — see
+> `experiments/2026-11-11-ivar-set-shared-string-slot.md`).
+
+> Measured and landed at iteration 908: `test/poly_arithmetic_invalid_raises`
+> (`sp_binop_knows`/`sp_binop_bad` and a `uses_sub_any` arm — see
+> `experiments/2026-11-11-poly-arithmetic-invalid-raises.md`).
 
 > Measured and landed at iteration 907: `test/issue_3120` (the begin/rescue
 > VALUE union: the exception surface through `sp_*_any`, `KeyError#receiver`,

@@ -8293,6 +8293,39 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 909: a mutable String stored by `instance_variable_set` (1 BUILDFAIL→PASS) (2026-11-11)
+
+`test/ivar_set_shared_string_slot` writes `@text` only through
+`o.instance_variable_set(:@text, s)` with `s = +"abc"` and then mutates both
+`s` and the reader's answer; Ruby prints `"abc!?"` twice because they are one
+String. The emitted program declared `@text : String?`, so `sp_ivar_set`'s arm
+stored `sp_unbox_s(val)` (a copy) and the getter's `<<` was a raw String method
+Crystal has no `<<` for.
+
+- **The computed write widens the slot.** `cr_ivar_set_writes_spstr` scans for
+  an `instance_variable_set(:"@x", value)` call whose literal Symbol names the
+  ivar, whose receiver is an object of the declaring class (or `self`), and
+  whose value is a mutable String; `cr_ivar_is_spstr` and
+  `cr_scan_ivar_written_spstr` both consult it, so the declaration, the
+  synthesized setter and `cr_call_returns_spstr_ivar` agree on
+  `String | SpStr`.
+- **The write-order gap.** A class declaration is emitted before the top-level
+  statements that bind their locals, so `spstr_locals` (filled in emission
+  order) is empty then; `cr_value_is_spstr_unordered` follows a local to its
+  single write and asks the write's VALUE instead.
+- **The stored value keeps the HANDLE.** The `sp_ivar_set` arm binds
+  `__spiv<N> = val.raw` and answers the SpStr arm unchanged, only unboxing a
+  non-mutable value — a plain ternary over `val.raw` did not compile because the
+  two arms' union was the whole `Raw`.
+
+`test/ivar_set_shared_string_slot` BUILDFAIL→**PASS**, byte-identical to CRuby
+after a hand-patched emitted program was compared first. The manifest delta is
+two programs (the target and `test_issue_3227_reflection_reads`, which re-emits
+the shared class header), both re-run PASS; gate green, no new DIFF, no
+regression. Counts at HEAD: **PASS 1,828 / DIFF 31 / EXITDIFF 2 / BUILDFAIL
+149 / REFUSED 7,150**. Recorded in
+`experiments/2026-11-11-ivar-set-shared-string-slot.md`.
+
 ### M3 iteration 908: `+`/`-`/`*` on a polymorphism raise Ruby's class (1 BUILDFAIL→PASS) (2026-11-11)
 
 `test/poly_arithmetic_invalid_raises` asks four non-numeric receivers (nil,
