@@ -7912,6 +7912,31 @@ exactly the target, which goes BUILDFAIL→PASS byte-identically to CRuby; a
 EXITDIFF 2, BUILDFAIL 167, REFUSED 7,149. Recorded in
 `experiments/2026-11-10-nilable-int-case-and-tail-read.md`.
 
+### M3 iteration 11 (loop) / 892: `NilClass#rationalize` and `#to_r` (1 BUILDFAIL→PASS) (2026-11-10)
+
+Ruby's `nil.rationalize` and `nil.to_r` both answer `Rational(0, 1)`
+(`(0/1)` under `p`, `0/1` under `to_s`); Crystal's `Nil` has neither, so
+`test_nil_rationalize_variable` failed to build at its direct `nil.rationalize`.
+The local `r = nil` is widened by the analyzer (so `comp_ntype` is not
+`TY_NIL`) and was emitted behind `cr_call_may_nil`'s `.not_nil!`, which would
+have raised `NilAssertionError` at run time. The NilClass conversion arm in
+`cr_emit_call` (beside `to_i`/`to_f`) now claims a zero-argument
+`rationalize`/`to_r` on a receiver that is `TY_NIL` OR `cr_expr_definite_nil`
+(the predicate the NoMethodError arm already uses for this local shape) and
+emits `sp_rat_make(0, 1)` — the gated `SpRational` value from iteration 888,
+whose inspect is Ruby's `(0/1)`.
+
+A maybe-nil receiver produced by a user METHOD tail (`def f; nil; end;
+p f.rationalize`) still asserts; covering it needs a runtime nil test plus a
+rationalize arm per non-nil kind, which is the larger Rational value model, and
+no corpus program reaches that shape. Manifest delta is exactly two programs:
+the target BUILDFAIL→PASS byte-identically to CRuby and
+`test_nilclass_bool_ops_conversions`, which only advances to its next seam
+(`nil & true`). A 100-program `*rational*`/`*to_r*`/`*nilclass*` subset reports
+no other transition. Counts at HEAD: PASS 1,811, DIFF 31, EXITDIFF 2,
+BUILDFAIL 165, REFUSED 7,150. Recorded in
+`experiments/2026-11-10-nil-rationalize.md`.
+
 ### M3 iteration 9 (loop) / 890: blockless `Array#index`/`#rindex`/`#find_index` answer an Enumerator (1 BUILDFAIL→PASS) (2026-11-10)
 
 Ruby's `a.index` with no argument and no block answers an `Enumerator` over the

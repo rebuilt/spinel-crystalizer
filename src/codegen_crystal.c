@@ -29106,6 +29106,16 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
       buf_puts(b, sp_streq(name, "to_i") ? "0_i64" : "0.0");
       return;
     }
+    /* Ruby's NilClass#rationalize and #to_r answer Rational(0, 1); Crystal's
+       Nil has neither. The result is the gated SpRational value (its inspect
+       is Ruby's `(0/1)`), built the same way Time#to_r is. */
+    if (block < 0 && argc == 0 && recv >= 0 && !user_meth &&
+        (comp_ntype(g->c, recv) == TY_NIL || cr_expr_definite_nil(g, recv, 0)) &&
+        (sp_streq(name, "rationalize") || sp_streq(name, "to_r"))) {
+      g->uses_time_rational = 1;
+      buf_puts(b, "sp_rat_make(0, 1)");
+      return;
+    }
     /* Array#pack / String#unpack1: Crystal has neither. Only a LITERAL format
        whose every directive the runtime covers is translated (see
        cr_pack_fmt_ok); anything else keeps its named refusal. */

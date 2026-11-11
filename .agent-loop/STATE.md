@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 891: nilable-Integer `case` + nil-tolerant method-tail Array read — 1 BUILDFAIL→PASS)
-Base commit: `d7b5e66b2` (iteration 890; this commit adds 891)
+Last updated: 2026-11-10 (iteration 892: `NilClass#rationalize`/`#to_r` — 1 BUILDFAIL→PASS)
+Base commit: `4b049abf6` (iteration 891; this commit adds 892)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -9,14 +9,14 @@ item and the exact read ranges; the per-iteration status history moved to
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,797** adopted from the driver's FULL run `20261110-091117` (taken at
 the iteration-878 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions;
-Crystal 1.19.1, the driver's PATH compiler). **1,810 at HEAD** (iterations 880,
-881, 882, 883, 884, 885, 887, 888, 889, 890 and 891 landed after it; iteration 886
+Crystal 1.19.1, the driver's PATH compiler). **1,811 at HEAD** (iterations 880,
+881, 882, 883, 884, 885, 887, 888, 889, 890, 891 and 892 landed after it; iteration 886
 restored the two regressions the driver's run `20261110-191314` reported;
 iteration 891 the nilable-Integer `case` and the nil-tolerant method-tail Array
-read); DIFF **31** (0 fixable;
+read; iteration 892 `NilClass#rationalize`/`#to_r`); DIFF **31** (0 fixable;
 the inventory still carries the stale `test_nil_narrowing_flag_window` row,
-removed at adoption); BUILDFAIL **167 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
-REFUSED **7,149** (2,009 emitted). Corpus is
+removed at adoption); BUILDFAIL **165 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+REFUSED **7,150** (2,009 emitted). Corpus is
 **9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from run
 `20261110-091117` (1,797 PASS) and is UNCHANGED since (no full run has been
 adopted).
@@ -26,6 +26,22 @@ parameter asserts (`cr_arg_needs_nn`; 2 BUILDFAIL→PASS). The full paragraph is
 in `docs/internals/crystal-backend.md` (iteration 885) and
 `experiments/2026-11-10-issue-3211-maybe-nil-arg.md`; the hash-local item it
 measured is parked in `BLOCKERS.md` (2026-11-10).
+
+Status (iteration 892, 2026-11-10): **`NilClass#rationalize` and `#to_r`
+(1 BUILDFAIL→PASS).** Ruby answers `Rational(0, 1)` for both, printed `(0/1)`
+by `p`; Crystal's `Nil` has neither, so `test_nil_rationalize_variable` failed
+to build at `nil.rationalize`. The local `r = nil` is analyzer-widened (so
+`comp_ntype` is not `TY_NIL`) and was emitted behind `cr_call_may_nil`'s
+`.not_nil!`, which would have raised at run time. The NilClass conversion arm
+in `cr_emit_call` (beside `to_i`/`to_f`) now claims a zero-argument
+`rationalize`/`to_r` on a receiver that is `TY_NIL` OR `cr_expr_definite_nil`
+and emits `sp_rat_make(0, 1)` (the iteration-888 `SpRational`). Manifest delta
+is exactly two programs: the target gains PASS byte-identically and
+`test_nilclass_bool_ops_conversions` only advances to its next seam
+(`nil & true`). A maybe-nil receiver from a user METHOD tail still asserts —
+the larger Rational value model, no corpus program reaches it. Full paragraph
+in `docs/internals/crystal-backend.md` (iteration 892) and
+`experiments/2026-11-10-nil-rationalize.md`.
 
 Status (iteration 891, 2026-11-10): **a nilable-Integer `case` and a nil-tolerant
 method-tail Array read (1 BUILDFAIL→PASS).** `test_case_nilable_int_subject`
@@ -143,30 +159,22 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 (iteration 886) and `experiments/2026-11-10-lgamma-sign-baseline-restore.md`.
 
 ## NEXT
-
-Take the next bounded BUILDFAIL singleton: `test_nil_rationalize_variable`
-(baseline BUILDFAIL; confirmed at HEAD — `undefined method 'rationalize' for
-Nil`). Ruby's `NilClass#rationalize` and `NilClass#to_r` both answer
-`Rational(0, 1)`, printed as `(0/1)` by `p` and `0/1` by `to_s`; the program
-reaches it through a nil-only local (which widens to a boxed poly value) and
-through a direct `nil.rationalize`. Measure first:
+Take the next bounded BUILDFAIL singleton: `test_string_prepend_boxed_arg`
+(baseline BUILDFAIL; confirmed at HEAD — the emitted `Buf#prepend(v)` body is
+`sp_mut_prepend(@str, v.to_str())` and Crystal's `String` has no `to_str`).
+Ruby's `String#to_str` answers the receiver itself, so a union/poly parameter
+that may hold a String needs a dispatch spelling (`sp_to_str_any(v)`: a String
+arm is `v`, anything else calls its own `to_str`), used by both `prepend` and
+`insert` in that file. Measure first:
 
 ```sh
-bin/spinel --target crystal test/nil_rationalize_variable.rb -S > /tmp/exp/nr/prog.cr
-crystal build --release -o /tmp/exp/nr/prog.bin /tmp/exp/nr/prog.cr 2>&1 | head -8
-ruby test/nil_rationalize_variable.rb
+bin/spinel --target crystal test/string_prepend_boxed_arg.rb -S > /tmp/exp/np/prog.cr
+crystal build --release -o /tmp/exp/np/prog.bin /tmp/exp/np/prog.cr 2>&1 | head -8
+ruby test/string_prepend_boxed_arg.rb
 ```
 
-Iteration 888 added the `uses_time_rational`-gated `SpRational` value
-(`(n/d)` inspect, `n/d` to_s) with `sp_rat_make`; this rung adds the Nil arms
-for `rationalize`/`to_r` on both the nil and the BOXED/poly receiver paths, plus
-whatever `p` rendering the boxed value needs. Ruby also answers
-`nil.to_i`/`nil.to_f` already; do not widen those. Then run a
-`*rational*`/`*to_r*`/`*nil*` subset through `scripts/crystal_corpus.sh` and the
-full gate.
-
-If the boxed poly receiver turns out to need the parked boxed-container / poly
-dispatch model, park it with the measurement and take the next item from
-`scripts/crystal_buildfail_survey.sh` over the newest run's BUILDFAIL log (note
-that survey `20261110-191314` predates iterations 888–891, so its
-`tv_sec`/`subsec`/`index` singletons are already closed).
+If the union/poly receiver turns out to need the parked boxed-container model,
+park it with the measurement and take the next singleton from
+`scripts/crystal_buildfail_survey.sh .agent-loop/corpus/20261110-215217`
+(prefer a cluster >= 2 over a singleton, and prefer a bounded conversion or
+named-helper seam over a value-model rung).
