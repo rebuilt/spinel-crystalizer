@@ -3694,7 +3694,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_file_read_nil_length` BUILDFAIL→**PASS** byte-identically, manifest
       delta exactly that program, 0 regressions over the 160
       `.read`/`readpartial` programs, so the next adoption should read **PASS
-      1,816 / DIFF 31 / BUILDFAIL 160 / REFUSED 7,150**.
+      1,816 / DIFF 31 / BUILDFAIL 160 / REFUSED 7,150**. Iteration 898 gives a
+      block-local Ruby's nil reset at the top of the Crystal block — gated by
+      `cr_reset_needed_walk` to a name read before its first write (or inside
+      the value of a write to itself), because a blanket declaration collided
+      with the typed declaration a pinned empty literal emits and regressed nine
+      PASSes — `test_block_local_shadow` BUILDFAIL→**PASS**, so the next
+      adoption should read **PASS 1,817 / DIFF 31 / BUILDFAIL 159 / REFUSED
+      7,150**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

@@ -14457,6 +14457,117 @@ static int cr_hash_proc_local_ok(CrGen *g, int write, const char *name) {
   return ok;
 }
 
+/* Ruby's block-local (`|x; sum|`) is a FRESH slot, reset to nil on every
+   invocation, that never leaks out of the block. The analyzer renames one that
+   collides with an enclosing local (`sum` -> `sum__bp7`) and rewrites the
+   block's comma-joined `locals` string in lock-step; Crystal blocks share the
+   enclosing scope, so the renamed name is otherwise never declared and its
+   first read inside its own assignment is a PARSE error
+   ("can't use variable name 'total__bp24' inside assignment to variable
+   'total__bp24'). Declaring it nil at the top of the body is Ruby's own reset.
+   Every entry bound by the parameter list is skipped (the parameters subtree,
+   so destructured/optional/rest params count too). */
+/* Walk `id` in source order asking whether `nm` is READ before its first write
+   (or read inside the value of a write to itself). Those are exactly the shapes
+   that need the nil declaration: Crystal refuses `x = x || 0` on an undeclared
+   name, and Ruby's per-invocation nil is observable there. A name the block only
+   writes first needs no declaration, and declaring it would both widen the slot
+   to `T | Nil` and clash with a typed declaration the write arm emits
+   (`r : Array(Symbol) = [] of Symbol`). A nested block that re-binds or
+   declares `nm` is a different variable, so its subtree is skipped. */
+static int cr_reset_needed_walk(CrGen *g, int id, const char *nm, int *written,
+                                int depth) {
+  if (id < 0 || depth > 48) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_BlockNode) {
+    if (subtree_has_param_named_pub(g->c, nt_ref(g->nt, id, "parameters"), nm))
+      return 0;
+    const char *locs = nt_str(g->nt, id, "locals");
+    size_t nl = strlen(nm);
+    for (const char *p = locs; p && *p; ) {
+      const char *e = strchr(p, ',');
+      size_t l = e ? (size_t)(e - p) : strlen(p);
+      if (l == nl && !strncmp(p, nm, l)) return 0;
+      if (!e) break;
+      p = e + 1;
+    }
+  }
+  int named = (k == NK_LocalVariableReadNode || k == NK_LocalVariableWriteNode ||
+               k == NK_LocalVariableTargetNode ||
+               k == NK_LocalVariableOperatorWriteNode ||
+               k == NK_LocalVariableOrWriteNode ||
+               k == NK_LocalVariableAndWriteNode);
+  const char *n2 = named ? nt_str(g->nt, id, "name") : NULL;
+  if (n2 && sp_streq(n2, nm)) {
+    if (k == NK_LocalVariableReadNode) return *written ? 0 : 1;
+    if (k != NK_LocalVariableWriteNode && k != NK_LocalVariableTargetNode)
+      return 1;   /* `x += v`, `x ||= v`, `x &&= v` all read x first */
+    /* A write: its value may read the name before this assignment lands. */
+    int val = nt_ref(g->nt, id, "value");
+    if (val >= 0 && cr_reset_needed_walk(g, val, nm, written, depth + 1))
+      return 1;
+    int nr = nt_num_refs(g->nt, id);
+    for (int i = 0; i < nr; i++) {
+      int r = nt_ref_at(g->nt, id, i);
+      if (r == val) continue;
+      if (cr_reset_needed_walk(g, r, nm, written, depth + 1)) return 1;
+    }
+    int na = nt_num_arrs(g->nt, id);
+    for (int i = 0; i < na; i++) {
+      int n = 0;
+      const int *arr = nt_arr_at(g->nt, id, i, &n);
+      for (int j = 0; j < n; j++)
+        if (cr_reset_needed_walk(g, arr[j], nm, written, depth + 1)) return 1;
+    }
+    *written = 1;
+    return 0;
+  }
+  int nr = nt_num_refs(g->nt, id);
+  for (int i = 0; i < nr; i++)
+    if (cr_reset_needed_walk(g, nt_ref_at(g->nt, id, i), nm, written, depth + 1))
+      return 1;
+  int na = nt_num_arrs(g->nt, id);
+  for (int i = 0; i < na; i++) {
+    int n = 0;
+    const int *arr = nt_arr_at(g->nt, id, i, &n);
+    for (int j = 0; j < n; j++)
+      if (cr_reset_needed_walk(g, arr[j], nm, written, depth + 1)) return 1;
+  }
+  return 0;
+}
+
+/* The `locals` string holds the block's parameters AND the names first assigned
+   inside it (Prism's scope list), so a non-parameter entry is a block-local:
+   fresh (nil) on every invocation. Only a name read before its first write is
+   declared -- see cr_reset_needed_walk. */
+static void cr_emit_block_locals_reset(Buf *b, CrGen *g, int block, int indent) {
+  const char *locs = nt_str(g->nt, block, "locals");
+  if (!locs || !*locs) return;
+  int params = nt_ref(g->nt, block, "parameters");
+  int body = nt_ref(g->nt, block, "body");
+  const char *p = locs;
+  while (*p) {
+    const char *e = strchr(p, ',');
+    size_t l = e ? (size_t)(e - p) : strlen(p);
+    if (l) {
+      char stack[128];
+      char *nm = l < sizeof stack ? stack : malloc(l + 1);
+      if (!nm) break;
+      memcpy(nm, p, l); nm[l] = 0;
+      if (body >= 0 && !subtree_has_param_named_pub(g->c, params, nm)) {
+        int written = 0;
+        if (cr_reset_needed_walk(g, body, nm, &written, 0)) {
+          cr_indent(b, indent);
+          buf_printf(b, "%s = nil\n", cr_local(nm));
+        }
+      }
+      if (nm != stack) free(nm);
+    }
+    if (!e) break;
+    p = e + 1;
+  }
+}
+
 static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
                           const char *meth) {
   /* `&h` / `&pr` where the hash (or a local bound to `h.to_proc`) is the block:
@@ -14916,6 +15027,8 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
   }
   int saved_tail = g->tail_value;
   g->tail_value = cr_tail_stmt(g, body);
+  /* Ruby's block-locals (`|x; sum|`) start nil on every invocation. */
+  cr_emit_block_locals_reset(b, g, block, indent + 1);
   cr_emit_stmts(g, body, b, indent + 1);
   /* A block whose TAIL is a call to a raise-only method (typed void: every path
      raises) has no value type for Crystal to infer -- `map` then fails with

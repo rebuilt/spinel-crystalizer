@@ -8191,6 +8191,37 @@ PASS, inventory PASS at 32 rows, ledger agree=109 refuse=18 diverge=2). Counts a
 HEAD: **PASS 1,805 / DIFF 31 / EXITDIFF 2 / BUILDFAIL 172 / REFUSED 7,149**
 (the target's inventory row is removed at adoption).
 
+### M3 iteration 898: a block-local is declared nil when it is read before its first write (1 BUILDFAIL→PASS) (2026-11-11)
+
+Ruby's `|x; sum|` declares a block-local that is a fresh slot, reset to nil on
+every invocation, and the same holds for a name first assigned inside a block
+(`[1, 2].each { |i| x = i if i == 1; p x }` prints `1` then `nil`). Prism lists
+both kinds in the block's scope (`locals` = parameters + first-assigned-inside),
+and the analyzer renames one that collides with an enclosing local
+(`sum` → `sum__bp7`) in lock-step with that list. Crystal blocks share the
+enclosing scope, so a renamed name was never declared and a self-referential
+write did not even parse: `total__bp24 = (total__bp24 || 0) + x` failed with
+"can't use variable name 'total__bp24' inside assignment to variable
+'total__bp24'".
+
+`cr_emit_block_locals_reset()` now emits `<name> = nil` at the top of the block
+for every non-parameter entry of that list, but ONLY when
+`cr_reset_needed_walk()` finds the name read before its first write (or inside
+the value of a write to itself, and for `x op= v` / `x ||= v` / `x &&= v`, which
+read first) — the shapes Crystal cannot compile and the only places Ruby's nil
+is observable there. A blanket declaration was measured and rejected: it moved
+130 programs, and where the write arm already emits a typed declaration
+(`r : Array(Symbol) = [] of Symbol`, the pinned empty-literal spelling) the two
+declarations collide ("variable 'r' already declared"), regressing nine
+baselined PASSes. With the flow test the manifest delta is 11 programs (130 →
+11) and only the target moves.
+
+`test/block_local_shadow` BUILDFAIL→**PASS**, byte-identical to CRuby on all
+five lines; the other ten changed programs were re-run through the corpus
+harness (10 PASS, 1 BUILDFAIL) with no status change. Gate green. Counts at
+HEAD: **PASS 1,817 / DIFF 31 / EXITDIFF 2 / BUILDFAIL 159 / REFUSED 7,150**.
+Recorded in `experiments/2026-11-11-block-local-reset.md`.
+
 ### M3 iteration 886: baseline restore — `Math.lgamma`'s sign at negative integer poles (2 regressions restored) (2026-11-10)
 
 The driver's full run `20261110-191314` reported two regressions,

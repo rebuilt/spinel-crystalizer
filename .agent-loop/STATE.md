@@ -1,18 +1,18 @@
 # Loop state
 
-Last updated: 2026-11-11 (iteration 897: `IO#read(nil)` reads the rest of the
-stream — a gated `sp_io_read_may` arm — 1 BUILDFAIL→PASS)
-Base commit: `d9f192324` (iteration 896; this commit adds 897)
+Last updated: 2026-11-11 (iteration 898: a block-local read before its first
+write is declared nil at the top of the Crystal block — 1 BUILDFAIL→PASS)
+Base commit: `d9f192324` (iteration 896; this commit adds 897 and 898)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
-`.agent-loop/state-archive.md`. Backend status is iteration 897.
+`.agent-loop/state-archive.md`. Backend status is iteration 898.
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,797** adopted from the driver's FULL run `20261110-091117` (taken at
 the iteration-878 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions;
-Crystal 1.19.1, the driver's PATH compiler). **1,816 at HEAD** (iterations 880,
-881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896 and
-897 landed after it; iteration 886
+Crystal 1.19.1, the driver's PATH compiler). **1,817 at HEAD** (iterations 880,
+881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896, 897
+and 898 landed after it; iteration 886
 restored the two regressions the driver's run `20261110-191314` reported;
 iteration 891 the nilable-Integer `case` and the nil-tolerant method-tail Array
 read; iteration 892 `NilClass#rationalize`/`#to_r`; iteration 893 `to_str` on a
@@ -21,14 +21,40 @@ iteration 894 `bytesize` on a poly/union receiver and the runtime
 String/Integer dispatch of a POLY append operand; iteration 895 a nil-tolerant
 index read at a callee's receiver use; iteration 896 the class-name buffers are
 sized and an oversize name is refused by name; iteration 897 `IO#read(nil)`
-reads the rest of the stream through the gated `sp_io_read_may`); DIFF
+reads the rest of the stream through the gated `sp_io_read_may`; iteration 898
+Ruby's block-local nil reset through the flow-gated
+`cr_emit_block_locals_reset`); DIFF
 **31** (0 fixable;
 the inventory still carries the stale `test_nil_narrowing_flag_window` row,
-removed at adoption); BUILDFAIL **160 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+removed at adoption); BUILDFAIL **159 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,150** (2,009 emitted). Corpus is
 **9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from run
 `20261110-091117` (1,797 PASS) and is UNCHANGED since (no full run has been
 adopted).
+
+Status (iteration 898 (loop 17), 2026-11-11): **a block-local read before its
+first write is declared nil (1 BUILDFAIL→PASS).** Ruby's `|x; sum|` declares a
+block-local that is a FRESH slot reset to nil on every invocation, and a name
+first assigned inside a block is the same (`[1, 2].each { |i| x = i if i == 1;
+p x }` prints `1` then `nil`). Prism lists both in the block's scope (`locals` =
+parameters + first-assigned-inside) and the analyzer renames a colliding one
+(`sum` → `sum__bp7`) in lock-step. Crystal blocks share the enclosing scope, so
+the renamed name was never declared and a self-referential write did not parse:
+`total__bp24 = (total__bp24 || 0) + x` → "can't use variable name
+'total__bp24' inside assignment to variable 'total__bp24'". A new
+`cr_emit_block_locals_reset` emits `<name> = nil` at the top of the block body,
+gated by `cr_reset_needed_walk` to the shapes that need it (a read before the
+first write, a read inside the value of a write to itself, and the implicit read
+of `x op= v`/`x ||= v`/`x &&= v`). A blanket declaration was measured and
+rejected: 130 programs moved and nine baselined PASSes regressed with "variable
+'r' already declared", because the write arm already emits a typed declaration
+for a pinned empty literal (`r : Array(Symbol) = [] of Symbol`). With the flow
+gate the manifest delta is 11 programs and only the target moves.
+`test/block_local_shadow` BUILDFAIL→**PASS** byte-identically to CRuby; the
+other ten changed programs re-ran 10 PASS / 1 BUILDFAIL, no status change. Gate
+green, no new DIFF. Counts at HEAD: **PASS 1,817 / DIFF 31 / EXITDIFF 2 /
+BUILDFAIL 159 / REFUSED 7,150**. Recorded in
+`experiments/2026-11-11-block-local-reset.md`.
 
 Status (iteration 897 (loop 16), 2026-11-11): **`IO#read(nil)` reads the rest of
 the stream (1 BUILDFAIL→PASS).** Ruby's `read(nil)` consumes the rest of the
@@ -261,29 +287,35 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 (iteration 886) and `experiments/2026-11-10-lgamma-sign-baseline-restore.md`.
 
 ## NEXT
-Take `test_bundle_file_a` (baseline BUILDFAIL): the freshest singleton of the
-BUILDFAIL survey that looks like one seam — `File.binwrite(path, data)` has no
-direct translation (`sp_io_write` covers the instance `write`, and the `sp_io_*`
-helpers are all length/byte-oriented). Measure first:
+Take `test_int_step_blockless_enumerator` (baseline BUILDFAIL): its first error
+is `undefined method 'upto' for String` — a blockless Int step/upto enumerator
+whose receiver the analyzer left a union, so the `upto` dispatch reaches a
+String arm. Measure first:
 
 ```sh
-bin/spinel --target crystal test/bundle_file_a.rb -S > /tmp/x/bf.cr
-crystal build -o /tmp/x/bf.bin /tmp/x/bf.cr
+bin/spinel --target crystal test/int_step_blockless_enumerator.rb -S > /tmp/x/is.cr
+crystal build -o /tmp/x/is.bin /tmp/x/is.cr
 ```
 
-and check whether the first error is only `binwrite` (then one gated helper
-`sp_file_binwrite(path, data) : Int64` answering the byte count, beside
-`sp_file_delete_many`) or a further seam. If it is multi-seam, park it and take
-the next fresh singleton: `test_flock_nonblock_held` (`File::LOCK_EX`),
-`test_comparator_block_arity` (Ruby's key-block arity for `sort`/`min`/`max`
-plus an Int32 comparator), `test_block_local_shadow` (a Crystal name collision
-in a block temp).
+then patch the emitted `.cr` by hand to prove the remaining seams before
+touching the emitter, and check it against `test/int_step_blockless_enumerator.rb.expected`.
 
-Fresh frontier measurement (2026-11-10, at the iteration-896 HEAD): of the 166
-BUILDFAIL programs in run `20261110-215217`, **5 build now and 161 still fail**
-(the run predates iterations 6–15). The still-failing first errors are dominated
-by the parked families — Pointer `copy_from`, boxed-array/hash element kinds,
-union-member dispatch — so the remainder is a singleton tail.
+Fresh frontier measurement (2026-11-11, iteration 898, over the 176 BUILDFAIL
+rows of the adopted baseline): **17 build now** (16 earlier iterations' gains
+plus `test_block_local_shadow`), 159 still fail. The sub-4 clusters are the
+`sp_box` kind overload (4: `class_object_dispatch_order`, `issue_3187`,
+`regexp_hash_flags`, `time_cmp_nilable_operand` — Time/class-value boxing, all
+parked on the class-value / `SpValue` Raw union rungs), `Array(Int64)#<<` with a
+foreign kind (2), `Hash#[]=` key/value kinds (5), `Pointer#copy_from` (2, the
+`Array#concat` boxing family). The rest are singletons. Other measured
+candidates for the following iterations, each needing its own measurement:
+`float_range_index_boxed` (`Array#[]?` with a `Float64 | Int32` index — Ruby
+truncates a Float index), `issue_3198` (`String#sub` with a nil pattern —
+Ruby's TypeError), `array_fill_offset_check` (`Array#fill` with a Symbol
+offset), `int_bitwise_raise_operand` (`can't declare constant dynamically`),
+`io_sync_assign_value` (multi-seam: the assignment's VALUE answer, a
+`public_send(:sync=)` dispatch and a boxed receiver), `hash_dig` (multi-seam:
+static key-kind mismatch, no-dig TypeError, single key evaluation).
 Already measured, do NOT re-measure (parked):
 - `test_nilclass_bool_ops_conversions` is a FIVE-seam program (a nil-only local
   is pinned nilable so `to_a`/`to_h`/`to_c`/`&` all assert or fail, plus a
