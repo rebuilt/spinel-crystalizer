@@ -3493,7 +3493,18 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `cr_recv_is_fresh_array` — `test_concat_value_unheld_receiver`
       BUILDFAIL→**PASS** over a three-program manifest delta (the two other
       baselined PASSes re-ran and held), so the next adoption should read
-      **PASS 1,798 / DIFF 32 / BUILDFAIL 175 / REFUSED 7,152**.
+      **PASS 1,798 / DIFF 32 / BUILDFAIL 175 / REFUSED 7,152**. Iteration 881
+      opens the mutable-String shared handle model with its `each_line` slice:
+      a String-iterator block whose single parameter is handed to a call on a
+      USER OBJECT (`cr_block_escapes_param`) now yields a FRESH mutable `SpStr`
+      per value through the gated `sp_each_char_mut`/`sp_each_line_mut` helpers
+      (`uses_str_iter_mut`), and `cr_scan_is_spstr` answers that read as a
+      mutable String (`cr_read_is_escaping_str_iter_param`), so the callee's
+      parameter is emitted `String | SpStr` — `test/each_line_param_shared_handle`
+      REFUSED→**PASS** over an exactly-one-program manifest delta (a reopened
+      `class String` and a used-position `break` keep their named refusals), so
+      the next adoption should read **PASS 1,799 / DIFF 32 / BUILDFAIL 175 /
+      REFUSED 7,151**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

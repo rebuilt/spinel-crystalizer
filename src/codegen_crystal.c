@@ -379,6 +379,9 @@ typedef struct {
   int uses_exit_status; /* exit(<union status>) was emitted; the prelude then
                            carries sp_exit_status (Ruby's Integer/true/false rule
                            and its TypeError text). */
+  int uses_str_iter_mut; /* a String#each_char/each_line block hands its value
+                            to a user object (which may keep and mutate it), so
+                            the arm yields a fresh mutable SpStr handle */
   int uses_each_byte;   /* each_byte/each_codepoint on a poly/union receiver went
                            through sp_each_byte/sp_each_codepoint (Array of byte
                            values, NoMethodError for a non-String). */
@@ -3020,6 +3023,71 @@ static int cr_scan_call_returns_spstr_ivar(CrGen *g, int id, NameSet *locals,
   return 0;
 }
 
+/* Does THIS block hand its single parameter to a call on a USER OBJECT? Such a
+   callee may keep the value and mutate it later (Ruby's String is mutable), so
+   a String the block yields must be a shared mutable handle rather than
+   Crystal's immutable String. Used by the each_char/each_line block arms (to
+   pick the mutable-handle helper) and by cr_scan_is_spstr (so the callee's
+   parameter is emitted `String | SpStr`). */
+static int cr_block_escapes_param(CrGen *g, int blk) {
+  if (blk < 0 || nt_kind(g->nt, blk) != NK_BlockNode) return 0;
+  int bps = nt_ref(g->nt, blk, "parameters");
+  int inner = bps >= 0 ? nt_ref(g->nt, bps, "parameters") : -1;
+  int pn = 0;
+  const int *preq = inner >= 0 ? nt_arr(g->nt, inner, "requireds", &pn) : NULL;
+  if (!preq || pn != 1) return 0;
+  const char *pname = nt_str(g->nt, preq[0], "name");
+  if (!pname) return 0;
+  for (int c = 0; c < g->nt->count; c++) {
+    if (nt_kind(g->nt, c) != NK_CallNode) continue;
+    int rcv = nt_ref(g->nt, c, "receiver");
+    if (rcv < 0 || !ty_is_object(comp_ntype(g->c, rcv))) continue;
+    int argc = 0;
+    const int *argv = call_args(g->nt, c, &argc);
+    int takes = 0;
+    for (int a = 0; a < argc; a++)
+      if (cr_reads_local_name(g, argv[a], pname)) takes = 1;
+    if (!takes) continue;
+    int p = g->parent ? g->parent[c] : -1;
+    for (int guard = 0; guard < 256 && p >= 0; guard++) {
+      if (p == blk) return 1;
+      p = g->parent[p];
+    }
+  }
+  return 0;
+}
+
+/* Is this local read the single parameter of a block that
+   String#each_char/each_line hands an escaping value to? Then the arm yields a
+   FRESH mutable SpStr per value, so the read is a mutable-String value. */
+static int cr_read_is_escaping_str_iter_param(CrGen *g, int id, const char *name) {
+  if (!name || g->reopens_string) return 0;
+  int p = g->parent ? g->parent[id] : -1;
+  int blk = -1;
+  for (int guard = 0; guard < 256 && p >= 0; guard++) {
+    if (nt_kind(g->nt, p) == NK_BlockNode) { blk = p; break; }
+    p = g->parent[p];
+  }
+  if (blk < 0) return 0;
+  int bps = nt_ref(g->nt, blk, "parameters");
+  int inner = bps >= 0 ? nt_ref(g->nt, bps, "parameters") : -1;
+  int pn = 0;
+  const int *preq = inner >= 0 ? nt_arr(g->nt, inner, "requireds", &pn) : NULL;
+  if (!preq || pn != 1) return 0;
+  const char *pname = nt_str(g->nt, preq[0], "name");
+  if (!pname || !sp_streq(pname, name)) return 0;
+  int call = g->parent ? g->parent[blk] : -1;
+  if (call < 0 || nt_kind(g->nt, call) != NK_CallNode) return 0;
+  if (nt_ref(g->nt, call, "block") != blk) return 0;
+  const char *cn = nt_str(g->nt, call, "name");
+  if (!cn || !(sp_streq(cn, "each_char") || sp_streq(cn, "each_line"))) return 0;
+  int recv = nt_ref(g->nt, call, "receiver");
+  if (recv < 0) return 0;
+  TyKind rt = comp_ntype(g->c, recv);
+  if (rt != TY_STRING && rt != TY_STRBUF) return 0;
+  return cr_block_escapes_param(g, blk);
+}
+
 static int cr_scan_is_spstr_d(CrGen *g, int id, NameSet *locals, int depth) {
   if (id < 0 || depth > CR_SCAN_DEPTH) return 0;
   NodeKind k = nt_kind(g->nt, id);
@@ -3041,7 +3109,10 @@ static int cr_scan_is_spstr_d(CrGen *g, int id, NameSet *locals, int depth) {
     char key[192];
     cr_pin_scope_key(key, sizeof key, comp_scope_of(g->c, id), n);
     if (nameset_has(locals, key)) return 1;
-    return nameset_has(&g->spstr_params, key);
+    if (nameset_has(&g->spstr_params, key)) return 1;
+    /* A block parameter of an each_char/each_line block that hands its value
+       to a user object: the arm yields a fresh mutable SpStr handle. */
+    return cr_read_is_escaping_str_iter_param(g, id, n);
   }
   /* A global whose SLOT is the String-or-SpStr union (collected by the
      cr_scan_globals pre-pass, which runs before this scan) hands a mutable
@@ -26945,6 +27016,32 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, "nil");
       return 1;
     }
+    /* A block that hands its line to a user object may keep and MUTATE that
+       line later (Ruby's String is mutable, Crystal's is not): yield a fresh
+       mutable handle (`SpStr`) per line instead of Crystal's immutable String.
+       The helper answers the receiver, so Ruby's each_line value holds. */
+    if (block >= 0 && cr_block_escapes_param(g, block) && !g->reopens_string) {
+      g->uses_str_iter_mut = 1;
+      if (g->cur_ctx.value) {
+        if (cr_subtree_has_kind(g, block, NK_BreakNode)) {
+          cr_mark_unsupported(g, block, "a break in a used String#each_line (the tap wrap would lose the break value)");
+          buf_puts(b, "nil");
+          return 1;
+        }
+        char tmp[48];
+        snprintf(tmp, sizeof tmp, "__cr_ret%d", g->tmp_seq++);
+        cr_emit_recv(g, recv, b);
+        buf_printf(b, ".tap { |%s| sp_each_line_mut(%s) ", tmp, tmp);
+        cr_emit_block(b, g, block, 0, recv, name);
+        buf_puts(b, " }");
+        return 1;
+      }
+      buf_puts(b, "sp_each_line_mut(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")");
+      cr_emit_block(b, g, block, 0, recv, name);
+      return 1;
+    }
     /* Block + used value: Ruby's each_line answers the receiver; Crystal's
        answers nil. The tape (cr_emit_self_return_wrap) handles exactly this
        shape but is keyed on the plain iterator emission, which would answer
@@ -27036,14 +27133,37 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      silently Char-typing the block parameter. */
   if (recv >= 0 && argc == 0 && comp_ntype(g->c, recv) == TY_STRING &&
       sp_streq(name, "each_char") && !cr_user_method_ok(g, name, TY_STRING, 0)) {
-    if (block >= 0 && (g->reopens_string || g->str_iter_block_escape)) {
-      /* A reopened String breaks Crystal's own stdlib uses of the method, and a
-         block parameter handed to a user object may be kept and MUTATED later
-         (Ruby's String is mutable, Crystal's is not): keep the named refusal. */
+    if (block >= 0 && g->reopens_string) {
+      /* A reopened String breaks Crystal's own stdlib uses of the method: keep
+         the named refusal. */
       cr_mark_unsupported(g, id, "String#each_char with a block whose String "
                                  "handle must stay mutable (a user object keeps "
                                  "it, or the program reopens class String)");
       buf_puts(b, "nil");
+      return 1;
+    }
+    if (block >= 0 && cr_block_escapes_param(g, block)) {
+      /* The block hands its char to a user object that may keep and mutate it
+         later (Ruby's String is mutable): yield a fresh mutable handle. */
+      g->uses_str_iter_mut = 1;
+      if (g->cur_ctx.value) {
+        if (cr_subtree_has_kind(g, block, NK_BreakNode)) {
+          cr_mark_unsupported(g, block, "a break in a used String#each_char (the tap wrap would lose the break value)");
+          buf_puts(b, "nil");
+          return 1;
+        }
+        char tmp[48];
+        snprintf(tmp, sizeof tmp, "__cr_ret%d", g->tmp_seq++);
+        cr_emit_recv(g, recv, b);
+        buf_printf(b, ".tap { |%s| sp_each_char_mut(%s) ", tmp, tmp);
+        cr_emit_block(b, g, block, 0, recv, name);
+        buf_puts(b, " }");
+        return 1;
+      }
+      buf_puts(b, "sp_each_char_mut(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")");
+      cr_emit_block(b, g, block, 0, recv, name);
       return 1;
     }
     if (block >= 0) {
@@ -33689,6 +33809,28 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  else\n"
     "    raise NoMethodError.new(\"undefined method 'each_grapheme_cluster' for an instance of #{x.class}\")\n"
     "  end\n"
+    "  x\n"
+    "end\n\n");
+
+  /* String#each_char/each_line whose block hands the yielded value to a user
+     object: Ruby's String is mutable and the callee may keep the value and
+     append to it later, so each value is a FRESH mutable SpStr handle.
+     Appended only when used. */
+  if (g.uses_str_iter_mut) buf_puts(&b,
+    "def sp_each_char_mut(x : String, &)\n"
+    "  x.each_char { |c| yield SpStr.new(c.to_s) }\n"
+    "  x\n"
+    "end\n"
+    "def sp_each_char_mut(x : SpStr, &)\n"
+    "  x.to_s.each_char { |c| yield SpStr.new(c.to_s) }\n"
+    "  x\n"
+    "end\n"
+    "def sp_each_line_mut(x : String, &)\n"
+    "  x.lines(chomp: false).each { |l| yield SpStr.new(l) }\n"
+    "  x\n"
+    "end\n"
+    "def sp_each_line_mut(x : SpStr, &)\n"
+    "  x.to_s.lines(chomp: false).each { |l| yield SpStr.new(l) }\n"
     "  x\n"
     "end\n\n");
 

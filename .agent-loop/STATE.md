@@ -1,66 +1,58 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 880: fresh-array widening into the boxed carrier — 1 BUILDFAIL→PASS)
-Base commit: `05981e039` (iteration 879; this commit adds 880)
+Last updated: 2026-11-10 (iteration 881: a mutable-String handle per yielded `each_char`/`each_line` value — 1 REFUSED→PASS)
+Base commit: `175e95634` (iteration 880; this commit adds 881)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
-`.agent-loop/state-archive.md`. Backend status is iteration 880 at `280255c20`.
+`.agent-loop/state-archive.md`. Backend status is iteration 881.
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,797** adopted from the driver's FULL run `20261110-091117` (taken at
 the iteration-878 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions;
-Crystal 1.19.1, the driver's PATH compiler). **1,798 at HEAD** (iteration 880
-landed after it); DIFF **32** (0 fixable, 26 structural / 6 environmental, **0
-rows owed**); BUILDFAIL **175 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0; REFUSED
-**7,152** (2,007 emitted). Corpus is **9,159** programs.
-`test/crystal_corpus_baseline.txt` is re-baselined from that run (1,797 PASS).
+Crystal 1.19.1, the driver's PATH compiler). **1,799 at HEAD** (iterations 880
+and 881 landed after it); DIFF **32** (0 fixable, 26 structural / 6
+environmental, **0 rows owed**); BUILDFAIL **175 at HEAD**; EXITDIFF 2;
+BUILDTIMEOUT 0; REFUSED **7,151** (2,008 emitted). Corpus is **9,159**
+programs. `test/crystal_corpus_baseline.txt` is re-baselined from that run
+(1,797 PASS).
 
-Status (iteration 880, 2026-11-10): **a fresh array that a foreign element joins
-becomes the boxed carrier (1 BUILDFAIL→PASS).**
-`test/concat_value_unheld_receiver` covers `concat`/`push`/`unshift`/`insert` on
-receivers no variable holds — literals, method values (`strs()`, `K.make()`,
-`K.new.more()`) and values a builtin just built (`"a b".split`,
-`[3,1].sort`, `(1..3).to_a`, `[1.5].map { }`). Ruby's arrays are heterogeneous,
-so each answers an array holding both kinds; Crystal's `Array(T)#concat`/
-`#insert` and `sp_store_any` are exactly typed (`Pointer(T)#copy_from` has no
-widening form), and the existing `of T?` literal arm widened toward the
-RECEIVER's kind and copied nothing. A gated helper family (`uses_widen_boxed`:
-`sp_boxed_arr`, `sp_concat_boxed`, `sp_concat_boxed_n`, `sp_push_boxed`,
-`sp_unshift_boxed`, `sp_insert_boxed`) copies such a value into the boxed
-carrier. The emitter decides with element TOKENS
-(`cr_arr_elem_token`/`cr_scalar_elem_token`; "MIXED" for a literal whose
-elements disagree) and only for receivers `cr_recv_is_fresh_array` proves
-nothing else holds (an array literal, a fresh builtin array call, or a
-user/class method whose whole body is one array literal —
-`cr_call_body_literal_array` resolves the class-constant receiver
-`cr_call_literal_array` cannot). `insert` is limited to a non-negative literal
-index (Ruby's `insert(-1, x)` appends, Crystal's does not); a block-bearing
-receiver is parenthesised or its `do` binds to the helper; `String#bytes`
-boxes through Int64 (UInt8 has no exact `sp_box` overload — the first version
-BROKE the baselined PASS `test_push_onto_fresh_typed_array`, caught by the
-targeted subset); and a `.class` inside such a block goes through
-`sp_class_of_boxed` (`cr_in_block_of_widen_boxed`, which walks to the enclosing
-block and asks the iterator's receiver). The target is byte-identical to CRuby
-(28 lines); manifest delta exactly 3 programs (the target BUILDFAIL→**PASS** and
-two baselined PASSes, both re-run and held). Gate green (`JOBS=12`; manifest
-PASS, inventory PASS at 32 rows, ledger agree=109 refuse=18 diverge=2). Counts
-at HEAD: **PASS 1,798 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 175 / REFUSED 7,152**.
-Recorded in `experiments/2026-11-10-fresh-array-foreign-widening.md`. Next
-frontier, evidence-ordered: (1) the mutable-String shared handle model (which
-would retire iteration 877's two refusal shapes and the `each_line` sibling);
-(2) the nilable-parameter model for `issue_3211`; (3) Struct's remaining
-Enumerable surface (`each_with_index`, a blockless `each`); (4) the
-nil-extension element model itself (`test_nil_narrowing_flag_window`, the
-`copy_from` cluster); (5) the `Hash#[]=` key/value-kind clusters from the
-BUILDFAIL survey.
+Status (iteration 881, 2026-11-10): **a String-iterator block that hands its
+value to a user object now yields a fresh mutable handle (1 REFUSED→PASS).**
+The first slice of the mutable-String shared handle model. In
+`test/each_line_param_shared_handle` the block stores each yielded line/char in
+a user object and then MUTATES it (`part.lines[0] << "!"`), which Ruby observes
+because its String is mutable; the definite-String arms yielded Crystal's
+immutable String, so iteration 877 kept a named refusal. Now
+`cr_block_escapes_param(g, blk)` (this block's single parameter is an argument
+of a call on a USER OBJECT) selects the gated `sp_each_char_mut`/
+`sp_each_line_mut` helpers (`uses_str_iter_mut`), which yield a FRESH `SpStr`
+per value, and `cr_scan_is_spstr` answers the same read as a mutable String
+(`cr_read_is_escaping_str_iter_param`), so the callee's parameter is emitted
+`String | SpStr` and the boxed element store keeps the handle
+(`sp_shovel_boxed` appends in place). A reopened `class String`, a used-position
+`break`, and the other iterator arms keep their named refusals. Target
+byte-identical to CRuby; manifest delta exactly 1 program (REFUSED→**PASS**), so
+no baselined PASS could move; a 19-program `each_line`/`each_char` subset re-ran
+5 PASS / 14 REFUSED with 0 regressions. Gate green (`JOBS=12`; manifest PASS,
+inventory PASS at 32 rows, ledger agree=109 refuse=18 diverge=2). Counts at
+HEAD: **PASS 1,799 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 175 / REFUSED 7,151**.
+Recorded in `experiments/2026-11-10-mutable-iter-handle.md`. Next frontier,
+evidence-ordered: (1) the rest of the handle model — the `String`/`SpStr` split
+is still observable in a mixed container (the `Hash#[]=` and `copy_from`
+clusters); (2) Struct's remaining Enumerable surface (`each_with_index`, a
+blockless `each`); (3) the nilable-parameter model for `issue_3211`; (4) the
+nil-extension element model itself (`test_nil_narrowing_flag_window`); (5) the
+`Hash#[]=` key/value-kind clusters from the BUILDFAIL survey.
 
 ## NEXT
 
-The mutable-String shared handle model: one handle per String value, so the
-`String`/`SpStr` split stops being observable (mixed-container element reads,
-the `each_line` shape, iteration 877's two refusals). Why now: it is the measured
-prerequisite of the `Hash#[]=` and `copy_from` clusters, so the other frontier
-items sit downstream of it.
+Struct's remaining Enumerable surface: `each_with_index` and a blockless
+`each` on a Struct instance, which the synthesized-method emitter does not
+provide (iteration 871 added the block `each`/`each_pair` only). Cheapest
+discriminating experiment: emit a Struct program using both forms, build it,
+and confirm the missing member list; then synthesize the two methods from the
+same member table iteration 871 uses, with a named refusal for the shapes that
+cannot be spelled (a non-array-literal `to_h` receiver or a breaking block).
 
 ## Tree note (other writer)
 

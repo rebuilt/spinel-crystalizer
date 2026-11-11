@@ -7877,6 +7877,27 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 881: a mutable-String handle per yielded `each_char`/`each_line` value (1 REFUSED→PASS) (2026-11-10)
+
+`test/each_line_param_shared_handle` stores every yielded line/char in a user
+object (`part << line`) and then MUTATES it through `part.lines[0] << "!"`.
+Ruby's String is mutable, so the mutation is visible; the definite-String arms
+yielded Crystal's immutable String, so iteration 877 kept a named refusal. This
+is the first slice of the mutable-String shared-handle model: a block whose
+single parameter is handed to a call on a USER OBJECT
+(`cr_block_escapes_param`) now receives a FRESH `SpStr` per value from the gated
+`sp_each_char_mut`/`sp_each_line_mut` helpers (`uses_str_iter_mut`), and
+`cr_scan_is_spstr` answers the same read as a mutable String
+(`cr_read_is_escaping_str_iter_param`), so the callee's parameter is emitted
+`String | SpStr` and the boxed element store keeps the handle. A reopened
+`class String` and a used-position `break` keep their named refusals. The
+target is byte-identical to CRuby; manifest delta is exactly that one program
+(BUILDFAIL/REFUSED→PASS), so no baselined PASS could move. Gate green
+(`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger agree=109
+refuse=18 diverge=2). Counts at HEAD: **PASS 1,799 / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 175 / REFUSED 7,151**. Recorded in
+`experiments/2026-11-10-mutable-iter-handle.md`.
+
 ### M3 iteration 880: a fresh array that a foreign element joins becomes the boxed carrier (1 BUILDFAIL→PASS) (2026-11-10)
 
 Ruby's arrays are heterogeneous, so `[1].concat(["s"])`, `flts().push(1)` and

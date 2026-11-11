@@ -16549,3 +16549,16 @@ Candidate order for the next iteration, cheapest first:
    `sp_send_any`/typed-store clusters and the alleged `CR_POLY_BOXED` rung; it
    needs a full-run validation, so it is the fallback when (4) stalls.
 
+
+### Iteration 880 (2026-11-10) — fresh-array widening into the boxed carrier
+
+Status (iteration 880): a fresh array that a foreign element joins becomes the
+boxed carrier (1 BUILDFAIL→PASS). `test/concat_value_unheld_receiver` covers
+`concat`/`push`/`unshift`/`insert` on receivers no variable holds — literals,
+method values and values a builtin just built. A gated helper family
+(`uses_widen_boxed`) copies such a value into the boxed carrier; the emitter
+decides with element TOKENS and only for receivers `cr_recv_is_fresh_array`
+proves nothing else holds. The target is byte-identical to CRuby; manifest delta
+exactly 3 programs. Counts at HEAD: PASS 1,798 / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 175 / REFUSED 7,152. Recorded in
+`experiments/2026-11-10-fresh-array-foreign-widening.md`.
