@@ -117,6 +117,11 @@ typedef struct {
                          a store past its length): the declaration spells
                          Array(T?) and the initialize literal `[...] of T?`.
                          Keyed c<class index>@name by cr_scan_gap_ivars. */
+  NameSet gap_aliases; /* locals whose only write is a SELF-RETURNING iterator
+                          over a gap-widened local (`b = a.each_slice(2) { }`):
+                          Ruby answers `a` itself, so `b` and `a` are the same
+                          array and `b` must NOT be copied through sp_nilable.
+                          Keyed scope@name by cr_scan_gap_arrays. */
   NameSet poly_elems; /* block parameters bound to an ELEMENT of a pinned wide
                          container: the yielded value is the SpValue itself (a
                          `map` over `banks` yields `b : SpValue`), so reads of
@@ -999,6 +1004,7 @@ static int cr_param_is_poly_array(CrGen *g, Scope *s, const char *name);
 static int cr_param_is_nilable(CrGen *g, Scope *s, const char *name);
 static TyKind cr_arg_param_type(CrGen *g, int id);
 static void cr_scan_spstr_params(CrGen *g);
+static int cr_iter_returns_self(const char *n);
 static int cr_call_may_nil(CrGen *g, int call);
 static void cr_scan_nilable_params(CrGen *g);
 static void cr_scan_str_iter_block_risk(CrGen *g);
@@ -4378,12 +4384,45 @@ static int cr_gap_read_ok(CrGen *g, const int *par, int read) {
       return 1;
   }
   if (k1 == NK_ReturnNode) return 1;
+  /* A read that is the RECEIVER of a SELF-RETURNING iterator with a block
+     (`b = a.each_slice(2) { }`) is the array ITSELF -- Ruby answers the
+     receiver -- never an element use: the block yields elements, and the value
+     is the same array, so the widened element type is admissible. */
+  if (k1 == NK_CallNode && nt_kind(nt, read) == NK_LocalVariableReadNode) {
+    const char *cn0 = nt_str(nt, p1, "name");
+    if (cn0 && cr_iter_returns_self(cn0) && nt_ref(nt, p1, "block") >= 0 &&
+        nt_ref(nt, p1, "receiver") == read)
+      return 1;
+  }
+  /* A read the receiver of an ARRAY query or of a nil PREDICATE tolerates nil
+     by definition: `a.size` asks the (widened) array itself, and Ruby's
+     `nil.is_a?(K)`/`nil.nil?` are answers, not failures -- Crystal's are the
+     same on a `T?`. */
+  if (k1 == NK_CallNode && nt_ref(nt, p1, "receiver") == read) {
+    const char *cq = nt_str(nt, p1, "name");
+    if (cq && (sp_streq(cq, "size") || sp_streq(cq, "length") ||
+               sp_streq(cq, "empty?") || sp_streq(cq, "is_a?") ||
+               sp_streq(cq, "kind_of?") || sp_streq(cq, "instance_of?") ||
+               sp_streq(cq, "nil?")))
+      return 1;
+  }
   /* An ELEMENT read (`@a[i]`) is nil-tolerant when the `[]` call itself is
      consumed nil-tolerantly: the same rules, one level up. */
   if (k1 == NK_CallNode && nt_kind(nt, read) == NK_InstanceVariableReadNode) {
     const char *cn1 = nt_str(nt, p1, "name");
     if (cn1 && sp_streq(cn1, "[]") && nt_ref(nt, p1, "receiver") == read)
       return cr_gap_read_ok(g, par, p1);
+  }
+  /* The same for a gap-widened LOCAL's element read (`a[i]`). It only ADDS an
+     acceptance: the ivar arm above RETURNS the recursion (every ivar read has
+     always been decided there), while a local read still reaches the arms below
+     (`a[1] == nil` is decided by the comparison arm), so a strict return here
+     turned a baselined PASS into a refusal. */
+  if (k1 == NK_CallNode && nt_kind(nt, read) == NK_LocalVariableReadNode) {
+    const char *cn1 = nt_str(nt, p1, "name");
+    if (cn1 && sp_streq(cn1, "[]") && nt_ref(nt, p1, "receiver") == read &&
+        cr_gap_read_ok(g, par, p1))
+      return 1;
   }
   /* The value of a method body is Ruby's implicit return, so a nil there is a
      legal answer for the same reason an explicit `return a` is. */
@@ -4546,6 +4585,39 @@ static void cr_scan_gap_arrays(CrGen *g) {
     const char *nm = nt_str(nt, w, "name");
     int val = nt_ref(nt, w, "value");
     if (!nm || val < 0) continue;
+    /* `b = a.each_slice(2) { }` (and the other self-returning iterators) answers
+       `a` ITSELF in Ruby, and the emitter already spells that value as
+       `a.tap { … }`, so `b` and `a` are the SAME array: a gap store through `b`
+       pads holes in `a`. Widening `b` alone would emit `sp_nilable(a)` -- a
+       COPY (`a.map { }`) -- which compiles and then silently loses the store
+       (`test_nil_narrowing_flag_window` printed `[true, true, true]` where Ruby
+       answers `[true, true, true, false, false, true]`). Follow the alias to
+       its ROOT: the root's own literal decides the widened element type, and
+       `b`'s declaration keeps the plain identity form. */
+    Scope *wsc = comp_scope_of(g->c, w);
+    int rootw = w;
+    const char *rootnm = nm;
+    int alias = 0;
+    if (nt_kind(nt, val) == NK_CallNode && nt_ref(nt, val, "block") >= 0) {
+      const char *vn = nt_str(nt, val, "name");
+      int vr = nt_ref(nt, val, "receiver");
+      if (vn && cr_iter_returns_self(vn) && vr >= 0 &&
+          nt_kind(nt, vr) == NK_LocalVariableReadNode) {
+        const char *an = nt_str(nt, vr, "name");
+        int aw = -1, awrites = 0;
+        for (int x = 0; an && x < nt->count; x++) {
+          if (nt_kind(nt, x) != NK_LocalVariableWriteNode) continue;
+          const char *xn = nt_str(nt, x, "name");
+          if (!xn || !sp_streq(xn, an) || comp_scope_of(g->c, x) != wsc) continue;
+          aw = x; awrites++;
+        }
+        if (aw >= 0 && awrites == 1 &&
+            nt_kind(nt, nt_ref(nt, aw, "value")) == NK_ArrayNode) {
+          rootw = aw; rootnm = an; alias = 1;
+          val = nt_ref(nt, rootw, "value");
+        }
+      }
+    }
     int lit = nt_kind(nt, val) == NK_ArrayNode;
     int en = 0; const int *els = NULL;
     if (lit) {
@@ -4570,7 +4642,7 @@ static void cr_scan_gap_arrays(CrGen *g) {
        (`[Tag.new(1)]` -> Array(Tag)); ask the local when the node has no
        concrete element. */
     if (!conc && lit) {
-      TyKind lt = cr_local_type(g, w, nm);
+      TyKind lt = cr_local_type(g, rootw, rootnm);
       if (lt != vt0) {
         Buf el2; memset(&el2, 0, sizeof el2);
         if (cr_array_elem_type(g, lt, &el2)) { conc = 1; vt0 = lt; }
@@ -4582,15 +4654,18 @@ static void cr_scan_gap_arrays(CrGen *g) {
     for (int i = 0; lit && i < en && !spstr; i++)
       if (nt_kind(nt, els[i]) == NK_StringNode && cr_value_is_spstr(g, els[i])) spstr = 1;
     if (spstr) continue;
-    Scope *sc = comp_scope_of(g->c, w);
+    Scope *sc = comp_scope_of(g->c, rootw);
     int writes = 0;
     for (int x = 0; x < nt->count; x++) {
       if (nt_kind(nt, x) != NK_LocalVariableWriteNode) continue;
       const char *xn = nt_str(nt, x, "name");
-      if (!xn || !sp_streq(xn, nm) || comp_scope_of(g->c, x) != sc) continue;
+      if (!xn || !sp_streq(xn, rootnm) || comp_scope_of(g->c, x) != sc) continue;
       writes++;
     }
     if (writes != 1) continue;
+    /* The STORE that proves the hole is on the name the program writes
+       (`b[5] = 9`), while the literal whose length it is compared against is
+       the ROOT's (`a = [1, 2, 3]`); an alias is the same array object. */
     int gap = 0;
     for (int x = 0; x < nt->count && !gap; x++) {
       if (nt_kind(nt, x) != NK_CallNode) continue;
@@ -4603,7 +4678,7 @@ static void cr_scan_gap_arrays(CrGen *g) {
         if (r < 0) continue;
       }
       const char *rn = nt_str(nt, r, "name");
-      if (!rn || !sp_streq(rn, nm) || comp_scope_of(g->c, r) != sc) continue;
+      if (!rn || !sp_streq(rn, nm) || comp_scope_of(g->c, r) != wsc) continue;
       int an = 0; const int *av = call_args(nt, x, &an);
       if (an != 2 || !av) continue;
       if (nt_kind(nt, av[0]) == NK_IntegerNode) {
@@ -4622,11 +4697,20 @@ static void cr_scan_gap_arrays(CrGen *g) {
     for (int x = 0; x < nt->count && ok; x++) {
       if (nt_kind(nt, x) != NK_LocalVariableReadNode) continue;
       const char *rn = nt_str(nt, x, "name");
-      if (!rn || !sp_streq(rn, nm) || comp_scope_of(g->c, x) != sc) continue;
+      if (!rn || !sp_streq(rn, rootnm) || comp_scope_of(g->c, x) != sc) continue;
       if (!cr_node_live(g, par, x)) continue;  /* left behind by a desugar */
       if (!cr_gap_read_ok(g, par, x)) ok = 0;
     }
-    if (ok) cr_pin_add_local(g, &g->gap_arrays, w, nm);
+    if (ok) {
+      cr_pin_add_local(g, &g->gap_arrays, rootw, rootnm);
+      /* The alias is the same array, so its STORE takes the gap helper (pin it
+         too) while its declaration must stay the plain identity
+         (`cr_emit_expr`), never the sp_nilable copy (`gap_aliases`). */
+      if (alias) {
+        cr_pin_add_local(g, &g->gap_arrays, w, nm);
+        cr_pin_add_local(g, &g->gap_aliases, w, nm);
+      }
+    }
   }
 }
 
@@ -30368,9 +30452,13 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
             return;
           }
           free(lb.p);
-        } else if (name && cr_pin_has(g, &g->gap_arrays, id, name)) {
+        } else if (name && cr_pin_has(g, &g->gap_arrays, id, name) &&
+                   !cr_pin_has(g, &g->gap_aliases, id, name)) {
           /* The binding is not a literal: Crystal owns the concrete element
-             type (`s.bytes` is Array(UInt8)), so only add the nil arm. */
+             type (`s.bytes` is Array(UInt8)), so only add the nil arm. An
+             ALIAS of a gap-widened local (`b = a.each_slice(2) { }`) is the
+             same array object, so it takes the plain identity spelling; the
+             widened element type belongs to the root (`gap_aliases`). */
           buf_printf(b, "%s = sp_nilable(", cr_local(name));
           cr_emit_expr(g, val, b);
           buf_puts(b, ")");

@@ -3578,6 +3578,26 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       corpus programs that mention `lgamma` match the baseline, so HEAD stays at
       **PASS 1,804 / DIFF 32 / BUILDFAIL 172 / REFUSED 7,149** and the next
       FULL run must re-baseline the manifest.
+      Iteration 887 lands the nil-extension element model on an ALIASED local:
+      `b = a.each_slice(2) { }` answers `a` itself in Ruby and the emitter
+      already spelled it `a.tap { … }`, but then wrapped it in `sp_nilable(a)` —
+      a COPY (`a.map { … }`) — so a gap store through `b` grew the copy and
+      `test_nil_narrowing_flag_window` printed three booleans where CRuby prints
+      six. `cr_scan_gap_arrays` now follows the alias (a self-returning iterator
+      call with a block over a local whose only write is an array literal), so
+      the ROOT takes the widened `Array(T?)` literal and the alias keeps the
+      identity spelling (new `gap_aliases` set) while its store still goes
+      through `sp_arr_gap_store`; `cr_gap_read_ok` gained the arms that make a
+      widened local's reads admissible (a self-returning block iterator's
+      receiver, an array query or nil predicate on the value, and a local
+      element read's own consumption). One trap was measured and corrected: the
+      ivar element-read arm RETURNS its recursion, so generalising it to locals
+      intercepted `a[1] == nil` and turned the baselined PASS
+      `test_user_eq_on_nil_slot` into a refusal — the local form only adds an
+      acceptance. Manifest delta is exactly the target, and a 5-program
+      gap-model subset reports five PASS, so the next adoption should read
+      **PASS 1,805 / DIFF 31 / BUILDFAIL 172 / REFUSED 7,149** (one inventory
+      row to remove at adoption).
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

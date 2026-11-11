@@ -7877,6 +7877,40 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 887: the nil-gap model on an ALIASED local (1 DIFF→PASS) (2026-11-10)
+
+`b = a.each_slice(2) { }` answers `a` ITSELF in Ruby, and the emitter already
+spelled that value as `a.tap { … }` — but then wrapped it in `sp_nilable(a)`,
+which is `a.map { … }`, a COPY. A gap store through `b` therefore grew the copy
+while `a` kept its three elements, and `test_nil_narrowing_flag_window` printed
+`[true, true, true]` where CRuby answers `[true, true, true, false, false,
+true]`. A hand-patch proved the model before any source change: the widened ROOT
+(`a = ([1, 2, 3] of Int64?)`) plus the plain identity spelling plus the existing
+`sp_arr_gap_store` is byte-identical to CRuby. `cr_scan_gap_arrays` now follows
+the alias — the local's only write is a self-returning iterator call
+(`cr_iter_returns_self`) with a block over a local whose own only write is an
+array literal — so the ROOT is pinned for the widened element type (its literal
+decides `T?`), while the alias is pinned into `gap_arrays` (its store takes the
+gap helper) and into the new `gap_aliases` set, which keeps its declaration the
+plain identity instead of the copy. The hole is proven on the name the program
+writes (`b[5] = 9`) and the length comes from the root. `cr_gap_read_ok` gained
+the arms that make a widened local's reads admissible: a read that is the
+receiver of a self-returning block iterator is the array itself, a read the
+receiver of an array query (`size`/`length`/`empty?`) or a nil predicate
+(`is_a?`/`kind_of?`/`instance_of?`/`nil?`) tolerates nil, and a local element
+read recurses into the `[]` call's consumption. One trap was measured and
+corrected: generalising the ivar element-read arm (which RETURNS its recursion)
+to local reads intercepted `a[1] == nil` before the comparison arm and turned
+the baselined PASS `test_user_eq_on_nil_slot` into a named refusal, so the local
+form only ADDS an acceptance and falls through otherwise. Manifest delta is
+exactly the target program (2,009 emitted / 7,150 refused, totals unchanged), and
+a 5-program gap-model subset (the target, `test_user_eq_on_nil_slot`,
+`test_or_default_never_nil`, `test_array_literal_range_past_end`,
+`test_massign_underfill_nil`) reports five PASS. Gate green (`JOBS=12`; manifest
+PASS, inventory PASS at 32 rows, ledger agree=109 refuse=18 diverge=2). Counts at
+HEAD: **PASS 1,805 / DIFF 31 / EXITDIFF 2 / BUILDFAIL 172 / REFUSED 7,149**
+(the target's inventory row is removed at adoption).
+
 ### M3 iteration 886: baseline restore — `Math.lgamma`'s sign at negative integer poles (2 regressions restored) (2026-11-10)
 
 The driver's full run `20261110-191314` reported two regressions,
