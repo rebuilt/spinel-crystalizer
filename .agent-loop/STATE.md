@@ -1,64 +1,71 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 883: stored blockless pair enumerator — 1 BUILDFAIL→PASS)
-Base commit: `a79987ab4` (iteration 882; this commit adds 883)
+Last updated: 2026-11-10 (iteration 884: foreign-kind `param[i] = v` store boxes the caller's array literal — 1 BUILDFAIL→PASS)
+Base commit: `0c893d99d` (iteration 883; this commit adds 884)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
-`.agent-loop/state-archive.md`. Backend status is iteration 883.
+`.agent-loop/state-archive.md`. Backend status is iteration 884.
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,797** adopted from the driver's FULL run `20261110-091117` (taken at
 the iteration-878 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions;
-Crystal 1.19.1, the driver's PATH compiler). **1,801 at HEAD** (iterations 880,
-881, 882 and 883 landed after it); DIFF **32** (0 fixable, 26 structural / 6
-environmental, **0 rows owed**); BUILDFAIL **175 at HEAD**; EXITDIFF 2;
+Crystal 1.19.1, the driver's PATH compiler). **1,802 at HEAD** (iterations 880,
+881, 882, 883 and 884 landed after it); DIFF **32** (0 fixable, 26 structural /
+6 environmental, **0 rows owed**); BUILDFAIL **174 at HEAD**; EXITDIFF 2;
 BUILDTIMEOUT 0; REFUSED **7,149** (2,009 emitted). Corpus is **9,159**
 programs. `test/crystal_corpus_baseline.txt` is re-baselined from that run
 (1,797 PASS).
 
-Status (iteration 883, 2026-11-10): **a stored blockless pair enumerator is
-Ruby's Enumerator (1 BUILDFAIL→PASS).** The blockless `each_with_index` arm
-always materialized an `Array(Tuple(elem, Int32))`, which a chain needs but a
-stored value cannot use: `e = arr.each_with_index; e.next` has no `next` on an
-Array. A value use that is not another call's receiver (the same
-`g->cur_ctx.value && !chain_recv` split `cr_emit_with_index_chain` uses) now
-emits `Enumerator.new(... each_with_index.map { |e, i| [e, i.to_i64] }.to_a)` —
-the runtime wrapper's next/peek/rewind and whole-pair size — while a chain keeps
-the Array. The analyzer rewrites the Struct shape to the same call
-(`pr.each_with_index` becomes `pr.to_a().each_with_index`), so both receivers
-take the one arm. Manifest delta is exactly one program (no other emitted
-program holds a value-position blockless `each_with_index`); the target
-`test_struct_each_with_index_blockless` goes REFUSED→**PASS** byte-identical to
-CRuby, and the 143-program
-`*each_with_index*`/`*enumerator*`/`*with_index*`/`struct_each*` subset shows
-that single transition. 0 PASS regressions. Gate green (`JOBS=12`; manifest
-PASS, inventory PASS at 32 rows, ledger agree=109 refuse=18 diverge=2). Counts
-at HEAD: **PASS 1,801 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 175 / REFUSED 7,149**.
-Recorded in `experiments/2026-11-10-stored-pair-enumerator.md`. Next frontier,
-evidence-ordered: (1) the mixed-kind container STORE clusters from the
-BUILDFAIL survey (largest cluster 3, the `copy_from` nilable element); (2) the
-rest of the handle model — the `String`/`SpStr` split is still observable in a
-mixed container (`test_string_hash_alias_block_param_store`); (3) the
-nilable-parameter model for `issue_3211`; (4) the nil-extension element model
-itself (`test_nil_narrowing_flag_window`); (5) the Time-in-container readers
+Status (iteration 884, 2026-11-10): **a foreign-kind `param[i] = v` store boxes
+the caller's array literal (1 BUILDFAIL→PASS).** `def put(h, i, v); h[i] = v; h;
+end` is emitted with `h`/`v` untyped, so each call site instantiates it for its
+own argument types and the store goes through the unconditional
+`sp_hash_store_any`; the generic overload's fall-through arm is `hh[k] = v`,
+which cannot type-check when the receiver union holds a typed `Array(Int64)` and
+the value is a String. Ruby widens the container in place and Crystal cannot
+widen a typed `Array(T)`, so the widening moved to the CALLER:
+`cr_scan_array_store_boxing` walks every call whose argument is a FRESH
+non-empty array literal, finds a `[]=` in the callee whose receiver is a local
+read of that parameter, and — when the store's value resolves (through a
+parenthesised sequence) to another callee parameter whose type at THIS call site
+has a concrete spelling matching no element of the literal — marks the literal,
+which the `NK_ArrayNode` arm then spells `([sp_box(e0), …] of SpValue)`. A call
+site whose kinds agree keeps its concrete spelling, so nothing that builds today
+changes shape: the manifest delta is exactly one program
+(`test_array_aset_boxed_index_widens`, BUILDFAIL→PASS byte-identical to CRuby)
+and a 7-program `*aset*`/store/push subset shows exactly that transition. The
+hash twin was measured and deferred (hand-boxing only the inner `:attrs` literal
+still fails `undefined method '[]=' for Symbol`, because the store's receiver is
+a `Symbol | Hash(SpValue, SpValue)` union) — the parked boxed-container model.
+Gate green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger
+agree=109 refuse=18 diverge=2). Counts at HEAD: **PASS 1,802 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 174 / REFUSED 7,149**. Recorded in
+`experiments/2026-11-10-array-store-call-site-boxing.md`. Next frontier,
+evidence-ordered: (1) the hash half of the store cluster — the DIRECT form
+`block[:attrs]["y"] = "2"` needs the outer literal boxed plus an unboxing
+element read (boxed-container model), while `test_string_hash_alias_block_param_store`
+may be reachable through the existing `cr_mark_hash_box` LOCAL path since its
+receiver is a local bound to a literal; (2) the nilable-parameter model for
+`issue_3211`; (3) the nil-extension element model itself
+(`test_nil_narrowing_flag_window`); (4) the Time-in-container readers
 (`test_time_in_container_accessors`, behind the parked `Time#to_r` Rational
 debt).
 
 ## NEXT
 
-The mixed-kind container STORE clusters from the BUILDFAIL survey of run
-`20261110-091117`: `test_hash_store_via_local_from_param_element` (`r =
-block[:attrs].dup; r["y"] = "2"`), `test_array_aset_boxed_index_widens`, and
-`test_string_hash_alias_block_param_store`. A store of a foreign KIND into a
-typed container (`Hash(Symbol, …)#[]=` given a String key, `Array(Int64)#[]=`
-given a String value) is the boxed-container model BLOCKERS.md records, but
-these also fail with the store written DIRECTLY through the element read
-(`block[:attrs]["y"] = "2"`), which is the cheaper first slice. Cheapest
-experiment: emit that direct form (`bin/spinel --target crystal ... -S`),
-`crystal build` it, and read the first error to learn whether the store reaches
-the literal and which arm (`sp_hash_store_any`/`sp_store_any`) was chosen; then
-decide between a pre-pass that widens the literal (as `cr_const_hash_widens`
-does for constants) and the full boxed model. A named refusal is the fallback.
+`test_string_hash_alias_block_param_store` (BUILDFAIL: `expected argument #2 to
+'Hash(Symbol, Array(SpValue))#[]=' ... not String`, again the
+`sp_hash_store_any` fall-through). Its receiver is a LOCAL bound to a hash
+literal (`options = { dirs: [] }`) that another name aliases (`g = options`),
+so unlike the two `block[:attrs]` programs the literal is reachable through the
+existing `cr_mark_hash_box` LOCAL path (`hash_box_locals`). Cheapest experiment:
+emit the program, hand-patch `options = { sp_box(:dirs) => sp_box(Array(SpValue).new) }`
+(the local boxed) and the read/store sites, `crystal build`, and diff against
+CRuby; if the boxed local works, gate the mark on the observed store evidence
+(`g[:dirs] = g.delete(:name)` storing a foreign kind into a boxed-local's
+element). If the reads need an unboxing element arm, park it under the
+boxed-container model next to `test_hash_store_via_local_from_param_element`
+and take the nilable-parameter model for `issue_3211`.
 One program's mechanism per turn.
 
 ## Tree note (other writer)

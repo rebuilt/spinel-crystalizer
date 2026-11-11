@@ -101,6 +101,11 @@ typedef struct {
                               handed to a parameter that stores foreign
                               key/value kinds (`push_widened`). Keyed "n<id>"
                               by cr_scan_hash_arg_boxing. */
+  NameSet arr_box_lits;    /* array LITERAL node ids emitted as the boxed
+                              Array(SpValue) because the callee stores a value
+                              of another kind into it (`h[i] = v`, Ruby widens
+                              in place) and Crystal cannot widen Array(T).
+                              Keyed "n<id>" by cr_scan_array_store_boxing. */
   NameSet hash_box_locals; /* the same widening for a local bound to such a
                               literal and handed to such a parameter: its
                               literals box and its slot is a poly_hashes pin. */
@@ -4761,6 +4766,95 @@ static void cr_scan_hash_arg_boxing(CrGen *g) {
           }
         }
       }
+    }
+  }
+}
+
+/* The callee parameter a store VALUE resolves to: `h[i] = v` stores the
+   parameter `v`, and `h[i] = (x; v)` does too (a parenthesised sequence answers
+   its last statement). Returns -1 when the value is not a bare parameter read. */
+static int cr_store_value_param(CrGen *g, Scope *callee, int val, int argc,
+                                const int *argv) {
+  val = cr_seq_value(g, val);
+  if (val < 0 || nt_kind(g->nt, val) != NK_LocalVariableReadNode) return -1;
+  const char *vn = nt_str(g->nt, val, "name");
+  if (!vn || !callee || !callee->pnames) return -1;
+  for (int j = 0; j < callee->nparams && j < argc; j++)
+    if (callee->pnames[j] && sp_streq(callee->pnames[j], vn)) return j;
+  return -1;
+}
+
+/* Ruby widens a container in place when a store puts a value of another kind
+   into it (`a[i] = v` on an Array(Int64) holding a String), and Crystal cannot
+   widen a typed Array(T): `Array(Int64)#[]=` refuses the String, which is why
+   the generic sp_hash_store_any fallback cannot compile. The caller's FRESH
+   array literal is the one place the widening can be done exactly (nothing else
+   observes it), so it takes the boxed Array(SpValue) spelling when the callee
+   stores a foreign kind into it. Gated on the store's value resolving to a
+   callee PARAMETER whose type at THIS call site has a concrete spelling that
+   matches no element of the literal: a call site whose kinds agree keeps its
+   concrete spelling, so no program that builds today changes shape. */
+static void cr_scan_array_store_boxing(CrGen *g) {
+  const NodeTable *nt = g->nt;
+  for (int id = 0; id < nt->count; id++) {
+    if (nt_kind(nt, id) != NK_CallNode) continue;
+    int argc = 0;
+    const int *argv = call_args(nt, id, &argc);
+    if (argc <= 0 || !argv) continue;
+    const char *nm = nt_str(nt, id, "name");
+    if (!nm) continue;
+    int recv = nt_ref(nt, id, "receiver");
+    TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+    Scope *callee = cr_callee_scope(g, nm, rt, recv < 0);
+    if (!callee) callee = cr_constructor_scope(g, nm, recv);
+    if (!callee || !callee->pnames || callee->body < 0) continue;
+    for (int x = 0; x < nt->count; x++) {
+      if (nt_kind(nt, x) != NK_CallNode) continue;
+      if (comp_scope_of(g->c, x) != callee) continue;
+      const char *cn = nt_str(nt, x, "name");
+      if (!cn || !sp_streq(cn, "[]=")) continue;
+      int sr = cr_seq_value(g, nt_ref(nt, x, "receiver"));
+      if (sr < 0 || nt_kind(nt, sr) != NK_LocalVariableReadNode) continue;
+      const char *rn = nt_str(nt, sr, "name");
+      if (!rn) continue;
+      int pi = -1;
+      for (int j = 0; j < callee->nparams; j++)
+        if (callee->pnames[j] && sp_streq(callee->pnames[j], rn)) { pi = j; break; }
+      if (pi < 0 || pi >= argc) continue;
+      int lit = cr_seq_value(g, argv[pi]);
+      if (lit < 0 || nt_kind(nt, lit) != NK_ArrayNode) continue;
+      int en = 0;
+      const int *els = nt_arr(nt, lit, "elements", &en);
+      if (en <= 0) continue;
+      int splat = 0;
+      for (int i = 0; i < en; i++)
+        if (nt_kind(nt, els[i]) == NK_SplatNode) splat = 1;
+      if (splat) continue;
+      /* `h[i] = v` is a CallNode named "[]=" whose arguments are the index and
+         the value. */
+      int sargc = 0;
+      const int *sargv = call_args(nt, x, &sargc);
+      if (sargc < 2 || !sargv) continue;
+      int vi = cr_store_value_param(g, callee, sargv[1], argc, argv);
+      if (vi < 0) continue;
+      int src = argv[vi];
+      if (src < 0 || nt_kind(nt, src) == NK_SplatNode) continue;
+      Buf vb; memset(&vb, 0, sizeof vb);
+      int have = cr_map_type(g, comp_ntype(g->c, src), &vb) && vb.p;
+      if (!have) { free(vb.p); continue; }
+      int matches = 0;
+      for (int i = 0; i < en && !matches; i++) {
+        Buf eb; memset(&eb, 0, sizeof eb);
+        if (cr_map_type(g, comp_ntype(g->c, els[i]), &eb) && eb.p &&
+            strcmp(eb.p, vb.p) == 0)
+          matches = 1;
+        free(eb.p);
+      }
+      free(vb.p);
+      if (matches) continue;
+      char k[24];
+      snprintf(k, sizeof k, "n%d", lit);
+      nameset_add_copy(&g->arr_box_lits, k);
     }
   }
 }
@@ -12228,6 +12322,22 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
         }
         buf_puts(b, "] of SpValue");
         return;
+      }
+      /* A literal the callee stores a foreign kind into (`h[i] = "y"` on an
+         Array(Int64)): Ruby widens it in place and Crystal cannot, so it takes
+         the boxed carrier the store has an overload for (cr_scan_array_store_boxing). */
+      {
+        char ak[24];
+        snprintf(ak, sizeof ak, "n%d", id);
+        if (nameset_has(&g->arr_box_lits, ak) && n > 0) {
+          buf_puts(b, "([");
+          for (int i = 0; i < n; i++) {
+            if (i) buf_puts(b, ", ");
+            cr_emit_boxed(g, els[i], b);
+          }
+          buf_puts(b, "] of SpValue)");
+          return;
+        }
       }
       if (n == 0) {
         /* Crystal cannot infer an empty literal's element type. `[] of T` is the
@@ -33373,6 +33483,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_gap_arrays(&g);
   cr_scan_gap_ivars(&g);
   cr_scan_hash_arg_boxing(&g);
+  cr_scan_array_store_boxing(&g);
   cr_scan_rb_backtrace(&g);
   cr_scan_random(&g);
   cr_scan_argf(&g);

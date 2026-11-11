@@ -7877,6 +7877,37 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 884: a foreign-kind `param[i] = v` store boxes the caller's array literal (1 BUILDFAIL→PASS) (2026-11-10)
+
+`def put(h, i, v); h[i] = v; h; end` is emitted with `h`/`v` untyped, so each
+call site instantiates it for its own argument types, and the store goes through
+the unconditional `sp_hash_store_any` helper. Its generic overload's fall-through
+arm is `hh[k] = v`, which cannot type-check when the receiver union holds a typed
+`Array(Int64)` and the value is a String: `expected argument #2 to
+'Array(Int64)#[]=' to be Array(Int64) or Int64, not String`. Ruby widens a
+container in place; Crystal cannot widen a typed `Array(T)`. The widening has to
+happen at the CALLER, where the value's type is known exactly:
+`cr_scan_array_store_boxing` walks every call whose argument is a FRESH non-empty
+array literal, finds a `[]=` in the callee whose receiver is a local read of that
+parameter, and — when the store's value resolves (through a parenthesised
+sequence) to another callee parameter whose type at THIS call site has a
+concrete spelling matching no element of the literal — marks the literal. The
+`NK_ArrayNode` emission then spells it `([sp_box(e0), …] of SpValue)`,
+evaluating the elements in Ruby's left-to-right order. A call site whose kinds
+agree keeps its concrete `Array(Int64)` spelling, so nothing that builds today
+changes shape. Manifest delta is exactly one program,
+`test_array_aset_boxed_index_widens`, which goes BUILDFAIL→PASS byte-identical to
+CRuby over its five call sites (two of which stay concrete). A 7-program
+`*aset*`/store/push subset reports exactly that one transition and no other
+status change. The hash twin (`test_hash_store_via_local_from_param_element`)
+was measured and deferred: hand-boxing only the inner `:attrs` literal still
+fails with `undefined method '[]=' for Symbol`, because the store's receiver is
+a `Symbol | Hash(SpValue, SpValue)` union and the generic fall-through compiles
+for the whole union — that slice needs the parked boxed-container model. Gate
+green (`JOBS=12`; manifest PASS, inventory PASS at 32 rows, ledger
+agree=109 refuse=18 diverge=2). Counts at HEAD: **PASS 1,802 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 174 / REFUSED 7,149**.
+
 ### M3 iteration 883: a stored blockless pair enumerator is Ruby's Enumerator (1 BUILDFAIL→PASS) (2026-11-10)
 
 The blockless `each_with_index` arm always materialized an

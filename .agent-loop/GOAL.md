@@ -3535,6 +3535,20 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       a 143-program `each_with_index`/enumerator/with_index subset with no other
       transition, so the next adoption should read **PASS 1,801 / DIFF 32 /
       BUILDFAIL 175 / REFUSED 7,149**.
+      Iteration 884 lands the array half of the mixed-kind container STORE
+      cluster: `cr_scan_array_store_boxing` boxes a FRESH array literal argument
+      whose callee stores a value of another kind into it (`h[i] = v`, the value
+      resolving to a callee parameter whose call-site type matches no element),
+      because Ruby widens the container in place and a typed `Array(Int64)#[]=`
+      refuses the String — the manifest delta is exactly
+      `test_array_aset_boxed_index_widens`, which goes BUILDFAIL→**PASS** over a
+      7-program `*aset*`/store/push subset with no other transition, so the next
+      adoption should read **PASS 1,802 / DIFF 32 / BUILDFAIL 174 / REFUSED
+      7,149**. The HASH twin was measured the same turn and deferred: hand-boxing
+      only the inner `:attrs` literal still fails `undefined method '[]=' for
+      Symbol`, since the store's receiver is a `Symbol | Hash(SpValue,
+      SpValue)` union and the generic fall-through compiles for the whole union
+      — that slice needs the parked boxed-container model.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:
