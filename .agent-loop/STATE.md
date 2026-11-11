@@ -1,9 +1,9 @@
 # Loop state
 
-Last updated: 2026-11-11 (iteration 915: the element-wise rebox for
-`instance_variable_set` into a boxed carrier — no PASS change, the target
-`test_ivar_set_array_widen.rb` now stops on ONE named seam, `freeze`)
-Base commit: `099b89385` (iteration 914; this commit adds 915)
+Last updated: 2026-11-11 (iteration 916: the frozen model for a user object --
+8 REFUSED->PASS, one REFUSED->DIFF whose inventory row is owed, four
+REFUSED->BUILDFAIL exposures at each program's next seam)
+Base commit: `4ef91be92` (iteration 915; this commit adds 916)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -65,6 +65,44 @@ REFUSED **7,150** (2,009 emitted). Corpus is
 **9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from run
 `20261110-091117` (1,797 PASS) and is UNCHANGED since (no full run has been
 adopted).
+
+Status (iteration 916 (loop 35), 2026-11-11): **the frozen model for a user
+object (8 REFUSED→PASS), the frontier's assigned item.**
+A program that mentions `freeze`/`FrozenError` now emits `class FrozenError <
+Exception` plus `module SpFrz` (an identity registry: `Reference#object_id`,
+`hash` for a value type) with `freeze` (answers the receiver), `frozen?` and
+`check` raising Ruby's `can't modify frozen <class>: <inspect>`. The
+`freeze`/`frozen?` call arms claim a definite user object or a poly/unknown
+(non-nilable, non-boxed) receiver, a bare call is `self`, and a program-defined
+method still wins; the static answers for immediates and no-freeze programs are
+untouched. Mutations check at the WRITE, not at method entry: the plain ivar
+write and its value-position twin (`def poke = (@x = 2)`, a separate arm), the
+compound write, the synthesized attr writer, a Struct's member writer and its
+`[]=` overloads, and `sp_ivar_set` (after the caller evaluated the value, as
+Ruby does). Emitter gaps fixed on the way: `initialize` must not be wrapped
+(Crystal's not-initialized check), `e.message`'s class-name fallback is a
+non-nil String so the union-`sub` refusal no longer claims it,
+`sp_store_insert_any` applies Ruby's insert rule (pad with nil; negative index
+from the end + 1) on the boxed carrier, a value-position `repeated_permutation`
+answers its receiver, a non-literal-Symbol `instance_variable_set/get` refuses
+by name, and the `sp_ivar_set`/`sp_ivar_get` receiver is parenthesized (a
+multi-line `case` receiver broke the argument list).
+
+Measured over the 856-program freeze/insert/permutation subset and 168 further
+`instance_variable_*`/`FrozenError` programs: **8 REFUSED→PASS**
+(`bareword_freeze`, `freeze_user_object`, `frozen_instance_variable_set`,
+`issue_3078`, `ivar_set_array_widen`, `object_freeze_flag`,
+`object_identity_predicates`, `user_value_object_freeze`) with **0 PASS
+regressions**; 1 REFUSED→**DIFF** (`dir_entries_children`, whose inventory row
+is OWED at the next adoption: CRuby's `No such file or directory @
+dir_initialize - …` against Crystal's `Error opening directory: …`) and 4
+REFUSED→BUILDFAIL exposures at each program's next seam
+(`gc_ivar_set_receiver_root`, `iter_elem_handed_to_appender`,
+`sort_block_nil_answer`, `string_concat_value_snapshot`). `poly_ivar_set_frozen`
+stays REFUSED on the parked Struct value model. Manifest delta is exactly 36
+programs, all reviewed. Gate green. Counts at HEAD: **PASS 1,845 / DIFF 33 /
+EXITDIFF 2 / BUILDFAIL 143 / REFUSED 7,137** (2,023 emitted). See
+`experiments/2026-11-11-frozen-object-model.md`.
 
 Status (iteration 915 (loop 34), 2026-11-11): **the element-wise rebox for
 `instance_variable_set` into a boxed carrier (no PASS change).**
@@ -708,34 +746,35 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 (iteration 886) and `experiments/2026-11-10-lgamma-sign-baseline-restore.md`.
 
 ## NEXT
-Take the **frozen model for a user object** — the one seam
-`test/ivar_set_array_widen.rb` now stops on (`freeze if @a.size > 4`; Crystal's
-Object has no `freeze`), and the same shape `test/poly_ivar_set_frozen.rb`
-needs (survey `20261111-060621`: both REFUSED). Four corpus programs are
-REFUSED today on it: `test_bareword_freeze`, `test_freeze_user_object`,
-`test_poly_ivar_set_frozen` and `test_ivar_set_array_widen`.
 
-Measured scope (do it as one rung, measured first in `/tmp/exp/`): a per-object
-frozen bit gated on a program that mentions `freeze` (a bare `freeze` is
-`self.freeze`; Ruby answers self), `frozen?` reading it, and every mutation
-path — an ivar write, an attr writer, `instance_variable_set`, and the
-container mutators a frozen object owns — raising Ruby's `FrozenError` with
-CRuby's message (`can't modify frozen <Class>: #<Class:0xADDR @x=1, …>`; the
-address is normalised by the tests' own `sub(/0x[0-9a-f]+/, '0xADDR')`). The
-class name must render through the existing `sp_ruby_class_name` /
-`SpNamedError` machinery (`FrozenError` is not a Crystal exception class;
-iteration 519's per-name class is the precedent), and
-`test_poly_ivar_set_frozen` also needs a Struct constructor that nil-fills
-omitted members (the analyzer omits them; Crystal's synthesized constructor
-requires every member). A program-defined `freeze` (`class OwnFreeze`) must
-still win.
+Take the **mutable-String block-parameter marking** — the seam two of the
+frozen rung's REFUSED→BUILDFAIL exposures stop on, measured together as one
+rung: `test/iter_elem_handed_to_appender.rb` and
+`test/string_concat_value_snapshot.rb` both hold `[+ "r"]` elements (SpStr) and
+hand the block parameter to a method whose parameter the emitter spells
+`String`, so `gc(e__bp40)` / `r.concat(x)` fail with "expected String, not
+SpStr". `cr_scan_spstr_params` already marks a METHOD parameter; the block
+parameter `e`/`x` must be marked from the receiver's element kind (`+ "…"`
+literal, `cr_value_is_spstr`) and the callee's parameter widened (or the
+argument converted) so the handle stays shared, which is what those two tests
+assert. Measure in `/tmp/exp/` first and gate it so a plain-String element
+keeps its current spelling.
 
-Do NOT emit `freeze` as an identity: mutation after freeze is observable
-(FrozenError), and a silent no-op is a wrong answer. The measured alternative
-if this rung is too large — the boxed array `==`/identity surface that blocked
-the UNGATED poly-array declaration (the 4 REFUSED→DIFF programs named in
-`experiments/2026-11-11-ivar-set-boxed-carrier-rebox.md`) — may be a smaller
-step, but it buys no PASS on its own today.
+Alternative if that is larger than it looks: `test/sort_block_nil_answer.rb`
+stops on the `sp_min_cmp(...) do |a, b|` block after its `e.message.sub` now
+emits — size that seam before choosing. The frozen rung's other exposure,
+`test/gc_ivar_set_receiver_root.rb`, stops on a blockless `each_with_index.map`
+block arity and is a separate item.
+
+`test_dir_entries_children` is a new DIFF (REFUSED→DIFF from iteration 916,
+`error-message-text`/environmental family): its inventory row is OWED at the
+next adoption, as is the stale `test_nil_narrowing_flag_window` row's removal
+and the iteration-913 DIFF row (`test_ivar_recv_before_boxed_index_user_brackets`).
+
+Planned residual (no corpus program): an `instance_variable_set` into a boxed
+HASH carrier (`Hash(SpValue, SpValue)`) still refuses by name — it needs an
+`sp_boxed_hash` helper (or the boxed container model).
+
 
 Unchanged frontier note (measured 2026-11-11 over run `20261111-060621`, 146
 BUILDFAIL rows): the >= 2 clusters are all parked — `[] for Int64`

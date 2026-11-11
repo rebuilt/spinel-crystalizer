@@ -3145,6 +3145,17 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       **1,837 PASS, DIFF 32**, BUILDFAIL **139**, REFUSED **7,150** (one
       inventory row still OWED at adoption,
       `test_ivar_recv_before_boxed_index_user_brackets`).
+      Iteration 916 lands the frozen model for a user object (a gated
+      `FrozenError` class plus the `SpFrz` identity registry, `freeze`/
+      `frozen?` call arms, and write-site checks on ivar/attr/Struct-member/
+      `instance_variable_set` mutations, with Ruby's message through
+      `inspect`), fixing five emitter gaps it exposed (the `initialize`
+      sequence, the endless-def value arm, `e.message`'s non-nil fallback,
+      Ruby's boxed `Array#insert` padding, and a value-position
+      `repeated_permutation`): **8 REFUSED→PASS** with 0 PASS regressions, one
+      REFUSED→DIFF (`test_dir_entries_children`, row OWED) and four
+      REFUSED→BUILDFAIL exposures at each program's next seam, so HEAD reads
+      **1,845 PASS, DIFF 33**, BUILDFAIL **143**, REFUSED **7,137**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

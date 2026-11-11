@@ -8293,6 +8293,60 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 916 (loop 35): the frozen model for a user object (8 REFUSED→PASS) (2026-11-11)
+
+Ruby's per-object frozen bit is observable through three surfaces: `freeze`
+(answers the receiver), `frozen?` (reads the bit) and a mutation (raises
+`FrozenError`). Crystal has no `freeze`, no `frozen?` and no `FrozenError`, so
+every program that froze an object was REFUSED. A gated runtime now carries the
+state: `class FrozenError < Exception` (Ruby-named, unless a user class of that
+name wins) plus `module SpFrz` with an identity registry — `Reference#object_id`
+where it exists, `hash` for a value type — and `freeze`/`frozen?`/`check`
+(`can't modify frozen <Ruby class name>: <inspect>`, and Crystal's default
+`inspect` is exactly Ruby's `#<Sealed:0x… @x=1, @tag="s">`). The module and the
+exception class are emitted once for a program that mentions `freeze` or names
+`FrozenError`; `cr_exception_name` maps `FrozenError` to it, so a `rescue
+FrozenError` clause works.
+
+The call arms claim `freeze`/`frozen?` on a definite user object or a
+poly/unknown (not nilable, not boxed) receiver, with `self` for a bare call; the
+static `frozen?` answer for immediates and the "no freeze call in the program"
+false answer keep their own paths, and a program-defined method still wins.
+Mutations check at the WRITE, not at method entry, so a read before a frozen
+error keeps Ruby's observable order: the plain ivar write and its
+value-position twin emit `(SpFrz.check(self); @x = v)`, the compound arithmetic
+write the same, the synthesized attr writer and a Struct's member writer plus
+its `[]=` overloads emit the check line, and `sp_ivar_set` checks after its
+caller has evaluated the value (Ruby evaluates the value first too).
+
+Five emitter gaps the rung exposed were fixed: the `initialize` write must not
+be wrapped (Crystal's not-initialized analysis rejects a sequence there), the
+ENDLESS-def body goes through the value-position arm (`def poke = (@x = 2)`),
+`e.message`'s class-name fallback is a non-nil String so the union-`sub` refusal
+no longer claims it, `sp_store_insert_any` now applies Ruby's insert rule
+(pad with nil, negative index from the end + 1) on the boxed carrier, and a
+value-position `repeated_permutation` answers its receiver. A non-literal-Symbol
+`instance_variable_set/get` now refuses by name instead of shipping a native
+Crystal call, and the `sp_ivar_set`/`sp_ivar_get` receiver is parenthesized (a
+multi-line `case` receiver broke the argument list).
+
+Measured over the 856-program freeze/insert/permutation-named subset and the
+168 further `instance_variable_*`/`FrozenError` programs: **8 REFUSED→PASS**
+(`bareword_freeze`, `freeze_user_object`, `frozen_instance_variable_set`,
+`issue_3078`, `ivar_set_array_widen`, `object_freeze_flag`,
+`object_identity_predicates`, `user_value_object_freeze`), no PASS regression,
+one REFUSED→DIFF (`dir_entries_children`, whose `e.message.sub` now emits and
+shows Crystal's directory-error text; its inventory row is owed at the next
+adoption) and four REFUSED→BUILDFAIL exposures at each program's next seam
+(`gc_ivar_set_receiver_root`, `iter_elem_handed_to_appender`,
+`sort_block_nil_answer`, `string_concat_value_snapshot`). The manifest delta is
+exactly 36 programs (freeze users, `instance_variable_*` users, message-`sub`
+users and insert users). `poly_ivar_set_frozen` stays REFUSED on the parked
+Struct value model (the analyzer adds its `instance_variable_set` name to the
+Struct's ivar list, and a Struct cannot carry a dynamic ivar). Gate green.
+Counts at HEAD: **PASS 1,845 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 143 / REFUSED
+7,137**. Recorded in `experiments/2026-11-11-frozen-object-model.md`.
+
 ### M3 iteration 915 (loop 34): an element-wise rebox for `instance_variable_set` into a boxed carrier (no PASS change) (2026-11-11)
 
 Iteration 914 refused by name the shape the rung

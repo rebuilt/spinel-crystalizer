@@ -364,6 +364,12 @@ typedef struct {
   int uses_exc_eq;      /* an exception ==/!= went through sp_exc_eq (Ruby's
                            class+message comparison). */
   int uses_detailed_message; /* Exception#detailed_message was emitted (Ruby 3.2). */
+  int uses_frozen_model; /* a `freeze`/`frozen?` on a user object went through
+                            the runtime SpFrz registry (the module is emitted
+                            then), and its mutation sites carry a frozen check. */
+  int uses_frozen_error; /* the program names FrozenError (or freezes something):
+                            the runtime declares the Ruby-named exception class,
+                            which Crystal has no counterpart for. */
   int uses_named_error; /* a builtin exception class whose Crystal spelling is a
                            DIFFERENT class was raised; SpNamedError (carrying the
                            RUBY name) and the name helpers are appended then. */
@@ -857,6 +863,9 @@ typedef struct {
                            rewrite, innermost last: a ReturnNode whose ancestor
                            chain reaches one of these is the rewritten one. */
   int n_ens_ret;
+  int uses_store_insert_any; /* Array#insert landed in the boxed carrier (its
+                                own helper, gated separately so the push helper's
+                                text does not move for every boxing program). */
   int uses_store_any;  /* a push/insert on a receiver whose emitted array may
                           be the boxed carrier was emitted; the overload pair
                           that boxes only for Array(SpValue) is appended. */
@@ -5321,7 +5330,12 @@ static void cr_scan_freeze_facts(CrGen *g) {
       if (n && (sp_streq(n, "freeze") || sp_streq(n, "freeze!")))
         g->has_freeze_call = 1;
     }
+    if (k == NK_ConstantReadNode || k == NK_ConstantPathNode) {
+      const char *n = nt_str(nt, i, "name");
+      if (n && sp_streq(n, "FrozenError")) g->uses_frozen_error = 1;
+    }
   }
+  if (g->has_freeze_call) g->uses_frozen_error = 1;
 }
 
 /* What a bare container literal creates, and therefore what a slot receiving it
@@ -10159,6 +10173,10 @@ static const char *cr_exception_name(CrGen *g, const char *ruby) {
      and Crystal raises DivisionByZeroError. Both catch the same condition. */
   if (sp_streq(ruby, "ZeroDivisionError")) return "DivisionByZeroError";
   if (sp_streq(ruby, "StopIteration")) return "StopIteration";
+  /* Crystal has no FrozenError; the emitter declares one (with Ruby's name) when
+     the program freezes an object or names the class, so a rescue clause and a
+     raised frozen mutation agree. */
+  if (sp_streq(ruby, "FrozenError")) return "FrozenError";
   return NULL;
 }
 
@@ -13595,6 +13613,21 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
         buf_puts(b, "nil");
         return;
       }
+      int frzchk3 = 0;
+      {
+        Scope *wsc = comp_scope_of(g->c, id);
+        if (g->has_freeze_call && wsc && wsc->class_id >= 0 &&
+            !wsc->is_cmethod && wsc->class_id < g->c->nclasses &&
+            !(wsc->name && sp_streq(wsc->name, "initialize"))) {
+          ClassInfo *wci0 = &g->c->classes[wsc->class_id];
+          if (!wci0->is_value_type && !wci0->is_struct && !wci0->is_data) {
+            frzchk3 = 1;
+            g->uses_frozen_model = 1;
+            g->uses_frozen_error = 1;
+          }
+        }
+      }
+      buf_puts(b, frzchk3 ? "(SpFrz.check(self); " : "");
       buf_puts(b, "(");
       buf_puts(b, inm);
       buf_puts(b, " = ");
@@ -13624,7 +13657,7 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
             buf_puts(b, ".to_i64");
         }
       }
-      buf_puts(b, ")");
+      buf_puts(b, frzchk3 ? "))" : ")");
       return;
     }
     case NK_LocalVariableWriteNode: {
@@ -17501,11 +17534,28 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
     }
     if (sp_streq(name, "repeated_permutation") && argc == 1) {
       if (block >= 0) {
-        cr_emit_recv(g, recv, b);
-        buf_puts(b, ".repeated_permutations(");
-        cr_emit_expr(g, argv[0], b);
-        buf_puts(b, ").each");
-        cr_emit_block(b, g, block, 0, recv, name);
+        /* Ruby's block form answers the RECEIVER while Crystal's `each`
+           answers nil, so a value use binds the receiver once and answers it
+           after the iteration. A block that can `break` keeps the plain
+           spelling (the break VALUE is then Ruby's answer). */
+        if (g->cur_ctx.value &&
+            !cr_node_has_kind(g->nt, block, NK_BreakNode, 0)) {
+          char rpt[48];
+          snprintf(rpt, sizeof rpt, "__cr_rp%d", g->tmp_seq++);
+          buf_printf(b, "(%s = ", rpt);
+          cr_emit_recv(g, recv, b);
+          buf_printf(b, "; %s.repeated_permutations(", rpt);
+          cr_emit_expr(g, argv[0], b);
+          buf_puts(b, ").each");
+          cr_emit_block(b, g, block, 0, recv, name);
+          buf_printf(b, "; %s)", rpt);
+        } else {
+          cr_emit_recv(g, recv, b);
+          buf_puts(b, ".repeated_permutations(");
+          cr_emit_expr(g, argv[0], b);
+          buf_puts(b, ").each");
+          cr_emit_block(b, g, block, 0, recv, name);
+        }
       } else {
         buf_puts(b, "Enumerator.new(");
         cr_emit_recv(g, recv, b);
@@ -17983,8 +18033,8 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
     if (!(elem_read && strish) &&
         (cr_recv_pin_kind(g, recv) == 1 || it == TY_POLY_ARRAY || poly_ins ||
          cr_value_emitted_union(g, recv))) {
-      g->uses_store_any = 1;
-      buf_puts(b, "sp_store_insert_any(");
+      g->uses_store_insert_any = 1;
+      buf_puts(b, "sp_store_insert_ruby(");
       cr_emit_recv(g, recv, b);
       buf_puts(b, ", ");
       cr_emit_expr(g, argv[0], b);
@@ -22615,9 +22665,9 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       comp_ntype(g->c, argv[0]) == TY_SYMBOL &&
       !cr_user_method_ok(g, name, srt, 0)) {
     g->uses_ivar_get = 1;
-    buf_puts(b, "sp_ivar_get(");
+    buf_puts(b, "sp_ivar_get((");
     cr_emit_recv(g, recv, b);
-    buf_puts(b, ", ");
+    buf_puts(b, "), ");
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ")");
     return 1;
@@ -22656,9 +22706,9 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       }
       g->uses_widen_boxed = 1;
     }
-    buf_puts(b, "sp_ivar_set(");
+    buf_puts(b, "sp_ivar_set((");
     cr_emit_recv(g, recv, b);
-    buf_puts(b, ", ");
+    buf_puts(b, "), ");
     cr_emit_expr(g, argv[0], b);
     if (carrier) {
       buf_puts(b, ", sp_box(sp_boxed_arr(");
@@ -22669,6 +22719,19 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       cr_emit_expr(g, argv[1], b);
       buf_puts(b, "))");
     }
+    return 1;
+  }
+  /* An instance_variable_set/get whose NAME is not a literal Symbol the
+     per-class writer/reader can be generated for (a computed name, or a name
+     passed as a parameter): Crystal's ivars are static, so the native method
+     does not exist at all. Name it instead of shipping a call Crystal rejects. */
+  if (recv >= 0 && block < 0 &&
+      (sp_streq(name, "instance_variable_set") ||
+       sp_streq(name, "instance_variable_get")) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    cr_mark_unsupportedf(g, id, "%s with a name that is not a literal Symbol "
+                              "(Crystal's ivars are static)", name);
+    buf_puts(b, "nil");
     return 1;
   }
   /* Zero-argument `count` on a union/poly receiver: Ruby dispatches on the
@@ -27239,7 +27302,17 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
                          (rrt == TY_SYM_POLY_HASH || rrt == TY_STR_POLY_HASH ||
                           rrt == TY_POLY_POLY_HASH);
       int msg = rn2 && sp_streq(rn2, "message") && rrt == TY_EXCEPTION;
-      recv_unionish = hash_generic || msg || srt == TY_POLY || srt == TY_UNKNOWN;
+      /* `e.message`/`e.to_s` is emitted with Ruby's CLASS-NAME fallback (a
+         non-nil String) when no program method of that name exists, so it is
+         not a union at all: a String method on it is exact. */
+      int msg_ok = rn2 && (sp_streq(rn2, "message") || sp_streq(rn2, "to_s")) &&
+                   rrecv >= 0 && comp_ntype(g->c, rrecv) == TY_EXCEPTION &&
+                   cr_node_is_pure_read(g, rrecv) &&
+                   !cr_any_method_named(g, rn2) &&
+                   !cr_user_method_ok(g, rn2, TY_EXCEPTION, 0);
+      if (msg_ok) msg = 0;
+      recv_unionish = hash_generic || msg ||
+                      ((srt == TY_POLY || srt == TY_UNKNOWN) && !msg_ok);
     }
   }
   /* The same shape for the other String methods whose union arm has no Crystal
@@ -30472,6 +30545,27 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
         return;
       }
     }
+    /* Ruby's per-object frozen state has no Crystal counterpart, but a user
+       object's `freeze`/`frozen?` is a program-wide fact (a registry keyed by
+       identity). A bare `freeze`/`frozen?` is self. Only a user object (or a
+       poly/unknown receiver) is claimed: an immediate value is answered
+       statically above, and a String/Range/Regexp literal keeps its own path. */
+    if (!user_meth && argc == 0 && block < 0 && g->has_freeze_call &&
+        (sp_streq(name, "freeze") || sp_streq(name, "frozen?"))) {
+      TyKind frt2 = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+      int obj = recv < 0 || ((!cr_recv_is_nilable(g, recv)) &&
+                             (ty_is_object(frt2) || frt2 == TY_POLY ||
+                              frt2 == TY_UNKNOWN));
+      if (obj) {
+        g->uses_frozen_model = 1;
+        g->uses_frozen_error = 1;
+        buf_printf(b, "SpFrz.%s(", name);
+        if (recv >= 0) cr_emit_recv(g, recv, b);
+        else buf_puts(b, "self");
+        buf_puts(b, ")");
+        return;
+      }
+    }
     /* A NILABLE receiver whose class defines `frozen?`: Ruby answers the
        class's method for an instance and NilClass#frozen? (`true`) for nil,
        while Crystal defines no `frozen?` on Nil, so the union has no single
@@ -32273,6 +32367,26 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
           free(st.p);
         }
       }
+      /* Ruby's frozen bit is checked at the MUTATION: a frozen object's ivar
+         write raises FrozenError (read-only methods are unaffected). The check is
+         gated on a program that freezes something and on an instance method of a
+         reference class, and it is a parenthesized sequence so the assignment
+         stays an expression (`y = (@x = 3)` keeps answering 3). */
+      int frzchk = 0;
+      {
+        Scope *wsc = comp_scope_of(g->c, id);
+        if (g->has_freeze_call && name && wsc && wsc->class_id >= 0 &&
+            !wsc->is_cmethod && wsc->class_id < g->c->nclasses &&
+            !(wsc->name && sp_streq(wsc->name, "initialize"))) {
+          ClassInfo *wci0 = &g->c->classes[wsc->class_id];
+          if (!wci0->is_value_type && !wci0->is_struct && !wci0->is_data) {
+            frzchk = 1;
+            g->uses_frozen_model = 1;
+            g->uses_frozen_error = 1;
+            buf_puts(b, "(SpFrz.check(self); ");
+          }
+        }
+      }
       buf_printf(b, "%s = ", name ? name : "");
       /* A nil-gap ivar (cr_scan_gap_ivars): its initialize literal carries the
          widened element type the declaration spells. */
@@ -32283,7 +32397,7 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
           if (cr_emit_gap_literal(g, val, cr_ivar_type(g, name), &lb)) {
             buf_puts(b, lb.p);
             free(lb.p);
-            buf_puts(b, "\n");
+            buf_puts(b, frzchk ? ")\n" : "\n");
             return;
           }
           free(lb.p);
@@ -32300,7 +32414,7 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
                           wsc->class_id < g->c->nclasses)
                              ? &g->c->classes[wsc->class_id] : NULL;
         if (wci && cr_emit_carrier_store(g, wci, name, val, b)) {
-          buf_puts(b, "\n");
+          buf_puts(b, frzchk ? ")\n" : "\n");
           return;
         }
       }
@@ -32321,6 +32435,7 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
             buf_puts(b, ".to_i64");
         }
       }
+      if (frzchk) buf_puts(b, ")");
       buf_puts(b, "\n");
       return;
     }
@@ -32368,6 +32483,21 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
         buf_puts(b, "\n");
         return;
       }
+      int frzchk2 = 0;
+      {
+        Scope *wsc2 = comp_scope_of(g->c, id);
+        if (g->has_freeze_call && wsc2 && wsc2->class_id >= 0 &&
+            !wsc2->is_cmethod && wsc2->class_id < g->c->nclasses &&
+            !(wsc2->name && sp_streq(wsc2->name, "initialize"))) {
+          ClassInfo *wc2 = &g->c->classes[wsc2->class_id];
+          if (!wc2->is_value_type && !wc2->is_struct && !wc2->is_data) {
+            frzchk2 = 1;
+            g->uses_frozen_model = 1;
+            g->uses_frozen_error = 1;
+            buf_puts(b, "(SpFrz.check(self); ");
+          }
+        }
+      }
       {
         /* A NILABLE ivar is declared `T?`, so Crystal's compound form has no
            non-nil receiver. Expand it with Ruby's runtime semantics: a nil
@@ -32390,13 +32520,13 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
           g->uses_class_render_type_error = 1;
           buf_printf(b, "%s = sp_nilint_op(%s, ", name, name);
           cr_emit_operand_nn(g, val, b);
-          buf_printf(b, ", \"%s\")\n", op);
+          buf_printf(b, ", \"%s\")%s\n", op, frzchk2 ? ")" : "");
           return;
         }
       }
       buf_printf(b, "%s %s= ", name ? name : "", op);
       cr_emit_expr(g, val, b);
-      buf_puts(b, "\n");
+      buf_puts(b, frzchk2 ? ")\n" : "\n");
       return;
     }
     case NK_LocalVariableOperatorWriteNode: {
@@ -33902,7 +34032,15 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
       if (ci->ivars[i9] && nameset_has(&g->ivar_set_names, ci->ivars[i9]))
         any_set = 1;
     if (any_set) {
-      buf_puts(b, "  def sp_ivar_set(name : Symbol, val : SpValue) : SpValue\n    case name\n");
+      /* Ruby checks the frozen bit when the write happens; the value argument
+         was already evaluated by the caller, so Ruby's evaluation order (value
+         first, then FrozenError) is preserved. */
+      if (g->has_freeze_call) {
+        g->uses_frozen_model = 1;
+        g->uses_frozen_error = 1;
+      }
+      buf_printf(b, "  def sp_ivar_set(name : Symbol, val : SpValue) : SpValue\n%s    case name\n",
+                 g->has_freeze_call ? "    SpFrz.check(self)\n" : "");
       for (int i9 = 0; i9 < ci->nivars; i9++) {
         const char *ivn = ci->ivars[i9];
         if (!ivn || !nameset_has(&g->ivar_set_names, ivn)) continue;
@@ -34242,6 +34380,11 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
         }
         if (seen) { free(t.p); continue; }               /* already emitted */
 
+        if (g->has_freeze_call && !ci->is_data) {
+          g->uses_frozen_model = 1;
+          g->uses_frozen_error = 1;
+          buf_puts(b, "    SpFrz.check(self)\n");
+        }
         buf_printf(b, "  def []=(key : Symbol, value : %s)\n    case key\n", t.p);
         for (int i = 0; i < ci->nivars; i++) {
           Buf m; memset(&m, 0, sizeof m);
@@ -34252,6 +34395,11 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
         }
         buf_puts(b, "    else raise NameError.new(\"no member '#{key}' in struct\")\n    end\n  end\n");
 
+        if (g->has_freeze_call && !ci->is_data) {
+          g->uses_frozen_model = 1;
+          g->uses_frozen_error = 1;
+          buf_puts(b, "    SpFrz.check(self)\n");
+        }
         buf_printf(b, "  def []=(key : String, value : %s)\n    case key\n", t.p);
         for (int i = 0; i < ci->nivars; i++) {
           Buf m; memset(&m, 0, sizeof m);
@@ -34262,6 +34410,11 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
         }
         buf_puts(b, "    else raise NameError.new(\"no member '#{key}' in struct\")\n    end\n  end\n");
 
+        if (g->has_freeze_call && !ci->is_data) {
+          g->uses_frozen_model = 1;
+          g->uses_frozen_error = 1;
+          buf_puts(b, "    SpFrz.check(self)\n");
+        }
         buf_printf(b, "  def []=(key : Int64, value : %s)\n", t.p);
         buf_printf(b, "    i = key < 0 ? key + %d : key\n", ci->nivars);
         buf_printf(b, "    if i < 0; raise IndexError.new(\"offset #{key} too small for struct(size:%d)\"); end\n", ci->nivars);
@@ -34594,7 +34747,14 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
     snprintf(wname, sizeof wname, "%s=", ci->writers[i]);
     int win = cr_body_last_defines(g->nt, barr, bn, wname);
     if (win >= 0 && nt_kind(g->nt, barr[win]) == NK_DefNode) continue;
-    buf_printf(b, "  def %s=(v)\n    @%s = v\n  end\n", ci->writers[i], ci->writers[i]);
+    /* Ruby's attr writer mutates the receiver's state, so a frozen object's
+       writer raises FrozenError exactly like the source-level ivar write. */
+    int frzw = g->has_freeze_call && !is_module && !ci->is_data &&
+               !ci->is_value_type;
+    if (frzw) { g->uses_frozen_model = 1; g->uses_frozen_error = 1; }
+    buf_printf(b, "  def %s=(v)\n%s    @%s = v\n  end\n",
+               ci->writers[i], frzw ? "    SpFrz.check(self)\n" : "",
+               ci->writers[i]);
   }
   /* A Struct block's literal-conditioned define_method calls: the analyzer
      registers no def for them, so synthesize the methods the interpreter
@@ -35454,6 +35614,43 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_struct_deconstruct(&g);
   cr_scan_last_match(&g);
   cr_scan_freeze_facts(&g);
+  /* Ruby's per-object frozen bit has no Crystal counterpart. A program that can
+     freeze carries a small runtime registry keyed by identity plus the
+     Ruby-named FrozenError class (Crystal has none); the checks land at the
+     mutation sites during emission. A user class of the same name wins. */
+  if (g.has_freeze_call || g.uses_frozen_error) {
+    g.uses_frozen_model = 1;
+    int user_frz_err = 0;
+    for (int ci = 0; ci < c->nclasses; ci++)
+      if (c->classes[ci].name && sp_streq(c->classes[ci].name, "FrozenError"))
+        user_frz_err = 1;
+    if (!user_frz_err) buf_puts(&b, "class FrozenError < Exception\nend\n\n");
+    buf_puts(&b,
+      "module SpFrz\n"
+      "  @@ids = Set(UInt64).new\n"
+      "  def self.key(o) : UInt64\n"
+      "    case o\n"
+      "    when Reference\n"
+      "      o.object_id\n"
+      "    else\n"
+      "      o.hash.to_u64\n"
+      "    end\n"
+      "  end\n"
+      "  def self.freeze(o : T) : T forall T\n"
+      "    @@ids << key(o)\n"
+      "    o\n"
+      "  end\n"
+      "  def self.frozen?(o) : Bool\n"
+      "    @@ids.includes?(key(o))\n"
+      "  end\n"
+      "  def self.check(o : T) : T forall T\n"
+      "    if frozen?(o)\n"
+      "      raise FrozenError.new(\"can't modify frozen \#{sp_ruby_class_name(o)}: \#{o.inspect}\")\n"
+      "    end\n"
+      "    o\n"
+      "  end\n"
+      "end\n\n");
+  }
   cr_scan_spstr_params(&g);
   cr_scan_nilable_params(&g);
   cr_scan_str_iter_block_risk(&g);
@@ -40442,7 +40639,29 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  a.insert(i, x)\n"
     "  a\n"
     "end\n\n");
-
+  /* Ruby's Array#insert GROWS the array: a positive index past the end pads
+     with nils, and a negative index counts from the end + 1 (insert(-1) is an
+     append). Crystal's insert raises on the first and reads the second
+     differently. The boxed carrier holds nil, so the rule is expressible. The
+     helper is separate from the push block above so a push-only program's
+     emitted text does not move. */
+  if (g.uses_store_insert_any) buf_puts(&b,
+    "def sp_store_insert_ruby(a : Array(SpValue), i, x)\n"
+    "  n = a.size\n"
+    "  pos = i < 0 ? n + 1 + i.to_i64 : i.to_i64\n"
+    "  if pos < 0\n"
+    "    raise IndexError.new(\"index \#{i} too small for array; minimum: \#{-(n + 1)}\")\n"
+    "  end\n"
+    "  while a.size < pos\n"
+    "    a << sp_box(nil)\n"
+    "  end\n"
+    "  a.insert(pos, sp_box(x))\n"
+    "  a\n"
+    "end\n"
+    "def sp_store_insert_ruby(a : Array(T), i, x : T) forall T\n"
+    "  a.insert(i, x)\n"
+    "  a\n"
+    "end\n\n");
   /* SpStr IS a SpValue::Raw member, so the boxed element keeps the handle
      itself: a later in-place append through the box (`sp_shovel_boxed`'s SpStr
      arm) must mutate the same buffer, not a SpBox wrapper it cannot see.
