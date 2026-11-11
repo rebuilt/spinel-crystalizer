@@ -3135,7 +3135,16 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_super_initialize_begin_else`,
       `test_super_initialize_tail_rescue_mod`) with 2 BUILDFAIL→DIFF steps
       whose inventory rows are owed at adoption, so HEAD reads **1,836 PASS,
-      DIFF 33**, BUILDFAIL **139**, REFUSED **7,150**.
+      DIFF 33**, BUILDFAIL **139**, REFUSED **7,150**. Iteration 914 gives the
+      per-class `sp_ivar_set` an arm for a CONTAINER-typed ivar
+      (`cr_ivar_slot_type` spells the declaration's own slot type, so a
+      concrete container unboxes through `sp_unbox_as`, a `TY_POLY` slot keeps
+      the boxed value, a Symbol slot reads `raw.as(Symbol)`, and a boxed
+      carrier is refused by name) — `test_array_push_stmt_ivar_set_by_name`
+      DIFF→PASS with the manifest delta exactly that program, so HEAD reads
+      **1,837 PASS, DIFF 32**, BUILDFAIL **139**, REFUSED **7,150** (one
+      inventory row still OWED at adoption,
+      `test_ivar_recv_before_boxed_index_user_brackets`).
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

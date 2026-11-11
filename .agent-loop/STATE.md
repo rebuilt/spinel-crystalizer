@@ -1,8 +1,8 @@
 # Loop state
 
-Last updated: 2026-11-11 (iteration 913: inherited initializers and
-self-referential ones — 5 BUILDFAIL→PASS)
-Base commit: `8304d1cb8` (iteration 910; this commit adds 911–913)
+Last updated: 2026-11-11 (iteration 914: the `sp_ivar_set` arm for a
+container-typed ivar — 1 DIFF→PASS)
+Base commit: `8304d1cb8` (iteration 910; this commit adds 911–914)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -10,7 +10,7 @@ item and the exact read ranges; the per-iteration status history moved to
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,797** adopted from the driver's FULL run `20261110-091117` (taken at
 the iteration-878 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions;
-Crystal 1.19.1, the driver's PATH compiler). **1,836 at HEAD** (iterations 880,
+Crystal 1.19.1, the driver's PATH compiler). **1,837 at HEAD** (iterations 880,
 881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896, 897,
 898, 899 and 901 landed after it, and iteration 900; iteration 886
 restored the two regressions the driver's run `20261110-191314` reported;
@@ -50,16 +50,42 @@ inherited initializers (a subclass's own `initialize` that skips an ancestor's
 ivar makes it nilable, and the poly-ivar branch no longer re-declares an
 inherited slot) and self-referential initializer values (a `self.m(...)` call
 inside `initialize` is emitted bare; an ivar assigned a value mentioning `self`
-is seeded with `uninitialized(T)`); DIFF
-**33** (0 fixable; two rows OWED at adoption for iteration 913's
-BUILDFAIL→DIFF steps — `test_array_push_stmt_ivar_set_by_name`,
-`test_ivar_recv_before_boxed_index_user_brackets`; the inventory still carries
-the stale `test_nil_narrowing_flag_window` row, removed at adoption);
+is seeded with `uninitialized(T)`); iteration 914 the per-class `sp_ivar_set`
+spells an arm for a container-typed ivar (`cr_ivar_slot_type`: a concrete
+container unboxes through `sp_unbox_as`, a poly slot keeps the boxed value, a
+Symbol slot reads `raw.as(Symbol)`, and a boxed carrier is refused by name), so
+`instance_variable_set(:@a, [7])` is no longer silently dropped; DIFF
+**32** (0 fixable; one row OWED at adoption for iteration 913's
+BUILDFAIL→DIFF step — `test_ivar_recv_before_boxed_index_user_brackets`; the
+inventory still carries the stale `test_nil_narrowing_flag_window` row, removed
+at adoption; iteration 914's target became PASS, so its owed row is gone);
 BUILDFAIL **139 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,150** (2,009 emitted). Corpus is
 **9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from run
 `20261110-091117` (1,797 PASS) and is UNCHANGED since (no full run has been
 adopted).
+
+Status (iteration 914 (loop 33), 2026-11-11): **the `sp_ivar_set` arm for a
+container-typed ivar (1 DIFF→PASS).**
+`o.instance_variable_set(:@x, v)` is answered by a per-class `sp_ivar_set`
+whose `case` had arms only for the scalar kinds and user classes, so an
+`Array(...)`/`Hash(...)` ivar matched no branch and the write vanished with no
+build error (`x.instance_variable_set(:@a, [7])` kept `[1]`). The new
+`cr_ivar_slot_type` spells an ivar's declared SLOT type in the declaration's
+own branch order and the arm unboxes the boxed value into it: a concrete
+container through `sp_unbox_as(val, <slot type>)` (Crystal cannot cast between
+array element types), a `TY_POLY` slot keeps `val` (it IS the boxed SpValue), a
+Symbol slot reads `val.raw.as(Symbol)` (the runtime `sp_unbox_sym` does not
+compile — `String#to_sym` does not exist — and was never instantiated), and a
+boxed CARRIER slot (`Array(SpValue)`/`Hash(SpValue, SpValue)`, the
+empty-literal pin) is refused BY NAME because storing into it needs an
+element-wise rebox (no corpus program reaches it). Probes for the int, float,
+string, bool, hash, array, nulled, inherited-through-a-subclass and symbol
+shapes are byte-identical to CRuby. Manifest delta is EXACTLY one program (all
+69 `instance_variable_set` corpus programs were emitted and compared), and a
+69-program corpus run moves only
+`test_array_push_stmt_ivar_set_by_name` **DIFF→PASS** with no PASS regression
+(see `experiments/2026-11-11-ivar-set-container-arm.md`).
 
 Status (iteration 913 (loop 32), 2026-11-11): **inherited initializers and
 self-referential ones (5 BUILDFAIL→PASS).**
@@ -661,28 +687,45 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 (iteration 886) and `experiments/2026-11-10-lgamma-sign-baseline-restore.md`.
 
 ## NEXT
-Take the **`sp_ivar_set` arm for a container-typed ivar** — the second seam
-iteration 913's `test_array_push_stmt_ivar_set_by_name` landed on. Emit the
-missing arm in the per-class `sp_ivar_set` generator
-(`codegen_crystal.c`, "instance_variable_set by name over the class's OWN
-declared ivars"): the arm loop spells an arm only through `cr_unbox_fn` (scalar
-kinds) or `ty_is_object` (user classes), so an ARRAY/HASH-typed ivar gets NO
-arm and `def sp_ivar_set` ships an empty `case`, silently DROPPING the write —
-`@owner.instance_variable_set(:@reel, [100])` printed `[1, 5]` where CRuby
-prints `[100]`. That is a latent wrong answer independent of any build error,
-so fix it even if the PASS count does not move: measure first with a hand-built
-program (`x = C.new; x.instance_variable_set(:@a, [7]); p x.a`), then decide
-whether the arm unboxes (`val.raw.as(Array(Int64))`), refuses by name, or takes
-the boxed carrier — `test_array_push_stmt_ivar_set_by_name` must end PASS.
-Then sweep the other `sp_ivar_set` reachable kinds (Hash, String, Bool, Float,
-Symbol, Time) the same way; the `sp_ivar_get` sibling already spells every one.
-Keep the manifest delta to the programs that mention `instance_variable_set`,
-and re-run all of them (grep the corpus list for the name).
+Take the **element-wise rebox for an `instance_variable_set` into a boxed
+CARRIER ivar** — the slot iteration 914 refused by name and the rung
+`test/ivar_set_array_widen.rb` (survey `20261111-060621`: REFUSED) needs. The
+program's header says exactly what Ruby does: an Integer-array slot handed a
+poly array becomes the general Array, and a TYPED array set into a general
+Array slot is CONVERTED, as the plain write converts it. Today the emitter
+declares such an ivar `Array(SpValue)` (the empty-literal pin, or a slot the
+analyzer widened) and the set argument arrives with its own element type, so
+`sp_unbox_as(val, Array(SpValue))` cannot compile ("can't cast Array(Int64) to
+Array(SpValue)") — hence the named refusal.
+
+Measure first with a hand-built program (`class C; attr_reader :a; def
+initialize = (@a = []); end; c = C.new; c.instance_variable_set(:@a, [7]);
+p c.a`) and CRuby. The likely shape is the one the ARRAY-PARAMETER store
+already uses (`cr_scan_array_store_boxing` + `sp_boxed_arr`, `uses_widen_boxed`):
+convert at the CALL SITE (`sp_boxed_arr(<expr>)`) when the resolved class's
+ivar slot is the carrier, so the arm's `val.raw.as(SpBox).val.as(Array(SpValue))`
+is exact; the emitter-side pin must be decided in a PRE-SCAN (the prelude is
+written before the class bodies), and the same shape needs a `Hash` twin
+(`Hash(SpValue, SpValue)`, `sp_boxed_hash` does not exist yet — either add it or
+keep the hash half refused). Re-run every program that mentions
+`instance_variable_set` (69 of them, `grep -rln` over `test/*.rb`) plus the
+`*ivar_set*`/`*ivar*boxed*` families; `test_ivar_set_array_widen` must end PASS
+and `test_poly_ivar_set_frozen`'s next seam must be named.
+
+Open question from iteration 914 (measured, not explained): an ivar whose ONLY
+write is `instance_variable_set(:@a, <a String-array expression>)` is refused
+earlier, by the declaration — `an instance variable with a poly/unknown type`
+(`@a = ["x"]` + `set ["y"]`), while the same slot handed an Integer array, a
+String scalar or a plain Integer declares fine (`Array(Int64)`, `TY_POLY`,
+`TY_POLY` respectively). Find which pass widens the STRING-array value to
+`TY_POLY_ARRAY`; if it is the share/boxing lift, the fix may be the same
+conversion as above.
 
 Frontier note (measured 2026-11-11, the survey over run `20261111-060621`, 146
 BUILDFAIL rows, whose >= 2 clusters are the same parked ones): the five
 `this 'initialize' doesn't initialize instance variable` programs of iteration
-913 are closed; the >= 2 clusters left are ALL parked — `[] for Int64`
+913 are closed and iteration 914 closed the `sp_ivar_set` container arm; the
+>= 2 clusters left are ALL parked — `[] for Int64`
 (`test_dup_untyped_index_write_shape`, the boxed-local/union-member model), the
 boxed-hash `[]=` key/value kinds (`test_string_hash_alias_block_param_store`,
 `test_hash_store_via_local_from_param_element`, the boxed-container model), the
@@ -690,7 +733,8 @@ boxed-hash `[]=` key/value kinds (`test_string_hash_alias_block_param_store`,
 kind (`test_value_leaves_logic`, the parameter is emitted UNANNOTATED). The
 rest are singletons, many of them the same "method on a union" shape. A second
 seam iteration 913 exposed and did NOT take:
-`test_ivar_recv_before_boxed_index_user_brackets` now builds and stops on
+`test_ivar_recv_before_boxed_index_user_brackets` (now DIFF, its inventory row
+OWED at adoption) builds and stops on
 `SpValue#[]`'s missing arm for a user class that defines `[]` (the boxed
 `[]`/`sp_box_send` dispatch, the parked boxed-element model).
 
@@ -714,6 +758,13 @@ Planned residual from iteration 911 (not a corpus program): `Hash#default` on a
 reads is only set by `default=` (the construction-time default stays in
 Crystal's `@block`).
 
+> Measured and landed at iteration 914: the container-typed `sp_ivar_set` arm
+> (`cr_ivar_slot_type` + a concrete-container `sp_unbox_as` store, the poly
+> `SpValue` store, the Symbol `raw.as(Symbol)` store, and a named refusal for
+> the boxed carrier), which turns `test_array_push_stmt_ivar_set_by_name`
+> DIFF→PASS — see `experiments/2026-11-11-ivar-set-container-arm.md`. The
+> manifest delta is exactly that one program and all 69
+> `instance_variable_set` corpus programs were re-run.
 > Measured and landed at iteration 913:
 > `test_issue229_uncalled_cls_method`,
 > `test_inherited_factory_poly_param_narrow_attr`,

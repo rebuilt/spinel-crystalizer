@@ -33401,6 +33401,48 @@ static void cr_emit_spstr_string_reopen(CrGen *g, int ci, Buf *b) {
   if (any) { buf_puts(b, "end\n"); g->spstr_string_wrapped = 1; }
 }
 
+/* The Crystal spelling of an ivar's declared SLOT type, for the writer that
+   stores through instance_variable_set (whose value arrives boxed). The
+   declaration below spells exactly these branches in this order; the writer
+   needs the same string so it can unbox back into the slot. A container (and a
+   `String | SpStr` handle, which the writer special-cases separately) is not a
+   Raw member, so `sp_box` wrapped it in SpBox and the store must unwrap it --
+   an arm the loop skipped left `def sp_ivar_set` with an EMPTY `case`, silently
+   dropping the write. A TY_POLY slot is the boxed SpValue itself, so its arm
+   stores the value unchanged. Returns 0 when the declaration refused the class,
+   which cannot happen for an emitted one. */
+static int cr_ivar_slot_type(CrGen *g, ClassInfo *ci, int i9, Buf *b) {
+  const char *ivn = ci->ivars[i9];
+  TyKind t = ci->ivar_types[i9];
+  if (cr_ivar_is_spstr(g, ci, ivn) && (t == TY_STRING || t == TY_STRBUF)) {
+    buf_puts(b, "String | SpStr");
+    return 1;
+  }
+  if (t == TY_STR_ARRAY && cr_ivar_spstr_array(g, ci, ivn)) {
+    buf_puts(b, "Array(SpStr)");
+    return 1;
+  }
+  int epin = cr_ivar_empty_pin(g, ci, ivn);
+  if (epin == 1 || epin == 2) {
+    buf_puts(b, epin == 1 ? "Array(SpValue)" : "Hash(SpValue, SpValue)");
+    return 1;
+  }
+  if (cr_ivar_gap_pinned(g, (int)(ci - g->c->classes), ivn)) {
+    Buf gel; memset(&gel, 0, sizeof gel);
+    if (cr_array_elem_type(g, t, &gel)) {
+      buf_printf(b, "Array(%s?)", gel.p);
+      free(gel.p);
+      return 1;
+    }
+    free(gel.p);
+  }
+  Buf tmp; memset(&tmp, 0, sizeof tmp);
+  if (cr_map_type(g, t, &tmp)) { buf_puts(b, tmp.p); free(tmp.p); return 1; }
+  free(tmp.p);
+  if (CR_POLY_IVARS && cr_is_poly(t)) { buf_puts(b, "SpValue"); return 1; }
+  return 0;
+}
+
 /* The declaration body of a nil-gap array ivar (cr_scan_gap_ivars): the slot
    carries the nil arm that its widened initialize literal and sp_arr_gap_store
    agree on. Returns 0 when the scan's premise does not hold (an inherited slot
@@ -33767,7 +33809,17 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
           continue;
         }
         const char *fn = cr_unbox_fn(t9);
-        if (fn) {
+        if (t9 == TY_SYMBOL) {
+          /* Crystal cannot make a Symbol at run time (there is no
+             String#to_sym), so the runtime's sp_unbox_sym would not even
+             compile at this instantiation: a boxed Symbol's raw IS the symbol
+             it stores, so read it back directly. */
+          if (nilable)
+            buf_printf(b, "    when :\"%s\" then %s = (val.raw.nil? ? nil : val.raw.as(Symbol))\n",
+                       ivn, ivn);
+          else
+            buf_printf(b, "    when :\"%s\" then %s = val.raw.as(Symbol)\n", ivn, ivn);
+        } else if (fn) {
           if (nilable)
             buf_printf(b, "    when :\"%s\" then %s = (val.raw.nil? ? nil : %s(val))\n",
                        ivn, ivn, fn);
@@ -33784,6 +33836,38 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
               buf_printf(b, "    when :\"%s\" then %s = sp_unbox_as(val, %s)\n",
                          ivn, ivn, cb9);
           }
+        } else {
+          /* A container or poly slot: the value arrives boxed, so the store
+             unboxes it into the slot's own declared type (a poly slot IS the
+             boxed SpValue, so it keeps `val`). Without this arm the `case`
+             had no branch for such an ivar and the write was silently
+             dropped (`@reel` kept its old array after
+             instance_variable_set(:@reel, [100])). */
+          Buf st; memset(&st, 0, sizeof st);
+          if (!cr_ivar_slot_type(g, ci, i9, &st)) { free(st.p); continue; }
+          /* The boxed carrier (an empty-literal pin) holds SpValue elements,
+             and the set value is an array/hash of the argument's own element
+             type: Crystal cannot cast one array type to another, so the store
+             needs an element-wise rebox this site cannot spell. Refuse by name
+             rather than emit a cast that fails in `crystal build`. */
+          if (sp_streq(st.p, "Array(SpValue)") ||
+              sp_streq(st.p, "Hash(SpValue, SpValue)")) {
+            cr_mark_unsupported(g, ci->def_node,
+                                "instance_variable_set into an ivar Crystal "
+                                "declares as a boxed SpValue container (its "
+                                "elements would need an element-wise rebox)");
+            free(st.p);
+            continue;
+          }
+          if (sp_streq(st.p, "SpValue"))
+            buf_printf(b, "    when :\"%s\" then %s = val\n", ivn, ivn);
+          else if (nilable)
+            buf_printf(b, "    when :\"%s\" then %s = (val.raw.nil? ? nil : sp_unbox_as(val, %s))\n",
+                       ivn, ivn, st.p);
+          else
+            buf_printf(b, "    when :\"%s\" then %s = sp_unbox_as(val, %s)\n",
+                       ivn, ivn, st.p);
+          free(st.p);
         }
       }
       buf_puts(b, "    end\n    val\n  end\n");

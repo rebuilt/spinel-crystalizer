@@ -8293,6 +8293,42 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 914 (loop 33): the `sp_ivar_set` arm for a container-typed ivar (1 DIFF→PASS) (2026-11-11)
+
+The per-class `sp_ivar_set` (which backs
+`o.instance_variable_set(:@x, v)`) spelled an arm only for the scalar kinds
+(`cr_unbox_fn`) and user classes (`ty_is_object`), so an ivar declared
+`Array(...)` / `Hash(...)` got NO arm: `def sp_ivar_set` shipped an EMPTY
+`case` and the write was silently DROPPED — a wrong answer with no build error
+(`x.instance_variable_set(:@a, [7])` kept `[1]`; measurements in
+`experiments/2026-11-11-ivar-set-container-arm.md`).
+
+A new `cr_ivar_slot_type` spells an ivar's declared SLOT type in the same
+branch order the declaration uses (the mutable-String handle, `Array(SpStr)`,
+the empty-literal pin, the nil-gap array, `cr_map_type`, the boxed poly slot),
+and the arm unboxes the boxed value into it:
+
+ - a CONCRETE container takes the existing `sp_unbox_as(val, <slot type>)`
+   (`sp_box` wraps a stdlib container in `SpBox(T)`, and Crystal cannot cast
+   one array element type to another);
+ - a `TY_POLY` slot IS the boxed `SpValue`, so its arm stores `val`;
+ - a SYMBOL slot reads `val.raw.as(Symbol)` — the runtime's `sp_unbox_sym`
+   does not compile (`String#to_sym` does not exist in Crystal) and was never
+   instantiated;
+ - a boxed CARRIER slot (`Array(SpValue)` / `Hash(SpValue, SpValue)`, the
+   empty-literal pin) is refused by name: storing into it needs an element-wise
+   rebox this site cannot spell, and emitting the cast would fail in
+   `crystal build` (no corpus program reaches it).
+
+Probes for the int/float/string/bool/hash/array kinds, a nulled slot
+(`val.raw.nil? ? nil : ...`), an inherited ivar through a subclass and a
+symbol are byte-identical to CRuby. Manifest delta is EXACTLY one program;
+all 69 corpus programs mentioning `instance_variable_set` were emitted and
+compared, and a 69-program corpus run gives the target
+`test_array_push_stmt_ivar_set_by_name` **DIFF→PASS** with no other move and
+no PASS regression. Gate green. Counts at HEAD: **PASS 1,837 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 139 / REFUSED 7,150**.
+
 ### M3 iteration 913 (loop 32): inherited initializers and self-referential ones (5 BUILDFAIL→PASS) (2026-11-11)
 
 The survey over run `20261111-060621` named five programs whose only first
