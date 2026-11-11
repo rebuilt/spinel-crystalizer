@@ -3678,6 +3678,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       PASS because its baseline row predates iteration 894), 0 regressions, so
       the next adoption should read **PASS 1,814 / DIFF 31 / BUILDFAIL 162 /
       REFUSED 7,150**.
+      Iteration 896 sizes every buffer that receives an emitted class name
+      (`CR_CLASSNAME_CAP`, 1,024 bytes, at 49 sites) and refuses a name that
+      does not fit BY NAME instead of truncating it, where a 700-byte class's
+      declaration was cut at 511 and its `sp_box` helper's parameter at 255:
+      `test_long_class_name_methods` BUILDFAIL→**PASS** byte-identically to
+      CRuby (`7`, `21`, `8`), manifest delta exactly that one program, 0
+      regressions, so the next adoption should read **PASS 1,815 / DIFF 31 /
+      BUILDFAIL 161 / REFUSED 7,150**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

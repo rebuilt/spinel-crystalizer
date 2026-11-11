@@ -7877,6 +7877,34 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 15 (loop) / 896: a class name is not truncated — the name buffers are sized and oversize is refused (1 BUILDFAIL→PASS) (2026-11-10)
+
+`test_long_class_name_methods` declares a 700-byte class and reaches it by its
+class methods. The emitter wrote that class three ways: the declaration went
+through a 512-byte buffer (511 bytes), its synthesized `sp_box` helper's
+parameter through a 256-byte one (255 bytes), and the `p(Longer…)` use sites
+named the whole 700 bytes — so the emitted file defined a truncated constant
+and `crystal build` failed with `undefined constant Longerbbbb…`. Ruby has no
+class-name length limit; the buffers did.
+
+`CR_CLASSNAME_CAP` (1,024 bytes) now sizes every buffer that receives an emitted
+class name — 47 declarations plus the declaration's parent and the box-helper
+parameter (49 sites). The class-name formatters (`cr_emitted_class_name`,
+`cr_class_type_name`, and the chain walk) set a `cr_cn_overflow` flag when the
+whole name does not fit, including a chain deeper than the fixed 16-entry walk,
+and `cr_emit_class` turns that into a refusal BY NAME ("a class name longer than
+the backend's 1023-byte class-name cap") instead of a silent truncation.
+1,024 is ~14x the longest corpus name (this program's 700); the runner-up is 64
+bytes, so no other program can cross the old bound.
+
+Manifest delta is exactly one program, `test_long_class_name_methods`
+BUILDFAIL→**PASS** byte-identically to CRuby (`7`, `21`, `8`); the emitted
+spelling of every other program is unchanged. A 5-program subset (the target,
+two other long-name programs and two compact-path programs) reports 3 PASS / 2
+REFUSED with both refusals at their baselined status, 0 regressions. Gate green.
+Counts at HEAD: PASS 1,815 / DIFF 31 / EXITDIFF 2 / BUILDFAIL 161 / REFUSED
+7,150. Recorded in `experiments/2026-11-10-long-class-name-cap.md`.
+
 ### M3 iteration 14 (loop) / 895: a nil-tolerant index read at a callee's receiver use (1 BUILDFAIL→PASS) (2026-11-10)
 
 The handoff's `test_nilclass_bool_ops_conversions` measured as a FIVE-seam

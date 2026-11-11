@@ -1,8 +1,9 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 895: a nil-tolerant index read at a callee's
-receiver use asserts — 1 BUILDFAIL→PASS)
-Base commit: `f391ae7f3` (iteration 894; this commit adds 895)
+Last updated: 2026-11-10 (iteration 896: a class name is not truncated — the
+name buffers are sized and an oversize name is refused by name — 1
+BUILDFAIL→PASS)
+Base commit: `ad3e55cd2` (iteration 895; this commit adds 896)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -10,22 +11,40 @@ item and the exact read ranges; the per-iteration status history moved to
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,797** adopted from the driver's FULL run `20261110-091117` (taken at
 the iteration-878 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions;
-Crystal 1.19.1, the driver's PATH compiler). **1,814 at HEAD** (iterations 880,
-881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894 and 895 landed after it; iteration 886
+Crystal 1.19.1, the driver's PATH compiler). **1,815 at HEAD** (iterations 880,
+881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895 and 896 landed after it; iteration 886
 restored the two regressions the driver's run `20261110-191314` reported;
 iteration 891 the nilable-Integer `case` and the nil-tolerant method-tail Array
 read; iteration 892 `NilClass#rationalize`/`#to_r`; iteration 893 `to_str` on a
 maybe-String receiver and the `String | SpStr` `prepend`/`insert` arms;
 iteration 894 `bytesize` on a poly/union receiver and the runtime
 String/Integer dispatch of a POLY append operand; iteration 895 a nil-tolerant
-index read at a callee's receiver use); DIFF
+index read at a callee's receiver use; iteration 896 the class-name buffers are
+sized and an oversize name is refused by name); DIFF
 **31** (0 fixable;
 the inventory still carries the stale `test_nil_narrowing_flag_window` row,
-removed at adoption); BUILDFAIL **162 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+removed at adoption); BUILDFAIL **161 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,150** (2,009 emitted). Corpus is
 **9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from run
 `20261110-091117` (1,797 PASS) and is UNCHANGED since (no full run has been
 adopted).
+
+Status (iteration 896 (loop 15), 2026-11-10): **a class name is not truncated —
+the name buffers are sized and an oversize name is refused by name (1
+BUILDFAIL→PASS).** `test_long_class_name_methods` has a 700-byte class; the
+declaration went through a 512-byte buffer (emitting a 511-byte name) and its
+synthesized `sp_box` helper's parameter through a 256-byte one, so the file
+defined a truncated constant while the `p(Longer…)` use sites named the whole
+name and `crystal build` failed with `undefined constant`. `CR_CLASSNAME_CAP`
+(1,024 bytes) now sizes every buffer that receives an emitted class name (49
+sites), and the formatters set `cr_cn_overflow` — including for a chain deeper
+than the 16-entry walk — so `cr_emit_class` refuses a name that does not fit
+instead of truncating it. The 700-byte target BUILDFAIL→**PASS** byte-identically
+to CRuby (`7`, `21`, `8`); manifest delta exactly that one program; a 5-program
+subset reports 3 PASS / 2 REFUSED (both at their baselined status), 0
+regressions. Gate green. Counts at HEAD: **PASS 1,815 / DIFF 31 / EXITDIFF 2 /
+BUILDFAIL 161 / REFUSED 7,150**. Recorded in
+`experiments/2026-11-10-long-class-name-cap.md`.
 
 Status (iteration 895, 2026-11-10): **a nil-tolerant index read at a callee's
 receiver use (1 BUILDFAIL→PASS).** The handoff's
@@ -221,25 +240,34 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 (iteration 886) and `experiments/2026-11-10-lgamma-sign-baseline-restore.md`.
 
 ## NEXT
-Take `test_long_class_name_methods` (baseline BUILDFAIL): a CLASS NAME has no
-length limit, and its 700-byte class is emitted under a TRUNCATED name, so the
-program build-fails on `undefined constant Longerbbbb…`. Measured at HEAD:
+Take `test_file_read_nil_length` (baseline BUILDFAIL): Ruby's `IO#read(nil)`
+reads the rest of the stream, while the emitted call routes every length through
+`sp_io_read(io : IO, n : Int)` (`src/crystal_runtime.h:1165`), so both the
+literal-nil call and the block parameter `len` of `[nil, 3].each` (type
+`Int64 | Nil`) fail to build. Measured at HEAD:
 
 ```sh
-bin/spinel --target crystal test/long_class_name_methods.rb -S > /tmp/x/lc.cr
-crystal build --release -o /tmp/x/lc.bin /tmp/x/lc.cr   # undefined constant
+bin/spinel --target crystal test/file_read_nil_length.rb -S > /tmp/x/fr.cr
+# emitted: p(sp_io_read(f, nil)) ... p(sp_io_read(g, len))
+crystal build -o /tmp/x/fr.bin /tmp/x/fr.cr
+# Error: expected argument #2 to 'sp_io_read' to be Int, not Nil
 ```
 
-The declared names measure 300 / **511** bytes while the two `p(Long…)`
-references are 300 / 700 — i.e. the declaration went through a 512-byte buffer
-(`cr_emit_class`'s `char sb[512]` path via `cr_emitted_class_name` at ~11475),
-and the class's `sp_box` helper parameter through a 256-byte one
-(`char cbuf[256]` at ~25034). Every emission site that names a class has to be
-able to hold the whole name: prefer a sized-on-demand path (or a cap that is
-checked and refused BY NAME when exceeded) over a bigger fixed array, and
-measure the whole corpus manifest delta — the emitted spelling of every program
-must not move. Ruby's answers for the file are `7`, `21`, `8`.
+The fix is one runtime arm (`def sp_io_read(io : IO, n : Int?)` answering the
+rest of the stream — `gets_to_end`, with Ruby's "" at EOF — for nil, keeping the
+byte-count path otherwise) plus whatever the union call site needs; probe CRuby
+for `read(nil)` at EOF and after a partial read first. Expect 1
+BUILDFAIL→PASS, 0 regressions: the manifest delta must be exactly that program.
 
+Fresh frontier measurement (2026-11-10, at the iteration-896 HEAD): of the 166
+BUILDFAIL programs in run `20261110-215217`, **5 build now and 161 still fail**
+(the run predates iterations 6–15). The still-failing first errors are dominated
+by the parked families — Pointer `copy_from`, boxed-array/hash element kinds,
+union-member dispatch — so the remainder is a singleton tail. Other fresh
+singletons, if the item above turns out to be multi-seam: `test_flock_nonblock_held`
+(`File::LOCK_EX`), `test_comparator_block_arity` (Ruby's key-block arity for
+`sort`/`min`/`max` plus Int32 comparator), `test_block_local_shadow` (Crystal
+name collision in a block temp), `test_bundle_file_a` (`File.binwrite`).
 Already measured, do NOT re-measure (parked):
 - `test_nilclass_bool_ops_conversions` is a FIVE-seam program (a nil-only local
   is pinned nilable so `to_a`/`to_h`/`to_c`/`&` all assert or fail, plus a

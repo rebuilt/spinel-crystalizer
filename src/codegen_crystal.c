@@ -1006,6 +1006,16 @@ static void cr_pop_scope(CrGen *g, ScopeMark m) {
    "boundary" the P22b evidence pointed at. */
 #define CR_POLY_BOUNDARY 1
 
+/* A Ruby class name has no length limit. Every buffer that receives an emitted
+   class name is this big; a chain longer than it is REFUSED at the class
+   declaration (cr_emit_class) instead of being silently truncated, which would
+   name one type at the declaration and another at its use sites. 1,024 bytes is
+   ~14x the longest name in the corpus (a 700-byte one). */
+#define CR_CLASSNAME_CAP 1024
+/* Set by the class-name formatters when a buffer was too small to hold the
+   whole name. cr_emit_class clears it and refuses the class when it survives. */
+static int cr_cn_overflow;
+
 /* ---- forward declarations ---- */
 static void cr_emit_expr(CrGen *g, int id, Buf *b);
 static int cr_param_is_spstr(CrGen *g, Scope *s, const char *name);
@@ -1357,7 +1367,7 @@ static int cr_map_type(CrGen *g, TyKind t, Buf *b) {
   if (ty_is_object(t)) {
     int cid = ty_object_class(t);
     if (cid >= 0 && cid < g->c->nclasses) {
-      char cb[256];
+      char cb[CR_CLASSNAME_CAP];
       cr_emitted_class_name(g->c, cid, cb, sizeof cb);
       buf_puts(b, cb);
       return 1;
@@ -1366,7 +1376,7 @@ static int cr_map_type(CrGen *g, TyKind t, Buf *b) {
   if (ty_is_obj_array(t)) {
     int cid = ty_obj_array_class(t);
     if (cid >= 0 && cid < g->c->nclasses) {
-      char cb[256];
+      char cb[CR_CLASSNAME_CAP];
       cr_emitted_class_name(g->c, cid, cb, sizeof cb);
       buf_printf(b, "Array(%s)", cb);
       return 1;
@@ -1546,7 +1556,7 @@ static int cr_array_elem_type(CrGen *g, TyKind t, Buf *b) {
   if (ty_is_obj_array(t)) {
     int cid = ty_obj_array_class(t);
     if (cid >= 0 && cid < g->c->nclasses) {
-      char cb[256];
+      char cb[CR_CLASSNAME_CAP];
       cr_emitted_class_name(g->c, cid, cb, sizeof cb);
       buf_puts(b, cb);
       return 1;
@@ -1556,7 +1566,7 @@ static int cr_array_elem_type(CrGen *g, TyKind t, Buf *b) {
   if (ty_is_object(t)) {
     int cid = ty_object_class(t);
     if (cid >= 0 && cid < g->c->nclasses) {
-      char cb[256];
+      char cb[CR_CLASSNAME_CAP];
       cr_emitted_class_name(g->c, cid, cb, sizeof cb);
       buf_puts(b, cb);
       return 1;
@@ -9549,13 +9559,18 @@ static const char *cr_emitted_seg(Compiler *c, int ci, char *buf, size_t n) {
 
 static const char *cr_emitted_class_name(Compiler *c, int ci, char *buf, size_t n) {
   int chain[16], depth = 0;
+  cr_cn_overflow = 0;
   for (int k = ci; k >= 0 && depth < 16; k = cr_emit_parent(c, k))
     chain[depth++] = k;
+  /* A chain deeper than the fixed walk loses its outermost ancestors. */
+  if (depth == 16 && cr_emit_parent(c, chain[15]) >= 0) cr_cn_overflow = 1;
   buf[0] = '\0';
   for (int i = depth - 1; i >= 0; i--) {
-    char seg[256];
+    char seg[CR_CLASSNAME_CAP];
     cr_emitted_seg(c, chain[i], seg, sizeof seg);
     if (!seg[0]) continue;
+    size_t used = strlen(buf), add = strlen(seg) + (used ? 2 : 0);
+    if (used + add >= n) cr_cn_overflow = 1;
     if (buf[0]) strncat(buf, "::", n - strlen(buf) - 1);
     strncat(buf, seg, n - strlen(buf) - 1);
   }
@@ -9589,7 +9604,7 @@ static const char *cr_exception_name(CrGen *g, const char *ruby) {
      "no Crystal equivalent" -- for a class the emitter had just written itself. */
   for (int i = 0; i < g->c->nclasses; i++) {
     if (sp_streq(g->c->classes[i].name, ruby)) return ruby;  /* a user class wins */
-    char qb[256];
+    char qb[CR_CLASSNAME_CAP];
     if (sp_streq(cr_emitted_class_name(g->c, i, qb, sizeof qb), ruby)) return ruby;
   }
   /* Same name in both languages. These are the whole of Crystal 1.21's
@@ -11326,12 +11341,17 @@ static void cr_class_type_name(const char *qname, int nested, char *out, size_t 
     const char *leaf = qname;
     for (const char *q = qname; (q = strstr(q, "__")) != NULL; q += 2) leaf = q + 2;
     if (cr_sp_renamed_leaf(leaf)) {
-      if (leaf == qname) snprintf(out, cap, "Sp_%s", qname);
-      else snprintf(out, cap, "Sp_%s", leaf);
+      int w = (leaf == qname) ? snprintf(out, cap, "Sp_%s", qname)
+                              : snprintf(out, cap, "Sp_%s", leaf);
+      if (w < 0 || (size_t)w >= cap) cr_cn_overflow = 1;
       return;
     }
   }
-  if (qname[0] != '_') { snprintf(out, cap, "%s", qname); return; }
+  if (qname[0] != '_') {
+    int w = snprintf(out, cap, "%s", qname);
+    if (w < 0 || (size_t)w >= cap) cr_cn_overflow = 1;
+    return;
+  }
   const char *base = qname;
   while (*base == '_') base++;
   const char *last = NULL;
@@ -11341,14 +11361,20 @@ static void cr_class_type_name(const char *qname, int nested, char *out, size_t 
       size_t l = strlen(out);
       if (*q == '_' && q + 1 < last && q[1] == '_') {
         if (l + 2 < cap) { out[l] = ':'; out[l + 1] = ':'; out[l + 2] = 0; }
+        else cr_cn_overflow = 1;
         q++;
       } else if (l + 1 < cap) { out[l] = *q; out[l + 1] = 0; }
+      else cr_cn_overflow = 1;
     }
     size_t l = strlen(out);
     if (l + 2 < cap) { out[l] = ':'; out[l + 1] = ':'; out[l + 2] = 0; }
+    else cr_cn_overflow = 1;
   }
   size_t l = strlen(out);
-  snprintf(out + l, cap - l, "Sp%s", qname);
+  {
+    int w = snprintf(out + l, cap - l, "Sp%s", qname);
+    if (w < 0 || (size_t)w >= cap - l) cr_cn_overflow = 1;
+  }
 }
 
 /* The Ruby Encoding member `Encoding::<leaf>` names, or NULL. Only the members
@@ -11469,7 +11495,7 @@ static int cr_const_owner_in(CrGen *g, int body, const char *name,
     int cp = nt_ref(g->nt, arr[i], "constant_path");
     const char *cn = cp >= 0 ? nt_str(g->nt, cp, "name") : NULL;
     int ci = cn ? comp_class_index(g->c, cn) : -1;
-    char sb[512];
+    char sb[CR_CLASSNAME_CAP];
     sb[0] = 0;
     if (ci >= 0 && ci < g->c->nclasses)
       cr_emitted_class_name(g->c, ci, sb, sizeof sb);
@@ -11530,7 +11556,7 @@ static void cr_emit_const_path(CrGen *g, int id, Buf *b) {
     int lci0 = ln0 ? comp_class_index(g->c, ln0) : -1;
     int pci0 = pn0 ? comp_class_index(g->c, pn0) : -1;
     if (!names_here && lci0 >= 0 && lci0 < g->c->nclasses) {
-      char cb0[512], pb0[512];
+      char cb0[CR_CLASSNAME_CAP], pb0[CR_CLASSNAME_CAP];
       cr_emitted_class_name(g->c, lci0, cb0, sizeof cb0);
       if (pci0 >= 0 && pci0 < g->c->nclasses) {
         cr_emitted_class_name(g->c, pci0, pb0, sizeof pb0);
@@ -11554,7 +11580,7 @@ static void cr_emit_const_path(CrGen *g, int id, Buf *b) {
        none, yet its emitted name carries the module). The parent walk would
        spell `P::P__Foo`. */
     if (lci >= 0 && lci < g->c->nclasses && ln && strstr(ln, "__")) {
-      char cbuf[512];
+      char cbuf[CR_CLASSNAME_CAP];
       cr_emitted_class_name(g->c, lci, cbuf, sizeof cbuf);
       buf_puts(b, cbuf);
       return;
@@ -11596,7 +11622,7 @@ static void cr_emit_const_path(CrGen *g, int id, Buf *b) {
     else {
       const char *n = nt_str(g->nt, parent, "name");
       if (n && cr_sp_renamed_leaf(n)) {
-        char cbuf[512];
+        char cbuf[CR_CLASSNAME_CAP];
         cr_class_type_name(n, 1, cbuf, sizeof cbuf);
         buf_puts(b, cbuf);
       } else buf_puts(b, n ? n : "");
@@ -11608,7 +11634,7 @@ static void cr_emit_const_path(CrGen *g, int id, Buf *b) {
   buf_puts(b, "::");
   const char *nm = nt_str(g->nt, id, "name");
   if (nm && (nm[0] == '_' || cr_sp_renamed_leaf(nm))) {
-    char cbuf[512];
+    char cbuf[CR_CLASSNAME_CAP];
     cr_class_type_name(nm, 1, cbuf, sizeof cbuf);
     buf_puts(b, cbuf);
   } else buf_puts(b, nm ? nm : "");
@@ -12418,7 +12444,7 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
         const char *cnm0 = nt_str(g->nt, id, "name");
         if (cnm0 && nt_ref(g->nt, id, "parent") < 0 && cr_sp_renamed_leaf(cnm0) &&
             comp_class_index(g->c, cnm0) >= 0) {
-          char cbuf0[160];
+          char cbuf0[CR_CLASSNAME_CAP];
           cr_class_type_name(cnm0, 0, cbuf0, sizeof cbuf0);
           buf_puts(b, cbuf0);
           return;
@@ -12492,7 +12518,7 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
           int uci = comp_class_index(g->c, n);
           if (uci >= 0 && uci < g->c->nclasses &&
               g->c->classes[uci].enclosing_class >= 0) {
-            char cbuf[512];
+            char cbuf[CR_CLASSNAME_CAP];
             cr_emitted_class_name(g->c, uci, cbuf, sizeof cbuf);
             buf_puts(b, cbuf);
             return;
@@ -12510,7 +12536,7 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
         }
         if (m) buf_puts(b, m);
         else if (n[0] == '_' || sp_streq(n, "Value") || sp_streq(n, "Box")) {
-          char cbuf[512];
+          char cbuf[CR_CLASSNAME_CAP];
           cr_class_type_name(n, 1, cbuf, sizeof cbuf);
           buf_puts(b, cbuf);
         } else buf_puts(b, n);
@@ -16443,7 +16469,7 @@ static void cr_emit_raise_class_value(CrGen *g, int cval, int msg, Buf *b) {
     if (cl->def_node < 0 || cl->is_native_class || cl->is_struct || cl->is_data ||
         comp_class_is_module(g->c, cl) || !cr_exception_superclass(g, cl))
       continue;
-    char cb[512];
+    char cb[CR_CLASSNAME_CAP];
     cr_emitted_class_name(g->c, ci, cb, sizeof cb);
     const char *rn = class_ruby_name(g->c, ci);
     if (!cb[0]) continue;
@@ -17986,7 +18012,7 @@ static int cr_fresh_literal_elem_ty(CrGen *g, int read_id, int recv, int arg, Bu
       const char *cn = nt_str(g->nt, en, "name");
       int ci = cn ? comp_class_index(g->c, cn) : -1;
       if (ci >= 0 && ci < g->c->nclasses) {
-        char cb[512];
+        char cb[CR_CLASSNAME_CAP];
         cr_emitted_class_name(g->c, ci, cb, sizeof cb);
         if (cb[0]) {
           buf_puts(out, cb);
@@ -21825,7 +21851,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
               !cr_exception_superclass(g, cl))
             continue;
           if (!cr_class_defines_method(g, ci, name)) continue;
-          char cb[512];
+          char cb[CR_CLASSNAME_CAP];
           cr_emitted_class_name(g->c, ci, cb, sizeof cb);
           if (cb[0])
             buf_printf(b, "when %s then __spe%d.%s()\n", cb, et, cr_def_name(name));
@@ -21886,7 +21912,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
                 g->c->scopes[s9].name && sp_streq(g->c->scopes[s9].name, name))
               has = 1;
         if (!has) continue;
-        char cb[512];
+        char cb[CR_CLASSNAME_CAP];
         cr_emitted_class_name(g->c, ci, cb, sizeof cb);
         if (cb[0]) {
           buf_printf(b, "when %s then __spc%d.<=>(", cb, et);
@@ -23027,7 +23053,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
             has = 1;
         }
         if (!has) continue;
-        char cb[256];
+        char cb[CR_CLASSNAME_CAP];
         cr_emitted_class_name(g->c, i, cb, sizeof cb);
         buf_printf(b, " when %s then ", cb);
         cr_emit_recv(g, recv, b);
@@ -25031,7 +25057,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
             return 1;
           }
           if (recv < 0 || !cr_node_is_spvalue(g, recv)) {
-            char cbuf[256];
+            char cbuf[CR_CLASSNAME_CAP];
             cr_emitted_class_name(g->c, ici, cbuf, sizeof cbuf);
             buf_puts(b, "(");
             if (recv < 0) buf_puts(b, "self");
@@ -28221,7 +28247,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       { "Range", "Range" }, { "NilClass", "Nil" }, { "Time", "Time" },
     };
     const char *dst = NULL;
-    char cbuf[256];
+    char cbuf[CR_CLASSNAME_CAP];
     /* `TrueClass === x` / `FalseClass === x` are EXACT tests, and Crystal spells
        BOTH classes as Bool — so the generic fold answers true for either
        boolean. `x == true` / `x == false` is Ruby's answer for any operand kind
@@ -31731,7 +31757,7 @@ static int cr_emit_const_path_text(CrGen *g, int id, Buf *b) {
     int ci = comp_class_index(g->c, n);
     if (ci >= 0 && ci < g->c->nclasses && strstr(n, "__") &&
         g->c->classes[ci].enclosing_class >= 0) {
-      char cbuf[512];
+      char cbuf[CR_CLASSNAME_CAP];
       cr_emitted_class_name(g->c, ci, cbuf, sizeof cbuf);
       buf_puts(b, cbuf);
       return 1;
@@ -31751,7 +31777,7 @@ static int cr_emit_const_path_text(CrGen *g, int id, Buf *b) {
        none, yet its emitted name carries the module). The parent walk would
        spell `P::P__Foo`. */
     if (lci >= 0 && lci < g->c->nclasses && ln && strstr(ln, "__")) {
-      char cbuf[512];
+      char cbuf[CR_CLASSNAME_CAP];
       cr_emitted_class_name(g->c, lci, cbuf, sizeof cbuf);
       buf_puts(b, cbuf);
       return 1;
@@ -31821,7 +31847,7 @@ static int cr_include_decl(CrGen *g, ClassInfo *ci, int id, Buf *b) {
                          ? cr_tail_stmt(g, cmp->body) : cmp->body;
           if (cr_subtree_has_kind(g, tail, NK_NilNode)) return 0;
         }
-        char cb[256];
+        char cb[CR_CLASSNAME_CAP];
         cr_emitted_class_name(g->c, cid, cb, sizeof cb);
         if (emitted) buf_puts(b, "\n");
         cr_indent(b, 1);
@@ -31859,7 +31885,7 @@ static int cr_include_decl(CrGen *g, ClassInfo *ci, int id, Buf *b) {
            compile time (`include Helper` inside `module Outer` named
            Outer::Helper although Ruby's `include ::Helper` named the top-level
            one). */
-        char incb[512];
+        char incb[CR_CLASSNAME_CAP];
         cr_emitted_class_name(g->c, mod, incb, sizeof incb);
         buf_puts(b, "::");
         buf_puts(b, incb);
@@ -32263,6 +32289,21 @@ static int cr_emit_gap_ivar_decl(CrGen *g, ClassInfo *ci, const char *name,
 static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
                           int depth, int node) {
   g->nclasses++;
+  /* Ruby has no class-name length limit; the emitted spelling does, because
+     every site that names the type writes into a fixed buffer. Refuse a name
+     that does not fit rather than truncate it -- a truncated name makes the
+     declaration and its use sites spell different constants, which is a build
+     error that points at a use site rather than at the class. */
+  {
+    char full[CR_CLASSNAME_CAP];
+    cr_emitted_class_name(g->c, (int)(ci - g->c->classes), full, sizeof full);
+    if (cr_cn_overflow) {
+      char why[160];
+      snprintf(why, sizeof why, "a class name longer than the backend's "
+               "%d-byte class-name cap", CR_CLASSNAME_CAP - 1);
+      cr_mark_unsupported(g, node >= 0 ? node : ci->def_node, why);
+    }
+  }
   /* No user class inherits SpObject in P21: a widened array holds only scalars,
      which live in SpValue's Raw union directly, so nothing needs the object base.
      Giving every class `< SpObject` widens its type to `SpObject+`, which broke
@@ -32315,7 +32356,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
     }
     int par = is_module ? -1 : cr_emitted_parent(g, ci);
     const char *sup = NULL;
-    char supbuf[512];
+    char supbuf[CR_CLASSNAME_CAP];
     /* The parent's name is the one the DECLARATION used, not the Ruby one: a
        user class named like a stdlib generic is emitted as `Sp_Box`, so
        `class BigBox < Box` must read `class BigBox < Sp_Box` or Crystal
@@ -32349,7 +32390,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
        unrelated class, so `5.digits` kept dispatching to Int#digits. Crystal's
        Int is a struct, and redefining a stdlib method in a `struct Int` reopen
        overrides it (verified with `digits`). */
-    char cbuf[512];
+    char cbuf[CR_CLASSNAME_CAP];
     /* The declaration sits inside its enclosing type, so write only the leaf
        (a collision rename's flattened name would otherwise double the module
        prefix: `module WebPush; class WebPush__Connections` is
@@ -32360,7 +32401,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
        `class Point::Marker` inside `module Geo`): write its absolute name so
        Crystal defines it where every use site spells it. */
     if (g->abs_class_decl) {
-      char af[512];
+      char af[CR_CLASSNAME_CAP];
       cr_emitted_class_name(g->c, (int)(ci - g->c->classes), af, sizeof af);
       if (af[0])
         buf_printf(b, "%s ::%s%s%s\n", is_module ? "module" : "class", af,
@@ -32584,7 +32625,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
           else
             buf_printf(b, "    when :\"%s\" then %s = %s(val)\n", ivn, ivn, fn);
         } else if (ty_is_object(t9)) {
-          char cb9[256];
+          char cb9[CR_CLASSNAME_CAP];
           cr_emitted_class_name(g->c, ty_object_class(t9), cb9, sizeof cb9);
           if (cb9[0]) {
             if (nilable)
@@ -32795,7 +32836,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
       /* == is member-wise (Ruby Struct equality), not Crystal's default identity.
          Typed to the class so `a == b` dispatches here while `a == nil` / a foreign
          type still falls through to Object#== (identity) -- matching Ruby's answer. */
-      { char cb2[512];
+      { char cb2[CR_CLASSNAME_CAP];
         cr_emitted_class_name(g->c, (int)(ci - g->c->classes), cb2, sizeof cb2);
         buf_printf(b, "  def ==(other : %s)\n", cb2); }
       for (int i = 0; i < ci->nivars; i++)
@@ -32947,7 +32988,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
               dcix = comp_class_index(g->c, nt_str(g->nt, drpx, "name"));
             if (dcix >= 0 && dcix < g->c->nclasses &&
                 dcix != (int)(ci - g->c->classes)) {
-              char cbx[512];
+              char cbx[CR_CLASSNAME_CAP];
               cr_emitted_class_name(g->c, dcix, cbx, sizeof cbx);
               if (cbx[0]) {
                 /* Absolute: the target is not lexically inside THIS class. */
@@ -32998,7 +33039,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
              otherwise the declaration sits in B while every use spells it
              `B::D::...` (the spelling cr_emitted_class_name answers). */
           int enc = cr_emit_parent(g->c, ci);
-          char curname[256], encname[256];
+          char curname[CR_CLASSNAME_CAP], encname[CR_CLASSNAME_CAP];
           curname[0] = encname[0] = '\0';
           if (self_ci >= 0 && self_ci < g->c->nclasses)
             cr_emitted_class_name(g->c, self_ci, curname, sizeof curname);
@@ -33012,7 +33053,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
              `class Point::Marker` inside `module Geo` sits under Point) is
              emitted with its ABSOLUTE name, so Crystal defines it at the path
              every use site spells. A lexical child keeps the relative form. */
-          char fullname[512];
+          char fullname[CR_CLASSNAME_CAP];
           cr_emitted_class_name(g->c, ci, fullname, sizeof fullname);
           int under_here = 0;
           if (self_ci >= 0 && curname[0] && fullname[0]) {
@@ -33311,7 +33352,7 @@ static void cr_emit_sp_box_overload(Compiler *c, int ci, Buf *b, int is_module) 
   /* A namespaced class is emitted inside its module under a flattened name, so
      the overload names it through the emitted chain (`N::Doc`); a stdlib-mangled
      name can start with `_` (`_Foo__Mutex`), which is not a Crystal type. */
-  { char cb3[512];
+  { char cb3[CR_CLASSNAME_CAP];
     cr_emitted_class_name(c, ci, cb3, sizeof cb3);
     if (!cb3[0]) return;
     for (int seg = 1, j = 0; cb3[j]; j++) {
@@ -33390,7 +33431,7 @@ static void cr_emit_sp_box_send_overload(Compiler *c, ClassInfo *ci, Buf *b,
         if (fn) {
           snprintf(ux, sizeof ux, "%s(args[0])", fn);
         } else if (ty_is_object(pt)) {
-          char cb[512];
+          char cb[CR_CLASSNAME_CAP];
           if (cr_emitted_class_name(c, ty_object_class(pt), cb, sizeof cb) && cb[0])
             snprintf(ux, sizeof ux, "sp_unbox_as(args[0], %s)", cb);
           else continue;
@@ -33453,7 +33494,7 @@ static void cr_emit_sp_box_send_overload(Compiler *c, ClassInfo *ci, Buf *b,
       buf_printf(&body, "    when \"%s\" then sp_box(v.val.%s())\n", arms[k], cr_def_name(arms[k]));
   }
 
-  { char cb4[512];
+  { char cb4[CR_CLASSNAME_CAP];
     cr_emitted_class_name(c, (int)(ci - c->classes), cb4, sizeof cb4);
     buf_printf(b, "def sp_box_send(v : SpBox(%s), name : String, args : Array(SpValue)) : SpValue\n",
                cb4); }
@@ -34166,7 +34207,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
           int enc = cr_emit_parent(c, ci);
           if (enc >= 0 && enc < c->nclasses && cp >= 0 &&
               nt_kind(nt, cp) == NK_ConstantPathNode) {
-            char encname[256];
+            char encname[CR_CLASSNAME_CAP];
             encname[0] = '\0';
             cr_emitted_class_name(c, enc, encname, sizeof encname);
             if (encname[0]) {
@@ -34203,7 +34244,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
             strstr(c->classes[s->class_id].name, "__sg_"))
           continue;
         if (s && s->class_id >= 0 && s->class_id < c->nclasses && dcls >= 0) {
-          char cb[512];
+          char cb[CR_CLASSNAME_CAP];
           cr_emitted_class_name(c, s->class_id, cb, sizeof cb);
           if (cb[0]) {
             buf_printf(&b, "%s %s\n",
@@ -34269,7 +34310,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
         for (int j8 = 0; j8 < g.ncb; j8++)
           if (g.cb_cls[j8] == ci8 && g.cb_def[j8] == tstmts[k]) any8 = 1;
         if (ci8 >= 0 && any8) {
-          char cbuf8[512];
+          char cbuf8[CR_CLASSNAME_CAP];
           cr_emitted_class_name(c, ci8, cbuf8, sizeof cbuf8);
           buf_printf(&b, "%s %s\n", kk == NK_ModuleNode ? "module" : "class", cbuf8);
           /* A constant in this class body whose value reads a local cannot be a
@@ -34302,7 +34343,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
         if (s9 && r9 >= 0 && s9->class_id >= 0 && s9->class_id < c->nclasses &&
             c->classes[s9->class_id].name &&
             strstr(c->classes[s9->class_id].name, "__sg_")) {
-          char cb9[512];
+          char cb9[CR_CLASSNAME_CAP];
           cr_emitted_class_name(c, s9->class_id, cb9, sizeof cb9);
           if (cb9[0]) {
             buf_printf(&b, "class %s\n", cb9);
@@ -34501,7 +34542,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "  false\n"
       "end\n");
     for (int i = 0; i < npn; i++) {
-      char cn[256];
+      char cn[CR_CLASSNAME_CAP];
       cr_emitted_class_name(c, npc[i], cn, sizeof cn);
       buf_printf(&b, "def sp_nil_pred(x : %s) : Bool\n  x.sp_nil_pred_user()\nend\n", cn);
     }
@@ -34704,7 +34745,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
         else if (sp_streq(sc->name, "swapcase")) has[3] = 1;
       }
       if (!(has[0] | has[1] | has[2] | has[3])) continue;
-      char cname[256];
+      char cname[CR_CLASSNAME_CAP];
       if (!cr_emitted_class_name(g.c, ci2, cname, sizeof cname) || !cname[0]) continue;
       buf_printf(&b, "def sp_case_op0(x : %s, name : String) : String\n  case name\n", cname);
       if (has[0]) buf_puts(&b, "  when \"upcase\" then x.upcase\n");
@@ -35241,7 +35282,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
             c->classes[p9].nivars > 0) { any_iv = 1; break; }
       }
       if (!any_iv) continue;
-      char cb9[512];
+      char cb9[CR_CLASSNAME_CAP];
       cr_emitted_class_name(c, ci9, cb9, sizeof cb9);
       if (!cb9[0]) continue;
       buf_printf(&b, "def sp_ivar_get(v : %s, name : Symbol) : SpValue\n"
@@ -35262,7 +35303,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
         if (cl9->ivars[i9] && nameset_has(&g.ivar_set_names, cl9->ivars[i9]))
           any_set = 1;
       if (!any_set) continue;
-      char cb9[512];
+      char cb9[CR_CLASSNAME_CAP];
       cr_emitted_class_name(c, ci9, cb9, sizeof cb9);
       if (!cb9[0]) continue;
       buf_printf(&b, "def sp_ivar_set(v : %s, name : Symbol, val : SpValue) : SpValue\n"
@@ -35360,7 +35401,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
           cl9->is_data || is_builtin_reopen(cl9->name) ||
           comp_class_is_module(c, cl9))
         continue;
-      char cb9[512];
+      char cb9[CR_CLASSNAME_CAP];
       cr_emitted_class_name(c, ci9, cb9, sizeof cb9);
       if (!cb9[0]) continue;
       int has_count = 0;
@@ -35493,7 +35534,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
           strstr(cl->name, "__sg_") ||
           !(cl->name[0] >= 'A' && cl->name[0] <= 'Z'))
         continue;
-      char cb[512];
+      char cb[CR_CLASSNAME_CAP];
       cr_emitted_class_name(g.c, ci, cb, sizeof cb);
       if (!cb[0]) continue;
       const char *rn = class_ruby_name(g.c, ci);
@@ -35592,7 +35633,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
       for (const char *q = nm; (q = strstr(q, "__")) != NULL; q += 2) leaf = q + 2;
       Scope *sc = comp_scope_of(g.c, id);
       if (sc && sc->class_id >= 0 && sc->class_id < g.c->nclasses) {
-        char cb[512];
+        char cb[CR_CLASSNAME_CAP];
         cr_emitted_class_name(g.c, sc->class_id, cb, sizeof cb);
         if (cb[0])
           buf_printf(&b, "  when :%s then sp_box(%s::%s)\n", leaf, cb, nm);
@@ -36342,7 +36383,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
         continue;
       if (!cr_exception_superclass(&g, cl9)) continue;
       const char *rn9 = class_ruby_name(c, ci9);
-      char cb9[512];
+      char cb9[CR_CLASSNAME_CAP];
       cr_emitted_class_name(c, ci9, cb9, sizeof cb9);
       if (!rn9 || !cb9[0]) continue;
       buf_printf(&b, "    when \"%s\" then %s.new(m)\n", rn9, cb9);
@@ -36422,7 +36463,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
       ClassInfo *cl = &g.c->classes[i];
       if (cl->def_node < 0 || !cl->name || cl->enclosing_class >= 0) continue;
       if (!cr_class_non_std_exc(&g, i)) continue;
-      char cb9[256];
+      char cb9[CR_CLASSNAME_CAP];
       cr_class_type_name(cl->name, 0, cb9, sizeof cb9);
       buf_printf(&b, "  return false if e.is_a?(%s)\n", cb9);
     }
@@ -37722,7 +37763,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
       Scope *cmp = cr_method_scope_in_chain(&g, "<=>", ci);
       if (!cmp || cmp->class_id != ci) continue;
       if (cmp->ret != TY_INT && cmp->ret != TY_BIGINT) continue;
-      char cb[256];
+      char cb[CR_CLASSNAME_CAP];
       /* A reopen of Ruby's `Integer` is emitted as `struct Int` (the class
          declaration says so), so its `<=>` overload takes Crystal's native Int
          rather than a type named Integer. */
