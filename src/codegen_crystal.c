@@ -423,6 +423,9 @@ typedef struct {
                            sp_re_escape helper is appended only then. */
   int uses_regexp_opts; /* Regexp.new/compile with an options argument was
                            emitted; sp_regexp_new is appended only then. */
+  int uses_regexp_new_any; /* Regexp.new/compile with a COMPUTED pattern was
+                           emitted; the runtime sp_regexp_new_any (Ruby's \u
+                           escapes and RegexpError) is appended only then. */
   int uses_re_linear_time; /* Regexp.linear_time? was emitted. */
   int uses_last_match;  /* Regexp.last_match was emitted; the SpLM backref slot
                            and its producers are emitted only then. */
@@ -7325,7 +7328,24 @@ static void cr_re_put_sanitized_name(Buf *b, const char *name, size_t len) {
   }
 }
 
+static int cr_re_rewrite_unicode(const char *s, size_t len, int esc_slash, Buf *out);
+static void cr_emit_regex_pat_raw(Buf *b, const char *s);
+
+/* A regexp LITERAL: Ruby's `\u` codepoint escapes are expanded first (PCRE2
+   reads none of them), then the dialect spellings are emitted. */
 static void cr_emit_regex_pat(Buf *b, const char *s) {
+  Buf ub; memset(&ub, 0, sizeof ub);
+  const char *src = s ? s : "";
+  if (cr_re_rewrite_unicode(src, strlen(src), 1, &ub)) {
+    cr_emit_regex_pat_raw(b, ub.p);
+    free(ub.p);
+    return;
+  }
+  free(ub.p);
+  cr_emit_regex_pat_raw(b, s);
+}
+
+static void cr_emit_regex_pat_raw(Buf *b, const char *s) {
   int in_class = 0;
   for (const unsigned char *p = (const unsigned char *)(s ? s : ""); *p; p++) {
     /* Ruby's \h / \H are the hex-digit class [0-9a-fA-F]; PCRE2 reads \h as
@@ -7621,6 +7641,142 @@ static void cr_re_mask_gaps(const char *s, size_t len, Buf *out) {
     buf_putn(out, s + i, 1);
     i++;
   }
+}
+
+static int cr_re_hex(unsigned char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  return -1;
+}
+
+/* One codepoint from a Ruby `\u` escape, written as UTF-8 with the regex
+   metacharacters escaped so it matches LITERALLY (`\u{2e}` is a dot, not the
+   any-character wildcard; `\u{5c}` is a backslash). `esc_slash` escapes the
+   Crystal literal's own delimiter. */
+static void cr_re_put_cp(Buf *b, unsigned long cp, int in_class, int esc_slash) {
+  if (cp < 0x80) {
+    unsigned char ch = (unsigned char)cp;
+    int esc = 0;
+    if (in_class) {
+      if (ch == '\\' || ch == ']' || ch == '^' || ch == '-' || ch == '[') esc = 1;
+    } else {
+      if (ch == '\\' || ch == '^' || ch == '$' || ch == '.' || ch == '|' ||
+          ch == '?' || ch == '*' || ch == '+' || ch == '(' || ch == ')' ||
+          ch == '[' || ch == ']' || ch == '{' || ch == '}') esc = 1;
+      if (esc_slash && ch == '/') esc = 1;
+    }
+    if (esc) buf_puts(b, "\\");
+    buf_putn(b, (const char *)&ch, 1);
+    return;
+  }
+  char o[4]; int n = 0;
+  if (cp <= 0x7FF) {
+    o[n++] = (char)(0xC0 | (cp >> 6));
+    o[n++] = (char)(0x80 | (cp & 0x3F));
+  } else if (cp <= 0xFFFF) {
+    o[n++] = (char)(0xE0 | (cp >> 12));
+    o[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+    o[n++] = (char)(0x80 | (cp & 0x3F));
+  } else {
+    o[n++] = (char)(0xF0 | (cp >> 18));
+    o[n++] = (char)(0x80 | ((cp >> 12) & 0x3F));
+    o[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+    o[n++] = (char)(0x80 | (cp & 0x3F));
+  }
+  buf_putn(b, o, (size_t)n);
+}
+
+/* Ruby's `\uHHHH` names one codepoint and `\u{...}` a whitespace-separated list
+   of them (an EMPTY list, a non-hex member, more than six digits in one member,
+   a surrogate or a value above 0x10FFFF is CRuby's RegexpError). PCRE2 has no
+   `\u` escape at all, so each codepoint is written as the character it names
+   (a brace list expands to that many characters, which is exactly what Ruby
+   reads, inside a class included). A sequence this cannot read is copied
+   verbatim: a `Regexp.new` literal has already been vetted by the engine, and a
+   regexp literal that reaches Crystal invalid stays a build error rather than a
+   wrong answer. Returns 1 when it changed the pattern. */
+static int cr_re_rewrite_unicode(const char *s, size_t len, int esc_slash, Buf *out) {
+  int changed = 0, in_class = 0;
+  size_t i = 0;
+  while (i < len) {
+    unsigned char c = (unsigned char)s[i];
+    if (c == '\\' && i + 1 < len && s[i + 1] == 'u') {
+      if (i + 2 < len && s[i + 2] == '{') {
+        unsigned long cps[64];
+        int nc = 0, cur = -1, nd = 0, ok = 1, closed = 0;
+        size_t j = i + 3;
+        while (j < len) {
+          unsigned char ch = (unsigned char)s[j];
+          if (ch == '}') { closed = 1; break; }
+          if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' ||
+              ch == '\f' || ch == '\v') {
+            if (nd > 0) {
+              if (nc < 64) cps[nc++] = (unsigned long)cur;
+              cur = -1; nd = 0;
+            }
+          } else {
+            int h = cr_re_hex(ch);
+            if (h < 0) { ok = 0; break; }
+            cur = (cur < 0) ? h : cur * 16 + h;
+            nd++;
+            if (nd > 6) { ok = 0; break; }
+          }
+          j++;
+        }
+        if (nd > 0) {
+          if (nc < 64) cps[nc++] = (unsigned long)cur;
+          cur = -1; nd = 0;
+        }
+        if (!ok || !closed || nc == 0) {
+          buf_puts(out, "\\u");
+          i += 2;
+          continue;
+        }
+        int bad = 0;
+        for (int k = 0; k < nc; k++)
+          if (cps[k] > 0x10FFFFUL || (cps[k] >= 0xD800 && cps[k] <= 0xDFFF)) bad = 1;
+        if (bad) {
+          buf_puts(out, "\\u");
+          i += 2;
+          continue;
+        }
+        for (int k = 0; k < nc; k++) cr_re_put_cp(out, cps[k], in_class, esc_slash);
+        changed = 1;
+        i = j + 1;
+        continue;
+      }
+      size_t k = i + 2;
+      int cnt = 0;
+      unsigned long val = 0;
+      while (k < len && cnt < 4) {
+        int h = cr_re_hex((unsigned char)s[k]);
+        if (h < 0) break;
+        val = val * 16 + (unsigned long)h;
+        cnt++;
+        k++;
+      }
+      if (cnt < 4 || (val >= 0xD800 && val <= 0xDFFF)) {
+        buf_puts(out, "\\u");
+        i += 2;
+        continue;
+      }
+      cr_re_put_cp(out, val, in_class, esc_slash);
+      changed = 1;
+      i = k;
+      continue;
+    }
+    if (c == '\\' && i + 1 < len) {
+      buf_putn(out, s + i, 2);
+      i += 2;
+      continue;
+    }
+    if (c == '[') in_class = 1;
+    else if (c == ']') in_class = 0;
+    buf_putn(out, s + i, 1);
+    i++;
+  }
+  return changed;
 }
 
 /* A StatementsNode holding exactly one child -> that child's id, else -1. */
@@ -25675,6 +25831,18 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
           return 1;
         }
       }
+      /* Ruby's `\u` codepoint escapes name characters (see
+         cr_re_rewrite_unicode); PCRE2 has no `\u` escape at all. */
+      {
+        Buf ub; memset(&ub, 0, sizeof ub);
+        if (cr_re_rewrite_unicode(eff, eff_len, 0, &ub)) {
+          if (eff != pat) free(cl.p);
+          cl.p = ub.p;
+          cl.len = ub.len;
+          eff = cl.p;
+          eff_len = cl.len;
+        } else free(ub.p);
+      }
       /* Ruby/PCRE2 dialect spellings (see cr_re_rewrite_dialect), applied to
          the class-flattened text when 575 rewrote one. */
       {
@@ -25706,7 +25874,9 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       buf_printf(b, "; Regex.new(%s.source, %s.options) end)", tmp, tmp);
       return 1;
     }
-    buf_puts(b, "Regex.new(");
+    /* A COMPUTED pattern: Ruby's `\u` escapes are translated and a pattern
+       PCRE2 rejects raises Ruby's RegexpError at run time (sp_regexp_new_any). */
+    buf_puts(b, g->uses_regexp_new_any ? "sp_regexp_new_any(" : "Regex.new(");
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ")");
     return 1;
@@ -34503,6 +34673,26 @@ char *codegen_program_crystal(const NodeTable *nt) {
       g.uses_named_error = 1;
     }
   }
+  /* Regexp.new/compile with a COMPUTED pattern takes the runtime helper, which
+     translates Ruby's \u codepoint escapes and turns a pattern PCRE2 rejects
+     into Ruby's RegexpError. Its verdict is needed before the prelude is
+     written. */
+  for (int id = 0; id < nt->count; id++) {
+    if (nt_kind(nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(nt, id, "name");
+    if (!nm || !(sp_streq(nm, "new") || sp_streq(nm, "compile"))) continue;
+    int rc = nt_ref(nt, id, "receiver");
+    if (rc < 0 || nt_kind(nt, rc) != NK_ConstantReadNode) continue;
+    const char *rn = nt_str(nt, rc, "name");
+    if (!rn || !sp_streq(rn, "Regexp")) continue;
+    if (comp_class_index(c, "Regexp") >= 0) continue;
+    int ac = 0; const int *av = call_args(nt, id, &ac);
+    if (ac != 1 || !av) continue;
+    if ((int)nt_kind(nt, av[0]) == (int)NK_StringNode) continue;
+    if (comp_ntype(c, av[0]) == TY_REGEX) continue;
+    g.uses_regexp_new_any = 1;
+    g.uses_named_error = 1;
+  }
   /* instance_variable_get needs the per-class reader and the overloaded
      helper: know it BEFORE the class bodies are emitted. */
   for (int id = 0; id < nt->count; id++) {
@@ -38487,6 +38677,129 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "end\n\n");
   if (g.uses_regexp_opts) buf_puts(&b, "class TypeError < Exception\nend\n\n");
+
+  /* Regexp.new with a COMPUTED pattern: Ruby's `\uHHHH` and `\u{...}` escapes
+     name codepoints (PCRE2 reads no `\u` at all), and a pattern PCRE2 rejects
+     is CRuby's catchable RegexpError, where Crystal raises ArgumentError. The
+     valid escapes are expanded with the regex metacharacters escaped (so
+     `\u{2e}` is a literal dot and `\u{5c}` a backslash); an invalid one raises
+     Ruby's own text and class. */
+  if (g.uses_regexp_new_any) buf_puts(&b,
+    "def sp_re_ucp(io : IO, cp : Int32, in_class : Bool)\n"
+    "  if cp < 0x80\n"
+    "    ch = cp.chr\n"
+    "    if in_class\n"
+    "      esc = ch == ']' || ch == '^' || ch == '-' || ch == '[' || ch.ord == 0x5c\n"
+    "    else\n"
+    "      esc = ch == '^' || ch == '$' || ch == '.' || ch == '|' || ch == '?' || ch == '*' || ch == '+' || ch == '(' || ch == ')' || ch == '[' || ch == ']' || ch == '{' || ch == '}' || ch == '/' || ch.ord == 0x5c\n"
+    "    end\n"
+    "    io.write_byte(0x5c) if esc\n"
+    "    io << ch\n"
+    "  else\n"
+    "    io << cp.chr\n"
+    "  end\n"
+    "end\n"
+    "def sp_re_unicode(src : String) : String\n"
+    "  return src unless src.includes?(\"\\\\u\")\n"
+    "  b = src.to_slice\n"
+    "  n = b.size\n"
+    "  String.build do |io|\n"
+    "    i = 0\n"
+    "    in_class = false\n"
+    "    while i < n\n"
+    "      c = b[i]\n"
+    "      if c == 0x5c && i + 1 < n\n"
+    "        e = b[i + 1]\n"
+    "        if e == 0x75\n"
+    "          if i + 2 < n && b[i + 2] == 0x7b\n"
+    "            cps = [] of Int32\n"
+    "            cur = -1_i32\n"
+    "            nd = 0\n"
+    "            j = i + 3\n"
+    "            closed = false\n"
+    "            while j < n\n"
+    "              ch = b[j]\n"
+    "              if ch == 0x7d\n"
+    "                closed = true\n"
+    "                break\n"
+    "              end\n"
+    "              if ch == 0x20 || ch == 0x09 || ch == 0x0a || ch == 0x0d || ch == 0x0b || ch == 0x0c\n"
+    "                if nd > 0\n"
+    "                  cps << cur\n"
+    "                  cur = -1_i32\n"
+    "                  nd = 0\n"
+    "                end\n"
+    "              elsif (ch >= 0x30 && ch <= 0x39) || (ch >= 0x41 && ch <= 0x46) || (ch >= 0x61 && ch <= 0x66)\n"
+    "                h = (ch <= 0x39 ? ch - 0x30 : (ch <= 0x46 ? ch - 0x41 + 10 : ch - 0x61 + 10)).to_i32\n"
+    "                cur = cur < 0 ? h : cur * 16 + h\n"
+    "                nd += 1\n"
+    "                if nd > 6\n"
+    "                  raise SpNamedError.new(\"RegexpError\", \"invalid Unicode range: /#{src}/\")\n"
+    "                end\n"
+    "              else\n"
+    "                raise SpNamedError.new(\"RegexpError\", \"invalid Unicode list: /#{src}/\")\n"
+    "              end\n"
+    "              j += 1\n"
+    "            end\n"
+    "            raise SpNamedError.new(\"RegexpError\", \"invalid Unicode list: /#{src}/\") unless closed\n"
+    "            cps << cur if nd > 0\n"
+    "            raise SpNamedError.new(\"RegexpError\", \"invalid Unicode list: /#{src}/\") if cps.empty?\n"
+    "            cps.each do |cp2|\n"
+    "              if cp2 > 0x10FFFF || (cp2 >= 0xD800 && cp2 <= 0xDFFF)\n"
+    "                raise SpNamedError.new(\"RegexpError\", \"invalid Unicode range: /#{src}/\")\n"
+    "              end\n"
+    "            end\n"
+    "            cps.each { |cp2| sp_re_ucp(io, cp2, in_class) }\n"
+    "            i = j + 1\n"
+    "            next\n"
+    "          else\n"
+    "            k = i + 2\n"
+    "            val = 0_i32\n"
+    "            cnt = 0\n"
+    "            while k < n && cnt < 4\n"
+    "              ch = b[k]\n"
+    "              break unless (ch >= 0x30 && ch <= 0x39) || (ch >= 0x41 && ch <= 0x46) || (ch >= 0x61 && ch <= 0x66)\n"
+    "              h = (ch <= 0x39 ? ch - 0x30 : (ch <= 0x46 ? ch - 0x41 + 10 : ch - 0x61 + 10)).to_i32\n"
+    "              val = val * 16 + h\n"
+    "              cnt += 1\n"
+    "              k += 1\n"
+    "            end\n"
+    "            if cnt == 0\n"
+    "              raise SpNamedError.new(\"RegexpError\", \"too short escape sequence: /#{src}/\")\n"
+    "            elsif cnt < 4\n"
+    "              raise SpNamedError.new(\"RegexpError\", \"invalid Unicode escape: /#{src}/\")\n"
+    "            end\n"
+    "            if val >= 0xD800 && val <= 0xDFFF\n"
+    "              raise SpNamedError.new(\"RegexpError\", \"invalid Unicode range: /#{src}/\")\n"
+    "            end\n"
+    "            sp_re_ucp(io, val, in_class)\n"
+    "            i = k\n"
+    "            next\n"
+    "          end\n"
+    "        end\n"
+    "        io.write_byte(0x5c)\n"
+    "        io.write_byte(e)\n"
+    "        i += 2\n"
+    "        next\n"
+    "      end\n"
+    "      if c == 0x5b\n"
+    "        in_class = true\n"
+    "      elsif c == 0x5d\n"
+    "        in_class = false\n"
+    "      end\n"
+    "      io.write_byte(c)\n"
+    "      i += 1\n"
+    "    end\n"
+    "  end\n"
+    "end\n"
+    "def sp_regexp_new_any(src : String) : Regex\n"
+    "  pat = sp_re_unicode(src)\n"
+    "  begin\n"
+    "    Regex.new(pat)\n"
+    "  rescue e : ArgumentError\n"
+    "    raise SpNamedError.new(\"RegexpError\", e.message || \"invalid regexp\")\n"
+    "  end\n"
+    "end\n\n");
 
   /* Regexp.linear_time?: a pattern can use the linear-time matcher unless it
      holds a backreference outside a character class. `\1`..`\9` is a

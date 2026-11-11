@@ -3052,6 +3052,16 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `test_io_sync_assign_value` BUILDFAIL→PASS over a two-program manifest
       delta, so the run after that should read **1,822 PASS, DIFF 31**,
       BUILDFAIL **155**, REFUSED **7,150**.
+      Iteration 904 translates Ruby's `\uHHHH`/`\u{...}` CODEPOINT escapes
+      (a brace list expands to its characters; the metacharacters they name are
+      escaped, so `\u{2e}` is a literal dot) at compile time for a regexp
+      literal and for a `Regexp.new("literal")` pattern, and through the gated
+      runtime `sp_regexp_new_any` for a COMPUTED pattern (whose four invalid
+      forms raise Ruby's own `RegexpError` texts and whose Crystal
+      `ArgumentError` becomes that class): `test_regexp_unicode_escape`
+      BUILDFAIL→PASS over a nine-program manifest delta (eight baselined PASSes
+      re-ran and held), so the run after that should read **1,823 PASS, DIFF
+      31**, BUILDFAIL **154**, REFUSED **7,150**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

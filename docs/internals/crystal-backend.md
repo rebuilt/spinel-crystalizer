@@ -8254,6 +8254,45 @@ harness. Gate green, no new DIFF. Counts at HEAD: **PASS 1,822 / DIFF 31 /
 EXITDIFF 2 / BUILDFAIL 155 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-io-sync-assign-value.md`.
 
+### M3 iteration 904 (loop 23): Ruby's `\u` codepoint escapes in a regexp (1 BUILDFAIL→PASS) (2026-11-11)
+
+`test/regexp_unicode_escape` stopped at `invalid regex: PCRE2 does not support
+\F, \L, \l, \N{name}, \U, or \u at 2`: Ruby's `\uHHHH` and `\u{...}` name
+CODEPOINTS (a whitespace-separated LIST for the brace form, so `\u{61 62}` is
+the two characters `ab`), while PCRE2 has no `\u` escape at all. The program
+also feeds eight invalid patterns (`"\\u"`, `"\\u6"`, `"\\u{}"`, `"\\u{ }"`,
+`"\\u{d800}"`, `"\\u{110000}"`, `"\\u{0000061}"`, `"\\u{61,62}"`) to
+`Regexp.new(src)` through a loop variable, where the compile-time literal arm
+cannot apply and Crystal raises `ArgumentError` where CRuby raises a catchable
+`RegexpError`.
+
+`cr_re_rewrite_unicode` (with `cr_re_put_cp`) expands a valid `\u` sequence to
+the UTF-8 characters it names with every regex metacharacter escaped — so
+`\u{2e}` is a literal dot, `\u{2a}` a literal star and `\u{5c}` a backslash, as
+CRuby reads them — and copies anything it cannot read verbatim (the engine
+error arm has already answered a `Regexp.new` literal, and a `/…/` literal that
+reaches Crystal invalid stays a build error rather than a wrong answer). It is
+applied in `cr_emit_regex_pat` (regexp literals, escaping the Crystal
+delimiter) and to the `Regexp.new("literal")` pattern after its engine check.
+A COMPUTED pattern is emitted as `sp_regexp_new_any` — the gated Crystal
+mirror of the same translation whose invalid forms raise Ruby's own texts
+(`too short escape sequence`, `invalid Unicode escape`, `invalid Unicode list`,
+`invalid Unicode range`) and whose `Regex.new` `ArgumentError` becomes
+`SpNamedError("RegexpError", …)` — decided by a pre-scan that mirrors the
+emitter's condition (one argument, not a `StringNode`, not `TY_REGEX`).
+
+`test/regexp_unicode_escape` BUILDFAIL→**PASS**, byte-identical to CRuby. The
+manifest delta is exactly nine programs: the target and eight baselined PASSes
+that reach the same helper through a computed `Regexp.new`
+(`test_interp_call_arg_root`, `test_poly_local_is_a_string_narrow_in_tail_if`,
+`test_regexp_escape_control`, `test_regexp_local_if_else_union`,
+`test_regexp_lookbehind_alternation`, `test_regexp_many_character_classes`,
+`test_regexp_matchdata_caps`, `test_regexp_new_literal`); all nine re-ran
+through the corpus harness, 9 PASS with no transition beyond the target. Gate
+green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
+BUILDFAIL 154 / REFUSED 7,150**. Recorded in
+`experiments/2026-11-11-regexp-unicode-escape.md`.
+
 
 ### M3 iteration 901: a constant assigned inside a begin/rescue body rides a local (1 BUILDFAIL→PASS) (2026-11-11)
 

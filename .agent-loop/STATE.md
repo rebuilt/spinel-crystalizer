@@ -1,8 +1,8 @@
 # Loop state
 
-Last updated: 2026-11-11 (iteration 903: `IO#sync=` answers its argument on any
-receiver kind — 1 BUILDFAIL→PASS)
-Base commit: `bdb9e6e79` (iteration 902; this commit adds 903)
+Last updated: 2026-11-11 (iteration 904: Ruby's `\u` codepoint escapes in a
+regexp — 1 BUILDFAIL→PASS)
+Base commit: `7362d91a9` (iteration 903; this commit adds 904)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -10,7 +10,7 @@ item and the exact read ranges; the per-iteration status history moved to
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,797** adopted from the driver's FULL run `20261110-091117` (taken at
 the iteration-878 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions;
-Crystal 1.19.1, the driver's PATH compiler). **1,822 at HEAD** (iterations 880,
+Crystal 1.19.1, the driver's PATH compiler). **1,823 at HEAD** (iterations 880,
 881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896, 897,
 898, 899 and 901 landed after it, and iteration 900; iteration 886
 restored the two regressions the driver's run `20261110-191314` reported;
@@ -29,14 +29,38 @@ argument through the gated `sp_str_sub_nil`; iteration 900
 `sp_arr_fill_start`; iteration 901 a constant assigned inside a begin/rescue
 body rides an emitter-local; iteration 902 `Array#fill` with a foreign value
 kind takes the boxed carrier; iteration 903 `IO#sync=` answers its argument on
-every receiver kind); DIFF
+every receiver kind; iteration 904 Ruby's `\u` codepoint escapes in a regexp,
+compile-time for a literal and through the gated `sp_regexp_new_any` for a
+computed pattern); DIFF
 **31** (0 fixable;
 the inventory still carries the stale `test_nil_narrowing_flag_window` row,
-removed at adoption); BUILDFAIL **155 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+removed at adoption); BUILDFAIL **154 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,150** (2,009 emitted). Corpus is
 **9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from run
 `20261110-091117` (1,797 PASS) and is UNCHANGED since (no full run has been
 adopted).
+
+Status (iteration 904 (loop 23), 2026-11-11): **Ruby's `\u` codepoint escapes
+in a regexp (1 BUILDFAIL→PASS).**
+Ruby's `\uHHHH` names one codepoint and `\u{...}` a whitespace-separated LIST
+of them (`\u{61 62}` is the two characters `ab`), while PCRE2 has no `\u` escape
+at all; the program's tail block also feeds eight INVALID patterns to
+`Regexp.new(src)` through a loop variable, where the compile-time literal arm
+cannot apply and Crystal raises `ArgumentError` for what CRuby raises a
+catchable `RegexpError`. `cr_re_rewrite_unicode` (with `cr_re_put_cp`) expands
+a valid sequence to UTF-8 with every regex metacharacter escaped (`\u{2e}` is a
+literal dot, `\u{5c}` a backslash) and is applied to regexp LITERALS
+(`cr_emit_regex_pat`, escaping the delimiter) and to the `Regexp.new("literal")`
+pattern after its engine check. A COMPUTED pattern emits the gated
+`sp_regexp_new_any`, whose Crystal mirror raises Ruby's own four `\u` texts and
+turns Crystal's `ArgumentError` into `SpNamedError("RegexpError", …)`, decided
+by a pre-scan that mirrors the emitter's condition. `test/regexp_unicode_escape`
+BUILDFAIL→**PASS** byte-identically; the manifest delta is exactly nine
+programs (the target plus eight baselined PASSes reaching the same helper
+through a computed `Regexp.new`), all nine re-ran through the corpus harness,
+9 PASS, no new DIFF. Gate green. Counts at HEAD: **PASS 1,823 / DIFF 31 /
+EXITDIFF 2 / BUILDFAIL 154 / REFUSED 7,150**. Recorded in
+`experiments/2026-11-11-regexp-unicode-escape.md`.
 
 Status (iteration 903 (loop 22), 2026-11-11): **`IO#sync=` answers its argument
 on any receiver kind (1 BUILDFAIL→PASS).**
@@ -400,23 +424,26 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 (iteration 886) and `experiments/2026-11-10-lgamma-sign-baseline-restore.md`.
 
 ## NEXT
-Take `test/regexp_unicode_escape` (baseline BUILDFAIL, `invalid regex: PCRE2
-does not support \F, \L, \l, \N{name}, \U, or \u at 2`). It is the next rung of
-the regexp-dialect family (iterations 573–575, 582). Measure first in
-`/tmp/exp/reu/`:
-1. Emit the program and read the exact emitted pattern for each literal
-   (`\u00b5`, `\u{3042}`, `\u{61 62}`, `[\u{61 62}-z]`); Ruby's `\uXXXX` and
-   `\u{...}` name a CODEPOINT, PCRE2 has no `\u` at all.
-2. Probe CRuby for the tail block: which of `"\\u"`, `"\\u6"`, `"\\u{}"`,
-   `"\\u{d800}"`, `"\\u{110000}"`, `"\\u{0000061}"`, `"\\u{61,62}"` raise
-   RegexpError and with what text (iteration 573's literal-error arm already
-   answers a Regexp.new literal through the repo engine, so check whether its
-   text matches).
-If the translation needs more than the pattern rewrite plus the engine's error
-text (say a match-time difference in what `\u{61 62}` expands to), park it with
-the measurement and take `test/poly_delete_dispatch` (`delete` on an
-`Array | Hash | Int64 | String` union receiver through a gated `sp_delete_any`
-in the `sp_*_any` family of iteration 629).
+Take `test/poly_delete_dispatch` (baseline BUILDFAIL). `delete` on a boxed
+receiver dispatches on what it turns out to be (`opts[:map]` and friends give
+`Array(Int64) | Hash(String, Int64) | Int64 | String`): a Hash answers the
+deleted value (and loses the pair), an Array the object (or nil), a String the
+stripped copy, and any other kind raises Ruby's NoMethodError. Measured at
+iteration 904, the emitted program stops at `undefined method 'delete' for
+Int64 (compile-time type is (Array(Int64) | Hash(String, Int64) | Int64 |
+String))`. Design it as a gated `sp_delete_any` in the `sp_*_any` family of
+iteration 629 (one arm per kind plus Ruby's NoMethodError text), and check the
+last line's `mm = [m, nil].first` receiver (`Hash(Int64, String) | Nil`) in the
+same rung. If it needs more than the helper (say the boxed `Hash#delete` key
+protocol or a nil receiver), park it with the measurement and take the next
+singleton from the BUILDFAIL survey
+(`scripts/crystal_buildfail_survey.sh <run-dir>`).
+
+> Measured and landed at iteration 904: `test/regexp_unicode_escape` (Ruby's
+> `\uHHHH`/`\u{...}` codepoint escapes: compile-time for a regexp literal and
+> through the gated `sp_regexp_new_any` for a computed pattern — see
+> `experiments/2026-11-11-regexp-unicode-escape.md`). Residual, reached by no
+> corpus program: `\F`, `\L`, `\l`, `\U` and `\N{name}` stay untranslated.
 
 > Measured and landed at iteration 903: `test/io_sync_assign_value` (three
 > seams — the value answer, the tap wrapper's raw setter spelling, and the
