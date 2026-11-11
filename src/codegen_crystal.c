@@ -15216,6 +15216,71 @@ static int cr_arg_needs_nn(CrGen *g, int a, Scope *callee, int idx) {
   return cr_call_may_nil(g, a);
 }
 
+/* Does a body USE the (parameter) local as a method RECEIVER (`r.size`,
+   `r.upcase`, `r[k]`)? A parameter the emitter leaves unannotated is
+   monomorphized from its call sites, so a nilable argument makes that
+   receiver call a compile-time error, while Ruby answers nil for the miss and
+   raises NoMethodError at exactly that use. */
+static int cr_body_uses_local_recv(CrGen *g, int id, const char *name, int depth) {
+  if (id < 0 || depth > 64 || !name) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_DefNode || k == NK_ClassNode || k == NK_ModuleNode ||
+      k == NK_SingletonClassNode)
+    return 0;
+  if (k == NK_CallNode) {
+    const char *n = nt_str(g->nt, id, "name");
+    int r = nt_ref(g->nt, id, "receiver");
+    /* NilClass answers this whole surface, so a receiver use of one of these
+       names is nil-safe and needs no assertion. */
+    int nil_safe = n && (sp_streq(n, "nil?") || sp_streq(n, "to_s") ||
+                         sp_streq(n, "inspect") || sp_streq(n, "is_a?") ||
+                         sp_streq(n, "kind_of?") || sp_streq(n, "instance_of?") ||
+                         sp_streq(n, "class") || sp_streq(n, "hash") ||
+                         sp_streq(n, "frozen?") || sp_streq(n, "equal?") ||
+                         sp_streq(n, "eql?") || sp_streq(n, "dup") ||
+                         sp_streq(n, "clone") || sp_streq(n, "itself") ||
+                         sp_streq(n, "object_id") || sp_streq(n, "display"));
+    if (r >= 0 && n && !nil_safe && !nt_safe_nav(g->nt, id) &&
+        cr_reads_local_name(g, r, name))
+      return 1;
+  }
+  for (int i = 0; i < nt_num_refs(g->nt, id); i++)
+    if (cr_body_uses_local_recv(g, nt_ref_at(g->nt, id, i), name, depth + 1))
+      return 1;
+  for (int i = 0; i < nt_num_arrs(g->nt, id); i++) {
+    int n = 0; const int *a = nt_arr_at(g->nt, id, i, &n);
+    for (int j = 0; j < n; j++)
+      if (cr_body_uses_local_recv(g, a[j], name, depth + 1)) return 1;
+  }
+  return 0;
+}
+
+/* A single-index read (`a[i]` / `h[k]`, not a slice) that Ruby answers nil for
+   on a miss and the emitter spells `[]?` where the value is nil-tolerant --
+   possibly as the TAIL of a parenthesised statement sequence
+   (`show((n += 1; x[0]))`, whose tail statement is the argument's value). */
+static int cr_arg_is_index_read(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 4) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode) {
+    int body = nt_ref(g->nt, id, "body");
+    int last = cr_tail_stmt(g, body);
+    if (last < 0) last = cr_single_expr(g->nt, body);
+    return last >= 0 && cr_arg_is_index_read(g, last, depth + 1);
+  }
+  if (k != NK_CallNode) return 0;
+  const char *n = nt_str(g->nt, id, "name");
+  if (!n || !sp_streq(n, "[]")) return 0;
+  int argc = 0; const int *av = call_args(g->nt, id, &argc);
+  if (argc != 1 || !av || nt_kind(g->nt, av[0]) == NK_RangeNode) return 0;
+  int r = nt_ref(g->nt, id, "receiver");
+  if (r < 0) return 0;
+  /* Any single-index read: Ruby answers nil for a miss on an Array, a Hash and
+     a String alike, and the element type of a POLY container is not one this
+     predicate can name. */
+  return 1;
+}
+
 static void cr_emit_arg1(CrGen *g, int a, Scope *callee, int idx, Buf *b) {
   if (CR_POLY_BOXED && callee && cr_param_poly(callee, idx)) {
     cr_emit_boxed(g, a, b);
@@ -15258,6 +15323,26 @@ static void cr_emit_arg1(CrGen *g, int a, Scope *callee, int idx, Buf *b) {
     cr_emit_expr(g, a, b);
     buf_puts(b, ").not_nil!");
     return;
+  }
+  /* A nil-tolerant index read (`x.lines[0]?:` Ruby answers nil for a miss)
+     handed to a parameter Crystal MONOMORPHIZES or types concretely, whose
+     body then CALLS a method on it: the instantiation carries the nil and that
+     call does not compile, while Ruby's own answer is nil for the miss and
+     NoMethodError at the body's use. Assert at the call, as cr_arg_needs_nn
+     does for a maybe-nil call; a body that only renders the parameter or
+     nil-tests it keeps its nil. */
+  if (callee && idx >= 0 && idx < callee->nparams && callee->pnames &&
+      callee->pnames[idx] && !cr_param_is_nilable(g, callee, callee->pnames[idx]) &&
+      cr_arg_is_index_read(g, a, 0)) {
+    const char *pn = callee->pnames[idx];
+    LocalVar *pl = scope_local(callee, pn);
+    if (pl && !pl->nullable_int && cr_body_uses_local_recv(g, callee->body, pn, 0) &&
+        !cr_body_tests_local(g, callee->body, pn, 0)) {
+      buf_puts(b, "(");
+      cr_emit_expr(g, a, b);
+      buf_puts(b, ").not_nil!");
+      return;
+    }
   }
   cr_emit_expr(g, a, b);
 }

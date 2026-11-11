@@ -7877,6 +7877,44 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 14 (loop) / 895: a nil-tolerant index read at a callee's receiver use (1 BUILDFAIL→PASS) (2026-11-10)
+
+The handoff's `test_nilclass_bool_ops_conversions` measured as a FIVE-seam
+program (a nil-only local is pinned nilable, so `x.to_a`/`x.to_h`/`x.to_c`/
+`x & true` all assert or fail, on top of a `Complex` value the backend does not
+model at all) and is parked with that measurement. The BUILDFAIL survey's
+singleton tail then named `test_paren_arg_fresh_element_shared`, which measured
+as ONE seam.
+
+Its arguments are parenthesised statement sequences whose tail is an index read,
+`show((n += 1; x.lines[0]))`. The discarded-statement arm of `cr_emit_stmt`
+makes that read the nil-tolerant `[]?` — correct, since Ruby answers nil for a
+miss — but the callee's parameter is monomorphized from the argument
+(`def show(r)`, no annotation because its call sites disagree), so the
+instantiation is `String | Nil` and the body's `r.length` does not compile.
+Ruby's own answer is nil for the miss and `NoMethodError` at the body's use.
+
+Three gated pieces beside iteration 885's `cr_arg_needs_nn`:
+`cr_body_uses_local_recv` walks a callee body asking whether a parameter is a
+method RECEIVER (skipping the names NilClass answers — `nil?`/`to_s`/`inspect`/
+`is_a?`/… — and a safe-navigation call); `cr_arg_is_index_read` recognises a
+single-index `[]` read, looking through a parenthesised sequence to its tail
+statement; and `cr_emit_arg1` then emits `(<arg>).not_nil!` for such an argument
+at a parameter the emitter does not spell nilable, when the body calls a method
+on it and does not nil-TEST it. A body that only RENDERS the parameter (or tests
+it for nil) keeps its nil. The assertion's message differs from Ruby's on a real
+nil (`NilAssertionError` rather than `NoMethodError`); both abort with no
+stdout, the same trade-off iteration 885 accepted for a maybe-nil argument.
+
+Manifest delta is exactly 16 programs, all re-run through the corpus harness:
+the target BUILDFAIL→PASS byte-identically to CRuby,
+`test_string_append_boxed_integer` BUILDFAIL→PASS (iteration 894's gain, whose
+baseline row is stale), and the other 14 unchanged (9 baselined PASSes held, 5
+BUILDFAILs held). Zero PASS regressions, no new DIFF. Gate green. Counts at
+HEAD: PASS 1,814, DIFF 31, EXITDIFF 2, BUILDFAIL 162, REFUSED 7,150. Recorded
+in `experiments/2026-11-10-nil-index-arg-assert.md` and
+`experiments/2026-11-10-nilclass-bool-ops-parked.md`.
+
 ### M3 iteration 13 (loop) / 894: `bytesize` on a union receiver, and Ruby's rule for a POLY append operand (1 BUILDFAIL→PASS) (2026-11-10)
 
 `test_string_append_boxed_integer` failed to build at `bytes_of(s)`'s

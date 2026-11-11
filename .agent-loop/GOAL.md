@@ -3660,6 +3660,24 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       a 4-program manifest delta (one held BUILDFAIL, two held PASSes, 0
       regressions), so the next adoption should read **PASS 1,813 / DIFF 31 /
       BUILDFAIL 163 / REFUSED 7,150**.
+      Iteration 895 measured the queued `test_nilclass_bool_ops_conversions` as
+      a FIVE-seam program (a nil-only local is pinned nilable, so
+      `to_a`/`to_h`/`to_c`/`&` all assert or fail, on top of a `Complex` value
+      the backend does not model) and parked it, then landed the survey's
+      singleton `test_paren_arg_fresh_element_shared`: an argument like
+      `show((n += 1; x.lines[0]))` is the nil-tolerant `[]?` (correct — Ruby
+      answers nil for a miss) at a callee whose unannotated parameter Crystal
+      monomorphizes `String | Nil`, so the body's `r.length` did not compile;
+      `cr_body_uses_local_recv` (a parameter used as a method RECEIVER, minus
+      the NilClass surface and safe navigation) plus `cr_arg_is_index_read`
+      (a single-index `[]` read, looking through a parenthesised sequence) now
+      assert at the call, the trade-off iteration 885 accepted for a maybe-nil
+      argument. `test_paren_arg_fresh_element_shared` BUILDFAIL→**PASS**
+      byte-identically over a 16-program manifest delta (9 baselined PASSes
+      held, 5 BUILDFAILs held; `test_string_append_boxed_integer` also reads
+      PASS because its baseline row predates iteration 894), 0 regressions, so
+      the next adoption should read **PASS 1,814 / DIFF 31 / BUILDFAIL 162 /
+      REFUSED 7,150**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

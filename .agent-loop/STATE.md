@@ -1,8 +1,8 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 894: `bytesize` on a union receiver +
-Ruby's rule for a POLY `<<`/`concat` operand — 1 BUILDFAIL→PASS)
-Base commit: `509eb3216` (iteration 893; this commit adds 894)
+Last updated: 2026-11-10 (iteration 895: a nil-tolerant index read at a callee's
+receiver use asserts — 1 BUILDFAIL→PASS)
+Base commit: `f391ae7f3` (iteration 894; this commit adds 895)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -10,21 +10,42 @@ item and the exact read ranges; the per-iteration status history moved to
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,797** adopted from the driver's FULL run `20261110-091117` (taken at
 the iteration-878 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions;
-Crystal 1.19.1, the driver's PATH compiler). **1,813 at HEAD** (iterations 880,
-881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893 and 894 landed after it; iteration 886
+Crystal 1.19.1, the driver's PATH compiler). **1,814 at HEAD** (iterations 880,
+881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894 and 895 landed after it; iteration 886
 restored the two regressions the driver's run `20261110-191314` reported;
 iteration 891 the nilable-Integer `case` and the nil-tolerant method-tail Array
 read; iteration 892 `NilClass#rationalize`/`#to_r`; iteration 893 `to_str` on a
 maybe-String receiver and the `String | SpStr` `prepend`/`insert` arms;
 iteration 894 `bytesize` on a poly/union receiver and the runtime
-String/Integer dispatch of a POLY append operand); DIFF
+String/Integer dispatch of a POLY append operand; iteration 895 a nil-tolerant
+index read at a callee's receiver use); DIFF
 **31** (0 fixable;
 the inventory still carries the stale `test_nil_narrowing_flag_window` row,
-removed at adoption); BUILDFAIL **163 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+removed at adoption); BUILDFAIL **162 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,150** (2,009 emitted). Corpus is
 **9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from run
 `20261110-091117` (1,797 PASS) and is UNCHANGED since (no full run has been
 adopted).
+
+Status (iteration 895, 2026-11-10): **a nil-tolerant index read at a callee's
+receiver use (1 BUILDFAIL→PASS).** The handoff's
+`test_nilclass_bool_ops_conversions` measured as a five-seam program (a nil-only
+local is pinned nilable, so `to_a`/`to_h`/`to_c`/`&` all assert or fail, plus a
+`Complex` value the backend has no model for) and is parked in
+`experiments/2026-11-10-nilclass-bool-ops-parked.md`. The survey's singleton tail
+gave `test_paren_arg_fresh_element_shared`, whose one seam is an argument like
+`show((n += 1; x.lines[0]))`: the paren's tail read is the nil-tolerant `[]?`
+(correct — Ruby answers nil for a miss) but the callee's unannotated parameter
+is monomorphized `String | Nil`, so the body's `r.length` does not compile.
+`cr_body_uses_local_recv` (a parameter used as a method RECEIVER, skipping the
+NilClass surface and safe navigation) plus `cr_arg_is_index_read` (a
+single-index `[]` read, looking through a parenthesised sequence to its tail)
+now assert at the call, the same trade-off iteration 885 accepted. Manifest
+delta exactly 16 programs, all re-run: the target BUILDFAIL→PASS
+byte-identically, `test_string_append_boxed_integer` BUILDFAIL→PASS (894's
+stale baseline row), 14 unchanged. Zero PASS regressions, no new DIFF. Gate
+green. Counts at HEAD: **PASS 1,814 / DIFF 31 / EXITDIFF 2 / BUILDFAIL 162 /
+REFUSED 7,150**. Recorded in `experiments/2026-11-10-nil-index-arg-assert.md`.
 
 Status (iteration 885, 2026-11-10): a maybe-nil CALL argument at a definite
 parameter asserts (`cr_arg_needs_nn`; 2 BUILDFAIL→PASS). The full paragraph is
@@ -200,24 +221,37 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 (iteration 886) and `experiments/2026-11-10-lgamma-sign-baseline-restore.md`.
 
 ## NEXT
-Take the next bounded BUILDFAIL singleton: `test_nilclass_bool_ops_conversions`
-(baseline BUILDFAIL; at HEAD the build error is `undefined method '&' for Nil`
-at line 15's `p(nil & true)`; lines 16–17 add `nil | 5` and `nil ^ nil`). Ruby's
-NilClass answers `nil & obj` → `false`, `nil | obj` → `!!obj` and
-`nil ^ obj` → `!!obj`, for a DEFINITE nil receiver (the literal, or a local the
-emitter already proves nil through `cr_expr_definite_nil`). Measure first:
+Take `test_long_class_name_methods` (baseline BUILDFAIL): a CLASS NAME has no
+length limit, and its 700-byte class is emitted under a TRUNCATED name, so the
+program build-fails on `undefined constant Longerbbbb…`. Measured at HEAD:
 
 ```sh
-bin/spinel --target crystal test/nilclass_bool_ops_conversions.rb -S > /tmp/exp/nb/n.cr
-crystal build --release -o /tmp/exp/nb/n.bin /tmp/exp/nb/n.cr 2>&1 | head -8
-ruby test/nilclass_bool_ops_conversions.rb
+bin/spinel --target crystal test/long_class_name_methods.rb -S > /tmp/x/lc.cr
+crystal build --release -o /tmp/x/lc.bin /tmp/x/lc.cr   # undefined constant
 ```
 
-If a further seam follows (the earlier `x & true` lines are already emitted), or
-the arm turns a baselined PASS into a DIFF, park it with the measurement and take
-the next singleton from
-`scripts/crystal_buildfail_survey.sh .agent-loop/corpus/20261110-215217`
-(the survey's >= 2 clusters are all parked: `Pointer#copy_from`, the boxed-hash
-`[]=` key/value kinds, `test_string_hash_alias_block_param_store` and
-`value_leaves_logic`'s unannotated `TY_POLY_ARRAY` parameter — prefer a bounded
-conversion or named-helper seam over a value-model rung).
+The declared names measure 300 / **511** bytes while the two `p(Long…)`
+references are 300 / 700 — i.e. the declaration went through a 512-byte buffer
+(`cr_emit_class`'s `char sb[512]` path via `cr_emitted_class_name` at ~11475),
+and the class's `sp_box` helper parameter through a 256-byte one
+(`char cbuf[256]` at ~25034). Every emission site that names a class has to be
+able to hold the whole name: prefer a sized-on-demand path (or a cap that is
+checked and refused BY NAME when exceeded) over a bigger fixed array, and
+measure the whole corpus manifest delta — the emitted spelling of every program
+must not move. Ruby's answers for the file are `7`, `21`, `8`.
+
+Already measured, do NOT re-measure (parked):
+- `test_nilclass_bool_ops_conversions` is a FIVE-seam program (a nil-only local
+  is pinned nilable so `to_a`/`to_h`/`to_c`/`&` all assert or fail, plus a
+  `Complex` value the backend does not model) — see
+  `experiments/2026-11-10-nilclass-bool-ops-parked.md`.
+- `test_embedded_nul_promoted_handle` (the `Packed` stdlib-annotation
+  collision) is NOT one seam: with `Packed` renamed to `Sp_Packed` by hand the
+  next build error is `undefined method 'bytes' for SpStr` (the mutable-String
+  model).
+- `test_boxed_dir_io_names`, `test_string_hash_alias_block_param_store`,
+  `value_leaves_logic`, `Pointer#copy_from`, the boxed-hash `[]=` key/value
+  kinds and `test_dup_untyped_index_write_shape` are the parked >= 2 clusters
+  (union-member list / boxed-container model / nil-extension).
+- `test_ruby_version_value` is oracle drift (`RUBY_VERSION` patch level).
+
