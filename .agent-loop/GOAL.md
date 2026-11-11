@@ -3711,7 +3711,20 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       delta, so the next adoption should read **PASS 1,818 / DIFF 31 /
       BUILDFAIL 158 / REFUSED 7,150**. The assigned
       `test_int_step_blockless_enumerator` was measured and parked: it needs an
-      `SpIntEnum` value model, not a dispatch fix.
+      `SpIntEnum` value model, not a dispatch fix. Iteration 900 gives
+      `Array#fill` Ruby's offset coercion: the `odd_fill` routing gate gains
+      `TY_SYMBOL`/`TY_FLOAT`/`TY_STR_RANGE` starts (and
+      String/Strbuf/Symbol/Float/Range lengths) so those shapes reach
+      `sp_arr_fill`, and `sp_arr_fill_start` gains a TRUNCATING `when Float`
+      arm with Ruby's `RangeError: float Inf|-Inf|NaN out of range of integer`
+      (`class RangeError` is emitted when `uses_arr_fill` is set) —
+      `test_array_fill_offset_check` BUILDFAIL→**PASS** over an 8-program
+      manifest delta (the other 7 held), so the next adoption should read
+      **PASS 1,819 / DIFF 31 / BUILDFAIL 158 / REFUSED 7,150**. The assigned
+      `test_float_range_index_boxed` was measured and parked: its read half is
+      expressible with a run-time `is_a?(Range)` dispatch plus a `to_int`
+      normalizer, but its `c[x] = [9]` store (an `Int | Range` index) needs the
+      emitted-union member / boxed-container model.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

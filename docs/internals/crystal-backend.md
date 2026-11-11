@@ -8191,6 +8191,45 @@ PASS, inventory PASS at 32 rows, ledger agree=109 refuse=18 diverge=2). Counts a
 HEAD: **PASS 1,805 / DIFF 31 / EXITDIFF 2 / BUILDFAIL 172 / REFUSED 7,149**
 (the target's inventory row is removed at adoption).
 
+### M3 iteration 900: `Array#fill` coerces a Symbol or Float offset like Ruby (1 BUILDFAIL→PASS) (2026-11-11)
+
+`Array#fill(value, start[, length])` already had a gated helper family
+(`sp_arr_fill` / `sp_arr_fill_start`) carrying Ruby's coercion (nil start = 0, a
+String/Symbol start raises `TypeError: no implicit conversion of X into
+Integer`), but the routing gate in `cr_emit_call_special` (`odd_fill`) listed
+only nil/String/Strbuf/poly/Range/Float-range offsets — so a **Symbol** or
+**Float** offset fell through to Crystal's own `fill`, which takes Ints and
+rejects the call at compile time (`expected argument #2 to
+'Array(String)#fill' to be Int or Range(B, E), not Symbol`).
+
+Two pieces:
+
+* `odd_fill`'s offset-kind sets gain `TY_SYMBOL`, `TY_FLOAT` and `TY_STR_RANGE`
+  for the start (and `TY_STRING`/`TY_STRBUF`/`TY_SYMBOL`/`TY_FLOAT`/`TY_RANGE`
+  for the length), so those shapes route to `sp_arr_fill`;
+* `sp_arr_fill_start` gains a `when Float` arm that TRUNCATES (Ruby's
+  `to_int`), raising Ruby's `RangeError: float Inf|-Inf|NaN out of range of
+  integer` for a non-finite value, and `class RangeError` is emitted when
+  `uses_arr_fill` is set.
+
+The truncation rule was probed against CRuby 4.0.9 before the emitter was
+touched (`[1,2,3,4].fill(0,2.9)` → `[1, 2, 0, 0]`, `fill(0,1.0,1.0)` → `[1, 0]`,
+`fill(0,Float::INFINITY)` → the RangeError text, `fill(0,"a".."b")` → the
+String TypeError, `fill(0,(1..2),1)` → the Range TypeError); an 11-case probe
+program agrees byte for byte after the change.
+
+`test/array_fill_offset_check` BUILDFAIL→**PASS**; manifest delta is exactly
+the 8 programs that emit `sp_arr_fill` (the other 7 held their status: 6 PASS,
+1 BUILDFAIL), re-run through the corpus harness with no transition but the
+target. Gate green. Counts at HEAD: **PASS 1,819 / DIFF 31 / EXITDIFF 2 /
+BUILDFAIL 158 / REFUSED 7,150**. Recorded in
+`experiments/2026-11-11-array-fill-offset.md`. The same turn measured the
+assigned `test_float_range_index_boxed` and PARKED it: the reads are
+expressible with a run-time `is_a?(Range)` dispatch plus a `to_int`
+normalizer, but the store line `c[x] = [9]` with `x` an `Int | Range` union
+needs the emitted-union member list / boxed-container model — see
+`experiments/2026-11-11-float-range-index-parked.md` and BLOCKERS.md.
+
 ### M3 iteration 899: a maybe-nil `sub`/`gsub` argument raises Ruby's TypeError (1 BUILDFAIL→PASS) (2026-11-11)
 
 `class Config; attr_accessor :name; end` gives the accessor's ivar

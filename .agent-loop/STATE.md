@@ -1,18 +1,19 @@
 # Loop state
 
-Last updated: 2026-11-11 (iteration 899: a maybe-nil `sub`/`gsub` argument
-raises Ruby's TypeError through the gated `sp_str_sub_nil` — 1 BUILDFAIL→PASS)
-Base commit: `7b30bf735` (iteration 898; this commit adds 899)
+Last updated: 2026-11-11 (iteration 900: `Array#fill` coerces a Symbol/Float
+offset like Ruby, `sp_arr_fill_start` gains the truncating Float arm — 1
+BUILDFAIL→PASS)
+Base commit: `8a778d4cf` (iteration 899; this commit adds 900)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
-`.agent-loop/state-archive.md`. Backend status is iteration 898.
+`.agent-loop/state-archive.md`. Backend status is iteration 899.
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,797** adopted from the driver's FULL run `20261110-091117` (taken at
 the iteration-878 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions;
-Crystal 1.19.1, the driver's PATH compiler). **1,818 at HEAD** (iterations 880,
+Crystal 1.19.1, the driver's PATH compiler). **1,819 at HEAD** (iterations 880,
 881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896, 897,
-898 and 899 landed after it; iteration 886
+898 and 899 landed after it, and iteration 900; iteration 886
 restored the two regressions the driver's run `20261110-191314` reported;
 iteration 891 the nilable-Integer `case` and the nil-tolerant method-tail Array
 read; iteration 892 `NilClass#rationalize`/`#to_r`; iteration 893 `to_str` on a
@@ -24,14 +25,38 @@ sized and an oversize name is refused by name; iteration 897 `IO#read(nil)`
 reads the rest of the stream through the gated `sp_io_read_may`; iteration 898
 Ruby's block-local nil reset through the flow-gated
 `cr_emit_block_locals_reset`; iteration 899 a maybe-nil `sub`/`gsub`
-argument through the gated `sp_str_sub_nil`); DIFF
+argument through the gated `sp_str_sub_nil`; iteration 900
+`Array#fill`'s Symbol/Float offset coercion and the truncating Float arm of
+`sp_arr_fill_start`); DIFF
 **31** (0 fixable;
 the inventory still carries the stale `test_nil_narrowing_flag_window` row,
-removed at adoption); BUILDFAIL **159 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+removed at adoption); BUILDFAIL **158 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,150** (2,009 emitted). Corpus is
 **9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from run
 `20261110-091117` (1,797 PASS) and is UNCHANGED since (no full run has been
 adopted).
+
+Status (iteration 900 (loop 19), 2026-11-11): **`Array#fill` coerces a
+Symbol/Float offset like Ruby (1 BUILDFAIL→PASS).**
+`["a"].fill("z", :s)` fell through the `odd_fill` routing gate (whose offset
+kinds listed nil/String/Strbuf/poly/Range/Float-range only) to Crystal's own
+`fill`, which takes Ints, so the program failed to build. The gate now also
+routes `TY_SYMBOL`, `TY_FLOAT` and `TY_STR_RANGE` starts (and
+String/Strbuf/Symbol/Float/Range lengths) to `sp_arr_fill`, and
+`sp_arr_fill_start` gained a truncating `when Float` arm with Ruby's
+`RangeError` text for NaN/±Infinity (`class RangeError` is emitted when
+`uses_arr_fill` is set). CRuby's rules were probed first and an 11-case probe
+program agrees after the change. `test/array_fill_offset_check`
+BUILDFAIL→**PASS**; the manifest delta is exactly the 8 `sp_arr_fill` programs
+(6 PASS + 1 BUILDFAIL held there) and a targeted 8-program corpus run shows no
+other transition. Gate green. Counts at HEAD: **PASS 1,819 / DIFF 31 /
+EXITDIFF 2 / BUILDFAIL 158 / REFUSED 7,150**. The assigned item,
+`test_float_range_index_boxed`, was measured and PARKED: the reads can be done
+with a run-time `is_a?(Range)` dispatch and a `to_int` normalizer, but the
+store line `c[x] = [9]` (an `Int | Range` index into `Array(Int64)`) needs the
+emitted-union member / boxed-container model, and the dispatch half alone buys
+0 PASS. Recorded in `experiments/2026-11-11-array-fill-offset.md` and
+`experiments/2026-11-11-float-range-index-parked.md`.
 
 Status (iteration 899 (loop 18), 2026-11-11): **a maybe-nil `sub`/`gsub`
 argument raises Ruby's TypeError (1 BUILDFAIL→PASS).** `attr_accessor :name`
@@ -310,58 +335,66 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 (iteration 886) and `experiments/2026-11-10-lgamma-sign-baseline-restore.md`.
 
 ## NEXT
-Take `test_float_range_index_boxed` (baseline BUILDFAIL): its first error is
-`expected argument #1 to 'Array(Int64)#[]?' to be Int, not (Float64 | Int32)` —
-a boxed Float Range as an Array/String index. Ruby converts each Range end with
-`to_int` (a `Float` end TRUNCATES: `[1,2,3,4][1.5..2]` is `[2]`), while Crystal's
-`[]?` takes an `Int` Range only. Measure first:
+Take `test_int_bitwise_raise_operand` (baseline BUILDFAIL): its only build error
+is `can't declare constant dynamically`, from the first block
 
-```sh
-bin/spinel --target crystal test/float_range_index_boxed.rb -S > /tmp/x/fr.cr
-crystal build -o /tmp/x/fr.bin /tmp/x/fr.cr
+```ruby
+begin
+  FLAGS = 1 | 2 | (raise "constant operand")
+rescue => e
+  puts e.message
+end
 ```
 
-then patch the emitted `.cr` by hand (a helper that takes the Range with `Float`
-ends and converts each end, plus the String and `slice!`/`[]=` shapes) and check
-it against `test/float_range_index_boxed.rb.expected` BEFORE touching the
-emitter. If the remaining seams need the emitted-union member list, park it in
-BLOCKERS.md with the measurement and take `test_array_fill_offset_check`
-(`Array#fill` with a String/Symbol offset — Ruby's `to_int` TypeError with its
-own message text) instead.
+which the emitter writes literally as `FLAGS = (1_i64 | 2_i64) |
+(raise(...))` inside the lowered `begin … rescue`; Crystal forbids a constant
+assignment inside a rescue-spanned body, while Ruby allows it and simply never
+assigns `FLAGS` because the RHS raises.
 
+Measured at iteration 900 (hand-patch, `/tmp/exp/ib2.cr`): rewriting that one
+assignment to a LOCAL (`__flags = …`) makes the program build and match
+`test/int_bitwise_raise_operand.rb.expected` byte for byte — the remaining four
+bitwise-raise lines already agree. So the piece is a routing rule for a
+CONSTANT assignment that sits in a nested statement context (inside a begin /
+rescue / while body): emit it as a local when the program never READS that
+constant (the case here), else refuse it by name with the reason ("a constant
+assigned inside a rescue-guarded body; Crystal cannot declare it
+dynamically"). Check the constant pre-scan for the read/other-write evidence
+(`cr_const_*` helpers) and measure the whole `*const*` PASS subset for 0
+regressions; the expected gain is 1 BUILDFAIL→PASS with a one-program manifest
+delta (only this program emits a constant assignment in a begin).
+
+If that rung turns out to need a value-identity model for the constant, park it
+with the measurement and take `io_sync_assign_value` (needs its own
+measurement first: the assignment's VALUE answer, a `public_send(:sync=)`
+dispatch, and a boxed receiver — likely multi-seam).
+
+> Measured and PARKED at iteration 900: `test_float_range_index_boxed` needs
+> the emitted-union member / boxed-container model for its `c[x] = [9]` line
+> (an `Int | Range` index into `Array(Int64)`); the read half alone buys
+> nothing — see BLOCKERS.md and
+> `experiments/2026-11-11-float-range-index-parked.md`.
 > Measured and PARKED at iteration 899: `test_int_step_blockless_enumerator`
 > needs an `SpIntEnum` value model (a Crystal `Iterator` is single-use and
 > unlabelled, so `next`/`peek`/`size`/`to_a`/the `#<Enumerator: …>` label all
 > diverge once the five build seams are hand-patched) — see BLOCKERS.md.
 
-Fresh frontier measurement (2026-11-11, iteration 899, over the 176 BUILDFAIL
-rows of the adopted baseline): **18 build now** (17 earlier iterations' gains
-plus `test_issue_3198`), 158 still fail. The sub-4 clusters are the
-`sp_box` kind overload (4: `class_object_dispatch_order`, `issue_3187`,
-`regexp_hash_flags`, `time_cmp_nilable_operand` — Time/class-value boxing, all
-parked on the class-value / `SpValue` Raw union rungs), `Array(Int64)#<<` with a
-foreign kind (2), `Hash#[]=` key/value kinds (5), `Pointer#copy_from` (2, the
+Fresh frontier measurement (2026-11-11, iteration 900, over the 158 BUILDFAIL
+rows of the adopted baseline): the sub-4 clusters are the `sp_box` kind
+overload (4: `class_object_dispatch_order`, `issue_3187`, `regexp_hash_flags`,
+`time_cmp_nilable_operand` — Time/class-value boxing, all parked on the
+class-value / `SpValue` Raw union rungs), `Array(Int64)#<<` with a foreign kind
+(2), `Hash#[]=` key/value kinds (5), `Pointer#copy_from` (2, the
 `Array#concat` boxing family). The rest are singletons. Other measured
 candidates for the following iterations, each needing its own measurement:
-`float_range_index_boxed` (`Array#[]?` with a `Float64 | Int32` index — Ruby
-truncates a Float index), `issue_3198` (`String#sub` with a nil pattern —
-Ruby's TypeError), `array_fill_offset_check` (`Array#fill` with a Symbol
-offset), `int_bitwise_raise_operand` (`can't declare constant dynamically`),
-`io_sync_assign_value` (multi-seam: the assignment's VALUE answer, a
-`public_send(:sync=)` dispatch and a boxed receiver), `hash_dig` (multi-seam:
-static key-kind mismatch, no-dig TypeError, single key evaluation).
+`io_sync_assign_value` (multi-seam), `hash_dig` (multi-seam: static key-kind
+mismatch, no-dig TypeError, single key evaluation).
 Already measured, do NOT re-measure (parked):
-- `test_nilclass_bool_ops_conversions` is a FIVE-seam program (a nil-only local
-  is pinned nilable so `to_a`/`to_h`/`to_c`/`&` all assert or fail, plus a
-  `Complex` value the backend does not model) — see
-  `experiments/2026-11-10-nilclass-bool-ops-parked.md`.
-- `test_embedded_nul_promoted_handle` (the `Packed` stdlib-annotation
-  collision) is NOT one seam: with `Packed` renamed to `Sp_Packed` by hand the
-  next build error is `undefined method 'bytes' for SpStr` (the mutable-String
-  model).
+- `test_float_range_index_boxed`, `test_nilclass_bool_ops_conversions`,
+  `test_embedded_nul_promoted_handle` (`Packed` + mutable-String model),
+  `test_int_step_blockless_enumerator` (`SpIntEnum`).
 - `test_boxed_dir_io_names`, `test_string_hash_alias_block_param_store`,
   `value_leaves_logic`, `Pointer#copy_from`, the boxed-hash `[]=` key/value
   kinds and `test_dup_untyped_index_write_shape` are the parked >= 2 clusters
   (union-member list / boxed-container model / nil-extension).
 - `test_ruby_version_value` is oracle drift (`RUBY_VERSION` patch level).
-

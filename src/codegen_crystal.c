@@ -24942,11 +24942,17 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     TyKind lnt = argc == 3 ? comp_ntype(g->c, argv[2]) : TY_UNKNOWN;
     int odd_fill = (argc == 2 &&
                     (flt == TY_NIL || flt == TY_STRING || flt == TY_STRBUF ||
-                     flt == TY_POLY || flt == TY_RANGE || flt == TY_FLOAT_RANGE)) ||
+                     flt == TY_POLY || flt == TY_RANGE || flt == TY_FLOAT_RANGE ||
+                     flt == TY_STR_RANGE ||
+                     flt == TY_SYMBOL || flt == TY_FLOAT)) ||
                    (argc == 3 &&
                     (flt == TY_NIL || flt == TY_STRING || flt == TY_STRBUF ||
                      flt == TY_POLY || flt == TY_RANGE || flt == TY_FLOAT_RANGE ||
-                     lnt == TY_NIL || lnt == TY_POLY));
+                     flt == TY_STR_RANGE ||
+                     flt == TY_SYMBOL || flt == TY_FLOAT ||
+                     lnt == TY_NIL || lnt == TY_POLY || lnt == TY_STRING ||
+                     lnt == TY_STRBUF || lnt == TY_SYMBOL || lnt == TY_FLOAT ||
+                     lnt == TY_RANGE));
     if (pinned_fill || odd_fill) {
       g->uses_arr_fill = 1;
       buf_puts(b, "sp_arr_fill(");
@@ -36218,7 +36224,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
      Appended only when used. */
   /* Ruby's TypeError has no Crystal counterpart; define it once for whichever
      helper raises it. */
-  if (g.uses_range_error)
+  if (g.uses_range_error || g.uses_arr_fill)
     buf_puts(&b, "class RangeError < Exception\nend\n\n");
   /* Ruby's bare Integer#chr answers ONE BINARY BYTE for 0..255 (200.chr is
      "\xC8", one byte in ASCII-8BIT) and raises RangeError outside the range.
@@ -39347,6 +39353,11 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  case start\n"
     "  when Nil then 0_i64\n"
     "  when Int then start.to_i64\n"
+    "  when Float\n"
+    "    if start.nan? || start.infinite?\n"
+    "      raise RangeError.new(\"float #{start.nan? ? \"NaN\" : (start > 0 ? \"Inf\" : \"-Inf\")} out of range of integer\")\n"
+    "    end\n"
+    "    start.to_i64\n"
     "  else raise TypeError.new(\"no implicit conversion of #{sp_ruby_class_name(start)} into Integer\")\n"
     "  end\n"
     "end\n"
