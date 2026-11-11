@@ -8293,6 +8293,59 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 913 (loop 32): inherited initializers and self-referential ones (5 BUILDFAIL→PASS) (2026-11-11)
+
+The survey over run `20261111-060621` named five programs whose only first
+obstacle was Crystal's `this 'initialize' doesn't initialize instance variable
+'@x'`, and they turned out to be TWO different checks (measurements in
+`experiments/2026-11-11-initialize-explicit-ivar.md`):
+
+- an INHERITED ivar that a SUBCLASS's own `initialize` never assigns (Ruby's
+  subclass constructor does not run the parent's), and
+- a cycle: an initialize value whose Crystal type depends on the class being
+  complete, which makes Crystal call the ivar uninitialized AND stop scanning
+  the rest of the body.
+
+Three pieces, each probed by hand-patching the emitted `.cr`:
+
+ - `cr_subclass_init_skips_ivar(ci, name)` declares the owner's ivar nilable
+   when an emitted subclass defines its own `initialize` that does not assign
+   it (a subclass with no `initialize` inherits the ancestor's and keeps the
+   concrete type, so `Mid < Base2` does not force `@v` nilable).
+ - inside `initialize`, a call whose receiver is `self` is emitted as a BARE
+   call (`cr_self_call_bare`): Crystal cannot type a `self.m(...)` value while
+   the class is open, and meeting one stops the scan of the rest of the body;
+   the bare spelling compiles, answers the same method, wins over a same-named
+   top-level def, and is not shadowed by a parameter of that name (probed).
+   Gated to a plain name the enclosing chain defines that no local shadows.
+ - an ivar assigned from a value that mentions `self` in a VALUE position
+   (`@owner = Hand.new(self)`) is preceded by `@x = uninitialized(T)`, T
+   spelled exactly as the declaration: no side effect, immediately overwritten,
+   and the declaration keeps its concrete type (`T?` instead would force every
+   read to assert — `@lut[:x]` then stops on the boxed `[]`). `uninitialized`
+   was probed legal for `String | Int32`, `Int64?`, `Array(Int64)` and a struct;
+   every other spelling (`as(T)`, a typed temp, a helper function, nilable in
+   the outer class only) was measured and rejected.
+
+The poly-ivar declaration branch ignored `inherited`, so a subclass re-declared
+`@v : SpValue` against the owner's new `SpValue?` — `already declared as
+(SpValue | Nil)`; that branch now skips an inherited ivar like every other
+branch (the first attempt regressed `test_bundle_classd_46`, caught by the
+targeted subset before landing).
+
+Manifest delta is 18 programs. All were re-run: **5 BUILDFAIL→PASS**
+(`test_issue229_uncalled_cls_method`,
+`test_inherited_factory_poly_param_narrow_attr`,
+`test_value_class_self_call_in_initialize`, plus `test_super_initialize_begin_else`
+and `test_super_initialize_tail_rescue_mod` from the same rule), 2
+BUILDFAIL→**DIFF** whose inventory rows are owed at adoption
+(`test_array_push_stmt_ivar_set_by_name`: the class's `sp_ivar_set` has no arm
+for an ARRAY-typed ivar, so `instance_variable_set(:@reel, [100])` is dropped;
+`test_ivar_recv_before_boxed_index_user_brackets`: `SpValue#[]` has no arm for
+a user class that defines `[]`), 11 unchanged, 0 PASS regressions. Gate green.
+Counts at HEAD: **PASS 1,836 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 139 / REFUSED
+7,150**.
+
 ### M3 iteration 912 (loop 31): nil-answering calls on a nilable user object (1 BUILDFAIL→PASS) (2026-11-11)
 
 `test/nil_answer_user_object` holds a `Box | Nil` slot and calls the whole

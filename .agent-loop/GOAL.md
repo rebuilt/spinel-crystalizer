@@ -3121,6 +3121,21 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       the nil-tolerant name list, and `sp_frozen_opt` since Crystal's `Nil`
       has no `frozen?`) — `test/nil_answer_user_object` BUILDFAIL→PASS, so HEAD
       reads **1,831 PASS, DIFF 31**, BUILDFAIL **146**, REFUSED **7,150**.
+      Iteration 913 lands the `this 'initialize' doesn't initialize instance
+      variable` cluster as its two measured checks: an ivar an ANCESTOR's
+      `initialize` assigns is declared nilable when a SUBCLASS defines its own
+      `initialize` that skips it (`cr_subclass_init_skips_ivar`, and the poly
+      declaration branch stops re-declaring an inherited slot), and a
+      self-referential initializer value is made typeable by emitting a
+      `self.m(...)` call inside `initialize` BARE and seeding an ivar assigned
+      a value that mentions `self` with `uninitialized(T)` — **5
+      BUILDFAIL→PASS** (`test_issue229_uncalled_cls_method`,
+      `test_inherited_factory_poly_param_narrow_attr`,
+      `test_value_class_self_call_in_initialize`,
+      `test_super_initialize_begin_else`,
+      `test_super_initialize_tail_rescue_mod`) with 2 BUILDFAIL→DIFF steps
+      whose inventory rows are owed at adoption, so HEAD reads **1,836 PASS,
+      DIFF 33**, BUILDFAIL **139**, REFUSED **7,150**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

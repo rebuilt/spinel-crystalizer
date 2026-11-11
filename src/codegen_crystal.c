@@ -1082,6 +1082,15 @@ static const char *cr_type_decl_leaf(const char *nm);
 static int cr_program_defines_method(CrGen *g, const char *name);
 static TyKind cr_ivar_type(CrGen *g, const char *name);
 static int cr_ivar_is_spstr(CrGen *g, ClassInfo *ci, const char *name);
+static int cr_ivar_spstr_array(CrGen *g, ClassInfo *ci, const char *name);
+static int cr_ivar_reads_safe(CrGen *g, ClassInfo *ci, const char *name);
+/* A `self.m(...)` call inside `initialize` is emitted as a bare call (Crystal
+   cannot type the self-receiver value while the class is still open). */
+static int cr_self_call_bare(CrGen *g, int id, const char *name);
+/* An initialize value that mentions `self` in a value position, whose Crystal
+   type therefore depends on the enclosing class being complete. */
+static int cr_value_mentions_self_value(CrGen *g, int id);
+static int cr_ivar_seed_type(CrGen *g, int cid, const char *name, Buf *out);
 static Scope *cr_method_scope_in_chain(CrGen *g, const char *name, int cid);
 static const char *cr_single_ivar_body(CrGen *g, Scope *sc);
 static int cr_user_method_ok(CrGen *g, const char *name, TyKind rt, int bare);
@@ -2406,6 +2415,37 @@ static TyKind cr_ivar_type(CrGen *g, const char *name) {
   for (int i = 0; i < ci->nivars; i++)
     if (ci->ivars[i] && name && sp_streq(ci->ivars[i], name)) return ci->ivar_types[i];
   return TY_UNKNOWN;
+}
+
+/* The Crystal type spelling of the ivar DECLARATION for `name` of class `cid`,
+   used to seed the slot with `uninitialized(T)` when its initialize value
+   mentions `self` (cr_value_mentions_self_value). Mirrors the special spellings
+   cr_emit_class writes, and answers 0 when it cannot reproduce one exactly (a
+   plain `cr_map_type` of a slot declared `Array(SpStr)` would not be assignable
+   to it). */
+static int cr_ivar_seed_type(CrGen *g, int cid, const char *name, Buf *out) {
+  if (cid < 0 || cid >= g->c->nclasses || !name) return 0;
+  ClassInfo *ci = &g->c->classes[cid];
+  TyKind t = TY_UNKNOWN;
+  for (int i = 0; i < ci->nivars; i++)
+    if (ci->ivars[i] && sp_streq(ci->ivars[i], name)) { t = ci->ivar_types[i]; break; }
+  if (t == TY_UNKNOWN) return 0;
+  if (cr_ivar_is_spstr(g, ci, name) && (t == TY_STRING || t == TY_STRBUF)) {
+    buf_puts(out, "String");
+    return 1;
+  }
+  if (t == TY_STR_ARRAY && cr_ivar_spstr_array(g, ci, name)) {
+    buf_puts(out, "Array(SpStr)");
+    return 1;
+  }
+  if (cr_is_poly(t)) {
+    if (CR_POLY_IVARS && cr_ivar_reads_safe(g, ci, name)) {
+      buf_puts(out, "SpValue");
+      return 1;
+    }
+    return 0;
+  }
+  return cr_map_type(g, t, out) && out->p;
 }
 
 /* The two contexts Crystal cannot host an instance variable in: a class
@@ -9512,6 +9552,64 @@ static int cr_recv_is_nilable(CrGen *g, int recv) {
     return rn && cr_pin_has(g, &g->nilable_locals, recv, rn);
   }
   return 0;
+}
+
+/* True when an expression mentions `self` somewhere other than as a CALL
+   RECEIVER. A `self.m(...)` receiver is emitted as a bare call inside
+   `initialize` (cr_self_call_bare), so it does not make the value's Crystal
+   type depend on the enclosing class: such a call is typed by the callee's own
+   signature. A `self` handed to another constructor (`Hand.new(self)`), on the
+   other hand, makes the value's type depend on this class, which Crystal cannot
+   resolve until the class is complete. */
+static int cr_value_mentions_self_value(CrGen *g, int id) {
+  if (id < 0) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_SelfNode) return 1;
+  int selfrecv = -1;
+  if (k == NK_CallNode) {
+    int r = nt_ref(g->nt, id, "receiver");
+    if (r >= 0 && nt_kind(g->nt, r) == NK_SelfNode) selfrecv = r;
+    /* a `self.x = v` setter call is NOT emitted bare (see cr_self_call_bare),
+       so its receiver still counts */
+    const char *nm = nt_str(g->nt, id, "name");
+    if (nm && nm[0] && nm[strlen(nm) - 1] == '=') selfrecv = -1;
+  }
+  for (int i = 0; i < nt_num_refs(g->nt, id); i++) {
+    int c = nt_ref_at(g->nt, id, i);
+    if (c < 0 || c == selfrecv) continue;
+    if (cr_value_mentions_self_value(g, c)) return 1;
+  }
+  for (int i = 0; i < nt_num_arrs(g->nt, id); i++) {
+    int n = 0; const int *a = nt_arr_at(g->nt, id, i, &n);
+    for (int j = 0; j < n; j++)
+      if (cr_value_mentions_self_value(g, a[j])) return 1;
+  }
+  return 0;
+}
+
+/* Inside `initialize`, emit a call on `self` as a BARE call. Crystal's
+   "explicitly initialize instance variable" analysis cannot type a
+   `self.m(...)` value (the class is not complete while its initializer is being
+   checked), and once it meets one it reports that ivar uninitialized AND stops
+   scanning the rest of the body -- so `@b = ...` after `@a = self.size(n)`
+   failed too (measured on Crystal 1.21.1; the bare spelling compiles and
+   answers the same method, which also wins over a same-named top-level def).
+   Gated to a plain name the enclosing class chain defines (never a setter, an
+   operator or a Crystal keyword-shaped macro) that no local of the scope
+   shadows. */
+static int cr_self_call_bare(CrGen *g, int id, const char *name) {
+  if (!name || !name[0]) return 0;
+  Scope *s = comp_scope_of(g->c, id);
+  if (!s || !s->name || !sp_streq(s->name, "initialize")) return 0;
+  if (s->is_cmethod || s->class_id < 0) return 0;
+  if (name[strlen(name) - 1] == '=') return 0;      /* `x = v` is a LOCAL */
+  if (sp_streq(name, "[]") || sp_streq(name, "[]=") || sp_streq(name, "!") ||
+      sp_streq(name, "-@") || sp_streq(name, "+@") || sp_streq(name, "~"))
+    return 0;
+  if (comp_method_in_chain(g->c, s->class_id, name, NULL) < 0) return 0;
+  for (int i = 0; i < s->nlocals; i++)
+    if (s->locals[i].name && sp_streq(s->locals[i].name, name)) return 0;
+  return 1;
 }
 
 static void cr_emit_recv(CrGen *g, int recv, Buf *b) {
@@ -30635,9 +30733,16 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
       buf_puts(b, " }");
       return;
     }
-    cr_emit_recv(g, recv, b);
-    g->nil_ok = sav;
-    buf_printf(b, ".%s", mname);
+    if (recv >= 0 && nt_kind(g->nt, recv) == NK_SelfNode &&
+        cr_self_call_bare(g, id, name)) {
+      /* `self.m(...)` inside `initialize` -> `m(...)`; see cr_self_call_bare. */
+      g->nil_ok = sav;
+      buf_puts(b, mname);
+    } else {
+      cr_emit_recv(g, recv, b);
+      g->nil_ok = sav;
+      buf_printf(b, ".%s", mname);
+    }
   }
   else {
     /* A bare call whose name is a CRYSTAL keyword parses as that keyword
@@ -32048,6 +32153,27 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
       if (klit == 1) cr_pin_add_ivar(g, &g->poly_arrays, name);
       else if (klit == 2) cr_pin_add_ivar(g, &g->poly_hashes, name);
       cr_indent(b, indent);
+      /* An initialize value that mentions `self` in a value position
+         (`@owner = Hand.new(self)`) has a Crystal type that depends on this
+         class being complete, so the initializer check cannot see the ivar as
+         assigned ("this 'initialize' doesn't initialize instance variable
+         '@owner' ... rendering it nilable", and a same-class cycle refuses the
+         class outright). Seed the slot with `uninitialized(T)` first: it has no
+         side effect and the real assignment immediately overwrites it, so the
+         check sees the write and the declaration keeps its concrete type (a
+         nilable declaration would force every read to assert). */
+      {
+        Scope *wsc = comp_scope_of(g->c, id);
+        if (name && wsc && wsc->name && sp_streq(wsc->name, "initialize") &&
+            !wsc->is_cmethod && cr_value_mentions_self_value(g, val)) {
+          Buf st; memset(&st, 0, sizeof st);
+          if (cr_ivar_seed_type(g, wsc->class_id, name, &st)) {
+            buf_printf(b, "%s = uninitialized(%s)\n", name, st.p);
+            cr_indent(b, indent);
+          }
+          free(st.p);
+        }
+      }
       buf_printf(b, "%s = ", name ? name : "");
       /* A nil-gap ivar (cr_scan_gap_ivars): its initialize literal carries the
          widened element type the declaration spells. */
@@ -33073,6 +33199,30 @@ static int cr_ivar_assigned_in_init(CrGen *g, ClassInfo *ci, const char *name) {
   return cr_find_ivar_write(g, body, name, 0) >= 0;
 }
 
+/* An ivar an ANCESTOR's `initialize` assigns is still uninitialized when a
+   SUBCLASS's own `initialize` runs -- Ruby's subclass constructor does not call
+   the parent's. Crystal checks every `initialize` in the hierarchy and rejects
+   the class otherwise ("this 'initialize' doesn't initialize instance variable
+   '@id' of Base, with Article < Base, rendering it nilable"). Ruby leaves the
+   slot nil on that path, so the declaration must be nilable. A subclass with no
+   `initialize` of its own inherits the ancestor's and keeps the concrete type. */
+static int cr_subclass_init_skips_ivar(CrGen *g, ClassInfo *ci, const char *name) {
+  if (!ci || !name) return 0;
+  int self_id = (int)(ci - g->c->classes);
+  for (int d = 0; d < g->c->nclasses; d++) {
+    if (d == self_id) continue;
+    ClassInfo *dc = &g->c->classes[d];
+    int under = 0;
+    for (int p = cr_emitted_parent(g, dc); p >= 0;
+         p = cr_emitted_parent(g, &g->c->classes[p]))
+      if (p == self_id) { under = 1; break; }
+    if (!under) continue;
+    if (!cr_class_init_in_body(g, dc)) continue;
+    if (!cr_ivar_assigned_in_init(g, dc, name)) return 1;
+  }
+  return 0;
+}
+
 /* True when `initialize` assigns `@name` straight from a parameter a call site
    passes a literal nil to (the parameter is emitted `T?`), so the ivar itself
    can hold nil: `def initialize(pickup) = @item_pickup = pickup` with
@@ -33458,7 +33608,9 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
          widening applies only to a concrete-type ivar. */
       int nilparam = !cr_is_poly(ci->ivar_types[i]) &&
                      cr_ivar_gets_nilable_param(g, ci, ci->ivars[i]);
-      int nilable = synth_init || nilparam ||
+      int subskip = !ci->is_struct &&
+                    cr_subclass_init_skips_ivar(g, ci, ci->ivars[i]);
+      int nilable = synth_init || nilparam || subskip ||
                     (!ci->is_struct && !inherited &&
                      !cr_ivar_assigned_in_init(g, ci, ci->ivars[i]));
       /* A nil assigned through instance_variable_set (pre-scanned) widens the
@@ -33512,7 +33664,13 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
         /* A widened ivar is the boxed runtime value; every write boxes through
            `sp_box` (see the ivar-write path) and a concrete read unboxes back
            (the ivar-read path). The value flows boxed everywhere it is only
-           forwarded, which is the dominant shape. */
+           forwarded, which is the dominant shape. An INHERITED one is already
+           declared by its owner (like every other branch): re-declaring it here
+           only repeats the line, and when the owner's declaration is nilable
+           (cr_subclass_init_skips_ivar) the repeat CONTRADICTS it -- Crystal's
+           "already declared as (SpValue | Nil) ... trying to re-declare it in
+           <sub> as SpValue". */
+        if (inherited) continue;
         buf_printf(b, "  %s : SpValue%s\n", ci->ivars[i], nilable ? "?" : "");
         free(tmp.p);
       } else {

@@ -1,8 +1,8 @@
 # Loop state
 
-Last updated: 2026-11-11 (iteration 912: nil-answering calls on a nilable
-user object — 1 BUILDFAIL→PASS)
-Base commit: `8304d1cb8` (iteration 910; this commit adds 911)
+Last updated: 2026-11-11 (iteration 913: inherited initializers and
+self-referential ones — 5 BUILDFAIL→PASS)
+Base commit: `8304d1cb8` (iteration 910; this commit adds 911–913)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -10,7 +10,7 @@ item and the exact read ranges; the per-iteration status history moved to
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,797** adopted from the driver's FULL run `20261110-091117` (taken at
 the iteration-878 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions;
-Crystal 1.19.1, the driver's PATH compiler). **1,831 at HEAD** (iterations 880,
+Crystal 1.19.1, the driver's PATH compiler). **1,836 at HEAD** (iterations 880,
 881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896, 897,
 898, 899 and 901 landed after it, and iteration 900; iteration 886
 restored the two regressions the driver's run `20261110-191314` reported;
@@ -45,14 +45,56 @@ predicate and a new `sp_sub_any` arm; iteration 909 a computed
 Crystal slot keeps one carrier; iteration 911 a setter on a CALL receiver binds
 it once and answers its argument, with a `Hash` arm for `default=` and the
 gated Hash default runtime; iteration 912 the nil-answering calls
-(`eql?`/`nil?`/`hash`/`frozen?`) on a nilable user object; DIFF
-**31** (0 fixable;
-the inventory still carries the stale `test_nil_narrowing_flag_window` row,
-removed at adoption); BUILDFAIL **146 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+(`eql?`/`nil?`/`hash`/`frozen?`) on a nilable user object; iteration 913
+inherited initializers (a subclass's own `initialize` that skips an ancestor's
+ivar makes it nilable, and the poly-ivar branch no longer re-declares an
+inherited slot) and self-referential initializer values (a `self.m(...)` call
+inside `initialize` is emitted bare; an ivar assigned a value mentioning `self`
+is seeded with `uninitialized(T)`); DIFF
+**33** (0 fixable; two rows OWED at adoption for iteration 913's
+BUILDFAIL→DIFF steps — `test_array_push_stmt_ivar_set_by_name`,
+`test_ivar_recv_before_boxed_index_user_brackets`; the inventory still carries
+the stale `test_nil_narrowing_flag_window` row, removed at adoption);
+BUILDFAIL **139 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,150** (2,009 emitted). Corpus is
 **9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from run
 `20261110-091117` (1,797 PASS) and is UNCHANGED since (no full run has been
 adopted).
+
+Status (iteration 913 (loop 32), 2026-11-11): **inherited initializers and
+self-referential ones (5 BUILDFAIL→PASS).**
+The five-program `this 'initialize' doesn't initialize instance variable '@x'`
+cluster is TWO checks. (A) An INHERITED ivar that a SUBCLASS's own
+`initialize` never assigns — Ruby's subclass constructor does not run the
+parent's, and Crystal checks every `initialize` in the hierarchy: the new
+`cr_subclass_init_skips_ivar` declares the owner's slot nilable when an emitted
+subclass defines its own `initialize` without assigning it (a subclass with no
+`initialize` inherits the ancestor's and keeps the concrete type). (B) A CYCLE:
+an initialize value whose Crystal type depends on the class being complete
+(`@a = self.size(n)`; `@hand = Hand.new(self)` with `Hand` holding `@owner :
+Reel`) — Crystal then calls the ivar uninitialized AND stops scanning the rest
+of the body, so later innocent assignments fail too. Two measured pieces: a
+call on `self` inside `initialize` is emitted BARE (`cr_self_call_bare`; the
+bare spelling compiles, answers the same method, beats a same-named top-level
+def and is not shadowed by a parameter), and an ivar assigned a value that
+mentions `self` in a VALUE position is preceded by `@x = uninitialized(T)`
+(`cr_value_mentions_self_value` + `cr_ivar_seed_type`) — no side effect,
+immediately overwritten, declaration type unchanged (`T?` instead forces every
+read to assert). The poly-ivar declaration branch also stopped re-declaring an
+INHERITED slot (it had contradicted the owner's new `SpValue?` and regressed
+`test_bundle_classd_46` on the first attempt; the targeted subset caught it).
+Manifest delta is 18 programs, all re-run: 5 BUILDFAIL→**PASS**
+(`test_issue229_uncalled_cls_method`,
+`test_inherited_factory_poly_param_narrow_attr`,
+`test_value_class_self_call_in_initialize`, `test_super_initialize_begin_else`,
+`test_super_initialize_tail_rescue_mod`), 2 BUILDFAIL→**DIFF** with rows owed
+(`test_array_push_stmt_ivar_set_by_name`: the class's `sp_ivar_set` has no arm
+for an ARRAY-typed ivar, so `instance_variable_set(:@reel, [100])` is dropped;
+`test_ivar_recv_before_boxed_index_user_brackets`: `SpValue#[]` has no arm for a
+user class that defines `[]`), 11 unchanged, 0 PASS regressions. Gate green.
+Counts at HEAD: **PASS 1,836 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 139 / REFUSED
+7,150**. Recorded in
+`experiments/2026-11-11-initialize-explicit-ivar.md`.
 
 Status (iteration 912 (loop 31), 2026-11-11): **nil-answering calls on a
 nilable user object (1 BUILDFAIL→PASS).**
@@ -619,38 +661,38 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 (iteration 886) and `experiments/2026-11-10-lgamma-sign-baseline-restore.md`.
 
 ## NEXT
-Take the **`this 'initialize' doesn't initialize instance variable '@x' …,
-rendering it nilable`** cluster — the survey over the CURRENT run
-(`scripts/crystal_buildfail_survey.sh .agent-loop/corpus/20261111-060621`) has
-five of them and it is the largest coherent group left that is not parked:
-`test_issue229_uncalled_cls_method` (`@v` of `Base2`, `Leaf < Base2`),
-`test_inherited_factory_poly_param_narrow_attr` (`@id` of `Base`,
-`Article < Base`), `test_ivar_recv_before_boxed_index_user_brackets` (`@lut` of
-`Holder`), `test_array_push_stmt_ivar_set_by_name` (`@hand` of `Reel`) and
-`test_value_class_self_call_in_initialize` (`@a` of `Tile`).
-`test_issue229_uncalled_cls_method`'s own header says the C backend's fix is to
-DEAD-CODE-ELIMINATE a class method with no call site (`self.create(attrs)`
-calls a 0-argument `initialize` with one argument from a body nothing calls).
-Measure first (a hand-patched emitted `.cr`, as
-`experiments/2026-11-11-poly-writer-builtin-default.md` did):
-1. whether the failing `initialize` is the SUBCLASS's synthesized one or the
-   parent's (the error names both the ivar's owner and the subclass), and
-   whether the error disappears when the ivar is declared `T?` (the emitter
-   already has `nilable_ivars`) or needs an explicit `@x = nil`;
-2. whether the real fix is to refuse/drop the unreachable class method whose
-   body cannot type-check, and whether the same program then passes;
-3. which of the five share the shape — one rung must move at least two.
-Never re-measure the items under "Already measured, do NOT re-measure" below.
+Take the **`sp_ivar_set` arm for a container-typed ivar** — the second seam
+iteration 913's `test_array_push_stmt_ivar_set_by_name` landed on. Emit the
+missing arm in the per-class `sp_ivar_set` generator
+(`codegen_crystal.c`, "instance_variable_set by name over the class's OWN
+declared ivars"): the arm loop spells an arm only through `cr_unbox_fn` (scalar
+kinds) or `ty_is_object` (user classes), so an ARRAY/HASH-typed ivar gets NO
+arm and `def sp_ivar_set` ships an empty `case`, silently DROPPING the write —
+`@owner.instance_variable_set(:@reel, [100])` printed `[1, 5]` where CRuby
+prints `[100]`. That is a latent wrong answer independent of any build error,
+so fix it even if the PASS count does not move: measure first with a hand-built
+program (`x = C.new; x.instance_variable_set(:@a, [7]); p x.a`), then decide
+whether the arm unboxes (`val.raw.as(Array(Int64))`), refuses by name, or takes
+the boxed carrier — `test_array_push_stmt_ivar_set_by_name` must end PASS.
+Then sweep the other `sp_ivar_set` reachable kinds (Hash, String, Bool, Float,
+Symbol, Time) the same way; the `sp_ivar_get` sibling already spells every one.
+Keep the manifest delta to the programs that mention `instance_variable_set`,
+and re-run all of them (grep the corpus list for the name).
 
-Frontier note (measured 2026-11-11, the survey over run `20261111-043313`'s
-151 BUILDFAIL rows; re-measured over the CURRENT `20261111-060621`, 146 rows,
-whose >= 2 clusters are the same parked ones): the >= 2 clusters are ALL parked — `[] for Int64`
+Frontier note (measured 2026-11-11, the survey over run `20261111-060621`, 146
+BUILDFAIL rows, whose >= 2 clusters are the same parked ones): the five
+`this 'initialize' doesn't initialize instance variable` programs of iteration
+913 are closed; the >= 2 clusters left are ALL parked — `[] for Int64`
 (`test_dup_untyped_index_write_shape`, the boxed-local/union-member model), the
 boxed-hash `[]=` key/value kinds (`test_string_hash_alias_block_param_store`,
 `test_hash_store_via_local_from_param_element`, the boxed-container model), the
 `Pointer#copy_from` `Array#concat` pair, and `Array(Int64)#<<` with a foreign
 kind (`test_value_leaves_logic`, the parameter is emitted UNANNOTATED). The
-rest are 141 singletons, many of them the same "method on a union" shape.
+rest are singletons, many of them the same "method on a union" shape. A second
+seam iteration 913 exposed and did NOT take:
+`test_ivar_recv_before_boxed_index_user_brackets` now builds and stops on
+`SpValue#[]`'s missing arm for a user class that defines `[]` (the boxed
+`[]`/`sp_box_send` dispatch, the parked boxed-element model).
 
 Planned residual from iteration 907 (not a corpus program): an `ENV.fetch` miss
 whose KeyError#receiver is read answers nil where Ruby answers `ENV`, because
@@ -672,6 +714,16 @@ Planned residual from iteration 911 (not a corpus program): `Hash#default` on a
 reads is only set by `default=` (the construction-time default stays in
 Crystal's `@block`).
 
+> Measured and landed at iteration 913:
+> `test_issue229_uncalled_cls_method`,
+> `test_inherited_factory_poly_param_narrow_attr`,
+> `test_value_class_self_call_in_initialize`,
+> `test_super_initialize_begin_else` and `test_super_initialize_tail_rescue_mod`
+> (the inherited-initializer nilability rule, the bare self-call inside
+> `initialize`, and the `uninitialized(T)` seed for a self-mentioning value —
+> see `experiments/2026-11-11-initialize-explicit-ivar.md`). Two BUILDFAIL→DIFF
+> rows are OWED at the next adoption (the `sp_ivar_set` Array arm and the boxed
+> `SpValue#[]` user-class arm).
 > Measured and landed at iteration 912: `test/nil_answer_user_object` (four
 > nil-answering calls on a `Box | Nil` slot: `sp_eql_opt`, a nil-tolerant
 > receiver read in the `sp_nil_pred` arm, `hash` in the nil-tolerant name list,
