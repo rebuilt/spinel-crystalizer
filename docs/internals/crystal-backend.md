@@ -8293,6 +8293,33 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 910: a rebinding to `[]` keeps the declaration's carrier (1 BUILDFAIL→PASS) (2026-11-11)
+
+`test/iter_bound_evaluated_once` rebinds one top-level accumulator once per
+statement (`a = []` before each iterator). The FIRST binding is declared
+`a : Array(Int64) = [] of Int64` because the local-write wedge asks
+`cr_find_pushed_elem` (every push into `a` is an Integer), but each LATER
+rebinding took `cr_empty_literal_kind`, which only reads the analyzer's type of
+the empty literal (poly) and emitted `Array(SpValue).new`. Crystal then rejected
+the slot ("type must be Array(Int64), not (Array(Int64) | Array(SpValue))") and
+every push after the pin boxed its element, so the program also could not build
+its `p a` line.
+
+- **One question for the slot.** The rebinding arm now asks the SAME
+  `cr_pushed_spstr`/`cr_find_pushed_elem` question the declaration asks and
+  emits `[] of T` when it resolves. A widened, unknown or refused scan keeps the
+  existing boxed fallback and its `poly_arrays` pin, so a genuinely widened
+  local is unchanged.
+- **The decision is the emitter's, not the analyzer's.** The analyzer already
+  types the literal poly; the two write paths disagreed about the carrier.
+
+`test/iter_bound_evaluated_once` BUILDFAIL→**PASS**, byte-identical to CRuby
+(11 lines). Manifest delta is exactly two programs (the target and a neutral
+`test_split_whitespace_with_nul` re-emission), both re-run PASS; gate green, no
+new DIFF, no regression. Counts at HEAD: **PASS 1,829 / DIFF 31 / EXITDIFF 2 /
+BUILDFAIL 148 / REFUSED 7,150**. Recorded in
+`experiments/2026-11-11-iter-bound-empty-literal-rebind.md`.
+
 ### M3 iteration 909: a mutable String stored by `instance_variable_set` (1 BUILDFAIL→PASS) (2026-11-11)
 
 `test/ivar_set_shared_string_slot` writes `@text` only through

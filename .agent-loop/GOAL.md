@@ -3093,6 +3093,19 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       sentinel — BUILDFAIL→PASS over a two-program manifest delta (the other a
       baselined PASS reaching the same helper), so the run after that should
       read **1,826 PASS, DIFF 31**, BUILDFAIL **151**, REFUSED **7,150**.
+      Iteration 908 makes `+`/`-`/`*` on a polymorphism raise Ruby's exception
+      class through one shared kind predicate (`sp_binop_knows`) plus a
+      `sp_sub_any` arm: `test/poly_arithmetic_invalid_raises` BUILDFAIL→PASS.
+      Iteration 909 widens a slot written only through
+      `instance_variable_set(:@x, mutable_string)` to `String | SpStr` and keeps
+      the handle (`test/ivar_set_shared_string_slot` BUILDFAIL→PASS).
+      Iteration 910 makes a REBINDING of an already-declared local to a bare
+      `[]` ask the same push-evidence question the declaration asked
+      (`cr_find_pushed_elem`), so the Crystal slot keeps one array carrier
+      instead of the declaration's `Array(T)` beside a later `Array(SpValue)`
+      — `test/iter_bound_evaluated_once` BUILDFAIL→PASS over a two-program
+      manifest delta, so HEAD reads **1,829 PASS, DIFF 31**, BUILDFAIL **148**,
+      REFUSED **7,150**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

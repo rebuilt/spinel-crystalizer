@@ -31218,6 +31218,49 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
     case NK_LocalVariableWriteNode: {
       const char *name = nt_str(g->nt, id, "name");
       int val = nt_ref(g->nt, id, "value");
+      /* A REBINDING of an already-declared local to a bare empty array literal
+         must spell the SAME carrier its DECLARATION chose. The declaration's
+         element type comes from the local's push evidence (cr_find_pushed_elem),
+         which the analyzer's type for this literal does not carry, so the
+         generic arm below would fall back to the boxed Array(SpValue): Crystal
+         then rejects the slot ("type must be Array(Int64), not (Array(Int64) |
+         Array(SpValue))") -- test_iter_bound_evaluated_once rebinds the same
+         accumulator `a = []` once per statement. Ask the same push question the
+         declaration asked; a widened/unknown/refused scan keeps the boxed
+         fallback and its pin. */
+      if (name && val >= 0 && nameset_has(&g->locals, name) &&
+          nt_kind(g->nt, val) == NK_ArrayNode) {
+        int ren = 0;
+        nt_arr(g->nt, val, "elements", &ren);
+        Buf rp; memset(&rp, 0, sizeof rp);
+        int rconcrete = ren > 0 || cr_map_type(g, comp_ntype(g->c, val), &rp);
+        free(rp.p);
+        if (ren == 0 && !rconcrete) {
+          if (cr_pushed_spstr(g, name)) {
+            cr_indent(b, indent);
+            buf_printf(b, "%s = [] of SpStr\n", cr_local(name));
+            nameset_add(&g->spstr_arrays, name);
+            return;
+          }
+          TyKind ret = TY_UNKNOWN; int rw = 0, rrid = -1; TyKind rrk = TY_UNKNOWN;
+          const char *rwhy = NULL; int rallarr = 0;
+          cr_find_pushed_elem(g, name, comp_scope_of(g->c, id), &ret, &rw,
+                              &rrid, &rrk, &rwhy, &rallarr);
+          if (rrid < 0 && !rw && ret != TY_UNKNOWN && ret != TY_POLY) {
+            Buf rel; memset(&rel, 0, sizeof rel);
+            int relok = (rallarr && ret != TY_STRBUF)
+                            ? cr_map_type(g, ret, &rel)
+                            : cr_array_elem_type(g, ret, &rel);
+            if (relok) {
+              cr_indent(b, indent);
+              buf_printf(b, "%s = [] of %s\n", cr_local(name), rel.p);
+              free(rel.p);
+              return;
+            }
+            free(rel.p);
+          }
+        }
+      }
       /* A class-body local written inside a detached class-body statement of a
          class whose constant initializer reads one: spelled as a class variable
          so the STATEMENT CHAIN shares it with that initializer (Crystal lets a
