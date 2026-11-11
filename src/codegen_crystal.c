@@ -3293,6 +3293,67 @@ static int cr_read_is_escaping_str_iter_param(CrGen *g, int id, const char *name
   return cr_block_escapes_param(g, blk);
 }
 
+/* True when `id` evaluates to an array literal whose elements are ALL mutable
+   Strings, following a local to its single write (the pre-pass runs before
+   emission, so the emission-order `spstr_locals`/`spstr_arrays` sets are still
+   empty; the VALUE answers the fact instead). */
+static int cr_value_is_spstr_array_lit(CrGen *g, int id) {
+  for (int hop = 0; hop < 8 && id >= 0; hop++) {
+    NodeKind k = nt_kind(g->nt, id);
+    if (k == NK_ParenthesesNode) { id = nt_ref(g->nt, id, "body"); continue; }
+    if (k == NK_StatementsNode) {
+      int n = 0;
+      const int *b = nt_arr(g->nt, id, "body", &n);
+      id = n > 0 ? b[n - 1] : -1;
+      continue;
+    }
+    if (k == NK_LocalVariableReadNode) {
+      int wv = cr_local_single_write_value(g, id);
+      if (wv < 0) return 0;
+      id = wv;
+      continue;
+    }
+    break;
+  }
+  if (id < 0 || nt_kind(g->nt, id) != NK_ArrayNode) return 0;
+  int n = 0;
+  const int *els = nt_arr(g->nt, id, "elements", &n);
+  if (n == 0) return 0;
+  for (int i = 0; i < n; i++)
+    if (!cr_value_is_spstr_unordered(g, els[i], 0)) return 0;
+  return 1;
+}
+
+/* Is this local read the element parameter of a block over a container whose
+   element kind is the mutable String? `a = [+"p"]; a.each { |e| go(e) }` binds
+   `e` to the handle the Array holds, so the callee's String parameter must be
+   `String | SpStr` (the call would otherwise not type check) and the identity
+   the program relies on survives the call. Only the block's FIRST parameter is
+   the element; a Hash's pair block is not claimed (its element is an Array). */
+static int cr_read_is_spstr_elem_param(CrGen *g, int id, const char *name) {
+  if (!name) return 0;
+  int p = g->parent ? g->parent[id] : -1;
+  int blk = -1;
+  for (int guard = 0; guard < 256 && p >= 0; guard++) {
+    if (nt_kind(g->nt, p) == NK_BlockNode) { blk = p; break; }
+    p = g->parent[p];
+  }
+  if (blk < 0) return 0;
+  int bps = nt_ref(g->nt, blk, "parameters");
+  int inner = bps >= 0 ? nt_ref(g->nt, bps, "parameters") : -1;
+  int pn = 0;
+  const int *preq = inner >= 0 ? nt_arr(g->nt, inner, "requireds", &pn) : NULL;
+  if (!preq || pn < 1) return 0;
+  const char *pname = nt_str(g->nt, preq[0], "name");
+  if (!pname || !sp_streq(pname, name)) return 0;
+  int call = g->parent ? g->parent[blk] : -1;
+  if (call < 0 || nt_kind(g->nt, call) != NK_CallNode) return 0;
+  if (nt_ref(g->nt, call, "block") != blk) return 0;
+  int recv = nt_ref(g->nt, call, "receiver");
+  if (recv < 0) return 0;
+  return cr_value_is_spstr_array_lit(g, recv);
+}
+
 static int cr_scan_is_spstr_d(CrGen *g, int id, NameSet *locals, int depth) {
   if (id < 0 || depth > CR_SCAN_DEPTH) return 0;
   NodeKind k = nt_kind(g->nt, id);
@@ -3317,7 +3378,10 @@ static int cr_scan_is_spstr_d(CrGen *g, int id, NameSet *locals, int depth) {
     if (nameset_has(&g->spstr_params, key)) return 1;
     /* A block parameter of an each_char/each_line block that hands its value
        to a user object: the arm yields a fresh mutable SpStr handle. */
-    return cr_read_is_escaping_str_iter_param(g, id, n);
+    if (cr_read_is_escaping_str_iter_param(g, id, n)) return 1;
+    /* The element parameter of a block over an Array of mutable Strings holds
+       the handle itself. */
+    return cr_read_is_spstr_elem_param(g, id, n);
   }
   /* A global whose SLOT is the String-or-SpStr union (collected by the
      cr_scan_globals pre-pass, which runs before this scan) hands a mutable
@@ -19356,7 +19420,12 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
         !cr_user_method_ok(g, name, rt, 0)) {
       g->uses_mut_slice = 1;
       buf_puts(b, "sp_mut_slice(");
+      /* A MUTATING receiver needs the handle itself: the nil-tolerant read is
+         only for values, and Ruby raises NoMethodError when the receiver is
+         nil (`p a[0][0, 3]` must slice `a[0]`, not `a[0]?`). */
+      int svr = g->nil_ok; g->nil_ok = 0;
       cr_emit_recv(g, recv, b);
+      g->nil_ok = svr;
       buf_puts(b, ", ");
       cr_emit_expr(g, argv[0], b);
       buf_puts(b, ", ");
@@ -21370,6 +21439,17 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
          frz == TY_SYMBOL) &&
         !cr_value_is_spstr(g, recv) && !cr_read_is_spstr(g, recv) &&
         !cr_user_method_ok(g, name, frz, 0)) {
+      /* A String's frozen bit IS observable: Ruby raises FrozenError when the
+         same object is mutated later, so the freeze records its identity in
+         the runtime registry (the emit site of `has_freeze_call` emits it) and
+         the frozen-aware mutate helpers check it. The immediate kinds cannot
+         be mutated at all, so their freeze stays the no-op. */
+      if (frz == TY_STRING) {
+        buf_puts(b, "SpFrz.freeze(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ")");
+        return 1;
+      }
       cr_emit_recv(g, recv, b);
       return 1;
     }
@@ -24221,7 +24301,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   /* A String|SpStr parameter's append dispatches on the runtime arm. */
   if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "<<") &&
       cr_read_is_spstr_param(g, recv)) {
-    buf_puts(b, "sp_str_shovel(");
+    buf_puts(b, g->has_freeze_call ? "sp_str_shovel_frz(" : "sp_str_shovel(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ", ");
     cr_emit_str_append_arg(g, argv[0], b);
@@ -24326,7 +24406,11 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       !cr_user_method_ok(g, name, srt, 0)) {
     g->uses_mut_slice = 1;
     buf_puts(b, "sp_mut_slice(");
+    /* A MUTATING receiver needs the handle itself, not a nil-tolerant read
+       (`p a[0][0, 3]` slices `a[0]`; Ruby raises NoMethodError when nil). */
+    int svr0 = g->nil_ok; g->nil_ok = 0;
     cr_emit_recv(g, recv, b);
+    g->nil_ok = svr0;
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ", ");
@@ -35700,6 +35784,23 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "      raise FrozenError.new(\"can't modify frozen \#{sp_ruby_class_name(o)}: \#{o.inspect}\")\n"
       "    end\n"
       "    o\n"
+      "  end\n"
+      "end\n\n"
+      /* The `<<` of a String|SpStr parameter whose program can freeze: Ruby
+         raises FrozenError when the value was frozen, and the frozen bit is
+         observable only here (a plain String's append is a copy in this
+         model). Every other program keeps the plain helper. */
+      "def sp_str_shovel_frz(s : SpStr, x) : SpStr; s << x; end\n"
+      "def sp_str_shovel_frz(s : String, x) : String\n"
+      "  SpFrz.check(s)\n"
+      "  s + x.to_s\n"
+      "end\n"
+      "def sp_str_shovel_frz(s : String | SpStr, x) : String | SpStr\n"
+      "  if s.is_a?(SpStr)\n"
+      "    s << x\n"
+      "  else\n"
+      "    SpFrz.check(s)\n"
+      "    s + x.to_s\n"
       "  end\n"
       "end\n\n");
   }

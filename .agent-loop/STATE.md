@@ -1,10 +1,9 @@
 # Loop state
 
-Last updated: 2026-11-11 (iteration 917: a statically frozen String receiver
-raises FrozenError on concat/<< -- 1 BUILDFAIL->PASS; the handoff's
-"block-parameter marking" premise was measured and disproven for the second
-program, and the block marking alone is corpus-neutral for the first)
-Base commit: `87ead7c2b` (iteration 916; this commit adds 917)
+Last updated: 2026-11-11 (iteration 918: the mutable-String block-parameter rung
+landed whole -- the block-parameter marking, the non-nil mutating receiver, and
+the frozen bit through a container element -- 1 BUILDFAIL->PASS)
+Base commit: `1384d042a` (iteration 917; this commit adds 918)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -17,8 +16,8 @@ the 1,797-baseline; that earlier baseline was adopted from the FULL run
 880–916 (no PASS regression), and the three owed inventory rows were
 reconciled at this adoption (`test_dir_entries_children` and
 `test_ivar_recv_before_boxed_index_user_brackets` added,
-`test_nil_narrowing_flag_window` removed). **1,847 at HEAD** (iteration 917's
-frozen-String concat landed after the run). The pre-adoption history follows:
+`test_nil_narrowing_flag_window` removed). **1,848 at HEAD** (iterations 917 and
+918 landed after the run). The pre-adoption history follows:
 **1,837 at HEAD** (iterations 880,
 881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896, 897,
 898, 899 and 901 landed after it, and iteration 900; iteration 886
@@ -65,10 +64,29 @@ container unboxes through `sp_unbox_as`, a poly slot keeps the boxed value, a
 Symbol slot reads `raw.as(Symbol)`, and a boxed carrier is refused by name), so
 `instance_variable_set(:@a, [7])` is no longer silently dropped; DIFF
 **33** (0 fixable; the three owed rows are reconciled at the 084748 adoption);
-BUILDFAIL **141 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+BUILDFAIL **140 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,136** (2,023 emitted). Corpus is
 **9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from run
 `20261111-084748` (1,846 PASS) with a clean inventory (33 rows).
+
+Status (iteration 918 (loop 37), 2026-11-11): **the mutable-String
+block-parameter rung landed whole (1 BUILDFAIL→PASS).**
+`test/iter_elem_handed_to_appender.rb` translated in its measured three pieces.
+(1) `cr_value_is_spstr_array_lit` + `cr_read_is_spstr_elem_param` teach the
+`String | SpStr` parameter scan that a block's FIRST parameter over an Array of
+mutable Strings holds the handle, so the callee's parameter accepts it. (2) The
+two `sp_mut_slice` arms clear `nil_ok` while emitting the receiver (a mutating
+receiver needs the handle, not `a[0]?` — a latent bug for any
+`p x[i][start, len]`). (3) `x.freeze` on a definite String emits
+`SpFrz.freeze(<expr>)` (registry keyed by `object_id` for a Reference) and a
+program with a freeze call emits the gated `sp_str_shovel_frz` overloads whose
+String arms call `SpFrz.check`, selected by the `<<`-on-a-`String | SpStr`
+parameter arm; the shared prelude is unchanged. Manifest delta exactly 14
+programs; a 361-program targeted run (`*.freeze` + every `a[i][x, y]` shape) and
+a 4-program run of the changed programs outside it show 0 regressions. Gate
+green, no new DIFF. Counts at HEAD: **PASS 1,848 / DIFF 33 / BUILDFAIL 140 /
+REFUSED 7,136**. Recorded in
+`experiments/2026-11-11-mutstr-block-param-frozen-element.md`.
 
 Status (iteration 917 (loop 36), 2026-11-11): **a statically frozen String
 receiver raises Ruby's FrozenError (1 BUILDFAIL→PASS).**
@@ -775,52 +793,25 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Finish `test/iter_elem_handed_to_appender.rb` as the **mutable-String
-block-parameter rung**, now measured into its three pieces (iteration 917's
-experiment, `.agent-loop/experiments/2026-11-11-frozen-string-concat.md`):
+Next: `test/sort_block_nil_answer.rb` — the comparator helpers' BLOCK return
+type. The program now emits and stops on
+`sp_min_cmp([0, 1, 2, 3]) do |a, b|` "expected block to return Int32, not
+(Int32 | Nil)": the block's key method `by_key` answers a maybe-nil `<=>`. Ruby
+raises `ArgumentError: comparison of A with B failed` when a comparator answers
+nil, and `sp_cmp_any` already models that text, so the block must fold a nil
+comparator answer into that raise instead of typing as `T?` (measure first: the
+cheapest discriminating program is the min/max/sort family over a user class
+whose `<=>` can answer nil).
 
-1. **The block-parameter marking itself.** `a = [+"p", +"q"]` makes `Array(SpStr)`,
-   and `a.each { |e| gc(e) }` binds `e__bpN` as SpStr while `gc`'s parameter is
-   spelled `String` ("expected argument #1 to 'gc' to be String, not SpStr").
-   `cr_scan_spstr_params` marks a METHOD parameter from its call-site arguments;
-   it needs an arm that answers `cr_scan_is_spstr` for a BLOCK parameter whose
-   receiver's element kind is SpStr (the `+"…"` literal element, a
-   `cr_value_is_spstr`-true source). Hand-marking the emitted parameter is
-   enough for this seam (verified: `def gc(e : String | SpStr)` compiles the
-   call site).
-2. **The `p`-argument nil-tolerance flag leaking into a mutating receiver.**
-   With (1) applied by hand the build stops on
-   `sp_mut_slice(n[0_i64]?, 0_i64, 3_i64)` ("expected SpStr, not (SpStr | Nil)")
-   for `p ..., n[0][0, 3]`: the `p` argument sets `nil_ok`, which turns the
-   NESTED element read into `[]?`, but that read is then a mutating receiver.
-   The nil-tolerance flag must not reach a receiver that needs a non-nil value
-   (or the helper needs a nil arm raising Ruby's NoMethodError).
-3. **The frozen bit through a container element.** `o = ["fz".freeze]` then
-   `o.each { |e| go(e) }` must raise FrozenError; the element is a frozen
-   String but `sp_str_shovel(String, x)` answers a copy. Needs the element's
-   frozen fact to reach the block parameter (or the shovel's String arm to
-   check a static fact propagated through the array literal).
+Then: `test/gc_ivar_set_receiver_root` stops on a blockless
+`each_with_index.map` block arity — a separate item.
 
-Piece (2) is a real latent bug for ANY `p x[i][0, n]` shape and can be measured
-alone; pieces (1)+(2) turn the program into a DIFF (its last probe only), so
-land them together with (3) or not at all.
-
-Fallback if that rung is larger than it looks: `test/sort_block_nil_answer.rb`
-is now REFUSED→BUILDFAIL-free at HEAD — it emits and stops on
-`sp_min_cmp([0,1,2,3]) do |a, b|` "expected block to return Int32, not (Int32 |
-Nil)" (the block's `by_key` answers a maybe-nil `<=>`). Ruby raises
-`ArgumentError: comparison of A with B failed` for a nil comparator answer, and
-`sp_cmp_any` already models that text; the seam is the comparator helpers'
-block return type. `test/gc_ivar_set_receiver_root` stops on a blockless
-`each_with_index.map` block arity and is a separate item.
-
-Residual from iteration 917 (no corpus program): `sp_concat_n`'s generic body
-`d.each { |x| r.concat(x) }` still cannot take a plain String receiver
-(Crystal 1.21 removed `String#concat`); no other corpus program reaches it now
-that the statically frozen receiver is claimed. Planned residual (no corpus
-program): an `instance_variable_set` into a boxed HASH carrier
-(`Hash(SpValue, SpValue)`) still refuses by name — it needs an `sp_boxed_hash`
-helper (or the boxed container model).
+Residual from iterations 917–918 (no corpus program): `sp_concat_n`'s generic
+body `d.each { |x| r.concat(x) }` still cannot take a plain String receiver
+(Crystal 1.21 removed `String#concat`); `freeze` on a mutable `SpStr`, and an
+`instance_variable_set` into a boxed HASH carrier (`Hash(SpValue, SpValue)`,
+needing an `sp_boxed_hash` helper or the boxed container model), stay refused
+by name.
 
 
 Unchanged frontier note (measured 2026-11-11 over run `20261111-060621`, 146
@@ -839,6 +830,16 @@ Planned residual from iteration 915 (no corpus program): an
 still refuses by name — it needs an `sp_boxed_hash` helper (or the boxed
 container model).
 
+> Measured and landed at iteration 918: `test/iter_elem_handed_to_appender` —
+> the mutable-String block-parameter rung in its three measured pieces
+> (`cr_value_is_spstr_array_lit`/`cr_read_is_spstr_elem_param` for the block
+> parameter, `nil_ok` cleared for a mutating receiver in both `sp_mut_slice`
+> arms, and the frozen bit through a container element via `SpFrz.freeze` plus
+> the gated `sp_str_shovel_frz`) — see
+> `experiments/2026-11-11-mutstr-block-param-frozen-element.md`. Manifest delta
+> exactly 14 freeze-shaped programs; 0 regressions over the 361-program
+> `.freeze`/slice subset plus a 4-program run of the changed programs outside
+> it.
 > Measured and landed at iteration 914: the container-typed `sp_ivar_set` arm
 > (`cr_ivar_slot_type` + a concrete-container `sp_unbox_as` store, the poly
 > `SpValue` store, the Symbol `raw.as(Symbol)` store, and a named refusal for

@@ -3861,6 +3861,25 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       expressible with a run-time `is_a?(Range)` dispatch plus a `to_int`
       normalizer, but its `c[x] = [9]` store (an `Int | Range` index) needs the
       emitted-union member / boxed-container model.
+      Iteration 917 landed the statically frozen String receiver (an inline
+      `<string>.freeze` or a single-write local raises Ruby's `FrozenError` on
+      `concat`/`<<`): `test_string_concat_value_snapshot` BUILDFAIL→PASS with a
+      one-program manifest delta. Iteration 918 then landed the rung 917 had
+      sized in three pieces: the mutable-String BLOCK parameter
+      (`cr_value_is_spstr_array_lit`/`cr_read_is_spstr_elem_param` answer
+      `cr_scan_is_spstr` for a block's first parameter over an Array of
+      mutable Strings, so the callee's parameter is `String | SpStr`), the
+      MUTATING receiver is no longer nil-tolerant (both `sp_mut_slice` arms
+      clear `nil_ok`, a latent bug for every `p x[i][start, len]`), and Ruby's
+      frozen bit reaches a container ELEMENT (`x.freeze` on a definite String
+      emits `SpFrz.freeze(<expr>)`, the registry keys a Reference by
+      `object_id`, and a program with a freeze call emits the gated
+      `sp_str_shovel_frz` overloads that check it) —
+      `test_iter_elem_handed_to_appender` BUILDFAIL→PASS byte-identically to
+      CRuby, manifest delta exactly 14 freeze-shaped programs, 0 regressions
+      over a 361-program `.freeze`/slice subset and a 4-program run of the
+      changed programs outside it, so HEAD reads **PASS 1,848 / DIFF 33 /
+      BUILDFAIL 140 / REFUSED 7,136**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

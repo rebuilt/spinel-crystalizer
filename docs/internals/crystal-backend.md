@@ -8293,6 +8293,34 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 918 (loop 37): the mutable-String block parameter and the frozen element (1 BUILDFAIL→PASS) (2026-11-11)
+
+The rung iteration 917 sized in three pieces is landed whole.
+`cr_value_is_spstr_array_lit` / `cr_read_is_spstr_elem_param` teach the
+`String | SpStr` parameter scan that a block's FIRST parameter over an Array of
+mutable Strings (`a = [+"p"]; a.each { |e| go(e) }`) holds the handle itself, so
+the callee's parameter must accept it (`def go(e : String | SpStr)`); a
+`String | SpStr` parameter is monomorphized per call site, so no immutable String
+reaches the body's `concat`. The two `sp_mut_slice` arms now CLEAR the
+nil-tolerance flag while emitting the receiver — a mutating receiver needs the
+handle, not `a[0]?` — which was a latent bug for every `p x[i][start, len]`.
+
+Ruby's frozen bit is made observable through a container element: `x.freeze` on
+a definite String emits `SpFrz.freeze(<expr>)` (the registry keys a Reference by
+`object_id`, so the element and the block parameter are the same object and an
+unrelated equal-content String is not conflated), and a program with a `freeze`
+call emits the gated `sp_str_shovel_frz` overloads, whose String arms call
+`SpFrz.check`, selected by the `<<`-on-a-`String | SpStr` parameter arm. A
+program without a freeze call keeps the unconditional prelude's plain
+`sp_str_shovel`, so the shared prelude is unchanged.
+
+`test/iter_elem_handed_to_appender` BUILDFAIL→**PASS** byte-identically to CRuby.
+Manifest delta is exactly 14 freeze-shaped programs; a 361-program targeted run
+(`*.freeze` plus every `a[i][x, y]` shape) plus a 4-program run of the changed
+programs that fell outside it show 0 regressions. Gate green, no new DIFF. Counts
+at HEAD: **PASS 1,848 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 140 / REFUSED 7,136**.
+Recorded in `experiments/2026-11-11-mutstr-block-param-frozen-element.md`.
+
 ### M3 iteration 917 (loop 36): a statically frozen String receiver raises `FrozenError` (1 BUILDFAIL→PASS) (2026-11-11)
 
 The handoff assigned the "mutable-String block-parameter marking" over two
