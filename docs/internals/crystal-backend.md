@@ -7877,6 +7877,23 @@ already clean at **37 classified rows: 0 fixable, 31 structural, 6
 environmental**. Gate green (`JOBS=12`; ledger agree=107 refuse=19 diverge=2).
 No experiment note: this step changed no emitter or runtime code.
 
+### M3 iteration 889: `first(n)`/`last(n)` — the Hash and Nil arms (1 BUILDFAIL→PASS) (2026-11-10)
+
+`test_poly_first_last_n` passes a `Hash(String, Int64) | Nil` value as an
+ARGUMENT to the gated `sp_arr_head` helper, so the maybe-nil receiver path never
+applies and Crystal instantiates the untyped parameter with the union, where
+`first` has no `nil` member. The helpers' gated text is now a `case a`:
+`sp_arr_head` answers a Hash's `[k, v]` pairs (`Enumerable#first`) and raises
+Ruby's `undefined method 'first' for nil`, and `sp_arr_tail` raises Ruby's
+`undefined method 'last' for nil` / `… for an instance of Hash` (a first attempt
+gave the tail a Hash arm answering the pairs, which the CRuby probe disproved —
+`Enumerable` has no `last`). The emit site also sets `uses_no_method_error` so
+the class is defined. Manifest delta is exactly the 21 programs that emit the
+helper; all 21 were re-run (18 PASS / 3 BUILDFAIL) and the only transition is the
+target, BUILDFAIL→PASS. Counts at HEAD: PASS 1,808, DIFF 31, BUILDFAIL 169,
+REFUSED 7,149. Recorded in
+`experiments/2026-11-10-first-last-count-arms.md`.
+
 ### M3 iteration 888: Time's Rational-valued readers and Time element reads (2 BUILDFAIL→PASS) (2026-11-10)
 
 The BUILDFAIL survey's last non-parked cluster was the Time reader family:

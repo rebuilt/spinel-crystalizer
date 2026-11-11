@@ -23691,6 +23691,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
        comp_ntype(g->c, argv[0]) == TY_BIGINT) &&
       !cr_user_method_ok(g, name, srt, 0)) {
     g->uses_arr_head_tail = 1;
+    g->uses_no_method_error = 1;
     buf_printf(b, "%s((", sp_streq(name, "first") ? "sp_arr_head" : "sp_arr_tail");
     cr_emit_recv(g, recv, b);
     buf_puts(b, "), ");
@@ -37933,11 +37934,25 @@ char *codegen_program_crystal(const NodeTable *nt) {
   if (g.uses_arr_head_tail) buf_puts(&b,
     "def sp_arr_head(a, n : Int)\n"
     "  raise ArgumentError.new(\"negative array size\") if n < 0\n"
-    "  a.first(n.to_i32).to_a\n"
+    "  case a\n"
+    "  when Hash\n"
+    "    a.first(n.to_i32).map { |kv| [kv[0], kv[1]] }\n"
+    "  when Nil\n"
+    "    raise NoMethodError.new(\"undefined method 'first' for nil\")\n"
+    "  else\n"
+    "    a.first(n.to_i32).to_a\n"
+    "  end\n"
     "end\n"
     "def sp_arr_tail(a, n : Int)\n"
     "  raise ArgumentError.new(\"negative array size\") if n < 0\n"
-    "  a.last(n.to_i32).to_a\n"
+    "  case a\n"
+    "  when Hash\n"
+    "    raise NoMethodError.new(\"undefined method 'last' for an instance of Hash\")\n"
+    "  when Nil\n"
+    "    raise NoMethodError.new(\"undefined method 'last' for nil\")\n"
+    "  else\n"
+    "    a.last(n.to_i32).to_a\n"
+    "  end\n"
     "end\n\n");
 
   /* The multi-argument form onto the boxed carrier: same snapshot rule as

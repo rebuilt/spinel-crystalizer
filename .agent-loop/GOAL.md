@@ -3608,6 +3608,13 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       CRuby first — 2 BUILDFAIL→PASS over a 3-program manifest delta, 0
       regressions, so the next adoption should read **PASS 1,807 / DIFF 31 /
       BUILDFAIL 170 / REFUSED 7,149**.
+      Iteration 889 gives the gated `sp_arr_head`/`sp_arr_tail` HASH and NIL
+      arms (Ruby's `first(n)` answers a Hash's `[k, v]` pairs, while
+      `Hash#last` and both nil receivers raise Ruby's NoMethodError — measured)
+      — 1 BUILDFAIL→PASS (`test_poly_first_last_n`) over the 21 programs that
+      emit the helper (18 PASS / 3 BUILDFAIL, no other transition), 0
+      regressions, so the next adoption should read **PASS 1,808 / DIFF 31 /
+      BUILDFAIL 169 / REFUSED 7,149**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

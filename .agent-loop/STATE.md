@@ -1,20 +1,20 @@
 # Loop state
 
-Last updated: 2026-11-10 (iteration 888: Time's Rational-valued readers — 2 BUILDFAIL→PASS)
-Base commit: `593c355da` (iteration 887; this commit adds 888)
+Last updated: 2026-11-10 (iteration 889: `first(n)`/`last(n)` Hash and Nil arms — 1 BUILDFAIL→PASS)
+Base commit: `34502fbb8` (iteration 888; this commit adds 889)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
-`.agent-loop/state-archive.md`. Backend status is iteration 888.
+`.agent-loop/state-archive.md`. Backend status is iteration 889.
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,797** adopted from the driver's FULL run `20261110-091117` (taken at
 the iteration-878 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions;
-Crystal 1.19.1, the driver's PATH compiler). **1,807 at HEAD** (iterations 880,
-881, 882, 883, 884, 885, 887 and 888 landed after it; iteration 886 restored the
-two regressions the driver's run `20261110-191314` reported; iteration 888 adds
-Time's `to_r`/`subsec` readers and Time element reads); DIFF **31** (0 fixable;
+Crystal 1.19.1, the driver's PATH compiler). **1,808 at HEAD** (iterations 880,
+881, 882, 883, 884, 885, 887, 888 and 889 landed after it; iteration 886 restored
+the two regressions the driver's run `20261110-191314` reported; iteration 889
+adds `first(n)`/`last(n)`'s Hash and Nil arms); DIFF **31** (0 fixable;
 the inventory still carries the stale `test_nil_narrowing_flag_window` row,
-removed at adoption); BUILDFAIL **170 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+removed at adoption); BUILDFAIL **169 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,149** (2,009 emitted). Corpus is
 **9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from run
 `20261110-091117` (1,797 PASS) and is UNCHANGED since (no full run has been
@@ -26,7 +26,23 @@ in `docs/internals/crystal-backend.md` (iteration 885) and
 `experiments/2026-11-10-issue-3211-maybe-nil-arg.md`; the hash-local item it
 measured is parked in `BLOCKERS.md` (2026-11-10).
 
-Status (iteration 888, 2026-11-10): **Time's Rational-valued readers and Time
+Status (iteration 889, 2026-11-10): **`first(n)`/`last(n)` — the Hash and Nil arms
+(1 BUILDFAIL→PASS).** `test_poly_first_last_n` passes a
+`Hash(String, Int64) | Nil` value as an ARGUMENT to the gated `sp_arr_head`
+helper, so the maybe-nil RECEIVER path never applies and Crystal instantiates the
+untyped parameter with the union, where `first` has no `nil` member. The helper
+text is now a `case a`: `sp_arr_head` answers a Hash's `[k, v]` pairs
+(`Enumerable#first`) and raises Ruby's `undefined method 'first' for nil`;
+`sp_arr_tail` raises Ruby's `… for nil` / `… for an instance of Hash` (a first
+attempt gave the tail a Hash arm answering the pairs, which the CRuby probe
+disproved — `Enumerable` has no `last`). The emit site also sets
+`uses_no_method_error` so the class is defined. Manifest delta is exactly the 21
+programs that emit the helper; all 21 re-run (18 PASS / 3 BUILDFAIL) with the
+target the only transition. Counts at HEAD: **PASS 1,808 / DIFF 31 / EXITDIFF 2 /
+BUILDFAIL 169 / REFUSED 7,149**. Recorded in
+`experiments/2026-11-10-first-last-count-arms.md`.
+
+Status (iteration 888, 2026-11-10), superseded: **Time's Rational-valued readers and Time
 element reads (2 BUILDFAIL→PASS).** The BUILDFAIL survey's last un-parked
 cluster. Two gaps: the Time field arms require a statically Time receiver, and
 an element read of a container literal (`a001[0]`, `h003[:k]`) is `TY_UNKNOWN`,
@@ -83,35 +99,28 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Give the gated `sp_arr_head`/`sp_arr_tail` (Ruby's `first(n)`/`last(n)`) HASH and
-NIL arms, measured and hand-patched already: `test_poly_first_last_n` fails today
-because `pickh(true).first(1)` passes a `Hash(String, Int64) | Nil` value to the
-helper, whose single untyped parameter then has no `first` on the nil member
-(`Error: undefined method 'first' for Nil`). The patch that is byte-identical to
-CRuby on the hand-patched `.cr`:
+Take the BLOCKLESS `index` family: `test_array_index_blockless_enum` fails at
+`__enum_src_9.index()` (`wrong number of arguments for 'Array(…)#index'`),
+i.e. Ruby's `a.index` with no argument and no block answers the receiver's
+Enumerator (`a.each`), exactly the shape iteration 657 already gave
+`select`/`reject`/`find_all`/`filter_map` (`cr_blockless_enum_sel`). Measure
+first:
 
-```crystal
-def sp_arr_head(a, n : Int)
-  raise ArgumentError.new("negative array size") if n < 0
-  case a
-  when Hash
-    a.first(n.to_i32).map { |kv| [kv[0], kv[1]] }
-  when Nil
-    raise NoMethodError.new("undefined method 'first' for nil")
-  else
-    a.first(n.to_i32).to_a
-  end
-end
+```sh
+cat test/array_index_blockless_enum.rb
+bin/spinel --target crystal test/array_index_blockless_enum.rb -S | grep -n "index"
 ```
 
-(`sp_arr_tail` mirrors it through `a.to_a.last(n.to_i32)`), and the emit site
-must also set `g->uses_no_method_error = 1` for the Nil arm's class. The helper
-block is GATED (`uses_arr_head_tail`), so the manifest delta is exactly the 21
-programs that emit it — they were already re-run (18 PASS / 3 BUILDFAIL, the only
-transition the target BUILDFAIL->PASS); commit that separately from iteration
-888 (which the status above already records).
+The gates to check before widening anything: the call must be `argc == 0 &&
+block < 0`, the receiver a definite Array/Range (or a stored enumerator), and no
+program-defined `index` may be shadowed (`cr_user_method_ok`). `rindex` and
+`Enumerable#find_index` (`cr_emit_...` in the 809/804 rungs) are the neighbours
+whose blockless forms must keep their current spelling. Then run the
+`*index*`/`*enum*` subset through `scripts/crystal_corpus.sh` and the full gate.
 
-After that the survey's tail is mostly parked families; re-run
-`bash scripts/crystal_buildfail_survey.sh .agent-loop/corpus/20261110-191314`
-(the driver takes a fresh full run every 5 iterations) and prefer a coherent
-rung over a singleton.
+If that family turns out to need the stored-enumerator model (the parked
+`.next`/`rewind` rung), park it with the measurement and take the next survey
+singleton (`test_case_nilable_int_subject`'s `Comparable#>=` on a
+`Int64 | Nil` receiver is the next bounded one: a gated nil arm raising Ruby's
+`NoMethodError` for `nil >= x`).
+
