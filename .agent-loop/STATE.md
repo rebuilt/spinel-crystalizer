@@ -1,7 +1,7 @@
 # Loop state
 
-Last updated: 2026-11-11 (iteration 911: a union setter and Hash defaults —
-1 BUILDFAIL→PASS)
+Last updated: 2026-11-11 (iteration 912: nil-answering calls on a nilable
+user object — 1 BUILDFAIL→PASS)
 Base commit: `8304d1cb8` (iteration 910; this commit adds 911)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
@@ -10,7 +10,7 @@ item and the exact read ranges; the per-iteration status history moved to
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,797** adopted from the driver's FULL run `20261110-091117` (taken at
 the iteration-878 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions;
-Crystal 1.19.1, the driver's PATH compiler). **1,830 at HEAD** (iterations 880,
+Crystal 1.19.1, the driver's PATH compiler). **1,831 at HEAD** (iterations 880,
 881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896, 897,
 898, 899 and 901 landed after it, and iteration 900; iteration 886
 restored the two regressions the driver's run `20261110-191314` reported;
@@ -44,14 +44,39 @@ predicate and a new `sp_sub_any` arm; iteration 909 a computed
 `[]` spells the same element type its declaration chose, so the local's
 Crystal slot keeps one carrier; iteration 911 a setter on a CALL receiver binds
 it once and answers its argument, with a `Hash` arm for `default=` and the
-gated Hash default runtime; DIFF
+gated Hash default runtime; iteration 912 the nil-answering calls
+(`eql?`/`nil?`/`hash`/`frozen?`) on a nilable user object; DIFF
 **31** (0 fixable;
 the inventory still carries the stale `test_nil_narrowing_flag_window` row,
-removed at adoption); BUILDFAIL **147 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+removed at adoption); BUILDFAIL **146 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,150** (2,009 emitted). Corpus is
 **9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from run
 `20261110-091117` (1,797 PASS) and is UNCHANGED since (no full run has been
 adopted).
+
+Status (iteration 912 (loop 31), 2026-11-11): **nil-answering calls on a
+nilable user object (1 BUILDFAIL→PASS).**
+`test/nil_answer_user_object` holds a `Box | Nil` slot and calls the whole
+nil-answering surface on it; four calls did not compile. `eql?`: `Box` defines
+its own, so `cr_user_method_ok` suppressed the existing nilable arm and the
+union had no `eql?` on `Nil` -- the gated `sp_eql_opt` answers `b.nil?` for a
+nil receiver (Ruby's `NilClass#eql?`) and the class's own method otherwise,
+claimed through the new `cr_recv_is_nilable` (`cr_value_maybe_nil` or a
+`nilable_locals` pin). `nil?`: the `sp_nil_pred` arm asserted its receiver, so
+it now emits it with `nil_ok` set (`sp_nil_pred` answers false for a union and
+the trailing `x.nil?` is what answers NilClass's true). `hash` joins the
+nil-tolerant name list (`nil.hash` exists in Crystal, and Ruby's own value is
+randomized per process so only self-comparison is observable). `frozen?`:
+Crystal's `Nil` has none while Ruby answers true -- the gated `sp_frozen_opt`.
+Manifest delta is exactly two programs: the target BUILDFAIL->**PASS**,
+byte-identical to CRuby, and `test_issue_3014` (a `MatchData | Nil` `.hash`
+now reads nil-tolerantly; re-ran PASS). Gate green, no new DIFF, no
+regression. Counts at HEAD: **PASS 1,831 / DIFF 31 / EXITDIFF 2 / BUILDFAIL
+146 / REFUSED 7,150**. Recorded in
+`experiments/2026-11-11-boxed-transform-parked-nil-answers.md`, which also
+parks the assigned `test/boxed_transform_poly_answer` (three unimplemented
+String methods, one of them `tr_s`, plus a fresh-mutable-answer decision for
+the whole transform family) in BLOCKERS.md.
 
 Status (iteration 911 (loop 30), 2026-11-11): **a union setter and Hash
 defaults (1 BUILDFAIL→PASS).**
@@ -594,29 +619,32 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 (iteration 886) and `experiments/2026-11-10-lgamma-sign-baseline-restore.md`.
 
 ## NEXT
-Take `test/boxed_transform_poly_answer` (BUILDFAIL, the survey's largest
-singleton of the family iteration 911 just opened: `undefined method 'strip'
-for Int64 (compile-time type is (…))`). Its receiver is a POLY/union local
-whose members include a scalar, so Crystal answers the String transform on a
-union that has no common `strip`. The pieces to measure first (a hand-patched
-emitted `.cr` before any C edit, as in
-`experiments/2026-11-11-poly-writer-builtin-default.md`):
-1. which member kinds the analyzer's answer actually spans (a `CR_DBG` print
-   on the call's `srt`, plus the emitted union spelling);
-2. whether the existing `sp_strx_any` family (iteration 640) already carries
-   the arm — a String/mutable-String arm and a per-kind raising arm — or
-   whether the transform needs its own helper (Ruby answers NoMethodError on a
-   scalar);
-3. that the same `when <Class>` arm trick iteration 911 measured (a dead arm
-   over a union with no such member compiles) covers the program-class members.
-If the answer needs a runtime kind list the emitter cannot name, park it in
-BLOCKERS.md with that unblock and take the survey's next singleton:
-`scripts/crystal_buildfail_survey.sh .agent-loop/corpus/20261111-043313`,
-never re-measuring the items listed under "Already measured, do NOT re-measure"
-below.
+Take the **`this 'initialize' doesn't initialize instance variable '@x' …,
+rendering it nilable`** cluster — the survey over the CURRENT run
+(`scripts/crystal_buildfail_survey.sh .agent-loop/corpus/20261111-060621`) has
+five of them and it is the largest coherent group left that is not parked:
+`test_issue229_uncalled_cls_method` (`@v` of `Base2`, `Leaf < Base2`),
+`test_inherited_factory_poly_param_narrow_attr` (`@id` of `Base`,
+`Article < Base`), `test_ivar_recv_before_boxed_index_user_brackets` (`@lut` of
+`Holder`), `test_array_push_stmt_ivar_set_by_name` (`@hand` of `Reel`) and
+`test_value_class_self_call_in_initialize` (`@a` of `Tile`).
+`test_issue229_uncalled_cls_method`'s own header says the C backend's fix is to
+DEAD-CODE-ELIMINATE a class method with no call site (`self.create(attrs)`
+calls a 0-argument `initialize` with one argument from a body nothing calls).
+Measure first (a hand-patched emitted `.cr`, as
+`experiments/2026-11-11-poly-writer-builtin-default.md` did):
+1. whether the failing `initialize` is the SUBCLASS's synthesized one or the
+   parent's (the error names both the ivar's owner and the subclass), and
+   whether the error disappears when the ivar is declared `T?` (the emitter
+   already has `nilable_ivars`) or needs an explicit `@x = nil`;
+2. whether the real fix is to refuse/drop the unreachable class method whose
+   body cannot type-check, and whether the same program then passes;
+3. which of the five share the shape — one rung must move at least two.
+Never re-measure the items under "Already measured, do NOT re-measure" below.
 
 Frontier note (measured 2026-11-11, the survey over run `20261111-043313`'s
-151 BUILDFAIL rows): the >= 2 clusters are ALL parked — `[] for Int64`
+151 BUILDFAIL rows; re-measured over the CURRENT `20261111-060621`, 146 rows,
+whose >= 2 clusters are the same parked ones): the >= 2 clusters are ALL parked — `[] for Int64`
 (`test_dup_untyped_index_write_shape`, the boxed-local/union-member model), the
 boxed-hash `[]=` key/value kinds (`test_string_hash_alias_block_param_store`,
 `test_hash_store_via_local_from_param_element`, the boxed-container model), the
@@ -644,6 +672,19 @@ Planned residual from iteration 911 (not a corpus program): `Hash#default` on a
 reads is only set by `default=` (the construction-time default stays in
 Crystal's `@block`).
 
+> Measured and landed at iteration 912: `test/nil_answer_user_object` (four
+> nil-answering calls on a `Box | Nil` slot: `sp_eql_opt`, a nil-tolerant
+> receiver read in the `sp_nil_pred` arm, `hash` in the nil-tolerant name list,
+> and `sp_frozen_opt` — see
+> `experiments/2026-11-11-boxed-transform-parked-nil-answers.md`).
+> Measured and PARKED at iteration 912: `test/boxed_transform_poly_answer` (the
+> assigned item). It is NOT a union-dispatch rung: its seven String transforms
+> must each answer a FRESH MUTABLE `SpStr` (the program mutates every answer
+> with `e << "."`), three of them are unimplemented methods today (`b`,
+> `center` with a String pad, `tr_s` with Ruby's `tr` expansion and
+> translate-only squeeze), and the existing union arms answer `String`. The
+> full decomposition is proven byte-identical by hand patch and recorded with
+> its helper bodies in the experiment note and in BLOCKERS.md.
 > Measured and landed at iteration 911: `test/poly_writer_builtin_default` (a
 > CALL-receiver setter, the argument-answer rule, a `Hash` arm for `default=`
 > and the gated Hash default runtime — see

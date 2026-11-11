@@ -770,6 +770,12 @@ typedef struct {
                            yields the receiver to the block is appended then. */
   int uses_eql;        /* `eql?` was translated; the class-strict equality
                            helper is appended then. */
+  int uses_eql_opt;    /* `eql?` on a NILABLE receiver whose class defines its
+                          own went through sp_eql_opt (the nil arm is Ruby's
+                          NilClass#eql?). */
+  int uses_frozen_opt; /* `frozen?` on a NILABLE receiver whose class defines
+                          its own went through sp_frozen_opt (nil answers
+                          true, as NilClass#frozen? does). */
   int uses_arr_pop2;   /* pop/shift on a CONCRETE non-empty array went through
                           the `T?` helpers (Ruby answers nil on empty). */
   int uses_concat_n;   /* a multi-argument `concat` went through sp_concat_n (it
@@ -9493,6 +9499,19 @@ static int cr_recv_nilable_getter(CrGen *g, int recv) {
   char key[176];
   snprintf(key, sizeof key, "c%d@%s", sc->class_id, iv);
   return nameset_has(&g->nilable_ivars, key);
+}
+
+/* A receiver whose Crystal type is `T | Nil`: a maybe-nil call answer
+   (cr_value_maybe_nil) or a local pinned nilable. Such a receiver needs an arm
+   that answers from NilClass where Crystal defines no such method on Nil. */
+static int cr_recv_is_nilable(CrGen *g, int recv) {
+  if (recv < 0) return 0;
+  if (cr_value_maybe_nil(g, recv)) return 1;
+  if (nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
+    const char *rn = nt_str(g->nt, recv, "name");
+    return rn && cr_pin_has(g, &g->nilable_locals, recv, rn);
+  }
+  return 0;
 }
 
 static void cr_emit_recv(CrGen *g, int recv, Buf *b) {
@@ -21899,6 +21918,23 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
+  /* A NILABLE receiver whose class gives `eql?` its own answer (`class Box;
+     def eql?(o) = ...; end` beside a `Box | Nil` slot): Ruby answers the
+     class's method for an instance and NilClass#eql? (the argument's nil?) for
+     nil, while Crystal defines no `eql?` on Nil at all -- the union has no
+     single form. Dispatch in a helper: the nil arm is Ruby's NilClass#eql?,
+     the other arm the receiver's own method. */
+  if (recv >= 0 && sp_streq(name, "eql?") && argc == 1 && block < 0 &&
+      cr_user_method_ok(g, name, srt, 0) && cr_recv_is_nilable(g, recv) &&
+      !cr_node_is_spvalue(g, recv) && !cr_node_is_spvalue(g, argv[0])) {
+    g->uses_eql_opt = 1;
+    buf_puts(b, "sp_eql_opt(");
+    cr_emit_recv_nilok(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* A NILABLE receiver (`IO | Nil`, a `wait_readable` answer): Ruby's `eql?`
      answers false against nil and `equal?` is identity, and both helpers take
      the nil through their generic `==`/`same?` path, so the nil arm is an
@@ -30239,6 +30275,20 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
         return;
       }
     }
+    /* A NILABLE receiver whose class defines `frozen?`: Ruby answers the
+       class's method for an instance and NilClass#frozen? (`true`) for nil,
+       while Crystal defines no `frozen?` on Nil, so the union has no single
+       form. The helper answers the nil arm and defers to the class's method
+       otherwise. */
+    if (user_meth && argc == 0 && block < 0 && sp_streq(name, "frozen?") &&
+        recv >= 0 && !cr_node_is_spvalue(g, recv) &&
+        cr_recv_is_nilable(g, recv)) {
+      g->uses_frozen_opt = 1;
+      buf_puts(b, "sp_frozen_opt(");
+      cr_emit_recv_nilok(g, recv, b);
+      buf_puts(b, ")");
+      return;
+    }
     /* A method Crystal does not have on THIS receiver, whatever its name is in
        the allowlist. Checked after the user-method test, so a method the program
        defines always wins, and before the allowlist gate, which cannot see a
@@ -30465,21 +30515,30 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
          The helper comes FIRST because `x.nil? || sp_nil_pred(x)` with a
          statically-Nil receiver crashes the Crystal compiler (a NoReturn
          downcast in an unreachable short-circuit arm). A receiver with side
-         effects is emitted once, through the helper only. */
+         effects is emitted once, through the helper only. A NILABLE receiver
+         is read nil-tolerantly: `sp_nil_pred` answers false for a union, so
+         the trailing `x.nil?` is what answers NilClass's true, and asserting
+         the read first would raise before the question could be asked. */
       NodeKind rk = nt_kind(g->nt, recv);
       int simple = (rk == NK_LocalVariableReadNode ||
                     rk == NK_InstanceVariableReadNode ||
                     rk == NK_GlobalVariableReadNode || rk == NK_SelfNode);
+      int snok = g->nil_ok;
       if (simple) {
         buf_puts(b, "(sp_nil_pred(");
+        g->nil_ok = 1;
         cr_emit_recv(g, recv, b);
         buf_puts(b, ") || ");
+        g->nil_ok = 1;
         cr_emit_recv(g, recv, b);
         buf_puts(b, ".nil?)");
+        g->nil_ok = snok;
       } else {
         buf_puts(b, "sp_nil_pred(");
+        g->nil_ok = 1;
         cr_emit_recv(g, recv, b);
         buf_puts(b, ")");
+        g->nil_ok = snok;
       }
       return;
     }
@@ -30496,7 +30555,7 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
         sp_streq(name, "=~") || sp_streq(name, "!~") ||
         sp_streq(name, "is_a?") || sp_streq(name, "kind_of?") ||
         sp_streq(name, "instance_of?") || sp_streq(name, "equal?") ||
-        sp_streq(name, "eql?"))
+        sp_streq(name, "eql?") || sp_streq(name, "hash"))
       g->nil_ok = 1;   /* a nil receiver is valid for every one of these */
     int safe_nav = 0;
     {
@@ -39510,6 +39569,25 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_eql(a : Array, b) : Bool\n"
     "  false\n"
+    "end\n\n");
+
+  /* `eql?` on a NILABLE receiver whose class defines its own: Ruby answers the
+     class's method for an instance and NilClass#eql? (whether the argument is
+     nil) for nil. Crystal has no `eql?` on Nil, so the union has no single
+     form; the receiver narrows in the else arm. Appended only when used. */
+  if (g.uses_eql_opt) buf_puts(&b,
+    "def sp_eql_opt(a, b) : Bool\n"
+    "  return b.nil? if a.nil?\n"
+    "  a.eql?(b)\n"
+    "end\n\n");
+
+  /* `frozen?` on a NILABLE receiver whose class defines its own: Ruby answers
+     the class's method for an instance and true for nil (NilClass#frozen?).
+     Crystal defines no `frozen?` on Nil. Appended only when used. */
+  if (g.uses_frozen_opt) buf_puts(&b,
+    "def sp_frozen_opt(a) : Bool\n"
+    "  return true if a.nil?\n"
+    "  a.frozen?\n"
     "end\n\n");
 
   /* pop/shift on a concrete non-empty array: Ruby answers nil on empty,

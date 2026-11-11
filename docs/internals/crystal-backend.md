@@ -8293,7 +8293,41 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 912 (loop 31): nil-answering calls on a nilable user object (1 BUILDFAIL→PASS) (2026-11-11)
+
+`test/nil_answer_user_object` holds a `Box | Nil` slot and calls the whole
+nil-answering surface on it. Every call already answered except four, each
+measured by hand-patching the emitted `.cr` and then landed:
+
+ - `eql?`: `Box` defines its own, so `cr_user_method_ok` suppressed the
+   existing nilable arm and the generic call was emitted on the union, where
+   Crystal defines no `eql?` on `Nil`. The new arm (gated on a user method plus
+   `cr_recv_is_nilable`, a helper for `cr_value_maybe_nil` or a
+   `nilable_locals` pin) emits `sp_eql_opt(a,b)` = `return b.nil? if a.nil?`
+   then `a.eql?(b)` — Ruby's `NilClass#eql?` and the class's own method.
+ - `nil?`: the `sp_nil_pred` arm read the receiver with `cr_emit_recv`'s
+   default, which asserts (`.not_nil!`); the helper answers false for a union
+   and the trailing `x.nil?` is what answers NilClass's true, so the arm now
+   sets `nil_ok` for its receiver reads.
+ - `hash`: `nil.hash` exists in Crystal (and Ruby's own value is randomized per
+   process, so only self-comparison is observable), so `hash` joins the
+   nil-tolerant name list.
+ - `frozen?`: Crystal's `Nil` has no `frozen?` at all while Ruby answers true;
+   the gated `sp_frozen_opt(a)` answers `true` for nil and defers to the
+   class's own method otherwise.
+
+Manifest delta is exactly two programs: the target BUILDFAIL→**PASS**,
+byte-identical to CRuby, and `test_issue_3014` (a `MatchData | Nil` `.hash`
+now takes the nil-tolerant read; re-ran PASS). Gate green, no new DIFF, no
+regression. Counts at HEAD: **PASS 1,831 / DIFF 31 / EXITDIFF 2 / BUILDFAIL
+146 / REFUSED 7,150**. Recorded in
+`experiments/2026-11-11-boxed-transform-parked-nil-answers.md`, which also
+records why the assigned `test/boxed_transform_poly_answer` was parked (three
+unimplemented String methods plus a mutable-answer decision for the whole
+transform family).
+
 ### M3 iteration 911 (loop 30): a union setter and Hash defaults (1 BUILDFAIL→PASS) (2026-11-11)
+
 
 `test/poly_writer_builtin_default` calls `counted_default(t).default =
 next_value` where `t` is a `DefaultOwner | Hash` union: the poly-setter

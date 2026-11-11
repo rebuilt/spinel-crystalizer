@@ -3115,7 +3115,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       with `sp_default=`/`default` (Crystal has neither) whose value also feeds
       `@block`, so `Hash#[]` answers it — `test/poly_writer_builtin_default`
       BUILDFAIL→PASS, so HEAD reads **1,830 PASS, DIFF 31**, BUILDFAIL **147**,
-      REFUSED **7,150**.
+      REFUSED **7,150**. Iteration 912 gives the nil-answering calls on a
+      NILABLE user object their Crystal forms (`sp_eql_opt` for a class's own
+      `eql?`, a nil-tolerant receiver read in the `sp_nil_pred` arm, `hash` in
+      the nil-tolerant name list, and `sp_frozen_opt` since Crystal's `Nil`
+      has no `frozen?`) — `test/nil_answer_user_object` BUILDFAIL→PASS, so HEAD
+      reads **1,831 PASS, DIFF 31**, BUILDFAIL **146**, REFUSED **7,150**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made
