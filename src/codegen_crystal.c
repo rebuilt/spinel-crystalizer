@@ -640,6 +640,9 @@ typedef struct {
   int uses_delete_any;  /* `delete` on a poly/union receiver went through
                            sp_delete_any (one arm per kind, else
                            NoMethodError). */
+  int uses_aref_any;    /* an index read on a poly/union receiver went through
+                           sp_aref_any (Hash arm answers Ruby's nil-or-value
+                           read, else NoMethodError). */
   int uses_str_sub_nil; /* a definite String's sub/gsub got a maybe-nil pattern
                            or replacement and went through sp_str_sub_nil,
                            which raises Ruby's TypeError for the nil arm. */
@@ -19150,6 +19153,43 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
         return 1;
       }
     }
+    /* An index read on a POLY/union receiver the analyzer left unmodelled: one
+       member may be a Hash and another a scalar (`Hash(String, String) | Int64`
+       from a method whose explicit `return` and tail disagree), so the emitted
+       `[]` is a build error while Ruby answers the Hash's nil-or-value read.
+       The gated helper dispatches on the runtime kind. Restricted to a String
+       key and to a LOCAL whose single write is a CALL (whose return the
+       analyzer widened), because a poly value can also be a Struct or a
+       program object with its own `[]`; gated off any program-defined `[]`. */
+    if ((rt == TY_POLY || rt == TY_UNKNOWN) && argc == 1 &&
+        comp_ntype(g->c, argv[0]) == TY_STRING &&
+        nt_kind(g->nt, argv[0]) != NK_RangeNode &&
+        !cr_node_is_spvalue(g, recv) && !cr_recv_boxed(g, recv) &&
+        nt_kind(g->nt, recv) == NK_LocalVariableReadNode &&
+        cr_local_write_call(g, recv) >= 0) {
+      int user_aref = 0;
+      for (int s = 1; s < g->c->nscopes; s++)
+        if (g->c->scopes[s].name && sp_streq(g->c->scopes[s].name, "[]")) {
+          user_aref = 1;
+          break;
+        }
+      if (!user_aref) {
+        int sov = g->nil_ok;
+        g->uses_aref_any = 1;
+        g->uses_named_error = 1;
+        g->nil_ok = 0;
+        buf_puts(b, "sp_aref_any(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ")");
+        g->nil_ok = sov;
+        /* Ruby raises NoMethodError at the next use of a nil answer; a
+           nil-intolerant context asserts here, where that use is. */
+        if (!sov) buf_puts(b, ".not_nil!");
+        return 1;
+      }
+    }
     /* The flag is about THIS read only. Clear it for the receiver and the index
        so a nested read is not silently made nilable: in `t[k][j]`, making the
        inner `t[k]` nilable would change the type of the outer receiver. */
@@ -36396,6 +36436,18 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_delete_any(x, a)\n"
     "  raise SpNamedError.new(\"NoMethodError\", \"undefined method 'delete' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "end\n\n");
+
+  /* An index read on a POLY/union receiver the analyzer left unmodelled: a
+     String key cannot index every member, so Crystal refuses the union. Ruby
+     answers the Hash's nil-or-value read, and NoMethodError on any other kind
+     (a scalar member). Appended only when used. */
+  if (g.uses_aref_any) buf_puts(&b,
+    "def sp_aref_any(h : Hash, k)\n"
+    "  h[k]?\n"
+    "end\n"
+    "def sp_aref_any(x, k)\n"
+    "  raise SpNamedError.new(\"NoMethodError\", \"undefined method '[]' for an instance of #{sp_ruby_class_name(x)}\")\n"
     "end\n\n");
 
   /* Ruby's IO#read(nil) reads the REST of the stream, answering "" at EOF;

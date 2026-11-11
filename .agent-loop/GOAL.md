@@ -3070,6 +3070,17 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       BUILDFAIL→PASS over a five-program manifest delta (two baselined PASSes
       held, two BUILDFAILs unchanged), so the run after that should read
       **1,824 PASS, DIFF 31**, BUILDFAIL **153**, REFUSED **7,150**.
+      Iteration 906 gives an index read on a POLY/union receiver (a local whose
+      single write is a call whose return the analyzer widened, with a String
+      key) the gated `sp_aref_any`: a Hash arm answers `h[k]?` (Ruby's nil on a
+      miss) and the catch-all raises Ruby's `undefined method '[]' for an
+      instance of <class>`; an ungated arm regressed six baselined PASSes (five
+      `ENV` reads and one Struct read behind a block parameter), so the gate is
+      the local-single-write-call shape plus "no program-defined `[]`" —
+      `test_return_unify_int_vs_pointer` BUILDFAIL→PASS over a five-program
+      manifest delta (three baselined PASSes held, one BUILDFAIL unchanged), so
+      the run after that should read **1,825 PASS, DIFF 31**, BUILDFAIL **152**,
+      REFUSED **7,150**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

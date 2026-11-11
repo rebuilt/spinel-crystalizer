@@ -8293,6 +8293,41 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 906: an index read on a poly/union receiver (1 BUILDFAIL→PASS) (2026-11-11)
+
+`def f(value)` in `test/return_unify_int_vs_pointer` has an explicit early
+`return value` (an Int64) and an implicit hash-literal tail, so the analyzer
+widens the return type and Crystal infers `Hash(String, String) | Int64`. The
+caller's read `r2["k"]` then stops at `undefined method '[]' for Int64`, while
+Ruby answers the Hash's nil-or-value read for the Hash path and NoMethodError
+for the scalar one.
+
+The gated helper `sp_aref_any` carries exactly those two answers: a Hash arm
+(`h[k]?` — Ruby's nil on a miss) and an unrestricted catch-all raising Ruby's
+`undefined method '[]' for an instance of <class>` through
+`sp_ruby_class_name`. Crystal resolves the union argument per member, so the
+same call serves every member of the union.
+
+The gate was shaped by a measured trap. An ungated POLY/UNKNOWN receiver with a
+String key changed 14 programs and regressed SIX baselined PASSes: five were
+`ENV` reads (a POLY constant read with its own nil-returning `[]?` path) and one
+was a block parameter holding a Struct read by member name
+(`e__bp33["ms"]`), where the catch-all raised instead of the Struct read. The
+arm is therefore restricted to a LOCAL receiver whose single write is a CALL
+(`cr_local_write_call` — the shape whose return the analyzer widened) and stays
+skipped when any scope in the program is named `[]`.
+
+`test/return_unify_int_vs_pointer` BUILDFAIL→**PASS**, byte-identical to CRuby.
+The manifest delta is exactly five programs: the target, three baselined PASSes
+that reach the same helper (`test_multi_assign_poly_rhs`,
+`test_nullable_hash_recv_bracket`, `test_nullable_poly_hash_arg_unbox`) and
+`test_poly_recv_aset_poly_key`, which stays BUILDFAIL at its next seam (a
+`Hash(String, Int64 | String)#[]=` key kind); the 5-program subset run reports
+4 PASS / 1 BUILDFAIL, no other transition. Gate green, no new DIFF, no
+regression. Counts at HEAD: **PASS 1,825 / DIFF 31 / EXITDIFF 2 / BUILDFAIL
+152 / REFUSED 7,150**. Recorded in
+`experiments/2026-11-11-aref-poly-union.md`.
+
 ### M3 iteration 905: `delete` on a boxed/poly receiver dispatches on its kind (1 BUILDFAIL→PASS) (2026-11-11)
 
 `test/poly_delete_dispatch` reads four keys out of one `Hash(Symbol, union)`,
