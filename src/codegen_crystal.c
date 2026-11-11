@@ -637,6 +637,9 @@ typedef struct {
   int uses_mul_any;     /* `*` on a poly/union receiver went through
                            sp_mul_any (numeric product, String repeat,
                            NoMethodError for a nil/other receiver). */
+  int uses_sub_any;     /* `-` on a poly/union receiver went through
+                           sp_sub_any (numeric difference, Array difference,
+                           Ruby's NoMethodError for a receiver with no `-`). */
   int uses_readpartial; /* IO#readpartial went through sp_readpartial (Ruby's
                            negative-length ArgumentError before any read, ""
                            for 0, available bytes otherwise). */
@@ -16499,9 +16502,34 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
         !ty_is_array(comp_ntype(g->c, argv[0])) &&
         !ty_is_hash(comp_ntype(g->c, argv[0]))) {
       g->uses_add_any = 1;
+      /* The generic arm now answers Ruby's NoMethodError for a receiver with
+         no `+`, so the class must be declared (as the `*`/`-` arms already do). */
+      g->uses_no_method_error = 1;
       buf_puts(b, "sp_add_any(");
       /* `h.delete("b") do ... end` as either operand: parenthesize so the
          block's `end` does not swallow the following comma. */
+      cr_emit_operand(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_operand(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
+    /* `-` on a POLY/UNION receiver: Crystal has no operator at all for a union
+       (`Int64 | Bool | Nil`), while Ruby subtracts numerics, subtracts one
+       Array from another, and raises NoMethodError for a receiver that has no
+       `-` (nil, true, a Symbol, a Hash). A program-defined `-` keeps the call
+       path. */
+    if (sp_streq(name, "-") && argc == 1 && block < 0 &&
+        (comp_ntype(g->c, recv) == TY_POLY || cr_value_emitted_union(g, recv)) &&
+        !cr_program_defines_method(g, "-") &&
+        nt_kind(g->nt, recv) != NK_OrNode &&
+        !cr_node_is_spvalue(g, recv) && !cr_node_is_spvalue(g, argv[0]) &&
+        comp_ntype(g->c, argv[0]) != TY_NIL &&
+        !ty_is_array(comp_ntype(g->c, argv[0])) &&
+        !ty_is_hash(comp_ntype(g->c, argv[0]))) {
+      g->uses_sub_any = 1;
+      g->uses_no_method_error = 1;
+      buf_puts(b, "sp_sub_any(");
       cr_emit_operand(g, recv, b);
       buf_puts(b, ", ");
       cr_emit_operand(g, argv[0], b);
@@ -35147,10 +35175,47 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n\n");
 
   /* `+` on a poly/union receiver. Appended only when used. */
-  if (g.uses_add_any && !g.uses_str_plus) buf_puts(&b,
+  if ((g.uses_add_any || g.uses_sub_any) && !g.uses_str_plus) buf_puts(&b,
     "class TypeError < Exception\n"
     "end\n");
-  /* `+` on a poly/union receiver. Appended only when used. */
+  /* Ruby's arithmetic dispatch on a polymorphism: a receiver whose KIND has
+     no such operator (nil, true/false, a Symbol, a Hash, ...) answers
+     NoMethodError, while one that has it but rejects the operand (an Integer
+     against a String, a String against a non-String) answers TypeError. The
+     per-kind tables below are shared by the `+`/`-`/`*` helpers so the three
+     spellings cannot drift apart. Appended only when one of them is used. */
+  if (g.uses_add_any || g.uses_sub_any) buf_puts(&b,
+    "def sp_binop_recv_name(x) : String\n"
+    "  return \"nil\" if x.nil?\n"
+    "  \"an instance of #{sp_ruby_class_name(x)}\"\n"
+    "end\n"
+    "def sp_binop_arg_name(y) : String\n"
+    "  return \"nil\" if y.nil?\n"
+    "  return (y ? \"true\" : \"false\") if y.is_a?(Bool)\n"
+    "  return \":#{y}\" if y.is_a?(Symbol)\n"
+    "  sp_ruby_class_name(y)\n"
+    "end\n"
+    "def sp_binop_knows(x, op : String) : Bool\n"
+    "  if x.is_a?(Int) || x.is_a?(Float)\n"
+    "    true\n"
+    "  elsif x.is_a?(String) || x.is_a?(SpStr)\n"
+    "    op != \"-\"\n"
+    "  elsif x.is_a?(Array)\n"
+    "    true\n"
+    "  else\n"
+    "    false\n"
+    "  end\n"
+    "end\n"
+    "def sp_binop_bad(op : String, x, y) : NoReturn\n"
+    "  raise NoMethodError.new(\"undefined method '#{op}' for #{sp_binop_recv_name(x)}\") unless sp_binop_knows(x, op)\n"
+    "  ac = sp_binop_arg_name(y)\n"
+    "  if x.is_a?(String) || x.is_a?(SpStr)\n"
+    "    raise TypeError.new(\"no implicit conversion of #{ac} into String\")\n"
+    "  elsif x.is_a?(Array)\n"
+    "    raise TypeError.new(\"no implicit conversion of #{ac} into Array\")\n"
+    "  end\n"
+    "  raise TypeError.new(\"#{ac} can't be coerced into #{sp_ruby_class_name(x)}\")\n"
+    "end\n\n");
   if (g.uses_add_any) buf_puts(&b,
     "def sp_add_any(x : Int, y : Int) : Int64\n"
     "  x.to_i64 + y.to_i64\n"
@@ -35171,7 +35236,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  x.to_s + y\n"
     "end\n"
     "def sp_add_any(x, y)\n"
-    "  raise TypeError.new(\"no implicit conversion of #{y.class} into #{x.class}\")\n"
+    "  sp_binop_bad(\"+\", x, y)\n"
     "end\n"
     /* Ruby's `sum` starts at Integer 0 and adds each value; with a BOXED
        accumulator (the block-sum fold) both operands are SpValues. Ruby's
@@ -35201,6 +35266,30 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  else\n"
     "    raise TypeError.new(\"#{sp_coerce_name(y)} can't be coerced into #{sp_coerce_name(x)}\")\n"
     "  end\n"
+    "end\n\n");
+
+  /* `-` on a poly/union receiver: Crystal's numeric subtraction is fine, but a
+     union (`Int64 | Symbol | Nil`) has no operator at all, and Ruby's answer
+     depends on the receiver's KIND (numeric difference, Array difference,
+     NoMethodError for a kind with no `-`). Appended only when used. */
+  if (g.uses_sub_any) buf_puts(&b,
+    "def sp_sub_any(x : Int, y : Int) : Int64\n"
+    "  x.to_i64 - y.to_i64\n"
+    "end\n"
+    "def sp_sub_any(x : Float, y : Int) : Float64\n"
+    "  x - y.to_f\n"
+    "end\n"
+    "def sp_sub_any(x : Int, y : Float) : Float64\n"
+    "  x.to_f - y\n"
+    "end\n"
+    "def sp_sub_any(x : Float, y : Float) : Float64\n"
+    "  x - y\n"
+    "end\n"
+    "def sp_sub_any(x : Array, y : Array) : Array\n"
+    "  x - y\n"
+    "end\n"
+    "def sp_sub_any(x, y)\n"
+    "  sp_binop_bad(\"-\", x, y)\n"
     "end\n\n");
 
   /* size/length on a union-emitted local. Appended only when used. */

@@ -8293,6 +8293,50 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 908: `+`/`-`/`*` on a polymorphism raise Ruby's class (1 BUILDFAIL→PASS) (2026-11-11)
+
+`test/poly_arithmetic_invalid_raises` asks four non-numeric receivers (nil,
+`true`, `:token`, a Hash) for `+`, `-` and `*` and prints `error.class`: Ruby
+answers `NoMethodError` for all twelve because the receiver's KIND has no such
+operator, and `TypeError` for `1 + "x"` / `1.5 + "x"` because the kind has it
+and rejects the operand. The emitter already routed `+` (through `sp_add_any`)
+and `*` (through `sp_mul_any`) but `-` had no arm at all, and `sp_add_any`'s
+generic arm answered `TypeError` for every receiver, so the program stopped at
+`undefined method '-' for Bool`.
+
+Three pieces, all inside the `+`/`-` helper family:
+
+- **One kind predicate.** `sp_binop_knows(x, op)` says Int/Float/String/SpStr/
+  Array have `+`, Int/Float/Array have `-`, and every other kind has neither;
+  `sp_binop_recv_name`/`sp_binop_arg_name` render Ruby's message names (nil,
+  true/false, `:sym`, else the class), and `sp_binop_bad(op, x, y)` raises
+  `NoMethodError.new("undefined method '<op>' for <recv>")` when the kind has
+  no operator and the existing per-kind `TypeError` text otherwise. The helpers
+  are emitted only when the `+` or `-` helper is used.
+- **`sp_add_any`'s generic arm** delegates to `sp_binop_bad("+", x, y)`, and
+  the `+` arm now requests `class NoMethodError`, which its generic arm can
+  raise.
+- **A `uses_sub_any` arm** for `-` on a POLY/union receiver, spelled with the
+  same guards as the `+`/`*` arms (no program-defined `-`, an operand that is
+  not nil/array/hash), and `sp_sub_any` with Int/Float/Array arms so a numeric
+  or Array difference still answers Ruby's value.
+
+`*` was deliberately left alone: `sp_mul_any`'s generic arm already answers
+`NoMethodError` for the kinds that have no `*`, so a second spelling would be a
+rung without a corpus gain (the `"a" * "x"` message text stays a recorded
+latent gap behind the same kind predicate).
+
+`test/poly_arithmetic_invalid_raises` BUILDFAIL→**PASS**, byte-identical to
+CRuby (the hand-patched emitted program was compared against both the live
+oracle and `.expected` first). The manifest delta is 58 programs (every program
+that emits `sp_add_any`, plus the target); all 58 re-ran through the corpus
+harness — 50 PASS / 8 BUILDFAIL with the target the only forward transition and
+no regression, the other transition being the stale baseline row of
+`test_struct_each_with_index_blockless` (iteration 883 landed it after the
+adopted run). Gate green, no new DIFF. Counts at HEAD: **PASS 1,827 / DIFF 31 /
+EXITDIFF 2 / BUILDFAIL 150 / REFUSED 7,150**. Recorded in
+`experiments/2026-11-11-poly-arithmetic-invalid-raises.md`.
+
 ### M3 iteration 907: the begin/rescue value union (1 BUILDFAIL→PASS) (2026-11-11)
 
 `test/issue_3120` binds three locals to a `begin … rescue KeyError => x; x end`

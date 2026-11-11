@@ -1,9 +1,8 @@
 # Loop state
 
-Last updated: 2026-11-11 (iteration 907: the begin/rescue value union — the
-exception surface, `KeyError#receiver`, and a stored Enumerator's `next` —
-1 BUILDFAIL→PASS)
-Base commit: `978477cac` (iteration 906; this commit adds 907)
+Last updated: 2026-11-11 (iteration 908: `+`/`-`/`*` on a polymorphism raise
+Ruby's exception class — 1 BUILDFAIL→PASS)
+Base commit: `5fd5bdbe9` (iteration 907; this commit adds 908)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -11,7 +10,7 @@ item and the exact read ranges; the per-iteration status history moved to
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,797** adopted from the driver's FULL run `20261110-091117` (taken at
 the iteration-878 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions;
-Crystal 1.19.1, the driver's PATH compiler). **1,826 at HEAD** (iterations 880,
+Crystal 1.19.1, the driver's PATH compiler). **1,827 at HEAD** (iterations 880,
 881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896, 897,
 898, 899 and 901 landed after it, and iteration 900; iteration 886
 restored the two regressions the driver's run `20261110-191314` reported;
@@ -37,14 +36,41 @@ its runtime kind through the gated `sp_delete_any`; iteration 906 an index read
 on a poly/union receiver (a local whose single write is a call, String key)
 goes through the gated `sp_aref_any`; iteration 907 the begin/rescue VALUE
 union -- the exception surface through `sp_*_any`, `KeyError#receiver` and a
-stored Enumerator's `next` through `sp_iter_next`); DIFF
+stored Enumerator's `next` through `sp_iter_next`; iteration 908 `+`/`-`/`*`
+on a poly/union receiver raise Ruby's exception class through one shared kind
+predicate and a new `sp_sub_any` arm); DIFF
 **31** (0 fixable;
 the inventory still carries the stale `test_nil_narrowing_flag_window` row,
-removed at adoption); BUILDFAIL **151 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+removed at adoption); BUILDFAIL **150 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,150** (2,009 emitted). Corpus is
 **9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from run
 `20261110-091117` (1,797 PASS) and is UNCHANGED since (no full run has been
 adopted).
+
+Status (iteration 908 (loop 27), 2026-11-11): **`+`/`-`/`*` on a polymorphism
+raise Ruby's exception class (1 BUILDFAIL→PASS).**
+`test/poly_arithmetic_invalid_raises` asks four non-numeric receivers (nil,
+`true`, `:token`, a Hash) for `+`, `-` and `*` and prints `error.class`: Ruby
+answers `NoMethodError` for all twelve (the receiver's KIND has no such
+operator) and `TypeError` for `1 + "x"` / `1.5 + "x"`; the emitted program
+answered `TypeError` for the first group and had no `-` arm at all (`undefined
+method '-' for Bool`). One shared kind predicate now answers both spellings:
+`sp_binop_knows(x, op)` (Int/Float/String/SpStr/Array have `+`, Int/Float/Array
+have `-`, every other kind has neither), `sp_binop_recv_name`/`sp_binop_arg_name`
+render Ruby's message names, and `sp_binop_bad` raises Ruby's NoMethodError or
+the existing per-kind TypeError — emitted only when the `+`/`-` helper is used.
+`sp_add_any`'s generic arm delegates to it (and its emitter arm now requests
+`class NoMethodError`), and a new `uses_sub_any` arm emits `-` on a POLY/union
+receiver through `sp_sub_any` (Int/Float/Array arms) with the same guards as the
+`+`/`*` arms. `*` was left untouched (`sp_mul_any`'s generic arm already answers
+NoMethodError for the kinds that have no `*`). The hand-patched emitted program
+was byte-identical to CRuby AND to `.expected` before landing. Manifest delta 58
+programs (every `sp_add_any` user plus the target), all re-run: 50 PASS / 8
+BUILDFAIL, the target the only forward transition, no regression, no new DIFF
+(the second transition is the stale baseline row of
+`test_struct_each_with_index_blockless`). Counts at HEAD: **PASS 1,827 / DIFF 31
+/ EXITDIFF 2 / BUILDFAIL 150 / REFUSED 7,150**. Recorded in
+`experiments/2026-11-11-poly-arithmetic-invalid-raises.md`.
 
 Status (iteration 907 (loop 26), 2026-11-11): **the begin/rescue VALUE union
 (1 BUILDFAIL→PASS).**
@@ -498,18 +524,41 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 (iteration 886) and `experiments/2026-11-10-lgamma-sign-baseline-restore.md`.
 
 ## NEXT
-Take `test/poly_arithmetic_invalid_raises` (baseline BUILDFAIL): Ruby's
-NoMethodError for `+`/`-`/`*` on a non-numeric receiver. `-` has no helper at
-all and `sp_add_any`'s generic arm raises TypeError where Ruby answers
-NoMethodError, so this rung touches a SHARED helper — measure it with a
-hand-patched emitted program first, keep the new arm gated to the shape the
-target needs, and run a subset over every changed PASS (the last three rungs
-each regressed baselined PASSes when a broad arm claimed a shape a user object
-or `ENV` read also has).
+Take `test/ivar_set_shared_string_slot` (BUILDFAIL): `class Plain; def text =
+@text; end` whose ivar nothing but `o.instance_variable_set(:@text, s)` writes,
+with `s = +"abc"` mutated in place afterwards — Ruby prints `"abc!?"` twice
+(the reader and `s` are the same String). The emitted program declares
+`@text : String?`, so `sp_ivar_set`'s stored value goes through `sp_unbox_s`,
+`o.text().not_nil!.<<("?")` is a raw `<<` on a `String` (Crystal has none) and
+the ivar takes a copy. Three measured pieces, in emission order: (a)
+`cr_ivar_is_spstr` must answer for a computed write (the `sp_box(SpStr)`
+argument of the only `instance_variable_set` call naming that ivar), spelling
+the slot `String | SpStr`; (b) `sp_unbox_s` needs an `SpStr` arm that keeps the
+HANDLE (a copy breaks the identity the test prints); (c) a `<<` whose receiver
+is a `String | SpStr` (here a getter call, not a hash/array element — the
+iteration-780 `cr_shovel_recv_may_spstr` shape) must go through the mutable
+String shovel helper. Measure with a hand-patched emitted program first, then
+run a subset over every changed program.
+
+Frontier note (measured this turn, 2026-11-11, at HEAD): a local probe of all
+176 BUILDFAIL rows of the adopted baseline (emit + `crystal build
+--no-codegen`) reports 149 still BUILDFAIL and 27 emitting-and-building (stale
+rows). The clusters are the parked ones — 4 programs in the `sp_box`/class-value
+group, 4 in the boxed-hash `[]=` key/value kinds, 2 `Pointer#copy_from`, 2
+`Array(Int64)#<<` with a foreign kind — plus singletons; the only un-reviewed
+singletons are `test_ivar_set_shared_string_slot` (above),
+`test_local_read_before_widen` (the local-type-flow rung iteration 673 exposed;
+`undefined method '[]' for Int64` — analysis work) and `test_int_step_blockless_enumerator`
+(parked on `SpIntEnum`). Do not re-measure the parked list below.
 
 Planned residual from iteration 907 (not a corpus program): an `ENV.fetch` miss
 whose KeyError#receiver is read answers nil where Ruby answers `ENV`, because
 the ENV object has no `sp_box` overload.
+
+Planned residual from iteration 908 (not a corpus program): `*` on a String
+receiver with a non-Integer operand still answers `NoMethodError` where Ruby
+answers `TypeError`; the same `sp_binop_knows` predicate would fix it, but no
+corpus program prints that class.
 
 Next after it, in order: the singleton BUILDFAILs of the survey
 (`scripts/crystal_buildfail_survey.sh <run-dir>`), never re-measuring the items
