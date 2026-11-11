@@ -3061,7 +3061,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `ArgumentError` becomes that class): `test_regexp_unicode_escape`
       BUILDFAIL→PASS over a nine-program manifest delta (eight baselined PASSes
       re-ran and held), so the run after that should read **1,823 PASS, DIFF
-      31**, BUILDFAIL **154**, REFUSED **7,150**.
+      31**, BUILDFAIL **154**, REFUSED **7,150**. Iteration 905 gives `delete`
+      on a boxed/poly receiver a runtime kind dispatch: the poly `sp_*_any`
+      family gains `sp_delete_any` (Array → `a.delete(v)`, Hash → the key found
+      by the Hash protocol then deleted, String/SpStr → the stripped copy,
+      catch-all → Ruby's NoMethodError), gated off the `ENV` constant and any
+      program that defines a `delete` of its own: `test_poly_delete_dispatch`
+      BUILDFAIL→PASS over a five-program manifest delta (two baselined PASSes
+      held, two BUILDFAILs unchanged), so the run after that should read
+      **1,824 PASS, DIFF 31**, BUILDFAIL **153**, REFUSED **7,150**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

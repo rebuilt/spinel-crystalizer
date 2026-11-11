@@ -8293,6 +8293,43 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 905: `delete` on a boxed/poly receiver dispatches on its kind (1 BUILDFAIL→PASS) (2026-11-11)
+
+`test/poly_delete_dispatch` reads four keys out of one `Hash(Symbol, union)`,
+so each local's Crystal type is `Array(Int64) | Hash(String, Int64) | Int64 |
+String` and the program stopped at `undefined method 'delete' for Int64
+(compile-time type is …)`. Every kind has a different Ruby answer: a Hash
+deletes the pair and answers its value (or nil), an Array deletes every equal
+element and answers the last one (or nil), a String answers the copy with the
+charset's characters removed, and any other kind raises NoMethodError.
+
+The poly `sp_*_any` family gains `sp_delete_any`: an Array arm (`a.delete(v)`),
+a Hash arm that finds the key by the Hash protocol
+(`x.class == k.class && x == k`, then `h.delete(found)`), String arms for a
+String and a mutable-`SpStr` charset plus a TypeError arm for another argument
+kind, and the unrestricted catch-all raising Ruby's `undefined method 'delete'
+for an instance of <class>` through `sp_ruby_class_name`. Crystal resolves a
+union receiver per member and prefers the specific arms, so the same call
+serves a concrete Hash with a foreign-typed key (`mm.delete(k)`), which is why
+the last line of the test lands too.
+
+Two measured traps shaped the gate. `ENV.delete(...)` must keep its own
+Crystal method (the receiver is a constant read), and a POLY receiver may be a
+user object with a PROGRAM-defined `delete` — `test/share_strings_builtin_fallback_arguments`
+emitted `sp_delete_any(reader, …)` for its own `def delete`, a PASS→DIFF. The
+arm is therefore skipped when the receiver is the `ENV` constant and when any
+scope in the program is named `delete` (instance or singleton).
+
+`test/poly_delete_dispatch` BUILDFAIL→**PASS**, byte-identical to CRuby. The
+manifest delta is exactly five programs: the target, two baselined PASSes that
+reach the same helper (`test_yield_receiver_builtin_more_array_hash_shared`,
+`test_poly_each_mutating_block`) and two BUILDFAILs that stay BUILDFAIL
+(`test_poly_str_hash_keys_boxed`, `test_boxed_transform_poly_answer`); the
+5-program subset run reports 3 PASS / 2 BUILDFAIL with no other transition.
+Gate green, no new DIFF. Counts at HEAD: **PASS 1,824 / DIFF 31 / EXITDIFF 2 /
+BUILDFAIL 153 / REFUSED 7,150**. Recorded in
+`experiments/2026-11-11-poly-delete-dispatch.md`.
+
 
 ### M3 iteration 901: a constant assigned inside a begin/rescue body rides a local (1 BUILDFAIL→PASS) (2026-11-11)
 

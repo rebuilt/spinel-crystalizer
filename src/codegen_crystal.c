@@ -637,6 +637,9 @@ typedef struct {
   int uses_strx_any;    /* sub/gsub/tr/squeeze/delete_prefix on a poly/union
                            receiver went through sp_strx_any (String arm,
                            else NoMethodError). */
+  int uses_delete_any;  /* `delete` on a poly/union receiver went through
+                           sp_delete_any (one arm per kind, else
+                           NoMethodError). */
   int uses_str_sub_nil; /* a definite String's sub/gsub got a maybe-nil pattern
                            or replacement and went through sp_str_sub_nil,
                            which raises Ruby's TypeError for the nil arm. */
@@ -21037,6 +21040,21 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     else if (argc == 1 && sp_streq(name, "slice")) h = "sp_slice_any";
     else if (argc == 1 && sp_streq(name, "assoc")) h = "sp_assoc_any";
     else if (argc == 1 && sp_streq(name, "rassoc")) h = "sp_rassoc_any";
+    else if (argc == 1 && sp_streq(name, "delete")) h = "sp_delete_any";
+    if (h && sp_streq(name, "delete")) {
+      if (recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+          sp_streq(nt_str(g->nt, recv, "name"), "ENV"))
+        h = NULL; /* Crystal's ENV has its own delete */
+      else {
+        /* A program-defined `delete` (instance or singleton) may be the
+           receiver's own method through a poly receiver; keep its path. */
+        for (int s = 1; s < g->c->nscopes; s++)
+          if (g->c->scopes[s].name && sp_streq(g->c->scopes[s].name, "delete")) {
+            h = NULL;
+            break;
+          }
+      }
+    }
     if (h) {
       g->uses_poly_any_receivers = 1;
       /* A String/Symbol arm goes through the String index helper. */
@@ -21044,6 +21062,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       /* The receiver may be a Hash at run time, whose search needs eql?. */
       if (sp_streq(name, "assoc") || sp_streq(name, "rassoc"))
         g->uses_hash_assoc = 1;
+      /* The kind dispatch answers Ruby's NoMethodError/TypeError texts. */
+      if (sp_streq(name, "delete")) { g->uses_delete_any = 1; g->uses_named_error = 1; }
       /* The slice helper may record the backref for a String arm. */
       if (sp_streq(name, "slice"))
         buf_printf(b, "(begin SpLM.at(%d); ", cr_sp_sid(g, id));
@@ -36348,6 +36368,34 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_strx_any(x, name : String, a : Regex, b : String? = nil) : String\n"
     "  raise NoMethodError.new(\"undefined method '#{name}' for an instance of #{x.class}\")\n"
+    "end\n\n");
+
+  /* `delete` on a poly/union receiver: one arm per Crystal kind, Ruby's shape
+     for each (a Hash answers the deleted value and loses the pair, an Array
+     the last equal object or nil, a String the stripped copy), and Ruby's
+     NoMethodError for any other kind. The Hash arm compares keys the way the
+     Hash protocol does, so a foreign key kind simply misses. Appended only
+     when used. */
+  if (g.uses_delete_any) buf_puts(&b,
+    "def sp_delete_any(a : Array, v)\n"
+    "  a.delete(v)\n"
+    "end\n"
+    "def sp_delete_any(h : Hash, k)\n"
+    "  kv = h.keys.find { |x| x.class == k.class && x == k }\n"
+    "  return nil if kv.nil?\n"
+    "  h.delete(kv)\n"
+    "end\n"
+    "def sp_delete_any(s : String, a : String)\n"
+    "  s.delete(a)\n"
+    "end\n"
+    "def sp_delete_any(s : String, a : SpStr)\n"
+    "  s.delete(a.to_s)\n"
+    "end\n"
+    "def sp_delete_any(s : String, a)\n"
+    "  raise SpNamedError.new(\"TypeError\", \"no implicit conversion of #{sp_ruby_class_name(a)} into String\")\n"
+    "end\n"
+    "def sp_delete_any(x, a)\n"
+    "  raise SpNamedError.new(\"NoMethodError\", \"undefined method 'delete' for an instance of #{sp_ruby_class_name(x)}\")\n"
     "end\n\n");
 
   /* Ruby's IO#read(nil) reads the REST of the stream, answering "" at EOF;

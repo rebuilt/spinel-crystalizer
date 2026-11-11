@@ -1,8 +1,8 @@
 # Loop state
 
-Last updated: 2026-11-11 (iteration 904: Ruby's `\u` codepoint escapes in a
-regexp — 1 BUILDFAIL→PASS)
-Base commit: `7362d91a9` (iteration 903; this commit adds 904)
+Last updated: 2026-11-11 (iteration 905: `delete` on a boxed/poly receiver
+dispatches on its kind — 1 BUILDFAIL→PASS)
+Base commit: `6ef8cf899` (iteration 904; this commit adds 905)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -10,7 +10,7 @@ item and the exact read ranges; the per-iteration status history moved to
 Current milestone: **M3 — zero BUILDFAIL rows** (M1 closed at 1,047 PASS)
 PASS **1,797** adopted from the driver's FULL run `20261110-091117` (taken at
 the iteration-878 HEAD; `crystal_corpus_gate.sh` PASS with 0 regressions;
-Crystal 1.19.1, the driver's PATH compiler). **1,823 at HEAD** (iterations 880,
+Crystal 1.19.1, the driver's PATH compiler). **1,824 at HEAD** (iterations 880,
 881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896, 897,
 898, 899 and 901 landed after it, and iteration 900; iteration 886
 restored the two regressions the driver's run `20261110-191314` reported;
@@ -31,14 +31,40 @@ body rides an emitter-local; iteration 902 `Array#fill` with a foreign value
 kind takes the boxed carrier; iteration 903 `IO#sync=` answers its argument on
 every receiver kind; iteration 904 Ruby's `\u` codepoint escapes in a regexp,
 compile-time for a literal and through the gated `sp_regexp_new_any` for a
-computed pattern); DIFF
+computed pattern; iteration 905 `delete` on a boxed/poly receiver dispatches on
+its runtime kind through the gated `sp_delete_any`); DIFF
 **31** (0 fixable;
 the inventory still carries the stale `test_nil_narrowing_flag_window` row,
-removed at adoption); BUILDFAIL **154 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+removed at adoption); BUILDFAIL **153 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,150** (2,009 emitted). Corpus is
 **9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from run
 `20261110-091117` (1,797 PASS) and is UNCHANGED since (no full run has been
 adopted).
+
+Status (iteration 905 (loop 24), 2026-11-11): **`delete` on a boxed/poly
+receiver dispatches on its kind (1 BUILDFAIL→PASS).**
+`test/poly_delete_dispatch` reads four keys out of one `Hash(Symbol, union)`, so
+each local is `Array(Int64) | Hash(String, Int64) | Int64 | String` and the
+program stopped at `undefined method 'delete' for Int64`. The poly `sp_*_any`
+family gains `sp_delete_any`: an Array arm (`a.delete(v)`, Ruby's last-equal-
+object-or-nil), a Hash arm that finds the key through the Hash protocol
+(`x.class == k.class && x == k`, then `h.delete(found)` — Ruby's nil on a miss,
+so a concrete Hash with a foreign-typed key lands too), String arms for a
+String and a mutable-`SpStr` charset, a TypeError arm for another argument kind,
+and the catch-all raising Ruby's `undefined method 'delete' for an instance of
+<class>` via `sp_ruby_class_name`. Crystal resolves the union per member and
+prefers the specific arms, so the same call serves every line of the test. Two
+measured traps gated the arm: `ENV.delete` keeps Crystal's own method, and a
+POLY receiver may be a user object with a PROGRAM-defined `delete`
+(`test/share_strings_builtin_fallback_arguments` regressed PASS→DIFF), so the
+arm is skipped when any scope in the program is named `delete`.
+`test/poly_delete_dispatch` BUILDFAIL→**PASS** byte-identically to CRuby; the
+manifest delta is exactly five programs (the target, two baselined PASSes that
+reach the helper, two BUILDFAILs that stay BUILDFAIL) and the 5-program subset
+run reports 3 PASS / 2 BUILDFAIL with no other transition. Gate green, no new
+DIFF. Counts at HEAD: **PASS 1,824 / DIFF 31 / EXITDIFF 2 / BUILDFAIL 153 /
+REFUSED 7,150**. Recorded in
+`experiments/2026-11-11-poly-delete-dispatch.md`.
 
 Status (iteration 904 (loop 23), 2026-11-11): **Ruby's `\u` codepoint escapes
 in a regexp (1 BUILDFAIL→PASS).**
@@ -424,20 +450,31 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 (iteration 886) and `experiments/2026-11-10-lgamma-sign-baseline-restore.md`.
 
 ## NEXT
-Take `test/poly_delete_dispatch` (baseline BUILDFAIL). `delete` on a boxed
-receiver dispatches on what it turns out to be (`opts[:map]` and friends give
-`Array(Int64) | Hash(String, Int64) | Int64 | String`): a Hash answers the
-deleted value (and loses the pair), an Array the object (or nil), a String the
-stripped copy, and any other kind raises Ruby's NoMethodError. Measured at
-iteration 904, the emitted program stops at `undefined method 'delete' for
-Int64 (compile-time type is (Array(Int64) | Hash(String, Int64) | Int64 |
-String))`. Design it as a gated `sp_delete_any` in the `sp_*_any` family of
-iteration 629 (one arm per kind plus Ruby's NoMethodError text), and check the
-last line's `mm = [m, nil].first` receiver (`Hash(Int64, String) | Nil`) in the
-same rung. If it needs more than the helper (say the boxed `Hash#delete` key
-protocol or a nil receiver), park it with the measurement and take the next
-singleton from the BUILDFAIL survey
-(`scripts/crystal_buildfail_survey.sh <run-dir>`).
+Take `test/return_unify_int_vs_pointer` (baseline BUILDFAIL). `def f(value)` has
+an explicit early `return value` (an Int) and an implicit hash-literal tail, so
+Crystal infers `Hash(String, String) | Int64` and the read `r2["k"]` stops at
+`undefined method '[]' for Int64 (compile-time type is (Hash(String, String) |
+Int64))`. MEASURED at iteration 905 with a hand-patched emitted program: one
+helper suffices and the program answers CRuby byte-for-byte —
+`sp_aref_any(h : Hash, k)` = `h[k]?` (Ruby's nil on a miss) plus a catch-all
+raising Ruby's `undefined method '[]' for an instance of <class>` through
+`sp_ruby_class_name`; note the emitter's line is `r2.not_nil!["k"]`, so the arm
+must be reached for the union receiver behind the nil-tolerance spelling. If
+the gate shows the read is not the only seam, park it with the measurement and
+take the next singleton from the BUILDFAIL survey
+(`scripts/crystal_buildfail_survey.sh <run-dir>`). Next after it, in order:
+`test/issue_3120` (KeyError `key`/`receiver` on an `Int64 | KeyError` receiver,
+an `sp_*_any`-shaped dispatch plus a `sp_receiver` property; the emitted
+program already reopens `class KeyError` with `sp_key`/`key`) and
+`test/poly_arithmetic_invalid_raises` (Ruby's NoMethodError for `+`/`-`/`*` on
+a non-numeric receiver — `-` has no helper at all and `sp_add_any`'s generic
+arm raises TypeError where Ruby answers NoMethodError, so that rung touches a
+shared helper).
+
+> Measured and landed at iteration 905: `test/poly_delete_dispatch` (the gated
+> `sp_delete_any` kind dispatch, gated off the `ENV` constant and any program
+> that defines its own `delete` — see
+> `experiments/2026-11-11-poly-delete-dispatch.md`).
 
 > Measured and landed at iteration 904: `test/regexp_unicode_escape` (Ruby's
 > `\uHHHH`/`\u{...}` codepoint escapes: compile-time for a regexp literal and
