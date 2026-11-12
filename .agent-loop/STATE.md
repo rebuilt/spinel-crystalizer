@@ -1,19 +1,15 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 940: the parked Ruby-named
-exception-class rung was RE-MEASURED at the 939 HEAD and is still not
-landable. The rescue-side prototype was rebuilt (a `CrGen.exc_model_mask`, 12
-Ruby names mapped to themselves in `cr_exception_name`, the modeled classes
-declared under `SpNamedError` with both constructors, `SpNamedError.build` at
-every raise site, and the legacy `TypeError`/`NoMethodError`/`RangeError`/
-`NameError` prelude declarations gated off). Over the 199 sole-obstacle
-programs it measures **11 PASS / 36 DIFF / 108 BUILDFAIL / 23 REFUSED / 0
-HANG** (936: 5 / 37 / 131 / 25 / 1 HANG; HEAD without the rung: 199 REFUSED),
-so the raise-side slices bought 6 PASSes and removed the HANG but 36 programs
-still turn an honest refusal into a silent divergence at their NEXT seam (e.g.
-a past-end typed-array read raises Crystal's IndexError where Ruby answers
-nil). Reverted in full; no source change. See
-`experiments/2026-11-12-exception-class-rung-remeasure.md`.)
+Last updated: 2026-11-12 (iteration 941: Ruby's String padding with a STRING pad
+landed — `ljust`/`rjust`/`center` through the gated `sp_ljust_s`/`sp_rjust_s`/
+`sp_center_s` family (character width, the empty-pad `zero width padding`
+ArgumentError raised before the width comparison, the pad restarting on each
+side of `center`, the `SpStr`/`SpValue` unboxing arms and Ruby's NoMethodError
+catch-all). `test/issue_3222` BUILDFAIL→PASS; manifest delta exactly two
+programs; the 45 programs mentioning the three methods re-ran with the target
+the only transition; gate green. Counts at HEAD: **PASS 1,868 / DIFF 32 /
+BUILDFAIL 121 / REFUSED 7,136**. See
+`experiments/2026-11-12-string-pad-methods.md`.)
 Base commit: `4245799d6` (iteration 936; this commit adds 937–938)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
@@ -27,10 +23,10 @@ the 1,797-baseline; that earlier baseline was adopted from the FULL run
 880–916 (no PASS regression), and the three owed inventory rows were
 reconciled at this adoption (`test_dir_entries_children` and
 `test_ivar_recv_before_boxed_index_user_brackets` added,
-`test_nil_narrowing_flag_window` removed). **1,867 at HEAD** (iterations 917–935
+`test_nil_narrowing_flag_window` removed). **1,868 at HEAD** (iterations 917–941
 landed after the run; 921 added one, 922 two, 923 one, 924 one, 925 one, 926
-one, 927 one, 928 one, 929 one, 930 one, 931 one, 932 two, 933 one, 934 one and
-935 one). The pre-adoption history follows:
+one, 927 one, 928 one, 929 one, 930 one, 931 one, 932 two, 933 one, 934 one,
+935 one and 941 one). The pre-adoption history follows:
 **1,837 at HEAD** (iterations 880,
 881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896, 897,
 898, 899 and 901 landed after it, and iteration 900; iteration 886
@@ -869,20 +865,29 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **land Ruby's String-pad `ljust`/`rjust`/`center` (`test/issue_3222`).**
-The program's first build error is `expected argument #2 to 'String#ljust' to
-be Char or Int, not String`: Ruby's pad argument is a STRING (repeated and
-truncated to fill the width), while Crystal's takes a single Char. Measure
-first: emit the program, then hand-patch a gated `sp_ljust_s`/`sp_rjust_s`/
-`sp_center_s` helper family (String pad repeated/truncated; CRuby's width is
-characters) and confirm the whole program byte-identical to CRuby — it also
-uses a mixed-literal element read (`[["a","b"]][0][0]`) and a hash element
-read, both already supported. Route the three calls through the helpers, gated
-to a definitely-String pad argument (a Char pad and the default keep Crystal's
-native form). Land only with 0 regressions over every changed program; if it
-exposes more than one seam, park it by name in BLOCKERS.md and take the next
-singleton from `scripts/crystal_buildfail_survey.sh
+Next: **land the Hash pair block with a `slice_before`/`slice_after`/`chunk`
+family call (`test/hash_chunk_pair_params`).** Measured at HEAD: the first build
+error is `undefined method 'even?' for Symbol (compile-time type is (Int64 |
+Symbol))` at `kv[1_i64].even?()`, i.e. a HASH's `to_a` Tuple read through a
+LITERAL index answers Crystal's whole-element UNION rather than the selected
+member (`h.to_a` is `Array(Tuple(Symbol, Int64))`; `kv[1_i64]` still types
+`Int64 | Symbol`). The other emitted shapes in the same program are
+`h.chunk { |k, v| }` (a 2-parameter block over the Hash's Tuple), the
+container read `x = [h, 0][0]`, the one-parameter `|kv|` form, a mixed literal
+whose non-Array element binds `v = nil`, and a 3-parameter block over an
+`Array` of pairs. Measure by emitting and diffing against CRuby; extend the
+existing fresh-literal tuple-narrowing arm (iteration 364) so a literal index
+into a TUPLE-TYPED value resolves statically (emitting `.as(T)` or a Tuple
+element access), then land one shape at a time and re-run every changed
+program. If it exposes more than one seam, park it by name in BLOCKERS.md and
+take the next singleton from `scripts/crystal_buildfail_survey.sh
 .agent-loop/corpus/20261112-075852`.
+
+Residual of the destination arm (measured at 941, no corpus program): a definite
+String receiver with `SpStr`/`SpValue` at run time is covered, but a `ljust` on
+a RECEIVER whose static type is `TY_STRBUF` keeps the build error — routing it
+through the helper would need the mutable-String answer rule (Ruby's `ljust`
+answers a plain String, which the shared-handle model does not spell yet).
 
 Residual of the raise side (measured at 939, no corpus program): an Array
 receiver's nil ARGUMENT still fails to build (`Array(T)#+` rejects the narrowed

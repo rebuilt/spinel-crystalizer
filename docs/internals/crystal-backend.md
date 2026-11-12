@@ -20656,3 +20656,29 @@ analysis contract is backend-agnostic — but the long tail of Ruby semantics is
 where the cost lives, and it is largely independent of the choice of target
 language (an LLVM-IR backend would face the same semantic gaps without a second
 type system in between).
+
+### M3 iteration 941 (loop 60): String padding with a STRING pad (2026-11-12)
+
+Ruby's `ljust`/`rjust`/`center` take a PAD STRING, which Ruby repeats and
+truncates to fill the width, while Crystal's take a single `Char`, so
+`test_issue_3222` stopped at `expected argument #2 to 'String#ljust' to be Char
+or Int, not String`. The new `uses_str_pad` prelude family
+`sp_ljust_s`/`sp_rjust_s`/`sp_center_s` implements the probed CRuby rules: the
+width is CHARACTERS, a receiver already as wide as the width is unchanged, the
+empty pad raises `zero width padding` BEFORE the width comparison, and the pad
+restarts on each side of `center` (`"a".center(8,"ab")` is `"abaaabab"`). Arms
+for `SpStr` (a shared-mutable String answers a fresh plain String) and `SpValue`
+(an unboxing `.raw` re-dispatch) keep a boxed/union receiver working, and the
+catch-all answers Ruby's `NoMethodError: undefined method 'ljust' for an
+instance of Integer` — which is what made the poly receiver
+`[["hi", 1]].map { |k, v| k.ljust(4) }` (bound as `Int64 | String`) work.
+The emitter arm claims a two-argument call with a definite-String pad on a
+definite-String receiver or on a poly/unknown receiver with no program method of
+that name, plus the one-argument form for the poly receiver only (a definite
+String already agrees natively). Char pads and the one-argument default keep
+Crystal's own spelling. `test_issue_3222` is BUILDFAIL→PASS; the manifest delta
+is exactly two programs (the target and the parked
+`test_boxed_transform_poly_answer`, whose `center(14, "*")` now emits the
+helper), the 45 programs mentioning the three methods re-ran with the target the
+only transition, and count at HEAD reads **PASS 1,868 / DIFF 32 / BUILDFAIL
+121 / REFUSED 7,136**.

@@ -796,6 +796,9 @@ typedef struct {
   int uses_str_mul;    /* String#* on a shared-mutable SpStr was emitted; the
                            repetition helper (SpStr has no `*`) is appended
                            then. */
+  int uses_str_pad;    /* `ljust`/`rjust`/`center` with a String PAD was
+                           emitted; Ruby's repeat-and-truncate pad family is
+                           appended then (Crystal takes one Char). */
   int uses_class_of_mut; /* `.class` on a value that can be a shared-mutable
                            SpStr was emitted; the SpStr-aware name shim is
                            appended then. */
@@ -22093,6 +22096,41 @@ static int cr_top_self_class(CrGen *g, int recv) {
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
+  /* Ruby's String padding methods take a PAD STRING, which Ruby repeats and
+     truncates to fill the width, while Crystal's `ljust`/`rjust`/`center` take
+     a single Char. A two-argument call with a STRING pad therefore goes through
+     the gated sp_ljust_s/rjust_s/center_s family (Ruby's character width, its
+     `zero width padding` ArgumentError on an empty pad, and its NoMethodError
+     for a receiver that is not a String). A Char pad and the one-argument
+     default keep Crystal's own form, which already agrees. */
+  if ((sp_streq(name, "ljust") || sp_streq(name, "rjust") ||
+       sp_streq(name, "center")) && (argc == 1 || argc == 2) &&
+      block < 0 && recv >= 0) {
+    TyKind lrt = comp_ntype(g->c, recv);
+    TyKind lwt = comp_ntype(g->c, argv[0]);
+    TyKind lpt = argc == 2 ? comp_ntype(g->c, argv[1]) : TY_STRING;
+    int l_maybe = (lrt == TY_POLY || lrt == TY_UNKNOWN);
+    /* A one-argument call on a DEFINITE String already works natively (Crystal's
+       default pad is a space), so only the poly form needs the helper there. */
+    if ((lrt == TY_STRING || (l_maybe && !cr_any_method_named(g, name))) &&
+        (lwt == TY_INT || lwt == TY_BIGINT) &&
+        (lpt == TY_STRING || (argc == 2 &&
+                              nt_kind(g->nt, argv[1]) == NK_StringNode)) &&
+        (argc == 2 || l_maybe) &&
+        !cr_user_method_ok(g, name, lrt, 0)) {
+      g->uses_str_pad = 1;
+      g->uses_no_method_error = 1;   /* the catch-all arm names the class */
+      buf_printf(b, "sp_%s_s(", name);
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ", ");
+      if (argc == 2) cr_emit_expr(g, argv[1], b);
+      else buf_puts(b, "\" \"");
+      buf_puts(b, ")");
+      return 1;
+    }
+  }
   /* Ruby's Integer#<< / #>> take a Float count through to_int (truncated), and
      a NEGATIVE count shifts the other way (`5 << -1` is `5 >> 1`). Crystal's
      Int#<< takes only an Int. `5 << nil` raises a DIFFERENT TypeError ("no
@@ -38265,6 +38303,65 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_str_mul(s : SpStr, n : Int) : SpStr\n"
     "  raise ArgumentError.new(\"negative argument\") if n < 0\n"
     "  SpStr.new(s.to_s * n)\n"
+    "end\n\n");
+
+  /* Ruby's ljust/rjust/center take a PAD STRING and repeat-and-truncate it to
+     fill the width (character-based), raise `zero width padding` for an empty
+     pad BEFORE the width comparison, and leave a string that is already as wide
+     as the width untouched. Crystal's take one Char. Appended only when used;
+     the catch-all answers Ruby's NoMethodError so a poly receiver dispatches per
+     member. */
+  if (g.uses_str_pad) buf_puts(&b,
+    "def sp_ljust_s(s : String, w : Int, pad : String) : String\n"
+    "  raise ArgumentError.new(\"zero width padding\") if pad.empty?\n"
+    "  return s if s.size >= w\n"
+    "  need = w - s.size\n"
+    "  q = pad * ((need + pad.size - 1) // pad.size)\n"
+    "  s + q[0, need]\n"
+    "end\n"
+    "def sp_ljust_s(s : SpStr, w : Int, pad : String) : String\n"
+    "  sp_ljust_s(s.to_s, w, pad)\n"
+    "end\n"
+    "def sp_ljust_s(s : SpValue, w : Int, pad : String) : String\n"
+    "  sp_ljust_s(s.raw, w, pad)\n"
+    "end\n"
+    "def sp_ljust_s(s, w : Int, pad : String) : String\n"
+    "  raise NoMethodError.new(\"undefined method 'ljust' for an instance of #{sp_ruby_class_name(s)}\")\n"
+    "end\n"
+    "def sp_rjust_s(s : String, w : Int, pad : String) : String\n"
+    "  raise ArgumentError.new(\"zero width padding\") if pad.empty?\n"
+    "  return s if s.size >= w\n"
+    "  need = w - s.size\n"
+    "  q = pad * ((need + pad.size - 1) // pad.size)\n"
+    "  q[0, need] + s\n"
+    "end\n"
+    "def sp_rjust_s(s : SpStr, w : Int, pad : String) : String\n"
+    "  sp_rjust_s(s.to_s, w, pad)\n"
+    "end\n"
+    "def sp_rjust_s(s : SpValue, w : Int, pad : String) : String\n"
+    "  sp_rjust_s(s.raw, w, pad)\n"
+    "end\n"
+    "def sp_rjust_s(s, w : Int, pad : String) : String\n"
+    "  raise NoMethodError.new(\"undefined method 'rjust' for an instance of #{sp_ruby_class_name(s)}\")\n"
+    "end\n"
+    "def sp_center_s(s : String, w : Int, pad : String) : String\n"
+    "  raise ArgumentError.new(\"zero width padding\") if pad.empty?\n"
+    "  return s if s.size >= w\n"
+    "  need = w - s.size\n"
+    "  left = need // 2\n"
+    "  right = need - left\n"
+    "  lp = left == 0 ? \"\" : (pad * ((left + pad.size - 1) // pad.size))[0, left]\n"
+    "  rp = right == 0 ? \"\" : (pad * ((right + pad.size - 1) // pad.size))[0, right]\n"
+    "  lp + s + rp\n"
+    "end\n"
+    "def sp_center_s(s : SpStr, w : Int, pad : String) : String\n"
+    "  sp_center_s(s.to_s, w, pad)\n"
+    "end\n"
+    "def sp_center_s(s : SpValue, w : Int, pad : String) : String\n"
+    "  sp_center_s(s.raw, w, pad)\n"
+    "end\n"
+    "def sp_center_s(s, w : Int, pad : String) : String\n"
+    "  raise NoMethodError.new(\"undefined method 'center' for an instance of #{sp_ruby_class_name(s)}\")\n"
     "end\n\n");
 
   /* A multiple assignment from a non-literal value (see the MultiWriteNode
