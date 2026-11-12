@@ -8293,6 +8293,30 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 936 (loop 55): the exception-class rung measured and parked (no source change) (2026-11-12)
+
+Ruby's standard exception classes are the corpus's largest single refusal
+family: of the 7,136 `REFUSED` programs, **373 name one as their first obstacle
+and 199 have NO other refusal reason** (`SPINEL_CRYSTAL_WHYS=1`, aggregated from
+the run's own `.emit` logs — no re-emit). Declaring the 14 StandardError-derived
+classes as subclasses of the existing `SpNamedError` plus a
+`SpNamedError.build(name, msg)` factory IS a working design (Crystal's `rescue`
+dispatches on the runtime class; probed), and `cr_exception_name` mapping them
+made the refusal go away — but over those 199 programs it measured **5 PASS / 37
+DIFF / 131 BUILDFAIL / 1 HANG**. The 5 wins are the programs whose producer is
+one of our helpers and already raises the right name; the 37 DIFFs rescue a
+class around a BUILTIN operation whose emitted raise carries a different class
+(`test_array_each_nil_receiver_raises` emits `.not_nil!`, so Crystal raises
+`NilAssertionError` where Ruby raises `NoMethodError`). A rescue mapping claimed
+before the raise sites are faithful turns an honest refusal into a silent
+divergence, so the whole change was reverted and the rung parked with the
+raise-side-first order. The assigned item
+(`test_ivar_recv_before_boxed_index_user_brackets`) was re-measured and is
+already PASS at HEAD (iteration 925 closed it), so its baseline and inventory
+rows drop at the next adoption. Gate green. Counts unchanged: **PASS 1,867 /
+DIFF 33 / EXITDIFF 2 / BUILDFAIL 125 / REFUSED 7,136**. Recorded in
+`experiments/2026-11-12-ruby-exception-classes.md`.
+
 ### M3 iteration 935 (loop 54): the Dir open-failure message text (1 DIFF→PASS) (2026-11-12)
 
 `test/dir_entries_children`'s last DIFF line was the MESSAGE TEXT of a failed

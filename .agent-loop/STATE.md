@@ -1,10 +1,14 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 935: the Dir open-failure MESSAGE text --
-Crystal's `Error opening directory: '<path>': <reason>` is rewritten to Ruby's
-`<reason> @ dir_initialize - <path>` through the gated `sp_exc_msg_dir`;
-1 DIFF->PASS)
-Base commit: `632e1beb2` (iteration 934; this commit adds 935)
+Last updated: 2026-11-12 (iteration 936: TWO measurements, no source change.
+(a) The assigned item `test_ivar_recv_before_boxed_index_user_brackets` is
+ALREADY PASS at HEAD and in the driver's run 20261112-052140 -- the baseline and
+inventory rows for it are stale and drop at the next adoption. (b) Ruby's
+standard exception classes were prototyped end-to-end and REVERTED: over the 199
+sole-obstacle programs they give 5 PASS / 37 DIFF / 131 BUILDFAIL / 1 HANG, so
+the rescue mapping must wait for the raise-side fidelity. See
+`experiments/2026-11-12-ruby-exception-classes.md`.)
+Base commit: `53aa82a4f` (iteration 935; this commit adds 936)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -859,19 +863,39 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **`test_ivar_recv_before_boxed_index_user_brackets`** (DIFF, inventory
-row `poly-container`/structural). It is the boxed-index sibling of iteration
-925's typed `SpBox#[]` Symbol overload: the program stops on `SpValue#[]`'s
-missing arm for a user class that defines `[]`. Hand-patch the emitted program
-first (iteration 925's `SpBox` overloads are the model) and land it only if it
-buys the PASS with 0 regressions over the boxed-`[]` subset.
+Next: **the raise side of the exception rung, first slice: a nilable receiver
+read at a CALL receiver raises Ruby's `NoMethodError`** (not `Crystal`'s
+`.not_nil!`). 18 of iteration 936's 37 DIFFs are exactly this shape:
+`@rows.each { }` with `@rows` nil emits `.not_nil!` on a nilable read, so Crystal
+raises `NilAssertionError` where Ruby raises `NoMethodError: undefined method
+'each' for nil`. Reproducer:
 
-(Iteration 935 closed the Dir open-failure MESSAGE text: Crystal's
-`Error opening directory: '<path>': <reason>` is rewritten to Ruby's
-`<reason> @ dir_initialize - <path>` by the gated `sp_exc_msg_dir`;
-`test_dir_entries_children` DIFF→PASS, manifest delta exactly that program, no
-regression. Its baseline row is DIFF, so that inventory row is REMOVED at the
-next adoption.)
+```sh
+bin/spinel --target crystal test/array_each_nil_receiver_raises.rb -S > p.cr
+crystal build --release -o p.bin p.cr && ./p.bin
+# Unhandled exception: Nil assertion failed (NilAssertionError)
+```
+
+Measure first (iteration 796's blanket nil-receiver arm was reverted for PASS
+regressions, so gate on the receiver being an ivar/local READ used as a CALL
+receiver, with the method name at hand), then land only if a targeted subset of
+every program that emits `.not_nil!` on a receiver shows 0 PASS regressions. A
+gated `sp_nil_recv(name : String) : NoReturn` raising
+`SpNamedError("NoMethodError", "undefined method '<name>' for nil")` is the
+shape; note the class must be SpNamedError (Ruby-named classes are still
+REFUSED, see `experiments/2026-11-12-ruby-exception-classes.md`).
+
+(Iteration 936 measured and REVERTED the whole rescue-side rung: 5 PASS / 37
+DIFF / 131 BUILDFAIL / 1 HANG over the 199 sole-obstacle programs. Do not
+re-attempt declaring the Ruby-named exception classes before the raise side is
+faithful — the BLOCKERS row records the order and the 199-program list
+(`/tmp/exc199.txt`, regenerate from the run's `.emit` logs).)
+
+The assigned iteration-936 item was VOID: `test_ivar_recv_before_boxed_index_user_brackets`
+is PASS at HEAD (and in run `20261112-052140`), so its
+`test/crystal_diff_inventory.tsv` row and its
+`test/crystal_corpus_baseline.txt` row must BOTH be dropped at the next
+adoption.
 
 Then (bookkeeping at the next ADOPTION, not before): `test/comparator_block_arity`
 is a DIFF (iteration 921) whose inventory row (family `sort-order`, structural)
@@ -902,9 +926,10 @@ boxed-hash `[]=` key/value kinds (`test_string_hash_alias_block_param_store`,
 `test_hash_store_via_local_from_param_element`, the boxed-container model), the
 `Pointer#copy_from` `Array#concat` pair, and `Array(Int64)#<<` with a foreign
 kind (`test_value_leaves_logic`, the parameter is emitted UNANNOTATED).
-`test_ivar_recv_before_boxed_index_user_brackets` is DIFF (a BUILDFAIL→DIFF
-step of iteration 913 whose inventory row is OWED at the next adoption) and
-stops on `SpValue#[]`'s missing arm for a user class that defines `[]`.
+`test_ivar_recv_before_boxed_index_user_brackets` was a DIFF (a BUILDFAIL→DIFF
+step of iteration 913) but is PASS at HEAD since iteration 925's `SpBox#[]`
+Symbol overload (re-measured at iteration 936) — its two stale rows drop at the
+next adoption.
 
 Planned residual from iteration 915 (no corpus program): an
 `instance_variable_set` into a boxed HASH carrier (`Hash(SpValue, SpValue)`)
