@@ -8293,6 +8293,35 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 926 (loop 45): a default-proc Hash in the boxed carrier (1 BUILDFAIL→PASS) (2026-11-11)
+
+`test/ivar_recv_before_boxed_index_hash_block` stores a default-proc hash in a
+poly slot (`@lut = [Hash.new { |h, k| @data = [0, 0, 0]; 1 }, 0][0]` is lifted
+into the boxed carrier), so the emitter spelled
+`sp_box([(Hash(SpValue, SpValue).new do |h, k| … 1_i64 end), 0_i64][0])` and
+Crystal rejected the builder (`expected block to return SpValue, not Int64`).
+
+Two pieces:
+
+* the `Hash.new { }` arm sets `g->box_block_tail` when it picks the boxed
+  `Hash(SpValue, SpValue)` carrier, and `cr_emit_block` wraps that one body as
+  `sp_box((begin … end))` (a default-proc hash stores its block's answer as a
+  value, so it must be the same `SpValue` the carrier holds);
+* `SpBox#[]`'s Hash arm for `Hash(SpValue, SpValue)` now boxes the raw Ruby key
+  and calls `v[k]` (a `KeyError` is rescued to Ruby's nil), so Crystal's stored
+  default block runs exactly where Ruby's `Hash#[]` does. Before it, `v[i]?`
+  answered nil for the mismatch and never ran the block, so the read diverged.
+
+`test/ivar_recv_before_boxed_index_hash_block` BUILDFAIL→**PASS**,
+byte-identical to CRuby. The 63-program `Hash.new {` subset re-ran through the
+corpus harness: 7 PASS, 7 BUILDFAIL, 49 REFUSED, the target the only transition
+(no PASS regression, no new DIFF). Iteration 921's `test_comparator_block_arity`
+DIFF row (family `sort-order`, structural) stays OWED until the corpus run that
+adopts it re-baselines. Counts at HEAD: **PASS 1,857 / DIFF 33 / EXITDIFF 2 /
+BUILDFAIL 131 / REFUSED 7,136** (from the driver's `20261111-120030` run at the
+iteration-921 HEAD, plus 922–926).
+Recorded in `experiments/2026-11-11-boxed-default-hash-tail.md`.
+
 ### M3 iteration 925 (loop 44): a boxed user class's `[]` reached through a poly slot (1 DIFF→PASS) (2026-11-11)
 
 `test/ivar_recv_before_boxed_index_user_brackets` holds an object boxed into a

@@ -249,6 +249,10 @@ typedef struct {
                          discarded read -- and turning a trailing read into `[]?`
                          would silently widen the return type to a union that
                          every caller then has to absorb. */
+  int box_block_tail; /* the next block body must answer an SpValue: a
+                         default-proc Hash in the boxed Hash(SpValue, SpValue)
+                         carrier stores its block's answer as a value, so the
+                         body is emitted inside sp_box((begin ... end)). */
   int in_begin_block; /* the statement being emitted sits inside a lowered
                          begin/rescue/ensure body. Ruby allows a constant
                          assignment there; Crystal refuses it ("can't declare
@@ -15291,6 +15295,10 @@ static void cr_emit_block_locals_reset(Buf *b, CrGen *g, int block, int indent) 
 
 static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
                           const char *meth) {
+  /* A hash whose own default block has to answer an SpValue (the boxed carrier)
+     consumes the flag here: only THIS block body is wrapped. */
+  int box_tail = g->box_block_tail;
+  g->box_block_tail = 0;
   /* `&h` / `&pr` where the hash (or a local bound to `h.to_proc`) is the block:
      Ruby calls the hash as a lookup, so the block is a key-to-value read. The
      key type is the yielded value's own kind; the helper boxes it for the boxed
@@ -15756,7 +15764,18 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
   g->tail_value = cr_tail_stmt(g, body);
   /* Ruby's block-locals (`|x; sum|`) start nil on every invocation. */
   cr_emit_block_locals_reset(b, g, block, indent + 1);
-  cr_emit_stmts(g, body, b, indent + 1);
+  if (box_tail) {
+    cr_indent(b, indent + 1);
+    if (body < 0) buf_puts(b, "sp_box(nil)\n");
+    else {
+      buf_puts(b, "sp_box((begin\n");
+      cr_emit_stmts(g, body, b, indent + 2);
+      cr_indent(b, indent + 1);
+      buf_puts(b, "end))\n");
+    }
+  } else {
+    cr_emit_stmts(g, body, b, indent + 1);
+  }
   /* A block whose TAIL is a call to a raise-only method (typed void: every path
      raises) has no value type for Crystal to infer -- `map` then fails with
      "can't infer block return type". Ruby never reaches the block's value (the
@@ -24379,6 +24398,9 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       buf_printf(b, "%s.new", ht.p);
     } else {
       buf_puts(b, "Hash(SpValue, SpValue).new");
+      /* The boxed carrier stores its default block's answer as an SpValue, so
+         the body's value is boxed (Crystal otherwise rejects an Int answer). */
+      g->box_block_tail = 1;
     }
     free(ht.p);
     cr_emit_block(b, g, block, 0, recv, name);

@@ -1,10 +1,10 @@
 # Loop state
 
-Last updated: 2026-11-11 (iteration 925: a boxed user class's `[]` reached
-through a poly slot -- a gated typed `SpBox#[]`/`#[]=` overload forwarding to
-the per-class dispatch seam, the Symbol arm's `raw.as(Symbol)` unbox, and the
-boxed index read's `.to_i` -- 1 DIFF->PASS)
-Base commit: `e033ca788` (iteration 924; this commit adds 925)
+Last updated: 2026-11-11/12 (iteration 926: a default-proc Hash in the boxed
+carrier -- the default block's answer is `sp_box((begin … end))` and
+`SpBox#[]`'s Hash arm boxes the key and runs the stored default block, so the
+missing-key read answers what Ruby does -- 1 BUILDFAIL->PASS)
+Base commit: `87172ec9e` (iteration 925; this commit adds 926)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -17,8 +17,9 @@ the 1,797-baseline; that earlier baseline was adopted from the FULL run
 880–916 (no PASS regression), and the three owed inventory rows were
 reconciled at this adoption (`test_dir_entries_children` and
 `test_ivar_recv_before_boxed_index_user_brackets` added,
-`test_nil_narrowing_flag_window` removed). **1,856 at HEAD** (iterations 917–925
-landed after the run; 921 added one, 922 two, 923 one, 924 one and 925 one). The pre-adoption history follows:
+`test_nil_narrowing_flag_window` removed). **1,857 at HEAD** (iterations 917–926
+landed after the run; 921 added one, 922 two, 923 one, 924 one, 925 one and
+926 one). The pre-adoption history follows:
 **1,837 at HEAD** (iterations 880,
 881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896, 897,
 898, 899 and 901 landed after it, and iteration 900; iteration 886
@@ -855,17 +856,18 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: `test/ivar_recv_before_boxed_index_hash_block` — a BUILDFAIL sibling of
-iteration 925. `@lut = [Hash.new { |h, k| @data = [0, 0, 0]; 1 }, 0][0]` lifts
-the hash into the boxed carrier, so the emitter spells
-`sp_box(Hash(SpValue, SpValue).new do |h, k| ... end)` and the default block's
-answer `1` is an `Int64` where `Hash(SpValue, SpValue)` demands `SpValue`:
-`expected block to return SpValue, not Int64` at the builder. The fix is to box
-the default block's TAIL (`sp_box(<body>)`) when the receiver hash is the
-boxed carrier — a default-proc hash's block answer is stored as a value and is
-what a missing-key read returns, so it must be the same `SpValue` the rest of
-the carrier holds. Expect one BUILDFAIL→PASS; check the other
-`Hash.new { }`-into-poly-slot programs for the same seam.
+Next: `test/implicit_alloc_site_cache_helper_specialization` — a BUILDFAIL
+singleton the iteration-926 survey names. `store_a.find_by_id(2).name` reads a
+Struct member off a method whose answer is `RowA | Nil`, so the emitter spells
+`find_by_id(2).name` and Crystal rejects it with `undefined method 'name' for
+Nil`. CRuby raises `NoMethodError: undefined method 'name' for nil` when the
+lookup misses (the program only reads present ids, so the answer is the
+member). The fix is the maybe-nil CALL receiver at an attribute/method read:
+evaluate the receiver once (`(<call>).nil? ? raise
+NoMethodError.new("undefined method 'name' for nil") : (<call>).not_nil!.name`),
+gated to a user-class/Nil union receiver whose member the class answers — the
+same shape iteration 651's `cr_call_may_nil`/`cr_emit_operand_nn` handles for an
+arithmetic operand, extended to a member read. Expect one BUILDFAIL→PASS.
 
 Then: `test/comparator_block_arity` is a DIFF (iteration 921) whose inventory
 row (family `sort-order`, structural) is OWED at the next adoption. Its
