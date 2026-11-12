@@ -10493,10 +10493,12 @@ static void cr_class_type_name(const char *qname, int nested, char *out, size_t 
    type position. */
 static int cr_sp_renamed_leaf(const char *leaf) {
   static const char *const names[] = {
-    /* Only the names measured to work end to end: `Channel` (three programs)
-       and the two the earlier rung already carried. The rest of Crystal's
-       stdlib generics keep the class-site refusal until they are measured. */
-    "Value", "Box", "Channel", NULL };
+    /* Only the names measured to work end to end: `Channel` (three programs),
+       the two the earlier rung already carried, and `Flags` (Crystal's
+       `@[Flags]` ANNOTATION, which rejects `class Flags` with "Flags is not a
+       class, it's a annotation"). The rest of Crystal's stdlib generics keep
+       the class-site refusal until they are measured. */
+    "Value", "Box", "Channel", "Flags", NULL };
   if (!leaf) return 0;
   for (int i = 0; names[i]; i++)
     if (sp_streq(leaf, names[i])) return 1;

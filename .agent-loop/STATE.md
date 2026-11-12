@@ -1,13 +1,21 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 943: an ivar written a nil-branch
-conditional is nilable — `cr_ivar_nilable_write` now asks
-`cr_value_may_nil_static`, so `test/poly_count_nilable_user_count`
-BUILDFAIL→PASS; manifest delta exactly one program; gate green. Counts at HEAD:
-**PASS 1,870 / DIFF 32 / BUILDFAIL 119 / REFUSED 7,136**. See
-`experiments/2026-11-12-ivar-nil-branch-write.md`.)
+Last updated: 2026-11-12 (iteration 944: the assigned `test/bundle_classd_19`
+was MEASURED as three independent seams and parked by name in `BLOCKERS.md`;
+the survey's clean singleton then landed — a user class named `Flags` collides
+with Crystal's `@[Flags]` ANNOTATION, so `"Flags"` joins `cr_sp_renamed_leaf`'s
+measured list and `test/op_method_bitwise` BUILDFAIL→PASS byte-identically;
+manifest delta exactly one program; gate green. Counts at HEAD: **PASS 1,871 /
+DIFF 32 / BUILDFAIL 118 / REFUSED 7,136**. See
+`experiments/2026-11-12-boxed-bitop-and-flags-rename.md`.)
 
-Previous entry: iteration 942: a nil-storing `[]=` on a first-binding
+Previous entry: iteration 943: an ivar written a nil-branch conditional is
+nilable — `cr_ivar_nilable_write` now asks `cr_value_may_nil_static`, so
+`test/poly_count_nilable_user_count` BUILDFAIL→PASS; manifest delta exactly one
+program; gate green. Counts then: PASS 1,870 / DIFF 32 / BUILDFAIL 119 /
+REFUSED 7,136. See `experiments/2026-11-12-ivar-nil-branch-write.md`.
+
+Earlier entry: iteration 942: a nil-storing `[]=` on a first-binding
 empty hash marks the value slot nilable — `cr_local_hash_nilval` /
 `cr_value_may_nil_static`, so `test_issue_3283` BUILDFAIL→PASS; manifest delta
 exactly one program; gate green. The assigned `test/hash_chunk_pair_params` was
@@ -879,21 +887,34 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **a bitwise operand that is a boxed `SpValue` (`test/bundle_classd_19`).**
-Measured at 943: the emitted line is
-`puts(h.same_page?(h.x(), h.x() | 256_i64))` and Crystal says
-`undefined method '|' for SpValue` — `h.x` is a POLY read, so the `|` receiver
-is the boxed carrier while the left operand of the outer call is fine. Ruby's
-`Integer#|` is the operation; the runtime already has the unboxing protocol
-(`sp_to_i(v : SpValue::Raw)` and the `sp_box_send` `<<`/`&` arms in
-`src/crystal_runtime.h`). Measure first: whether adding `|`/`&`/`^`/`<<`/`>>`
-arms (Ruby raises `NoMethodError`/`TypeError` for a non-Integer operand —
-check CRuby's text for a Float and a String) closes the program, and whether the
-emitter's binop path for a boxed left/right operand can route to them without
-touching a program that defines that operator itself. Re-run every program the
-manifest delta names; if more than one seam appears, park it by name in
-BLOCKERS.md and take the next singleton from
-`scripts/crystal_buildfail_survey.sh .agent-loop/corpus/20261112-104722`.
+Next: **a nil / boxed key through the typed `sp_hash_fetch`
+(`test/hash_fetch_dig_nil_int_key`).**
+Measured at 944 (first error only): the emitted line is
+`p(sp_hash_fetch(h, ni(2_i64)), sp_hash_fetch(s, ni(1_i64)))` where `ni(x)` is
+`Int64?`, and the helper's signature is
+`def sp_hash_fetch(h : Hash(K, V), k : K)` — Crystal rejects a `Nil` key for a
+`Hash(Int64, …)`. Ruby's answer is the ordinary lookup miss: `fetch` raises
+`KeyError` naming the key (`e.key`, and iteration 907's `sp_receiver` already
+answers `e.receiver`), a positional default answers it, `dig` answers nil, and
+the program's second half feeds a FOREIGN key (`[2, "a", nil].each { |k|
+h.fetch(k) }`) whose Ruby answer is the same KeyError text. Measure first
+whether ONE nilable/boxed-key arm on the gated helper (key widened to `K?`, a
+boxed key unboxed and compared by Ruby's key protocol) closes the program, how
+many KeyError texts it must render, and whether the manifest delta names
+anything beyond the `.fetch`/`.dig` programs. Re-run every program the delta
+names; if it needs more than that arm, park it by name in BLOCKERS.md and take
+the next singleton from
+`scripts/crystal_buildfail_survey.sh .agent-loop/corpus/20261112-104722`
+(candidates, each a first error only: `test_attr_reader_level_through_boxed_element`
+— an ivar typed `Int64` stored from a boxed element;
+`test_update_typed_and_boxed_param_sources` — `Hash(…) can't be merged into
+Hash(…)`).
+PARKED at 944 by name (measured, three seams — do NOT re-measure):
+`test/bundle_classd_19` needs (1) a boxed `|`/`&`/`^` arm (CRuby's protocol was
+probed and is recorded in the experiment note and BLOCKERS), (2) an `when Int64`
+bit-extraction arm in `SpValue#[]` (Ruby's `Integer#[]`), and (3) an integer
+division for `arr[1][2] / 3`, which emits `/` on a narrowed cast read whose
+analyzer type is poly while its Crystal expression is `Int64`.
 Measured at 943 and NOT to be taken as a single rung:
 `test/cmethod_bare_new_beside_yielding_instance_new` — dropping the block from
 `P.fresh`'s bare `new` (Ruby passes it to an `initialize` that never yields)

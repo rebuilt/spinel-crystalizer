@@ -20714,3 +20714,23 @@ targeted subset held (`test/issue_3283` PASS, the sibling
 `test/ivar_write_tail_nullable_number` still a BUILDFAIL at its parked
 nil-extension element read). Counts at HEAD read **PASS 1,870 / DIFF 32 /
 BUILDFAIL 119 / REFUSED 7,136**.
+
+Iteration 944 measured the assigned `test/bundle_classd_19` as THREE independent
+seams and parked it by name (`BLOCKERS.md`): a boxed `|` has no `SpValue`
+operator, `SpValue#[]` has no Integer bit-extraction arm, and `arr[1][2] / 3`
+emits `/` on a narrowed cast read whose analyzer type is poly while its Crystal
+expression is `Int64` (so Crystal's Float division prints `100.0` for CRuby's
+`100`) — see `experiments/2026-11-12-boxed-bitop-and-flags-rename.md`. The turn
+then landed the survey's clean singleton: a user class named `Flags` cannot be
+declared, because Crystal spells its stdlib `@[Flags]` as an ANNOTATION and
+rejects `class Flags` with "Flags is not a class, it's a annotation" — the same
+stdlib-collision family `cr_sp_renamed_leaf` already carried for `Value`, `Box`
+and `Channel`, so `"Flags"` joins that list and every position (declaration,
+`sp_box` helper, the constructor's constant read, type annotations) spells
+`Sp_Flags`. `test/op_method_bitwise` BUILDFAIL→PASS byte-identically to CRuby:
+its user-defined `|`/`&`/`^`/`%` answer `101/201/301/401` and the builtin guard
+lines `7/4/4/1`. The manifest delta is exactly that one program (a user
+`class Flags` cannot build at all today, so no PASS can regress), the emission
+matches a hand patch of the full rename byte for byte, and no inventory row is
+owed (the program was a BUILDFAIL, not a DIFF). Counts at HEAD read **PASS
+1,871 / DIFF 32 / BUILDFAIL 118 / REFUSED 7,136**.
