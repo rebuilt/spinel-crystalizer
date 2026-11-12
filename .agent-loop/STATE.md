@@ -1,6 +1,17 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 945: `Hash#fetch`/`#dig` answer Ruby's
+Last updated: 2026-11-12 (iteration 946: an ivar fed a nilable parameter is
+declared nullable (`cr_ivar_nilable_write` now also asks the analyzer's
+`LocalVar.nullable_int`), and the ELEMENT read of a read-only boxed array
+parameter is known boxed through the new `cr_param_sites_boxed` (every visible
+call site hands an emitted boxed carrier), consulted only at `cr_recv_boxed`'s
+one-index-read arm so the parameter itself is not claimed as a carrier —
+`test/attr_reader_level_through_boxed_element` BUILDFAIL→PASS byte-identically;
+manifest delta exactly that one program; gate green. Counts at HEAD: **PASS
+1,873 / DIFF 32 / BUILDFAIL 116 / REFUSED 7,136**. See
+`experiments/2026-11-12-ivar-nil-param-and-readonly-boxed-param.md`.)
+
+Previous entry: iteration 945: `Hash#fetch`/`#dig` answer Ruby's
 ordinary MISS for a key a typed Crystal Hash rejects at compile time — a nilable
 or foreign key goes through the gated `sp_hash_fetch_any`/`sp_hash_fetch_d`/
 `sp_hash_dig_at`, which locate the STORED key through `sp_hash_key_find` (Ruby
@@ -898,26 +909,27 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **an ivar assigned a nilable argument from a call site
-(`test/attr_reader_level_through_boxed_element`).**
-Measured at 945 (first error only): the emitted
-`Tok#initialize` stores `@level = level` with `@level : Int64`, while one call
-site (`Tok.new(line == "?" ? "heading" : "para", line == "?" ? nil : 0)`) passes
-`Int64 | Nil`:
-`Error: instance variable '@level' of Tok must be Int64, not (Int64 | Nil)`.
-The program then reads `t.level.to_s` on a BOXED array element, so the reader
-must answer the same Integer-or-nil form as its class arm. Measure first whether
-the existing "an ivar written a nil-branch conditional is nilable" machinery
-(iteration 942's `cr_value_may_nil_static` / `cr_ivar_nilable_write`) already
-reaches a PARAMETER read that may be nil (the ctor parameter is monomorphized
-per call site, so one site is `Int64?`), or whether the ivar declaration must
-consult the call sites' argument types (`cr_call_may_nil` on the ternary is 0 —
-it is not a CallNode; the nilability comes from the `if` branch). Then check the
-boxed-element reader path; if it needs a second rung, park it by name in
-BLOCKERS.md and take the survey's next singleton
-(`scripts/crystal_buildfail_survey.sh .agent-loop/corpus/20261112-104722`;
-`test_update_typed_and_boxed_param_sources` — `Hash(…) can't be merged into
-Hash(…)`).
+Next: **`Hash#update`/`#merge` over several hash parameters
+(`test/update_typed_and_boxed_param_sources`).**
+First error measured at 946:
+`Error: Hash(String, String) can't be merged into Hash(String, Int64)` at
+`p(two({ "a" => 1 }, { "x" => "s" }, { "c" => 3 }))`, where
+`def two(obj, a, b) = obj.update(a, b)` is called with hash literals of
+DISAGREEING key/value kinds (`String=>Integer` beside `String=>String` and
+`String=>nil`). The emitted receiver is a typed `Hash(String, Int64)` while the
+argument is `Hash(String, String)`. The program's own comment says what Ruby
+does: every typed hash's keys/values are evidence for the receiver, whichever
+position the boxed one takes. Measure first whether the existing
+`cr_hash_arg_boxing`/`cr_scan_hash_arg_boxing` (iteration 534) and
+`sp_hash_merge_any` (iteration 732) family can pin `obj` to the boxed carrier
+`Hash(SpValue, SpValue)` from its call sites and route the multi-argument
+`update` through a runtime fold, or whether the multi-argument arity itself needs
+a new helper; that family's `[]=` key/value kinds are the parked boxed-container
+model (`test_string_hash_alias_block_param_store`,
+`test_hash_store_via_local_from_param_element`), so if this program needs the
+same model, park it by name in BLOCKERS.md and take the next BUILDFAIL survey
+singleton (`scripts/crystal_buildfail_survey.sh
+.agent-loop/corpus/20261112-104722`).
 PARKED at 944 by name (measured, three seams — do NOT re-measure):
 `test/bundle_classd_19` needs (1) a boxed `|`/`&`/`^` arm (CRuby's protocol was
 probed and is recorded in the experiment note and BLOCKERS), (2) an `when Int64`

@@ -1190,6 +1190,7 @@ static int cr_enum_value_src(CrGen *g, int id, const char **label);
 static int cr_enum_local_src(CrGen *g, int id, const char **label);
 static int cr_emit_enum_label(CrGen *g, int id, Buf *b);
 static int cr_recv_pin_kind(CrGen *g, int recv);
+static int cr_param_sites_boxed(CrGen *g, Scope *sc, const char *pn);
 static int cr_call_literal_array(CrGen *g, int val);
 static int cr_call_body_literal_array(CrGen *g, int call);
 static int cr_call_widen_boxed(CrGen *g, int call);
@@ -2407,7 +2408,22 @@ static int cr_recv_boxed(CrGen *g, int recv) {
   if (CR_POLY_CONTAINERS && nt_kind(g->nt, recv) == NK_CallNode &&
       sp_streq(nt_str(g->nt, recv, "name"), "[]") && argc_1_index_read(g, recv)) {
     int arecv = nt_ref(g->nt, recv, "receiver");
-    return cr_recv_pin_kind(g, arecv) != 0;
+    if (cr_recv_pin_kind(g, arecv) != 0) return 1;
+    /* A READ-ONLY parameter whose every call site hands an emitted boxed
+       carrier is monomorphized to `Array(SpValue)`, so its element read is an
+       SpValue even though no push pinned the parameter. Asked HERE (not through
+       cr_recv_pin_kind) so the parameter itself is not claimed as a carrier: an
+       ivar written that parameter keeps its own declaration path. */
+    if (arecv >= 0 && nt_kind(g->nt, arecv) == NK_LocalVariableReadNode) {
+      const char *rn = nt_str(g->nt, arecv, "name");
+      Scope *sc0 = comp_scope_of(g->c, arecv);
+      LocalVar *lv0 = (rn && sc0) ? scope_local(sc0, rn) : NULL;
+      if (lv0 && lv0->is_param && lv0->owner >= 1 &&
+          lv0->owner < g->c->nscopes &&
+          cr_param_sites_boxed(g, &g->c->scopes[lv0->owner], rn))
+        return 1;
+    }
+    return 0;
   }
   /* A `fetch` on a pinned (boxed) hash answers the stored SpValue, so a call on
      it dispatches (`h.fetch("x").n`). Unlike the index read it is emitted
@@ -7198,6 +7214,40 @@ static int cr_boxed_array_src(CrGen *g, int id, int depth) {
     if (cs && cs->ret_poly_array_pin) return 1;
   }
   return 0;
+}
+
+/* Every visible call site of `pn` in `sc` hands a BOXED array. Unlike
+   cr_scan_poly_array_params this asks only about the CALL SITES (no element
+   write), so a read-only parameter keeps its unannotated (monomorphized)
+   spelling while its ELEMENT read is still known to be an SpValue. */
+static int cr_param_sites_boxed(CrGen *g, Scope *sc, const char *pn) {
+  if (!sc || !pn || !sc->pnames) return 0;
+  if (g->pin_depth >= 3) return 0;
+  int pi = -1;
+  for (int k = 0; k < sc->nparams; k++)
+    if (sc->pnames[k] && sp_streq(sc->pnames[k], pn)) { pi = k; break; }
+  if (pi < 0) return 0;
+  int total = 0, ok = 1;
+  g->pin_depth++;
+  for (int id = 0; id < g->nt->count && ok; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm || (nm[0] == '_' && nm[1] == '_')) continue;
+    int recv = nt_ref(g->nt, id, "receiver");
+    TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+    Scope *cs = cr_callee_scope(g, nm, rt, recv < 0);
+    if (!cs) cs = cr_constructor_scope(g, nm, recv);
+    if (cs != sc) continue;
+    int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+    if (pi >= argc) { ok = 0; break; }
+    total++;
+    /* Only an argument that IS an emitted boxed carrier counts: a mixed
+       literal here is spelled as a Crystal union unless the callee writes an
+       element, so cr_boxed_array_src alone would claim a concrete array. */
+    if (cr_recv_pin_kind(g, argv[pi]) != 1) ok = 0;
+  }
+  g->pin_depth--;
+  return ok && total > 0;
 }
 
 /* A user-method parameter that EVERY visible call site hands a boxed array is
@@ -34914,6 +34964,11 @@ static int cr_ivar_nilable_write(CrGen *g, int id, const char *name,
     if (val >= 0 && nt_kind(g->nt, val) == NK_LocalVariableReadNode) {
       const char *pn = nt_str(g->nt, val, "name");
       if (pn && cr_param_is_nilable(g, s, pn)) return 1;
+      /* The analyzer's own nil bit: a call site passing a nil-branch
+         conditional (`Tok.new(kind, line == "?" ? nil : 0)`) widens the
+         PARAMETER to `Int64?`, and the ivar it feeds holds that nil too. */
+      LocalVar *pl = pn ? scope_local(s, pn) : NULL;
+      if (pl && pl->nullable_int) return 1;
     }
     return 0;
   }

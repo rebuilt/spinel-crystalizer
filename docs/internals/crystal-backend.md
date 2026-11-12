@@ -20758,3 +20758,27 @@ re-ran with no status move but the target (a first version that changed
 `sp_dig_step`'s Hash arm broke four baselined dig-by-splat PASSes on a union of
 Hash types and was reverted). Counts at HEAD read **PASS 1,872 / DIFF 32 /
 BUILDFAIL 117 / REFUSED 7,136**.
+
+**Iteration 946 (M3, an ivar fed a nilable parameter).** Two measured pieces on
+`test/attr_reader_level_through_boxed_element`. First, `cr_ivar_nilable_write`'s
+local-read arm now also accepts the analyzer's own nil bit
+(`LocalVar.nullable_int`): a constructor parameter one call site feeds
+`line == "?" ? nil : 0` is emitted `Int64?`, so the ivar it stores had to be
+declared nullable too (`@level : Int64` was
+`instance variable '@level' of Tok must be Int64, not (Int64 | Nil)`). Second,
+the element read of a READ-ONLY array parameter: `render(tokens)` is
+monomorphized to `Array(SpValue)` from the getter's pinned ivar, but
+`cr_scan_poly_array_params` only pins a parameter an element is WRITTEN through,
+so `tokens[i]` was not known boxed and `t.kind` shipped as a raw Crystal call.
+The new `cr_param_sites_boxed` asks every visible call site of the parameter for
+an argument that IS an emitted boxed carrier (`cr_recv_pin_kind(arg) == 1`) and
+is consulted only from `cr_recv_boxed`'s one-index-read arm, so the local joins
+`poly_elems` and the calls dispatch through `sp_send_any`; asking it through
+`cr_recv_pin_kind` instead would also claim the parameter as a carrier and make
+`cr_ivar_reads_safe` lift the poly-ivar refusal off two parked `===` programs
+(both REFUSED→DIFF, measured and reverted), and accepting
+`cr_boxed_array_src` for a mixed literal was wrong for the same reason (the
+literal is a Crystal union unless the callee writes an element — five
+regressions, reverted). `test/attr_reader_level_through_boxed_element` is
+BUILDFAIL→PASS byte-identically; the manifest delta is exactly that one program.
+Counts at HEAD read **PASS 1,873 / DIFF 32 / BUILDFAIL 116 / REFUSED 7,136**.
