@@ -1,10 +1,10 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 934: the `Dir` surface behind
-`test/dir_full_surface` -- the Array form of `Dir.glob`, `FNM_DOTMATCH`'s
-`<dir>/.` entry, `Dir.home(user)` through `getpwnam`, `Dir.empty?` on a regular
-file, and `Dir.delete`'s `0`; 1 BUILDFAIL->PASS)
-Base commit: `74ee1bb21` (iteration 933; this commit adds 934)
+Last updated: 2026-11-12 (iteration 935: the Dir open-failure MESSAGE text --
+Crystal's `Error opening directory: '<path>': <reason>` is rewritten to Ruby's
+`<reason> @ dir_initialize - <path>` through the gated `sp_exc_msg_dir`;
+1 DIFF->PASS)
+Base commit: `632e1beb2` (iteration 934; this commit adds 935)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -17,9 +17,10 @@ the 1,797-baseline; that earlier baseline was adopted from the FULL run
 880–916 (no PASS regression), and the three owed inventory rows were
 reconciled at this adoption (`test_dir_entries_children` and
 `test_ivar_recv_before_boxed_index_user_brackets` added,
-`test_nil_narrowing_flag_window` removed). **1,866 at HEAD** (iterations 917–934
+`test_nil_narrowing_flag_window` removed). **1,867 at HEAD** (iterations 917–935
 landed after the run; 921 added one, 922 two, 923 one, 924 one, 925 one, 926
-one, 927 one, 928 one, 929 one, 930 one, 931 one, 932 two, 933 one and 934 one). The pre-adoption history follows:
+one, 927 one, 928 one, 929 one, 930 one, 931 one, 932 two, 933 one, 934 one and
+935 one). The pre-adoption history follows:
 **1,837 at HEAD** (iterations 880,
 881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896, 897,
 898, 899 and 901 landed after it, and iteration 900; iteration 886
@@ -858,38 +859,19 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **`test/dir_entries_children`'s one remaining DIFF line: the MESSAGE TEXT
-of a failed `Dir` open.** Iteration 934 measured it
-(`/tmp/exp/dec`): the emitted program builds and the whole output matches
-CRuby except this line —
+Next: **`test_ivar_recv_before_boxed_index_user_brackets`** (DIFF, inventory
+row `poly-container`/structural). It is the boxed-index sibling of iteration
+925's typed `SpBox#[]` Symbol overload: the program stops on `SpValue#[]`'s
+missing arm for a user class that defines `[]`. Hand-patch the emitted program
+first (iteration 925's `SpBox` overloads are the model) and land it only if it
+buys the PASS with 0 regressions over the boxed-`[]` subset.
 
-```
--raised: No such file or directory @ dir_initialize - /tmp/spinel_dir_entries_t/nope
-+raised: Error opening directory: '/tmp/spinel_dir_entries_t/nope': No such file or directory
-```
-
-i.e. `Dir.entries("<missing>")` raises the right CLASS (iteration 931's
-`sp_class_of_exc` already answers `Errno::ENOENT`) but Crystal's own message
-text reaches `e.message`, where Ruby writes
-`<reason> @ dir_initialize - <path>`. Plan: find where `e.message` on a rescued
-binding is emitted (the `sp_class_of_exc` neighborhood / the message helper),
-add a GATED message rewrite that recognises Crystal's
-`Error opening directory: '<path>': <reason>` shape and renders Ruby's
-`<reason> @ dir_initialize - <path>` (a `Dir`-only rewrite; a plain
-`File.read`/`File.open` failure has its own `@ rb_sysopen - <path>` text and
-must NOT be caught by this one — probe both before landing), then re-run the
-`error-message-text` family (the inventory's `test_dir_*`/`test_file_*`
-message rows) for 0 PASS regressions and re-check the other Dir programs
-(`test_boxed_dir_inspect`, `test_dir_handle_objects`, `test_dir_methods`,
-`test_crystal_stdlib_remaps`) stay PASS. `test_dir_entries_children`'s
-baseline row is DIFF, so this removes one inventory row at the next adoption.
-
-If that item turns out to be gated on something larger (measured, not
-assumed), fall back to `test_ivar_recv_before_boxed_index_user_brackets` (DIFF,
-inventory row `poly-container`/structural): it stops on `SpValue#[]`'s missing
-arm for a user class that defines `[]` — the boxed-index sibling of iteration
-925's typed `SpBox#[]` Symbol overload; hand-patch first, and land it only if
-it buys the PASS with 0 regressions over the boxed-`[]` subset.
+(Iteration 935 closed the Dir open-failure MESSAGE text: Crystal's
+`Error opening directory: '<path>': <reason>` is rewritten to Ruby's
+`<reason> @ dir_initialize - <path>` by the gated `sp_exc_msg_dir`;
+`test_dir_entries_children` DIFF→PASS, manifest delta exactly that program, no
+regression. Its baseline row is DIFF, so that inventory row is REMOVED at the
+next adoption.)
 
 Then (bookkeeping at the next ADOPTION, not before): `test/comparator_block_arity`
 is a DIFF (iteration 921) whose inventory row (family `sort-order`, structural)

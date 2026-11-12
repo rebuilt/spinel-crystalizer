@@ -8293,6 +8293,30 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 935 (loop 54): the Dir open-failure message text (1 DIFF→PASS) (2026-11-12)
+
+`test/dir_entries_children`'s last DIFF line was the MESSAGE TEXT of a failed
+`Dir.entries`: the class was already Ruby's (`Errno::ENOENT`, iteration 931),
+but `e.message` carried Crystal's own `Error opening directory: '<path>':
+<reason>` where Ruby writes `<reason> @ dir_initialize - <path>`. Both failure
+shapes were probed (missing path and ENOTDIR on a regular file, for `entries`
+and `open`), and File's failure was measured to have a different prefix
+(`Error opening file with mode 'r': ...`) and its own Ruby operation
+(`rb_sysopen`), so the rewrite cannot catch it.
+
+`cr_scan_dir_errno` sets `uses_dir_errno` when the program calls
+`Dir.entries`/`children`/`foreach`/`open`/`new`/`each_child`/`each_entry`; the
+`message`/`to_s` arm then routes its non-nil answer through the gated
+`sp_exc_msg_dir`, which parses the directory prefix (last `': ` separator, so a
+quote in the path still works) and renders Ruby's text, returning anything else
+unchanged.
+
+`test/dir_entries_children` DIFF→**PASS**, byte-identical to CRuby. The
+manifest delta is exactly that one program; a 61-program Dir/IO subset re-ran
+with 12 PASS and no other transition beyond iteration 934's
+`dir_full_surface`. Gate green, no new DIFF; the inventory row is removed at
+the next adoption. Recorded in `experiments/2026-11-12-dir-error-message.md`.
+
 ### M3 iteration 934 (loop 53): the `Dir` surface behind `dir_full_surface` (1 BUILDFAIL→PASS) (2026-11-12)
 
 `test/dir_full_surface` stopped on `expected argument #1 to 'sp_glob' to be

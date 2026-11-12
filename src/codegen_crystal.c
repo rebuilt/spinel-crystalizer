@@ -835,6 +835,11 @@ typedef struct {
                           Ruby's SystemCallError class are appended then. */
   int uses_dir_pos_set;/* Dir#pos = 0 was emitted; the rewind helper is appended
                           then. */
+  int uses_dir_errno;  /* The program opens a directory; Ruby's
+                          "<reason> @ dir_initialize - <path>" message text is
+                          rewritten from Crystal's own then. */
+  int uses_dir_msg;    /* An exception message/to_s read was emitted in such a
+                          program; the text rewrite helper is appended then. */
   NameSet dup_rescue;  /* rescue-clause variable names bound by MORE THAN ONE
                           clause of the same begin: Crystal infers the shared
                           local as `T?` (an arm need not assign it), so a read in
@@ -1190,6 +1195,7 @@ static void cr_scan_rb_backtrace(CrGen *g);
 static void cr_scan_random(CrGen *g);
 static void cr_scan_argf(CrGen *g);
 static void cr_scan_file_errno(CrGen *g);
+static void cr_scan_dir_errno(CrGen *g);
 static void cr_scan_struct_deconstruct(CrGen *g);
 static void cr_scan_last_match(CrGen *g);
 static int cr_node_is_pure_read(CrGen *g, int id);
@@ -21332,6 +21338,31 @@ static void cr_scan_file_errno(CrGen *g) {
   }
 }
 
+/* Pre-emission: does the program OPEN a directory? Crystal's failure message
+   for one has its own shape ("Error opening directory: '<path>': <reason>")
+   where Ruby writes "<reason> @ dir_initialize - <path>", so a rescued
+   `e.message` in such a program is rewritten by sp_exc_msg_dir. A program with
+   no Dir opening call pays nothing, and a File failure's message keeps its own
+   text. */
+static void cr_scan_dir_errno(CrGen *g) {
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    int r = nt_ref(g->nt, id, "receiver");
+    if (r < 0 || nt_kind(g->nt, r) != NK_ConstantReadNode) continue;
+    const char *rn = nt_str(g->nt, r, "name");
+    if (!rn || !sp_streq(rn, "Dir")) continue;
+    const char *n = nt_str(g->nt, id, "name");
+    if (!n) continue;
+    if (sp_streq(n, "entries") || sp_streq(n, "children") ||
+        sp_streq(n, "foreach") || sp_streq(n, "open") ||
+        sp_streq(n, "new") || sp_streq(n, "each_child") ||
+        sp_streq(n, "each_entry")) {
+      g->uses_dir_errno = 1;
+      return;
+    }
+  }
+}
+
 /* Pre-emission: does the program call deconstruct_keys? Ruby's Struct answers
    it from the member list; the method is appended to every emitted Struct only
    then, so a program that never asks pays nothing. */
@@ -24861,6 +24892,12 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         !cr_user_method_ok(g, name, TY_EXCEPTION, 0)) {
       char mt[48];
       snprintf(mt, sizeof mt, "__spmsg%d", g->tmp_seq++);
+      /* A directory open's failure text is Crystal's own ("Error opening
+         directory: '<path>': <reason>"); Ruby writes
+         "<reason> @ dir_initialize - <path>", so a program that opens a
+         directory rewrites the non-nil message. The CLASS is already Ruby's. */
+      int dirrw = g->uses_dir_errno;
+      if (dirrw) g->uses_dir_msg = 1;
       /* A receiver that may be nil (a rescue variable no arm assigned, an
          exception read out of a nilable slot): Ruby raises NoMethodError on
          `nil.message`, Crystal has no method on Nil at all, so the guard names
@@ -24877,7 +24914,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         buf_printf(b, ").not_nil!.%s; %s.nil? ? %s(", name, mt,
                    g->uses_named_error ? "sp_exc_name" : "sp_ruby_class_name");
         cr_emit_recv(g, recv, b);
-        buf_printf(b, ") : %s)", mt);
+        if (dirrw) buf_printf(b, ") : sp_exc_msg_dir(%s))", mt);
+        else buf_printf(b, ") : %s)", mt);
         return 1;
       }
       if (maybe_nil) {
@@ -24889,7 +24927,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         buf_printf(b, ").not_nil!.%s; %s.nil? ? %s(", name, mt,
                    g->uses_named_error ? "sp_exc_name" : "sp_ruby_class_name");
         cr_emit_recv(g, recv, b);
-        buf_printf(b, ") : %s)", mt);
+        if (dirrw) buf_printf(b, ") : sp_exc_msg_dir(%s))", mt);
+        else buf_printf(b, ") : %s)", mt);
         return 1;
       }
       buf_printf(b, "(%s = (", mt);
@@ -24897,7 +24936,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       buf_printf(b, ").%s; %s.nil? ? %s(", name, mt,
                  g->uses_named_error ? "sp_exc_name" : "sp_ruby_class_name");
       cr_emit_recv(g, recv, b);
-      buf_printf(b, ") : %s)", mt);
+      if (dirrw) buf_printf(b, ") : sp_exc_msg_dir(%s))", mt);
+      else buf_printf(b, ") : %s)", mt);
       return 1;
     }
   }
@@ -36759,6 +36799,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_random(&g);
   cr_scan_argf(&g);
   cr_scan_file_errno(&g);
+  cr_scan_dir_errno(&g);
   cr_scan_struct_deconstruct(&g);
   cr_scan_last_match(&g);
   cr_scan_freeze_facts(&g);
@@ -41806,6 +41847,25 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    raise IOError.new(\"closed directory\")\n"
     "  end\n"
     "  0_i64\n"
+    "end\n\n");
+  /* A directory open's failure carries Crystal's own text:
+       Error opening directory: '<path>': <reason>
+     where Ruby writes
+       <reason> @ dir_initialize - <path>
+     The CLASS is already Ruby's (sp_class_of_exc names Errno::ENOENT), so the
+     rewritten text is all a rescued `e.message`/`e.to_s` needs. A File
+     failure's text ("Error opening file with mode 'r': ...") does not match
+     the prefix and is left alone. */
+  if (g.uses_dir_msg) buf_puts(&b,
+    "def sp_exc_msg_dir(m : String?) : String\n"
+    "  return \"\" if m.nil?\n"
+    "  pre = \"Error opening directory: '\"\n"
+    "  if m.starts_with?(pre)\n"
+    "    rest = m[pre.size..]\n"
+    "    i = rest.rindex(\"': \")\n"
+    "    return \"#{rest[(i + 3)..]} @ dir_initialize - #{rest[0, i]}\" if i\n"
+    "  end\n"
+    "  m\n"
     "end\n\n");
 
   /* IO readiness: Ruby's IO#wait_readable and IO.select on a plain descriptor.
