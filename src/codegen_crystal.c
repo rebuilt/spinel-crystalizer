@@ -954,6 +954,12 @@ typedef struct {
   int uses_class_render_name_error; /* a struct member miss raises Ruby's
                            NameError; `class NameError < Exception` is
                            appended once (Crystal has none). */
+  int uses_num_coerce_fold; /* an arithmetic operator with a foreign operand
+                           was folded to Ruby's TypeError; `class TypeError <
+                           Exception` is appended once (Crystal has none). */
+  int uses_int_shl;     /* Integer#<< with a Float count was emitted; the
+                           Ruby-faithful sp_int_shl helper is appended then. */
+  int uses_int_shr;     /* the Integer#>> mirror of uses_int_shl. */
   int pin_depth;        /* re-entrancy guard shared by the two pin scans that
                            follow a value (a constant's initializer, an ivar's
                            write): `A = B` / `B = A` and `@x = @y` / `@y = @x` are
@@ -1178,6 +1184,7 @@ static void cr_scan_struct_deconstruct(CrGen *g);
 static void cr_scan_last_match(CrGen *g);
 static int cr_node_is_pure_read(CrGen *g, int id);
 static int cr_is_binop(const char *n);
+static int cr_sym_is_bare(const char *s);
 static int cr_is_seedless_sym_fold(CrGen *g, int id);
 static int cr_map_type(CrGen *g, TyKind t, Buf *b);
 static void cr_class_type_name(const char *qname, int nested, char *out, size_t cap);
@@ -8292,6 +8299,62 @@ static int cr_is_binop(const char *n) {
          sp_streq(n, "<") || sp_streq(n, ">") || sp_streq(n, "<=") || sp_streq(n, ">=") ||
          sp_streq(n, "<=>") || sp_streq(n, ">>") || sp_streq(n, "&") ||
          sp_streq(n, "|") || sp_streq(n, "^");
+}
+
+/* The arithmetic operators that COERCE an operand in Ruby: `5 + nil` raises
+   TypeError "nil can't be coerced into Integer". The comparisons are not here
+   -- `5 == nil` is simply false. */
+static int cr_is_arith_op(const char *n) {
+  return sp_streq(n, "+") || sp_streq(n, "-") || sp_streq(n, "*") ||
+         sp_streq(n, "/") || sp_streq(n, "%") || sp_streq(n, "**") ||
+         sp_streq(n, "&") || sp_streq(n, "|") || sp_streq(n, "^");
+}
+
+/* A node whose evaluation has no observable side effect, in the wider sense
+   the coercion fold needs: a plain read/literal, or an array/hash literal
+   built only from such values (Ruby evaluates both operands before the
+   operator raises, so neither may be dropped when it could print). */
+static int cr_num_pure(CrGen *g, int id) {
+  if (cr_node_is_pure_read(g, id)) return 1;
+  if (id < 0) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ArrayNode) {
+    int n = 0; const int *els = nt_arr(g->nt, id, "elements", &n);
+    for (int i = 0; i < n; i++)
+      if (!cr_num_pure(g, els[i])) return 0;
+    return 1;
+  }
+  return 0;
+}
+
+/* The name Ruby's TypeError renders for a FOREIGN operand of an arithmetic
+   operator: nil/true/false by VALUE, a Symbol as `:sym`, and a String/Array by
+   class name. Answers 0 when the name is not statically known (a Symbol read by
+   value, an object), so that shape stays on the call path. */
+static int cr_num_foreign_name(CrGen *g, int id, char *out, size_t cap) {
+  if (id < 0) return 0;
+  switch (nt_kind(g->nt, id)) {
+    case NK_NilNode: snprintf(out, cap, "nil"); return 1;
+    case NK_TrueNode: snprintf(out, cap, "true"); return 1;
+    case NK_FalseNode: snprintf(out, cap, "false"); return 1;
+    case NK_SymbolNode: {
+      const char *s = nt_str(g->nt, id, "value");
+      if (!s || !cr_sym_is_bare(s)) return 0;   /* `:"a b"` renders by value */
+      snprintf(out, cap, ":%s", s);
+      return 1;
+    }
+    case NK_StringNode: snprintf(out, cap, "String"); return 1;
+    case NK_ArrayNode: snprintf(out, cap, "Array"); return 1;
+    default: break;
+  }
+  switch (comp_ntype(g->c, id)) {
+    case TY_STRING: case TY_STRBUF: snprintf(out, cap, "String"); return 1;
+    case TY_INT_ARRAY: case TY_FLOAT_ARRAY: case TY_STR_ARRAY:
+    case TY_POLY_ARRAY:
+      snprintf(out, cap, "Array"); return 1;
+    default: break;
+  }
+  return 0;
 }
 
 /* True for a call node that emits as an infix or prefix operator rather than a
@@ -16907,9 +16970,57 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
     if (scalar && scalar2 && !comparable) { buf_puts(b, "nil"); return 1; }
   }
 
+  /* Ruby's Integer#>> takes a Float count through to_int (truncated) and a
+     negative count shifts the other way; Crystal's Int#>> takes only an Int.
+     The shape is claimed by cr_emit_call_special's runtime helper, so the
+     native infix path must not take it (`<<` never reaches here: it is the
+     shovel spelling). */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, ">>") &&
+      comp_ntype(g->c, recv) == TY_INT &&
+      comp_ntype(g->c, argv[0]) == TY_FLOAT &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0))
+    return 0;
+
   /* binary operator */
   if (recv >= 0 && argc == 1 && cr_is_binop(name)) {
     const char *op = name;
+    /* Ruby's arithmetic operators COERCE a foreign operand and raise
+       TypeError naming it (`1.5 + nil` -> "nil can't be coerced into Float"),
+       where Crystal has no overload at all and the program did not build. Only
+       a statically numeric receiver, a statically nameable non-numeric operand
+       and side-effect-free operands are claimed: the fold drops both operands'
+       emissions, so neither may print. */
+    if (cr_is_arith_op(name) &&
+        (comp_ntype(g->c, recv) == TY_INT || comp_ntype(g->c, recv) == TY_FLOAT) &&
+        !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0) &&
+        cr_num_pure(g, recv) && cr_num_pure(g, argv[0])) {
+      TyKind at = comp_ntype(g->c, argv[0]);
+      char nm[128];
+      if (at != TY_INT && at != TY_BIGINT && at != TY_FLOAT &&
+          at != TY_RATIONAL && at != TY_COMPLEX &&
+          at != TY_POLY && at != TY_UNKNOWN && !ty_is_object(at) &&
+          cr_num_foreign_name(g, argv[0], nm, sizeof nm)) {
+        g->uses_num_coerce_fold = 1;
+        buf_printf(b, "raise TypeError.new(\"%s can't be coerced into %s\")",
+                   nm, comp_ntype(g->c, recv) == TY_FLOAT ? "Float" : "Integer");
+        return 1;
+      }
+    }
+    /* A FLOAT operand of `&`/`|`/`^` on an Integer receiver is the same
+       TypeError, rendered by the operand's VALUE (`5 & 2.0` ->
+       "2.0 can't be coerced into Integer"); Crystal's Float#inspect is the same
+       shortest form Ruby prints. */
+    if ((sp_streq(name, "&") || sp_streq(name, "|") || sp_streq(name, "^")) &&
+        comp_ntype(g->c, recv) == TY_INT &&
+        comp_ntype(g->c, argv[0]) == TY_FLOAT &&
+        !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0) &&
+        cr_num_pure(g, recv) && cr_num_pure(g, argv[0])) {
+      g->uses_num_coerce_fold = 1;
+      buf_puts(b, "raise TypeError.new(\"#{(");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ").inspect} can't be coerced into Integer\")");
+      return 1;
+    }
     /* Ruby's Class#< / #<= / #> / #>= is three-valued: it answers nil when
        neither class is an ancestor of the other, where Crystal's two-valued
        answer is false. For two classes the PROGRAM defines, the relation is
@@ -21695,6 +21806,26 @@ static int cr_top_self_class(CrGen *g, int recv) {
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
+  /* Ruby's Integer#<< / #>> take a Float count through to_int (truncated), and
+     a NEGATIVE count shifts the other way (`5 << -1` is `5 >> 1`). Crystal's
+     Int#<< takes only an Int. `5 << nil` raises a DIFFERENT TypeError ("no
+     implicit conversion of nil into Integer"), so only a Float count is
+     claimed here. `<<` never reaches cr_emit_binop_call (it is the shovel
+     spelling); `>>` is returned there for this shape. */
+  if (recv >= 0 && block < 0 && argc == 1 &&
+      (sp_streq(name, "<<") || sp_streq(name, ">>")) &&
+      comp_ntype(g->c, recv) == TY_INT &&
+      comp_ntype(g->c, argv[0]) == TY_FLOAT &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    int shl = sp_streq(name, "<<");
+    if (shl) g->uses_int_shl = 1; else g->uses_int_shr = 1;
+    buf_printf(b, "sp_int_%s(", shl ? "shl" : "shr");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* A blockless `index`/`rindex`/`find_index` on an Array or Range answers
      Ruby's Enumerator: its `each` walks the receiver's elements (in reverse
      for `rindex`) and answers the first index the block accepts, `.to_a` is
@@ -38901,6 +39032,22 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_times_any(n, &)\n"
     "  raise NoMethodError.new(\"undefined method 'times' for an instance of #{n.class}\")\n"
     "end\n\n");
+
+  /* Ruby's Integer#<< / #>> take a Float count through to_int (truncated), and
+     a negative count shifts the other way; Crystal's Int#<< takes only an Int.
+     Appended only when such a call was emitted. */
+  if (g.uses_int_shl) buf_puts(&b,
+    "def sp_int_shl(x : Int64, n : Float64) : Int64\n"
+    "  k = n.to_i64\n"
+    "  k < 0 ? (x >> -k) : (x << k)\n"
+    "end\n\n");
+  if (g.uses_int_shr) buf_puts(&b,
+    "def sp_int_shr(x : Int64, n : Float64) : Int64\n"
+    "  k = n.to_i64\n"
+    "  k < 0 ? (x << -k) : (x >> k)\n"
+    "end\n\n");
+  if (g.uses_num_coerce_fold) buf_puts(&b,
+    "class TypeError < Exception\nend\n\n");
 
   /* `sum` on a poly/union receiver: Ruby's accumulator starts at Integer 0, so
      an empty Float array answers 0, not Crystal's 0.0. Appended only when

@@ -8293,6 +8293,45 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 932 (loop 51): Ruby's numeric operand coercion and Float shift counts (2 BUILDFAIL→PASS) (2026-11-12)
+
+Two programs stopped on the same missing rule: Crystal has no overload for a
+foreign operand of an arithmetic or shift operator, so the build failed where
+Ruby raises a `TypeError` (or truncates a shift count).
+
+`cr_is_arith_op` (`+ - * / % ** & | ^` — the comparisons are excluded, `5 == nil`
+is false) plus `cr_num_foreign_name` fold a statically numeric receiver's
+arithmetic with a nameable non-numeric operand to Ruby's exact
+`raise TypeError.new("<name> can't be coerced into <Float|Integer>")` — the name
+by VALUE for nil/true/false (`nil`, `true`), `:sym` for a bare Symbol, and the
+class name for a String/Array. A Float operand of `&`/`|`/`^` on an Integer
+receiver is the same error with the VALUE rendered
+(`"#{(2.0).inspect} can't be coerced into Integer"`), which Crystal's
+`Float#inspect` already spells like Ruby. `class TypeError < Exception` is
+appended under `uses_num_coerce_fold` (a duplicate definition is legal in
+Crystal, measured).
+
+`Integer#<<`/`#>>` with a **Float** count go through the new
+`sp_int_shl`/`sp_int_shr` (`k = n.to_i64; k < 0 ? x >> -k : x << k`, Ruby's
+truncating `to_int` and its negative-count reversal). `<<` is the shovel
+spelling and never reaches `cr_emit_binop_call`; `>>` IS in the binop table, so
+that shape returns 0 from the binop path to reach `cr_emit_call_special`. A nil
+count keeps its own text (`no implicit conversion of nil into Integer`) and is
+deliberately not claimed, and a `TY_BIGINT` receiver keeps its old path (a
+shifted Bignum is out of the modelled range).
+
+The fold drops both operands' emissions, so it is additionally gated on
+`cr_num_pure` (a pure read/literal, or an array literal of such): Ruby evaluates
+both operands before the operator raises, so a printing operand must not be
+swallowed. Neither target is affected (all operands are literals).
+
+`test/float_coerce_typeerror` and `test/integer_shift_float_and_coerce`
+BUILDFAIL→**PASS**, both byte-identical to CRuby. The manifest delta is exactly
+those two programs, so no other corpus program emits either shape; both re-ran
+PASS through the corpus harness. Gate green, no new DIFF. Counts at HEAD:
+**PASS 1,864 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 124 / REFUSED 7,136**.
+Recorded in `experiments/2026-11-12-numeric-operand-coercion-landed.md`.
+
 ### M3 iteration 931 (loop 50): `File.binwrite` and Ruby's Errno class names (1 BUILDFAIL→PASS) (2026-11-12)
 
 `test/bundle_file_a` bundles six file tests and stopped twice. Crystal has no
