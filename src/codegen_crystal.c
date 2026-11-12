@@ -980,6 +980,13 @@ typedef struct {
                            write): `A = B` / `B = A` and `@x = @y` / `@y = @x` are
                            programs the parser accepts, so the scan answers "not
                            pinned" past a few levels rather than recursing. */
+  int uses_nil_recv;    /* a nilable value used as a call receiver was emitted;
+                           the Ruby-faithful helper that raises NoMethodError
+                           (instead of `.not_nil!`'s NilAssertionError) is
+                           appended only then. */
+  const char *recv_call_name; /* the name of the call whose receiver is being
+                           emitted, so the nil-receiver raise names the method
+                           Ruby names. NULL outside a call. */
 } CrGen;
 
 /* A CallNode's shape, bundled so the call handlers take (g, c, b) instead of
@@ -10055,13 +10062,14 @@ static void cr_emit_recv(CrGen *g, int recv, Buf *b) {
      `max`, `gets`, `nil?`/`inspect`/`to_s`), 0 when the call itself would fail
      on a nil receiver. Captured before cr_emit_expr clears the ambient flag. */
   int nok = g->nil_ok;
-  int paren = cr_needs_parens(g, recv);
-  if (paren) buf_puts(b, "(");
-  cr_emit_expr(g, recv, b);
-  if (paren) buf_puts(b, ")");
-  if (cr_recv_lazy_window(g, recv)) buf_puts(b, ".to_a");
+  /* Every nilable receiver use is the shape Ruby fails on with
+     `NoMethodError: undefined method '<name>' for nil`; the emitter spells that
+     through the gated sp_nil_recv helper (its name is the enclosing call's),
+     where before it asserted with `.not_nil!` and raised Crystal's
+     NilAssertionError. A receiver emitted outside any call keeps the assert. */
+  int assert_nil = 0;
   if (!nok) {
-    int assert_nil = cr_recv_nilable_ivar(g, recv);
+    assert_nil = cr_recv_nilable_ivar(g, recv);
     if (!assert_nil) assert_nil = cr_recv_nilable_reader(g, recv);
     if (!assert_nil) assert_nil = cr_recv_nilable_getter(g, recv);
     if (!assert_nil && recv >= 0 && nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
@@ -10087,8 +10095,20 @@ static void cr_emit_recv(CrGen *g, int recv, Buf *b) {
     /* A `match` call (or a user method whose tail is one) answers
        `MatchData | Nil`. */
     if (!assert_nil) assert_nil = cr_call_maybe_matchdata(g, recv);
-    if (assert_nil) buf_puts(b, ".not_nil!");
   }
+  const char *rn_name = assert_nil ? g->recv_call_name : NULL;
+  int paren = cr_needs_parens(g, recv);
+  if (rn_name) {
+    g->uses_nil_recv = 1;
+    g->uses_no_method_error = 1;
+    buf_puts(b, "sp_nil_recv(");
+  }
+  if (paren) buf_puts(b, "(");
+  cr_emit_expr(g, recv, b);
+  if (paren) buf_puts(b, ")");
+  if (cr_recv_lazy_window(g, recv)) buf_puts(b, ".to_a");
+  if (rn_name) buf_printf(b, ", \"%s\")", rn_name);
+  else if (assert_nil) buf_puts(b, ".not_nil!");
 }
 
 /* Does a Ruby format string use a named reference ("%<name>spec" or "%{name}")?
@@ -30663,7 +30683,7 @@ static int cr_node_has_kind(const NodeTable *nt, int id, NodeKind want, int dept
   return 0;
 }
 
-static void cr_emit_call(CrGen *g, int id, Buf *b) {
+static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
   const char *name = nt_str(g->nt, id, "name");
   int recv  = nt_ref(g->nt, id, "receiver");
   int argc  = 0; const int *argv = call_args(g->nt, id, &argc);
@@ -32127,6 +32147,14 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
       buf_printf(b, ".map { |__spnr%d| __spnr%d.as(%s) }", nt2, nt2, nb);
     }
   }
+}
+
+static void cr_emit_call(CrGen *g, int id, Buf *b) {
+  const char *nm = nt_str(g->nt, id, "name");
+  const char *saved = g->recv_call_name;
+  g->recv_call_name = nm;
+  cr_emit_call_inner(g, id, b);
+  g->recv_call_name = saved;
 }
 
 /* ---- statements ---- */
@@ -37909,6 +37937,15 @@ char *codegen_program_crystal(const NodeTable *nt) {
       g.uses_len_any || g.uses_sum_any || g.uses_no_method_error) buf_puts(&b,
     "class NoMethodError < Exception\n"
     "end\n");
+  /* A nilable value used as a call receiver: Ruby raises NoMethodError naming
+     the method (`undefined method 'each' for nil`), where Crystal's `.not_nil!`
+     raises NilAssertionError with a different message. The helper narrows to
+     the non-nil value for the call that follows. Appended only when used. */
+  if (g.uses_nil_recv) buf_puts(&b,
+    "def sp_nil_recv(v, name : String)\n"
+    "  raise NoMethodError.new(\"undefined method '#{name}' for nil\") if v.nil?\n"
+    "  v.not_nil!\n"
+    "end\n\n");
   /* Ruby's array-literal splat of a POLY value: an Array spreads its elements,
      nil spreads nothing and any other value spreads itself. */
   if (g.uses_splat_list) buf_puts(&b,

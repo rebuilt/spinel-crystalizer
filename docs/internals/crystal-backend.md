@@ -8293,6 +8293,26 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 937 (loop 56): the raise side, slice 1 — a nilable receiver raises Ruby's NoMethodError (no PASS change, 0 regressions) (2026-11-12)
+
+`cr_emit_recv` asserted a nilable receiver with `.not_nil!`, so a nil receiver
+raised Crystal's `NilAssertionError` where CRuby raises `NoMethodError`. That
+was 18 of iteration 936's 37 prototype DIFFs. The receiver read is now emitted
+through a gated `sp_nil_recv(recv, name)` (untyped parameter, internal `nil?`
+test, `not_nil!` for the non-nil member — a `forall T` overload set does not
+narrow a union), and `cr_emit_call` now carries the enclosing call's name in
+`CrGen.recv_call_name` so the message names the method CRuby names. The class
+is the existing gated `class NoMethodError < Exception` (not `SpNamedError`:
+`e.class` then needs no `sp_exc_name`); the rescue rung must later reconcile
+its superclass. Every changed program was re-run through the corpus harness:
+170 programs (148 PASS / 22 BUILDFAIL baseline), **0 PASS regressions, 0 new
+DIFF**; the only status change was the stale `test_str_match_position` row.
+The 18 target programs stay REFUSED (`rescue NoMethodError` is still refused),
+so the slice buys no PASSes yet; it is the raise-side prerequisite the
+exception rung's ordering note requires. Gate green. Counts unchanged:
+**PASS 1,867 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 125 / REFUSED 7,136**.
+Recorded in `experiments/2026-11-12-nil-receiver-nomethoderror.md`.
+
 ### M3 iteration 936 (loop 55): the exception-class rung measured and parked (no source change) (2026-11-12)
 
 Ruby's standard exception classes are the corpus's largest single refusal

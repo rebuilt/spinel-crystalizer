@@ -1,14 +1,15 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 936: TWO measurements, no source change.
-(a) The assigned item `test_ivar_recv_before_boxed_index_user_brackets` is
-ALREADY PASS at HEAD and in the driver's run 20261112-052140 -- the baseline and
-inventory rows for it are stale and drop at the next adoption. (b) Ruby's
-standard exception classes were prototyped end-to-end and REVERTED: over the 199
-sole-obstacle programs they give 5 PASS / 37 DIFF / 131 BUILDFAIL / 1 HANG, so
-the rescue mapping must wait for the raise-side fidelity. See
-`experiments/2026-11-12-ruby-exception-classes.md`.)
-Base commit: `53aa82a4f` (iteration 935; this commit adds 936)
+Last updated: 2026-11-12 (iteration 937: the raise side's first slice landed —
+every nilable receiver use in `cr_emit_recv` now raises Ruby's
+`NoMethodError: undefined method '<name>' for nil` through the gated
+`sp_nil_recv` instead of `.not_nil!`'s NilAssertionError; `CrGen.recv_call_name`
+carries the enclosing call's name. 170 changed programs re-ran through the corpus
+harness with 0 PASS regressions and 0 new DIFF (the only status change a stale
+BUILDFAIL row). The 18 target programs stay REFUSED (`rescue NoMethodError` is
+still refused), so this is the raise-side prerequisite, not a PASS gain. See
+`experiments/2026-11-12-nil-receiver-nomethoderror.md`.)
+Base commit: `4245799d6` (iteration 936; this commit adds 937)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -863,33 +864,32 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **the raise side of the exception rung, first slice: a nilable receiver
-read at a CALL receiver raises Ruby's `NoMethodError`** (not `Crystal`'s
-`.not_nil!`). 18 of iteration 936's 37 DIFFs are exactly this shape:
-`@rows.each { }` with `@rows` nil emits `.not_nil!` on a nilable read, so Crystal
-raises `NilAssertionError` where Ruby raises `NoMethodError: undefined method
-'each' for nil`. Reproducer:
+Next: **the raise side of the exception rung, second slice: a nilable VALUE used
+as an ARITHMETIC OPERAND raises Ruby's `NoMethodError`** (not Crystal's
+`NilAssertionError`). Iteration 937 landed the receiver half: `cr_emit_recv` now
+emits the gated `sp_nil_recv(recv, "<name>")` (untyped param, internal `nil?`
+test, `not_nil!` for the non-nil member; `class NoMethodError < Exception` from
+`uses_no_method_error`) and `CrGen.recv_call_name` supplies the method name.
+The same `.not_nil!` remains in `cr_emit_operand_nn` /
+`cr_emit_operand_nn_cmp` (line ~8600), so `x + 1` on a nil `x` still raises
+`NilAssertionError` where Ruby raises `undefined method '+' for nil`.
 
-```sh
-bin/spinel --target crystal test/array_each_nil_receiver_raises.rb -S > p.cr
-crystal build --release -o p.bin p.cr && ./p.bin
-# Unhandled exception: Nil assertion failed (NilAssertionError)
-```
+Reproducer shape: a nilable local or ivar read as an arithmetic operand inside
+a bare `rescue => e` that prints `e.class`/`e.message`.
 
-Measure first (iteration 796's blanket nil-receiver arm was reverted for PASS
-regressions, so gate on the receiver being an ivar/local READ used as a CALL
-receiver, with the method name at hand), then land only if a targeted subset of
-every program that emits `.not_nil!` on a receiver shows 0 PASS regressions. A
-gated `sp_nil_recv(name : String) : NoReturn` raising
-`SpNamedError("NoMethodError", "undefined method '<name>' for nil")` is the
-shape; note the class must be SpNamedError (Ruby-named classes are still
-REFUSED, see `experiments/2026-11-12-ruby-exception-classes.md`).
+Measure first: the enclosing call's name is already in `g->recv_call_name` (the
+operand is emitted inside `cr_emit_call`), so the slice is the same helper at
+that second site; gate it to the arithmetic/comparison operator names and
+CHECK the comparison arm (`cmp`) — Ruby's `nil == 1` answers false, it does not
+raise, so a comparison operand must NOT take the helper. Land only if every
+program whose emitted `.cr` changes (manifest diff) re-ran through
+`scripts/crystal_corpus.sh` shows 0 PASS regressions.
 
 (Iteration 936 measured and REVERTED the whole rescue-side rung: 5 PASS / 37
 DIFF / 131 BUILDFAIL / 1 HANG over the 199 sole-obstacle programs. Do not
 re-attempt declaring the Ruby-named exception classes before the raise side is
-faithful — the BLOCKERS row records the order and the 199-program list
-(`/tmp/exc199.txt`, regenerate from the run's `.emit` logs).)
+faithful — the BLOCKERS row records the order and the 199-program list is
+`/tmp/exc199/` (list.txt/results.txt survive there).)
 
 The assigned iteration-936 item was VOID: `test_ivar_recv_before_boxed_index_user_brackets`
 is PASS at HEAD (and in run `20261112-052140`), so its
