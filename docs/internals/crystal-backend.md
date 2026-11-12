@@ -8293,6 +8293,45 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 925 (loop 44): a boxed user class's `[]` reached through a poly slot (1 DIFF→PASS) (2026-11-11)
+
+`test/ivar_recv_before_boxed_index_user_brackets` holds an object boxed into a
+poly slot (`@lut = [Idx.new(self), 0][0]` is pinned `SpValue` by the
+mixed-literal lift) and indexes an array with a read out of it
+(`@data[@lut[:x]]`). Idx#[] reassigns the owner's ivar, so the test also pins
+Ruby's evaluation order: the receiver is read before the index. At run time the
+emitted `SpValue#[]` reached `SpBox#[]`, which only knows `Array`/`Hash` values
+and raised `undefined method '[]' (ArgumentError)`.
+
+Three measured pieces land together (each was necessary; see
+`experiments/2026-11-11-boxed-user-aref.md`):
+
+- a GATED reopen of `SpBox` with a TYPED `[](i : Symbol)` / `[]=(i : Symbol, v)`
+  overload that forwards to the per-class `sp_box_send` seam. It is a separate
+  overload, not a redefinition: the untyped method keeps container indexing
+  intact, and no `SpBox` branch is re-typechecked for a key type it cannot take
+  (a redefinition pulled `SpBox(Array(Int64))` into the virtual set and failed
+  to build on the Symbol key). Emitted only for a program that defines a user
+  `[]` (`cr_any_method_named("[]")`), so no other program's runtime text moves.
+- the per-class `[]` arm now spells a Symbol parameter `args[0].raw.as(Symbol)`
+  instead of `sp_unbox_sym(args[0])`: Crystal 1.21 removed `String#to_sym`, so
+  that helper's fallback branch is a latent uncompilable (it was never
+  instantiated before this rung).
+- the index-read argument emitter converts a boxed index read used on an Array
+  to `(<index>).to_i`: `SpValue#[]` used to type as `NoReturn`, which is why the
+  index was accepted before; once the box branch answers `SpValue`, the index is
+  `Array#[](SpValue)` and is a build error.
+
+`test/ivar_recv_before_boxed_index_user_brackets` DIFF→**PASS**, byte-identical
+to CRuby (`20`, `[0, 0, 0]`). Manifest delta is exactly 26 programs (the
+programs that define `[]` plus those whose per-class arm carries a one-Symbol
+parameter), all re-run through the corpus harness: 19 PASS, 7 BUILDFAIL, and the
+only status change is the target. Gate green, no new DIFF. Counts: the target
+moves DIFF→PASS, so the next full run should read one more PASS and one fewer
+DIFF than run `20261111-120030` (PASS 1,851 / DIFF 34), on top of the post-run
+gains of iterations 917–924 (the next adoption also removes the target's
+inventory row and adds the owed `test_comparator_block_arity` one).
+
 ### M3 iteration 924 (loop 43): a POLY local's ordered comparison keeps its operator's object answer (1 BUILDFAIL→PASS) (2026-11-11)
 
 `test/poly_user_relop_object_result` compares a value a user operator BUILT:

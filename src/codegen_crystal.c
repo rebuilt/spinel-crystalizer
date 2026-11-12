@@ -673,6 +673,10 @@ typedef struct {
   int uses_aref_any;    /* an index read on a poly/union receiver went through
                            sp_aref_any (Hash arm answers Ruby's nil-or-value
                            read, else NoMethodError). */
+  int uses_boxed_aref;  /* the program defines a user `[]`: a Symbol-keyed
+                           index on a boxed value reopens SpBox with an
+                           object-forwarding `[]`/`[]=` overload, because the
+                           untyped one only knows Array/Hash values. */
   int uses_hash_default; /* Ruby's Hash#default / #default= reached a receiver
                            the union spells as a Hash: the runtime reopens
                            Hash with sp_default=/default (Crystal has neither
@@ -20049,6 +20053,19 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, ", ");
       cr_emit_expr(g, argv[1], b);
       buf_puts(b, ".to_s");
+    } else if (argc == 1 && ty_is_array(comp_ntype(g->c, recv)) &&
+               nt_kind(g->nt, argv[0]) == NK_CallNode &&
+               sp_streq(nt_str(g->nt, argv[0], "name")
+                            ? nt_str(g->nt, argv[0], "name") : "", "[]") &&
+               (cr_node_is_spvalue(g, nt_ref(g->nt, argv[0], "receiver")) ||
+                cr_returns_spvalue(g, nt_ref(g->nt, argv[0], "receiver")))) {
+      /* The index is a read out of a BOXED value (`@data[@lut[:x]]`), so it
+         emits an SpValue while Ruby's user `[]` answered an Integer; Crystal's
+         Array#[] takes no SpValue. The box's `to_i` is Ruby's Integer answer
+         for the index kinds an Array accepts. */
+      buf_puts(b, "(");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ").to_i");
     } else {
       cr_emit_args(g, argv, argc, b);
     }
@@ -35423,7 +35440,12 @@ static void cr_emit_sp_box_send_overload(Compiler *c, ClassInfo *ci, Buf *b,
         LocalVar *lv = scope_local(sc, sc->pnames[0]);
         TyKind pt = lv ? lv->type : TY_UNKNOWN;
         const char *fn = cr_unbox_fn(pt);
-        if (fn) {
+        if (pt == TY_SYMBOL) {
+          /* Crystal 1.21 has no String#to_sym, so `sp_unbox_sym`'s fallback
+             branch does not compile once the arm is instantiated; a Symbol
+             argument is already a Symbol (sp_box stores its Raw unchanged). */
+          snprintf(ux, sizeof ux, "args[0].raw.as(Symbol)");
+        } else if (fn) {
           snprintf(ux, sizeof ux, "%s(args[0])", fn);
         } else if (ty_is_object(pt)) {
           char cb[CR_CLASSNAME_CAP];
@@ -35535,6 +35557,12 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_globals(&g, c->scopes[0].body);
   cr_scan_named_errors(&g, c->scopes[0].body);
   g.uses_std_filter = cr_program_non_std_exc(&g);
+  /* A user class that defines `[]` can be reached through a BOXED value (a poly
+     slot holding the object). SpBox's untyped `[]` only knows container values,
+     so a gated Symbol overload forwards the call to the per-class dispatch seam
+     (`sp_box_send`). Emitted only when the program defines `[]`, so no other
+     program's runtime text moves. */
+  g.uses_boxed_aref = cr_any_method_named(&g, "[]");
 
   /* A program class inheriting Ruby's StopIteration attaches to the runtime's
      synthetic class (see cr_exception_superclass), which then needs Ruby's
@@ -35551,6 +35579,23 @@ char *codegen_program_crystal(const NodeTable *nt) {
      before every user class so SpObject is a visible base and sp_box is in
      scope at every boxing site. */
   buf_puts(&b, CR_RUNTIME);
+  /* A program that defines `[]` on a user class can index a BOXED value (a poly
+     slot holding that object); SpBox's untyped `[]` only handles Array/Hash
+     values, so a Symbol-keyed overload forwards to the per-class dispatch seam
+     (the runtime's SpValue#[] calls `v[i]` on the box, which resolves here to
+     the concrete class's sp_box_send arm). Typed as a separate OVERLOAD rather
+     than a redefinition: the untyped method keeps container indexing intact,
+     and no SpBox branch is re-typechecked for a key type it cannot take. */
+  if (g.uses_boxed_aref) buf_puts(&b,
+    "class SpBox(T)\n"
+    "  def [](i : Symbol)\n"
+    "    sp_box_send(self, \"[]\", [sp_box(i)])\n"
+    "  end\n"
+    "  def []=(i : Symbol, v)\n"
+    "    sp_box_send(self, \"[]=\", [sp_box(i), sp_box(v)])\n"
+    "    v\n"
+    "  end\n"
+    "end\n\n");
   /* A program class inheriting StopIteration (cr_exception_superclass spells
      the parent as the runtime's synthetic class): give it Ruby's `result`
      accessor -- nil for a raised StopIteration -- and a constructor the
