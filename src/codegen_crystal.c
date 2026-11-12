@@ -221,6 +221,11 @@ typedef struct {
   NameSet poly_array_params; /* "scope@name" keys for user-method parameters a
                           boxed-array call site hands a widened carrier to;
                           emitted as Array(SpValue) so their stores box. */
+  NameSet poly_hash_params; /* "scope@name" keys for a method that merges hash
+                          PARAMETERS into one of them (Ruby widens the
+                          receiver's kinds from every argument); the whole
+                          family is emitted as Hash(SpValue, SpValue) with the
+                          call sites' literals boxed. */
   NameSet nilable_params;/* "scope@name" keys for user-method parameters that a
                             call site passes a literal nil to; emitted as T? so
                             the call compiles (Ruby accepts nil there). */
@@ -1155,6 +1160,7 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b);
 static int cr_param_is_spstr(CrGen *g, Scope *s, const char *name);
 static int cr_param_is_spstr_array(CrGen *g, Scope *s, const char *name);
 static int cr_param_is_poly_array(CrGen *g, Scope *s, const char *name);
+static int cr_param_is_poly_hash(CrGen *g, Scope *s, const char *name);
 static int cr_param_is_nilable(CrGen *g, Scope *s, const char *name);
 static TyKind cr_arg_param_type(CrGen *g, int id);
 static void cr_scan_spstr_params(CrGen *g);
@@ -2279,6 +2285,10 @@ static void cr_emit_param_ann(CrGen *g, Scope *s, const char *name,
   }
   if (cr_param_is_poly_array(g, s, name)) {
     buf_puts(b, " : Array(SpValue)");
+    return;
+  }
+  if (cr_param_is_poly_hash(g, s, name)) {
+    buf_puts(b, " : Hash(SpValue, SpValue)");
     return;
   }
   if (cr_param_is_spstr(g, s, name)) {
@@ -3999,6 +4009,17 @@ static TyKind cr_arg_param_type(CrGen *g, int id) {
   if (!callee || !callee->pnames || ai >= callee->nparams) return TY_UNKNOWN;
   LocalVar *lv = scope_local(callee, callee->pnames[ai]);
   return lv ? lv->type : TY_UNKNOWN;
+}
+
+/* True when `s`'s parameter `name` belongs to a merge family (see
+   cr_scan_merge_param_family): Ruby widens the receiver's key/value kinds from
+   every argument, so the whole family is the boxed Hash(SpValue, SpValue)
+   carrier. */
+static int cr_param_is_poly_hash(CrGen *g, Scope *s, const char *name) {
+  if (!s || !name) return 0;
+  char key[192];
+  cr_pin_scope_key(key, sizeof key, s, name);
+  return nameset_has(&g->poly_hash_params, key);
 }
 
 /* True when `id` is a direct argument whose callee parameter is emitted
@@ -7283,6 +7304,200 @@ static void cr_scan_poly_array_params(CrGen *g) {
         cr_pin_scope_key(key, sizeof key, sc, pn);
         cr_ns_add_key(&g->poly_array_params, key, NULL);
       }
+    }
+  }
+}
+
+/* Ruby's Hash#merge!/#update WIDENS the receiver's key and value kinds from
+   every argument: `{"a" => 1}.update({"x" => "s"}, {"c" => 3})` answers a hash
+   holding Integers AND Strings. Crystal's Hash(K, V) is invariant, so a method
+   that merges hash PARAMETERS -- `def two(obj, a, b) = obj.update(a, b)` --
+   cannot type check unless every parameter of the family is the one spelling
+   all kinds agree on, the boxed Hash(SpValue, SpValue) carrier, and every call
+   site hands a boxed literal.
+   Gated three ways: the receiver of the merge must itself be a parameter (a
+   local/ivar receiver is already the carrier, and its arguments are boxed
+   below), every argument must be a parameter of the same scope, and every READ
+   of each family parameter must be that merge's receiver or one of its
+   arguments -- a parameter used for anything else keeps its own concrete
+   annotation. */
+static int cr_merge_name(const char *nm) {
+  return nm && (sp_streq(nm, "merge!") || sp_streq(nm, "update"));
+}
+
+/* The value cr_mark_hash_box can spell boxed: a non-empty hash literal, or a
+   local every one of whose writes is one. */
+static int cr_hash_boxable_src(CrGen *g, int v) {
+  v = cr_seq_value(g, v);
+  if (v < 0) return 0;
+  NodeKind k = nt_kind(g->nt, v);
+  if (k == NK_HashNode || k == NK_KeywordHashNode) {
+    int en = 0;
+    nt_arr(g->nt, v, "elements", &en);
+    return en > 0;
+  }
+  if (k != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, v, "name");
+  Scope *sc = comp_scope_of(g->c, v);
+  if (!n || !sc) return 0;
+  int saw = 0;
+  for (int x = 0; x < g->nt->count; x++) {
+    if (nt_kind(g->nt, x) != NK_LocalVariableWriteNode) continue;
+    const char *xn = nt_str(g->nt, x, "name");
+    if (!xn || !sp_streq(xn, n) || comp_scope_of(g->c, x) != sc) continue;
+    int wv = nt_ref(g->nt, x, "value");
+    if (wv < 0 || nt_kind(g->nt, wv) != NK_HashNode) return 0;
+    int en = 0;
+    nt_arr(g->nt, wv, "elements", &en);
+    if (en == 0) return 0;
+    saw = 1;
+  }
+  return saw;
+}
+
+/* The merge RECEIVER is emitted as the boxed Hash(SpValue, SpValue) carrier: a
+   pinned local, or an ivar whose empty-literal / flow pin says so. The ivar
+   form must work BEFORE emission, when the write arm has not registered its pin
+   yet, so it falls back to the same write scan the declaration uses. */
+static int cr_recv_hash_carrier(CrGen *g, int recv) {
+  if (recv < 0) return 0;
+  if (cr_recv_pin_kind(g, recv) == 2) return 1;
+  if (nt_kind(g->nt, recv) != NK_InstanceVariableReadNode) return 0;
+  const char *rn = nt_str(g->nt, recv, "name");
+  Scope *sc = comp_scope_of(g->c, recv);
+  if (!rn || !sc || sc->class_id < 0) return 0;
+  return cr_ivar_pin_kind_in(g, sc->class_id, rn) == 2;
+}
+
+/* Every READ of parameter `pn` in `sc` is the receiver or an argument of a
+   blockless merge!/update on a parameter of the same scope. */
+static int cr_param_uses_only_merge(CrGen *g, Scope *sc, const char *pn) {
+  int reads = 0;
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, id, "name");
+    if (!rn || !sp_streq(rn, pn) || comp_scope_of(g->c, id) != sc) continue;
+    reads++;
+    int par = g->parent ? g->parent[id] : -1;
+    if (par < 0) return 0;
+    int call = -1;
+    if (nt_kind(g->nt, par) == NK_CallNode) {
+      if (nt_ref(g->nt, par, "receiver") != id) return 0;
+      call = par;
+    } else {
+      if (!nt_type(g->nt, par) || !sp_streq(nt_type(g->nt, par), "ArgumentsNode"))
+        return 0;
+      call = g->parent[par];
+      if (call < 0 || nt_kind(g->nt, call) != NK_CallNode) return 0;
+    }
+    if (!cr_merge_name(nt_str(g->nt, call, "name"))) return 0;
+    if (nt_ref(g->nt, call, "block") >= 0) return 0;
+    int rc = nt_ref(g->nt, call, "receiver");
+    if (rc < 0) return 0;
+    NodeKind rck = nt_kind(g->nt, rc);
+    if (rck != NK_LocalVariableReadNode && rck != NK_InstanceVariableReadNode)
+      return 0;
+    const char *rcn = nt_str(g->nt, rc, "name");
+    Scope *rsc = comp_scope_of(g->c, rc);
+    LocalVar *rlv = (rcn && rsc && rck == NK_LocalVariableReadNode)
+                       ? scope_local(rsc, rcn) : NULL;
+    if (!((rlv && rlv->is_param && !rlv->is_block_param && rsc == sc) ||
+          cr_recv_hash_carrier(g, rc)))
+      return 0;
+  }
+  return reads > 0;
+}
+
+static void cr_scan_merge_param_family(CrGen *g) {
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!cr_merge_name(nm) || nt_ref(g->nt, id, "block") >= 0) continue;
+    int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+    if (argc < 1 || argc > 8) continue;
+    int recv = nt_ref(g->nt, id, "receiver");
+    if (recv < 0) continue;
+    NodeKind rk = nt_kind(g->nt, recv);
+    if (rk != NK_LocalVariableReadNode && rk != NK_InstanceVariableReadNode)
+      continue;
+    Scope *sc = comp_scope_of(g->c, id);
+    const char *rn = nt_str(g->nt, recv, "name");
+    LocalVar *rlv = (rn && sc && rk == NK_LocalVariableReadNode)
+                        ? scope_local(sc, rn) : NULL;
+    int ok = 1;
+    const char *fam[8];
+    int nfam = 0;
+    if (rlv && rlv->is_param && !rlv->is_block_param) {
+      /* The receiver is one of the parameters being merged into. */
+      fam[nfam++] = rn;
+    } else if (cr_recv_hash_carrier(g, recv)) {
+      /* The receiver already IS the boxed carrier (`@h.update(a, b)` on a hash
+         ivar pinned there), so only the argument parameters have to match it. */
+    } else {
+      continue;
+    }
+    for (int i = 0; i < argc && ok; i++) {
+      if (nt_kind(g->nt, argv[i]) != NK_LocalVariableReadNode) { ok = 0; break; }
+      const char *an = nt_str(g->nt, argv[i], "name");
+      Scope *asc = comp_scope_of(g->c, argv[i]);
+      LocalVar *alv = (an && asc) ? scope_local(asc, an) : NULL;
+      if (!alv || !alv->is_param || alv->is_block_param || asc != sc) { ok = 0; break; }
+      int dup = 0;
+      for (int j = 0; j < nfam; j++) if (sp_streq(fam[j], an)) dup = 1;
+      if (!dup) fam[nfam++] = an;
+    }
+    if (!ok) continue;
+    for (int j = 0; j < nfam && ok; j++) {
+      LocalVar *flv = scope_local(sc, fam[j]);
+      if (!flv || !(ty_is_hash(flv->type) || flv->type == TY_POLY ||
+                    flv->type == TY_UNKNOWN)) { ok = 0; break; }
+      if (!cr_param_uses_only_merge(g, sc, fam[j])) { ok = 0; break; }
+    }
+    if (!ok) continue;
+    /* Every call site of this method must hand a boxable hash at each family
+       position, or the annotation would reject it. */
+    for (int j = 0; j < nfam && ok; j++) {
+      int pi = -1;
+      for (int k = 0; k < sc->nparams; k++)
+        if (sc->pnames[k] && sp_streq(sc->pnames[k], fam[j])) pi = k;
+      if (pi < 0) { ok = 0; break; }
+      for (int c = 0; c < g->nt->count && ok; c++) {
+        if (nt_kind(g->nt, c) != NK_CallNode) continue;
+        const char *cn = nt_str(g->nt, c, "name");
+        if (!cn || (cn[0] == '_' && cn[1] == '_')) continue;
+        int crecv = nt_ref(g->nt, c, "receiver");
+        TyKind crt = crecv >= 0 ? comp_ntype(g->c, crecv) : TY_UNKNOWN;
+        Scope *cs = cr_callee_scope(g, cn, crt, crecv < 0);
+        if (!cs) cs = cr_constructor_scope(g, cn, crecv);
+        if (cs != sc) continue;
+        int cac = 0; const int *cav = call_args(g->nt, c, &cac);
+        if (pi >= cac) continue;
+        if (!cr_hash_boxable_src(g, cav[pi])) ok = 0;
+      }
+    }
+    if (!ok) continue;
+    for (int j = 0; j < nfam; j++) {
+      char key[192];
+      cr_pin_scope_key(key, sizeof key, sc, fam[j]);
+      cr_ns_add_key(&g->poly_hash_params, key, NULL);
+    }
+  }
+  /* Now that the family annotations are known, every call site's argument at a
+     family position takes the boxed spelling (the same object, so a store the
+     callee makes stays visible to the caller). */
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm || (nm[0] == '_' && nm[1] == '_')) continue;
+    int recv = nt_ref(g->nt, id, "receiver");
+    TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+    Scope *cs = cr_callee_scope(g, nm, rt, recv < 0);
+    if (!cs) cs = cr_constructor_scope(g, nm, recv);
+    if (!cs || !cs->pnames) continue;
+    int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+    for (int i = 0; i < argc && i < cs->nparams; i++) {
+      if (!cs->pnames[i] || !cr_param_is_poly_hash(g, cs, cs->pnames[i])) continue;
+      cr_mark_hash_box(g, cr_seq_value(g, argv[i]));
     }
   }
 }
@@ -26093,9 +26308,22 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   /* Ruby's Hash#update without a block is merge! (both answer self and merge
      the argument's entries in argument order). The block form's callback is
      Ruby's |key, old, new| while Crystal's update yields only the old value, so
-     that shape is left to the ordinary gate. */
+     that shape is left to the ordinary gate. Crystal's `update` also takes only
+     ONE hash, while Ruby's folds several, so the chain is the translation. A
+     receiver emitted as the boxed Hash(SpValue, SpValue) carrier (an ivar/local
+     pinned there, or a merge-family parameter, see
+     cr_scan_merge_param_family) takes the same chain: the analyzer leaves its
+     static type poly, so `ty_is_hash` alone would not claim it. */
+  int hash_chain_recv = ty_is_hash(srt) || srt == TY_POLY_POLY_HASH ||
+                        cr_recv_hash_carrier(g, recv);
+  if (!hash_chain_recv && recv >= 0 &&
+      nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
+    const char *hrn = nt_str(g->nt, recv, "name");
+    Scope *hsc = comp_scope_of(g->c, recv);
+    if (hrn && hsc && cr_param_is_poly_hash(g, hsc, hrn)) hash_chain_recv = 1;
+  }
   if (recv >= 0 && argc >= 1 && block < 0 && sp_streq(name, "update") &&
-      ty_is_hash(srt) && !cr_user_method_ok(g, name, srt, 0)) {
+      hash_chain_recv && !cr_user_method_ok(g, name, srt, 0)) {
     /* Ruby's update takes several hashes (3.x) and folds them in argument
        order; merge! answers self, so a chain is the same fold. */
     for (int i = 0; i < argc; i++) {
@@ -33886,7 +34114,12 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
           return;
         }
       }
-      if ((CR_POLY_BOXED || CR_POLY_IVARS) && cr_is_poly(cr_ivar_type(g, name)))
+      /* A value that itself PINS the slot to a container carrier (a bare empty
+         literal, or a read of one) is already spelled as that carrier: boxing
+         it again would store an SpValue into a Hash/Array ivar
+         (`@h = sp_box(Hash(SpValue, SpValue).new)`), which cannot compile. */
+      if ((CR_POLY_BOXED || CR_POLY_IVARS) && !klit &&
+          cr_is_poly(cr_ivar_type(g, name)))
         cr_emit_boxed(g, val, b);
       else {
         cr_emit_expr(g, val, b);
@@ -37261,6 +37494,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_scan_blocks(&g);
   cr_scan_spstr_array_params(&g);
   cr_scan_poly_array_params(&g);
+  cr_scan_merge_param_family(&g);
   /* The engine constants a program READS (`RUBY_DESCRIPTION.class`) are defined
      once, only then: a program that writes its own keeps it. */
   for (int id = 0; id < nt->count; id++) {
@@ -44058,6 +44292,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   free(g.spstr_params.names);
   free(g.spstr_returns.names);
   free(g.poly_array_params.names);
+  free(g.poly_hash_params.names);
   free(g.spstr_maybe.names);
   free(g.spstr_ivars.names);
   free((void *)g.parent);

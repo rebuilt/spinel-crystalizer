@@ -20782,3 +20782,30 @@ literal is a Crystal union unless the callee writes an element — five
 regressions, reverted). `test/attr_reader_level_through_boxed_element` is
 BUILDFAIL→PASS byte-identically; the manifest delta is exactly that one program.
 Counts at HEAD read **PASS 1,873 / DIFF 32 / BUILDFAIL 116 / REFUSED 7,136**.
+
+### M3 iteration 947 (loop 66): a method that merges hash PARAMETERS emits one boxed carrier (2026-11-12)
+
+`def two(obj, a, b) = obj.update(a, b)` called with hash literals of disagreeing
+key/value kinds could not build: Ruby widens the receiver's kinds from every
+argument, while Crystal's `Hash(K, V)` is invariant, so the analyzer's concrete
+`a : Hash(String, String)` beside `obj`'s monomorphized `Hash(String, Int64)`
+met in `merge!`. `cr_scan_merge_param_family` now recognises the family — a
+blockless `merge!`/`update` whose receiver is a parameter of the scope (or a
+value already emitted as the boxed carrier, which covers an ivar pinned there by
+an empty literal) — and registers every parameter in the receiver-plus-arguments
+set in the new `poly_hash_params` set, which `cr_emit_param_ann` spells
+`: Hash(SpValue, SpValue)`; the call sites' literals take the boxed spelling
+through the existing `cr_mark_hash_box`. Gated on two measurements: every READ of
+a family parameter must be that merge's receiver or one of its arguments, and
+every visible call site must hand something that can be boxed — a parameter used
+for anything else keeps its own concrete annotation. The `update` → `merge!`
+chain arm also had to accept the boxed carrier (its old gate was
+`ty_is_hash(receiver static type)`, and a pinned ivar's analyzer type is
+`TY_POLY`), and the ivar write arm stopped boxing a value that itself pins the
+slot to a container carrier (`@h = sp_box(Hash(SpValue, SpValue).new)` could not
+compile). `test/update_typed_and_boxed_param_sources` is BUILDFAIL→PASS
+byte-identically; the manifest delta is exactly three programs (the target plus
+two programs that only re-spell the same `@x = {}` / `@x = []` double box and
+stay BUILDFAIL at their next seam). A 529-program `update`/`merge!`/`= {}` subset
+re-ran with 0 PASS regressions and no new DIFF. Counts at HEAD read **PASS 1,874
+/ DIFF 32 / BUILDFAIL 115 / REFUSED 7,136**.

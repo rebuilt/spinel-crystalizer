@@ -1,14 +1,23 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 946: an ivar fed a nilable parameter is
-declared nullable (`cr_ivar_nilable_write` now also asks the analyzer's
+Last updated: 2026-11-12 (iteration 947: a method that merges hash PARAMETERS
+into one of them emits the whole family as the boxed carrier — the new
+`cr_scan_merge_param_family`, `poly_hash_params`, an arm in `cr_emit_param_ann`
+and the `update`→`merge!` chain accepting a boxed receiver, plus the ivar write
+arm no longer double-boxing a value that itself pins the slot —
+`test/update_typed_and_boxed_param_sources` BUILDFAIL→PASS byte-identically;
+manifest delta exactly three programs; gate green. Counts at HEAD: **PASS 1,874
+/ DIFF 32 / BUILDFAIL 115 / REFUSED 7,136**. See
+`experiments/2026-11-12-hash-merge-param-family.md`.)
+
+Previous entry: iteration 946: an ivar fed a nilable parameter is declared
+nullable (`cr_ivar_nilable_write` now also asks the analyzer's
 `LocalVar.nullable_int`), and the ELEMENT read of a read-only boxed array
 parameter is known boxed through the new `cr_param_sites_boxed` (every visible
 call site hands an emitted boxed carrier), consulted only at `cr_recv_boxed`'s
 one-index-read arm so the parameter itself is not claimed as a carrier —
 `test/attr_reader_level_through_boxed_element` BUILDFAIL→PASS byte-identically;
-manifest delta exactly that one program; gate green. Counts at HEAD: **PASS
-1,873 / DIFF 32 / BUILDFAIL 116 / REFUSED 7,136**. See
+manifest delta exactly that one program; gate green. See
 `experiments/2026-11-12-ivar-nil-param-and-readonly-boxed-param.md`.)
 
 Previous entry: iteration 945: `Hash#fetch`/`#dig` answer Ruby's
@@ -909,27 +918,27 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **`Hash#update`/`#merge` over several hash parameters
-(`test/update_typed_and_boxed_param_sources`).**
-First error measured at 946:
-`Error: Hash(String, String) can't be merged into Hash(String, Int64)` at
-`p(two({ "a" => 1 }, { "x" => "s" }, { "c" => 3 }))`, where
-`def two(obj, a, b) = obj.update(a, b)` is called with hash literals of
-DISAGREEING key/value kinds (`String=>Integer` beside `String=>String` and
-`String=>nil`). The emitted receiver is a typed `Hash(String, Int64)` while the
-argument is `Hash(String, String)`. The program's own comment says what Ruby
-does: every typed hash's keys/values are evidence for the receiver, whichever
-position the boxed one takes. Measure first whether the existing
-`cr_hash_arg_boxing`/`cr_scan_hash_arg_boxing` (iteration 534) and
-`sp_hash_merge_any` (iteration 732) family can pin `obj` to the boxed carrier
-`Hash(SpValue, SpValue)` from its call sites and route the multi-argument
-`update` through a runtime fold, or whether the multi-argument arity itself needs
-a new helper; that family's `[]=` key/value kinds are the parked boxed-container
-model (`test_string_hash_alias_block_param_store`,
-`test_hash_store_via_local_from_param_element`), so if this program needs the
-same model, park it by name in BLOCKERS.md and take the next BUILDFAIL survey
-singleton (`scripts/crystal_buildfail_survey.sh
-.agent-loop/corpus/20261112-104722`).
+Next: **`each_with_object` seed widening
+(`test/each_with_object_seed_widens`).**
+First error measured at 947:
+```
+Error: no overload matches 'sp_store_any' with types Array(Int64), AppError
+  acc__bp18.tap { |__spz0| sp_store_any(__spz0, e__bp18);  }
+  overloads: sp_store_any(a : Array(SpValue), x) / sp_store_any(a : Array(T), x : T)
+```
+`errs.each_with_object([1]) { |e, acc| acc << e }` keeps the accumulator
+`Array(Int64)` from the seed, while Ruby widens the seed in place when the block
+pushes a foreign kind. The accumulator pin is `cr_pin_flow_kind(argv[seedi])`
+in `cr_emit_block`'s each_with_object/reduce branch, which only fires for an
+EMPTY literal seed (`kind` 0 for `[1]`), so nothing widens here. Measure first
+whether the pin can be extended to a non-empty seed by comparing the seed
+literal's element kinds with the kinds pushed onto the accumulator inside the
+block (the `cr_lit_push_needs_lift`/`sp_boxed_arr` family already does this for a
+fresh literal receiver), and whether the two later `each_with_object([1])` seeds
+(`["x","y"]` pushes Strings, `[1.5,2.5]` pushes Floats) fall out of the same
+rule. If the block's push is reached through a helper the scan cannot see, park
+it by name and take `test/combinations_yield_ivar` (an ivar assigned `yield`
+declared `(…)` while the assigned value is `Array(…)`).
 PARKED at 944 by name (measured, three seams — do NOT re-measure):
 `test/bundle_classd_19` needs (1) a boxed `|`/`&`/`^` arm (CRuby's protocol was
 probed and is recorded in the experiment note and BLOCKERS), (2) an `when Int64`
@@ -950,6 +959,15 @@ nil-branch `if` from a LATER method, and then stops on `Memory#peek`'s
 `@cells[addr]` reading a typed array past its end — CRuby answers nil where
 Crystal raises `Index out of bounds` (the parked nil-extension element read), so
 that program is the nil-extension rung, not an ivar-declaration one.
+
+Residual of iteration 947 (no corpus program): a merge whose RECEIVER is a
+parameter and whose argument is a hash LITERAL in the body
+(`def f(obj) = obj.update({a: 1})`) is not a family, and a family parameter read
+as anything other than a merge operand keeps its concrete annotation (so that
+method stays a build error). The two extra manifest rows of that rung are the
+same `@x = {}` / `@x = []` double box, still BUILDFAIL at their next seam (a poly
+dispatch taking `Hash(SpValue, SpValue)` as an `SpValue`; `@ended = seed` on an
+`Array(SpValue)` slot).
 
 Residual of the destination arm (measured at 941, no corpus program): a definite
 String receiver with `SpStr`/`SpValue` at run time is covered, but a `ljust` on
