@@ -1,6 +1,17 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 944: the assigned `test/bundle_classd_19`
+Last updated: 2026-11-12 (iteration 945: `Hash#fetch`/`#dig` answer Ruby's
+ordinary MISS for a key a typed Crystal Hash rejects at compile time — a nilable
+or foreign key goes through the gated `sp_hash_fetch_any`/`sp_hash_fetch_d`/
+`sp_hash_dig_at`, which locate the STORED key through `sp_hash_key_find` (Ruby
+compares integers by value; an Integer never equals a Float/Bool), and the
+KeyError reopen now carries `e.receiver` whenever the program reads it —
+`test/hash_fetch_dig_nil_int_key` BUILDFAIL→PASS byte-identically; manifest
+delta exactly 16 programs, all re-run (0 regressions, 0 new DIFF); gate green.
+Counts at HEAD: **PASS 1,872 / DIFF 32 / BUILDFAIL 117 / REFUSED 7,136**. See
+`experiments/2026-11-12-hash-fetch-nil-key.md`.)
+
+Previous entry: iteration 944: the assigned `test/bundle_classd_19`
 was MEASURED as three independent seams and parked by name in `BLOCKERS.md`;
 the survey's clean singleton then landed — a user class named `Flags` collides
 with Crystal's `@[Flags]` ANNOTATION, so `"Flags"` joins `cr_sp_renamed_leaf`'s
@@ -887,26 +898,24 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **a nil / boxed key through the typed `sp_hash_fetch`
-(`test/hash_fetch_dig_nil_int_key`).**
-Measured at 944 (first error only): the emitted line is
-`p(sp_hash_fetch(h, ni(2_i64)), sp_hash_fetch(s, ni(1_i64)))` where `ni(x)` is
-`Int64?`, and the helper's signature is
-`def sp_hash_fetch(h : Hash(K, V), k : K)` — Crystal rejects a `Nil` key for a
-`Hash(Int64, …)`. Ruby's answer is the ordinary lookup miss: `fetch` raises
-`KeyError` naming the key (`e.key`, and iteration 907's `sp_receiver` already
-answers `e.receiver`), a positional default answers it, `dig` answers nil, and
-the program's second half feeds a FOREIGN key (`[2, "a", nil].each { |k|
-h.fetch(k) }`) whose Ruby answer is the same KeyError text. Measure first
-whether ONE nilable/boxed-key arm on the gated helper (key widened to `K?`, a
-boxed key unboxed and compared by Ruby's key protocol) closes the program, how
-many KeyError texts it must render, and whether the manifest delta names
-anything beyond the `.fetch`/`.dig` programs. Re-run every program the delta
-names; if it needs more than that arm, park it by name in BLOCKERS.md and take
-the next singleton from
-`scripts/crystal_buildfail_survey.sh .agent-loop/corpus/20261112-104722`
-(candidates, each a first error only: `test_attr_reader_level_through_boxed_element`
-— an ivar typed `Int64` stored from a boxed element;
+Next: **an ivar assigned a nilable argument from a call site
+(`test/attr_reader_level_through_boxed_element`).**
+Measured at 945 (first error only): the emitted
+`Tok#initialize` stores `@level = level` with `@level : Int64`, while one call
+site (`Tok.new(line == "?" ? "heading" : "para", line == "?" ? nil : 0)`) passes
+`Int64 | Nil`:
+`Error: instance variable '@level' of Tok must be Int64, not (Int64 | Nil)`.
+The program then reads `t.level.to_s` on a BOXED array element, so the reader
+must answer the same Integer-or-nil form as its class arm. Measure first whether
+the existing "an ivar written a nil-branch conditional is nilable" machinery
+(iteration 942's `cr_value_may_nil_static` / `cr_ivar_nilable_write`) already
+reaches a PARAMETER read that may be nil (the ctor parameter is monomorphized
+per call site, so one site is `Int64?`), or whether the ivar declaration must
+consult the call sites' argument types (`cr_call_may_nil` on the ternary is 0 —
+it is not a CallNode; the nilability comes from the `if` branch). Then check the
+boxed-element reader path; if it needs a second rung, park it by name in
+BLOCKERS.md and take the survey's next singleton
+(`scripts/crystal_buildfail_survey.sh .agent-loop/corpus/20261112-104722`;
 `test_update_typed_and_boxed_param_sources` — `Hash(…) can't be merged into
 Hash(…)`).
 PARKED at 944 by name (measured, three seams — do NOT re-measure):

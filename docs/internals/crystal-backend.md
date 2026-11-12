@@ -20734,3 +20734,27 @@ lines `7/4/4/1`. The manifest delta is exactly that one program (a user
 matches a hand patch of the full rename byte for byte, and no inventory row is
 owed (the program was a BUILDFAIL, not a DIFF). Counts at HEAD read **PASS
 1,871 / DIFF 32 / BUILDFAIL 118 / REFUSED 7,136**.
+
+Iteration 945 gives `Hash#fetch`/`#dig` Ruby's ordinary lookup miss for a key a
+typed Crystal Hash rejects at compile time: a nilable key (a user method whose
+tail has a nil branch) or a key of another kind (a mixed literal's element).
+`cr_hash_key_needs_any` claims a non-boxed typed Hash receiver whose key may
+answer nil (`cr_call_may_nil`) or whose analyzer kind is not the receiver's key
+kind, and the three gated helpers answer Ruby's surface — `sp_hash_fetch_any`
+raises the KeyError naming the runtime key (`key not found: nil`,
+`key not found: "a"`) and carries `e.receiver` (the boxed hash) plus `e.key`,
+`sp_hash_fetch_d` answers the default, `sp_hash_dig_at` answers nil. All three
+locate the STORED key through `sp_hash_key_find`: a `Hash(Int64, …)` cannot be
+indexed by an `Int32?`, but Ruby compares integers by VALUE (`{1 => 10}[[1,
+2].index(2)]` finds its entry), while an Integer never equals a Float or a Bool
+the way Crystal's `==` says it does. `Hash#dig` claims only the one-key form —
+a longer walk hands each intermediate value to `sp_dig_step`, whose static type
+is not the receiver's. The `KeyError#receiver` property is now emitted whenever
+the KeyError reopen is used and the program reads `receiver` (before, only the
+rescue-VALUE local shape had it). `test/hash_fetch_dig_nil_int_key`
+BUILDFAIL→PASS byte-identically to CRuby; the manifest delta is exactly 16
+programs (every claimed key shape plus the KeyError-receiver users), all 16
+re-ran with no status move but the target (a first version that changed
+`sp_dig_step`'s Hash arm broke four baselined dig-by-splat PASSes on a union of
+Hash types and was reverted). Counts at HEAD read **PASS 1,872 / DIFF 32 /
+BUILDFAIL 117 / REFUSED 7,136**.

@@ -595,6 +595,13 @@ typedef struct {
                               raises on a miss). */
   int uses_hash_fetch_values; /* Hash#fetch_values was emitted; the KeyError and
                                  block helpers are appended. */
+  int uses_hash_fetch_any; /* Hash#fetch with a key that may be nil or of a
+                              different kind than the receiver's typed Hash
+                              was emitted; the runtime-key helper is appended. */
+  int uses_hash_fetch_d; /* Hash#fetch(key, default) with such a key; the
+                            default-aware helper is appended. */
+  int uses_hash_dig_any; /* Hash#dig with such a key; Ruby's nil-for-a-miss
+                            helper is appended. */
   int uses_flt_mod;     /* a Float `%`/`modulo` was emitted; CRuby's flodivmod
                            (signed-zero) helper is appended. */
   int uses_object_id_boxed; /* object_id on a boxed value; the unwrapper is
@@ -2982,6 +2989,43 @@ static int cr_hash_kv(TyKind t, TyKind *k, TyKind *v) {
     case TY_INT_STR_HASH: *k = TY_INT;    *v = TY_STRING; return 1;
     default: return 0;
   }
+}
+
+/* True when a Hash lookup key cannot be proven to be of the receiver's own key
+   kind: either the key expression may answer nil (a user method whose tail has
+   a nil branch), or the analyzer typed it as another kind / poly (a mixed
+   literal's element, a boxed read). Ruby's lookup simply MISSES such a key --
+   `fetch` raises its KeyError naming the key and `dig` answers nil -- while a
+   typed Crystal `Hash(K, V)` rejects it at compile time, so those sites go
+   through the runtime-key helpers instead. A boxed (SpValue-keyed) receiver
+   keeps its own path: its helper already takes any key. */
+static int cr_hash_key_needs_any(CrGen *g, int recv, int key) {
+  TyKind ht = comp_ntype(g->c, recv), hk, hv;
+  if (recv < 0 || key < 0) return 0;
+  if (!cr_hash_kv(ht, &hk, &hv)) return 0;
+  if (cr_recv_pin_kind(g, recv) == 2) return 0;
+  if (cr_call_may_nil(g, key)) return 1;
+  TyKind kt = comp_ntype(g->c, key);
+  if (kt == TY_UNKNOWN) return 0;
+  if (kt == hk) return 0;
+  if (hk == TY_STRING && (kt == TY_STRBUF || kt == TY_STRING)) return 0;
+  return 1;
+}
+
+/* Does the program contain a zero-argument call to `name`? Used to decide
+   whether the KeyError reopen also needs Ruby's `#receiver` (the helper that
+   raises a fetch miss sets it, and `e.receiver` otherwise names no method). */
+static int cr_program_calls_named(const NodeTable *nt, const char *name) {
+  for (int i = 0; i < nt->count; i++) {
+    if (nt_kind(nt, i) != NK_CallNode) continue;
+    const char *nm = nt_str(nt, i, "name");
+    if (!nm || !sp_streq(nm, name)) continue;
+    int args = nt_ref(nt, i, "arguments");
+    int an = 0;
+    if (args >= 0) nt_arr(nt, args, "arguments", &an);
+    if (an == 0 && nt_ref(nt, i, "block") < 0) return 1;
+  }
+  return 0;
 }
 
 /* True when a store of `key`/`val` into a receiver of kind `ht` cannot type
@@ -22427,6 +22471,23 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   if (recv >= 0 &&
       (sp_streq(name, "start_with?") || sp_streq(name, "end_with?")))
     g->uses_spstr_prefix = 1;
+  /* Ruby's Hash#dig(key) answers nil for a key that misses -- including the
+     nil/foreign key a typed Crystal Hash rejects at compile time (its native
+     dig takes the receiver's own key kind). The run-time key check answers nil
+     exactly as Ruby's lookup does. A single key only: a longer walk hands each
+     intermediate value to a helper whose static type is not the receiver's. */
+  if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "dig") &&
+      ty_is_hash(srt) && cr_recv_pin_kind(g, recv) != 2 &&
+      cr_hash_key_needs_any(g, recv, argv[0]) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_hash_dig_any = 1;
+    buf_puts(b, "sp_hash_dig_at(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* Ruby's Array#dig answers nil when a step is missing (or the value being
      dug into is nil) and raises TypeError when an intermediate value has no
      #dig at all; Crystal's Array#dig raises IndexError for both. Route an
@@ -28860,6 +28921,20 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     TyKind kt = argv[0] >= 0 ? comp_ntype(g->c, argv[0]) : TY_UNKNOWN;
     int kscalar = (kt == TY_INT || kt == TY_FLOAT || kt == TY_STRING ||
                    kt == TY_STRBUF || kt == TY_SYMBOL || kt == TY_BOOL);
+    /* A key that may answer nil, or one of another kind (a mixed literal's
+       element), is Ruby's ordinary MISS: the fetch raises the KeyError naming
+       that runtime key, where a typed Crystal Hash rejects it at compile time.
+       The helper checks the key against the hash's own key kind at run time. */
+    if (cr_hash_key_needs_any(g, recv, argv[0])) {
+      g->uses_key_error_key = 1;
+      g->uses_hash_fetch_any = 1;
+      buf_puts(b, "sp_hash_fetch_any(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
     if (kscalar) {
       g->uses_key_error_key = 1;
       buf_puts(b, "sp_hash_fetch(");
@@ -28908,6 +28983,24 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       return 1;
     }
   }
+  /* Ruby's Hash#fetch(key, default) answers the default for a key that misses
+     -- including the nil/foreign key a typed Crystal Hash rejects at compile
+     time (its native fetch takes the receiver's own key kind). */
+  if (recv >= 0 && block < 0 && argc == 2 && sp_streq(name, "fetch") &&
+      ty_is_hash(comp_ntype(g->c, recv)) &&
+      cr_hash_key_needs_any(g, recv, argv[0]) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), argc)) {
+    g->uses_hash_fetch_d = 1;
+    buf_puts(b, "sp_hash_fetch_d(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[1], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
   /* `a.fetch(i, default)` evaluates its default only on a miss, and Ruby's
      out-of-range array read inside that default answers nil. The general call
      path leaves the default nil-intolerant, so `a.fetch(4, [3][n])` crashed on
@@ -38311,9 +38404,35 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_receiver_any(x)\n"
     "  raise NoMethodError.new(\"undefined method 'receiver' for an instance of #{sp_ruby_class_name(x)}\")\n"
     "end\n\n");
+  /* Ruby's Hash key protocol for a key that is not the receiver's own key type
+     (nil, a narrower integer, a mixed literal's element): Ruby compares the
+     integers by VALUE whatever their width (`{1 => 10}[1]` finds its entry) and
+     misses every other kind, so the typed-Hash helpers locate the STORED key
+     first and then read it (a Crystal `Hash(K, V)` only accepts its own K).
+     An Integer never equals a Float or a Bool, unlike Crystal's `==`. */
+  if (g.uses_hash_fetch_any || g.uses_hash_fetch_d || g.uses_hash_dig_any)
+    buf_puts(&b,
+      "def sp_hash_key_eq(a, b)\n"
+      "  if a.is_a?(Int)\n"
+      "    return b.is_a?(Int) ? a.to_i64 == b.to_i64 : false\n"
+      "  end\n"
+      "  if a.is_a?(Float)\n"
+      "    return b.is_a?(Float) ? a == b : false\n"
+      "  end\n"
+      "  a == b\n"
+      "end\n"
+      "def sp_hash_key_find(h : Hash(K, V), k) : K? forall K, V\n"
+      "  return k if k.is_a?(K) && h.has_key?(k)\n"
+      "  h.each_key do |hk|\n"
+      "    return hk if sp_hash_key_eq(hk, k)\n"
+      "  end\n"
+      "  nil\n"
+      "end\n");
   /* Ruby's KeyError#key (and its "key not found" message) for a one-argument
      Hash#fetch/ENV.fetch miss, plus Ruby's KeyError#receiver (the object the
      failing method ran on) when a program reads it. Appended only when used. */
+  if (g.uses_key_error_key && cr_program_calls_named(nt, "receiver"))
+    g.uses_key_error_receiver = 1;
   if (g.uses_key_error_key) {
     const char *srecv = g.uses_key_error_receiver
       ? "    e.sp_receiver = sp_box(h)\n" : "";
@@ -38344,6 +38463,36 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "  end\n"
       "end\n", srecv);
     buf_puts(&b,
+      "def sp_hash_key_field(k)\n"
+      "  if k.is_a?(String) || k.is_a?(Int) || k.is_a?(Float) || k.is_a?(Symbol) || k.is_a?(Bool)\n"
+      "    k\n"
+      "  else\n"
+      "    nil\n"
+      "  end\n"
+      "end\n");
+    if (g.uses_hash_fetch_any) buf_printf(&b,
+      "def sp_hash_fetch_any(h : Hash(K, V), k) : V forall K, V\n"
+      "  kk = sp_hash_key_find(h, k)\n"
+      "  if kk.nil?\n"
+      "    e = KeyError.new(\"key not found: #{k.inspect}\")\n"
+      "    e.sp_key = sp_hash_key_field(k)\n"
+      "%s"
+      "    raise e\n"
+      "  end\n"
+      "  h[kk]\n"
+      "end\n"
+      "def sp_hash_fetch_any(h : Hash(SpValue, SpValue), k) : SpValue\n"
+      "  kk = sp_box(k)\n"
+      "  if h.has_key?(kk)\n"
+      "    h[kk]\n"
+      "  else\n"
+      "    e = KeyError.new(\"key not found: #{k.inspect}\")\n"
+      "    e.sp_key = sp_hash_key_field(k)\n"
+      "%s"
+      "    raise e\n"
+      "  end\n"
+      "end\n", srecv, srecv);
+    buf_puts(&b,
       "def sp_env_fetch(k : String) : String\n"
       "  ENV.fetch(k) do\n"
       "    e = KeyError.new(\"key not found: #{k.inspect}\")\n"
@@ -38352,6 +38501,25 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "  end\n"
       "end\n\n");
   }
+
+  /* Ruby's Hash#fetch(key, default) for a key a typed Crystal Hash rejects at
+     compile time (nil, or another kind): the present key answers its value and
+     a miss answers the default, which Crystal's native fetch cannot express for
+     that key type. Appended only when used. */
+  if (g.uses_hash_fetch_d) buf_puts(&b,
+    "def sp_hash_fetch_d(h : Hash(K, V), k, d : D) : V | D forall K, V, D\n"
+    "  kk = sp_hash_key_find(h, k)\n"
+    "  kk.nil? ? d : h[kk]\n"
+    "end\n\n");
+
+  /* Ruby's Hash#dig(key) for a key a typed Crystal Hash rejects at compile
+     time: the key hits its entry or the lookup answers nil. Appended only when
+     used. */
+  if (g.uses_hash_dig_any) buf_puts(&b,
+    "def sp_hash_dig_at(h : Hash(K, V), k) : V? forall K, V\n"
+    "  kk = sp_hash_key_find(h, k)\n"
+    "  kk.nil? ? nil : h[kk]?\n"
+    "end\n\n");
 
   /* Ruby's one-character String read (`s[i]`) answers a one-character String
      and nil exactly at i == length (and past it); Crystal's `s[i, 1]?` answers
