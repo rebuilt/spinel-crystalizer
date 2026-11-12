@@ -707,6 +707,14 @@ typedef struct {
                            is appended only then. */
   int uses_glob;        /* Dir.glob was emitted; the `[!`-fixing wrapper is
                            appended only then. */
+  int uses_glob_dot;    /* Dir.glob(pattern, FNM_DOTMATCH) was emitted; its
+                           `.`-entry helper is appended only then. */
+  int uses_glob_array;  /* Dir.glob(Array) was emitted; the Array overload of
+                           sp_glob is appended only then. */
+  int uses_home_user;   /* Dir.home(user) was emitted; the passwd lookup is
+                           appended only then. */
+  int uses_dir_empty;   /* Dir.empty? was emitted; the file/missing-path guard
+                           is appended only then. */
   int uses_hash_count;  /* Hash#count(item) was emitted; the entry-counting
                            helper is appended only then. */
   int uses_hash_slice;  /* Hash#slice was emitted; sp_hash_slice is appended. */
@@ -11837,6 +11845,73 @@ static int cr_at_ns_literal(const char *txt, long long *ns) {
   return 1;
 }
 
+/* Append the STATIC text of a string expression to `out`, writing `\x01` for
+   every interpolated part (so a caller can tell a wildcard the literal text
+   carries from one an interpolation might carry at run time). Answers 0 when
+   the node is not a string expression, or when the text does not fit. */
+static int cr_static_str_fill_parts(CrGen *g, const int *parts, int n,
+                                    char *out, size_t cap, size_t *o) {
+  for (int i = 0; i < n; i++) {
+    NodeKind pk = nt_kind(g->nt, parts[i]);
+    if (pk == NK_StringNode) {
+      const char *s = nt_str(g->nt, parts[i], "content");
+      int sl = nt_str_len(g->nt, parts[i], "content");
+      if (!s || *o + (size_t)sl + 2 > cap) return 0;
+      memcpy(out + *o, s, (size_t)sl); *o += (size_t)sl;
+    } else if (pk == NK_InterpolatedStringNode) {
+      int n2 = 0; const int *p2 = nt_arr(g->nt, parts[i], "parts", &n2);
+      if (!cr_static_str_fill_parts(g, p2, n2, out, cap, o)) return 0;
+    } else {
+      if (*o + 2 > cap) return 0;
+      out[(*o)++] = '\x01';
+    }
+  }
+  return 1;
+}
+
+static int cr_static_str_fill(CrGen *g, int id, char *out, size_t cap, size_t *o) {
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_StringNode) {
+    const char *s = nt_str(g->nt, id, "content");
+    int sl = nt_str_len(g->nt, id, "content");
+    if (!s || *o + (size_t)sl + 2 > cap) return 0;
+    memcpy(out + *o, s, (size_t)sl); *o += (size_t)sl;
+    return 1;
+  }
+  if (k != NK_InterpolatedStringNode) return 0;
+  int n = 0; const int *parts = nt_arr(g->nt, id, "parts", &n);
+  return cr_static_str_fill_parts(g, parts, n, out, cap, o);
+}
+
+/* Ruby's Dir.glob(pattern, File::FNM_DOTMATCH) also lists the DIRECTORY ITSELF
+   as `<dir>/.`. Only the shape whose every wildcard sits in the pattern's LAST
+   segment is modelled: CRuby also emits `.` entries for wildcard segments
+   above the last one (a two-level wildcard pattern answers the dot-directory
+   and its children, and no nested dot), which this slice does not reproduce,
+   so those patterns keep their old path. A trailing separator and a recursive
+   `**` are out for the same reason. `\x01` marks an interpolated part: a
+   wildcard must come from the pattern's own text, and the final segment must
+   be literal text. */
+static int cr_glob_dot_ok(const char *s) {
+  if (!s || !*s) return 0;
+  size_t n = strlen(s);
+  if (s[n - 1] == '/') return 0;
+  if (strstr(s, "**")) return 0;
+  const char *ls = strrchr(s, '/');
+  if (!ls) return 0;
+  size_t tail = (size_t)(ls - s) + 1;
+  int wild = 0;
+  for (size_t i = 0; i < n; i++) {
+    char c = s[i];
+    if (c == '\x01' && i >= tail) return 0;
+    if (c == '*' || c == '?' || c == '[') {
+      if (i < tail) return 0;
+      wild = 1;
+    }
+  }
+  return wild;
+}
+
 static int cr_call_remap(CrGen *g, int id, int recv, const char *name, Buf *b) {
   if (!name || recv < 0) return 0;
   if (nt_kind(g->nt, recv) != NK_ConstantReadNode) return 0;
@@ -11937,13 +12012,16 @@ static int cr_call_remap(CrGen *g, int id, int recv, const char *name, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
+  /* Ruby's Dir.rmdir -- and Dir.delete/Dir.unlink, which the analyzer's builtin
+     table normalises onto this same name -- answer 0; Crystal's Dir.delete
+     answers Nil. */
   if (sp_streq(mod, "Dir") && sp_streq(name, "rmdir")) {
-    buf_printf(b, "Dir.delete(");
+    buf_puts(b, "(Dir.delete(");
     for (int i = 0; i < argc; i++) {
       if (i) buf_puts(b, ", ");
       cr_emit_expr(g, argv[i], b);
     }
-    buf_puts(b, ")");
+    buf_puts(b, "); 0)");
     return 1;
   }
   /* Ruby's File.unlink is File.delete (the no-path form already answered 0 in
@@ -12017,9 +12095,69 @@ static int cr_call_remap(CrGen *g, int id, int recv, const char *name, Buf *b) {
      (skipping escaped characters) before delegating, so both languages agree. */
   if (sp_streq(mod, "Dir") && sp_streq(name, "glob") && argc == 1) {
     g->uses_glob = 1;
+    if (ty_is_array(comp_ntype(g->c, argv[0]))) g->uses_glob_array = 1;
     buf_puts(b, "sp_glob(");
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ")");
+    return 1;
+  }
+  /* Ruby's Dir.glob(pattern, File::FNM_DOTMATCH) lists the directory itself as
+     `<dir>/.` as well; Crystal's `File::MatchOptions::DotFiles` brings the
+     hidden entries but not that `.` (probed). `sp_glob_dot` appends it when
+     the final segment matches "." -- see cr_glob_dot_ok for the shapes this
+     models. Any other File::FNM_* flag keeps its old path (Ruby's flag
+     arguments have no Crystal shape). */
+  if (sp_streq(mod, "Dir") && sp_streq(name, "glob") && argc == 2) {
+    const char *flag = cr_exception_operand(g, argv[1]);
+    if (flag && sp_streq(flag, "File::FNM_DOTMATCH")) {
+      char shape[512]; size_t so = 0; shape[0] = 0;
+      if (cr_static_str_fill(g, argv[0], shape, sizeof shape, &so) &&
+          so + 1 < sizeof shape) {
+        shape[so] = 0;
+        if (cr_glob_dot_ok(shape)) {
+          g->uses_glob = 1;
+          g->uses_glob_dot = 1;
+          buf_puts(b, "sp_glob_dot(");
+          cr_emit_expr(g, argv[0], b);
+          buf_puts(b, ")");
+          return 1;
+        }
+      }
+    }
+  }
+  /* Ruby's Dir.empty? answers false for a path that is not a directory, while
+     Crystal's raises File::NotFoundError for a regular file (probed); the
+     helper keeps the raise for a missing path (Ruby's Errno::ENOENT, which
+     sp_class_of_exc renders). */
+  if (sp_streq(mod, "Dir") && sp_streq(name, "empty?") && argc == 1 &&
+      (comp_ntype(g->c, argv[0]) == TY_STRING ||
+       comp_ntype(g->c, argv[0]) == TY_STRBUF)) {
+    g->uses_dir_empty = 1;
+    buf_puts(b, "sp_dir_empty(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+  /* Ruby's Dir.home(user) answers that user's home directory from the passwd
+     database (ENV["HOME"] for a nil argument); Crystal's Dir.home takes no
+     argument at all. */
+  if (sp_streq(mod, "Dir") && sp_streq(name, "home") && argc == 1) {
+    g->uses_home_user = 1;
+    buf_puts(b, "sp_home_user(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+  /* Ruby's Dir.delete/rmdir/unlink answer 0; Crystal's Dir.delete answers Nil. */
+  if (sp_streq(mod, "Dir") &&
+      (sp_streq(name, "delete") || sp_streq(name, "rmdir") ||
+       sp_streq(name, "unlink")) && argc >= 1) {
+    buf_puts(b, "(Dir.delete(");
+    for (int i = 0; i < argc; i++) {
+      if (i) buf_puts(b, ", ");
+      cr_emit_expr(g, argv[i], b);
+    }
+    buf_puts(b, "); 0)");
     return 1;
   }
   return 0;
@@ -41966,6 +42104,61 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    return Dir.glob(sp_glob_fix(pattern[0..-2])).select { |x| File.directory?(x) }.map { |x| x + \"/\" }.sort\n"
     "  end\n"
     "  Dir.glob(sp_glob_fix(pattern)).sort\n"
+    "end\n\n");
+
+  /* Ruby's Dir.glob(patterns) takes an Array of patterns and answers each
+     pattern's matches in pattern order, sorted WITHIN each pattern, with no
+     dedupe (probed: a repeated pattern answers its matches twice). sp_glob's
+     single-pattern helper already carries Ruby's trailing-separator and `**`
+     rules, so the Array form is that helper per pattern. */
+  if (g.uses_glob_array) buf_puts(&b,
+    "def sp_glob(patterns : Array(String)) : Array(String)\n"
+    "  patterns.flat_map { |p| sp_glob(p) }\n"
+    "end\n\n");
+
+  /* Ruby's Dir.glob(pattern, File::FNM_DOTMATCH) lists the directory itself as
+     `<dir>/.` too. Crystal's DotFiles match option brings the hidden entries
+     but not that one (probed), and File.match? agrees with CRuby's fnmatch on
+     whether the final segment matches "." (`*`, `?`, `.*` do; `a*` does not).
+     See cr_glob_dot_ok for the shapes the emitter claims. */
+  if (g.uses_glob_dot) buf_puts(&b,
+    "def sp_glob_dot(pattern : String) : Array(String)\n"
+    "  r = Dir.glob(sp_glob_fix(pattern), match: File::MatchOptions::DotFiles)\n"
+    "  i = pattern.rindex('/')\n"
+    "  seg = i ? pattern[i + 1..] : pattern\n"
+    "  if File.match?(seg, \".\")\n"
+    "    pre = i ? pattern[0, i] : \".\"\n"
+    "    r << \"#{pre}/.\"\n"
+    "  end\n"
+    "  r.sort\n"
+    "end\n\n");
+
+  /* Ruby's Dir.empty? answers false for a path that is not a directory;
+     Crystal's raises File::NotFoundError for a regular file (probed). A missing
+     path keeps that raise -- Ruby's Errno::ENOENT, which sp_class_of_exc
+     renders from the message. */
+  if (g.uses_dir_empty) buf_puts(&b,
+    "def sp_dir_empty(p : String) : Bool\n"
+    "  st = File.info?(p)\n"
+    "  return Dir.empty?(p) if st.nil?\n"
+    "  return false unless st.type.directory?\n"
+    "  Dir.empty?(p)\n"
+    "end\n\n");
+
+  /* Ruby's Dir.home(user) reads that user's home directory from the passwd
+     database, ENV["HOME"] for a nil argument, and raises ArgumentError for a
+     user that is not there. Crystal's Dir.home takes no argument and has no
+     passwd reader (System::User needs a separate `require` and spells the
+     reader `home_directory`), so the libc entry point answers it. */
+  if (g.uses_home_user) buf_puts(&b,
+    "lib LibC\n"
+    "  fun getpwnam(login : Char*) : Passwd*\n"
+    "end\n"
+    "def sp_home_user(u : String?) : String\n"
+    "  return Path.home.to_s if u.nil?\n"
+    "  pw = LibC.getpwnam(u.not_nil!)\n"
+    "  raise ArgumentError.new(\"user #{u} doesn't exist\") if pw.null?\n"
+    "  String.new(pw.value.pw_dir)\n"
     "end\n\n");
 
   /* Hash#count(item) (see cr_emit_call_special): Ruby counts entries whose

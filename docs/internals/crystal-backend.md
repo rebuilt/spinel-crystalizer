@@ -8293,6 +8293,50 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 934 (loop 53): the `Dir` surface behind `dir_full_surface` (1 BUILDFAIL→PASS) (2026-11-12)
+
+`test/dir_full_surface` stopped on `expected argument #1 to 'sp_glob' to be
+String, not Array(String)`: its `Dir.glob([...])` line. The program bundles six
+Dir tests, and handing the emitted file the Array overload alone moved the error
+to four further seams, three of which were silent wrong answers that no other
+corpus program had shown. All five are measured (probed against CRuby 4.0 and
+Crystal 1.21, see `experiments/2026-11-12-dir-full-surface-seams.md`):
+
+- **`Dir.glob(patterns)` takes an Array.** Ruby answers each pattern's matches
+  in pattern order, sorted within each pattern, with no cross-pattern sort and
+  no dedupe (`Dir.glob([p, p]).size == 2`). The gated
+  `sp_glob(patterns : Array(String))` is `patterns.flat_map { |p| sp_glob(p) }`
+  over the single-pattern helper, which already carries Ruby's
+  trailing-separator and `**` rules.
+- **`Dir.glob(pattern, File::FNM_DOTMATCH)`** was emitted verbatim and
+  `File::FNM_DOTMATCH` is not a Crystal constant. Ruby's answer also lists the
+  DIRECTORY ITSELF as `<dir>/.`; Crystal's `File::MatchOptions::DotFiles`
+  brings the hidden entries but not that one, and `File.match?` agrees with
+  CRuby's fnmatch on whether the final segment matches `.` (`*`, `?`, `.*` do;
+  `a*` does not), so the gated `sp_glob_dot` appends it. Only patterns whose
+  every wildcard sits in the LAST segment are claimed
+  (`cr_glob_dot_ok`): CRuby also emits dot entries for wildcard segments above
+  the last one, which stays parked (BLOCKERS).
+- **`Dir.home(user)`** read the passwd database (`ENV["HOME"]` for `nil`,
+  `ArgumentError "user X doesn't exist"` for an unknown one); Crystal's
+  `Dir.home` takes no argument and `System::User` needs a separate `require`.
+  The gated helper reopens `lib LibC` for `getpwnam` and reads `pw_dir`.
+- **`Dir.empty?` on a regular FILE** answered `false` in Ruby and raised
+  `File::NotFoundError` in Crystal. `sp_dir_empty` keeps the raise for a
+  missing path (Ruby's `Errno::ENOENT`, which `sp_class_of_exc` renders) and
+  answers `false` for a non-directory.
+- **`Dir.delete`/`Dir.rmdir`** answer `0` in Ruby and `Nil` in Crystal. The
+  analyzer normalises `Dir.delete`/`Dir.unlink` onto the `Dir.rmdir` name, so
+  that one arm now emits `(Dir.delete(...); 0)`.
+
+`test/dir_full_surface` BUILDFAIL→**PASS**, byte-identical to CRuby. The
+manifest delta is 13 programs (every `Dir`-using emitted program); all 13 were
+re-run through the corpus harness: 11 PASS held plus the target, one BUILDFAIL
+(`boxed_dir_io_names`) and one DIFF (`dir_entries_children`) unchanged. Gate
+green, no new DIFF. The next adoption should read **PASS 1,866** (1,865 at HEAD
++ this rung), DIFF 33, BUILDFAIL 125, REFUSED 7,136. Recorded in
+`experiments/2026-11-12-dir-full-surface-seams.md`.
+
 ### M3 iteration 933 (loop 52): `File#flock` and Ruby's `LOCK_*` answers (1 BUILDFAIL→PASS) (2026-11-12)
 
 `test/flock_nonblock_held` stopped on `undefined constant File::LOCK_EX`:

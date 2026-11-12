@@ -1,10 +1,10 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 933: `File#flock` -- `File::LOCK_SH/EX/NB/UN`
-remap to Ruby's 1/2/4/8, a gated `sp_flock` on the raw `LibC.flock` surface
-answering 0/false and raising Ruby's `SystemCallError`, with the mixed-IO-literal
-receiver shape; 1 BUILDFAIL->PASS)
-Base commit: `952143f00` (iteration 932; this commit adds 933)
+Last updated: 2026-11-12 (iteration 934: the `Dir` surface behind
+`test/dir_full_surface` -- the Array form of `Dir.glob`, `FNM_DOTMATCH`'s
+`<dir>/.` entry, `Dir.home(user)` through `getpwnam`, `Dir.empty?` on a regular
+file, and `Dir.delete`'s `0`; 1 BUILDFAIL->PASS)
+Base commit: `74ee1bb21` (iteration 933; this commit adds 934)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -17,9 +17,9 @@ the 1,797-baseline; that earlier baseline was adopted from the FULL run
 880–916 (no PASS regression), and the three owed inventory rows were
 reconciled at this adoption (`test_dir_entries_children` and
 `test_ivar_recv_before_boxed_index_user_brackets` added,
-`test_nil_narrowing_flag_window` removed). **1,865 at HEAD** (iterations 917–933
+`test_nil_narrowing_flag_window` removed). **1,866 at HEAD** (iterations 917–934
 landed after the run; 921 added one, 922 two, 923 one, 924 one, 925 one, 926
-one, 927 one, 928 one, 929 one, 930 one, 931 one, 932 two and 933 one). The pre-adoption history follows:
+one, 927 one, 928 one, 929 one, 930 one, 931 one, 932 two, 933 one and 934 one). The pre-adoption history follows:
 **1,837 at HEAD** (iterations 880,
 881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896, 897,
 898, 899 and 901 landed after it, and iteration 900; iteration 886
@@ -66,7 +66,8 @@ container unboxes through `sp_unbox_as`, a poly slot keeps the boxed value, a
 Symbol slot reads `raw.as(Symbol)`, and a boxed carrier is refused by name), so
 `instance_variable_set(:@a, [7])` is no longer silently dropped; DIFF
 **33** (0 fixable; `test_comparator_block_arity`'s row is still owed at the
-next adoption); BUILDFAIL **126 at HEAD** (iterations 930–931 add both PASSes);
+next adoption); BUILDFAIL **125 at HEAD** (iteration 934 moves
+`test_dir_full_surface` out of the column);
 EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,136** (2,023 emitted). Corpus is
 **9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from run
@@ -857,20 +858,38 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **`test/dir_full_surface`'s measured first seam: `sp_glob` takes one
-String (it is an Array(String) at the call).** Iteration 933 measured the
-program's build error: `dir_full_surface` calls
-`Dir.glob([...several patterns...])` and the emitted `sp_glob(["#{dir}/a1",
-"#{dir}/a2"])` fails with `expected argument #1 to 'sp_glob' to be String, not
-Array(String)` (Crystal's own `Dir.glob` also refuses an Array). Ruby's
-`Dir.glob` takes an Array of patterns; the gated helper at
-`codegen_crystal.c` ~41948 already answers one pattern with the trailing-slash
-/ `**` semantics. Plan: add an `sp_glob(patterns : Array(String))` overload
-(per-pattern results concatenated in pattern order, then measured against
-CRuby), re-emit, and re-measure `dir_full_surface`'s next seam — it bundles six
-Dir tests, so if the next seam is unrelated, land the overload only if it buys
-a PASS; otherwise park the bundle in BLOCKERS.md with the decomposition.
-`test_dir_full_surface`'s baseline row is BUILDFAIL.
+Next: **`test/dir_entries_children`'s one remaining DIFF line: the MESSAGE TEXT
+of a failed `Dir` open.** Iteration 934 measured it
+(`/tmp/exp/dec`): the emitted program builds and the whole output matches
+CRuby except this line —
+
+```
+-raised: No such file or directory @ dir_initialize - /tmp/spinel_dir_entries_t/nope
++raised: Error opening directory: '/tmp/spinel_dir_entries_t/nope': No such file or directory
+```
+
+i.e. `Dir.entries("<missing>")` raises the right CLASS (iteration 931's
+`sp_class_of_exc` already answers `Errno::ENOENT`) but Crystal's own message
+text reaches `e.message`, where Ruby writes
+`<reason> @ dir_initialize - <path>`. Plan: find where `e.message` on a rescued
+binding is emitted (the `sp_class_of_exc` neighborhood / the message helper),
+add a GATED message rewrite that recognises Crystal's
+`Error opening directory: '<path>': <reason>` shape and renders Ruby's
+`<reason> @ dir_initialize - <path>` (a `Dir`-only rewrite; a plain
+`File.read`/`File.open` failure has its own `@ rb_sysopen - <path>` text and
+must NOT be caught by this one — probe both before landing), then re-run the
+`error-message-text` family (the inventory's `test_dir_*`/`test_file_*`
+message rows) for 0 PASS regressions and re-check the other Dir programs
+(`test_boxed_dir_inspect`, `test_dir_handle_objects`, `test_dir_methods`,
+`test_crystal_stdlib_remaps`) stay PASS. `test_dir_entries_children`'s
+baseline row is DIFF, so this removes one inventory row at the next adoption.
+
+If that item turns out to be gated on something larger (measured, not
+assumed), fall back to `test_ivar_recv_before_boxed_index_user_brackets` (DIFF,
+inventory row `poly-container`/structural): it stops on `SpValue#[]`'s missing
+arm for a user class that defines `[]` — the boxed-index sibling of iteration
+925's typed `SpBox#[]` Symbol overload; hand-patch first, and land it only if
+it buys the PASS with 0 regressions over the boxed-`[]` subset.
 
 Then (bookkeeping at the next ADOPTION, not before): `test/comparator_block_arity`
 is a DIFF (iteration 921) whose inventory row (family `sort-order`, structural)
@@ -884,6 +903,14 @@ body `d.each { |x| r.concat(x) }` still cannot take a plain String receiver
 `instance_variable_set` into a boxed HASH carrier (`Hash(SpValue, SpValue)`,
 needing an `sp_boxed_hash` helper or the boxed container model), stay refused
 by name.
+
+Residual from iteration 934 (no corpus program): `Dir.glob(pattern,
+File::FNM_DOTMATCH)` models only the shape whose every wildcard sits in the
+pattern's LAST segment (`cr_glob_dot_ok`); a wildcard ABOVE the last segment
+keeps its old path, because CRuby's per-level dot rule there is not the naive
+one (measured: `d/*/*` answers `["./s1", "./y.txt", "s1/x.txt"]` with no
+`s1/.`, while `d/*/.*` does answer `s1/.`). Parked in BLOCKERS.md with its
+unblock.
 
 
 Unchanged frontier note (measured 2026-11-11 over run `20261111-060621`, 146
