@@ -8293,6 +8293,37 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 931 (loop 50): `File.binwrite` and Ruby's Errno class names (1 BUILDFAIL→PASS) (2026-11-12)
+
+`test/bundle_file_a` bundles six file tests and stopped twice. Crystal has no
+`File.binwrite` at all, so `File.binwrite(path, s)` was a build error; and on a
+DIRECTORY Crystal's `File.read`/`File.write` raise `IO::Error`/`File::Error`
+whose message already carries `Is a directory`, while Ruby's class is
+`Errno::EISDIR` — four `e.class` sites printed the wrong name.
+
+`File.binwrite(path, s)` in the two-argument form now goes through the gated
+`sp_file_binwrite(path, s : String) : Int64` (`File.write(path, s)` then
+`s.bytesize`, Ruby's byte-count answer); the `perm:` form keeps the old path
+(a keyword node makes the call three-argument) and a non-String argument stays
+a build error rather than a `to_s` write Ruby would have rejected.
+
+For the class name, a new pre-scan `cr_scan_file_errno` flags any program with
+a `File` `read`/`binread`/`write`/`binwrite` call (the plain calls are emitted
+untranslated, so an emission-time flag arrives too late), and `sp_class_of_exc`
+then rewrites the demangled name from the exception's message: EISDIR, ENOENT,
+EACCES, ENOTDIR. The rewrite is guarded by `x.responds_to?(:message)` because
+that helper also serves non-exception receivers — an unguarded version broke
+two baselined PASSes on `Int64` and `Dir` receivers, which is why the guard is
+part of the rung.
+
+`test/bundle_file_a` BUILDFAIL→**PASS**, byte-identical to CRuby (exit 0). The
+manifest delta is exactly 11 programs (each File read/write user that emits the
+class shim): the target plus ten rows, nine of them baselined PASSes that
+re-ran unchanged, and `test_dir_full_surface` still BUILDFAIL at its own
+`sp_glob` seam. Gate green, no new DIFF. Counts at HEAD: **PASS 1,862 / DIFF 33
+/ EXITDIFF 2 / BUILDFAIL 126 / REFUSED 7,136**. Recorded in
+`experiments/2026-11-12-file-binwrite-eisdir.md`.
+
 ### M3 iteration 930 (loop 49): top-level `self` (1 BUILDFAIL→PASS) (2026-11-12)
 
 `test/issue_3035` prints `self.class` at the top level, calls

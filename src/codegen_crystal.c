@@ -819,6 +819,10 @@ typedef struct {
                           helper is appended then. */
   int uses_io_seek;    /* IO#seek was emitted; Ruby's 0 answer and Errno::EINVAL
                           mapping are appended then. */
+  int uses_file_binwrite; /* File.binwrite was emitted; the byte-counting helper
+                          is appended then (Crystal has no binwrite). */
+  int uses_file_errno; /* A File read/write call was emitted; the class shim
+                          names the errno Ruby's way (Errno::EISDIR, ...). */
   int uses_dir_pos_set;/* Dir#pos = 0 was emitted; the rewind helper is appended
                           then. */
   NameSet dup_rescue;  /* rescue-clause variable names bound by MORE THAN ONE
@@ -1169,6 +1173,7 @@ static int cr_rb_bt_frame(CrGen *g, int id, Buf *b);
 static void cr_scan_rb_backtrace(CrGen *g);
 static void cr_scan_random(CrGen *g);
 static void cr_scan_argf(CrGen *g);
+static void cr_scan_file_errno(CrGen *g);
 static void cr_scan_struct_deconstruct(CrGen *g);
 static void cr_scan_last_match(CrGen *g);
 static int cr_node_is_pure_read(CrGen *g, int id);
@@ -11889,8 +11894,24 @@ static int cr_call_remap(CrGen *g, int id, int recv, const char *name, Buf *b) {
   /* Ruby's File.binread reads the raw bytes; Crystal's File.read is byte-safe
      (its String carries a byte count), so it is the exact equivalent. */
   if (sp_streq(mod, "File") && sp_streq(name, "binread") && argc == 1) {
+    g->uses_file_errno = 1;
     buf_puts(b, "File.read(");
     cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+  /* Ruby's File.binwrite(path, str) writes the bytes and answers the BYTE
+     COUNT. Crystal has no binwrite at all, so the write goes through File.write
+     and the count comes from the written String. The `perm:` keyword form has
+     no arm here (Ruby's chmod argument is a File.write option in Crystal). */
+  if (sp_streq(mod, "File") && sp_streq(name, "binwrite") && argc == 2 &&
+      comp_class_index(g->c, "File") < 0) {
+    g->uses_file_binwrite = 1;
+    g->uses_file_errno = 1;
+    buf_puts(b, "sp_file_binwrite(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[1], b);
     buf_puts(b, ")");
     return 1;
   }
@@ -21024,6 +21045,27 @@ static void cr_scan_rb_backtrace(CrGen *g) {
     const char *n = nt_str(g->nt, id, "name");
     if (n && (sp_streq(n, "backtrace") || sp_streq(n, "backtrace?"))) {
       g->uses_rb_backtrace = 1;
+      return;
+    }
+  }
+}
+
+/* Pre-emission: does the program read or write through the `File` class? A
+   failed File operation carries an errno that Ruby spells as an Errno::* class
+   and Crystal as File::Error/IO::Error, so the class shim maps the measured
+   ones back; a program with no such call pays nothing. */
+static void cr_scan_file_errno(CrGen *g) {
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    int r = nt_ref(g->nt, id, "receiver");
+    if (r < 0 || nt_kind(g->nt, r) != NK_ConstantReadNode) continue;
+    const char *rn = nt_str(g->nt, r, "name");
+    if (!rn || !sp_streq(rn, "File")) continue;
+    const char *n = nt_str(g->nt, id, "name");
+    if (!n) continue;
+    if (sp_streq(n, "read") || sp_streq(n, "binread") ||
+        sp_streq(n, "write") || sp_streq(n, "binwrite")) {
+      g->uses_file_errno = 1;
       return;
     }
   }
@@ -36415,6 +36457,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_rb_backtrace(&g);
   cr_scan_random(&g);
   cr_scan_argf(&g);
+  cr_scan_file_errno(&g);
   cr_scan_struct_deconstruct(&g);
   cr_scan_last_match(&g);
   cr_scan_freeze_facts(&g);
@@ -39165,6 +39208,13 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "  n = sp_demangle_class_name(sp_ruby_class_name(x))\n");
     if (g.uses_io_seek) buf_puts(&b,
       "  n = \"Errno::EINVAL\" if n == \"SpEINVAL\"\n");
+    if (g.uses_file_errno) buf_puts(&b,
+      "  if x.responds_to?(:message) && (fm = x.message)\n"
+      "    n = \"Errno::EISDIR\" if fm.includes?(\"Is a directory\")\n"
+      "    n = \"Errno::ENOENT\" if fm.includes?(\"No such file or directory\")\n"
+      "    n = \"Errno::EACCES\" if fm.includes?(\"Permission denied\")\n"
+      "    n = \"Errno::ENOTDIR\" if fm.includes?(\"Not a directory\")\n"
+      "  end\n");
     buf_puts(&b,
       "  SpClassName.new(n == \"DivisionByZeroError\" ? \"ZeroDivisionError\" : n)\n"
       "end\n\n");
@@ -41365,6 +41415,15 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    raise SpEINVAL.new(\"Invalid argument\")\n"
     "  end\n"
     "  0_i64\n"
+    "end\n\n");
+  /* File.binwrite: Ruby writes the bytes and answers the BYTE COUNT; Crystal
+     has no binwrite, so the write goes through File.write and the count comes
+     from the written String. A non-String argument is Ruby's TypeError, which
+     the typed parameter leaves as a build error rather than a wrong write. */
+  if (g.uses_file_binwrite) buf_puts(&b,
+    "def sp_file_binwrite(path, s : String) : Int64\n"
+    "  File.write(path, s)\n"
+    "  s.bytesize.to_i64\n"
     "end\n\n");
   /* IO#pwrite: positional write that leaves the stream position alone, with
      Ruby's byte-count answer. Crystal's write answers nil, so the count comes

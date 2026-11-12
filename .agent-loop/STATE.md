@@ -1,11 +1,12 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 930: Ruby's top-level `self` --
-`cr_top_self`/`cr_top_self_class` answer `.class` on it (and on the receiver of
-a `const_get`) as Object's class VALUE, so the program's `NameError:
-uninitialized constant MissingXYZ` comes from the existing `sp_const_get` --
-1 BUILDFAIL->PASS)
-Base commit: `12b4ff74c` (iteration 929; this commit adds 930)
+Last updated: 2026-11-12 (iteration 931: `File.binwrite` and Ruby's Errno
+class names -- the two-argument binwrite answers Ruby's byte count through the
+gated `sp_file_binwrite`, and a File read/write failure's class name is rewritten
+from the exception message (Errno::EISDIR/ENOENT/EACCES/ENOTDIR) by
+`sp_class_of_exc`, gated by the new `cr_scan_file_errno` pre-scan -- 1
+BUILDFAIL->PASS)
+Base commit: `ff4d82153` (iteration 930; this commit adds 931)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -18,9 +19,9 @@ the 1,797-baseline; that earlier baseline was adopted from the FULL run
 880–916 (no PASS regression), and the three owed inventory rows were
 reconciled at this adoption (`test_dir_entries_children` and
 `test_ivar_recv_before_boxed_index_user_brackets` added,
-`test_nil_narrowing_flag_window` removed). **1,861 at HEAD** (iterations 917–930
+`test_nil_narrowing_flag_window` removed). **1,862 at HEAD** (iterations 917–931
 landed after the run; 921 added one, 922 two, 923 one, 924 one, 925 one, 926
-one, 927 one, 928 one, 929 one and 930 one). The pre-adoption history follows:
+one, 927 one, 928 one, 929 one, 930 one and 931 one). The pre-adoption history follows:
 **1,837 at HEAD** (iterations 880,
 881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896, 897,
 898, 899 and 901 landed after it, and iteration 900; iteration 886
@@ -67,7 +68,7 @@ container unboxes through `sp_unbox_as`, a poly slot keeps the boxed value, a
 Symbol slot reads `raw.as(Symbol)`, and a boxed carrier is refused by name), so
 `instance_variable_set(:@a, [7])` is no longer silently dropped; DIFF
 **33** (0 fixable; `test_comparator_block_arity`'s row is still owed at the
-next adoption); BUILDFAIL **128 at HEAD** (iteration 929 adds the PASS);
+next adoption); BUILDFAIL **126 at HEAD** (iterations 930–931 add both PASSes);
 EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,136** (2,023 emitted). Corpus is
 **9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from run
@@ -858,27 +859,36 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **`test/bundle_file_a` (119 lines, a bundle): `File.binread` /
-`File.binwrite`.** Measured at iteration 930 by hand-patching the emitted
-`.cr` — after the two pieces below the whole 119-line program is
-byte-identical to CRuby (probe: `File.binwrite` patched to a byte-count
-expression, 4 output lines differing, all of them the `binread` class name).
-Exactly two pieces:
-1. `File.binwrite(path, str)` answers Ruby's BYTE COUNT (3 here) where Crystal
-   has no such class method — it is a name the emitter does not translate, so
-   the build stops at `undefined method 'binwrite' for File.class`. Emit the
-   count from the written string (`File.write(path, s); s.bytesize`) through a
-   gated helper; the value is `sp_pack(...)` in this program (binary).
-2. `File.binread(p)` is already translated to `File.read(p)`, and on a
-   DIRECTORY the message agrees ("Is a directory"; Crystal's
-   `IO::Error: read (.): Is a directory`, Ruby's
-   `Errno::EISDIR: Is a directory @ io_fread - .`) — only the CLASS name
-   differs, at FOUR sites in this program. A gated class-name mapping
-   (`SpNamedError`-style, like the existing `Errno::EINVAL` arm for
-   `uses_io_seek`) or a `sp_file_binread` helper that raises the named error on
-   a directory fixes all four.
-Check the rest of the program re-runs clean (it did in the hand patch: rc 0,
-diff only those four lines).
+Next: **Ruby's numeric operand coercion (+2 PASS, measured and reverted at
+iteration 931).** `test/float_coerce_typeerror` and
+`test/integer_shift_float_and_coerce` are two 13-line programs that are
+BUILDFAIL today because Crystal has no overload for a foreign operand. The full
+patch was implemented at iteration 931 and verified byte-identical to CRuby for
+both programs, then reverted because that turn's assigned item was
+`File.binwrite`; the recipe is in
+`experiments/2026-11-12-numeric-operand-coercion.md` and is reproduced here:
+
+1. A static fold in `cr_emit_binop_call`'s `cr_is_binop` block, before the
+   class-comparison arm: with a new `cr_is_arith_op(name)` (`+ - * / % ** & | ^`
+   — NOT the comparisons), a statically numeric receiver (`TY_INT`/`TY_FLOAT`),
+   a non-numeric operand kind (not poly/unknown/object) and no program-defined
+   operator, emit `raise TypeError.new("<name> can't be coerced into
+   <Float|Integer>")`. The name comes from a new `cr_num_foreign_name`:
+   nil/true/false literals by value, a Symbol literal as `:sym`, a String/Array
+   as the class name; anything else is not claimed.
+2. A Float operand of `&`/`|`/`^` on an Integer receiver is the same TypeError
+   with the VALUE rendered: `raise TypeError.new("#{(<operand>).inspect} ...")`.
+3. `<<`/`>>` on a statically-Integer receiver with a Float count must be claimed
+   in `cr_emit_call_special` (NOT `cr_emit_binop_call`: `<<` is the shovel
+   spelling and never reaches the binop path) and emits
+   `sp_int_shl`/`sp_int_shr` (`k = n.to_i64; k < 0 ? x >> -k : x << k`). Guard:
+   `5 << nil` has a DIFFERENT text ("no implicit conversion of nil into
+   Integer"), so only a Float count is claimed.
+4. `class TypeError < Exception` under a new `uses_num_coerce_fold` flag.
+
+The measured manifest delta was exactly the two programs, so no other corpus
+program emits either shape; both re-ran byte-identical. Expected after landing:
+**PASS 1,864 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 124 / REFUSED 7,136**.
 
 The re-survey at iteration 929 (run `20261112-001056`, 131 BUILDFAIL rows)
 found every >= 2 cluster still parked (`[] for Int64`, the boxed-hash `[]=`
@@ -917,6 +927,18 @@ Planned residual from iteration 915 (no corpus program): an
 still refuses by name — it needs an `sp_boxed_hash` helper (or the boxed
 container model).
 
+> Measured and landed at iteration 931: `test/bundle_file_a` --
+> `File.binwrite(path, s)` answers Ruby's byte count through the gated
+> `sp_file_binwrite` (the `perm:` form and a non-String argument keep the
+> old path), and a File read/write failure's CLASS NAME is rewritten from
+> the exception message (Errno::EISDIR/ENOENT/EACCES/ENOTDIR) inside
+> `sp_class_of_exc`, gated by `cr_scan_file_errno`; the arm asserts
+> `x.responds_to?(:message)` because that helper also serves non-exception
+> receivers (unguarded, it broke `test_io_handle_value_surface` on Int64 and
+> `test_dir_handle_objects` on Dir). Manifest delta exactly 11 programs, all
+> re-run: 9 baselined PASSes held, `test_dir_full_surface` still BUILDFAIL at
+> its `sp_glob` seam, the target the only transition -- see
+> `experiments/2026-11-12-file-binwrite-eisdir.md`.
 > Measured and landed at iteration 929: `test_str_match_position` —
 > `String#match(re, pos)` / `Regexp#match(str, pos)` through the gated
 > `sp_match_at` (Ruby's CHARACTER offset: negative counts from the end, `-1`
