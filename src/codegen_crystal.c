@@ -6404,6 +6404,22 @@ static int cr_is_union_param(CrGen *g, int id) {
   return cr_is_poly(lv->type);
 }
 
+/* True when `id` is a read of a BLOCK parameter the analyzer left TY_POLY: an
+   iterator over a mixed array literal (`[A.new, B.new].each { |x| x < x }`)
+   binds the parameter to the literal's element union, which Crystal cannot
+   resolve an operator through. Same reasoning as cr_is_union_param, one slot
+   over. A block parameter is `is_block_param`, NOT `is_param`. */
+static int cr_is_poly_block_param(CrGen *g, int id) {
+  if (id < 0) return 0;
+  if (nt_kind(g->nt, id) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, id, "name");
+  if (!n) return 0;
+  Scope *sc = comp_scope_of(g->c, id);
+  LocalVar *lv = sc ? scope_local(sc, n) : NULL;
+  if (!lv || !lv->is_block_param) return 0;
+  return cr_is_poly(lv->type);
+}
+
 /* True when `id` is a read that can answer nil in Ruby -- a `[]` index into a
    Hash or Array, or a parenthesised copy of one. These are the expressions whose
    value is `T?` on the Crystal side, so a local bound from one must be declared
@@ -16434,6 +16450,83 @@ static int cr_select_narrow_class(CrGen *g, int block, char *out, size_t outn) {
   return 1;
 }
 
+/* Ruby's `===` on a POLY/UNION receiver, whose answer depends on the RUNTIME
+   class of the value:
+     - a program class with its own `===`: that method;
+     - a program class that overrides `==` but defines no `===` (inherited or
+       own): Object#===, i.e. rb_equal -- identity first, then `==`, its answer
+       read for truthiness. Crystal's Object#=== is `==` alone, so
+       `def ==(o) = false` made `x === x` answer false where CRuby answers true.
+   Every other runtime value keeps the emitter's existing spelling, so a
+   builtin's own `===` (Range#cover?, a Regexp match, a Class instance test) is
+   untouched. Emits 0 when no program class takes an arm, leaving the call site
+   exactly as it was. */
+static int cr_emit_eqq_poly(CrGen *g, int recv, int arg, Buf *b) {
+  if (recv < 0 || arg < 0) return 0;
+  TyKind rt = comp_ntype(g->c, recv);
+  if (!(rt == TY_POLY || cr_value_emitted_union(g, recv))) return 0;
+  if (cr_node_is_spvalue(g, recv) || cr_node_is_spvalue(g, arg)) return 0;
+  int arms[256];
+  int kinds[256];
+  int n = 0;
+  for (int ci = 0; ci < g->c->nclasses && n < 256; ci++) {
+    ClassInfo *cl = &g->c->classes[ci];
+    if (!cl->name || !cl->name[0] || cl->name[0] == '_') continue;
+    if (cl->def_node < 0 || cl->enclosing_class >= 0) continue;
+    if (cl->is_native_class || comp_class_is_module(g->c, cl)) continue;
+    if (is_builtin_reopen(cl->name)) continue;
+    Scope *se = cr_method_scope_in_chain(g, "===", ci);
+    Scope *sq = cr_method_scope_in_chain(g, "==", ci);
+    int own_eqq = se && se->class_id == ci;
+    int own_eq = sq && sq->class_id == ci;
+    if (!own_eqq && !own_eq) continue;
+    Scope *sp = own_eqq ? se : sq;
+    if (sp->nparams != 1 || sp->rest_idx >= 0 || sp->npost_rest > 0 ||
+        sp->kwrest_idx >= 0 || sp->blk_param)
+      continue;
+    LocalVar *lv = sp->pnames && sp->pnames[0] ? scope_local(sp, sp->pnames[0]) : NULL;
+    TyKind pt = lv ? lv->type : TY_UNKNOWN;
+    /* An untyped operand takes the union as it is; a concrete parameter would
+       need a guard, so those classes keep the old spelling. */
+    if (pt != TY_POLY && pt != TY_UNKNOWN) continue;
+    /* Validate the name BEFORE anything is written: an arm whose class name
+       does not emit cannot be rolled back out of the buffer. */
+    {
+      char probe[CR_CLASSNAME_CAP];
+      if (!cr_emitted_class_name(g->c, ci, probe, sizeof probe) || !probe[0])
+        continue;
+    }
+    arms[n] = ci;
+    kinds[n] = own_eqq ? 1 : 2;
+    n++;
+  }
+  if (!n) return 0;
+  g->uses_ident = 1;
+  g->uses_truthy_pred = 1;
+  int t1 = g->tmp_seq++, t2 = g->tmp_seq++;
+  buf_printf(b, "(begin\n  __spe%d = ", t1);
+  cr_emit_recv(g, recv, b);
+  buf_printf(b, "\n  __spf%d = ", t2);
+  cr_emit_expr(g, arg, b);
+  buf_puts(b, "\n  ");
+  int emitted = 0;
+  for (int i = 0; i < n; i++) {
+    char cb[CR_CLASSNAME_CAP];
+    if (!cr_emitted_class_name(g->c, arms[i], cb, sizeof cb) || !cb[0]) continue;
+    buf_printf(b, "%s __spe%d.is_a?(%s)\n    ", emitted ? "elsif" : "if", t1, cb);
+    if (kinds[i] == 1)
+      buf_printf(b, "__spe%d.===(__spf%d)", t1, t2);
+    else
+      buf_printf(b, "(sp_ident(__spe%d, __spf%d) || sp_truthy(__spe%d == __spf%d))",
+                 t1, t2, t1, t2);
+    buf_puts(b, "\n  ");
+    emitted = 1;
+  }
+  if (!emitted) return 0;
+  buf_printf(b, "else\n    __spe%d.===(__spf%d)\n  end\nend)", t1, t2);
+  return 1;
+}
+
 static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -17044,7 +17137,8 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
         argc == 1 && block < 0 && recv >= 0 &&
         !cr_node_is_spvalue(g, recv) && !cr_node_is_spvalue(g, argv[0]) &&
         (cr_mixed_lit_elem(g, recv) || cr_mixed_lit_elem(g, argv[0]) ||
-         cr_is_union_param(g, recv) || cr_is_union_param(g, argv[0])) &&
+         cr_is_union_param(g, recv) || cr_is_union_param(g, argv[0]) ||
+         cr_is_poly_block_param(g, recv) || cr_is_poly_block_param(g, argv[0])) &&
         !ty_is_array(comp_ntype(g->c, recv)) &&
         !ty_is_hash(comp_ntype(g->c, recv)) &&
         comp_ntype(g->c, recv) != TY_STRING &&
@@ -29643,6 +29737,36 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     }
   }
 
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "===") &&
+      cr_emit_eqq_poly(g, recv, argv[0], b))
+    return 1;
+
+  /* Ruby's INSTANCE `===` is rb_equal: object identity first, THEN the
+     program's own `==`, its answer tested for truthiness. Crystal's Object#===
+     is `==` alone, so a class that overrides `==` without a `===` answered the
+     override's value for `x === x` (measured: `def ==(o) = false` gave false
+     where CRuby answers true). Needed by
+     test/call_plan_poly_operator_override's CaseDefault arm. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "===") &&
+      !cr_node_is_spvalue(g, recv) && !cr_node_is_spvalue(g, argv[0]) &&
+      ty_is_object(comp_ntype(g->c, recv))) {
+    int eci = ty_object_class(comp_ntype(g->c, recv));
+    if (eci >= 0 && eci < g->c->nclasses &&
+        comp_method_in_chain(g->c, eci, "===", NULL) < 0 &&
+        comp_method_in_chain(g->c, eci, "==", NULL) >= 0) {
+      g->uses_ident = 1;
+      g->uses_truthy_pred = 1;
+      int t1 = g->tmp_seq++, t2 = g->tmp_seq++;
+      buf_printf(b, "(begin __spa%d = ", t1);
+      cr_emit_recv(g, recv, b);
+      buf_printf(b, "; __spb%d = ", t2);
+      cr_emit_expr(g, argv[0], b);
+      buf_printf(b, "; sp_ident(__spa%d, __spb%d) || sp_truthy(__spa%d == __spb%d) end)",
+                 t1, t2, t1, t2);
+      return 1;
+    }
+  }
+
   /* Ruby's `Klass === x` is Module#===, i.e. `x.is_a?(Klass)`. Crystal's
      `Class#===` answers the same at RUN time but does not narrow the operand,
      so `unless String === s; return; end; s.size` kept `s` nilable and did not
@@ -36606,10 +36730,48 @@ char *codegen_program_crystal(const NodeTable *nt) {
         }
         ops++;
       }
-      if (!ops) continue;
+      /* A class with NO operator of its own but `include Comparable` and its
+         own `<=>` answers the operators through Ruby's Comparable#<, which is
+         `rb_cmpint(self <=> other) < 0` (and raises its ArgumentError for a nil
+         answer). `sp_cmp_int` is exactly rb_cmpint, so the arm is that call.
+         An untyped `<=>` parameter accepts the operand as it is; a concrete one
+         requires the same narrowing the operator arms use. */
+      int cmp_only = 0;
+      int cmp_guard = 1;
+      if (!ops && cr_class_includes_comparable(&g, ci)) {
+        Scope *sc = cr_method_scope_in_chain(&g, "<=>", ci);
+        if (sc && sc->class_id == ci && sc->nparams == 1 &&
+            sc->rest_idx < 0 && sc->npost_rest == 0 && sc->kwrest_idx < 0 &&
+            !sc->blk_param) {
+          LocalVar *lv = sc->pnames && sc->pnames[0] ? scope_local(sc, sc->pnames[0]) : NULL;
+          TyKind pt = lv ? lv->type : TY_UNKNOWN;
+          cmp_only = 1;
+          if (pt == TY_POLY || pt == TY_UNKNOWN) {
+            cmp_guard = 0;
+          } else if (!ty_is_object(pt)) {
+            cmp_only = 0;
+          } else {
+            int dc = ty_object_class(pt);
+            if (dc != ci && !cr_class_ancestor(&g, ci, dc)) cmp_only = 0;
+          }
+        }
+      }
+      if (!ops && !cmp_only) continue;
       char cb[CR_CLASSNAME_CAP];
       if (!cr_emitted_class_name(g.c, ci, cb, sizeof cb) || !cb[0]) continue;
       buf_printf(&b, "  when %s\n", cb);
+      if (!ops) {
+        static const char *const OPS[4] = { "<", "<=", ">", ">=" };
+        if (cmp_guard) buf_printf(&b, "    if y.is_a?(%s)\n", cb);
+        buf_puts(&b, "      case op\n");
+        buf_printf(&b, "      when \"<\" then sp_cmp_int(x <=> y, x, y) < 0\n");
+        buf_printf(&b, "      when \"<=\" then sp_cmp_int(x <=> y, x, y) <= 0\n");
+        buf_printf(&b, "      when \">\" then sp_cmp_int(x <=> y, x, y) > 0\n");
+        buf_puts(&b, "      else sp_cmp_int(x <=> y, x, y) >= 0\n");
+        buf_puts(&b, "      end\n");
+        if (cmp_guard) buf_puts(&b, "    else\n      sp_rel_fail(x, y)\n    end\n");
+        continue;
+      }
       /* The operand is narrowed to the receiver class before the class's own
          operator is called: a union would not type check inside its body, and
          a value of another kind is not what the mixed-literal shape produces
@@ -41096,7 +41258,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   /* The comparator helpers' nil answer is Ruby's ArgumentError
      "comparison of A with b failed" — the render sp_cmp_user spells (kept in
      its own helper so only a comparator program emits it). */
-  if (g.uses_min_cmp || g.uses_sort_cmp) buf_puts(&b,
+  if (g.uses_min_cmp || g.uses_sort_cmp || g.uses_rel_any) buf_puts(&b,
     "def sp_cmp_fail(x, y) : NoReturn\n"
     "  d = y.is_a?(Int) || y.is_a?(Float) || y.is_a?(Symbol) || y.is_a?(Bool) || y.nil? ? y.inspect : sp_ruby_class_name(y)\n"
     "  raise ArgumentError.new(\"comparison of #{sp_ruby_class_name(x)} with #{d} failed\")\n"
@@ -41107,7 +41269,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
      ArgumentError. A boxed element read (`src[1]` of a mixed literal) answers a
      union, so the block's return type stays generic instead of the old
      `Int32?` restriction, which refused that shape at build time. */
-  if (g.uses_min_cmp || g.uses_sort_cmp) buf_puts(&b,
+  if (g.uses_min_cmp || g.uses_sort_cmp || g.uses_rel_any) buf_puts(&b,
     "def sp_cmp_int(r : U, x, y) : Int32 forall U\n"
     "  if r.nil?\n"
     "    sp_cmp_fail(x, y)\n"

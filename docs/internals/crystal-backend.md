@@ -8293,6 +8293,46 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 923 (loop 42): a block parameter's ordered comparison, and Ruby's instance `===` (1 BUILDFAIL→PASS) (2026-11-11)
+
+`test/call_plan_poly_operator_override` compares an element of
+`[OrderDefault.new, OrderOwn.new, OrderChild.new].each { |x| ... }`: the block
+parameter is bound to the literal's element union, so `x < x` was emitted
+natively and Crystal refused it (`expected argument #1 to 'OrderDefault#<' ...
+OrderOwn`). Iteration 922's `sp_rel_any` already answers the shape, but its
+emit gate only accepted a union PARAMETER or a mixed-literal element read.
+Instrumenting the gate showed the block parameter carries `is_block_param` with
+`is_param == 0` (analyzer type still `TY_POLY`), so the new
+`cr_is_poly_block_param` adds it.
+
+Two more seams surfaced. `OrderDefault` includes Comparable and defines only
+`<=>`; `sp_rel_any`'s per-class arms cover only classes that define the
+OPERATOR, so the helper gained a Comparable-only arm —
+`sp_cmp_int(x <=> y, x, y) <op> 0`, Ruby's `rb_cmpint(self <=> other) <op> 0`
+with its `comparison of A with b failed` for a nil answer (unguarded for an
+untyped operand, the same `y.is_a?` narrowing as the operator arms for a
+concrete one) — and `sp_cmp_int`/`sp_cmp_fail` are now also emitted for
+`uses_rel_any`.
+
+The case-equality section then exposed a latent divergence: `p(x === x)` with
+`class CaseDefault; def ==(o) = false; end` answered false where CRuby answers
+true. A probe shows Ruby's instance `===` is `rb_equal` — identity first, then
+`==`, the answer read for truthiness — while Crystal's `Object#===` is `==`
+alone (a class overriding both `==` and `equal?` still answers true for
+`x === x`). `cr_emit_eqq_poly` dispatches a POLY/union `===` at run time: a
+program class with its own `===` calls it, a program class that overrides `==`
+without any `===` answers `sp_ident(x, y) || sp_truthy(x == y)`, and every
+other runtime value (a Range, a Regexp, a builtin) keeps the previous native
+spelling. A definite-object receiver takes the same rule inline.
+
+`test/call_plan_poly_operator_override` BUILDFAIL→**PASS**, byte-identically to
+CRuby. Manifest delta 26 programs, all re-run through the corpus harness: the
+target the only transition, the other 25 held (`test_poly_user_relop_no_coerce`
+and `test_time_cmp_nilable_operand` re-emit and stay PASS), 0 PASS regressions,
+0 new DIFF. Gate green. Counts at HEAD: **PASS 1,854 / DIFF 34 / BUILDFAIL 133
+/ REFUSED 7,136**. Recorded in
+`experiments/2026-11-11-block-param-relop-eqq.md`.
+
 ### M3 iteration 922 (loop 41): ordered comparisons on a poly/union value (2 BUILDFAIL→PASS) (2026-11-11)
 
 `test/poly_user_relop_no_coerce` compares elements of a mixed literal

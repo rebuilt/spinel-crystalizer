@@ -1,9 +1,9 @@
 # Loop state
 
-Last updated: 2026-11-11 (iteration 922: ordered comparisons on a poly/union
-value go through the gated `sp_rel_any`, plus the `select { is_a?(C) }`
-narrowing -- 2 BUILDFAIL->PASS)
-Base commit: `b9a5f0fbb` (iteration 921; this commit adds 922)
+Last updated: 2026-11-11 (iteration 923: an ordered comparison of a POLY block
+parameter joins the `sp_rel_any` gate, that helper gains a Comparable-only arm,
+and `===` on a POLY receiver dispatches per runtime class -- 1 BUILDFAIL->PASS)
+Base commit: `df7bee6eb` (iteration 922; this commit adds 923)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -16,8 +16,8 @@ the 1,797-baseline; that earlier baseline was adopted from the FULL run
 880–916 (no PASS regression), and the three owed inventory rows were
 reconciled at this adoption (`test_dir_entries_children` and
 `test_ivar_recv_before_boxed_index_user_brackets` added,
-`test_nil_narrowing_flag_window` removed). **1,853 at HEAD** (iterations 917–922
-landed after the run; 921 added one and 922 two). The pre-adoption history follows:
+`test_nil_narrowing_flag_window` removed). **1,854 at HEAD** (iterations 917–923
+landed after the run; 921 added one, 922 two and 923 one). The pre-adoption history follows:
 **1,837 at HEAD** (iterations 880,
 881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896, 897,
 898, 899 and 901 landed after it, and iteration 900; iteration 886
@@ -854,26 +854,18 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: `test/call_plan_poly_operator_override` — an ordered comparison of a
-union-typed BLOCK parameter over an array literal of program classes
-(`[OrderDefault.new(), OrderOwn.new(), OrderChild.new()].each { |x| p(x < x) }`)
-emits `x__bp124 < x__bp124` with `x__bp124 : (OrderDefault | OrderOwn)`, which
-Crystal cannot dispatch (`expected argument #1 to 'OrderDefault#<' ...
-OrderChild`). The iteration-922 `sp_rel_any` already answers this shape once a
-call is CLAIMED; the gate only accepts a union PARAMETER or a mixed-literal
-element read, not a block parameter. First measure whether claiming a block
-parameter whose emitted type is an array literal's element union fixes the
-program, then whether its second half
-(`[1, Clamper.new()].each { |x| x.clamp(1..2) }`) is another seam.
-
-Then: `test/poly_user_relop_object_result` — `a.not_nil! > 3` where `a` is a
-`TY_POLY` local bound from a call (`Img | Array(Int64)`): the receiver union
-includes a CONTAINER, and the program's own `Img#>(Integer)` legitimately takes
-a scalar operand, so the class arm's `y.is_a?(Img)` guard would refuse it --
-which is why iteration 922 deliberately leaves a `TY_POLY` receiver on its old
-path. Unblock: a per-call-site dispatch over the union's MEMBERS (the parked
-union-member model), or a class arm that calls the operator with a concrete
-scalar operand.
+Next: `test/poly_user_relop_object_result` — `(a.not_nil! > 3).v` where `a` is
+a `TY_POLY` local bound from a call (`mk(5)` answers `Img | Array(Int64)`). The
+re-measured first obstacle at the 923 HEAD is
+`Error: expected argument #1 to 'Array(Int64)#>' to be Array(T), not Int64`:
+the union includes a CONTAINER, so a receiver-kind dispatch alone is not
+enough — Ruby raises `NoMethodError: undefined method '>' for an instance of
+Array` for that arm, while the `Img` arm must keep calling the program's own
+`Img#>(Integer)` with a SCALAR operand (a `y.is_a?(Img)` guard would refuse the
+call, which is why iteration 922 left a `TY_POLY` local on its old path). The
+unblock is a per-call-site dispatch over the union's MEMBERS (the parked
+union-member model) or a class arm that calls the operator with a concrete
+scalar operand, plus an Array arm raising Ruby's NoMethodError.
 
 Then: `test/comparator_block_arity` is a DIFF (iteration 921) whose inventory
 row (family `sort-order`, structural) is OWED at the next adoption. Its
@@ -904,6 +896,13 @@ Planned residual from iteration 915 (no corpus program): an
 still refuses by name — it needs an `sp_boxed_hash` helper (or the boxed
 container model).
 
+> Measured and landed at iteration 923: `test/call_plan_poly_operator_override`
+> (a POLY block parameter joins the `sp_rel_any` gate via
+> `cr_is_poly_block_param`, that helper gains a Comparable-only arm through
+> `sp_cmp_int`, and `===` on a POLY/union receiver dispatches per runtime class
+> through `cr_emit_eqq_poly` — see
+> `experiments/2026-11-11-block-param-relop-eqq.md`). Manifest delta 26
+> programs, all re-run (one BUILDFAIL→PASS, no regression, no new DIFF).
 > Measured and landed at iteration 922: `test/poly_user_relop_no_coerce` (the
 > gated `sp_rel_any` ordered-comparison dispatch plus the
 > `select { |v| v.is_a?(C) }` narrowing — see
