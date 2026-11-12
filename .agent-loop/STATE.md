@@ -1,10 +1,13 @@
 # Loop state
 
-Last updated: 2026-11-11/12 (iteration 926: a default-proc Hash in the boxed
-carrier -- the default block's answer is `sp_box((begin … end))` and
-`SpBox#[]`'s Hash arm boxes the key and runs the stored default block, so the
-missing-key read answers what Ruby does -- 1 BUILDFAIL->PASS)
-Base commit: `87172ec9e` (iteration 925; this commit adds 926)
+Last updated: 2026-11-12 (iteration 927: a member read on a `SpValue | Nil`
+call answer -- `cr_scan_returns_boxed_nil` registers a method whose every
+return path is a boxed element or a bare nil, and a zero-argument member read
+on such a call checks the nil arm (Ruby's `NoMethodError`) and dispatches
+through `sp_send_any`; the pre-pass value test is its own narrowed predicate
+because `cr_returns_spvalue` is emission-time and claimed a poly-array
+parameter -- 1 BUILDFAIL->PASS)
+Base commit: `c7f168412` (iteration 926; this commit adds 927)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -17,9 +20,9 @@ the 1,797-baseline; that earlier baseline was adopted from the FULL run
 880–916 (no PASS regression), and the three owed inventory rows were
 reconciled at this adoption (`test_dir_entries_children` and
 `test_ivar_recv_before_boxed_index_user_brackets` added,
-`test_nil_narrowing_flag_window` removed). **1,857 at HEAD** (iterations 917–926
-landed after the run; 921 added one, 922 two, 923 one, 924 one, 925 one and
-926 one). The pre-adoption history follows:
+`test_nil_narrowing_flag_window` removed). **1,858 at HEAD** (iterations 917–927
+landed after the run; 921 added one, 922 two, 923 one, 924 one, 925 one, 926
+one and 927 one). The pre-adoption history follows:
 **1,837 at HEAD** (iterations 880,
 881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896, 897,
 898, 899 and 901 landed after it, and iteration 900; iteration 886
@@ -65,8 +68,9 @@ spells an arm for a container-typed ivar (`cr_ivar_slot_type`: a concrete
 container unboxes through `sp_unbox_as`, a poly slot keeps the boxed value, a
 Symbol slot reads `raw.as(Symbol)`, and a boxed carrier is refused by name), so
 `instance_variable_set(:@a, [7])` is no longer silently dropped; DIFF
-**34** (0 fixable; `test_comparator_block_arity`'s row is owed at the next
-adoption); BUILDFAIL **134 at HEAD**; EXITDIFF 2; BUILDTIMEOUT 0;
+**33** (0 fixable; `test_comparator_block_arity`'s row is still owed at the
+next adoption); BUILDFAIL **130 at HEAD** (iteration 927 adds the PASS);
+EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,136** (2,023 emitted). Corpus is
 **9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from run
 `20261111-084748` (1,846 PASS) with a clean inventory (33 rows).
@@ -856,23 +860,29 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: `test/implicit_alloc_site_cache_helper_specialization` — a BUILDFAIL
-singleton the iteration-926 survey names. `store_a.find_by_id(2).name` reads a
-Struct member off a method whose answer is `RowA | Nil`, so the emitter spells
-`find_by_id(2).name` and Crystal rejects it with `undefined method 'name' for
-Nil`. CRuby raises `NoMethodError: undefined method 'name' for nil` when the
-lookup misses (the program only reads present ids, so the answer is the
-member). The fix is the maybe-nil CALL receiver at an attribute/method read:
-evaluate the receiver once (`(<call>).nil? ? raise
-NoMethodError.new("undefined method 'name' for nil") : (<call>).not_nil!.name`),
-gated to a user-class/Nil union receiver whose member the class answers — the
-same shape iteration 651's `cr_call_may_nil`/`cr_emit_operand_nn` handles for an
-arithmetic operand, extended to a member read. Expect one BUILDFAIL→PASS.
+Next: `test/boxed_count_value` — a BUILDFAIL singleton the iteration-926 survey
+names (`undefined method 'count' for Int64 (compile-time type is
+(Indexable::ItemIterator(Array(Int64 | Nil), Int64) | Int64))`). The program
+reads a Hash, a Range, an Enumerator and a String out of a mixed literal
+(`[{ a: 1, b: 2 }, 0][0]`) and calls `count(x)` on each; the reads are
+`SpValue | Int64` unions, so no single Crystal `count` applies. Iteration 787's
+`sp_count0` already answers the ZERO-argument form per kind; this item needs
+its one-argument twin, a gated `sp_count_x_any(x, arg)` dispatching on the
+runtime kind — Hash → the number of `[key, value]` pair Arrays equal to the
+argument (Ruby's `count(obj)` on a Hash counts pairs), Range → members equal to
+the argument, Enumerator/Iterator → values equal, String → occurrences of the
+String argument (overlapping? no: Ruby counts non-overlapping occurrences),
+Array → `count(arg)`, else Ruby's NoMethodError. Measure with a hand-patched
+emit first (the receiver/argument evaluation order and the String arm are the
+places this usually diverges), then gate the emission on the same union-receiver
+shapes `sp_count0` uses and re-run every `.count` program (30) plus the
+`test_*count*` subset.
 
-Then: `test/comparator_block_arity` is a DIFF (iteration 921) whose inventory
-row (family `sort-order`, structural) is OWED at the next adoption. Its
-remaining line is the one-parameter `sort { |x| x.length }`, an INCONSISTENT
-comparator whose CRuby answer is qsort-algorithm-defined; no further work.
+Then (no work, bookkeeping only): `test/comparator_block_arity` is a DIFF
+(iteration 921) whose inventory row (family `sort-order`, structural) is OWED at
+the next adoption. Its remaining line is the one-parameter
+`sort { |x| x.length }`, an INCONSISTENT comparator whose CRuby answer is
+qsort-algorithm-defined.
 
 Residual from iterations 917–918 (no corpus program): `sp_concat_n`'s generic
 body `d.each { |x| r.concat(x) }` still cannot take a plain String receiver
@@ -898,6 +908,14 @@ Planned residual from iteration 915 (no corpus program): an
 still refuses by name — it needs an `sp_boxed_hash` helper (or the boxed
 container model).
 
+> Measured and landed at iteration 927: a member read on a call whose every
+> return path is a boxed element or a bare nil (a new
+> `cr_scan_returns_boxed_nil` plus a `cr_value_boxed_pre` pre-pass predicate,
+> because `cr_returns_spvalue` is an emission-time question that claimed a
+> poly-array PARAMETER read and broke four baselined PASSes until narrowed) —
+> see `experiments/2026-11-12-member-read-boxed-nil-call.md`. Manifest delta
+> exactly 6 programs, all re-run: 5 PASS held (five of them now emit the new
+> arm), the target BUILDFAIL→PASS, no regression.
 > Measured and landed at iteration 925: a boxed user class's `[]` reached
 > through a poly slot (the gated TYPED `SpBox#[]`/`#[]=` Symbol overload
 > forwarding to the per-class seam, the Symbol arm's

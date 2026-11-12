@@ -134,6 +134,11 @@ typedef struct {
                          resolved callee scope. A call whose callee is here is
                          itself an SpValue, so a call on IT dispatches through
                          the seam (`p c.bank(2).n`). */
+  NameSet returns_boxed_nil; /* user methods whose every return path answers a
+                         pinned-container ELEMENT or a bare `nil` (so the call
+                         is `SpValue | Nil`), keyed like returns_boxed. A member
+                         read on such a call checks the nil arm and dispatches
+                         through the seam (`store.find_by_id(2).name`). */
   NameSet returns_cont; /* user methods whose every return path answers the same
                          pinned BOXED CONTAINER (`def items; []; end`, a getter
                          returning a pinned ivar), keyed "scope@name#kind" with
@@ -6183,6 +6188,123 @@ static void cr_scan_returns_boxed(CrGen *g) {
   }
 }
 
+/* A method whose return paths are a pinned-container ELEMENT and a bare `nil`
+   (`def find_by_id(id); … return record if …; nil; end`) hands its caller an
+   `SpValue | Nil`: Crystal types the call that way, so a member read on it
+   (`store.find_by_id(2).name`) fails to build with `undefined method 'name'
+   for Nil`. Ruby raises `NoMethodError` on the nil arm and reads the element
+   otherwise. Registered separately from returns_boxed, whose every-path
+   requirement this shape deliberately does not meet.
+
+   The value paths are answered by cr_value_boxed_pre, NOT cr_returns_spvalue:
+   the latter is an EMISSION-time question (cr_recv_boxed answers for the pins
+   each body adds as it is emitted, and it counts a pinned CONTAINER read as an
+   SpValue), so at pre-pass time it claims a poly-array PARAMETER read -- which
+   the emitted body spells as the concrete array (`def ai(x); x; end`). A
+   pre-pass must therefore ask only the shapes that certainly emit an element. */
+static int cr_value_boxed_pre(CrGen *g, int e) {
+  if (e < 0) return 0;
+  NodeKind k = nt_kind(g->nt, e);
+  if (k == NK_LocalVariableReadNode) {
+    /* The write arm's poly_elems rule: a local whose single write emits a boxed
+       element and whose analyzer type stayed POLY/unknown reads as that raw
+       SpValue (a user-class type would be unboxed at the read instead). */
+    const char *n = nt_str(g->nt, e, "name");
+    Scope *sc = comp_scope_of(g->c, e);
+    if (!n || !sc) return 0;
+    int w = -1, wn = 0;
+    for (int x = 0; x < g->nt->count; x++) {
+      if (nt_kind(g->nt, x) != NK_LocalVariableWriteNode) continue;
+      if (comp_scope_of(g->c, x) != sc) continue;
+      const char *xn = nt_str(g->nt, x, "name");
+      if (!xn || !sp_streq(xn, n)) continue;
+      w = x; wn++;
+    }
+    if (wn != 1) return 0;
+    int v = nt_ref(g->nt, w, "value");
+    if (v < 0 || !cr_value_boxed_pre(g, v)) return 0;
+    TyKind vt = comp_ntype(g->c, v);
+    return cr_is_poly(vt) || vt == TY_UNKNOWN;
+  }
+  if (k != NK_CallNode) return 0;
+  const char *cn = nt_str(g->nt, e, "name");
+  if (!cn) return 0;
+  int r = nt_ref(g->nt, e, "receiver");
+  TyKind rt = r >= 0 ? comp_ntype(g->c, r) : TY_UNKNOWN;
+  /* An index read of a pinned (boxed) container answers the stored ELEMENT. */
+  if (sp_streq(cn, "[]") && cr_recv_pin_kind(g, r)) return 1;
+  if (cr_getter_answers_boxed_ivar(g, e)) return 1;
+  Scope *cs = cr_callee_scope(g, cn, rt, r < 0);
+  if (cs) {
+    char k2[160];
+    cr_pin_scope_key(k2, sizeof k2, cs, cn);
+    if (nameset_has(&g->returns_boxed, k2)) return 1;
+    if (nameset_has(&g->returns_boxed_nil, k2)) return 1;
+  }
+  if (r >= 0 && ty_is_object(rt)) {
+    int cid = ty_object_class(rt);
+    for (int anc = cid; anc >= 0 && anc < g->c->nclasses;
+         anc = cr_emitted_parent(g, &g->c->classes[anc])) {
+      for (int si = 1; si < g->c->nscopes; si++) {
+        Scope *s2 = &g->c->scopes[si];
+        if (s2->class_id != anc || s2->is_cmethod || !s2->name ||
+            !sp_streq(s2->name, cn)) continue;
+        char k2[160];
+        cr_pin_scope_key(k2, sizeof k2, s2, cn);
+        if (nameset_has(&g->returns_boxed, k2)) return 1;
+        if (nameset_has(&g->returns_boxed_nil, k2)) return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+static void cr_scan_returns_boxed_nil(CrGen *g) {
+  int changed = 1;
+  while (changed) {
+    changed = 0;
+    for (int si = 1; si < g->c->nscopes; si++) {
+      Scope *s = &g->c->scopes[si];
+      if (s->def_node < 0 || !s->name || s->name[0] == '_') continue;
+      if (s->is_proc_form) continue;
+      char k[160];
+      cr_pin_scope_key(k, sizeof k, s, s->name);
+      if (nameset_has(&g->returns_boxed_nil, k)) continue;
+      int all_ok = 1, has_value = 0;
+      for (int id = 0; id < g->nt->count; id++) {
+        if (nt_kind(g->nt, id) != NK_ReturnNode) continue;
+        Scope *rs = comp_scope_of(g->c, id);
+        if (rs != s) continue;
+        int args = nt_ref(g->nt, id, "arguments");
+        int aval = -1;
+        if (args >= 0 && sp_streq(nt_type(g->nt, args), "ArgumentsNode")) {
+          int an = 0;
+          const int *av = nt_arr(g->nt, args, "arguments", &an);
+          if (an == 1) aval = av[0];
+        }
+        int leaf_nil = aval >= 0 && nt_kind(g->nt, aval) == NK_NilNode;
+        if (aval < 0 || (!leaf_nil && !cr_value_boxed_pre(g, aval))) {
+          all_ok = 0;
+          break;
+        }
+        if (!leaf_nil) has_value = 1;
+      }
+      if (all_ok && s->body >= 0) {
+        int tail = cr_tail_stmt(g, s->body);
+        if (tail >= 0) {
+          int leaf_nil = nt_kind(g->nt, tail) == NK_NilNode;
+          if (!leaf_nil && !cr_value_boxed_pre(g, tail)) all_ok = 0;
+          else if (!leaf_nil) has_value = 1;
+        }
+      }
+      if (all_ok && has_value) {
+        nameset_add_copy(&g->returns_boxed_nil, k);
+        changed = 1;
+      }
+    }
+  }
+}
+
 /* The same pre-pass for a method that answers the BOXED CONTAINER itself instead
    of one of its elements: `def items; []; end` and `def mix; @mix; end` emit a
    naked `Array(SpValue)` / `Hash(SpValue, SpValue)`, so the CALL is a pinned
@@ -6385,6 +6507,7 @@ static void cr_scan_pin_flow(CrGen *g) {
   /* After the container flows so chained `return f()` boundaries resolve in the
      fixpoint rounds (cr_scan_returns_boxed). */
   cr_scan_returns_boxed(g);
+  cr_scan_returns_boxed_nil(g);
   cr_scan_returns_container(g);
 }
 
@@ -22084,6 +22207,46 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     else           buf_puts(b, "SpValue.new(nil)");
     buf_puts(b, ")");
     return 1;
+  }
+  /* A member read on a call whose every return path answers a pinned-container
+     ELEMENT or a bare `nil` (`store_a.find_by_id(2).name`, registered by
+     cr_scan_returns_boxed_nil): Crystal types the call `SpValue | Nil`, so the
+     plain spelling fails to build with `undefined method 'name' for Nil`. Ruby
+     raises NoMethodError on the nil arm and reads the element otherwise, so the
+     receiver is evaluated once and the non-nil arm dispatches through the
+     seam, whose per-class arm for the element's class answers the reader. */
+  if (recv >= 0 && argc == 0 && block < 0 && name &&
+      nt_kind(g->nt, recv) == NK_CallNode &&
+      !(sp_streq(name, "to_s") || sp_streq(name, "inspect") ||
+        sp_streq(name, "class") || sp_streq(name, "nil?") ||
+        sp_streq(name, "==") || sp_streq(name, "!=") ||
+        sp_streq(name, "is_a?") || sp_streq(name, "kind_of?") ||
+        sp_streq(name, "instance_of?") || sp_streq(name, "object_id") ||
+        sp_streq(name, "hash") || sp_streq(name, "equal?") ||
+        sp_streq(name, "respond_to?") || sp_streq(name, "!"))) {
+    const char *cnm = nt_str(g->nt, recv, "name");
+    int crecv = nt_ref(g->nt, recv, "receiver");
+    TyKind crt = crecv >= 0 ? comp_ntype(g->c, crecv) : TY_UNKNOWN;
+    Scope *cs = cnm ? cr_callee_scope(g, cnm, crt, crecv < 0) : NULL;
+    if (!cs && cnm && crecv >= 0 && ty_is_object(crt))
+      cs = cr_method_scope_in_chain(g, cnm, ty_object_class(crt));
+    int boxed_nil = 0;
+    if (cs) {
+      char k[160];
+      cr_pin_scope_key(k, sizeof k, cs, cnm);
+      boxed_nil = nameset_has(&g->returns_boxed_nil, k);
+    }
+    if (boxed_nil) {
+      g->uses_send_any = 1;
+      g->uses_no_method_error = 1;
+      int t = g->tmp_seq++;
+      buf_printf(b, "(begin; __spbn%d = ", t);
+      cr_emit_expr(g, recv, b);
+      buf_printf(b, "; __spbn%d.nil? ? raise NoMethodError.new(\"undefined "
+                    "method '%s' for nil\") : sp_send_any(__spbn%d.not_nil!, "
+                    "\"%s\"); end)", t, name, t, name);
+      return 1;
+    }
   }
   /* Ruby's frozen state has no Crystal counterpart, and the boxed dispatch has
      no `frozen?` arm: the call reached sp_send_any and raised ArgumentError at

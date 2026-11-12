@@ -8293,6 +8293,45 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 927 (loop 46): a member read on a `SpValue | Nil` call answer (1 BUILDFAIL→PASS) (2026-11-12)
+
+`test/implicit_alloc_site_cache_helper_specialization` reads a Struct member off
+a lookup that answers nil on a miss (`store_a.find_by_id(2).name`). Its
+`find_by_id` returns an element of a widened `Array(SpValue)` on the hit path
+and a bare `nil` on the miss path, so Crystal types the call
+`SpValue | Nil` and the plain member read failed to build with
+`undefined method 'name' for Nil`. A new pre-pass,
+`cr_scan_returns_boxed_nil`, registers a method whose EVERY return path is a
+boxed element or a bare nil (fixpoint, so a method returning through such a
+call registers too), and `cr_emit_call_special` claims a zero-argument call on
+such a call's answer (identity/predicate names excluded, as in the other boxed
+arms), emitting
+
+```
+(begin; __spbnN = <call>; __spbnN.nil?
+   ? raise NoMethodError.new("undefined method 'name' for nil")
+   : sp_send_any(__spbnN.not_nil!, "name"); end)
+```
+
+so the non-nil arm reaches the per-class `sp_box_send` arm of the element's
+class and the nil arm raises Ruby's exact message (probe-verified).
+
+The value paths are answered by a NEW pre-pass predicate, `cr_value_boxed_pre`,
+not by `cr_returns_spvalue`: the latter is an emission-time question whose
+`cr_recv_boxed` counts a pinned CONTAINER read and a poly-array PARAMETER read
+as SpValues, so at pre-pass time it claimed `def ai(x); x; end` and routed
+`ai([1,2,3]).sum(0.0)` through `sp_send_any`. A 13-program subset caught four
+baselined PASSes going BUILDFAIL; the narrowed predicate (only an index read of
+a pinned container, a getter over a boxed ivar, a callee in
+`returns_boxed`/`returns_boxed_nil`, or a single-write local whose value is one
+of those with a POLY/unknown analyzer type) fixed it before landing.
+`test/implicit_alloc_site_cache_helper_specialization` BUILDFAIL→**PASS**;
+manifest delta exactly six programs, all re-run, the five baselined PASSes held
+(and five of the six now emit the new arm's shape) with 0 regressions. Gate
+green, no new DIFF. Counts at HEAD: **PASS 1,858 / DIFF 33 / EXITDIFF 2 /
+BUILDFAIL 130 / REFUSED 7,136**. Recorded in
+`experiments/2026-11-12-member-read-boxed-nil-call.md`.
+
 ### M3 iteration 926 (loop 45): a default-proc Hash in the boxed carrier (1 BUILDFAIL→PASS) (2026-11-11)
 
 `test/ivar_recv_before_boxed_index_hash_block` stores a default-proc hash in a
