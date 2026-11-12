@@ -867,6 +867,9 @@ typedef struct {
   int uses_match_any;  /* match? on a poly receiver was emitted; the runtime
                           dispatch over String/Symbol/Regex/user objects is
                           appended then. */
+  int uses_match_pos;  /* String#match/Regexp#match with a POSITION argument was
+                          emitted; the character-index offset helper (Ruby's
+                          negative-from-end rule) is appended then. */
   int uses_file_pipe_p; /* File.pipe? was emitted; the path/IO helper with the
                           ENOENT answer is appended then. */
   int uses_class_of_boxed; /* `.class` on a boxed value; the unboxing name
@@ -31393,6 +31396,48 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
     }
   }
 
+  /* Ruby's `str.match(re, pos)` / `re.match(str, pos)`: `pos` is a CHARACTER
+     index, negative counting from the end (-1 is the last character), and a
+     position past the end answers nil. Crystal's Regex#match takes an Int32
+     character index and treats a negative one as "no position", so the
+     negative rule and the Int64->Int32 narrowing live in sp_match_at. Only a
+     statically Integer position and a String/Regex pattern are claimed; a
+     String receiver's pattern may also be a String (Ruby converts it to a
+     regexp verbatim). A program that reads Regexp.last_match still records the
+     match in its backref slot. */
+  if (block < 0 && recv >= 0 && argc == 2 && sp_streq(name, "match") &&
+      !nt_safe_nav(g->nt, id) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    TyKind mrt = comp_ntype(g->c, recv);
+    TyKind mat = comp_ntype(g->c, argv[0]);
+    TyKind mpt = comp_ntype(g->c, argv[1]);
+    if (nt_kind(g->nt, recv) == NK_StringNode) mrt = TY_STRING;
+    if (nt_kind(g->nt, argv[0]) == NK_RegularExpressionNode) mat = TY_REGEX;
+    else if (nt_kind(g->nt, argv[0]) == NK_StringNode) mat = TY_STRING;
+    int m_rstr = mrt == TY_STRING;
+    int m_rreg = mrt == TY_REGEX;
+    int m_apat = mat == TY_REGEX || mat == TY_STRING;
+    if (mpt == TY_INT && ((m_rstr && m_apat) || (m_rreg && mat == TY_STRING))) {
+      g->uses_match_pos = 1;
+      if (g->uses_last_match)
+        buf_printf(b, "(begin SpLM.at(%d); SpLM.set(", cr_sp_sid(g, id));
+      buf_puts(b, "sp_match_at(");
+      if (m_rstr) {
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[0], b);
+      } else {
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ", ");
+        cr_emit_recv(g, recv, b);
+      }
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[1], b);
+      buf_puts(b, ")");
+      if (g->uses_last_match) buf_puts(b, ")) end)");
+      return;
+    }
+  }
   /* Record the match of `=~` / `match` in the SpLM backref slot when the
      program reads `Regexp.last_match` (see the last_match arm above). Crystal's
      own `$~` is not a readable frame slot, so the slot is the model. Only the
@@ -40824,6 +40869,16 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_file_pipe_p(x : IO::FileDescriptor) : Bool\n"
     "  x.info.type.pipe?\n"
+    "end\n\n");
+
+  if (g.uses_match_pos) buf_puts(&b,
+    "def sp_match_at(s : String, re : Regex, pos : Int) : Regex::MatchData?\n"
+    "  pos += s.size if pos < 0\n"
+    "  return nil if pos < 0 || pos > s.size\n"
+    "  re.match(s, pos.to_i32)\n"
+    "end\n"
+    "def sp_match_at(s : String, pat : String, pos : Int) : Regex::MatchData?\n"
+    "  sp_match_at(s, Regex.new(pat), pos)\n"
     "end\n\n");
 
   if (g.uses_match_any) {

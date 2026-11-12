@@ -1,12 +1,11 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 928: one-argument `count` on a union/poly
-receiver -- the gated `sp_count_x_any`, one arm per kind (Array/Range/Iterator
-count equal elements, a Hash-each Iterator's Tuple rebuilds Ruby's pair Array,
-a String a character set, a Hash pairs, the scalar kinds Ruby's NoMethodError),
-claimed on `sp_count0`'s union predicate plus `!cr_any_method_named(g, "count")`
--- 1 BUILDFAIL->PASS)
-Base commit: `2e4254e9a` (iteration 927; this commit adds 928)
+Last updated: 2026-11-12 (iteration 929: `String#match`/`Regexp#match` with a
+POSITION argument -- the gated `sp_match_at` applies Ruby's CHARACTER offset
+(negative counts from the end, past-the-end is nil) and narrows the Int64
+position to Crystal's Int32, with the `Regexp.last_match` recording kept --
+1 BUILDFAIL->PASS)
+Base commit: `3866597fc` (iteration 928; this commit adds 929)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -19,9 +18,9 @@ the 1,797-baseline; that earlier baseline was adopted from the FULL run
 880–916 (no PASS regression), and the three owed inventory rows were
 reconciled at this adoption (`test_dir_entries_children` and
 `test_ivar_recv_before_boxed_index_user_brackets` added,
-`test_nil_narrowing_flag_window` removed). **1,859 at HEAD** (iterations 917–928
+`test_nil_narrowing_flag_window` removed). **1,860 at HEAD** (iterations 917–929
 landed after the run; 921 added one, 922 two, 923 one, 924 one, 925 one, 926
-one and 927 one). The pre-adoption history follows:
+one, 927 one, 928 one and 929 one). The pre-adoption history follows:
 **1,837 at HEAD** (iterations 880,
 881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896, 897,
 898, 899 and 901 landed after it, and iteration 900; iteration 886
@@ -68,7 +67,7 @@ container unboxes through `sp_unbox_as`, a poly slot keeps the boxed value, a
 Symbol slot reads `raw.as(Symbol)`, and a boxed carrier is refused by name), so
 `instance_variable_set(:@a, [7])` is no longer silently dropped; DIFF
 **33** (0 fixable; `test_comparator_block_arity`'s row is still owed at the
-next adoption); BUILDFAIL **130 at HEAD** (iteration 927 adds the PASS);
+next adoption); BUILDFAIL **128 at HEAD** (iteration 929 adds the PASS);
 EXITDIFF 2; BUILDTIMEOUT 0;
 REFUSED **7,136** (2,023 emitted). Corpus is
 **9,159** programs. `test/crystal_corpus_baseline.txt` is re-baselined from run
@@ -859,17 +858,28 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **re-survey the M3 BUILDFAIL frontier** over the driver's next full corpus
-run. The last measured clusters are all parked, so run
+Next: **`test/issue_3035` (9 lines): top-level `self`.** Its first error is
+Crystal's `there's no self in this scope`: the emitter spells a top-level
+`p self.class` as `self.class`. CRuby's top-level `self` is the `main` object
+of class Object, and the program's four lines all follow from that
+(`Object`, then `NameError` / `uninitialized constant MissingXYZ` from
+`self.class.const_get(:MissingXYZ)`, then `Object` from a top-level
+`def topm; self.class; end`). The gated `sp_const_get` already raises Ruby's
+NameError text for a missing const, so the pieces are a top-level-`self`
+spelling whose `.class` answers Object's class value and the class-value
+`const_get` arm — measure both by hand-patching the emitted `.cr` first.
+Fallback if it turns out multi-seam: the survey singleton
+`test_bundle_file_a`'s `File.binread`/`File.binwrite` (Crystal has no such class
+methods; `binread` on a directory must raise Ruby's `Errno::EISDIR`, `binwrite`
+answers the byte count) — that program is a 119-line bundle, so check the whole
+program's remaining seams before landing it.
 
-```sh
-scripts/crystal_buildfail_survey.sh <run-dir>            # largest first-error cluster
-```
-
-on the newest run directory and take the largest cluster or singleton whose
-family is NOT in the parked list below. Compare the names against the parked
-items before measuring anything; the previous survey's head was
-`test/boxed_count_value` (landed at iteration 928), so the next head is new.
+The re-survey at iteration 929 (run `20261112-001056`, 131 BUILDFAIL rows)
+found every >= 2 cluster still parked (`[] for Int64`, the boxed-hash `[]=`
+key/value kinds, `Pointer#copy_from`, `Array(Int64)#<<`) and 121 singletons;
+the parked singletons are listed below, and every other singleton is < 30%
+likely to be a one-seam rung (the slice/chunk Hash pair-block family, the
+non-local-return family, the Method/class-value families, `File::LOCK_EX`).
 
 Then (bookkeeping at the next ADOPTION, not before): `test/comparator_block_arity`
 is a DIFF (iteration 921) whose inventory row (family `sort-order`, structural)
@@ -901,6 +911,15 @@ Planned residual from iteration 915 (no corpus program): an
 still refuses by name — it needs an `sp_boxed_hash` helper (or the boxed
 container model).
 
+> Measured and landed at iteration 929: `test_str_match_position` —
+> `String#match(re, pos)` / `Regexp#match(str, pos)` through the gated
+> `sp_match_at` (Ruby's CHARACTER offset: negative counts from the end, `-1`
+> the last character, past-the-end nil; the Int64 position narrows to Crystal's
+> Int32) with the `Regexp.last_match` recording still wrapped around it — see
+> `experiments/2026-11-12-match-with-position.md`. Manifest delta exactly that
+> program; a 24-program `match(..., pos)` subset re-ran with the target the only
+> transition, no regression, no new DIFF. Residual (no corpus program):
+> `sp_match_p`'s negative offset still converts with `bytesize`, not `size`.
 > Measured and landed at iteration 928: `test/boxed_count_value` — the gated
 > `sp_count_x_any`, one arm per kind (Array/Range/Iterator count equal elements,
 > the Hash-each Iterator's Tuple rebuilds Ruby's `[key, value]` pair Array, a

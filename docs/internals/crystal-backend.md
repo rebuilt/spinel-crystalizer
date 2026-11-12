@@ -8332,6 +8332,37 @@ green, no new DIFF. Counts at HEAD: **PASS 1,858 / DIFF 33 / EXITDIFF 2 /
 BUILDFAIL 130 / REFUSED 7,136**. Recorded in
 `experiments/2026-11-12-member-read-boxed-nil-call.md`.
 
+### M3 iteration 929 (loop 48): `match(re, pos)` with Ruby's character offset (1 BUILDFAIL→PASS) (2026-11-12)
+
+`test/str_match_position` calls `String#match(re, pos)` three times. The
+`match?` twin already went through `sp_match_p`, but the `match` calls fell to
+the generic path and were emitted as `"hello".match(/h/, 1_i64)`, which Crystal
+rejects — `Regex#match`'s position parameter is an `Int32`:
+
+```
+Error: expected argument #4 to 'Regex::MatchData.new' to be Int32,
+       not (Int32 | Int64)
+```
+
+Probing the position semantics showed Crystal and Ruby agree on the unit (the
+CHARACTER index, `"héllo".match(/./, 1)` is "é" in both) and on a position past
+the end (nil), but disagree on a negative one: Crystal answers nil where Ruby
+counts from the end (`-1` is the last character, `-size` the first, below that
+nil). The new gated `sp_match_at` applies that rule and the narrowing, and the
+new `cr_emit_call` arm claims a two-argument `match` whose receiver is a String
+(pattern String or Regex) or a Regex (subject String) with a statically Integer
+position; a program that reads `Regexp.last_match` still wraps the helper in
+`SpLM.set` so the backref is recorded. `sp_match_p` is untouched, so no other
+program's emitted text changes.
+
+`test/str_match_position` BUILDFAIL→**PASS**, byte-identical to CRuby; manifest
+delta exactly that program; the 24-program `match(..., …)` subset re-ran with
+the target the only transition, no regression and no new DIFF. Residual, reached
+by no corpus program: `sp_match_p`'s negative offset still converts with
+`bytesize` rather than `size`. Counts at HEAD: **PASS 1,860 / DIFF 33 /
+EXITDIFF 2 / BUILDFAIL 128 / REFUSED 7,136**. Recorded in
+`experiments/2026-11-12-match-with-position.md`.
+
 ### M3 iteration 928 (loop 47): `count(x)` on a union/boxed receiver (+1 PASS) (2026-11-12)
 
 `test/boxed_count_value` reads a Hash, a Range, an Enumerator and an Array out
