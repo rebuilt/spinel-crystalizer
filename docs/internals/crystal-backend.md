@@ -8293,6 +8293,36 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 924 (loop 43): a POLY local's ordered comparison keeps its operator's object answer (1 BUILDFAIL→PASS) (2026-11-11)
+
+`test/poly_user_relop_object_result` compares a value a user operator BUILT:
+`class Img; def >(o) = Img.new(@v > o ? 255 : 0); end` and
+`def mk(x) = x > 2 ? Img.new(x) : [x]`, so `a = mk(5)` is a TY_POLY local that
+Crystal types `Img | Array(Int64)`. `a > 3` then fails to resolve —
+`Array(Int64)#>` only takes an `Array(T)` operand — and iteration 922's
+`sp_rel_any` gate deliberately skipped a TY_POLY local because its class arm
+guarded the operand with `y.is_a?(<class>)`, which refuses the scalar
+`Img#>(o)` is written to accept.
+
+Two pieces, both hand-patched against CRuby first. `cr_is_poly_local` (a plain
+local the analyzer left `TY_POLY`, not a parameter or block parameter) joins the
+gate; `sp_rel_any` is generic, so Crystal specializes it per call site — with
+`x : Img | Array(Int64)` the `Int`/`Float`/`String` arms are eliminated and the
+answer type is `Img`, which is why `(a > 3).v` resolves — and the `Array` member
+reaches the helper's `else`, Ruby's `undefined method '>' for an instance of
+Array`. The class arm drops its `y.is_a?(<class>)` guard when EVERY emitted
+operator of that class has an untyped (POLY/UNKNOWN) parameter, so `Img#>(3)` is
+called with the operand Ruby passes; a mixed family keeps the guarded shape.
+
+`test/poly_user_relop_object_result` BUILDFAIL→**PASS**, byte-identically to
+CRuby. Manifest delta is exactly 5 programs, all re-run through the corpus
+harness (5 PASS): the target, `test_exc_stack_window_cleared` (a POLY local's
+`>` now dispatched), and three whose helper text changed
+(`test_call_plan_poly_operator_override`, `test_chunk_slice_float`,
+`test_time_cmp_nilable_operand`). 0 PASS regressions, 0 new DIFF. Gate green.
+Counts at HEAD: **PASS 1,855 / DIFF 34 / BUILDFAIL 132 / REFUSED 7,136**.
+Recorded in `experiments/2026-11-11-poly-local-relop-object-answer.md`.
+
 ### M3 iteration 923 (loop 42): a block parameter's ordered comparison, and Ruby's instance `===` (1 BUILDFAIL→PASS) (2026-11-11)
 
 `test/call_plan_poly_operator_override` compares an element of

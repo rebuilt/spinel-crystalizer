@@ -6420,6 +6420,22 @@ static int cr_is_poly_block_param(CrGen *g, int id) {
   return cr_is_poly(lv->type);
 }
 
+/* True when `id` is a read of a plain LOCAL the analyzer left TY_POLY: a call
+   that answers one of several kinds (`def mk(x) = x > 2 ? Img.new(x) : [x]`)
+   bound to one name. Crystal sees that union for the whole program, so an
+   ordered comparison of such a local cannot resolve (`Array(Int64)#>(Int64)`).
+   A parameter and a block parameter have their own predicates above. */
+static int cr_is_poly_local(CrGen *g, int id) {
+  if (id < 0) return 0;
+  if (nt_kind(g->nt, id) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, id, "name");
+  if (!n) return 0;
+  Scope *sc = comp_scope_of(g->c, id);
+  LocalVar *lv = sc ? scope_local(sc, n) : NULL;
+  if (!lv || lv->is_param || lv->is_block_param) return 0;
+  return cr_is_poly(lv->type);
+}
+
 /* True when `id` is a read that can answer nil in Ruby -- a `[]` index into a
    Hash or Array, or a parenthesised copy of one. These are the expressions whose
    value is `T?` on the Crystal side, so a local bound from one must be declared
@@ -17126,19 +17142,21 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
        compares numbers/strings/symbols, or raises its ArgumentError /
        NoMethodError. `sp_rel_any` dispatches at run time on the receiver's
        kind, exactly as the `+`/`-`/`*` helpers do for arithmetic.
-       Only the shapes whose element kinds are STATICALLY KNOWN are claimed: a
-       mixed-literal element read, or a union PARAMETER (whose Crystal
-       instantiations are the concrete call-site types). A TY_POLY local bound
-       from a call is left to its existing path: its members are unknown, and a
-       user operator that accepts a scalar operand (`Img#>(Integer)`) cannot be
-       guarded by class without changing its answer. */
+       Only the shapes whose receiver emits as a Crystal union or whose element
+       kinds are STATICALLY KNOWN are claimed: a mixed-literal element read, a
+       union PARAMETER or POLY block parameter (whose Crystal instantiations are
+       the concrete call-site types), and a plain TY_POLY LOCAL bound from a call
+       (`a = mk(5)` where `mk` answers `Img | Array(Int64)`). The helper is
+       generic, so Crystal specializes it per call site and the arms the union
+       cannot reach are eliminated; the answer type is that specialization's. */
     if ((sp_streq(name, "<") || sp_streq(name, ">") ||
          sp_streq(name, "<=") || sp_streq(name, ">=")) &&
         argc == 1 && block < 0 && recv >= 0 &&
         !cr_node_is_spvalue(g, recv) && !cr_node_is_spvalue(g, argv[0]) &&
         (cr_mixed_lit_elem(g, recv) || cr_mixed_lit_elem(g, argv[0]) ||
          cr_is_union_param(g, recv) || cr_is_union_param(g, argv[0]) ||
-         cr_is_poly_block_param(g, recv) || cr_is_poly_block_param(g, argv[0])) &&
+         cr_is_poly_block_param(g, recv) || cr_is_poly_block_param(g, argv[0]) ||
+         cr_is_poly_local(g, recv) || cr_is_poly_local(g, argv[0])) &&
         !ty_is_array(comp_ntype(g->c, recv)) &&
         !ty_is_hash(comp_ntype(g->c, recv)) &&
         comp_ntype(g->c, recv) != TY_STRING &&
@@ -36775,9 +36793,34 @@ char *codegen_program_crystal(const NodeTable *nt) {
       /* The operand is narrowed to the receiver class before the class's own
          operator is called: a union would not type check inside its body, and
          a value of another kind is not what the mixed-literal shape produces
-         (it falls to Ruby's ArgumentError instead of a build error). */
-      buf_printf(&b, "    if y.is_a?(%s)\n", cb);
-      buf_puts(&b, "      case op\n");
+         (it falls to Ruby's ArgumentError instead of a build error). An UNTYPED
+         (POLY/UNKNOWN) parameter is the exception: Ruby's method takes the
+         operand as it is (`Img#>(o)` compares against a scalar), so guarding
+         that arm by the receiver class would refuse a legal call. When EVERY
+         emitted arm is untyped the class-wide guard is dropped; a mixed family
+         keeps the conservative shape. */
+      int arms = 0, untyped = 0;
+      for (int oi = 0; oi < 4; oi++) {
+        static const char *const OPS[4] = { "<", "<=", ">", ">=" };
+        Scope *sc = cr_method_scope_in_chain(&g, OPS[oi], ci);
+        if (!sc || sc->class_id != ci || sc->nparams != 1) continue;
+        if (sc->rest_idx >= 0 || sc->npost_rest > 0 || sc->kwrest_idx >= 0 ||
+            sc->blk_param)
+          continue;
+        LocalVar *lv = sc->pnames && sc->pnames[0] ? scope_local(sc, sc->pnames[0]) : NULL;
+        TyKind pt = lv ? lv->type : TY_UNKNOWN;
+        if (pt != TY_POLY && pt != TY_UNKNOWN) {
+          if (!ty_is_object(pt)) continue;
+          int dc = ty_object_class(pt);
+          if (dc != ci && !cr_class_ancestor(&g, ci, dc)) continue;
+        } else {
+          untyped++;
+        }
+        arms++;
+      }
+      int unguarded = arms > 0 && untyped == arms;
+      if (!unguarded) buf_printf(&b, "    if y.is_a?(%s)\n", cb);
+      buf_puts(&b, unguarded ? "    case op\n" : "      case op\n");
       for (int oi = 0; oi < 4; oi++) {
         static const char *const OPS[4] = { "<", "<=", ">", ">=" };
         Scope *sc = cr_method_scope_in_chain(&g, OPS[oi], ci);
@@ -36796,7 +36839,8 @@ char *codegen_program_crystal(const NodeTable *nt) {
       }
       buf_puts(&b,
         "      else raise NoMethodError.new(\"undefined method '#{op}' for #{sp_rel_recv_name(x)}\")\n"
-        "      end\n"
+        "      end\n");
+      if (!unguarded) buf_puts(&b,
         "    else\n"
         "      sp_rel_fail(x, y)\n"
         "    end\n");
