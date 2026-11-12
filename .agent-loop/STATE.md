@@ -1,13 +1,12 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 927: a member read on a `SpValue | Nil`
-call answer -- `cr_scan_returns_boxed_nil` registers a method whose every
-return path is a boxed element or a bare nil, and a zero-argument member read
-on such a call checks the nil arm (Ruby's `NoMethodError`) and dispatches
-through `sp_send_any`; the pre-pass value test is its own narrowed predicate
-because `cr_returns_spvalue` is emission-time and claimed a poly-array
-parameter -- 1 BUILDFAIL->PASS)
-Base commit: `c7f168412` (iteration 926; this commit adds 927)
+Last updated: 2026-11-12 (iteration 928: one-argument `count` on a union/poly
+receiver -- the gated `sp_count_x_any`, one arm per kind (Array/Range/Iterator
+count equal elements, a Hash-each Iterator's Tuple rebuilds Ruby's pair Array,
+a String a character set, a Hash pairs, the scalar kinds Ruby's NoMethodError),
+claimed on `sp_count0`'s union predicate plus `!cr_any_method_named(g, "count")`
+-- 1 BUILDFAIL->PASS)
+Base commit: `2e4254e9a` (iteration 927; this commit adds 928)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -20,7 +19,7 @@ the 1,797-baseline; that earlier baseline was adopted from the FULL run
 880–916 (no PASS regression), and the three owed inventory rows were
 reconciled at this adoption (`test_dir_entries_children` and
 `test_ivar_recv_before_boxed_index_user_brackets` added,
-`test_nil_narrowing_flag_window` removed). **1,858 at HEAD** (iterations 917–927
+`test_nil_narrowing_flag_window` removed). **1,859 at HEAD** (iterations 917–928
 landed after the run; 921 added one, 922 two, 923 one, 924 one, 925 one, 926
 one and 927 one). The pre-adoption history follows:
 **1,837 at HEAD** (iterations 880,
@@ -860,29 +859,23 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: `test/boxed_count_value` — a BUILDFAIL singleton the iteration-926 survey
-names (`undefined method 'count' for Int64 (compile-time type is
-(Indexable::ItemIterator(Array(Int64 | Nil), Int64) | Int64))`). The program
-reads a Hash, a Range, an Enumerator and a String out of a mixed literal
-(`[{ a: 1, b: 2 }, 0][0]`) and calls `count(x)` on each; the reads are
-`SpValue | Int64` unions, so no single Crystal `count` applies. Iteration 787's
-`sp_count0` already answers the ZERO-argument form per kind; this item needs
-its one-argument twin, a gated `sp_count_x_any(x, arg)` dispatching on the
-runtime kind — Hash → the number of `[key, value]` pair Arrays equal to the
-argument (Ruby's `count(obj)` on a Hash counts pairs), Range → members equal to
-the argument, Enumerator/Iterator → values equal, String → occurrences of the
-String argument (overlapping? no: Ruby counts non-overlapping occurrences),
-Array → `count(arg)`, else Ruby's NoMethodError. Measure with a hand-patched
-emit first (the receiver/argument evaluation order and the String arm are the
-places this usually diverges), then gate the emission on the same union-receiver
-shapes `sp_count0` uses and re-run every `.count` program (30) plus the
-`test_*count*` subset.
+Next: **re-survey the M3 BUILDFAIL frontier** over the driver's next full corpus
+run. The last measured clusters are all parked, so run
 
-Then (no work, bookkeeping only): `test/comparator_block_arity` is a DIFF
-(iteration 921) whose inventory row (family `sort-order`, structural) is OWED at
-the next adoption. Its remaining line is the one-parameter
-`sort { |x| x.length }`, an INCONSISTENT comparator whose CRuby answer is
-qsort-algorithm-defined.
+```sh
+scripts/crystal_buildfail_survey.sh <run-dir>            # largest first-error cluster
+```
+
+on the newest run directory and take the largest cluster or singleton whose
+family is NOT in the parked list below. Compare the names against the parked
+items before measuring anything; the previous survey's head was
+`test/boxed_count_value` (landed at iteration 928), so the next head is new.
+
+Then (bookkeeping at the next ADOPTION, not before): `test/comparator_block_arity`
+is a DIFF (iteration 921) whose inventory row (family `sort-order`, structural)
+is OWED when the baseline is re-baselined; its remaining line is the
+one-parameter `sort { |x| x.length }`, an INCONSISTENT comparator whose CRuby
+answer is qsort-algorithm-defined.
 
 Residual from iterations 917–918 (no corpus program): `sp_concat_n`'s generic
 body `d.each { |x| r.concat(x) }` still cannot take a plain String receiver
@@ -908,6 +901,15 @@ Planned residual from iteration 915 (no corpus program): an
 still refuses by name — it needs an `sp_boxed_hash` helper (or the boxed
 container model).
 
+> Measured and landed at iteration 928: `test/boxed_count_value` — the gated
+> `sp_count_x_any`, one arm per kind (Array/Range/Iterator count equal elements,
+> the Hash-each Iterator's Tuple rebuilds Ruby's `[key, value]` pair Array, a
+> String a character set, a Hash pairs, the scalar kinds Ruby's NoMethodError
+> and a user class its own `count`), claimed on `sp_count0`'s union receiver
+> predicate plus `!cr_any_method_named(g, "count")` (two baselined PASSes define
+> their own `count` on a poly receiver) — see
+> `experiments/2026-11-12-boxed-count-value.md`. Manifest delta exactly that
+> program, all 315 `.count`/`count`-named programs re-run, 0 regressions.
 > Measured and landed at iteration 927: a member read on a call whose every
 > return path is a boxed element or a bare nil (a new
 > `cr_scan_returns_boxed_nil` plus a `cr_value_boxed_pre` pre-pass predicate,

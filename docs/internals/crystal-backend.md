@@ -8332,6 +8332,35 @@ green, no new DIFF. Counts at HEAD: **PASS 1,858 / DIFF 33 / EXITDIFF 2 /
 BUILDFAIL 130 / REFUSED 7,136**. Recorded in
 `experiments/2026-11-12-member-read-boxed-nil-call.md`.
 
+### M3 iteration 928 (loop 47): `count(x)` on a union/boxed receiver (+1 PASS) (2026-11-12)
+
+`test/boxed_count_value` reads a Hash, a Range, an Enumerator and an Array out
+of mixed literals; the two element reads whose element is an iterator or an
+array stay `Iterator | Int64` / `Array | Int64` at emission, where the argument
+also matches the `Int64` member, so Crystal has no `count`:
+`undefined method 'count' for Int64 (compile-time type is
+(Indexable::ItemIterator(Array(Int64), Int64) | Int64))`.
+
+The new gated `sp_count_x_any` (one arm per KIND, since Crystal resolves a
+union argument member by member and a generic fallback would re-type-check the
+body against every member) answers Ruby's per-kind rule — Array/Range/Iterator
+count equal elements (a Hash-each Iterator yields a Tuple, so a `Tuple` arm
+rebuilds Ruby's `[key, value]` pair Array), a String counts characters from its
+argument's set (a non-String argument is Ruby's conversion TypeError), a Hash
+counts equal pairs, and the scalar kinds with no `count` raise Ruby's exact
+NoMethodError. The call-site gate is `sp_count0`'s union/poly/unknown receiver
+predicate plus `!cr_any_method_named(g, "count")`: two baselined PASSes
+(`test_share_strings_builtin_fallback_arguments`,
+`test_symbol_reopen_string_names`) define their own `count` on a poly receiver
+and were claimed without that guard in the first measured version. A definite
+Hash receiver keeps the existing `sp_hash_count` arm.
+
+`test/boxed_count_value` BUILDFAIL→**PASS**; manifest delta exactly that
+program, and all 315 `.count`/`count`-named programs were re-run with 0
+regressions. Gate green. Counts at HEAD: **PASS 1,859 / DIFF 33 / EXITDIFF 2 /
+BUILDFAIL 129 / REFUSED 7,136**. Recorded in
+`experiments/2026-11-12-boxed-count-value.md`.
+
 ### M3 iteration 926 (loop 45): a default-proc Hash in the boxed carrier (1 BUILDFAIL→PASS) (2026-11-11)
 
 `test/ivar_recv_before_boxed_index_hash_block` stores a default-proc hash in a

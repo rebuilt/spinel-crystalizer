@@ -503,6 +503,9 @@ typedef struct {
                            per-class writer over already-declared ivars). */
   int uses_count0;      /* zero-argument `count` on a union/poly receiver went
                            through sp_count0 (Ruby's arity/NoMethodError arms). */
+  int uses_count_x;     /* one-argument `count` on a union/poly receiver, or on
+                           a definite Hash with an array argument, went through
+                           sp_count_x_any (Ruby's pair/element arms). */
   int uses_enum_count;  /* `count` on a blockless pair Enumerator: the runtime
                            wrapper's gated class reopen (Ruby's Enumerable#count). */
   int uses_mut_prepend; /* `prepend` on a maybe-SpStr receiver went through
@@ -23322,6 +23325,25 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
+  /* One-argument `count` on a union/poly receiver: Ruby dispatches on the
+     runtime class (an Array/Range/Iterator counts equal elements, a String
+     counts characters from its argument's set, a Hash counts its [key, value]
+     PAIRS), where Crystal has no `count` for the scalar union member and its
+     Hash compares against the yielded Tuple. A definite Hash receiver is
+     already claimed by the `sp_hash_count` arm below, and a user method of the
+     name keeps the call path. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "count") &&
+      (srt == TY_POLY || srt == TY_UNKNOWN || cr_value_emitted_union(g, recv)) &&
+      !cr_user_method_ok(g, name, srt, 0) && !cr_any_method_named(g, "count")) {
+    g->uses_count_x = 1;
+    g->uses_no_method_error = 1;
+    buf_puts(b, "sp_count_x_any(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* A begin/rescue VALUE (`e = begin; h.fetch(k); rescue KeyError => x; x;
      end`) has the Crystal type `body | rescued exception`, where the analyzer
      types it as the exception alone. The exception-only surface (message,
@@ -38069,6 +38091,106 @@ char *codegen_program_crystal(const NodeTable *nt) {
         buf_printf(&b, "def sp_count0(x : %s) : SpValue\n  sp_box(x.count)\nend\n", cb9);
       else
         buf_printf(&b, "def sp_count0(x : %s) : SpValue\n"
+                       "  raise NoMethodError.new(\"undefined method 'count' for an instance of %s\")\nend\n",
+                   cb9, cl9->name ? cl9->name : "");
+    }
+    buf_puts(&b, "\n");
+  }
+
+  /* One-argument `count` on a union/poly receiver (see the call-site arm
+     above). Ruby's count answers an Integer: an Array/Range/Iterator counts
+     equal elements, a String counts characters from its argument's set (a
+     non-String argument is Ruby's conversion TypeError), and a Hash counts
+     equal [key, value] PAIRS -- Crystal's Enumerable#count compares against the
+     yielded Tuple and answers 0 for a Ruby pair Array. A definite Hash receiver
+     is served by the separate `sp_hash_count` arm, but a Hash reached through
+     a union lands here. One arm per KIND because Crystal resolves a union
+     argument member by member, and a generic fallback would re-type-check the
+     body against every member (the same reason sp_count0 spells them out).
+     Appended only when used. */
+  if (g.uses_count_x) {
+    int obj_ci9 = comp_class_index(c, "Object");
+    int has_obj_count9 = 0;
+    for (int s9 = 1; obj_ci9 >= 0 && s9 < c->nscopes; s9++)
+      if (c->scopes[s9].class_id == obj_ci9 && c->scopes[s9].name &&
+          sp_streq(c->scopes[s9].name, "count")) has_obj_count9 = 1;
+    buf_puts(&b,
+      "class TypeError < Exception\n"
+      "end\n"
+      "def sp_count_arg_name(y) : String\n"
+      "  return \"nil\" if y.nil?\n"
+      "  \"an instance of #{sp_ruby_class_name(y)}\"\n"
+      "end\n"
+      "def sp_count_x_any(x : Array, v) : Int64\n"
+      "  x.count(v).to_i64\n"
+      "end\n"
+      "def sp_count_x_any(x : Range, v) : Int64\n"
+      "  x.count(v).to_i64\n"
+      "end\n"
+      "def sp_count_x_any(x : String, v) : Int64\n"
+      "  raise TypeError.new(\"no implicit conversion of #{sp_count_arg_name(v)} into String\") unless v.is_a?(String)\n"
+      "  x.count(v).to_i64\n"
+      "end\n"
+      "def sp_count_x_any(x : SpStr, v) : Int64\n"
+      "  sp_count_x_any(x.to_s, v)\n"
+      "end\n"
+      "def sp_count_x_any(x : Hash, v) : Int64\n"
+      "  n = 0_i64\n"
+      "  x.each { |(k, val)| n += 1 if [k, val] == v }\n"
+      "  n\n"
+      "end\n"
+      "def sp_count_elem(e, v) : Bool\n"
+      "  e == v\n"
+      "end\n"
+      "def sp_count_elem(e : Tuple, v) : Bool\n"
+      "  e.to_a == v\n"
+      "end\n"
+      "def sp_count_x_any(x : Iterator, v) : Int64\n"
+      "  n = 0_i64\n"
+      "  x.each { |e| n += 1 if sp_count_elem(e, v) }\n"
+      "  n\n"
+      "end\n"
+      "def sp_count_x_any(x : Int, v) : NoReturn\n"
+      "  raise NoMethodError.new(\"undefined method 'count' for an instance of Integer\")\n"
+      "end\n"
+      "def sp_count_x_any(x : Float, v) : NoReturn\n"
+      "  raise NoMethodError.new(\"undefined method 'count' for an instance of Float\")\n"
+      "end\n"
+      "def sp_count_x_any(x : Bool, v) : NoReturn\n"
+      "  raise NoMethodError.new(\"undefined method 'count' for an instance of TrueClass\")\n"
+      "end\n"
+      "def sp_count_x_any(x : Nil, v) : NoReturn\n"
+      "  raise NoMethodError.new(\"undefined method 'count' for nil\")\n"
+      "end\n"
+      "def sp_count_x_any(x : Char, v) : NoReturn\n"
+      "  raise NoMethodError.new(\"undefined method 'count' for an instance of String\")\n"
+      "end\n");
+    if (has_obj_count9) buf_puts(&b,
+      "def sp_count_x_any(x : Symbol, v) : Int64\n  x.count(v).to_i64\nend\n");
+    else buf_puts(&b,
+      "def sp_count_x_any(x : Symbol, v) : NoReturn\n"
+      "  raise NoMethodError.new(\"undefined method 'count' for an instance of Symbol\")\nend\n");
+    for (int ci9 = 0; ci9 < c->nclasses; ci9++) {
+      ClassInfo *cl9 = &c->classes[ci9];
+      if (cl9->is_native_class || cl9->def_node < 0 || cl9->is_struct ||
+          cl9->is_data || is_builtin_reopen(cl9->name) ||
+          comp_class_is_module(c, cl9))
+        continue;
+      char cb9[CR_CLASSNAME_CAP];
+      cr_emitted_class_name(c, ci9, cb9, sizeof cb9);
+      if (!cb9[0]) continue;
+      int has_count = 0;
+      for (int p9 = ci9, guard9 = 0;
+           p9 >= 0 && p9 < c->nclasses && guard9 < 64;
+           p9 = c->classes[p9].parent, guard9++)
+        for (int s9 = 1; s9 < c->nscopes && !has_count; s9++)
+          if (c->scopes[s9].class_id == p9 && !c->scopes[s9].is_cmethod &&
+              c->scopes[s9].name && sp_streq(c->scopes[s9].name, "count"))
+            has_count = 1;
+      if (has_count)
+        buf_printf(&b, "def sp_count_x_any(x : %s, v) : Int64\n  x.count(v).to_i64\nend\n", cb9);
+      else
+        buf_printf(&b, "def sp_count_x_any(x : %s, v) : NoReturn\n"
                        "  raise NoMethodError.new(\"undefined method 'count' for an instance of %s\")\nend\n",
                    cb9, cl9->name ? cl9->name : "");
     }
