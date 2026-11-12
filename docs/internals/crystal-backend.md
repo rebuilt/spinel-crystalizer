@@ -8293,6 +8293,45 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 922 (loop 41): ordered comparisons on a poly/union value (2 BUILDFAIL→PASS) (2026-11-11)
+
+`test/poly_user_relop_no_coerce` compares elements of a mixed literal
+(`vals = [Money.new(1), 3, Euro.new(5), 2.5]`): Crystal types every read as the
+element union `Float64 | Int64 | Money`, so `<`/`>`/`<=`/`>=` do not resolve
+(`expected argument #1 to 'Float64#<' ... not (Float64 | Int64 | Money)`). Two
+later seams showed up once that compiled: `lt(a, b) = a < b` on union
+parameters was emitted as `sp_box(a) < sp_box(b)`, whose `sp_scalar_cmp` raises
+for a user object (Money defines `<`, not `<=>`), and
+`vals.select { |v| v.is_a?(Money) }` keeps the element union, so the chained
+`sort` block and `map(&:c)` still saw it.
+
+The new gated `sp_rel_any(x, y, op)` is one runtime dispatch on the receiver's
+kind: Int/Float compare numerically (across the kinds), String/Symbol/Time
+compare, a program class that defines an ordered operator gets a `case` arm
+(with the operand narrowed to the receiver class; a subclass answers through
+its ancestor's arm) and every other kind raises Ruby's
+`NoMethodError: undefined method '<' for ...`, while an incompatible scalar
+operand raises Ruby's `ArgumentError: comparison of A with b failed` (the
+message surface was probed against CRuby 4.0.9). The emit trigger is claimed
+only for shapes whose element kinds are statically known — a mixed-literal
+element read, or a union parameter — so a `TY_POLY` local bound from a call (a
+user operator that legitimately takes a scalar, `Img#>(Integer)`) keeps its old
+path instead of a guard that would refuse the call.
+
+`cr_select_narrow_class` narrows a `select`/`filter`/`find_all` whose block
+VALUE is exactly `param.is_a?(C)`/`kind_of?`/`instance_of?` on a program class
+over a mixed literal: the result is `.map { |x| x.as(C) }` (a checked element
+cast; `as(Array(C))` is rejected by Crystal: "can't cast Array(A | B) to
+Array(A)").
+
+`test/poly_user_relop_no_coerce` and `test/time_cmp_nilable_operand`
+BUILDFAIL→**PASS**, byte-identically to CRuby. Manifest delta is exactly seven
+programs, all re-run through the corpus harness: five PASSes held, the two
+gains, and `test_poly_user_relop_object_result` held at BUILDFAIL (its own next
+seam is a union receiver that includes `Array`). Gate green, no new DIFF.
+Counts at HEAD: **PASS 1,853 / DIFF 34 / BUILDFAIL 134 / REFUSED 7,136**.
+Recorded in `experiments/2026-11-11-poly-user-relop-no-coerce.md`.
+
 ### M3 iteration 921 (loop 40): a comparator block's loose answer goes through Ruby's rb_cmpint (1 BUILDFAIL→PASS) (2026-11-11)
 
 `test/sort_block_nil_compare` answers its comparator with a mixed-literal

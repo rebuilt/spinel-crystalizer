@@ -3909,6 +3909,16 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       held, `test_comparator_block_arity` BUILDFAIL→DIFF on an algorithm-defined
       qsort order, inventory row owed at the next adoption), so HEAD reads
       **PASS 1,851 / DIFF 34 / BUILDFAIL 136 / REFUSED 7,136**.
+      Iteration 922 lands ordered comparisons on a poly/union value: the gated
+      `sp_rel_any` dispatches on the receiver's kind (numeric across kinds,
+      String/Symbol/Time, one arm per program class that defines an ordered
+      operator, Ruby's `NoMethodError`/`ArgumentError` texts) for a
+      mixed-literal element read or a union parameter, and
+      `cr_select_narrow_class` narrows a `select { |v| v.is_a?(C) }` over a
+      mixed literal with a checked element cast. That is 2 BUILDFAIL→PASS
+      (`test/poly_user_relop_no_coerce`, `test/time_cmp_nilable_operand`) over
+      a 7-program manifest delta, all re-run (five PASSes held, no new DIFF),
+      so HEAD reads **PASS 1,853 / DIFF 34 / BUILDFAIL 134 / REFUSED 7,136**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

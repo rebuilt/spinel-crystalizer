@@ -648,6 +648,11 @@ typedef struct {
   int uses_sub_any;     /* `-` on a poly/union receiver went through
                            sp_sub_any (numeric difference, Array difference,
                            Ruby's NoMethodError for a receiver with no `-`). */
+  int uses_rel_any;     /* `<`/`>`/`<=`/`>=` on a poly/union value went through
+                           sp_rel_any (per-kind runtime dispatch: numbers and
+                           strings compare, a program class answers its own
+                           operator, a kind with no operator raises Ruby's
+                           NoMethodError). */
   int uses_readpartial; /* IO#readpartial went through sp_readpartial (Ruby's
                            negative-length ArgumentError before any read, ""
                            for 0, available bytes otherwise). */
@@ -16354,6 +16359,81 @@ static int cr_local_folded_range(CrGen *g, int recv) {
   return sel >= 0 && nt_kind(g->nt, sel) == NK_RangeNode;
 }
 
+/* An array literal (inline, or a local whose only write is one) whose elements
+   do not all share one kind: Crystal types every read as the element union. */
+static int cr_mixed_literal_array(CrGen *g, int id) {
+  int arr = cr_array_literal_of(g, id);
+  if (arr < 0) return 0;
+  int n = 0;
+  const int *els = nt_arr(g->nt, arr, "elements", &n);
+  if (n < 2) return 0;
+  for (int i = 1; i < n; i++)
+    if (comp_ntype(g->c, els[i]) != comp_ntype(g->c, els[0])) return 1;
+  return 0;
+}
+
+/* Is this read a constant-index element of a MIXED array literal (an inline
+   literal, or a local whose only write is one)? Crystal types every read of the
+   literal as the element union, so a comparison on it cannot resolve natively.
+   The literal's element kinds differ by construction, which is what the
+   analyzer's kind cannot say. */
+static int cr_mixed_lit_elem(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm || !sp_streq(nm, "[]")) return 0;
+  int r = nt_ref(g->nt, id, "receiver");
+  if (r < 0) return 0;
+  int argc = 0;
+  call_args(g->nt, id, &argc);
+  if (argc != 1) return 0;
+  return cr_mixed_literal_array(g, r);
+}
+
+/* The class a `select { |v| v.is_a?(C) }` block proves its elements are: the
+   block's VALUE must be exactly an is_a?/kind_of?/instance_of? test on the
+   block parameter against a PROGRAM class constant. Ruby's select does not
+   narrow statically, so Crystal keeps the element union; the filtered array
+   holds only instances of C (and its subclasses), so the result may be
+   narrowed with a checked cast. Fills `out` with C's emitted name. */
+static int cr_select_narrow_class(CrGen *g, int block, char *out, size_t outn) {
+  if (block < 0 || nt_kind(g->nt, block) != NK_BlockNode) return 0;
+  int bps = nt_ref(g->nt, block, "parameters");
+  int inner = bps >= 0 ? nt_ref(g->nt, bps, "parameters") : -1;
+  int pn = 0;
+  const int *preq = inner >= 0 ? nt_arr(g->nt, inner, "requireds", &pn) : NULL;
+  if (!preq || pn != 1) return 0;
+  const char *pname = nt_str(g->nt, preq[0], "name");
+  if (!pname || !pname[0]) return 0;
+  int body = nt_ref(g->nt, block, "body");
+  if (body < 0) return 0;
+  int pred = cr_body_value(g, body);
+  if (pred < 0 || nt_kind(g->nt, pred) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, pred, "name");
+  if (!nm || !(sp_streq(nm, "is_a?") || sp_streq(nm, "kind_of?") ||
+               sp_streq(nm, "instance_of?"))) return 0;
+  int argc = 0;
+  const int *argv = call_args(g->nt, pred, &argc);
+  if (argc != 1 || !argv) return 0;
+  int rr = cr_def_recv_peel(g->nt, nt_ref(g->nt, pred, "receiver"));
+  if (rr < 0 || nt_kind(g->nt, rr) != NK_LocalVariableReadNode) return 0;
+  const char *rn = nt_str(g->nt, rr, "name");
+  if (!rn || !sp_streq(rn, pname)) return 0;
+  int arg = cr_def_recv_peel(g->nt, argv[0]);
+  if (arg < 0 || (nt_kind(g->nt, arg) != NK_ConstantReadNode &&
+                  nt_kind(g->nt, arg) != NK_ConstantPathNode)) return 0;
+  const char *cn = nt_str(g->nt, arg, "name");
+  int ci = cn ? comp_class_index(g->c, cn) : -1;
+  if (ci < 0 || ci >= g->c->nclasses) return 0;
+  ClassInfo *cl = &g->c->classes[ci];
+  if (!cl->name || cl->name[0] == '_' || cl->is_native_class) return 0;
+  if (comp_class_is_module(g->c, cl) || cl->def_node < 0) return 0;
+  if (is_builtin_reopen(cl->name)) return 0;
+  char cb[CR_CLASSNAME_CAP];
+  if (!cr_emitted_class_name(g->c, ci, cb, sizeof cb) || !cb[0]) return 0;
+  snprintf(out, outn, "%s", cb);
+  return 1;
+}
+
 static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -16945,6 +17025,37 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, ", ");
       cr_emit_operand(g, argv[0], b);
       buf_puts(b, ")");
+      return 1;
+    }
+    /* An ORDERED comparison of a POLY/UNION value: Crystal cannot resolve `<`
+       on a union (`Float64 | Int64 | Money`), while Ruby asks the receiver's
+       own operator (a program class's method, inherited by a subclass),
+       compares numbers/strings/symbols, or raises its ArgumentError /
+       NoMethodError. `sp_rel_any` dispatches at run time on the receiver's
+       kind, exactly as the `+`/`-`/`*` helpers do for arithmetic.
+       Only the shapes whose element kinds are STATICALLY KNOWN are claimed: a
+       mixed-literal element read, or a union PARAMETER (whose Crystal
+       instantiations are the concrete call-site types). A TY_POLY local bound
+       from a call is left to its existing path: its members are unknown, and a
+       user operator that accepts a scalar operand (`Img#>(Integer)`) cannot be
+       guarded by class without changing its answer. */
+    if ((sp_streq(name, "<") || sp_streq(name, ">") ||
+         sp_streq(name, "<=") || sp_streq(name, ">=")) &&
+        argc == 1 && block < 0 && recv >= 0 &&
+        !cr_node_is_spvalue(g, recv) && !cr_node_is_spvalue(g, argv[0]) &&
+        (cr_mixed_lit_elem(g, recv) || cr_mixed_lit_elem(g, argv[0]) ||
+         cr_is_union_param(g, recv) || cr_is_union_param(g, argv[0])) &&
+        !ty_is_array(comp_ntype(g->c, recv)) &&
+        !ty_is_hash(comp_ntype(g->c, recv)) &&
+        comp_ntype(g->c, recv) != TY_STRING &&
+        comp_ntype(g->c, recv) != TY_STRBUF) {
+      g->uses_rel_any = 1;
+      g->uses_no_method_error = 1;
+      buf_puts(b, "sp_rel_any(");
+      cr_emit_operand(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_operand(g, argv[0], b);
+      buf_printf(b, ", \"%s\")", name);
       return 1;
     }
     /* A concrete receiver against a boxed (poly) operand: box the receiver so
@@ -31175,6 +31286,23 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
     g->uses_enum_count = 1;
 
   if (block >= 0) cr_emit_block(b, g, block, 0, recv, name);
+
+  /* `select { |v| v.is_a?(C) }` over a MIXED array literal keeps only
+     instances of the program class C, so the result holds that class alone.
+     Ruby does not narrow statically, so Crystal keeps the element union and
+     every later call on the result (`sort`'s operands, `map(&:member)`) fails
+     to resolve. A checked element cast states exactly what the filter proved.
+     `reject` and a combined predicate are deliberately not claimed. */
+  if (recv >= 0 && block >= 0 &&
+      (sp_streq(name, "select") || sp_streq(name, "filter") ||
+       sp_streq(name, "find_all")) &&
+      cr_mixed_literal_array(g, recv)) {
+    char nb[CR_CLASSNAME_CAP];
+    if (cr_select_narrow_class(g, block, nb, sizeof nb)) {
+      int nt2 = g->tmp_seq++;
+      buf_printf(b, ".map { |__spnr%d| __spnr%d.as(%s) }", nt2, nt2, nb);
+    }
+  }
 }
 
 /* ---- statements ---- */
@@ -36352,6 +36480,171 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_sub_any(x, y)\n"
     "  sp_binop_bad(\"-\", x, y)\n"
     "end\n\n");
+
+  /* `<`/`>`/`<=`/`>=` on a poly/union value: Crystal cannot resolve an ordered
+     comparison through a union, while Ruby asks the receiver's own operator (a
+     program class's method, inherited by a subclass), compares
+     numbers/strings/symbols/times, or raises its ArgumentError/NoMethodError.
+     One runtime function dispatches on the receiver's kind; a program class
+     that defines an operator gets a `case` arm, chosen at run time with is_a?.
+     Appended only when used. */
+  if (g.uses_rel_any) {
+    buf_puts(&b,
+      "def sp_rel_arg_name(y) : String\n"
+      "  return \"nil\" if y.nil?\n"
+      "  return (y ? \"true\" : \"false\") if y.is_a?(Bool)\n"
+      "  return \":#{y}\" if y.is_a?(Symbol)\n"
+      "  sp_ruby_class_name(y)\n"
+      "end\n"
+      "def sp_rel_recv_name(x) : String\n"
+      "  return \"nil\" if x.nil?\n"
+      "  return (x ? \"true\" : \"false\") if x.is_a?(Bool)\n"
+      "  \"an instance of #{sp_ruby_class_name(x)}\"\n"
+      "end\n"
+      "def sp_rel_fail(x, y) : NoReturn\n"
+      "  raise ArgumentError.new(\"comparison of #{sp_ruby_class_name(x)} with #{sp_rel_arg_name(y)} failed\")\n"
+      "end\n"
+      "def sp_rel_any(x, y, op : String)\n"
+      "  case x\n"
+      "  when Int\n"
+      "    if y.is_a?(Int)\n"
+      "      case op\n"
+      "      when \"<\" then x.to_i64 < y.to_i64\n"
+      "      when \"<=\" then x.to_i64 <= y.to_i64\n"
+      "      when \">\" then x.to_i64 > y.to_i64\n"
+      "      else x.to_i64 >= y.to_i64\n"
+      "      end\n"
+      "    elsif y.is_a?(Float)\n"
+      "      case op\n"
+      "      when \"<\" then x.to_i64 < y\n"
+      "      when \"<=\" then x.to_i64 <= y\n"
+      "      when \">\" then x.to_i64 > y\n"
+      "      else x.to_i64 >= y\n"
+      "      end\n"
+      "    else\n"
+      "      sp_rel_fail(x, y)\n"
+      "    end\n"
+      "  when Float\n"
+      "    if y.is_a?(Int)\n"
+      "      case op\n"
+      "      when \"<\" then x < y.to_i64\n"
+      "      when \"<=\" then x <= y.to_i64\n"
+      "      when \">\" then x > y.to_i64\n"
+      "      else x >= y.to_i64\n"
+      "      end\n"
+      "    elsif y.is_a?(Float)\n"
+      "      case op\n"
+      "      when \"<\" then x < y\n"
+      "      when \"<=\" then x <= y\n"
+      "      when \">\" then x > y\n"
+      "      else x >= y\n"
+      "      end\n"
+      "    else\n"
+      "      sp_rel_fail(x, y)\n"
+      "    end\n"
+      "  when String\n"
+      "    if y.is_a?(String)\n"
+      "      case op\n"
+      "      when \"<\" then x < y\n"
+      "      when \"<=\" then x <= y\n"
+      "      when \">\" then x > y\n"
+      "      else x >= y\n"
+      "      end\n"
+      "    else\n"
+      "      sp_rel_fail(x, y)\n"
+      "    end\n"
+      "  when Symbol\n"
+      "    if y.is_a?(Symbol)\n"
+      "      case op\n"
+      "      when \"<\" then x < y\n"
+      "      when \"<=\" then x <= y\n"
+      "      when \">\" then x > y\n"
+      "      else x >= y\n"
+      "      end\n"
+      "    else\n"
+      "      sp_rel_fail(x, y)\n"
+      "    end\n"
+      "  when Time\n"
+      "    if y.is_a?(Time)\n"
+      "      case op\n"
+      "      when \"<\" then x < y\n"
+      "      when \"<=\" then x <= y\n"
+      "      when \">\" then x > y\n"
+      "      else x >= y\n"
+      "      end\n"
+      "    else\n"
+      "      sp_rel_fail(x, y)\n"
+      "    end\n");
+    /* One arm per PROGRAM class that defines an ordered operator itself (an
+       inherited one is reached through the ancestor's arm: `when Money` accepts
+       a Euro). The operand is narrowed to the receiver class first, because the
+       union would otherwise be handed to the class's own method, which Crystal
+       could not type check. */
+    for (int ci = 0; ci < g.c->nclasses; ci++) {
+      ClassInfo *cl = &g.c->classes[ci];
+      if (!cl->name || !cl->name[0] || cl->name[0] == '_') continue;
+      if (cl->def_node < 0 || cl->enclosing_class >= 0) continue;
+      if (cl->is_native_class || comp_class_is_module(g.c, cl)) continue;
+      if (is_builtin_reopen(cl->name)) continue;
+      int ops = 0;
+      for (int oi = 0; oi < 4; oi++) {
+        static const char *const OPS[4] = { "<", "<=", ">", ">=" };
+        Scope *sc = cr_method_scope_in_chain(&g, OPS[oi], ci);
+        if (!sc || sc->class_id != ci || sc->nparams != 1) continue;
+        if (sc->rest_idx >= 0 || sc->npost_rest > 0 || sc->kwrest_idx >= 0 ||
+            sc->blk_param)
+          continue;
+        LocalVar *lv = sc->pnames && sc->pnames[0] ? scope_local(sc, sc->pnames[0]) : NULL;
+        TyKind pt = lv ? lv->type : TY_UNKNOWN;
+        if (pt != TY_POLY && pt != TY_UNKNOWN) {
+          /* The narrowed operand must satisfy the method's own parameter type:
+             an object parameter must be an ancestor of (or equal to) the
+             receiver class, so the call type checks. */
+          if (!ty_is_object(pt)) continue;
+          int dc = ty_object_class(pt);
+          if (dc != ci && !cr_class_ancestor(&g, ci, dc)) continue;
+        }
+        ops++;
+      }
+      if (!ops) continue;
+      char cb[CR_CLASSNAME_CAP];
+      if (!cr_emitted_class_name(g.c, ci, cb, sizeof cb) || !cb[0]) continue;
+      buf_printf(&b, "  when %s\n", cb);
+      /* The operand is narrowed to the receiver class before the class's own
+         operator is called: a union would not type check inside its body, and
+         a value of another kind is not what the mixed-literal shape produces
+         (it falls to Ruby's ArgumentError instead of a build error). */
+      buf_printf(&b, "    if y.is_a?(%s)\n", cb);
+      buf_puts(&b, "      case op\n");
+      for (int oi = 0; oi < 4; oi++) {
+        static const char *const OPS[4] = { "<", "<=", ">", ">=" };
+        Scope *sc = cr_method_scope_in_chain(&g, OPS[oi], ci);
+        if (!sc || sc->class_id != ci || sc->nparams != 1) continue;
+        if (sc->rest_idx >= 0 || sc->npost_rest > 0 || sc->kwrest_idx >= 0 ||
+            sc->blk_param)
+          continue;
+        LocalVar *lv = sc->pnames && sc->pnames[0] ? scope_local(sc, sc->pnames[0]) : NULL;
+        TyKind pt = lv ? lv->type : TY_UNKNOWN;
+        if (pt != TY_POLY && pt != TY_UNKNOWN) {
+          if (!ty_is_object(pt)) continue;
+          int dc = ty_object_class(pt);
+          if (dc != ci && !cr_class_ancestor(&g, ci, dc)) continue;
+        }
+        buf_printf(&b, "      when \"%s\" then x %s y\n", OPS[oi], OPS[oi]);
+      }
+      buf_puts(&b,
+        "      else raise NoMethodError.new(\"undefined method '#{op}' for #{sp_rel_recv_name(x)}\")\n"
+        "      end\n"
+        "    else\n"
+        "      sp_rel_fail(x, y)\n"
+        "    end\n");
+    }
+    buf_puts(&b,
+      "  else\n"
+      "    raise NoMethodError.new(\"undefined method '#{op}' for #{sp_rel_recv_name(x)}\")\n"
+      "  end\n"
+      "end\n\n");
+  }
 
   /* size/length on a union-emitted local. Appended only when used. */
   if (g.uses_len_any) buf_puts(&b,
