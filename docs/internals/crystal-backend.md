@@ -8293,6 +8293,29 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 930 (loop 49): top-level `self` (1 BUILDFAIL→PASS) (2026-11-12)
+
+`test/issue_3035` prints `self.class` at the top level, calls
+`self.class.const_get(:MissingXYZ)` on the answer and repeats the read in a
+top-level `def`. CRuby's top-level `self` is the `main` object of class Object;
+Crystal has no `self` in a top-level scope at all (neither in the program body
+nor in a top-level `def`), so the emitted text was a build error:
+`there's no self in this scope`.
+
+`cr_top_self` recognises an `NK_SelfNode` with `cur_class < 0` whose own AST
+scope has `class_id < 0` (a class-body statement's self is its class, so it
+keeps the old path), and `.class` on it answers Object's class VALUE,
+`SpClassName.new("Object")`. `cr_top_self_class` recognises that same
+zero-argument blockless call as a receiver, so the existing `const_get` arm
+reaches the gated `sp_const_get`, which answers Ruby's
+`NameError: uninitialized constant MissingXYZ` — and `e.class`, already routed
+through `sp_class_of_exc`, reads the `SpNamedError` name back as `NameError`.
+
+`test/issue_3035` BUILDFAIL→**PASS** (byte-identical, exit 0); manifest delta
+exactly that program. Gate green, no new DIFF. Counts at HEAD: **PASS 1,861 /
+DIFF 33 / EXITDIFF 2 / BUILDFAIL 127 / REFUSED 7,136**. Recorded in
+`experiments/2026-11-12-top-level-self.md`.
+
 ### M3 iteration 927 (loop 46): a member read on a `SpValue | Nil` call answer (1 BUILDFAIL→PASS) (2026-11-12)
 
 `test/implicit_alloc_site_cache_helper_specialization` reads a Struct member off

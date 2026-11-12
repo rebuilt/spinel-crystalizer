@@ -21626,6 +21626,30 @@ static int cr_struct_elem_types(CrGen *g, ClassInfo *ci, char **ty, int max) {
   return nty;
 }
 
+/* Ruby's top-level `self` is the `main` object of class Object. Crystal has no
+   `self` in a top-level scope -- neither in the program body nor inside a
+   top-level `def` -- so `.class` on it answers Object's class value directly
+   (a class value the const_get arm and the render shims already understand).
+   A class-body statement's `self` is its class, which `cur_class`/the node's
+   own scope distinguishes. */
+static int cr_top_self(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_SelfNode) return 0;
+  if (g->cur_class >= 0) return 0;
+  Scope *sc = comp_scope_of(g->c, id);
+  return !(sc && sc->class_id >= 0);
+}
+
+/* `self.class` where `self` is Ruby's top-level main object. */
+static int cr_top_self_class(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_CallNode) return 0;
+  const char *rn = nt_str(g->nt, recv, "name");
+  if (!rn || !sp_streq(rn, "class")) return 0;
+  int argc = 0;
+  call_args(g->nt, recv, &argc);
+  if (argc != 0 || nt_ref(g->nt, recv, "block") >= 0) return 0;
+  return cr_top_self(g, nt_ref(g->nt, recv, "receiver"));
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -21794,7 +21818,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      known, so the dynamic lookup folds to its spelling. A computed name goes
      through the emitted program-constant dispatch. */
   if (name && sp_streq(name, "const_get") && block < 0 && argc == 1 &&
-      (recv < 0 || nt_kind(g->nt, recv) == NK_SelfNode)) {
+      (recv < 0 || nt_kind(g->nt, recv) == NK_SelfNode ||
+       cr_top_self_class(g, recv))) {
     if (nt_kind(g->nt, argv[0]) == NK_SymbolNode) {
       const char *cn = cr_const_get_literal(g, nt_str(g->nt, argv[0], "value"));
       if (cn) { buf_puts(b, cn); return 1; }
@@ -28948,6 +28973,11 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      `.class` whose value is then rendered through `to_s`/`name`/`inspect`; it
      also maps Crystal's DivisionByZeroError to Ruby's ZeroDivisionError, the
      one exception class whose name the two runtimes spell differently. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "class") &&
+      cr_top_self(g, recv)) {
+    buf_puts(b, "SpClassName.new(\"Object\")");
+    return 1;
+  }
   if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "class") &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
     /* Ruby's `SomeModule.class` is Module; Crystal's module `.class` is Class.

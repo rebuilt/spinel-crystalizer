@@ -1,11 +1,11 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 929: `String#match`/`Regexp#match` with a
-POSITION argument -- the gated `sp_match_at` applies Ruby's CHARACTER offset
-(negative counts from the end, past-the-end is nil) and narrows the Int64
-position to Crystal's Int32, with the `Regexp.last_match` recording kept --
+Last updated: 2026-11-12 (iteration 930: Ruby's top-level `self` --
+`cr_top_self`/`cr_top_self_class` answer `.class` on it (and on the receiver of
+a `const_get`) as Object's class VALUE, so the program's `NameError:
+uninitialized constant MissingXYZ` comes from the existing `sp_const_get` --
 1 BUILDFAIL->PASS)
-Base commit: `3866597fc` (iteration 928; this commit adds 929)
+Base commit: `12b4ff74c` (iteration 929; this commit adds 930)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -18,9 +18,9 @@ the 1,797-baseline; that earlier baseline was adopted from the FULL run
 880–916 (no PASS regression), and the three owed inventory rows were
 reconciled at this adoption (`test_dir_entries_children` and
 `test_ivar_recv_before_boxed_index_user_brackets` added,
-`test_nil_narrowing_flag_window` removed). **1,860 at HEAD** (iterations 917–929
+`test_nil_narrowing_flag_window` removed). **1,861 at HEAD** (iterations 917–930
 landed after the run; 921 added one, 922 two, 923 one, 924 one, 925 one, 926
-one, 927 one, 928 one and 929 one). The pre-adoption history follows:
+one, 927 one, 928 one, 929 one and 930 one). The pre-adoption history follows:
 **1,837 at HEAD** (iterations 880,
 881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896, 897,
 898, 899 and 901 landed after it, and iteration 900; iteration 886
@@ -858,21 +858,27 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **`test/issue_3035` (9 lines): top-level `self`.** Its first error is
-Crystal's `there's no self in this scope`: the emitter spells a top-level
-`p self.class` as `self.class`. CRuby's top-level `self` is the `main` object
-of class Object, and the program's four lines all follow from that
-(`Object`, then `NameError` / `uninitialized constant MissingXYZ` from
-`self.class.const_get(:MissingXYZ)`, then `Object` from a top-level
-`def topm; self.class; end`). The gated `sp_const_get` already raises Ruby's
-NameError text for a missing const, so the pieces are a top-level-`self`
-spelling whose `.class` answers Object's class value and the class-value
-`const_get` arm — measure both by hand-patching the emitted `.cr` first.
-Fallback if it turns out multi-seam: the survey singleton
-`test_bundle_file_a`'s `File.binread`/`File.binwrite` (Crystal has no such class
-methods; `binread` on a directory must raise Ruby's `Errno::EISDIR`, `binwrite`
-answers the byte count) — that program is a 119-line bundle, so check the whole
-program's remaining seams before landing it.
+Next: **`test/bundle_file_a` (119 lines, a bundle): `File.binread` /
+`File.binwrite`.** Measured at iteration 930 by hand-patching the emitted
+`.cr` — after the two pieces below the whole 119-line program is
+byte-identical to CRuby (probe: `File.binwrite` patched to a byte-count
+expression, 4 output lines differing, all of them the `binread` class name).
+Exactly two pieces:
+1. `File.binwrite(path, str)` answers Ruby's BYTE COUNT (3 here) where Crystal
+   has no such class method — it is a name the emitter does not translate, so
+   the build stops at `undefined method 'binwrite' for File.class`. Emit the
+   count from the written string (`File.write(path, s); s.bytesize`) through a
+   gated helper; the value is `sp_pack(...)` in this program (binary).
+2. `File.binread(p)` is already translated to `File.read(p)`, and on a
+   DIRECTORY the message agrees ("Is a directory"; Crystal's
+   `IO::Error: read (.): Is a directory`, Ruby's
+   `Errno::EISDIR: Is a directory @ io_fread - .`) — only the CLASS name
+   differs, at FOUR sites in this program. A gated class-name mapping
+   (`SpNamedError`-style, like the existing `Errno::EINVAL` arm for
+   `uses_io_seek`) or a `sp_file_binread` helper that raises the named error on
+   a directory fixes all four.
+Check the rest of the program re-runs clean (it did in the hand patch: rc 0,
+diff only those four lines).
 
 The re-survey at iteration 929 (run `20261112-001056`, 131 BUILDFAIL rows)
 found every >= 2 cluster still parked (`[] for Int64`, the boxed-hash `[]=`
