@@ -8293,6 +8293,27 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 940 (loop 59): the Ruby-named exception-class rung re-measured and still parked (no source change) (2026-11-12)
+
+Iterations 937-939 made three raise sites faithful (nil call/operator receiver →
+`NoMethodError` through `sp_nil_recv`, nil arithmetic argument → `TypeError`
+through `sp_nil_arg`), so the 936 rescue-side prototype was rebuilt at HEAD:
+`CrGen.exc_model_mask`, 12 Ruby names mapped to themselves in
+`cr_exception_name`, the modeled classes declared under `SpNamedError` with both
+constructors, a `SpNamedError.build(name, msg)` factory, every raise site
+switched to it, and the legacy `TypeError`/`NoMethodError`/`RangeError`/
+`NameError` prelude declarations skipped when the mask already declares them.
+Over the same 199 sole-obstacle programs (`/tmp/exc199/list.txt`) it now measures
+**11 PASS / 36 DIFF / 108 BUILDFAIL / 23 REFUSED / 0 HANG** (936: 5 / 37 / 131 /
+25 / 1; AT HEAD without the rung: 199 REFUSED). The raise side therefore bought
+6 PASSes and the HANG, but 36 programs still turn `REFUSED` into a silent
+divergence because the exception class was only their FIRST obstacle: e.g.
+`test_elem_read_past_end_nil` now builds and crashes in Crystal's `Array#[]`
+where Ruby answers nil (the parked nil-extension element model). Honest refusal
+wins, so the whole change was reverted and the rung stays parked with the new
+numbers. Recorded in
+`experiments/2026-11-12-exception-class-rung-remeasure.md`.
+
 ### M3 iteration 939 (loop 58): the raise side, slice 3 — a nilable arithmetic-operand argument raises Ruby's TypeError (no PASS change, 0 regressions) (2026-11-12)
 
 The ARGUMENT position still ended in `.not_nil!`, so `1 + x` on a nilable `x`

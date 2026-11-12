@@ -1,16 +1,19 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 939: the raise side's third slice landed —
-a nilable value used as the ARGUMENT of an arithmetic operator now raises
-Ruby's `TypeError` naming the coerced operand (`nil can't be coerced into
-Integer` / `... into Float`) through the new gated `sp_nil_arg`, instead of
-`.not_nil!`'s NilAssertionError; the claim is gated to the receiver kinds whose
-text is statically known, a String receiver already used `sp_str_plus`, and an
-Array receiver plus the concrete-ivar compound path are recorded residual. 21
-changed programs re-ran through the corpus harness with 0 PASS regressions and
-0 new DIFF. The target programs stay REFUSED (`rescue TypeError` is still
-refused), so this is the raise-side prerequisite, not a PASS gain. See
-`experiments/2026-11-12-nil-argument-typeerror.md`.)
+Last updated: 2026-11-12 (iteration 940: the parked Ruby-named
+exception-class rung was RE-MEASURED at the 939 HEAD and is still not
+landable. The rescue-side prototype was rebuilt (a `CrGen.exc_model_mask`, 12
+Ruby names mapped to themselves in `cr_exception_name`, the modeled classes
+declared under `SpNamedError` with both constructors, `SpNamedError.build` at
+every raise site, and the legacy `TypeError`/`NoMethodError`/`RangeError`/
+`NameError` prelude declarations gated off). Over the 199 sole-obstacle
+programs it measures **11 PASS / 36 DIFF / 108 BUILDFAIL / 23 REFUSED / 0
+HANG** (936: 5 / 37 / 131 / 25 / 1 HANG; HEAD without the rung: 199 REFUSED),
+so the raise-side slices bought 6 PASSes and removed the HANG but 36 programs
+still turn an honest refusal into a silent divergence at their NEXT seam (e.g.
+a past-end typed-array read raises Crystal's IndexError where Ruby answers
+nil). Reverted in full; no source change. See
+`experiments/2026-11-12-exception-class-rung-remeasure.md`.)
 Base commit: `4245799d6` (iteration 936; this commit adds 937–938)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
@@ -866,19 +869,20 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **re-measure the parked Ruby-named exception-class rung at this HEAD.**
-Iterations 937-939 made the raise side faithful for the three shapes the 936
-measurement blamed: a nil call receiver and a nil operator receiver raise
-`NoMethodError` through `sp_nil_recv`, and a nil arithmetic ARGUMENT raises
-`TypeError` naming the coercer through `sp_nil_arg`. The rung declares the
-Ruby-named exception classes (`TypeError`, `NoMethodError`, `ArgumentError`, ...)
-so `rescue <name>` matches; before the raise side was faithful it measured 5
-PASS / 37 DIFF / 131 BUILDFAIL / 1 HANG over the 199 sole-obstacle programs
-(list `/tmp/exc199/list.txt`, results `/tmp/exc199/results.txt`; rebuild the
-list with the sole-obstacle survey if it is gone). Re-run that list at this HEAD
-and land the rung ONLY for a net PASS gain with 0 PASS regressions over every
-changed program; if the measurement is still negative, park it again with the
-new numbers in BLOCKERS.md and take the next frontier item.
+Next: **land Ruby's String-pad `ljust`/`rjust`/`center` (`test/issue_3222`).**
+The program's first build error is `expected argument #2 to 'String#ljust' to
+be Char or Int, not String`: Ruby's pad argument is a STRING (repeated and
+truncated to fill the width), while Crystal's takes a single Char. Measure
+first: emit the program, then hand-patch a gated `sp_ljust_s`/`sp_rjust_s`/
+`sp_center_s` helper family (String pad repeated/truncated; CRuby's width is
+characters) and confirm the whole program byte-identical to CRuby — it also
+uses a mixed-literal element read (`[["a","b"]][0][0]`) and a hash element
+read, both already supported. Route the three calls through the helpers, gated
+to a definitely-String pad argument (a Char pad and the default keep Crystal's
+native form). Land only with 0 regressions over every changed program; if it
+exposes more than one seam, park it by name in BLOCKERS.md and take the next
+singleton from `scripts/crystal_buildfail_survey.sh
+.agent-loop/corpus/20261112-075852`.
 
 Residual of the raise side (measured at 939, no corpus program): an Array
 receiver's nil ARGUMENT still fails to build (`Array(T)#+` rejects the narrowed
