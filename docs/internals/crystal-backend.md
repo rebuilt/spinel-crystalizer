@@ -8293,6 +8293,24 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 938 (loop 57): the raise side, slice 2 — a nilable arithmetic-operand receiver raises Ruby's NoMethodError (no PASS change, 0 regressions) (2026-11-12)
+
+The operand site still ended in `.not_nil!`, so `x + 1` on a nilable `x` raised
+Crystal's `NilAssertionError` where CRuby raises
+`NoMethodError: undefined method '+' for nil`. `cr_emit_binop_call`'s RECEIVER
+branch now goes through `cr_emit_operand_nn_recv`, which reuses the gated
+`sp_nil_recv(recv, "<op>")` from iteration 937, for the operator names Ruby
+answers with NoMethodError on a nil receiver (`+ - * / % ** & | ^ < > <= >=`).
+The ARGUMENT position keeps `.not_nil!` (CRuby raises TypeError there, not
+NoMethodError) and equality/`===`/`<=>` are excluded (they answer a value on
+nil). Probed on CRuby 4.0.9: `x < 1` and `x + 1` match after the change,
+`x == 1` is `false` and `x <=> 1` is `nil` both before and after. Manifest
+delta is exactly 38 programs; all 38 re-ran through the corpus harness with
+identical status rows, **0 PASS regressions and 0 new DIFF**. Gate green.
+Counts unchanged: **PASS 1,867 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 125 /
+REFUSED 7,136**. Recorded in
+`experiments/2026-11-12-nil-operand-nomethoderror.md`.
+
 ### M3 iteration 937 (loop 56): the raise side, slice 1 — a nilable receiver raises Ruby's NoMethodError (no PASS change, 0 regressions) (2026-11-12)
 
 `cr_emit_recv` asserted a nilable receiver with `.not_nil!`, so a nil receiver

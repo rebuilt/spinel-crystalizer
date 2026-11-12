@@ -1,15 +1,16 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 937: the raise side's first slice landed —
-every nilable receiver use in `cr_emit_recv` now raises Ruby's
-`NoMethodError: undefined method '<name>' for nil` through the gated
-`sp_nil_recv` instead of `.not_nil!`'s NilAssertionError; `CrGen.recv_call_name`
-carries the enclosing call's name. 170 changed programs re-ran through the corpus
-harness with 0 PASS regressions and 0 new DIFF (the only status change a stale
-BUILDFAIL row). The 18 target programs stay REFUSED (`rescue NoMethodError` is
-still refused), so this is the raise-side prerequisite, not a PASS gain. See
-`experiments/2026-11-12-nil-receiver-nomethoderror.md`.)
-Base commit: `4245799d6` (iteration 936; this commit adds 937)
+Last updated: 2026-11-12 (iteration 938: the raise side's second slice landed —
+a nilable value used as the RECEIVER of an arithmetic operator now raises Ruby's
+`NoMethodError: undefined method '<op>' for nil` through the same gated
+`sp_nil_recv` iteration 937 introduced, instead of `.not_nil!`'s
+NilAssertionError; the ARGUMENT position keeps its assert (CRuby raises
+TypeError there) and equality/`===`/`<=>` stay unasserted. 38 changed programs
+re-ran through the corpus harness with 0 PASS regressions and 0 new DIFF. The
+target programs stay REFUSED (`rescue NoMethodError` is still refused), so this
+is the raise-side prerequisite, not a PASS gain. See
+`experiments/2026-11-12-nil-operand-nomethoderror.md`.)
+Base commit: `4245799d6` (iteration 936; this commit adds 937–938)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -864,26 +865,27 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **the raise side of the exception rung, second slice: a nilable VALUE used
-as an ARITHMETIC OPERAND raises Ruby's `NoMethodError`** (not Crystal's
-`NilAssertionError`). Iteration 937 landed the receiver half: `cr_emit_recv` now
-emits the gated `sp_nil_recv(recv, "<name>")` (untyped param, internal `nil?`
-test, `not_nil!` for the non-nil member; `class NoMethodError < Exception` from
-`uses_no_method_error`) and `CrGen.recv_call_name` supplies the method name.
-The same `.not_nil!` remains in `cr_emit_operand_nn` /
-`cr_emit_operand_nn_cmp` (line ~8600), so `x + 1` on a nil `x` still raises
-`NilAssertionError` where Ruby raises `undefined method '+' for nil`.
+Next: **the raise side, third slice: a nilable VALUE used as the ARGUMENT of an
+arithmetic operator raises Ruby's `TypeError` naming the coerced operand**
+(`1 + nil` -> `nil can't be coerced into Integer`, `1.5 + nil` -> `nil can't be
+coerced into Float`, `"a" + nil` -> `no implicit conversion of nil into
+String`), not Crystal's `NilAssertionError`. Iterations 937-938 landed the two
+RECEIVER halves through the gated `sp_nil_recv`: the call receiver
+(`cr_emit_recv`) and the operator receiver (`cr_emit_operand_nn_recv`, from
+`cr_emit_binop_call`'s receiver branch). The ARGUMENT position is the remaining
+`.not_nil!` in `cr_emit_operand_nn_cmp`: its call sites are
+`cr_emit_binop_call`'s argument branch (line ~17736) and the compound-assignment
+value sites (~33730). Iteration 932's `cr_is_arith_op` fold already emits these
+exact texts for a statically nameable operand; the nilable-local/ivar shape is
+the gap.
 
-Reproducer shape: a nilable local or ivar read as an arithmetic operand inside
-a bare `rescue => e` that prints `e.class`/`e.message`.
-
-Measure first: the enclosing call's name is already in `g->recv_call_name` (the
-operand is emitted inside `cr_emit_call`), so the slice is the same helper at
-that second site; gate it to the arithmetic/comparison operator names and
-CHECK the comparison arm (`cmp`) — Ruby's `nil == 1` answers false, it does not
-raise, so a comparison operand must NOT take the helper. Land only if every
-program whose emitted `.cr` changes (manifest diff) re-ran through
-`scripts/crystal_corpus.sh` shows 0 PASS regressions.
+Reproducer: `x = pick(1); 1 + x` (and `1.5 + x`, `"a" + x`) inside a bare
+`rescue => e` printing `e.class`/`e.message`. Measure CRuby 4.0.9 first (the
+three texts above are already probed). Note `rescue TypeError` is also still
+refused, so expect no PASS gain; this is the third prerequisite of the parked
+exception-class rung. Land only if every program whose emitted `.cr` changes
+(manifest diff) re-ran through `scripts/crystal_corpus.sh` with 0 PASS
+regressions.
 
 (Iteration 936 measured and REVERTED the whole rescue-side rung: 5 PASS / 37
 DIFF / 131 BUILDFAIL / 1 HANG over the 199 sole-obstacle programs. Do not

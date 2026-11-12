@@ -8604,16 +8604,29 @@ static int cr_local_binds_yield(CrGen *g, int id) {
 /* An operator operand that is a nilable slot (an ivar declared `T?` or a local
    bound to a maybe-nil call) asserts `.not_nil!`: Ruby fails on a nil receiver
    or operand at exactly that use. */
-static void cr_emit_operand_nn_cmp(CrGen *g, int id, Buf *b, int cmp);
+static void cr_emit_operand_nn_cmp(CrGen *g, int id, Buf *b, int cmp,
+                                   int recv_pos);
 static int cr_call_may_nil(CrGen *g, int call);
 static void cr_emit_operand_nn(CrGen *g, int id, Buf *b) {
-  cr_emit_operand_nn_cmp(g, id, b, 0);
+  cr_emit_operand_nn_cmp(g, id, b, 0, 0);
 }
-static void cr_emit_operand_nn_cmp(CrGen *g, int id, Buf *b, int cmp) {
-  int paren = cr_needs_parens(g, id) || cr_node_is_blockcall(g, id);
-  if (paren) buf_puts(b, "(");
-  cr_emit_expr(g, id, b);
-  if (paren) buf_puts(b, ")");
+/* The RECEIVER of a binary operator: a nil here is Ruby's
+   `NoMethodError: undefined method '<op>' for nil`, which the enclosing call
+   name lets the emitter spell through the same sp_nil_recv helper the call
+   receiver uses. Equality never asserts on a nil operand, so the operator
+   names are the arithmetic ones and the ordered comparisons. */
+static void cr_emit_operand_nn_recv(CrGen *g, int id, Buf *b) {
+  cr_emit_operand_nn_cmp(g, id, b, 0, 1);
+}
+static int cr_operand_nil_raises(const char *n) {
+  return sp_streq(n, "+") || sp_streq(n, "-") || sp_streq(n, "*") ||
+         sp_streq(n, "/") || sp_streq(n, "%") || sp_streq(n, "**") ||
+         sp_streq(n, "&") || sp_streq(n, "|") || sp_streq(n, "^") ||
+         sp_streq(n, "<") || sp_streq(n, ">") ||
+         sp_streq(n, "<=") || sp_streq(n, ">=");
+}
+static void cr_emit_operand_nn_cmp(CrGen *g, int id, Buf *b, int cmp,
+                                   int recv_pos) {
   int assert_nil = cr_recv_nilable_ivar(g, id);
   if (!assert_nil && id >= 0 && nt_kind(g->nt, id) == NK_LocalVariableReadNode) {
     const char *rn = nt_str(g->nt, id, "name");
@@ -8631,6 +8644,22 @@ static void cr_emit_operand_nn_cmp(CrGen *g, int id, Buf *b, int cmp) {
      the nil arm at an arithmetic operand, so it asserts there. A COMPARISON
      keeps the union (`x == nil` is legal). */
   if (!assert_nil && !cmp) assert_nil = cr_call_may_nil(g, id);
+  const char *opn = (assert_nil && !cmp && recv_pos) ? g->recv_call_name : NULL;
+  int use_nil_recv = opn && cr_operand_nil_raises(opn);
+  int paren = cr_needs_parens(g, id) || cr_node_is_blockcall(g, id);
+  if (use_nil_recv) {
+    g->uses_nil_recv = 1;
+    g->uses_no_method_error = 1;
+    buf_puts(b, "sp_nil_recv(");
+    if (paren) buf_puts(b, "(");
+    cr_emit_expr(g, id, b);
+    if (paren) buf_puts(b, ")");
+    buf_printf(b, ", \"%s\")", opn);
+    return;
+  }
+  if (paren) buf_puts(b, "(");
+  cr_emit_expr(g, id, b);
+  if (paren) buf_puts(b, ")");
   if (assert_nil) buf_puts(b, ".not_nil!");
 }
 
@@ -17691,7 +17720,7 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
       cr_emit_operand(g, recv, b);
       g->nil_ok = savn;
     } else {
-      cr_emit_operand_nn(g, recv, b);
+      cr_emit_operand_nn_recv(g, recv, b);
     }
     g->nil_ok = savb;
     buf_printf(b, " %s ", op);
