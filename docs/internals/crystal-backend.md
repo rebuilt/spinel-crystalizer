@@ -20682,3 +20682,21 @@ is exactly two programs (the target and the parked
 helper), the 45 programs mentioning the three methods re-ran with the target the
 only transition, and count at HEAD reads **PASS 1,868 / DIFF 32 / BUILDFAIL
 121 / REFUSED 7,136**.
+
+**Iteration 942 (M3, the nil-storing hash slot).** Ruby's hashes are untyped, so
+`h = {}; h["k"] = (nil or a String)` holds nil in the slot, while the emitter
+pinned the empty literal from the analyzer's `TY_STR_HASH` kind as
+`Hash(String, String)` and Crystal rejected the store
+(`expected argument #2 to 'Hash(…)#[]=' to be String, not (…)`). A first-binding
+local -- exactly one local write in the scope, plus a `[]=`/`store` on that same
+local in that scope whose value may be nil by `cr_value_may_nil_static` (a
+literal nil, an empty statement body, or an `if`/`unless` with an empty or nil
+branch) -- now spells its empty literal `Hash(K, V?).new`, so the store and every
+read agree with Ruby's answer. `test/issue_3283` BUILDFAIL→PASS; the manifest
+delta is exactly that one program, no new DIFF, and counts at HEAD read **PASS
+1,869 / DIFF 32 / BUILDFAIL 120 / REFUSED 7,136**. The assigned
+`test/hash_chunk_pair_params` was measured and PARKED: it is five independent
+seams (a block-form `slice_before`/`slice_after` helper family, a Ruby-faithful
+`chunk` over a Hash, a Tuple-element narrowing at a literal index, and the
+auto-splat nil fill for a non-Array element and for a longer block), recorded in
+BLOCKERS.md.

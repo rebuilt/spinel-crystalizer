@@ -2324,6 +2324,9 @@ static int argc_1_index_read(CrGen *g, int id) {
    receiver like `banks[0].n` must dispatch through the runtime seam exactly
    like a poly local does. */
 static int cr_ivar_assigned_in_init(CrGen *g, ClassInfo *ci, const char *name);
+static int cr_value_may_nil_static(CrGen *g, int id, int depth);
+static int cr_local_hash_nilval(CrGen *g, const char *name, Scope *sc);
+static int cr_empty_hash_literal_nilval(CrGen *g, int id);
 
 static int cr_recv_boxed(CrGen *g, int recv) {
   if (recv < 0) return 0;
@@ -14030,8 +14033,17 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
            (the corpus fallout names those sites). The Hash#inspect rewrite
            below unboxes keys so rendering stays Ruby-exact for symbol labels. */
         Buf ht; memset(&ht, 0, sizeof ht);
+        int nilval = cr_empty_hash_literal_nilval(g, id);
         if (cr_map_type(g, comp_ntype(g->c, id), &ht)) {
-          buf_printf(b, "%s.new", ht.p);
+          size_t hl = strlen(ht.p);
+          if (nilval && hl > 6 && strncmp(ht.p, "Hash(", 5) == 0 &&
+              ht.p[hl - 1] == ')') {
+            /* A nil-storing `[]=` on a first-binding local: Ruby's untyped hash
+               holds the nil, so the value slot carries it. */
+            buf_printf(b, "%.*s?).new", (int)(hl - 1), ht.p);
+          } else {
+            buf_printf(b, "%s.new", ht.p);
+          }
           free(ht.p);
           return;
         }
@@ -34706,6 +34718,86 @@ static int cr_find_ivar_write(CrGen *g, int id, const char *name, int depth) {
     }
   }
   return -1;
+}
+
+/* A value whose emitted Crystal type always carries Nil: a literal nil, an
+   empty statement body, or a conditional with an empty/nil branch (a valueless
+   `if` answers nil in Ruby too). Used to decide that a container SLOT must be
+   nullable -- Ruby's hashes are untyped, so `h["k"] = (nil or a String)` holds
+   nil while a `Hash(String, String)` slot rejects the store. */
+static int cr_body_may_nil_static(CrGen *g, int body, int depth) {
+  if (body < 0) return 1;
+  if (nt_kind(g->nt, body) == NK_ElseNode) body = nt_ref(g->nt, body, "statements");
+  if (body < 0) return 1;
+  if (nt_kind(g->nt, body) == NK_StatementsNode) {
+    int n = 0; const int *a = nt_arr(g->nt, body, "body", &n);
+    if (n == 0) return 1;
+    return cr_value_may_nil_static(g, a[n - 1], depth + 1);
+  }
+  return cr_value_may_nil_static(g, body, depth + 1);
+}
+
+static int cr_value_may_nil_static(CrGen *g, int id, int depth) {
+  if (id < 0) return 1;
+  if (depth > 8) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_NilNode) return 1;
+  if (k == NK_ParenthesesNode)
+    return cr_value_may_nil_static(g, nt_ref(g->nt, id, "body"), depth + 1);
+  if (k == NK_IfNode || k == NK_UnlessNode) {
+    int thenb = nt_ref(g->nt, id, "statements");
+    int elseb = nt_ref(g->nt, id, k == NK_UnlessNode ? "else_clause"
+                                                     : "subsequent");
+    return cr_body_may_nil_static(g, thenb, depth + 1) ||
+           cr_body_may_nil_static(g, elseb, depth + 1);
+  }
+  return 0;
+}
+
+/* `h = {}` whose later `[]=`/`store` writes a value that may be nil. Ruby's
+   hash holds that nil, so the constructor has to spell `Hash(K, V?)`; Crystal's
+   `Hash(String, String)` rejects the store outright. Claimed only for a
+   FIRST-BINDING local: the empty literal is the local's only write, and the
+   nil store is on that same local in the same scope. */
+static int cr_local_hash_nilval(CrGen *g, const char *name, Scope *sc) {
+  const NodeTable *nt = g->nt;
+  if (!name) return 0;
+  int writes = 0;
+  for (int w = 0; w < nt->count; w++) {
+    if (nt_kind(nt, w) != NK_LocalVariableWriteNode) continue;
+    const char *nm = nt_str(nt, w, "name");
+    if (!nm || !sp_streq(nm, name)) continue;
+    if (sc && comp_scope_of(g->c, w) != sc) continue;
+    writes++;
+  }
+  if (writes != 1) return 0;
+  for (int c = 0; c < nt->count; c++) {
+    if (nt_kind(nt, c) != NK_CallNode) continue;
+    const char *cn = nt_str(nt, c, "name");
+    if (!cn || !(sp_streq(cn, "[]=") || sp_streq(cn, "store"))) continue;
+    int recv = nt_ref(nt, c, "receiver");
+    if (recv < 0 || nt_kind(nt, recv) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(nt, recv, "name");
+    if (!rn || !sp_streq(rn, name)) continue;
+    if (sc && comp_scope_of(g->c, c) != sc) continue;
+    int ac = 0; const int *av = call_args(nt, c, &ac);
+    if (ac == 2 && av && cr_value_may_nil_static(g, av[1], 0)) return 1;
+  }
+  return 0;
+}
+
+/* The empty hash literal at `id` is the value of a first-binding local with a
+   nil-storing `[]=` (cr_local_hash_nilval). */
+static int cr_empty_hash_literal_nilval(CrGen *g, int id) {
+  const NodeTable *nt = g->nt;
+  for (int w = 0; w < nt->count; w++) {
+    if (nt_kind(nt, w) != NK_LocalVariableWriteNode) continue;
+    if (nt_ref(nt, w, "value") != id) continue;
+    const char *nm = nt_str(nt, w, "name");
+    if (!nm) continue;
+    if (cr_local_hash_nilval(g, nm, comp_scope_of(g->c, w))) return 1;
+  }
+  return 0;
 }
 
 /* Any `@name = v` write in an initializer body whose value may be nil (a

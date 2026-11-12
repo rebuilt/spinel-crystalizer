@@ -1,6 +1,14 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 941: Ruby's String padding with a STRING pad
+Last updated: 2026-11-12 (iteration 942: a nil-storing `[]=` on a first-binding
+empty hash marks the value slot nilable — `cr_local_hash_nilval` /
+`cr_value_may_nil_static`, so `test_issue_3283` BUILDFAIL→PASS; manifest delta
+exactly one program; gate green. Counts at HEAD: **PASS 1,869 / DIFF 32 /
+BUILDFAIL 120 / REFUSED 7,136**. The assigned `test/hash_chunk_pair_params` was
+measured as five independent seams and PARKED in BLOCKERS.md. See
+`experiments/2026-11-12-hash-nil-value-store.md`.)
+
+Previous entry: iteration 941: Ruby's String padding with a STRING pad
 landed — `ljust`/`rjust`/`center` through the gated `sp_ljust_s`/`sp_rjust_s`/
 `sp_center_s` family (character width, the empty-pad `zero width padding`
 ArgumentError raised before the width comparison, the pad restarting on each
@@ -865,23 +873,29 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **land the Hash pair block with a `slice_before`/`slice_after`/`chunk`
-family call (`test/hash_chunk_pair_params`).** Measured at HEAD: the first build
-error is `undefined method 'even?' for Symbol (compile-time type is (Int64 |
-Symbol))` at `kv[1_i64].even?()`, i.e. a HASH's `to_a` Tuple read through a
-LITERAL index answers Crystal's whole-element UNION rather than the selected
-member (`h.to_a` is `Array(Tuple(Symbol, Int64))`; `kv[1_i64]` still types
-`Int64 | Symbol`). The other emitted shapes in the same program are
-`h.chunk { |k, v| }` (a 2-parameter block over the Hash's Tuple), the
-container read `x = [h, 0][0]`, the one-parameter `|kv|` form, a mixed literal
-whose non-Array element binds `v = nil`, and a 3-parameter block over an
-`Array` of pairs. Measure by emitting and diffing against CRuby; extend the
-existing fresh-literal tuple-narrowing arm (iteration 364) so a literal index
-into a TUPLE-TYPED value resolves statically (emitting `.as(T)` or a Tuple
-element access), then land one shape at a time and re-run every changed
-program. If it exposes more than one seam, park it by name in BLOCKERS.md and
-take the next singleton from `scripts/crystal_buildfail_survey.sh
+Next: **declare an ivar nilable when one of its writes carries a nil branch
+(`test/poly_count_nilable_user_count`).** Measured at 942: the emitted classes
+pin `@count : Int64` while the write is
+`@count = qty.nil? ? nil : Integer(qty)` (an `if`/ternary with a nil branch), so
+Crystal rejects the class; hand-patching the declaration to `Int64?` makes the
+program build and answer CRuby byte for byte (`2`, `3`, `4`, `nil`). The
+`cr_value_may_nil_static` / `cr_body_may_nil_static` pair landed at 942 already
+answers exactly this question, so the rung is: use it in
+`cr_ivar_nilable_write` (which today accepts only a literal nil and a
+nilable-parameter local) and, if the target needs it, scan writes OUTSIDE
+`initialize` as well. Measure over every program that emits an ivar declaration
+(the manifest delta will name them) and re-run each changed program; a nilable
+slot turns every read into `T?`, so a read site that asserts can be a new build
+error — if more than one seam appears, park it by name in BLOCKERS.md and take
+the next singleton from `scripts/crystal_buildfail_survey.sh
 .agent-loop/corpus/20261112-075852`.
+
+Residual measured at 942 (same family, do NOT take before the arm above): the
+sibling `test/ivar_write_tail_nullable_number` also needs its `@data` written a
+nil-branch `if` from a LATER method, and then stops on `Memory#peek`'s
+`@cells[addr]` reading a typed array past its end — CRuby answers nil where
+Crystal raises `Index out of bounds` (the parked nil-extension element read), so
+that program is the nil-extension rung, not an ivar-declaration one.
 
 Residual of the destination arm (measured at 941, no corpus program): a definite
 String receiver with `SpStr`/`SpValue` at run time is covered, but a `ljust` on
