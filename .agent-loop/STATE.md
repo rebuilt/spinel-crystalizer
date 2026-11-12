@@ -1,14 +1,20 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 942: a nil-storing `[]=` on a first-binding
+Last updated: 2026-11-12 (iteration 943: an ivar written a nil-branch
+conditional is nilable — `cr_ivar_nilable_write` now asks
+`cr_value_may_nil_static`, so `test/poly_count_nilable_user_count`
+BUILDFAIL→PASS; manifest delta exactly one program; gate green. Counts at HEAD:
+**PASS 1,870 / DIFF 32 / BUILDFAIL 119 / REFUSED 7,136**. See
+`experiments/2026-11-12-ivar-nil-branch-write.md`.)
+
+Previous entry: iteration 942: a nil-storing `[]=` on a first-binding
 empty hash marks the value slot nilable — `cr_local_hash_nilval` /
 `cr_value_may_nil_static`, so `test_issue_3283` BUILDFAIL→PASS; manifest delta
-exactly one program; gate green. Counts at HEAD: **PASS 1,869 / DIFF 32 /
-BUILDFAIL 120 / REFUSED 7,136**. The assigned `test/hash_chunk_pair_params` was
+exactly one program; gate green. The assigned `test/hash_chunk_pair_params` was
 measured as five independent seams and PARKED in BLOCKERS.md. See
-`experiments/2026-11-12-hash-nil-value-store.md`.)
+`experiments/2026-11-12-hash-nil-value-store.md`.
 
-Previous entry: iteration 941: Ruby's String padding with a STRING pad
+Earlier entry: iteration 941: Ruby's String padding with a STRING pad
 landed — `ljust`/`rjust`/`center` through the gated `sp_ljust_s`/`sp_rjust_s`/
 `sp_center_s` family (character width, the empty-pad `zero width padding`
 ArgumentError raised before the width comparison, the pad restarting on each
@@ -873,22 +879,28 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **declare an ivar nilable when one of its writes carries a nil branch
-(`test/poly_count_nilable_user_count`).** Measured at 942: the emitted classes
-pin `@count : Int64` while the write is
-`@count = qty.nil? ? nil : Integer(qty)` (an `if`/ternary with a nil branch), so
-Crystal rejects the class; hand-patching the declaration to `Int64?` makes the
-program build and answer CRuby byte for byte (`2`, `3`, `4`, `nil`). The
-`cr_value_may_nil_static` / `cr_body_may_nil_static` pair landed at 942 already
-answers exactly this question, so the rung is: use it in
-`cr_ivar_nilable_write` (which today accepts only a literal nil and a
-nilable-parameter local) and, if the target needs it, scan writes OUTSIDE
-`initialize` as well. Measure over every program that emits an ivar declaration
-(the manifest delta will name them) and re-run each changed program; a nilable
-slot turns every read into `T?`, so a read site that asserts can be a new build
-error — if more than one seam appears, park it by name in BLOCKERS.md and take
-the next singleton from `scripts/crystal_buildfail_survey.sh
-.agent-loop/corpus/20261112-075852`.
+Next: **a bitwise operand that is a boxed `SpValue` (`test/bundle_classd_19`).**
+Measured at 943: the emitted line is
+`puts(h.same_page?(h.x(), h.x() | 256_i64))` and Crystal says
+`undefined method '|' for SpValue` — `h.x` is a POLY read, so the `|` receiver
+is the boxed carrier while the left operand of the outer call is fine. Ruby's
+`Integer#|` is the operation; the runtime already has the unboxing protocol
+(`sp_to_i(v : SpValue::Raw)` and the `sp_box_send` `<<`/`&` arms in
+`src/crystal_runtime.h`). Measure first: whether adding `|`/`&`/`^`/`<<`/`>>`
+arms (Ruby raises `NoMethodError`/`TypeError` for a non-Integer operand —
+check CRuby's text for a Float and a String) closes the program, and whether the
+emitter's binop path for a boxed left/right operand can route to them without
+touching a program that defines that operator itself. Re-run every program the
+manifest delta names; if more than one seam appears, park it by name in
+BLOCKERS.md and take the next singleton from
+`scripts/crystal_buildfail_survey.sh .agent-loop/corpus/20261112-104722`.
+Measured at 943 and NOT to be taken as a single rung:
+`test/cmethod_bare_new_beside_yielding_instance_new` — dropping the block from
+`P.fresh`'s bare `new` (Ruby passes it to an `initialize` that never yields)
+compiles, but the program then stops on `p P.new.new.size`, where the emitter
+routes `.size` on a `P` receiver through the generic `sp_len_any` fallback
+instead of the class's own `size` method (a poly-receiver dispatch seam), so it
+is at least two rungs.
 
 Residual measured at 942 (same family, do NOT take before the arm above): the
 sibling `test/ivar_write_tail_nullable_number` also needs its `@data` written a

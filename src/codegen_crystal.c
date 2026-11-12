@@ -34812,6 +34812,10 @@ static int cr_ivar_nilable_write(CrGen *g, int id, const char *name,
     if (!w || !sp_streq(w, name)) return 0;
     int val = nt_ref(g->nt, id, "value");
     if (val >= 0 && nt_kind(g->nt, val) == NK_NilNode) return 1;
+    /* A nil-branch conditional (`@count = qty.nil? ? nil : Integer(qty)`) holds
+       nil on that path, so the slot must be `T?` exactly as a literal nil
+       makes it. */
+    if (val >= 0 && cr_value_may_nil_static(g, val, 0)) return 1;
     if (val >= 0 && nt_kind(g->nt, val) == NK_LocalVariableReadNode) {
       const char *pn = nt_str(g->nt, val, "name");
       if (pn && cr_param_is_nilable(g, s, pn)) return 1;

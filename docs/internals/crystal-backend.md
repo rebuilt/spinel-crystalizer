@@ -20700,3 +20700,17 @@ seams (a block-form `slice_before`/`slice_after` helper family, a Ruby-faithful
 `chunk` over a Hash, a Tuple-element narrowing at a literal index, and the
 auto-splat nil fill for a non-Array element and for a longer block), recorded in
 BLOCKERS.md.
+
+**Iteration 943 (M3, the nil-branch ivar write).** An ivar written a
+conditional with a nil branch (`@count = qty.nil? ? nil : Integer(qty)`) holds
+nil on that path, so the declaration must be `T?` exactly as a literal nil
+makes it, but `cr_ivar_nilable_write` recognised only a literal `NK_NilNode` and
+a nilable-parameter local read. It now also asks the 942 `cr_value_may_nil_static`
+(a literal nil, an empty statement body, or an `if`/`unless` with an empty or
+nil branch), still reached through `cr_ivar_gets_nilable_param`, which is gated
+to non-poly concrete-typed ivars. `test/poly_count_nilable_user_count`
+BUILDFAIL→PASS; the manifest delta is exactly that one program and a 3-program
+targeted subset held (`test/issue_3283` PASS, the sibling
+`test/ivar_write_tail_nullable_number` still a BUILDFAIL at its parked
+nil-extension element read). Counts at HEAD read **PASS 1,870 / DIFF 32 /
+BUILDFAIL 119 / REFUSED 7,136**.
