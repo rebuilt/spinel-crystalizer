@@ -8293,6 +8293,36 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 933 (loop 52): `File#flock` and Ruby's `LOCK_*` answers (1 BUILDFAIL→PASS) (2026-11-12)
+
+`test/flock_nonblock_held` stopped on `undefined constant File::LOCK_EX`:
+Crystal's `File` has no `LOCK_*` members and no `flock(op)` at all. Ruby passes
+the operation bits straight to `flock(2)` and answers `0` for a taken lock,
+`false` when a `LOCK_NB` request finds it held, and raises
+`Errno::EINVAL` (a `SystemCallError`) for `flock(0)`; only a `File` has the
+method (an IO pipe raises `NoMethodError`), all probed.
+
+`cr_const_remap` now spells `File::LOCK_SH/EX/NB/UN` as the probed integers
+`1/2/4/8`. A `flock` call on a TY_IO / IO-constant / mixed-IO-literal receiver
+(the `cr_recv_may_io_mixed` shape the boxed `[a, 0][0]` read already has) emits
+`sp_flock(recv, op)`; the gated prelude appends Ruby's `SystemCallError` class
+(a user class of that name wins) and a helper that calls
+`LibC.flock(f.fd, LibC::FlockOp.new(op.to_i32))` directly — Crystal's own
+`flock_*` helpers answer nil and RAISE `IO::Error` for the nonblocking failure —
+answers `0`/`false`, and raises `SystemCallError.new(err.message)` otherwise. A
+receiver that is not a `File` raises Ruby's
+`NoMethodError("undefined method 'flock' for an instance of <class>")` at run
+time (an `IO::FileDescriptor` renders as `IO`, as Ruby's pipe does).
+
+`test/flock_nonblock_held` BUILDFAIL→**PASS**, byte-identical to CRuby. The
+manifest delta is exactly that program, so no other corpus program emits the
+shape; the five `File::LOCK_` programs were re-run through the corpus harness
+and the other four (`boxed_file_controls`, `flock_wait_leaves_world`,
+`io_closed_stream`, `io_instance_read_surface`) stay REFUSED at their earlier
+seams. Gate green, no new DIFF. Counts at HEAD: **PASS 1,865 / DIFF 33 /
+EXITDIFF 2 / BUILDFAIL 123 / REFUSED 7,136**. Recorded in
+`experiments/2026-11-12-file-flock.md`.
+
 ### M3 iteration 932 (loop 51): Ruby's numeric operand coercion and Float shift counts (2 BUILDFAIL→PASS) (2026-11-12)
 
 Two programs stopped on the same missing rule: Crystal has no overload for a

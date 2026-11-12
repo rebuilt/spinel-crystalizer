@@ -1,12 +1,10 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 932: Ruby's numeric operand coercion -- a
-statically numeric receiver's arithmetic with a nameable non-numeric operand
-folds to Ruby's `TypeError("<name> can't be coerced into <Float|Integer>")`
-(`cr_is_arith_op` + `cr_num_foreign_name`), a Float operand of `&`/`|`/`^` is
-the same error rendered by VALUE, and `Integer#<<`/`#>>` with a Float count go
-through the new `sp_int_shl`/`sp_int_shr` -- 2 BUILDFAIL->PASS)
-Base commit: `4a2620792` (iteration 931; this commit adds 932)
+Last updated: 2026-11-12 (iteration 933: `File#flock` -- `File::LOCK_SH/EX/NB/UN`
+remap to Ruby's 1/2/4/8, a gated `sp_flock` on the raw `LibC.flock` surface
+answering 0/false and raising Ruby's `SystemCallError`, with the mixed-IO-literal
+receiver shape; 1 BUILDFAIL->PASS)
+Base commit: `952143f00` (iteration 932; this commit adds 933)
 Loop tooling (2026-11-10, this commit): the driver starts a FRESH session per
 iteration and opens each turn with a HANDOFF block naming this file's `## NEXT`
 item and the exact read ranges; the per-iteration status history moved to
@@ -19,9 +17,9 @@ the 1,797-baseline; that earlier baseline was adopted from the FULL run
 880–916 (no PASS regression), and the three owed inventory rows were
 reconciled at this adoption (`test_dir_entries_children` and
 `test_ivar_recv_before_boxed_index_user_brackets` added,
-`test_nil_narrowing_flag_window` removed). **1,864 at HEAD** (iterations 917–932
+`test_nil_narrowing_flag_window` removed). **1,865 at HEAD** (iterations 917–933
 landed after the run; 921 added one, 922 two, 923 one, 924 one, 925 one, 926
-one, 927 one, 928 one, 929 one, 930 one, 931 one and 932 two). The pre-adoption history follows:
+one, 927 one, 928 one, 929 one, 930 one, 931 one, 932 two and 933 one). The pre-adoption history follows:
 **1,837 at HEAD** (iterations 880,
 881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896, 897,
 898, 899 and 901 landed after it, and iteration 900; iteration 886
@@ -859,42 +857,20 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **`File#flock` and Ruby's `LOCK_*` answers (+1 PASS, MEASURE FIRST).**
-`test/flock_nonblock_held` is the only BUILDFAIL of the seven programs that
-mention `flock`/`LOCK_` (the others are REFUSED at unrelated seams:
-`test_boxed_file_controls`, `test_flock_wait_leaves_world`,
-`test_io_closed_stream`, `test_io_instance_read_surface`,
-`test_obj_array_walk_method_tail`, `test_respond_to_builtin_values`). Ruby's
-measured answers: `flock(LOCK_EX)` / `flock(LOCK_SH)` on a free file answer 0,
-a `LOCK_NB` request that finds the lock held answers **false**, `LOCK_UN`
-answers 0, and `flock(0)` raises `Errno::EINVAL` (a `SystemCallError`) on Linux
-— the program then prints `e.is_a?(SystemCallError)`. Crystal has
-`File#flock_exclusive(blocking)`/`#flock_shared`/`#flock_unlock`, all answering
-nil and RAISING `IO::Error` for the nonblocking failure, and it has no
-`flock(op)`.
-
-Plan (measure before implementing, in `/tmp/opencode/exp/flock/`):
-1. Emit the target and read the build error; hand-patch the emitted `.cr` and
-   diff against CRuby, so the exact answer/exception surface is fixed first.
-2. Expected shape: emit `sp_flock(io, op)` with `op` computed from the
-   `File::LOCK_*` constants (declare `module File; LOCK_SH = 1; LOCK_EX = 2;
-   LOCK_NB = 4; LOCK_UN = 8; end` — Crystal's `File` is a class, so the reopen
-   must match it), classify the bits at run time, answer `0`/`false`, and raise
-   `SystemCallError` with Ruby's `Invalid argument` text for op 0 (Crystal's
-   `Errno`/`SystemCallError` spelling must be checked, else a `SpNamedError`
-   would answer the wrong `is_a?`).
-3. The boxed receiver (`boxed = [a, 0][0]`, a `File | Int64` union) needs a
-   run-time dispatch whose else arm raises Ruby's NoMethodError — decide from
-   the measurement whether that is one arm or a second rung.
-If step 1 shows more than three seams, park it in BLOCKERS.md with the measured
-decomposition and take the next singleton instead.
-
-The re-survey at iteration 929 (run `20261112-001056`, 131 BUILDFAIL rows)
-found every >= 2 cluster still parked (`[] for Int64`, the boxed-hash `[]=`
-key/value kinds, `Pointer#copy_from`, `Array(Int64)#<<`) and 121 singletons;
-the parked singletons are listed below, and every other singleton is < 30%
-likely to be a one-seam rung (the slice/chunk Hash pair-block family, the
-non-local-return family, the Method/class-value families, `File::LOCK_EX`).
+Next: **`test/dir_full_surface`'s measured first seam: `sp_glob` takes one
+String (it is an Array(String) at the call).** Iteration 933 measured the
+program's build error: `dir_full_surface` calls
+`Dir.glob([...several patterns...])` and the emitted `sp_glob(["#{dir}/a1",
+"#{dir}/a2"])` fails with `expected argument #1 to 'sp_glob' to be String, not
+Array(String)` (Crystal's own `Dir.glob` also refuses an Array). Ruby's
+`Dir.glob` takes an Array of patterns; the gated helper at
+`codegen_crystal.c` ~41948 already answers one pattern with the trailing-slash
+/ `**` semantics. Plan: add an `sp_glob(patterns : Array(String))` overload
+(per-pattern results concatenated in pattern order, then measured against
+CRuby), re-emit, and re-measure `dir_full_surface`'s next seam — it bundles six
+Dir tests, so if the next seam is unrelated, land the overload only if it buys
+a PASS; otherwise park the bundle in BLOCKERS.md with the decomposition.
+`test_dir_full_surface`'s baseline row is BUILDFAIL.
 
 Then (bookkeeping at the next ADOPTION, not before): `test/comparator_block_arity`
 is a DIFF (iteration 921) whose inventory row (family `sort-order`, structural)
@@ -926,6 +902,16 @@ Planned residual from iteration 915 (no corpus program): an
 still refuses by name — it needs an `sp_boxed_hash` helper (or the boxed
 container model).
 
+> Measured and landed at iteration 933: `test/flock_nonblock_held` -- the
+> `File::LOCK_SH/EX/NB/UN` remap to Ruby's probed integers (1/2/4/8), a `flock`
+> call arm on the TY_IO / IO-constant / `cr_recv_may_io_mixed` receiver shape
+> emitting the gated `sp_flock`, and a helper on the raw
+> `LibC.flock(f.fd, LibC::FlockOp.new(op.to_i32))` surface (0 / false, Ruby's
+> `SystemCallError` for any other errno, `NoMethodError` for a non-File). The
+> boxed `[a, 0][0]` receiver was the existing mixed-IO-literal shape, so no
+> second rung was needed. Manifest delta exactly one program; the five
+> `File::LOCK_` programs re-ran, the other four still REFUSED, 0 regressions --
+> see `experiments/2026-11-12-file-flock.md`.
 > Measured and landed at iteration 932: `test/float_coerce_typeerror` and
 > `test/integer_shift_float_and_coerce` -- the arithmetic fold
 > (`cr_is_arith_op` + `cr_num_foreign_name`, gated on `cr_num_pure` so a

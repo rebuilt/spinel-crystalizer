@@ -823,6 +823,8 @@ typedef struct {
                           is appended then (Crystal has no binwrite). */
   int uses_file_errno; /* A File read/write call was emitted; the class shim
                           names the errno Ruby's way (Errno::EISDIR, ...). */
+  int uses_flock;      /* File#flock was emitted; the raw flock(2) helper and
+                          Ruby's SystemCallError class are appended then. */
   int uses_dir_pos_set;/* Dir#pos = 0 was emitted; the rewind helper is appended
                           then. */
   NameSet dup_rescue;  /* rescue-clause variable names bound by MORE THAN ONE
@@ -10213,6 +10215,16 @@ static int cr_const_remap(const char *path, const char *leaf, Buf *b) {
     if (sp_streq(leaf, "SEEK_SET")) { buf_puts(b, "IO::Seek::Set"); return 1; }
     if (sp_streq(leaf, "SEEK_CUR")) { buf_puts(b, "IO::Seek::Current"); return 1; }
     if (sp_streq(leaf, "SEEK_END")) { buf_puts(b, "IO::Seek::End"); return 1; }
+  }
+  /* Ruby's File::LOCK_SH/LOCK_EX/LOCK_NB/LOCK_UN are the flock(2) operation
+     bits (1/2/4/8, probed). Crystal's File has no such constants -- its own
+     flock_* helpers take no operation -- so the Ruby integer is what an
+     expression must see; sp_flock classifies the bits. */
+  if (path && sp_streq(path, "File")) {
+    if (sp_streq(leaf, "LOCK_SH")) { buf_puts(b, "1"); return 1; }
+    if (sp_streq(leaf, "LOCK_EX")) { buf_puts(b, "2"); return 1; }
+    if (sp_streq(leaf, "LOCK_NB")) { buf_puts(b, "4"); return 1; }
+    if (sp_streq(leaf, "LOCK_UN")) { buf_puts(b, "8"); return 1; }
   }
   /* Ruby's Float::INFINITY is a constant VALUE, and a positive-zero divisor is
      the Crystal expression with exactly that value (verified: it compiles and
@@ -26351,6 +26363,26 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ".fd.to_i64");
     return 1;
   }
+  /* Ruby's File#flock(op): the raw flock(2) operation. It answers 0 when the
+     lock is taken, false when a LOCK_NB request finds it held, and raises
+     SystemCallError for any other errno (EINVAL for op 0, probed on Linux).
+     Crystal has no `flock(op)` and its flock_* helpers RAISE IO::Error for the
+     nonblocking failure, so the helper calls LibC.flock and classifies the
+     bits; a receiver that is not a File (a pipe) raises Ruby's NoMethodError
+     at run time. `File::LOCK_*` are remapped to their integer values. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "flock") &&
+      (srt == TY_IO || cr_recv_is_io_const(g, recv) ||
+       cr_recv_may_io_mixed(g, recv)) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_flock = 1;
+    g->uses_no_method_error = 1;
+    buf_puts(b, "sp_flock(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* Ruby's IO#isatty is the alias of #tty?; Crystal spells only `tty?`. */
   if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "isatty") &&
       (srt == TY_IO || cr_recv_is_io_const(g, recv)) &&
@@ -41572,6 +41604,34 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  File.write(path, s)\n"
     "  s.bytesize.to_i64\n"
     "end\n\n");
+  /* File#flock: Ruby's raw flock(2) surface (0 / false / SystemCallError).
+     Crystal's File has no `flock(op)`; its flock_* helpers raise IO::Error for
+     the nonblocking case and answer nil, so the operation goes to LibC.flock
+     directly. A LOCK_NB request that finds the lock held is false; op 0 is the
+     kernel's EINVAL, which Ruby raises as Errno::EINVAL (a SystemCallError).
+     Crystal has no SystemCallError, so a program-local class answers the name;
+     a user class of that name wins. A non-File receiver (an IO pipe) raises
+     Ruby's NoMethodError. */
+  if (g.uses_flock) {
+    int user_sce = 0;
+    for (int ci = 0; ci < c->nclasses; ci++)
+      if (c->classes[ci].name && sp_streq(c->classes[ci].name, "SystemCallError"))
+        user_sce = 1;
+    if (!user_sce) buf_puts(&b, "class SystemCallError < Exception\nend\n\n");
+    buf_puts(&b,
+      "def sp_flock(f, op : Int) : Int32 | Bool\n"
+      "  unless f.is_a?(File)\n"
+      "    raise NoMethodError.new(\"undefined method 'flock' for an instance of #{sp_ruby_class_name(f)}\")\n"
+      "  end\n"
+      "  r = LibC.flock(f.fd, LibC::FlockOp.new(op.to_i32))\n"
+      "  return 0_i32 if r == 0\n"
+      "  err = Errno.value\n"
+      "  if (op & 4) != 0 && (err == Errno::EAGAIN || err == Errno::EWOULDBLOCK)\n"
+      "    return false\n"
+      "  end\n"
+      "  raise SystemCallError.new(err.message)\n"
+      "end\n\n");
+  }
   /* IO#pwrite: positional write that leaves the stream position alone, with
      Ruby's byte-count answer. Crystal's write answers nil, so the count comes
      from the slice. */
