@@ -984,6 +984,10 @@ typedef struct {
                            the Ruby-faithful helper that raises NoMethodError
                            (instead of `.not_nil!`'s NilAssertionError) is
                            appended only then. */
+  int uses_nil_arg;     /* a nilable value used as the ARGUMENT of an
+                           arithmetic operator was emitted; the Ruby-faithful
+                           helper that raises TypeError naming the coerced
+                           operand is appended only then. */
   const char *recv_call_name; /* the name of the call whose receiver is being
                            emitted, so the nil-receiver raise names the method
                            Ruby names. NULL outside a call. */
@@ -8625,8 +8629,11 @@ static int cr_operand_nil_raises(const char *n) {
          sp_streq(n, "<") || sp_streq(n, ">") ||
          sp_streq(n, "<=") || sp_streq(n, ">=");
 }
-static void cr_emit_operand_nn_cmp(CrGen *g, int id, Buf *b, int cmp,
-                                   int recv_pos) {
+/* An operator operand that is a nilable slot: an ivar declared `T?`, a local
+   bound to a maybe-nil call, a `pop`/`shift` call, or a user method whose tail
+   may answer nil. Ruby raises at exactly that use, but the exception depends on
+   the position: NoMethodError for a receiver, TypeError for an argument. */
+static int cr_operand_nilable(CrGen *g, int id, int cmp) {
   int assert_nil = cr_recv_nilable_ivar(g, id);
   if (!assert_nil && id >= 0 && nt_kind(g->nt, id) == NK_LocalVariableReadNode) {
     const char *rn = nt_str(g->nt, id, "name");
@@ -8644,6 +8651,31 @@ static void cr_emit_operand_nn_cmp(CrGen *g, int id, Buf *b, int cmp,
      the nil arm at an arithmetic operand, so it asserts there. A COMPARISON
      keeps the union (`x == nil` is legal). */
   if (!assert_nil && !cmp) assert_nil = cr_call_may_nil(g, id);
+  return assert_nil;
+}
+/* Ruby's TypeError text for a nil ARGUMENT of an arithmetic operator, by the
+   receiver's kind: Integer and Float both COERCE (`nil can't be coerced into
+   Integer`), while `&`/`|`/`^` on a Float are a NoMethodError and are not
+   claimed here. Answers 0 for a pair this emitter does not model statically. */
+static int cr_nil_arg_typeerror(TyKind rt, const char *op, char *out, size_t cap) {
+  if (!op || !op[0]) return 0;
+  if (rt == TY_INT || rt == TY_BIGINT) {
+    if (!cr_is_arith_op(op)) return 0;
+    snprintf(out, cap, "nil can't be coerced into Integer");
+    return 1;
+  }
+  if (rt == TY_FLOAT) {
+    if (!(sp_streq(op, "+") || sp_streq(op, "-") || sp_streq(op, "*") ||
+          sp_streq(op, "/") || sp_streq(op, "%") || sp_streq(op, "**")))
+      return 0;
+    snprintf(out, cap, "nil can't be coerced into Float");
+    return 1;
+  }
+  return 0;
+}
+static void cr_emit_operand_nn_cmp(CrGen *g, int id, Buf *b, int cmp,
+                                   int recv_pos) {
+  int assert_nil = cr_operand_nilable(g, id, cmp);
   const char *opn = (assert_nil && !cmp && recv_pos) ? g->recv_call_name : NULL;
   int use_nil_recv = opn && cr_operand_nil_raises(opn);
   int paren = cr_needs_parens(g, id) || cr_node_is_blockcall(g, id);
@@ -8661,6 +8693,31 @@ static void cr_emit_operand_nn_cmp(CrGen *g, int id, Buf *b, int cmp,
   cr_emit_expr(g, id, b);
   if (paren) buf_puts(b, ")");
   if (assert_nil) buf_puts(b, ".not_nil!");
+}
+
+/* The ARGUMENT of a binary operator: a nilable value there raises Ruby's
+   TypeError naming the COERCED OPERAND (`1 + nil` -> "nil can't be coerced into
+   Integer", `1.5 * nil` -> "nil can't be coerced into Float"), where
+   `.not_nil!` raises Crystal's NilAssertionError. Only a receiver kind whose
+   text is statically known is claimed -- a String/Array receiver has a
+   different message and a different result type (spelled by its own helper or
+   left on the native path), and a Symbol/other receiver raises NoMethodError
+   on the nil receiver, which is the receiver side's shape. */
+static void cr_emit_operand_nn_arg(CrGen *g, int id, Buf *b, const char *op,
+                                   TyKind rt) {
+  char text[96];
+  if (cr_operand_nilable(g, id, 0) &&
+      cr_nil_arg_typeerror(rt, op, text, sizeof text)) {
+    int paren = cr_needs_parens(g, id) || cr_node_is_blockcall(g, id);
+    g->uses_nil_arg = 1;
+    buf_puts(b, "sp_nil_arg(");
+    if (paren) buf_puts(b, "(");
+    cr_emit_expr(g, id, b);
+    if (paren) buf_puts(b, ")");
+    buf_printf(b, ", \"%s\")", text);
+    return;
+  }
+  cr_emit_operand_nn(g, id, b);
 }
 
 /* `coll.each_cons(n)` / `coll.each_slice(n)` written WITHOUT a block: in Ruby that
@@ -17733,7 +17790,7 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
       cr_emit_operand(g, argv[0], b);
       g->nil_ok = savn;
     } else {
-      cr_emit_operand_nn(g, argv[0], b);
+      cr_emit_operand_nn_arg(g, argv[0], b, name, comp_ntype(g->c, recv));
     }
     return 1;
   }
@@ -33735,7 +33792,7 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
           g->uses_no_method_error = 1;
           g->uses_class_render_type_error = 1;
           buf_printf(b, "%s = sp_nilint_op(%s, ", name, name);
-          cr_emit_operand_nn(g, val, b);
+          cr_emit_operand_nn_arg(g, val, b, op, TY_INT);
           buf_printf(b, ", \"%s\")%s\n", op, frzchk2 ? ")" : "");
           return;
         }
@@ -33781,12 +33838,12 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
             sp = "//";
         }
         buf_printf(b, "%s %s= ", cr_local(name), sp);
-        cr_emit_operand_nn(g, val, b);
+        cr_emit_operand_nn_arg(g, val, b, op, lvt);
       } else {
         /* no compound form in Crystal (e.g. **=): expand to a plain assignment */
         buf_printf(b, "%s = %s", cr_local(name), cr_local(name));
         if (op) buf_printf(b, " %s ", op);
-        cr_emit_operand_nn(g, val, b);
+        cr_emit_operand_nn_arg(g, val, b, op, lvt);
       }
       buf_puts(b, "\n");
       return;
@@ -37973,6 +38030,18 @@ char *codegen_program_crystal(const NodeTable *nt) {
   if (g.uses_nil_recv) buf_puts(&b,
     "def sp_nil_recv(v, name : String)\n"
     "  raise NoMethodError.new(\"undefined method '#{name}' for nil\") if v.nil?\n"
+    "  v.not_nil!\n"
+    "end\n\n");
+  /* A nilable value used as the ARGUMENT of an arithmetic operator: Ruby
+     raises TypeError naming the coercing receiver (`1 + nil` -> "nil can't be
+     coerced into Integer"), where `.not_nil!` raises NilAssertionError with a
+     different class and message. The helper narrows to the non-nil value for
+     the operator that follows. Appended only when used. */
+  if (g.uses_nil_arg) buf_puts(&b,
+    "class TypeError < Exception\n"
+    "end\n"
+    "def sp_nil_arg(v, text : String)\n"
+    "  raise TypeError.new(text) if v.nil?\n"
     "  v.not_nil!\n"
     "end\n\n");
   /* Ruby's array-literal splat of a POLY value: an Array spreads its elements,

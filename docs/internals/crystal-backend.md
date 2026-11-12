@@ -8293,6 +8293,29 @@ green, no new DIFF. Counts at HEAD: **PASS 1,823 / DIFF 31 / EXITDIFF 2 /
 BUILDFAIL 154 / REFUSED 7,150**. Recorded in
 `experiments/2026-11-11-regexp-unicode-escape.md`.
 
+### M3 iteration 939 (loop 58): the raise side, slice 3 — a nilable arithmetic-operand argument raises Ruby's TypeError (no PASS change, 0 regressions) (2026-11-12)
+
+The ARGUMENT position still ended in `.not_nil!`, so `1 + x` on a nilable `x`
+raised Crystal's `NilAssertionError` where CRuby raises `TypeError` naming the
+coerced operand. Probed on CRuby 4.0.9, the text follows the RECEIVER's kind
+(`nil can't be coerced into Integer`, `nil can't be coerced into Float`, and
+`&`/`|`/`^` on a Float are a NoMethodError instead), so the new
+`cr_emit_operand_nn_arg` claims only the receiver kinds whose text is statically
+known (`TY_INT`/`TY_BIGINT` for `+ - * / % ** & | ^`, `TY_FLOAT` without
+`& | ^`) and emits the gated `sp_nil_arg(v, text)` helper (a `nil?` test that
+raises `class TypeError < Exception`, then `not_nil!`, which monomorphizes per
+call site). `cr_operand_nilable` is the extracted assert predicate shared with
+the receiver side; the call sites are `cr_emit_binop_call`'s argument branch,
+the nilable-Int ivar compound path and both local compound paths. A String
+receiver already routes `+` through `sp_str_plus`, and an Array receiver's `+`
+cannot use the operand-level helper (Crystal's `Array(T)#+` rejects the
+narrowed member), which is recorded as residual with the ivar compound gap
+(`@v += z` on a concrete ivar emits no assert at all). Manifest delta is
+exactly 21 programs; all re-ran through the corpus harness with identical
+status rows, **0 PASS regressions and 0 new DIFF**. Gate green. Counts
+unchanged: **PASS 1,867 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 125 / REFUSED
+7,136**. Recorded in `experiments/2026-11-12-nil-argument-typeerror.md`.
+
 ### M3 iteration 938 (loop 57): the raise side, slice 2 — a nilable arithmetic-operand receiver raises Ruby's NoMethodError (no PASS change, 0 regressions) (2026-11-12)
 
 The operand site still ended in `.not_nil!`, so `x + 1` on a nilable `x` raised
