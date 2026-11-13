@@ -1,6 +1,33 @@
 # Loop state
 
-Last updated: 2026-11-13 (iteration 962: the top-level-self model — iteration 956's
+Last updated: 2026-11-13 (iteration 963: the boxed-ivar `concat` — the last
+BUILDFAIL of the 97-program `class Object`/`module Kernel` reopen subset. Inside
+`class Object` the analyzer lowers an ivar read to `instance_variable_get(:@x)`
+on `self` (the `BIV_OBJECT` rewrite), so `def addx(s) = @x.concat(s, "!")`
+emitted `sp_concat_n(sp_ivar_get_dyn((self), :"@x"), s, "!")`, and the `SpValue`
+that dynamic read answers has no Crystal `concat` (the helper's generic body
+`d.each { |x| r.concat(x) }` does not compile; Crystal 1.21 also removed
+`String#concat`). This is the multi-argument twin of iteration 9xx's boxed `<<`
+shovel: a gated `sp_ivar_get_concat(v : SpValue, *args)` appends every argument
+through the shared `SpStr` handle (`sp_str_append_any` covers String / mutable
+String / Char / codepoint, and answers a fresh snapshot for the mutable arm so
+`@x.concat(@x)` cannot loop), raises this model's `FrozenError` for an immutable
+String, and Ruby's `NoMethodError` for the kinds without `concat`; it answers the
+box as Ruby's `String#concat` answers the receiver. `cr_call_is_obj_ivar_get` /
+`cr_expr_is_dyn_ivar_get_read` key the claim on the lowered call's own SCOPE (so
+the pre-pass `cr_scan_ivar_get_shovel` and the emission agree), which keeps an
+explicit `obj.instance_variable_get(:@x).concat(...)` and an ordinary
+`@x.concat` in a normal class on their old paths. `test/object_method_ivar_append_handle`
+REFUSED→**PASS**, byte-identical to CRuby — the in-place identity is what the
+program tests: the same String grows through `b.x`, and the stale alias `y`
+keeps the pre-append text. Manifest delta exactly that one program and the
+97-program reopen subset re-ran with no other transition. Gate green (manifest
+PASS at 9,159 programs / 2,038 emitted, inventory PASS at 33 rows, ledger
+agree=109 refuse=18 diverge=2). Counts at HEAD: **PASS 1,899 / DIFF 32 /
+BUILDFAIL 105 / REFUSED 7,121**. See
+`experiments/2026-11-13-boxed-ivar-concat.md`.)
+
+Previous entry: 2026-11-13 (iteration 962: the top-level-self model — iteration 956's
 two BUILDFAIL exposures. Ruby's top-level `self` is the `main` object, and Crystal's
 top level has neither a `self` nor a way to reach a reopened Object method with a
 bare call (both probed), so the emitter now synthesizes one: `cr_top_mentions_self`
@@ -1202,28 +1229,39 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **the boxed-ivar `concat`** — the one BUILDFAIL left in the 97-program
-`class Object`/`module Kernel` reopen subset, `test/object_method_ivar_append_handle`
-(the exposure iteration 956 opened, and the residual recorded at 917–918).
-Measured at 962: inside a `class Object` method the receiver's ivar is read
-through `sp_ivar_get_dyn((self), :"@x")`, which answers a BOXED `SpValue` (the
-Object class does not know the concrete class's slot type), so
-`def addx(s) = @x.concat(s, "!")` emits `sp_concat_n(SpValue, s, "!")` and the
-helper's generic body `d.each { |x| r.concat(x) }` fails with
-`undefined method 'concat' for SpValue`. The `<<` sibling in the same program
-already works: iteration 9xx's gated `sp_ivar_get_shovel(v : SpValue, x)` spells
-the box's arms (SpStr → in-place append through `sp_str_append_any`, a plain
-String → Ruby's `FrozenError`, Integer → `Integer#<<`, else NoMethodError). The
-cheapest experiment is the multi-argument twin: a gated
-`sp_ivar_get_concat(v : SpValue, *args)` with the same kind arms plus the Array
-arm (elements boxed into an `Array(SpValue)` raw), emitted at the call site when
-the receiver is a boxed ivar read and the name is `concat` with 1+ arguments —
-hand-patch the emitted `.cr` first (the program also prints the answer of
-`b.appx("Q")`, `b.x` after `b.addx`, and a stale alias `y`, so the in-place
-identity must be right before it lands). Expect +1 PASS and no other transition
-over the 97-program reopen subset.
+Next: **the emitter's own exception classes have Ruby names** — the largest
+measured rung left (sole-obstacle 187 in the 2026-11-13 obstacle survey; the
+second largest bucket after `method 'X' is not in the Crystal subset`, and the
+only one whose fix is plumbing rather than a value model). `cr_exception_name`
+accepts ArgumentError, IndexError, KeyError, RuntimeError, OverflowError,
+NotImplementedError, StandardError/Exception, ZeroDivisionError, StopIteration
+and FrozenError — but NOT the classes the emitter itself already DECLARES for
+other reasons (`class NoMethodError < Exception` at ~39702, `class TypeError`,
+`class NameError`, `class RangeError`, `class FrozenError`), so a program that
+merely NAMES one of them in a `rescue`/`raise`/`e.class` is refused as "no
+Crystal equivalent" even though the emitted program would contain that very
+class. Measured at 963 over the 1,654 corpus programs whose source mentions one
+of those names (a scan with `SPINEL_CRYSTAL_WHYS=1`, logs kept in
+`/tmp/exp/iter12/exlogs` for the current run if it still exists): **157 have
+this refusal as their SOLE obstacle**, split NoMethodError 86, TypeError 38,
+NameError 16, RangeError 7, then SystemCallError 2, FloatDomainError 2 and one
+each of IOError/EOFError/LocalJumpError/SystemStackError/SocketError/
+UncaughtThrowError. The first slice is NoMethodError+TypeError (124 sole) — and
+the ancestry must be Ruby's, because `NoMethodError < NameError < StandardError`
+in Ruby while the emitted `class NoMethodError < Exception` makes them
+siblings: `rescue NameError` must catch a NoMethodError. Plan: one declaration
+table (name → Ruby parent, emitted once when the program NAMES the class), the
+`cr_exception_name` arms, the `message`/`to_s`/`sp_ruby_class_name` rendering,
+and a `raise NoMethodError, "msg"` arm. Measure first by hand-patching the
+emitted `.cr` of one sole-obstacle program (e.g. a `rescue NoMethodError`
+program from the list) and diffing against CRuby. Do NOT reuse the
+`CR_NO_CRYSTAL_EXC` text: it must lose the names that become supported.
 
-Then (unchanged): residual of iteration 958 (reached by no corpus program): a
+Then (unchanged): residual of iteration 962's sibling note: the boxed Array
+`concat` — a `concat` through a boxed `SpBox(Array(T))` raw keeps the
+`NoMethodError` arm (Ruby's `Array#concat` widens in place; the `<<` shovel has
+the same recorded gap), needing the boxed-container model. Residual of iteration
+958 (reached by no corpus program): a
 `super` inside a module stays refused even when the program defines the Object
 method, because the includer's ancestor between the module and Object cannot be
 proven statically; and a block on a `super` whose parent is a BUILTIN Ruby class

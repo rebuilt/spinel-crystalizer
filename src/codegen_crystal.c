@@ -518,6 +518,10 @@ typedef struct {
   int uses_ivar_get_shovel; /* `<<` on a boxed ivar-reflection value went
                                through sp_ivar_get_shovel (in-place append /
                                Ruby's FrozenError, TypeError, NoMethodError). */
+  int uses_ivar_get_concat; /* `concat` on a boxed ivar read inside the core
+                               Object's own body went through
+                               sp_ivar_get_concat (the multi-argument twin of
+                               the shovel: in-place append, FrozenError). */
   int uses_ivar_set;    /* instance_variable_set went through sp_ivar_set (a
                            per-class writer over already-declared ivars). */
   int uses_count0;      /* zero-argument `count` on a union/poly receiver went
@@ -1219,6 +1223,8 @@ static int cr_class_reopened_method(CrGen *g, const char *cname, const char *nam
 static int cr_self_in_core_object(CrGen *g);
 static int cr_call_is_builtin_ivar_get(CrGen *g, int id);
 static int cr_expr_is_ivar_get_result(CrGen *g, int id, int depth);
+static int cr_call_is_obj_ivar_get(CrGen *g, int id);
+static int cr_expr_is_dyn_ivar_get_read(CrGen *g, int id, int depth);
 static void cr_scan_ivar_get_shovel(CrGen *g);
 static int cr_ty_is_struct_class(CrGen *g, TyKind t);
 static int cr_empty_literal_kind(CrGen *g, int id);
@@ -13235,6 +13241,37 @@ static int cr_expr_is_ivar_get_result(CrGen *g, int id, int depth) {
   return argc == 1 && comp_ntype(g->c, av[0]) == TY_SYMBOL;
 }
 
+/* True when `id` is the analyzer's lowering of an ivar read inside the program's
+   own `class Object` body: `instance_variable_get(:@x)` on self, emitted through
+   sp_ivar_get_dyn (Crystal types `self` there as `Object`, so the per-class
+   overloads cannot resolve) and therefore a BOXED SpValue whatever the concrete
+   class's slot holds. Keyed on the call's own Scope so the answer is the same
+   during the pre-pass and during emission. */
+static int cr_call_is_obj_ivar_get(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm || !sp_streq(nm, "instance_variable_get")) return 0;
+  int argc = 0;
+  const int *av = call_args(g->nt, id, &argc);
+  if (argc != 1 || comp_ntype(g->c, av[0]) != TY_SYMBOL) return 0;
+  int r = nt_ref(g->nt, id, "receiver");
+  if (r < 0 || nt_kind(g->nt, r) != NK_SelfNode) return 0;
+  int oci = comp_core_class(g->c, CORE_OBJECT);
+  if (oci < 0) return 0;
+  Scope *sc = comp_scope_of(g->c, id);
+  return sc && sc->class_id == oci;
+}
+
+/* True when `id` emits the boxed value of such a read (looking through the
+   parentheses an assignment adds). A local bound from the read is NOT claimed:
+   its own Crystal type is what the boxed arm cannot see. */
+static int cr_expr_is_dyn_ivar_get_read(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 3) return 0;
+  if (nt_kind(g->nt, id) == NK_ParenthesesNode)
+    return cr_expr_is_dyn_ivar_get_read(g, nt_ref(g->nt, id, "body"), depth + 1);
+  return cr_call_is_obj_ivar_get(g, id);
+}
+
 /* Emit a constant path (C::CONST, A::B::C) by walking the parent chain. */
 /* A Crystal constant must start with an uppercase letter. The analyzer's
    qualified name for a class that shares its Ruby name with another one is a run
@@ -19024,6 +19061,25 @@ static void cr_scan_ivar_get_shovel(CrGen *g) {
     int r9 = nt_ref(nt, id, "receiver");
     if (r9 < 0 || !cr_expr_is_ivar_get_result(g, r9, 0)) continue;
     g->uses_ivar_get_shovel = 1;
+    g->uses_no_method_error = 1;
+    g->uses_frozen_error = 1;
+    g->uses_str_append_any = 1;
+    g->uses_str_chr_of = 1;
+  }
+  /* The multi-argument twin: `@x.concat(s, "!")` inside the core Object's own
+     body reads the ivar through sp_ivar_get_dyn, whose SpValue has no Crystal
+     `concat`; the boxed helper appends in place and answers the box. */
+  for (int id = 0; id < nt->count; id++) {
+    if (nt_kind(nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(nt, id, "name");
+    if (!nm || !sp_streq(nm, "concat")) continue;
+    int ac = 0;
+    const int *av = call_args(nt, id, &ac);
+    if (ac < 1 || !av || nt_ref(nt, id, "block") >= 0) continue;
+    int r9 = nt_ref(nt, id, "receiver");
+    if (r9 < 0 || !cr_expr_is_dyn_ivar_get_read(g, r9, 0)) continue;
+    if (cr_user_method_ok(g, nm, comp_ntype(g->c, r9), 0)) continue;
+    g->uses_ivar_get_concat = 1;
     g->uses_no_method_error = 1;
     g->uses_frozen_error = 1;
     g->uses_str_append_any = 1;
@@ -26561,6 +26617,30 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     cr_emit_recv(g, recv, b);
     buf_printf(b, "; raise FrozenError.new(\"can't modify frozen String: "
                   "#{__spfz%d.inspect}\"); end)", fz);
+    return 1;
+  }
+
+  /* `concat` on the boxed value of an ivar read inside the core Object's own
+     body (`def addx(s) = @x.concat(s, "!")`): sp_ivar_get_dyn answers a SpValue
+     whatever the concrete class's slot holds, and Crystal's String#concat takes
+     no SpValue. The helper spells the same kind arms as the `<<` shovel above
+     and answers the box (Ruby's String#concat answers the receiver). */
+  if (recv >= 0 && argc >= 1 && block < 0 && sp_streq(name, "concat") &&
+      cr_expr_is_dyn_ivar_get_read(g, recv, 0) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    g->uses_ivar_get_concat = 1;
+    g->uses_no_method_error = 1;
+    g->uses_frozen_error = 1;
+    g->uses_str_append_any = 1;
+    g->uses_str_chr_of = 1;
+    buf_puts(b, "sp_ivar_get_concat(");
+    cr_emit_recv(g, recv, b);
+    for (int i = 0; i < argc; i++) {
+      buf_puts(b, ", sp_box(");
+      cr_emit_expr(g, argv[i], b);
+      buf_puts(b, ")");
+    }
+    buf_puts(b, ")");
     return 1;
   }
 
@@ -40354,6 +40434,29 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_ivar_get_shovel(v, x) : SpValue\n"
     "  raise NoMethodError.new(\"undefined method '<<' for \" +\n"
+    "                          (v.nil? ? \"nil\" : \"an instance of \#{sp_ruby_class_name(v)}\"))\n"
+    "end\n\n");
+  /* The multi-argument twin: `@x.concat(s, "!")`. Ruby's String#concat appends
+     every argument (a String's text, an Integer's codepoint) and answers the
+     receiver; the mutable-String arm appends through the shared handle and
+     answers the box, the plain String is this model's frozen String, and the
+     kinds without `concat` raise Ruby's NoMethodError. Appended only when
+     used. */
+  if (g.uses_ivar_get_concat) buf_puts(&b,
+    "def sp_ivar_get_concat(v : SpValue, *args) : SpValue\n"
+    "  case r = v.raw\n"
+    "  when SpStr\n"
+    "    args.each { |x| r << sp_str_append_any(x.raw) }\n"
+    "    v\n"
+    "  when String\n"
+    "    raise FrozenError.new(\"can't modify frozen String: \#{r.inspect}\")\n"
+    "  else\n"
+    "    raise NoMethodError.new(\"undefined method 'concat' for \" +\n"
+    "                            (r.nil? ? \"nil\" : \"an instance of \#{sp_ruby_class_name(r)}\"))\n"
+    "  end\n"
+    "end\n"
+    "def sp_ivar_get_concat(v, *args) : SpValue\n"
+    "  raise NoMethodError.new(\"undefined method 'concat' for \" +\n"
     "                          (v.nil? ? \"nil\" : \"an instance of \#{sp_ruby_class_name(v)}\"))\n"
     "end\n\n");
   if (g.uses_ivar_set) {

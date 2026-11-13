@@ -21171,3 +21171,29 @@ reopen subset moved only those two). Counts at HEAD read **PASS 1,898 / DIFF 32
 / BUILDFAIL 106 / REFUSED 7,121**. Residual (reached by no corpus program): a
 poly/unknown receiver keeps the old private-call spelling, and a protected
 Object method is not modelled.
+
+Iteration 963 (M3): the boxed-ivar `concat`. Inside a `class Object` method the
+analyzer lowers an ivar read to `instance_variable_get(:@x)` on `self` (the
+`BIV_OBJECT` rewrite), so `def addx(s) = @x.concat(s, "!")` emitted
+`sp_concat_n(sp_ivar_get_dyn((self), :"@x"), s, "!")` — and the `SpValue` the
+dynamic read answers has no Crystal `concat` (the helper's generic body
+`d.each { |x| r.concat(x) }` does not compile; Crystal 1.21 has no
+`String#concat` either). Iteration 9xx's `<<` sibling already had its own boxed
+helper, so this is the multi-argument twin: a gated
+`sp_ivar_get_concat(v : SpValue, *args)` appends every argument through the
+shared `SpStr` handle (`sp_str_append_any` covers String/mutable String/Char/
+codepoint, and answers a fresh snapshot for the mutable arm so `@x.concat(@x)`
+cannot loop), raises this model's `FrozenError` for an immutable String, and
+raises Ruby's `NoMethodError` for the kinds without `concat`; it answers the box
+as Ruby's `String#concat` answers the receiver. `cr_call_is_obj_ivar_get` /
+`cr_expr_is_dyn_ivar_get_read` key the claim on the lowered call's own Scope, so
+the pre-pass (`cr_scan_ivar_get_shovel`) and the emission agree, and an explicit
+`obj.instance_variable_get(:@x).concat(...)` or an ordinary `@x.concat` in a
+normal class keeps its old path. `test/object_method_ivar_append_handle`
+REFUSED→PASS, byte-identical to CRuby (the in-place identity is measured: the
+same String grows through `b.x`, and the stale alias keeps the pre-append text);
+the manifest delta is exactly that one program and the 97-program
+`class Object`/`module Kernel` reopen subset re-ran with no other transition. A
+`concat` through a boxed **Array** raw (`SpBox(Array(T))`) keeps the
+`NoMethodError` arm for now — Ruby's `Array#concat` widens in place, which is
+the boxed-container model, and the `<<` shovel has the same recorded gap.
