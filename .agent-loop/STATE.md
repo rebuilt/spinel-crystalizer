@@ -1,6 +1,30 @@
 # Loop state
 
-Last updated: 2026-11-14 (iteration 20 of the resumed loop: the two-argument
+Last updated: 2026-11-13 (iteration 21 of the resumed loop: a SCALAR
+multiple-assignment right side with an already-declared target follows Ruby's
+`[value, nil, …]` rule. `test/masgn_param_target_widens.rb`'s
+`def scal(x); a, x = 4; p [a, x]; end` emitted `a, x = 4_i64`, which Crystal
+reads as an index of an Int64 (`undefined method '[]' for Int64`), while Ruby
+assigns the value to the first target and nil to the rest. The emitter already
+had that rule (the `NK_MultiWriteNode` arm's "statically NON-ARRAY RHS" branch)
+but it required every target to be a FRESH local, and this `x` is a parameter
+(the file's other shapes already declare it `Int64?`). The arm gains a second
+branch for the already-declared shape, gated on no splat/post target, a
+DEFINITE non-Array type (`ty_is_array`/`ty_is_obj_array`/`ty_is_ptr_array` and
+`TY_POLY`/`TY_UNKNOWN` excluded, since a poly value may be an Array at run
+time), a non-literal right side, and at least one already-declared target — so
+an emission that builds today cannot change. `test_masgn_param_target_widens`
+BUILDFAIL→**PASS**, byte-identical to CRuby; the manifest delta is exactly that
+one program and a one-program corpus-harness run reports PASS. No new DIFF,
+inventory untouched (33 rows, 0 fixable). Counts at HEAD: **PASS 1,928 / DIFF
+32 / BUILDFAIL 106 / REFUSED 7,091**, for the driver's next full run to
+confirm. Recorded in
+`experiments/2026-11-13-masgn-scalar-rhs-redeclared-target.md`. The adoption
+notes below still stand: the next ADOPTION must confirm the driver's run counts
+and reconcile the three stale inventory rows (`test_dir_entries_children`,
+`test_ivar_recv_before_boxed_index_user_brackets`, `test_dir_full_surface`).
+
+Previous entry: 2026-11-14 (iteration 20 of the resumed loop: the two-argument
 MUTABLE-String slice arm now recognizes a PARAMETER receiver. `test_byref_optional_param`'s
 `show(label, s)` is called only with mutable Strings, so `s` is declared
 `String | SpStr`, but the arm gated on `rt == TY_STRBUF || cr_value_is_spstr(...)` —
@@ -1456,24 +1480,23 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **a multiple assignment whose RHS is a non-Array SCALAR destructures as
-Ruby's `[value, nil, …]`** — `test/masgn_param_target_widens.rb` emits
-`a, x = 4_i64` (from `def scal(x); a, x = 4; p [a, x]; end`) and Crystal reads
-the right side as an index: `undefined method '[]' for Int64`. Ruby's rule for
-`a, b = v` with a non-Array `v` is `a = v; b = nil`. MEASURED at this iteration:
-hand-replacing that one line with `a = 4_i64` / `x = nil` makes the whole
-program build and print byte-identical to CRuby (run live; the emitted
-`p.cr` is in /tmp/exp/se2 — do not re-measure), so this is the program's ONLY
-remaining seam and the whole item is 1 BUILDFAIL→PASS.
-Gate the scalar rule on a DEFINITE non-Array type (`ty_is_array(rt)` false and
-not `TY_POLY`/`TY_UNKNOWN`, and not an array/hash literal): a poly value may be
-an Array at run time, where Ruby does destructure, so it keeps the current
-emission (its own rung is a runtime length dispatch). The multiple assignment
-emitter lives around the `NK_MultiWriteNode` case in `cr_emit_stmt`; Prism gives
-the RHS in `value`. Also make sure the splat form (`a, *b, x = 1, 2, v`) and
-`a, x = ys` (an `Array(String)` parameter) stay as they are — they already
-build in that program. The manifest delta is the complete changed set and must
-all be re-run.
+Next: **`test/inlined_return_under_ensure`'s boxed-array store matches no
+`sp_store_any` overload** — the build error is `expected argument #2 to
+'sp_store_any' to be Symbol, not (String | Symbol | Nil)`. Measured at
+iteration 970 (the error is exact; do not re-measure the first error): the
+receiver is emitted as an `Array(Symbol)` carrier while the stored value is the
+union `String | Symbol | Nil`, which matches neither
+`sp_store_any(a : Array(SpValue), x)` nor the `forall T (a : Array(T), x : T)`
+overload — the two whose text is in the unconditional prelude around
+`codegen_crystal.c` 45216. The store site is the boxed-store arm near the
+`sp_store_any(` emit (codegen_crystal.c ~20264-20301) and `cr_emit_boxed`. The
+program is REFUSED in the frozen baseline, so a fix is a 1 PASS gain
+(REFUSED→PASS). Start by emitting the program and reading which arm chose
+`Array(Symbol)`: either the VALUE is boxed (`cr_emit_boxed`) into an
+`Array(SpValue)` carrier — the shape iterations 703/709/715 use for a foreign
+push — or the carrier widens. Gate it so no emission that builds today moves,
+regenerate the manifest, re-run the complete changed set, and check the
+program's NEXT seam before landing.
 
 Adoption notes (the frozen baseline is from iteration 917, so it lags ~56
 iterations of gains): the next ADOPTION must confirm the driver's run counts and
@@ -1482,16 +1505,14 @@ error-message-text), `test_ivar_recv_before_boxed_index_user_brackets` (PASS;
 iteration 936's item was void) and `test_dir_full_surface` (BUILDFAIL→PASS) —
 dropping their inventory and baseline rows.
 
-The one exposure iteration 970 leaves (measured next seam, a single program, do
-not re-measure the first error):
-- `test_inlined_return_under_ensure`: `expected argument #2 to 'sp_store_any' to
-  be Symbol, not (String | Symbol | Nil)` — a boxed-array store whose boxed
-  value kind disagrees with the `sp_store_any` overload set.
-The item's stated target `test_class_value_new_optional_param` is now one seam
-past the nilable declaration: `k.new(u)` on a Class value whose union includes a
-zero-argument constructor (the parked class-object model, BLOCKERS 2026-11-13).
-`test_if_ivar_generated_writer` was checked and is a different shape (it assigns
-`@w = nil` in `initialize`; it has no `= nil` optional parameter).
+The item this iteration supersedes (`test_class_value_new_optional_param`) is
+one seam past the nilable declaration: `k.new(u)` on a Class value whose union
+includes a zero-argument constructor (the parked class-object model, BLOCKERS
+2026-11-13). `test_if_ivar_generated_writer` was checked and is a different
+shape (it assigns `@w = nil` in `initialize`; it has no `= nil` optional
+parameter). Iteration 21's scalar-masgn rule is now landed; its remaining
+residual is a poly/unknown right side, which needs a runtime length dispatch
+and stays as it is.
 
 Measured residuals of the last iterations (do not re-measure):
 
@@ -1512,7 +1533,7 @@ Measured residuals of the last iterations (do not re-measure):
   stays a build error because a boxed value never holds an Array and its own
   class may define the reader — the same `cr_user_method_ok`-on-a-poly-receiver
   gap that keeps `test_poly_attr_reader_shadows_builtin` a BUILDFAIL.
-- The inventory is untouched by iteration 20 of the resumed loop (33 rows, 0
+- The inventory is untouched by iterations 20-21 of the resumed loop (33 rows, 0
   fixable).
 
 Unchanged parked frontier (largest sole-obstacle buckets, all with a written

@@ -34917,7 +34917,7 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
          while a Crystal `a, b = 1` indexes the scalar and fails to build. A
          Range is scalar too (it has no to_ary). POLY/UNKNOWN RHSs and array
          literals are left alone (the tuple path; the former may be an array at
-         run time). Only fresh locals are taken. */
+         run time). */
       {
         TyKind vt = val >= 0 ? comp_ntype(g->c, val) : TY_UNKNOWN;
         int scalar = !(ty_is_array(vt) || vt == TY_POLY || vt == TY_UNKNOWN);
@@ -34927,6 +34927,39 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
           if (!nm || nameset_has(&g->locals, nm)) fresh = 0;
         }
         if (scalar && fresh && tn > 0) {
+          for (int i = 0; i < tn; i++) {
+            const char *nm = nt_str(g->nt, targets[i], "name");
+            cr_indent(b, indent);
+            buf_printf(b, "%s = ", cr_local(nm));
+            if (i == 0) cr_emit_expr(g, val, b);
+            else buf_puts(b, "nil");
+            buf_puts(b, "\n");
+            nameset_add(&g->locals, nm);
+          }
+          return;
+        }
+        /* The same Ruby rule when a target is ALREADY declared -- a parameter
+           or a local written above (`def scal(x); a, x = 4`, iteration 21).
+           Crystal still reads the right side as an index, while Ruby assigns
+           the value to the first target and nil to the rest. Gated to a
+           DEFINITE non-Array, non-literal right side: a POLY/UNKNOWN value may
+           be an Array at run time, where Ruby does destructure, and an
+           array/object-array literal has its own (correct) tuple path. A
+           target whose declared type cannot hold nil still fails to build,
+           exactly as the old emission did. */
+        int named = (tn > 0), redecl = 0;
+        for (int i = 0; i < tn && named; i++) {
+          const char *nm = nt_str(g->nt, targets[i], "name");
+          if (!nm) named = 0;
+          else if (nameset_has(&g->locals, nm)) redecl = 1;
+        }
+        int def_scalar = val >= 0 && mrest < 0 && mpost == 0 &&
+                         !(ty_is_array(vt) || ty_is_obj_array(vt) ||
+                           ty_is_ptr_array(vt) || vt == TY_POLY ||
+                           vt == TY_UNKNOWN) &&
+                         nt_kind(g->nt, val) != NK_ArrayNode &&
+                         nt_kind(g->nt, val) != NK_HashNode;
+        if (named && redecl && def_scalar) {
           for (int i = 0; i < tn; i++) {
             const char *nm = nt_str(g->nt, targets[i], "name");
             cr_indent(b, indent);

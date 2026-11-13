@@ -21511,3 +21511,29 @@ manifest delta is exactly three programs (the target plus the two other
 re-run through the corpus harness. No DIFF is created and no inventory row
 changes. Gate green (manifest PASS at 9,159 programs / 2,068 emitted, inventory
 PASS at 33 rows, ledger agree=109 refuse=18 diverge=2).
+
+## Phase: a scalar multiple-assignment right side with an already-declared target
+
+Ruby's `a, b = v` with a non-Array `v` is `a = v; b = nil` (the value has no
+`to_ary`, so the multiple assignment reads it as a one-element list), while
+Crystal indexes the right side: `a, x = 4_i64` is `undefined method '[]' for
+Int64`. The emitter already had the rule for FRESH locals, so
+`test_masgn_param_target_widens`'s `def scal(x); a, x = 4; p [a, x]; end` fell
+through to the tuple path because its `x` is a parameter (declared `Int64?` by
+the file's other shapes).
+
+The scalar arm now has a second branch for the already-declared target shape,
+gated so no existing emission moves: no splat/post target (a non-literal splat
+right side is still refused), a DEFINITE non-Array type (`ty_is_array`,
+`ty_is_obj_array`, `ty_is_ptr_array`, `TY_POLY` and `TY_UNKNOWN` all excluded —
+a poly value may be an Array at run time, where Ruby does destructure), a
+non-literal right side, and at least one already-declared target whose name is
+known. A target whose declared type cannot hold nil still fails to build,
+exactly as the old emission did, so the rule can only turn a build error into
+Ruby's answer; it cannot change an emission that builds today.
+
+`test_masgn_param_target_widens` is BUILDFAIL→PASS, byte-identical to CRuby.
+The manifest delta is exactly that one program, and a one-program corpus-harness
+run reports PASS. No DIFF is created and the 33-row inventory is unchanged.
+Gate green (manifest PASS at 9,159 programs / 2,068 emitted, inventory PASS at
+33 rows, ledger agree=109 refuse=18 diverge=2).
