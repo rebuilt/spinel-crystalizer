@@ -20852,3 +20852,24 @@ which are Array methods in Crystal). The combinatorial arm also claims
 delta is exactly that program, and a 32-program `combin*`/`permut*`/`@x = yield`
 subset re-ran with that one transition and no other status change. Counts at HEAD
 read **PASS 1,876 / DIFF 32 / BUILDFAIL 113 / REFUSED 7,136**.
+
+M3 iteration 950 fixes an EMITTED-SYNTAX bug and closes the poly read it had
+hidden: an array literal whose ELEMENT is a multi-line `if`/`unless`/`case`
+(`[found ? 2 : 1, "x"]`) was emitted unparenthesized, so Crystal read the
+following `, "x"` as a parse error — `cr_emit_operand` (element/operand
+position) now applies the same `cr_is_multiline_ctl` wrap `cr_emit_arg` already
+used, and a hash KEY position gets the wrap through `cr_emit_hash_key`.
+Building the program then exposed two union-read seams: Crystal's `String#[]`
+with an Integer answers a `Char` where Ruby answers the one-character String,
+and no single member spelling reaches a program class's own `[]`, so an INTEGER
+index read on a poly/union receiver whose program defines `[]` (the analyzer
+left it widened from a call) goes through the gated `sp_poly_at` kind dispatch
+(String → Ruby's one-char String, Array → element/nil, Nil → nil, else the
+receiver's own `[]`, else Ruby's NoMethodError), and a RANGE index on the same
+shape through the gated `sp_poly_slice_dyn` (the members' slice arms plus the
+receiver's own `[]`). Both helpers are emitted where `sp_aref_any` is, so the
+unconditional prelude does not move. `test/poly_index_boxed_range` is
+BUILDFAIL→PASS byte-identically; the manifest delta is exactly 8 programs (the
+target plus 7 that already carried a multi-line control form in a container
+element), all re-run with 0 regressions and no new DIFF. Counts at HEAD read
+**PASS 1,877 / DIFF 32 / BUILDFAIL 112 / REFUSED 7,136**.

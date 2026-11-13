@@ -697,6 +697,14 @@ typedef struct {
   int uses_aref_any;    /* an index read on a poly/union receiver went through
                            sp_aref_any (Hash arm answers Ruby's nil-or-value
                            read, else NoMethodError). */
+  int uses_poly_at;     /* an INTEGER index read on a poly/union receiver that
+                           includes a program class's own `[]` went through
+                           sp_poly_at (String arm answers Ruby's one-character
+                           String, Array its element, else the receiver's own
+                           `[]`). */
+  int uses_poly_slice_dyn; /* a Range-index read on such a receiver went
+                           through sp_poly_slice_dyn (the members' slice arms
+                           plus the receiver's own `[]`). */
   int uses_boxed_aref;  /* the program defines a user `[]`: a Symbol-keyed
                            index on a boxed value reopens SpBox with an
                            object-forwarding `[]`/`[]=` overload, because the
@@ -8913,10 +8921,17 @@ static int cr_node_is_blockcall(CrGen *g, int id) {
          nt_ref(g->nt, id, "block") >= 0;
 }
 
+static int cr_is_multiline_ctl(NodeKind k);
+
 /* Emit a subexpression in operand or element position: wrap the operator forms
-   cr_needs_parens already knew about, plus a block-bearing call. */
+   cr_needs_parens already knew about, plus a block-bearing call, plus a
+   multi-line control form (see cr_is_multiline_ctl: its `end` would otherwise
+   swallow the following comma or operator -- `[if c; 2; else; 1; end, "x"]`
+   is the array-element shape, and the hash value/operand shapes are the
+   same parse problem). */
 static void cr_emit_operand(CrGen *g, int id, Buf *b) {
-  int paren = cr_needs_parens(g, id) || cr_node_is_blockcall(g, id);
+  int paren = cr_needs_parens(g, id) || cr_node_is_blockcall(g, id) ||
+              (id >= 0 && cr_is_multiline_ctl(nt_kind(g->nt, id)));
   if (paren) buf_puts(b, "(");
   cr_emit_expr(g, id, b);
   if (paren) buf_puts(b, ")");
@@ -13651,6 +13666,16 @@ static void cr_emit_interp_parts(CrGen *g, int id, Buf *b) {
   }
 }
 
+/* Emit a hash KEY. Only the multi-line control form needs parentheses here
+   (its `end` would swallow the following ` => `); other key expressions keep
+   their bare spelling, as they always have. */
+static void cr_emit_hash_key(CrGen *g, int id, Buf *b) {
+  int paren = id >= 0 && cr_is_multiline_ctl(nt_kind(g->nt, id));
+  if (paren) buf_puts(b, "(");
+  cr_emit_expr(g, id, b);
+  if (paren) buf_puts(b, ")");
+}
+
 /* Emit the `k => v, ...` entries of a hash literal for elements [from, to),
    comma-separated and without the surrounding braces. Shared by the plain
    literal and by the plain runs inside a double-splat merge chain. */
@@ -13662,10 +13687,10 @@ static void cr_emit_hash_entries(CrGen *g, const int *els, int from, int to, Buf
     /* Ruby snapshots a String key (it dups and freezes it), so a mutable SpStr
        key must be stored as its String value, not as the shared handle. */
     if (cr_value_is_spstr(g, key)) {
-      cr_emit_expr(g, key, b);
+      cr_emit_hash_key(g, key, b);
       buf_puts(b, ".to_s");
     } else {
-      cr_emit_expr(g, key, b);
+      cr_emit_hash_key(g, key, b);
     }
     buf_puts(b, " => ");
     cr_emit_operand(g, val, b);
@@ -14483,7 +14508,7 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
         int val = nt_ref(g->nt, els[i], "value");
         if (i) buf_puts(b, ", ");
         if (khbox) buf_puts(b, "sp_box(");
-        cr_emit_expr(g, key, b);
+        cr_emit_hash_key(g, key, b);
         if (khbox) buf_puts(b, ")");
         buf_puts(b, " => ");
         if (khbox) buf_puts(b, "sp_box(");
@@ -14546,7 +14571,7 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
           int val = nt_ref(g->nt, els[i], "value");
           if (i) buf_puts(b, ", ");
           buf_puts(b, "sp_box(");
-          cr_emit_expr(g, key, b);
+          cr_emit_hash_key(g, key, b);
           buf_puts(b, ") => sp_box(");
           cr_emit_operand(g, val, b);
           buf_puts(b, ")");
@@ -20511,23 +20536,69 @@ static int cr_fresh_pure(CrGen *g, int id) {
   }
 }
 
+/* Does the program define its own `[]` anywhere? A poly/union receiver may then
+   hold a program object whose `[]` is the Ruby answer, which neither Crystal's
+   own union `[]` nor the closed kind helpers can reach. */
+static int cr_program_defines_aref(CrGen *g) {
+  for (int s = 1; s < g->c->nscopes; s++)
+    if (g->c->scopes[s].name && sp_streq(g->c->scopes[s].name, "[]")) return 1;
+  return 0;
+}
+
 static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
 
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
   /* Poly receiver with a Range index: Symbol slices its name, String/Array
-     keep their slice. This is narrower than general poly indexing. */
+     keep their slice. This is narrower than general poly indexing. A program
+     with its own `[]` may have a CLASS in the union (`[str, arr, Box][i]`),
+     whose Ruby answer is its own method, so that case takes the dynamic
+     helper instead. */
   if (recv >= 0 && sp_streq(name, "[]") && argc == 1 &&
       comp_ntype(g->c, recv) == TY_POLY &&
       (comp_ntype(g->c, argv[0]) == TY_RANGE ||
        comp_ntype(g->c, argv[0]) == TY_STR_RANGE ||
        nt_kind(g->nt, argv[0]) == NK_RangeNode) &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
-    buf_puts(b, "sp_poly_slice(");
+    int dyn = cr_program_defines_aref(g);
+    if (dyn) {
+      g->uses_poly_slice_dyn = 1;
+      g->uses_named_error = 1;
+    }
+    buf_puts(b, dyn ? "sp_poly_slice_dyn(" : "sp_poly_slice(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ")");
+    return 1;
+  }
+  /* The same union read with an INTEGER index, when a program class in the
+     union may answer it: Crystal's union `[]` gives a String a Char (Ruby
+     answers the one-character String) and no member spelling reaches the
+     program object's own `[]`, so the gated kind dispatch answers Ruby's
+     value. Gated to a LOCAL whose single write is a CALL (whose return the
+     analyzer widened) and to a program that defines `[]`, the same evidence
+     the String-key arm below uses. */
+  if (recv >= 0 && sp_streq(name, "[]") && argc == 1 && block < 0 &&
+      (comp_ntype(g->c, recv) == TY_POLY ||
+       comp_ntype(g->c, recv) == TY_UNKNOWN) &&
+      (comp_ntype(g->c, argv[0]) == TY_INT ||
+       nt_kind(g->nt, argv[0]) == NK_IntegerNode) &&
+      nt_kind(g->nt, recv) == NK_LocalVariableReadNode &&
+      cr_local_write_call(g, recv) >= 0 &&
+      !cr_node_is_spvalue(g, recv) && !cr_recv_boxed(g, recv) &&
+      cr_program_defines_aref(g) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    int sov = g->nil_ok;
+    g->uses_poly_at = 1;
+    g->uses_named_error = 1;
+    g->nil_ok = 0;
+    buf_puts(b, "sp_poly_at(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    g->nil_ok = sov;
     return 1;
   }
 
@@ -40086,6 +40157,49 @@ char *codegen_program_crystal(const NodeTable *nt) {
      answers the Hash's nil-or-value read (the stored DEFAULT value when one was
      set), and NoMethodError on any other kind (a scalar member). Appended only
      when used. */
+  if (g.uses_aref_any || g.uses_poly_at || g.uses_poly_slice_dyn) {
+    /* A poly/union read whose members include a program class's own `[]`:
+       Crystal's union `[]` answers a String a Char where Ruby answers the
+       one-character String, and reaches no program object at all, so these
+       helpers dispatch on the runtime kind and fall back to the receiver's
+       own `[]` (else Ruby's NoMethodError). */
+    if (g.uses_poly_at) buf_puts(&b,
+      "def sp_poly_at(x, i) : SpValue\n"
+      "  case x\n"
+      "  when String\n"
+      "    sp_box(i.is_a?(Int) && i != x.size ? x[i, 1]? : nil)\n"
+      "  when Array\n"
+      "    sp_box(x[i]?)\n"
+      "  when Nil\n"
+      "    SpValue.new(nil)\n"
+      "  else\n"
+      "    if x.responds_to?(:[])\n"
+      "      sp_box(x[i])\n"
+      "    else\n"
+      "      raise SpNamedError.new(\"NoMethodError\", \"undefined method '[]' for an instance of #{sp_ruby_class_name(x)}\")\n"
+      "    end\n"
+      "  end\n"
+      "end\n\n");
+    if (g.uses_poly_slice_dyn) buf_puts(&b,
+      "def sp_poly_slice_dyn(x, r : Range) : SpValue\n"
+      "  case x\n"
+      "  when Symbol\n"
+      "    sp_box(x.to_s[r]?)\n"
+      "  when String\n"
+      "    sp_box(x[r]?)\n"
+      "  when Array\n"
+      "    sp_box(x[r]?)\n"
+      "  when Nil\n"
+      "    SpValue.new(nil)\n"
+      "  else\n"
+      "    if x.responds_to?(:[])\n"
+      "      sp_box(x[r])\n"
+      "    else\n"
+      "      raise SpNamedError.new(\"NoMethodError\", \"undefined method '[]' for an instance of #{sp_ruby_class_name(x)}\")\n"
+      "    end\n"
+      "  end\n"
+      "end\n\n");
+  }
   if (g.uses_aref_any) {
     if (g.uses_hash_default) buf_puts(&b,
       "def sp_aref_any(h : Hash(K, V), k) forall K, V\n"

@@ -1,6 +1,21 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 949: an ivar assigned a `yield` takes the
+Last updated: 2026-11-12 (iteration 950: an array/hash ELEMENT that is a
+multi-line `if`/`unless`/`case` is parenthesized (`cr_emit_operand` now applies
+`cr_is_multiline_ctl`, and `cr_emit_hash_key` wraps the key position), which
+fixes the emitted-syntax error `expecting token ']', not ','`; the program then
+needed its two poly union-read seams — the gated `sp_poly_at` kind dispatch for
+an INTEGER index and `sp_poly_slice_dyn` for a Range index on a poly/union
+receiver whose program defines `[]`, because Crystal's `String#[]` answers a
+`Char` where Ruby answers the one-character String and no member spelling
+reaches a program class's own `[]`. `test/poly_index_boxed_range`
+BUILDFAIL→PASS byte-identically; manifest delta exactly 8 programs (the target
+plus 7 that already carried a multi-line control form in a container element),
+all re-run with 0 regressions and no new DIFF. Counts at HEAD: **PASS 1,877 /
+DIFF 32 / BUILDFAIL 112 / REFUSED 7,136**. See
+`experiments/2026-11-12-array-element-multiline-ctl.md`.)
+
+Previous entry: 2026-11-12 (iteration 949: an ivar assigned a `yield` takes the
 type its call sites' blocks answer — the new `cr_scan_yield_ivar_types` (before
 every other pre-pass) sets an ivar whose every write is a `yield`/nil and whose
 writing method's every visible call site passes a literal block with the same
@@ -941,36 +956,29 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **`poly_index_boxed_range` (`test/poly_index_boxed_range`).**
-First error measured at 949 (it is an EMITTED-SYNTAX bug, not a type gap):
-```
-In work/test_poly_index_boxed_range.cr:1774:1
- 1774 | , "x"][0_i64].as(Int64)
-Error: expecting token ']', not ','
-```
-The emitter wrote
-```crystal
-def cut(found : Bool)
-  [if found
-  2_i64
-else
-  1_i64
-end
-, "x"][0_i64].as(Int64)
-end
-```
-i.e. an ARRAY LITERAL whose element is a multi-line `if` expression was emitted
-unparenthesized, so Crystal's parser rejects the `, "x"` that follows the `end`
-(`if` is not a valid bare array element). Iteration 412 parenthesized multi-line
-`if`/`case` OPERANDS and index receivers; the array/hash ELEMENT position was
-missed. The likely fix is the same view/paren helper at the array-literal (and
-hash-value) element emitter, gated on a multi-line control expression
-(`if`/`unless`/`case`/`begin`), and the literal read `[0_i64].as(Int64)` (the
-mixed-literal cast of iteration 737/755) is what puts the cast outside. Measure
-the program first (`bin/spinel --target crystal test/poly_index_boxed_range.rb
--S`), then decide: if parenthesizing the element also needs the cast spelling to
-move, take it in the same rung only if the manifest delta stays inside
-if-in-array-literal programs.
+Next: **`poly_each_gc_root_box_generic` (`test/poly_each_receiver_gc_root`).**
+Residual measured at 949 and NOT yet diagnosed: the emitter stores a value
+through a WRONG carrier — `sp_store_any(Array(Sp_Box), Box(T))` — where the
+value is Crystal's generic `Box(T)`, not the program's renamed `Sp_Box`. The
+user class named `Box` is renamed to `Sp_Box` by the stdlib-collision pin, so
+the suspicion is that `cr_recv_pin_kind`/`cr_sp_renamed_leaf` chose the renamed
+class's carrier for a value the emitter spelled `Box(T)` (Crystal's stdlib
+`Box(T)`), i.e. a pin keyed on the Ruby NAME `Box` that should key on the
+EMITTED name or on the value's kind. Measure FIRST:
+`bin/spinel --target crystal test/poly_each_receiver_gc_root.rb -S`, find the
+store site, and decide whether the fix is (a) `sp_store_any`'s carrier pin, or
+(b) the class-rename pin (`cr_sp_renamed_leaf`) making a program class named
+after a Crystal GENERIC (`Box`, `Slice`, ...) `Sp_`-renamed whenever it appears
+in a type position — take the narrower one, and only if the manifest delta stays
+inside programs that name such a class.
+
+Residual of iteration 950 (no corpus program): the two new helpers cover a
+program class's own `[]` but a poly receiver holding a HASH with an Integer key
+still misses (a Hash member with `i` answers nil-or-value in Ruby; `sp_poly_at`
+raises NoMethodError there), and a Symbol/Regexp index on the integer arm is
+untouched. The multi-line-control wrap is applied at element/operand and hash
+KEY positions only; an `if` in a `range` endpoint or a block parameter default
+is not exercised by any corpus program.
 
 Residual of iteration 949 (no corpus program): the yield-ivar scan only claims a
 slot whose every write is a `yield`/nil AND whose call sites agree on one
