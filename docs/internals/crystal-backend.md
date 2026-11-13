@@ -21287,3 +21287,45 @@ Tuple). The manifest delta is exactly those six programs, the 11-program subset
 reads 5 PASS / 5 REFUSED / 1 BUILDFAIL, and the gate is green with the inventory
 unchanged at 33 rows. Counts at HEAD: **PASS 1,912 / DIFF 32 / BUILDFAIL 106 /
 REFUSED 7,107** (2,052 emitted), for the driver's next full run to confirm.
+
+## Phase: `frozen?` answered from the expression shape (Strings)
+
+The `frozen?` bucket (15 sole-obstacle programs, plus two non-corpus files) is
+mostly a STRING question, and Ruby 4.0.9's answers are statically provable for
+the shapes the corpus asks. The new gated `cr_str_frozen_static` claims only
+those: a String literal's `fzl` flag, a `String#freeze` result, a String or
+numeric `-@`, a statically typed `MatchData#string` (Ruby 4.0 answers a frozen
+copy — probed even for a mutable subject), a String/Integer Hash key (Ruby
+freezes a String key on insert, so a key iterator's parameter is frozen), and a
+callee the analyzer types `TY_STRBUF` (the mutable handle) whose body contains
+no `freeze` call. Every other String keeps its named refusal: a guessed `false`
+would let a program that mutates the value print the wrong text, because the
+backend spells Ruby's mutable String as an immutable Crystal String plus the
+`SpStr` handle. A user object's `frozen?` still goes through the `SpFrz`
+identity registry from iteration 916.
+
+Four seams the arm exposed were measured and closed in the same step:
+Crystal's unary minus resolves only the numeric members of a union, so a
+POLY/UNKNOWN `-@` operand goes through the gated `sp_neg_any` (String identity,
+Int/Float negation, Ruby's NoMethodError otherwise); the ONE-index
+`String#byteslice` answers nil past the end where Crystal's `byte_slice?(i, 1)`
+clamps to `""` (gated `sp_byteslice1`); `Integer#magnitude`/`Float#magnitude`
+is `abs` (a POLY receiver with no program method of the name too); and the
+SpStr scan recognizes a ZERO-argument `String.new` as the mutable handle, which
+also widens a parameter that receives one.
+
+Eight programs go REFUSED→PASS: `matchdata_frozen_query`,
+`share_strings_hash_transform_params`, `straight_line_append_accumulator`,
+`string_conformance_batch`, `string_unary_minus_poly`,
+`subclass_inherited_string_slot`, `yield_receiver_builtin_follows_receiver` and
+`yield_receiver_builtin_method`. The full manifest delta is 16 programs: those
+eight plus eight already-PASS programs re-emitted by `sp_neg_any` /
+`sp_byteslice1`, all re-run PASS. The 340-program `frozen?` subset shows exactly
+the seven corpus gains and no other transition. `dir_path_copy_identity`
+(`Dir#path` must be a fresh String; Crystal's `dup` returns the same object),
+`string_conformance_batch6` (the `SpStr#[]=` value forms return an IO) and the
+boxed `MatchData#string` read are the measured next rungs and keep their
+refusals. Gate green (manifest PASS at 9,159 programs / 2,060 emitted, inventory
+PASS at 33 rows, ledger agree=109 refuse=18 diverge=2). Counts at HEAD:
+**PASS 1,920 / DIFF 32 / BUILDFAIL 106 / REFUSED 7,099** (2,060 emitted), for
+the driver's next full run to confirm.

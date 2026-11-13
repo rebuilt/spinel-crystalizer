@@ -1,6 +1,34 @@
 # Loop state
 
-Last updated: 2026-11-13 (iteration 965: `Integer#[]` bit reads. The refuse
+Last updated: 2026-11-13 (iteration 966: `frozen?` on Strings answered from the
+expression shape. The 17 sole-obstacle `frozen?` programs were classified: a
+String literal's `fzl`, a `freeze` result, a String/numeric `-@`, a typed
+`MatchData#string` (Ruby 4.0 freezes the copy), a String/Integer Hash key, and a
+`TY_STRBUF`-returning callee with no `freeze` in its body are PROVABLE; every
+other String keeps the refusal, because a guessed `false` would let a mutating
+program print the wrong text. The new gated `cr_str_frozen_static` claims those,
+and four seams it exposed were measured and closed in the same step: `-@` on a
+POLY/UNKNOWN operand through `sp_neg_any` (Crystal's unary minus resolves only
+the numeric members), the ONE-index `byteslice` nil boundary through
+`sp_byteslice1`, `Integer/Float#magnitude` as `abs`, and a ZERO-argument
+`String.new` recognized as the mutable handle by the SpStr scan (which also
+widens a parameter receiving one). **8 REFUSED→PASS**:
+`matchdata_frozen_query`, `share_strings_hash_transform_params`,
+`straight_line_append_accumulator`, `string_conformance_batch`,
+`string_unary_minus_poly`, `subclass_inherited_string_slot`,
+`yield_receiver_builtin_follows_receiver`, `yield_receiver_builtin_method`; the
+manifest delta is exactly 16 programs (those 8 plus 8 already-PASS programs
+re-emitted by `sp_neg_any`/`sp_byteslice1`, all re-run PASS), and the
+340-program `frozen?` subset shows only the seven corpus gains. Gate green
+(manifest PASS at 9,159 programs / 2,060 emitted, inventory PASS at 33 rows,
+ledger agree=109 refuse=18 diverge=2). Counts at HEAD: **PASS 1,920 / DIFF 32 /
+BUILDFAIL 106 / REFUSED 7,099** (2,060 emitted). Measured residuals:
+`dir_path_copy_identity` needs a fresh `Dir#path` String (Crystal's `dup`
+returns the same object), `string_conformance_batch6` needs the `SpStr#[]=`
+VALUE forms (Crystal returns an IO), and `boxed_matchdata_string` needs the
+boxed-container model; all three keep their refusals.)
+
+Previous entry: 2026-11-13 (iteration 965: `Integer#[]` bit reads. The refuse
 survey over the newest full run (`20261113-000517`, 9,159 programs; 2,180
 sole-obstacle) puts the leading buckets at poly/unknown ivars 153, the immutable
 String `<<` 95, `rescue NoMethodError` 87 (parked at 964), the lambda/proc kind
@@ -1285,21 +1313,24 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **the `frozen?` half of the frozen rung** — 15 sole-obstacle programs
-(`method 'frozen?' is not available on this receiver (Crystal's Object has no
-such method)`) and the natural continuation of iterations 916 (the `SpFrz`
-identity registry + the user-object write-site checks) and 917 (the statically
-frozen String receiver, `concat`/`<<` raising Ruby's FrozenError). Take it as
-ONE item and measure first: classify the 15 receivers (a String literal/local
-written `.freeze`, a mutable `SpStr` handle, a boxed `SpValue`, an Array/Hash, an
-Immutable immediate) and hand-patch ONE program byte-identical to CRuby before
-emitting anything. Strings are the bulk: a plain Crystal String is a Reference
-whose freeze the `SpFrz` registry can already answer by `object_id`, and the
-`SpStr` handle needs its own flag (its mutators already funnel through
-`sp_mut_*`/`sp_str_shovel*`, so a `@frozen` check lands in one place). Do NOT
-extend it to Array/Hash mutation in the same step — the 18 `freeze` programs are
-a second rung whose mutator sites (`<<`, `push`, `[]=`, `delete`, `clear`,
-`map!`, `fill`, `sort!`, `concat`) each need a check.
+Next: **`Dir#path`/`Dir#to_path` answer a FRESH unfrozen String** — the
+`dir_path_copy_identity` residual of iteration 966. Ruby returns a new String on
+every call, so `d.path.equal?(d.path)` is false and `a.frozen?` is false;
+Crystal's `Dir#path` hands back the stored String object and `.dup` returns the
+SAME object (`same?` true, probed — Crystal's immutable String `dup`/`clone`
+are identity), so the emitted `sp_ident(`d.path(), d.path())` answered true.
+Iteration 966 already hand-patched the emitted `.cr` BYTE-IDENTICAL to CRuby
+with a gated `sp_str_fresh(s) = String.build { |io| io << s }` applied to both
+`path` and `to_path` on a `TY_DIR` receiver (recorded in
+`experiments/2026-11-13-frozen-query.md`); land that as an emitter arm plus the
+gated runtime helper, then re-run the 16 changed programs from iteration 966 and
+the `Dir`-named subset. Expected: `dir_path_copy_identity` REFUSED→PASS, so HEAD
+would read **PASS 1,921 / DIFF 32 / BUILDFAIL 106 / REFUSED 7,098**.
+Do NOT fold in the `SpStr#[]=` VALUE forms in the same step: `u[0,2] = v`,
+`w["bc"] = v` and a Range index return an IO in Crystal, and the wrapper must
+answer the assigned argument with all three operands evaluated once in Ruby's
+order (receiver, key, value) — that is the follow-up item, measured in the same
+experiment note.
 
 Measured residuals of iteration 965 (do not re-measure):
 

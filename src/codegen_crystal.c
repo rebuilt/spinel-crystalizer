@@ -353,6 +353,10 @@ typedef struct {
                            TypeError otherwise). */
   int uses_len_any;     /* size/length on a union-emitted local went through
                            sp_len_any (String/SpStr/Array/Hash size, Int#size). */
+  int uses_neg_any;     /* unary minus on a POLY/UNKNOWN value went through
+                           sp_neg_any (String identity, Int/Float negation). */
+  int uses_byteslice1;  /* the one-index String#byteslice form went through
+                           sp_byteslice1 (Ruby answers nil past the end). */
   int uses_nil_pred;    /* the program defines a user `nil?` (emitted as
                            sp_nil_pred_user), so every `.nil?` went through the
                            sp_nil_pred dispatch (user classes, then Nil/other). */
@@ -3617,6 +3621,9 @@ static int cr_scan_is_spstr_d(CrGen *g, int id, NameSet *locals, int depth) {
           nt_kind(g->nt, recv) == NK_ConstantReadNode &&
           sp_streq(nt_str(g->nt, recv, "name"), "String")) {
         int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+        /* `String.new` (no argument) is Ruby's empty MUTABLE string -- the
+           zero-argument form the emitter already spells SpStr.new(""). */
+        if (argc == 0) return 1;
         if (argc == 1 &&
             (comp_ntype(g->c, argv[0]) == TY_STRING ||
              comp_ntype(g->c, argv[0]) == TY_STRBUF)) return 1;
@@ -11982,6 +11989,18 @@ static int cr_fresh_read_symbol(CrGen *g, int id) {
 }
 
 static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) {
+  /* Ruby's Integer#magnitude and Float#magnitude are #abs (the same method);
+     Crystal spells only abs. A user class's own magnitude keeps its name. */
+  if (sp_streq(n, "magnitude") && recv >= 0) {
+    TyKind mt = comp_ntype(g->c, recv);
+    if ((mt == TY_INT || mt == TY_FLOAT) && !cr_user_method_ok(g, n, mt, 0))
+      return "abs";
+    /* A POLY receiver (a yield whose blocks answer a number) may be an
+       Int/Float at run time; no user method of the name means Ruby's own
+       Integer#magnitude/Float#magnitude, which is abs. */
+    if ((mt == TY_POLY || mt == TY_UNKNOWN) && !cr_any_method_named(g, n))
+      return "abs";
+  }
   /* Ruby's Hash#value? is Hash#has_value?. */
   if (sp_streq(n, "value?") && recv >= 0) {
     TyKind vt = comp_ntype(g->c, recv);
@@ -28694,6 +28713,19 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         buf_puts(b, ").to_s");
         return 1;
       }
+      /* A POLY/UNKNOWN operand may hold a String (identity), an Integer or a
+         Float (negation) at run time; Crystal's unary minus resolves only the
+         numeric members. Route it through the kind dispatch, which also names
+         Ruby's NoMethodError for a kind without `-@`. A boxed operand and a
+         program-defined `-@` keep the old path. */
+      if ((mt == TY_POLY || mt == TY_UNKNOWN) && !cr_node_is_spvalue(g, recv) &&
+          !cr_program_defines_method(g, "-@")) {
+        g->uses_neg_any = 1;
+        buf_puts(b, "sp_neg_any(");
+        cr_emit_expr(g, recv, b);
+        buf_puts(b, ")");
+        return 1;
+      }
     }
     buf_printf(b, "%c(", name[0]); cr_emit_expr(g, recv, b); buf_puts(b, ")");
     return 1;
@@ -32376,6 +32408,124 @@ static int cr_node_has_kind(const NodeTable *nt, int id, NodeKind want, int dept
   return 0;
 }
 
+/* Does `sc`'s own body call `want`? A method whose answer is the mutable SpStr
+   handle is still unfrozen unless it also calls `freeze` on that handle. */
+static int cr_scope_calls_name(CrGen *g, Scope *sc, const char *want) {
+  for (int c = 0; c < g->nt->count; c++) {
+    if (nt_kind(g->nt, c) != NK_CallNode) continue;
+    const char *cn = nt_str(g->nt, c, "name");
+    if (cn && sp_streq(cn, want) && comp_scope_of(g->c, c) == sc) return 1;
+  }
+  return 0;
+}
+
+/* A read of a BLOCK parameter bound to a Hash KEY. Ruby freezes a String key
+   when the entry is stored, so every key a String-keyed Hash hands back is
+   frozen; an immediate key is frozen too. Only the single-key iterators are
+   claimed (`transform_keys`, `each_key`, and a two-parameter `each`/`each_pair`
+   whose FIRST parameter this is); a user-object key is NOT frozen and answers
+   unknown through the key-kind gate. */
+static int cr_read_is_hash_key_param(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, id, "name");
+  Scope *sc = comp_scope_of(g->c, id);
+  LocalVar *lv = (n && sc) ? scope_local(sc, n) : NULL;
+  if (!lv || !lv->is_block_param) return 0;
+  int *owned = NULL;
+  const int *par = g->parent;
+  if (!par) { owned = an_parent_map(g->nt); par = owned; }
+  if (!par) return 0;
+  int p = (id < g->nt->count) ? par[id] : -1;
+  for (int guard = 0; guard < 512 && p >= 0 && nt_kind(g->nt, p) != NK_BlockNode; guard++)
+    p = par[p];
+  if (p < 0 || nt_kind(g->nt, p) != NK_BlockNode) { free(owned); return 0; }
+  int call = par[p];
+  free(owned);
+  if (call < 0 || nt_kind(g->nt, call) != NK_CallNode) return 0;
+  const char *cn = nt_str(g->nt, call, "name");
+  int r = nt_ref(g->nt, call, "receiver");
+  TyKind rt = r >= 0 ? comp_ntype(g->c, r) : TY_UNKNOWN;
+  TyKind hk = TY_UNKNOWN, hv = TY_UNKNOWN;
+  if (!cn || !cr_hash_kv(rt, &hk, &hv)) return 0;
+  /* A String key is frozen on insert; an Integer key is an immediate. */
+  if (hk != TY_STRING && hk != TY_INT) return 0;
+  int bps = nt_ref(g->nt, p, "parameters");
+  int inner = bps >= 0 ? nt_ref(g->nt, bps, "parameters") : -1;
+  int pn = 0;
+  const int *preq = inner >= 0 ? nt_arr(g->nt, inner, "requireds", &pn) : NULL;
+  if (!preq || pn < 1) return 0;
+  const char *p0 = nt_str(g->nt, preq[0], "name");
+  if (!p0 || !sp_streq(p0, n)) return 0;
+  if (sp_streq(cn, "transform_keys") || sp_streq(cn, "each_key")) return 1;
+  if (pn >= 2 && (sp_streq(cn, "each") || sp_streq(cn, "each_pair"))) return 1;
+  return 0;
+}
+
+/* Ruby's frozen state for a STRING-ish expression the emitter can PROVE:
+   1 frozen, 0 mutable, -1 unknown (keep the refusal). Only shapes that prove
+   the answer are claimed: a default `false` would let a program that mutates
+   its String (`s << "x"` on a parameter, an Array element, ...) print the
+   wrong text, because this backend models Ruby's mutable String as an
+   immutable Crystal String plus the SpStr handle. */
+static int cr_str_frozen_static(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 6) return -1;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode)
+    return cr_str_frozen_static(g, cr_single_expr(g->nt, nt_ref(g->nt, id, "body")),
+                                depth + 1);
+  if (k == NK_StringNode) return nt_int(g->nt, id, "fzl", 0) ? 1 : 0;
+  if (k == NK_LocalVariableReadNode) {
+    /* A Hash hands out frozen keys; every other local value could be either
+       (a parameter may receive a frozen String), so it stays unknown. */
+    if (cr_read_is_hash_key_param(g, id)) return 1;
+    return -1;
+  }
+  if (k != NK_CallNode) return -1;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm) return -1;
+  int argc = 0;
+  call_args(g->nt, id, &argc);
+  int blk = nt_ref(g->nt, id, "block");
+  int r = nt_ref(g->nt, id, "receiver");
+  TyKind rt = r >= 0 ? comp_ntype(g->c, r) : TY_UNKNOWN;
+  /* `String#freeze` answers the same object frozen. */
+  if (argc == 0 && blk < 0 && sp_streq(nm, "freeze") &&
+      (rt == TY_STRING || rt == TY_STRBUF))
+    return 1;
+  /* `-@` answers a FROZEN copy for a String and an immediate for a number; a
+     program that defines its own `-@` may answer anything. */
+  if (argc == 0 && sp_streq(nm, "-@") && !cr_program_defines_method(g, "-@") &&
+      (rt == TY_STRING || rt == TY_STRBUF || ty_is_numeric(rt) ||
+       rt == TY_POLY || rt == TY_UNKNOWN))
+    return 1;
+  /* Ruby 4.0's `MatchData#string` is a FROZEN copy of the subject (probed:
+     even a mutable subject answers a frozen string). Only a statically typed
+     MatchData is claimed: the boxed container read of one is a separate model
+     whose emitted form the arm cannot name. */
+  if (argc == 0 && blk < 0 && sp_streq(nm, "string") && rt == TY_MATCHDATA)
+    return 1;
+  /* A bare call answers its callee's tail. `spstr_returns` marks the methods
+     whose value is the mutable handle; a callee that also calls `freeze` may
+     have frozen it, so that one stays unknown. */
+  if (r < 0) {
+    Scope *cs = cr_callee_scope(g, nm, TY_UNKNOWN, 1);
+    if (cs && cs->body >= 0) {
+      int tail = cr_tail_stmt(g, cs->body);
+      if (tail >= 0) {
+        int t = cr_str_frozen_static(g, tail, depth + 1);
+        if (t >= 0) return t;
+      }
+      /* A callee the analyzer types TY_STRBUF answers the mutable String handle,
+         which Ruby leaves unfrozen unless the callee freezes it (then the
+         answer is not provable). */
+      if (comp_ntype(g->c, id) == TY_STRBUF &&
+          !cr_scope_calls_name(g, cs, "freeze"))
+        return 0;
+    }
+  }
+  return -1;
+}
+
 static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
   const char *name = nt_str(g->nt, id, "name");
   int recv  = nt_ref(g->nt, id, "receiver");
@@ -32844,14 +32994,24 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
     TyKind bt = comp_ntype(g->c, argv[0]);
     int range_arg = (bt == TY_RANGE || bt == TY_FLOAT_RANGE || bt == TY_STR_RANGE ||
                      nt_kind(g->nt, argv[0]) == NK_RangeNode);
+    /* The ONE-index form answers nil for an index outside
+       [-bytesize, bytesize-1] (`"abc".byteslice(3)` is nil), while
+       `byte_slice?(3, 1)` clamps to "". */
+    if (argc == 1 && !range_arg) {
+      g->uses_byteslice1 = 1;
+      buf_puts(b, "sp_byteslice1(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      return;
+    }
     cr_emit_recv(g, recv, b);
     buf_puts(b, ".byte_slice?(");
     cr_emit_expr(g, argv[0], b);
     if (argc == 2) {
       buf_puts(b, ", ");
       cr_emit_expr(g, argv[1], b);
-    } else if (!range_arg) {
-      buf_puts(b, ", 1");
     }
     buf_puts(b, ")");
     return;
@@ -33362,6 +33522,17 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
       if (imm) {
         buf_puts(b, "true");
         return;
+      }
+      /* A String's frozen state that the emitter can PROVE (a `-@`/`freeze`
+         result, a MatchData#string, a Hash key, a Dir#path, ...). Every other
+         String keeps its refusal: a guessed `false` would let a program that
+         mutates the value print the wrong text. */
+      {
+        int fr = cr_str_frozen_static(g, recv, 0);
+        if (fr >= 0) {
+          buf_puts(b, fr ? "true" : "false");
+          return;
+        }
       }
       /* A String LITERAL answers from its own frozen flag (Prism records the
          `# frozen_string_literal: true` pragma per literal); any other String
@@ -39560,6 +39731,38 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_len_any(x, name : String) : Int64\n"
     "  raise NoMethodError.new(\"undefined method '#{name}' for an instance of #{x.class}\")\n"
+    "end\n\n");
+
+  /* Unary minus on a POLY/UNKNOWN value: Ruby's String#-@ is identity (a frozen
+     copy), Integer#-@ and Float#-@ negate, and any other kind has no `-@`.
+     Crystal resolves a union across these overloads; the generic arm names
+     Ruby's NoMethodError. Appended only when used. */
+  if (g.uses_neg_any) buf_puts(&b,
+    "def sp_neg_any(x : String) : String\n"
+    "  x\n"
+    "end\n"
+    "def sp_neg_any(x : SpStr) : String\n"
+    "  x.to_s\n"
+    "end\n"
+    "def sp_neg_any(x : Int) : Int\n"
+    "  -x\n"
+    "end\n"
+    "def sp_neg_any(x : Float) : Float\n"
+    "  -x\n"
+    "end\n"
+    "def sp_neg_any(x)\n"
+    "  raise NoMethodError.new(\"undefined method '-@' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "end\n\n");
+
+  /* Ruby's one-index String#byteslice answers nil when the index is outside
+     [-bytesize, bytesize-1], where Crystal's `byte_slice?(i, 1)` clamps and
+     answers "". Appended only when used. */
+  if (g.uses_byteslice1) buf_puts(&b,
+    "def sp_byteslice1(s : String, i : Int) : String?\n"
+    "  n = s.bytesize\n"
+    "  j = i < 0 ? i + n : i\n"
+    "  return nil if j < 0 || j >= n\n"
+    "  s.byte_slice(j, 1)\n"
     "end\n\n");
 
   /* A user class's own `nil?`. Crystal forbids redefining the pseudo-method, so
