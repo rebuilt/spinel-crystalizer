@@ -21119,3 +21119,24 @@ source mentions `super` re-ran with no other transition and 0 PASS regressions.
 Counts at HEAD read **PASS 1,895 / DIFF 32 / BUILDFAIL 109 / REFUSED 7,121**.
 Residual (reached by no corpus program): a forwarding method with a rest /
 keyword / block parameter keeps the named refusal.
+
+Iteration 961 (M3): the self-holding local's pin kind. Iteration 954's
+`cr_scan_self_hold_arrays` registers a local stored into itself (`a.concat(a, a)`)
+and the binding emits `sp_boxed_arr(...)`, so the local really holds an
+`Array(SpValue)` even when the analyzer kept a concrete element type; iteration
+957 taught only the multi-argument `concat` arm that fact. `cr_recv_pin_kind`
+itself now answers the boxed carrier for such a local, through the same
+`cr_recv_is_self_hold_boxed` proof (a single write whose value
+`cr_self_hold_value_ok` accepted, under the scope-qualified pin
+`cr_pin_add_local` registers), so an ordinary array still answers 0 and a
+same-named local in another scope is not claimed. That fixes the whole consumer
+class at once: `a.push(x)`/`a << x`/`a.unshift(x)` box the element, an element
+store goes through `sp_arr_idx_store`, and `insert` through the Ruby-faithful
+helper. The manifest delta is exactly ONE program, `test/array_spaceship`
+(`r.push(r)` on a self-holding `r`), which was BUILDFAIL on
+`expected argument #1 to 'Array(SpValue)#push' to be SpValue, not Int64` and is
+now byte-identical to CRuby: **BUILDFAIL→PASS**. The 33-program self-hold subset
+re-ran with no other transition and 0 PASS regressions. Counts at HEAD read
+**PASS 1,896 / DIFF 32 / BUILDFAIL 108 / REFUSED 7,121**. Residual (reached by
+no corpus program): an aliased value (`y.push(x)` after `x = y`) is deliberately
+not a self-hold, because copying it would break Ruby's aliasing.

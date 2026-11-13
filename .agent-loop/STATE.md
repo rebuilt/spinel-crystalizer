@@ -1,6 +1,30 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 960: the captured-block `super` wrapper, the
+Last updated: 2026-11-12 (iteration 961: the self-holding local's pin kind — residual
+of 957. `cr_scan_self_hold_arrays` (954) registers a local stored into itself
+(`a.concat(a, a)`) and the binding emits `sp_boxed_arr(...)`, so the local holds
+an `Array(SpValue)` even when the analyzer kept a concrete element type, but
+`cr_recv_pin_kind` only knew it for 957's multi-argument `concat` arm. The local
+branch now answers the boxed carrier through the same
+`cr_recv_is_self_hold_boxed` proof (single write, `cr_self_hold_value_ok`, under
+the scope-qualified pin `cr_pin_add_local` registers), so an ordinary array keeps
+answering 0 and a same-named local in another scope is not claimed (probed:
+`def foo … a.concat(a,a)` beside `def bar … a.push(4)` emits only foo's boxed).
+That fixes the whole consumer class at once — `push`/`<<`/`unshift` box the
+element, an element store goes through `sp_arr_idx_store`, `insert` through the
+Ruby helper — where the element READ was already correct (the `p` arm renders the
+`SpValue` and `SpValue`'s operators carry the arithmetic). Measured: the manifest
+delta is exactly ONE program, `test/array_spaceship` (`r.push(r)`), which was
+BUILDFAIL on `expected argument #1 to 'Array(SpValue)#push' to be SpValue, not
+Int64` and is now byte-identical to CRuby — **BUILDFAIL→PASS**; the 33-program
+self-hold subset re-ran with no other transition (its `test_string_concat_value_snapshot`
+row is a stale BASELINE entry from iteration 917, emission unchanged) and 0 PASS
+regressions. Gate green (manifest PASS at 9,159 programs / 2,038 emitted,
+inventory PASS at 33 rows, ledger agree=109 refuse=18 diverge=2). Counts at HEAD:
+**PASS 1,896 / DIFF 32 / BUILDFAIL 108 / REFUSED 7,121**. See
+`experiments/2026-11-12-selfhold-pin-kind.md`.)
+
+Previous entry: 2026-11-12 (iteration 960: the captured-block `super` wrapper, the
 last shape iteration 959 left refused. Crystal cannot resolve a `super` at all
 inside a method the emitter spells `def m(a, &)` when the method it reaches takes
 a block, so the captured block is now forwarded EXPLICITLY:
@@ -1153,23 +1177,25 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **the self-holding local's element read** — residual of iteration 957, the
-`cr_recv_pin_kind` consumer gap. `cr_scan_self_hold_arrays` (iteration 954) pins a
-local stored into itself and the binding emits `sp_boxed_arr(...)`, so the local
-really IS `Array(SpValue)`; iteration 957 taught only the multi-argument `concat`
-arm that fact, through `cr_recv_is_self_hold_boxed`. Every other
-`cr_recv_pin_kind` consumer still answers "ordinary array" for such a local: an
-ELEMENT READ (`b[0]`) and an element STORE, the push/`<<`/`unshift`/`insert`
-family. Teaching `cr_recv_pin_kind` itself to answer the boxed carrier for
-`self_hold_arrays` fixes the whole class at once but MOVES EVERY ONE OF ITS
-CONSUMERS, so it is not a one-line change: measure the manifest delta first, and
-gate the new answer behind the same `cr_self_hold_value_ok` proof iteration 957
-used (the single write really boxed the value) so an ordinary array stays
-ordinary. No corpus program reaches the remaining shapes today (957's target was
-the only one), so the rung is expected to be CORPUS-NEUTRAL: landing it is only
-worth it if the targeted subset shows no regression and the manifest delta is
-explained. If the delta is large and gains nothing, record the measurement in an
-experiment note and park the item rather than moving 30 programs for no PASS.
+Next: **the top-level-self model** — the two BUILDFAIL exposures of iteration 956,
+`test/kernel_reopen_public_receiver` and `test/object_reopen_implicit_self`
+(both REFUSED at the 1,882 baseline, so neither is a regression; both build now
+and stop on Crystal's `there's no self in this scope`). Measured at 961: the
+object_reopen program's failure is line `p(self.plain_helper())` — a RECEIVERLESS
+call in the TOP-LEVEL scope to a method the program's `class Object` reopening
+defines is emitted `self.plain_helper()`, and Crystal's top level has no `self`.
+The cheapest first slice is therefore to emit a receiverless call BARE when
+`comp_scope_of` says the call sits in the top-level scope (and, for the
+kernel_reopen program, the same for a call the reopened `module Kernel` supplies,
+plus whatever `p me.class` needs once the first error is gone — measure it with
+`crystal build` after the first fix, not by reading the whole program). If a bare
+top-level call then fails to resolve (Crystal's `main` cannot reach a method
+defined on a reopened core type), the fuller model is a synthesized top-level
+`main` object emitted as `SpRbObject` with the reopened Object/Kernel methods on
+it; only take that if the cheap slice cannot carry the two programs. Expect
++2 PASS and the 94-program `class Object`/`module Kernel` reopen corpus as the
+wider frontier; run that subset (grep `reopen .*Object|module Kernel`) before
+landing.
 
 Then (unchanged): residual of iteration 958 (reached by no corpus program): a
 `super` inside a module stays refused even when the program defines the Object

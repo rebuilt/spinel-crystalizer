@@ -1228,6 +1228,7 @@ static int cr_enum_value_src(CrGen *g, int id, const char **label);
 static int cr_enum_local_src(CrGen *g, int id, const char **label);
 static int cr_emit_enum_label(CrGen *g, int id, Buf *b);
 static int cr_recv_pin_kind(CrGen *g, int recv);
+static int cr_recv_is_self_hold_boxed(CrGen *g, int recv);
 static int cr_param_sites_boxed(CrGen *g, Scope *sc, const char *pn);
 static int cr_call_literal_array(CrGen *g, int val);
 static int cr_call_body_literal_array(CrGen *g, int call);
@@ -6079,6 +6080,15 @@ static int cr_recv_pin_kind(CrGen *g, int recv) {
           cr_param_is_poly_array(g, &g->c->scopes[lv0->owner], rn))
         return 1;
     }
+    /* A local the self-holding scan binds through sp_boxed_arr (see
+       cr_scan_self_hold_arrays) IS an Array(SpValue) at run time even when the
+       analyzer kept its concrete element type, so an element read, an element
+       store and the push/<< /unshift/insert family must take the boxed
+       spelling. The proof is the same cr_self_hold_value_ok the binding asked:
+       the single write really is a fresh array the scan boxed, so an ordinary
+       array keeps answering 0. */
+    if (g->self_hold_arrays.n > 0 && cr_recv_is_self_hold_boxed(g, recv))
+      return 1;
     return 0;
   }
   if (k == NK_InstanceVariableReadNode) {
