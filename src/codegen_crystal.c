@@ -726,6 +726,10 @@ typedef struct {
                            codepoint or a String's first character). */
   int uses_io_read_may; /* IO#read got a maybe-nil length and went through
                            sp_io_read_may (Ruby reads the rest of the stream). */
+  int uses_readbyte_any; /* IO#readbyte on a poly/IO receiver went through
+                            sp_readbyte_any (Ruby's EOFError at EOF; Crystal's
+                            read_byte answers nil, and a program class may own
+                            the name). */
   int uses_zip_any;     /* `zip` on a poly/union receiver went through
                            sp_zip_any (Array arm = zip? padding, else
                            NoMethodError). */
@@ -11392,9 +11396,11 @@ static int cr_sp_renamed_leaf(const char *leaf) {
     /* Only the names measured to work end to end: `Channel` (three programs),
        the two the earlier rung already carried, and `Flags` (Crystal's
        `@[Flags]` ANNOTATION, which rejects `class Flags` with "Flags is not a
-       class, it's a annotation"). The rest of Crystal's stdlib generics keep
-       the class-site refusal until they are measured. */
-    "Value", "Box", "Channel", "Flags", NULL };
+       class, it's a annotation") and `Bytes` (Crystal's `Slice(UInt8)`
+       alias: "Bytes is not a class, it's a generic struct"). The rest of
+       Crystal's stdlib generics keep the class-site refusal until they are
+       measured. */
+    "Value", "Box", "Channel", "Flags", "Bytes", NULL };
   if (!leaf) return 0;
   for (int i = 0; names[i]; i++)
     if (sp_streq(leaf, names[i])) return 1;
@@ -24545,6 +24551,21 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     cr_emit_recv(g, recv, b);
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+  /* IO#readbyte on a receiver Crystal may spell as IO and/or a program class
+     that owns the name (`[Bytes.new(1), r, r].each { |io| io.readbyte }`):
+     Crystal's IO method is `read_byte`, which answers nil at EOF where Ruby
+     RAISES EOFError, and the class arm is the program's own `readbyte`. The
+     helper dispatches at run time; a definite user object (or an Object-level
+     `readbyte`) keeps the plain emission below. */
+  if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "readbyte") &&
+      (srt == TY_IO || srt == TY_POLY || srt == TY_UNKNOWN) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_readbyte_any = 1;
+    buf_puts(b, "sp_readbyte_any(");
+    cr_emit_recv(g, recv, b);
     buf_puts(b, ")");
     return 1;
   }
@@ -42219,6 +42240,19 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_readpartial(x, n : Int) : String\n"
     "  raise NoMethodError.new(\"undefined method 'readpartial' for an instance of #{x.class}\")\n"
+    "end\n\n");
+
+  /* IO#readbyte on a receiver Crystal may spell as IO and/or a program class
+     that owns the name: Ruby raises EOFError at EOF while Crystal's `read_byte`
+     answers nil. Appended only when used. */
+  if (g.uses_readbyte_any) buf_puts(&b,
+    "def sp_readbyte_any(x)\n"
+    "  case x\n"
+    "  when IO\n"
+    "    x.read_byte || raise IO::EOFError.new(\"end of file reached\")\n"
+    "  else\n"
+    "    x.readbyte\n"
+    "  end\n"
     "end\n\n");
 
   /* `zip` on a poly/union receiver: the Array arm uses Crystal's padded `zip?`

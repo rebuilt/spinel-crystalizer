@@ -1,6 +1,30 @@
 # Loop state
 
-Last updated: 2026-11-13 (iteration 24 of the resumed loop: the two-argument
+Last updated: 2026-11-13 (iteration 25 of the resumed loop: `IO#readbyte` on a
+poly/IO receiver, plus the `Bytes` stdlib collision. The program class `class
+Bytes` collided with Crystal's `Bytes` alias (`Slice(UInt8)`), so `Bytes` joins
+`cr_sp_renamed_leaf` beside `Value`/`Box`/`Channel`/`Flags` and is emitted
+`Sp_Bytes` in every type position. With only that rename the build reached
+`io.readbyte` on `IO::FileDescriptor | Sp_Bytes`: Crystal's IO spells it
+`read_byte` (which answers nil at EOF where Ruby raises `EOFError("end of file
+reached")`) and the program class owns `readbyte`, so a zero-argument `readbyte`
+on a `TY_IO`/`TY_POLY`/`TY_UNKNOWN` receiver the program does not otherwise
+define routes through the gated `sp_readbyte_any(x)` (a run-time `case x; when IO
+then x.read_byte || raise IO::EOFError…; else x.readbyte; end`). A definite
+user-object receiver and an Object-level `readbyte` keep the plain emission.
+Both pieces were hand-patched byte-identical to CRuby first.
+`test/poly_readbyte_nilable_int_io_arm` BUILDFAIL→**PASS**; the manifest delta is
+exactly that one program, and all 8 corpus programs mentioning
+`readbyte`/`read_byte` were re-run (the other 7 are REFUSED for unrelated first
+obstacles, no exposure). No new DIFF, inventory untouched (33 rows, 0 fixable).
+Gate green (manifest PASS at 9,159 programs / 2,068 emitted, inventory PASS,
+ledger agree=109 refuse=18 diverge=2). Counts at HEAD: **PASS 1,932 / DIFF 32 /
+BUILDFAIL 102 / REFUSED 7,091**. The adoption notes below still stand: the next
+ADOPTION must confirm the driver's run counts and reconcile the three stale
+inventory rows (`test_dir_entries_children`,
+`test_ivar_recv_before_boxed_index_user_brackets`, `test_dir_full_surface`).
+
+Previous entry: 2026-11-13 (iteration 24 of the resumed loop: the two-argument
 `update` on a UNION receiver dispatches by kind. A method answering either a
 program object or a Hash (`def pick(i) = i > 0 ? Store.new : { "a" => 1 }`) is
 emitted by Crystal as `Store | Hash(String, Int64)`, and a call the members
@@ -1574,24 +1598,50 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **`test/poly_readbyte_nilable_int_io_arm`** — a two-piece singleton, both
-pieces measured this iteration by hand-patching the emitted `.cr` (1 program,
-so 1 PASS is the upper bound). (1) Its `class Bytes` collides with Crystal's
-`Bytes` alias (`Slice(UInt8)`, "Bytes is not a class, it's a generic struct");
-adding `"Bytes"` to `cr_sp_renamed_leaf` (`src/codegen_crystal.c`, the list at
-~line 11394: `"Value", "Box", "Channel", "Flags"`) emits it as `Sp_Bytes` in
-every type position — the same rung as iterations 291/505. (2) With only that
-rename the build reaches `io.readbyte()` on the union
-`IO::FileDescriptor | Sp_Bytes` (`undefined method 'readbyte' ... Did you mean
-'read_byte'?`): the receiver is a block parameter over `[Bytes.new(1), r, r]`,
-so a `case x; when IO then x.read_byte; else x.readbyte; end` helper (or a
-`cr_recv_may_io_mixed`-gated `readbyte`→`read_byte` spelling) is needed. With
-BOTH hand-patched the program is byte-identical to CRuby (verified). Mind
-Ruby's rule when writing the IO arm: `IO#readbyte` RAISES EOFError at EOF while
-Crystal's `read_byte` answers nil — this program never reads past its two
-bytes, so gate the arm on "the answer is not used nil-unsafely" or refuse the
-EOF shape by name rather than diverging. Re-run every `readbyte`/`read_byte`
-program (~8) for 0 PASS regressions.
+Next: **`test/ivar_write_tail_nullable_number`** — a two-piece nilable-flow
+rung, BOTH pieces measured this iteration by hand-patching the emitted `.cr`
+(the program then prints exactly CRuby's eight lines). (1) `Bus#peek`'s tail is
+
+    @data = if addr < 0x0800
+              @ram.peek(addr)
+            elsif addr < 0x1800
+              @data
+            end
+
+and the `elsif` with no `else` makes the value `Int64 | Nil`, while the
+declaration says `@data : Int64` ("instance variable '@data' of Bus must be
+Int64, not (Int64 | Nil)"). The nilable-ivar rule at the class DECLARATION site
+(`src/codegen_crystal.c` ~line 37650) computes `nilable` from
+`cr_ivar_gets_nilable_param` (INITIALIZE only) plus `cr_ivar_assigned_in_init`,
+so a maybe-nil write in ANY OTHER method is missed. `cr_ivar_nilable_write`
+already answers for a value with `cr_value_may_nil_static` (an IfNode with a
+missing branch is maybe-nil, so it returns 1 here) — it simply has to be run
+over every def body of the class, not just `initialize` (a new
+`cr_ivar_maybe_nil_in_methods(g, ci, name)` looping the class body's DefNodes).
+(2) With the declaration widened the program still crashes `Index out of
+bounds` at `@cells[addr]` (Ruby answers nil for `[1,2][5]`). Iteration 891's
+`cr_scope_tail_read_nil_ok` is exactly the right rule — the read is `Memory#peek`'s
+TAIL and its single call site stores the answer into a nilable slot — but the
+call `@ram.peek(addr)` is the value of an IfNode BRANCH, so `cr_store_target_nilable`
+(on the call's immediate parent, a StatementsNode) answers 0. It needs to see
+through a `StatementsNode -> IfNode/UnlessNode/ElseNode -> InstanceVariableWriteNode`
+chain once that ivar is declared nilable. Widen it there (tight: a branch of a
+conditional whose value is stored nilably; nothing else).
+
+Manifest delta will spread over every class with such a write, so review it and
+run a targeted subset of nilable-ivar/nil-flow programs; a broader version that
+marks ANY maybe-nil write must be checked against the baselined PASSes first.
+
+Measured this iteration and NOT the next item (do not re-measure):
+`test/boxed_dir_io_names` — the fresh-literal cast gate (its first seam,
+`cr_fresh_literal_elem_ty`'s `from_local` branch refuses a non-object element
+kind) is cheap, but the next seam is Ruby's `Dir#fileno`, which Crystal's Dir
+cannot answer (no fd accessor), so the program cannot PASS without a synthetic
+value; `test/poly_call_unanswered_unrelated_class` needs the analyzer's
+return-union model (a call no member answers); `test/hash_chunk_pair_params`
+seams are a Tuple read at an Int64 literal index (`kv[1_i64]` loses the element
+type) AND then an auto-splat of a 2-parameter block over a non-uniform array,
+with more behind them.
 
 Superseded item (measured and PARKED this iteration — do not re-measure): a
 zero-argument `fetch_values` on a poly receiver
@@ -1635,14 +1685,16 @@ error-message-text), `test_ivar_recv_before_boxed_index_user_brackets` (PASS;
 iteration 936's item was void) and `test_dir_full_surface` (BUILDFAIL→PASS) —
 dropping their inventory and baseline rows.
 
-The item this iteration supersedes (`test_class_value_new_optional_param`) is
-one seam past the nilable declaration: `k.new(u)` on a Class value whose union
-includes a zero-argument constructor (the parked class-object model, BLOCKERS
-2026-11-13). `test_if_ivar_generated_writer` was checked and is a different
-shape (it assigns `@w = nil` in `initialize`; it has no `= nil` optional
-parameter). Iteration 21's scalar-masgn rule is now landed; its remaining
-residual is a poly/unknown right side, which needs a runtime length dispatch
-and stays as it is.
+The item this iteration LANDED was `test/poly_readbyte_nilable_int_io_arm` (the
+`Bytes` stdlib-collision rename plus the gated `sp_readbyte_any`). The
+previously superseded item `test_class_value_new_optional_param` stays parked:
+it is one seam past the nilable declaration: `k.new(u)` on a Class value whose
+union includes a zero-argument constructor (the parked class-object model,
+BLOCKERS 2026-11-13). `test_if_ivar_generated_writer` was checked and is a
+different shape (it assigns `@w = nil` in `initialize`; it has no `= nil`
+optional parameter). Iteration 21's scalar-masgn rule is now landed; its
+remaining residual is a poly/unknown right side, which needs a runtime length
+dispatch and stays as it is.
 
 Measured residuals of earlier iterations (do not re-measure):
 
@@ -1663,7 +1715,7 @@ Measured residuals of earlier iterations (do not re-measure):
   stays a build error because a boxed value never holds an Array and its own
   class may define the reader — the same `cr_user_method_ok`-on-a-poly-receiver
   gap that keeps `test_poly_attr_reader_shadows_builtin` a BUILDFAIL.
-- The inventory is untouched by iterations 20-24 of the resumed loop (33 rows, 0
+- The inventory is untouched by iterations 20-25 of the resumed loop (33 rows, 0
   fixable).
 
 Unchanged parked frontier (largest sole-obstacle buckets, all with a written

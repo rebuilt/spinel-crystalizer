@@ -21644,3 +21644,25 @@ receiver — was measured and PARKED: that program needs ten dispatches at once
 `union`, `next`, `flatten(n)`, `max(n)`/`min(n)`/`insert(n)`) and its `next` arm
 mints a Symbol at run time (`:ab.next` is `:ac`), which Crystal cannot do. The
 measurement is in `experiments/2026-11-13-fetch-values-poly-receiver.md`.
+
+**Iteration 25 (resumed loop) — `IO#readbyte` on a poly/IO receiver and the
+`Bytes` stdlib collision.** `test/poly_readbyte_nilable_int_io_arm` needed two
+independent pieces. First, a program class named `Bytes` collides with Crystal's
+`Bytes` alias (`Slice(UInt8)`, "Bytes is not a class, it's a generic struct"), so
+`Bytes` joins `cr_sp_renamed_leaf` beside `Value`/`Box`/`Channel`/`Flags` and is
+emitted `Sp_Bytes` in every type position. Second, `io.readbyte` on the union
+`IO::FileDescriptor | Sp_Bytes` has no single Crystal method — IO spells it
+`read_byte`, which answers nil at EOF where Ruby raises `EOFError("end of file
+reached")`, and the program class owns `readbyte` — so a zero-argument
+`readbyte` on a `TY_IO`/`TY_POLY`/`TY_UNKNOWN` receiver that the program does not
+otherwise define routes through the gated `sp_readbyte_any(x)`, a run-time
+`case x; when IO then x.read_byte || raise IO::EOFError…; else x.readbyte; end`.
+A definite user-object receiver (or an Object-level `readbyte`) keeps the plain
+emission. `test/poly_readbyte_nilable_int_io_arm` is BUILDFAIL→PASS,
+byte-identical to its `.expected`; the manifest delta is exactly that one
+program, and all 8 corpus programs mentioning `readbyte`/`read_byte` were re-run
+(the other 7 are REFUSED for unrelated first obstacles, no new exposure). No new
+DIFF, the 33-row inventory is unchanged, and the gate is green (manifest PASS at
+9,159 programs / 2,068 emitted, inventory PASS, ledger agree=109 refuse=18
+diverge=2). Counts at HEAD: **PASS 1,932 / DIFF 32 / BUILDFAIL 102 / REFUSED
+7,091**.
