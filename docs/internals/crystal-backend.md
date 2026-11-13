@@ -20987,3 +20987,44 @@ is byte-identical to CRuby. Gate green, no new DIFF. Counts at HEAD read
 no corpus program): a parameter whose hash holds SpValues (`Hash(String,
 SpValue)` and friends) still receives the boxed literal and still disagrees
 with its own annotation; routing it needs the boxed-container model.
+
+Iteration 956 (M3): `test/ivar_reflection_object_wide_super` turns
+BUILDFAIL→PASS, and the boxed `<<` the handoff sized was only its LAST seam.
+The program reopens `class Object` with
+`def instance_variable_get(x) = (super(x) || :none)`, so Ruby's answer is the
+receiver's own layout read with a `:none` fallback — and the emitter got three
+things wrong before the append even ran: its `instance_variable_get` arm claimed
+the user's call (`cr_user_method_ok` could not see a program method on `Object`,
+which is not in a user class's emitted parent chain), so the wrapper never ran;
+the analyzer's `super` rewrite is `self.instance_variable_get(x)` with `self`
+statically `Object`, so Crystal resolved the generic `sp_ivar_get` overload and
+always answered nil; and `super(x) || :none` was emitted as a raw Crystal `||`,
+where a boxed nil is TRUTHY, so the fallback could never fire. The rung is one
+predicate and four spellings: `cr_program_object_method` answers "the program
+defines this instance method on the core Object class", which the public
+`cr_user_method_ok` now accepts for a qualified call (Crystal's `Object` is every
+type's ancestor) while the arms that dispatch an Object method THEMSELVES
+(`sp_count0`, `sp_count_x_any`, which read `has_obj_count`) keep the own-chain
+answer through the new `cr_user_method_ok_own` — with the broad form alone
+`test_poly_string_count_object_count` regressed PASS→BUILDFAIL on an arity-0
+`String#count`; `cr_reopened_builtin_method` withholds that acceptance when the
+program also reopens a BUILTIN class with the same name (unmodelled dispatch:
+without it `test_nilclass_numeric_reopen_over_object` went REFUSED→DIFF, `nil.
+kind_tag` answering Object's `"object"` instead of NilClass's `0`);
+`cr_call_is_builtin_ivar_get` is the one predicate for "this call goes to the
+reflection helper", read by the arm and by `cr_or_needs_truthy` (so the `||`
+becomes `sp_or`); a `super` inside Object's own body emits the gated
+`sp_ivar_get_dyn`, a `case` over the classes that have a reader, because `self`
+there is statically `Object`; and `<<` on an ivar-reflection value goes through
+the gated `sp_ivar_get_shovel` — an `SpStr` appends in place through the shared
+handle and answers the box, a plain String is this model's frozen String
+(Ruby's `FrozenError`, which is why `cr_scan_ivar_get_shovel` runs before the
+frozen helper section), an Integer is `Integer#<<`, and every other kind raises
+Ruby's `NoMethodError`. The manifest delta is exactly the 11 corpus programs that
+reopen `class Object` or `module Kernel`: 8 gains (7 REFUSED→PASS and the target
+BUILDFAIL→PASS) with 0 PASS regressions and 0 new DIFF; the three remaining are
+each program's next seam (two need a top-level `self`, one needs `sp_concat_n`'s
+generic body). Counts at HEAD read **PASS 1,890 / DIFF 32 / BUILDFAIL 109 /
+REFUSED 7,126**. Residual (reached by no corpus program): a BARE call of a
+program's Object method keeps its old path, and a boxed Array held in an `SpBox`
+still raises where Ruby appends (the parked boxed-container model).

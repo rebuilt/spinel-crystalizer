@@ -1,6 +1,42 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 955: `test/empty_hash_arg_param_widen` is
+Last updated: 2026-11-12 (iteration 956: `test/ivar_reflection_object_wide_super`
+is BUILDFAIL→PASS, and the boxed `<<` the handoff sized was only the LAST of four
+seams. The program reopens `class Object` with
+`def instance_variable_get(x) = (super(x) || :none)`, and three things were wrong
+before the append: the emitter's `instance_variable_get` arm CLAIMED the user's
+call (`cr_user_method_ok` cannot see a program method on `Object`, which is not in
+a user class's emitted parent chain), so the wrapper never ran; the analyzer's
+`super` rewrite is `self.instance_variable_get(x)` with `self` statically
+`Object`, so Crystal resolved the GENERIC `sp_ivar_get` overload and always
+answered nil; and `super(x) || :none` was a raw Crystal `||`, where a boxed nil is
+TRUTHY, so the fallback could never fire. `cr_program_object_method` is now the
+one answer to "the program defines this instance method on the core Object
+class": the public `cr_user_method_ok` accepts it for a qualified call (Crystal's
+`Object` is every type's ancestor) while the arms that dispatch an Object method
+themselves (`sp_count0`/`sp_count_x_any`, which read `has_obj_count`) keep the
+chain answer through the new `cr_user_method_ok_own` — the broad form alone
+regressed `test_poly_string_count_object_count` PASS→BUILDFAIL on an arity-0
+`String#count`; `cr_reopened_builtin_method` withholds the acceptance when the
+program also reopens a BUILTIN class with that name (unmodelled dispatch: without
+it `test_nilclass_numeric_reopen_over_object` went REFUSED→DIFF); 
+`cr_call_is_builtin_ivar_get` is the single predicate for "this call goes to the
+reflection helper", read by the arm and by `cr_or_needs_truthy` (so the `||` is
+`sp_or`); a `super` inside Object's own body emits the gated `sp_ivar_get_dyn`
+(a `case` over the classes with a reader, since `self` is statically `Object`),
+and `<<` on an ivar-reflection value goes through the gated
+`sp_ivar_get_shovel` (an `SpStr` appends in place through the shared handle and
+answers the box, a plain String is this model's frozen String so Ruby's
+`FrozenError` — `cr_scan_ivar_get_shovel` runs before the frozen helper section
+for that class — an Integer is `Integer#<<`, every other kind Ruby's
+`NoMethodError`). The manifest delta is exactly the 11 corpus programs that
+reopen `class Object`/`module Kernel`: 8 gains (7 REFUSED→PASS and the target
+BUILDFAIL→PASS), 0 PASS regressions, 0 new DIFF; the three left are each
+program's next seam. Counts at HEAD: **PASS 1,890 / DIFF 32 / BUILDFAIL 109 /
+REFUSED 7,126**. See
+`experiments/2026-11-12-ivar-reflection-object-super.md`.)
+
+Previous entry: 2026-11-12 (iteration 955: `test/empty_hash_arg_param_widen` is
 BUILDFAIL→PASS on the hash mirror of the empty-array-literal rule. Two decisions
 about an empty `{}` handed to a callee disagreed: the ARGUMENT was emitted from
 the literal's own analyzer type (poly ⇒ `Hash(SpValue, SpValue).new`) while the
@@ -1031,33 +1067,52 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **`test/ivar_reflection_object_wide_super`** — measured at 955 (the
-leftover-BUILDFAIL slice: of the stale baseline's 142 BUILDFAIL rows, 34 are
-PASS / 1 DIFF / 107 BUILDFAIL at HEAD, and the survey over those 107 is 97
-singletons with every >= 2 cluster already parked). Its first error is
-`undefined method '<<' for SpValue`, and the emitted lines are
+Next: **`test/super_to_object_method`** — measured at 956, the natural sibling of
+the rung just landed: it is REFUSED on `a `super` in a class whose superclass has
+no superclass` plus `a `super` with a block argument` (`cr_super_ok`), and both
+resolve in Crystal once the program reopens `class Object`, because a program
+class's ancestor chain ends at Crystal's `Object` — which IS the class the
+program reopens. A probe of the emitted shape is byte-identical to CRuby's
+`.expected` (`"A(obj 5 A)"` / `"B[A(obj 8 B)]"` / `"B[A(obj 1 B)]"` /
+`[10, 20]`) in `/tmp/exp/super_obj/p.cr`:
 
 ```crystal
-s = sp_ivar_get((Plain.new()), :"@p")
-s.<<("!")                       # the ivar is `String | SpStr` (+"pl")
-p(s, sp_ivar_get((Plain.new()), :"@q"))
-xs = [Plain.new(), 3_i64, nil]
-xs.each() { |__cr_elem0| p(sp_ivar_get((__cr_elem0), :"@p")) }
+class Object
+  def describe(x = 1); "obj #{x} #{sp_class_name(self)}"; end
+  def each_twice; yield 1; yield 2; end
+end
+class A
+  def describe(x = 5); "A(" + super + ")"; end          # forwarding super
+  def each_twice; super { |v| yield v * 10 }; end       # super with a block
+end
+class B < A
+  def describe(x = 7); "B[" + super(x + 1) + "]"; end
+end
 ```
 
-`sp_ivar_get` answers a boxed `SpValue`, so the append needs the boxed `<<`
-arm. MEASURED the second seam already: hand-patching that line to
-`s.sp_send("<<", [sp_box("!")])` BUILDS and then raises
-`undefined method '<<' for SpStr` at run time, i.e. `SpValue#sp_send` has no
-`<<` arm for a mutable String — so the rung is one gated helper (an `SpValue`
-holding a mutable `SpStr` appends in place and answers it; an immutable String
-takes Ruby's `FrozenError`; every other kind Ruby's NoMethodError) plus the
-emitter arm that claims `<<` on a receiver the ivar-get dispatch produced.
-Expect it to print `"pl!"` / `:none` / `"pl"` / `:none` / `:none`. The generic
-`sp_ivar_get(v, name)` arm already answers nil for the poly receiver, so no
-further seam is expected — but confirm with a hand-patched build before
-landing, and keep the helper gated (the unconditional prelude would re-emit the
-whole corpus).
+So `cr_super_ok`'s two refusals need the measured conditions: (a) a `super` whose
+parent chain ends at Object is accepted when `cr_program_object_method(g,
+meth_name)` answers for the enclosing method's name AND the forwarding arity
+lines up with that method's required/optional shape (the program's
+`describe(x = 1)` takes 0..1, so `super` forwarding `x = 5` and `super(x + 1)`
+both resolve); (b) a `super` with a block is accepted when the block is a
+plain parameter block the emitter already spells (the probe used `|v|` over the
+parent's `yield`). Verify with a hand-patched emitted program before landing,
+and keep the acceptance gated on the program really defining the Object method
+(`cr_program_object_method`) so no other program's emission moves.
+
+Exposures of iteration 956 (each was REFUSED at the 1,882 baseline, so none is a
+regression): `test_kernel_reopen_public_receiver` and
+`test_object_reopen_implicit_self` are now BUILDFAIL on Crystal's
+`there's no self in this scope` — a top-level `self.m(...)` / a top-level `me`
+answering self needs the top-level-self model, NOT this rung; and
+`test_object_method_ivar_append_handle` is BUILDFAIL inside `sp_concat_n`'s
+generic body (`undefined method 'concat' for SpValue`, the residual recorded at
+iterations 917–918). The 94 corpus programs that reopen `class Object`/`module
+Kernel` are the frontier this rung opened: the `object_method_ivar_*` cluster is
+parked on bigger representation items (a BasicObject subclass, class-method and
+top-level ivars, poly ivars) and the `kernel_reopen_*` cluster on
+keyword/rest parameters and `&block`.
 
 Residual of iteration 955 (reached by no corpus program): a callee parameter
 whose hash holds SpValues (`Hash(String, SpValue)` and friends) still receives

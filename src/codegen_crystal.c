@@ -510,6 +510,12 @@ typedef struct {
                            plus the generic container fallback). */
   int uses_ivar_get;    /* instance_variable_get went through sp_ivar_get (a
                            per-class reader, since Crystal's ivars are private). */
+  int uses_ivar_get_dyn; /* the program's own Object#instance_variable_get calls
+                           super: sp_ivar_get_dyn dispatches on the RUNTIME class
+                           (Crystal types self there as Object). */
+  int uses_ivar_get_shovel; /* `<<` on a boxed ivar-reflection value went
+                               through sp_ivar_get_shovel (in-place append /
+                               Ruby's FrozenError, TypeError, NoMethodError). */
   int uses_ivar_set;    /* instance_variable_set went through sp_ivar_set (a
                            per-class writer over already-declared ivars). */
   int uses_count0;      /* zero-argument `count` on a union/poly receiver went
@@ -1203,6 +1209,13 @@ static int cr_ivar_seed_type(CrGen *g, int cid, const char *name, Buf *out);
 static Scope *cr_method_scope_in_chain(CrGen *g, const char *name, int cid);
 static const char *cr_single_ivar_body(CrGen *g, Scope *sc);
 static int cr_user_method_ok(CrGen *g, const char *name, TyKind rt, int bare);
+static int cr_program_object_method(CrGen *g, const char *name);
+static int cr_reopened_builtin_method(CrGen *g, const char *name);
+static int cr_class_reopened_method(CrGen *g, const char *cname, const char *name);
+static int cr_self_in_core_object(CrGen *g);
+static int cr_call_is_builtin_ivar_get(CrGen *g, int id);
+static int cr_expr_is_ivar_get_result(CrGen *g, int id, int depth);
+static void cr_scan_ivar_get_shovel(CrGen *g);
 static int cr_ty_is_struct_class(CrGen *g, TyKind t);
 static int cr_empty_literal_kind(CrGen *g, int id);
 static int cr_bare_empty_value(CrGen *g, int id);
@@ -2522,6 +2535,11 @@ static int cr_or_needs_truthy(CrGen *g, int id) {
   /* A POLY global's SpGlob slot is an SpValue, and a boxed nil is TRUTHY in
      Crystal: `$c || fallback` must test Ruby's nil/false through sp_or. */
   if (cr_recv_boxed_global(g, id)) return 1;
+  /* The ivar reflection helper answers a boxed SpValue, and a boxed nil is
+     truthy: `super(x) || fallback` inside the program's own Object method must
+     ask the box (Ruby's Kernel#instance_variable_get answers nil for an unset
+     name, which is what the fallback is for). */
+  if (cr_call_is_builtin_ivar_get(g, id)) return 1;
   if (!cr_node_is_spvalue(g, id)) return 0;
   if (cr_recv_pin_kind(g, id)) return 0;   /* a naked container: truthy, native */
   if (nt_kind(g->nt, id) == NK_CallNode && argc_1_index_read(g, id)) {
@@ -13040,8 +13058,11 @@ static int cr_ancestor_has_reader(CrGen *g, ClassInfo *ci, const char *name) {
 /* True when `name` is a method the program itself defines and the call can reach:
    either a top-level def, a def on the receiver's user class or one of its
    emitted ancestors, or (for a receiverless call) a def on the enclosing class
-   or its ancestors -- Ruby's implicit self. */
-static int cr_user_method_ok(CrGen *g, const char *name, TyKind rt, int bare) {
+   or its ancestors -- Ruby's implicit self. This is the OWN-chain answer; the
+   public cr_user_method_ok below also accepts a method the program defines on
+   Object (every object's), which the arms that dispatch an Object method
+   themselves (count, ...) must NOT see. */
+static int cr_user_method_ok_own(CrGen *g, const char *name, TyKind rt, int bare) {
   for (int s = 1; s < g->c->nscopes; s++) {
     Scope *sc = &g->c->scopes[s];
     if (!sc->name || !sp_streq(sc->name, name)) continue;
@@ -13077,6 +13098,114 @@ static int cr_user_method_ok(CrGen *g, const char *name, TyKind rt, int bare) {
       if (cl->is_struct && !cl->is_data && sp_streq(name, "to_h")) return 1;
     }
   return 0;
+}
+
+/* The public answer: the program's own chain, plus a method it defines on
+   Object -- which Crystal reaches from every type, exactly as Ruby does. */
+static int cr_user_method_ok(CrGen *g, const char *name, TyKind rt, int bare) {
+  if (cr_user_method_ok_own(g, name, rt, bare)) return 1;
+  return !bare && cr_program_object_method(g, name) &&
+         !cr_reopened_builtin_method(g, name);
+}
+
+/* True when the program itself defines an instance method `name` on the core
+   Object class. A program's `class Object` is Ruby's Object, so the method is
+   every object's -- a user class, a builtin value, nil -- and Crystal agrees
+   (its `Object` is the ancestor of every type). The emitter's builtin arms must
+   therefore stand down and let the call reach the program's method. */
+static int cr_program_object_method(CrGen *g, const char *name) {
+  int oci = comp_core_class(g->c, CORE_OBJECT);
+  if (oci < 0 || !name) return 0;
+  for (int s = 1; s < g->c->nscopes; s++) {
+    Scope *sc = &g->c->scopes[s];
+    if (sc->is_cmethod || sc->class_id != oci || !sc->name) continue;
+    if (sp_streq(sc->name, name)) return 1;
+  }
+  return 0;
+}
+
+/* True when the program reopens the builtin class `cname` with an instance
+   method `name`. Ruby's ancestry puts such a method ahead of Object's for that
+   class's instances, and the emitter does not model a reopened builtin's
+   dispatch (`nil.kind_tag` would answer Object's), so a call that could reach
+   it keeps its refusal instead of emitting the wrong arm. */
+static int cr_class_reopened_method(CrGen *g, const char *cname, const char *name) {
+  if (!cname || !name) return 0;
+  for (int s = 1; s < g->c->nscopes; s++) {
+    Scope *sc = &g->c->scopes[s];
+    if (sc->is_cmethod || sc->class_id < 0 || sc->class_id >= g->c->nclasses) continue;
+    if (!sc->name || !sp_streq(sc->name, name)) continue;
+    const char *cn = g->c->classes[sc->class_id].name;
+    if (cn && sp_streq(cn, cname)) return 1;
+  }
+  return 0;
+}
+
+/* True when the program reopens ANY builtin class (NilClass, Numeric, String,
+   Symbol, ...) with an instance method `name`: the Object-level answer is not
+   the whole story for a receiver whose kind is only known at run time. */
+static int cr_reopened_builtin_method(CrGen *g, const char *name) {
+  int oci = comp_core_class(g->c, CORE_OBJECT);
+  if (!name) return 0;
+  for (int s = 1; s < g->c->nscopes; s++) {
+    Scope *sc = &g->c->scopes[s];
+    if (sc->is_cmethod || sc->class_id < 0 || sc->class_id >= g->c->nclasses) continue;
+    if (sc->class_id == oci || !sc->name || !sp_streq(sc->name, name)) continue;
+    const char *cn = g->c->classes[sc->class_id].name;
+    if (cn && is_builtin_reopen(cn)) return 1;
+  }
+  return 0;
+}
+
+/* True while the emitter is inside the core Object class's own body. Crystal
+   types `self` there as `Object` (the class the method is DEFINED in), so a
+   per-class free overload cannot resolve and the reflection helper must
+   dispatch on the runtime class instead. */
+static int cr_self_in_core_object(CrGen *g) {
+  int oci = comp_core_class(g->c, CORE_OBJECT);
+  return oci >= 0 && g->cur_class == oci;
+}
+
+/* True when `id` is a call the emitter routes to the ivar reflection helper
+   (`sp_ivar_get`, or its dynamic spelling), which answers a boxed SpValue. Two
+   shapes: the builtin arm claims the call (the program defines no Object-level
+   method of the name), or the call is the analyzer's rewrite of a `super` inside
+   the core Object's own reflection method. `cr_or_needs_truthy` needs the same
+   answer: a boxed nil is TRUTHY in Crystal, so `super(x) || fallback` must ask
+   the box. */
+static int cr_call_is_builtin_ivar_get(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm || !sp_streq(nm, "instance_variable_get")) return 0;
+  int argc = 0;
+  const int *av = call_args(g->nt, id, &argc);
+  if (argc != 1 || comp_ntype(g->c, av[0]) != TY_SYMBOL) return 0;
+  int r = nt_ref(g->nt, id, "receiver");
+  if (r >= 0 && nt_kind(g->nt, r) == NK_SelfNode && cr_self_in_core_object(g))
+    return 1;
+  TyKind rt = r >= 0 ? comp_ntype(g->c, r) : TY_UNKNOWN;
+  return !cr_user_method_ok(g, nm, rt, 0) && !cr_program_object_method(g, nm);
+}
+
+/* True when `id` emits a value the ivar reflection produced: an
+   `instance_variable_get` call (inline, or a local's only write). The emitter
+   answers that call with a boxed SpValue, so a method on the value has no
+   Crystal spelling and goes through the boxed helper. */
+static int cr_expr_is_ivar_get_result(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 3) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode)
+    return cr_expr_is_ivar_get_result(g, nt_ref(g->nt, id, "body"), depth + 1);
+  if (k == NK_LocalVariableReadNode) {
+    int v = cr_local_single_write_value(g, id);
+    return v >= 0 && cr_expr_is_ivar_get_result(g, v, depth + 1);
+  }
+  if (k != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm || !sp_streq(nm, "instance_variable_get")) return 0;
+  int argc = 0;
+  const int *av = call_args(g->nt, id, &argc);
+  return argc == 1 && comp_ntype(g->c, av[0]) == TY_SYMBOL;
 }
 
 /* Emit a constant path (C::CONST, A::B::C) by walking the parent chain. */
@@ -18645,6 +18774,40 @@ static void cr_scan_self_hold_arrays(CrGen *g) {
       if (!an || !sp_streq(an, rn)) continue;
       cr_pin_add_local(g, &g->self_hold_arrays, recv, rn);
     }
+  }
+}
+
+/* The two helpers the ivar reflection needs at EMISSION time must be known
+   BEFORE the helper section is written: the runtime dispatch for a `super`
+   inside the program's own Object-level reflection method (Crystal types `self`
+   there as `Object`), and the boxed `<<` whose plain-String arm raises Ruby's
+   FrozenError. */
+static void cr_scan_ivar_get_shovel(CrGen *g) {
+  const NodeTable *nt = g->nt;
+  int oci = comp_core_class(g->c, CORE_OBJECT);
+  for (int id = 0; id < nt->count; id++) {
+    if (nt_kind(nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(nt, id, "name");
+    if (!nm) continue;
+    if (sp_streq(nm, "instance_variable_get")) {
+      int r9 = nt_ref(nt, id, "receiver");
+      if (r9 >= 0 && nt_kind(nt, r9) == NK_SelfNode && oci >= 0) {
+        Scope *sc9 = comp_scope_of(g->c, id);
+        if (sc9 && sc9->class_id == oci) g->uses_ivar_get_dyn = 1;
+      }
+      continue;
+    }
+    if (!sp_streq(nm, "<<")) continue;
+    int ac = 0;
+    const int *av = call_args(nt, id, &ac);
+    if (ac != 1 || !av || nt_ref(nt, id, "block") >= 0) continue;
+    int r9 = nt_ref(nt, id, "receiver");
+    if (r9 < 0 || !cr_expr_is_ivar_get_result(g, r9, 0)) continue;
+    g->uses_ivar_get_shovel = 1;
+    g->uses_no_method_error = 1;
+    g->uses_frozen_error = 1;
+    g->uses_str_append_any = 1;
+    g->uses_str_chr_of = 1;
   }
 }
 
@@ -24625,13 +24788,19 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   /* Ruby's instance_variable_get reads an ivar by name; Crystal's ivars are
      private, so the emitter gives every emitted class a sp_ivar_get method and
      dispatches through the overloaded helper (a Struct's members are not Ruby
-     ivars; the generic overload answers nil). */
+     ivars; the generic overload answers nil). A program that defines the method
+     on Object owns it for every receiver, so the arm stands down and the call
+     reaches that method; the analyzer's `super` rewrite (inside Object's own
+     body, where `self` is statically Object) dispatches on the RUNTIME class
+     through sp_ivar_get_dyn instead of the compile-time overloads. */
   if (recv >= 0 && block < 0 && argc == 1 &&
       sp_streq(name, "instance_variable_get") &&
       comp_ntype(g->c, argv[0]) == TY_SYMBOL &&
-      !cr_user_method_ok(g, name, srt, 0)) {
+      cr_call_is_builtin_ivar_get(g, id)) {
     g->uses_ivar_get = 1;
-    buf_puts(b, "sp_ivar_get((");
+    int dyn = nt_kind(g->nt, recv) == NK_SelfNode && cr_self_in_core_object(g);
+    if (dyn) g->uses_ivar_get_dyn = 1;
+    buf_printf(b, "%s((", dyn ? "sp_ivar_get_dyn" : "sp_ivar_get");
     cr_emit_recv(g, recv, b);
     buf_puts(b, "), ");
     cr_emit_expr(g, argv[0], b);
@@ -24690,11 +24859,14 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   /* An instance_variable_set/get whose NAME is not a literal Symbol the
      per-class writer/reader can be generated for (a computed name, or a name
      passed as a parameter): Crystal's ivars are static, so the native method
-     does not exist at all. Name it instead of shipping a call Crystal rejects. */
+     does not exist at all. Name it instead of shipping a call Crystal rejects.
+     A program that defines the method on Object owns the call (its own body is
+     where the reflection primitive is spelled), so it keeps its path. */
   if (recv >= 0 && block < 0 &&
       (sp_streq(name, "instance_variable_set") ||
        sp_streq(name, "instance_variable_get")) &&
-      !cr_user_method_ok(g, name, srt, 0)) {
+      !cr_user_method_ok(g, name, srt, 0) &&
+      !cr_program_object_method(g, name)) {
     cr_mark_unsupportedf(g, id, "%s with a name that is not a literal Symbol "
                               "(Crystal's ivars are static)", name);
     buf_puts(b, "nil");
@@ -24706,7 +24878,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      name keeps the call path. */
   if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "count") &&
       (srt == TY_POLY || srt == TY_UNKNOWN || cr_value_emitted_union(g, recv)) &&
-      !cr_user_method_ok(g, name, srt, 0)) {
+      !cr_user_method_ok_own(g, name, srt, 0)) {
     g->uses_count0 = 1;
     g->uses_no_method_error = 1;
     buf_puts(b, "sp_count0(");
@@ -24723,7 +24895,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      name keeps the call path. */
   if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "count") &&
       (srt == TY_POLY || srt == TY_UNKNOWN || cr_value_emitted_union(g, recv)) &&
-      !cr_user_method_ok(g, name, srt, 0) && !cr_any_method_named(g, "count")) {
+      !cr_user_method_ok_own(g, name, srt, 0) && !cr_any_method_named(g, "count")) {
     g->uses_count_x = 1;
     g->uses_no_method_error = 1;
     buf_puts(b, "sp_count_x_any(");
@@ -26178,6 +26350,28 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       cr_emit_expr(g, argv[i], b);
     }
     buf_puts(b, ")");
+    return 1;
+  }
+
+  /* `<<` on a value the ivar reflection produced (`x.instance_variable_get(:@s)
+     << "!"`): the emitter answers a boxed SpValue, which has no Crystal `<<`.
+     Ruby's append mutates the String the ivar holds, so the helper appends in
+     place through the box and answers the box (a plain String is this model's
+     frozen String, so Ruby's FrozenError; an Integer shifts; the kinds without
+     `<<` raise Ruby's NoMethodError/TypeError). */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "<<") &&
+      cr_expr_is_ivar_get_result(g, recv, 0) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_ivar_get_shovel = 1;
+    g->uses_no_method_error = 1;
+    g->uses_frozen_error = 1;
+    g->uses_str_append_any = 1;
+    g->uses_str_chr_of = 1;
+    buf_puts(b, "sp_ivar_get_shovel(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", sp_box(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, "))");
     return 1;
   }
 
@@ -31666,6 +31860,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   if (recv >= 0 && block < 0 && name &&
       (comp_ntype(g->c, recv) == TY_NIL || cr_expr_definite_nil(g, recv, 0)) &&
       !cr_user_method_ok(g, name, TY_NIL, 0) &&
+      !cr_class_reopened_method(g, "NilClass", name) &&
       !cr_is_binop(name) && !sp_streq(name, "!") &&
       !sp_streq(name, "-@") && !sp_streq(name, "+@") &&
       !sp_streq(name, "=~") && !sp_streq(name, "!~") &&
@@ -32086,6 +32281,13 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
                     (nt_kind(g->nt, argv[0]) == NK_ConstantReadNode ||
                      nt_kind(g->nt, argv[0]) == NK_ConstantPathNode);
     int user_meth = cr_user_method_ok(g, name, rt, bare);
+    /* A method the program defines on Object is EVERY object's (Crystal's
+       `Object` is the ancestor of every type), so a qualified call reaches it
+       exactly as Ruby's does. Kept apart from `user_meth`, which stands the
+       builtin arms down: those arms (count, frozen?, ...) have their own
+       Object-method handling and must keep it. */
+    int obj_meth = !bare && cr_program_object_method(g, name) &&
+                   !cr_reopened_builtin_method(g, name);
     /* The callee's scope, so an argument at a widened parameter position can be
        boxed to match its SpValue parameter type. */
     if (user_meth) callee = cr_callee_scope(g, name, rt, bare);
@@ -32729,7 +32931,8 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
        the allowlist. Checked after the user-method test, so a method the program
        defines always wins, and before the allowlist gate, which cannot see a
        receiver-dependent difference like String#<< versus Array#<<. */
-    const char *missing = user_meth ? NULL : cr_missing_method(g, id, recv, name);
+    const char *missing = (user_meth || obj_meth) ? NULL
+                                                  : cr_missing_method(g, id, recv, name);
     if (missing) {
       char why[176];
       snprintf(why, sizeof why, "method '%s' is not available on this receiver (%s)",
@@ -32744,6 +32947,7 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
     const char *tname0 = cr_translate_name(g, id, recv, name);
     int translated = tname0 && !sp_streq(tname0, name);
     if (!cr_builtin_ok(name) && !translated && !isa_const && !user_meth &&
+        !obj_meth &&
         !(recv >= 0 && cr_read_is_spstr(g, recv) && cr_spstr_mutator(name)) &&
         /* Array#sample is deliberately absent from the allowlist because
            Crystal's empty sample raises; it is still the exact read this
@@ -37990,6 +38194,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_struct_deconstruct(&g);
   cr_scan_last_match(&g);
   cr_scan_freeze_facts(&g);
+  cr_scan_ivar_get_shovel(&g);
   /* Ruby's per-object frozen bit has no Crystal counterpart. A program that can
      freeze carries a small runtime registry keyed by identity plus the
      Ruby-named FrozenError class (Crystal has none); the checks land at the
@@ -39769,6 +39974,66 @@ char *codegen_program_crystal(const NodeTable *nt) {
     buf_puts(&b, "def sp_ivar_get(v, name : Symbol) : SpValue\n"
                  "  SpValue.new(nil)\nend\n\n");
   }
+  /* The same read from the program's own Object#instance_variable_get: Crystal
+     types `self` inside Object's body as `Object`, so the per-class free
+     overloads above cannot resolve there. One `case` arm per class that has a
+     reader answers the layout, everything else nil (Ruby's Kernel answer for a
+     name that is not set). Appended only when such a `super` exists. */
+  if (g.uses_ivar_get_dyn) {
+    buf_puts(&b, "def sp_ivar_get_dyn(v : Object, name : Symbol) : SpValue\n"
+                 "  case v\n");
+    for (int ci9 = 0; ci9 < c->nclasses; ci9++) {
+      ClassInfo *cl9 = &c->classes[ci9];
+      if (cl9->is_native_class || cl9->def_node < 0 || cl9->is_struct ||
+          cl9->is_data || is_builtin_reopen(cl9->name) ||
+          comp_class_is_module(c, cl9))
+        continue;
+      int any_iv = 0;
+      for (int p9 = ci9, guard9 = 0;
+           p9 >= 0 && p9 < c->nclasses && guard9 < 64;
+           p9 = c->classes[p9].parent, guard9++) {
+        if (!c->classes[p9].is_struct && !c->classes[p9].is_data &&
+            c->classes[p9].nivars > 0) { any_iv = 1; break; }
+      }
+      if (!any_iv) continue;
+      char cb9[CR_CLASSNAME_CAP];
+      cr_emitted_class_name(c, ci9, cb9, sizeof cb9);
+      if (!cb9[0]) continue;
+      buf_printf(&b, "  when %s then sp_ivar_get(v, name)\n", cb9);
+    }
+    buf_puts(&b, "  else SpValue.new(nil)\n"
+                 "  end\n"
+                 "end\n\n");
+  }
+  /* `<<` on a boxed ivar-reflection value: Ruby appends to the String the ivar
+     holds (in place, answering it), so the box's mutable-String arm appends
+     through the shared handle and answers the box. A plain String is this
+     model's frozen String (Ruby's FrozenError); an Integer is Integer#<<; the
+     kinds without `<<` raise Ruby's NoMethodError. Appended only when used. */
+  if (g.uses_ivar_get_shovel) buf_puts(&b,
+    "def sp_ivar_get_shovel(v : SpValue, x : SpValue) : SpValue\n"
+    "  case r = v.raw\n"
+    "  when SpStr\n"
+    "    r << sp_str_append_any(x.raw)\n"
+    "    v\n"
+    "  when String\n"
+    "    raise FrozenError.new(\"can't modify frozen String: \#{r.inspect}\")\n"
+    "  when Int64\n"
+    "    xr = x.raw\n"
+    "    unless xr.is_a?(Int64)\n"
+    "      raise TypeError.new(\"no implicit conversion of \" +\n"
+    "                          (xr.nil? ? \"nil\" : sp_ruby_class_name(xr)) + \" into Integer\")\n"
+    "    end\n"
+    "    sp_box(r << xr)\n"
+    "  else\n"
+    "    raise NoMethodError.new(\"undefined method '<<' for \" +\n"
+    "                            (r.nil? ? \"nil\" : \"an instance of \#{sp_ruby_class_name(r)}\"))\n"
+    "  end\n"
+    "end\n"
+    "def sp_ivar_get_shovel(v, x) : SpValue\n"
+    "  raise NoMethodError.new(\"undefined method '<<' for \" +\n"
+    "                          (v.nil? ? \"nil\" : \"an instance of \#{sp_ruby_class_name(v)}\"))\n"
+    "end\n\n");
   if (g.uses_ivar_set) {
     for (int ci9 = 0; ci9 < c->nclasses; ci9++) {
       ClassInfo *cl9 = &c->classes[ci9];
