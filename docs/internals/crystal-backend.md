@@ -20832,3 +20832,23 @@ bound to a pinned container's element IS an SpValue at run time). The manifest
 delta is exactly two programs, the target BUILDFAIL→PASS byte-identically, with
 no new DIFF. Counts at HEAD read **PASS 1,875 / DIFF 32 / BUILDFAIL 114 /
 REFUSED 7,136**.
+
+M3 iteration 949 gives an ivar assigned a `yield` the type its call sites'
+blocks answer: `def each = (@got = yield)` stores the block's VALUE, and the
+analyzer unions every call site into `SpValue` before emission, so the slot was
+declared `SpValue?` and every concrete block value stopped the build
+(`must be (SpValue | Nil), not Array(Float64)`). The Crystal target emits the
+block as a real Crystal block, so the value's Crystal type IS decided per call
+site: the new `cr_scan_yield_ivar_types` (run before every other pre-pass) takes
+an ivar whose every write in its class is a `yield` (or a `nil`) and, when every
+visible call site of the writing method passes a LITERAL block whose TAIL has the
+same concrete ARRAY type, sets the slot to that kind through `ivar_set_type` —
+the declaration, the write and the reader then agree, and the write stays the
+plain value (a boxed slot could not answer Ruby's combinatorial iterators,
+which are Array methods in Crystal). The combinatorial arm also claims
+`permutation` with NO count and a block (Ruby's `permutation` alone is
+`permutation(self.size)`), emitting `.permutations.each`.
+`test/combinations_yield_ivar` is BUILDFAIL→PASS byte-identically; the manifest
+delta is exactly that program, and a 32-program `combin*`/`permut*`/`@x = yield`
+subset re-ran with that one transition and no other status change. Counts at HEAD
+read **PASS 1,876 / DIFF 32 / BUILDFAIL 113 / REFUSED 7,136**.

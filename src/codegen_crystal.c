@@ -1171,6 +1171,7 @@ static void cr_scan_spstr_params(CrGen *g);
 static int cr_iter_returns_self(const char *n);
 static int cr_call_may_nil(CrGen *g, int call);
 static void cr_scan_nilable_params(CrGen *g);
+static void cr_scan_yield_ivar_types(CrGen *g);
 static void cr_scan_str_iter_block_risk(CrGen *g);
 static const char *cr_type_decl_leaf(const char *nm);
 static int cr_program_defines_method(CrGen *g, const char *name);
@@ -7338,6 +7339,98 @@ static int cr_param_sites_boxed(CrGen *g, Scope *sc, const char *pn) {
   }
   g->pin_depth--;
   return ok && total > 0;
+}
+
+/* Ruby's `def each = (@got = yield)` stores the VALUE the caller's block
+   answers. The analyzer types a yield poly (it unions every call site), so the
+   ivar would be declared `SpValue?` and every concrete block value would stop
+   the build ("instance variable '@got' ... must be (SpValue | Nil), not
+   Array(Float64)") -- and a boxed reader could not answer Ruby's combinatorial
+   iterators either, since Crystal's are Array methods. The Crystal target emits
+   the block as a real Crystal block, so the value's Crystal type IS decided per
+   call site: when every visible call site of the writing method passes a LITERAL
+   block whose TAIL has the same concrete ARRAY type, the ivar takes that type,
+   the write stays the plain value and the reader keeps its element type. */
+static int cr_value_is_yield(CrGen *g, int id) {
+  for (int h = 0; h < 8 && id >= 0; h++) {
+    NodeKind k = nt_kind(g->nt, id);
+    if (k == NK_ParenthesesNode) { id = nt_ref(g->nt, id, "body"); continue; }
+    if (k == NK_StatementsNode) {
+      int n = 0;
+      const int *bdy = nt_arr(g->nt, id, "body", &n);
+      if (n != 1) return 0;
+      id = bdy[0];
+      continue;
+    }
+    return k == NK_YieldNode;
+  }
+  return 0;
+}
+
+/* The tail type of a literal block body, when it is a concrete array. */
+static int cr_block_tail_array_ty(CrGen *g, int block, TyKind *out) {
+  int bdy = nt_ref(g->nt, block, "body");
+  if (bdy < 0) return 0;
+  int last = bdy;
+  if (nt_kind(g->nt, bdy) == NK_StatementsNode) {
+    int n = 0;
+    const int *b = nt_arr(g->nt, bdy, "body", &n);
+    if (n <= 0) return 0;
+    last = b[n - 1];
+  }
+  TyKind t = comp_ntype(g->c, last);
+  if (!ty_is_array(t) && !ty_is_obj_array(t)) return 0;
+  *out = t;
+  return 1;
+}
+
+static void cr_scan_yield_ivar_types(CrGen *g) {
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_InstanceVariableWriteNode) continue;
+    const char *iv = nt_str(g->nt, id, "name");
+    if (!iv || !cr_value_is_yield(g, nt_ref(g->nt, id, "value"))) continue;
+    Scope *wsc = comp_scope_of(g->c, id);
+    if (!wsc || wsc->class_id < 0 || wsc->class_id >= g->c->nclasses) continue;
+    ClassInfo *ci = &g->c->classes[wsc->class_id];
+    int ivk = -1;
+    for (int i = 0; i < ci->nivars; i++)
+      if (ci->ivars[i] && sp_streq(ci->ivars[i], iv)) { ivk = i; break; }
+    if (ivk < 0 || ci->ivar_types[ivk] != TY_POLY) continue;
+    /* Every OTHER write of the ivar in this class must be a yield or a nil. */
+    int other = 0;
+    for (int w = 0; w < g->nt->count && !other; w++) {
+      if (nt_kind(g->nt, w) != NK_InstanceVariableWriteNode) continue;
+      const char *wn = nt_str(g->nt, w, "name");
+      if (!wn || !sp_streq(wn, iv)) continue;
+      Scope *ws = comp_scope_of(g->c, w);
+      if (!ws || ws->class_id != wsc->class_id) continue;
+      int wv = nt_ref(g->nt, w, "value");
+      if (wv >= 0 && nt_kind(g->nt, wv) == NK_NilNode) continue;
+      if (cr_value_is_yield(g, wv)) continue;
+      other = 1;
+    }
+    if (other) continue;
+    /* Every visible call site must hand a LITERAL block answering the SAME
+       concrete array type. */
+    int sites = 0, ok = 1;
+    TyKind ty = TY_UNKNOWN;
+    for (int c2 = 0; c2 < g->nt->count && ok; c2++) {
+      if (nt_kind(g->nt, c2) != NK_CallNode) continue;
+      const char *nm = nt_str(g->nt, c2, "name");
+      if (!nm || !wsc->name || !sp_streq(nm, wsc->name)) continue;
+      Scope *cs = cr_callee_scope_of_node(g, nm, c2);
+      if (cs != wsc) continue;
+      int blk = nt_ref(g->nt, c2, "block");
+      if (blk < 0) { ok = 0; break; }
+      TyKind t2 = TY_UNKNOWN;
+      if (!cr_block_tail_array_ty(g, blk, &t2)) { ok = 0; break; }
+      if (sites == 0) ty = t2;
+      else if (ty != t2) ok = 0;
+      sites++;
+    }
+    if (!ok || sites == 0) continue;
+    ivar_set_type(ci, ivk, ty);
+  }
 }
 
 /* A user-method parameter that EVERY visible call site hands a boxed array is
@@ -28199,22 +28292,29 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     int comb = sp_streq(name, "combination") || sp_streq(name, "permutation") ||
                sp_streq(name, "repeated_combination") ||
                sp_streq(name, "repeated_permutation");
-    if (recv >= 0 && argc == 1 && comb &&
+    /* Ruby's `permutation` alone (no count) is `permutation(self.size)`; only
+       `permutation` has that default (`combination` needs its count). */
+    int comb0 = block >= 0 && argc == 0 && sp_streq(name, "permutation");
+    if (recv >= 0 && (argc == 1 || comb0) && comb &&
         (ty_is_array(comp_ntype(g->c, recv)) || comp_ntype(g->c, recv) == TY_POLY ||
          comp_ntype(g->c, recv) == TY_UNKNOWN || cr_value_emitted_union(g, recv)) &&
         !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0) &&
         !cr_any_method_named(g, name)) {
       cr_emit_recv(g, recv, b);
-      buf_printf(b, ".%ss(", name);
-      /* Crystal's combinatorics take an `Int` but index with Int32 internally
-         (`indices.fill(i, size - i)`), so an Int64 size instantiates a
-         `fill(Int64, Int64)` on an Array(Int32) and fails to build
-         ("argument #1 of yield expected to be Int32, not Int64"). Ruby's size
-         is unbounded; the emitted count is narrowed, which is exact for every
-         representable corpus size. */
-      cr_emit_expr(g, argv[0], b);
-      if (comp_ntype(g->c, argv[0]) == TY_INT) buf_puts(b, ".to_i32");
-      buf_puts(b, ")");
+      if (comb0) {
+        buf_puts(b, ".permutations");
+      } else {
+        buf_printf(b, ".%ss(", name);
+        /* Crystal's combinatorics take an `Int` but index with Int32 internally
+           (`indices.fill(i, size - i)`), so an Int64 size instantiates a
+           `fill(Int64, Int64)` on an Array(Int32) and fails to build
+           ("argument #1 of yield expected to be Int32, not Int64"). Ruby's size
+           is unbounded; the emitted count is narrowed, which is exact for every
+           representable corpus size. */
+        cr_emit_expr(g, argv[0], b);
+        if (comp_ntype(g->c, argv[0]) == TY_INT) buf_puts(b, ".to_i32");
+        buf_puts(b, ")");
+      }
       if (block >= 0) {
         buf_puts(b, ".each");
         cr_emit_block(b, g, block, 0, recv, name);
@@ -37528,6 +37628,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
      call site whose argument is a bare empty literal pins that callee's
      parameter, and the def's pushes onto the parameter box in response. */
   g.parent = an_parent_map(nt);
+  cr_scan_yield_ivar_types(&g);
   cr_scan_pin_flow(&g);
   cr_scan_gap_arrays(&g);
   cr_scan_gap_ivars(&g);

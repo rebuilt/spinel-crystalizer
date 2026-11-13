@@ -1,13 +1,25 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 948: an `each_with_object` seed is widened
+Last updated: 2026-11-12 (iteration 949: an ivar assigned a `yield` takes the
+type its call sites' blocks answer — the new `cr_scan_yield_ivar_types` (before
+every other pre-pass) sets an ivar whose every write is a `yield`/nil and whose
+writing method's every visible call site passes a literal block with the same
+concrete ARRAY tail to that array kind via `ivar_set_type`, so the declaration,
+the write and the reader agree and nothing is boxed; the combinatorial arm also
+claims `permutation` with NO count and a block (Ruby's default count is `size`)
+as `.permutations.each` — `test/combinations_yield_ivar` BUILDFAIL→PASS
+byte-identically; manifest delta exactly that one program; gate green. Counts at
+HEAD: **PASS 1,876 / DIFF 32 / BUILDFAIL 113 / REFUSED 7,136**. See
+`experiments/2026-11-12-yield-ivar-array-type.md`.)
+
+Previous entry: iteration 948: an `each_with_object` seed is widened
 in place when the block pushes a foreign kind — the new `cr_acc_seed_widens` in
 `cr_scan_pin_flow` (the seed literal takes the boxed carrier, the accumulator
 and the call's result local are pinned in `poly_arrays`), plus a boxed
 `is_a?`/`kind_of?` arm (`sp_boxed_isa`), a boxed `message` arm
 (`sp_boxed_message`), and the `poly_elems` exemption from the poly-parameter
 refusal — `test/each_with_object_seed_widens` BUILDFAIL→PASS byte-identically;
-manifest delta exactly two programs; gate green. Counts at HEAD: **PASS 1,875 /
+manifest delta exactly two programs. Counts then at HEAD: **PASS 1,875 /
 DIFF 32 / BUILDFAIL 114 / REFUSED 7,136**. See
 `experiments/2026-11-12-each-with-object-seed-widen.md`.)
 
@@ -929,21 +941,53 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **`combinations_yield_ivar` (`test/combinations_yield_ivar`).**
-First error measured at 948:
+Next: **`poly_index_boxed_range` (`test/poly_index_boxed_range`).**
+First error measured at 949 (it is an EMITTED-SYNTAX bug, not a type gap):
 ```
-Error: instance variable '@got' of YieldRows must be (SpValue | Nil), not Array(Float64)
-  ((@got = yield))
+In work/test_poly_index_boxed_range.cr:1774:1
+ 1774 | , "x"][0_i64].as(Int64)
+Error: expecting token ']', not ','
 ```
-`def each = (@got = yield)` — the block's value reaches an ivar the analyzer
-typed `SpValue | Nil` (a yield's value is boxed), while the assignment writes
-the block's concrete `Array(Float64)`/`Array(Int64)`. Measure whether the ivar
-writes arm can box a value whose static type is a CONTAINER when the slot is
-`SpValue` (`sp_box(<value>)`; the `sp_box(Array(T))` overload exists), and
-whether the later `permutation`/`combination`/`repeated_*` reads then need a
-boxed dispatch (the receiver would be an SpValue, and the combinatorial rows are
-Array-only today). If the read side needs the boxed-container model, park it by
-name with that measurement and take the next survey singleton.
+The emitter wrote
+```crystal
+def cut(found : Bool)
+  [if found
+  2_i64
+else
+  1_i64
+end
+, "x"][0_i64].as(Int64)
+end
+```
+i.e. an ARRAY LITERAL whose element is a multi-line `if` expression was emitted
+unparenthesized, so Crystal's parser rejects the `, "x"` that follows the `end`
+(`if` is not a valid bare array element). Iteration 412 parenthesized multi-line
+`if`/`case` OPERANDS and index receivers; the array/hash ELEMENT position was
+missed. The likely fix is the same view/paren helper at the array-literal (and
+hash-value) element emitter, gated on a multi-line control expression
+(`if`/`unless`/`case`/`begin`), and the literal read `[0_i64].as(Int64)` (the
+mixed-literal cast of iteration 737/755) is what puts the cast outside. Measure
+the program first (`bin/spinel --target crystal test/poly_index_boxed_range.rb
+-S`), then decide: if parenthesizing the element also needs the cast spelling to
+move, take it in the same rung only if the manifest delta stays inside
+if-in-array-literal programs.
+
+Residual of iteration 949 (no corpus program): the yield-ivar scan only claims a
+slot whose every write is a `yield`/nil AND whose call sites agree on one
+concrete ARRAY kind; a disagreeing or mixed slot keeps the `SpValue?`
+declaration and its build error (the boxed-container model).
+
+Measured at 949 and NOT taken as one rung (each is a UNION-member/boxed
+dispatch seam, the parked family): `test_call_arg_int_to_obj_cast` (`undefined
+method 'name' for (Holder | Wrapper)`), `test_hash_chunk_pair_params`
+(`even?` on `(Int64 | Symbol)`), `test_anon_superclass_user_reflection_method`
+(`ancestors` on `(Mod | String | Nil)`), `test_poly_string_method_vs_class_method`
+(`reverse` on `(Foo.class | String)`), `test_srange_step_enum_roots` (Crystal's
+`Range#step` compares with `>`; the range holds SpStr).
+Measured at 949 and left alone: `test_poly_each_receiver_gc_root`'s
+`sp_store_any(Array(Sp_Box), Box(T))` is a WRONG carrier the `Sp_` rename pin
+chose (a user `class Box` renamed to `Sp_Box` while the value is the generic
+`Box(T)`), not a missing overload.
 
 Residual of iteration 948 (measured; no corpus program): a boxed `message` on a
 non-exception value raises `ArgumentError` where Ruby raises `NoMethodError`,
