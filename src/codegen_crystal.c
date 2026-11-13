@@ -909,6 +909,10 @@ typedef struct {
   int uses_class_of_boxed; /* `.class` on a boxed value; the unboxing name
                            shim is appended then (SpClassName itself is
                            unconditional, this wrapper is not). */
+  int uses_boxed_isa;  /* is_a?/kind_of? on a boxed value; the unboxing test
+                          helper is appended only then. */
+  int uses_boxed_message; /* Exception#message on a boxed value; the unboxing
+                             reader is appended only then. */
   int uses_catch;      /* catch/throw was emitted; the SpThrow exception and the
                            tag-matching sp_catch helper are appended only then. */
   int catch_depth;     /* lexically inside a `catch` block: a `throw` outside one
@@ -1226,6 +1230,7 @@ static void cr_scan_file_errno(CrGen *g);
 static void cr_scan_dir_errno(CrGen *g);
 static void cr_scan_struct_deconstruct(CrGen *g);
 static void cr_scan_last_match(CrGen *g);
+static int cr_lit_push_needs_lift(CrGen *g, int recv, const int *argv, int argc);
 static int cr_node_is_pure_read(CrGen *g, int id);
 static int cr_is_binop(const char *n);
 static int cr_sym_is_bare(const char *s);
@@ -6519,6 +6524,45 @@ static int cr_local_binds_empty_array(CrGen *g, Scope *sc, const char *name) {
   return 0;
 }
 
+/* Ruby widens the accumulator SEED in place when the block pushes a kind the
+   seed's own element type cannot hold: `errs.each_with_object([1]) { |e, acc|
+   acc << e }` holds an AppError in an Array(Integer). Crystal's `Array(Int64)`
+   cannot take it, so the seed literal is re-spelled as the boxed carrier and
+   the accumulator parameter is pinned (see cr_scan_pin_flow). Only a literal
+   seed with no splat is claimable here; a push that FITS the seed's kind keeps
+   the concrete spelling (Ruby never widens it). The comparison reuses
+   cr_lit_push_needs_lift, the rule the fresh-literal store already applies. */
+static int cr_acc_seed_widens(CrGen *g, int seed, int blk, const char *accn) {
+  if (seed < 0 || blk < 0 || !accn) return 0;
+  if (nt_kind(g->nt, seed) != NK_ArrayNode) return 0;
+  int en = 0;
+  const int *els = nt_arr(g->nt, seed, "elements", &en);
+  if (en <= 0) return 0;
+  for (int i = 0; i < en; i++)
+    if (nt_kind(g->nt, els[i]) == NK_SplatNode) return 0;
+  int body = nt_ref(g->nt, blk, "body");
+  Scope *bs = body >= 0 ? comp_scope_of(g->c, body) : NULL;
+  if (!bs) return 0;
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    if (comp_scope_of(g->c, id) != bs) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm) continue;
+    if (!(sp_streq(nm, "<<") || sp_streq(nm, "push") ||
+          sp_streq(nm, "append") || sp_streq(nm, "concat") ||
+          sp_streq(nm, "unshift") || sp_streq(nm, "prepend"))) continue;
+    int r = cr_seq_value(g, nt_ref(g->nt, id, "receiver"));
+    if (r < 0 || nt_kind(g->nt, r) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, r, "name");
+    if (!rn || !sp_streq(rn, accn)) continue;
+    int argc = 0;
+    const int *argv = call_args(g->nt, id, &argc);
+    if (argc <= 0) continue;
+    if (cr_lit_push_needs_lift(g, seed, argv, argc)) return 1;
+  }
+  return 0;
+}
+
 static void cr_scan_pin_flow(CrGen *g) {
   for (int id = 0; id < g->nt->count; id++) {
     if (nt_kind(g->nt, id) != NK_CallNode) continue;
@@ -6571,6 +6615,31 @@ static void cr_scan_pin_flow(CrGen *g) {
     if (accm && bpreqs && bpn >= 2) {
       int seedi = strncmp(nm, "__enum_", 7) == 0 ? 1 : 0;
       int kind = seedi < argc ? cr_pin_flow_kind(g, argv[seedi]) : 0;
+      /* A NON-empty literal seed (`[1]`) is not a bare container pin, but Ruby
+         still widens it in place when the block pushes another kind onto the
+         accumulator. The seed takes the boxed spelling at its own literal and
+         the accumulator is pinned like an empty-literal seed's. */
+      if (!kind && seedi < argc) {
+        int accw = sp_streq(accm, "each_with_object") ? bpn - 1 : 0;
+        const char *bnw = nt_str(g->nt, bpreqs[accw], "name");
+        if (bnw && cr_acc_seed_widens(g, argv[seedi], blk, bnw)) {
+          kind = 1;
+          char lk[24];
+          snprintf(lk, sizeof lk, "n%d", argv[seedi]);
+          nameset_add_copy(&g->arr_box_lits, lk);
+          /* The call's own ANSWER is that boxed array, so a local bound to it
+             (`r = errs.each_with_object([1]) { ... }`) is a pinned carrier: its
+             element reads are SpValues and its block parameters dispatch. */
+          for (int x = 0; x < g->nt->count; x++) {
+            if (nt_kind(g->nt, x) != NK_LocalVariableWriteNode) continue;
+            int wv = cr_seq_value(g, nt_ref(g->nt, x, "value"));
+            if (wv != id) continue;
+            const char *wn = nt_str(g->nt, x, "name");
+            Scope *wsc = comp_scope_of(g->c, x);
+            if (wn && wsc) cr_pin_add_scope(g, &g->poly_arrays, wsc, wn);
+          }
+        }
+      }
       int acci = kind ? (sp_streq(accm, "each_with_object") ? bpn - 1 : 0) : -1;
       if (acci >= 0) {
         const char *bn = nt_str(g->nt, bpreqs[acci], "name");
@@ -18620,6 +18689,41 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* `x.is_a?(C)` on a BOXED value: Crystal's own is_a? compares the STATIC
+     type (SpValue), so it answered false for every boxed element. The helper
+     opens the box and tests the value. A program-defined is_a? keeps its
+     method. */
+  if (recv >= 0 && argc == 1 && block < 0 &&
+      (sp_streq(name, "is_a?") || sp_streq(name, "kind_of?")) &&
+      (nt_kind(g->nt, argv[0]) == NK_ConstantReadNode ||
+       nt_kind(g->nt, argv[0]) == NK_ConstantPathNode) &&
+      (cr_node_is_spvalue(g, recv) || cr_recv_boxed(g, recv) ||
+       cr_recv_boxed_global(g, recv)) &&
+      !cr_user_method_ok(g, name, TY_POLY, 0)) {
+    g->uses_boxed_isa = 1;
+    buf_puts(b, "sp_boxed_isa(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
+  /* Ruby's `Exception#message` on a BOXED element: an exception is not a
+     SpValue::Raw member, so it rides SpBox, whose per-class dispatch arms carry
+     only the program's own methods -- `x.message` raised at run time. Ruby's
+     message is the exception's to_s. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "message") &&
+      (cr_node_is_spvalue(g, recv) || cr_recv_boxed(g, recv) ||
+       cr_recv_boxed_global(g, recv)) &&
+      !cr_user_method_ok(g, name, TY_POLY, 0)) {
+    g->uses_boxed_message = 1;
+    buf_puts(b, "sp_boxed_message(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
   /* A call on a widened receiver: the run-time value's own kind decides what
      answers, so it goes through the boxed dispatch. This is the seam that lets
      `x.m` work when x is a poly slot -- an Integer, a String, an Array, a user
@@ -23151,6 +23255,10 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   if (recv >= 0 && block < 0 && argc == 0 && cr_node_is_spvalue(g, recv) &&
       (srt == TY_POLY || srt == TY_UNKNOWN) && cr_recv_is_poly_param(g, recv) &&
       !nameset_has(&g->boxed_locals, nt_str(g->nt, recv, "name")) &&
+      /* A block parameter BOUND to an element of a pinned container is the one
+         parameter that IS an SpValue at run time (`x = __cr_elem`), so the
+         dispatch seam takes it. */
+      !cr_pin_has(g, &g->poly_elems, recv, nt_str(g->nt, recv, "name")) &&
       !(sp_streq(name, "to_s") || sp_streq(name, "inspect") ||
         sp_streq(name, "class") || sp_streq(name, "nil?") ||
         sp_streq(name, "==") || sp_streq(name, "!=") ||
@@ -43107,6 +43215,23 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_class_of_boxed(v : SpValue) : SpClassName\n"
     "  r = v.raw\n"
     "  r.is_a?(SpBox) ? sp_class_of(r.val) : sp_class_of(r)\n"
+    "end\n\n");
+  if (g.uses_boxed_isa) buf_puts(&b,
+    "def sp_boxed_isa(v : SpValue, cls : T.class) : Bool forall T\n"
+    "  r = v.raw\n"
+    "  r = r.val if r.is_a?(SpBox)\n"
+    "  r.is_a?(T)\n"
+    "end\n\n");
+  if (g.uses_boxed_message) buf_puts(&b,
+    "def sp_boxed_message(v : SpValue) : String\n"
+    "  r = v.raw\n"
+    "  r = r.val if r.is_a?(SpBox)\n"
+    "  case r\n"
+    "  when Exception\n"
+    "    r.message.to_s\n"
+    "  else\n"
+    "    raise ArgumentError.new(\"undefined method 'message'\")\n"
+    "  end\n"
     "end\n\n");
   if (g.uses_ident) buf_puts(&b,
     "def sp_ident(a, b) : Bool\n"

@@ -1,6 +1,17 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 947: a method that merges hash PARAMETERS
+Last updated: 2026-11-12 (iteration 948: an `each_with_object` seed is widened
+in place when the block pushes a foreign kind — the new `cr_acc_seed_widens` in
+`cr_scan_pin_flow` (the seed literal takes the boxed carrier, the accumulator
+and the call's result local are pinned in `poly_arrays`), plus a boxed
+`is_a?`/`kind_of?` arm (`sp_boxed_isa`), a boxed `message` arm
+(`sp_boxed_message`), and the `poly_elems` exemption from the poly-parameter
+refusal — `test/each_with_object_seed_widens` BUILDFAIL→PASS byte-identically;
+manifest delta exactly two programs; gate green. Counts at HEAD: **PASS 1,875 /
+DIFF 32 / BUILDFAIL 114 / REFUSED 7,136**. See
+`experiments/2026-11-12-each-with-object-seed-widen.md`.)
+
+Previous entry: iteration 947: a method that merges hash PARAMETERS
 into one of them emits the whole family as the boxed carrier — the new
 `cr_scan_merge_param_family`, `poly_hash_params`, an arm in `cr_emit_param_ann`
 and the `update`→`merge!` chain accepting a boxed receiver, plus the ivar write
@@ -918,27 +929,25 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **`each_with_object` seed widening
-(`test/each_with_object_seed_widens`).**
-First error measured at 947:
+Next: **`combinations_yield_ivar` (`test/combinations_yield_ivar`).**
+First error measured at 948:
 ```
-Error: no overload matches 'sp_store_any' with types Array(Int64), AppError
-  acc__bp18.tap { |__spz0| sp_store_any(__spz0, e__bp18);  }
-  overloads: sp_store_any(a : Array(SpValue), x) / sp_store_any(a : Array(T), x : T)
+Error: instance variable '@got' of YieldRows must be (SpValue | Nil), not Array(Float64)
+  ((@got = yield))
 ```
-`errs.each_with_object([1]) { |e, acc| acc << e }` keeps the accumulator
-`Array(Int64)` from the seed, while Ruby widens the seed in place when the block
-pushes a foreign kind. The accumulator pin is `cr_pin_flow_kind(argv[seedi])`
-in `cr_emit_block`'s each_with_object/reduce branch, which only fires for an
-EMPTY literal seed (`kind` 0 for `[1]`), so nothing widens here. Measure first
-whether the pin can be extended to a non-empty seed by comparing the seed
-literal's element kinds with the kinds pushed onto the accumulator inside the
-block (the `cr_lit_push_needs_lift`/`sp_boxed_arr` family already does this for a
-fresh literal receiver), and whether the two later `each_with_object([1])` seeds
-(`["x","y"]` pushes Strings, `[1.5,2.5]` pushes Floats) fall out of the same
-rule. If the block's push is reached through a helper the scan cannot see, park
-it by name and take `test/combinations_yield_ivar` (an ivar assigned `yield`
-declared `(…)` while the assigned value is `Array(…)`).
+`def each = (@got = yield)` — the block's value reaches an ivar the analyzer
+typed `SpValue | Nil` (a yield's value is boxed), while the assignment writes
+the block's concrete `Array(Float64)`/`Array(Int64)`. Measure whether the ivar
+writes arm can box a value whose static type is a CONTAINER when the slot is
+`SpValue` (`sp_box(<value>)`; the `sp_box(Array(T))` overload exists), and
+whether the later `permutation`/`combination`/`repeated_*` reads then need a
+boxed dispatch (the receiver would be an SpValue, and the combinatorial rows are
+Array-only today). If the read side needs the boxed-container model, park it by
+name with that measurement and take the next survey singleton.
+
+Residual of iteration 948 (measured; no corpus program): a boxed `message` on a
+non-exception value raises `ArgumentError` where Ruby raises `NoMethodError`,
+and `instance_of?` on a boxed value still compares the static SpValue type.
 PARKED at 944 by name (measured, three seams — do NOT re-measure):
 `test/bundle_classd_19` needs (1) a boxed `|`/`&`/`^` arm (CRuby's protocol was
 probed and is recorded in the experiment note and BLOCKERS), (2) an `when Int64`

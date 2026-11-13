@@ -20809,3 +20809,26 @@ two programs that only re-spell the same `@x = {}` / `@x = []` double box and
 stay BUILDFAIL at their next seam). A 529-program `update`/`merge!`/`= {}` subset
 re-ran with 0 PASS regressions and no new DIFF. Counts at HEAD read **PASS 1,874
 / DIFF 32 / BUILDFAIL 115 / REFUSED 7,136**.
+
+M3 iteration 948 widened an `each_with_object` seed in place: Ruby grows a
+non-empty seed when the block pushes a kind its element type cannot hold
+(`errs.each_with_object([1]) { |e, acc| acc << e }`), where Crystal's
+`Array(Int64)` rejects the value. The accumulator arm in `cr_scan_pin_flow` only
+pinned a BARE EMPTY literal, so `cr_acc_seed_widens` now answers the same
+question for a non-empty literal seed by reusing `cr_lit_push_needs_lift`
+against every push the block makes on the accumulator parameter: a foreign push
+re-spells the seed as the boxed carrier (`arr_box_lits`), pins the accumulator
+in `poly_arrays`, and pins the local bound to the call's answer so the result's
+element reads are SpValues. A push that FITS the seed's own kind keeps the
+concrete spelling (the program's `[2, 3].each_with_object([1]) { |e, acc| acc <<
+e * 10 }` still sums as an `Array(Int64)`). The read side of a widened seed is
+the existing boxed-element dispatch, which needed three additions: a boxed
+`is_a?`/`kind_of?` arm through the gated `sp_boxed_isa` (Crystal's own is_a?
+compares the static type, so it answered false for every boxed element), a gated
+`sp_boxed_message` (Ruby's `Exception#message` is its `to_s`, and a boxed
+exception's `SpBox#sp_send` reaches only the program's own per-class arms), and
+the `poly_elems` exemption from the poly-parameter refusal (a block parameter
+bound to a pinned container's element IS an SpValue at run time). The manifest
+delta is exactly two programs, the target BUILDFAIL→PASS byte-identically, with
+no new DIFF. Counts at HEAD read **PASS 1,875 / DIFF 32 / BUILDFAIL 114 /
+REFUSED 7,136**.
