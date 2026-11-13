@@ -21833,3 +21833,39 @@ short-argument constructor (`S.new(1)` filling the rest nil) stays a named
 refusal: it needs every member of such a class nilable, which is a separate
 rung. Counts at HEAD: **PASS 1,949 / DIFF 33 / BUILDFAIL 103 / REFUSED 7,072**
 (projected: the driver's next full run must confirm).
+
+## Phase: a Struct constructor that omits members (iteration 29)
+
+Ruby fills the members a `Struct` constructor omits with nil
+(`Rec.new` on `Struct.new(:id, :name)` answers
+`#<struct Rec id=nil, name=nil>`, `S.new(1)` leaves `y=nil`), while the emitted
+class had only the all-members constructor, so the call site stopped on the
+named refusal. `cr_struct_short_ctor(g, ci)` now decides, per class, that the
+class's every member holds Ruby's nil: the synthesized constructor spells
+`def initialize(@id : Int64? = nil, @name : String? = nil)`
+(Crystal requires a default on each parameter after the first defaulted one,
+which is why the whole class becomes nilable), and the refusal is lifted for a
+plain short POSITIONAL list. The same predicate is the third arm of
+`cr_member_arg_may_nil`, so the nilable slot, the Enumerable element union and
+`deconstruct_keys`' value union follow without a second rule.
+
+Measured gates (all three from the class's own call sites, no analyzer field):
+a site with fewer plain positional arguments than the class has members (a
+zero-argument call has no `ArgumentsNode`), no splat/keyword-hash/block
+argument, every member's read nil-accepting (`cr_member_reads_accept_nil`), no
+`initialize` in the chain, and `nmembers == nivars` -- a Struct body's
+`attr_writer` or an `instance_variable_set` ivar is NOT a Ruby member while the
+emitted ctor takes every ivar, so that class keeps the refusal. `Data` is
+excluded (Ruby raises `ArgumentError: missing keyword: :b` for a short list).
+
+Measured over the 69 corpus programs that hit the refusal: 1 REFUSED→PASS
+(`test/struct_int_member_unboxed`, byte-identical to CRuby), 0 other status
+changes, 0 new DIFF, manifest delta exactly that program (2,088 emitted). The
+members-only-constructor variant was measured and REVERTED: it moves
+`test/poly_ivar_set_frozen` (a Struct's `instance_variable_set` ivar has no
+per-class reader) and `test_defined_ivar_attr_writer` (a PRE-EXISTING hidden
+divergence: `defined?(ivar)` is a runtime check, and the emitter answers it
+statically) into DIFF rather than PASS; both are recorded in
+`experiments/2026-11-13-struct-short-ctor.md`. Counts at HEAD: **PASS 1,950 /
+DIFF 33 / BUILDFAIL 103 / REFUSED 7,071** (projected: the driver's next full run
+must confirm).

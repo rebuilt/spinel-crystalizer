@@ -1,6 +1,41 @@
 # Loop state
 
-Last updated: 2026-11-13 (iteration 28 of the resumed loop: **a nil member
+Last updated: 2026-11-13 (iteration 29 of the resumed loop: **a Struct
+constructor that omits members** — the assigned rung. Ruby fills the omitted
+members with nil (`Rec.new` on `Struct.new(:id, :name)` answers a Rec whose
+members are nil, `S.new(1)` leaves `y=nil`) while the emitted class had only the
+all-members constructor, so the call site stopped on the named refusal. The new
+`cr_struct_short_ctor(g, ci)` decides, per class, that its every member holds
+Ruby's nil: the synthesized constructor becomes
+`def initialize(@id : Int64? = nil, @name : String? = nil)` (Crystal requires a
+default on each parameter AFTER the first defaulted one, which is why the whole
+class is nilable — the probe in the experiment note), and the refusal is lifted
+for a plain short POSITIONAL list. The same predicate is the third arm of
+`cr_member_arg_may_nil`, so the nilable slot, the Enumerable element union and
+`deconstruct_keys`' value union follow without a second rule. Five measured
+class-level gates: a site with fewer plain positional arguments than the class
+has members (a zero-argument call has NO `ArgumentsNode`, so `call_args` returns
+NULL — the first implementation skipped exactly `Rec.new`, which is what the
+probe caught), no splat/keyword-hash/block argument, every member's read
+nil-accepting (`cr_member_reads_accept_nil`), no `initialize` in the chain, and
+`nmembers == nivars` (a Struct body's `attr_writer` or an
+`instance_variable_set` ivar is NOT a Ruby member while the emitted ctor takes
+every ivar). Data is excluded: Ruby answers `ArgumentError: missing keyword: :b`
+for a short Data list. Measured over the **69** corpus programs that hit the
+refusal: **1 REFUSED→PASS** (`test_struct_int_member_unboxed`, byte-identical to
+CRuby), 0 other status changes, 0 new DIFF, manifest delta exactly that program
+(2,088 emitted). The members-only-constructor variant was measured and REVERTED:
+it moves `test_poly_ivar_set_frozen` (a Struct's `instance_variable_set` ivar has
+no per-class `sp_ivar_get`/`sp_ivar_set`) and `test_defined_ivar_attr_writer` (a
+PRE-EXISTING hidden divergence — `defined?(ivar)` is a RUNTIME check in CRuby and
+the emitter answers it statically) into DIFF instead of PASS. Gate green
+(manifest PASS, inventory PASS at 33 rows, ledger agree=111 refuse=17 diverge=2).
+Counts at HEAD: **PASS 1,950 / DIFF 33 / BUILDFAIL 103 / REFUSED 7,071**, for the
+driver's next full run to confirm. Recorded in
+`experiments/2026-11-13-struct-short-ctor.md` and
+`docs/internals/crystal-backend.md`.
+
+Previous entry: 2026-11-13 (iteration 28 of the resumed loop: **a nil member
 ARGUMENT to a `Data`/`Struct` constructor** — the assigned rung, measured at
 **3 PASSes** (the two assigned plus one the widening freed). Ruby's members
 hold whatever the constructor got, nil included, while the emitted class
@@ -1726,38 +1761,49 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **a Struct constructor that does not pass every member** — a
-self-contained rung in the code this iteration just touched, worth **3-4
-measured PASSes**. Ruby fills the omitted members with nil (`Rec.new` on
-`Struct.new(:id, :name)` answers `#<struct Rec id=nil, name=nil>`, and
-`S.new(1)` leaves `y=nil`), while the emitted Crystal class has only the
-all-members constructor, so the call site stops on the named refusal "a Struct
-constructor that does not pass every member" (`cr_emit_call`, the
-`argc != nivars` arm) — 11 corpus programs hit it, of which FOUR have that as
-their SOLE obstacle (`test_struct_int_member_unboxed`: `Rec.new`;
-`test_poly_ivar_set_frozen`: `S.new(1)`; `test_defined_ivar_attr_writer`;
-`test_struct_kw`) and `test_struct_inherit` (2 obstacles) is next. TWO shapes,
-and the short POSITIONAL one is the cheaper half (3 of the 4 sole-obstacle
-programs): the class's constructor becomes
-`def initialize(@id : Int64? = nil, @name : String? = nil)` — every member of
-such a class is nilable, which is exactly the fact iteration 28 landed
-(`cr_member_arg_may_nil` decides the slot, its four spelling sites and the
-read-safety gate). Extend that predicate with its third arm: a ctor site that
-OMITS the member (a positional count below `nivars`, no splat anywhere in the
-argument list) makes the member nilable, and lift the refusal. The second shape
-is `Struct.new(..., keyword_init: true)` (`test_struct_kw`, `test_struct_issue_3079`,
-`test_struct_float_member_nil`, `test_struct_string_member_handle`,
-`test_reader_override_struct_member` — the keyword-hash shape the arity arm
-also catches): it needs `ClassInfo.kw_init` (the analyzer records the argument
-node; the crystal emitter never reads it today) recognised so the class emits a
-keyword constructor `def initialize(*, @a : T? = nil, ...)` instead of (or
-beside) the positional one, and Ruby's rules apply: a keyword ctor rejects
-positional arguments. Measure the positional half on
-`test/struct_int_member_unboxed` (`Rec.new` with no arguments) and
-`test/poly_ivar_set_frozen` (`S.new(1)`) FIRST, and keep the existing named
-refusal for a shape the model cannot spell. Data's short POSITIONAL list must
-STAY an error: Ruby raises `ArgumentError: missing keyword: :b` there
-(`D.new(1)`), so only Struct gains optional parameters.
+Next: **a `keyword_init: true` Struct constructor** — the second shape of the
+rung iteration 29 half-landed, and the largest measured one left in this code.
+The analyzer already records the fact (`ClassInfo.kw_init`: 1 true, -1 explicit
+false, 0 unspecified), the crystal emitter never reads it. `Session =
+Struct.new(:pid, :name, :status, keyword_init: true)` then
+`Session.new(pid: 1, name: "t", status: "s")` still stops on the named refusal
+"a Struct constructor that does not pass every member" because the argument list
+is ONE `KeywordHashNode` (`argc == 1`) against three members. **40 of the 69**
+programs that hit that refusal mention `keyword_init`, and TWO are SOLE-obstacle:
+`test_struct_kw` and `test_struct_member_array_literal_element` (its `Pair`).
+The CALL side already works: a literal symbol-keyed `KeywordHashNode` is emitted
+as Crystal keyword arguments (probed with a Data: `D = Data.define(:a, :b)`
+then `D.new(a: 1, b: 2)` emits `D.new(a: 1_i64, b: 2_i64)`), so what is owed is
+the class side: a `kw_init == 1` Struct emits `def initialize(*, @a : T, ...)`
+(the Data emitter's keyword form is the template), plus iteration 29's `= nil`
+defaults and nilable slots when a keyword site omits a member, and the refusal
+lift for exactly "one literal keyword hash whose every key is a member" (a `**h`
+spread, a computed key, a non-member key and a POSITIONAL list on a kw class all
+keep the named refusal — Ruby raises `unknown keywords`/`wrong number of
+arguments` there). Do NOT take a positional call on a `kw_init == 1` class, and
+do not give a `kw_init != 1` class a keyword ctor: Ruby's two classes reject
+each other's spelling. Measure on `test/struct_kw` and
+`test/struct_member_array_literal_element` first, then over all 40.
+
+Measured at iteration 29 (do not re-measure): the SHORT POSITIONAL ctor is
+landed — `cr_struct_short_ctor` gates the `= nil` defaults, the nilable slots
+(third arm of `cr_member_arg_may_nil`) and the call-site lift, with five gates
+(plain short positional site including a ZERO-argument call, which has no
+`ArgumentsNode`; no splat/keyword/block; nil-accepting member reads; no
+`initialize` in the chain; `nmembers == nivars`). 1 REFUSED→PASS,
+`test_struct_int_member_unboxed`, manifest delta exactly that program (2,088
+emitted). Do not re-measure these two, both sized in
+`experiments/2026-11-13-struct-short-ctor.md`:
+`test_poly_ivar_set_frozen` needs the STRUCT IVAR SURFACE (its
+`instance_variable_set(:@z, ...)` ivar is registered as an extra ivar but the
+per-class `sp_ivar_get`/`sp_ivar_set` are deliberately not emitted for a Struct —
+`cr_emit_class`; the members-only ctor plus a surface restricted to
+`ivar_set_names` is the rung, worth 1 PASS); and `test_defined_ivar_attr_writer`
+is blocked by a PRE-EXISTING hidden divergence — CRuby's `defined?(ivar)` is a
+RUNTIME check (an `attr_writer` alone leaves it nil until the object stores one)
+while the emitter answers `"instance-variable"` statically from the program-wide
+write scan — so it must stay REFUSED until a per-ivar assigned bit exists, and
+any rung that lifts its ctor would ship a DIFF.
 
 Do not re-measure (sized at iteration 28): `test_struct_member_arg_rooted`'s
 next seam is `undefined method 'name' for Int64 (compile-time type is (Int64 |

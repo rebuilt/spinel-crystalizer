@@ -211,6 +211,12 @@ typedef struct {
                          and DECLINED -- the two scans are whole-table walks, so
                          each answer is asked once. */
   NameSet member_nil_no;
+  NameSet struct_short_yes; /* "<class index>" keys for a Struct whose ctor sites
+                            omit members (`Rec.new`), so every member is nilable
+                            and every ctor parameter has a `= nil` default
+                            (cr_struct_short_ctor), plus the classes it measured
+                            and DECLINED -- the scan is a whole-table walk. */
+  NameSet struct_short_no;
   NameSet spstr_globs; /* user globals written a mutable SpStr (`$g = +"a"`):
                           their SpGlob slot is spelled `String | SpStr`. */
   NameSet spstr_locals;/* locals holding a mutable SpStr: `s = +"a"`, an alias of
@@ -1300,6 +1306,7 @@ static int cr_pin_has_ivar(CrGen *g, NameSet *s, int node);
 static void cr_pin_add_ivar(CrGen *g, NameSet *s, const char *name);
 static int cr_ivar_empty_pin(CrGen *g, ClassInfo *ci, const char *name);
 static int cr_member_arg_may_nil(CrGen *g, ClassInfo *ci, int m);
+static int cr_struct_short_ctor(CrGen *g, ClassInfo *ci);
 static int cr_bare_getter_boxed_array(CrGen *g, int recv);
 static int cr_class_inherits_ivar(CrGen *g, ClassInfo *ci, const char *name);
 static Scope *cr_callee_scope(CrGen *g, const char *name, TyKind rt, int bare);
@@ -27067,20 +27074,33 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   }
   /* A Struct constructor that does not pass every member: Ruby leaves the
      omitted ones nil (`Rec.new` on `Struct.new(:id, :name)` answers a Rec whose
-     members are nil), which needs every member declared `T?` -- a change to the
-     struct value model. Name the shape instead of shipping Crystal's
-     "wrong number of arguments". */
+     members are nil). A class with a short ctor site spells every member
+     `T? = nil` (cr_struct_short_ctor), so a plain short POSITIONAL list is
+     Ruby's call; the shapes that cannot be spelled -- more arguments than
+     members, a splat, a keyword hash (keyword_init), or a class whose member
+     reads cannot hold nil -- keep the named refusal. Data never takes this arm:
+     Ruby raises `missing keyword` for a short Data list. */
   if (recv >= 0 && block < 0 && sp_streq(name, "new") &&
       nt_kind(g->nt, recv) == NK_ConstantReadNode) {
     const char *rn = nt_str(g->nt, recv, "name");
     int sci = rn ? comp_class_index(g->c, rn) : -1;
     if (sci >= 0 && sci < g->c->nclasses && g->c->classes[sci].is_struct &&
         !g->c->classes[sci].is_data && argc != g->c->classes[sci].nivars) {
-      cr_mark_unsupported(g, id,
-        "a Struct constructor that does not pass every member (Ruby leaves the "
-        "omitted ones nil; Crystal's synthesized constructor requires them)");
-      buf_puts(b, "nil");
-      return 1;
+      ClassInfo *sci_ci = &g->c->classes[sci];
+      int plain = 1;
+      for (int a = 0; a < argc; a++) {
+        NodeKind k = nt_kind(g->nt, argv[a]);
+        if (k == NK_SplatNode || k == NK_KeywordHashNode ||
+            k == NK_BlockArgumentNode)
+          plain = 0;
+      }
+      if (!(plain && argc < sci_ci->nivars && cr_struct_short_ctor(g, sci_ci))) {
+        cr_mark_unsupported(g, id,
+          "a Struct constructor that does not pass every member (Ruby leaves the "
+          "omitted ones nil; Crystal's synthesized constructor requires them)");
+        buf_puts(b, "nil");
+        return 1;
+      }
     }
   }
 
@@ -37451,13 +37471,74 @@ static int cr_member_reads_accept_nil(CrGen *g, ClassInfo *ci, int m) {
   return 1;
 }
 
+/* Some `S.new(...)` site of a pure Struct passes FEWER members than the class
+   has: Ruby leaves the omitted ones nil (`Rec.new` on Struct.new(:id, :name)
+   answers a Rec whose members are nil; `S.new(1)` leaves y nil), while the
+   emitted class only had the all-members constructor. Crystal spells that with a
+   default per parameter, so EVERY member of such a class becomes nilable and
+   every ctor parameter takes `= nil` (see cr_emit_class, and the call-site arm
+   in cr_emit_class's caller). Decided per class from three measured facts:
+   the omitted-member sites are plain positional (no splat, no keyword hash, no
+   block argument -- a keyword_init class is a different shape), no member's READ
+   is a receiver position (cr_member_reads_accept_nil, the gate
+   cr_member_arg_may_nil applies), and the chain declares no `initialize` of its
+   own, whose overload would make `new(...)` ambiguous. Data is excluded: Ruby
+   answers `ArgumentError: missing keyword: :b` for a short Data list, so that
+   stays a named refusal. */
+static int cr_struct_short_ctor(CrGen *g, ClassInfo *ci) {
+  if (!ci || !ci->is_struct || ci->is_data || ci->nivars <= 0) return 0;
+  /* A Struct with EXTRA ivars -- an attr_writer's, a method's own, or one
+     instance_variable_set creates -- is a different shape: those are NOT Ruby
+     members (`P3.new(1).to_a` is [1], not [1, nil]) while the emitted ctor takes
+     every ivar. Its arity is therefore not the member list, so it keeps the
+     refusal. Only a class whose ivars ARE its members takes the defaults. */
+  if (ci->nmembers != ci->nivars) return 0;
+  int cid = (int)(ci - g->c->classes);
+  if (cid < 0) return 0;
+  char mk[64];
+  snprintf(mk, sizeof mk, "short%d", cid);
+  if (nameset_has(&g->struct_short_yes, mk)) return 1;
+  if (nameset_has(&g->struct_short_no, mk)) return 0;
+  int hit = 0;
+  for (int id = 0; id < g->nt->count && !hit; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm || !sp_streq(nm, "new")) continue;
+    int r = nt_ref(g->nt, id, "receiver");
+    if (r < 0 || nt_kind(g->nt, r) != NK_ConstantReadNode) continue;
+    const char *rn = nt_str(g->nt, r, "name");
+    if (!rn || comp_class_index(g->c, rn) != cid) continue;
+    /* A zero-argument call has no ArgumentsNode at all (`Rec.new`), so `av` is
+       NULL and the argument count is 0 -- which is exactly the short shape. */
+    int ac = 0; const int *av = call_args(g->nt, id, &ac);
+    int pos = 0, other = 0;
+    for (int a = 0; a < ac && av; a++) {
+      NodeKind k = nt_kind(g->nt, av[a]);
+      if (k == NK_BlockArgumentNode) continue;
+      if (k == NK_SplatNode || k == NK_KeywordHashNode) { other = 1; break; }
+      pos++;
+    }
+    if (!other && pos < ci->nivars) hit = 1;
+  }
+  if (hit && cr_method_scope_in_chain(g, "initialize", cid)) hit = 0;
+  for (int m = 0; hit && m < ci->nivars; m++) {
+    if (!ci->ivars[m]) { hit = 0; break; }
+    if (cr_is_poly(ci->ivar_types[m])) { hit = 0; break; }
+    if (!cr_member_reads_accept_nil(g, ci, m)) hit = 0;
+  }
+  if (hit) { cr_ns_add_key(&g->struct_short_yes, mk, NULL); return 1; }
+  cr_ns_add_key(&g->struct_short_no, mk, NULL);
+  return 0;
+}
+
 /* A Struct/Data member some constructor site hands a value that may be nil is
    declared `T?` (the slot, the ctor parameter, the Enumerable element union and
    deconstruct_keys' value union), because Ruby's member holds the nil. Decided
    from the `S.new(...)`/`D.new(...)` sites the way cr_ivar_is_spstr decides the
    mutable-String handle: positional index, or keyword (a Data is built by
-   keyword as often as not). A poly member is already the boxed carrier and
-   accepts nil without a spelling. */
+   keyword as often as not), or -- for a Struct -- a site that OMITS the member
+   altogether (cr_struct_short_ctor). A poly member is already the boxed carrier
+   and accepts nil without a spelling. */
 static int cr_member_arg_may_nil(CrGen *g, ClassInfo *ci, int m) {
   if (!ci->is_struct || m < 0 || m >= ci->nivars || !ci->ivars[m]) return 0;
   if (cr_is_poly(ci->ivar_types[m])) return 0;
@@ -37502,6 +37583,9 @@ static int cr_member_arg_may_nil(CrGen *g, ClassInfo *ci, int m) {
       pos++;
     }
   }
+  /* A ctor site that OMITS the member makes every member of the class hold
+     Ruby's nil (cr_struct_short_ctor spells the defaults). */
+  if (!hit && cr_struct_short_ctor(g, ci)) hit = 1;
   if (hit && cr_member_reads_accept_nil(g, ci, m)) {
     cr_ns_add_key(&g->member_nil_yes, mk, NULL);
     return 1;
@@ -38505,6 +38589,10 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
      excluded (is_data): it is a value type needing member-wise ==, not this ctor. */
   if (ci->is_struct && !ci->is_data && !is_module && all_ivars_typed) {
     Buf sig; memset(&sig, 0, sizeof sig);
+    /* A short ctor site makes every member Ruby's nil, so every parameter takes
+       a `= nil` default: Crystal requires a default on each parameter after the
+       first defaulted one, and a nil default needs the `T?` slot. */
+    int shortc = cr_struct_short_ctor(g, ci);
     for (int i = 0; i < ci->nivars; i++) {
       if (i) buf_puts(&sig, ", ");
       /* A member some constructor call fills with a mutable SpStr is declared
@@ -38513,16 +38601,18 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
       if (cr_ivar_is_spstr(g, ci, ci->ivars[i]) &&
           (ci->ivar_types[i] == TY_STRING || ci->ivar_types[i] == TY_STRBUF)) {
         /* ... and a member a ctor site also hands nil carries that arm. */
-        buf_printf(&sig, "@%s : %s", ci->ivars[i] + 1,
+        buf_printf(&sig, "@%s : %s%s", ci->ivars[i] + 1,
                    cr_member_arg_may_nil(g, ci, i) ? "(String | SpStr)?"
-                                                   : "String | SpStr");
+                                                   : "String | SpStr",
+                   shortc ? " = nil" : "");
         continue;
       }
       Buf tmp; memset(&tmp, 0, sizeof tmp);
       cr_map_type(g, ci->ivar_types[i], &tmp);   /* known to succeed */
       /* A member a ctor site hands nil holds it (cr_member_arg_may_nil). */
-      buf_printf(&sig, "@%s : %s%s", ci->ivars[i] + 1, tmp.p,
-                 cr_member_arg_may_nil(g, ci, i) ? "?" : "");  /* skip leading '@' */
+      buf_printf(&sig, "@%s : %s%s%s", ci->ivars[i] + 1, tmp.p,
+                 cr_member_arg_may_nil(g, ci, i) ? "?" : "",
+                 shortc ? " = nil" : "");
       free(tmp.p);
     }
     buf_printf(b, "  def initialize(%s)\n  end\n", sig.p ? sig.p : "");
