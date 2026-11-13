@@ -21869,3 +21869,46 @@ statically) into DIFF rather than PASS; both are recorded in
 `experiments/2026-11-13-struct-short-ctor.md`. Counts at HEAD: **PASS 1,950 /
 DIFF 33 / BUILDFAIL 103 / REFUSED 7,071** (projected: the driver's next full run
 must confirm).
+
+### Iteration 30 (2026-11-13): a `keyword_init: true` Struct constructor
+
+A `keyword_init: true` Struct takes its members BY KEYWORD. Ruby rejects a
+positional list (`wrong number of arguments (given 1, expected 0)`), answers nil
+for every keyword the site omits (`S.new(a: 1)` leaves `b` nil, `S.new` leaves
+all of them nil) and raises `unknown keywords` for a name that is not a member;
+a NON-keyword Struct treats the same spelling as one positional Hash. The
+emitter only knew the positional constructor, so `Session.new(pid: 1, name: "t",
+status: "s")` (one `KeywordHashNode` against three members) stopped on "a Struct
+constructor that does not pass every member".
+
+The class side now reads the analyzer's `ClassInfo.kw_init` through
+`cr_struct_kw_init`, which walks the program's parent chain (`keyword_init` is a
+property every subclass shares, while the analyzer records it only on the class
+whose `Struct.new(...)` spelled it), and emits
+`def initialize(*, @a : T, ...)` -- the bare `*` forces Crystal's keyword form,
+the same spelling the Data constructor uses -- with iteration 29's `T? = nil`
+defaults when a site omits a member (`cr_struct_short_ctor` gained the keyword
+arm; a keyword list is never counted as the positional short shape). The call
+side emits one literal symbol-keyed keyword list whose every key is a member as
+Crystal keywords (a poly member's argument is boxed like the Data arm's), and
+refuses by name a `**h` spread, a computed or non-member key and any positional
+list -- Ruby raises ArgumentError for all of them. A zero-argument call needs
+the defaults (`cr_struct_short_ctor`), else it keeps the refusal rather than
+emitting a call Crystal rejects.
+
+One exposure the lift revealed: a member argument Ruby answers nil for, spelled
+as a raising read (`Timing.new(clock_hz: [7, 8][5])` -- `Array#[]` past its end
+is nil in Ruby, IndexError in Crystal). Both ctor arms now refuse that shape by
+name (`cr_arg_static_index_miss`, gated on every element being a
+side-effect-free literal) instead of shipping a wrong answer; the
+nil-extension element model is the rung that would spell the nil.
+
+Manifest delta is exactly 4 programs, all previously REFUSED and now emitted, and
+no already-emitted program's hash changed: `test/struct_kw`,
+`test/struct_inherit` and `test/reader_override_struct_member` are
+REFUSED→**PASS** (byte-identical to CRuby), `test/struct_keyword_init_inspect`
+is REFUSED→BUILDFAIL (its next seam is `K.keyword_init?`, and a hand-patch shows
+`K.inspect`/`K.to_s` must also render `K(keyword_init: true)`). The 492-program
+struct/Data family re-ran with no other status change and no PASS regression.
+Counts at HEAD: **PASS 1,953 / DIFF 33 / BUILDFAIL 104 / REFUSED 7,067**
+(projected: the driver's next full run must confirm).

@@ -1307,6 +1307,7 @@ static void cr_pin_add_ivar(CrGen *g, NameSet *s, const char *name);
 static int cr_ivar_empty_pin(CrGen *g, ClassInfo *ci, const char *name);
 static int cr_member_arg_may_nil(CrGen *g, ClassInfo *ci, int m);
 static int cr_struct_short_ctor(CrGen *g, ClassInfo *ci);
+static int cr_struct_kw_init(CrGen *g, ClassInfo *ci);
 static int cr_bare_getter_boxed_array(CrGen *g, int recv);
 static int cr_class_inherits_ivar(CrGen *g, ClassInfo *ci, const char *name);
 static Scope *cr_callee_scope(CrGen *g, const char *name, TyKind rt, int bare);
@@ -23999,6 +24000,27 @@ static int cr_int_bit_range_ok(CrGen *g, int id) {
   return 1;
 }
 
+/* A member argument whose VALUE Ruby answers nil for while the emitted read
+   raises: `<literal array>[<literal integer>]` past either end (Ruby's
+   `Array#[]` pads with nil, Crystal's `[]` raises IndexError). Every element
+   must be a side-effect-free literal, so dropping the read loses nothing; the
+   nil-extension element model is the rung that would spell the nil. */
+static int cr_arg_static_index_miss(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *n = nt_str(g->nt, id, "name");
+  if (!n || !sp_streq(n, "[]")) return 0;
+  int ac = 0; const int *av = call_args(g->nt, id, &ac);
+  if (ac != 1 || !av) return 0;
+  int r = nt_ref(g->nt, id, "receiver");
+  if (r < 0 || nt_kind(g->nt, r) != NK_ArrayNode) return 0;
+  int kn = 0; const int *ke = nt_arr(g->nt, r, "elements", &kn);
+  for (int i = 0; i < kn; i++)
+    if (!cr_node_is_literal(g, ke[i])) return 0;
+  if (nt_kind(g->nt, av[0]) != NK_IntegerNode) return 0;
+  long long idx = nt_int(g->nt, av[0], "value", 0);
+  return idx >= kn || idx < -kn;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -27077,29 +27099,118 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      members are nil). A class with a short ctor site spells every member
      `T? = nil` (cr_struct_short_ctor), so a plain short POSITIONAL list is
      Ruby's call; the shapes that cannot be spelled -- more arguments than
-     members, a splat, a keyword hash (keyword_init), or a class whose member
-     reads cannot hold nil -- keep the named refusal. Data never takes this arm:
-     Ruby raises `missing keyword` for a short Data list. */
+     members, a splat, or a class whose member reads cannot hold nil -- keep the
+     named refusal. Data never takes this arm: Ruby raises `missing keyword` for
+     a short Data list. A `keyword_init: true` class is a different shape and
+     has its own arm below. */
   if (recv >= 0 && block < 0 && sp_streq(name, "new") &&
       nt_kind(g->nt, recv) == NK_ConstantReadNode) {
     const char *rn = nt_str(g->nt, recv, "name");
     int sci = rn ? comp_class_index(g->c, rn) : -1;
     if (sci >= 0 && sci < g->c->nclasses && g->c->classes[sci].is_struct &&
-        !g->c->classes[sci].is_data && argc != g->c->classes[sci].nivars) {
+        !g->c->classes[sci].is_data) {
       ClassInfo *sci_ci = &g->c->classes[sci];
-      int plain = 1;
-      for (int a = 0; a < argc; a++) {
-        NodeKind k = nt_kind(g->nt, argv[a]);
-        if (k == NK_SplatNode || k == NK_KeywordHashNode ||
-            k == NK_BlockArgumentNode)
-          plain = 0;
+      /* `keyword_init: true` takes its members BY KEYWORD: Ruby answers nil for
+         a keyword the site omits and raises `wrong number of arguments` for a
+         positional list, so the emitted class spells `def initialize(*, ...)`
+         (cr_emit_class) and one literal symbol-keyed list whose every key is a
+         member is exactly Ruby's call. A `**h` spread, a computed key, a
+         non-member key and any positional list keep a named refusal -- Ruby
+         raises ArgumentError there (`unknown keywords`, `wrong number of
+         arguments`). */
+      if (cr_struct_kw_init(g, sci_ci)) {
+        /* A zero-argument call is Ruby's empty keyword list: the emitted ctor
+           fills every member with nil, so it needs the defaults (a class whose
+           member reads cannot hold nil keeps the refusal instead of emitting a
+           call Crystal would reject). */
+        if (argc == 0) {
+          if (!cr_struct_short_ctor(g, sci_ci)) {
+            cr_mark_unsupported(g, id,
+              "a keyword_init Struct constructor that does not pass every member "
+              "(Ruby fills the omitted ones with nil)");
+            buf_puts(b, "nil");
+            return 1;
+          }
+        } else {
+          int kwh = -1;
+          if (argc == 1 && nt_kind(g->nt, argv[0]) == NK_KeywordHashNode) {
+            int kn = 0; const int *ke = nt_arr(g->nt, argv[0], "elements", &kn);
+            int seen = 0;
+            if (kn > 0) {
+              kwh = argv[0];
+              for (int e = 0; e < kn && kwh > 0; e++) {
+                int key = nt_ref(g->nt, ke[e], "key");
+                const char *kn2 = (key >= 0 && nt_kind(g->nt, key) == NK_SymbolNode)
+                                  ? nt_str(g->nt, key, "value") : NULL;
+                int mi = -1;
+                for (int m = 0; kn2 && m < sci_ci->nivars; m++)
+                  if (sci_ci->ivars[m] && sp_streq(sci_ci->ivars[m] + 1, kn2))
+                    { mi = m; break; }
+                if (mi < 0 || mi >= 30 || (seen & (1 << mi))) kwh = -2;
+                else seen |= 1 << mi;
+              }
+            }
+          }
+          if (kwh > 0) {
+            int kn = 0; const int *ke = nt_arr(g->nt, kwh, "elements", &kn);
+            /* A member argument Ruby answers nil for (an out-of-range literal read)
+               cannot be stored in the member's concrete slot and the emitted read
+               raises, so the shape is refused rather than answered wrongly. */
+            for (int e = 0; e < kn; e++)
+              if (cr_arg_static_index_miss(g, nt_ref(g->nt, ke[e], "value"))) {
+                cr_mark_unsupported(g, id,
+                  "a Struct constructor argument that is a literal out-of-range "
+                  "index read (Ruby fills the member with nil)");
+                buf_puts(b, "nil");
+                return 1;
+              }
+            cr_emit_recv(g, recv, b);
+            buf_puts(b, ".new(");
+            for (int e = 0; e < kn; e++) {
+              int key = nt_ref(g->nt, ke[e], "key");
+              int val = nt_ref(g->nt, ke[e], "value");
+              const char *kn2 = nt_str(g->nt, key, "value");
+              /* A member the inference left poly is the boxed carrier, so its
+                 argument is boxed (sp_box is idempotent for an SpValue). */
+              int mpoly = 0;
+              for (int m = 0; kn2 && m < sci_ci->nivars; m++)
+                if (sci_ci->ivars[m] && sp_streq(sci_ci->ivars[m] + 1, kn2) &&
+                    cr_is_poly(sci_ci->ivar_types[m]))
+                  mpoly = 1;
+              if (e) buf_puts(b, ", ");
+              buf_printf(b, "%s: ", kn2 ? kn2 : "");
+              if (mpoly && val >= 0 && !cr_node_is_spvalue(g, val)) {
+                buf_puts(b, "sp_box(");
+                cr_emit_expr(g, val, b);
+                buf_puts(b, ")");
+              } else if (val >= 0) cr_emit_expr(g, val, b);
+            }
+            buf_puts(b, ")");
+            return 1;
+          }
+          cr_mark_unsupported(g, id,
+            "a keyword_init Struct constructor that does not spell its members as "
+            "literal keywords (Ruby raises ArgumentError for a positional list or "
+            "an unknown keyword)");
+          buf_puts(b, "nil");
+          return 1;
+        }
       }
-      if (!(plain && argc < sci_ci->nivars && cr_struct_short_ctor(g, sci_ci))) {
-        cr_mark_unsupported(g, id,
-          "a Struct constructor that does not pass every member (Ruby leaves the "
-          "omitted ones nil; Crystal's synthesized constructor requires them)");
-        buf_puts(b, "nil");
-        return 1;
+      if (argc != sci_ci->nivars) {
+        int plain = 1;
+        for (int a = 0; a < argc; a++) {
+          NodeKind k = nt_kind(g->nt, argv[a]);
+          if (k == NK_SplatNode || k == NK_KeywordHashNode ||
+              k == NK_BlockArgumentNode)
+            plain = 0;
+        }
+        if (!(plain && argc < sci_ci->nivars && cr_struct_short_ctor(g, sci_ci))) {
+          cr_mark_unsupported(g, id,
+            "a Struct constructor that does not pass every member (Ruby leaves the "
+            "omitted ones nil; Crystal's synthesized constructor requires them)");
+          buf_puts(b, "nil");
+          return 1;
+        }
       }
     }
   }
@@ -27137,6 +27248,25 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
          overload takes the same spelling, so a literal symbol-keyed keyword hash
          is emitted as keywords. */
       if ((any_poly || kwh7 >= 1) && plain && argc > 0) {
+        /* A member argument Ruby answers nil for (an out-of-range literal read)
+           cannot be stored in a concrete member slot, and the emitted read
+           raises instead -- refused rather than answered wrongly. */
+        int amiss = 0;
+        if (kwh7 >= 1) {
+          int kn = 0; const int *ke = nt_arr(g->nt, kwh7, "elements", &kn);
+          for (int e = 0; e < kn && !amiss; e++)
+            amiss = cr_arg_static_index_miss(g, nt_ref(g->nt, ke[e], "value"));
+        } else {
+          for (int i = 0; i < argc && !amiss; i++)
+            amiss = cr_arg_static_index_miss(g, argv[i]);
+        }
+        if (amiss) {
+          cr_mark_unsupported(g, id,
+            "a Data constructor argument that is a literal out-of-range index "
+            "read (Ruby fills the member with nil)");
+          buf_puts(b, "nil");
+          return 1;
+        }
         cr_emit_recv(g, recv, b);
         buf_puts(b, ".new(");
         if (kwh7 >= 1) {
@@ -37471,6 +37601,24 @@ static int cr_member_reads_accept_nil(CrGen *g, ClassInfo *ci, int m) {
   return 1;
 }
 
+/* `keyword_init: true` as the class's own fact, INHERITED through the program's
+   class chain: Ruby's Struct keyword_init is a property of the class every
+   subclass shares (`class K2 < K` with K keyword_init takes keywords, and a
+   positional list raises `wrong number of arguments`), while the analyzer
+   records `kw_init` only on the class whose `Struct.new(...)` spelled it. */
+static int cr_struct_kw_init(CrGen *g, ClassInfo *ci) {
+  int cid = ci ? (int)(ci - g->c->classes) : -1;
+  for (int guard = 0; ci && guard < 64; guard++) {
+    if (ci->kw_init == 1) return 1;
+    if (ci->kw_init == -1) return 0;   /* an explicit false stops the search */
+    if (!ci->is_struct || cid < 0) return 0;
+    cid = ci->parent;
+    if (cid < 0 || cid >= g->c->nclasses) return 0;
+    ci = &g->c->classes[cid];
+  }
+  return 0;
+}
+
 /* Some `S.new(...)` site of a pure Struct passes FEWER members than the class
    has: Ruby leaves the omitted ones nil (`Rec.new` on Struct.new(:id, :name)
    answers a Rec whose members are nil; `S.new(1)` leaves y nil), while the
@@ -37478,8 +37626,9 @@ static int cr_member_reads_accept_nil(CrGen *g, ClassInfo *ci, int m) {
    default per parameter, so EVERY member of such a class becomes nilable and
    every ctor parameter takes `= nil` (see cr_emit_class, and the call-site arm
    in cr_emit_class's caller). Decided per class from three measured facts:
-   the omitted-member sites are plain positional (no splat, no keyword hash, no
-   block argument -- a keyword_init class is a different shape), no member's READ
+   the omitted-member sites are plain positional or -- for a `keyword_init: true`
+   class, whose ctor is the keyword form -- one literal symbol-keyed keyword list
+   that names every key a member (no splat, no block argument), no member's READ
    is a receiver position (cr_member_reads_accept_nil, the gate
    cr_member_arg_may_nil applies), and the chain declares no `initialize` of its
    own, whose overload would make `new(...)` ambiguous. Data is excluded: Ruby
@@ -37511,14 +37660,41 @@ static int cr_struct_short_ctor(CrGen *g, ClassInfo *ci) {
     /* A zero-argument call has no ArgumentsNode at all (`Rec.new`), so `av` is
        NULL and the argument count is 0 -- which is exactly the short shape. */
     int ac = 0; const int *av = call_args(g->nt, id, &ac);
-    int pos = 0, other = 0;
+    int pos = 0, other = 0, sawkw = 0;
     for (int a = 0; a < ac && av; a++) {
       NodeKind k = nt_kind(g->nt, av[a]);
       if (k == NK_BlockArgumentNode) continue;
+      if (k == NK_KeywordHashNode && cr_struct_kw_init(g, ci)) {
+        /* A keyword_init Struct's site names its members by keyword, so a member
+           the literal OMITS is Ruby's nil exactly like an omitted positional.
+           Only a literal symbol-keyed list is judged here (a `**h` spread's
+           layout is not static): a non-member key is Ruby's ArgumentError, which
+           the call site refuses by name, so it is not a short shape either. */
+        int kn = 0; const int *ke = nt_arr(g->nt, av[a], "elements", &kn);
+        int seen = 0, bad = 0;
+        for (int e = 0; e < kn && !bad; e++) {
+          int key = nt_ref(g->nt, ke[e], "key");
+          const char *kn2 = (key >= 0 && nt_kind(g->nt, key) == NK_SymbolNode)
+                            ? nt_str(g->nt, key, "value") : NULL;
+          int mi = -1;
+          for (int m = 0; kn2 && m < ci->nivars; m++)
+            if (ci->ivars[m] && sp_streq(ci->ivars[m] + 1, kn2)) { mi = m; break; }
+          if (mi < 0 || mi >= 30 || (seen & (1 << mi))) bad = 1;
+          else seen |= 1 << mi;
+        }
+        if (bad || !kn) { other = 1; break; }
+        sawkw = 1;
+        if (kn < ci->nivars) hit = 1;
+        continue;
+      }
       if (k == NK_SplatNode || k == NK_KeywordHashNode) { other = 1; break; }
       pos++;
     }
-    if (!other && pos < ci->nivars) hit = 1;
+    /* A keyword list does not count as the positional shape: a keyword_init
+       class's members can only be omitted by a keyword, and the arm above judged
+       exactly that. A zero-argument call (no ArgumentsNode at all, so `av` is
+       NULL) is still the short shape. */
+    if (!other && !sawkw && pos < ci->nivars) hit = 1;
   }
   if (hit && cr_method_scope_in_chain(g, "initialize", cid)) hit = 0;
   for (int m = 0; hit && m < ci->nivars; m++) {
@@ -38593,8 +38769,18 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
        a `= nil` default: Crystal requires a default on each parameter after the
        first defaulted one, and a nil default needs the `T?` slot. */
     int shortc = cr_struct_short_ctor(g, ci);
+    /* `Struct.new(:, keyword_init: true)` takes its members BY KEYWORD only:
+       Ruby rejects a positional list ("wrong number of arguments") and fills any
+       keyword the site omits with nil. The emitted ctor is therefore
+       `def initialize(*, @a : T, ...)` -- Crystal's bare `*` forces the keyword
+       form, the same spelling the Data ctor below uses (ci->kw_init is 1 for
+       `keyword_init: true`, -1 for an explicit false and 0 for unspecified, so
+       an ordinary Struct keeps its positional ctor: Ruby's two classes reject
+       each other's spelling). */
+    int kwc = cr_struct_kw_init(g, ci) && ci->nivars > 0;
+    if (kwc) buf_puts(&sig, "*");
     for (int i = 0; i < ci->nivars; i++) {
-      if (i) buf_puts(&sig, ", ");
+      if (i || kwc) buf_puts(&sig, ", ");
       /* A member some constructor call fills with a mutable SpStr is declared
          and taken as `String | SpStr` (see cr_ivar_is_spstr), so the ctor
          argument needs no conversion and a read keeps the mutable handle. */

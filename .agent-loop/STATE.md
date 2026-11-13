@@ -1,6 +1,49 @@
 # Loop state
 
-Last updated: 2026-11-13 (iteration 29 of the resumed loop: **a Struct
+Last updated: 2026-11-13 (iteration 30 of the resumed loop: **a `keyword_init:
+true` Struct constructor** — the assigned rung, measured at **3 PASSes**. Ruby's
+keyword Struct takes its members BY KEYWORD: a positional list raises
+`wrong number of arguments`, every keyword the site omits is nil, and an
+`unknown keywords` name raises; a plain Struct treats the same spelling as one
+positional Hash. The emitter emitted only the positional ctor, so
+`Session.new(pid: 1, name: "t", status: "s")` (ONE `KeywordHashNode` against
+three members) stopped on "a Struct constructor that does not pass every
+member". The class side now reads the analyzer's `kw_init` through
+`cr_struct_kw_init`, which WALKS THE PARENT CHAIN — `keyword_init` is a property
+of the class every subclass shares, while the analyzer records it only on the
+class whose `Struct.new(...)` spelled it (a probe with `class K2 < K` proved it:
+`K2.new(a: 1, b: 2)` still hit the positional refusal) — and emits
+`def initialize(*, @a : T, ...)`, the bare `*` being the same keyword spelling
+the Data ctor below it uses, plus iteration 29's `T? = nil` defaults when a site
+omits a member (`cr_struct_short_ctor` gained the keyword arm; the first version
+let the positional counter fire on a keyword list and made `test_struct_kw`'s
+all-members site needlessly nilable). The call side emits one literal
+symbol-keyed keyword list whose every key is a member as Crystal keywords (a poly
+member's argument boxed as in the Data arm) and keeps a NAMED refusal for a `**h`
+spread, a computed or non-member key and any positional list — Ruby raises
+ArgumentError for each. A zero-argument call requires the defaults, else the
+refusal stays (else Crystal would reject the emitted `K.new`). One exposure the
+lift revealed is refused rather than shipped: a member argument Ruby answers nil
+for but the emitter spells as a raising read (`Timing.new(clock_hz: [7, 8][5])`,
+`Array#[]` past the end), through the new `cr_arg_static_index_miss` (every
+element a side-effect-free literal) in both the Data and the Struct arm — the
+nil-extension element model is the rung that would spell the nil and turn that
+program into a PASS. Manifest delta is exactly 4 programs, all previously
+REFUSED, and NO already-emitted hash changed: `test_struct_kw`,
+`test_struct_inherit` and `test_reader_override_struct_member` REFUSED→**PASS**
+(byte-identical to CRuby), `test_struct_keyword_init_inspect` REFUSED→BUILDFAIL
+(its next seam is `K.keyword_init?`, and a hand-patch showed
+`K.inspect`/`K.to_s` must also render `K(keyword_init: true)`, so the class-value
+rendering rung owns it). The 492-program struct/Data family re-ran with no other
+status change and no PASS regression, and the ledger is unchanged
+(agree=111 refuse=17 diverge=2). Gate green (manifest PASS, inventory PASS at 33
+rows; no row is owed — the exposed program is no longer a DIFF). Counts at HEAD:
+**PASS 1,953 / DIFF 33 / BUILDFAIL 104 / REFUSED 7,067**, for the driver's next
+full run to confirm. Recorded in
+`experiments/2026-11-13-struct-keyword-init-ctor.md` and
+`docs/internals/crystal-backend.md`.
+
+Previous entry: 2026-11-13 (iteration 29 of the resumed loop: **a Struct
 constructor that omits members** — the assigned rung. Ruby fills the omitted
 members with nil (`Rec.new` on `Struct.new(:id, :name)` answers a Rec whose
 members are nil, `S.new(1)` leaves `y=nil`) while the emitted class had only the
@@ -1761,38 +1804,54 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **a `keyword_init: true` Struct constructor** — the second shape of the
-rung iteration 29 half-landed, and the largest measured one left in this code.
-The analyzer already records the fact (`ClassInfo.kw_init`: 1 true, -1 explicit
-false, 0 unspecified), the crystal emitter never reads it. `Session =
-Struct.new(:pid, :name, :status, keyword_init: true)` then
-`Session.new(pid: 1, name: "t", status: "s")` still stops on the named refusal
-"a Struct constructor that does not pass every member" because the argument list
-is ONE `KeywordHashNode` (`argc == 1`) against three members. **40 of the 69**
-programs that hit that refusal mention `keyword_init`, and TWO are SOLE-obstacle:
-`test_struct_kw` and `test_struct_member_array_literal_element` (its `Pair`).
-The CALL side already works: a literal symbol-keyed `KeywordHashNode` is emitted
-as Crystal keyword arguments (probed with a Data: `D = Data.define(:a, :b)`
-then `D.new(a: 1, b: 2)` emits `D.new(a: 1_i64, b: 2_i64)`), so what is owed is
-the class side: a `kw_init == 1` Struct emits `def initialize(*, @a : T, ...)`
-(the Data emitter's keyword form is the template), plus iteration 29's `= nil`
-defaults and nilable slots when a keyword site omits a member, and the refusal
-lift for exactly "one literal keyword hash whose every key is a member" (a `**h`
-spread, a computed key, a non-member key and a POSITIONAL list on a kw class all
-keep the named refusal — Ruby raises `unknown keywords`/`wrong number of
-arguments` there). Do NOT take a positional call on a `kw_init == 1` class, and
-do not give a `kw_init != 1` class a keyword ctor: Ruby's two classes reject
-each other's spelling. Measure on `test/struct_kw` and
-`test/struct_member_array_literal_element` first, then over all 40.
+Next: **the class-value rendering of a `keyword_init: true` Struct** — the
+exposure iteration 30 created, and a measured one-program gain. At HEAD
+`test/struct_keyword_init_inspect` is a BUILDFAIL whose FIRST error is
+`undefined method 'keyword_init?' for K.class`; the emitted program already folds
+every other class-value render, so the work is bounded to two spellings:
+
+  p K.name                                    # "K"          (NO suffix)
+  p K.to_s, p K.inspect, p K, "#{K}"          # K(keyword_init: true)
+  p K.keyword_init?                           # true   (false for J)
+  p k.class.inspect / .to_s                   # K(keyword_init: true)
+
+Measured with a hand-patched emitted `.cr` (iteration 30, and NOT re-measured
+since): adding `def self.keyword_init?; true; end` / `false` to `K`/`J` alone
+BUILDS the program and the only remaining diff is the missing
+`(keyword_init: true)` suffix on `to_s`/`inspect`/interpolation (lines 3-4 and
+11-13 of the run) — `name` already matches, and `k.class...` go through the same
+`sp_class_of_exc`/`SpClassName` spelling. So the pieces are: (1) a
+`kw_init`-answering class-value reader (`cr_struct_kw_init` gives the inherited
+fact; a Data answers NoMethodError in Ruby, so do not give it one), and (2) the
+suffix on the class-value `to_s`/`inspect`/interpolation render, gated on the
+constant resolving to a program Struct whose `cr_struct_kw_init` is 1 — the
+`p K.name` fold must stay bare. The rendering is a STATIC fold at the call site
+(the emitted program shows `p("K")` for `p K.name`, so the same arm supplies the
+other strings); nothing here should touch an instance's own `to_s`.
+Beware the five other `keyword_init?` users that also stop on other seams
+(`test/boxed_class_names.rb`, `test/builtin_arity_reach.rb`,
+`test/struct_block_bare_self_calls.rb`, `test/struct_conformance_wave.rb`,
+`test/struct_methods.rb`) — measure the whole set after the change; expect
+struct_keyword_init_inspect to be the only gain (its expectation file is the
+oracle, and `p K` must print `K(keyword_init: true)` with no quotes while
+`p K.name` prints `"K"`).
+
+Measured at iteration 30 (do not re-measure): `test_struct_member_array_literal_element`
+is REFUSED at a later seam on purpose — its `Timing.new(lines: 4, clock_hz:
+[7, 8][5])` is a member argument Ruby answers nil for and the emitter would spell
+as a raising `[7_i64, 8_i64][5_i64]`, so `cr_arg_static_index_miss` now names it
+(a Data/Struct ctor arm). Spelling the nil needs the parked nil-extension element
+model (the slot must widen AND the read must take `[]?`); iteration 30 measured
+that `cr_value_may_nil_arg` does not see such a read, so a naive widening plus a
+nil-tolerant read is the pair to build, not one of them.
 
 Measured at iteration 29 (do not re-measure): the SHORT POSITIONAL ctor is
 landed — `cr_struct_short_ctor` gates the `= nil` defaults, the nilable slots
-(third arm of `cr_member_arg_may_nil`) and the call-site lift, with five gates
+(third arm of `cr_member_arg_may_nil`) and the call-site lift, with six gates
 (plain short positional site including a ZERO-argument call, which has no
-`ArgumentsNode`; no splat/keyword/block; nil-accepting member reads; no
-`initialize` in the chain; `nmembers == nivars`). 1 REFUSED→PASS,
-`test_struct_int_member_unboxed`, manifest delta exactly that program (2,088
-emitted). Do not re-measure these two, both sized in
+`ArgumentsNode`; a keyword list judged only for a kw class; no splat/keyword/block;
+nil-accepting member reads; no `initialize` in the chain; `nmembers == nivars`).
+Do not re-measure the two sized in
 `experiments/2026-11-13-struct-short-ctor.md`:
 `test_poly_ivar_set_frozen` needs the STRUCT IVAR SURFACE (its
 `instance_variable_set(:@z, ...)` ivar is registered as an extra ivar but the
@@ -1804,6 +1863,14 @@ RUNTIME check (an `attr_writer` alone leaves it nil until the object stores one)
 while the emitter answers `"instance-variable"` statically from the program-wide
 write scan — so it must stay REFUSED until a per-ivar assigned bit exists, and
 any rung that lifts its ctor would ship a DIFF.
+
+Measured at iteration 30 and PARKED (do not re-measure): the non-keyword Struct's
+"a keyword-argument hash in a positional position" bucket is a multi-seam program
+family, not a rung — `test/struct_keyword_init_false_keywords`,
+`test/struct_literal_unknown_keyword` and `test/struct_keyword_integer_key` each
+spell unknown-keyword ArgumentError texts, integer/`to_int` key binding and
+`**` merging in source order, so a Hash emission for the positional position
+alone moves them to BUILDFAILs at their real seams.
 
 Do not re-measure (sized at iteration 28): `test_struct_member_arg_rooted`'s
 next seam is `undefined method 'name' for Int64 (compile-time type is (Int64 |

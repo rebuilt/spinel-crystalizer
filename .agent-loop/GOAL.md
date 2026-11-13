@@ -3171,6 +3171,18 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       reconciled its three owed inventory rows (33 rows, clean). The block
       marking itself is corpus-neutral for its program (three measured seams,
       now in STATE's `## NEXT`).
+      Iteration 30 (2026-11-13) emits a `keyword_init: true` Struct's
+      constructor as Crystal's keyword form (`def initialize(*, @a : T, ...)`,
+      with iteration 29's `T? = nil` defaults when a site omits a member) and
+      lifts the refusal for one literal symbol-keyed keyword list whose every key
+      is a member, walking the parent chain for the inherited `keyword_init` fact
+      — **3 REFUSED→PASS** (`struct_kw`, `struct_inherit`,
+      `reader_override_struct_member`) plus one REFUSED→BUILDFAIL exposure
+      (`struct_keyword_init_inspect`, whose next seam is the class-value
+      rendering) and one *refused* nil-argument shape (`cr_arg_static_index_miss`
+      keeps `struct_member_array_literal_element` honest instead of shipping a
+      raising read), so HEAD reads **1,953 PASS, DIFF 33, BUILDFAIL 104,
+      REFUSED 7,067**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made
