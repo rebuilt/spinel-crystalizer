@@ -1,6 +1,42 @@
 # Loop state
 
-Last updated: 2026-11-13 (iteration 25 of the resumed loop: `IO#readbyte` on a
+Last updated: 2026-11-13 (iteration 26 of the resumed loop: a maybe-nil ivar
+write in ANY method, plus the conditional-branch store chain.
+`test/ivar_write_tail_nullable_number` needed both pieces, hand-patched
+byte-identical to CRuby first. (1) `Bus#peek`'s tail is `@data = if addr < 0x0800
+then @ram.peek(addr) elsif addr < 0x1800 then @data end` — an `if` with no
+`else` is `Int64 | Nil` while the class declared `@data : Int64`, and
+`Bus#level`'s `on ? 1.5 : nil` is the same shape — because the nilable-ivar rule
+at the class DECLARATION site only read `initialize`. A new pre-scan
+(`cr_scan_nilable_ivar_writes`, run beside `cr_scan_nilable_params`) runs
+`cr_ivar_nilable_write` over every OTHER def body of the class and registers the
+ivar in `nilable_ivars`, which is one place the declaration
+(`if (nameset_has(&g->nilable_ivars, nk)) nilable = 1;`) and
+`cr_store_target_nilable` already agree on. It is GATED on the new
+`cr_ivar_reads_accept_nil` (no read at all, a read stored back into a nilable
+slot, a nil/equality test, a print argument, or a receiver read the emitter
+asserts): ungated, `test/poly_string_at_path_slot` — a baselined PASS whose
+`@path` nil write lives in the never-called `forget` — went PASS→BUILDFAIL
+because its called `File.open(@path, …)` sites reject `String | Nil`. (2)
+`cr_scope_tail_read_nil_ok` (iteration 891) already claimed a method-tail array
+read whose every call site stores it nilably, but the read `@ram.peek(addr)` is
+a conditional BRANCH, so its parent is a `StatementsNode`: the new
+`cr_store_chain_nilable` walks
+`StatementsNode`/`IfNode`/`UnlessNode`/`ElseNode`/`ParenthesesNode` up to the
+write. The same function now also discards a receiverless call site outside the
+tail scope's own class chain — the same-leaf resolver had handed `Bus#describe`'s
+bare `peek(addr)` back as `Memory#peek`.
+`test/ivar_write_tail_nullable_number` BUILDFAIL→**PASS**, byte-identical to
+CRuby's eight lines. The manifest delta is exactly two programs (the target and
+its already-DIFF sibling `test/tail_ivar_write_nullable_number`, both ivar
+declarations widened; it keeps its pre-existing `[1, 2][5]` nil-extension
+crash), and 38 of the 41 baselined PASS programs whose names mention
+nilable/nil_flow/ivar re-ran PASS. No new DIFF, inventory untouched (33 rows, 0
+fixable). Gate green (manifest PASS at 9,159 programs / 2,068 emitted, inventory
+PASS, ledger agree=109 refuse=18 diverge=2). Counts at HEAD: **PASS 1,933 /
+DIFF 32 / BUILDFAIL 101 / REFUSED 7,091**.
+
+Previous entry: 2026-11-13 (iteration 25 of the resumed loop: `IO#readbyte` on a
 poly/IO receiver, plus the `Bytes` stdlib collision. The program class `class
 Bytes` collided with Crystal's `Bytes` alias (`Slice(UInt8)`), so `Bytes` joins
 `cr_sp_renamed_leaf` beside `Value`/`Box`/`Channel`/`Flags` and is emitted
@@ -1598,52 +1634,45 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **`test/ivar_write_tail_nullable_number`** — a two-piece nilable-flow
-rung, BOTH pieces measured this iteration by hand-patching the emitted `.cr`
-(the program then prints exactly CRuby's eight lines). (1) `Bus#peek`'s tail is
+Next: **`Data.define`** — a self-contained class-definition rung, worth up to
+**10 PASSes**: exactly 10 programs make `the constant 'Data' (Crystal 1.21 has no
+Data.define)` their SOLE unsupported construct, measured from the
+`20261113-083915` emit logs (`(1 total outside the subset)` rows):
+`test_data_dup_clone_frozen`, `test_data_hash_key`,
+`test_data_inspect_in_container`, `test_data_instance_frozen`,
+`test_data_not_diggable`, `test_data_respond_to`, `test_issue_2940`,
+`test_issue_3239`, `test_string_ivar_sequence_value`,
+`test_struct_member_arg_rooted`. 33 further programs mention `Data` behind a
+different first obstacle, so this is the bucket's floor, not its ceiling. Ruby's
+Data is an IMMUTABLE Struct-like value: `P = Data.define(:x, :y)` then `P.new(1,
+2)` (positional AND keyword), `members`, `to_h`, `with`, `deconstruct`,
+`deconstruct_keys`, value `==`/`eql?`/`hash`, `inspect`/`to_s` rendered
+`#<data P x=1, y=2>`, and it is frozen BY CONSTRUCTION (`dup` and
+`clone(freeze: false)` are both frozen), and it has NO `dig` (NoMethodError,
+which also makes an enclosing container's `dig` a TypeError). The emitter's
+Struct model (`is_struct`, the synthesized constructor + `deconstruct_keys`) is
+the closest precedent; a Data must emit NO setters and must not join the Struct
+`dig` arm. NOT yet hand-patched: the cheapest experiment is to patch the emitted
+`.cr` for `test_data_respond_to` (the smallest surface) into a plain immutable
+Crystal struct and diff against CRuby before touching the emitter, then size
+`test_data_not_diggable` (the `dig`/TypeError rules) separately.
 
-    @data = if addr < 0x0800
-              @ram.peek(addr)
-            elsif addr < 0x1800
-              @data
-            end
+Do not re-measure: `test/boxed_dir_io_names` — the fresh-literal cast gate is
+cheap, but its next seam is Ruby's `Dir#fileno`, which Crystal's Dir cannot
+answer (no fd accessor), so it cannot PASS without a synthetic value;
+`test/poly_call_unanswered_unrelated_class` needs the analyzer's return-union
+model (a call no member answers); `test/hash_chunk_pair_params` seams are a Tuple
+read at an Int64 literal index (`kv[1_i64]` loses the element type) AND then an
+auto-splat of a 2-parameter block over a non-uniform array, with more behind
+them. `test/call_arg_int_to_obj_cast` was sized at iteration 26 and is a
+1-program rung: `def maybe_holder(flag)` emits `Holder | Wrapper` (Crystal does
+not fold `flag == 0`), the unannotated `def consume_holder(h)` is monomorphized
+`h : Holder | Wrapper`, and `h.name()` fails on the `Wrapper` member; hand-
+patching `h = maybe_holder(0_i64).as(Holder)` prints CRuby's `h0` byte-
+identically, but the general form needs a union-of-program-classes dispatch (the
+parked emitted-union-member model).
 
-and the `elsif` with no `else` makes the value `Int64 | Nil`, while the
-declaration says `@data : Int64` ("instance variable '@data' of Bus must be
-Int64, not (Int64 | Nil)"). The nilable-ivar rule at the class DECLARATION site
-(`src/codegen_crystal.c` ~line 37650) computes `nilable` from
-`cr_ivar_gets_nilable_param` (INITIALIZE only) plus `cr_ivar_assigned_in_init`,
-so a maybe-nil write in ANY OTHER method is missed. `cr_ivar_nilable_write`
-already answers for a value with `cr_value_may_nil_static` (an IfNode with a
-missing branch is maybe-nil, so it returns 1 here) — it simply has to be run
-over every def body of the class, not just `initialize` (a new
-`cr_ivar_maybe_nil_in_methods(g, ci, name)` looping the class body's DefNodes).
-(2) With the declaration widened the program still crashes `Index out of
-bounds` at `@cells[addr]` (Ruby answers nil for `[1,2][5]`). Iteration 891's
-`cr_scope_tail_read_nil_ok` is exactly the right rule — the read is `Memory#peek`'s
-TAIL and its single call site stores the answer into a nilable slot — but the
-call `@ram.peek(addr)` is the value of an IfNode BRANCH, so `cr_store_target_nilable`
-(on the call's immediate parent, a StatementsNode) answers 0. It needs to see
-through a `StatementsNode -> IfNode/UnlessNode/ElseNode -> InstanceVariableWriteNode`
-chain once that ivar is declared nilable. Widen it there (tight: a branch of a
-conditional whose value is stored nilably; nothing else).
-
-Manifest delta will spread over every class with such a write, so review it and
-run a targeted subset of nilable-ivar/nil-flow programs; a broader version that
-marks ANY maybe-nil write must be checked against the baselined PASSes first.
-
-Measured this iteration and NOT the next item (do not re-measure):
-`test/boxed_dir_io_names` — the fresh-literal cast gate (its first seam,
-`cr_fresh_literal_elem_ty`'s `from_local` branch refuses a non-object element
-kind) is cheap, but the next seam is Ruby's `Dir#fileno`, which Crystal's Dir
-cannot answer (no fd accessor), so the program cannot PASS without a synthetic
-value; `test/poly_call_unanswered_unrelated_class` needs the analyzer's
-return-union model (a call no member answers); `test/hash_chunk_pair_params`
-seams are a Tuple read at an Int64 literal index (`kv[1_i64]` loses the element
-type) AND then an auto-splat of a 2-parameter block over a non-uniform array,
-with more behind them.
-
-Superseded item (measured and PARKED this iteration — do not re-measure): a
+Superseded item (measured at iteration 25 and PARKED — do not re-measure): a
 zero-argument `fetch_values` on a poly receiver
 (`test_yield_receiver_builtin_array_hash_string_more_shared`) is a TEN-NAME
 compound (`fetch_values`, `concat`, `deconstruct`, `difference`, `intersection`,
@@ -1652,7 +1681,7 @@ compound (`fetch_values`, `concat`, `deconstruct`, `difference`, `intersection`,
 cannot do. See `experiments/2026-11-13-fetch-values-poly-receiver.md` and
 BLOCKERS 2026-11-13.
 
-Measured this iteration (do not re-measure):
+Measured at iteration 24 (do not re-measure):
 
 - `test_update_typed_and_boxed_param_sources` is a baselined PASS whose `obj`/
   `@h` receivers are Hash parameters the analyzer leaves `TY_POLY`: any
@@ -1661,7 +1690,7 @@ Measured this iteration (do not re-measure):
   CALL whose callee body constructs a program class.
 
 
-Measured this iteration (do not re-measure):
+Measured at iteration 25 (do not re-measure):
 
 - `test_hash_store_via_local_from_param_element` (the other member of the key
   cluster this iteration landed) is a MULTI-SEAM program: after the key
@@ -1685,7 +1714,7 @@ error-message-text), `test_ivar_recv_before_boxed_index_user_brackets` (PASS;
 iteration 936's item was void) and `test_dir_full_surface` (BUILDFAIL→PASS) —
 dropping their inventory and baseline rows.
 
-The item this iteration LANDED was `test/poly_readbyte_nilable_int_io_arm` (the
+The item iteration 25 LANDED was `test/poly_readbyte_nilable_int_io_arm` (the
 `Bytes` stdlib-collision rename plus the gated `sp_readbyte_any`). The
 previously superseded item `test_class_value_new_optional_param` stays parked:
 it is one seam past the nilable declaration: `k.new(u)` on a Class value whose
@@ -1715,19 +1744,27 @@ Measured residuals of earlier iterations (do not re-measure):
   stays a build error because a boxed value never holds an Array and its own
   class may define the reader — the same `cr_user_method_ok`-on-a-poly-receiver
   gap that keeps `test_poly_attr_reader_shadows_builtin` a BUILDFAIL.
-- The inventory is untouched by iterations 20-25 of the resumed loop (33 rows, 0
+- The inventory is untouched by iterations 20-26 of the resumed loop (33 rows, 0
   fixable).
 
-Unchanged parked frontier (largest sole-obstacle buckets, all with a written
-reason in BLOCKERS.md): poly/unknown ivars 153 (the boxed-container model), the
-immutable String `<<` 95 and `[]=` (the mutable-String shared-handle model), a
-`rescue` clause naming the emitter's own exception classes 193/201 (raise-site
-faithfulness, iteration 964), the lambda/proc kind 84 + `proc` 40 + `method` 39
-(a Proc/Method value model), pattern matching 72, class-body statements 60,
-64-bit integer overflow 58, keyword/rest parameters 34 (measured and reverted at
-480: 2 PASS vs 11 exposures over 157 programs), `Rational` 31 + `Complex` 18 (a
-numeric value model), `method 'class'` 22 (the deliberate class-value
-pass-through), `respond_to?` 21 (needs a per-class builtin name table; a wrong
-`false` is worse than the refusal), `define_method` 10 (needs an analyzer-side
-synthesized scope, measured at iteration 669), `lazy` 6, `instance_exec` 6
-(extends iteration 872's rung) and the `slice!`/`setbyte`/`b` tails.
+Parked frontier, re-measured at iteration 26 with the exact SOLE-obstacle
+counts (the `(1 total outside the subset)` rows of the `20261113-083915` emit
+logs — 2,408 sole-obstacle programs; the earlier numbers in this file were
+first-obstacle counts and overstate each bucket badly). All have a written
+reason in BLOCKERS.md: poly/unknown ivars 92 (the boxed-container model), the
+immutable String `<<` 65 and `[]=` (the mutable-String shared-handle model),
+class-body statements 31, `proc` 26 + a lambda/proc 23 + `method` 8 (a
+Proc/Method value model), a poly/union yielding method 22, pattern matching 21,
+keyword/rest parameters 21 (measured and reverted at 480: 2 PASS vs 11 exposures
+over 157 programs), `Hash.new(default)` in value position 17, `freeze` on a
+Hash/Object 9+9, a multi-assign with a non-local target 14, a keyword-argument
+hash in a positional position 14, a poly-array foreign push 13, `Data.define` 10
+(the NEXT item), `LocalVariableWriteNode` 10, `Hash#key?` on a boxed value 10
+(PARKED: 8 of the 11 then hit the nil-extension element read), `Thread.new` 9 +
+`Thread#join(limit)` 9, a backtick command 9, `&blk` 9+6, `Fiber.new` 8, a bare
+`raise` outside a rescue 7, `Queue` 6, a class value 6, `class << obj` 6, an
+`end[0]` index read 6, numbered block parameters 6, plus the `Rational`/
+`Complex` numeric model, `respond_to?` (needs a per-class builtin name table; a
+wrong `false` is worse than the refusal), `define_method` (an analyzer-side
+synthesized scope, measured at iteration 669), `lazy`, `instance_exec` (extends
+iteration 872's rung) and the `slice!`/`setbyte`/`b` tails.

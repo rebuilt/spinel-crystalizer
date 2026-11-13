@@ -1228,6 +1228,7 @@ static void cr_scan_spstr_params(CrGen *g);
 static int cr_iter_returns_self(const char *n);
 static int cr_call_may_nil(CrGen *g, int call);
 static void cr_scan_nilable_params(CrGen *g);
+static void cr_scan_nilable_ivar_writes(CrGen *g);
 static void cr_scan_nil_default_params(CrGen *g);
 static int cr_body_uses_local_recv(CrGen *g, int id, const char *name, int depth);
 static Scope *cr_scope_for_def(Compiler *c, int def_id);
@@ -10497,6 +10498,26 @@ static int cr_store_target_nilable(CrGen *g, int w) {
   return 0;
 }
 
+/* The slot a READ is stored into, looked at through the branch chain a
+   conditional value takes: `@data = if addr < 0x0800 then @ram.peek(addr) ...
+   end` reaches the ivar write through `StatementsNode -> IfNode ->
+   InstanceVariableWriteNode`. Only those wrappers are claimed, so a read handed
+   to a call, returned, or tested in a predicate stops at that node kind and
+   keeps the concrete (raising) form. */
+static int cr_store_chain_nilable(CrGen *g, int w) {
+  for (int d = 0; d < 6 && w >= 0; d++) {
+    if (cr_store_target_nilable(g, w)) return 1;
+    NodeKind k = nt_kind(g->nt, w);
+    if (k == NK_InstanceVariableWriteNode || k == NK_LocalVariableWriteNode)
+      return 0;
+    if (k != NK_StatementsNode && k != NK_IfNode && k != NK_UnlessNode &&
+        k != NK_ElseNode && k != NK_ParenthesesNode)
+      return 0;
+    w = g->parent ? g->parent[w] : -1;
+  }
+  return 0;
+}
+
 /* A method whose TAIL is a dynamic Array read answers Ruby's nil for an
    out-of-range index, while the emitted `[]` raises IndexError. The read takes
    the nil-tolerant `[]?` form only when EVERY call site of that method stores
@@ -10523,10 +10544,23 @@ static int cr_scope_tail_read_nil_ok(CrGen *g, int id) {
       if (rt == TY_POLY || rt == TY_UNKNOWN) return 0;
       continue;
     }
+    /* A receiverless call dispatches on `self`, so it only reaches `sc` from
+       `sc`'s own class or a descendant. The same-leaf resolver can otherwise
+       hand back an unrelated class's method of the same name (`Bus#describe`'s
+       bare `peek(addr)` is `Bus#peek`, not `Memory#peek`), which would demand a
+       nilable slot from a call that never reads `sc`'s tail. */
+    if (r < 0) {
+      Scope *csc = comp_scope_of(g->c, c);
+      int reaches = 0;
+      for (int p = (csc && csc->class_id >= 0) ? csc->class_id : -1;
+           p >= 0 && p < g->c->nclasses; p = g->c->classes[p].parent)
+        if (p == sc->class_id) { reaches = 1; break; }
+      if (!reaches) continue;
+    }
     if (cs != sc) continue;
     calls++;
     int par = g->parent ? g->parent[c] : -1;
-    if (par < 0 || !cr_store_target_nilable(g, par)) return 0;
+    if (par < 0 || !cr_store_chain_nilable(g, par)) return 0;
   }
   return calls > 0;
 }
@@ -37239,6 +37273,107 @@ static int cr_ivar_gets_nilable_param(CrGen *g, ClassInfo *ci, const char *name)
   return cr_ivar_nilable_write(g, body, name, s, 0);
 }
 
+/* Remove a key a two-phase scan added back (`nilable_ivars` is a plain
+   strdup'd name set with no removal helper of its own). */
+static void cr_ns_del_key(NameSet *s, const char *key) {
+  for (int i = 0; i < s->n; i++) {
+    if (!sp_streq(s->names[i], key)) continue;
+    free((void *)s->names[i]);
+    s->names[i] = s->names[s->n - 1];
+    s->n--;
+    return;
+  }
+}
+
+/* Every READ of the ivar must be able to hold nil before its DECLARATION may be
+   widened: the emitter has no nil check at an argument position, so
+   `File.open(@path, "w")` would stop compiling the moment `@path` became
+   `String?` (and Ruby only reaches that nil if the program calls the method
+   that stores it). Accepted: no read at all, a read whose value is stored back
+   into a slot that already holds nil (`@data = if c then @data end`), a nil
+   test / equality test, a print argument (Ruby renders nil), and a receiver
+   read (the emitter asserts it, which is Ruby's own NoMethodError). Anything
+   else keeps the declaration concrete -- a missed gain, never a regression. */
+static int cr_ivar_reads_accept_nil(CrGen *g, ClassInfo *ci, const char *name) {
+  int ci_id = (int)(ci - g->c->classes);
+  for (int r = 0; r < g->nt->count; r++) {
+    if (nt_kind(g->nt, r) != NK_InstanceVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, r, "name");
+    if (!rn || !sp_streq(rn, name)) continue;
+    Scope *rs = comp_scope_of(g->c, r);
+    int rid = (rs && rs->class_id >= 0) ? rs->class_id : g->cur_class;
+    if (rid != ci_id) continue;   /* another class's same-named ivar */
+    int par = g->parent ? g->parent[r] : -1;
+    if (par < 0) return 0;
+    if (cr_store_chain_nilable(g, par)) continue;
+    NodeKind pk = nt_kind(g->nt, par);
+    if (pk == NK_IfNode || pk == NK_UnlessNode || pk == NK_WhileNode ||
+        pk == NK_UntilNode)
+      continue;
+    if (pk == NK_CallNode) {
+      const char *pn = nt_str(g->nt, par, "name");
+      if (pn && (sp_streq(pn, "nil?") || sp_streq(pn, "==") ||
+                 sp_streq(pn, "!=") || sp_streq(pn, "equal?") ||
+                 sp_streq(pn, "eql?") || sp_streq(pn, "p") ||
+                 sp_streq(pn, "puts") || sp_streq(pn, "print") ||
+                 sp_streq(pn, "warn") || sp_streq(pn, "pp")))
+        continue;
+      if (nt_ref(g->nt, par, "receiver") == r) continue;
+    }
+    return 0;
+  }
+  return 1;
+}
+
+/* An ivar ASSIGNED in ANY method (not only `initialize`) a value that may be nil
+   holds nil on that path, exactly as a nil in `initialize` does:
+   `@data = if addr < 0x0800 then @ram.peek(addr) elsif ... end` is
+   `Int64 | Nil`, and Crystal rejects the class until the declaration says
+   `Int64?` ("instance variable '@data' of Bus must be Int64, not (Int64 |
+   Nil)"). Registering the ivar in `nilable_ivars` is the one place the
+   DECLARATION (which already honours that set) and `cr_store_target_nilable`
+   agree, so a nil read through the slot is accepted by both. Only a
+   concrete-type ivar qualifies: a poly ivar is the boxed SpValue slot, whose
+   nil handling belongs to the boxing path. `initialize` is skipped -- the
+   declaration's own `cr_ivar_gets_nilable_param` covers it. */
+static void cr_scan_nilable_ivar_writes(CrGen *g) {
+  const NodeTable *nt = g->nt;
+  for (int ci = 0; ci < g->c->nclasses; ci++) {
+    ClassInfo *cl = &g->c->classes[ci];
+    if (!cl->def_node || cl->nivars <= 0) continue;
+    const char *cty = nt_type(nt, cl->def_node);
+    if (!cty || !(sp_streq(cty, "ClassNode") || sp_streq(cty, "ModuleNode")))
+      continue;
+    int cbody = nt_ref(nt, cl->def_node, "body");
+    if (cbody < 0) continue;
+    int nn = 0; const int *aa = nt_arr(nt, cbody, "body", &nn);
+    for (int d = 0; d < nn; d++) {
+      int di = aa[d];
+      if (nt_kind(nt, di) != NK_DefNode) continue;
+      const char *dn = nt_str(nt, di, "name");
+      if (dn && sp_streq(dn, "initialize")) continue;
+      Scope *ds = cr_scope_for_def(g->c, di);
+      if (!ds) continue;
+      int body = nt_ref(nt, di, "body");
+      if (body < 0) continue;
+      for (int i = 0; i < cl->nivars; i++) {
+        const char *name = cl->ivars[i];
+        if (!name || cr_is_poly(cl->ivar_types[i])) continue;
+        char key[192];
+        snprintf(key, sizeof key, "c%d@%s", ci, name);
+        if (nameset_has(&g->nilable_ivars, key)) continue;
+        if (!cr_ivar_nilable_write(g, body, name, ds, 0)) continue;
+        /* The reads are judged with the widening IN PLACE: a read that stores
+           the value back into this very slot (`@data = if c then @data end`)
+           only counts as nil-safe once the slot itself is nilable. */
+        cr_ns_add_key(&g->nilable_ivars, key, NULL);
+        if (!cr_ivar_reads_accept_nil(g, cl, name))
+          cr_ns_del_key(&g->nilable_ivars, key);
+      }
+    }
+  }
+}
+
 /* True when some visible call site of scope `s` OMITS positional parameter `pi`,
    so a `= nil` default there is really instantiated. `initialize` is reached
    through `K.new` on a constant naming the class or a subclass under it -- the
@@ -39511,6 +39646,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   }
   cr_scan_spstr_params(&g);
   cr_scan_nilable_params(&g);
+  cr_scan_nilable_ivar_writes(&g);
   cr_scan_nil_default_params(&g);
   cr_scan_str_iter_block_risk(&g);
   cr_scan_scan_blocks(&g);

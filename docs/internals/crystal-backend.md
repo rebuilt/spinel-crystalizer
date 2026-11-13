@@ -21666,3 +21666,42 @@ DIFF, the 33-row inventory is unchanged, and the gate is green (manifest PASS at
 9,159 programs / 2,068 emitted, inventory PASS, ledger agree=109 refuse=18
 diverge=2). Counts at HEAD: **PASS 1,932 / DIFF 32 / BUILDFAIL 102 / REFUSED
 7,091**.
+
+**Iteration 26 (resumed loop) — a maybe-nil ivar write in ANY method, and the
+conditional-branch store chain.** `test/ivar_write_tail_nullable_number` needed
+two pieces, both measured by hand-patching the emitted `.cr` first
+(`experiments/2026-11-13-ivar-write-tail-nullable.md`). (1) `Bus#peek`'s tail is
+`@data = if addr < 0x0800 then @ram.peek(addr) elsif addr < 0x1800 then @data
+end` — an `if` with no `else` is `Int64 | Nil` while the class declared `@data :
+Int64` (and `Bus#level`'s `on ? 1.5 : nil` is the same shape) — because the
+nilable-ivar rule at the class DECLARATION site only consulted `initialize`. A
+pre-scan (`cr_scan_nilable_ivar_writes`) now runs `cr_ivar_nilable_write` over
+every other def body of the class, which is exact: `cr_value_may_nil_static` is
+a literal nil or an `If`/`Unless` with a nil-able branch, so such a write really
+does put nil in the slot, and registering the ivar in `nilable_ivars` is one
+place the declaration and `cr_store_target_nilable` already agree on. The
+widening is gated on `cr_ivar_reads_accept_nil`: every READ of the ivar must
+accept nil (no read, a read stored back into a nilable slot, a nil/equality test,
+a print argument, or a receiver read the emitter asserts). Without that gate
+`test/poly_string_at_path_slot` (a baselined PASS) went PASS→BUILDFAIL: its
+`@path`'s only nil write is in the never-called `forget`, and widening the
+declaration made the called `File.open(@path, …)` sites reject `String | Nil`.
+(2) `cr_scope_tail_read_nil_ok` (iteration 891) already claimed a method-tail
+array read whose every call site stores it nilably, but the read
+`@ram.peek(addr)` sits in a conditional BRANCH, so its immediate parent is a
+`StatementsNode`: the new `cr_store_chain_nilable` walks
+`StatementsNode`/`IfNode`/`UnlessNode`/`ElseNode`/`ParenthesesNode` up to the
+write. The same function now also discards a receiverless call site that sits
+outside the tail scope's own class chain — the same-leaf resolver had handed it
+`Bus#describe`'s bare `peek(addr)` as `Memory#peek`, which would have demanded a
+nilable slot from a call that never reads that tail.
+`test/ivar_write_tail_nullable_number` is BUILDFAIL→PASS, byte-identical to
+CRuby's eight lines. The manifest delta is exactly two programs, the target and
+its already-DIFF sibling `test/tail_ivar_write_nullable_number` (both ivar
+declarations widened; it keeps its pre-existing `[1, 2][5]` nil-extension
+crash), and 38 of the 41 baselined PASS programs whose names mention
+nilable/nil_flow/ivar re-ran PASS with no other transition. No new DIFF, the
+33-row inventory is unchanged, and the gate is green (manifest PASS at 9,159
+programs / 2,068 emitted, inventory PASS, ledger agree=109 refuse=18
+diverge=2). Counts at HEAD: **PASS 1,933 / DIFF 32 / BUILDFAIL 101 / REFUSED
+7,091**.
