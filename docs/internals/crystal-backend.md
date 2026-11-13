@@ -20873,3 +20873,21 @@ BUILDFAIL→PASS byte-identically; the manifest delta is exactly 8 programs (the
 target plus 7 that already carried a multi-line control form in a container
 element), all re-run with 0 regressions and no new DIFF. Counts at HEAD read
 **PASS 1,877 / DIFF 32 / BUILDFAIL 112 / REFUSED 7,136**.
+
+M3 iteration 951 finishes the wrong-carrier seam iteration 950's survey named. A
+block parameter over a container of a class whose leaf collides with a Crystal
+stdlib generic was unboxed with the registered RUBY name
+(`sp_unbox_as(src, Box)`), which names Crystal's own `Box(T)` rather than the
+declared `Sp_Box`; `cr_emit_block_unbox` now asks `cr_emitted_class_name`, the
+spelling every other type site uses. That exposed the real shape:
+`fresh.empty? ? [] : fresh` emitted the boxed `Array(SpValue).new` for the taken
+arm beside `Array(Sp_Box)`, so the method answered a Crystal UNION and every
+caller's element degraded to an `SpValue` (`undefined method 'name' for
+SpValue`). The new `cr_empty_literal_sibling_elem` gives an EMPTY array literal
+that is one arm of an `if`/`unless` the OTHER arm's local type — through
+`cr_pushed_spstr`/`cr_find_pushed_elem`, the same push evidence the local's own
+declaration asks — and spells `Array(T).new`; a widened, unresolved or refused
+scan keeps the boxed fallback. `test/poly_each_receiver_gc_root` is
+BUILDFAIL→PASS byte-identically; the manifest delta is exactly that program and
+the one-program corpus run reports PASS. Gate green, no new DIFF. Counts at HEAD
+read **PASS 1,878 / DIFF 32 / BUILDFAIL 111 / REFUSED 7,136**.

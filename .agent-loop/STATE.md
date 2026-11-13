@@ -1,6 +1,20 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 950: an array/hash ELEMENT that is a
+Last updated: 2026-11-12 (iteration 951: `test/poly_each_receiver_gc_root`,
+the item 950's survey named, is BUILDFAIL→PASS. Two pieces: `cr_emit_block_unbox`
+spelled the unbox target from the class's registered RUBY name
+(`sp_unbox_as(src, Box)`), which names Crystal's own `Box(T)` for a program class
+declared `Sp_Box`, so it now asks `cr_emitted_class_name`; and the new
+`cr_empty_literal_sibling_elem` gives an EMPTY array literal that is one arm of
+an `if`/`unless` the OTHER arm's local type through
+`cr_pushed_spstr`/`cr_find_pushed_elem` — without it `fresh.empty? ? [] : fresh`
+emitted `Array(SpValue).new` beside `Array(Sp_Box)`, the method answered a
+Crystal union, and every caller's element degraded to an `SpValue`. Manifest
+delta exactly that one program, one-program corpus run PASS, gate green, no new
+DIFF. Counts at HEAD: **PASS 1,878 / DIFF 32 / BUILDFAIL 111 / REFUSED 7,136**.
+See `experiments/2026-11-12-empty-literal-sibling-arm.md`.)
+
+Previous entry: 2026-11-12 (iteration 950: an array/hash ELEMENT that is a
 multi-line `if`/`unless`/`case` is parenthesized (`cr_emit_operand` now applies
 `cr_is_multiline_ctl`, and `cr_emit_hash_key` wraps the key position), which
 fixes the emitted-syntax error `expecting token ']', not ','`; the program then
@@ -117,7 +131,8 @@ reconciled at this adoption (`test_dir_entries_children` and
 `test_nil_narrowing_flag_window` removed). **1,868 at HEAD** (iterations 917–941
 landed after the run; 921 added one, 922 two, 923 one, 924 one, 925 one, 926
 one, 927 one, 928 one, 929 one, 930 one, 931 one, 932 two, 933 one, 934 one,
-935 one and 941 one). The pre-adoption history follows:
+935 one and 941 one). Iterations 942–951 add ten more (one each), so **1,878 at
+HEAD**. The pre-adoption history follows:
 **1,837 at HEAD** (iterations 880,
 881, 882, 883, 884, 885, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896, 897,
 898, 899 and 901 landed after it, and iteration 900; iteration 886
@@ -956,21 +971,26 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **`poly_each_gc_root_box_generic` (`test/poly_each_receiver_gc_root`).**
-Residual measured at 949 and NOT yet diagnosed: the emitter stores a value
-through a WRONG carrier — `sp_store_any(Array(Sp_Box), Box(T))` — where the
-value is Crystal's generic `Box(T)`, not the program's renamed `Sp_Box`. The
-user class named `Box` is renamed to `Sp_Box` by the stdlib-collision pin, so
-the suspicion is that `cr_recv_pin_kind`/`cr_sp_renamed_leaf` chose the renamed
-class's carrier for a value the emitter spelled `Box(T)` (Crystal's stdlib
-`Box(T)`), i.e. a pin keyed on the Ruby NAME `Box` that should key on the
-EMITTED name or on the value's kind. Measure FIRST:
-`bin/spinel --target crystal test/poly_each_receiver_gc_root.rb -S`, find the
-store site, and decide whether the fix is (a) `sp_store_any`'s carrier pin, or
-(b) the class-rename pin (`cr_sp_renamed_leaf`) making a program class named
-after a Crystal GENERIC (`Box`, `Slice`, ...) `Sp_`-renamed whenever it appears
-in a type position — take the narrower one, and only if the manifest delta stays
-inside programs that name such a class.
+Next: **`test/dup_untyped_index_write_shape`** (the `undefined method '[]' for
+Int64` cluster, 2 of the 114 BUILDFAILs in the `20261112-160724` survey).
+Measured at 951: `build([[1]], 1)` recurses through `build(node[0], n - 1)`, so
+Crystal instantiates `build(Int64, …)` at the level where `node` is
+`Array(Int64)` — the call is UNREACHABLE at run time (`n.zero?` takes the other
+arm) but Crystal still type-checks it, and `node[0]` has no Int64 arm. Ruby
+answers `Integer#[]` as a BIT read, and the next line `copy[0] = …` on an Integer
+is a NoMethodError Ruby never reaches. So the rung is the Ruby protocol, not a
+cast: `Integer#[]` (bit index, negative from the MSB side, `Range` form, the
+`IndexError` for a negative width) and `Integer#[]=` as Ruby's NoMethodError,
+reached through a gated helper when the receiver may be an Integer. Measure
+first: `bin/spinel --target crystal test/dup_untyped_index_write_shape.rb -S`
+and a CRuby probe of `1[0]`, `-1[3]`, `6[1..2]`, `1[0] = 7`.
+
+Residual of iteration 951 (no corpus program): `cr_empty_literal_sibling_elem`
+only claims a LOCAL READ as the other arm; an empty literal beside a CALL or a
+non-empty literal keeps the boxed fallback (the analyzer's own type for the
+literal is what the arm before it consults). Its sibling question is the same
+push evidence the local's declaration uses, so a local pushed a foreign kind
+after the conditional keeps the boxed carrier.
 
 Residual of iteration 950 (no corpus program): the two new helpers cover a
 program class's own `[]` but a poly receiver holding a HASH with an Integer key
@@ -992,10 +1012,11 @@ method 'name' for (Holder | Wrapper)`), `test_hash_chunk_pair_params`
 (`ancestors` on `(Mod | String | Nil)`), `test_poly_string_method_vs_class_method`
 (`reverse` on `(Foo.class | String)`), `test_srange_step_enum_roots` (Crystal's
 `Range#step` compares with `>`; the range holds SpStr).
-Measured at 949 and left alone: `test_poly_each_receiver_gc_root`'s
-`sp_store_any(Array(Sp_Box), Box(T))` is a WRONG carrier the `Sp_` rename pin
-chose (a user `class Box` renamed to `Sp_Box` while the value is the generic
-`Box(T)`), not a missing overload.
+Measured at 949 and CLOSED at 951: `test_poly_each_receiver_gc_root`'s
+`sp_store_any(Array(Sp_Box), Box(T))` was a WRONG carrier — the unbox spelled the
+class's Ruby name `Box`, not its emitted `Sp_Box`. Fixing the spelling exposed
+the second half (the empty conditional arm), which is what the 951 note above
+records.
 
 Residual of iteration 948 (measured; no corpus program): a boxed `message` on a
 non-exception value raises `ArgumentError` where Ruby raises `NoMethodError`,

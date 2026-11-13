@@ -13769,6 +13769,51 @@ static const char *cr_kind_why(NodeKind k, const char *ty) {
   }
 }
 
+/* An EMPTY array literal that is one arm of a conditional whose OTHER arm is a
+   local bound to a concrete array: Ruby answers that array's element type in
+   both arms, so the literal must spell the same carrier. Without it the method's
+   answer is a Crystal union (`bag.items` -> `Array(SpValue) | Array(Sp_Box)`),
+   every caller's element degrades to an SpValue, and a call on it is a build
+   error (`b.name` on an SpValue). The local's element type comes from its push
+   evidence (cr_find_pushed_elem), the same question the local's own declaration
+   asks. */
+static int cr_empty_literal_sibling_elem(CrGen *g, int id, Buf *out) {
+  int par = g->parent ? g->parent[id] : -1;
+  if (par < 0) return 0;
+  if (nt_kind(g->nt, par) == NK_StatementsNode) {
+    int n = 0; const int *bs = nt_arr(g->nt, par, "body", &n);
+    if (n != 1 || bs[0] != id) return 0;
+    par = g->parent[par];
+    if (par < 0) return 0;
+  }
+  NodeKind pk = nt_kind(g->nt, par);
+  if (pk != NK_IfNode && pk != NK_UnlessNode) return 0;
+  int then = nt_ref(g->nt, par, "statements");
+  int els = nt_ref(g->nt, par, "subsequent");
+  if (then >= 0 && nt_kind(g->nt, then) == NK_StatementsNode) {
+    int n = 0; const int *bs = nt_arr(g->nt, then, "body", &n);
+    then = (n == 1) ? bs[0] : -1;
+  }
+  if (els >= 0 && nt_kind(g->nt, els) == NK_ElseNode)
+    els = nt_ref(g->nt, els, "statements");
+  if (els >= 0 && nt_kind(g->nt, els) == NK_StatementsNode) {
+    int n = 0; const int *bs = nt_arr(g->nt, els, "body", &n);
+    els = (n == 1) ? bs[0] : -1;
+  }
+  int other = (then == id) ? els : (els == id) ? then : -1;
+  if (other < 0 || nt_kind(g->nt, other) != NK_LocalVariableReadNode) return 0;
+  const char *on = nt_str(g->nt, other, "name");
+  if (!on) return 0;
+  if (cr_pushed_spstr(g, on)) { buf_puts(out, "SpStr"); return 1; }
+  TyKind et = TY_UNKNOWN; int wid = 0, rid = -1; TyKind rk = TY_UNKNOWN;
+  const char *why = NULL; int allarr = 0;
+  cr_find_pushed_elem(g, on, comp_scope_of(g->c, other), &et, &wid, &rid, &rk,
+                      &why, &allarr);
+  if (rid >= 0 || wid || et == TY_UNKNOWN || et == TY_POLY) return 0;
+  return (allarr && et != TY_STRBUF) ? cr_map_type(g, et, out)
+                                     : cr_array_elem_type(g, et, out);
+}
+
 /* An empty array literal RETURNED beside a method whose tail is a non-empty
    array literal of one user class (`return [] unless data` then `[a, b]`): the
    analyzer widens the method's return to a poly array, but every real element
@@ -14356,6 +14401,17 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
             }
             free(rb.p);
           }
+        }
+        /* A conditional arm beside a local bound to a concrete array takes that
+           array's element type (see cr_empty_literal_sibling_elem). */
+        {
+          Buf sb; memset(&sb, 0, sizeof sb);
+          if (cr_empty_literal_sibling_elem(g, id, &sb)) {
+            buf_printf(b, "Array(%s).new", sb.p);
+            free(sb.p);
+            return;
+          }
+          free(sb.p);
         }
         buf_puts(b, "Array(SpValue).new");
         return;
@@ -15860,7 +15916,17 @@ static void cr_emit_block_unbox(CrGen *g, Buf *b, const char *dst, const char *s
        the container's index stores padded with nil binds nil, not a cast
        failure (`if b` in the body is Ruby's nil test). */
     int ci = ty_object_class(pt);
-    const char *cn = (ci >= 0 && ci < g->c->nclasses) ? g->c->classes[ci].name : NULL;
+    char cnb[CR_CLASSNAME_CAP];
+    const char *cn = NULL;
+    if (ci >= 0 && ci < g->c->nclasses) {
+      /* The EMITTED (Crystal) spelling, not the registered Ruby name: a class
+         whose leaf collides with a Crystal stdlib generic is declared under the
+         `Sp_` name (`class Sp_Box`), so naming the Ruby `Box` here reached
+         Crystal's own `Box(T)` and the unboxed value never matched the
+         container (`sp_store_any(Array(Sp_Box), Box(T))`). */
+      cr_emitted_class_name(g->c, ci, cnb, sizeof cnb);
+      if (cnb[0]) cn = cnb;
+    }
     if (cn && nilable)
       buf_printf(b, "%s = sp_unbox_as?(%s, %s)\n", dst, src, cn);
     else if (cn)
