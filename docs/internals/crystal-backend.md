@@ -21777,3 +21777,59 @@ PASS at 9,159 programs / 2,087 emitted, inventory PASS at 33 rows, ledger
 agree=110 refuse=17 diverge=2). Counts at HEAD: **PASS 1,946 / DIFF 33 /
 BUILDFAIL 106 / REFUSED 7,072** (projected: the driver's next full run must
 confirm).
+
+## Phase: a nil member argument to a `Data`/`Struct` constructor
+
+Ruby's `Data` and `Struct` members hold whatever the constructor was given, nil
+included: `S.new(nil, 1)` answers `#<struct S x=nil, y=1>` and `D.new(a: nil)`
+answers `#<data D a=nil>`. The emitted class declared the member's CONCRETE
+Crystal type (from the analyzer's `ivar_types`) and its synthesized constructor
+took that type, so every such call site was a build error — the shape
+`expected argument 'a' to 'D.new' to be Int64, not (Int64 | Nil)`.
+
+The member slot now carries the nil arm when some constructor site can hand it
+one. The fact is the EMITTER's, decided from the `S.new(...)`/`D.new(...)` call
+sites exactly the way `cr_ivar_is_spstr` decides the mutable-String handle (the
+analyzer's own `ivar_nullable_int` covers Integer/Float members only, and it is
+a C-backend fact). `cr_member_arg_may_nil` scans every constructor site —
+positional index, or keyword name, since a Data is built by keyword as often as
+not — and asks `cr_value_may_nil_arg` of the argument: a literal nil, a
+conditional with a nil branch, a local the emitter pins nilable (or whose only
+write may be nil, or the analyzer's own `obj_may_nil`/`nullable_int`), an ivar
+declared nilable, a PARAMETER a larger call site hands a maybe-nil value, or a
+user method whose body tail may answer nil. A method's parameters are
+substituted from the call site being walked, so `t(5)` and `t(r(0))` (with
+`def r(x) = x.zero? ? nil : x`) are answered separately, which is what Crystal's
+per-call-site monomorphization does.
+
+Four spellings must agree per member, and all four read the one predicate: the
+ivar DECLARATION (`T?`, which is also the reader's answer), the Struct
+constructor's and the Data constructor's parameters, the Struct's
+`Enumerable(T)` element union (`each` yields the nilable member), and
+`deconstruct_keys`' value union (`with`'s `.not_nil!` is dropped for such a
+member too). A poly member is already the boxed `SpValue` carrier and accepts a
+nil without a spelling, so it is left alone.
+
+Widening is GATED on the member's program-wide READS, the rule
+`cr_ivar_reads_accept_nil` applies to an ivar: a member read is accepted as a
+print argument (`p`/`puts`/`print`/`warn`/`pp`), a nil/equality test, a
+conditional predicate, a `return`, or a store into a slot that already holds
+nil. A receiver position is deliberately NOT accepted (the emitted member read
+is a plain Crystal call, with no `.not_nil!`), so `d.a.size` keeps the concrete
+slot: a missed gain, never a build error. Two whole-table scans per member are
+memoized (`member_nil_yes`/`member_nil_no`) because the declaration, the ctor,
+the Enumerable union, `deconstruct_keys` and `with` all ask the same question.
+
+Measured: `test/data_ctor_nil_member_call_arg` and
+`test/puts_shared_member_reader` are REFUSED→PASS (both byte-identical to CRuby
+on every line, not just the constructor), and `test_if_ivar_generated_writer`
+turns BUILDFAIL→PASS: its `Point = Struct.new(:x)` is built `Point.new(nil)` and
+then written `pt.x = 3`, which is Ruby's nil member before the write. The
+manifest delta is exactly those three programs (2,087 emitted), a 595-program
+subset of every file mentioning `Struct.new`/`Data.define` re-ran with no other
+status change, and the difference ledger gained an `expect_agree` case for the
+Data/Struct nil member (`agree=111 refuse=17 diverge=2`). The Struct
+short-argument constructor (`S.new(1)` filling the rest nil) stays a named
+refusal: it needs every member of such a class nilable, which is a separate
+rung. Counts at HEAD: **PASS 1,949 / DIFF 33 / BUILDFAIL 103 / REFUSED 7,072**
+(projected: the driver's next full run must confirm).

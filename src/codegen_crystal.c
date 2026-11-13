@@ -205,6 +205,12 @@ typedef struct {
   NameSet nilable_ivars; /* "<class index>@<ivar>" keys for ivars whose
                          DECLARATION is nilable while the analyzer type is
                          concrete (no initialize assigns them). */
+  NameSet member_nil_yes; /* "<class index>#<member index>" keys for Struct/Data
+                         members a constructor site hands a maybe-nil value
+                         (cr_member_arg_may_nil), and the members it measured
+                         and DECLINED -- the two scans are whole-table walks, so
+                         each answer is asked once. */
+  NameSet member_nil_no;
   NameSet spstr_globs; /* user globals written a mutable SpStr (`$g = +"a"`):
                           their SpGlob slot is spelled `String | SpStr`. */
   NameSet spstr_locals;/* locals holding a mutable SpStr: `s = +"a"`, an alias of
@@ -1293,6 +1299,7 @@ static void cr_pin_add_scope(CrGen *g, NameSet *s, Scope *sc, const char *name);
 static int cr_pin_has_ivar(CrGen *g, NameSet *s, int node);
 static void cr_pin_add_ivar(CrGen *g, NameSet *s, const char *name);
 static int cr_ivar_empty_pin(CrGen *g, ClassInfo *ci, const char *name);
+static int cr_member_arg_may_nil(CrGen *g, ClassInfo *ci, int m);
 static int cr_bare_getter_boxed_array(CrGen *g, int recv);
 static int cr_class_inherits_ivar(CrGen *g, ClassInfo *ci, const char *name);
 static Scope *cr_callee_scope(CrGen *g, const char *name, TyKind rt, int bare);
@@ -23928,6 +23935,14 @@ static int cr_struct_elem_types(CrGen *g, ClassInfo *ci, char **ty, int max) {
       buf_puts(&tmp, "String | SpStr");
     else if (!cr_map_type(g, ci->ivar_types[i], &tmp))
       buf_puts(&tmp, "SpValue");
+    if (tmp.p && cr_member_arg_may_nil(g, ci, i)) {
+      char *base = tmp.p;
+      Buf nb; memset(&nb, 0, sizeof nb);
+      if (strstr(base, " | ")) buf_printf(&nb, "(%s)?", base);
+      else buf_printf(&nb, "%s?", base);
+      free(base);
+      tmp = nb;
+    }
     char *s = tmp.p;
     if (!s) continue;
     int dup = 0;
@@ -37230,6 +37245,271 @@ static int cr_value_may_nil_static(CrGen *g, int id, int depth) {
   return 0;
 }
 
+/* ---- a Struct/Data member a constructor site hands nil ---- */
+
+/* Can a nil reach parameter `pi` of `s` from a call site? The emitter's own
+   nil facts are asked of the argument (cr_value_may_nil_arg): a literal nil, a
+   conditional with a nil branch, a nilable local, a parameter a larger call
+   site hands nil, or a user method whose tail may answer nil. */
+static int cr_call_passes_nil(CrGen *g, int call, Scope *s, int pi, int depth);
+
+/* True when the value a call SITE hands this parameter may be nil, which is
+   what makes the parameter's own emitted Crystal type `T | Nil`. */
+static int cr_scope_param_nil(CrGen *g, Scope *s, int pi, int depth) {
+  if (!s || pi < 0 || depth > 6) return 0;
+  const char *sn = s->name;
+  if (!sn) return 0;
+  int is_init = sp_streq(sn, "initialize");
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm) continue;
+    int newm = is_init && sp_streq(nm, "new");
+    if (!newm && !sp_streq(nm, sn)) continue;
+    if (newm) {
+      /* `K.new` reaches `K#initialize` (and a subclass's) -- the reachability
+         rule cr_param_omitted_anywhere uses. */
+      int recv = nt_ref(g->nt, id, "receiver");
+      NodeKind rk = recv >= 0 ? nt_kind(g->nt, recv) : NK_CallNode;
+      if (rk != NK_ConstantReadNode && rk != NK_ConstantPathNode) continue;
+      const char *rn = nt_str(g->nt, recv, "name");
+      int rci = rn ? comp_class_index(g->c, rn) : -1;
+      if (rci < 0 || s->class_id < 0) continue;
+      int under = 0;
+      for (int k = rci; k >= 0 && k < g->c->nclasses; k = g->c->classes[k].parent)
+        if (k == s->class_id) { under = 1; break; }
+      if (!under) continue;
+    } else if (s->class_id >= 0) {
+      /* A method of a class is reached through a receiver of that class (a bare
+         call inside the class body is the same receiver). */
+      int recv = nt_ref(g->nt, id, "receiver");
+      if (recv < 0) { if (!s->is_cmethod) continue; }
+      else {
+        TyKind rt = comp_ntype(g->c, recv);
+        if (!(ty_is_object(rt) && ty_object_class(rt) == s->class_id)) continue;
+      }
+    }
+    if (cr_call_passes_nil(g, id, s, pi, depth)) return 1;
+  }
+  return 0;
+}
+
+/* The argument node a call site hands parameter `pi` of `s`: the positional
+   argument at that index, or a keyword of the same name. -1 when the call does
+   not spell it (a default or a spread). */
+static int cr_call_arg_for_param(CrGen *g, int call, Scope *s, int pi) {
+  int ac = 0; const int *av = call_args(g->nt, call, &ac);
+  if (!av) return -1;
+  const char *pn = (s && pi >= 0 && pi < s->nparams) ? s->pnames[pi] : NULL;
+  int pos = 0;
+  for (int a = 0; a < ac; a++) {
+    NodeKind k = nt_kind(g->nt, av[a]);
+    if (k == NK_BlockArgumentNode) continue;
+    if (k == NK_KeywordHashNode) {
+      int kn = 0; const int *ke = nt_arr(g->nt, av[a], "elements", &kn);
+      for (int e = 0; e < kn; e++) {
+        int key = nt_ref(g->nt, ke[e], "key");
+        if (nt_kind(g->nt, key) != NK_SymbolNode) continue;
+        const char *kn2 = nt_str(g->nt, key, "value");
+        if (pn && kn2 && sp_streq(kn2, pn)) return nt_ref(g->nt, ke[e], "value");
+      }
+      continue;
+    }
+    if (k == NK_SplatNode) return -1;   /* a spread's layout is not static */
+    if (pos == pi) return av[a];
+    pos++;
+  }
+  return -1;
+}
+
+/* True when the EMITTED value of `id` may be nil. `call`/`callee` carry the
+   call site whose arguments substitute the callee's parameters, so `t(5)` and
+   `t(r(0))` are answered separately (Crystal monomorphizes each). Bounded and
+   conservative: past the depth bound, or where a parameter's call sites cannot
+   be named, the answer is "no" -- a slot stays concrete, which is a missed gain
+   and never a build error. */
+static int cr_value_may_nil_arg2(CrGen *g, int id, int call, Scope *callee,
+                                 int depth) {
+  if (id < 0 || depth > 6) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_NilNode) return 1;
+  if (k == NK_ParenthesesNode)
+    return cr_value_may_nil_arg2(g, nt_ref(g->nt, id, "body"), call, callee,
+                                 depth + 1);
+  if (k == NK_StatementsNode) {
+    int n = 0; const int *a = nt_arr(g->nt, id, "body", &n);
+    return n > 0 && cr_value_may_nil_arg2(g, a[n - 1], call, callee, depth + 1);
+  }
+  if (k == NK_IfNode || k == NK_UnlessNode) {
+    int thenb = nt_ref(g->nt, id, "statements");
+    int elseb = nt_ref(g->nt, id, k == NK_UnlessNode ? "else_clause"
+                                                     : "subsequent");
+    /* cr_body_may_nil_static answers the empty/nil branch; a non-empty branch
+       is asked here so a parameter inside it is substituted. */
+    if (cr_body_may_nil_static(g, thenb, depth + 1) ||
+        cr_body_may_nil_static(g, elseb, depth + 1))
+      return 1;
+    return cr_value_may_nil_arg2(g, thenb, call, callee, depth + 1) ||
+           cr_value_may_nil_arg2(g, elseb, call, callee, depth + 1);
+  }
+  if (k == NK_LocalVariableReadNode) {
+    const char *n = nt_str(g->nt, id, "name");
+    Scope *sc = comp_scope_of(g->c, id);
+    if (!n || !sc) return 0;
+    LocalVar *lv = scope_local(sc, n);
+    if (lv && lv->is_param) {
+      int pi = -1;
+      for (int i = 0; i < sc->nparams; i++)
+        if (sc->pnames[i] && sp_streq(sc->pnames[i], n)) { pi = i; break; }
+      if (pi < 0) return 0;
+      if (callee && sc == callee) {
+        int av = cr_call_arg_for_param(g, call, callee, pi);
+        return av >= 0 && cr_value_may_nil_arg2(g, av, -1, NULL, depth + 1);
+      }
+      return cr_scope_param_nil(g, sc, pi, depth + 1);
+    }
+    if (cr_pin_has(g, &g->nilable_locals, id, n)) return 1;
+    if (lv && (lv->obj_may_nil || lv->nullable_int)) return 1;
+    int wv = cr_local_single_write_value(g, id);
+    return wv >= 0 && cr_value_may_nil_arg2(g, wv, call, callee, depth + 1);
+  }
+  if (k == NK_InstanceVariableReadNode) {
+    const char *n = nt_str(g->nt, id, "name");
+    Scope *sc = comp_scope_of(g->c, id);
+    int cid = (sc && sc->class_id >= 0) ? sc->class_id : g->cur_class;
+    if (!n || cid < 0) return 0;
+    char key[192];
+    snprintf(key, sizeof key, "c%d@%s", cid, n);
+    return nameset_has(&g->nilable_ivars, key);
+  }
+  if (k == NK_CallNode) {
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm || nt_ref(g->nt, id, "block") >= 0) return 0;
+    int rrecv = nt_ref(g->nt, id, "receiver");
+    TyKind rrt = rrecv >= 0 ? comp_ntype(g->c, rrecv) : TY_UNKNOWN;
+    Scope *cs = cr_callee_scope(g, nm, rrt, rrecv < 0);
+    if (!cs) cs = cr_main_scope_named(g, nm);
+    if (!cs || cs->body < 0) return 0;
+    int tail = cr_tail_stmt(g, cs->body);
+    return tail >= 0 && cr_value_may_nil_arg2(g, tail, id, cs, depth + 1);
+  }
+  return 0;
+}
+
+static int cr_value_may_nil_arg(CrGen *g, int id, int depth) {
+  return cr_value_may_nil_arg2(g, id, -1, NULL, depth);
+}
+
+static int cr_call_passes_nil(CrGen *g, int call, Scope *s, int pi, int depth) {
+  int av = cr_call_arg_for_param(g, call, s, pi);
+  return av >= 0 && cr_value_may_nil_arg(g, av, depth + 1);
+}
+
+/* Every READ of a Struct/Data member must be able to hold nil before the slot
+   may be widened -- the rule cr_ivar_reads_accept_nil applies to an ivar. The
+   emitted member read is a plain Crystal call (an ivar read at least asserts),
+   so a receiver position is NOT accepted: `d.a.size` keeps the concrete slot
+   with a missed gain rather than a build error. */
+static int cr_member_reads_accept_nil(CrGen *g, ClassInfo *ci, int m) {
+  int cid = (int)(ci - g->c->classes);
+  const char *mn = ci->ivars[m] + 1;
+  for (int r = 0; r < g->nt->count; r++) {
+    if (nt_kind(g->nt, r) != NK_CallNode) continue;
+    const char *rn = nt_str(g->nt, r, "name");
+    if (!rn || !sp_streq(rn, mn)) continue;
+    int recv = nt_ref(g->nt, r, "receiver");
+    if (recv < 0) continue;   /* an in-class bare call is not a member read */
+    TyKind rt = comp_ntype(g->c, recv);
+    if (!(ty_is_object(rt) && ty_object_class(rt) == cid)) continue;
+    if (nt_ref(g->nt, r, "block") >= 0) return 0;
+    int par = g->parent ? g->parent[r] : -1;
+    if (par < 0) return 0;
+    /* A call's arguments hang under an ArgumentsNode; the test that matters is
+       the CALL it belongs to (`p k.digest`). */
+    if (nt_kind(g->nt, par) == NK_ArgumentsNode) {
+      par = g->parent ? g->parent[par] : -1;
+      if (par < 0) return 0;
+    }
+    if (cr_store_chain_nilable(g, par)) continue;
+    NodeKind pk = nt_kind(g->nt, par);
+    if (pk == NK_IfNode || pk == NK_UnlessNode || pk == NK_WhileNode ||
+        pk == NK_UntilNode || pk == NK_ReturnNode)
+      continue;
+    if (pk == NK_CallNode) {
+      const char *pn = nt_str(g->nt, par, "name");
+      if (pn && (sp_streq(pn, "nil?") || sp_streq(pn, "is_a?") ||
+                 sp_streq(pn, "==") || sp_streq(pn, "!=") ||
+                 sp_streq(pn, "equal?") || sp_streq(pn, "eql?") ||
+                 sp_streq(pn, "p") || sp_streq(pn, "puts") ||
+                 sp_streq(pn, "print") || sp_streq(pn, "warn") ||
+                 sp_streq(pn, "pp") || sp_streq(pn, "inspect") ||
+                 sp_streq(pn, "to_s")))
+        continue;
+    }
+    return 0;
+  }
+  return 1;
+}
+
+/* A Struct/Data member some constructor site hands a value that may be nil is
+   declared `T?` (the slot, the ctor parameter, the Enumerable element union and
+   deconstruct_keys' value union), because Ruby's member holds the nil. Decided
+   from the `S.new(...)`/`D.new(...)` sites the way cr_ivar_is_spstr decides the
+   mutable-String handle: positional index, or keyword (a Data is built by
+   keyword as often as not). A poly member is already the boxed carrier and
+   accepts nil without a spelling. */
+static int cr_member_arg_may_nil(CrGen *g, ClassInfo *ci, int m) {
+  if (!ci->is_struct || m < 0 || m >= ci->nivars || !ci->ivars[m]) return 0;
+  if (cr_is_poly(ci->ivar_types[m])) return 0;
+  int cid = (int)(ci - g->c->classes);
+  const char *mn = ci->ivars[m] + 1;
+  /* The two scans below are whole-table walks and the declaration, the ctor,
+     the Enumerable union, deconstruct_keys and `with` each ask the same
+     question, so a measured answer is kept. */
+  char mk[96];
+  snprintf(mk, sizeof mk, "c%d#%d", cid, m);
+  if (nameset_has(&g->member_nil_yes, mk)) return 1;
+  if (nameset_has(&g->member_nil_no, mk)) return 0;
+  int hit = 0;
+  for (int id = 0; id < g->nt->count && !hit; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm || !sp_streq(nm, "new")) continue;
+    int r = nt_ref(g->nt, id, "receiver");
+    if (r < 0 || nt_kind(g->nt, r) != NK_ConstantReadNode) continue;
+    const char *rn = nt_str(g->nt, r, "name");
+    if (!rn || comp_class_index(g->c, rn) != cid) continue;
+    int ac = 0; const int *av = call_args(g->nt, id, &ac);
+    if (!av) continue;
+    int pos = 0;
+    for (int a = 0; a < ac && !hit; a++) {
+      NodeKind k = nt_kind(g->nt, av[a]);
+      if (k == NK_BlockArgumentNode) continue;
+      if (k == NK_SplatNode) break;   /* a spread's layout is not static */
+      if (k == NK_KeywordHashNode) {
+        int kn = 0; const int *ke = nt_arr(g->nt, av[a], "elements", &kn);
+        for (int e = 0; e < kn && !hit; e++) {
+          int key = nt_ref(g->nt, ke[e], "key");
+          if (nt_kind(g->nt, key) != NK_SymbolNode) continue;
+          const char *kn2 = nt_str(g->nt, key, "value");
+          if (kn2 && sp_streq(kn2, mn) &&
+              cr_value_may_nil_arg(g, nt_ref(g->nt, ke[e], "value"), 0))
+            hit = 1;
+        }
+        continue;
+      }
+      if (pos == m && cr_value_may_nil_arg(g, av[a], 0)) hit = 1;
+      pos++;
+    }
+  }
+  if (hit && cr_member_reads_accept_nil(g, ci, m)) {
+    cr_ns_add_key(&g->member_nil_yes, mk, NULL);
+    return 1;
+  }
+  cr_ns_add_key(&g->member_nil_no, mk, NULL);
+  return 0;
+}
+
 /* `h = {}` whose later `[]=`/`store` writes a value that may be nil. Ruby's
    hash holds that nil, so the constructor has to spell `Hash(K, V?)`; Crystal's
    `Hash(String, String)` rejects the store outright. Claimed only for a
@@ -37712,6 +37992,15 @@ static void cr_emit_struct_deconstruct_keys(CrGen *g, ClassInfo *ci, Buf *b) {
           buf_puts(&tmp, "String | SpStr");
         else if (!cr_map_type(g, ci->ivar_types[i], &tmp))
           buf_puts(&tmp, "SpValue");
+        /* A member a ctor site hands nil holds it, so the value union does. */
+        if (tmp.p && cr_member_arg_may_nil(g, ci, i)) {
+          char *base = tmp.p;
+          Buf nb; memset(&nb, 0, sizeof nb);
+          if (strstr(base, " | ")) buf_printf(&nb, "(%s)?", base);
+          else buf_printf(&nb, "%s?", base);
+          free(base);
+          tmp = nb;
+        }
         char *s = tmp.p;
         if (!s) continue;
         int dup = 0;
@@ -37944,7 +38233,10 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
                      cr_ivar_gets_nilable_param(g, ci, ci->ivars[i]);
       int subskip = !ci->is_struct &&
                     cr_subclass_init_skips_ivar(g, ci, ci->ivars[i]);
-      int nilable = synth_init || nilparam || subskip ||
+      /* A Struct/Data member a constructor site hands nil holds it (Ruby's
+         member is a plain slot), so the declaration carries the nil arm. */
+      int member_nil = ci->is_struct && cr_member_arg_may_nil(g, ci, i);
+      int nilable = synth_init || nilparam || subskip || member_nil ||
                     (!ci->is_struct && !inherited &&
                      !cr_ivar_assigned_in_init(g, ci, ci->ivars[i]));
       /* A nil assigned through instance_variable_set (pre-scanned) widens the
@@ -37972,7 +38264,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
         buf_printf(b, "  %s : Array(SpStr)%s\n", ci->ivars[i], nilable ? "?" : "");
         continue;
       }
-      if (nilable) {
+      if (nilable && !ci->is_struct) {
         char ik[176];
         snprintf(ik, sizeof ik, "c%d@%s", (int)(ci - g->c->classes), ci->ivars[i]);
         nameset_add_copy(&g->nilable_ivars, ik);
@@ -38220,12 +38512,17 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
          argument needs no conversion and a read keeps the mutable handle. */
       if (cr_ivar_is_spstr(g, ci, ci->ivars[i]) &&
           (ci->ivar_types[i] == TY_STRING || ci->ivar_types[i] == TY_STRBUF)) {
-        buf_printf(&sig, "@%s : String | SpStr", ci->ivars[i] + 1);
+        /* ... and a member a ctor site also hands nil carries that arm. */
+        buf_printf(&sig, "@%s : %s", ci->ivars[i] + 1,
+                   cr_member_arg_may_nil(g, ci, i) ? "(String | SpStr)?"
+                                                   : "String | SpStr");
         continue;
       }
       Buf tmp; memset(&tmp, 0, sizeof tmp);
       cr_map_type(g, ci->ivar_types[i], &tmp);   /* known to succeed */
-      buf_printf(&sig, "@%s : %s", ci->ivars[i] + 1, tmp.p);  /* skip leading '@' */
+      /* A member a ctor site hands nil holds it (cr_member_arg_may_nil). */
+      buf_printf(&sig, "@%s : %s%s", ci->ivars[i] + 1, tmp.p,
+                 cr_member_arg_may_nil(g, ci, i) ? "?" : "");  /* skip leading '@' */
       free(tmp.p);
     }
     buf_printf(b, "  def initialize(%s)\n  end\n", sig.p ? sig.p : "");
@@ -38523,6 +38820,17 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
     for (int i = 0; i < nslots; i++) {
       Buf tmp; memset(&tmp, 0, sizeof tmp);
       if (!cr_ivar_slot_type(g, ci, i, &tmp)) { free(tmp.p); nslots = 0; break; }
+      /* A member a constructor site hands nil holds it (cr_member_arg_may_nil),
+         so the ctor parameter carries the nil arm too -- the declarations above
+         spell it the same way. */
+      if (cr_member_arg_may_nil(g, ci, i) && tmp.p && !cr_is_poly(ci->ivar_types[i])) {
+        char *base = tmp.p;
+        Buf nb; memset(&nb, 0, sizeof nb);
+        if (strstr(base, " | ")) buf_printf(&nb, "(%s)?", base);
+        else buf_printf(&nb, "%s?", base);
+        free(base);
+        tmp = nb;
+      }
       slots[i] = tmp.p;
     }
     Buf sig; memset(&sig, 0, sizeof sig);
@@ -38562,7 +38870,8 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
           const char *m = ci->ivars[i] + 1;
           int nilable_slot = cr_ivar_is_spstr(g, ci, ci->ivars[i]) ||
                              (!cr_is_poly(ci->ivar_types[i]) &&
-                              cr_ivar_gets_nilable_param(g, ci, ci->ivars[i]));
+                              (cr_ivar_gets_nilable_param(g, ci, ci->ivars[i]) ||
+                               cr_member_arg_may_nil(g, ci, i)));
           buf_printf(b, "    %s = changes.has_key?(:%s) ? changes[:%s]?%s : %s\n",
                      ci->ivars[i], m, m, nilable_slot ? "" : ".not_nil!",
                      ci->ivars[i]);

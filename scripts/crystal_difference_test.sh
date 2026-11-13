@@ -330,6 +330,22 @@ p [r.name, r.count]'
 # implicit-self reads) as one file, pinned against the committed .expected.
 expect_agree_file "struct_full" "test/crystal_struct.rb"
 
+# A Data/Struct member a constructor site hands a maybe-nil value holds the nil
+# (Ruby's member is a plain slot), so the emitted slot and ctor parameter are
+# `T?` and the read keeps its nil; a read that cannot hold nil keeps the
+# concrete slot (a missed gain, never a build error).
+expect_agree "data_struct_nil_member" 'D = Data.define(:a, :b)
+def maybe_nil(x) = x.zero? ? nil : x
+d = D.new(a: maybe_nil(0), b: 1)
+p d
+p d.a
+S = Struct.new(:x, :y)
+s = S.new(maybe_nil(0), 2)
+p s
+p s.x
+p [d].include?(D.new(a: maybe_nil(0), b: 1))' \
+  '@a : Int64?|@x : Int64?'
+
 # No array autosplat and a max block arity of 1 in Crystal; we destructure the
 # yielded pair in the block body instead.
 expect_agree "block_autosplat" '[[1,2],[3,4]].each { |a,b| p a+b }'

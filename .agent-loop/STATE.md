@@ -1,6 +1,45 @@
 # Loop state
 
-Last updated: 2026-11-13 (iteration 27 of the resumed loop: **`Data.define`** is
+Last updated: 2026-11-13 (iteration 28 of the resumed loop: **a nil member
+ARGUMENT to a `Data`/`Struct` constructor** — the assigned rung, measured at
+**3 PASSes** (the two assigned plus one the widening freed). Ruby's members
+hold whatever the constructor got, nil included, while the emitted class
+declared the analyzer's CONCRETE member type and the synthesized constructor
+took it, so `D.new(a: r(0), b: 1)` (`def r(x) = x.zero? ? nil : x`) and
+`S.new(t(1), r(0))` were build errors, as was `Key.new(digest: nil)`. The
+emitter now decides the fact ITSELF from every `S.new(...)`/`D.new(...)` site
+(positional index or keyword name), the way `cr_ivar_is_spstr` decides the
+mutable-String handle: `cr_member_arg_may_nil` asks `cr_value_may_nil_arg` of
+the argument — a nil literal, a conditional with a nil branch, a nilable
+local/ivar, a PARAMETER whose own call site hands nil (substituted per call
+site, so `t(5)` and `t(r(0))` differ, as Crystal's monomorphization does), or a
+user method whose tail may answer nil. Four spellings then read that one
+predicate: the ivar declaration `T?` (hence the reader), the Struct and Data
+constructor parameters, the Struct's `Enumerable(T)` element union, and
+`deconstruct_keys`' value union (`with`'s `.not_nil!` is dropped too). A poly
+member is already the boxed `SpValue` carrier and is left alone. The widening
+is GATED on the member's program-wide reads (the rule
+`cr_ivar_reads_accept_nil` applies to an ivar): a print argument, a
+nil/equality test, a conditional predicate, a `return`, or a store into a slot
+that already holds nil — a RECEIVER position is refused deliberately (the
+emitted member read is a plain Crystal call, with no `.not_nil!`), so `d.a.size`
+keeps the concrete slot as a missed gain rather than a build error, and the two
+whole-table scans per member are memoized. **2 REFUSED→PASS**
+(`data_ctor_nil_member_call_arg`, `puts_shared_member_reader` — both
+byte-identical to CRuby on every line of their Data AND Struct shapes) and 1
+**BUILDFAIL→PASS**: `if_ivar_generated_writer`, whose `Point = Struct.new(:x)`
+is built `Point.new(nil)` and then written `pt.x = 3`. The manifest delta is
+exactly those three programs (2,087 emitted; checked against HEAD's manifest
+over the whole corpus, not just the struct subset), a 595-program subset of
+every file mentioning `Struct.new`/`Data.define` re-ran with no other status
+change, and the ledger gained one `expect_agree` case (agree=111 refuse=17
+diverge=2). Gate green (manifest PASS, inventory PASS at 33 rows unchanged).
+Counts at HEAD: **PASS 1,949 / DIFF 33 / BUILDFAIL 103 / REFUSED 7,072**, for
+the driver's next full run to confirm. Recorded in
+`experiments/2026-11-13-nil-member-argument.md` and
+`docs/internals/crystal-backend.md`.
+
+Previous entry: 2026-11-13 (iteration 27 of the resumed loop: **`Data.define`** is
 emitted as an immutable value type — the assigned item, worth up to ten PASSes
 and measured at thirteen). The analyzer already registered a Data class
 (`register_struct_members` sets `is_struct` + `is_data`, adds readers and no
@@ -1687,43 +1726,52 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **a nil member ARGUMENT to a `Data`/`Struct` constructor** — a
-self-contained rung worth **2 measured PASSes**, both one seam past the Data
-support this iteration landed. `test/data_ctor_nil_member_call_arg` fails at
-`p(D.new(a: r(0_i64), b: 1_i64))` with `expected argument 'a' to 'D.new' to be
-Int64, not (Int64 | Nil)` (`def r(x) = x.zero? ? nil : x`), and
-`test/puts_shared_member_reader` fails at `Key.new(digest: nil)` with
-`expected argument 'digest' to 'Key.new' to be String, not Nil`. Ruby's Data and
-Struct members hold whatever the constructor is given, nil included, so the
-member SLOT (and the emitted ctor parameter) must be nullable when any call site
-can pass nil, and the READ must then keep its nil (`p d.a` prints nil; a later
-`.size` raises, as Ruby's does). The analyzer threads exactly this fact today
-for Integer/Float members only (`ClassInfo.ivar_nullable_int`, set by
-`struct_new_types_members_at` from a nil/defaulted argument); the rung is to
-carry it for EVERY member kind and spell `T?` in the Data ctor
-(`cr_ivar_slot_type`) and in the Struct constructor (`cr_emit_class`'s
-`!is_data` block), which also fixes the STRUCT half of the same program
-(`S.new(t(1), r(0))`). Size it on `test/data_ctor_nil_member_call_arg` first
-(both its Data and Struct lines). The other two iteration-27 exposures do NOT
-belong to this rung: `data_ivar_set_value_gc` stops on Ruby's
-`FrozenError#receiver` accessor (the emitted frozen model has no field for it),
-and `string_ivar_sequence_value` on a nil write into a `String | SpStr` ivar of a
-plain class (`H#a`'s `@r = (puts "a"; nil)`).
+Next: **a Struct constructor that does not pass every member** — a
+self-contained rung in the code this iteration just touched, worth **3-4
+measured PASSes**. Ruby fills the omitted members with nil (`Rec.new` on
+`Struct.new(:id, :name)` answers `#<struct Rec id=nil, name=nil>`, and
+`S.new(1)` leaves `y=nil`), while the emitted Crystal class has only the
+all-members constructor, so the call site stops on the named refusal "a Struct
+constructor that does not pass every member" (`cr_emit_call`, the
+`argc != nivars` arm) — 11 corpus programs hit it, of which FOUR have that as
+their SOLE obstacle (`test_struct_int_member_unboxed`: `Rec.new`;
+`test_poly_ivar_set_frozen`: `S.new(1)`; `test_defined_ivar_attr_writer`;
+`test_struct_kw`) and `test_struct_inherit` (2 obstacles) is next. TWO shapes,
+and the short POSITIONAL one is the cheaper half (3 of the 4 sole-obstacle
+programs): the class's constructor becomes
+`def initialize(@id : Int64? = nil, @name : String? = nil)` — every member of
+such a class is nilable, which is exactly the fact iteration 28 landed
+(`cr_member_arg_may_nil` decides the slot, its four spelling sites and the
+read-safety gate). Extend that predicate with its third arm: a ctor site that
+OMITS the member (a positional count below `nivars`, no splat anywhere in the
+argument list) makes the member nilable, and lift the refusal. The second shape
+is `Struct.new(..., keyword_init: true)` (`test_struct_kw`, `test_struct_issue_3079`,
+`test_struct_float_member_nil`, `test_struct_string_member_handle`,
+`test_reader_override_struct_member` — the keyword-hash shape the arity arm
+also catches): it needs `ClassInfo.kw_init` (the analyzer records the argument
+node; the crystal emitter never reads it today) recognised so the class emits a
+keyword constructor `def initialize(*, @a : T? = nil, ...)` instead of (or
+beside) the positional one, and Ruby's rules apply: a keyword ctor rejects
+positional arguments. Measure the positional half on
+`test/struct_int_member_unboxed` (`Rec.new` with no arguments) and
+`test/poly_ivar_set_frozen` (`S.new(1)`) FIRST, and keep the existing named
+refusal for a shape the model cannot spell. Data's short POSITIONAL list must
+STAY an error: Ruby raises `ArgumentError: missing keyword: :b` there
+(`D.new(1)`), so only Struct gains optional parameters.
 
-Do not re-measure: `test/boxed_dir_io_names` — the fresh-literal cast gate is
-cheap, but its next seam is Ruby's `Dir#fileno`, which Crystal's Dir cannot
-answer (no fd accessor), so it cannot PASS without a synthetic value;
-`test/poly_call_unanswered_unrelated_class` needs the analyzer's return-union
-model (a call no member answers); `test/hash_chunk_pair_params` seams are a Tuple
-read at an Int64 literal index (`kv[1_i64]` loses the element type) AND then an
-auto-splat of a 2-parameter block over a non-uniform array, with more behind
-them. `test/call_arg_int_to_obj_cast` was sized at iteration 26 and is a
-1-program rung: `def maybe_holder(flag)` emits `Holder | Wrapper` (Crystal does
-not fold `flag == 0`), the unannotated `def consume_holder(h)` is monomorphized
-`h : Holder | Wrapper`, and `h.name()` fails on the `Wrapper` member; hand-
-patching `h = maybe_holder(0_i64).as(Holder)` prints CRuby's `h0` byte-
-identically, but the general form needs a union-of-program-classes dispatch (the
-parked emitted-union-member model).
+Do not re-measure (sized at iteration 28): `test_struct_member_arg_rooted`'s
+next seam is `undefined method 'name' for Int64 (compile-time type is (Int64 |
+Pair))` — the parked emitted-union-member model, not a ctor issue;
+`test_data_ivar_set_value_gc` stops on Ruby's `FrozenError#receiver` accessor
+(one program, and the answer must carry the frozen object's own type through
+the rescue binding — the class-value model, not a runtime field). The rest of
+the pre-existing do-not-measure list still stands: `test/boxed_dir_io_names`
+(needs `Dir#fileno`), `test/poly_call_unanswered_unrelated_class` (the analyzer
+return-union model), `test/hash_chunk_pair_params` (a Tuple read at an Int64
+literal index then an auto-splat), and `test/call_arg_int_to_obj_cast` (a
+union-of-program-classes dispatch; `h = maybe_holder(0_i64).as(Holder)` prints
+CRuby's `h0` byte-identically, but the general form is the parked union-member
+model).
 
 Superseded item (measured at iteration 25 and PARKED — do not re-measure): a
 zero-argument `fetch_values` on a poly receiver
