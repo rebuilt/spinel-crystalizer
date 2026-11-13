@@ -21537,3 +21537,31 @@ The manifest delta is exactly that one program, and a one-program corpus-harness
 run reports PASS. No DIFF is created and the 33-row inventory is unchanged.
 Gate green (manifest PASS at 9,159 programs / 2,068 emitted, inventory PASS at
 33 rows, ledger agree=109 refuse=18 diverge=2).
+
+## Phase: a yielded empty-array local is widened by the block's foreign push
+
+Ruby hands ONE array to a yielded block: `def with_cleanup; log = []; yield log;
+ensure log << :cleaned; end` called as `with_cleanup { |l| l << "kept" }` makes
+`l` and `log` the same array, and a String pushed through either name widens it
+in place. Crystal types the array once, and the emitter's element decision
+(`cr_find_pushed_elem`) only counts pushes written in the DECLARATION's own
+scope, so `log` was declared `Array(Symbol) = [] of Symbol` while the caller's
+block stored `String | Symbol | Nil` into it — no `sp_store_any` overload
+matches that pair, and `test/inlined_return_under_ensure` was a build error.
+
+`cr_yield_push_widens` closes the flow: for a call with a block whose callee
+`yield`s a local bound to an empty array literal, it looks inside the block for
+a `<<`/`push`/`append`/`unshift`/`prepend` on the matching block parameter whose
+argument kind disagrees with the local's own pushed kind (and has an `sp_box`
+overload), and pins that local into the boxed-carrier set. The declaration then
+spells `Array(SpValue) = Array(SpValue).new`, the block parameter is inferred
+from the yield, and the store's `sp_store_any` boxes each value. The pass runs
+BEFORE the callee's positional-parameter guard, because a block-only method
+(`def f(&)`) has no positional parameters and the existing yield-flow block is
+never reached for it.
+
+`test/inlined_return_under_ensure` is BUILDFAIL→PASS, byte-identical to its
+`.expected`. The manifest delta is exactly that one program — no other emitted
+program's text changed, so no baselined PASS can move. No DIFF is created and
+the inventory is unchanged. Gate green (manifest PASS at 9,159 programs / 2,068
+emitted, inventory PASS, ledger agree=109 refuse=18 diverge=2).

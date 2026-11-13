@@ -6724,6 +6724,49 @@ static int cr_acc_seed_widens(CrGen *g, int seed, int blk, const char *accn) {
   return 0;
 }
 
+/* An empty-array local YIELDED to a block that pushes a foreign element.
+   `def with_cleanup; log = []; yield log; ensure log << :cleaned; end` bound
+   in its own scope to Symbol, but the CALLER's block does `log << "kept"` on
+   the same array, and Ruby widens the one array in place. The declaration's
+   push evidence only sees same-scope pushes, so the carrier would be
+   Array(Symbol) and the block's store would fail to build (no sp_store_any
+   overload takes a String|Symbol|Nil). A disagreeing BOXABLE pushed kind pins
+   the local into the boxed carrier, whose store arm boxes the value. */
+static int cr_yield_push_widens(CrGen *g, Scope *callee, const char *lname,
+                                int blk, const char *bname) {
+  if (!callee || !lname || !bname || blk < 0) return 0;
+  TyKind et = TY_UNKNOWN; int wid = 0, rid = -1; TyKind rk = TY_UNKNOWN;
+  const char *why = NULL; int allarr = 0;
+  cr_find_pushed_elem(g, lname, callee, &et, &wid, &rid, &rk, &why, &allarr);
+  if (wid || rid >= 0) return 0;                 /* already widened or refused */
+  if (et == TY_UNKNOWN || et == TY_POLY) return 0;
+  int body = nt_ref(g->nt, blk, "body");
+  Scope *bs = body >= 0 ? comp_scope_of(g->c, body) : NULL;
+  if (!bs) return 0;
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    if (comp_scope_of(g->c, id) != bs) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm) continue;
+    if (!(sp_streq(nm, "<<") || sp_streq(nm, "push") || sp_streq(nm, "append") ||
+          sp_streq(nm, "unshift") || sp_streq(nm, "prepend"))) continue;
+    int recv = nt_ref(g->nt, id, "receiver");
+    if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, recv, "name");
+    if (!rn || !sp_streq(rn, bname)) continue;
+    int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+    for (int a = 0; a < argc; a++) {
+      if (argv[a] < 0 || nt_kind(g->nt, argv[a]) == NK_SplatNode) continue;
+      TyKind at = comp_ntype(g->c, argv[a]);
+      /* A value with no concrete spelling (a union/opaque kind) has no home in
+         a concrete carrier either, so it widens the same way. */
+      if (at != TY_UNKNOWN && cr_same_scalar_kind(at, et)) continue;
+      if (cr_boxable_elem(at)) return 1;
+    }
+  }
+  return 0;
+}
+
 static void cr_scan_pin_flow(CrGen *g) {
   for (int id = 0; id < g->nt->count; id++) {
     if (nt_kind(g->nt, id) != NK_CallNode) continue;
@@ -6815,6 +6858,30 @@ static void cr_scan_pin_flow(CrGen *g) {
     Scope *callee = cr_callee_scope(g, nm,
                                     recv < 0 ? TY_UNKNOWN : comp_ntype(g->c, recv),
                                     recv < 0);
+    /* An empty-array local YIELDED to this call's block: Ruby hands the one
+       array over, so a foreign kind pushed onto the block parameter widens the
+       CALLEE's local in place. The declaration's push evidence only sees pushes
+       written in the callee's own scope, so the carrier would be the concrete
+       kind and the block's store would have no overload. Pin the local boxed.
+       Runs before the parameter guard: a block-only method (`def f(&)`) has no
+       positional parameters yet still yields. */
+    if (callee && blk >= 0 && bpreqs && bpn > 0 &&
+        !(callee->name && callee->name[0] == '_' && callee->name[1] == '_')) {
+      for (int y = 0; y < g->nt->count; y++) {
+        if (nt_kind(g->nt, y) != NK_YieldNode) continue;
+        if (comp_scope_of(g->c, y) != callee) continue;
+        int yargc = 0; const int *yargs = call_args(g->nt, y, &yargc);
+        for (int j = 0; j < yargc && j < bpn; j++) {
+          if (nt_kind(g->nt, yargs[j]) != NK_LocalVariableReadNode) continue;
+          const char *rn = nt_str(g->nt, yargs[j], "name");
+          const char *bn0 = nt_str(g->nt, bpreqs[j], "name");
+          if (!rn || !bn0) continue;
+          if (!cr_local_binds_empty_array(g, callee, rn)) continue;
+          if (cr_yield_push_widens(g, callee, rn, blk, bn0))
+            cr_pin_add_scope(g, &g->poly_arrays, callee, rn);
+        }
+      }
+    }
     if (!callee || !callee->pnames) continue;
     if (callee->name && callee->name[0] == '_' && callee->name[1] == '_') continue;
     for (int a = 0; a < argc && a < callee->nparams; a++) {

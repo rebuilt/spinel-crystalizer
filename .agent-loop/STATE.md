@@ -1,6 +1,36 @@
 # Loop state
 
-Last updated: 2026-11-13 (iteration 21 of the resumed loop: a SCALAR
+Last updated: 2026-11-13 (iteration 22 of the resumed loop: an empty-array
+local YIELDED to a block is widened by a FOREIGN push through the block
+parameter. `test/inlined_return_under_ensure`'s `with_cleanup` binds
+`log = []` and yields it, while the caller's block does
+`log << guard(2) { "kept" }` where `guard` answers `String | Symbol | Nil`.
+`cr_find_pushed_elem` only counts pushes written in the DECLARATION's own
+scope (here `log << :cleaned` in the `ensure`, a Symbol), so the carrier was
+`Array(Symbol)` and the block's `sp_store_any` had no overload for the value
+union. The new `cr_yield_push_widens` looks, for every call with a block whose
+callee yields a local bound to an EMPTY array literal, inside the block for a
+`<<`/`push`/`append`/`unshift`/`prepend` on the matching block parameter whose
+argument kind disagrees with the local's own pushed kind (and has an `sp_box`
+overload), and pins that local into the boxed carrier. The pass runs BEFORE the
+callee's `!callee->pnames` guard because `def with_cleanup(&)` has no
+positional parameters, so the existing yield-flow block never reaches it.
+Measured first: hand-patching ONLY the carrier to
+`Array(SpValue) = Array(SpValue).new` builds and matches CRuby byte for byte.
+`test_inlined_return_under_ensure` BUILDFAIL→**PASS**; the manifest delta is
+exactly that one program (no other emitted text changed), and a 6-program
+targeted subset (the target plus the inlined-ensure and empty-array-argument
+neighbours) reports 5 PASS / 1 unchanged REFUSED. No new DIFF, inventory
+untouched. Gate green (manifest PASS at 9,159 programs / 2,068 emitted,
+inventory PASS, ledger agree=109 refuse=18 diverge=2). Counts at HEAD: **PASS
+1,929 / DIFF 32 / BUILDFAIL 105 / REFUSED 7,091**, for the driver's next full
+run to confirm. Recorded in
+`experiments/2026-11-13-yielded-empty-array-widens.md`. The adoption notes
+below still stand: the next ADOPTION must confirm the driver's run counts and
+reconcile the three stale inventory rows (`test_dir_entries_children`,
+`test_ivar_recv_before_boxed_index_user_brackets`, `test_dir_full_surface`).
+
+Previous entry: 2026-11-13 (iteration 21 of the resumed loop: a SCALAR
 multiple-assignment right side with an already-declared target follows Ruby's
 `[value, nil, …]` rule. `test/masgn_param_target_widens.rb`'s
 `def scal(x); a, x = 4; p [a, x]; end` emitted `a, x = 4_i64`, which Crystal
@@ -1480,25 +1510,45 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **`test/inlined_return_under_ensure`'s boxed-array store matches no
-`sp_store_any` overload** — the build error is `expected argument #2 to
-'sp_store_any' to be Symbol, not (String | Symbol | Nil)`. Measured at
-iteration 970 (the error is exact; do not re-measure the first error): the
-receiver is emitted as an `Array(Symbol)` carrier while the stored value is the
-union `String | Symbol | Nil`, which matches neither
-`sp_store_any(a : Array(SpValue), x)` nor the `forall T (a : Array(T), x : T)`
-overload — the two whose text is in the unconditional prelude around
-`codegen_crystal.c` 45216. The store site is the boxed-store arm near the
-`sp_store_any(` emit (codegen_crystal.c ~20264-20301) and `cr_emit_boxed`. The
-program is REFUSED in the frozen baseline, so a fix is a 1 PASS gain
-(REFUSED→PASS). Start by emitting the program and reading which arm chose
-`Array(Symbol)`: either the VALUE is boxed (`cr_emit_boxed`) into an
-`Array(SpValue)` carrier — the shape iterations 703/709/715 use for a foreign
-push — or the carrier widens. Gate it so no emission that builds today moves,
-regenerate the manifest, re-run the complete changed set, and check the
-program's NEXT seam before landing.
+Next: **a String/Integer KEY stored into a Symbol-keyed hash literal must widen
+that literal's key type** — the two-program BUILDFAIL cluster
+`expected argument #1 to 'Hash(Symbol, String)#[]=' to be Symbol, not String`
+in the survey over run `.agent-loop/corpus/20261113-063513`
+(`test_hash_store_via_local_from_param_element`,
+`test_nested_hash_param_store_other_key`; 2 programs, so 2 PASS is the upper
+bound). The shapes: `r = block[:attrs].dup; r["y"] = "2"` (a store through a
+DUP of a hash element) and `h[:attrs]["y"] = "2"` / `opts[:meta][1] = :one`
+(a store into a nested literal, and an Integer key beside Symbol keys). Ruby
+hashes take any key; Crystal's `Hash(Symbol, V)#[]=` rejects the String, so the
+literal the callers pass must be emitted as the boxed/poly-keyed carrier. The
+VALUE side of this family was measured at iteration 714 and PARKED (a boxed
+value needs mutable-String IDENTITY); the KEY side does not, so start there.
 
-Adoption notes (the frozen baseline is from iteration 917, so it lags ~56
+Suggested route, in this order:
+1. Emit both programs (`bin/spinel --target crystal test/<t>.rb -S`) and find
+   which wedge declares the literal `Hash(Symbol, String)` — the hash-literal
+   wedges in the local-write arm (near `cr_find_stored_kv`), the K/V pin
+   wedges `cr_scan_pin_flow`/`cr_stored_array_v`, and `cr_mark_hash_box`
+   (the boxed-literal marker the emission arm reads).
+2. Hand-patch the emitted `.cr` of the SMALLER program to the carrier you
+   intend (`Hash(SpValue, SpValue)` with `sp_box` on the key, or the poly-keyed
+   `SpStrPolyHash` model if a read side needs it) and prove byte-identical
+   output against `test/...rb.expected` BEFORE writing the emitter code. If the
+   hand-patch shows the NEXT seam is a read of the boxed key (a `keys`/`each`/
+   comparison site), record that and park the rung instead of landing a
+   partial.
+3. Gate the widening on the literal being the hash whose STORE disagrees (the
+   same evidence style `cr_literal_store_widens` uses for arrays): follow a
+   `.dup`/`.clone`/`fetch`/`[]` binding back to the element, and only widen
+   when the key kind is a BOXABLE scalar. Do not widen a hash whose key kind
+   already matches, and do not touch the value kind — iteration 714's three
+   DIFFs came from exactly that.
+4. Regenerate the emission manifest, diff it (it must name only the programs
+   you meant), re-run the complete changed set through the corpus harness, and
+   check both programs' NEXT seam before landing. Add an inventory row if a
+   changed program turns DIFF.
+
+Adoption notes (the frozen baseline is from iteration 917, so it lags ~57
 iterations of gains): the next ADOPTION must confirm the driver's run counts and
 reconcile three stale inventory rows — `test_dir_entries_children` (PASS,
 error-message-text), `test_ivar_recv_before_boxed_index_user_brackets` (PASS;
