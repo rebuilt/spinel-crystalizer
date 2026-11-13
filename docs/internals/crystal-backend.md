@@ -21076,3 +21076,26 @@ with the target the only transition: 0 PASS regressions, 0 new DIFF. Counts at
 HEAD read **PASS 1,891 / DIFF 32 / BUILDFAIL 109 / REFUSED 7,125**. Residual
 (reached by no corpus program): a `super` inside an included module, and a block
 on a `super` whose parent is an emitted class, stay refused by name.
+
+Iteration 959 (M3): the general block-`super` rung. `cr_super_ok` refused every
+`super` carrying a block up front; a LITERAL block (`super { ... }`,
+`super(args) { ... }`) is exactly the block the parent's `yield` runs, so it is
+now accepted when the resolved parent yields it — the explicit-argument
+"yielding superclass method" refusal is gated on `!plain_block` (Ruby forwards
+the caller's block for a blockless `super(args)`, and there is none), and
+`&block`/`&method(...)` arguments keep their old named refusal. The
+`NK_SuperNode` arm now appends the block through `cr_emit_block`, like the
+forwarding arm iteration 958 widened. A third measured shape became a NAMED
+REFUSAL instead of an exposure: a bare `super` in a method the analyzer marks
+yielding (emitted `def m(a, &)`) is unresolvable in Crystal when the parent
+takes a block (`undefined method 'm' for Object`; only an explicit
+`super(a) { |*x| yield(*x) }` would forward it), so `test/super_into_returning_yield`
+stays REFUSED. Three REFUSED→PASS (`test/bundle_classd_48`,
+`test/super_literal_block_explicit_return`,
+`test/super_literal_block_yielding_parent`), all byte-identical to CRuby; the
+manifest delta is exactly those three programs and the 579 corpus programs
+whose source mentions `super` re-ran with no other transition and 0 PASS
+regressions. Counts at HEAD read **PASS 1,894 / DIFF 32 / BUILDFAIL 109 /
+REFUSED 7,122**. Residual (reached by no corpus program): the wrapper-block
+spelling for a captured block, `&`-arguments, a `super` inside an included
+module, and a block on a super whose parent is a builtin Ruby class.

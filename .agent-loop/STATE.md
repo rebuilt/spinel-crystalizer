@@ -1,6 +1,28 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 958: `test/super_to_object_method` is
+Last updated: 2026-11-12 (iteration 959: the general block-`super` rung.
+`cr_super_ok` refused every `super` carrying a block up front; a LITERAL block
+(`super { ... }`, `super(args) { ... }`) is exactly the block the parent's
+`yield` runs, so it is accepted when the resolved parent (or the program's
+Object method) yields. The explicit-argument "yielding superclass method"
+refusal is gated on `!plain_block` (Ruby forwards the caller's block for a
+blockless `super(args)`, and there is none), a literal block over a
+non-yielding parent keeps a named refusal, and `&block`/`&method(...)`
+arguments keep the old one. `NK_SuperNode` now appends the block through
+`cr_emit_block` like the forwarding arm iteration 958 widened. A third measured
+shape became a NAMED REFUSAL rather than an exposure: a bare `super` in a
+method the analyzer marks yielding (emitted `def m(a, &)`) is unresolvable in
+Crystal when the parent takes a block (`undefined method 'm' for Object`; only
+an explicit `super(a) { |*x| yield(*x) }` forwards it), so
+`test/super_into_returning_yield` stays REFUSED. Measured: three REFUSED→PASS
+(`test/bundle_classd_48`, `test/super_literal_block_explicit_return`,
+`test/super_literal_block_yielding_parent`), all byte-identical to CRuby; the
+manifest delta is exactly those three programs and the 579 corpus programs
+whose source mentions `super` re-ran with 0 regressions and 0 new DIFF. Gate
+green. Counts at HEAD: **PASS 1,894 / DIFF 32 / BUILDFAIL 109 / REFUSED
+7,122**. See `experiments/2026-11-12-general-block-super.md`.)
+
+Previous entry: 2026-11-12 (iteration 958: `test/super_to_object_method` is
 REFUSED→PASS. A class written with no superclass has Ruby's Object as its
 parent, and the emitter spells it as a bare Crystal `class A`, whose ancestor
 chain ends at Crystal's `Object` — which IS the class a program's `class Object`
@@ -1107,31 +1129,23 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **the general block-`super` rung** — a plain block on a `super` whose
-resolved parent is an EMITTED class (or the program's Object). Measured at 958
-over the corpus: `test/bundle_classd_48` has exactly ONE obstacle in the whole
-program (`super { puts "from child" }` over a parent that yields),
-`test/super_literal_block_explicit_return` has two (`super(n) { "text" }` — the
-EXPLICIT-argument form plus a block — and `super { :symbol }`), and
-`test/super_literal_block_yielding_parent` has seven (all block-super). The
-pieces:
-
-(a) `cr_super_ok`'s block handling: accept `NK_BlockNode` when the resolved
-parent Scope yields, instead of refusing every block up front. For an emitted
-parent, that is the chain walk's `ps->yields`; the Object branch already does
-this (`cr_super_object_parent`). The existing
-`argc >= 0 && ps->yields` refusal ("explicit arguments to a yielding superclass
-method") is only right for a BLOCKLESS explicit-arg super — Ruby forwards no
-block there — so it must be skipped when the call carries its own block (the
-parent's `yield` then runs the literal block, not the caller's).
-
-(b) the emitter: `NK_SuperNode` (explicit args) must append the block through
-`cr_emit_block` too, like the `NK_ForwardingSuperNode` arm 958 landed.
-
-Do NOT extend it to `&block`/`&method(...)` arguments or to a `super` inside an
-included module (each is its own measured seam: `super_block_yields_on` and
-`zsuper_fills_parent_rest_block` also need block parameters / keyword+rest
-parameters). Verify with a hand patch first; expected ~3 PASS.
+Next: **the captured-block `super` wrapper** — the named refusal this iteration
+added ("a bare `super` forwarding a captured block to a yielding superclass
+method") is the ONLY remaining obstacle in `test/super_into_returning_yield`
+(measured with `SPINEL_CRYSTAL_WHYS=1`: `unsupported=1`). Crystal cannot
+resolve `super` at all inside a method emitted `def m(a, &)` when the parent
+takes a block, but `super(<forwarded params>) { |*__sp_super| yield(*__sp_super) }`
+works, probed with one and two yielded values. The pieces: (a) `cr_super_ok`
+accepts this shape when the enclosing method's parameter list can be spelled
+from its def node — required and optional parameter NAMES, no rest/keyword/
+block parameter (each of those keeps the refusal); (b) the
+`NK_ForwardingSuperNode` arm emits that explicit argument list plus the
+wrapper block when the parent yields and the method captures a block, and a
+verbatim bare `super` otherwise; (c) a parent that takes no block keeps the
+verbatim spelling. The sibling programs with the same refusal
+(`test_super_block_yields_on`, `test_super_into_yielding_parent`) also need
+block parameters / explicit-arg supers and keyword+rest parameters, so this
+rung buys exactly the one PASS. Verify with a hand patch first.
 
 Then (unchanged): residual of iteration 957 (reached by no corpus program): only
 the multi-argument `concat` arm asks `cr_recv_is_self_hold_boxed`; the other
@@ -1146,7 +1160,15 @@ module stays refused even when the program defines the Object method, because
 the includer's ancestor between the module and Object cannot be proven
 statically; and a block on a `super` whose parent is a BUILTIN Ruby class
 (`class S < String`) keeps the old refusal, since the Object fallback is
-withheld there (`self->parent >= 0`).
+withheld there (`self->parent >= 0`). The block-over-an-EMITTED-parent half is
+closed at 959.
+
+Residual of iteration 959 (reached by no corpus program): an explicit-arg
+`super(args) { ... }` whose parent ALSO has an optional parameter Ruby would
+fill is accepted on the argument count alone (the parent's own optional fill is
+Crystal's too); and the wrapper spelling of the NEXT item needs the enclosing
+method's whole parameter list, so a rest/keyword/block parameter there keeps
+the refusal.
 
 Exposures of iteration 956 (each was REFUSED at the 1,882 baseline, so none is a
 regression): `test_kernel_reopen_public_receiver` and

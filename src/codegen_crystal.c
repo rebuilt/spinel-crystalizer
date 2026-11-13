@@ -13658,7 +13658,10 @@ static int cr_super_ok(CrGen *g, int id, int argc) {
     if (r > 0) return 1;
     if (r < 0) return 0;
   }
-  if (blk >= 0) {
+  if (blk >= 0 && !plain_block) {
+    /* An `&block` / `&method(...)` argument keeps its own refusal; a LITERAL
+       block (`super { ... }`) is the block the parent's `yield` runs, so it is
+       translated verbatim once the parent is known to yield it. */
     cr_mark_unsupported(g, id, "a `super` with a block argument");
     return 0;
   }
@@ -13755,18 +13758,39 @@ static int cr_super_ok(CrGen *g, int id, int argc) {
       cr_mark_unsupported(g, id, "a `super` whose argument count does not match the superclass method");
       return 0;
     }
-    if (argc >= 0 && ps->yields) {
+    if (plain_block && !ps->yields) {
+      /* The literal block would be passed to a method that never yields it: Ruby
+         accepts the call and never runs the block, while Crystal refuses a block
+         on a method that takes none. */
+      cr_mark_unsupported(g, id,
+          "a `super` with a block to a method that takes no block");
+      return 0;
+    }
+    if (argc >= 0 && ps->yields && !plain_block) {
       /* `super(args)` does NOT forward the block in Ruby either -- the parent's
          yield would LocalJumpError -- and Crystal rejects the blockless call at
-         compile time. Refuse rather than emit either failure. */
+         compile time. Refuse rather than emit either failure. A LITERAL block
+         is the exception: the parent's `yield` runs THAT block. */
       cr_mark_unsupported(g, id, "a `super` with explicit arguments to a yielding superclass method");
       return 0;
     }
-    if (ps->yields && !me->yields) {
+    if (ps->yields && !me->yields && !plain_block) {
       /* bare super forwards the CALL's block, but the emitter only gives this
          method a block signature when its own body yields; a non-yielding
          method has no guaranteed block to forward. */
       cr_mark_unsupported(g, id, "a `super` to a yielding method from a method that takes no block");
+      return 0;
+    }
+    if (argc < 0 && me->yields && ps->yields) {
+      /* The enclosing method CAPTURES its block (`def m(&)`), so Ruby's bare
+         `super` forwards that block on to the yielding parent. Crystal 1.21
+         cannot resolve a `super` inside a method that declares a block
+         parameter when the parent takes a block at all ("undefined method ...
+         for Object"), and only an explicit `super(args) { |*a| yield(*a) }`
+         would forward it. That spelling needs the enclosing method's whole
+         parameter list, so it stays a named refusal for now. */
+      cr_mark_unsupported(g, id,
+          "a bare `super` forwarding a captured block to a yielding superclass method");
       return 0;
     }
     if (argc < 0 && me->yields && !ps->yields) {
@@ -15397,6 +15421,13 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
         cr_emit_expr(g, argv[i], b);
       }
       buf_puts(b, ")");
+      /* A LITERAL block on the explicit-argument form (`super(n) { ... }`) is
+         the block the parent's `yield` runs; cr_super_ok accepted it only when
+         the parent yields (or the program's Object method does). */
+      int sblk = nt_ref(g->nt, id, "block");
+      if (sblk >= 0)
+        cr_emit_block(b, g, sblk, 0, -1,
+                      g->cur_meth && g->cur_meth->name ? g->cur_meth->name : NULL);
       return;
     }
     case NK_ForwardingSuperNode: {
