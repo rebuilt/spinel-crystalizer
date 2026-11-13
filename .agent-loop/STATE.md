@@ -1,6 +1,36 @@
 # Loop state
 
-Last updated: 2026-11-13 (iteration 30 of the resumed loop: **a `keyword_init:
+Last updated: 2026-11-13 (iteration 31 of the resumed loop: **the class value of
+a `keyword_init: true` Struct** — the exposure iteration 30 created, and the
+measured one-program gain). Ruby asks the Struct metaclass whether it takes
+keywords (`true` for a keyword class, `nil` for a plain one; a Data class has no
+such method and raises NoMethodError) and puts the same fact in the class
+value's INSPECT only: `p K`, `p K.inspect` and `p k.class` render
+`K(keyword_init: true)`, while `#name`, `#to_s` and `"#{K}"` stay the bare
+`K` — the `.expected` file (CRuby) is the oracle, and the handoff's "to_s carries
+the suffix" was wrong. Three pieces, all decided statically: the pre-pass
+`cr_mentions_kw_init_pred` makes every emitted pure Struct class answer
+`def self.keyword_init?` (`true`/`nil` from `cr_struct_kw_init`, inherited,
+suppressed by a program-defined one, and NOT emitted for Data); the class-value
+`name`/`to_s`/`inspect` fold appends `(keyword_init: true)` to `inspect` only;
+and a suffix-rendering class value uses the gated `SpKwClassName` shim (inspect
+suffixed, `to_s`/`name` bare) — for a bare `K` as a DIRECT `p`/`pp` argument
+(`cr_const_kw_print_arg`; puts/print call `to_s` and keep the old path) and for
+an instance's `.class` whose receiver traces to a `K.new(...)` site
+(`cr_recv_new_ci`: a local with one write, or a direct constructor call).
+`test/struct_keyword_init_inspect` BUILDFAIL→**PASS**, byte-identical to CRuby
+on all 21 lines; the manifest delta is exactly that program (the singleton
+method is gated on the program calling the predicate — the other five such
+programs are REFUSED and emit nothing — and the shim on a suffix-rendering
+site), and all 59 corpus programs spelling `keyword_init:` re-ran with no other
+status change. The difference ledger gained one `expect_agree` case
+(`struct_kw_class_value`, agree=112). Gate green (manifest PASS, inventory PASS
+at 33 rows, no row owed). Counts at HEAD: **PASS 1,954 / DIFF 33 / BUILDFAIL
+103 / REFUSED 7,067**, for the driver's next full run to confirm. Recorded in
+`experiments/2026-11-13-kw-init-class-render.md` and
+`docs/internals/crystal-backend.md`.
+
+Previous entry: 2026-11-13 (iteration 30 of the resumed loop: **a `keyword_init:
 true` Struct constructor** — the assigned rung, measured at **3 PASSes**. Ruby's
 keyword Struct takes its members BY KEYWORD: a positional list raises
 `wrong number of arguments`, every keyword the site omits is nil, and an
@@ -1804,37 +1834,35 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **the class-value rendering of a `keyword_init: true` Struct** — the
-exposure iteration 30 created, and a measured one-program gain. At HEAD
-`test/struct_keyword_init_inspect` is a BUILDFAIL whose FIRST error is
-`undefined method 'keyword_init?' for K.class`; the emitted program already folds
-every other class-value render, so the work is bounded to two spellings:
+Next: **the Struct ivar SURFACE for an `instance_variable_set`-created ivar**
+(`test/poly_ivar_set_frozen`, worth 1 PASS; sized at iteration 29, so do not
+re-measure the shape). At HEAD the program's FIRST obstacle is still
+`test/poly_ivar_set_frozen.rb:5: a Struct constructor that does not pass every
+member`: the analyzer registers `@z` as an extra ivar on `S = Struct.new(:a)`
+(the `instance_variable_set(:@z, 1)` inside an `each` block), so `nivars` is 2
+while Ruby's member list is `[:a]`, and `S.new(1)` trips the ctor gate. The rung
+is two halves that must land together:
 
-  p K.name                                    # "K"          (NO suffix)
-  p K.to_s, p K.inspect, p K, "#{K}"          # K(keyword_init: true)
-  p K.keyword_init?                           # true   (false for J)
-  p k.class.inspect / .to_s                   # K(keyword_init: true)
+1. every RUBY-MEMBER surface of a Struct class uses the MEMBER count
+   (`ci->nmembers`), not `ci->nivars`: the synthesized (positional and keyword)
+   `initialize`, `def self.members`, `to_a`/`values`, `to_h`, `each`/
+   `each_with_index`, `==`, `[]`/`[]=`, `dig`, `deconstruct_keys` and the
+   `Enumerable(T)` element union — an `attr_writer`'s or an
+   `instance_variable_set`'s ivar is NOT a Ruby member (`P3.new(1).to_a` is
+   `[1]`, not `[1, nil]`);
+2. the per-class `sp_ivar_get`/`sp_ivar_set` helpers (currently emitted only for
+   non-Struct classes, `cr_emit_class`) cover a Struct's EXTRA ivars, restricted
+   to `ivar_set_names`, so `o.instance_variable_set(:@new_slot, 5)` and
+   `o.instance_variable_get(:@z)` work on a boxed Struct receiver and the
+   FrozenError check still runs (the program's freeze path).
 
-Measured with a hand-patched emitted `.cr` (iteration 30, and NOT re-measured
-since): adding `def self.keyword_init?; true; end` / `false` to `K`/`J` alone
-BUILDS the program and the only remaining diff is the missing
-`(keyword_init: true)` suffix on `to_s`/`inspect`/interpolation (lines 3-4 and
-11-13 of the run) — `name` already matches, and `k.class...` go through the same
-`sp_class_of_exc`/`SpClassName` spelling. So the pieces are: (1) a
-`kw_init`-answering class-value reader (`cr_struct_kw_init` gives the inherited
-fact; a Data answers NoMethodError in Ruby, so do not give it one), and (2) the
-suffix on the class-value `to_s`/`inspect`/interpolation render, gated on the
-constant resolving to a program Struct whose `cr_struct_kw_init` is 1 — the
-`p K.name` fold must stay bare. The rendering is a STATIC fold at the call site
-(the emitted program shows `p("K")` for `p K.name`, so the same arm supplies the
-other strings); nothing here should touch an instance's own `to_s`.
-Beware the five other `keyword_init?` users that also stop on other seams
-(`test/boxed_class_names.rb`, `test/builtin_arity_reach.rb`,
-`test/struct_block_bare_self_calls.rb`, `test/struct_conformance_wave.rb`,
-`test/struct_methods.rb`) — measure the whole set after the change; expect
-struct_keyword_init_inspect to be the only gain (its expectation file is the
-oracle, and `p K` must print `K(keyword_init: true)` with no quotes while
-`p K.name` prints `"K"`).
+Measure the whole `instance_variable_set` + `Struct.new` family (iteration 785's
+and 909's programs too) for PASS regressions before landing; the rung may not
+turn `test_defined_ivar_attr_writer` into a DIFF (it stays REFUSED: `defined?`
+of an ivar is a RUNTIME check in CRuby and the emitter answers it statically —
+see the iteration-29 notes below), and the `attr_writer`-only shape must not
+start storing through the new surface.
+
 
 Measured at iteration 30 (do not re-measure): `test_struct_member_array_literal_element`
 is REFUSED at a later seam on purpose — its `Timing.new(lines: 4, clock_hz:

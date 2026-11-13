@@ -21912,3 +21912,41 @@ is REFUSED→BUILDFAIL (its next seam is `K.keyword_init?`, and a hand-patch sho
 struct/Data family re-ran with no other status change and no PASS regression.
 Counts at HEAD: **PASS 1,953 / DIFF 33 / BUILDFAIL 104 / REFUSED 7,067**
 (projected: the driver's next full run must confirm).
+
+### Iteration 31 (2026-11-13): the class value of a `keyword_init: true` Struct
+
+Iteration 30 left `test/struct_keyword_init_inspect` one seam from PASS:
+`undefined method 'keyword_init?' for K.class`. Ruby asks the Struct metaclass
+whether it takes keywords (`true` for `keyword_init: true`, `nil` for a plain
+Struct; a Data class has no such method and raises NoMethodError), and its class
+value's INSPECT carries the same fact -- `K(keyword_init: true)` under `p`/`pp`
+and `#inspect`, while `#name` and `#to_s` stay the bare name (probed against
+CRuby: `p K.to_s` is `"K"` and `"#{K}"` interpolates it, so the handoff's
+"to_s carries the suffix" was wrong; the `.expected` file is the oracle).
+
+Three pieces, all decided statically:
+
+- The pre-pass `cr_mentions_kw_init_pred` sees a `keyword_init?` call, and every
+  emitted pure Struct class then answers
+  `def self.keyword_init?` with `true`/`nil` from `cr_struct_kw_init` (the
+  inherited fact). Data classes get none, and a program-defined
+  `self.keyword_init?` wins through `cr_class_own_defines`.
+- The class-value `name`/`to_s`/`inspect` fold appends `(keyword_init: true)`
+  to INSPECT only.
+- A rendered class value with the suffix goes through the gated `SpKwClassName`
+  shim (`inspect` carries the suffix, `to_s`/`name` bare), used by a bare `K`
+  as a direct `p`/`pp` argument (`cr_const_kw_print_arg`: `puts`/`print` call
+  `to_s` and keep the old path) and by an instance's `.class` whose receiver
+  traces to a `K.new(...)` site (`cr_recv_new_ci`, a local with a single write
+  or a direct constructor call). Every other shape keeps the runtime name shim,
+  whose bare answer is right for a plain Struct and for Data.
+
+Manifest delta is exactly one program -- `test/struct_keyword_init_inspect`,
+BUILDFAIL→**PASS**, byte-identical to CRuby on all 21 lines -- because the
+singleton method is gated on the program calling `keyword_init?` (the other five
+such programs are REFUSED and emit nothing) and the shim on a suffix-rendering
+site. All 59 corpus programs that spell `keyword_init:` re-ran with no other
+status change and no PASS regression; the difference ledger gained one
+`expect_agree` case for the surface. Counts at HEAD: **PASS 1,954 / DIFF 33 /
+BUILDFAIL 103 / REFUSED 7,067** (projected: the driver's next full run must
+confirm).

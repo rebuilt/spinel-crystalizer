@@ -346,6 +346,23 @@ p s.x
 p [d].include?(D.new(a: maybe_nil(0), b: 1))' \
   '@a : Int64?|@x : Int64?'
 
+# Ruby puts a `keyword_init: true` Struct's suffix in the class value's INSPECT
+# only: p/pp render `K(keyword_init: true)` where #name and #to_s stay bare, and
+# `keyword_init?` answers true for the keyword class, nil for a plain one. The
+# rendered class value goes through a name shim carrying the suffix, so a
+# plain Struct and Data keep the bare name.
+expect_agree "struct_kw_class_value" 'K = Struct.new(:a, keyword_init: true)
+J = Struct.new(:a)
+j = J.new(2)
+p K.name, K.to_s, K.inspect, K
+p K.keyword_init?, J.keyword_init?
+p j.class
+k = K.new(a: 1)
+p k.class
+p k.class.inspect, k.class.to_s, k.class.name
+p "#{K}"' \
+  'SpKwClassName|def self.keyword_init?'
+
 # No array autosplat and a max block arity of 1 in Crystal; we destructure the
 # yielded pair in the block body instead.
 expect_agree "block_autosplat" '[[1,2],[3,4]].each { |a,b| p a+b }'

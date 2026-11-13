@@ -681,6 +681,12 @@ typedef struct {
   int uses_demangle_class; /* a class VALUE's name was emitted; the de-mangler
                               that turns the emitter's flattened `A__B` back
                               into `A::B` is appended. */
+  int uses_kw_class_render; /* a `keyword_init: true` Struct CLASS VALUE was
+                               rendered by p/pp or `.class`; the name shim whose
+                               inspect carries Ruby's `(keyword_init: true)`
+                               suffix (name/to_s stay bare) is appended. */
+  int uses_kw_init_pred;  /* the program calls `keyword_init?`; every emitted
+                             Struct class answers it (true/nil, inherited). */
   int uses_splice_count; /* an Array slice store was emitted; Ruby's IndexError
                             for a negative length is appended. */
   /* The user globals the program mentions (everything but `$!`): one class
@@ -1308,6 +1314,10 @@ static int cr_ivar_empty_pin(CrGen *g, ClassInfo *ci, const char *name);
 static int cr_member_arg_may_nil(CrGen *g, ClassInfo *ci, int m);
 static int cr_struct_short_ctor(CrGen *g, ClassInfo *ci);
 static int cr_struct_kw_init(CrGen *g, ClassInfo *ci);
+/* The program Struct class a `.class` receiver statically instantiates
+   (see the definition), and a bare Struct class constant rendered by p/pp. */
+static int cr_recv_new_ci(CrGen *g, int recv);
+static int cr_const_kw_print_arg(CrGen *g, int id);
 static int cr_bare_getter_boxed_array(CrGen *g, int recv);
 static int cr_class_inherits_ivar(CrGen *g, ClassInfo *ci, const char *name);
 static Scope *cr_callee_scope(CrGen *g, const char *name, TyKind rt, int bare);
@@ -3351,6 +3361,63 @@ static int cr_local_single_write_value(CrGen *g, int read) {
     val = nt_ref(g->nt, w, "value");
   }
   return seen == 1 ? val : -1;
+}
+
+/* The pure Struct class a `.class` receiver instantiates, when the emitter can
+   decide it statically: a `X.new(...)` call, or a local whose single write is
+   one (through parentheses). Used only for the class-value RENDER of a
+   `keyword_init: true` class, whose Ruby inspect carries the
+   `(keyword_init: true)` suffix where the runtime name shim answers the bare
+   name. Data is excluded: its class value renders the bare name.
+   `cr_local_single_write_value` bounds the local's writes to its own scope, so
+   a rebound local answers -1 and keeps the runtime path. */
+static int cr_recv_new_ci(CrGen *g, int recv) {
+  int v = recv;
+  for (int guard = 0; guard < 8 && v >= 0; guard++) {
+    NodeKind k = nt_kind(g->nt, v);
+    if (k == NK_ParenthesesNode) { v = nt_ref(g->nt, v, "body"); continue; }
+    if (k == NK_LocalVariableReadNode) {
+      int wv = cr_local_single_write_value(g, v);
+      if (wv < 0) return -1;
+      v = wv;
+      continue;
+    }
+    break;
+  }
+  if (v < 0 || nt_kind(g->nt, v) != NK_CallNode) return -1;
+  const char *nm = nt_str(g->nt, v, "name");
+  if (!nm || !sp_streq(nm, "new") || nt_ref(g->nt, v, "block") >= 0) return -1;
+  int r = nt_ref(g->nt, v, "receiver");
+  if (r < 0 || (nt_kind(g->nt, r) != NK_ConstantReadNode &&
+                nt_kind(g->nt, r) != NK_ConstantPathNode))
+    return -1;
+  const char *rn = nt_str(g->nt, r, "name");
+  if (!rn) return -1;
+  int ci = comp_class_index(g->c, rn);
+  if (ci < 0 || ci >= g->c->nclasses) return -1;
+  if (!g->c->classes[ci].is_struct || g->c->classes[ci].is_data) return -1;
+  return ci;
+}
+
+/* A bare class constant used DIRECTLY as a `p`/`pp` argument. Ruby's p renders
+   the value's inspect: a `keyword_init: true` Struct class answers
+   `K(keyword_init: true)`, while Crystal's class value renders the bare
+   emitted name. puts/print call to_s (bare) and every other position needs the
+   class value itself, so only this shape is claimed. */
+static int cr_const_kw_print_arg(CrGen *g, int id) {
+  if (!g->cur_ctx.class_render) return 0;
+  int par = g->parent ? g->parent[id] : -1;
+  if (par >= 0 && nt_kind(g->nt, par) == NK_ArgumentsNode)
+    par = g->parent[par]; /* the argument is a child of the call's arguments */
+  if (par < 0 || nt_kind(g->nt, par) != NK_CallNode) return 0;
+  const char *pn = nt_str(g->nt, par, "name");
+  if (!pn || !(sp_streq(pn, "p") || sp_streq(pn, "pp"))) return 0;
+  if (nt_ref(g->nt, par, "receiver") >= 0) return 0;
+  int ac = 0;
+  const int *av = call_args(g->nt, par, &ac);
+  for (int i = 0; i < ac; i++)
+    if (av[i] == id) return 1;
+  return 0;
 }
 
 /* True when the EMITTED value of `id` may be nil even though the analyzer
@@ -8548,6 +8615,31 @@ static int cr_mentions_cause(CrGen *g, int id) {
     int n = 0; const int *a = nt_arr_at(g->nt, id, i, &n);
     for (int j = 0; j < n; j++)
       if (cr_mentions_cause(g, a[j])) return 1;
+  }
+  return 0;
+}
+
+/* Does the program call `keyword_init?`? Crystal has no Struct metaclass to
+   answer it, so every emitted Struct class gains a static singleton method
+   (true for a keyword_init class, nil otherwise) -- only in a program that
+   asks, so no other program's emitted class changes. */
+static int cr_mentions_kw_init_pred(CrGen *g, int id) {
+  if (id < 0) return 0;
+  if (nt_kind(g->nt, id) == NK_CallNode) {
+    const char *n = nt_str(g->nt, id, "name");
+    int an = 0;
+    if (n && sp_streq(n, "keyword_init?") && nt_ref(g->nt, id, "receiver") >= 0) {
+      int args = nt_ref(g->nt, id, "arguments");
+      if (args >= 0) nt_arr(g->nt, args, "arguments", &an);
+      if (an == 0) return 1;
+    }
+  }
+  for (int i = 0; i < nt_num_refs(g->nt, id); i++)
+    if (cr_mentions_kw_init_pred(g, nt_ref_at(g->nt, id, i))) return 1;
+  for (int i = 0; i < nt_num_arrs(g->nt, id); i++) {
+    int n = 0; const int *a = nt_arr_at(g->nt, id, i, &n);
+    for (int j = 0; j < n; j++)
+      if (cr_mentions_kw_init_pred(g, a[j])) return 1;
   }
   return 0;
 }
@@ -15054,6 +15146,29 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       return;
     }
     case NK_ConstantReadNode: {
+      /* A `keyword_init: true` Struct CLASS rendered by p/pp: Ruby's inspect is
+         `K(keyword_init: true)` while #name and #to_s stay bare, and Crystal's
+         class value renders the bare emitted name. Answer the render through
+         the name shim that carries the suffix. Only a direct p/pp argument is
+         claimed (see cr_const_kw_print_arg); a receiver, a comparison or any
+         other use keeps the class value itself. Data answers the bare name and
+         a plain Struct has no suffix, so both are left alone. */
+      if (cr_const_kw_print_arg(g, id)) {
+        const char *kn = nt_str(g->nt, id, "name");
+        int kci = kn ? comp_class_index(g->c, kn) : -1;
+        if (kci >= 0 && kci < g->c->nclasses &&
+            g->c->classes[kci].is_struct && !g->c->classes[kci].is_data &&
+            cr_struct_kw_init(g, &g->c->classes[kci])) {
+          const char *krn = class_ruby_name(g->c, kci);
+          if (krn) {
+            g->uses_kw_class_render = 1;
+            buf_puts(b, "SpKwClassName.new(\"");
+            cr_emit_escaped(b, krn, strlen(krn));
+            buf_puts(b, "\")");
+            return;
+          }
+        }
+      }
       /* A user class emitted under the stdlib-collision spelling (`Box` ->
          `Sp_Box`, `Channel` -> `Sp_Channel`) is named that way in every
          position, the constructor's receiver included. */
@@ -31763,8 +31878,15 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       /* The Ruby name is known statically; the runtime de-mangler cannot
          rebuild a qualified declaration's doubled prefix (`B::D::B__D__Foo`
          vs Ruby's `B::D::Foo`). */
+      /* Ruby puts a `keyword_init: true` Struct's suffix in INSPECT only: the
+         class renders `K(keyword_init: true)` under p/pp and `#inspect`, while
+         #name and #to_s stay the bare name (probed; `"#{K}"` uses to_s). */
+      int kwinsp = sp_streq(name, "inspect") &&
+                   g->c->classes[ci].is_struct && !g->c->classes[ci].is_data &&
+                   cr_struct_kw_init(g, &g->c->classes[ci]);
       buf_puts(b, "\"");
       cr_emit_escaped(b, crn, strlen(crn));
+      if (kwinsp) buf_puts(b, "(keyword_init: true)");
       buf_puts(b, "\"");
     } else {
       g->uses_demangle_class = 1;
@@ -31959,6 +32081,25 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
           cr_blockless_enum_idx(g, recv, NULL)) {
         buf_puts(b, "SpClassName.new(\"Enumerator\")");
         return 1;
+      }
+      /* A `keyword_init: true` Struct INSTANCE renders its class with the
+         suffix (`p k.class` inspects `K(keyword_init: true)`, its `.inspect`
+         answers the quoted form, and `.to_s`/`.name` stay bare), which the
+         runtime name shim cannot know. The receiver traces to a `K.new(...)`
+         site statically (cr_recv_new_ci); every other shape keeps the runtime
+         path, whose bare answer is right for a plain Struct and for Data. */
+      if (!cr_value_may_spstr(g, recv)) {
+        int kwci = cr_recv_new_ci(g, recv);
+        if (kwci >= 0 && cr_struct_kw_init(g, &g->c->classes[kwci])) {
+          const char *krn = class_ruby_name(g->c, kwci);
+          if (krn) {
+            g->uses_kw_class_render = 1;
+            buf_puts(b, "SpKwClassName.new(\"");
+            cr_emit_escaped(b, krn, strlen(krn));
+            buf_puts(b, "\")");
+            return 1;
+          }
+        }
       }
       /* A shared-mutable SpStr is Ruby's String; the runtime name shim knows
          Crystal's names, not this wrapper, so the mut-aware shim answers
@@ -38916,6 +39057,16 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
       for (int i = 0; i < ci->nivars; i++)
         buf_printf(b, "%s:%s", i ? ", " : "", ci->ivars[i] + 1);
       buf_puts(b, "]\n  end\n");
+      /* Ruby's `Struct.keyword_init?` answers true for a `keyword_init: true`
+         class and nil otherwise, INHERITED through the class chain (a
+         subclass of a keyword_struct still takes keywords). A Data class has no
+         such method -- Ruby raises NoMethodError -- so none is emitted for it,
+         and a program-defined `self.keyword_init?` wins as in Ruby. Emitted
+         only in a program that calls the predicate (g->uses_kw_init_pred). */
+      if (g->uses_kw_init_pred &&
+          !cr_class_own_defines(g, (int)(ci - g->c->classes), "keyword_init?"))
+        buf_printf(b, "  def self.keyword_init?\n    %s\n  end\n",
+                   cr_struct_kw_init(g, ci) ? "true" : "nil");
       buf_puts(b, "  def to_h\n    { ");
       for (int i = 0; i < ci->nivars; i++)
         buf_printf(b, "%s:%s => %s", i ? ", " : "", ci->ivars[i] + 1, ci->ivars[i]);
@@ -39849,6 +40000,9 @@ char *codegen_program_crystal(const NodeTable *nt) {
      around each rescue clause are emitted only when it is actually mentioned. */
   g.uses_last_error = cr_mentions_last_error(&g, c->scopes[0].body);
   g.uses_exc_cause = cr_mentions_cause(&g, c->scopes[0].body);
+  /* `keyword_init?` asks a Struct metaclass Crystal does not have; every
+     emitted Struct class answers it statically when the program asks. */
+  g.uses_kw_init_pred = cr_mentions_kw_init_pred(&g, c->scopes[0].body);
   /* Ruby's top-level `self` is the `main` object; see cr_top_mentions_self. */
   g.uses_main_object = cr_top_mentions_self(nt, c->scopes[0].body, 0);
   cr_scan_globals(&g, c->scopes[0].body);
@@ -43684,6 +43838,24 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  return SpClassName.new(\"Random\") if x.is_a?(Random::PCG32)\n"
     "  return SpClassName.new(\"ARGF.class\") if x.is_a?(IO::ARGF)\n"
     "  sp_class_of_exc(x)\n"
+    "end\n\n");
+  /* Ruby puts a `keyword_init: true` Struct's suffix in INSPECT only: the
+     class VALUE renders `K(keyword_init: true)` under p/pp and #inspect, while
+     #name and #to_s stay the bare name. Crystal's class value would render the
+     bare emitted name, so the render sites that need the suffix answer this
+     value instead (a bare p/pp argument, or an instance's `.class` traced to a
+     `K.new(...)` site). Appended only when such a site was emitted. */
+  if (g.uses_kw_class_render) buf_puts(&b,
+    "struct SpKwClassName\n"
+    "  getter name : String\n"
+    "  def initialize(@name : String)\n"
+    "  end\n"
+    "  def inspect(io : IO) : Nil\n"
+    "    io << @name << \"(keyword_init: true)\"\n"
+    "  end\n"
+    "  def to_s(io : IO) : Nil\n"
+    "    io << @name\n"
+    "  end\n"
     "end\n\n");
   if (g.uses_flt_mod) buf_puts(&b,
     "def sp_flt_mod(x : Float64, y : Float64) : Float64\n"
