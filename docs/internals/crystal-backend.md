@@ -21705,3 +21705,75 @@ nilable/nil_flow/ivar re-ran PASS with no other transition. No new DIFF, the
 programs / 2,068 emitted, inventory PASS, ledger agree=109 refuse=18
 diverge=2). Counts at HEAD: **PASS 1,933 / DIFF 32 / BUILDFAIL 101 / REFUSED
 7,091**.
+
+## Phase: `Data.define` is emitted as an immutable value type
+
+The analyzer already modelled `Name = Data.define(:a, :b)` as a user class with
+`is_struct` and `is_data` set and no member writer (`register_struct_members`),
+but the emitter declined it: `cr_struct_def_ci` returned -1 for a Data, so Pass 2
+emitted the `Data.define(...)` write verbatim, and the `Data` constant read was
+refused ("Crystal 1.21 has no Data.define"). Every one of the ten programs whose
+only obstacle was that name is now translated, and five more that mention
+`Data.define` behind another first obstacle followed.
+
+`cr_struct_def_ci` now returns the class for `is_struct` (Data included), which
+declares it in Pass 1 and suppresses the verbatim write in Pass 2, and
+`cr_emit_class` carries a Data-specific surface beside the Struct one:
+
+- a positional constructor (`P.new(1, 2)`, the Struct spelling) and a keyword
+  one (`def initialize(*, @x : T, …)`), both taking their slot type from
+  `cr_ivar_slot_type`; a member the inference left poly is the boxed `SpValue`
+  carrier and its CALL-SITE argument is boxed through `sp_box` (which answers an
+  already-boxed value unchanged);
+- `members` (instance and class), `to_h`, `deconstruct`, `deconstruct_keys` (the
+  Struct helper, now extracted as `cr_emit_struct_deconstruct_keys`), and
+  `with(**changes)` (`has_key?` keeps an absent keyword at the receiver's value,
+  so a nilable member needs no `.not_nil!`);
+- value semantics: member-wise `==`, `eql?` and `hash(hasher)`, so a Data is a
+  real Hash key (`{ P.new(1, 2) => "a" }[P.new(1, 2)]`);
+- `inspect`/`to_s` as `#<data P x=1, y=2>`;
+- no writer, no `[]`, no `[]=`, and deliberately NO `dig` method.
+
+`frozen?` is answered statically for a Data receiver: the value is frozen by
+construction and stays frozen through `dup`, `clone` and `with`, so no per-object
+state is tracked (`a.dup.frozen?` and `a.clone(freeze: false).frozen?` are
+`true`; a Struct's copies keep the ordinary `false`).
+
+`dig` is the interesting half. Ruby's Data has no `dig` at all, and that absence
+produces TWO different answers: a direct `D#dig` call raises NoMethodError, while
+a container's dig into a Data raises TypeError ("D does not have #dig method")
+because `Array#dig`/`Hash#dig` test `respond_to?(:dig)`. Emitting a `dig` method
+that raises makes the second answer wrong, so no method is emitted: a Data
+receiver's direct dig joins the generic `sp_dig` arm (whose `sp_dig_nm` raises
+Ruby's NoMethodError) and `sp_dig_step`'s else arm raises the TypeError. A Struct
+DOES answer `#dig`, so it now emits `dig(k)` (member name, member string, or
+position; nil for a miss) and `dig(k, *rest)` (the ordinary walk through the
+value), gated on a `dig` call anywhere in the program (`has_dig_site`, set by the
+same scan as the `deconstruct`/`deconstruct_keys` discoveries) and never when a
+member of the name shadows it; `sp_dig`/`sp_dig_step`/`sp_dig_keys` reach it
+through `responds_to?(:dig)`.
+
+Two exposures are refused by name instead of answered wrongly: a Data member
+named after a method the surface owns (`Data.define(:to_s)` — Ruby answers the
+member, the generated stringifier would shadow it) is now a named refusal, and a
+`**h` keyword splat to a Data constructor keeps the existing keyword-hash
+refusal.
+
+Measured: `test/data_define`, `data_dup_clone_frozen`, `data_hash_key`,
+`data_inspect_in_container`, `data_instance_frozen`, `data_not_diggable`,
+`data_respond_to`, `data_value_eq_container`, `issue_2940`, `issue_2973`,
+`issue_3239`, `struct_data_inspect` and `const_reopened_class_value` are
+REFUSED→PASS; five programs the new support exposed move REFUSED→BUILDFAIL at
+their next seam (`data_ctor_nil_member_call_arg`, `data_ivar_set_value_gc`,
+`puts_shared_member_reader`, `string_ivar_sequence_value` — a nil write into an
+`String | SpStr` ivar — and `struct_member_arg_rooted` — the pair-Enumerator
+materialization's `Array(T | U)` element), and one moves REFUSED→DIFF
+(`boxed_comparable_builtin_default`: the poly relop dispatch has no arm for a
+class that includes Comparable and inherits a builtin `<=>`), whose inventory
+row is owed at the next adoption. The manifest delta is 38 programs (every
+`dig`/`deconstruct` helper user's prelude, plus the newly emitted Data classes),
+and 769 targeted programs re-ran with no PASS regression. Gate green (manifest
+PASS at 9,159 programs / 2,087 emitted, inventory PASS at 33 rows, ledger
+agree=110 refuse=17 diverge=2). Counts at HEAD: **PASS 1,946 / DIFF 33 /
+BUILDFAIL 106 / REFUSED 7,072** (projected: the driver's next full run must
+confirm).

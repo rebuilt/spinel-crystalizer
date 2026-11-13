@@ -660,10 +660,10 @@ expect_refuse "respond_to?' is not available on this receiver" 'p "a".respond_to
 expect_agree "regexp_backref_globals" 's = "abc"
 s =~ /(a)(b)/
 p $&, $1, $2, $3'
-# Data.define is a VALUE type (member-wise ==); a Crystal class compares by
-# identity, so we refuse it rather than emit a reference class that would answer
-# `==` wrong. (A plain Struct.new is a reference type and IS translated.)
-expect_refuse "the constant 'Data'"              'D = Data.define(:a); p D.new(1) == D.new(1)'
+# Data.define is an immutable value type: the emitted class carries member-wise
+# ==/eql?/hash, so two instances built from the same members are equal, as in
+# CRuby (a plain Struct.new is a reference type and is translated too).
+expect_agree "data_define_value_eq" 'D = Data.define(:a); p D.new(1) == D.new(1)'
 # P22: a heterogeneous array whose element is a user object or a stdlib container
 # is widened to Array(SpValue) and the element boxed through SpBox; the wrapped
 # object's inspect forwards, so the rendering matches CRuby's.

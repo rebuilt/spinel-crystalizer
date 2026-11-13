@@ -1,6 +1,59 @@
 # Loop state
 
-Last updated: 2026-11-13 (iteration 26 of the resumed loop: a maybe-nil ivar
+Last updated: 2026-11-13 (iteration 27 of the resumed loop: **`Data.define`** is
+emitted as an immutable value type — the assigned item, worth up to ten PASSes
+and measured at thirteen). The analyzer already registered a Data class
+(`register_struct_members` sets `is_struct` + `is_data`, adds readers and no
+writer); the emitter only declined it (`cr_struct_def_ci` returned -1 for
+`is_data`), so Pass 2 emitted the `Data.define(...)` write verbatim and the
+`Data` constant read was refused. `cr_struct_def_ci` now returns the class for
+`is_struct` (Data included) and `cr_emit_class` carries a Data-specific surface:
+a POSITIONAL and a KEYWORD constructor (both taking their slot type from
+`cr_ivar_slot_type`), `members` (instance and class), `to_h`, `deconstruct`,
+`deconstruct_keys` (the Struct emitter, extracted to
+`cr_emit_struct_deconstruct_keys`), `with(**changes)`, member-wise
+`==`/`eql?`/`hash(hasher)` (so a Data is a real Hash key), `#<data P x=1, y=2>`
+inspect/to_s, and NO writer/`[]`/`[]=`. A member the inference left poly is the
+boxed `SpValue` carrier and its call-site argument is boxed through `sp_box`
+(idempotent for an SpValue). `frozen?` is answered STATICALLY `true` for a Data
+receiver (frozen by construction, through `dup`/`clone`/`with`), like the
+existing immediate and static-`false` arms: the answer is a literal, so the
+receiver expression is not evaluated — which is why
+`a.clone(freeze: false).frozen?` needs no Crystal spelling of `clone(freeze:)`
+(the allowlist refuses a bare `clone`). The `dig` half is where the two answers differ: a DIRECT
+`D#dig` call is NoMethodError while a container's dig into a Data is TypeError
+(`Array#dig` tests `respond_to?(:dig)`), so the Data class deliberately emits NO
+`dig` method — the direct call joins the generic `sp_dig` arm and
+`sp_dig_step`'s else arm raises the TypeError. A Struct DOES answer `#dig`, so it
+now emits `dig(k)` (member name/string/position, nil for a miss) and
+`dig(k, *rest)`, gated on a program-wide `dig` scan (`has_dig_site`) plus the
+same scan's new `uses_struct_deconstruct_vals` for `deconstruct`, with
+`sp_dig`/`sp_dig_step`/`sp_dig_keys` reaching them through `responds_to?(:dig)`.
+Two shapes are refused by name rather than answered wrongly: a Data member named
+after a surface method (`Data.define(:to_s)` — Ruby answers the member) and a
+Data.define BLOCK's body is now read (the block-form ConstantWriteNode branch
+drops its `!is_data` gate), so a class-level `def self.of` inside a Data block is
+emitted. **13 REFUSED→PASS** (`data_define`, `data_dup_clone_frozen`,
+`data_hash_key`, `data_inspect_in_container`, `data_instance_frozen`,
+`data_not_diggable`, `data_respond_to`, `data_value_eq_container`,
+`issue_2940`, `issue_2973`, `issue_3239`, `struct_data_inspect`,
+`const_reopened_class_value`), 5 REFUSED→BUILDFAIL exposures at each program's
+next seam (`data_ctor_nil_member_call_arg`, `data_ivar_set_value_gc`,
+`puts_shared_member_reader`, `string_ivar_sequence_value`,
+`struct_member_arg_rooted`) and 1 REFUSED→DIFF (`boxed_comparable_builtin_default`:
+the poly relop dispatch has no arm for a class that includes Comparable and
+inherits a builtin `<=>`), whose inventory row is OWED at the next adoption; the
+ledger's `Data` refusal was promoted to `expect_agree`. The manifest delta is 38
+programs (every `dig`/`deconstruct` helper user plus the newly emitted Data
+classes; 2,087 emitted), and 769 targeted programs (every file mentioning
+`Struct.new`/`deconstruct`/`.dig(`/`Data.define`/`frozen?`) re-ran with 0 PASS
+regressions. Gate green (manifest PASS, inventory PASS at 33 rows, ledger
+agree=110 refuse=17 diverge=2). Counts at HEAD: **PASS 1,946 / DIFF 33 /
+BUILDFAIL 106 / REFUSED 7,072**, for the driver's next full run to confirm.
+Recorded in `experiments/2026-11-13-data-define.md` and
+`docs/internals/crystal-backend.md`.
+
+Previous entry: 2026-11-13 (iteration 26 of the resumed loop: a maybe-nil ivar
 write in ANY method, plus the conditional-branch store chain.
 `test/ivar_write_tail_nullable_number` needed both pieces, hand-patched
 byte-identical to CRuby first. (1) `Bus#peek`'s tail is `@data = if addr < 0x0800
@@ -1634,28 +1687,28 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **`Data.define`** — a self-contained class-definition rung, worth up to
-**10 PASSes**: exactly 10 programs make `the constant 'Data' (Crystal 1.21 has no
-Data.define)` their SOLE unsupported construct, measured from the
-`20261113-083915` emit logs (`(1 total outside the subset)` rows):
-`test_data_dup_clone_frozen`, `test_data_hash_key`,
-`test_data_inspect_in_container`, `test_data_instance_frozen`,
-`test_data_not_diggable`, `test_data_respond_to`, `test_issue_2940`,
-`test_issue_3239`, `test_string_ivar_sequence_value`,
-`test_struct_member_arg_rooted`. 33 further programs mention `Data` behind a
-different first obstacle, so this is the bucket's floor, not its ceiling. Ruby's
-Data is an IMMUTABLE Struct-like value: `P = Data.define(:x, :y)` then `P.new(1,
-2)` (positional AND keyword), `members`, `to_h`, `with`, `deconstruct`,
-`deconstruct_keys`, value `==`/`eql?`/`hash`, `inspect`/`to_s` rendered
-`#<data P x=1, y=2>`, and it is frozen BY CONSTRUCTION (`dup` and
-`clone(freeze: false)` are both frozen), and it has NO `dig` (NoMethodError,
-which also makes an enclosing container's `dig` a TypeError). The emitter's
-Struct model (`is_struct`, the synthesized constructor + `deconstruct_keys`) is
-the closest precedent; a Data must emit NO setters and must not join the Struct
-`dig` arm. NOT yet hand-patched: the cheapest experiment is to patch the emitted
-`.cr` for `test_data_respond_to` (the smallest surface) into a plain immutable
-Crystal struct and diff against CRuby before touching the emitter, then size
-`test_data_not_diggable` (the `dig`/TypeError rules) separately.
+Next: **a nil member ARGUMENT to a `Data`/`Struct` constructor** — a
+self-contained rung worth **2 measured PASSes**, both one seam past the Data
+support this iteration landed. `test/data_ctor_nil_member_call_arg` fails at
+`p(D.new(a: r(0_i64), b: 1_i64))` with `expected argument 'a' to 'D.new' to be
+Int64, not (Int64 | Nil)` (`def r(x) = x.zero? ? nil : x`), and
+`test/puts_shared_member_reader` fails at `Key.new(digest: nil)` with
+`expected argument 'digest' to 'Key.new' to be String, not Nil`. Ruby's Data and
+Struct members hold whatever the constructor is given, nil included, so the
+member SLOT (and the emitted ctor parameter) must be nullable when any call site
+can pass nil, and the READ must then keep its nil (`p d.a` prints nil; a later
+`.size` raises, as Ruby's does). The analyzer threads exactly this fact today
+for Integer/Float members only (`ClassInfo.ivar_nullable_int`, set by
+`struct_new_types_members_at` from a nil/defaulted argument); the rung is to
+carry it for EVERY member kind and spell `T?` in the Data ctor
+(`cr_ivar_slot_type`) and in the Struct constructor (`cr_emit_class`'s
+`!is_data` block), which also fixes the STRUCT half of the same program
+(`S.new(t(1), r(0))`). Size it on `test/data_ctor_nil_member_call_arg` first
+(both its Data and Struct lines). The other two iteration-27 exposures do NOT
+belong to this rung: `data_ivar_set_value_gc` stops on Ruby's
+`FrozenError#receiver` accessor (the emitted frozen model has no field for it),
+and `string_ivar_sequence_value` on a nil write into a `String | SpStr` ivar of a
+plain class (`H#a`'s `@r = (puts "a"; nil)`).
 
 Do not re-measure: `test/boxed_dir_io_names` — the fresh-literal cast gate is
 cheap, but its next seam is Ruby's `Dir#fileno`, which Crystal's Dir cannot
@@ -1707,24 +1760,6 @@ Measured at iteration 25 (do not re-measure):
   member `test_dup_untyped_index_write_shape` is the parked poly-parameter
   model (`build(node[0], n - 1)` re-instantiates `build` with `node : Int64`).
 
-Adoption notes (the frozen baseline is from iteration 917, so it lags ~57
-iterations of gains): the next ADOPTION must confirm the driver's run counts and
-reconcile three stale inventory rows — `test_dir_entries_children` (PASS,
-error-message-text), `test_ivar_recv_before_boxed_index_user_brackets` (PASS;
-iteration 936's item was void) and `test_dir_full_surface` (BUILDFAIL→PASS) —
-dropping their inventory and baseline rows.
-
-The item iteration 25 LANDED was `test/poly_readbyte_nilable_int_io_arm` (the
-`Bytes` stdlib-collision rename plus the gated `sp_readbyte_any`). The
-previously superseded item `test_class_value_new_optional_param` stays parked:
-it is one seam past the nilable declaration: `k.new(u)` on a Class value whose
-union includes a zero-argument constructor (the parked class-object model,
-BLOCKERS 2026-11-13). `test_if_ivar_generated_writer` was checked and is a
-different shape (it assigns `@w = nil` in `initialize`; it has no `= nil`
-optional parameter). Iteration 21's scalar-masgn rule is now landed; its
-remaining residual is a poly/unknown right side, which needs a runtime length
-dispatch and stays as it is.
-
 Measured residuals of earlier iterations (do not re-measure):
 
 - `Hash#key?` on a boxed hash (11 programs) is PARKED in BLOCKERS: the
@@ -1746,6 +1781,21 @@ Measured residuals of earlier iterations (do not re-measure):
   gap that keeps `test_poly_attr_reader_shadows_builtin` a BUILDFAIL.
 - The inventory is untouched by iterations 20-26 of the resumed loop (33 rows, 0
   fixable).
+
+
+Adoption notes: the next ADOPTION must confirm the driver's run counts and
+reconcile the stale inventory rows the 917-era baseline still carries
+(`test_dir_entries_children`, `test_ivar_recv_before_boxed_index_user_brackets`,
+`test_dir_full_surface`), and must ADD the row iteration 27 owes:
+`test_boxed_comparable_builtin_default` (REFUSED→DIFF: `sp_rel_any` has no arm
+for a class that includes Comparable and inherits a builtin `<=>`, so
+`Numeric#<=>`'s nil answer becomes the helper's NoMethodError instead of Ruby's
+ArgumentError). `test_crystal_struct` and `test_promote_typed_sinks_more` are not
+in the corpus list (`scripts/crystal_corpus_list.sh`), so their statuses are not
+baselined; both were checked at HEAD and are PASS/REFUSED respectively, neither a
+corpus regression. Iteration 27's gained programs: the 13 REFUSED→PASS Data
+names, 5 REFUSED→BUILDFAIL exposures, 1 REFUSED→DIFF; its manifest delta is 38
+programs (2,087 emitted).
 
 Parked frontier, re-measured at iteration 26 with the exact SOLE-obstacle
 counts (the `(1 total outside the subset)` rows of the `20261113-083915` emit

@@ -172,6 +172,10 @@ typedef struct {
                            emitted Struct then answers Ruby's member Hash. */
   int struct_deconstruct_raised; /* a Struct#deconstruct_keys body was emitted,
                            so Ruby's TypeError class is appended once. */
+  int uses_struct_deconstruct_vals; /* the program calls deconstruct; every
+                           emitted Struct then answers its member values. */
+  int has_dig_site;     /* the program digs somewhere; every emitted Struct
+                           then answers #dig (a Data must NOT, see sp_dig_step). */
   int nmddk;            /* distinct literal-pattern MatchData named-group sets
                            used by deconstruct_keys; one helper per set. */
   char *mddk_groups[8]; /* each: group names separated by spaces. */
@@ -23335,7 +23339,9 @@ static void cr_scan_struct_deconstruct(CrGen *g) {
   for (int id = 0; id < g->nt->count; id++) {
     if (nt_kind(g->nt, id) != NK_CallNode) continue;
     const char *n = nt_str(g->nt, id, "name");
-    if (n && sp_streq(n, "deconstruct_keys")) { g->uses_struct_deconstruct = 1; return; }
+    if (n && sp_streq(n, "deconstruct_keys")) { g->uses_struct_deconstruct = 1; }
+    if (n && sp_streq(n, "deconstruct")) { g->uses_struct_deconstruct_vals = 1; }
+    if (n && sp_streq(n, "dig")) g->has_dig_site = 1;
   }
 }
 
@@ -23498,6 +23504,14 @@ static int cr_class_answers_method(CrGen *g, int ci, const char *m) {
         (sp_streq(m, "to_a") || sp_streq(m, "to_h") || sp_streq(m, "values") ||
          sp_streq(m, "members") || sp_streq(m, "dig") ||
          sp_streq(m, "values_at") || sp_streq(m, "deconstruct") ||
+         sp_streq(m, "deconstruct_keys")))
+      return 1;
+    /* Ruby's Data has the same feature surface MINUS the writer, `[]`, `[]=`
+       and `dig` (all NoMethodError), and plus `with` and value `eql?`/`hash`. */
+    if (cl->is_struct && cl->is_data &&
+        (sp_streq(m, "to_h") || sp_streq(m, "members") || sp_streq(m, "with") ||
+         sp_streq(m, "eql?") || sp_streq(m, "hash") || sp_streq(m, "inspect") ||
+         sp_streq(m, "to_s") || sp_streq(m, "deconstruct") ||
          sp_streq(m, "deconstruct_keys")))
       return 1;
   }
@@ -24311,6 +24325,12 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       !cr_user_method_ok(g, name, srt, 0) &&
       (ty_is_array(srt) || ty_is_obj_array(srt) || cr_is_poly(srt) ||
        srt == TY_UNKNOWN ||
+       /* Ruby's Data has no #dig, so the helper's NoMethodError is the answer
+          (the Struct member-read arm above handles the classes that DO have
+          one, and a Data must not reach it). */
+       (ty_is_object(srt) && ty_object_class(srt) >= 0 &&
+        ty_object_class(srt) < g->c->nclasses &&
+        g->c->classes[ty_object_class(srt)].is_data) ||
        (ty_is_hash(srt) && cr_recv_pin_kind(g, recv) != 2))) {
     /* A splat argument (`dig(*keys)`) spreads at run time; the helper's
        varargs form takes the same spread, and the zero-key overload raises
@@ -26490,7 +26510,11 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   if (recv >= 0 && block < 0 && argc >= 1 && sp_streq(name, "dig")) {
     TyKind rt = comp_ntype(g->c, recv);
     int ci = ty_is_object(rt) ? ty_object_class(rt) : -1;
-    if (ci >= 0 && ci < g->c->nclasses && g->c->classes[ci].is_struct) {
+    /* A Data has NO #dig (Ruby raises NoMethodError), so the Struct member-read
+       arm below must not answer for one: `D.new(2).dig(:v)` falls through to the
+       generic dig arm, whose helper raises Ruby's message. */
+    if (ci >= 0 && ci < g->c->nclasses && g->c->classes[ci].is_struct &&
+        !g->c->classes[ci].is_data) {
       /* A member named by a LITERAL symbol is read through its own getter:
          `S.new([..], 3).dig(:a, 1)` then indexes the member's CONCRETE type,
          where the struct's generic `[]` answers the union of all member types
@@ -27042,6 +27066,77 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         "omitted ones nil; Crystal's synthesized constructor requires them)");
       buf_puts(b, "nil");
       return 1;
+    }
+  }
+
+  /* A Data member the inference left poly is the boxed carrier, so its
+     constructor argument is boxed at the call site -- Ruby's member holds any
+     value and the emitted slot is an SpValue (cr_ivar_slot_type spells it so).
+     Positional arguments and literal keywords only; a splat or `**` keeps the
+     plain path. sp_box is idempotent (`sp_box(v : SpValue)` answers v). */
+  if (recv >= 0 && block < 0 && sp_streq(name, "new") &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode) {
+    const char *rn7 = nt_str(g->nt, recv, "name");
+    int sci7 = rn7 ? comp_class_index(g->c, rn7) : -1;
+    if (sci7 >= 0 && sci7 < g->c->nclasses && g->c->classes[sci7].is_data) {
+      ClassInfo *ci7 = &g->c->classes[sci7];
+      int any_poly = 0, plain = 1;
+      for (int i = 0; i < ci7->nivars; i++)
+        if (cr_is_poly(ci7->ivar_types[i])) any_poly = 1;
+      for (int i = 0; i < argc; i++)
+        if (nt_kind(g->nt, argv[i]) == NK_SplatNode ||
+            nt_kind(g->nt, argv[i]) == NK_BlockArgumentNode)
+          plain = 0;
+      int kwh7 = (argc == 1 && nt_kind(g->nt, argv[0]) == NK_KeywordHashNode) ? argv[0] : -1;
+      /* A `**h` member list has no static key, so it keeps the plain path. */
+      if (kwh7 >= 0) {
+        int kn7 = 0; const int *ke7 = nt_arr(g->nt, kwh7, "elements", &kn7);
+        for (int e = 0; e < kn7; e++) {
+          int key = nt_ref(g->nt, ke7[e], "key");
+          if (nt_kind(g->nt, ke7[e]) != NK_AssocNode || key < 0 ||
+              nt_kind(g->nt, key) != NK_SymbolNode)
+            kwh7 = -2;
+        }
+      }
+      /* Ruby's `P.new(x: 1, y: 2)` names the members; Crystal's keyword
+         overload takes the same spelling, so a literal symbol-keyed keyword hash
+         is emitted as keywords. */
+      if ((any_poly || kwh7 >= 1) && plain && argc > 0) {
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ".new(");
+        if (kwh7 >= 1) {
+          int kn = 0; const int *ke = nt_arr(g->nt, kwh7, "elements", &kn);
+          for (int e = 0; e < kn; e++) {
+            if (e) buf_puts(b, ", ");
+            int key = nt_ref(g->nt, ke[e], "key");
+            int val = nt_ref(g->nt, ke[e], "value");
+            const char *kn2 = key >= 0 && nt_kind(g->nt, key) == NK_SymbolNode
+                              ? nt_str(g->nt, key, "value") : NULL;
+            int mpoly = 0;
+            for (int i = 0; kn2 && i < ci7->nivars; i++)
+              if (sp_streq(ci7->ivars[i] + 1, kn2) && cr_is_poly(ci7->ivar_types[i]))
+                mpoly = 1;
+            buf_printf(b, "%s: ", kn2 ? kn2 : "");
+            if (mpoly && val >= 0 && !cr_node_is_spvalue(g, val)) {
+              buf_puts(b, "sp_box(");
+              cr_emit_expr(g, val, b);
+              buf_puts(b, ")");
+            } else if (val >= 0) cr_emit_expr(g, val, b);
+          }
+        } else {
+          for (int i = 0; i < argc; i++) {
+            if (i) buf_puts(b, ", ");
+            int mpoly = i < ci7->nivars && cr_is_poly(ci7->ivar_types[i]);
+            if (mpoly && !cr_node_is_spvalue(g, argv[i])) {
+              buf_puts(b, "sp_box(");
+              cr_emit_expr(g, argv[i], b);
+              buf_puts(b, ")");
+            } else cr_emit_expr(g, argv[i], b);
+          }
+        }
+        buf_puts(b, ")");
+        return 1;
+      }
     }
   }
 
@@ -34048,6 +34143,16 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
         buf_puts(b, "true");
         return;
       }
+      /* Ruby's Data is frozen BY CONSTRUCTION and stays frozen through `dup`,
+         `clone` and `with`, so a Data receiver answers true with no per-object
+         state to track. */
+      {
+        int dci = ty_is_object(frt) ? ty_object_class(frt) : -1;
+        if (dci >= 0 && dci < g->c->nclasses && g->c->classes[dci].is_data) {
+          buf_puts(b, "true");
+          return;
+        }
+      }
       /* A String's frozen state that the emitter can PROVE (a `-@`/`freeze`
          result, a MatchData#string, a Hash key, a Dir#path, ...). Every other
          String keeps its refusal: a guessed `false` would let a program that
@@ -37585,6 +37690,63 @@ static int cr_emit_gap_ivar_decl(CrGen *g, ClassInfo *ci, const char *name,
   return 1;
 }
 
+/* Ruby's deconstruct_keys(keys) for a Struct or Data class: the members the
+   keys name -- all of them for nil -- as a Hash. A Symbol key renders as a
+   label, a String (or mutable String) key keeps its own identity, and a
+   non-Array or a non-name key raises Ruby's TypeError. Emitted only when the
+   program calls deconstruct_keys (cr_scan_struct_deconstruct), and never when
+   a member of the name shadows the method. */
+static void cr_emit_struct_deconstruct_keys(CrGen *g, ClassInfo *ci, Buf *b) {
+  if (g->uses_struct_deconstruct) {
+    int has_dk = 0;
+    for (int i = 0; i < ci->nivars; i++)
+      if (ci->ivars[i] && sp_streq(ci->ivars[i] + 1, "deconstruct_keys"))
+        has_dk = 1;
+    if (!has_dk) {
+      char *ty[64]; int nty = 0;
+      for (int i = 0; i < ci->nivars; i++) {
+        Buf tmp; memset(&tmp, 0, sizeof tmp);
+        if (cr_ivar_is_spstr(g, ci, ci->ivars[i]) &&
+            (ci->ivar_types[i] == TY_STRING ||
+             ci->ivar_types[i] == TY_STRBUF))
+          buf_puts(&tmp, "String | SpStr");
+        else if (!cr_map_type(g, ci->ivar_types[i], &tmp))
+          buf_puts(&tmp, "SpValue");
+        char *s = tmp.p;
+        if (!s) continue;
+        int dup = 0;
+        for (int j = 0; j < nty; j++)
+          if (sp_streq(ty[j], s)) { dup = 1; break; }
+        if (dup || nty >= 64) free(s);
+        else ty[nty++] = s;
+      }
+      buf_puts(b, "  def deconstruct_keys(keys)\n"
+                  "    h = {} of (String | SpStr | Symbol) => (");
+      for (int j = 0; j < nty; j++)
+        buf_printf(b, "%s%s", j ? " | " : "", ty[j]);
+      buf_puts(b, ")\n    if keys.nil?\n");
+      for (int i = 0; i < ci->nivars; i++)
+        buf_printf(b, "      h[:%s] = %s\n", ci->ivars[i] + 1, ci->ivars[i]);
+      buf_puts(b, "      return h\n    end\n"
+                  "    raise TypeError.new(\"wrong argument type \#{sp_ruby_class_name(keys)} (expected Array)\") unless keys.is_a?(Array)\n"
+                  "    keys.each do |k|\n      if k.is_a?(Symbol)\n        case k\n");
+      for (int i = 0; i < ci->nivars; i++)
+        buf_printf(b, "        when :%s then h[:%s] = %s\n",
+                   ci->ivars[i] + 1, ci->ivars[i] + 1, ci->ivars[i]);
+      buf_puts(b, "        end\n      elsif k.is_a?(String) || k.is_a?(SpStr)\n"
+                  "        s = k.to_s\n");
+      for (int i = 0; i < ci->nivars; i++)
+        buf_printf(b, "        %s s == \"%s\"\n          h[k] = %s\n",
+                   i == 0 ? "if" : "elsif", ci->ivars[i] + 1, ci->ivars[i]);
+      buf_puts(b, "        end\n      else\n"
+                  "        raise TypeError.new(\"wrong argument type \#{sp_ruby_class_name(k)} (expected Symbol)\")\n"
+                  "      end\n    end\n    h\n  end\n");
+      for (int j = 0; j < nty; j++) free(ty[j]);
+      g->struct_deconstruct_raised = 1;
+    }
+  }
+}
+
 static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
                           int depth, int node) {
   int saved_type_body = g->in_type_body;
@@ -38081,6 +38243,52 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
           buf_printf(b, "%s%s", i ? ", " : "", ci->ivars[i]);
         buf_puts(b, "]\n  end\n");
       }
+      /* Ruby's Struct#deconstruct is its member values (the same Array as to_a),
+         which a program destructures (`a, b = pt.deconstruct`). Emitted when the
+         program calls it, and never when a member of the name shadows it. */
+      if (g->uses_struct_deconstruct_vals) {
+        int has_dc = 0;
+        for (int i = 0; i < ci->nivars; i++)
+          if (ci->ivars[i] && sp_streq(ci->ivars[i] + 1, "deconstruct")) has_dc = 1;
+        if (!has_dc) {
+          buf_puts(b, "  def deconstruct\n    [");
+          for (int i = 0; i < ci->nivars; i++)
+            buf_printf(b, "%s%s", i ? ", " : "", ci->ivars[i]);
+          buf_puts(b, "]\n  end\n");
+        }
+      }
+      /* Ruby's Struct#dig(*keys) is its member (or position) read, nil for a
+         member that is not there, followed by the ordinary dig walk through the
+         value it names. A container's dig into a Struct reaches this method
+         through sp_dig_step, which is the only reason a Data's ABSENCE of #dig
+         is observable (a Data raises TypeError there). Emitted when the program
+         digs at all, never when a member of the name shadows it. */
+      if (g->has_dig_site || g->uses_dig) {
+        int has_dg = 0;
+        for (int i = 0; i < ci->nivars; i++)
+          if (ci->ivars[i] && sp_streq(ci->ivars[i] + 1, "dig")) has_dg = 1;
+        if (!has_dg) {
+          buf_puts(b, "  def dig(k)\n    case k\n    when Symbol\n      case k\n");
+          for (int i = 0; i < ci->nivars; i++)
+            buf_printf(b, "      when :%s then %s\n", ci->ivars[i] + 1, ci->ivars[i]);
+          buf_puts(b, "      else nil\n      end\n    when String\n      case k\n");
+          for (int i = 0; i < ci->nivars; i++)
+            buf_printf(b, "      when \"%s\" then %s\n", ci->ivars[i] + 1, ci->ivars[i]);
+          buf_puts(b, "      else nil\n      end\n    when Int\n");
+          buf_printf(b, "      i = k < 0 ? k + %d : k\n", ci->nivars);
+          buf_printf(b, "      if i < 0 || i >= %d\n        nil\n      else\n"
+                        "        case i\n", ci->nivars);
+          for (int i = 0; i < ci->nivars; i++)
+            buf_printf(b, "        when %d then %s\n", i, ci->ivars[i]);
+          buf_puts(b, "        else nil\n        end\n      end\n"
+                      "    else\n"
+                      "      raise TypeError.new(\"no implicit conversion of #{sp_ruby_class_name(k)} into Integer\")\n"
+                      "    end\n  end\n"
+                      "  def dig(k, *rest)\n    v = dig(k)\n"
+                      "    rest.each do |k2|\n      return nil if v.nil?\n"
+                      "      v = sp_dig_step(v, k2)\n    end\n    v\n  end\n");
+        }
+      }
       /* Ruby's Struct includes Enumerable, so a Struct instance answers map,
          select, first, include?, each_with_index, ... over its members. The
          emitted Crystal class is a plain struct with no `each`, so every one of
@@ -38146,54 +38354,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
          non-name key raises Ruby's TypeError. Emitted only when the program
          calls deconstruct_keys (cr_scan_struct_deconstruct), and never when a
          member of the name shadows Struct's method. */
-      if (g->uses_struct_deconstruct) {
-        int has_dk = 0;
-        for (int i = 0; i < ci->nivars; i++)
-          if (ci->ivars[i] && sp_streq(ci->ivars[i] + 1, "deconstruct_keys"))
-            has_dk = 1;
-        if (!has_dk) {
-          char *ty[64]; int nty = 0;
-          for (int i = 0; i < ci->nivars; i++) {
-            Buf tmp; memset(&tmp, 0, sizeof tmp);
-            if (cr_ivar_is_spstr(g, ci, ci->ivars[i]) &&
-                (ci->ivar_types[i] == TY_STRING ||
-                 ci->ivar_types[i] == TY_STRBUF))
-              buf_puts(&tmp, "String | SpStr");
-            else if (!cr_map_type(g, ci->ivar_types[i], &tmp))
-              buf_puts(&tmp, "SpValue");
-            char *s = tmp.p;
-            if (!s) continue;
-            int dup = 0;
-            for (int j = 0; j < nty; j++)
-              if (sp_streq(ty[j], s)) { dup = 1; break; }
-            if (dup || nty >= 64) free(s);
-            else ty[nty++] = s;
-          }
-          buf_puts(b, "  def deconstruct_keys(keys)\n"
-                      "    h = {} of (String | SpStr | Symbol) => (");
-          for (int j = 0; j < nty; j++)
-            buf_printf(b, "%s%s", j ? " | " : "", ty[j]);
-          buf_puts(b, ")\n    if keys.nil?\n");
-          for (int i = 0; i < ci->nivars; i++)
-            buf_printf(b, "      h[:%s] = %s\n", ci->ivars[i] + 1, ci->ivars[i]);
-          buf_puts(b, "      return h\n    end\n"
-                      "    raise TypeError.new(\"wrong argument type \#{sp_ruby_class_name(keys)} (expected Array)\") unless keys.is_a?(Array)\n"
-                      "    keys.each do |k|\n      if k.is_a?(Symbol)\n        case k\n");
-          for (int i = 0; i < ci->nivars; i++)
-            buf_printf(b, "        when :%s then h[:%s] = %s\n",
-                       ci->ivars[i] + 1, ci->ivars[i] + 1, ci->ivars[i]);
-          buf_puts(b, "        end\n      elsif k.is_a?(String) || k.is_a?(SpStr)\n"
-                      "        s = k.to_s\n");
-          for (int i = 0; i < ci->nivars; i++)
-            buf_printf(b, "        %s s == \"%s\"\n          h[k] = %s\n",
-                       i == 0 ? "if" : "elsif", ci->ivars[i] + 1, ci->ivars[i]);
-          buf_puts(b, "        end\n      else\n"
-                      "        raise TypeError.new(\"wrong argument type \#{sp_ruby_class_name(k)} (expected Symbol)\")\n"
-                      "      end\n    end\n    h\n  end\n");
-          for (int j = 0; j < nty; j++) free(ty[j]);
-          g->struct_deconstruct_raised = 1;
-        }
-      }
+      cr_emit_struct_deconstruct_keys(g, ci, b);
 
       /* Ruby renders a Struct as `#<struct Point x=1, y=2>`, with each member
          through its own inspect; Crystal's default is `#<Point:0x... @x=1>`,
@@ -38319,6 +38480,138 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
     }
   }
 
+  /* Ruby's `Name = Data.define(:a, :b)` (is_struct && is_data,
+     register_struct_members): an IMMUTABLE value type. The members are
+     read-only (no writer is registered, so none is emitted) and there is no
+     `[]`/`[]=`/`dig` -- Ruby's Data answers NoMethodError for all three. The
+     constructor takes the members positionally (`P.new(1, 2)`, the Struct
+     spelling) or by keyword (`P.new(x: 1, y: 2)`), and the value semantics are
+     spelled out here: member-wise ==, eql? and hash (so a Data works as a Hash
+     key), members, to_h, deconstruct, deconstruct_keys and with. `frozen?` is
+     answered statically at the call site (a Data instance is frozen by
+     construction, so nothing has to be tracked per object). */
+  if (ci->is_struct && ci->is_data && !is_module && all_ivars_typed) {
+    /* A member NAMED after a method the Data surface synthesizes (or a builtin
+       the emitter answers specially) means Ruby's Data answers the MEMBER
+       (`Data.define(:to_s)` renders its value, `:hash` is the member). The
+       emitted stringifier, identity shortcut and value equality would shadow or
+       contradict it, so name the shape and refuse rather than answer one of
+       them wrongly. */
+    {
+      static const char *const clash[] = {
+        "members", "to_h", "deconstruct", "deconstruct_keys", "with", "inspect",
+        "to_s", "==", "eql?", "hash", "frozen?", "freeze", "dup", "clone",
+        "itself", "object_id", "display", "class", "dig", "nil?", "equal?",
+        "respond_to?", "instance_variables", "methods", "send", NULL };
+      for (int i = 0; i < ci->nivars; i++) {
+        const char *mn = ci->ivars[i] ? ci->ivars[i] + 1 : NULL;
+        if (!mn) continue;
+        for (int k = 0; clash[k]; k++)
+          if (sp_streq(mn, clash[k])) {
+            cr_mark_unsupported(g, ci->def_node,
+              "a Data member named after a method the Data surface owns (Ruby "
+              "answers the member, which the emitted surface would shadow)");
+            break;
+          }
+      }
+    }
+    /* The slot type the DECLARATION spells (cr_ivar_slot_type): a mutable
+       String's handle, and the boxed carrier for a member the inference left
+       poly -- whose call-site argument is then boxed too (see cr_emit_call).
+       A member the map refuses leaves the class to the ordinary ivar refusal. */
+    char *slots[64]; int nslots = ci->nivars < 64 ? ci->nivars : 0;
+    for (int i = 0; i < nslots; i++) {
+      Buf tmp; memset(&tmp, 0, sizeof tmp);
+      if (!cr_ivar_slot_type(g, ci, i, &tmp)) { free(tmp.p); nslots = 0; break; }
+      slots[i] = tmp.p;
+    }
+    Buf sig; memset(&sig, 0, sizeof sig);
+    for (int i = 0; i < nslots; i++) {
+      if (i) buf_puts(&sig, ", ");
+      buf_printf(&sig, "@%s : %s", ci->ivars[i] + 1, slots[i] ? slots[i] : "");
+    }
+    for (int i = 0; i < nslots; i++) free(slots[i]);
+    if (ci->nivars > 0 && nslots == 0) { free(sig.p); sig.p = NULL; }
+    if (sig.p || ci->nivars == 0) {
+    buf_printf(b, "  def initialize(%s)\n  end\n", sig.p ? sig.p : "");
+    if (ci->nivars > 0) {
+      buf_printf(b, "  def initialize(*, %s)\n  end\n", sig.p);
+      for (int which = 0; which < 2; which++) {
+        buf_printf(b, "  def %s\n    [", which == 0 ? "members" : "self.members");
+        for (int i = 0; i < ci->nivars; i++)
+          buf_printf(b, "%s:%s", i ? ", " : "", ci->ivars[i] + 1);
+        buf_puts(b, "]\n  end\n");
+      }
+      buf_puts(b, "  def to_h\n    { ");
+      for (int i = 0; i < ci->nivars; i++)
+        buf_printf(b, "%s:%s => %s", i ? ", " : "", ci->ivars[i] + 1, ci->ivars[i]);
+      buf_puts(b, " }\n  end\n");
+      buf_puts(b, "  def deconstruct\n    [");
+      for (int i = 0; i < ci->nivars; i++)
+        buf_printf(b, "%s%s", i ? ", " : "", ci->ivars[i]);
+      buf_puts(b, "]\n  end\n");
+      cr_emit_struct_deconstruct_keys(g, ci, b);
+      /* `with(x: 9)` copies the receiver with the named members replaced; the
+         `has_key?` guard keeps a MISSING keyword at the receiver's value, and
+         `.not_nil!` keeps a non-nilable member's type (Ruby's Data#with only
+         takes member names). */
+      { char cb3[CR_CLASSNAME_CAP];
+        cr_emitted_class_name(g->c, (int)(ci - g->c->classes), cb3, sizeof cb3);
+        buf_puts(b, "  def with(**changes)\n");
+        for (int i = 0; i < ci->nivars; i++) {
+          const char *m = ci->ivars[i] + 1;
+          int nilable_slot = cr_ivar_is_spstr(g, ci, ci->ivars[i]) ||
+                             (!cr_is_poly(ci->ivar_types[i]) &&
+                              cr_ivar_gets_nilable_param(g, ci, ci->ivars[i]));
+          buf_printf(b, "    %s = changes.has_key?(:%s) ? changes[:%s]?%s : %s\n",
+                     ci->ivars[i], m, m, nilable_slot ? "" : ".not_nil!",
+                     ci->ivars[i]);
+        }
+        buf_printf(b, "    %s.new(", cb3);
+        for (int i = 0; i < ci->nivars; i++)
+          buf_printf(b, "%s%s", i ? ", " : "", ci->ivars[i]);
+        buf_puts(b, ")\n  end\n");
+      }
+      /* Ruby renders a Data instance as `#<data P x=1, y=2>`. */
+      buf_puts(b, "  def inspect(io : IO) : Nil\n    io << \"#<data ");
+      for (const char *q = ci->name; q && *q; q++) {
+        if (q[0] == '_' && q[1] == '_') { buf_puts(b, "::"); q++; }
+        else { char ch[2] = { *q, 0 }; buf_puts(b, ch); }
+      }
+      buf_puts(b, "\"\n");
+      for (int i = 0; i < ci->nivars; i++) {
+        buf_printf(b, "    io << \"%s%s=\"\n", i ? ", " : " ", ci->ivars[i] + 1);
+        buf_printf(b, "    %s.inspect(io)\n", ci->ivars[i]);
+      }
+      buf_puts(b, "    io << \">\"\n  end\n");
+      buf_puts(b, "  def to_s(io : IO) : Nil\n    inspect(io)\n  end\n");
+      /* Value equality: == and eql? compare members, and hash folds them, so a
+         Data instance is a real Hash key (Ruby's Data semantics). */
+      { char cb4[CR_CLASSNAME_CAP];
+        cr_emitted_class_name(g->c, (int)(ci - g->c->classes), cb4, sizeof cb4);
+        buf_printf(b, "  def ==(other : %s)\n", cb4); }
+      for (int i = 0; i < ci->nivars; i++)
+        buf_printf(b, "    return false unless %s == other.%s\n",
+                   ci->ivars[i], ci->ivars[i] + 1);
+      buf_puts(b, "    true\n  end\n");
+      { char cb5[CR_CLASSNAME_CAP];
+        cr_emitted_class_name(g->c, (int)(ci - g->c->classes), cb5, sizeof cb5);
+        buf_printf(b, "  def eql?(other : %s)\n    self == other\n  end\n", cb5); }
+      buf_puts(b, "  def hash(hasher)\n");
+      for (int i = 0; i < ci->nivars; i++)
+        buf_printf(b, "    hasher = %s.hash(hasher)\n", ci->ivars[i]);
+      buf_puts(b, "    hasher\n  end\n");
+      /* Ruby's Data has NO #dig at all, and the TWO answers that fact produces
+         are the ones a synthesized method would destroy: a direct call raises
+         NoMethodError (sp_dig/sp_dig_nm), while a container's dig into one
+         raises TypeError ("<class> does not have #dig method", sp_dig_step)
+         because Ruby tests `respond_to?(:dig)`. So no method is emitted; a
+         Struct, whose dig DOES exist, emits its own (see the !is_data block). */
+    }
+    }
+    free(sig.p);
+  }
+
   /* The class's own instance methods, gathered for the dynamic-dispatch method
      emitted below (only when the poly runtime is on). */
   Scope *dmeth[256]; int ndmeth = 0;
@@ -38336,9 +38629,10 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
     const char *cty = nt_type(g->nt, cdef);
     if (cty && (sp_streq(cty, "ClassNode") || sp_streq(cty, "ModuleNode")))
       cbody = nt_ref(g->nt, cdef, "body");
-    else if (ci->is_struct && !ci->is_data && cty && sp_streq(cty, "ConstantWriteNode")) {
-      /* block-form: Point = Struct.new(:x) do def m; end end -- the methods live
-         in the call's block body (the analyzer fixes their class_id to this one). */
+    else if (ci->is_struct && cty && sp_streq(cty, "ConstantWriteNode")) {
+      /* block-form: Point = Struct.new(:x) do def m; end end, and the same for
+         `Data.define(:x) do def m; end end` -- the methods live in the call's
+         block body (the analyzer fixes their class_id to this one). */
       int val = nt_ref(g->nt, ci->def_node, "value");
       int blk = (val >= 0 && nt_kind(g->nt, val) == NK_CallNode) ? nt_ref(g->nt, val, "block") : -1;
       if (blk >= 0) {
@@ -38736,11 +39030,11 @@ static int cr_struct_def_ci(Compiler *c, int node) {
   if (ci < 0) return -1;
   ClassInfo *cls = &c->classes[ci];
   /* Struct is a reference type, so a Crystal `class` matches it. Data sets BOTH
-     is_struct and is_data (register_struct_members); it is a VALUE type with
-     member-wise ==, which a plain class answers by identity -- silently wrong.
-     So only a pure Struct (is_struct && !is_data) is emitted here; Data stays
-     refused until value semantics land. */
-  return (cls->is_struct && !cls->is_data) ? ci : -1;
+     is_struct and is_data (register_struct_members); it is a VALUE type, which
+     the emitter spells as a class carrying member-wise ==/eql?/hash and no
+     writer (see the is_data surface in cr_emit_class). Both are emitted here;
+     the body differs by is_data. */
+  return cls->is_struct ? ci : -1;
 }
 
 /* P22a: the per-class `sp_box` overload. A user object is boxed into the value
@@ -42527,16 +42821,20 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    x[i]?\n"
     "  elsif x.is_a?(Hash)\n"
     "    x[k]?\n"
+    "  elsif x.responds_to?(:dig)\n"
+    /* A Struct answers #dig (its member read), so a container's dig into one
+       continues there; a Data has no #dig, which is Ruby's TypeError below. */
+    "    x.dig(k)\n"
     "  else\n"
     "    raise TypeError.new(\"#{sp_ruby_class_name(x)} does not have #dig method\")\n"
     "  end\n"
     "end\n"
     "def sp_dig(x, k)\n"
-    "  sp_dig_nm(x) unless x.is_a?(Array) || x.is_a?(Hash)\n"
+    "  sp_dig_nm(x) unless x.is_a?(Array) || x.is_a?(Hash) || x.responds_to?(:dig)\n"
     "  sp_dig_step(x, k)\n"
     "end\n"
     "def sp_dig(x, k, *rest)\n"
-    "  sp_dig_nm(x) unless x.is_a?(Array) || x.is_a?(Hash)\n"
+    "  sp_dig_nm(x) unless x.is_a?(Array) || x.is_a?(Hash) || x.responds_to?(:dig)\n"
     "  v = sp_dig_step(x, k)\n"
     "  rest.each do |k2|\n"
     "    return nil if v.nil?\n"
@@ -42545,7 +42843,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  v\n"
     "end\n"
     "def sp_dig_keys(x, keys : Array)\n"
-    "  sp_dig_nm(x) unless x.is_a?(Array) || x.is_a?(Hash)\n"
+    "  sp_dig_nm(x) unless x.is_a?(Array) || x.is_a?(Hash) || x.responds_to?(:dig)\n"
     "  raise ArgumentError.new(\"wrong number of arguments (given 0, expected 1+)\") if keys.empty?\n"
     "  v = x\n"
     "  keys.each do |k|\n"
