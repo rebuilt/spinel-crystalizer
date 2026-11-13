@@ -5494,6 +5494,168 @@ static void cr_scan_hash_arg_boxing(CrGen *g) {
   }
 }
 
+/* The single key family of a hash literal's assocs (only the KEYS matter here:
+   1 int, 2 float, 3 string, 4 symbol, 0 a non-literal or mixed key set). */
+static int cr_hash_lit_key_family(CrGen *g, int lit) {
+  int n = 0;
+  const int *els = nt_arr(g->nt, lit, "elements", &n);
+  if (n <= 0) return 0;
+  int f0 = 0;
+  for (int i = 0; i < n; i++) {
+    if (nt_kind(g->nt, els[i]) != NK_AssocNode) return 0;
+    int kk = nt_kind(g->nt, nt_ref(g->nt, els[i], "key"));
+    int kc = kk == NK_IntegerNode ? 1 : kk == NK_FloatNode ? 2 :
+             kk == NK_StringNode ? 3 : kk == NK_SymbolNode ? 4 : 0;
+    if (kc == 0) return 0;
+    if (i == 0) f0 = kc;
+    else if (kc != f0) return 0;
+  }
+  return f0;
+}
+
+/* The key family a stored key's TyKind names (0 when it is not a scalar whose
+   literal family we can compare). */
+static int cr_key_ty_family(TyKind t) {
+  switch (t) {
+    case TY_INT: return 1;
+    case TY_FLOAT: return 2;
+    case TY_STRING: case TY_STRBUF: return 3;
+    case TY_SYMBOL: return 4;
+    default: return 0;
+  }
+}
+
+/* The text of a String/Symbol LITERAL key, or NULL. */
+static const char *cr_lit_key_text(CrGen *g, int id) {
+  if (id < 0) return NULL;
+  if (nt_kind(g->nt, id) == NK_SymbolNode) return nt_str(g->nt, id, "value");
+  if (nt_kind(g->nt, id) == NK_StringNode) return nt_str(g->nt, id, "unescaped");
+  return NULL;
+}
+
+/* The literal key that reaches the hash a store receiver names, when the
+   receiver is an element of a hash PARAMETER:
+
+     h[:attrs][k] = v               (an index read of the parameter)
+     r = h[:attrs].dup; r[k] = v    (a local written once from that element)
+     r = h.fetch(:attrs); r[k] = v
+
+   Fills the callee scope, the parameter name and the literal key; answers 1 on
+   that shape. Only a literal (String/Symbol) key is followed, because the
+   caller's literal element is looked up by exactly that text. */
+static int cr_elem_store_src(CrGen *g, int id, Scope **callee,
+                             const char **pname, int *pkey) {
+  for (int depth = 0; id >= 0 && depth < 4; depth++) {
+    if (nt_kind(g->nt, id) == NK_ParenthesesNode) { id = cr_seq_value(g, id); continue; }
+    if (nt_kind(g->nt, id) == NK_LocalVariableReadNode) {
+      int v = cr_local_single_write_value(g, id);
+      if (v < 0) return 0;
+      id = cr_seq_value(g, v);
+      if (id >= 0 && nt_kind(g->nt, id) == NK_CallNode) {
+        const char *dn = nt_str(g->nt, id, "name");
+        if (dn && (sp_streq(dn, "dup") || sp_streq(dn, "clone")))
+          id = nt_ref(g->nt, id, "receiver");
+      }
+      continue;
+    }
+    if (nt_kind(g->nt, id) != NK_CallNode) return 0;
+    const char *nm = nt_str(g->nt, id, "name");
+    int r = nt_ref(g->nt, id, "receiver");
+    if (!nm || r < 0) return 0;
+    if (!(sp_streq(nm, "[]") || sp_streq(nm, "fetch"))) return 0;
+    int argc = 0;
+    const int *argv = call_args(g->nt, id, &argc);
+    if (argc != 1 || !argv) return 0;
+    if (nt_kind(g->nt, r) != NK_LocalVariableReadNode) return 0;
+    const char *rn = nt_str(g->nt, r, "name");
+    Scope *sc = comp_scope_of(g->c, r);
+    LocalVar *lv = (rn && sc) ? scope_local(sc, rn) : NULL;
+    if (!rn || !sc || !lv || !lv->is_param || lv->is_block_param) return 0;
+    const char *kt = cr_lit_key_text(g, argv[0]);
+    if (!kt) return 0;
+    if (lv->owner < 1 || lv->owner >= g->c->nscopes) return 0;
+    *callee = &g->c->scopes[lv->owner];
+    *pname = rn;
+    *pkey = argv[0];
+    return 1;
+  }
+  return 0;
+}
+
+/* Ruby widens a Hash in place when a store puts a key of another kind into it
+   (`h[:attrs]["y"] = v` on a Symbol-keyed literal is a mixed-key hash), while
+   Crystal's Hash(K, V)#[]= rejects the pair -- which is why the store goes
+   through sp_hash_store_any and its generic arm cannot type check. Ruby hashes
+   take any key, so the CALLER's literal the receiver came from must be the
+   boxed Hash(SpValue, SpValue) carrier. Only the KEY side is claimed here (the
+   VALUE side of the same family needs mutable-String identity, iteration 714).
+
+   Gated on the disagreement itself: the literal's own key family must differ
+   from the stored key's family, so a hash whose keys already match keeps its
+   concrete spelling and no program that builds today changes shape. */
+static void cr_scan_hash_elem_key_boxing(CrGen *g) {
+  const NodeTable *nt = g->nt;
+  for (int id = 0; id < nt->count; id++) {
+    if (nt_kind(nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(nt, id, "name");
+    if (!nm || !sp_streq(nm, "[]=")) continue;
+    int argc = 0;
+    const int *argv = call_args(nt, id, &argc);
+    if (argc != 2 || !argv) continue;
+    int recv = nt_ref(nt, id, "receiver");
+    if (recv < 0) continue;
+    int kf = cr_key_ty_family(comp_ntype(g->c, argv[0]));
+    if (!kf) continue;
+    Scope *callee = NULL;
+    const char *pname = NULL;
+    int pkey = -1;
+    if (!cr_elem_store_src(g, recv, &callee, &pname, &pkey)) continue;
+    if (!callee || !callee->pnames) continue;
+    int pidx = -1;
+    for (int i = 0; i < callee->nparams; i++)
+      if (callee->pnames[i] && sp_streq(callee->pnames[i], pname)) { pidx = i; break; }
+    if (pidx < 0) continue;
+    NodeKind pkk = nt_kind(nt, pkey);
+    const char *pkt = cr_lit_key_text(g, pkey);
+    if (!pkt) continue;
+    const char *mname = callee->name;
+    if (!mname) continue;
+    /* Every call site of the callee that passes a hash LITERAL (or a local
+       whose only write is one) at that parameter: the element under the stored
+       key is the hash the store widens. */
+    for (int c2 = 0; c2 < nt->count; c2++) {
+      if (nt_kind(nt, c2) != NK_CallNode) continue;
+      const char *cn = nt_str(nt, c2, "name");
+      if (!cn || !sp_streq(cn, mname)) continue;
+      Scope *cs = cr_callee_scope_of_node(g, cn, c2);
+      if (cs != callee) continue;
+      int cac = 0;
+      const int *cav = call_args(nt, c2, &cac);
+      if (!cav || pidx >= cac) continue;
+      int lit = cr_seq_value(g, cav[pidx]);
+      if (lit >= 0 && nt_kind(nt, lit) == NK_LocalVariableReadNode) {
+        int lw = cr_local_single_write_value(g, lit);
+        if (lw < 0) continue;
+        lit = cr_seq_value(g, lw);
+      }
+      if (lit < 0 || nt_kind(nt, lit) != NK_HashNode) continue;
+      int en = 0;
+      const int *els = nt_arr(nt, lit, "elements", &en);
+      for (int i = 0; i < en; i++) {
+        if (nt_kind(nt, els[i]) != NK_AssocNode) continue;
+        int ek = nt_ref(nt, els[i], "key");
+        const char *ekt = cr_lit_key_text(g, ek);
+        if (!ekt || nt_kind(nt, ek) != pkk || !sp_streq(ekt, pkt)) continue;
+        int ev = cr_seq_value(g, nt_ref(nt, els[i], "value"));
+        if (ev < 0 || nt_kind(nt, ev) != NK_HashNode) continue;
+        if (cr_hash_lit_key_family(g, ev) == kf) continue;   /* keys agree */
+        cr_mark_hash_box(g, ev);
+        break;
+      }
+    }
+  }
+}
+
 /* The callee parameter a store VALUE resolves to: `h[i] = v` stores the
    parameter `v`, and `h[i] = (x; v)` does too (a parenthesised sequence answers
    its last statement). Returns -1 when the value is not a bare parameter read. */
@@ -39207,6 +39369,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_gap_arrays(&g);
   cr_scan_gap_ivars(&g);
   cr_scan_hash_arg_boxing(&g);
+  cr_scan_hash_elem_key_boxing(&g);
   cr_scan_array_store_boxing(&g);
   cr_scan_fill_boxing(&g);
   cr_scan_self_hold_arrays(&g);

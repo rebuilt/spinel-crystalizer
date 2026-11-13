@@ -21565,3 +21565,42 @@ never reached for it.
 program's text changed, so no baselined PASS can move. No DIFF is created and
 the inventory is unchanged. Gate green (manifest PASS at 9,159 programs / 2,068
 emitted, inventory PASS, ledger agree=109 refuse=18 diverge=2).
+
+## Phase: a String/Integer KEY stored into a Symbol-keyed hash literal widens it
+
+`def add(h); h[:attrs]["y"] = "2"; end` called with
+`b = { attrs: { x: "1" } }` is a MIXED-KEY hash in Ruby: a Hash takes any key,
+so the inner literal becomes `{x: "1", "y" => "2"}`. Crystal's `Hash(Symbol, V)`
+has one key type, `Hash(K, V)#[]=` rejects the String, and the analyzer's
+poly-hash typing already routed the store through `sp_hash_store_any` — whose
+generic arm (`hh[k] = v`) then could not type check, so
+`test/nested_hash_param_store_other_key` was a build error.
+
+`cr_scan_hash_elem_key_boxing` (a pre-pass beside `cr_scan_hash_arg_boxing`)
+closes the KEY side only. It resolves a store's receiver to an element of a hash
+PARAMETER through one of the shapes the corpus writes —
+`h[:attrs][k] = v`, `r = h[:attrs].dup; r[k] = v`,
+`r = h.fetch(:attrs); r[k] = v` — then walks that parameter's call sites: when
+the argument is a hash literal (or a local whose only write is one) and its
+element under the same literal key is a hash literal whose KEY family disagrees
+with the stored key's family, that nested literal is marked with the existing
+boxed carrier (`cr_mark_hash_box`), so it is emitted
+`{ sp_box(:x) => sp_box("1") }`. The gate is the disagreement itself: a literal
+whose keys already match keeps its concrete spelling, so no program that builds
+today changes shape, and the value kind is untouched (the value side of this
+family needs mutable-String identity, measured at iteration 714).
+
+`test/nested_hash_param_store_other_key` is BUILDFAIL→PASS, byte-identical to
+its `.expected` (the boxed carrier's `Hash#inspect` renders Ruby's `{x: "1",
+"y" => "2"}` through the SpValue-key arm the runtime already has). The manifest
+delta is exactly the two programs this item names; both were re-run through the
+corpus harness (1 PASS, 1 unchanged BUILDFAIL). No DIFF is created and the
+33-row inventory is unchanged. Gate green (manifest PASS at 9,159 programs /
+2,068 emitted, inventory PASS, ledger agree=109 refuse=18 diverge=2).
+
+The sibling `test/hash_store_via_local_from_param_element` is a multi-seam
+program and stays a BUILDFAIL: after this widening its `eff` stops on the UNION
+`Hash(SpValue, SpValue) | Symbol` its outer literal produces (the emitted-union
+member-list gap), and `listed` needs the ARRAY element widen through a
+hash-literal element (`{list: [1, 2]}` with `r << "s"`). Both are recorded in
+the experiment note.

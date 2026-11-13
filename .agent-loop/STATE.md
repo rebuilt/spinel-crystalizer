@@ -1,6 +1,37 @@
 # Loop state
 
-Last updated: 2026-11-13 (iteration 22 of the resumed loop: an empty-array
+Last updated: 2026-11-13 (iteration 23 of the resumed loop: a String/Integer KEY
+stored into a Symbol-keyed hash literal WIDENS that literal. Ruby hashes take
+any key, so `h[:attrs]["y"] = "2"` turns `{x: "1"}` into a mixed-key hash; the
+analyzer had already routed the store through `sp_hash_store_any`, but the
+CALLER's nested literal kept `Hash(Symbol, V)` and the helper's generic arm
+(`hh[k] = v`) could not type check. The new
+`cr_scan_hash_elem_key_boxing` resolves a store receiver to an element of a hash
+PARAMETER (`h[:attrs][k] = v`, `r = h[:attrs].dup; r[k] = v`,
+`r = h.fetch(:attrs); r[k] = v`) and, for each of that parameter's call sites,
+marks the caller's nested literal with the existing boxed carrier
+(`cr_mark_hash_box`) when its KEY family disagrees with the stored key's family
+— so `{ :attrs => { :x => "1" } }` is emitted
+`{ :attrs => { sp_box(:x) => sp_box("1") } }` and the runtime's `Hash#inspect`
+SpValue-key arm still renders Ruby's `{x: "1", "y" => "2"}`. The gate is the
+disagreement itself (a matching-key literal keeps its spelling) and the value
+kind is untouched (measured parked at 714). Hand-patched byte-identical to
+CRuby first. `test_nested_hash_param_store_other_key` BUILDFAIL→**PASS**; the
+manifest delta is exactly the two programs the item named (both re-run: 1 PASS,
+1 unchanged BUILDFAIL), the sibling
+`test_hash_store_via_local_from_param_element` stays a BUILDFAIL at its next
+seams (the emitted-union member list for `eff`'s `Hash(SpValue,SpValue) | Symbol`,
+and the array element widen through a hash literal for `listed`). No new DIFF,
+inventory untouched (33 rows, 0 fixable). Gate green (manifest PASS at 9,159
+programs / 2,068 emitted, inventory PASS, ledger agree=109 refuse=18 diverge=2).
+Counts at HEAD: **PASS 1,930 / DIFF 32 / BUILDFAIL 104 / REFUSED 7,091**, for
+the driver's next full run to confirm. Recorded in
+`experiments/2026-11-13-hash-key-widen-nested-literal.md`. The adoption notes
+below still stand: the next ADOPTION must confirm the driver's run counts and
+reconcile the three stale inventory rows (`test_dir_entries_children`,
+`test_ivar_recv_before_boxed_index_user_brackets`, `test_dir_full_surface`).
+
+Previous entry: 2026-11-13 (iteration 22 of the resumed loop: an empty-array
 local YIELDED to a block is widened by a FOREIGN push through the block
 parameter. `test/inlined_return_under_ensure`'s `with_cleanup` binds
 `log = []` and yields it, while the caller's block does
@@ -30,7 +61,7 @@ below still stand: the next ADOPTION must confirm the driver's run counts and
 reconcile the three stale inventory rows (`test_dir_entries_children`,
 `test_ivar_recv_before_boxed_index_user_brackets`, `test_dir_full_surface`).
 
-Previous entry: 2026-11-13 (iteration 21 of the resumed loop: a SCALAR
+Earlier entry: 2026-11-13 (iteration 21 of the resumed loop: a SCALAR
 multiple-assignment right side with an already-declared target follows Ruby's
 `[value, nil, …]` rule. `test/masgn_param_target_widens.rb`'s
 `def scal(x); a, x = 4; p [a, x]; end` emitted `a, x = 4_i64`, which Crystal
@@ -1510,43 +1541,38 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **a String/Integer KEY stored into a Symbol-keyed hash literal must widen
-that literal's key type** — the two-program BUILDFAIL cluster
-`expected argument #1 to 'Hash(Symbol, String)#[]=' to be Symbol, not String`
-in the survey over run `.agent-loop/corpus/20261113-063513`
-(`test_hash_store_via_local_from_param_element`,
-`test_nested_hash_param_store_other_key`; 2 programs, so 2 PASS is the upper
-bound). The shapes: `r = block[:attrs].dup; r["y"] = "2"` (a store through a
-DUP of a hash element) and `h[:attrs]["y"] = "2"` / `opts[:meta][1] = :one`
-(a store into a nested literal, and an Integer key beside Symbol keys). Ruby
-hashes take any key; Crystal's `Hash(Symbol, V)#[]=` rejects the String, so the
-literal the callers pass must be emitted as the boxed/poly-keyed carrier. The
-VALUE side of this family was measured at iteration 714 and PARKED (a boxed
-value needs mutable-String IDENTITY); the KEY side does not, so start there.
+Next: **a zero-argument `fetch_values` on a POLY receiver** — the singleton
+BUILDFAIL `undefined method 'fetch_values' for Array(Int64)` in the survey over
+run `.agent-loop/corpus/20261113-063513`
+(`test_yield_receiver_builtin_array_hash_string_more_shared`; 1 program, so 1
+PASS is the upper bound). The program's `def t_fetch_values = yield.fetch_values`
+is called with an Array site, a String site and a Hash site, so the receiver is
+a union; the call is zero-argument `fetch_values` (Ruby's `Hash#fetch_values()`
+answers `[]`, and an Array/String receiver raises Ruby's NoMethodError). Route
+it through the existing poly dispatch family (`sp_*_any`: an arm per kind, the
+catch-all raising Ruby's `undefined method 'fetch_values' for an instance of
+<Class>`), the shape `sp_delete_any`/`sp_count0` already use. FIRST check
+whether the dispatch closes the program as its LAST seam: its siblings
+`entries`/`compact`/`to_a` are separate dispatches in the same method, so if a
+sibling is the next error, note it and take the arm that clears the most (do not
+land a partial over a two-seam program — record the measurement instead).
 
-Suggested route, in this order:
-1. Emit both programs (`bin/spinel --target crystal test/<t>.rb -S`) and find
-   which wedge declares the literal `Hash(Symbol, String)` — the hash-literal
-   wedges in the local-write arm (near `cr_find_stored_kv`), the K/V pin
-   wedges `cr_scan_pin_flow`/`cr_stored_array_v`, and `cr_mark_hash_box`
-   (the boxed-literal marker the emission arm reads).
-2. Hand-patch the emitted `.cr` of the SMALLER program to the carrier you
-   intend (`Hash(SpValue, SpValue)` with `sp_box` on the key, or the poly-keyed
-   `SpStrPolyHash` model if a read side needs it) and prove byte-identical
-   output against `test/...rb.expected` BEFORE writing the emitter code. If the
-   hand-patch shows the NEXT seam is a read of the boxed key (a `keys`/`each`/
-   comparison site), record that and park the rung instead of landing a
-   partial.
-3. Gate the widening on the literal being the hash whose STORE disagrees (the
-   same evidence style `cr_literal_store_widens` uses for arrays): follow a
-   `.dup`/`.clone`/`fetch`/`[]` binding back to the element, and only widen
-   when the key kind is a BOXABLE scalar. Do not widen a hash whose key kind
-   already matches, and do not touch the value kind — iteration 714's three
-   DIFFs came from exactly that.
-4. Regenerate the emission manifest, diff it (it must name only the programs
-   you meant), re-run the complete changed set through the corpus harness, and
-   check both programs' NEXT seam before landing. Add an inventory row if a
-   changed program turns DIFF.
+Measured this iteration (do not re-measure):
+
+- `test_hash_store_via_local_from_param_element` (the other member of the key
+  cluster this iteration landed) is a MULTI-SEAM program: after the key
+  widening its `eff` stops on the union `Hash(SpValue, SpValue) | Symbol` its
+  outer literal `{type: :at, attrs: {...}}` produces (`sp_hash_store_any` has no
+  arm; the hand-patch `(block[:attrs]).as(Hash(SpValue, SpValue))` works, so the
+  unblock is the emitted-union member list, BLOCKERS 2026-11-13) and `listed`
+  needs the ARRAY element widen through a hash-literal element
+  (`{list: [1, 2]}` with `r = block[:list].clone; r << "s"`), whose boxed
+  rendering then fails in Crystal's `Array#inspect` macro.
+- The other two members of the survey's `undefined method '[]' for Int64`
+  cluster (`test_local_read_before_widen`, `test_masgn_param_target_widens`) are
+  gains from iterations 21 and 673 that landed AFTER that run; the remaining
+  member `test_dup_untyped_index_write_shape` is the parked poly-parameter
+  model (`build(node[0], n - 1)` re-instantiates `build` with `node : Int64`).
 
 Adoption notes (the frozen baseline is from iteration 917, so it lags ~57
 iterations of gains): the next ADOPTION must confirm the driver's run counts and
@@ -1564,7 +1590,7 @@ parameter). Iteration 21's scalar-masgn rule is now landed; its remaining
 residual is a poly/unknown right side, which needs a runtime length dispatch
 and stays as it is.
 
-Measured residuals of the last iterations (do not re-measure):
+Measured residuals of earlier iterations (do not re-measure):
 
 - `Hash#key?` on a boxed hash (11 programs) is PARKED in BLOCKERS: the
   `sp_hash_key_p_any` arm works and gives 1 PASS, but 8 of the 11 then hit
@@ -1583,7 +1609,7 @@ Measured residuals of the last iterations (do not re-measure):
   stays a build error because a boxed value never holds an Array and its own
   class may define the reader — the same `cr_user_method_ok`-on-a-poly-receiver
   gap that keeps `test_poly_attr_reader_shadows_builtin` a BUILDFAIL.
-- The inventory is untouched by iterations 20-21 of the resumed loop (33 rows, 0
+- The inventory is untouched by iterations 20-23 of the resumed loop (33 rows, 0
   fixable).
 
 Unchanged parked frontier (largest sole-obstacle buckets, all with a written
