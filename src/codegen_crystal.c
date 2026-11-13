@@ -580,6 +580,10 @@ typedef struct {
   int uses_poly_any_receivers; /* a poly/unknown receiver's first/shift/
                            flatten/slice/assoc/rassoc went through the
                            sp_*_any kind-dispatch helpers; appended only then. */
+  int uses_first_any_union; /* sp_first_any needs its generic UNION arm: a
+                           poly `first` whose receiver is not a boxed SpValue
+                           (the packed pair's element in a two-value `&:sym`
+                           chain). Appended only then. */
   int uses_spstr_prefix; /* start_with?/end_with? on a mutable SpStr: the
                            String read surface is reopened only then. */
   int uses_prefix_re;   /* start_with? with a Regexp candidate on a mutable
@@ -24080,6 +24084,15 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     }
     if (h) {
       g->uses_poly_any_receivers = 1;
+      /* The generic sp_first_any arm (a UNION receiver: the packed pair's
+         element in a two-value `&:sym` chain) is emitted only when the
+         receiver is not a boxed SpValue -- a boxed value never holds an
+         Array, so the arm would only turn a build error into a run-time
+         NoMethodError on a value whose own class may answer `first`. */
+      if (sp_streq(h, "sp_first_any") && !cr_node_is_spvalue(g, recv)) {
+        g->uses_first_any_union = 1;
+        g->uses_named_error = 1;   /* its NoMethodError text */
+      }
       /* A String/Symbol arm goes through the String index helper. */
       if (sp_streq(name, "slice")) { g->uses_strx_index = 1; g->uses_named_error = 1; }
       /* The receiver may be a Hash at run time, whose search needs eql?. */
@@ -27924,17 +27937,24 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   /* Ruby's `Array#first(n)`/`#last(n)` raise ArgumentError("negative array
      size") for a negative count, where Crystal raises "Negative count: -1". The
      receiver may be a POLY parameter whose Crystal type is the array at each
-     instantiation, so the gate is the array-ish/poly kinds. */
+     instantiation, so the gate is the array-ish/poly kinds. `first`'s count may
+     itself be a union: the second value of a two-value `&:sym` chain reads it
+     out of the packed [element, second] pair, whose element type is the union
+     of the two values, so the helper narrows it (`sp_first_count`). */
   if (recv >= 0 && block < 0 && argc == 1 &&
       (sp_streq(name, "first") || sp_streq(name, "last")) &&
       (ty_is_array(srt) || ty_is_obj_array(srt) || srt == TY_POLY ||
        srt == TY_UNKNOWN) &&
       !cr_recv_lazy_window(g, recv) &&
       (comp_ntype(g->c, argv[0]) == TY_INT ||
-       comp_ntype(g->c, argv[0]) == TY_BIGINT) &&
+       comp_ntype(g->c, argv[0]) == TY_BIGINT ||
+       (sp_streq(name, "first") &&
+        (comp_ntype(g->c, argv[0]) == TY_POLY ||
+         comp_ntype(g->c, argv[0]) == TY_UNKNOWN))) &&
       !cr_user_method_ok(g, name, srt, 0)) {
     g->uses_arr_head_tail = 1;
     g->uses_no_method_error = 1;
+    g->uses_named_error = 1;   /* sp_first_count raises Ruby's TypeError texts */
     buf_printf(b, "%s((", sp_streq(name, "first") ? "sp_arr_head" : "sp_arr_tail");
     cr_emit_recv(g, recv, b);
     buf_puts(b, "), ");
@@ -40854,6 +40874,24 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  nil\n"
     "end\n\n");
 
+  /* The generic sp_first_any arm for a UNION receiver (the packed [element,
+     second] pair of a two-value `&:sym` chain, whose element type is the union
+     of the two values): the Array/Hash arms above cannot take it, and Ruby
+     answers the first element of an Array / the first pair of a Hash, else
+     NoMethodError. Emitted only when such a call exists (see
+     uses_first_any_union). */
+  if (g.uses_first_any_union) buf_puts(&b,
+    "def sp_first_any(x)\n"
+    "  case x\n"
+    "  when Array then x.first?\n"
+    "  when Hash\n"
+    "    kv = x.first?\n"
+    "    kv.nil? ? nil : [kv[0], kv[1]]\n"
+    "  else\n"
+    "    raise SpNamedError.new(\"NoMethodError\", \"undefined method 'first' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "  end\n"
+    "end\n\n");
+
   /* `Object.new`: Crystal's Object is abstract, so the program's Object
      instances are a Reference subclass (which IS an Object: it inherits the
      reopened Object methods and is_a?(Object) answers true). Appended only
@@ -44673,15 +44711,36 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  a.size == n ? nil : a\n"
     "end\n\n");
   if (g.uses_arr_head_tail) buf_puts(&b,
-    "def sp_arr_head(a, n : Int)\n"
-    "  raise ArgumentError.new(\"negative array size\") if n < 0\n"
+    /* The count may be a union (the second value of a two-value `&:sym`
+       chain): narrow it to Ruby's Integer first, truncating a Float and
+       raising Ruby's TypeError texts for a nil or another kind. */
+    "def sp_first_count(n) : Int64\n"
+    "  case n\n"
+    "  when Int then n.to_i64\n"
+    "  when Float then n.to_i64\n"
+    "  when Nil then raise SpNamedError.new(\"TypeError\", \"no implicit conversion from nil to integer\")\n"
+    "  else\n"
+    "    cn = n.is_a?(Bool) ? (n ? \"true\" : \"false\") : sp_ruby_class_name(n)\n"
+    "    raise SpNamedError.new(\"TypeError\", \"no implicit conversion of #{cn} into Integer\")\n"
+    "  end\n"
+    "end\n"
+    "def sp_arr_head(a, n)\n"
+    "  m = sp_first_count(n)\n"
+    "  raise ArgumentError.new(\"negative array size\") if m < 0\n"
     "  case a\n"
     "  when Hash\n"
-    "    a.first(n.to_i32).map { |kv| [kv[0], kv[1]] }\n"
+    "    a.first(m).map { |kv| [kv[0], kv[1]] }\n"
     "  when Nil\n"
     "    raise NoMethodError.new(\"undefined method 'first' for nil\")\n"
     "  else\n"
-    "    a.first(n.to_i32).to_a\n"
+    /* The receiver may be a UNION (the packed pair's first element): only the
+       kinds that answer `first(n)` (an Array, an Enumerator, a Range) take it;
+       Ruby raises NoMethodError for the rest. */
+    "    if a.responds_to?(:first)\n"
+    "      a.first(m).to_a\n"
+    "    else\n"
+    "      raise NoMethodError.new(\"undefined method 'first' for an instance of #{sp_ruby_class_name(a)}\")\n"
+    "    end\n"
     "  end\n"
     "end\n"
     "def sp_arr_tail(a, n : Int)\n"

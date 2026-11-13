@@ -1,6 +1,38 @@
 # Loop state
 
-Last updated: 2026-11-13 (iteration 968: `SpStr#[]=` answers the assigned VALUE,
+Last updated: 2026-11-13 (iteration 969: `&:sym` over a two-value chain
+narrows the packed pair's count instead of casting it. `e.map(&:first)` over an
+`each_with_index` chain is desugared to
+`x = __spa[0]; __spa.size > 1 ? x.first(__spa[1]) : x.first`, and the
+materialized `[element, index]` pair is a heterogeneous Array whose element type
+is the union `Array(Int64) | Int64` — so `Array(Int64)#first` got the union as
+its count. The analyzer knows only `poly` for the Enumerator parameter, so no
+static cast exists; the fix narrows at run time. The existing `sp_arr_head` arm
+(which already parenthesises the receiver and whose `else` calls `a.first(n)` —
+the spelling that also works for a runtime Enumerator and a Range) now takes an
+unrestricted count and converts it with `sp_first_count` (Int as-is, Float
+truncated, Ruby's own `no implicit conversion ... into Integer` TypeError
+texts), and its `else` narrows a UNION receiver with `a.responds_to?(:first)`.
+The arm's gate accepts a TY_POLY/TY_UNKNOWN count for `first`. `sp_first_any`
+gains a generic UNION arm for the desugar's no-argument branch, emitted only
+when a poly `first` receiver is NOT a boxed SpValue (`uses_first_any_union`).
+A first attempt with a dedicated `sp_first_n_any(x, n)` poly arm was measured
+and reverted: four baselined PASSes regressed (a runtime Enumerator/Range
+receiver) and a block-bearing receiver produced a malformed call; the same
+attempt also exposed `test_poly_attr_reader_shadows_builtin` as a DIFF, which
+the `uses_first_any_union` gate keeps a build error.
+`test_symbol_proc_pair_block_locals` BUILDFAIL→PASS, byte-identical to CRuby.
+Manifest delta is exactly 27 programs, all re-run through the corpus harness
+with no other status change. Gate green (manifest PASS at 9,159 programs / 2,062
+emitted, inventory PASS at 33 rows, ledger agree=109 refuse=18 diverge=2).
+Counts at HEAD: **PASS 1,923 / DIFF 32 / BUILDFAIL 105 / REFUSED 7,097** (2,062
+emitted). Recorded in
+`experiments/2026-11-13-sym-pair-first-count-union.md`. The adoption notes below
+still stand: the next ADOPTION must confirm the driver's run counts and
+reconcile the three stale inventory rows (`test_dir_entries_children`,
+`test_ivar_recv_before_boxed_index_user_brackets`, `test_dir_full_surface`).
+
+Previous entry: 2026-11-13 (iteration 968: `SpStr#[]=` answers the assigned VALUE,
 and a `-@` result read through a local is provably frozen. Ruby's `String#[]=`
 answers the replacement (`p(s[0, 2] = "AB")` prints "AB"), while the mutable
 `SpStr#[]=` overloads answer the underlying `IO::Memory` — nil for the
@@ -1367,39 +1399,21 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **`&:sym` over a two-value chain carries the pair's element types** —
-the `symbol_proc_pair_block_locals` residual (REFUSED→BUILDFAIL exposure of
-iteration 721, still BUILDFAIL at HEAD). `def run(e) = e.map(&:first)` where `e`
-is an `each_with_index` chain emits
-
-```
-spa = __cr_elem1
-sx  = spa[0_i64]
-if spa.size() > 1_i64
-  sx.first(spa[1_i64]).to_a
-else
-  sp_first_any(sx)
-end
-```
-
-and Crystal rejects it: the materialized pair is a heterogeneous Array literal
-`[element, index]`, so BOTH `spa[0_i64]` and `spa[1_i64]` have the union type
-`Array(Int64) | Int64`, and `Array(Int64)#first` wants an Int. A hand-patch
-(`sx = spa[0_i64].as(Array(Int64))` and `.first(spa[1_i64].as(Int64))`) builds
-and is BYTE-IDENTICAL to CRuby for the whole 13-line program (measured this
-iteration in `/tmp/exp/asetval6/sym5.cr` vs `symref.out`); the desugared block
-also appears at the top level (`[[1, 2], [3]].each_with_index.map(&:first)`
-prints `[[], [3]]` in CRuby, so the argument IS the index and the emitted shape
-is right).
-
-The emitter must carry the chain element's own type here rather than a union:
-find where the `&:sym`-over-a-pair desugar is emitted (`_spx__bp` / the
-`__spa` temp; the `%:first` case at `cr_emit_block`'s `_spx` arm and the
-analyzer's operator-symbol rule are the places to look), and cast the two pair
-reads to the element types the analyzer already knows. Expected gain is 1
-BUILDFAIL→PASS (`test_symbol_proc_pair_block_locals`, HEAD would read **PASS
-1,922 / BUILDFAIL 105**); measure over the `.map(&:` family (grep the corpus
-for `(&:` in a chain over `each_with_index`/`with_index`) before landing.
+Next: **an optional parameter whose default is `nil` is emitted NILABLE** —
+`test_class_value_new_optional_param` (BUILDFAIL at HEAD) emits
+`def initialize(p : String, h : String = nil)`, which Crystal rejects
+(`can't restrict Nil to String`): Ruby's `h = nil` default makes the parameter
+accept nil, so the emitted annotation must be `String?`. The fix belongs where a
+def's parameter types are spelled (the same seam `cr_scan_nilable_params` uses
+to widen a parameter whose body nil-tests it, iteration 885): a default that is
+literally `nil` makes the parameter nilable, including a Struct's synthesized
+constructor. Measure over every program whose emitted `.cr` contains
+` = nil)` in a def signature (the manifest delta is the complete changed set)
+and re-run the whole delta before landing. Expected 1 BUILDFAIL→PASS; the same
+family may cover `test_if_ivar_generated_writer`, which passes `nil` to a
+definite `Int64` parameter of a generated `initialize` (`Point.new(nil)`) —
+check whether that is the same rule or the call-site nil boundary of iteration
+885.
 
 Adoption notes (the frozen baseline is from iteration 917, so it lags ~50
 iterations of gains): the next ADOPTION must confirm the driver's run counts and
@@ -1422,9 +1436,13 @@ Measured residuals of the last iterations (do not re-measure):
   its own. A Bignum receiver keeps the refusal (`test_integer_bit_read_never_nil`
   reaches `an integer that overflows 64 bits` behind it,
   `test_issue_3156` likewise).
-- The inventory is untouched by iteration 968 (33 rows, 0 fixable); the three
-  stale rows an adoption must reconcile are listed in the `Next` paragraph
-  above (the baseline is frozen at iteration 917 and lags ~50 gains).
+- `sp_first_any`'s generic UNION arm is gated on `uses_first_any_union` (a poly
+  `first` receiver that is NOT a boxed SpValue). A boxed receiver's `first`
+  stays a build error because a boxed value never holds an Array and its own
+  class may define the reader — the same `cr_user_method_ok`-on-a-poly-receiver
+  gap that keeps `test_poly_attr_reader_shadows_builtin` a BUILDFAIL.
+- The inventory is untouched by iteration 969 (33 rows, 0 fixable); the three
+  stale rows an adoption must reconcile are listed above.
 
 Unchanged parked frontier (largest sole-obstacle buckets, all with a written
 reason in BLOCKERS.md): poly/unknown ivars 153 (the boxed-container model), the

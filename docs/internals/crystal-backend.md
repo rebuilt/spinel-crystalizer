@@ -21414,3 +21414,43 @@ as an Array whose element type is the union `Array(Int64) | Int64`; casting
 `pair[0]` to `Array(Int64)` and `pair[1]` to `Int64` by hand makes the whole
 program byte-identical to CRuby, so the next rung carries the chain's element
 types into that desugar.
+
+## Phase: `&:sym` over a two-value chain — the count is narrowed, not cast
+
+`enum_hop_yield_view` reshapes `e.map(&:first)` over a chain that yields two
+values into `{ |__spa| x = __spa[0]; __spa.size > 1 ? x.first(__spa[1]) : x.first }`.
+The materialized pair is Ruby's `[element, index]` Array, and when its two
+elements have different types Crystal types it `Array(Array(Int64) | Int64)`,
+so BOTH `__spa[0]` and `__spa[1]` are the union and `Array(Int64)#first` wants
+an Int. The analyzer knows only `poly` here (the Enumerator parameter is
+`untyped`), so no static cast exists at the emitter; the fix narrows at run
+time instead.
+
+`sp_arr_head` (the arm that already parentheses the receiver and whose `else`
+calls `a.first(n)` — the spelling that also works for a runtime Enumerator and
+a Range) now takes an UNRESTRICTED count and converts it with
+`sp_first_count`: an Int as-is, a Float truncated, and Ruby's own
+`no implicit conversion from nil to integer` /
+`no implicit conversion of X into Integer` TypeError texts otherwise. The arm's
+gate accepts a TY_POLY/TY_UNKNOWN count for `first`, which is exactly the
+desugar's `__spa[1]`. `sp_arr_head`'s `else` arm narrows a UNION receiver with
+`a.responds_to?(:first)`, so the kinds that answer `first(n)` take it and the
+rest raise Ruby's NoMethodError. `sp_first_any` gains a generic UNION arm
+(the desugar's no-argument branch), emitted only when a poly `first` call's
+receiver is not a boxed SpValue (`uses_first_any_union`) — a boxed value never
+holds an Array, and emitting the arm for it turned
+`test_poly_attr_reader_shadows_builtin` from a build error into a DIFF over a
+pre-existing boxed-reader gap.
+
+A first attempt with a dedicated `sp_first_n_any(x, n)` poly arm was measured
+and reverted: the receiver there is a runtime `Enumerator`/`Range`, which the
+new helper's Array/Hash arms did not cover (four baselined PASSes regressed)
+and a block-bearing receiver produced a malformed call.
+
+`test_symbol_proc_pair_block_locals` goes BUILDFAIL→PASS, byte-identical to
+CRuby. The manifest delta is exactly 27 programs (the target plus the
+`sp_arr_head`/`sp_first_any` re-emissions); all 27 were re-run through the
+corpus harness and no other status changed. Gate green (manifest PASS at 9,159
+programs / 2,062 emitted, inventory PASS at 33 rows, ledger agree=109
+refuse=18 diverge=2). Counts at HEAD: **PASS 1,923 / DIFF 32 / BUILDFAIL 105 /
+REFUSED 7,097** (2,062 emitted), for the driver's next full run to confirm.
