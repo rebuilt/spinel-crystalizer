@@ -395,6 +395,15 @@ typedef struct {
   int uses_named_error; /* a builtin exception class whose Crystal spelling is a
                            DIFFERENT class was raised; SpNamedError (carrying the
                            RUBY name) and the name helpers are appended then. */
+  /* Ruby's own exception classes that the emitter DECLARES (Crystal 1.21 has
+     none of them) because its raise sites construct them: NoMethodError,
+     NameError, TypeError and RangeError. A program that merely NAMES one of
+     them in a rescue/raise/`.class` uses the same declaration, so these are set
+     both by the raise-site helpers and by cr_exception_name. */
+  int rb_exc_no_method;
+  int rb_exc_name;
+  int rb_exc_type;
+  int rb_exc_range;
   int uses_rb_backtrace; /* the program reads Exception#backtrace: the runtime
                             carries Spinel's Ruby-shaped frame for a top-level
                             raise (the Exception reopen is emitted then). */
@@ -11261,7 +11270,33 @@ static const char *cr_exception_name(CrGen *g, const char *ruby) {
      the program freezes an object or names the class, so a rescue clause and a
      raised frozen mutation agree. */
   if (sp_streq(ruby, "FrozenError")) return "FrozenError";
+  /* Ruby's own exception classes with no Crystal counterpart, which the emitter
+     DECLARES itself (see the rb_exc_* prelude block): its raise sites build these very
+     classes, so a rescue clause catches them natively -- and Ruby's ancestry is
+     spelled by the declarations (`NoMethodError < NameError < StandardError`,
+     so `rescue NameError` catches a NoMethodError, as in Ruby). */
+  if (sp_streq(ruby, "NoMethodError")) { g->rb_exc_no_method = 1; return "NoMethodError"; }
+  if (sp_streq(ruby, "NameError"))     { g->rb_exc_name = 1;      return "NameError"; }
+  if (sp_streq(ruby, "TypeError"))     { g->rb_exc_type = 1;      return "TypeError"; }
+  if (sp_streq(ruby, "RangeError"))    { g->rb_exc_range = 1;     return "RangeError"; }
   return NULL;
+}
+
+/* The Ruby exception classes the emitter DECLARES itself (the rb_exc_* flags):
+   its own raise sites build these very classes, so `raise TypeError, "x"`,
+   `TypeError.new("x")`, `.class` on such an object and a user subclass of one
+   all answer Ruby's answer. A RESCUE clause naming one is still refused: Crystal
+   would have to catch THE class, and the exception a builtin operation raises is
+   not Ruby's class at every site (`.not_nil!` raises NilAssertionError where
+   Ruby raises NoMethodError, a store raises TypeCastError where Ruby raises
+   TypeError), so the clause would silently miss. Measured at iteration 964:
+   claiming these clauses turned 42 of the 201 sole-obstacle programs into wrong
+   answers for 17 gains. */
+static int cr_exc_declared_class(CrGen *g, const char *n) {
+  if (!n) return 0;
+  if (!sp_streq(n, "NoMethodError") && !sp_streq(n, "NameError") &&
+      !sp_streq(n, "TypeError") && !sp_streq(n, "RangeError")) return 0;
+  return comp_class_index(g->c, n) < 0;   /* a program class of that name wins */
 }
 
 /* ---- Ruby's exception message identity ----
@@ -11475,13 +11510,22 @@ static void cr_emit_rescue_head(CrGen *g, int clause, const char *vn, Buf *b, in
       continue;
     }
     const char *cn = cr_exception_name(g, nm);
+    if (cn && cr_exc_declared_class(g, nm)) cn = NULL;
     if (!cn) {
       /* Refuse the CLASS, not the clause, and name it: the message should point
          at the exception the programmer actually has to deal with. */
-      char why[300];
-      snprintf(why, sizeof why,
-               "the exception class '%s' has no Crystal equivalent: "
-               CR_NO_CRYSTAL_EXC, nm);
+      char why[400];
+      if (cr_exc_declared_class(g, nm))
+        snprintf(why, sizeof why,
+                 "the exception class '%s' has no Crystal equivalent to catch: "
+                 "the emitter builds that class at its own raise sites, but the "
+                 "exception a builtin operation raises is not Ruby's class at "
+                 "every site, so a rescue clause that mapped it would silently "
+                 "miss", nm);
+      else
+        snprintf(why, sizeof why,
+                 "the exception class '%s' has no Crystal equivalent: "
+                 CR_NO_CRYSTAL_EXC, nm);
       cr_mark_unsupported(g, exc[i], why);
       buf_printf(b, "%sException", i ? " | " : " ");
       continue;
@@ -11673,12 +11717,49 @@ static void cr_emit_rescue(CrGen *g, int id, Buf *b, int indent) {
     cr_indent(b, indent);
     buf_printf(b, "%s = nil\n", cr_local(v0));
   }
+  /* Ruby's `$!` while an ENSURE runs is the exception propagating out of the
+     body, so a raise in the ensure takes it as its CAUSE
+     (`begin; raise ArgumentError, "a"; ensure; raise TypeError, "b"; end` gives
+     the TypeError a cause of the ArgumentError). Crystal replaces the body's
+     exception with the ensure's, and nothing records the body's, so the body is
+     wrapped in a rescue that parks it in the CAUSE slot for the ensure's raise
+     sites to read. A begin with a rescue or else clause keeps its own path: the
+     clause arms already manage the slot. */
+  int cause_ens = ens_stmts >= 0 && clause < 0 && else_c < 0 && g->uses_exc_cause;
+  const char *cause_tmp = NULL;
+  char ctbuf[24];
+  if (cause_ens) { snprintf(ctbuf, sizeof ctbuf, "_sp_ce%d", g->tmp_seq++); cause_tmp = ctbuf; }
+  char cpbuf[24];
+  const char *cause_prev = NULL;
+  if (cause_ens) {
+    /* The slot is restored after the ensure body, so an ensure that RAISES
+       leaves no stale value behind for a later unrelated raise to pick up. */
+    snprintf(cpbuf, sizeof cpbuf, "_sp_cp%d", g->tmp_seq++);
+    cause_prev = cpbuf;
+    cr_indent(b, indent);
+    buf_printf(b, "%s = SpCause.last\n", cause_prev);
+  }
   cr_indent(b, indent);
   buf_puts(b, "begin\n");
+  if (cause_ens) {
+    cr_indent(b, indent + 1);
+    buf_puts(b, "begin\n");
+  }
+  int body_ind = indent + (cause_ens ? 2 : 1);
   if (hoist >= 0) {
-    for (int i = 1; i < body_n; i++) cr_emit_stmt(g, bs[i], b, indent + 1);
+    for (int i = 1; i < body_n; i++) cr_emit_stmt(g, bs[i], b, body_ind);
   } else {
-    cr_emit_stmts(g, body, b, indent + 1);
+    cr_emit_stmts(g, body, b, body_ind);
+  }
+  if (cause_ens) {
+    cr_indent(b, indent + 1);
+    buf_printf(b, "rescue %s\n", cause_tmp);
+    cr_indent(b, indent + 2);
+    buf_printf(b, "SpCause.last = %s\n", cause_tmp);
+    cr_indent(b, indent + 2);
+    buf_printf(b, "raise %s\n", cause_tmp);
+    cr_indent(b, indent + 1);
+    buf_puts(b, "end\n");
   }
 
   /* `rescue`/`else`/`ensure` sit at the `begin` level, their bodies one step in:
@@ -11817,7 +11898,14 @@ static void cr_emit_rescue(CrGen *g, int id, Buf *b, int indent) {
       if (wrap_er && g->n_ens_ret < 8) {
         g->ens_ret_stk[g->n_ens_ret++] = ens_stmts; pushed = 1;
       }
-      cr_emit_stmts(g, ens_stmts, b, indent + 1);
+      if (cause_ens) {
+        cr_indent(b, indent + 1); buf_puts(b, "begin\n");
+        cr_emit_stmts(g, ens_stmts, b, indent + 2);
+        cr_indent(b, indent + 1); buf_puts(b, "ensure\n");
+        cr_indent(b, indent + 2);
+        buf_printf(b, "SpCause.last = %s\n", cause_prev);
+        cr_indent(b, indent + 1); buf_puts(b, "end\n");
+      } else cr_emit_stmts(g, ens_stmts, b, indent + 1);
       if (pushed) g->n_ens_ret--;
     }
     cr_indent(b, indent);
@@ -26328,7 +26416,15 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       !cr_user_method_ok(g, name, TY_EXCEPTION, 0)) {
     g->uses_class_of_exc = 1;
     buf_puts(b, "sp_class_of_exc(");
+    /* `$!` is nil outside any rescue, and Ruby answers NilClass for
+       `nil.class`; the read is otherwise asserted. */
+    int savn = g->nil_ok;
+    if (nt_kind(g->nt, recv) == NK_GlobalVariableReadNode) {
+      const char *gn = nt_str(g->nt, recv, "name");
+      if (gn && sp_streq(gn, "$!")) g->nil_ok = 1;
+    }
     cr_emit_recv(g, recv, b);
+    g->nil_ok = savn;
     buf_puts(b, ")");
     return 1;
   }
@@ -38310,7 +38406,9 @@ char *codegen_program_crystal(const NodeTable *nt) {
      (Integer, Float, TrueClass, FalseClass); Crystal's `obj.class` carries the
      generic type arguments (Range(Int64, Int64)) and spells scalars Int64 /
      Float64 / Bool. This shim renders the CRuby name for p/puts/inspect and
-     for `.name`. */
+     for `.name`. Its `==(Class)` overload reads the de-mangler, which is
+     therefore always emitted with it. */
+  g.uses_demangle_class = 1;
   buf_puts(&b,
     "class SpClassName\n"
     "  getter name : String\n"
@@ -38324,6 +38422,34 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "  def ==(other : SpClassName) : Bool\n"
     "    @name == other.@name\n"
+    "  end\n"
+    /* A class value compared with a bare constant: the constant is a Crystal
+       metaclass, whose `Object#==` is identity, so `e.class == ArgumentError`
+       answered false for equal names. Ruby compares the class, so compare the
+       NAME -- translated back to Ruby's spelling (a renamed or demangled class
+       carries its emitted name here). */
+    "  def ==(other : Class) : Bool\n"
+    "    @name == sp_meta_ruby_name(other.to_s)\n"
+    "  end\n"
+    "end\n"
+    "def sp_meta_ruby_name(n : String) : String\n"
+    "  n = sp_demangle_class_name(n)\n"
+    "  n = n[(n.index(\"Sp_\") == 0 ? 3 : 0)..]\n"
+    "  n = \"ZeroDivisionError\" if n == \"DivisionByZeroError\"\n"
+    "  n = \"Object\" if n == \"SpMain\" || n == \"SpRbObject\"\n"
+    "  case n\n"
+    "  when \"Int8\", \"Int16\", \"Int32\", \"Int64\", \"Int128\", \"UInt8\", \"UInt16\", \"UInt32\", \"UInt64\", \"UInt128\", \"BigInt\"\n"
+    "    \"Integer\"\n"
+    "  when \"Float32\", \"Float64\"\n"
+    "    \"Float\"\n"
+    "  when \"Regex\"\n"
+    "    \"Regexp\"\n"
+    "  when \"Regex::MatchData\"\n"
+    "    \"MatchData\"\n"
+    "  when \"Nil\"\n"
+    "    \"NilClass\"\n"
+    "  else\n"
+    "    n\n"
     "  end\n"
     "end\n"
     "def sp_class_of(x) : SpClassName\n"
@@ -39697,10 +39823,19 @@ char *codegen_program_crystal(const NodeTable *nt) {
   /* step on a poly/union receiver. Appended only when used. */
   if (g.uses_hash_reader_guard && !g.uses_add_any && !g.uses_str_plus)
     buf_puts(&b, "class TypeError < Exception\nend\n");
+  /* The helpers below build Ruby's NoMethodError; declare it (and the NameError
+     parent Ruby gives it, so `rescue NameError` catches one) unless the program
+     declares a class of that name itself. */
   if (g.uses_step || g.uses_step_iter || g.uses_to_i_any || g.uses_case_op ||
-      g.uses_len_any || g.uses_sum_any || g.uses_no_method_error) buf_puts(&b,
-    "class NoMethodError < Exception\n"
-    "end\n");
+      g.uses_len_any || g.uses_sum_any || g.uses_no_method_error) {
+    int u_name = comp_class_index(g.c, "NameError") >= 0;
+    int u_nm = comp_class_index(g.c, "NoMethodError") >= 0;
+    if (!u_nm) {
+      if (!u_name) buf_puts(&b, "class NameError < Exception\nend\n");
+      buf_puts(&b, u_name ? "class NoMethodError < Exception\nend\n"
+                          : "class NoMethodError < NameError\nend\n");
+    }
+  }
   /* A nilable value used as a call receiver: Ruby raises NoMethodError naming
      the method (`undefined method 'each' for nil`), where Crystal's `.not_nil!`
      raises NilAssertionError with a different message. The helper narrows to
@@ -41795,6 +41930,29 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  a\n"
     "end\n\n");
 
+  /* Ruby's own exception classes that the emitter declares because its raise
+     sites build them (Crystal 1.21 has none of them): a program that merely
+     NAMES one in a rescue/raise/`.class` needs the same declaration, which
+     cr_exception_name records. Ruby's ancestry is spelled out, so a
+     `rescue NameError` catches a NoMethodError exactly as in Ruby. A program
+     class of the same name wins in cr_exception_name, so the declaration is
+     suppressed for it. */
+  if (g.rb_exc_no_method || g.rb_exc_name || g.rb_exc_type || g.rb_exc_range) {
+    int u_nm = comp_class_index(c, "NoMethodError") >= 0;
+    int u_name = comp_class_index(c, "NameError") >= 0;
+    if (g.rb_exc_type && comp_class_index(c, "TypeError") < 0)
+      buf_puts(&b, "class TypeError < Exception\nend\n");
+    if (g.rb_exc_range && comp_class_index(c, "RangeError") < 0)
+      buf_puts(&b, "class RangeError < Exception\nend\n");
+    if ((g.rb_exc_name || g.rb_exc_no_method) && !u_nm) {
+      if (!u_name) buf_puts(&b, "class NameError < Exception\nend\n");
+      buf_puts(&b, u_name ? "class NoMethodError < Exception\nend\n"
+                          : "class NoMethodError < NameError\nend\n");
+    } else if (g.rb_exc_name && !u_name) {
+      buf_puts(&b, "class NameError < Exception\nend\n");
+    }
+    buf_puts(&b, "\n");
+  }
   /* A raised builtin exception class whose Crystal spelling is a different class
      carries its RUBY name in SpNamedError, so class/message/detailed_message
      render Ruby's answer (see the raise arms). Appended only when used. */

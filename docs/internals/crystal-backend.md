@@ -21197,3 +21197,51 @@ the manifest delta is exactly that one program and the 97-program
 `concat` through a boxed **Array** raw (`SpBox(Array(T))`) keeps the
 `NoMethodError` arm for now — Ruby's `Array#concat` widens in place, which is
 the boxed-container model, and the `<<` shovel has the same recorded gap.
+
+## Phase: the emitter's own exception classes carry Ruby's names (on the raise side)
+
+`cr_exception_name` refused NoMethodError, TypeError, NameError and RangeError
+even though the emitter DECLARES those classes for its own raise sites
+(`sp_nil_recv`, `sp_nil_arg`, the missing-superclass raise, the pack helpers),
+so a program that merely named one was refused. The four are now in the table,
+the declarations live in one place with Ruby's ancestry (`NoMethodError <
+NameError < Exception`, so `rescue NameError` catches one), and the raise side
+is exact because the object the program sees is the class the emitter built
+(`raise TypeError, "x"`, `TypeError.new("x")`, `class MyErr < NameError`,
+`.class` on such an object, a user subclass of one).
+
+A RESCUE clause naming one still refuses, and the message now says why: the
+emitter's raise is faithful only where a helper was written, so a clause that
+mapped to the declared class would silently MISS the builtin operation's own
+exception (`.not_nil!` raises NilAssertionError where Ruby raises NoMethodError,
+a store raises TypeCastError where Ruby raises TypeError). Measured: claiming the
+rescue side turned 42 of the 201 sole-obstacle programs into wrong answers for
+17 gains (`experiments/2026-11-13-ruby-exception-classes-mapped.md`).
+
+Three latent divergences the refusals had been hiding were fixed in the same
+step, because each was reachable at HEAD from a small program of its own:
+
+- `e.class == ArgumentError` answered false — `e.class` is the `SpClassName`
+  shim, a bare constant is a Crystal metaclass, and `Object#==` is identity
+  there. `SpClassName#==(other : Class)` compares the NAME through
+  `sp_meta_ruby_name` (de-mangled, `Sp_` un-renamed, Ruby's names for
+  DivisionByZeroError / Integer / Float / Regexp / NilClass / Object).
+- `$!.class` outside any rescue crashed on the asserted `SpErr.last`; Ruby
+  answers NilClass, so the `.class` receiver is emitted nil-tolerantly for a
+  `$!` read.
+- a raise inside an `ensure` had NO cause: Ruby's `$!` during an ensure is the
+  exception propagating out of the body (`begin; raise ArgumentError, "a";
+  ensure; raise TypeError, "b"; end` gives the TypeError a cause of the
+  ArgumentError). A begin with an ensure and no rescue/else now parks its body's
+  exception in the `SpCause` slot for the ensure's raise sites, restoring the
+  previous value in an ensure around the ensure body so an ensure that raises
+  leaves no stale value behind.
+
+Eight programs go REFUSED→PASS with 0 new DIFF (`exception_real_objects`,
+`exception_class_array_inspect`, `exception_cause_ensure_reraise`,
+`if_isa_fold_oint_arm`, `reraise_nested_rescue` and the three
+`superclass_missing_*`); the 201-program sole-obstacle subset then reads 8 PASS
+/ 0 DIFF / 193 REFUSED. The `SpClassName` shim is unconditional, so all 2,046
+emitted programs re-emit (the whole-corpus manifest delta of a prelude
+addition). Counts at HEAD: **PASS 1,907 / DIFF 32 / BUILDFAIL 105 / REFUSED
+7,113** (the eight gains), for the driver's next full run to confirm.

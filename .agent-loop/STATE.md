@@ -1,6 +1,34 @@
 # Loop state
 
-Last updated: 2026-11-13 (iteration 963: the boxed-ivar `concat` — the last
+Last updated: 2026-11-13 (iteration 964: the emitter's own exception classes
+now carry Ruby's names ON THE RAISE SIDE. `cr_exception_name` refused
+NoMethodError, TypeError, NameError and RangeError although the emitter DECLARES
+them for its own raise sites, so 201 corpus programs whose ONLY refusal was that
+name were refused outright. The four are in the table now and the declarations
+live in one place with Ruby's ancestry (`NoMethodError < NameError < Exception`,
+so `rescue NameError` catches one). A RESCUE clause naming one still refuses —
+measured: claiming it turned 42 of those 201 into wrong answers for 17 gains
+(`experiments/2026-11-13-ruby-exception-classes-mapped.md`), because the
+emitter's raise is faithful only where a helper was written. Three latent
+divergences the refusals hid were fixed in the same step, each reachable at HEAD
+from a small program of its own: `e.class == ArgumentError` answered false
+(`SpClassName#==(other : Class)` now compares the NAME via `sp_meta_ruby_name`),
+`$!.class` outside a rescue crashed on the asserted `SpErr.last` (Ruby answers
+NilClass), and a raise inside an `ensure` had no CAUSE (the body's exception is
+now parked in the `SpCause` slot, restored in an ensure around the ensure body,
+so an ensure that raises leaves no stale value). Eight REFUSED→PASS, 0 new DIFF
+(`exception_real_objects`, `exception_class_array_inspect`,
+`exception_cause_ensure_reraise`, `if_isa_fold_oint_arm`,
+`reraise_nested_rescue`, three `superclass_missing_*`); the 201-program
+sole-obstacle subset now reads 8 PASS / 0 DIFF / 193 REFUSED and a 92-program
+cause/class-value/rescue subset shows only those three gains and no other
+transition. The `SpClassName` shim is unconditional, so all 2,046 emitted
+programs re-emit (whole-corpus manifest delta of a prelude addition). Gate green
+(manifest PASS at 9,159 programs / 2,046 emitted, inventory PASS at 33 rows,
+ledger agree=109 refuse=18 diverge=2). Counts at HEAD: **PASS 1,907 / DIFF 32 /
+BUILDFAIL 105 / REFUSED 7,113**.)
+
+Previous entry: 2026-11-13 (iteration 963: the boxed-ivar `concat` — the last
 BUILDFAIL of the 97-program `class Object`/`module Kernel` reopen subset. Inside
 `class Object` the analyzer lowers an ivar read to `instance_variable_get(:@x)`
 on `self` (the `BIV_OBJECT` rewrite), so `def addx(s) = @x.concat(s, "!")`
@@ -1229,52 +1257,33 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **the emitter's own exception classes have Ruby names** — the largest
-measured rung left (sole-obstacle 187 in the 2026-11-13 obstacle survey; the
-second largest bucket after `method 'X' is not in the Crystal subset`, and the
-only one whose fix is plumbing rather than a value model). `cr_exception_name`
-accepts ArgumentError, IndexError, KeyError, RuntimeError, OverflowError,
-NotImplementedError, StandardError/Exception, ZeroDivisionError, StopIteration
-and FrozenError — but NOT the classes the emitter itself already DECLARES for
-other reasons (`class NoMethodError < Exception` at ~39702, `class TypeError`,
-`class NameError`, `class RangeError`, `class FrozenError`), so a program that
-merely NAMES one of them in a `rescue`/`raise`/`e.class` is refused as "no
-Crystal equivalent" even though the emitted program would contain that very
-class. Measured at 963 over the 1,654 corpus programs whose source mentions one
-of those names (a scan with `SPINEL_CRYSTAL_WHYS=1`, logs kept in
-`/tmp/exp/iter12/exlogs` for the current run if it still exists): **157 have
-this refusal as their SOLE obstacle**, split NoMethodError 86, TypeError 38,
-NameError 16, RangeError 7, then SystemCallError 2, FloatDomainError 2 and one
-each of IOError/EOFError/LocalJumpError/SystemStackError/SocketError/
-UncaughtThrowError. The first slice is NoMethodError+TypeError (124 sole) — and
-the ancestry must be Ruby's, because `NoMethodError < NameError < StandardError`
-in Ruby while the emitted `class NoMethodError < Exception` makes them
-siblings: `rescue NameError` must catch a NoMethodError. Plan: one declaration
-table (name → Ruby parent, emitted once when the program NAMES the class), the
-`cr_exception_name` arms, the `message`/`to_s`/`sp_ruby_class_name` rendering,
-and a `raise NoMethodError, "msg"` arm. Measure first by hand-patching the
-emitted `.cr` of one sole-obstacle program (e.g. a `rescue NoMethodError`
-program from the list) and diffing against CRuby. Do NOT reuse the
-`CR_NO_CRYSTAL_EXC` text: it must lose the names that become supported.
+Next: **re-survey the refusal/obstacle frontier from the newest full corpus run**
+(`scripts/crystal_obstacle_survey.sh`, and `scripts/crystal_buildfail_survey.sh`
+over the newest run dir), then take the largest bucket whose fix is a RUNG (one
+change that moves a family), not a singleton. The exception-class lever this
+iteration measured is now closed as far as it can go: 193 of the 201
+sole-obstacle programs are `rescue <Ruby-named class>` clauses, and claiming
+those is blocked on RAISE-SITE faithfulness, not on the mapping (measured: 42 of
+the 201 become wrong answers for 17 gains — see
+`experiments/2026-11-13-ruby-exception-classes-mapped.md`, whose measurements
+are the reason BLOCKERS records this rung as parked). The recorded sub-causes of
+those 42 are 11 `Index out of bounds` (the parked nil-extension element read),
+2 nil-assert receiver sites, and a tail of one-each (`beginless range`,
+`strftime`, `squeeze!` on a mutable String, `Money` coercion, ...).
+
+Residual of iteration 964 (measured; do NOT re-measure the wholesale mapping):
+`rescue NoMethodError`/`TypeError`/`NameError`/`RangeError` refuses by name, and
+`cr_exc_declared_class` is the gate. `cr_exception_name` answers all four, so a
+program that only RAISES one, subclasses one, or reads `.class` on one
+translates. The remaining Ruby exception names (`SystemCallError`,
+`FloatDomainError`, `IOError`, `LocalJumpError`, `SystemStackError`,
+`SocketError`, `UncaughtThrowError`, `LoadError`, `SystemExit`) stay refused:
+each needs its own runtime class and its raise sites audited.
 
 Then (unchanged): residual of iteration 962's sibling note: the boxed Array
 `concat` — a `concat` through a boxed `SpBox(Array(T))` raw keeps the
 `NoMethodError` arm (Ruby's `Array#concat` widens in place; the `<<` shovel has
-the same recorded gap), needing the boxed-container model. Residual of iteration
-958 (reached by no corpus program): a
-`super` inside a module stays refused even when the program defines the Object
-method, because the includer's ancestor between the module and Object cannot be
-proven statically; and a block on a `super` whose parent is a BUILTIN Ruby class
-(`class S < String`) keeps the old refusal, since the Object fallback is
-withheld there (`self->parent >= 0`). The block-over-an-EMITTED-parent half is
-closed at 959 and the captured-block half at 960.
-
-Residual of iteration 959 (reached by no corpus program): an explicit-arg
-`super(args) { ... }` whose parent ALSO has an optional parameter Ruby would
-fill is accepted on the argument count alone (the parent's own optional fill is
-Crystal's too); and the wrapper spelling of iteration 960 needs the enclosing
-method's whole parameter list, so a rest/keyword/block parameter there keeps
-the refusal.
+the same recorded gap), needing the boxed-container model.
 
 Exposures of iteration 956 (each was REFUSED at the 1,882 baseline, so none is a
 regression): `test_kernel_reopen_public_receiver` and
