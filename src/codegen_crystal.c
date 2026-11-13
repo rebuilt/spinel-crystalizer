@@ -13568,6 +13568,58 @@ static int cr_super_builtin_parent(const char *name, int fwd) {
   return 0;
 }
 
+/* A `super` in a class that has NO explicit superclass reaches the method the
+   program defines on Object: Ruby's ancestor chain ends there, and Crystal's
+   own Object -- which is exactly the class a program's `class Object` reopens --
+   is the last ancestor of every class it does not derive from something else.
+   So the verbatim `super` resolves against the program's method. Probed: a
+   program's `Object#describe(x = 1)` and a yielding `Object#each_twice` answer
+   exactly what CRuby does from a subclass's forwarding `super` and from
+   `super { |v| ... }`.
+   Only the method's NAME, its required/optional shape and (for a block) whether
+   it yields decide the call: an arity that does not line up raises ArgumentError
+   in Ruby and fails to COMPILE in Crystal, so it stays a named refusal.
+   Answers 1 (accept), 0 (the program defines no such Object method, so the
+   caller keeps its other paths and its own refusal reason) or -1 (refused, and
+   the reason is recorded here). */
+static int cr_super_object_parent(CrGen *g, Scope *me, int fwd, int plain_block,
+                                  int id) {
+  int oci = comp_core_class(g->c, CORE_OBJECT);
+  if (oci < 0 || oci >= g->c->nclasses || !me || !me->name) return 0;
+  /* A class method's `super` walks the superclass's SINGLETON chain, which never
+     holds Object's instance methods. */
+  if (me->is_cmethod) return 0;
+  Scope *os = NULL;
+  for (int s = 1; s < g->c->nscopes; s++) {
+    Scope *sc = &g->c->scopes[s];
+    if (sc->is_cmethod || sc->class_id != oci || !sc->name || sc->cs_synth)
+      continue;
+    if (sp_streq(sc->name, me->name)) { os = sc; break; }
+  }
+  if (!os) return 0;
+  int rq = 0, op = 0, odd = 0;
+  cr_def_shape(g, os, &rq, &op, &odd);
+  if (odd) {
+    cr_mark_unsupported(g, id,
+        "a `super` to a method with rest/keyword parameters");
+    return -1;
+  }
+  if (fwd < rq || fwd > rq + op) {
+    cr_mark_unsupported(g, id,
+        "a `super` whose argument count does not match the superclass method");
+    return -1;
+  }
+  if (plain_block && !os->yields) {
+    /* The block would be passed to a method that never yields it: Ruby accepts
+       the call and simply never runs the block, while Crystal refuses a block
+       on a method that takes none. */
+    cr_mark_unsupported(g, id,
+        "a `super` with a block to a method that takes no block");
+    return -1;
+  }
+  return 1;
+}
+
 /* Check that a `super` in the method being emitted has a Crystal equivalent.
    P22n made the superclass real in the emitted header, so Crystal's own
    `super` resolves the call and the translation is verbatim -- but only under
@@ -13591,14 +13643,25 @@ static int cr_super_ok(CrGen *g, int id, int argc) {
   }
   Scope *me = g->cur_meth;
   ClassInfo *self = &g->c->classes[g->cur_class];
-  if (nt_ref(g->nt, id, "block") >= 0) {
-    cr_mark_unsupported(g, id, "a `super` with a block argument");
-    return 0;
-  }
+  int blk = nt_ref(g->nt, id, "block");
+  int plain_block = blk >= 0 && nt_kind(g->nt, blk) == NK_BlockNode;
   int my_req = 0, my_opn = 0, my_odd = 0;
   cr_def_shape(g, me, &my_req, &my_opn, &my_odd);   /* emitted, so !my_odd */
   int fwd = argc < 0 ? my_req + my_opn : argc;
   int par = cr_emitted_parent(g, self);
+  /* A class with no written superclass has Ruby's Object as its parent, and the
+     program may define the method there (`cr_super_object_parent`). */
+  if (par < 0 && self->parent < 0 &&
+      g->cur_class != comp_core_class(g->c, CORE_OBJECT) &&
+      !comp_class_is_module(g->c, self)) {
+    int r = cr_super_object_parent(g, me, fwd, plain_block, id);
+    if (r > 0) return 1;
+    if (r < 0) return 0;
+  }
+  if (blk >= 0) {
+    cr_mark_unsupported(g, id, "a `super` with a block argument");
+    return 0;
+  }
   if (par < 0 && cr_exception_superclass(g, self) != NULL &&
       sp_streq(me->name ? me->name : "", "initialize") && fwd <= 2) {
     /* An EXCEPTION class gets a Crystal superclass even when its Ruby parent is
@@ -15339,9 +15402,15 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
     case NK_ForwardingSuperNode: {
       /* Ruby's bare `super` forwards the enclosing method's params (and the
          call's block); Crystal's bare `super` does the same, so it drops in
-         verbatim once cr_super_ok vouches for the name, arity and block. */
+         verbatim once cr_super_ok vouches for the name, arity and block. An
+         EXPLICIT block (`super { |v| ... }`) is a block of its own, which
+         Crystal spells the same way. */
       if (!cr_super_ok(g, id, -1)) { buf_puts(b, "nil"); return; }
       buf_puts(b, "super");
+      int sblk = nt_ref(g->nt, id, "block");
+      if (sblk >= 0)
+        cr_emit_block(b, g, sblk, 0, -1,
+                      g->cur_meth && g->cur_meth->name ? g->cur_meth->name : NULL);
       return;
     }
     case NK_NumberedReferenceReadNode: {

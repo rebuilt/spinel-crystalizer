@@ -1,6 +1,25 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 957 is a BASELINE RESTORE, not new work: the
+Last updated: 2026-11-12 (iteration 958: `test/super_to_object_method` is
+REFUSED→PASS. A class written with no superclass has Ruby's Object as its
+parent, and the emitter spells it as a bare Crystal `class A`, whose ancestor
+chain ends at Crystal's `Object` — which IS the class a program's `class Object`
+reopens. The new `cr_super_object_parent` is consulted from `cr_super_ok` only
+when `par < 0 && self->parent < 0`, the enclosing class is not the Object class
+itself (`super` in Object's own body targets Kernel/BasicObject) and is not a
+module (`super` there is the includer's next ancestor, unknowable statically);
+it requires `cr_program_object_method`-style evidence (a real instance Scope on
+the core Object class), an argument count inside that method's
+required/optional shape, and — for a block — that the Object method yields. The
+`NK_ForwardingSuperNode` arm now emits its block through `cr_emit_block`.
+Measured: the emitted program is byte-identical to CRuby, the manifest delta is
+exactly that one program, and the 141 corpus programs whose names mention
+`super` re-ran with the target the only transition (19 PASS / 1 BUILDFAIL /
+121 REFUSED, 0 regressions, 0 new DIFF). Gate green. Counts at HEAD:
+**PASS 1,891 / DIFF 32 / BUILDFAIL 109 / REFUSED 7,125**. See
+`experiments/2026-11-12-super-to-object-method.md`.)
+
+Previous entry: 2026-11-12 (iteration 957 is a BASELINE RESTORE, not new work: the
 driver's full run `20261112-215256` reported exactly one regression,
 `test_concat_self_alias_snapshot` PASS→BUILDFAIL, and the manifest history puts
 the emission change at iteration 954 (not 955/956, whose hashes are identical):
@@ -1088,49 +1107,46 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next (unchanged: iteration 957 was the baseline restore above, so this feature
-item is still pending): **`test/super_to_object_method`** — measured at 956, the
-natural sibling of
-the rung just landed: it is REFUSED on `a `super` in a class whose superclass has
-no superclass` plus `a `super` with a block argument` (`cr_super_ok`), and both
-resolve in Crystal once the program reopens `class Object`, because a program
-class's ancestor chain ends at Crystal's `Object` — which IS the class the
-program reopens. A probe of the emitted shape is byte-identical to CRuby's
-`.expected` (`"A(obj 5 A)"` / `"B[A(obj 8 B)]"` / `"B[A(obj 1 B)]"` /
-`[10, 20]`) in `/tmp/exp/super_obj/p.cr`:
+Next: **the general block-`super` rung** — a plain block on a `super` whose
+resolved parent is an EMITTED class (or the program's Object). Measured at 958
+over the corpus: `test/bundle_classd_48` has exactly ONE obstacle in the whole
+program (`super { puts "from child" }` over a parent that yields),
+`test/super_literal_block_explicit_return` has two (`super(n) { "text" }` — the
+EXPLICIT-argument form plus a block — and `super { :symbol }`), and
+`test/super_literal_block_yielding_parent` has seven (all block-super). The
+pieces:
 
-```crystal
-class Object
-  def describe(x = 1); "obj #{x} #{sp_class_name(self)}"; end
-  def each_twice; yield 1; yield 2; end
-end
-class A
-  def describe(x = 5); "A(" + super + ")"; end          # forwarding super
-  def each_twice; super { |v| yield v * 10 }; end       # super with a block
-end
-class B < A
-  def describe(x = 7); "B[" + super(x + 1) + "]"; end
-end
-```
+(a) `cr_super_ok`'s block handling: accept `NK_BlockNode` when the resolved
+parent Scope yields, instead of refusing every block up front. For an emitted
+parent, that is the chain walk's `ps->yields`; the Object branch already does
+this (`cr_super_object_parent`). The existing
+`argc >= 0 && ps->yields` refusal ("explicit arguments to a yielding superclass
+method") is only right for a BLOCKLESS explicit-arg super — Ruby forwards no
+block there — so it must be skipped when the call carries its own block (the
+parent's `yield` then runs the literal block, not the caller's).
 
-So `cr_super_ok`'s two refusals need the measured conditions: (a) a `super` whose
-parent chain ends at Object is accepted when `cr_program_object_method(g,
-meth_name)` answers for the enclosing method's name AND the forwarding arity
-lines up with that method's required/optional shape (the program's
-`describe(x = 1)` takes 0..1, so `super` forwarding `x = 5` and `super(x + 1)`
-both resolve); (b) a `super` with a block is accepted when the block is a
-plain parameter block the emitter already spells (the probe used `|v|` over the
-parent's `yield`). Verify with a hand-patched emitted program before landing,
-and keep the acceptance gated on the program really defining the Object method
-(`cr_program_object_method`) so no other program's emission moves.
+(b) the emitter: `NK_SuperNode` (explicit args) must append the block through
+`cr_emit_block` too, like the `NK_ForwardingSuperNode` arm 958 landed.
 
-Residual of iteration 957 (reached by no corpus program): only the
-multi-argument `concat` arm asks `cr_recv_is_self_hold_boxed`; the other
+Do NOT extend it to `&block`/`&method(...)` arguments or to a `super` inside an
+included module (each is its own measured seam: `super_block_yields_on` and
+`zsuper_fills_parent_rest_block` also need block parameters / keyword+rest
+parameters). Verify with a hand patch first; expected ~3 PASS.
+
+Then (unchanged): residual of iteration 957 (reached by no corpus program): only
+the multi-argument `concat` arm asks `cr_recv_is_self_hold_boxed`; the other
 `cr_recv_pin_kind` consumers (element reads and stores, the push/insert family)
 still treat a self-holding local as an ordinary array, so an element read of
 such a local after its self-store keeps the old spelling. Making
 `cr_recv_pin_kind` answer for `self_hold_arrays` fixes that class at once but
 moves every one of its consumers.
+
+Residual of iteration 958 (reached by no corpus program): a `super` inside a
+module stays refused even when the program defines the Object method, because
+the includer's ancestor between the module and Object cannot be proven
+statically; and a block on a `super` whose parent is a BUILTIN Ruby class
+(`class S < String`) keeps the old refusal, since the Object fallback is
+withheld there (`self->parent >= 0`).
 
 Exposures of iteration 956 (each was REFUSED at the 1,882 baseline, so none is a
 regression): `test_kernel_reopen_public_receiver` and

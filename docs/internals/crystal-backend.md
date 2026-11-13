@@ -21053,3 +21053,26 @@ program): only the multi-argument `concat` arm asks
 `cr_recv_is_self_hold_boxed`; the other `cr_recv_pin_kind` consumers (element
 reads and stores, the push/insert family) still treat a self-holding local as an
 ordinary array.
+
+Iteration 958 (M3): `test/super_to_object_method` goes REFUSED→PASS. A program
+class with no written superclass has Ruby's Object as its parent, and the
+emitter spells it as a bare Crystal `class A`, whose ancestor chain ends at
+Crystal's `Object` — which is exactly the class a program's `class Object`
+reopens. So a forwarding `super` from such a class resolves against the
+program's `Object#describe`, and `super { |v| ... }` passes a real block. The
+new `cr_super_object_parent` is consulted from `cr_super_ok` only when the
+class's Ruby parent is absent (`self->parent < 0`), the class is not the Object
+class itself (`super` in Object's own body targets Kernel/BasicObject) and it
+is not a module (`super` there is the includer's next ancestor, which cannot be
+proven statically); it requires the program to define that instance method on
+the core Object class, an argument count inside its required/optional shape, and
+(for a block) that the Object method yields. Every other `super` shape — an
+explicit-argument form, a block over an emitted parent, a builtin Ruby parent —
+keeps its previous path and reason. The `NK_ForwardingSuperNode` arm now emits
+the block through `cr_emit_block` (Ruby and Crystal both pass it explicitly).
+The manifest delta is exactly that one program, a hand patch was byte-identical
+to CRuby first, and the 141 corpus programs whose names mention `super` re-ran
+with the target the only transition: 0 PASS regressions, 0 new DIFF. Counts at
+HEAD read **PASS 1,891 / DIFF 32 / BUILDFAIL 109 / REFUSED 7,125**. Residual
+(reached by no corpus program): a `super` inside an included module, and a block
+on a `super` whose parent is an emitted class, stay refused by name.
