@@ -1,6 +1,16 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 951: `test/poly_each_receiver_gc_root`,
+Last updated: 2026-11-12 (iteration 952: `test/hash_dig` is BUILDFAIL→PASS.
+Crystal's `Hash#dig` takes only the receiver's own key kind at compile time AND
+raises `KeyError` on a miss where Ruby answers nil, so the sp_dig arm now claims
+a non-boxed Hash receiver at any arity (its `x[k]?` step is Ruby's lookup); the
+`sp_hash_dig_at` arm for a mismatched key kind keeps its path. Manifest delta
+exactly 4 programs, a four-program corpus run PASS (the three baselined PASSes
+held). Gate green, no new DIFF. Counts at HEAD: **PASS 1,879 / DIFF 32 /
+BUILDFAIL 110 / REFUSED 7,136**. See
+`experiments/2026-11-12-hash-dig-single-key-miss.md`.)
+
+Previous entry: 2026-11-12 (iteration 951: `test/poly_each_receiver_gc_root`,
 the item 950's survey named, is BUILDFAIL→PASS. Two pieces: `cr_emit_block_unbox`
 spelled the unbox target from the class's registered RUBY name
 (`sp_unbox_as(src, Box)`), which names Crystal's own `Box(T)` for a program class
@@ -971,19 +981,37 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **`test/dup_untyped_index_write_shape`** (the `undefined method '[]' for
-Int64` cluster, 2 of the 114 BUILDFAILs in the `20261112-160724` survey).
-Measured at 951: `build([[1]], 1)` recurses through `build(node[0], n - 1)`, so
-Crystal instantiates `build(Int64, …)` at the level where `node` is
-`Array(Int64)` — the call is UNREACHABLE at run time (`n.zero?` takes the other
-arm) but Crystal still type-checks it, and `node[0]` has no Int64 arm. Ruby
-answers `Integer#[]` as a BIT read, and the next line `copy[0] = …` on an Integer
-is a NoMethodError Ruby never reaches. So the rung is the Ruby protocol, not a
-cast: `Integer#[]` (bit index, negative from the MSB side, `Range` form, the
-`IndexError` for a negative width) and `Integer#[]=` as Ruby's NoMethodError,
-reached through a gated helper when the receiver may be an Integer. Measure
-first: `bin/spinel --target crystal test/dup_untyped_index_write_shape.rb -S`
-and a CRuby probe of `1[0]`, `-1[3]`, `6[1..2]`, `1[0] = 7`.
+Next: **`test/bool_local_bitwise_op_assign`** (a singleton in the
+`20261112-160724` survey). Measured at 952: the emitter spells `a &= b` /
+`c |= true` / `d ^= true` as Crystal's `Bool#&`/`|`/`^`, and `Bool#&` takes a
+Bool, so `e &= nil` (`true & nil` → Ruby answers `false`) and `g |= "s"`
+(`false | "s"` → `true`) fail to build: `expected argument #1 to 'Bool#&' to be
+Bool, not Nil`. Ruby's `TrueClass#&`/`#|` answer the OPERAND's TRUTHINESS
+(`&` is `obj ? true : false` for `true`, `false` for `false`; `|` is
+`obj ? true : false` for both receivers). Probe FIRST (`true ^ nil`, `true ^ 1`,
+`false ^ nil`, `true ^ "s"`) because `^` may keep Ruby's Bool-only rule; then
+emit the truthiness conversion through the existing `sp_truthy` path with the
+operand evaluated exactly once (`h &= (calls += 1; false)` pins `[false, 1]`),
+for both the binop and the compound-assignment form. Then check
+`test/array_spaceship`'s `Int64#>` with a String operand (Array `<=>` elementwise
+mismatch answers nil) as the following item.
+
+PARKED at 952 (measured, do NOT re-measure): `test/dup_untyped_index_write_shape`
+is the boxed-CONTAINER model, not the `Integer#[]` bit protocol the previous
+note proposed. With the `dup`-to-SpStr misdetection hand-patched to
+`copy = node.dup`, the first call site fails at
+`expected argument #2 to 'Array(SpValue)#[]=' to be SpValue, not (Int64 | SpValue)`
+(before any `[]`-for-Int64 error), because Ruby's `copy[0] = v` widens the
+container in place and Crystal's typed containers cannot; `copy` must be a
+dynamic boxed Array/Hash carrier. Its `cr_local_mutated_string` `[]=` evidence
+on a POLY `dup` receiver is a real but corpus-neutral misdetection (narrowing it
+alone buys no PASS).
+
+Residual of iteration 952 (no corpus program): a `dig` argument that is a
+program-defined method named `dig` on the receiver keeps its own path
+(`cr_user_method_ok`), and a BOXED-key Hash receiver (`cr_recv_pin_kind == 2`)
+keeps its native path although its `Hash#dig` miss is the same KeyError.
+
 
 Residual of iteration 951 (no corpus program): `cr_empty_literal_sibling_elem`
 only claims a LOCAL READ as the other arm; an empty literal beside a CALL or a

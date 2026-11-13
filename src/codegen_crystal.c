@@ -23090,16 +23090,15 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   /* Ruby's Array#dig answers nil when a step is missing (or the value being
      dug into is nil) and raises TypeError when an intermediate value has no
      #dig at all; Crystal's Array#dig raises IndexError for both. Route an
-     Array/poly receiver through sp_dig, which follows Ruby's rules. A Hash
-     receiver keeps its own path (Crystal's Hash#dig has no Array arm). */
+     Array/poly receiver through sp_dig, which follows Ruby's rules. A plain
+     (non-boxed) Hash receiver goes the same way: Crystal's Hash#dig RAISES
+     KeyError on a miss (Ruby answers nil) and takes only the receiver's own
+     key kind, while the helper's `x[k]?` step is Ruby's lookup. */
   if (recv >= 0 && argc >= 1 && block < 0 && sp_streq(name, "dig") &&
       !cr_user_method_ok(g, name, srt, 0) &&
       (ty_is_array(srt) || ty_is_obj_array(srt) || cr_is_poly(srt) ||
        srt == TY_UNKNOWN ||
-       /* A plain (non-boxed) HASH receiver with a SPLAT argument: the helper
-          walks it too, and Crystal's own Hash#dig cannot take a spread. */
-       (ty_is_hash(srt) && cr_recv_pin_kind(g, recv) != 2 &&
-        (argc != 1 || nt_kind(g->nt, argv[0]) == NK_SplatNode)))) {
+       (ty_is_hash(srt) && cr_recv_pin_kind(g, recv) != 2))) {
     /* A splat argument (`dig(*keys)`) spreads at run time; the helper's
        varargs form takes the same spread, and the zero-key overload raises
        Ruby's ArgumentError. Only an Array-ish spread source can be emitted

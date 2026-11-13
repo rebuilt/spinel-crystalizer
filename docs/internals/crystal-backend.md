@@ -20891,3 +20891,22 @@ scan keeps the boxed fallback. `test/poly_each_receiver_gc_root` is
 BUILDFAIL→PASS byte-identically; the manifest delta is exactly that program and
 the one-program corpus run reports PASS. Gate green, no new DIFF. Counts at HEAD
 read **PASS 1,878 / DIFF 32 / BUILDFAIL 111 / REFUSED 7,136**.
+
+M3 iteration 952 makes `Hash#dig` answer Ruby's nil on a miss. Crystal's
+`Hash#dig` is not Ruby's in two ways: it takes only the receiver's own key kind
+at compile time, and it RAISES `KeyError` on a miss where Ruby answers nil. The
+emitter already routed an Array/poly receiver's `dig` through the Ruby-faithful
+`sp_dig` walk (its `x[k]?` step is Ruby's lookup), but a plain Hash receiver with
+one argument kept the native call, so `sym_h.dig("a")` (a String key on a
+Symbol-keyed hash) did not even build and `miss.dig(:nope)` raised. The sp_dig
+arm now claims a non-boxed Hash receiver at any arity; the `sp_hash_dig_at` arm
+for a mismatched key kind keeps its path. `test/hash_dig` is BUILDFAIL→PASS
+byte-identically; the manifest delta is exactly four programs
+(`test_hash_dig`, `test_dig_recv_hold_rest`, `test_hash_dig_into_array`,
+`test_string_alias_accessor_read`, the three baselined PASSes held on a
+four-program corpus run). Gate green, no new DIFF. Counts at HEAD read
+**PASS 1,879 / DIFF 32 / BUILDFAIL 110 / REFUSED 7,136**. The assigned item,
+`test/dup_untyped_index_write_shape`, was measured and PARKED: with the
+`dup`-to-SpStr misdetection hand-patched away the first call site still fails at
+`Array(SpValue)#[]=` taking an `Int64`, i.e. the boxed-CONTAINER value model, not
+`Integer#[]`.
