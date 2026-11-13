@@ -21733,7 +21733,8 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
        Ruby's nil rules (a negative length, or a start outside [-len, len],
        answers nil) and its character indexing. */
     if (argc == 2 && g->nil_ok &&
-        (rt == TY_STRBUF || cr_value_is_spstr(g, recv)) &&
+        (rt == TY_STRBUF || cr_value_is_spstr(g, recv) ||
+         cr_read_is_spstr_param(g, recv)) &&
         !cr_user_method_ok(g, name, rt, 0)) {
       g->uses_mut_slice = 1;
       buf_puts(b, "sp_mut_slice(");
@@ -27073,7 +27074,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      `[]`, so the slice goes through a helper carrying Ruby's nil rules (a
      negative length, or a start outside [-len, len], answers nil). */
   if (recv >= 0 && argc == 2 && block < 0 && sp_streq(name, "[]") &&
-      (cr_value_is_spstr(g, recv) || cr_read_is_spstr(g, recv)) &&
+      (cr_value_is_spstr(g, recv) || cr_read_is_spstr(g, recv) ||
+       cr_read_is_spstr_param(g, recv)) &&
       !cr_user_method_ok(g, name, srt, 0)) {
     g->uses_mut_slice = 1;
     buf_puts(b, "sp_mut_slice(");
@@ -36181,6 +36183,21 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
       cr_emit_param_ann(g, s, pn, lv, pt, b);
       buf_puts(b, " = ");
       cr_emit_expr(g, dflt, b);
+      /* A zero-argument size/length/bytesize default answers Crystal's Int32
+         while the parameter is declared Int64 (`n : Int64 = io.size()`), so the
+         default takes the conversion the statement arm already gives an
+         Integer ivar store. A numeric literal needs none (Crystal infers it). */
+      if ((pt == TY_INT || pt == TY_BIGINT) && dflt >= 0 &&
+          nt_kind(g->nt, dflt) == NK_CallNode &&
+          nt_ref(g->nt, dflt, "block") < 0) {
+        const char *dn = nt_str(g->nt, dflt, "name");
+        int dan = 0;
+        call_args(g->nt, dflt, &dan);
+        if (dn && dan == 0 &&
+            (sp_streq(dn, "size") || sp_streq(dn, "length") ||
+             sp_streq(dn, "bytesize")))
+          buf_puts(b, ".to_i64");
+      }
     }
     /* Block parameter: Ruby treats a captured block as fully dynamic, and Crystal
        cannot. Declaring `&b` untyped looks plausible but is a trap -- Crystal
@@ -41568,7 +41585,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n\n");
 
   if (g.uses_mut_slice) buf_puts(&b,
-    "def sp_mut_slice(s : SpStr, i, n) : String?\n"
+    "def sp_mut_slice(s : String | SpStr, i, n) : String?\n"
     "  str = s.to_s\n"
     "  i = i.to_i64\n"
     "  n = n.to_i64\n"

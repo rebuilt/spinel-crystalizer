@@ -1,6 +1,31 @@
 # Loop state
 
-Last updated: 2026-11-13 (iteration 970: an optional parameter whose default is
+Last updated: 2026-11-14 (iteration 20 of the resumed loop: the two-argument
+MUTABLE-String slice arm now recognizes a PARAMETER receiver. `test_byref_optional_param`'s
+`show(label, s)` is called only with mutable Strings, so `s` is declared
+`String | SpStr`, but the arm gated on `rt == TY_STRBUF || cr_value_is_spstr(...)` —
+and `cr_value_is_spstr` reads `spstr_locals` (emission-order locals) while a
+parameter is keyed in `spstr_params`, so the slice fell through to the plain
+String arm and emitted `s[0_i64, 3_i64]?` (`undefined method '[]?' for SpStr`).
+Both mut-slice arms now also accept `cr_read_is_spstr_param`, and
+`sp_mut_slice` is spelled `s : String | SpStr` (its body already went through
+`s.to_s`). The item's second seam: `def fill_reads(io, n = io.size)` declares
+`n : Int64` while `io.size` answers Int32, so an optional parameter default that
+is a zero-argument size/length/bytesize takes the `.to_i64` the statement arm
+already gives an Integer ivar store. `test_byref_optional_param`
+BUILDFAIL→**PASS**, byte-identical to CRuby; manifest delta exactly 3 programs
+(the target plus the two other `sp_mut_slice` users, which held PASS), all
+re-run through the corpus harness. No new DIFF, inventory untouched (33 rows, 0
+fixable). Gate green (manifest PASS at 9,159 programs / 2,068 emitted, inventory
+PASS, ledger agree=109 refuse=18 diverge=2). Counts at HEAD: **PASS 1,927 /
+DIFF 32 / BUILDFAIL 107 / REFUSED 7,091**, for the driver's next full run to
+confirm. Recorded in `experiments/2026-11-13-mut-slice-param-receiver.md`. The
+adoption notes below still stand: the next ADOPTION must confirm the driver's
+run counts and reconcile the three stale inventory rows
+(`test_dir_entries_children`, `test_ivar_recv_before_boxed_index_user_brackets`,
+`test_dir_full_surface`).
+
+Previous entry: 2026-11-13 (iteration 970: an optional parameter whose default is
 literally `nil` is emitted NILABLE. Crystal rejects
 `def initialize(p : String, h : String = nil)` with "can't restrict Nil to
 String" as soon as any instantiation omits the argument, and the analyzer types
@@ -1431,38 +1456,37 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **a two-argument String slice on a maybe-mutable-String receiver is
-emitted as an `SpStr#[]?` call that does not exist** —
-`test_byref_optional_param` (EXPOSED this iteration: it moved REFUSED→BUILDFAIL
-when the `= nil` optional parameter rule landed) builds
-`def fill_reads(io : String | SpStr, n : Int64 = io.size())` and then fails at
-`puts("#{label} #{s.size()} #{s[0_i64, 3_i64]?.inspect()}")` with
-`undefined method '[]?' for SpStr`. The REASON: the mut-slice arm in the `[]`
-case (`argc == 2 && g->nil_ok && (rt == TY_STRBUF || cr_value_is_spstr(g,
-recv))`, which emits `sp_mut_slice(...)` and whose helper
-`cr_emit_helper_block` already appends when `uses_mut_slice`) does not answer
-for this receiver's analyzer type, so a later String arm appends `?` to a plain
-`[]` — and `SpStr` has neither `[]?` nor a two-argument `[]`. Measure the
-receiver's `rt`/`cr_value_is_spstr` answer for this local first, then either
-widen the arm's gate (and if the emitter needs a NON-nil two-argument `[]` for
-an SpStr, add that helper deliberately, with Ruby's IndexError text) — the
-manifest delta is the complete changed set, and the whole delta must be re-run.
-Expected 1 BUILDFAIL→PASS.
+Next: **a multiple assignment whose RHS is a non-Array SCALAR destructures as
+Ruby's `[value, nil, …]`** — `test/masgn_param_target_widens.rb` emits
+`a, x = 4_i64` (from `def scal(x); a, x = 4; p [a, x]; end`) and Crystal reads
+the right side as an index: `undefined method '[]' for Int64`. Ruby's rule for
+`a, b = v` with a non-Array `v` is `a = v; b = nil`. MEASURED at this iteration:
+hand-replacing that one line with `a = 4_i64` / `x = nil` makes the whole
+program build and print byte-identical to CRuby (run live; the emitted
+`p.cr` is in /tmp/exp/se2 — do not re-measure), so this is the program's ONLY
+remaining seam and the whole item is 1 BUILDFAIL→PASS.
+Gate the scalar rule on a DEFINITE non-Array type (`ty_is_array(rt)` false and
+not `TY_POLY`/`TY_UNKNOWN`, and not an array/hash literal): a poly value may be
+an Array at run time, where Ruby does destructure, so it keeps the current
+emission (its own rung is a runtime length dispatch). The multiple assignment
+emitter lives around the `NK_MultiWriteNode` case in `cr_emit_stmt`; Prism gives
+the RHS in `value`. Also make sure the splat form (`a, *b, x = 1, 2, v`) and
+`a, x = ys` (an `Array(String)` parameter) stay as they are — they already
+build in that program. The manifest delta is the complete changed set and must
+all be re-run.
 
-Adoption notes (the frozen baseline is from iteration 917, so it lags ~55
+Adoption notes (the frozen baseline is from iteration 917, so it lags ~56
 iterations of gains): the next ADOPTION must confirm the driver's run counts and
 reconcile three stale inventory rows — `test_dir_entries_children` (PASS,
 error-message-text), `test_ivar_recv_before_boxed_index_user_brackets` (PASS;
 iteration 936's item was void) and `test_dir_full_surface` (BUILDFAIL→PASS) —
 dropping their inventory and baseline rows.
 
-The other two exposures iteration 970 leaves (measured next seams, both single
-programs, do not re-measure the first error):
+The one exposure iteration 970 leaves (measured next seam, a single program, do
+not re-measure the first error):
 - `test_inlined_return_under_ensure`: `expected argument #2 to 'sp_store_any' to
   be Symbol, not (String | Symbol | Nil)` — a boxed-array store whose boxed
   value kind disagrees with the `sp_store_any` overload set.
-- `test_masgn_param_target_widens`: `undefined method '[]' for Int64` — a
-  multiple assignment whose PARAMETER target keeps the analyzer's scalar type.
 The item's stated target `test_class_value_new_optional_param` is now one seam
 past the nilable declaration: `k.new(u)` on a Class value whose union includes a
 zero-argument constructor (the parked class-object model, BLOCKERS 2026-11-13).
@@ -1488,7 +1512,8 @@ Measured residuals of the last iterations (do not re-measure):
   stays a build error because a boxed value never holds an Array and its own
   class may define the reader — the same `cr_user_method_ok`-on-a-poly-receiver
   gap that keeps `test_poly_attr_reader_shadows_builtin` a BUILDFAIL.
-- The inventory is untouched by iteration 970 (33 rows, 0 fixable).
+- The inventory is untouched by iteration 20 of the resumed loop (33 rows, 0
+  fixable).
 
 Unchanged parked frontier (largest sole-obstacle buckets, all with a written
 reason in BLOCKERS.md): poly/unknown ivars 153 (the boxed-container model), the

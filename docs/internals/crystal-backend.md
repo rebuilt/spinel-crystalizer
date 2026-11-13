@@ -21483,3 +21483,31 @@ keeps its BUILDFAIL: with the declaration fixed its next seam is
 the parked class-object model, recorded in BLOCKERS. Gate green (manifest PASS
 at 9,159 programs / 2,068 emitted, inventory PASS at 33 rows, ledger
 agree=109 refuse=18 diverge=2).
+
+## Phase: a two-argument slice on a `String | SpStr` parameter
+
+Iteration 970's nilable optional parameter exposed `test_byref_optional_param`,
+whose `show(label, s)` is called only with mutable Strings: the parameter is
+marked `String | SpStr`, but the `[]` emitter's two-argument MUTABLE-String arm
+gated its helper on `rt == TY_STRBUF || cr_value_is_spstr(...)`, and neither
+answers for a PARAMETER read — `cr_value_is_spstr` consults `spstr_locals` (the
+emission-order locals), while a parameter is keyed in `spstr_params`. The slice
+therefore fell through to the plain String arm, which appends `?` to a bare
+`[]`: `undefined method '[]?' for SpStr`. Both mut-slice arms (the `nil_ok` arm
+in the `[]` case and the non-nil arm in the call emitter) now also accept
+`cr_read_is_spstr_param`, and the helper is spelled
+`sp_mut_slice(s : String | SpStr, i, n)` — its body already goes through
+`s.to_s`, so one signature covers a String, a mutable SpStr and their union.
+
+The second seam the item needed: `def fill_reads(io, n = io.size)` declares
+`n : Int64` while `io.size` answers Crystal's Int32, so the parameter default
+now takes the same zero-argument size/length/bytesize `.to_i64` conversion the
+statement arm already gives an Integer ivar store (a numeric literal needs none:
+Crystal infers it).
+
+`test_byref_optional_param` is BUILDFAIL→PASS, byte-identical to CRuby. The
+manifest delta is exactly three programs (the target plus the two other
+`sp_mut_slice` users, which only took the widened signature and held PASS), all
+re-run through the corpus harness. No DIFF is created and no inventory row
+changes. Gate green (manifest PASS at 9,159 programs / 2,068 emitted, inventory
+PASS at 33 rows, ledger agree=109 refuse=18 diverge=2).
